@@ -157,6 +157,16 @@ staff decisions have no ID). Anything not listed here is still open.
 
 ## Time and waiting
 
+- There are three clocks:
+  - real-world time, `now()`, which keeps going while the server is off;
+  - play time, used by `wait` and `on every`, which stops while the server is off or the
+    game is paused;
+  - time of day, `world.clock.now` and `on dawn` [A8].
+- `now()` gives a `Moment`. A Moment plus a time is a Moment, and a Moment minus a Moment is a
+  time. Moments are saved as absolute times. The time units include `h` and `d`, but not
+  months or years. Moments and times shown to players are formatted per reader. `now()` is
+  fixed for a tick, recorded for replays, and taken from the server's clock.
+
 - `wait 7s` pauses only that code. Nothing else runs between two of your lines, so there
   are no races. No `async` is needed: the studio marks functions that wait. Waits use game
   time, `t` counts ticks, and pausing the game pauses them [M2].
