@@ -615,12 +615,17 @@ staff decisions have no ID). Anything not listed here is still open.
 
 ## Still open
 
-- Saved state across versions: what happens to saved data when a mod renames a `var`.
-- Waiting for whichever of two events comes first (Verse's `race`). Not needed yet.
+- Saved state across versions: what happens to saved data when a mod renames or retypes
+  a `var` (general save migration; quests have their own answer, Q7).
+- Components on held items: a hook or a tool as an item the player holds.
+- Waiting for whichever of two events comes first (Verse's `race`).
 - How world components work in an experience with several worlds.
 - Whether a `match` used as a statement must cover every case.
-- Collections: lists, maps, a list that starts empty, ranges, closures.
-- Whether a handler's changes are kept or rolled back when fuel metering stops it.
-- Failure with a reason (the auction house script), client code (the grappling hook),
-  other mods' components (two mods that never met), the editor context (scatter brush),
-  `where` on event handlers, and implicit return values.
+- `where` on event handlers.
+- Implicit return values: whether a block's last expression is its value.
+- How an experience declares its own currency (A9's mechanism, the syntax).
+- Updating script 2 (coin pickup) to conserved coins (`earn`, `withdraw`).
+- Senses from scripts, once the engine opens sensor hooks.
+- Gizmos for brushes and blocks, not only components.
+- Screens: the questbook screen and UI screens generally.
+- Conveyors, as an engine-backed base behaviour.
