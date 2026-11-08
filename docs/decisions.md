@@ -453,6 +453,13 @@ staff decisions have no ID). Anything not listed here is still open.
   motions replay for free on every correction, so there is no per-step script. Movement
   settings (`entity.movement.gravity`) are the second lever. New kinds of motion are engine
   or Rust-mod work; the engine adds pull, tether and launch [P4].
+- `entity.aim` is the eye position and view direction from the press's input frame, so
+  both machines cast the same ray: `entity.aim.trace(within:, hits:, shape:)` with
+  `hits:` `.blocks`, `.entities` or `.anything` and `shape:` `.ray` or `.sphere(r)`. A
+  `Hit` has `point`, `normal`, `distance`, `block`, `entity` and `region`. The server
+  rewinds entities to where the player saw them, and its answer wins. `world.trace(from:,
+  to:)` is for rays not from a player and is never rewound. The client only sends its
+  aim [P5].
 
 ## Gameplay patterns
 
