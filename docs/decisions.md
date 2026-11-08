@@ -398,6 +398,13 @@ staff decisions have no ID). Anything not listed here is still open.
   step is stopped at its current wait like a cancelled `Task`: changes before that wait
   stay, `defer` cleans up, and the brain chooses afresh on return. Steps return a value
   rather than `fails`, because giving up is a normal result, not something to undo [H4].
+- `defer { … }` runs when the block it's written in ends, however it ends: any `return`,
+  reaching the end, or being stopped (an activity switch, `cancel()`, unloading), in which
+  case it runs at the paused wait. It counts only once reached; several run last first; it
+  belongs to its block, so in a loop it runs each pass. A stopped chain of calls unwinds
+  innermost first. No `wait` inside and it can't fail; if the function fails, the undo
+  covers its defers too. The engine releases its own resources; `defer` is for the
+  script's state. This settles clean-up when a task is cancelled [H5].
 
 ## Gameplay patterns
 
@@ -408,7 +415,6 @@ staff decisions have no ID). Anything not listed here is still open.
 ## Still open
 
 - Waiting for whichever of two events comes first (Verse's `race`). Not needed yet.
-- Clean-up when a task is cancelled.
 - How world components work in an experience with several worlds.
 - Whether a `match` used as a statement must cover every case.
 - Collections: lists, maps, a list that starts empty, ranges, closures.
