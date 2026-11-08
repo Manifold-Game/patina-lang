@@ -568,6 +568,13 @@ staff decisions have no ID). Anything not listed here is still open.
   library's questbook can be used, extended or replaced. The studio's quest map edits the
   file. A generic `Check(Script(…))` task names a compute-only world-component function
   for one-off conditions [Q1].
+- `pub data Chapter in "quests/"` declares a kind of data file (every file there is a
+  `Chapter`); code reads them with `data.all(Chapter)`. Data files build pub structs by
+  name (`Collect(item: "base:wheat_seeds", count: 16)`); a trait-typed field takes any pub
+  struct offering it from the mod and its dependencies. Struct fields may have defaults.
+  The compiler checks data files like code (errors at line and column, autocomplete and
+  hover). Pub struct fields are part of the published interface. Brain files name
+  functions with `Script(…)`; data files build values with `TypeName(…)` [Q2].
 
 ## Gameplay patterns
 
