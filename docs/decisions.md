@@ -196,6 +196,14 @@ staff decisions have no ID). Anything not listed here is still open.
 - A value given away in only one branch counts as "might be gone" afterwards. The editor
   greys out spent values.
 - Stacks `split` and `merge` and keep their counts. A failure (A2) undoes handovers.
+- The engine provides conserved amounts, not a currency. A conserved amount is unique, keeps
+  its total through `split` and `merge`, and only appears through `mint` and disappears
+  through `burn`, each with a reason. Item stacks use the same mechanism. The base library
+  builds `Coins` and `CoinPurse` on it as a reference, and experiences define their own
+  currencies. Named faucets and sinks give the studio an economy report.
+  `withdraw(amount) -> Coins fails NotEnough` replaces `spend -> bool`, and beginners use
+  `earn(value, from: "coin pickup")`. How an experience declares its own amount is still
+  open [A9].
 
 ## Lists
 
