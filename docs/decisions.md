@@ -644,8 +644,13 @@ not listed here is still open.
   `holder` whoever holds it. Settings are per kind; `var`s are per stack, compiled into
   one of the engine's item components, so they save with the stack, travel through chests
   and trades, decide whether stacks merge, and follow the save rules (O5) [O6].
-- An item's handlers run only while it is active: in the main hand by default, or the
-  slots its definition lists; elsewhere it is an inert value. Items have no `on every`;
+- An item's handlers run only while it is active: in an equipment slot its definition
+  lists (both hands by default, as the engine's grants; armour, rings, trinkets in slots
+  the experience or library declares in data), or anywhere in the holder's inventory if
+  it opts in with `Carried`. Only the selected hotbar slot is the main hand, so scrolling
+  equips and unequips. Elsewhere, and always in chests, it is an inert value.
+  `on equipped(slot:)` and `item.slot` say which slot. Passive stats stay data (grants
+  and modifiers). Items have no `on every`;
   they `start` tasks while equipped, cancelled on unequip. `on equipped` and
   `on unequipped` set up and tear down. Input reaches the held item as well as the
   player's components, and predicted code may change its synced vars. Items can offer
