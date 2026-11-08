@@ -482,6 +482,14 @@ staff decisions have no ID). Anything not listed here is still open.
   runs on both sides and shows where they diverged. The same rules keep server code
   repeatable for replays; only `now()` and client code may differ per machine [P7].
 
+## Mods working together
+
+- Contracts between mods live in a mod both sides depend on: the base library for common
+  vocabulary (Freezable, Burnable, Powered…), or a contract mod (`kind = "contract"` in
+  `mod.toml`) holding only traits, events, enums and structs. The engine provides the
+  mechanism, the base library the vocabulary. The studio and registry show who offers and
+  uses each contract [X2].
+
 ## Gameplay patterns
 
 - Cooldowns use the base `Cooldown` component: `per` (player, item or everyone),
