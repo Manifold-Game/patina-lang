@@ -405,6 +405,15 @@ staff decisions have no ID). Anything not listed here is still open.
   innermost first. No `wait` inside and it can't fail; if the function fails, the undo
   covers its defers too. The engine releases its own resources; `defer` is for the
   script's state. This settles clean-up when a task is cancelled [H5].
+- Scripts talk to a brain through memories: `brain.remember(kind, value, for:)`,
+  `brain.recall(kind)` and `brain.forget(kind)`, typed by the kind declared in data
+  (lasting as the kind says unless `for:` overrides it). Writing one wakes the creature
+  and is itself the brain's memory event, so impulses and transitions react to it [H6].
+- `brain.style = @game:tame` sets the engine's styles (allow, forbid or scale activities):
+  the lever for moods. `Event([Script("name")])` reaches the brain through engine signals
+  when nothing needs remembering. `brain.activity`, `brain.target` and
+  `on brain.activity_changed(from:, to:)` are for following along. Scripts never choose
+  the activity; forcing behaviour is a memory with a high-rank impulse, or a style [H6].
 
 ## Gameplay patterns
 
