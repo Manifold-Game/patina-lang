@@ -1,0 +1,49 @@
+# Performance goals
+
+These are projections, not measurements: no compiler exists yet. They come from how
+similar systems behave. Once the compiler runs, benchmark against them and update this
+page with real numbers.
+
+## Speed
+
+A Rust mod compiles through LLVM, which inlines aggressively, optimises loops and
+vectorises. Only then is it turned into WebAssembly and compiled to machine code by
+Cranelift. Patina skips LLVM: its own compiler applies light optimisation, emits
+WebAssembly, and leaves the rest to Cranelift.
+
+| Code | Patina compared with a Rust wasm mod |
+|---|---|
+| Tight compute loops | about 2–4× slower |
+| Typical gameplay code | about 1–1.5×. Most time is spent in engine calls, which run as native Rust whichever language made them |
+
+Compared with native code, for compute-heavy work:
+
+| Language | Relative to native |
+|---|---|
+| CPython | ~30–100× slower |
+| Standard Lua, GDScript | ~20–50× slower |
+| Luau | ~10–30× slower |
+| LuaJIT | ~1.5–5× slower |
+| **Patina (goal)** | **~2–5× slower** |
+
+The goal is **5–20× faster than Python, Lua or GDScript**, in the same league as C# or
+Java. Static types are what make that possible: types are inferred but enforced, so
+nothing is boxed or looked up at runtime.
+
+**Risks to watch:**
+- How lists and text are managed in memory (reference counting or garbage collection).
+- The cost of crossing the sandbox, roughly tens of nanoseconds per engine call. Host
+  APIs should offer batched queries rather than one call per entity.
+
+## Iteration
+
+The loop we are aiming for: save, then an incremental Patina compile (milliseconds), then
+baseline machine code from Winch (milliseconds), then a hot swap into the running game.
+That is well under a second, and the world keeps its state; paused code carries on.
+
+- **Two compile tiers**, as browsers have: Winch while editing, and an optimised
+  Cranelift build in the background and at publish.
+- **Errors at save.** Type errors, misspelled events and missing `with` filters are
+  caught before the code runs. If a save doesn't compile, the world keeps running the
+  last version that did.
+- **For comparison,** a Rust mod needs a cargo build (seconds to minutes) and a reload.

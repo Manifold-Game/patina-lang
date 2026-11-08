@@ -1,0 +1,62 @@
+# Patina
+
+Patina is a scripting language for games. It is meant to be as easy to pick up as
+GDScript while reading like Rust, to compile to WebAssembly, and to apply edits to
+a running game the moment you save. It is built for
+[Manifold](https://github.com/Manifold-Game/manifold) and designed so other engines
+could host it.
+
+> **Status: design.** No compiler exists yet. The language is being designed one example
+> script at a time; [decisions](docs/decisions.md) records what is settled so far, and
+> [performance goals](docs/performance-goals.md) records what we expect it to achieve.
+>
+> **Patina is a working name.** It has not been cleared as a trademark, so keep this
+> repository private and don't announce the name before legal review. Use `patina-lang`
+> for package and crate names.
+
+## A taste
+
+```rust
+// A door that opens for players carrying the right key.
+component LockedDoor {
+    needs hinge: Hinge
+    let key = @base:brass_key        // a setting: pick a different item in the inspector
+
+    on use(player: Player) {
+        if player.inventory.has(key) { hinge.toggle() } else { player.tell("It's locked.") }
+    }
+}
+```
+
+## What lives here, and what doesn't
+
+This repository will hold the language itself:
+
+| Piece | Purpose |
+|---|---|
+| `patina-syntax` | Parser and formatter for `.pta` files |
+| `patina-check` | Type checking, errors and quick fixes |
+| `patina-wasm` | Code generation to WebAssembly |
+| `patina-lsp` | Language server: hovers, inlays and diagnostics for the studio and editors |
+| `std/` | The standard library, mostly written in Patina |
+| `docs/` | The specification and design records |
+| `tests/` | Source files paired with their expected errors or output |
+
+The compiler must itself compile to `wasm32-unknown-unknown`, so the studio and the
+browser can run it.
+
+The runtime stays with the host. In Manifold's case, that is the engine repository: it
+loads Patina's WebAssembly, carries components and events across the sandbox, saves
+paused code with the world, and swaps code into a running game.
+
+## Hosts
+
+The compiler knows nothing about any particular engine. A host gives it a
+**host description**: which built-in kinds exist (Manifold has `Entity`, `Player` and
+`Team`), which events the engine raises, which asset namespaces `@` literals may name,
+and whether networking features such as `sync` are available. Manifold is the first
+host. Until Manifold ships with Patina, it is the only host we support.
+
+## Licence
+
+Not chosen yet.

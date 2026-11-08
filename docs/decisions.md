@@ -1,0 +1,128 @@
+# Design decisions
+
+Each decision was settled by working through an example script. The example scripts and
+the options each decision rejected are in the design sketchbook. Entries are grouped by
+topic; the ID in brackets is the decision's number in the sketchbook (door and frost
+staff decisions have no ID). Anything not listed here is still open.
+
+## Files and names
+
+- Files end in `.pta` [D8].
+- Types and components are Capitalized; values, fields and functions are lowercase. The
+  compiler enforces this [C8].
+- Imports use `import`. Rust's `use` would clash with the engine's `use` event.
+
+## Components
+
+- A component is declared with an explicit block: `component Name { … }`. One file may
+  hold several components and shared helpers.
+- `let` is a setting: you tune it per entity in the inspector, and code can read it but
+  not change it. `var` is state: it changes while the game runs and is saved.
+- `needs hinge: Hinge` declares a sibling component. The studio adds it for you, and you
+  reach it by the name you gave it.
+- A member is used by its bare name. A local or parameter may not reuse a member's name,
+  so there is never any ambiguity. `self` only passes the whole component.
+- The entity a component sits on is reached through `entity.`: `entity.despawn()`,
+  `entity.position`, `entity.model.part("hinge")` [C7].
+- Another entity's component is `thing.ComponentName`: `player.CoinPurse.add(1)`, or
+  `player.CoinPurse?.add(1)` when it might be missing [C2].
+- `var`s can be read anywhere, but only their own component changes them, through
+  `pub fn`. `pub var` opts out [C3].
+- A component goes on the thing whose state it holds. Player data goes on the player
+  archetype (Studio › Experience › Player components) [C1]. Logic that belongs to a whole
+  world is a world component, reached as `world.KingOfTheHill` [M1].
+- Settings can point at placed things, chosen in the viewport (`let hill: Zone`). The
+  studio flags them until they're set, and the engine won't despawn a placed thing a
+  setting points at. Spawned things are held in state as `Zone?`, and references never
+  dangle: they become `none` when the thing goes away [M1].
+- Reusable behaviour (Hinge, Cooldown, Scoreboard, Zone) lives in base library
+  components written in Patina.
+
+## Events and functions
+
+- One event concept: `event` declares, `emit` fires, `on` reacts. Engine events like
+  `use` are ordinary events.
+- `pub fn` can be called by other scripts and by the wiring panel.
+- Event parameters are matched by position. The name is the creator's; an optional type
+  filters (`on use(player: Player)` runs only for players). The most specific handler runs,
+  and none runs if nothing fits.
+- Arguments: the first is bare and the rest are labelled. Functions are named so the
+  first argument is obvious. Any word can be a label (`for: 5s`). A function that takes a
+  list of the same thing (`fn min(values: ..int)`) takes its arguments bare [C12].
+- Once a call has three or more labelled arguments, the formatter puts one per line, and
+  labels are dimmed.
+- Calls default sensibly (`play_sound` plays from the entity).
+- Early exit is `if … { return }`. There is no `guard`.
+
+## Types and values
+
+- Types are inferred from starting values but always enforced. Numbers are `int` and
+  `float`.
+- Operators are symbols: `!`, `&&`, `||`.
+- Units are part of numbers: time `ms s min t`, angle `deg rad turn`, distance `m cm`,
+  rates by division (`m/s`), and `%`. A bare `0` works for any unit. Game time is an API,
+  not a unit (`on dawn`, `world.clock.now > 20:00`).
+- `+=`, `-=`, `*=` and `/=` exist; `++` and `--` don't [C6].
+- Assets are literals: `@base:door_creak`.
+- `text` is for player-facing words: it is collected for translation automatically, and
+  `{count}` becomes a variable. `string` is internal and never translated [C11].
+- "Maybe nothing" is `Type?` with `none`, `if let`, `?.` and `??`.
+- `match` uses `=>`, `none =>` and `else =>`. Matching on a name narrows it in each arm.
+  `match` can produce a value. The formatter aligns arrows, and if any arm needs braces,
+  every arm gets them. `_` only skips a value.
+- Value filters are a plain `if`, plus `where` on match arms. `where` is never allowed in
+  type aliases.
+- Enum values are lowercase. `.countdown` is enough wherever the type is already known;
+  the full name (`Phase.waiting`) is needed only where nothing says which enum. Enum
+  values have their own colour in the editor [M5].
+
+## Entities, players and teams
+
+- The only built-in kinds are `Entity`, `Player` and `Team`. Everything else is described
+  by components: `Entity with Effects`. Creators name combinations with type aliases
+  (`pub type StoneCritter = Critter with Stone`). Blocks are not entities.
+- A team is a group of players with components of its own. The word is for developers;
+  each experience decides what players call it. A team's components say what kind it is,
+  a player can be on several teams at once, and each kind sets its own rules, such as one
+  per player. Membership is the team's own state, so only its components change it.
+  `player.team(Guild)` finds one, and `sync(Party)` shows a value to players who share a
+  team of that kind. The base library ships Party, Guild and Side [M6].
+
+## Networking and UI
+
+- State stays on the server unless it is marked `sync` (everyone who can see the entity)
+  or `sync(owner)` (the owning player) [C4].
+- Synced values notify clients when they change. Events stay on the server unless they
+  are marked `sync` [C9].
+- The UI binds to state; scripts never push to the UI [C5].
+
+## Time and waiting
+
+- `wait 7s` pauses only that code. Nothing else runs between two of your lines, so there
+  are no races. No `async` is needed: the studio marks functions that wait. Waits use game
+  time, `t` counts ticks, and pausing the game pauses them [M2].
+- Calling a function that waits makes the caller wait. `start f()` runs it alongside
+  instead and returns a `Task` you can keep and `cancel()`. A component's tasks stop when
+  it, or its entity, goes away [M3].
+- Paused calls are saved with the world. An edit that leaves a function's waits and
+  locals alone continues paused calls in the new code; any other edit lets them finish on
+  the old version. A release that changes where a function waits cancels that task and
+  runs `on load` [M4].
+
+## Gameplay patterns
+
+- Cooldowns use the base `Cooldown` component: `per` (player, item or everyone),
+  `group`, `ready_for(user)` and `start_for(user)`.
+- Respawning belongs to spawners, not to the things they spawn [C10].
+
+## Still open
+
+- `wait until condition` and waiting on an event (`wait hinge.opened`).
+- Clean-up when a task is cancelled.
+- How world components work in an experience with several worlds.
+- Whether a `match` used as a statement must cover every case.
+- Collections: lists, maps, a list that starts empty, ranges, closures.
+- How messages reach players [M7] and loops [M8].
+- Failure with a reason (the auction house script), client code (the grappling hook),
+  other mods' components (two mods that never met), the editor context (scatter brush),
+  `where` on event handlers, and implicit return values.
