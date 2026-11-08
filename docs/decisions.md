@@ -91,6 +91,21 @@ staff decisions have no ID). Anything not listed here is still open.
   `entity.nearby(Enemy, within: 12m)` returns the closest first, plus `world.all(Enemy)` and
   `world.count(Enemy)`. Results are already typed (`[Entity with Enemy]`) [T1].
 
+## Failure
+
+- A function that can fail says so in its signature, and with what:
+  `-> Item fails BuyError`, or `fails NotEnough` when it gives nothing back. The error is an
+  ordinary enum. `fail .gone` stops the function with that reason [A1].
+- Callers must handle a failure; dropping the result is an error. There are three ways:
+  - `match` every case: the success is a type arm (`kind: Item =>`), and a match on a
+    failure must be complete;
+  - `??` as "or else", the same as for `none`: `?? return`, or `?? fail .bag_full` to
+    substitute a reason;
+  - `try`, which passes the failure up unchanged.
+  `if let` takes the success alone.
+- Use `Type?` when there's nothing to explain, and `fails` when the reasons differ. Event
+  handlers can't fail; they handle failures themselves.
+
 ## Entities, players and teams
 
 - The only built-in kinds are `Entity`, `Player` and `Team`. Everything else is described
