@@ -510,6 +510,13 @@ staff decisions have no ID). Anything not listed here is still open.
   installed at an incompatible version (reported in the log and studio), the block and
   anything needing it are skipped. Optional data patches apply only when it is present;
   an installed optional dependency loads first. Glue mods suit deep integration [X5].
+- Each release publishes its interface (everything `pub` with its types, trait contracts,
+  event parameters and public data keys), written by the compiler. The studio grades
+  changes against the last release as breaking, compatible or internal, and publishing
+  refuses a version number that understates them. Servers check dependents at load and
+  refuse with a clear message (an optional dependency counts as absent), never failing
+  mid-game. `deprecated("…")` keeps old items working with a warning until the next
+  major version; renamed data keys can carry an alias [X6].
 
 ## Gameplay patterns
 
@@ -519,6 +526,7 @@ staff decisions have no ID). Anything not listed here is still open.
 
 ## Still open
 
+- Saved state across versions: what happens to saved data when a mod renames a `var`.
 - Waiting for whichever of two events comes first (Verse's `race`). Not needed yet.
 - How world components work in an experience with several worlds.
 - Whether a `match` used as a statement must cover every case.
