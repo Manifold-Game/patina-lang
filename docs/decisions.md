@@ -389,6 +389,15 @@ staff decisions have no ID). Anything not listed here is still open.
   `emit`, world edits, items, `tell`, `start` or `random`. The checker infers this (no
   keyword; the studio shows a "computes only" badge), the same rule as closures and
   struct functions. Fuel-limited: out of fuel scores 0 and is flagged [H3].
+- A step (task) is a function returning `Outcome`: `.done`, `.failed`, or `.failed(reason)`
+  with one of the engine's fail codes (`.full`, `.target_gone`, `.timeout`…), which goes
+  into the brain's trace (`other` when none is given). `.failed` counts toward the thrash
+  rule and the brain chooses again. Every way out must say how it ended. It can `wait`,
+  may take the target typed from the brain file, and runs beside built-in steps [H4].
+- When the brain switches activity, or the creature unloads or goes offline, a running
+  step is stopped at its current wait like a cancelled `Task`: changes before that wait
+  stay, `defer` cleans up, and the brain chooses afresh on return. Steps return a value
+  rather than `fails`, because giving up is a normal result, not something to undo [H4].
 
 ## Gameplay patterns
 
