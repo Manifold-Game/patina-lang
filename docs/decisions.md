@@ -169,6 +169,21 @@ staff decisions have no ID). Anything not listed here is still open.
   the old version. A release that changes where a function waits cancels that task and
   runs `on load` [M4].
 
+## Records
+
+- `struct Listing { seller: Player … }` is plain data attached to nothing. Fields go one per
+  line and may have defaults [A4].
+- A struct is built by labelling every field: `Listing(seller: player, item, price, …)`. A
+  variable with the field's name is written once. This is a deliberate exception to the label
+  rule, because look-alike fields would otherwise swap silently.
+- Structs are values. A struct holding something unique is unique too. `==` compares every
+  field. A struct is saved and synced as part of whatever holds it, and a struct setting is
+  a small form in the inspector.
+- A struct may have functions that compute from its fields, never ones that change it: if it
+  acts, it's a component.
+- A struct is a shape known when you write the code. A map is a collection whose keys come
+  from the game.
+
 ## Lists
 
 - A list's type and value both use square brackets: `[Player]`, `[5, 8, 12]`. An empty list
