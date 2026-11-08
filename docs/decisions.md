@@ -11,6 +11,12 @@ staff decisions have no ID). Anything not listed here is still open.
 - Types and components are Capitalized; values, fields and functions are lowercase. The
   compiler enforces this [C8].
 - Imports use `import`. Rust's `use` would clash with the engine's `use` event.
+- A mod is one namespace across its files. Its dependencies' `pub` names are visible bare
+  too (`mod.toml` already lists them); the mod's own names win, so adding a dependency
+  never changes existing code. A clash between two dependencies is an error where used,
+  fixed by qualifying (`beltworks.Conveyor`) or renaming (`import beltworks.Conveyor as
+  Belt`). A mod you don't depend on is unknown to the compiler. Engine built-ins are
+  always visible; mod names are reserved; hover shows each name's mod and version [X1].
 
 ## Components
 
