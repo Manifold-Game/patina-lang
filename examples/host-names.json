@@ -1,0 +1,1597 @@
+{
+  "unresolved_chains": 162,
+  "names": [
+    {
+      "name": "event brain.activity_changed",
+      "kind": "event",
+      "uses": 1,
+      "in_scripts": false,
+      "files": [
+        "examples/decisions/H6/01-memories-in-styles-for-moods-activity-readable.decided.pta"
+      ]
+    },
+    {
+      "name": "event broken",
+      "kind": "event",
+      "uses": 1,
+      "in_scripts": false,
+      "files": [
+        "examples/decisions/B3/01-needs-gives-the-cell-a-block-component.decided.pta"
+      ]
+    },
+    {
+      "name": "event Button.pressed",
+      "kind": "event",
+      "uses": 2,
+      "in_scripts": true,
+      "files": [
+        "examples/decisions/T7/01-on-name-event-for-needs-and-settings.decided.pta",
+        "examples/scripts/04-tower-defense/waves.pta"
+      ]
+    },
+    {
+      "name": "event catch_up",
+      "kind": "event",
+      "uses": 3,
+      "in_scripts": true,
+      "files": [
+        "examples/decisions/B5/01-on-catch-up-once-per-block-before-the-chunk-is-s.decided.pta",
+        "examples/decisions/H7/01-hooks-and-timers-live-inside-the-brain-s-budget-.decided.pta",
+        "examples/scripts/06-crops/nightbloom.pta"
+      ]
+    },
+    {
+      "name": "event dawn",
+      "kind": "event",
+      "uses": 2,
+      "in_scripts": false,
+      "files": [
+        "examples/decisions/D10/02-game-time-as-an-api-not-a-unit.decided.pta",
+        "examples/decisions/T5/01-on-every.decided.pta"
+      ]
+    },
+    {
+      "name": "event draw",
+      "kind": "event",
+      "uses": 2,
+      "in_scripts": true,
+      "files": [
+        "examples/decisions/E5/01-gizmo-for-component-handles-bound-to-settings.decided.pta",
+        "examples/scripts/10-scatter-brush/hinge_gizmo.pta"
+      ]
+    },
+    {
+      "name": "event Entity.motion.ended",
+      "kind": "event",
+      "uses": 2,
+      "in_scripts": true,
+      "files": [
+        "examples/decisions/P4/01-engine-motions-with-settings-from-the-script.decided.pta",
+        "examples/scripts/08-grapple/grapple.pta"
+      ]
+    },
+    {
+      "name": "event frame",
+      "kind": "event",
+      "uses": 2,
+      "in_scripts": true,
+      "files": [
+        "examples/decisions/P6/01-client-components-every-machine-looks-only.decided.pta",
+        "examples/scripts/08-grapple/grapple_rope.pta"
+      ]
+    },
+    {
+      "name": "event given",
+      "kind": "event",
+      "uses": 1,
+      "in_scripts": true,
+      "files": [
+        "examples/scripts/07-creature-hook/magpie.pta"
+      ]
+    },
+    {
+      "name": "event Health.died",
+      "kind": "event",
+      "uses": 2,
+      "in_scripts": true,
+      "files": [
+        "examples/decisions/T7/01-on-name-event-for-needs-and-settings.decided.pta",
+        "examples/scripts/04-tower-defense/enemy.pta"
+      ]
+    },
+    {
+      "name": "event hill.entered",
+      "kind": "event",
+      "uses": 1,
+      "in_scripts": false,
+      "files": [
+        "examples/decisions/T7/01-on-name-event-for-needs-and-settings.decided.pta"
+      ]
+    },
+    {
+      "name": "event PathFollower.arrived",
+      "kind": "event",
+      "uses": 1,
+      "in_scripts": true,
+      "files": [
+        "examples/scripts/04-tower-defense/enemy.pta"
+      ]
+    },
+    {
+      "name": "event player_joined",
+      "kind": "event",
+      "uses": 2,
+      "in_scripts": true,
+      "files": [
+        "examples/decisions/M3/01-the-caller-waits-too-start-runs-it-alongside.decided.pta",
+        "examples/scripts/03-minigame/king_of_the_hill.pta"
+      ]
+    },
+    {
+      "name": "event player_left",
+      "kind": "event",
+      "uses": 1,
+      "in_scripts": true,
+      "files": [
+        "examples/scripts/03-minigame/king_of_the_hill.pta"
+      ]
+    },
+    {
+      "name": "event press",
+      "kind": "event",
+      "uses": 5,
+      "in_scripts": true,
+      "files": [
+        "examples/decisions/P1/01-actions-in-data-on-press-on-release-in-scripts.decided.pta",
+        "examples/decisions/P2/01-server-by-default-predicted-client.decided.pta",
+        "examples/scripts/08-grapple/grapple.pta",
+        "examples/scripts/09-freeze-spell/frost_nova.pta"
+      ]
+    },
+    {
+      "name": "event Realm.happened",
+      "kind": "event",
+      "uses": 2,
+      "in_scripts": true,
+      "files": [
+        "examples/decisions/Q3/01-one-realm-happened-stream-tasks-only-count.decided.pta",
+        "examples/scripts/11-questbook/questbook.pta"
+      ]
+    },
+    {
+      "name": "event release",
+      "kind": "event",
+      "uses": 1,
+      "in_scripts": false,
+      "files": [
+        "examples/decisions/P1/01-actions-in-data-on-press-on-release-in-scripts.decided.pta"
+      ]
+    },
+    {
+      "name": "event stroke",
+      "kind": "event",
+      "uses": 2,
+      "in_scripts": true,
+      "files": [
+        "examples/decisions/E2/01-on-stroke-area-with-area-helpers.decided.pta",
+        "examples/scripts/10-scatter-brush/scatter_trees.pta"
+      ]
+    },
+    {
+      "name": "event tick",
+      "kind": "event",
+      "uses": 1,
+      "in_scripts": false,
+      "files": [
+        "examples/decisions/T5/01-on-every.decided.pta"
+      ]
+    },
+    {
+      "name": "event touch",
+      "kind": "event",
+      "uses": 1,
+      "in_scripts": true,
+      "files": [
+        "examples/scripts/02-coin/coin.pta"
+      ]
+    },
+    {
+      "name": "event use",
+      "kind": "event",
+      "uses": 15,
+      "in_scripts": true,
+      "files": [
+        "examples/decisions/B1/01-block-name-one-script-per-block-type.decided.pta",
+        "examples/decisions/B3/01-needs-gives-the-cell-a-block-component.decided.pta",
+        "examples/decisions/D19/01-your-name-optional-type-filter.decided.pta",
+        "examples/decisions/D21/01-the-most-specific-one-runs.decided.pta",
+        "examples/decisions/D4/01-event-emit-on.decided.pta",
+        "examples/decisions/F12/01-type-aliases.decided.pta",
+        "examples/decisions/F6/01-entity-and-player-plus-with.decided.pta",
+        "examples/scripts/01-door/locked_door.pta",
+        "examples/scripts/06-crops/nightbloom.pta",
+        "examples/scripts/12-frost-staff/frost_staff.pta",
+        "examples/scripts/12-frost-staff/match.pta"
+      ]
+    },
+    {
+      "name": "after()",
+      "kind": "function",
+      "uses": 4,
+      "in_scripts": true,
+      "files": [
+        "examples/scripts/03-minigame/nowait.pta"
+      ]
+    },
+    {
+      "name": "clamp()",
+      "kind": "function",
+      "uses": 1,
+      "in_scripts": false,
+      "files": [
+        "examples/decisions/C12/01-a-list-of-the-same-thing-goes-bare.decided.pta"
+      ]
+    },
+    {
+      "name": "heal()",
+      "kind": "function",
+      "uses": 1,
+      "in_scripts": false,
+      "files": [
+        "examples/decisions/T5/01-on-every.decided.pta"
+      ]
+    },
+    {
+      "name": "make_noise()",
+      "kind": "function",
+      "uses": 2,
+      "in_scripts": true,
+      "files": [
+        "examples/decisions/P3/01-its-own-player-s-predicted-things-the-rest-in-se.decided.pta",
+        "examples/scripts/08-grapple/grapple.pta"
+      ]
+    },
+    {
+      "name": "play_animation()",
+      "kind": "function",
+      "uses": 1,
+      "in_scripts": true,
+      "files": [
+        "examples/scripts/07-creature-hook/magpie.pta"
+      ]
+    },
+    {
+      "name": "play_cue()",
+      "kind": "function",
+      "uses": 3,
+      "in_scripts": true,
+      "files": [
+        "examples/decisions/P3/01-its-own-player-s-predicted-things-the-rest-in-se.decided.pta",
+        "examples/scripts/08-grapple/grapple.pta",
+        "examples/scripts/09-freeze-spell/frost_nova.pta"
+      ]
+    },
+    {
+      "name": "play_sound()",
+      "kind": "function",
+      "uses": 8,
+      "in_scripts": true,
+      "files": [
+        "examples/decisions/C12/01-a-list-of-the-same-thing-goes-bare.decided.pta",
+        "examples/decisions/D16/01-first-argument-bare-the-rest-labelled.decided.pta",
+        "examples/decisions/D7/01-default-to-this-entity.decided.pta",
+        "examples/scripts/01-door/hinge.pta",
+        "examples/scripts/02-coin/coin.pta",
+        "examples/scripts/04-tower-defense/tower.pta",
+        "examples/scripts/12-frost-staff/frost_staff.pta",
+        "examples/scripts/12-frost-staff/match.pta"
+      ]
+    },
+    {
+      "name": "random_of()",
+      "kind": "function",
+      "uses": 1,
+      "in_scripts": false,
+      "files": [
+        "examples/decisions/C12/01-a-list-of-the-same-thing-goes-bare.decided.pta"
+      ]
+    },
+    {
+      "name": "random_offset()",
+      "kind": "function",
+      "uses": 2,
+      "in_scripts": true,
+      "files": [
+        "examples/decisions/B6/01-drafted-in-the-run-checked-at-the-call-applied-a.decided.pta",
+        "examples/scripts/06-crops/nightbloom.pta"
+      ]
+    },
+    {
+      "name": "random()",
+      "kind": "function",
+      "uses": 5,
+      "in_scripts": true,
+      "files": [
+        "examples/decisions/P7/01-deterministic-by-rule.decided.pta",
+        "examples/decisions/T4/01-1-20-includes-20.decided.pta",
+        "examples/scripts/06-crops/nightbloom.pta",
+        "examples/scripts/10-scatter-brush/scatter_trees.pta"
+      ]
+    },
+    {
+      "name": "round()",
+      "kind": "function",
+      "uses": 2,
+      "in_scripts": true,
+      "files": [
+        "examples/decisions/A9/01-conserved-amounts-the-engine-provides-experience.decided.pta",
+        "examples/scripts/05-auction-house/auction_house.pta"
+      ]
+    },
+    {
+      "name": "show_tour()",
+      "kind": "function",
+      "uses": 1,
+      "in_scripts": false,
+      "files": [
+        "examples/decisions/M3/01-the-caller-waits-too-start-runs-it-alongside.decided.pta"
+      ]
+    },
+    {
+      "name": "sin()",
+      "kind": "function",
+      "uses": 1,
+      "in_scripts": false,
+      "files": [
+        "examples/decisions/P7/01-deterministic-by-rule.decided.pta"
+      ]
+    },
+    {
+      "name": "sum()",
+      "kind": "function",
+      "uses": 1,
+      "in_scripts": false,
+      "files": [
+        "examples/decisions/C12/01-a-list-of-the-same-thing-goes-bare.decided.pta"
+      ]
+    },
+    {
+      "name": "Axis.yaw",
+      "kind": "member",
+      "uses": 1,
+      "in_scripts": true,
+      "files": [
+        "examples/scripts/01-door/hinge.pta"
+      ]
+    },
+    {
+      "name": "BlockPos.y",
+      "kind": "member",
+      "uses": 2,
+      "in_scripts": true,
+      "files": [
+        "examples/decisions/E3/01-fn-cell-at-now-block-compute-only.decided.pta",
+        "examples/scripts/10-scatter-brush/strata.pta"
+      ]
+    },
+    {
+      "name": "Brain.recall()",
+      "kind": "member",
+      "uses": 1,
+      "in_scripts": true,
+      "files": [
+        "examples/scripts/07-creature-hook/magpie.pta"
+      ]
+    },
+    {
+      "name": "Brain.remember()",
+      "kind": "member",
+      "uses": 1,
+      "in_scripts": true,
+      "files": [
+        "examples/scripts/07-creature-hook/magpie.pta"
+      ]
+    },
+    {
+      "name": "BrushArea.cells",
+      "kind": "member",
+      "uses": 1,
+      "in_scripts": false,
+      "files": [
+        "examples/decisions/E2/01-on-stroke-area-with-area-helpers.decided.pta"
+      ]
+    },
+    {
+      "name": "BrushArea.scatter()",
+      "kind": "member",
+      "uses": 2,
+      "in_scripts": true,
+      "files": [
+        "examples/decisions/E2/01-on-stroke-area-with-area-helpers.decided.pta",
+        "examples/scripts/10-scatter-brush/scatter_trees.pta"
+      ]
+    },
+    {
+      "name": "Carrier.drop_here()",
+      "kind": "member",
+      "uses": 1,
+      "in_scripts": true,
+      "files": [
+        "examples/scripts/07-creature-hook/magpie.pta"
+      ]
+    },
+    {
+      "name": "Carrier.take()",
+      "kind": "member",
+      "uses": 1,
+      "in_scripts": true,
+      "files": [
+        "examples/scripts/07-creature-hook/magpie.pta"
+      ]
+    },
+    {
+      "name": "Coins.merge()",
+      "kind": "member",
+      "uses": 1,
+      "in_scripts": true,
+      "files": [
+        "examples/scripts/02-coin/coin_purse.pta"
+      ]
+    },
+    {
+      "name": "Coins.split()",
+      "kind": "member",
+      "uses": 1,
+      "in_scripts": true,
+      "files": [
+        "examples/scripts/02-coin/coin_purse.pta"
+      ]
+    },
+    {
+      "name": "Container.position",
+      "kind": "member",
+      "uses": 1,
+      "in_scripts": true,
+      "files": [
+        "examples/scripts/07-creature-hook/magpie.pta"
+      ]
+    },
+    {
+      "name": "Container.put_or_drop()",
+      "kind": "member",
+      "uses": 1,
+      "in_scripts": true,
+      "files": [
+        "examples/scripts/07-creature-hook/magpie.pta"
+      ]
+    },
+    {
+      "name": "Container.put()",
+      "kind": "member",
+      "uses": 1,
+      "in_scripts": true,
+      "files": [
+        "examples/scripts/07-creature-hook/magpie.pta"
+      ]
+    },
+    {
+      "name": "Cooldown.ready_for()",
+      "kind": "member",
+      "uses": 5,
+      "in_scripts": true,
+      "files": [
+        "examples/decisions/F4/01-a-reusable-cooldown-component.decided.pta",
+        "examples/scripts/08-grapple/grapple.pta",
+        "examples/scripts/09-freeze-spell/frost_nova.pta",
+        "examples/scripts/12-frost-staff/frost_staff.pta",
+        "examples/scripts/12-frost-staff/match.pta"
+      ]
+    },
+    {
+      "name": "Cooldown.start_for()",
+      "kind": "member",
+      "uses": 5,
+      "in_scripts": true,
+      "files": [
+        "examples/decisions/F4/01-a-reusable-cooldown-component.decided.pta",
+        "examples/scripts/08-grapple/grapple.pta",
+        "examples/scripts/09-freeze-spell/frost_nova.pta",
+        "examples/scripts/12-frost-staff/frost_staff.pta",
+        "examples/scripts/12-frost-staff/match.pta"
+      ]
+    },
+    {
+      "name": "Draw.label()",
+      "kind": "member",
+      "uses": 1,
+      "in_scripts": true,
+      "files": [
+        "examples/scripts/10-scatter-brush/hinge_gizmo.pta"
+      ]
+    },
+    {
+      "name": "Draw.rope()",
+      "kind": "member",
+      "uses": 2,
+      "in_scripts": true,
+      "files": [
+        "examples/decisions/P6/01-client-components-every-machine-looks-only.decided.pta",
+        "examples/scripts/08-grapple/grapple_rope.pta"
+      ]
+    },
+    {
+      "name": "Ease.out",
+      "kind": "member",
+      "uses": 1,
+      "in_scripts": true,
+      "files": [
+        "examples/scripts/01-door/hinge.pta"
+      ]
+    },
+    {
+      "name": "Effects.apply()",
+      "kind": "member",
+      "uses": 6,
+      "in_scripts": true,
+      "files": [
+        "examples/decisions/F6/01-entity-and-player-plus-with.decided.pta",
+        "examples/decisions/M8/01-for-in-and-while.decided.pta",
+        "examples/scripts/12-frost-staff/frost_staff.pta",
+        "examples/scripts/12-frost-staff/match.pta"
+      ]
+    },
+    {
+      "name": "Element.stone",
+      "kind": "member",
+      "uses": 1,
+      "in_scripts": false,
+      "files": [
+        "examples/decisions/F13/01-if-and-where-on-match-arms.decided.pta"
+      ]
+    },
+    {
+      "name": "Entity.despawn()",
+      "kind": "member",
+      "uses": 4,
+      "in_scripts": true,
+      "files": [
+        "examples/decisions/C7/01-through-entity.decided.pta",
+        "examples/scripts/02-coin/coin.pta",
+        "examples/scripts/04-tower-defense/enemy.pta"
+      ]
+    },
+    {
+      "name": "Entity.look_at()",
+      "kind": "member",
+      "uses": 1,
+      "in_scripts": true,
+      "files": [
+        "examples/scripts/07-creature-hook/magpie.pta"
+      ]
+    },
+    {
+      "name": "Entity.model",
+      "kind": "member",
+      "uses": 3,
+      "in_scripts": true,
+      "files": [
+        "examples/decisions/C7/01-through-entity.decided.pta",
+        "examples/scripts/01-door/hinge.pta",
+        "examples/scripts/10-scatter-brush/hinge_gizmo.pta"
+      ]
+    },
+    {
+      "name": "Entity.motion",
+      "kind": "member",
+      "uses": 8,
+      "in_scripts": true,
+      "files": [
+        "examples/decisions/P3/01-its-own-player-s-predicted-things-the-rest-in-se.decided.pta",
+        "examples/decisions/P4/01-engine-motions-with-settings-from-the-script.decided.pta",
+        "examples/scripts/08-grapple/grapple.pta"
+      ]
+    },
+    {
+      "name": "Entity.movement",
+      "kind": "member",
+      "uses": 1,
+      "in_scripts": false,
+      "files": [
+        "examples/decisions/P4/01-engine-motions-with-settings-from-the-script.decided.pta"
+      ]
+    },
+    {
+      "name": "Entity.nearby()",
+      "kind": "member",
+      "uses": 3,
+      "in_scripts": true,
+      "files": [
+        "examples/decisions/T1/01-ask-by-component-the-engine-keeps-an-index.decided.pta",
+        "examples/decisions/T8/01-yes-needs-come-along.decided.pta",
+        "examples/scripts/04-tower-defense/tower.pta"
+      ]
+    },
+    {
+      "name": "Entity.owner",
+      "kind": "member",
+      "uses": 1,
+      "in_scripts": true,
+      "files": [
+        "examples/scripts/04-tower-defense/enemy.pta"
+      ]
+    },
+    {
+      "name": "Entity.position",
+      "kind": "member",
+      "uses": 3,
+      "in_scripts": true,
+      "files": [
+        "examples/decisions/C7/01-through-entity.decided.pta",
+        "examples/scripts/09-freeze-spell/frost_nova.pta"
+      ]
+    },
+    {
+      "name": "Entity.socket()",
+      "kind": "member",
+      "uses": 1,
+      "in_scripts": true,
+      "files": [
+        "examples/scripts/08-grapple/grapple_rope.pta"
+      ]
+    },
+    {
+      "name": "Handles.arc()",
+      "kind": "member",
+      "uses": 2,
+      "in_scripts": true,
+      "files": [
+        "examples/decisions/E5/01-gizmo-for-component-handles-bound-to-settings.decided.pta",
+        "examples/scripts/10-scatter-brush/hinge_gizmo.pta"
+      ]
+    },
+    {
+      "name": "Health.current",
+      "kind": "member",
+      "uses": 1,
+      "in_scripts": false,
+      "files": [
+        "examples/decisions/T8/01-yes-needs-come-along.decided.pta"
+      ]
+    },
+    {
+      "name": "Inventory.drop_all()",
+      "kind": "member",
+      "uses": 1,
+      "in_scripts": false,
+      "files": [
+        "examples/decisions/B3/01-needs-gives-the-cell-a-block-component.decided.pta"
+      ]
+    },
+    {
+      "name": "ItemDrop.dropped_by",
+      "kind": "member",
+      "uses": 1,
+      "in_scripts": true,
+      "files": [
+        "examples/scripts/07-creature-hook/magpie.pta"
+      ]
+    },
+    {
+      "name": "ItemStack.mint()",
+      "kind": "member",
+      "uses": 2,
+      "in_scripts": true,
+      "files": [
+        "examples/decisions/B7/01-mint-with-a-fixed-reason-loot-roll-receive.decided.pta",
+        "examples/scripts/06-crops/nightbloom.pta"
+      ]
+    },
+    {
+      "name": "Loot.roll()",
+      "kind": "member",
+      "uses": 1,
+      "in_scripts": false,
+      "files": [
+        "examples/decisions/B7/01-mint-with-a-fixed-reason-loot-roll-receive.decided.pta"
+      ]
+    },
+    {
+      "name": "Mail.send_coins()",
+      "kind": "member",
+      "uses": 1,
+      "in_scripts": true,
+      "files": [
+        "examples/scripts/05-auction-house/auction_house.pta"
+      ]
+    },
+    {
+      "name": "Mail.send_item()",
+      "kind": "member",
+      "uses": 1,
+      "in_scripts": true,
+      "files": [
+        "examples/scripts/05-auction-house/auction_house.pta"
+      ]
+    },
+    {
+      "name": "Marker.position",
+      "kind": "member",
+      "uses": 1,
+      "in_scripts": true,
+      "files": [
+        "examples/scripts/04-tower-defense/waves.pta"
+      ]
+    },
+    {
+      "name": "PathFollower.progress",
+      "kind": "member",
+      "uses": 1,
+      "in_scripts": false,
+      "files": [
+        "examples/decisions/T8/01-yes-needs-come-along.decided.pta"
+      ]
+    },
+    {
+      "name": "Player.inventory",
+      "kind": "member",
+      "uses": 6,
+      "in_scripts": true,
+      "files": [
+        "examples/decisions/Q3/01-one-realm-happened-stream-tasks-only-count.decided.pta",
+        "examples/scripts/01-door/locked_door.pta",
+        "examples/scripts/05-auction-house/auction_house.pta",
+        "examples/scripts/11-questbook/tasks.pta"
+      ]
+    },
+    {
+      "name": "Player.open_screen()",
+      "kind": "member",
+      "uses": 1,
+      "in_scripts": false,
+      "files": [
+        "examples/decisions/B3/01-needs-gives-the-cell-a-block-component.decided.pta"
+      ]
+    },
+    {
+      "name": "Player.receive()",
+      "kind": "member",
+      "uses": 1,
+      "in_scripts": true,
+      "files": [
+        "examples/scripts/06-crops/nightbloom.pta"
+      ]
+    },
+    {
+      "name": "Player.tell()",
+      "kind": "member",
+      "uses": 15,
+      "in_scripts": true,
+      "files": [
+        "examples/decisions/M3/01-the-caller-waits-too-start-runs-it-alongside.decided.pta",
+        "examples/scripts/01-door/locked_door.pta",
+        "examples/scripts/03-minigame/king_of_the_hill.pta",
+        "examples/scripts/05-auction-house/auction_house.pta",
+        "examples/scripts/12-frost-staff/frost_staff.pta",
+        "examples/scripts/12-frost-staff/match.pta"
+      ]
+    },
+    {
+      "name": "Quest.rewards",
+      "kind": "member",
+      "uses": 2,
+      "in_scripts": true,
+      "files": [
+        "examples/decisions/Q5/01-each-member-claims-their-own-whenever-they-re-on.decided.pta",
+        "examples/scripts/11-questbook/questbook.pta"
+      ]
+    },
+    {
+      "name": "Realm.report()",
+      "kind": "member",
+      "uses": 1,
+      "in_scripts": false,
+      "files": [
+        "examples/decisions/Q3/01-one-realm-happened-stream-tasks-only-count.decided.pta"
+      ]
+    },
+    {
+      "name": "Scoreboard.award()",
+      "kind": "member",
+      "uses": 1,
+      "in_scripts": true,
+      "files": [
+        "examples/scripts/03-minigame/king_of_the_hill.pta"
+      ]
+    },
+    {
+      "name": "Scoreboard.of()",
+      "kind": "member",
+      "uses": 1,
+      "in_scripts": true,
+      "files": [
+        "examples/scripts/03-minigame/king_of_the_hill.pta"
+      ]
+    },
+    {
+      "name": "Stats.element",
+      "kind": "member",
+      "uses": 1,
+      "in_scripts": false,
+      "files": [
+        "examples/decisions/F13/01-if-and-where-on-match-arms.decided.pta"
+      ]
+    },
+    {
+      "name": "Stroke.get()",
+      "kind": "member",
+      "uses": 1,
+      "in_scripts": false,
+      "files": [
+        "examples/decisions/E4/01-edit-the-stroke-s-own-changes-one-undo-step.decided.pta"
+      ]
+    },
+    {
+      "name": "Stroke.place()",
+      "kind": "member",
+      "uses": 2,
+      "in_scripts": true,
+      "files": [
+        "examples/decisions/E4/01-edit-the-stroke-s-own-changes-one-undo-step.decided.pta",
+        "examples/scripts/10-scatter-brush/scatter_trees.pta"
+      ]
+    },
+    {
+      "name": "Stroke.set()",
+      "kind": "member",
+      "uses": 1,
+      "in_scripts": false,
+      "files": [
+        "examples/decisions/E4/01-edit-the-stroke-s-own-changes-one-undo-step.decided.pta"
+      ]
+    },
+    {
+      "name": "Task.cancel()",
+      "kind": "member",
+      "uses": 1,
+      "in_scripts": true,
+      "files": [
+        "examples/scripts/03-minigame/king_of_the_hill.pta"
+      ]
+    },
+    {
+      "name": "World.all()",
+      "kind": "member",
+      "uses": 5,
+      "in_scripts": true,
+      "files": [
+        "examples/decisions/T1/01-ask-by-component-the-engine-keeps-an-index.decided.pta",
+        "examples/decisions/X1/01-bare-names-from-your-mod-and-its-dependencies-qu.decided.pta",
+        "examples/decisions/X3/01-trait-offered-with-name-used-like-a-component.decided.pta",
+        "examples/scripts/04-tower-defense/waves.pta",
+        "examples/scripts/09-freeze-spell/frost_nova.pta"
+      ]
+    },
+    {
+      "name": "World.block_at()",
+      "kind": "member",
+      "uses": 3,
+      "in_scripts": true,
+      "files": [
+        "examples/decisions/B6/01-drafted-in-the-run-checked-at-the-call-applied-a.decided.pta",
+        "examples/decisions/E4/01-edit-the-stroke-s-own-changes-one-undo-step.decided.pta",
+        "examples/scripts/06-crops/nightbloom.pta"
+      ]
+    },
+    {
+      "name": "World.break_block()",
+      "kind": "member",
+      "uses": 1,
+      "in_scripts": false,
+      "files": [
+        "examples/decisions/B6/01-drafted-in-the-run-checked-at-the-call-applied-a.decided.pta"
+      ]
+    },
+    {
+      "name": "World.can_edit()",
+      "kind": "member",
+      "uses": 1,
+      "in_scripts": false,
+      "files": [
+        "examples/decisions/B6/01-drafted-in-the-run-checked-at-the-call-applied-a.decided.pta"
+      ]
+    },
+    {
+      "name": "World.clock",
+      "kind": "member",
+      "uses": 4,
+      "in_scripts": true,
+      "files": [
+        "examples/decisions/A8/01-now-is-real-time-hours-and-days-are-units.decided.pta",
+        "examples/decisions/D10/02-game-time-as-an-api-not-a-unit.decided.pta",
+        "examples/scripts/06-crops/nightbloom.pta"
+      ]
+    },
+    {
+      "name": "World.fill()",
+      "kind": "member",
+      "uses": 1,
+      "in_scripts": false,
+      "files": [
+        "examples/decisions/B6/01-drafted-in-the-run-checked-at-the-call-applied-a.decided.pta"
+      ]
+    },
+    {
+      "name": "World.is_empty()",
+      "kind": "member",
+      "uses": 2,
+      "in_scripts": true,
+      "files": [
+        "examples/decisions/B6/01-drafted-in-the-run-checked-at-the-call-applied-a.decided.pta",
+        "examples/scripts/06-crops/nightbloom.pta"
+      ]
+    },
+    {
+      "name": "World.players",
+      "kind": "member",
+      "uses": 4,
+      "in_scripts": true,
+      "files": [
+        "examples/decisions/M8/01-for-in-and-while.decided.pta",
+        "examples/scripts/03-minigame/king_of_the_hill.pta"
+      ]
+    },
+    {
+      "name": "World.set_block()",
+      "kind": "member",
+      "uses": 2,
+      "in_scripts": true,
+      "files": [
+        "examples/decisions/B6/01-drafted-in-the-run-checked-at-the-call-applied-a.decided.pta",
+        "examples/scripts/06-crops/nightbloom.pta"
+      ]
+    },
+    {
+      "name": "World.spawn()",
+      "kind": "member",
+      "uses": 2,
+      "in_scripts": true,
+      "files": [
+        "examples/decisions/M1/01-on-the-world-pointing-at-the-hill.decided.pta",
+        "examples/scripts/04-tower-defense/waves.pta"
+      ]
+    },
+    {
+      "name": "World.surface_at()",
+      "kind": "member",
+      "uses": 1,
+      "in_scripts": true,
+      "files": [
+        "examples/scripts/10-scatter-brush/scatter_trees.pta"
+      ]
+    },
+    {
+      "name": "World.tell()",
+      "kind": "member",
+      "uses": 18,
+      "in_scripts": true,
+      "files": [
+        "examples/decisions/M2/01-wait-pauses-this-code-the-rest-keeps-going.decided.pta",
+        "examples/decisions/M5/01-name-once-the-type-is-known.decided.pta",
+        "examples/decisions/M7/01-tell-on-whoever-should-hear-it.decided.pta",
+        "examples/scripts/03-minigame/king_of_the_hill.pta",
+        "examples/scripts/03-minigame/nowait.pta",
+        "examples/scripts/04-tower-defense/waves.pta"
+      ]
+    },
+    {
+      "name": "World.trace()",
+      "kind": "member",
+      "uses": 1,
+      "in_scripts": false,
+      "files": [
+        "examples/decisions/P5/01-entity-aim-trace-rewound-on-the-server-the-serve.decided.pta"
+      ]
+    },
+    {
+      "name": "Zone.only_team()",
+      "kind": "member",
+      "uses": 1,
+      "in_scripts": true,
+      "files": [
+        "examples/scripts/03-minigame/king_of_the_hill.pta"
+      ]
+    },
+    {
+      "name": "Activity",
+      "kind": "type",
+      "uses": 2,
+      "in_scripts": false,
+      "files": [
+        "examples/decisions/H6/01-memories-in-styles-for-moods-activity-readable.decided.pta"
+      ]
+    },
+    {
+      "name": "Archetype",
+      "kind": "type",
+      "uses": 1,
+      "in_scripts": true,
+      "files": [
+        "examples/scripts/11-questbook/tasks.pta"
+      ]
+    },
+    {
+      "name": "Axis",
+      "kind": "type",
+      "uses": 1,
+      "in_scripts": true,
+      "files": [
+        "examples/scripts/01-door/hinge.pta"
+      ]
+    },
+    {
+      "name": "Belt",
+      "kind": "type",
+      "uses": 1,
+      "in_scripts": false,
+      "files": [
+        "examples/decisions/X1/01-bare-names-from-your-mod-and-its-dependencies-qu.decided.pta"
+      ]
+    },
+    {
+      "name": "Block",
+      "kind": "type",
+      "uses": 7,
+      "in_scripts": true,
+      "files": [
+        "examples/decisions/E3/01-fn-cell-at-now-block-compute-only.decided.pta",
+        "examples/decisions/E6/01-settings-are-the-options-range-types-make-slider.decided.pta",
+        "examples/scripts/10-scatter-brush/strata.pta"
+      ]
+    },
+    {
+      "name": "BlockPos",
+      "kind": "type",
+      "uses": 3,
+      "in_scripts": true,
+      "files": [
+        "examples/decisions/E3/01-fn-cell-at-now-block-compute-only.decided.pta",
+        "examples/scripts/10-scatter-brush/strata.pta"
+      ]
+    },
+    {
+      "name": "Blueprint",
+      "kind": "type",
+      "uses": 1,
+      "in_scripts": true,
+      "files": [
+        "examples/scripts/10-scatter-brush/scatter_trees.pta"
+      ]
+    },
+    {
+      "name": "Brain",
+      "kind": "type",
+      "uses": 2,
+      "in_scripts": true,
+      "files": [
+        "examples/decisions/F12/01-type-aliases.decided.pta",
+        "examples/scripts/07-creature-hook/magpie.pta"
+      ]
+    },
+    {
+      "name": "BrushArea",
+      "kind": "type",
+      "uses": 2,
+      "in_scripts": true,
+      "files": [
+        "examples/decisions/E2/01-on-stroke-area-with-area-helpers.decided.pta",
+        "examples/scripts/10-scatter-brush/scatter_trees.pta"
+      ]
+    },
+    {
+      "name": "Burnable",
+      "kind": "type",
+      "uses": 1,
+      "in_scripts": false,
+      "files": [
+        "examples/decisions/X3/01-trait-offered-with-name-used-like-a-component.decided.pta"
+      ]
+    },
+    {
+      "name": "Button",
+      "kind": "type",
+      "uses": 2,
+      "in_scripts": true,
+      "files": [
+        "examples/decisions/T7/01-on-name-event-for-needs-and-settings.decided.pta",
+        "examples/scripts/04-tower-defense/waves.pta"
+      ]
+    },
+    {
+      "name": "Carrier",
+      "kind": "type",
+      "uses": 1,
+      "in_scripts": true,
+      "files": [
+        "examples/scripts/07-creature-hook/magpie.pta"
+      ]
+    },
+    {
+      "name": "Check",
+      "kind": "type",
+      "uses": 1,
+      "in_scripts": false,
+      "files": [
+        "examples/decisions/Q1/01-chapters-are-data-task-and-reward-kinds-are-code.decided.pta"
+      ]
+    },
+    {
+      "name": "Container",
+      "kind": "type",
+      "uses": 1,
+      "in_scripts": true,
+      "files": [
+        "examples/scripts/07-creature-hook/magpie.pta"
+      ]
+    },
+    {
+      "name": "Cooldown",
+      "kind": "type",
+      "uses": 6,
+      "in_scripts": true,
+      "files": [
+        "examples/decisions/F4/01-a-reusable-cooldown-component.decided.pta",
+        "examples/decisions/X1/01-bare-names-from-your-mod-and-its-dependencies-qu.decided.pta",
+        "examples/scripts/08-grapple/grapple.pta",
+        "examples/scripts/09-freeze-spell/frost_nova.pta",
+        "examples/scripts/12-frost-staff/frost_staff.pta",
+        "examples/scripts/12-frost-staff/match.pta"
+      ]
+    },
+    {
+      "name": "Ease",
+      "kind": "type",
+      "uses": 1,
+      "in_scripts": true,
+      "files": [
+        "examples/scripts/01-door/hinge.pta"
+      ]
+    },
+    {
+      "name": "Effects",
+      "kind": "type",
+      "uses": 8,
+      "in_scripts": true,
+      "files": [
+        "examples/decisions/F1/01-if-let.decided.pta",
+        "examples/decisions/F16/01-inline-up-to-three-then-name-it.decided.pta",
+        "examples/decisions/F2/01-match-on-a-name-arms-narrow-it.decided.pta",
+        "examples/decisions/F6/01-entity-and-player-plus-with.decided.pta",
+        "examples/decisions/M8/01-for-in-and-while.decided.pta",
+        "examples/scripts/12-frost-staff/frost_staff.pta",
+        "examples/scripts/12-frost-staff/match.pta"
+      ]
+    },
+    {
+      "name": "Element",
+      "kind": "type",
+      "uses": 1,
+      "in_scripts": false,
+      "files": [
+        "examples/decisions/F13/01-if-and-where-on-match-arms.decided.pta"
+      ]
+    },
+    {
+      "name": "Entity",
+      "kind": "type",
+      "uses": 13,
+      "in_scripts": true,
+      "files": [
+        "examples/decisions/F1/01-if-let.decided.pta",
+        "examples/decisions/F12/01-type-aliases.decided.pta",
+        "examples/decisions/F16/01-inline-up-to-three-then-name-it.decided.pta",
+        "examples/decisions/F2/01-match-on-a-name-arms-narrow-it.decided.pta",
+        "examples/decisions/F6/01-entity-and-player-plus-with.decided.pta",
+        "examples/decisions/F7/01-type.decided.pta",
+        "examples/decisions/H4/01-a-function-that-can-wait-returning-outcome.decided.pta",
+        "examples/decisions/M8/01-for-in-and-while.decided.pta",
+        "examples/decisions/T7/01-on-name-event-for-needs-and-settings.decided.pta",
+        "examples/scripts/04-tower-defense/enemy.pta",
+        "examples/scripts/12-frost-staff/frost_staff.pta",
+        "examples/scripts/12-frost-staff/match.pta"
+      ]
+    },
+    {
+      "name": "Event",
+      "kind": "type",
+      "uses": 1,
+      "in_scripts": false,
+      "files": [
+        "examples/decisions/H2/01-script-name-checked-both-ways.decided.pta"
+      ]
+    },
+    {
+      "name": "Every",
+      "kind": "type",
+      "uses": 1,
+      "in_scripts": false,
+      "files": [
+        "examples/decisions/Q6/01-requires-in-data-checked-at-load-drawn-on-the-ma.decided.pta"
+      ]
+    },
+    {
+      "name": "Guild",
+      "kind": "type",
+      "uses": 1,
+      "in_scripts": false,
+      "files": [
+        "examples/decisions/M6/01-one-built-in-team-kinds-are-components.decided.pta"
+      ]
+    },
+    {
+      "name": "Happened",
+      "kind": "type",
+      "uses": 6,
+      "in_scripts": true,
+      "files": [
+        "examples/decisions/Q3/01-one-realm-happened-stream-tasks-only-count.decided.pta",
+        "examples/scripts/11-questbook/questbook.pta",
+        "examples/scripts/11-questbook/tasks.pta"
+      ]
+    },
+    {
+      "name": "Health",
+      "kind": "type",
+      "uses": 4,
+      "in_scripts": true,
+      "files": [
+        "examples/decisions/F16/01-inline-up-to-three-then-name-it.decided.pta",
+        "examples/decisions/T7/01-on-name-event-for-needs-and-settings.decided.pta",
+        "examples/scripts/04-tower-defense/enemy.pta"
+      ]
+    },
+    {
+      "name": "Holder",
+      "kind": "type",
+      "uses": 1,
+      "in_scripts": true,
+      "files": [
+        "examples/scripts/11-questbook/questbook.pta"
+      ]
+    },
+    {
+      "name": "Int",
+      "kind": "type",
+      "uses": 1,
+      "in_scripts": false,
+      "files": [
+        "examples/decisions/B2/01-declared-in-the-definition-used-as-block-stage.decided.pta"
+      ]
+    },
+    {
+      "name": "Inventory",
+      "kind": "type",
+      "uses": 1,
+      "in_scripts": false,
+      "files": [
+        "examples/decisions/B3/01-needs-gives-the-cell-a-block-component.decided.pta"
+      ]
+    },
+    {
+      "name": "Item",
+      "kind": "type",
+      "uses": 9,
+      "in_scripts": true,
+      "files": [
+        "examples/decisions/A1/01-value-fails-error.decided.pta",
+        "examples/decisions/A3/01-yes-made-like-a-function-call.decided.pta",
+        "examples/decisions/Q2/01-data-files-build-pub-structs-checked-against-the.decided.pta",
+        "examples/scripts/05-auction-house/auction_house.pta",
+        "examples/scripts/07-creature-hook/magpie.pta",
+        "examples/scripts/11-questbook/tasks.pta"
+      ]
+    },
+    {
+      "name": "ItemDrop",
+      "kind": "type",
+      "uses": 2,
+      "in_scripts": true,
+      "files": [
+        "examples/decisions/H3/01-compute-only-plain-number-out.decided.pta",
+        "examples/scripts/07-creature-hook/magpie.pta"
+      ]
+    },
+    {
+      "name": "ItemStack",
+      "kind": "type",
+      "uses": 5,
+      "in_scripts": true,
+      "files": [
+        "examples/decisions/A4/01-struct-built-with-labels.decided.pta",
+        "examples/decisions/B7/01-mint-with-a-fixed-reason-loot-roll-receive.decided.pta",
+        "examples/scripts/05-auction-house/auction_house.pta",
+        "examples/scripts/06-crops/nightbloom.pta",
+        "examples/scripts/07-creature-hook/magpie.pta"
+      ]
+    },
+    {
+      "name": "Loot",
+      "kind": "type",
+      "uses": 1,
+      "in_scripts": false,
+      "files": [
+        "examples/decisions/B7/01-mint-with-a-fixed-reason-loot-roll-receive.decided.pta"
+      ]
+    },
+    {
+      "name": "Marker",
+      "kind": "type",
+      "uses": 1,
+      "in_scripts": true,
+      "files": [
+        "examples/scripts/04-tower-defense/waves.pta"
+      ]
+    },
+    {
+      "name": "Moment",
+      "kind": "type",
+      "uses": 2,
+      "in_scripts": true,
+      "files": [
+        "examples/decisions/A4/01-struct-built-with-labels.decided.pta",
+        "examples/scripts/05-auction-house/auction_house.pta"
+      ]
+    },
+    {
+      "name": "MotionEnd",
+      "kind": "type",
+      "uses": 1,
+      "in_scripts": false,
+      "files": [
+        "examples/decisions/P4/01-engine-motions-with-settings-from-the-script.decided.pta"
+      ]
+    },
+    {
+      "name": "MoveTo",
+      "kind": "type",
+      "uses": 1,
+      "in_scripts": false,
+      "files": [
+        "examples/decisions/H2/01-script-name-checked-both-ways.decided.pta"
+      ]
+    },
+    {
+      "name": "NotEnough",
+      "kind": "type",
+      "uses": 1,
+      "in_scripts": true,
+      "files": [
+        "examples/scripts/02-coin/coin_purse.pta"
+      ]
+    },
+    {
+      "name": "Outcome",
+      "kind": "type",
+      "uses": 4,
+      "in_scripts": true,
+      "files": [
+        "examples/decisions/H4/01-a-function-that-can-wait-returning-outcome.decided.pta",
+        "examples/decisions/H5/01-defer.decided.pta",
+        "examples/scripts/07-creature-hook/magpie.pta"
+      ]
+    },
+    {
+      "name": "Party",
+      "kind": "type",
+      "uses": 5,
+      "in_scripts": true,
+      "files": [
+        "examples/decisions/F12/01-type-aliases.decided.pta",
+        "examples/decisions/M6/01-one-built-in-team-kinds-are-components.decided.pta",
+        "examples/decisions/Q4/01-on-a-holder-a-player-or-a-team-of-one-kind.decided.pta",
+        "examples/scripts/11-questbook/questbook.pta"
+      ]
+    },
+    {
+      "name": "Path",
+      "kind": "type",
+      "uses": 1,
+      "in_scripts": true,
+      "files": [
+        "examples/scripts/04-tower-defense/waves.pta"
+      ]
+    },
+    {
+      "name": "PathFollower",
+      "kind": "type",
+      "uses": 1,
+      "in_scripts": true,
+      "files": [
+        "examples/scripts/04-tower-defense/enemy.pta"
+      ]
+    },
+    {
+      "name": "Physics",
+      "kind": "type",
+      "uses": 1,
+      "in_scripts": false,
+      "files": [
+        "examples/decisions/F16/01-inline-up-to-three-then-name-it.decided.pta"
+      ]
+    },
+    {
+      "name": "Player",
+      "kind": "type",
+      "uses": 39,
+      "in_scripts": true,
+      "files": [
+        "examples/decisions/A1/01-value-fails-error.decided.pta",
+        "examples/decisions/A4/01-struct-built-with-labels.decided.pta",
+        "examples/decisions/A7/01-on-request-with-the-player-filled-in.decided.pta",
+        "examples/decisions/B1/01-block-name-one-script-per-block-type.decided.pta",
+        "examples/decisions/B3/01-needs-gives-the-cell-a-block-component.decided.pta",
+        "examples/decisions/D19/01-your-name-optional-type-filter.decided.pta",
+        "examples/decisions/D21/01-the-most-specific-one-runs.decided.pta",
+        "examples/decisions/F12/01-type-aliases.decided.pta",
+        "examples/decisions/F15/01-aligned-arrows-one-shape-per-match.decided.pta",
+        "examples/decisions/F2/01-match-on-a-name-arms-narrow-it.decided.pta",
+        "examples/decisions/F6/01-entity-and-player-plus-with.decided.pta",
+        "examples/decisions/F7/01-type.decided.pta",
+        "examples/decisions/F8/01-none.decided.pta",
+        "examples/decisions/M3/01-the-caller-waits-too-start-runs-it-alongside.decided.pta",
+        "examples/decisions/Q3/01-one-realm-happened-stream-tasks-only-count.decided.pta",
+        "examples/decisions/Q5/01-each-member-claims-their-own-whenever-they-re-on.decided.pta",
+        "examples/decisions/T3/01-t-and-an-empty-list-says-its-type.decided.pta",
+        "examples/decisions/T7/01-on-name-event-for-needs-and-settings.decided.pta",
+        "examples/scripts/01-door/locked_door.pta",
+        "examples/scripts/02-coin/coin.pta",
+        "examples/scripts/03-minigame/king_of_the_hill.pta",
+        "examples/scripts/05-auction-house/auction_house.pta",
+        "examples/scripts/06-crops/nightbloom.pta",
+        "examples/scripts/07-creature-hook/magpie.pta",
+        "examples/scripts/11-questbook/questbook.pta",
+        "examples/scripts/11-questbook/tasks.pta",
+        "examples/scripts/12-frost-staff/frost_staff.pta",
+        "examples/scripts/12-frost-staff/match.pta"
+      ]
+    },
+    {
+      "name": "Prefab",
+      "kind": "type",
+      "uses": 2,
+      "in_scripts": true,
+      "files": [
+        "examples/scripts/04-tower-defense/waves.pta"
+      ]
+    },
+    {
+      "name": "Quest",
+      "kind": "type",
+      "uses": 2,
+      "in_scripts": true,
+      "files": [
+        "examples/decisions/Q5/01-each-member-claims-their-own-whenever-they-re-on.decided.pta",
+        "examples/scripts/11-questbook/questbook.pta"
+      ]
+    },
+    {
+      "name": "Scoreboard",
+      "kind": "type",
+      "uses": 1,
+      "in_scripts": true,
+      "files": [
+        "examples/scripts/03-minigame/king_of_the_hill.pta"
+      ]
+    },
+    {
+      "name": "Script",
+      "kind": "type",
+      "uses": 7,
+      "in_scripts": false,
+      "files": [
+        "examples/decisions/H2/01-script-name-checked-both-ways.decided.pta",
+        "examples/decisions/Q1/01-chapters-are-data-task-and-reward-kinds-are-code.decided.pta"
+      ]
+    },
+    {
+      "name": "Side",
+      "kind": "type",
+      "uses": 1,
+      "in_scripts": true,
+      "files": [
+        "examples/scripts/03-minigame/king_of_the_hill.pta"
+      ]
+    },
+    {
+      "name": "Sides",
+      "kind": "type",
+      "uses": 1,
+      "in_scripts": true,
+      "files": [
+        "examples/scripts/03-minigame/king_of_the_hill.pta"
+      ]
+    },
+    {
+      "name": "Sound",
+      "kind": "type",
+      "uses": 1,
+      "in_scripts": false,
+      "files": [
+        "examples/decisions/F7/01-type.decided.pta"
+      ]
+    },
+    {
+      "name": "Stats",
+      "kind": "type",
+      "uses": 1,
+      "in_scripts": false,
+      "files": [
+        "examples/decisions/F12/01-type-aliases.decided.pta"
+      ]
+    },
+    {
+      "name": "Stone",
+      "kind": "type",
+      "uses": 1,
+      "in_scripts": false,
+      "files": [
+        "examples/decisions/F12/01-type-aliases.decided.pta"
+      ]
+    },
+    {
+      "name": "Task",
+      "kind": "type",
+      "uses": 1,
+      "in_scripts": true,
+      "files": [
+        "examples/scripts/03-minigame/king_of_the_hill.pta"
+      ]
+    },
+    {
+      "name": "TeamKind",
+      "kind": "type",
+      "uses": 2,
+      "in_scripts": true,
+      "files": [
+        "examples/decisions/Q4/01-on-a-holder-a-player-or-a-team-of-one-kind.decided.pta",
+        "examples/scripts/11-questbook/questbook.pta"
+      ]
+    },
+    {
+      "name": "Temperature",
+      "kind": "type",
+      "uses": 1,
+      "in_scripts": false,
+      "files": [
+        "examples/decisions/F16/01-inline-up-to-three-then-name-it.decided.pta"
+      ]
+    },
+    {
+      "name": "Vec3",
+      "kind": "type",
+      "uses": 1,
+      "in_scripts": true,
+      "files": [
+        "examples/scripts/08-grapple/grapple.pta"
+      ]
+    },
+    {
+      "name": "WhenOpen",
+      "kind": "type",
+      "uses": 1,
+      "in_scripts": false,
+      "files": [
+        "examples/decisions/Q6/01-requires-in-data-checked-at-load-drawn-on-the-ma.decided.pta"
+      ]
+    },
+    {
+      "name": "Zone",
+      "kind": "type",
+      "uses": 3,
+      "in_scripts": true,
+      "files": [
+        "examples/decisions/M1/01-on-the-world-pointing-at-the-hill.decided.pta",
+        "examples/scripts/03-minigame/king_of_the_hill.pta"
+      ]
+    }
+  ]
+}

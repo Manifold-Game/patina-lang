@@ -8,7 +8,8 @@ could host it.
 
 > **Status: design.** No compiler exists yet; a draft parser (`crates/patina-syntax`) checks
 > the grammar against the design, and `cargo run -p patina-corpus` writes the
-> [gap report](docs/gap-report.md). The language was designed one example
+> [gap report](docs/gap-report.md). [The host API inventory](docs/host-api.md) lists what
+> the design needs from Manifold and what the engine already has. The language was designed one example
 > script at a time: [decisions](docs/decisions.md) records what is settled,
 > [the grammar](docs/grammar.md) is a first draft of the syntax, the
 > [example corpus](examples/README.md) holds every script and expected error from the
