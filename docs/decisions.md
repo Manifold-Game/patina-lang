@@ -660,7 +660,10 @@ not listed here is still open.
   no upgrade falls back to its starting value, with a warning before publishing [O5].
 - The compiler bumps the engine's persist version when a saved shape changes. Newer saves
   opened by an older release stay offline, unchanged. Before publishing, the studio shows
-  what the release does to saved state. Block properties follow the same rules [O5].
+  what the release does to saved state. Block properties follow the same rules, with one
+  exception: a block property whose range narrows clamps (age 9 under `0..7` becomes 7)
+  rather than resetting; components reset as above [O5; the clamp exception agreed with
+  the save-migrations engine spec, 2026-11-08].
 
 ## Items
 
