@@ -284,6 +284,14 @@ staff decisions have no ID). Anything not listed here is still open.
 - Per-tick work for hundreds of entities belongs in engine-backed components (PathFollower).
   `on tick` stays available, and the studio shows its cost.
 
+## Blocks
+
+- `block Name { }` declares behaviour for a type of block. One script serves every block
+  of that type and costs nothing until something happens to one. Inside it, `block` is the
+  block this run is about (`block.position`), as `entity` is in components. Settings
+  belong to the type. Looks, light, sounds and drops stay data in the block's definition.
+  Blocks are not entities [B1].
+
 ## Gameplay patterns
 
 - Cooldowns use the base `Cooldown` component: `per` (player, item or everyone),
