@@ -53,6 +53,10 @@ staff decisions have no ID). Anything not listed here is still open.
   labels are dimmed.
 - Calls default sensibly (`play_sound` plays from the entity).
 - Early exit is `if … { return }`. There is no `guard`.
+- The two arrows have one meaning each. `->` points at a type: `fn spend(amount: int) -> bool`.
+  `=>` points at a value and reads as "gives": match arms, closures
+  (`foe => foe.PathFollower.progress`, with the parameter type taken from the list) and
+  one-line functions (`pub fn progress() -> float => mover.progress`) [T2].
 
 ## Types and values
 
