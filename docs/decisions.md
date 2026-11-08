@@ -125,6 +125,18 @@ staff decisions have no ID). Anything not listed here is still open.
   the old version. A release that changes where a function waits cancels that task and
   runs `on load` [M4].
 
+## Lists
+
+- A list's type and value both use square brackets: `[Player]`, `[5, 8, 12]`. An empty list
+  is the one place you write the type: `var queue: [Player] = []` [T3].
+- Anything that might not be there gives a `?` rather than crashing: `first`, `last`,
+  `queue[2]`, `max_by`.
+- Lists are values. Copying a list copies it (cheaply, copy-on-write), so two names never
+  share one list, and a synced list is sent as its value.
+- A despawned entity drops out of any list that holds it. A `let` list is an inspector
+  setting.
+- The list functions take closures: `filter`, `sort_by`, `max_by`, `min_by`, `any`.
+
 ## Loops
 
 - There are two loops: `for … in` and `while`, plus `break` and `continue`. There is no
