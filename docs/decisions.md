@@ -115,6 +115,17 @@ staff decisions have no ID). Anything not listed here is still open.
   the old version. A release that changes where a function waits cancels that task and
   runs `on load` [M4].
 
+## Loops
+
+- There are two loops: `for … in` and `while`, plus `break` and `continue`. There is no
+  `loop`, no C-style `for` and no `repeat` [M8].
+- The `name: Type` filter works in `for`: `for foe: Entity with Effects in hill.entities`
+  skips anything that doesn't match.
+- A loop goes over the list as it was when the loop started, so despawning things while
+  looping over them is safe.
+- The studio warns about a `while` that never waits. Fuel metering stops any loop that
+  slips through, and the rest of the world keeps running.
+
 ## Gameplay patterns
 
 - Cooldowns use the base `Cooldown` component: `per` (player, item or everyone),
@@ -128,7 +139,7 @@ staff decisions have no ID). Anything not listed here is still open.
 - How world components work in an experience with several worlds.
 - Whether a `match` used as a statement must cover every case.
 - Collections: lists, maps, a list that starts empty, ranges, closures.
-- Loops [M8].
+- Whether a handler's changes are kept or rolled back when fuel metering stops it.
 - Failure with a reason (the auction house script), client code (the grappling hook),
   other mods' components (two mods that never met), the editor context (scatter brush),
   `where` on event handlers, and implicit return values.
