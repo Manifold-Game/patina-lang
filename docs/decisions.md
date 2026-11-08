@@ -586,6 +586,13 @@ staff decisions have no ID). Anything not listed here is still open.
   `sync(owner)` means its members. A new party starts with the founder's progress copied;
   joining shows the party's; leaving returns to your own, kept untouched; nothing is
   merged. Changing the setting mid-world loses nothing [Q4].
+- Completion belongs to the holder; each player claims their own rewards from the
+  questbook screen (a `request`), giving and marking in one all-or-nothing run. Eligible
+  players are the members when the quest completed, offline ones included, so joining a
+  finished party can't farm rewards. Reward kinds are structs offering `QuestReward`:
+  items mint with the quest as the reason and arrive by `player.receive`; coins use the
+  experience's currency; `Choice`, `Loot` and team rewards (given once to the holder) are
+  kinds too. `auto_claim: true` gives small rewards at once to eligible members online [Q5].
 
 ## Gameplay patterns
 
