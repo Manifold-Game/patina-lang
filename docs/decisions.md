@@ -3,7 +3,8 @@
 Each decision was settled by working through an example script. The example scripts and
 the options each decision rejected are in the design sketchbook. Entries are grouped by
 topic; the ID in brackets is the decision's number in the sketchbook (door and frost
-staff decisions have no ID). Anything not listed here is still open.
+staff decisions have no ID; O-numbers settle items left open after the scripts). Anything
+not listed here is still open.
 
 ## Files and names
 
@@ -92,6 +93,10 @@ staff decisions have no ID). Anything not listed here is still open.
 - `match` uses `=>`, `none =>` and `else =>`. Matching on a name narrows it in each arm.
   `match` can produce a value. The formatter aligns arrows, and if any arm needs braces,
   every arm gets them. `_` only skips a value.
+- Every `match` covers every case, statements included; `else => {}` says the rest do
+  nothing, and a quick fix adds missing arms. Values without a fixed set of cases need
+  `else`. A match on another mod's enum always needs `else`, so adding a case to a
+  `pub enum` is a compatible change [O1].
 - Value filters are a plain `if`, plus `where` on match arms. `where` is never allowed in
   type aliases.
 - Enum values are lowercase. `.countdown` is enough wherever the type is already known;
@@ -620,7 +625,6 @@ staff decisions have no ID). Anything not listed here is still open.
 - Components on held items: a hook or a tool as an item the player holds.
 - Waiting for whichever of two events comes first (Verse's `race`).
 - How world components work in an experience with several worlds.
-- Whether a `match` used as a statement must cover every case.
 - `where` on event handlers.
 - Implicit return values: whether a block's last expression is its value.
 - How an experience declares its own currency (A9's mechanism, the syntax).
