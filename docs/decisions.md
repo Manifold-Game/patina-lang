@@ -504,6 +504,12 @@ staff decisions have no ID). Anything not listed here is still open.
   Other mods read a `pub var` but never write it, calling a `pub fn` instead; `pub var`'s
   C3 meaning applies only inside its own mod. Public signatures must be public all the
   way down. Data keys stay addressable. The studio lists a mod's public surface [X4].
+- Optional dependencies are marked `optional = true` in `mod.toml` and used inside
+  `if mod beltworks { … }`, where their pub names work and are checked against their
+  published surface; outside the block they don't exist. When the mod is missing, or
+  installed at an incompatible version (reported in the log and studio), the block and
+  anything needing it are skipped. Optional data patches apply only when it is present;
+  an installed optional dependency loads first. Glue mods suit deep integration [X5].
 
 ## Gameplay patterns
 
