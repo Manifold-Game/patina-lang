@@ -69,9 +69,16 @@ staff decisions have no ID). Anything not listed here is still open.
   `float`.
 - Operators are symbols: `!`, `&&`, `||`.
 - Units are part of numbers: time `ms s min t`, angle `deg rad turn`, distance `m cm`,
-  rates by division (`m/s`), and `%`. A bare `0` works for any unit. Game time is an API,
+  and rates by division (`m/s`). A bare `0` works for any unit. Game time is an API,
   not a unit (`on dawn`, `world.clock.now > 20:00`).
 - `+=`, `-=`, `*=` and `/=` exist; `++` and `--` don't [C6].
+- `/` always divides exactly: `7 / 2` is 3.5. Whole-number division is `div` (`//` is a
+  comment) and the remainder is `%`; both round down, towards minus infinity, so
+  `-1 div 16` is -1 and `-1 % 16` is 15 and grid maths works at negative coordinates. A
+  float never quietly becomes an int: the checker offers `div`, `round`, `floor` or `ceil`,
+  and `x /= 2` on an int is the same error. Units carry through (`8min / 2` is `4min`,
+  `10m / 2s` is `5 m/s`, `30s / 10s` is `3.0`). There is no percent unit: fractions are
+  plain decimals (`let fee = 0.05`) [B8].
 - Assets are literals: `@base:door_creak`.
 - `text` is for player-facing words: it is collected for translation automatically, and
   `{count}` becomes a variable. `string` is internal and never translated [C11].
@@ -308,7 +315,7 @@ staff decisions have no ID). Anything not listed here is still open.
   - `on every 2s`: exactly, each block offset by a hash of its position (nothing stored).
   - `on every ~8min`: the same small chance on every tick, averaging 8 min. The spread
     follows from that (half the waits under 0.7 of the average, 1 in 20 over 3 times it).
-  - `on every 20t, chance: 5%`: the same thing counted in steps.
+  - `on every 20t, chance: 0.05`: the same thing counted in steps.
   - `on every 6min..10min`: a random wait in a range. It stores a due time per block, and
     the studio shows that cost on blocks.
 - Because a `~` or `chance:` timer's chance never changes, a chunk's blocks of one type
@@ -317,7 +324,7 @@ staff decisions have no ID). Anything not listed here is still open.
   between runs and nothing is stored per block. A chance written as an `if` inside the
   handler runs every roll, so the studio offers to move it into the header [B4].
 - Timer intervals and chances use settings only, randomness comes from the world seed,
-  and block timers run while the chunk is loaded. `%` is a unit: `5%` is 0.05 [B4].
+  and block timers run while the chunk is loaded [B4].
 - Engine note: a handler that opens with a check reading only the world
   (`if !world.clock.is_night { return }`) can be checked once per type, with its timer
   paused while the check is false.
