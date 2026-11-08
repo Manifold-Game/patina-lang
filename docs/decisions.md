@@ -439,6 +439,13 @@ staff decisions have no ID). Anything not listed here is still open.
   cue plays at once for them and is sent only to the others. `server { }` inside
   predicted code is skipped on the presser's machine. `client` code runs on every machine
   and only changes looks [P2].
+- Predicted code reads only what the player's machine has: its own body and aim,
+  settings, synced vars (anyone's) and loaded blocks; reading a plain `var` is an error.
+  It changes only what the engine can predict and undo: its component's own synced vars,
+  a `Cooldown` whose length is a setting, engine motions and tags on its own body, and
+  cues. World edits, items, damage, other entities and players, `tell`, `start`, `emit`
+  and `request` go in `server { }`; `wait` isn't allowed. `server { }` is a statement.
+  Called functions are checked the same way [P3].
 
 ## Gameplay patterns
 
