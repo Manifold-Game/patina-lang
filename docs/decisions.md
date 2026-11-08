@@ -331,6 +331,21 @@ staff decisions have no ID). Anything not listed here is still open.
   one capped world setting, shared with offline creatures. No `wait` inside `catch_up`;
   edits into unloaded neighbours fail cleanly. Components get the same event when their
   entity reloads [B5].
+- Reading the world: `world.block_at(pos) -> Block?` (`none` if the chunk isn't loaded),
+  `world.is_empty`, `block.near`, answered from chunk data. Positions are `BlockPos` with
+  `above`, `below`, `north` and the rest, and `+ offset` [B6].
+- Editing goes through the engine's one transaction system. `set_block` and `break_block`
+  are checked at the call and `fail EditError` (`.unloaded`, `.protected(reason)`,
+  `.busy`). An edit that passes is drafted: this run and every later run this tick see it,
+  and all of a run's drafts apply as one engine transaction at the tick's edit step, with
+  undo records and the change log. A failed run's drafts are dropped. `world.can_edit(pos,
+  by:)` asks without editing; `wait world.fill(area, with:)` is for edits that span
+  ticks [B6].
+- A run a player caused (`use`, `request`) is checked as that player, so a script can't
+  launder an edit past a claim. Runs nobody caused are checked as the experience, and
+  protections can treat them separately [B6].
+- Engine changes for B6: protections answer script edits at the call, and script edits
+  apply first at the edit step, so a script never hears of a refusal late.
 
 ## Gameplay patterns
 
