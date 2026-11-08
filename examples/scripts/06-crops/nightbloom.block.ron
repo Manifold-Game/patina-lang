@@ -1,0 +1,19 @@
+// The block's definition: what each block stores, and how it looks.
+// nightbloom.pta reads and changes the stage as block.stage.
+
+Block(
+    name: "game:nightbloom",
+    render_pass: Cutout,
+    properties: [
+        (name: "stage", kind: Int(min: 0, max: 4), default: 0),
+    ],
+    models: [
+        (model: "game:nightbloom_bud",   when: (props: {"stage": "0"})),
+        (model: "game:nightbloom_young", when: (props: {"stage": "1"})),
+        (model: "game:nightbloom_young", when: (props: {"stage": "2"})),
+        (model: "game:nightbloom_shut",  when: (props: {"stage": "3"})),
+        (model: "game:nightbloom_open",  when: (props: {"stage": "4"})),
+    ],
+    light: [(level: 7, when: (props: {"stage": "4"}))],
+    drops: [(item: "game:nightbloom", count: 1)],
+)

@@ -1,0 +1,4 @@
+pub fn purchase(…) -> Item? {
+    player.tell("Too poor")
+    return none
+}

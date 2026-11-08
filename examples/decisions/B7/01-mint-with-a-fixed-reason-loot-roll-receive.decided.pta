@@ -1,0 +1,7 @@
+let petals = ItemStack.mint(petal, count: 3, reason: "nightbloom picked")
+player.receive(petals)                // the experience's delivery rule
+
+let drops = Loot.roll(@game:nightbloom_pick)   // tuned in data
+player.inventory.give(stack) ?? …    // fails .full: to react to a full bag
+world.drop(stack, at: spot)
+stack.burn("composted")              // a named sink

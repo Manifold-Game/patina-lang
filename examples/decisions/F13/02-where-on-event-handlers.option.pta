@@ -1,0 +1,2 @@
+on use(player: Player) where player.inventory.has(key) { … }
+on use(player: Player) { … }

@@ -1,0 +1,10 @@
+// engine: a group of players, with components
+player.team(Guild)        // (Team with Guild)?
+player.teams(Party)       // every party they're in
+team.players
+
+// base library kinds, written in Patina: Party, Guild, Side
+sides.balance()
+
+// seen by players who share a team of that kind
+sync(Party) var health = 20

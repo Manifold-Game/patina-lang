@@ -1,0 +1,19 @@
+// A studio brush: paint trees onto terrain. It runs in the editor, never
+// in the game. It previews while you hover, and a stroke is one undo step.
+
+brush ScatterTrees {
+    let trees: [Blueprint] = [@game:oak_small, @game:oak_tall, @game:birch]
+    let density: 0.0..0.2 = 0.02         // trees per square metre: a slider
+    let spacing = 4m
+    let max_slope = 30deg
+
+    on stroke(area: BrushArea) {
+        for spot in area.scatter(density: density, spacing: spacing) {
+            let ground = world.surface_at(spot) ?? continue
+            if ground.slope > max_slope { continue }
+            if ground.block.has_trait(@base:liquid) { continue }
+            let tree = random(from: trees)
+            world.set_block(ground.position, @base:oak_log)
+        }
+    }
+}

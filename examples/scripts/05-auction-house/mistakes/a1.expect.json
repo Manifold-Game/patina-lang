@@ -1,0 +1,7 @@
+{
+  "line": 59,
+  "token": "listings",
+  "message": "`listings[id]` only gives a look at the listing, but `sold.item` is handed to the buyer below.",
+  "help": "A look can be read, not handed over. Take the listing out with `listings.remove(id)`. If the purchase fails, it goes back automatically.",
+  "fix": "Use listings.remove(id)"
+}

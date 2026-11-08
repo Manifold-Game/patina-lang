@@ -1,0 +1,29 @@
+// The same staff, slowing players for less time than everything else.
+
+component FrostStaff {
+    needs cooldown: Cooldown
+
+    let range = 20m
+    let slow = @base:effect/slowness
+    let haste = @base:effect/swiftness
+
+    on use(caster: Player) {
+        if !cooldown.ready_for(caster) {
+            caster.tell("The staff is still recharging.")
+            return
+        }
+
+        if let target: Entity with Effects = caster.entity_within(range) {
+            let slow_for = match target {
+                Player => 2s        // weaker against players
+                else   => 5s
+            }
+            target.Effects.apply(slow, for: slow_for)
+            caster.Effects.apply(haste, for: 3s)
+            play_sound(@base:frost_cast)
+            cooldown.start_for(caster)
+        } else {
+            caster.tell("Nothing to freeze in range.")
+        }
+    }
+}

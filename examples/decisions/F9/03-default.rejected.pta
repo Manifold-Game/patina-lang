@@ -1,0 +1,1 @@
+default => caster.tell("Nothing in range.")

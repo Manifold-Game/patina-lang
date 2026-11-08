@@ -1,0 +1,7 @@
+block Nightbloom {
+    var stage: 0..4 = 0
+    on use(player: Player) { … }
+}
+
+block.position        // the block this run is about
+block.near(@base:water, within: 4)

@@ -1,0 +1,3 @@
+var secret = 0               // stays on the server
+sync var health = 20         // everyone who can see the entity
+sync(owner) var coins = 0    // only the player it belongs to

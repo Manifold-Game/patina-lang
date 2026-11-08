@@ -1,0 +1,4 @@
+guard cooldown.ready_for(caster) else {
+    caster.tell("The staff is still recharging.")
+    return
+}

@@ -1,0 +1,13 @@
+// saved mid-countdown and loaded later:
+//   the countdown carries on from "2"
+
+// edit the scoring line while a round is on:
+//   the round carries on in the new code
+
+// edit that adds or moves a wait:
+//   play_round · 1 call on the old version · restart it
+
+// a release that changes the waits in play_round:
+on load {
+    if phase != .waiting { rounds = start run_rounds() }
+}

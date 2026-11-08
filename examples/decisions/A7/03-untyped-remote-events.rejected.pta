@@ -1,0 +1,1 @@
+remote.on("buy", (player, args) => { … })

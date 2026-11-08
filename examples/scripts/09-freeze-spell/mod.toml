@@ -1,0 +1,16 @@
+# frostcraft/mod.toml
+[mod]
+id = "frostcraft"
+version = "1.4.0"
+
+[dependencies]
+base = "0.3"              # Freezable lives here
+# no beltworks: Frostcraft has never heard of it
+
+# beltworks/mod.toml
+[mod]
+id = "beltworks"
+version = "2.1.0"
+
+[dependencies]
+base = "0.3"

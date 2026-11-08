@@ -1,0 +1,3 @@
+on use {
+    player.tell("Hi")    // where did `player` come from?
+}

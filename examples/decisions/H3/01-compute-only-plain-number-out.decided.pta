@@ -1,0 +1,4 @@
+fn shininess(drop: ItemDrop) -> float {
+    if drop.kind == favourite { return 1.0 }
+    return 0.0
+}

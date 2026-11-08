@@ -1,0 +1,1 @@
+self.pivot.turn(self.axis, to: target, over: self.duration)

@@ -1,0 +1,22 @@
+// A door that opens for players carrying the right key,
+// and for anything else that's allowed through.
+
+component LockedDoor {
+    needs hinge: Hinge
+
+    let key = @base:brass_key        // pick a different item in the inspector
+
+    on use(player) {
+        if player.inventory.has(key) {
+            hinge.toggle()
+        } else {
+            player.tell("It's locked.")
+        }
+    }
+
+    on use(other) {
+        if other.has_tag(@base:tag/opens_doors) {
+            hinge.toggle()
+        }
+    }
+}

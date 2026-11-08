@@ -1,0 +1,1 @@
+quest first_seeds { collect(@base:wheat_seeds, 16) … }

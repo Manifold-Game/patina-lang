@@ -1,0 +1,2 @@
+throw BuyError.gone
+try { … } catch (e) { … }

@@ -1,0 +1,7 @@
+// Cooldown settings, in the inspector:
+//   length: 8s
+//   per:    player     (or item, or everyone)
+//   group:  none       (or a tag, like @base:tag/spells)
+
+if !cooldown.ready_for(caster) { … }
+cooldown.start_for(caster)

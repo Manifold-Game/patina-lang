@@ -1,0 +1,2 @@
+@consideration("game:shininess")
+fn shininess(…) -> float { … }

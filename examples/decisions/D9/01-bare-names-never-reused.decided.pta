@@ -1,0 +1,4 @@
+open = opening
+hinge.toggle()
+
+pub fn set_open(open: bool)   // error: `open` belongs to Hinge

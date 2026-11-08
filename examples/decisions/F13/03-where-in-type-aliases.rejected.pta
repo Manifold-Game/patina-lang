@@ -1,0 +1,1 @@
+pub type StoneCritter = Critter where stats.element == Element.stone

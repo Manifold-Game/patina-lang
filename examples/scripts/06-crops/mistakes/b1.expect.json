@@ -1,0 +1,7 @@
+{
+  "line": 10,
+  "token": "5",
+  "message": "`block.stage` is `0..4` (nightbloom.block.ron), so it can never be 5, and `block.stage += 1` below could go past 4.",
+  "help": "The last stage is 4.",
+  "fix": "Change to 4"
+}

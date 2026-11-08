@@ -1,0 +1,1 @@
+world.set_block(pos, @base:stone)

@@ -1,0 +1,11 @@
+// Studio › Experience › World components: KingOfTheHill
+component KingOfTheHill {
+    let hill: Zone          // click the hill in the viewport to set it
+}
+
+// other scripts
+world.KingOfTheHill.phase
+
+// a hill the code spawns instead (not this script)
+sync var hill: Zone? = none
+hill = world.spawn(flag, at: spot).Zone

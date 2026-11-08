@@ -1,0 +1,25 @@
+// A tower that shoots enemies in range. Players build it, and its
+// aim setting decides which enemy it picks.
+
+enum Aim { first, nearest, strongest }
+
+component Tower {
+    let range = 12m
+    let damage = 5
+    let fire_rate = 2/s
+    let aim = Aim.first
+    let sound = @game:arrow_shot
+
+    on every 1 / fire_rate {
+        let foes = entity.nearby(Enemy, within: range)
+        let target = match aim {
+            .first     => foes.max_by(foe => foe.PathFollower.progress)
+            .nearest   => foes.first
+            .strongest => foes.max_by(foe => foe.Health.current)
+        }
+        if let foe = target {
+            target.Health.hurt(damage, by: entity)
+            play_sound(sound)
+        }
+    }
+}

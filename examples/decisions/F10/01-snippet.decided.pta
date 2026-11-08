@@ -1,0 +1,3 @@
+0 => "empty"
+1 => "one coin"
+else => "a pile of coins"

@@ -1,0 +1,7 @@
+{
+  "line": 17,
+  "token": "open",
+  "message": "`open` already belongs to `Hinge`.",
+  "help": "A parameter can't reuse a member's name, so it's always clear which one you mean. Rename it, for example to `opening`.",
+  "fix": "Rename to opening"
+}

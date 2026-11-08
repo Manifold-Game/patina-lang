@@ -1,0 +1,7 @@
+{
+  "line": 63,
+  "token": "fee",
+  "message": "`sold.price * fee` can have decimals (5% of 50 is 2.5), but coins split into whole numbers.",
+  "help": "Say how to round it: `round(…)`, `floor(…)` or `ceil(…)`.",
+  "fix": "Wrap in round()"
+}

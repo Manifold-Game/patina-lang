@@ -1,0 +1,16 @@
+struct Listing {
+    seller: Player
+    item: ItemStack
+    price: int
+    ends_at: Moment
+    featured: bool = false               // a default: may be left out
+
+    fn expired() -> bool => now() >= ends_at   // functions compute, never change
+}
+
+Listing(
+    seller: player,
+    item,               // same name as the field: say it once
+    price,
+    ends_at: now() + listing_time,
+)

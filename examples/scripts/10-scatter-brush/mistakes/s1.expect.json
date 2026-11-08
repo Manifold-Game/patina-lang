@@ -1,0 +1,7 @@
+{
+  "line": 16,
+  "token": "set_block",
+  "message": "In a brush, edits go to the stroke: `edit.`",
+  "help": "Then the whole stroke previews before you let go, commits as one change, and undoes in one step.",
+  "fix": "Use edit.place"
+}

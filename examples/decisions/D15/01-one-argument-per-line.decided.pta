@@ -1,0 +1,6 @@
+pivot.turn(
+    axis,
+    to: target,
+    over: duration,
+    ease: easing,
+)

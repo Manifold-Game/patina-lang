@@ -1,0 +1,7 @@
+let duration = 0.4s      // time: ms, s, min, t (ticks)
+let swing = 90deg        // angle: deg, rad, turn
+let reach = 6m           // distance: m, cm
+
+let speed = 4m/s         // distance ÷ time
+let spin = 180deg/s      // angle ÷ time
+let chance = 0.05        // fractions are plain decimals

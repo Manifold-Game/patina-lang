@@ -1,0 +1,52 @@
+// The waves. A world component: Studio › Experience › World components.
+
+component Waves {
+    let spawn_point: Marker       // click the cave mouth in the viewport
+    let road: Path                // click the road
+    let start_button: Button      // click the lever by the castle gate
+    let goblin: Prefab with Enemy = @game:goblin
+    let brute: Prefab with Enemy = @game:brute
+    let wave_count = 20
+    let start_lives = 20
+
+    sync var playing = false
+    sync var wave = 0
+    sync var lives = 0
+
+    on start_button.pressed {
+        if !playing { run() }
+    }
+
+    pub fn run() {
+        playing = true
+        lives = start_lives
+        for number in 1..wave_count {
+            wave = number
+            world.tell("Wave {number}", as: .title)
+            for i in 1..(5 + number * 2) {
+                let kind = if number % 5 == 0 && i == 1 { brute } else { goblin }
+                let foe = world.spawn(kind, at: spawn_point.position)
+                foe.PathFollower.follow(road)
+                wait 0.6s
+            }
+            wait until world.count(Enemy) == 0 || lives == 0
+            if lives == 0 {
+                clear()
+                world.tell("The castle fell on wave {number}.", as: .title)
+                playing = false
+                return
+            }
+            wait 10s
+        }
+        world.tell("You held the castle!", as: .title)
+        playing = false
+    }
+
+    pub fn lose_lives(amount: int) {
+        lives = max(lives - amount, 0)
+    }
+
+    fn clear() {
+        for foe in world.all(Enemy) { foe.despawn() }
+    }
+}

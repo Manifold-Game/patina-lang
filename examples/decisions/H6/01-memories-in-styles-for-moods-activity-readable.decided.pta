@@ -1,0 +1,7 @@
+brain.remember(@game:friend, by)       // typed from data; wakes it
+brain.remember(@game:alarm, true, for: 5min)
+brain.recall(@game:friend)              // Entity?
+brain.forget(@game:friend)
+brain.style = @game:tame                // allow, forbid or scale activities
+if brain.activity == @game:steal { … }
+on brain.activity_changed(from: Activity, to: Activity) { … }

@@ -1,0 +1,4 @@
+var ready_at = 0s
+
+if world.time < ready_at { … }
+ready_at = world.time + 8s

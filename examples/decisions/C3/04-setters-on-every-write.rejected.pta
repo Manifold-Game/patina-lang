@@ -1,0 +1,3 @@
+var coins = 0 {
+    on change { emit changed }
+}

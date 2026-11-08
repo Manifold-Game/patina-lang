@@ -1,0 +1,3 @@
+// magpie.brain.ron: senses, activities, how it chooses, its steps
+(input: Script("shininess"), …)        // a score from the script
+tasks: [Script("hide_treasure")]        // a step from the script

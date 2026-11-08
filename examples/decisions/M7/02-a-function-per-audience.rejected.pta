@@ -1,0 +1,3 @@
+broadcast("Round starting!")
+team_message(team, "Hold!")
+show_title("3")

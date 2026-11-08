@@ -1,0 +1,7 @@
+{
+  "line": 32,
+  "token": "while",
+  "message": "This loop never waits, so it would run forever in one tick.",
+  "help": "Use `wait until world.count(Enemy) == 0 || lives == 0`. It pauses until the wave is cleared and is only rechecked when an Enemy spawns or despawns, or lives change.",
+  "fix": "Use wait until"
+}

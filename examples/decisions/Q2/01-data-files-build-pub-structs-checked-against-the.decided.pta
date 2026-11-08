@@ -1,0 +1,8 @@
+pub data Chapter in "quests/"            // every .quest.ron there is a Chapter
+pub struct TaskEntry { id: string, kind: QuestTask }
+pub struct Collect: QuestTask { item: Item, count: int = 1 }   // a default
+
+// harvest.quest.ron
+(id: "seeds", kind: Collect(item: "base:wheat_seeds", count: 16))
+
+data.all(Chapter)                        // the questbook reads them

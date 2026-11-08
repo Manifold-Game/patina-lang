@@ -1,0 +1,4 @@
+// locked_door.pta
+let key = @base:brass_key
+
+on use(by) { … }

@@ -1,0 +1,12 @@
+// A cell brush: every block under it becomes a band of layered rock.
+// It only works things out, so the studio runs it on many cells at once.
+
+brush Strata {
+    let bands: [Block] = [@base:stone, @base:sandstone, @base:red_sandstone]
+    let thickness: 1..8 = 3
+
+    fn cell(at: BlockPos, now: Block) -> Block? {
+        if now == @base:air { return none }          // none: leave it as it is
+        return bands[(at.y div thickness) % bands.count]
+    }
+}

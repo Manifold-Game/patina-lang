@@ -1,0 +1,6 @@
+// actions.ron declares game:grapple: kind, scope, default keys, rebindable
+predicted on press(@game:grapple) { … }
+on release(@game:grapple, held: time) { … }   // charge-up moves
+entity.input.held(@game:grapple)
+entity.input.value(@base:move)                // axes are values
+"Press {@game:grapple} to grapple"            // shows the player's own key

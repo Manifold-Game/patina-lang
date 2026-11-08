@@ -1,0 +1,8 @@
+client component GrappleRope {
+    needs grapple: Grapple
+    var wobble = 0.0             // this machine only: never synced, never saved
+    on frame(dt: time) {
+        if let point = grapple.anchor { draw.rope(…) }
+    }
+}
+if entity == me { … }            // the player at this machine

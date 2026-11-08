@@ -1,0 +1,33 @@
+// base:hinge, from the base library.
+// Swings one part of a model around an axis.
+
+component Hinge {
+    let pivot = entity.model.part("hinge")   // a dropdown of the model's parts
+    let axis = Axis.yaw
+    let open_angle = 90deg
+    let duration = 0.4s
+    let easing = Ease.out
+    let sound = @base:door_creak
+
+    var open = false
+
+    event opened
+    event closed
+
+    pub fn set_open(open: bool) {
+        open = opening
+        let target = if open { open_angle } else { 0 }
+        pivot.turn(
+            axis,
+            to: target,
+            over: duration,
+            ease: easing,
+        )
+        play_sound(sound)
+        if open { emit opened } else { emit closed }
+    }
+
+    pub fn toggle() {
+        set_open(!open)
+    }
+}

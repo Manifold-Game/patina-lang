@@ -1,0 +1,7 @@
+{
+  "line": 17,
+  "token": "shinyness",
+  "message": "magpie.pta has no `shinyness`.",
+  "help": "Did you mean `shininess`? Brain files are checked against the scripts they name, both ways.",
+  "fix": "Use shininess"
+}

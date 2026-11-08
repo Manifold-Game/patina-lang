@@ -1,0 +1,4 @@
+loop {
+    wait 1s
+    if time_left == 0 { break }
+}

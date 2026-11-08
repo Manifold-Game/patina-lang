@@ -1,0 +1,7 @@
+{
+  "line": 7,
+  "token": "@base:brass_kye",
+  "message": "There is no item named `base:brass_kye`.",
+  "help": "Did you mean `@base:brass_key`?",
+  "fix": "Use @base:brass_key"
+}

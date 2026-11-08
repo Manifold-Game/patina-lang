@@ -1,0 +1,40 @@
+// The magpie's brain: what it senses, what it can do, and how it chooses.
+// Script("…") names something in magpie.pta.
+
+Brain(
+    id: "game:magpie",
+    senses: [
+        Items(radius: 16.0, interval_ticks: 20, write: "game:shiny_drop", filter: Unreserved),
+        Damage,
+    ],
+    memories: ["game:shiny_drop", "game:friend", "manifold:last_hurt_by"],
+    lod: Some("base:ambient_creature"),
+    impulses: [(on: Event([Memory("game:friend")]), activity: Some("game:follow_friend"), rank: 4)],
+    kind: Some(Full(keep_ratio: 0.9, activities: [
+        (id: "game:steal", tree: "game:magpie_steal", rank: Fixed(2),
+         targets: Memory("game:shiny_drop"),
+         considerations: [
+             (input: Script("shininess"), max: 1.0, curve: Preset("manifold:linear")),
+             (input: TargetDistance, max: 16.0, curve: Preset("manifold:inverse_linear")),
+         ]),
+        (id: "game:follow_friend", tree: "base:follow", rank: Fixed(1),
+         targets: Memory("game:friend")),
+        (id: "game:flee", tree: "base:flee", rank: Fixed(3), targets: None,
+         considerations: [(input: MemoryAge("manifold:last_hurt_by"), max: 6.0,
+                           curve: Preset("manifold:inverse_linear"))]),
+    ])),
+)
+
+StateTree(
+    id: "game:magpie_steal",
+    root: Sequence(name: "steal", hold: true, steps: [
+        State(name: "claim", tasks: [Claim(target: Memory("game:shiny_drop"))]),
+        State(name: "grab", complete_when: Some(All), tasks: [
+            MoveTo(target: Memory("game:shiny_drop"), stop_within: 0.8, fail_on: [TargetGone]),
+            PickUp(item: Memory("game:shiny_drop"), reach: 1.2, socket: "mouth"),
+        ]),
+        State(name: "fly_home", presents: Some("carry"),
+              tasks: [MoveTo(target: Script("nest"), stop_within: 1.0)]),
+        State(name: "hide", tasks: [Script("hide_treasure")]),
+    ]),
+)

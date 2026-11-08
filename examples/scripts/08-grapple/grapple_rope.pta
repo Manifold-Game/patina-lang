@@ -1,0 +1,13 @@
+// The rope. Client code: it runs on every player's machine and only
+// changes how things look, never what happens.
+
+client component GrappleRope {
+    needs grapple: Grapple
+    let sag = 0.15
+
+    on frame {
+        if let point = grapple.anchor {
+            draw.rope(from: entity.socket(@base:hand_r), to: point, sag: sag)
+        }
+    }
+}

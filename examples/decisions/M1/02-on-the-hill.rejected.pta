@@ -1,0 +1,4 @@
+// on the hill entity, beside its Zone
+component KingOfTheHill {
+    needs hill: Zone
+}

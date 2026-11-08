@@ -6,9 +6,12 @@ a running game the moment you save. It is built for
 [Manifold](https://github.com/Manifold-Game/manifold) and designed so other engines
 could host it.
 
-> **Status: design.** No compiler exists yet. The language is being designed one example
-> script at a time; [decisions](docs/decisions.md) records what is settled so far, and
-> [performance goals](docs/performance-goals.md) records what we expect it to achieve.
+> **Status: design.** No compiler exists yet. The language was designed one example
+> script at a time: [decisions](docs/decisions.md) records what is settled,
+> [the grammar](docs/grammar.md) is a first draft of the syntax, the
+> [example corpus](examples/README.md) holds every script and expected error from the
+> design, and [performance goals](docs/performance-goals.md) records what we expect it to
+> achieve. The design sketchbook itself is `design/sketchbook.html`.
 >
 > **Patina is a working name.** It has not been cleared as a trademark, so keep this
 > repository private and don't announce the name before legal review. Use `patina-lang`
@@ -41,6 +44,8 @@ This repository will hold the language itself:
 | `std/` | The standard library, mostly written in Patina |
 | `docs/` | The specification and design records |
 | `tests/` | Source files paired with their expected errors or output |
+| `examples/` | The design corpus: example scripts, deliberate mistakes with their expected errors, and decision fragments |
+| `design/`, `tools/` | The design sketchbook, and the script that exports it into `examples/` |
 
 The compiler must itself compile to `wasm32-unknown-unknown`, so the studio and the
 browser can run it.

@@ -1,0 +1,5 @@
+// locked_door.pta
+component LockedDoor { … }
+component KeyRing { … }
+
+fn ease(x: float) -> float { … }    // a helper shared by both

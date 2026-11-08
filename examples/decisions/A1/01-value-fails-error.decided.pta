@@ -1,0 +1,16 @@
+pub fn purchase(id: int, buyer: Player) -> Item fails BuyError {
+    let listing = listings.remove(id) ?? fail .gone
+    if listing.seller == buyer { fail .own_listing }
+    …
+    return kind
+}
+
+// handle every case
+match purchase(id, buyer: player) {
+    kind: Item      => …
+    .too_poor(need) => …
+    …
+}
+
+let kind = purchase(id, buyer: player) ?? return   // or give up quietly
+let kind = try purchase(id, buyer: player)         // or fail the same way

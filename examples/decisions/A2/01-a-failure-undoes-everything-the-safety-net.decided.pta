@@ -1,0 +1,11 @@
+// write it check-first: clearer, and reliable here
+if buyer.CoinPurse.coins < listing.price { fail .too_poor(need: listing.price) }
+if !buyer.inventory.has_room_for(listing.item) { fail .bag_full }
+
+// then act; if anything still fails, all of it is undone
+buyer.CoinPurse.spend(sold.price)
+buyer.inventory.give(sold.item) ?? fail .bag_full
+
+fn purchase(…) fails BuyError {
+    wait 1s      // error: a function that can fail can't wait
+}

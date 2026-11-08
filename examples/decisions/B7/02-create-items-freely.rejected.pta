@@ -1,0 +1,1 @@
+player.inventory.give(@game:night_petal, 3)

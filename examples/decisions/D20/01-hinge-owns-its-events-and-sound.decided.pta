@@ -1,0 +1,3 @@
+// in Hinge
+event opened
+let sound = @base:door_creak

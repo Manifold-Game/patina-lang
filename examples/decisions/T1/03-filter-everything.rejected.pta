@@ -1,0 +1,1 @@
+world.entities.filter(e => e has Enemy && e.distance_to(entity) < range)

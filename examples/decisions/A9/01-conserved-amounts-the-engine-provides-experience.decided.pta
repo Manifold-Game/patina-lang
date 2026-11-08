@@ -1,0 +1,8 @@
+// engine: conserved amounts (declaration syntax still open)
+// base library: Coins and CoinPurse, a reference to use or copy
+// an experience declares its own: Gems, Tokens, Reputation
+
+let payment = buyer.CoinPurse.withdraw(price) ?? fail .too_poor(price)
+let cut = payment.split(round(price * fee))
+cut.burn("auction fee")                              // a named sink
+let reward = Coins.mint(50, reason: "quest reward")  // a named faucet

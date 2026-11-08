@@ -1,0 +1,7 @@
+{
+  "line": 21,
+  "token": "target",
+  "message": "`target` might be none: there may be no enemy in range.",
+  "help": "Inside `if let foe = target`, use `foe`. It's the same enemy, and it's known to be there.",
+  "fix": "Use foe"
+}

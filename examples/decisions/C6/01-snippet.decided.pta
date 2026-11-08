@@ -1,0 +1,3 @@
+coins += amount
+health -= 5
+speed *= 2

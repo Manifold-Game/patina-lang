@@ -1,0 +1,8 @@
+# frostcraft/mod.toml and beltworks/mod.toml
+[dependencies]
+base = "0.3"            # Freezable lives here
+
+# a community contract mod
+[mod]
+id = "power-grid"
+kind = "contract"       # traits, events, enums, structs: no behaviour

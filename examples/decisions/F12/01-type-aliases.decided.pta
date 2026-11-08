@@ -1,0 +1,10 @@
+// in a creature-collector mod
+pub type Critter = Entity with Stats, Brain
+pub type StoneCritter = Critter with Stone
+pub type Trainer = Player with Party
+
+on use(trainer: Trainer) {
+    if let foe: StoneCritter = trainer.entity_within(8m) {
+        …
+    }
+}

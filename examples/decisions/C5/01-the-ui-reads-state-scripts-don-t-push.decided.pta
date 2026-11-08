@@ -1,0 +1,3 @@
+// coin_hud.ui: the "Coins" label is bound to
+//   Player › CoinPurse › coins
+// and bounces whenever that value changes

@@ -1,0 +1,6 @@
+fn cell(at: BlockPos, now: Block) -> Block? {
+    if now == @base:air { return none }
+    return bands[(at.y div thickness) % bands.count]
+}
+
+fn mask(at: BlockPos, now: Block) -> bool { … }   // a mask script

@@ -1,0 +1,7 @@
+{
+  "line": 7,
+  "token": "90",
+  "message": "`open_angle` is used as an angle, but `90` is a plain number.",
+  "help": "Only `0` works without a unit. Write `90deg`.",
+  "fix": "Change to 90deg"
+}

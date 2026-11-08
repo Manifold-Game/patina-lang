@@ -1,0 +1,3 @@
+on spawned {
+    health.died.connect(handle_death)
+}

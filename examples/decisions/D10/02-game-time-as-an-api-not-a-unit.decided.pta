@@ -1,0 +1,4 @@
+on dawn { shop.open() }
+
+if world.clock.now > 20:00 { … }      // time of day
+let night = world.clock.day_length / 2 // a real `time`

@@ -1,0 +1,4 @@
+fn hide_treasure() -> Outcome {
+    defer { beak.drop_here() }
+    …
+}

@@ -1,0 +1,3 @@
+event opened       // declare
+emit opened        // announce
+on use(by) { … }   // react

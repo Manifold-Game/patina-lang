@@ -1,0 +1,7 @@
+foes.max_by(foe => foe.PathFollower.progress)
+foes.filter(foe => foe.Health.current < 10)
+
+// one rule for both arrows
+fn spend(amount: int) -> bool { … }        // -> points at a type: "returns a…"
+.first => foes.first                        // => points at a value: "gives…"
+pub fn progress() -> float => mover.progress   // a one-line function

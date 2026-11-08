@@ -1,0 +1,4 @@
+// game_mode.pta: one per experience
+game_mode {
+    on player_joined(player: Player) { … }
+}

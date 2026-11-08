@@ -1,0 +1,1 @@
+thing.send("freeze", 5)

@@ -1,0 +1,5 @@
+server start: beltworks is not installed
+  kept offline: 1,204 blocks · 37 entities' components · 512 items
+  frostcraft: optional beltworks touches off
+/mods offline beltworks     // where they are
+/mods purge beltworks       // remove for good, after confirming

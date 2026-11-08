@@ -1,0 +1,7 @@
+{
+  "line": 14,
+  "token": "waiting",
+  "message": "`.waiting` doesn't say which enum it comes from.",
+  "help": "`phase` gets its type from its starting value, so the starting value has to name it: `Phase.waiting`. After that, `.countdown` works anywhere `phase` is used.",
+  "fix": "Write Phase.waiting"
+}

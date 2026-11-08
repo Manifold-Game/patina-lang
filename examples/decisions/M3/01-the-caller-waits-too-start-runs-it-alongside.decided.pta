@@ -1,0 +1,13 @@
+fn run_rounds() {
+    count_down()     // the next line runs 10s later
+    play_round()
+}
+
+on player_joined(player: Player) {
+    start show_tour(player)   // runs alongside
+    player.tell("Welcome!")   // straight away
+}
+
+// keep the Task to stop it later
+rounds = start run_rounds()
+rounds?.cancel()

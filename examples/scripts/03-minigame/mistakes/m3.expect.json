@@ -1,0 +1,7 @@
+{
+  "line": 59,
+  "token": "shout",
+  "message": "`Style` has no `shout`.",
+  "help": "`as:` takes a Style: `.chat` (the default), `.title`, `.subtitle`, `.hint`, or one this experience added in the UI editor.",
+  "fix": "Change to .title"
+}

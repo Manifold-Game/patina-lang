@@ -1,0 +1,2 @@
+phase = Phase.countdown
+world.tell("Go!", as: Style.title)

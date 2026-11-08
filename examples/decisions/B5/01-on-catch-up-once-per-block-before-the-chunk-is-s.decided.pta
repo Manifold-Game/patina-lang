@@ -1,0 +1,5 @@
+on catch_up(missed: int, away: time) {
+    block.stage = min(block.stage + missed div 2, 4)
+}
+
+// leave it out and the block stands still while unloaded (fire)

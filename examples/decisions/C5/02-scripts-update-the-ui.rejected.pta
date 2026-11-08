@@ -1,0 +1,1 @@
+player.hud.set_text("coins", "Coins: " + coins)

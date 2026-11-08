@@ -1,0 +1,7 @@
+{
+  "line": 66,
+  "token": "item",
+  "message": "`sold.item` was given to the buyer above, so it can't be used here.",
+  "help": "Read what you need before handing it over, as `let kind = sold.item.kind` does.",
+  "fix": "Return kind"
+}

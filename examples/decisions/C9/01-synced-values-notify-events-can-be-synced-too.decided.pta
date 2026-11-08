@@ -1,0 +1,4 @@
+sync(owner) var coins = 0       // the HUD updates, and can animate, when it changes
+
+event changed                   // server only: quests, wiring, other scripts
+sync(owner) event leveled_up(level: int)   // also reaches that player's machine

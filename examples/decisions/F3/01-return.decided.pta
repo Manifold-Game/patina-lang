@@ -1,0 +1,4 @@
+if !cooldown.ready_for(caster) {
+    caster.tell("The staff is still recharging.")
+    return
+}

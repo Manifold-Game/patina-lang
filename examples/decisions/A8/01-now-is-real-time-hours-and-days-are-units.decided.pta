@@ -1,0 +1,9 @@
+let listing_time = 24h
+ends_at: now() + listing_time          // a Moment
+if now() >= listing.ends_at { … }
+let left = listing.ends_at - now()      // a time: 5h 12min
+
+// three clocks
+now()                 // real-world time: keeps going while the server is off
+wait 24h              // play time: stops while the server is off or paused
+world.clock.now       // time of day in the world's day cycle

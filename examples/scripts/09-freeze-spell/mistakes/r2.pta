@@ -1,0 +1,18 @@
+// Beltworks' conveyor. It has never heard of Frostcraft either: it just
+// says it can be frozen, and what that means for a belt.
+
+block Conveyor: Freezable {
+    // conveyor.block.ron: the engine moves things on top unless frozen
+    fn freeze(duration: time) {
+        block.frozen = true
+        start thaw_in(duration)
+    }
+
+    fn is_frozen() -> int => 0
+
+    fn thaw_in(duration: time) {
+        wait duration
+        block.frozen = false
+        emit thawed()
+    }
+}

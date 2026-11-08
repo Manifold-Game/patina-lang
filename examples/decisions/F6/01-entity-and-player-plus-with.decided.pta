@@ -1,0 +1,6 @@
+on use(player: Player) { … }
+on use(other) { … }
+
+if let target: Entity with Effects = caster.entity_within(range) {
+    target.Effects.apply(slow, for: 5s)
+}

@@ -1,0 +1,3 @@
+let leader = player.party?.leader        // Player?
+let name = player.nickname ?? player.username
+let sound = unlock_sound ?? @base:click

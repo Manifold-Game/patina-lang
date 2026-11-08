@@ -1,0 +1,31 @@
+// The base library's questbook: a realm component (O8). Quests are data,
+// one file per chapter; kinds of task and reward are code, and any mod can
+// add more.
+
+component Questbook {
+    let shared_by: TeamKind? = Party        // none: everyone on their own
+
+    on realm.happened(player: Player, what: Happened) {
+        let book = holder_for(player).QuestProgress
+        for quest in book.open_quests() {
+            for task in quest.tasks {
+                let gained = task.kind.counts(what)
+                if gained > 0 { book.advance(quest, task, by: gained) }
+            }
+        }
+    }
+
+    on request claim(player: Player, quest: Quest, choice: int? = none) {
+        let book = holder_for(player).QuestProgress
+        if !book.can_claim(quest, by: player) { return }   // complete, eligible, not yet claimed
+        for reward in quest.rewards { reward.kind.give(to: player, choice: choice) }
+        book.mark_claimed(quest, by: player)
+    }
+
+    fn holder_for(player: Player) -> Holder {
+        if let kind = shared_by {
+            if let team = player.team(kind) { return team }
+        }
+        return player
+    }
+}

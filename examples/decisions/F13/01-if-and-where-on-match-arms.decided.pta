@@ -1,0 +1,5 @@
+match trainer.entity_within(8m) {
+    foe: Critter where foe.Stats.element == Element.stone => foe.Stats.damage(40)
+    foe: Critter => foe.Stats.damage(10)
+    else => trainer.tell("Nothing to hit.")
+}

@@ -1,0 +1,1 @@
+on stroke(area) { for pos in area.cells { edit.set(pos, …) } }

@@ -1,0 +1,7 @@
+// nightbloom.block.ron
+properties: [(name: "stage", kind: Int(min: 0, max: 4), default: 0)],
+
+// nightbloom.pta
+block.stage += 1          // typed 0..4, from the definition
+
+var watered = false       // error: blocks keep their state in their definition

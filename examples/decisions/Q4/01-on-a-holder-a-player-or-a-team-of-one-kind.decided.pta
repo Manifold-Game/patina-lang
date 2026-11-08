@@ -1,0 +1,3 @@
+let shared_by: TeamKind? = Party   // or Guild, Side… or none
+// progress: a QuestProgress component on the party (M6), or on the player
+// sync(owner) on a team's component: its members

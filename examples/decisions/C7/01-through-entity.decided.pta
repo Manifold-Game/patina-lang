@@ -1,0 +1,3 @@
+entity.despawn()
+entity.position
+entity.model.part("hinge")

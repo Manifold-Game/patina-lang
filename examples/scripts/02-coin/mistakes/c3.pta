@@ -1,0 +1,12 @@
+// A coin that adds to the player's purse when they touch it, then disappears.
+
+component Coin {
+    let value = 0.5
+    let sound = @base:coin_pickup
+
+    on touch(player: Player with CoinPurse) {
+        player.CoinPurse.earn(value, from: "coin pickup")
+        play_sound(sound)
+        entity.despawn()
+    }
+}

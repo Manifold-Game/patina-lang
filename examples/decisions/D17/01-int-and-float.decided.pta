@@ -1,0 +1,2 @@
+var score = 0          // int: whole numbers
+let multiplier = 1.5   // float: decimals

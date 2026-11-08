@@ -1,0 +1,6 @@
+on spawned {
+    while true {
+        wait 1 / fire_rate
+        …
+    }
+}

@@ -1,0 +1,8 @@
+let hit = caster.entity_within(range)
+
+match hit {
+    Player              => hit.Effects.apply(slow, for: 2s)
+    Entity with Effects => hit.Effects.apply(slow, for: 5s)
+    none                => caster.tell("Nothing in range.")
+    else                => caster.tell("You can't freeze that.")
+}

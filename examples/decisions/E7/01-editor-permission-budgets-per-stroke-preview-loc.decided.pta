@@ -1,0 +1,3 @@
+// needs the editor permission (Enki's enki.script, Admin by default)
+// fuel per stroke, cells per stroke, shared per tick, as Enki does today
+// preview: your machine, your loaded chunks; commit: the server

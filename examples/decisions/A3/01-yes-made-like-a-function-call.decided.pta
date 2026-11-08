@@ -1,0 +1,11 @@
+enum BuyError { gone, own_listing, too_poor(need: int), bag_full }
+enum Reward { coins(amount: int), item(kind: Item, count: int) }
+
+fail .too_poor(listing.price)            // first value bare, as in calls
+.item(@base:iron_sword, count: 3)
+
+match result {
+    .too_poor(need)       => player.tell("That costs {need} coins.")
+    .item(kind, count: _) => …
+}
+if reason == .gone { … }

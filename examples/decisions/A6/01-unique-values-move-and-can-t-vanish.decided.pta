@@ -1,0 +1,14 @@
+let item = player.inventory.take(slot) ?? return
+buyer.inventory.give(item)
+other.inventory.give(item)     // error: `item` was already given away
+
+if price < 1 { return }        // error (if `item` were still held): it would vanish
+item.destroy()                 // the only way to get rid of one: on purpose
+let three = item.split(3)      // counts are kept
+
+let kind = item.kind           // reading is fine, before it's handed over
+
+let listing = listings[id]     // a look: read it, don't hand it over
+let sold = listings.remove(id) // taken out: yours to hand over
+
+unique struct Ticket { … }      // your own types can be unique too

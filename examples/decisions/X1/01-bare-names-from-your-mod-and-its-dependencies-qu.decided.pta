@@ -1,0 +1,6 @@
+needs recharge: Cooldown                 // base is a dependency: bare
+world.all(Freezable, …)                  // base: bare
+
+beltworks.Conveyor                       // a clash between two dependencies: qualify
+import beltworks.Conveyor as Belt        // or rename it for this file
+@frostcraft:nova                         // data keys already say their mod

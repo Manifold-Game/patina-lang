@@ -1,0 +1,5 @@
+player.tell("It's locked.")
+player.tell("You found {count} coins!")
+
+// `text` is what players read: translated
+// `string` is internal: ids, debug output

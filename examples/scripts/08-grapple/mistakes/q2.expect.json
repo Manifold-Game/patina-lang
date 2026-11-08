@@ -1,0 +1,7 @@
+{
+  "line": 15,
+  "token": "wait",
+  "message": "`predicted` code can't `wait`.",
+  "help": "If the server disagrees, the player's machine must undo it at once. For something over time, use an engine motion or a timer.",
+  "fix": "Remove the wait"
+}

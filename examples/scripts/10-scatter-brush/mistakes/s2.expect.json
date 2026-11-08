@@ -1,0 +1,7 @@
+{
+  "line": 9,
+  "token": "edit",
+  "message": "`cell` only works things out: return the new block instead.",
+  "help": "It runs on thousands of cells at once, in any order, so it can't change anything itself.",
+  "fix": "Return the block"
+}

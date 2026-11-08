@@ -1,0 +1,2 @@
+player.team               // Team?
+sync(team) var ready = false
