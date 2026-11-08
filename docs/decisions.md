@@ -414,6 +414,13 @@ staff decisions have no ID). Anything not listed here is still open.
   when nothing needs remembering. `brain.activity`, `brain.target` and
   `on brain.activity_changed(from:, to:)` are for following along. Scripts never choose
   the activity; forcing behaviour is a memory with a high-rank impulse, or a style [H6].
+- Script hooks follow the brain's detail tiers (Full, Reduced, Dormant) because the brain
+  calls them, and the fuel they use is charged as work units in the shared AI budget.
+  Under heavy load the engine's last degradation step skips script scores for Reduced
+  creatures; a skipped score counts as 0 [H7].
+- A component's own timers on a creature pause while it is dormant and get `on catch_up`
+  on waking (dormant counts as away, as in B5). `brain.keep_awake = true` pins one awake.
+  The studio, `/ai budget` and the profiler show each hook's cost [H7].
 
 ## Gameplay patterns
 
