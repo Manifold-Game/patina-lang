@@ -346,6 +346,16 @@ staff decisions have no ID). Anything not listed here is still open.
   protections can treat them separately [B6].
 - Engine changes for B6: protections answer script edits at the call, and script edits
   apply first at the edit step, so a script never hears of a refusal late.
+- Making items rides on the engine's items system (named sources and sinks, balanced
+  transactions, the ledger, drop policies) [B7]:
+  - `ItemStack.mint(kind, count:, reason:)` is the rule source, keyed by the experience
+    and the reason. The reason must be fixed text (a literal or a setting).
+  - `Loot.roll(table)` gives stacks from a data loot table, logged under that table.
+  - `player.receive(stack)` follows the experience's delivery rule for script rewards
+    (default: inventory, overflow at the feet). `inventory.give(stack) fails .full` and
+    `world.drop(stack, at:)` are the explicit forms; `stack.burn(reason)` is a named sink.
+  - A new stack the full ground can't take is not made, and logged. A run's item changes
+    are part of its one engine transaction, so they always balance.
 
 ## Gameplay patterns
 
