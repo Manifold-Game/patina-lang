@@ -95,6 +95,12 @@ staff decisions have no ID). Anything not listed here is still open.
 - Synced values notify clients when they change. Events stay on the server unless they
   are marked `sync` [C9].
 - The UI binds to state; scripts never push to the UI [C5].
+- Messages use one verb, `tell`, called on anything that has players: a player, a team, the
+  world or a zone. `as:` picks the style: `.chat` (the default), `.title`, `.subtitle`,
+  `.hint`, or one the experience adds. The engine delivers the message only to the players
+  it is for, and the experience's HUD decides what each style looks like. Each player reads
+  the message in their own language: variables are translated too, and numbers are
+  formatted for the reader [M7].
 
 ## Time and waiting
 
@@ -122,7 +128,7 @@ staff decisions have no ID). Anything not listed here is still open.
 - How world components work in an experience with several worlds.
 - Whether a `match` used as a statement must cover every case.
 - Collections: lists, maps, a list that starts empty, ranges, closures.
-- How messages reach players [M7] and loops [M8].
+- Loops [M8].
 - Failure with a reason (the auction house script), client code (the grappling hook),
   other mods' components (two mods that never met), the editor context (scatter brush),
   `where` on event handlers, and implicit return values.
