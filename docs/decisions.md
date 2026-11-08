@@ -575,6 +575,12 @@ staff decisions have no ID). Anything not listed here is still open.
   The compiler checks data files like code (errors at line and column, autocomplete and
   hover). Pub struct fields are part of the published interface. Brain files name
   functions with `Script(…)`; data files build values with `TypeName(…)` [Q2].
+- The base library raises `world.happened(player:, what: Happened)` from the engine's own
+  events (pickups, kills, zones, crafting, block edits), merged per player per tick. The
+  questbook listens once and asks only the holder's open quests' tasks; `counts` is a
+  struct function, so compute-only. `on_open(player)` (default 0) credits what a player
+  already has. `Happened` is a fixed enum whose `.reported(key, amount)` case, raised with
+  `world.report(player, key, amount:)`, lets mods count their own progress [Q3].
 
 ## Gameplay patterns
 
