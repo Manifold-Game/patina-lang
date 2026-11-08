@@ -161,6 +161,18 @@ staff decisions have no ID). Anything not listed here is still open.
 - The studio warns about a `while` that never waits. Fuel metering stops any loop that
   slips through, and the rest of the world keeps running.
 
+## Timers
+
+- `on every 0.5s { … }` runs a block on a repeating timer for as long as the component exists.
+  Every reaction starts with `on`: `on tick`, `on every`, `on dawn`, `on load` [T5].
+- The interval may come from settings (`on every 1 / fire_rate`, where one over a rate is a
+  time). It is re-read after each run.
+- Each timer's first run lands at a seeded point in its interval, so things built together
+  don't fire together. A run that is still waiting when the next is due makes that one skip.
+- All timers share one engine schedule, and a save stores only when each runs next.
+- Per-tick work for hundreds of entities belongs in engine-backed components (PathFollower).
+  `on tick` stays available, and the studio shows its cost.
+
 ## Gameplay patterns
 
 - Cooldowns use the base `Cooldown` component: `per` (player, item or everyone),
