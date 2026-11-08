@@ -517,6 +517,13 @@ staff decisions have no ID). Anything not listed here is still open.
   refuse with a clear message (an optional dependency counts as absent), never failing
   mid-game. `deprecated("…")` keeps old items working with a warning until the next
   major version; renamed data keys can carry an alias [X6].
+- When a mod is removed, its things stay offline and untouched: blocks as the unknown
+  placeholder with their data (they can't be broken or overwritten), its components on
+  entities as offline records, its items in inventories as unusable placeholders. Other
+  mods carry on (contracts find fewer things, `if mod` blocks are skipped, hard dependents
+  don't load); its paused calls are dropped. Putting it back restores everything.
+  `/mods purge` removes them after confirming, destroying items through a "purged" sink.
+  The server reports what's offline on start [X7].
 
 ## Gameplay patterns
 
