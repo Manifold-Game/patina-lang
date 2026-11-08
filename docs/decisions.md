@@ -291,6 +291,12 @@ staff decisions have no ID). Anything not listed here is still open.
   block this run is about (`block.position`), as `entity` is in components. Settings
   belong to the type. Looks, light, sounds and drops stay data in the block's definition.
   Blocks are not entities [B1].
+- A block's state is declared in its definition (`properties` in the `.block.ron`), where
+  its models, collision and light already switch on it; blocks with no script use the same
+  properties. Scripts read and change them as `block.stage`, typed from the definition
+  (`0..4`), and the checker keeps them in range. A `var` inside a `block` is an error whose
+  quick fix adds the property to the definition. The engine allows 256 values per property
+  and 4,096 combinations per block type [B2].
 
 ## Gameplay patterns
 
