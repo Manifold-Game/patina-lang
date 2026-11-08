@@ -105,6 +105,13 @@ staff decisions have no ID). Anything not listed here is still open.
   `if let` takes the success alone.
 - Use `Type?` when there's nothing to explain, and `fails` when the reasons differ. Event
   handlers can't fail; they handle failures themselves.
+- Write failing functions check-first. It is reliable, because nothing runs between a check
+  and the action (M2) [A2].
+- Undoing is the safety net. A function that fails leaves no trace: its changes, and those
+  of everything it called, are undone. That includes state, spawns, despawns, mail and
+  started tasks; queued messages and sounds are dropped. A failure that is handled undoes
+  only the failed call. A run stopped by fuel metering is undone back to its last `wait`.
+- A function that can fail can't `wait`, so its half-done state is never seen.
 
 ## Entities, players and teams
 
