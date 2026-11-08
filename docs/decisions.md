@@ -371,6 +371,16 @@ staff decisions have no ID). Anything not listed here is still open.
   detail and the AI budget), deterministic and hot-reloadable. Scripts fill in only what
   data can't say, and talk back through memories and events. Most creatures need no
   script [H1].
+- A brain file names script code with `Script("name")`: something on one of the
+  creature's own components (`Script("Magpie.shininess")` when two have it), or on a world
+  component with `world.`. Each slot expects a shape: a consideration's `input` a
+  compute-only function returning a number, a task a function returning `Outcome`, a
+  target a setting, `var` or compute-only function giving an entity or position, a
+  condition a compute-only function returning `bool`, an impulse an `event` [H2].
+- The compiler reads brain files and checks both ways: wrong names and shapes are errors
+  in the brain file, deleting a used function is an error in the script, renaming updates
+  both. Shared and parent brains are checked per creature. No `pub` is needed; data passes
+  no arguments; reuse comes from components. No global keys [H2].
 
 ## Gameplay patterns
 
