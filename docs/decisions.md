@@ -96,6 +96,11 @@ staff decisions have no ID). Anything not listed here is still open.
 - The only built-in kinds are `Entity`, `Player` and `Team`. Everything else is described
   by components: `Entity with Effects`. Creators name combinations with type aliases
   (`pub type StoneCritter = Critter with Stone`). Blocks are not entities.
+- `Entity with Enemy` also has everything Enemy needs, including what those components need.
+  Outsiders use the component's name (`foe.Health`); the names a component gives its
+  needs are private. An entity has at most one of each component, and needs share it. If
+  a component stops needing something, every script relying on it gets an error on save
+  [T8].
 - A team is a group of players with components of its own. The word is for developers;
   each experience decides what players call it. A team's components say what kind it is,
   a player can be on several teams at once, and each kind sets its own rules, such as one
