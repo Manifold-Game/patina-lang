@@ -547,6 +547,13 @@ staff decisions have no ID). Anything not listed here is still open.
   handle to a setting, so dragging is typing in the inspector (undoable, saved, live in a
   development session). Handles set settings only, never state; `draw.` adds lines and
   labels [E5].
+- Settings are options: a brush's settings become its Tool Options rows, as a
+  component's become inspector fields. The type picks the control. A range type
+  (`0.0..0.2`, `1..8`, `1m..30m`) gives a slider with those ends and keeps the value
+  inside; whole-number ranges hold whole numbers only. `step` (as in T4) adds notches:
+  `0..100 step 5`, `0.0..1.0 step 0.25`, `0deg..360deg step 15deg`; values snap to them
+  and the default must be on one. The comment at the end of a setting's line is its
+  tooltip. This replaces Enki's template tokens and applies to every setting [E6].
 - Editor code runs only for players with the editor permission. The preview runs on the
   player's machine against what it has loaded; the stroke runs on the server, sliced
   across ticks within per-stroke fuel and cell budgets. Over budget or an error refuses
