@@ -624,6 +624,20 @@ not listed here is still open.
   removed quest warns about unclaimed rewards; Rename id records an alias. The studio
   previews an edit's effect on known progress before publishing [Q7].
 
+## Saved state across versions
+
+- Component vars are saved by name. When a release changes a component, added vars start
+  at their starting value, removed vars are dropped (the studio warns), and safe widening
+  (`int` to `float`, `T` to `T?`, a wider range) converts automatically [O5].
+- A rename is written `var load = 0.0 was items_on_belt`; the studio's Rename adds it.
+  Anything else can be handled in `upgrade(old) { … }`, which runs once per saved
+  component from an older release, reads old fields as maybe-nothing, and only assigns
+  this component's vars. Nothing is ever required: a var that can't be converted and has
+  no upgrade falls back to its starting value, with a warning before publishing [O5].
+- The compiler bumps the engine's persist version when a saved shape changes. Newer saves
+  opened by an older release stay offline, unchanged. Before publishing, the studio shows
+  what the release does to saved state. Block properties follow the same rules [O5].
+
 ## Gameplay patterns
 
 - Cooldowns use the base `Cooldown` component: `per` (player, item or everyone),
@@ -632,8 +646,6 @@ not listed here is still open.
 
 ## Still open
 
-- Saved state across versions: what happens to saved data when a mod renames or retypes
-  a `var` (general save migration; quests have their own answer, Q7).
 - Components on held items: a hook or a tool as an item the player holds.
 - How world components work in an experience with several worlds.
 - How an experience declares its own currency (A9's mechanism, the syntax).
