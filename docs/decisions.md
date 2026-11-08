@@ -38,6 +38,17 @@ not listed here is still open.
 - A component goes on the thing whose state it holds. Player data goes on the player
   archetype (Studio › Experience › Player components) [C1]. Logic that belongs to a whole
   world is a world component, reached as `world.KingOfTheHill` [M1].
+- Three levels: a world component is one per world (`world.KingOfTheHill`); a realm
+  component is one per realm, a named group of worlds declared in the experience
+  (`realm.Questbook`); an experience component is one overall (`experience.Leaderboard`).
+  An experience that declares no realms has one containing everything. `world` and
+  `realm` mean the ones the code's entity, block or item is in. Player components are
+  declared at the experience level (follow the player everywhere) or a realm level (a
+  separate copy per realm, swapped in on entering it); team kinds are experience-wide or
+  realm-scoped. Worlds made at runtime (`realm.open_world(@game:crypt)`) join the realm
+  and raise `closing` while still readable. Another world is reached through
+  `experience.worlds(kind)`; an unloaded one reads `none` and refuses edits. The base
+  questbook is a realm component [O8].
 - Settings can point at placed things, chosen in the viewport (`let hill: Zone`). The
   studio flags them until they're set, and the engine won't despawn a placed thing a
   setting points at. Spawned things are held in state as `Zone?`, and references never
@@ -598,12 +609,12 @@ not listed here is still open.
   The compiler checks data files like code (errors at line and column, autocomplete and
   hover). Pub struct fields are part of the published interface. Brain files name
   functions with `Script(…)`; data files build values with `TypeName(…)` [Q2].
-- The base library raises `world.happened(player:, what: Happened)` from the engine's own
+- The base library raises `realm.happened(player:, what: Happened)` (a realm stream since O8) from the engine's own
   events (pickups, kills, zones, crafting, block edits), merged per player per tick. The
   questbook listens once and asks only the holder's open quests' tasks; `counts` is a
   struct function, so compute-only. `on_open(player)` (default 0) credits what a player
   already has. `Happened` is a fixed enum whose `.reported(key, amount)` case, raised with
-  `world.report(player, key, amount:)`, lets mods count their own progress [Q3].
+  `realm.report(player, key, amount:)`, lets mods count their own progress [Q3].
 - Progress is a `QuestProgress` component on its holder: the player, or their team of the
   kind a setting names (`shared_by: TeamKind? = Party`). On a team's component,
   `sync(owner)` means its members. A new party starts with the founder's progress copied;
@@ -670,7 +681,6 @@ not listed here is still open.
 
 ## Still open
 
-- How world components work in an experience with several worlds.
 - Senses from scripts, once the engine opens sensor hooks.
 - Gizmos for brushes and blocks, not only components.
 - Screens: the questbook screen and UI screens generally.
