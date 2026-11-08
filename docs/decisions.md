@@ -422,6 +422,16 @@ staff decisions have no ID). Anything not listed here is still open.
   on waking (dormant counts as away, as in B5). `brain.keep_awake = true` pins one awake.
   The studio, `/ai budget` and the profiler show each hook's cost [H7].
 
+## Input and prediction
+
+- Input actions are declared in data (key, kind, Simulation or Local scope, default keys
+  and pad buttons, rebindable). Scripts name them like assets: `on press(@game:grapple)`,
+  `on release(@game:grapple, held: time)`, `entity.input.held(…)`, and
+  `entity.input.value(…)` for axes. The compiler checks the action exists and its kind;
+  the studio offers to create a missing one. Local actions are handled only by client
+  code. Presses go to components on the player who pressed. `{@game:grapple}` in text
+  shows the player's own binding [P1].
+
 ## Gameplay patterns
 
 - Cooldowns use the base `Cooldown` component: `per` (player, item or everyone),
