@@ -142,6 +142,12 @@ staff decisions have no ID). Anything not listed here is still open.
 - Synced values notify clients when they change. Events stay on the server unless they
   are marked `sync` [C9].
 - The UI binds to state; scripts never push to the UI [C5].
+- A player's screen reaches the server only through `on request name(player: Player, …)`
+  handlers. The engine fills in `player` with the real sender, drops values of the wrong
+  type, rate-limits each request (5 a second by default, adjustable), and delivers requests
+  to an entity's component only within that entity's use range. A `pub fn` is never
+  reachable from a screen. Values a player chose are marked "from a player's screen" until
+  checked. Requests return nothing; answers come back through `tell` or synced state [A7].
 - Messages use one verb, `tell`, called on anything that has players: a player, a team, the
   world or a zone. `as:` picks the style: `.chat` (the default), `.title`, `.subtitle`,
   `.hint`, or one the experience adds. The engine delivers the message only to the players
