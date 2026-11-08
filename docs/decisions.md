@@ -469,6 +469,12 @@ staff decisions have no ID). Anything not listed here is still open.
   server with a `request`. It may use real time, `random` and `dt`. Server components
   can't need client ones. `on frame(dt:)` is fuel-limited per frame. Data stays the first
   choice for looks [P6].
+- Determinism is enforced. In predicted code `random` is seeded from the world seed, the
+  player, the press's input tick and the call count, and `now()` is an error. Maths
+  functions compile to the engine's deterministic versions (bit-identical on native and
+  browser); every collection and query has a fixed order. The studio compares predicted
+  runs on both sides and shows where they diverged. The same rules keep server code
+  repeatable for replays; only `now()` and client code may differ per machine [P7].
 
 ## Gameplay patterns
 
