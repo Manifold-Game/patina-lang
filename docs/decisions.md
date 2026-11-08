@@ -76,6 +76,12 @@ staff decisions have no ID). Anything not listed here is still open.
   the full name (`Phase.waiting`) is needed only where nothing says which enum. Enum
   values have their own colour in the editor [M5].
 
+## Finding things
+
+- Queries name what they want by component, and the engine answers from its indexes:
+  `entity.nearby(Enemy, within: 12m)` returns the closest first, plus `world.all(Enemy)` and
+  `world.count(Enemy)`. Results are already typed (`[Entity with Enemy]`) [T1].
+
 ## Entities, players and teams
 
 - The only built-in kinds are `Entity`, `Player` and `Team`. Everything else is described
