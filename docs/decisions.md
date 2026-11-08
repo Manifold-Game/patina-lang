@@ -304,6 +304,23 @@ staff decisions have no ID). Anything not listed here is still open.
   component that uses `entity.` can't be needed by a block. Unique contents drop at the
   spot when the block breaks unless `on broken` moves them. Blocks get no automatic
   entity; one that wants a body spawns an entity and links it [B3].
+- Block timers are `on every` in four forms [B4]:
+  - `on every 2s`: exactly, each block offset by a hash of its position (nothing stored).
+  - `on every ~8min`: the same small chance on every tick, averaging 8 min. The spread
+    follows from that (half the waits under 0.7 of the average, 1 in 20 over 3 times it).
+  - `on every 20t, chance: 5%`: the same thing counted in steps.
+  - `on every 6min..10min`: a random wait in a range. It stores a due time per block, and
+    the studio shows that cost on blocks.
+- Because a `~` or `chance:` timer's chance never changes, a chunk's blocks of one type
+  share one timer: the engine draws the group's next moment ahead, sleeps until it, runs
+  one random block and draws again (placing or breaking a block redraws). Nothing is spent
+  between runs and nothing is stored per block. A chance written as an `if` inside the
+  handler runs every roll, so the studio offers to move it into the header [B4].
+- Timer intervals and chances use settings only, randomness comes from the world seed,
+  and block timers run while the chunk is loaded. `%` is a unit: `5%` is 0.05 [B4].
+- Engine note: a handler that opens with a check reading only the world
+  (`if !world.clock.is_night { return }`) can be checked once per type, with its timer
+  paused while the check is false.
 
 ## Gameplay patterns
 
