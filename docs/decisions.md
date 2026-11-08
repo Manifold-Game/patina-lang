@@ -460,6 +460,15 @@ staff decisions have no ID). Anything not listed here is still open.
   rewinds entities to where the player saw them, and its answer wins. `world.trace(from:,
   to:)` is for rays not from a player and is never rewound. The client only sends its
   aim [P5].
+- A `client component` exists on every machine that can see its entity; its `var`s belong
+  to that machine and are never synced or saved. It reads settings, synced vars of what it
+  `needs`, the rendered world, the camera, `me` (the player at this machine) and Local
+  actions. It may draw for the frame (`draw.rope`, `line`, `ring`, `text`), play sounds
+  and local effects, shake the camera, update HUD values and keep local vars; it can't
+  change synced state, edit the world, touch items or call server code, and asks the
+  server with a `request`. It may use real time, `random` and `dt`. Server components
+  can't need client ones. `on frame(dt:)` is fuel-limited per frame. Data stays the first
+  choice for looks [P6].
 
 ## Gameplay patterns
 
