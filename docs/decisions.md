@@ -581,6 +581,11 @@ staff decisions have no ID). Anything not listed here is still open.
   struct function, so compute-only. `on_open(player)` (default 0) credits what a player
   already has. `Happened` is a fixed enum whose `.reported(key, amount)` case, raised with
   `world.report(player, key, amount:)`, lets mods count their own progress [Q3].
+- Progress is a `QuestProgress` component on its holder: the player, or their team of the
+  kind a setting names (`shared_by: TeamKind? = Party`). On a team's component,
+  `sync(owner)` means its members. A new party starts with the founder's progress copied;
+  joining shows the party's; leaving returns to your own, kept untouched; nothing is
+  merged. Changing the setting mid-world loses nothing [Q4].
 
 ## Gameplay patterns
 
