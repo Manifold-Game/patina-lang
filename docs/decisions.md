@@ -446,6 +446,13 @@ staff decisions have no ID). Anything not listed here is still open.
   cues. World edits, items, damage, other entities and players, `tell`, `start`, `emit`
   and `request` go in `server { }`; `wait` isn't allowed. `server { }` is a statement.
   Called functions are checked the same way [P3].
+- Scripts move bodies only through engine motions: `entity.motion.pull`, `tether` (a rope
+  pendulum), `dash`, `leap`, `launch` and `stop()`, with `on entity.motion.ended(why:)`
+  (`.arrived`, `.released`, `.hit_wall`, `.ledge`, `.replaced`, `.stopped`, `.timed_out`).
+  One motion at a time; `until:` is `.released(action)`, a time or `.landed`. Engine
+  motions replay for free on every correction, so there is no per-step script. Movement
+  settings (`entity.movement.gravity`) are the second lever. New kinds of motion are engine
+  or Rust-mod work; the engine adds pull, tether and launch [P4].
 
 ## Gameplay patterns
 
