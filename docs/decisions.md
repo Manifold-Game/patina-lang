@@ -136,6 +136,9 @@ staff decisions have no ID). Anything not listed here is still open.
 - A despawned entity drops out of any list that holds it. A `let` list is an inspector
   setting.
 - The list functions take closures: `filter`, `sort_by`, `max_by`, `min_by`, `any`.
+- Closures compute a value and nothing else. They can't `wait` or assign to variables
+  outside themselves (they may call functions). There is no `each`: to do something to
+  every item, use `for`.
 
 ## Loops
 
