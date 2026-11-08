@@ -43,6 +43,11 @@ staff decisions have no ID). Anything not listed here is still open.
 - One event concept: `event` declares, `emit` fires, `on` reacts. Engine events like
   `use` are ordinary events.
 - `pub fn` can be called by other scripts and by the wiring panel.
+- Your own entity's events are plain: `on use`. An event from something you hold is reached
+  through its name: a needed component (`on health.died(by: Entity)`) or a setting that
+  points at a placed thing (`on start_button.pressed`). `var` references aren't included,
+  because they change at runtime; for spawned things, use `wait`. Anything else is
+  connected in the wiring panel, which also lists connections made in code [T7].
 - Event parameters are matched by position. The name is the creator's; an optional type
   filters (`on use(player: Player)` runs only for players). The most specific handler runs,
   and none runs if nothing fits.
