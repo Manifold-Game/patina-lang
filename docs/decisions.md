@@ -499,6 +499,11 @@ staff decisions have no ID). Anything not listed here is still open.
 - A glue mod that depends on both can `extend beltworks.Conveyor: Freezable { … }`, using
   only the other mod's pub surface. Each type offers a trait once per server; clashes are
   refused at load [X3].
+- Within a mod, C3 and D5 stand. Across mods only `pub` things exist (components,
+  functions, events, settings, vars, traits, enums, structs); everything else is private.
+  Other mods read a `pub var` but never write it, calling a `pub fn` instead; `pub var`'s
+  C3 meaning applies only inside its own mod. Public signatures must be public all the
+  way down. Data keys stay addressable. The studio lists a mod's public surface [X4].
 
 ## Gameplay patterns
 
