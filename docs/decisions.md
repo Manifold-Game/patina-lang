@@ -525,6 +525,33 @@ staff decisions have no ID). Anything not listed here is still open.
   `/mods purge` removes them after confirming, destroying items through a "purged" sink.
   The server reports what's offline on start [X7].
 
+## Editor code
+
+- Editor code has its own declarations: `brush Name { … }` and `gizmo for Component { … }`.
+  They ship in the mod, load only in the studio and the in-game editor (Enki), never in a
+  player's game, and replace Enki's Lua brush and mask scripts [E1].
+- `on stroke(area: BrushArea)` gets everything a stroke covered, with helpers (`scatter`
+  for evenly spread points at least `spacing` apart, `cells`, `surface`, `contains`). It
+  runs while hovering for the preview and once more on release; `random` is seeded by the
+  stroke, so the preview is the result [E2].
+- A brush with `fn cell(at: BlockPos, now: Block) -> Block?` answers one position (`none`
+  leaves it). It computes only, reads the world before the stroke and has a per-position
+  seed, so the studio runs it in parallel across worker lanes. `fn mask(at:, now:) -> bool`
+  is the same for masks [E3].
+- Editor code changes the world through `edit` (the stroke): `set`, `place`, `clear`, and
+  `get` for the stroke so far. Reads through `world` see the world before the stroke. A
+  stroke commits on release as one write-if-unchanged transaction and one history entry;
+  protections and the change log apply [E4].
+- A `gizmo for Component` shows on every entity with it in the editor. `on draw(selected:)`
+  runs each editor frame; `handle.arc/point/arrow/box(…).drag(sets: setting, snap:)` ties a
+  handle to a setting, so dragging is typing in the inspector (undoable, saved, live in a
+  development session). Handles set settings only, never state; `draw.` adds lines and
+  labels [E5].
+- Editor code runs only for players with the editor permission. The preview runs on the
+  player's machine against what it has loaded; the stroke runs on the server, sliced
+  across ticks within per-stroke fuel and cell budgets. Over budget or an error refuses
+  the stroke with the line and reason, writing nothing [E7].
+
 ## Gameplay patterns
 
 - Cooldowns use the base `Cooldown` component: `per` (player, item or everyone),
