@@ -26,10 +26,12 @@ path         = ident { ( '.' | '/' ) ident } ;
 clock_time   = digit digit ':' digit digit ;              (* 20:00, a point on the clock face [D10] *)
 ```
 
-- **Newlines end statements.** A line continues when it ends with an operator, a comma
-  or an open bracket, or when the next line starts with `.` (a method chain:
-  `handle.arc(…)` then `.drag(…)` on the next line, E5). **open**: confirm the leading-dot
-  rule doesn't clash with enum shorthand at the start of a line.
+- **Newlines end statements**, and `;` separates statements written on one line
+  (`{ spread(); return }`). A line continues when it ends with an operator, a comma or an
+  open bracket, when the next line starts with `&&`, `||` or `??`, or when the next line
+  starts with `.` (a method chain: `handle.arc(…)` then `.drag(…)`, E5) **unless that line
+  has a `=>` outside brackets**, which makes it a match arm (`.waiting => …`). The draft
+  parser implements this; **open** until confirmed.
 - **Units are glued to number literals** (`8min`, never `8 min`). A bare `0` takes any
   unit [D18]. There is no percent unit; `%` is the remainder [B8].
 - **Text and strings share one literal.** Whether a literal is player-facing `text` or
@@ -47,7 +49,7 @@ mod_path     = ident '.' ( Type | ident ) ;
 
 item         = modifiers? ( component | block | item_kind | brush | gizmo
                           | trait | struct | enum | amount | data_decl | extend
-                          | function ) ;
+                          | type_alias | function ) ;
 modifiers    = { 'pub' | 'unique' | 'client' | 'deprecated' '(' string_lit ')' } ;
 
 component    = 'component' Type traits? '{' { member } '}' ;            (* [D13] *)
@@ -63,6 +65,7 @@ field        = ident ':' type [ '=' expr ] NL ;                         (* defau
 enum         = 'enum' Type '{' case { ( ',' | NL ) case } '}' ;         (* [M5, A3] *)
 case         = ident [ '(' param_list ')' ] ;
 amount       = 'amount' Type NL ;                                       (* [O7] *)
+type_alias   = 'type' Type '=' type NL ;                                (* [F12] *)
 data_decl    = 'data' Type 'in' string_lit NL ;                         (* [Q2] *)
 extend       = 'extend' mod_path traits '{' { function } '}' ;          (* glue mods [X3] *)
 ```
@@ -73,22 +76,23 @@ extend       = 'extend' mod_path traits '{' { function } '}' ;          (* glue 
 member       = modifiers? ( setting | state | needs | event_decl | function
                           | handler | upgrade ) ;
 
-setting      = 'let' ident [ ':' type ] '=' expr NL ;                   (* [D1] *)
-state        = sync? 'var' ident [ ':' type ] '=' expr [ 'was' ident { ',' ident } ] NL ;
+setting      = 'let' ident [ ':' type ] [ '=' expr ] NL ;               (* no value: a placed thing [D1, M1] *)
+state        = sync? 'var' ident [ ':' type ] [ '=' expr ] [ 'was' ident { ',' ident } ] NL ;
 sync         = 'sync' [ '(' ( 'owner' | Type ) ')' ] ;                  (* [C4, M6] *)
 needs        = 'needs' ident ':' type NL ;                              (* [D14] *)
-event_decl   = 'event' ident [ '(' param_list ')' ] NL ;                (* [D4] *)
+event_decl   = sync? 'event' ident [ '(' param_list ')' ] NL ;          (* [D4, C9] *)
 upgrade      = 'upgrade' '(' ident ')' block_body ;                     (* [O5] *)
 
 function     = fn_sig ( block_body | '=>' expr NL ) ;                   (* [T2, O2] *)
 fn_sig       = 'fn' ident '(' param_list? ')' [ '->' type ] [ 'fails' Type ] ;
 param_list   = param { ',' param } ;
-param        = [ '..' ] ident ':' type [ '=' expr ] ;                   (* `..` = any number [C12] *)
+param        = ident ':' [ '..' ] type [ '=' expr ] ;                   (* `values: ..int` = any number [C12] *)
 
 handler      = [ 'predicted' ] 'on' trigger block_body ;                (* [D4, T5, A7, P2] *)
 trigger      = 'every' interval
              | 'request' ident '(' param_list? ')'
-             | event_ref [ '(' param_list? ')' ] ;
+             | event_ref [ '(' handler_arg { ',' handler_arg } ')' ] ;
+handler_arg  = param | expr ;                             (* on press(@game:grapple), on use(player: Player) [P1] *)
 interval     = [ '~' ] expr [ ',' 'chance' ':' expr ]                   (* [T5, B4] *)
              | expr '..' expr ;
 event_ref    = ident { '.' ident } ;                    (* use, entity.motion.ended, hill.captured *)
@@ -159,6 +163,7 @@ map          = '[' ':' ']' | '[' expr ':' expr { ',' expr ':' expr } ']' ;   (* 
 call         = postfix '(' args? ')' ;
 args         = arg { ',' arg } ;
 arg          = [ label ':' ] expr | ident ;          (* first bare, the rest labelled [C12]; shorthand field *)
+index        = postfix '[' args ']' ;                 (* scores[team, or: 0] [A5] *)
 label        = any word ;                             (* [F5] *)
 ```
 
@@ -171,6 +176,8 @@ stand where a value is expected after `??`.
 pattern      = 'none' | 'else' | '_' | literal
              | '.' ident [ '(' pattern { ',' pattern } ')' ]     (* enum case, values by position [A3] *)
              | ident ':' type                                    (* narrows: hit: Player [F2] *)
+             | Type [ 'with' Type { ',' Type } ]                 (* a type alone: Entity with Effects => [F2] *)
+             | ident ':' pattern                                 (* a labelled value: .item(kind, count: _) [A3] *)
              | ident ;
 ```
 
@@ -202,10 +209,20 @@ inside them against the scripts:
 
 ## Open
 
-Found while writing this draft; the corpus run will find more.
+Found while writing this draft and by running it over the corpus (`docs/gap-report.md`,
+regenerated with `cargo run -p patina-corpus`). The first run found seven rules this
+draft had missed, all from decisions already made: type aliases [F12], synced events
+[C9], `..` before the type for "any number" [C12], a type alone as a pattern [F2],
+labelled values in patterns [A3], labelled arguments in an index [A5], and `;` between
+statements on one line. They are in the rules above.
 
-- **Continuation lines:** confirm the leading-dot rule (a line starting with `.`
-  continues the previous one) against enum shorthand at the start of a statement.
+The parser only recognises source so far, and is lenient in places (any word can be a
+value or a label), so "it parses" means "it fits the shape", not "it is right". The
+checker will be stricter.
+
+- **Continuation lines:** the parser treats a line starting with `.` as continuing the
+  previous one unless the line has a top-level `=>` (a match arm). Confirm, or require
+  method chains to end the previous line with the `.` instead.
 - **`??` precedence:** this draft puts it below `||`, so `a ?? b || c` is `a ?? (b || c)`.
   Swift puts it above comparisons. The corpus only uses it at the end of a line.
 - **Number literals:** `_` separators are assumed; hexadecimal, exponents and character

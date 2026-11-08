@@ -6,7 +6,9 @@ a running game the moment you save. It is built for
 [Manifold](https://github.com/Manifold-Game/manifold) and designed so other engines
 could host it.
 
-> **Status: design.** No compiler exists yet. The language was designed one example
+> **Status: design.** No compiler exists yet; a draft parser (`crates/patina-syntax`) checks
+> the grammar against the design, and `cargo run -p patina-corpus` writes the
+> [gap report](docs/gap-report.md). The language was designed one example
 > script at a time: [decisions](docs/decisions.md) records what is settled,
 > [the grammar](docs/grammar.md) is a first draft of the syntax, the
 > [example corpus](examples/README.md) holds every script and expected error from the
