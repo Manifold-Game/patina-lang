@@ -593,6 +593,12 @@ staff decisions have no ID). Anything not listed here is still open.
   items mint with the quest as the reason and arrive by `player.receive`; coins use the
   experience's currency; `Choice`, `Loot` and team rewards (given once to the holder) are
   kinds too. `auto_claim: true` gives small rewards at once to eligible members online [Q5].
+- Dependencies are data: `requires` (all) and `requires_any` (one), across chapters, and
+  chapters can wait on quests. `visible` is `Always`, `WhenOpen` or `WhenDone`;
+  `optional` quests don't count toward a chapter; `repeat: Every("1d")` resets on real
+  time. Special conditions are `Check(…)` tasks. Chapters are checked at load (circles,
+  missing quests, quests that can never open, duplicate ids). The quest map draws and
+  edits them; open quests are updated when a quest completes [Q6].
 
 ## Gameplay patterns
 
