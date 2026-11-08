@@ -58,6 +58,10 @@ not listed here is still open.
 - Event parameters are matched by position. The name is the creator's; an optional type
   filters (`on use(player: Player)` runs only for players). The most specific handler runs,
   and none runs if nothing fits.
+- Handlers filter by type only; there is no `where` on handlers. A value condition is the
+  handler's first line (`if !… { return }`), which keeps "the most specific handler runs"
+  well defined and leaves room for the "not allowed" case. The compiler may still use an
+  opening guard to skip the handler cheaply [O3].
 - Arguments: the first is bare and the rest are labelled. Functions are named so the
   first argument is obvious. Any word can be a label (`for: 5s`). A function that takes a
   list of the same thing (`fn min(values: ..int)`) takes its arguments bare [C12].
@@ -628,7 +632,6 @@ not listed here is still open.
 - Components on held items: a hook or a tool as an item the player holds.
 - Waiting for whichever of two events comes first (Verse's `race`).
 - How world components work in an experience with several worlds.
-- `where` on event handlers.
 - How an experience declares its own currency (A9's mechanism, the syntax).
 - Updating script 2 (coin pickup) to conserved coins (`earn`, `withdraw`).
 - Senses from scripts, once the engine opens sensor hooks.
