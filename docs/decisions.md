@@ -248,8 +248,14 @@ not listed here is still open.
   builds `Coins` and `CoinPurse` on it as a reference, and experiences define their own
   currencies. Named faucets and sinks give the studio an economy report.
   `withdraw(amount) -> Coins fails NotEnough` replaces `spend -> bool`, and beginners use
-  `earn(value, from: "coin pickup")`. How an experience declares its own amount is still
-  open [A9].
+  `earn(value, from: "coin pickup")` [A9].
+- `pub amount Coins` declares a conserved amount type. Every one has `Name.mint(n,
+  reason:)`, `burn(reason)`, `split(n) fails NotEnough`, `merge(other)`, `value` (read-only)
+  and `Name.zero`. Amounts are unique, compare with plain numbers but never do arithmetic,
+  are whole numbers (a currency with cents counts cents), and each gets its own section of
+  the economy report. `amount` is a declaration word only, still usable as a name. Script
+  2's purse holds `balance: Coins` with `earn`, `deposit` and `withdraw`; its cap is gone,
+  because conserved coins can't vanish [O7].
 
 ## Lists
 
@@ -665,8 +671,6 @@ not listed here is still open.
 ## Still open
 
 - How world components work in an experience with several worlds.
-- How an experience declares its own currency (A9's mechanism, the syntax).
-- Updating script 2 (coin pickup) to conserved coins (`earn`, `withdraw`).
 - Senses from scripts, once the engine opens sensor hooks.
 - Gizmos for brushes and blocks, not only components.
 - Screens: the questbook screen and UI screens generally.
