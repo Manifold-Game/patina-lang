@@ -638,6 +638,19 @@ not listed here is still open.
   opened by an older release stay offline, unchanged. Before publishing, the studio shows
   what the release does to saved state. Block properties follow the same rules [O5].
 
+## Items
+
+- `item Name { … }` is behaviour for an item kind, like `block`. `item.` is this stack and
+  `holder` whoever holds it. Settings are per kind; `var`s are per stack, compiled into
+  one of the engine's item components, so they save with the stack, travel through chests
+  and trades, decide whether stacks merge, and follow the save rules (O5) [O6].
+- An item's handlers run only while it is active: in the main hand by default, or the
+  slots its definition lists; elsewhere it is an inert value. Items have no `on every`;
+  they `start` tasks while equipped, cancelled on unequip. `on equipped` and
+  `on unequipped` set up and tear down. Input reaches the held item as well as the
+  player's components, and predicted code may change its synced vars. Items can offer
+  traits. Looks, icon, grip and stack size stay data [O6].
+
 ## Gameplay patterns
 
 - Cooldowns use the base `Cooldown` component: `per` (player, item or everyone),
@@ -646,7 +659,6 @@ not listed here is still open.
 
 ## Still open
 
-- Components on held items: a hook or a tool as an item the player holds.
 - How world components work in an experience with several worlds.
 - How an experience declares its own currency (A9's mechanism, the syntax).
 - Updating script 2 (coin pickup) to conserved coins (`earn`, `withdraw`).
