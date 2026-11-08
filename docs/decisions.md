@@ -199,6 +199,21 @@ staff decisions have no ID). Anything not listed here is still open.
   outside themselves (they may call functions). There is no `each`: to do something to
   every item, use `for`.
 
+## Maps
+
+- A map is written `[Key: Value]`, with `[:]` for an empty one (whose type you write):
+  `sync var listings: [int: Listing] = [:]` [A5].
+- `map[key]` gives a `?`, never a crash. `map[key] = v` adds or replaces, and
+  `remove(key)` takes the value out (`?`). There are also `contains`, `count`, `keys` and
+  `values`. `scores[team, or: 0] += 1` supplies a default for a missing key.
+  `for key, value in map` loops over both.
+- Maps keep the order things were added, so loops, saves and replays match. Maps are values.
+  Unique values follow A6, and loops run over a snapshot.
+- Keys can be numbers, text, enums, players, teams or entities. An entity key drops out when
+  the entity despawns; players persist while offline.
+- A synced map sends only the entries that changed. A map setting is an editable table in
+  the inspector.
+
 ## Counting
 
 - `1..20` counts 1 to 20, including 20, as in Kotlin. `0 until n` counts from 0 up to but not
