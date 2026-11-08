@@ -599,6 +599,13 @@ staff decisions have no ID). Anything not listed here is still open.
   time. Special conditions are `Check(…)` tasks. Chapters are checked at load (circles,
   missing quests, quests that can never open, duplicate ids). The quest map draws and
   edits them; open quests are updated when a quest completes [Q6].
+- Quests, tasks and rewards have stable ids (made once from the title, kept on retitle),
+  and progress is saved by id. Retitling, moving and reordering change nothing; a lowered
+  goal completes tasks already past it; a raised goal or an added task keeps completed
+  quests complete unless the quest is marked `reopen` for that release (applied once per
+  holder); a removed task's progress is dropped; a changed task kind resets that task; a
+  removed quest warns about unclaimed rewards; Rename id records an alias. The studio
+  previews an edit's effect on known progress before publishing [Q7].
 
 ## Gameplay patterns
 
