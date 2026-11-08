@@ -364,6 +364,14 @@ staff decisions have no ID). Anything not listed here is still open.
   - A new stack the full ground can't take is not made, and logged. A run's item changes
     are part of its one engine transaction, so they always balance.
 
+## Creatures
+
+- A creature's brain stays data: the engine's brain files declare senses, memories,
+  activities, how it chooses and its state trees, and keep it traceable, cheap (level of
+  detail and the AI budget), deterministic and hot-reloadable. Scripts fill in only what
+  data can't say, and talk back through memories and events. Most creatures need no
+  script [H1].
+
 ## Gameplay patterns
 
 - Cooldowns use the base `Cooldown` component: `per` (player, item or everyone),
