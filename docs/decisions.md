@@ -297,6 +297,13 @@ staff decisions have no ID). Anything not listed here is still open.
   (`0..4`), and the checker keeps them in range. A `var` inside a `block` is an error whose
   quick fix adds the property to the definition. The engine allows 256 values per property
   and 4,096 combinations per block type [B2].
+- A block that `needs` a component gets one of the engine's block components on its cell:
+  typed data stored beside the chunk's blocks, saved, synced by changed elements, up to
+  64 KB, with an audience and an undo choice. Only blocks that need one pay for one. It is
+  the same `component` as on entities; the compiler writes the engine's declaration. A
+  component that uses `entity.` can't be needed by a block. Unique contents drop at the
+  spot when the block breaks unless `on broken` moves them. Blocks get no automatic
+  entity; one that wants a body spawns an entity and links it [B3].
 
 ## Gameplay patterns
 
