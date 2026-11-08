@@ -140,6 +140,16 @@ staff decisions have no ID). Anything not listed here is still open.
   outside themselves (they may call functions). There is no `each`: to do something to
   every item, use `for`.
 
+## Counting
+
+- `1..20` counts 1 to 20, including 20, as in Kotlin. `0 until n` counts from 0 up to but not
+  including n. Count down with `3 down_to 1`, and skip with `0..100 step 10` [T4].
+- Ranges are values: `if wave in 15..20`, and `random(in: 1s..3s)`, which is seeded so
+  replays match. Units work inside ranges.
+- The hover always says whether the end is included, and the studio warns about
+  `0..list.count`, which Rust developers write expecting the end to be left out.
+- `..` before a type means "any number of these" (C12). `..` between two values is a range.
+
 ## Loops
 
 - There are two loops: `for … in` and `while`, plus `break` and `continue`. There is no
