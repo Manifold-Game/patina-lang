@@ -97,6 +97,9 @@ not listed here is still open.
   nothing, and a quick fix adds missing arms. Values without a fixed set of cases need
   `else`. A match on another mod's enum always needs `else`, so adding a case to a
   `pub enum` is a compatible change [O1].
+- Function bodies in `{ }` give their result with `return`; ending one with a bare value
+  is an error with a quick fix. One-line functions use `=>`. An `if` or `match` used as a
+  value gives each branch's last expression [O2].
 - Value filters are a plain `if`, plus `where` on match arms. `where` is never allowed in
   type aliases.
 - Enum values are lowercase. `.countdown` is enough wherever the type is already known;
@@ -626,7 +629,6 @@ not listed here is still open.
 - Waiting for whichever of two events comes first (Verse's `race`).
 - How world components work in an experience with several worlds.
 - `where` on event handlers.
-- Implicit return values: whether a block's last expression is its value.
 - How an experience declares its own currency (A9's mechanism, the syntax).
 - Updating script 2 (coin pickup) to conserved coins (`earn`, `withdraw`).
 - Senses from scripts, once the engine opens sensor hooks.
