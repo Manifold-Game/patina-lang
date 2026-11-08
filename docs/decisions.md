@@ -381,6 +381,14 @@ staff decisions have no ID). Anything not listed here is still open.
   in the brain file, deleting a used function is an error in the script, renaming updates
   both. Shared and parent brains are checked per creature. No `pub` is needed; data passes
   no arguments; reuse comes from components. No global keys [H2].
+- A score (consideration) takes the candidate target, typed from the brain file, or nothing,
+  and returns a plain number in its natural scale; the brain file maps it with `min`,
+  `max` and a curve. Values with units are made plain first (`distance / 1m`) [H3].
+- Scores, conditions and target functions compute only: they read anything (settings,
+  vars, the target, memories, world queries) but change nothing: no `wait`, var changes,
+  `emit`, world edits, items, `tell`, `start` or `random`. The checker infers this (no
+  keyword; the studio shows a "computes only" badge), the same rule as closures and
+  struct functions. Fuel-limited: out of fuel scores 0 and is flagged [H3].
 
 ## Gameplay patterns
 
