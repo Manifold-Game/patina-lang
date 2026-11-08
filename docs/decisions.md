@@ -84,6 +84,11 @@ staff decisions have no ID). Anything not listed here is still open.
 - Enum values are lowercase. `.countdown` is enough wherever the type is already known;
   the full name (`Phase.waiting`) is needed only where nothing says which enum. Enum
   values have their own colour in the editor [M5].
+- Enum cases can carry named values: `too_poor(need: int)`, `item(kind: Item, count: int)`.
+  You make one like a function call, with the first value bare and the rest labelled:
+  `.item(@base:iron_sword, count: 3)`. A match gives the values in order, under names you
+  choose: `.too_poor(need) =>`. `_` skips a value. Cases without values compare with `==`.
+  In the inspector, an enum setting is a dropdown with fields for the chosen case [A3].
 
 ## Finding things
 
