@@ -559,6 +559,16 @@ staff decisions have no ID). Anything not listed here is still open.
   across ticks within per-stroke fuel and cell budgets. Over budget or an error refuses
   the stroke with the line and reason, writing nothing [E7].
 
+## Quests
+
+- Quests are data and kinds are code. One `.quest.ron` per chapter holds quests (id,
+  title, description, icon, map position), tasks with their numbers, rewards,
+  dependencies, flags and chapter order; titles and descriptions are translatable
+  `text`. Code defines what each kind of task and reward means, once, and the base
+  library's questbook can be used, extended or replaced. The studio's quest map edits the
+  file. A generic `Check(Script(…))` task names a compute-only world-component function
+  for one-off conditions [Q1].
+
 ## Gameplay patterns
 
 - Cooldowns use the base `Cooldown` component: `per` (player, item or everyone),
