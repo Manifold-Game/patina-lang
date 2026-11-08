@@ -431,6 +431,14 @@ staff decisions have no ID). Anything not listed here is still open.
   the studio offers to create a missing one. Local actions are handled only by client
   code. Presses go to components on the player who pressed. `{@game:grapple}` in text
   shows the player's own binding [P1].
+- Code runs on the server by default. `predicted on …` also runs on the presser's machine
+  on the same input tick; if the server's answer differs, the presser's copy is undone
+  (vars back to the server's, cues stopped, motions removed, position re-predicted). Only
+  reactions to the player's own input and events that follow from them can be predicted.
+  Undoing isn't ending, so `defer` doesn't run. Only the presser predicts; a predicted
+  cue plays at once for them and is sent only to the others. `server { }` inside
+  predicted code is skipped on the presser's machine. `client` code runs on every machine
+  and only changes looks [P2].
 
 ## Gameplay patterns
 
