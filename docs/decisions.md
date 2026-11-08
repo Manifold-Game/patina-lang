@@ -391,8 +391,11 @@ not listed here is still open.
 - A run a player caused (`use`, `request`) is checked as that player, so a script can't
   launder an edit past a claim. Runs nobody caused are checked as the experience, and
   protections can treat them separately [B6].
-- Engine changes for B6: protections answer script edits at the call, and script edits
-  apply first at the edit step, so a script never hears of a refusal late.
+- Engine changes for B6: everything the engine knows natively (permission nodes, protections,
+  residency, locks) answers script edits at the call, and script edits apply first at the
+  edit step. A refusal from a custom reviewer mod can arrive a tick late, as a refused
+  result for the run; every other refusal arrives at the call [B6, amended 2026-11-08
+  with the world-queries engine spec, to avoid re-entrant calls into other mods].
 - Making items rides on the engine's items system (named sources and sinks, balanced
   transactions, the ledger, drop policies) [B7]:
   - `ItemStack.mint(kind, count:, reason:)` is the rule source, keyed by the experience
