@@ -205,6 +205,11 @@ not listed here is still open.
   as named fields. If the thing being waited on goes away, the wait ends with `none`.
 - `at_most: 2min` sets a time limit. `wait until` then gives `true` if the condition came
   true, and an event wait gives `none` if time ran out.
+- `wait first { … }` waits for whichever arm happens first: an event (naming its values),
+  `until` a condition, a time, or a call to a function that waits. The winning arm gives
+  the value (it is an expression, like `match`); the others are cancelled as with
+  `cancel()`, so their `defer`s run. Ties go to the first arm listed. It is a wait, with
+  the same limits [O4].
 - Paused calls are saved with the world. An edit that leaves a function's waits and
   locals alone continues paused calls in the new code; any other edit lets them finish on
   the old version. A release that changes where a function waits cancels that task and
@@ -630,7 +635,6 @@ not listed here is still open.
 - Saved state across versions: what happens to saved data when a mod renames or retypes
   a `var` (general save migration; quests have their own answer, Q7).
 - Components on held items: a hook or a tool as an item the player holds.
-- Waiting for whichever of two events comes first (Verse's `race`).
 - How world components work in an experience with several worlds.
 - How an experience declares its own currency (A9's mechanism, the syntax).
 - Updating script 2 (coin pickup) to conserved coins (`earn`, `withdraw`).
