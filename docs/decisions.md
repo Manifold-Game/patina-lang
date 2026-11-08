@@ -184,6 +184,19 @@ staff decisions have no ID). Anything not listed here is still open.
 - A struct is a shape known when you write the code. A map is a collection whose keys come
   from the game.
 
+## Things that can't be copied
+
+- `ItemStack` is unique: it can't be copied, only handed over, and using it afterwards is an
+  error. Creators can mark their own types with `unique struct`. A struct that holds a unique
+  value is unique too [A6].
+- A unique value can't vanish either. It must be given, stored, mailed, or destroyed with
+  `destroy()`, so it is conserved unless code says otherwise.
+- Reading parts of a unique value is always fine. Reading one out of a list or map gives a
+  read-only look; `remove` takes it out so it can be handed over.
+- A value given away in only one branch counts as "might be gone" afterwards. The editor
+  greys out spent values.
+- Stacks `split` and `merge` and keep their counts. A failure (A2) undoes handovers.
+
 ## Lists
 
 - A list's type and value both use square brackets: `[Player]`, `[5, 8, 12]`. An empty list
