@@ -9,10 +9,10 @@ design fragment, and lists what doesn't fit.
 | Example scripts (must parse) | 24 | 0 |
 | Decided fragments (should parse) | 103 | 11 |
 | Proposed fragments | 0 | 0 |
-| Rejected fragments (needn't parse) | 135 | 59 |
+| Rejected fragments (needn't parse) | 136 | 59 |
 | Mistake files (syntax mistakes shouldn't parse) | 34 | 0 |
 
-12 data files (`.ron`, `.toml`) aren't Patina and were skipped.
+13 data files (`.ron`, `.toml`) aren't Patina and were skipped.
 
 ## Example scripts that don't parse
 
@@ -56,7 +56,7 @@ None.
 
 Most options were rejected for what they mean, not how they're written, so the parser accepting them is expected. Look for ones rejected *because* of their syntax.
 
-<details><summary>135 fragments</summary>
+<details><summary>136 fragments</summary>
 
 - `examples/decisions/A1/04-return-none-and-tell.rejected.pta`
 - `examples/decisions/A2/02-undo-it-yourself.rejected.pta`
@@ -163,7 +163,8 @@ Most options were rejected for what they mean, not how they're written, so the p
 - `examples/decisions/P2/03-separate-client-and-server-scripts.rejected.pta`
 - `examples/decisions/P2/04-everything-on-the-server.rejected.pta`
 - `examples/decisions/P3/02-anything-server-re-checks.rejected.pta`
-- `examples/decisions/P4/02-script-every-step.rejected.pta`
+- `examples/decisions/P4/02-fixed-engine-motions.rejected.pta`
+- `examples/decisions/P4/04-script-every-step-with-effects.rejected.pta`
 - `examples/decisions/P5/02-server-traces-without-rewinding.rejected.pta`
 - `examples/decisions/P6/02-data-only.rejected.pta`
 - `examples/decisions/P7/03-best-effort.rejected.pta`
@@ -203,20 +204,20 @@ How often each grammar construct appears in the example scripts and in decided f
 | Construct | Scripts | Fragments |
 |---|---|---|
 | `enum.case_values` | 1 | 3 |
-| `expr.add` | 6 | 5 |
+| `expr.add` | 6 | 6 |
 | `expr.and` | 1 | 1 |
 | `expr.asset` | 38 | 31 |
 | `expr.call` | 161 | 168 |
 | `expr.clock_time` | 0 | 1 |
 | `expr.closure` | 3 | 3 |
-| `expr.compare` | 26 | 20 |
+| `expr.compare` | 26 | 21 |
 | `expr.div` | 2 | 4 |
 | `expr.empty_map` | 1 | 1 |
-| `expr.enum_shorthand` | 34 | 26 |
+| `expr.enum_shorthand` | 34 | 28 |
 | `expr.in` | 0 | 1 |
 | `expr.index` | 3 | 6 |
 | `expr.interpolation` | 9 | 4 |
-| `expr.labelled_arg` | 71 | 82 |
+| `expr.labelled_arg` | 71 | 76 |
 | `expr.list` | 4 | 6 |
 | `expr.match` | 6 | 7 |
 | `expr.mul` | 7 | 8 |
@@ -224,7 +225,7 @@ How often each grammar construct appears in the example scripts and in decided f
 | `expr.or` | 1 | 1 |
 | `expr.or_else` | 11 | 13 |
 | `expr.or_else_control` | 11 | 10 |
-| `expr.quantity` | 37 | 50 |
+| `expr.quantity` | 37 | 45 |
 | `expr.range` | 4 | 6 |
 | `expr.range_word` | 0 | 3 |
 | `expr.start` | 2 | 3 |
@@ -232,7 +233,7 @@ How often each grammar construct appears in the example scripts and in decided f
 | `expr.unary` | 11 | 9 |
 | `fn.arrow_body` | 10 | 4 |
 | `fn.fails` | 2 | 2 |
-| `fragment.ellipsis` | 0 | 79 |
+| `fragment.ellipsis` | 0 | 78 |
 | `fragment.signature_only` | 0 | 5 |
 | `handler.arg_value` | 3 | 8 |
 | `handler.event` | 20 | 32 |
@@ -250,13 +251,13 @@ How often each grammar construct appears in the example scripts and in decided f
 | `item.extend` | 0 | 1 |
 | `item.gizmo` | 1 | 2 |
 | `item.import` | 0 | 2 |
-| `item.offers_trait` | 3 | 3 |
-| `item.struct` | 3 | 2 |
-| `item.trait` | 2 | 1 |
+| `item.offers_trait` | 3 | 4 |
+| `item.struct` | 3 | 3 |
+| `item.trait` | 2 | 2 |
 | `item.type_alias` | 0 | 3 |
 | `match.where` | 2 | 2 |
 | `member.event` | 6 | 6 |
-| `member.fn` | 36 | 21 |
+| `member.fn` | 36 | 23 |
 | `member.needs` | 12 | 8 |
 | `member.no_starting_value` | 5 | 3 |
 | `member.setting` | 53 | 54 |
@@ -272,7 +273,7 @@ How often each grammar construct appears in the example scripts and in decided f
 | `pattern.type_with` | 0 | 1 |
 | `pattern.typed` | 3 | 6 |
 | `semicolon` | 1 | 0 |
-| `stmt.assign` | 25 | 18 |
+| `stmt.assign` | 25 | 17 |
 | `stmt.break_continue` | 3 | 2 |
 | `stmt.defer` | 1 | 1 |
 | `stmt.emit` | 7 | 1 |
@@ -280,14 +281,14 @@ How often each grammar construct appears in the example scripts and in decided f
 | `stmt.for` | 10 | 11 |
 | `stmt.for_pair` | 1 | 1 |
 | `stmt.for_type_filter` | 0 | 1 |
-| `stmt.if` | 45 | 24 |
+| `stmt.if` | 45 | 25 |
 | `stmt.if_let` | 10 | 5 |
-| `stmt.local` | 24 | 2 |
-| `stmt.return` | 31 | 16 |
+| `stmt.local` | 24 | 3 |
+| `stmt.return` | 31 | 18 |
 | `stmt.server_block` | 1 | 2 |
 | `stmt.while` | 2 | 1 |
 | `struct.field_default` | 2 | 1 |
-| `trait.signature` | 2 | 1 |
+| `trait.signature` | 2 | 2 |
 | `type.list` | 3 | 3 |
 | `type.map` | 1 | 1 |
 | `type.optional` | 5 | 9 |

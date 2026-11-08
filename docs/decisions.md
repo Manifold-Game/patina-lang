@@ -486,13 +486,17 @@ not listed here is still open.
   cues. World edits, items, damage, other entities and players, `tell`, `start`, `emit`
   and `request` go in `server { }`; `wait` isn't allowed. `server { }` is a statement.
   Called functions are checked the same way [P3].
-- Scripts move bodies only through engine motions: `entity.motion.pull`, `tether` (a rope
-  pendulum), `dash`, `leap`, `launch` and `stop()`, with `on entity.motion.ended(why:)`
-  (`.arrived`, `.released`, `.hit_wall`, `.ledge`, `.replaced`, `.stopped`, `.timed_out`).
-  One motion at a time; `until:` is `.released(action)`, a time or `.landed`. Engine
-  motions replay for free on every correction, so there is no per-step script. Movement
-  settings (`entity.movement.gravity`) are the second lever. New kinds of motion are engine
-  or Rust-mod work; the engine adds pull, tether and launch [P4].
+- Motions are Patina, run by the engine. A motion is a struct offering the `Motion` trait,
+  whose `step(body: Body, input: StepInput) -> Step` returns `.keep(velocity)` or
+  `.end(reason)`; as a struct function it computes only, and P7 keeps it deterministic.
+  Each movement step, inside its movement code and on both machines, the engine calls
+  the running motion's `step`, applies collisions and ground, reports
+  `on entity.motion.ended(why:)`, and replays steps when the owner's machine corrects
+  itself. One motion at a time: `entity.motion.start(m)`, `stop()`. The base library
+  ships `Pull`, `Tether`, `Dash`, `Leap` and `Launch` with shortcuts
+  (`entity.motion.pull(…)`); creators write their own the same way. Movement settings
+  (`entity.movement.gravity`) are a second lever [P4, revised: first decided as fixed
+  engine motions].
 - `entity.aim` is the eye position and view direction from the press's input frame, so
   both machines cast the same ray: `entity.aim.trace(within:, hits:, shape:)` with
   `hits:` `.blocks`, `.entities` or `.anything` and `shape:` `.ray` or `.sphere(r)`. A

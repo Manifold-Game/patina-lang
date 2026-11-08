@@ -1,0 +1,1 @@
+Motion(toward: p, speed: 18m/s, max_distance: 12m, until: Released)

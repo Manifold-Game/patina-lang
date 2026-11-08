@@ -1,8 +1,0 @@
-entity.motion.pull(toward: hit.point, speed: speed, until: .released(@game:grapple))
-entity.motion.tether(to: hit.point, length: 12m, reel: 4m/s)   // swing on a rope
-entity.motion.dash(toward: aim, distance: 6m, over: 0.2s)
-entity.motion.leap(speed: 8m/s, up: 6m/s)
-entity.motion.launch(velocity: …)
-entity.motion.stop()
-on entity.motion.ended(why: MotionEnd) { … }
-entity.movement.gravity = 0.5            // movement settings: the second lever

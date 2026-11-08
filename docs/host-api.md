@@ -47,7 +47,8 @@ not the engine). "Needed by" names the Patina decisions that rely on it.
 
 4. **Several decisions stretch existing mechanisms**, the largest being:
    - prediction for script code, not only abilities (P2, P3);
-   - new motions (pull, tether, launch) and motion-ended reasons (P4);
+   - motion step functions the movement code calls each tick, with motion-ended reasons
+     (P4; pull, tether and launch are then base library code);
    - messaging styles and team targeting (M7);
    - team and party state with a `Party` audience (M6, Q4);
    - interact, touch and "given" events (C1, H6);
@@ -128,7 +129,7 @@ not the engine). "Needed by" names the Patina decisions that rely on it.
 | Held state and axis values from simulation code | exists | `PlayedInputView` | No key-based helper on the server | P1 |
 | A player's binding inside a message | partial | `InputSystem::prompt`; UI key hints | `LocArg` has no action variant | P1 |
 | Own-action prediction with rollback | partial | `abilities/predict.rs` `PredictionLedger` | Ability-only; no general prediction | P2, P3 |
-| Motions: dash, leap; pull, tether, launch | partial | `MotionOverride`; `CharacterImpulses::push` | No pull or tether; impulses not predicted | P4 |
+| Motion step functions: the movement code calls a script's `step` each tick, on both machines | partial | `MotionOverride` (fixed velocity for N ticks); `CharacterImpulses::push` | Needs a call-out to a compute-only guest function per step, replayed on correction; pull, tether and launch then live in the base library | P4 |
 | Motion ended, with reason | partial | `OverrideReport`, `StopMask` | Folded into ability outcomes; no event | P4 |
 | Movement settings, prediction-safe | partial | `MovementParams` | Fly speed, no-clip, momentum only; no gravity or walk speed | P4 |
 | Aim from an input frame; lag-compensated traces | partial | `PlayedStepView.view`; `AnimBridge::trace` | Rewound traces are ability-only | P5 |

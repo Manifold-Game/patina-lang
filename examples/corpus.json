@@ -3,7 +3,7 @@
   "scripts": 12,
   "files": 29,
   "mistakes": 36,
-  "fragments": 317,
+  "fragments": 319,
   "entries": [
     {
       "path": "scripts/01-door/locked_door.pta",
@@ -2666,22 +2666,42 @@
       "lang": "pta"
     },
     {
-      "path": "decisions/P4/01-engine-motions-with-settings-from-the-script.decided.pta",
+      "path": "decisions/P4/01-motion-step-functions-in-patina-the-engine-calls.decided.pta",
       "kind": "fragment",
       "script": "grapple",
       "decision": "P4",
       "title": "Moving the body",
-      "option": "Engine motions with settings from the script",
+      "option": "Motion step functions in Patina; the engine calls them",
       "status": "decided",
       "lang": "pta"
     },
     {
-      "path": "decisions/P4/02-script-every-step.rejected.pta",
+      "path": "decisions/P4/02-fixed-engine-motions.rejected.pta",
       "kind": "fragment",
       "script": "grapple",
       "decision": "P4",
       "title": "Moving the body",
-      "option": "Script every step",
+      "option": "Fixed engine motions",
+      "status": "rejected",
+      "lang": "pta"
+    },
+    {
+      "path": "decisions/P4/03-richer-primitives-in-data.rejected.ron",
+      "kind": "fragment",
+      "script": "grapple",
+      "decision": "P4",
+      "title": "Moving the body",
+      "option": "Richer primitives in data",
+      "status": "rejected",
+      "lang": "ron"
+    },
+    {
+      "path": "decisions/P4/04-script-every-step-with-effects.rejected.pta",
+      "kind": "fragment",
+      "script": "grapple",
+      "decision": "P4",
+      "title": "Moving the body",
+      "option": "Script every step, with effects",
       "status": "rejected",
       "lang": "pta"
     },
