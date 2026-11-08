@@ -120,6 +120,13 @@ staff decisions have no ID). Anything not listed here is still open.
 - Calling a function that waits makes the caller wait. `start f()` runs it alongside
   instead and returns a `Task` you can keep and `cancel()`. A component's tasks stop when
   it, or its entity, goes away [M3].
+- `wait until condition` pauses until the condition is true. It is rechecked only when
+  something it reads changes. Anything the engine can't track is checked once a tick, and
+  the studio shows the cost. Rechecks happen at a fixed point in the tick [T6].
+- `wait mover.arrived` waits for an event and gives back its values: one as itself, several
+  as named fields. If the thing being waited on goes away, the wait ends with `none`.
+- `at_most: 2min` sets a time limit. `wait until` then gives `true` if the condition came
+  true, and an event wait gives `none` if time ran out.
 - Paused calls are saved with the world. An edit that leaves a function's waits and
   locals alone continues paused calls in the new code; any other edit lets them finish on
   the old version. A release that changes where a function waits cancels that task and
@@ -181,7 +188,7 @@ staff decisions have no ID). Anything not listed here is still open.
 
 ## Still open
 
-- `wait until condition` and waiting on an event (`wait hinge.opened`).
+- Waiting for whichever of two events comes first (Verse's `race`). Not needed yet.
 - Clean-up when a task is cancelled.
 - How world components work in an experience with several worlds.
 - Whether a `match` used as a statement must cover every case.
