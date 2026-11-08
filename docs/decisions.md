@@ -489,6 +489,16 @@ staff decisions have no ID). Anything not listed here is still open.
   `mod.toml`) holding only traits, events, enums and structs. The engine provides the
   mechanism, the base library the vocabulary. The studio and registry show who offers and
   uses each contract [X2].
+- A `trait` lists functions and events, no state. Defaults may use only the trait's own
+  functions. Trait functions can't `wait` (use `start`) and may `fail` if the trait says
+  so. Components and blocks offer traits with `: Freezable, Burnable` and must have every
+  function with exactly its types; the studio stubs missing ones [X3].
+- A trait is used wherever a component works: queries, `with`, `entity.Freezable?`, as a
+  type, and its events. Only what it promises can be called, plus `.position` and
+  `.entity` / `.block` [X3].
+- A glue mod that depends on both can `extend beltworks.Conveyor: Freezable { … }`, using
+  only the other mod's pub surface. Each type offers a trait once per server; clashes are
+  refused at load [X3].
 
 ## Gameplay patterns
 
