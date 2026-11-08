@@ -321,6 +321,16 @@ staff decisions have no ID). Anything not listed here is still open.
 - Engine note: a handler that opens with a check reading only the world
   (`if !world.clock.is_night { return }`) can be checked once per type, with its timer
   paused while the check is false.
+- `on catch_up(missed: int, away: time)` runs once per block when its chunk loads, as part
+  of loading on the server, before anyone sees the chunk. `missed` is drawn for each block
+  from the world seed using its timer's chance (exact timers get the exact count, range
+  timers an estimate); `away` is the time unloaded. A handler takes either or both. One
+  call whatever the time away, so the engine needs no cap; the handler decides how far
+  back counts. Blocks with no handler stand still while unloaded [B5].
+- Missed runs count play time. An experience can count time with the server off through
+  one capped world setting, shared with offline creatures. No `wait` inside `catch_up`;
+  edits into unloaded neighbours fail cleanly. Components get the same event when their
+  entity reloads [B5].
 
 ## Gameplay patterns
 
