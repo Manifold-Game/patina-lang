@@ -1,5 +1,5 @@
 anchor = hit.point              // its own synced vars
-recharge.start_for(entity)      // a cooldown whose length is a setting
+recharge.start_for(entity)      // a cooldown per player or per item
 entity.motion.pull(…)           // engine motions on its own body
 play_cue(…)                     // looks
 server { make_noise(…) }        // anything else: the server only

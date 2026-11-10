@@ -1,0 +1,22 @@
+// The frost staff again, cast with a key: the sound and the recharge show at
+// once on your screen; the effects, which touch other entities, are the server's.
+
+component FrostStaff {
+    needs cooldown: Cooldown              // per: player
+    let range = 20m
+    let slow = @base:effect/slowness
+    let haste = @base:effect/swiftness
+
+    predicted on press(@game:cast) {      // an item component: runs while held
+        if !cooldown.ready_for(holder) { return }
+        let hit = holder.aim.trace(within: range, hits: .entities) ?? return
+        cooldown.start_for(holder)
+        play_cue(@base:frost_cast, at: hit.point)
+        server {
+            if let target: Entity with Effects = hit.entity {
+                target.Effects.apply(slow, for: 5s)
+                holder.Effects.apply(haste, for: 3s)
+            }
+        }
+    }
+}

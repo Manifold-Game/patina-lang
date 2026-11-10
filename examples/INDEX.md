@@ -127,3 +127,4 @@ A creator making their first spell. It lands on whatever the caster is aiming at
   - mistake `f1`: line 16, `target`: `target` might be a dropped item or an arrow, which can't take effects.
   - mistake `f2`: line 17, `5s`: This argument needs its label.
 - `scripts/12-frost-staff/match.pta` (players get less (match))
+- `scripts/12-frost-staff/frost_staff_predicted.pta` (frost_staff_predicted.pta)

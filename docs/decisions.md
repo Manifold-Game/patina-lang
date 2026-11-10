@@ -160,6 +160,10 @@ not listed here is still open.
   of everything it called, are undone. That includes state, spawns, despawns, mail and
   started tasks; queued messages and sounds are dropped. A failure that is handled undoes
   only the failed call. A run stopped by fuel metering is undone back to its last `wait`.
+- A predicted run (P2) follows the same rule on both machines. When it fails on the
+  server, nothing it did happens and the presser's copy is undone; when it fails only on
+  the presser's machine, nothing shows until the server's answer. No `defer` runs in
+  either case [A2, P2; agreed with the script-host-predicted engine spec, 2026-11-09].
 - A function that can fail can't `wait`, so its half-done state is never seen.
 
 ## Entities, players and teams
@@ -516,19 +520,28 @@ not listed here is still open.
   shows the player's own binding [P1].
 - Code runs on the server by default. `predicted on …` also runs on the presser's machine
   on the same input tick; if the server's answer differs, the presser's copy is undone
-  (vars back to the server's, cues stopped, motions removed, position re-predicted). Only
-  reactions to the player's own input and events that follow from them can be predicted.
-  Undoing isn't ending, so `defer` doesn't run. Only the presser predicts; a predicted
-  cue plays at once for them and is sent only to the others. `server { }` inside
-  predicted code is skipped on the presser's machine. `client` code runs on every machine
-  and only changes looks [P2].
+  (vars back to the server's, sounds cut, effects stopped, motions removed, position
+  re-predicted). Predicted handlers are `predicted on press`, `predicted on release` and
+  `predicted on entity.motion.ended` (of a motion predicted code started). Other events,
+  including `use`, run on the server. Undoing isn't ending, so `defer` doesn't run. Only
+  the presser predicts; a predicted cue plays at once for them and is sent only to the
+  others. `server { }` inside predicted code is skipped on the presser's machine.
+  `client` code runs on every machine and only changes looks [P2; the handler set agreed
+  with the script-host-predicted engine spec, 2026-11-09].
+- A predicted handler has its own fuel. The server gives its `server { }` blocks an
+  allowance of their own on top, so server-only work never eats into the predicted part's
+  share. At most 32 predicted handlers run for one input tick of one player [P2].
 - Predicted code reads only what the player's machine has: its own body and aim,
   settings, synced vars (anyone's) and loaded blocks; reading a plain `var` is an error.
   It changes only what the engine can predict and undo: its component's own synced vars,
-  a `Cooldown` whose length is a setting, engine motions and tags on its own body, and
-  cues. World edits, items, damage, other entities and players, `tell`, `start`, `emit`
-  and `request` go in `server { }`; `wait` isn't allowed. `server { }` is a statement.
-  Called functions are checked the same way [P3].
+  a `Cooldown` with `per: player` or `per: item` (one with `per: everyone` is started in
+  `server { }`), motions and tags on its own body, and cues. World edits, items, damage,
+  other entities and players, `tell`, `start`, `emit` and `request` go in `server { }`;
+  `wait` isn't allowed. `server { }` is a statement. Called functions are checked the
+  same way; another mod's function may be called only if its interface marks it safe in
+  predicted code (X6), and the engine refuses an unmarked one on the presser's machine as
+  a backstop [P3; cooldowns and the mark agreed with the script-host-predicted engine
+  spec].
 - Motions are Patina, run by the engine. A motion is a struct offering the `Motion` trait,
   whose `step(body: Body, input: StepInput) -> Step` returns `.keep(velocity)` or
   `.end(reason)`; as a struct function it computes only (the engine runs it in its pure
@@ -557,12 +570,14 @@ not listed here is still open.
   server with a `request`. It may use real time, `random` and `dt`. Server components
   can't need client ones. `on frame(dt:)` is fuel-limited per frame. Data stays the first
   choice for looks [P6].
-- Determinism is enforced. In predicted code `random` is seeded from the world seed, the
-  player, the press's input tick and the call count, and `now()` is an error. Maths
-  functions compile to the engine's deterministic versions (bit-identical on native and
-  browser); every collection and query has a fixed order. The studio compares predicted
-  runs on both sides and shows where they diverged. The same rules keep server code
-  repeatable for replays; only `now()` and client code may differ per machine [P7].
+- Determinism is enforced. In predicted code `random` is seeded from the world's
+  prediction salt (a per-world value every player receives; never the terrain seed), the
+  player, the press's input tick and the handler, and then counts its calls; `now()` is
+  an error. Maths functions compile to the engine's deterministic versions (bit-identical
+  on native and browser); every collection and query has a fixed order. The studio
+  compares predicted runs on both sides and shows where they diverged. The same rules
+  keep server code repeatable for replays; only `now()` and client code may differ per
+  machine [P7; the salt agreed with the script-host-predicted engine spec, 2026-11-09].
 
 ## Mods working together
 
@@ -734,13 +749,17 @@ not listed here is still open.
   and modifiers). Items have no `on every`;
   they `start` tasks while equipped, cancelled on unequip. `on equipped` and
   `on unequipped` set up and tear down. Input reaches the held item as well as the
-  player's components, and predicted code may change its synced vars. Items can offer
-  traits. Looks, icon, grip and stack size stay data [O6].
+  player's components, and an item's handlers can be predicted. Predicted code may read
+  the held item's synced vars; changing them goes in `server { }` for now, and the
+  compiler reports a predicted item var write with a fix that wraps it. Items can offer
+  traits. Looks, icon, grip and stack size stay data [O6; item vars in predicted code
+  agreed with the script-host-predicted engine spec, 2026-11-09].
 
 ## Gameplay patterns
 
 - Cooldowns use the base `Cooldown` component: `per` (player, item or everyone),
-  `group`, `ready_for(user)` and `start_for(user)`.
+  `group`, `ready_for(user)` and `start_for(user)`. A cooldown with `per: player` or
+  `per: item` is predictable; one with `per: everyone` is started in `server { }` (P3).
 - Respawning belongs to spawners, not to the things they spawn [C10].
 
 ## Still open

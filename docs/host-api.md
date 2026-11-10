@@ -55,9 +55,16 @@ already reached most of it, and the script-host-access layer (engine spec
 | Kind settings | block and item `let`s | values in the kind's data entry, read with `kind-settings.of` |
 | Spawning | a spawned entity kept in a var | reserved ids (`SpawnAs`) |
 
-Later layers add their own rows to `host.json`: predicted handlers
-(script-host-predicted), `print` and costs (script-diagnostics), and opening screens
-(screens-from-scripts).
+**Built by script-host-predicted** (engine spec `2026-11-09-script-host-predicted-design.md`,
+built 2026-11-10): `predicted on press`, `on release` and `on entity.motion.ended`, as the
+host description's `Reaction` kind. The handler's own component writes, motions, local
+cues, traces and `manifold:entity/predicted` (`server-begin`, `server-end`, cooldowns and
+tags by key) run on the presser's machine; everything else fails the presser's copy and
+runs as server code. Not built yet: rewound entity traces in predicted runs, and sending
+new client code to remote players after a development-session reload.
+
+Later layers add their own rows to `host.json`: `print` and costs (script-diagnostics),
+and opening screens (screens-from-scripts).
 
 ## Still missing or different
 
@@ -107,6 +114,14 @@ language rules are in [decisions](decisions.md); these are the compiler's side o
   provide them to other mods; the engine calls them as itself.
 - **Calls between mods** run as the callee's mod: every host call inside acts as the
   callee, and held amounts and stacks cross calls freely.
+- **Predicted handlers** are callable functions named in the declarations
+  (`predicted_handlers`), each with a stable slot, and need `scratch` memory, which
+  Patina always uses. `random` in them is seeded from the call's seed, a hash of the
+  world's prediction salt, the player, the input tick and the handler's slot. Each `pub fn`
+  says whether it is safe in predicted code; the engine refuses an unmarked call from a
+  predicted run on the presser's machine. A predicted write to an item's vars fails the
+  presser's run, so the compiler reports one, with a quick fix that wraps it in
+  `server { }`.
 - **Teams** take players by durable id, so offline members work; a team value is its
   stable id.
 - **Permissions:** `world.manage`, `team.manage` and `message.send` are held by every

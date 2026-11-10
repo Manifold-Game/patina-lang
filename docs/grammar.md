@@ -100,6 +100,8 @@ event_ref    = ident { '.' ident } ;                    (* use, entity.motion.en
 
 - A handler parameter's type, when given, filters which events it runs for; there is no
   `where` on handlers [D21, O3].
+- `predicted` goes only on `on press`, `on release` and `on entity.motion.ended`; the
+  checker refuses it on any other event [P2].
 - `client` before `component` makes a client component [P6].
 
 ## Statements

@@ -1,5 +1,5 @@
 {
-  "unresolved_chains": 163,
+  "unresolved_chains": 165,
   "names": [
     {
       "name": "event brain.activity_changed",
@@ -139,13 +139,14 @@
     {
       "name": "event press",
       "kind": "event",
-      "uses": 5,
+      "uses": 6,
       "in_scripts": true,
       "files": [
         "examples/decisions/P1/01-actions-in-data-on-press-on-release-in-scripts.decided.pta",
         "examples/decisions/P2/01-server-by-default-predicted-client.decided.pta",
         "examples/scripts/08-grapple/grapple.pta",
-        "examples/scripts/09-freeze-spell/frost_nova.pta"
+        "examples/scripts/09-freeze-spell/frost_nova.pta",
+        "examples/scripts/12-frost-staff/frost_staff_predicted.pta"
       ]
     },
     {
@@ -263,12 +264,13 @@
     {
       "name": "play_cue()",
       "kind": "function",
-      "uses": 3,
+      "uses": 4,
       "in_scripts": true,
       "files": [
         "examples/decisions/P3/01-its-own-player-s-predicted-things-the-rest-in-se.decided.pta",
         "examples/scripts/08-grapple/grapple.pta",
-        "examples/scripts/09-freeze-spell/frost_nova.pta"
+        "examples/scripts/09-freeze-spell/frost_nova.pta",
+        "examples/scripts/12-frost-staff/frost_staff_predicted.pta"
       ]
     },
     {
@@ -495,26 +497,28 @@
     {
       "name": "Cooldown.ready_for()",
       "kind": "member",
-      "uses": 5,
+      "uses": 6,
       "in_scripts": true,
       "files": [
         "examples/decisions/F4/01-a-reusable-cooldown-component.decided.pta",
         "examples/scripts/08-grapple/grapple.pta",
         "examples/scripts/09-freeze-spell/frost_nova.pta",
         "examples/scripts/12-frost-staff/frost_staff.pta",
+        "examples/scripts/12-frost-staff/frost_staff_predicted.pta",
         "examples/scripts/12-frost-staff/match.pta"
       ]
     },
     {
       "name": "Cooldown.start_for()",
       "kind": "member",
-      "uses": 5,
+      "uses": 6,
       "in_scripts": true,
       "files": [
         "examples/decisions/F4/01-a-reusable-cooldown-component.decided.pta",
         "examples/scripts/08-grapple/grapple.pta",
         "examples/scripts/09-freeze-spell/frost_nova.pta",
         "examples/scripts/12-frost-staff/frost_staff.pta",
+        "examples/scripts/12-frost-staff/frost_staff_predicted.pta",
         "examples/scripts/12-frost-staff/match.pta"
       ]
     },
@@ -549,12 +553,13 @@
     {
       "name": "Effects.apply()",
       "kind": "member",
-      "uses": 6,
+      "uses": 8,
       "in_scripts": true,
       "files": [
         "examples/decisions/F6/01-entity-and-player-plus-with.decided.pta",
         "examples/decisions/M8/01-for-in-and-while.decided.pta",
         "examples/scripts/12-frost-staff/frost_staff.pta",
+        "examples/scripts/12-frost-staff/frost_staff_predicted.pta",
         "examples/scripts/12-frost-staff/match.pta"
       ]
     },
@@ -1163,7 +1168,7 @@
     {
       "name": "Cooldown",
       "kind": "type",
-      "uses": 6,
+      "uses": 7,
       "in_scripts": true,
       "files": [
         "examples/decisions/F4/01-a-reusable-cooldown-component.decided.pta",
@@ -1171,6 +1176,7 @@
         "examples/scripts/08-grapple/grapple.pta",
         "examples/scripts/09-freeze-spell/frost_nova.pta",
         "examples/scripts/12-frost-staff/frost_staff.pta",
+        "examples/scripts/12-frost-staff/frost_staff_predicted.pta",
         "examples/scripts/12-frost-staff/match.pta"
       ]
     },
@@ -1186,7 +1192,7 @@
     {
       "name": "Effects",
       "kind": "type",
-      "uses": 8,
+      "uses": 9,
       "in_scripts": true,
       "files": [
         "examples/decisions/F1/01-if-let.decided.pta",
@@ -1195,6 +1201,7 @@
         "examples/decisions/F6/01-entity-and-player-plus-with.decided.pta",
         "examples/decisions/M8/01-for-in-and-while.decided.pta",
         "examples/scripts/12-frost-staff/frost_staff.pta",
+        "examples/scripts/12-frost-staff/frost_staff_predicted.pta",
         "examples/scripts/12-frost-staff/match.pta"
       ]
     },
@@ -1210,7 +1217,7 @@
     {
       "name": "Entity",
       "kind": "type",
-      "uses": 13,
+      "uses": 14,
       "in_scripts": true,
       "files": [
         "examples/decisions/F1/01-if-let.decided.pta",
@@ -1224,6 +1231,7 @@
         "examples/decisions/T7/01-on-name-event-for-needs-and-settings.decided.pta",
         "examples/scripts/04-tower-defense/enemy.pta",
         "examples/scripts/12-frost-staff/frost_staff.pta",
+        "examples/scripts/12-frost-staff/frost_staff_predicted.pta",
         "examples/scripts/12-frost-staff/match.pta"
       ]
     },

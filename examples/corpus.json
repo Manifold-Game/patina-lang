@@ -1,7 +1,7 @@
 {
   "generated_from": "design sketchbook",
   "scripts": 12,
-  "files": 29,
+  "files": 30,
   "mistakes": 36,
   "fragments": 319,
   "entries": [
@@ -3509,6 +3509,12 @@
     },
     {
       "path": "scripts/12-frost-staff/match.pta",
+      "kind": "script",
+      "script": "frost-staff",
+      "lang": "pta"
+    },
+    {
+      "path": "scripts/12-frost-staff/frost_staff_predicted.pta",
       "kind": "script",
       "script": "frost-staff",
       "lang": "pta"
