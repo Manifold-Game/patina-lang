@@ -158,8 +158,9 @@ not listed here is still open.
   and the action (M2) [A2].
 - Undoing is the safety net. A function that fails leaves no trace: its changes, and those
   of everything it called, are undone. That includes state, spawns, despawns, mail and
-  started tasks; queued messages and sounds are dropped. A failure that is handled undoes
-  only the failed call. A run stopped by fuel metering is undone back to its last `wait`.
+  started tasks; queued messages and sounds are dropped. Lines it printed still show in
+  the script log, marked undone. A failure that is handled undoes only the failed call. A
+  run stopped by fuel metering is undone back to its last `wait`.
 - A predicted run (P2) follows the same rule on both machines. When it fails on the
   server, nothing it did happens and the presser's copy is undone; when it fails only on
   the presser's machine, nothing shows until the server's answer. No `defer` runs in
@@ -233,13 +234,16 @@ not listed here is still open.
 
 - `wait 7s` pauses only that code. Nothing else runs between two of your lines, so there
   are no races. No `async` is needed: the studio marks functions that wait. Waits use game
-  time, `t` counts ticks, and pausing the game pauses them [M2].
+  time, `t` counts ticks, and pausing the game pauses them. A world held for debugging
+  (`/scripts hold`, in a development session) pauses waits exactly as a paused game
+  does [M2].
 - Calling a function that waits makes the caller wait. `start f()` runs it alongside
   instead and returns a `Task` you can keep and `cancel()`. A component's tasks stop when
   it, or its entity, goes away [M3].
 - `wait until condition` pauses until the condition is true. It is rechecked only when
   something it reads changes. Anything the engine can't track is checked once a tick, and
-  the studio shows the cost. Rechecks happen at a fixed point in the tick [T6].
+  the studio shows the cost per handler (from the engine's cost ledger, not per entity).
+  Rechecks happen at a fixed point in the tick [T6].
 - `wait mover.arrived` waits for an event and gives back its values: one as itself, several
   as named fields. If the thing being waited on goes away, the wait ends with `none`.
 - `at_most: 2min` sets a time limit. `wait until` then gives `true` if the condition came
@@ -507,7 +511,8 @@ not listed here is still open.
   creatures; a skipped score counts as 0 [H7].
 - A component's own timers on a creature pause while it is dormant and get `on catch_up`
   on waking (dormant counts as away, as in B5). `brain.keep_awake = true` pins one awake.
-  The studio, `/ai budget` and the profiler show each hook's cost [H7].
+  The studio, `/ai budget` and the profiler show each hook's cost, per hook rather than
+  per creature [H7].
 
 ## Input and prediction
 
@@ -661,7 +666,8 @@ not listed here is still open.
 - Editor code runs only for players with the editor permission. The preview runs on the
   player's machine against what it has loaded; the stroke runs on the server, sliced
   across ticks within per-stroke fuel and cell budgets. Over budget or an error refuses
-  the stroke with the line and reason, writing nothing [E7].
+  the stroke with the line and reason, writing nothing. The studio shows each brush's
+  cost per stroke, from the engine's cost ledger, not per cell [E7].
 
 ## Quests
 
@@ -761,6 +767,28 @@ not listed here is still open.
   `group`, `ready_for(user)` and `start_for(user)`. A cooldown with `per: player` or
   `per: item` is predictable; one with `per: everyone` is started in `server { }` (P3).
 - Respawning belongs to spawners, not to the things they spawn [C10].
+
+## Debugging
+
+- `print(…)` writes a line to the script log (the studio's console and the engine's script
+  feed), with its file and line; `print.warn(…)` and `print.error(…)` write at those
+  levels. In predicted code `print` runs on both machines, and the presser's copy shows
+  only in that player's own log. Lines from an undone run still show, marked undone (A2)
+  [agreed with the script-diagnostics engine spec, 2026-11-09].
+- A fault while running, such as a value that must be there and isn't, fails the run
+  (A2) and is reported with its line and the entity it was about.
+- In a development session, `/scripts hold` holds the world between ticks,
+  `/scripts step [n]` runs n ticks (one by default) and holds again, `/scripts resume`
+  lets it run, and `/scripts break on` holds after any tick in which a run failed. They
+  need the `dev.scripts` permission, and refuse outside development sessions, so players
+  in a normal game are never held. A held world pauses waits as a paused game does (M2),
+  players' machines stop predicting, and a code edit saved while held applies at once, so
+  edit, save, step is the loop. `/time freeze` is separate and unchanged: an Admin command
+  that stops only the world clock.
+- Costs in the studio are per handler, hook, timer or stroke, never per entity (T6, H7,
+  E7).
+- Published releases keep the file names and lines that errors point at (never the
+  source); publishing with `--strip-debug` leaves them out.
 
 ## Still open
 

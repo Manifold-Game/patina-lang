@@ -63,8 +63,9 @@ tags by key) run on the presser's machine; everything else fails the presser's c
 runs as server code. Not built yet: rewound entity traces in predicted runs, and sending
 new client code to remote players after a development-session reload.
 
-Later layers add their own rows to `host.json`: `print` and costs (script-diagnostics),
-and opening screens (screens-from-scripts).
+Later layers add their own rows to `host.json`: `print`, faults and costs
+(script-diagnostics, `manifold:core/diagnostics`), and opening screens
+(screens-from-scripts).
 
 ## Still missing or different
 
@@ -124,6 +125,22 @@ language rules are in [decisions](decisions.md); these are the compiler's side o
   `server { }`.
 - **Teams** take players by durable id, so offline members work; a team value is its
   stable id.
+- **Diagnostics** (engine spec `2026-11-09-script-diagnostics-design.md`; the host
+  description lists `manifold:core/diagnostics`):
+  - The compiler writes a `manifold.debug` section: files with their hashes and a
+    `library` flag, each function's qualified name (`Turret.on_tick`), a line table at
+    statement level, the sites of every `print` and runtime fault, and one label per
+    handler, task function, timer, brain hook and editor stroke. Function numbers must be
+    the ones in the component the engine loads, so the section is written after the
+    module becomes a component (or the renumbering is turned off). The name section uses
+    the same qualified names. Publishing keeps the section; `--strip-debug` removes it.
+  - `print` lowers to `diagnostics.log(info, message, site)`; `print.warn` and
+    `print.error` to those levels.
+  - A runtime fault (an index past the end, `none` where a value is required, a failed
+    conversion) calls `diagnostics.failing(reason, site, subject)` before it traps, with
+    the `entity` in scope as the subject when there is one.
+  - Cost marks, `enter(label, 0)` … `leave(0)`, go around each handler batch, task
+    resume, hook, timer and stroke slice: per batch, not per entity.
 - **Permissions:** `world.manage`, `team.manage` and `message.send` are held by every
   game module by default; any other mod needs them granted by the operator and listed in
   its `uses`.

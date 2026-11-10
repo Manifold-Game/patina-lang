@@ -242,6 +242,5 @@ checker will be stricter.
   can write generic functions or structs is undecided.
 - **Tests:** a scripting language needs a way to write tests (`test "…" { }`), not yet
   designed.
-- **Logging:** how a script prints for debugging.
 - **Visibility of top-level functions** inside a mod, and helper functions shared between
   components.
