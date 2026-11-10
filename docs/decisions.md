@@ -696,9 +696,12 @@ not listed here is still open.
   placeholder with their data (they can't be broken or overwritten), its components on
   entities as offline records, its items in inventories as unusable placeholders. Other
   mods carry on (contracts find fewer things, `if mod` blocks are skipped, hard dependents
-  don't load); its paused calls are dropped. Putting it back restores everything.
-  `/mods purge` removes them after confirming, destroying items through a "purged" sink.
-  The server reports what's offline on start [X7].
+  don't load). Its paused calls stay offline and untouched too, and are checked when the
+  mod returns, as a loaded world's are (M4): those whose waits still match its code carry
+  on, and the rest are cancelled and its `on load` runs. Putting it back restores
+  everything. `/mods purge` removes them after confirming, destroying items through a
+  "purged" sink. The server reports what's offline on start [X7; paused calls kept, not
+  dropped, as agreed with the guest-runtime engine spec, 2026-11-09].
 
 ## Editor code
 
