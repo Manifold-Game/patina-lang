@@ -113,8 +113,28 @@ language rules are in [decisions](decisions.md); these are the compiler's side o
 - **Brain hooks** are named `mod:name` in brain files. Hooks and motion steps are a mod's
   callable functions with the fixed signatures `host.json` lists, so a base pack can
   provide them to other mods; the engine calls them as itself.
-- **Calls between mods** run as the callee's mod: every host call inside acts as the
-  callee, and held amounts and stacks cross calls freely.
+- **Calls between mods** (engine spec `2026-11-09-mod-calls-design.md`: owner-run calls)
+  run as the callee's mod: every host call inside acts as the callee, and held amounts
+  and stacks cross calls freely. Each mod is its own sandboxed instance; the host routes a
+  call into the callee's instance as a nested run that spends the caller's fuel, at most
+  32 calls deep, with a re-entry depth of 2 per mod (a second instance serves a call back
+  into a mod already in the chain). The compiler's side:
+  - code for calls to dependencies and traits (`manifold:interop/calls`), and the dispatch
+    table a mod exports (`manifold:ecs/plugin-calls`), with each function's id a hash of
+    its qualified name, so editing its body keeps it;
+  - the value encoding of arguments, results and failures, and a signature hash per
+    function so caller and callee agree;
+  - `offers` and `extend`s, and each function's effect summary (access, the functions it
+    calls, waits, fails, compute-only, safe in predicted code), declared in the mod's
+    declarations;
+  - a waiting call: the engine as built links tasks rather than joining frames, so a
+    `pub fn` that waits continues in a task of its own mod (`calls.wait-in`) and the
+    caller's task waits on its finishing; cancelling either side cancels the other,
+    innermost `defer`s first;
+  - the interface file and the uses list in each package, and recompiling local
+    dependents when a used item changes. As built, the engine refuses a provider reload
+    that changes or removes a function another loaded mod uses ("needs a restart"); the
+    joint swap is still to come.
 - **Predicted handlers** are callable functions named in the declarations
   (`predicted_handlers`), each with a stable slot, and need `scratch` memory, which
   Patina always uses. `random` in them is seeded from the call's seed, a hash of the

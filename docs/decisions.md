@@ -276,6 +276,11 @@ not listed here is still open.
 - Calling a function that waits makes the caller wait. `start f()` runs it alongside
   instead and returns a `Task` you can keep and `cancel()`. A component's tasks stop when
   it, or its entity, goes away [M3].
+- The same holds across mods: another mod's `pub fn` may wait, and its caller waits with
+  it as one task. Cancelling the task, or removing the component it belongs to, stops
+  every part of it; so does removing the component a waiting call is running in, since
+  the call can't finish without it. Each mod's `defer`s run, innermost first [M3; agreed
+  with the mod-calls engine spec, 2026-11-09].
 - `wait until condition` pauses until the condition is true. It is rechecked only when
   something it reads changes. Anything the engine can't track is checked once a tick, and
   the studio shows the cost per handler (from the engine's cost ledger, not per entity).
@@ -648,11 +653,17 @@ not listed here is still open.
   way down. Data keys stay addressable. The studio lists a mod's public surface [X4].
 - A call to another mod's `pub fn` runs as that mod: everything it does is that mod's
   doing, under its permissions. Unique values (amounts, stacks) pass across such calls
-  freely. Opening worlds, changing teams and sending messages need the engine's
-  `world.manage`, `team.manage` and `message.send` permissions; an experience's own game
-  mods hold them by default, and any other mod needs the server operator to grant them
-  and lists them in its `uses` [X4; agreed with the script-host-access engine spec,
-  2026-11-10].
+  freely. The call runs inside the caller's run and spends its fuel; a failure it reports
+  undoes only that call (A2), while a crash undoes the caller's whole run and counts
+  against the callee's function, not the caller's. Calls nest at most 32 deep, and a
+  chain may come back into a mod already in it at most twice; past either limit the call
+  is refused and the caller's run fails with a message naming the callee. Trait calls go
+  to whichever mod offers the trait for that component (X3) [X4; agreed with the
+  mod-calls and script-host-access engine specs, 2026-11-09 and 2026-11-10].
+- Opening worlds, changing teams and sending messages need the engine's `world.manage`,
+  `team.manage` and `message.send` permissions. An experience's own game mods hold them
+  by default; any other mod needs the server operator to grant them and lists them in its
+  `uses` [agreed with the script-host-access engine spec, 2026-11-10].
 - Optional dependencies are marked `optional = true` in `mod.toml` and used inside
   `if mod beltworks { … }`, where their pub names work and are checked against their
   published surface; outside the block they don't exist. When the mod is missing, or
@@ -666,6 +677,15 @@ not listed here is still open.
   refuse with a clear message (an optional dependency counts as absent), never failing
   mid-game. `deprecated("…")` keeps old items working with a warning until the next
   major version; renamed data keys can carry an alias [X6].
+- The interface also says what each `pub fn` does: what it reads and changes, whether it
+  waits or fails, whether it computes only, and whether it is safe in predicted code (P3).
+  A dependent's package lists what it uses from each provider, so the check at load is
+  exact. In a development session, an edit to a mod that changes nothing its dependents
+  use swaps in alone; one that does recompiles the dependents in the session and swaps
+  them together at one tick, or is refused with the errors at their call sites while the
+  world keeps the last version that compiled; a dependent installed from the registry
+  refuses the edit, naming what it uses [X6; agreed with the mod-calls engine spec,
+  2026-11-09].
 - When a mod is removed, its things stay offline and untouched: blocks as the unknown
   placeholder with their data (they can't be broken or overwritten), its components on
   entities as offline records, its items in inventories as unusable placeholders. Other
@@ -836,4 +856,5 @@ not listed here is still open.
 - Gizmos for brushes and blocks, not only components.
 - Screens whose subject is a block (a chest's own block component), not an entity.
 - Countdowns on screen ("ends in 3 h"); a `Moment` shows as a date and time for now.
+- Letting a `pub fn` limit which mods may call it (the engine already passes the caller).
 - Conveyors, as an engine-backed base behaviour.
