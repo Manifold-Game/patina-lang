@@ -25,6 +25,12 @@ not listed here is still open.
   hold several components and shared helpers.
 - `let` is a setting: you tune it per entity in the inspector, and code can read it but
   not change it. `var` is state: it changes while the game runs and is saved.
+- A setting tuned while the game runs (in the studio or with the console) takes effect at
+  once: code reads the new value next time, and timers re-read their intervals (T5). The
+  component then gets `on settings_changed`, which also runs when a new default from a
+  release or a live code edit reaches a placed thing nobody tuned by hand, and when a
+  setting is cleared because the placed thing it pointed at was destroyed
+  [agreed with the settings-declarations engine spec, 2026-11-09].
 - `needs hinge: Hinge` declares a sibling component. The studio adds it for you, and you
   reach it by the name you gave it.
 - A member is used by its bare name. A local or parameter may not reuse a member's name,
@@ -857,4 +863,6 @@ not listed here is still open.
 - Screens whose subject is a block (a chest's own block component), not an entity.
 - Countdowns on screen ("ends in 3 h"); a `Moment` shows as a date and time for now.
 - Letting a `pub fn` limit which mods may call it (the engine already passes the caller).
+- What `on settings_changed` hands its handler: the engine's event says which settings
+  changed and why (an edit, a reset, a new default, a cleared reference).
 - Conveyors, as an engine-backed base behaviour.

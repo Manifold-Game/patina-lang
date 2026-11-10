@@ -575,7 +575,7 @@ const SCRIPTS=[
    ],
    decisions:[
      {id:'D1',title:'Settings and state',q:'How does a component declare what it remembers?',
-      opts:[{label:'let and var',status:'decided',code:'let key = @base:brass_key   // setting\nvar open = false             // state',note:'One rule everywhere: `let` never changes, `var` can. On a component, `let` is a setting tuned in the inspector, and `var` is state saved with the world.'},
+      opts:[{label:'let and var',status:'decided',code:'let key = @base:brass_key   // setting\nvar open = false             // state',note:'One rule everywhere: code never changes a `let`, and can change a `var`. On a component, `let` is a setting tuned in the inspector (live, while the game runs, with `on settings_changed` to react), and `var` is state saved with the world.'},
             {label:'Name and type',status:'rejected',code:'open: bool = false',note:'Rust struct style. Fields and local values end up declared two different ways.'}]},
      {id:'D2',title:'Writing types',q:'Do you have to write the type?',
       opts:[{label:'Inferred, always enforced',status:'decided',code:'var open = false          // a bool, forever\nvar open: bool = false    // the same, spelled out',note:'Type safety means a value\'s type never changes, not that you must write it. Write it when it helps a reader.'},

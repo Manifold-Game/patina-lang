@@ -54,6 +54,7 @@ already reached most of it, and the script-host-access layer (engine spec
 | Requests | `on request` | one request queue for screens and client code; `requests.send` |
 | Kind settings | block and item `let`s | values in the kind's data entry, read with `kind-settings.of` |
 | Spawning | a spawned entity kept in a var | reserved ids (`SpawnAs`) |
+| Live settings edits (settings-declarations) | `on settings_changed` | entity event 17, mask bit 28, raised once per entity and component an edit, reset, new default or cleared reference changed |
 
 **Built by script-host-predicted** (engine spec `2026-11-09-script-host-predicted-design.md`,
 built 2026-11-10): `predicted on press`, `on release` and `on entity.motion.ended`, as the
