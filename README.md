@@ -8,8 +8,8 @@ could host it.
 
 > **Status: design.** No compiler exists yet; a draft parser (`crates/patina-syntax`) checks
 > the grammar against the design, and `cargo run -p patina-corpus` writes the
-> [gap report](docs/gap-report.md). [The host API inventory](docs/host-api.md) lists what
-> the design needs from Manifold and what the engine already has. The language was designed one example
+> [gap report](docs/gap-report.md). [The host API page](docs/host-api.md) says how much of
+> the design Manifold's host description covers, and how Patina compiles onto it. The language was designed one example
 > script at a time: [decisions](docs/decisions.md) records what is settled,
 > [the grammar](docs/grammar.md) is a first draft of the syntax, the
 > [example corpus](examples/README.md) holds every script and expected error from the
@@ -61,9 +61,12 @@ paused code with the world, and swaps code into a running game.
 
 The compiler knows nothing about any particular engine. A host gives it a
 **host description**: which built-in kinds exist (Manifold has `Entity`, `Player` and
-`Team`), which events the engine raises, which asset namespaces `@` literals may name,
-and whether networking features such as `sync` are available. Manifold is the first
-host. Until Manifold ships with Patina, it is the only host we support.
+`Team`, and the scopes `World`, `Realm` and `Experience`) and their members, which events
+the engine raises (with their channels, scopes and payloads), which asset namespaces `@`
+literals may name, the effect class, side and call modes of every host function, the
+payload schemas, and which features are available (`sync` is one; `predicted` joins it).
+Manifold is the first host; its description is `host.json`, generated in the engine
+repository. Until Manifold ships with Patina, it is the only host we support.
 
 ## Licence
 

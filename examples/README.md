@@ -40,8 +40,9 @@ comments that describe an error rather than code that should produce one.
 1. **Parse everything.** Scripts and `decided` fragments that don't parse show what the
    grammar (`docs/grammar.md`) is missing.
 2. **Check against a host description.** Every engine name the corpus uses
-   (`world.block_at`, `entity.motion.pull`, `holder.aim.trace`…) must come from the host.
-   Collecting them gives the list of what Manifold has to provide.
+   (`world.block_at`, `entity.motion.start`, `holder.aim.trace`…) must come from the host
+   or the base library. `node tools/host_inventory.js --host <host.json>` collects them
+   and lists the ones Manifold's description (`host.json`) doesn't describe.
 3. **Match the mistakes.** Each `mistakes/` file must produce its expected error, and
    only that one.
 4. **Add probe scripts** for kinds of game the sketchbook hasn't covered. Whatever they

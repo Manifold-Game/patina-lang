@@ -1,7 +1,17 @@
 // Lists every name the example corpus uses but doesn't define: the types, members,
 // functions and events a host (and its base library) must provide.
 //
-//   node tools/host_inventory.js            writes examples/host-names.json
+//   node tools/host_inventory.js                      writes examples/host-names.json
+//   node tools/host_inventory.js --host <host.json>   also checks each name against a
+//                                                     host description and lists the
+//                                                     ones it doesn't describe
+//
+// Manifold's host description is `crates/manifold-wasm-abi/wit/host.json` in the engine
+// repository (`cargo mod host-description` prints the one an engine build was made with).
+// The check matches Patina's spelling to the host's loosely: a member by its kind and
+// name, a free function by name on any kind, an event by name (`entity.motion.ended` as
+// `motion_ended` too). Names the host doesn't describe are either base library code or
+// gaps; the list is for reading, not a pass or fail.
 //
 // It is a token-level scan, not the checker: it knows a variable's type only when the
 // source annotates it (`player: Player`, `needs brain: Brain`), so chains starting
@@ -121,4 +131,25 @@ const list = Object.entries(names)
   .map(([name, v]) => ({ name, kind: v.kind, uses: v.uses, in_scripts: v.in_scripts, files: [...v.files].sort() }))
   .sort((a, b) => a.kind.localeCompare(b.kind) || a.name.localeCompare(b.name));
 fs.writeFileSync(path.join(EX, 'host-names.json'), JSON.stringify({ unresolved_chains: unresolved, names: list }, null, 2) + '\n');
+const hostArg = process.argv.indexOf('--host');
+if (hostArg > 0) {
+  const host = JSON.parse(fs.readFileSync(process.argv[hostArg + 1], 'utf8'));
+  const kinds = host.kinds || {};
+  const typeNames = new Set([...Object.keys(kinds), ...Object.keys(host.types || {}), ...Object.keys(host.field_kinds || {})]);
+  const membersOf = k => new Set([...Object.keys((kinds[k] || {}).members || {}), ...Object.keys((kinds[k] || {}).events || {})]);
+  const anyMember = new Set(Object.keys(kinds).flatMap(k => [...membersOf(k)]));
+  const anyEvent = new Set(Object.keys(kinds).flatMap(k => Object.keys(kinds[k].events || {})));
+  const described = n => {
+    const bare = n.name.replace(/\(\)$/, '');
+    if (n.kind === 'type') return typeNames.has(bare);
+    if (n.kind === 'function') return anyMember.has(bare);
+    if (n.kind === 'member') { const [t, m] = bare.split('.'); return kinds[t] ? membersOf(t).has(m) : false; }
+    const chain = bare.replace(/^event /, '').split('.');
+    const last = chain[chain.length - 1], joined = chain.slice(1).join('_');
+    return anyEvent.has(last) || anyEvent.has(joined);
+  };
+  const missing = list.filter(n => !described(n));
+  console.log(`host ${host.contract_version || '?'} (${host.contract_hash || 'no hash'}): ${list.length - missing.length} of ${list.length} names described; not described:`);
+  for (const n of missing) console.log(`  ${n.kind.padEnd(8)} ${n.name}${n.in_scripts ? '' : '  (fragments only)'}`);
+}
 console.log(`${list.length} names (${list.filter(n => n.kind === 'type').length} types, ${list.filter(n => n.kind === 'member').length} members, ${list.filter(n => n.kind === 'function').length} functions, ${list.filter(n => n.kind === 'event').length} events); ${unresolved} chains from unannotated roots skipped`);

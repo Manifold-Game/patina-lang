@@ -46,13 +46,17 @@ not listed here is still open.
   declared at the experience level (follow the player everywhere) or a realm level (a
   separate copy per realm, swapped in on entering it); team kinds are experience-wide or
   realm-scoped. Worlds made at runtime (`realm.open_world(@game:crypt)`) join the realm
-  and raise `closing` while still readable. Another world is reached through
+  and raise `closing` while still readable. A world opened in a run exists once the run
+  succeeds; a failed run opens nothing. Another world is reached through
   `experience.worlds(kind)`; an unloaded one reads `none` and refuses edits. The base
   questbook is a realm component [O8].
 - Settings can point at placed things, chosen in the viewport (`let hill: Zone`). The
-  studio flags them until they're set, and the engine won't despawn a placed thing a
-  setting points at. Spawned things are held in state as `Zone?`, and references never
-  dangle: they become `none` when the thing goes away [M1].
+  studio flags them until they're set, and the engine won't let code despawn a placed
+  thing a setting points at. A setting's type stays `Zone`, never `Zone?`: reading one
+  that is unset, or whose thing is gone, fails the run (A2) with a message naming the
+  setting. Spawned things are held in state as `Zone?`, and references never dangle: they
+  become `none` when the thing goes away [M1; the unset rule agreed with the
+  script-host-access engine spec, 2026-11-10].
 - Reusable behaviour (Hinge, Cooldown, Scoreboard, Zone) lives in base library
   components written in Patina.
 
@@ -60,6 +64,10 @@ not listed here is still open.
 
 - One event concept: `event` declares, `emit` fires, `on` reacts. Engine events like
   `use` are ordinary events.
+- `emit` never runs handlers inside the call. They run after the emitting run, later in
+  the same tick or in the next one, each as a run of its own, so no handler sees half of
+  another run, and a failed run's events are dropped with the rest of it (A2)
+  [D4; timing agreed with the script-host-access engine spec, 2026-11-10].
 - `pub fn` can be called by other scripts and by the wiring panel.
 - Your own entity's events are plain: `on use`. An event from something you hold is reached
   through its name: a needed component (`on health.died(by: Entity)`) or a setting that
@@ -156,9 +164,14 @@ not listed here is still open.
 
 ## Entities, players and teams
 
-- The only built-in kinds are `Entity`, `Player` and `Team`. Everything else is described
-  by components: `Entity with Effects`. Creators name combinations with type aliases
-  (`pub type StoneCritter = Critter with Stone`). Blocks are not entities.
+- The only built-in kinds are `Entity`, `Player` and `Team`, plus the scopes `World`,
+  `Realm` and `Experience` (O8). Everything else is described by components:
+  `Entity with Effects`. Creators name combinations with type aliases
+  (`pub type StoneCritter = Critter with Stone`). Blocks are not entities [F6; the scopes
+  added with the script-host-access engine spec, 2026-11-10].
+- `world.spawn(…)` gives the new entity at once, so the run can keep it in a var or pass
+  it on, but the entity exists from the next tick: reading its components before then
+  gives nothing. A failed run spawns nothing.
 - `Entity with Enemy` also has everything Enemy needs, including what those components need.
   Outsiders use the component's name (`foe.Health`); the names a component gives its
   needs are private. An entity has at most one of each component, and needs share it. If
@@ -170,6 +183,11 @@ not listed here is still open.
   per player. Membership is the team's own state, so only its components change it.
   `player.team(Guild)` finds one, and `sync(Party)` shows a value to players who share a
   team of that kind. The base library ships Party, Guild and Side [M6].
+- A team holds its players by their lasting ids, so offline members stay members, and a
+  `Team` value is the team's lasting id, safe to keep in state. Joins, leaves and
+  disbands are drafted like block edits: the run sees its own changes at once, and a
+  failed run undoes them. A team created in a run can't be used by that run; it exists
+  once the run succeeds [M6; agreed with the script-host-access engine spec, 2026-11-10].
 
 ## Networking and UI
 
@@ -184,12 +202,18 @@ not listed here is still open.
   to an entity's component only within that entity's use range. A `pub fn` is never
   reachable from a screen. Values a player chose are marked "from a player's screen" until
   checked. Requests return nothing; answers come back through `tell` or synced state [A7].
+- Screens and `client component` code send requests into one queue, so an `on request`
+  handler serves both alike, with the player taken from the connection and the same
+  checks. Client code sends one with `requests.send(…)` [A7, P6; agreed with the
+  script-host-access engine spec, 2026-11-10].
 - Messages use one verb, `tell`, called on anything that has players: a player, a team, the
   world or a zone. `as:` picks the style: `.chat` (the default), `.title`, `.subtitle`,
   `.hint`, or one the experience adds. The engine delivers the message only to the players
   it is for, and the experience's HUD decides what each style looks like. Each player reads
   the message in their own language: variables are translated too, and numbers are
-  formatted for the reader [M7].
+  formatted for the reader. A message is sent as whole text, so `{@game:grapple}` inside
+  it shows each reader's own binding. Messages leave when the run succeeds; a failed run
+  sends none [M7].
 
 ## Time and waiting
 
@@ -247,7 +271,9 @@ not listed here is still open.
   error. Creators can mark their own types with `unique struct`. A struct that holds a unique
   value is unique too [A6].
 - A unique value can't vanish either. It must be given, stored, mailed, or destroyed with
-  `destroy()`, so it is conserved unless code says otherwise.
+  `destroy()`, so it is conserved unless code says otherwise. Leaving one unspent at the
+  end of a run is a compile error; as a backstop, the engine fails and undoes a run that
+  ends still holding an amount or stack it never put anywhere.
 - Reading parts of a unique value is always fine. Reading one out of a list or map gives a
   read-only look; `remove` takes it out so it can be handed over.
 - A value given away in only one branch counts as "might be gone" afterwards. The editor
@@ -258,15 +284,19 @@ not listed here is still open.
   through `burn`, each with a reason. Item stacks use the same mechanism. The base library
   builds `Coins` and `CoinPurse` on it as a reference, and experiences define their own
   currencies. Named faucets and sinks give the studio an economy report.
-  `withdraw(amount) -> Coins fails NotEnough` replaces `spend -> bool`, and beginners use
+  `withdraw(amount) -> Coins fails AmountError` replaces `spend -> bool`, and beginners use
   `earn(value, from: "coin pickup")` [A9].
 - `pub amount Coins` declares a conserved amount type. Every one has `Name.mint(n,
-  reason:)`, `burn(reason)`, `split(n) fails NotEnough`, `merge(other)`, `value` (read-only)
-  and `Name.zero`. Amounts are unique, compare with plain numbers but never do arithmetic,
-  are whole numbers (a currency with cents counts cents), and each gets its own section of
+  reason:)`, `burn(reason)`, `split(n) fails AmountError`, `merge(other)`, `value`
+  (read-only) and `Name.zero`. `split`, `take` and `withdraw` fail at the call, with
+  `.not_enough`, or `.busy` when another run this tick is holding that amount; the
+  amounts a run moves are drafted, like block edits, and apply together when it
+  succeeds. Amounts are unique, compare with plain numbers but never do arithmetic, are
+  whole numbers (a currency with cents counts cents), and each gets its own section of
   the economy report. `amount` is a declaration word only, still usable as a name. Script
   2's purse holds `balance: Coins` with `earn`, `deposit` and `withdraw`; its cap is gone,
-  because conserved coins can't vanish [O7].
+  because conserved coins can't vanish [O7; `.busy` and failing at the call agreed with
+  the script-host-access engine spec, 2026-11-10].
 
 ## Lists
 
@@ -336,8 +366,10 @@ not listed here is still open.
 - `block Name { }` declares behaviour for a type of block. One script serves every block
   of that type and costs nothing until something happens to one. Inside it, `block` is the
   block this run is about (`block.position`), as `entity` is in components. Settings
-  belong to the type. Looks, light, sounds and drops stay data in the block's definition.
-  Blocks are not entities [B1].
+  belong to the type: their values live in the block's definition
+  (`settings: { … }`), checked against the script's ranges and falling back to its
+  defaults, and data patches can change them. Looks, light, sounds and drops stay data in
+  the block's definition. Blocks are not entities [B1].
 - A block's state is declared in its definition (`properties` in the `.block.ron`), where
   its models, collision and light already switch on it; blocks with no script use the same
   properties. Scripts read and change them as `block.stage`, typed from the definition
@@ -394,8 +426,10 @@ not listed here is still open.
 - Engine changes for B6: everything the engine knows natively (permission nodes, protections,
   residency, locks) answers script edits at the call, and script edits apply first at the
   edit step. A refusal from a custom reviewer mod can arrive a tick late, as a refused
-  result for the run; every other refusal arrives at the call [B6, amended 2026-11-08
-  with the world-queries engine spec, to avoid re-entrant calls into other mods].
+  result for the run; every other refusal arrives at the call. The language shows a late
+  refusal only as a diagnostic on the run, with no handler to react to it [B6, amended
+  2026-11-08 with the world-queries engine spec, to avoid re-entrant calls into other
+  mods; the diagnostic agreed with the script-host-access engine spec].
 - Making items rides on the engine's items system (named sources and sinks, balanced
   transactions, the ledger, drop policies) [B7]:
   - `ItemStack.mint(kind, count:, reason:)` is the rule source, keyed by the experience
@@ -422,8 +456,12 @@ not listed here is still open.
   condition a compute-only function returning `bool`, an impulse an `event` [H2].
 - The compiler reads brain files and checks both ways: wrong names and shapes are errors
   in the brain file, deleting a used function is an error in the script, renaming updates
-  both. Shared and parent brains are checked per creature. No `pub` is needed; data passes
-  no arguments; reuse comes from components. No global keys [H2].
+  both. Shared and parent brains are checked per creature. Data passes no arguments;
+  reuse comes from components. No global keys: hook names are kept per mod, so a brain
+  file names its own mod's code as above and another mod's with that mod's name
+  (`Script("base-logic:flee_score")`). Code in the brain's own mod needs no `pub`; a hook
+  another mod's brain names must be `pub` (X4), and it runs as its own mod [H2; hooks
+  from other mods agreed with the script-host-access engine spec, 2026-11-10].
 - A score (consideration) takes the candidate target, typed from the brain file, or nothing,
   and returns a plain number in its natural scale; the brain file maps it with `min`,
   `max` and a curve. Values with units are made plain first (`distance / 1m`) [H3].
@@ -431,7 +469,9 @@ not listed here is still open.
   vars, the target, memories, world queries) but change nothing: no `wait`, var changes,
   `emit`, world edits, items, `tell`, `start` or `random`. The checker infers this (no
   keyword; the studio shows a "computes only" badge), the same rule as closures and
-  struct functions. Fuel-limited: out of fuel scores 0 and is flagged [H3].
+  struct functions. The engine checks it too, running them in its read-only mode, and the
+  checker takes what counts as a change from the host description's effect classes, not
+  from a list of its own. Fuel-limited: out of fuel scores 0 and is flagged [H3].
 - A step (task) is a function returning `Outcome`: `.done`, `.failed`, or `.failed(reason)`
   with one of the engine's fail codes (`.full`, `.target_gone`, `.timeout`…), which goes
   into the brain's trace (`other` when none is given). `.failed` counts toward the thrash
@@ -491,13 +531,14 @@ not listed here is still open.
   Called functions are checked the same way [P3].
 - Motions are Patina, run by the engine. A motion is a struct offering the `Motion` trait,
   whose `step(body: Body, input: StepInput) -> Step` returns `.keep(velocity)` or
-  `.end(reason)`; as a struct function it computes only, and P7 keeps it deterministic.
-  Each movement step, inside its movement code and on both machines, the engine calls
-  the running motion's `step`, applies collisions and ground, reports
-  `on entity.motion.ended(why:)`, and replays steps when the owner's machine corrects
-  itself. One motion at a time: `entity.motion.start(m)`, `stop()`. The base library
-  ships `Pull`, `Tether`, `Dash`, `Leap` and `Launch` with shortcuts
-  (`entity.motion.pull(…)`); creators write their own the same way. Movement settings
+  `.end(reason)`; as a struct function it computes only (the engine runs it in its pure
+  mode, with no reads of the world), and P7 keeps it deterministic. Each movement step,
+  inside its movement code and on both machines, the engine calls the running motion's
+  `step`, applies collisions and ground, reports `on entity.motion.ended(why:)`, and
+  replays steps when the owner's machine corrects itself. One motion at a time:
+  `entity.motion.start(m)`, `stop()`. The base library ships `Pull`, `Tether`, `Dash`,
+  `Leap` and `Launch` with shortcuts (`entity.motion.pull(…)`), and they serve other mods,
+  running as the base library; creators write their own the same way. Movement settings
   (`entity.movement.gravity`) are a second lever [P4, revised: first decided as fixed
   engine motions].
 - `entity.aim` is the eye position and view direction from the press's input frame, so
@@ -545,6 +586,13 @@ not listed here is still open.
   Other mods read a `pub var` but never write it, calling a `pub fn` instead; `pub var`'s
   C3 meaning applies only inside its own mod. Public signatures must be public all the
   way down. Data keys stay addressable. The studio lists a mod's public surface [X4].
+- A call to another mod's `pub fn` runs as that mod: everything it does is that mod's
+  doing, under its permissions. Unique values (amounts, stacks) pass across such calls
+  freely. Opening worlds, changing teams and sending messages need the engine's
+  `world.manage`, `team.manage` and `message.send` permissions; an experience's own game
+  mods hold them by default, and any other mod needs the server operator to grant them
+  and lists them in its `uses` [X4; agreed with the script-host-access engine spec,
+  2026-11-10].
 - Optional dependencies are marked `optional = true` in `mod.toml` and used inside
   `if mod beltworks { … }`, where their pub names work and are checked against their
   published surface; outside the block they don't exist. When the mod is missing, or
@@ -655,9 +703,14 @@ not listed here is still open.
   (`int` to `float`, `T` to `T?`, a wider range) converts automatically [O5].
 - A rename is written `var load = 0.0 was items_on_belt`; the studio's Rename adds it.
   Anything else can be handled in `upgrade(old) { … }`, which runs once per saved
-  component from an older release, reads old fields as maybe-nothing, and only assigns
-  this component's vars. Nothing is ever required: a var that can't be converted and has
-  no upgrade falls back to its starting value, with a warning before publishing [O5].
+  component from an older release, reads old fields as maybe-nothing, only assigns
+  this component's vars and can't reach the world. Nothing is ever required: a var that
+  can't be converted and has no upgrade falls back to its starting value, with a warning
+  before publishing [O5].
+- Changing who sees a var (`var` to `sync var`, or `sync` to `sync(owner)`) resets it to
+  its starting value, because each audience is saved separately; the studio warns on the
+  edit and the publish screen lists it [O5; agreed with the script-host-access engine
+  spec, 2026-11-10].
 - The compiler bumps the engine's persist version when a saved shape changes. Newer saves
   opened by an older release stay offline, unchanged. Before publishing, the studio shows
   what the release does to saved state. Block properties follow the same rules, with one
@@ -668,7 +721,8 @@ not listed here is still open.
 ## Items
 
 - `item Name { … }` is behaviour for an item kind, like `block`. `item.` is this stack and
-  `holder` whoever holds it. Settings are per kind; `var`s are per stack, compiled into
+  `holder` whoever holds it. Settings are per kind, with their values in the item kind's
+  definition (`settings: { … }`) as for blocks (B1); `var`s are per stack, compiled into
   one of the engine's item components, so they save with the stack, travel through chests
   and trades, decide whether stacks merge, and follow the save rules (O5) [O6].
 - An item's handlers run only while it is active: in an equipment slot its definition

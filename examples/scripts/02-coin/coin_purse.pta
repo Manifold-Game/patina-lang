@@ -17,8 +17,8 @@ component CoinPurse {
         emit changed
     }
 
-    pub fn withdraw(amount: int) -> Coins fails NotEnough {
-        let taken = balance.split(amount) ?? fail .not_enough
+    pub fn withdraw(amount: int) -> Coins fails AmountError {
+        let taken = try balance.split(amount)    // .not_enough, or .busy
         emit changed
         return taken
     }

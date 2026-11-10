@@ -1020,6 +1020,15 @@
       ]
     },
     {
+      "name": "AmountError",
+      "kind": "type",
+      "uses": 1,
+      "in_scripts": true,
+      "files": [
+        "examples/scripts/02-coin/coin_purse.pta"
+      ]
+    },
+    {
       "name": "Archetype",
       "kind": "type",
       "uses": 1,
@@ -1375,15 +1384,6 @@
       "in_scripts": false,
       "files": [
         "examples/decisions/H2/01-script-name-checked-both-ways.decided.pta"
-      ]
-    },
-    {
-      "name": "NotEnough",
-      "kind": "type",
-      "uses": 1,
-      "in_scripts": true,
-      "files": [
-        "examples/scripts/02-coin/coin_purse.pta"
       ]
     },
     {
