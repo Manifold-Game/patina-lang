@@ -78,7 +78,7 @@ member       = modifiers? ( setting | state | needs | event_decl | function
 
 setting      = 'let' ident [ ':' type ] [ '=' expr ] NL ;               (* no value: a placed thing [D1, M1] *)
 state        = sync? 'var' ident [ ':' type ] [ '=' expr ] [ 'was' ident { ',' ident } ] NL ;
-sync         = 'sync' [ '(' ( 'owner' | Type ) ')' ] ;                  (* [C4, M6] *)
+sync         = 'sync' [ '(' ( 'owner' | 'viewers' | Type ) ')' ] ;      (* [C4, M6] *)
 needs        = 'needs' ident ':' type NL ;                              (* [D14] *)
 event_decl   = sync? 'event' ident [ '(' param_list ')' ] NL ;          (* [D4, C9] *)
 upgrade      = 'upgrade' '(' ident ')' block_body ;                     (* [O5] *)

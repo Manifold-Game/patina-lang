@@ -125,6 +125,12 @@ language rules are in [decisions](decisions.md); these are the compiler's side o
   `server { }`.
 - **Teams** take players by durable id, so offline members work; a team value is its
   stable id.
+- **Screens** (engine spec `2026-11-09-screens-from-scripts-design.md`): the compiler
+  checks a screen's bindings with the engine's `check_path`, naming the component and
+  var, never a part. `sync(viewers)` is the `--viewers` part (the engine's
+  `Audience::Viewers`). `open_screen`, `close_screen` and `has_screen_open` are the
+  screens layer's rows in `host.json`; `on screen_closed` arrives as the host event
+  `screen_closed`, and screen buttons write into the one request queue.
 - **Diagnostics** (engine spec `2026-11-09-script-diagnostics-design.md`; the host
   description lists `manifold:core/diagnostics`):
   - The compiler writes a `manifold.debug` section: files with their hashes and a

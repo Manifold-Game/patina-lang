@@ -196,17 +196,53 @@ not listed here is still open.
 
 ## Networking and UI
 
-- State stays on the server unless it is marked `sync` (everyone who can see the entity)
-  or `sync(owner)` (the owning player) [C4].
+- State stays on the server unless it is marked `sync` (everyone who can see the entity),
+  `sync(owner)` (the owning player) or `sync(viewers)` (players who have a screen open on
+  this entity). An auction house's listings are `sync(viewers)`, so players walking past
+  don't receive every listing; opening the screen from the server is what lets a player
+  see them [C4; `viewers` agreed with the screens-from-scripts engine spec, 2026-11-09].
 - Synced values notify clients when they change. Events stay on the server unless they
   are marked `sync` [C9].
 - The UI binds to state; scripts never push to the UI [C5].
+- Screens are data: a `.ui.ron` file under `ui/screens/`, named like an asset
+  (`@game:auction_screen`). A screen binds to synced state by a path that says whose state
+  it is: `me`, the screen's subject, `world`, `realm`, `experience`, `team(Party)`, or an
+  entity in a list. It can list the lists and maps in state, the entities with a component
+  (`all(Score, by: points, desc, first: 10)`) and a team's members. `|` picks the first
+  that has the state: the questbook binds `team(Party)|me/QuestProgress.open`, the party's
+  progress if the player has one, else their own. Only `sync` state reaches a screen, so
+  binding a plain `var` is impossible. The studio's UI editor offers bindings from a list
+  [C5; screens agreed with the screens-from-scripts engine spec, 2026-11-09].
+- The compiler checks screens both ways, as it does brain files (H2) and data files (Q2):
+  a wrong component or var name is an error in the screen file at its line and column;
+  binding a var that isn't `sync` is an error whose quick fix adds `sync`; binding a
+  `sync(owner)` var under a subject other than `me` is a warning ("only its owner sees
+  this"); renaming a var updates the screens; deleting or un-syncing a bound var is an
+  error in the script.
+- `player.open_screen(@game:auction_screen, on: house)` opens a screen for a player;
+  `on:` is needed when the screen's subject is an entity, and must be one with what the
+  screen needs (`Entity with AuctionHouse`). `player.close_screen(@…)` and
+  `player.has_screen_open(@…)` complete the set. Like `tell`, `open_screen` works on
+  anything that has players: a team, the world, a zone. Opening waits for the run to
+  succeed and is dropped if it fails (A2). A mod opens its own screens and its
+  dependencies' `pub` ones.
+- `on screen_closed(player: Player, screen: Screen)` runs on the subject's components (the
+  entity's; the world's or realm's components for their screens; the team's; the player's
+  for `me` screens) whenever a screen the server opened closes, for any reason. Closing is
+  how a chest screen hands back a stack the player was carrying.
+- On screen, a `Player` shows as their name, a `Moment` as a date and time in the reader's
+  format, an amount as its number, an enum by its case name with its values, and a map as
+  key and value rows.
 - A player's screen reaches the server only through `on request name(player: Player, …)`
   handlers. The engine fills in `player` with the real sender, drops values of the wrong
   type, rate-limits each request (5 a second by default, adjustable), and delivers requests
-  to an entity's component only within that entity's use range. A `pub fn` is never
-  reachable from a screen. Values a player chose are marked "from a player's screen" until
-  checked. Requests return nothing; answers come back through `tell` or synced state [A7].
+  to an entity's component only within that entity's use range, or while a screen the
+  server opened on that entity is open for the sender, so a mailbox opened from a menu
+  works anywhere. A button names its request with the component
+  (`AuctionHouse.buy`; in the screen file, `Request("game:auction_house.buy", args: [..])`).
+  A `pub fn` is never reachable from a screen. Values a player chose are marked "from a
+  player's screen" until checked. Requests return nothing; answers come back through
+  `tell` or synced state [A7; screens agreed with the screens-from-scripts engine spec].
 - Screens and `client component` code send requests into one queue, so an `on request`
   handler serves both alike, with the player taken from the connection and the same
   checks. Client code sends one with `requests.send(…)` [A7, P6; agreed with the
@@ -575,6 +611,10 @@ not listed here is still open.
   server with a `request`. It may use real time, `random` and `dt`. Server components
   can't need client ones. `on frame(dt:)` is fuel-limited per frame. Data stays the first
   choice for looks [P6].
+- Client code can open a screen about what its machine already has, with no round trip:
+  `me.open_screen(@base:questbook)` opens a screen whose subject is the player, their
+  team, world, realm or experience. It can't open one that needs viewers (an entity's
+  `sync(viewers)` state) [P6; agreed with the screens-from-scripts engine spec].
 - Determinism is enforced. In predicted code `random` is seeded from the world's
   prediction salt (a per-world value every player receives; never the terrain seed), the
   player, the press's input tick and the handler, and then counts its calls; `now()` is
@@ -794,5 +834,6 @@ not listed here is still open.
 
 - Senses from scripts, once the engine opens sensor hooks.
 - Gizmos for brushes and blocks, not only components.
-- Screens: the questbook screen and UI screens generally.
+- Screens whose subject is a block (a chest's own block component), not an entity.
+- Countdowns on screen ("ends in 3 h"); a `Moment` shows as a date and time for now.
 - Conveyors, as an engine-backed base behaviour.
