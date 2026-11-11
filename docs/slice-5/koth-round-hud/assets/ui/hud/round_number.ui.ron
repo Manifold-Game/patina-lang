@@ -1,0 +1,15 @@
+// The round number, bound to the world's KingOfTheHill (`world/`): empty until the
+// minigame's `round` var exists.
+UiDocument(
+    format_version: 1,
+    root: HudLayer(
+        visible_when: Bind("InputModeState.gameplay_hud"),
+        root: Anchor(
+            position: Position(anchor: TopLeft, offset: (x: 24.0, y: 64.0)),
+            child: HBox(spacing: 8.0, align: Center, children: [
+                Label(text: Literal("Round"), style_class: Some("manifold:hud_panel")),
+                Label(text: Bind("world/patina-koth:king_of_the_hill.round"), style_class: Some("manifold:hud_panel")),
+            ]),
+        ),
+    ),
+)

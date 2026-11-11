@@ -545,6 +545,13 @@ compiler's persist versions and `was` aliases.
   unsynced component gaining its first synced var adds a part, which is an added
   component. The spike adds a `sync` var to a running component and records which
   edits the engine refuses, so the studio can warn before the save instead of after.
+  *As built* (the fifth slice): all three held. `was` is the persist row's `was` list;
+  `upgrade(old)` is one function per component the engine calls through
+  `plugin-calls` (declared in `CallDecls` and `ScriptDecls.upgrades`), its `old.x`
+  typed from the shape ledger; the compiler compares each build with what the game
+  runs and warns at the line of an edit that needs a restart or resets values. An edit
+  that changes a component's fields also unloads the old code at once, so a paused call
+  whose wait changed in the same edit is lost; `on load` restarts it.
 
 ### Also watched
 
@@ -644,3 +651,29 @@ callee gives 1, so the frames pile up innermost first and the task system pauses
 with them outermost first.
 
 [The slice-4 report](slice-4-report.md) records what was verified.
+
+## The fifth slice
+
+Reloads that change fields, on the minigame: the spike of the same name. What it added,
+by stage:
+
+| Stage | The slice handles |
+|---|---|
+| Syntax | `was name, name` after a var; the `upgrade(old) { … }` member |
+| Checking | a var's old names (free, given once); an upgrade's body: `old.x` typed from the shape ledger, read only with `if let` or `??`, no world, sets only plain vars; `on load` (the prelude's `load` event); `round`, `floor`, `ceil` |
+| Database | persist versions before the bodies are checked, so an upgrade sees the older shapes; the reload check against the last build (else the ledger): `P0970` needs a restart, `P0971` resets values, `P0972` drops a var |
+| PIR | `old.x` as a call of the upgrade's getter (whether it was there, then the value); `??` and `if let` over it; an upgrade marking each var it sets; `f64.floor` and `f64.ceil` |
+| Manifold | `was` in each part's persist row and its `upgrade` flag; the upgrade's entry (decode `UpgradeCall`, run the body over starting values, encode `UpgradeAnswer::Set` with the part's set vars); the `plugin-calls` export and the guest world that has it; the upgrade in `CallDecls.functions` and `ScriptDecls.upgrades`; the task system taking `tasks.take-lost` first and running each owner's `on load` once |
+| Engine | a lost paused call wakes the live code's task system, and only the live code takes it |
+
+**An upgrade.** `KingOfTheHill.upgrade(ctx, entity, id)` is lowered like a handler over
+a frame of the component's starting values (settings at their defaults: an upgrade has no
+world). Its entry, `patina.upgrade.KingOfTheHill(args, len) -> (answer, len)`, decodes the
+engine's `UpgradeCall` by hand (the host bundle has no schema for it): each old field the
+upgrade can read and whose wire kind fits goes into a block of memory the getters
+`patina.upgrade.old.KingOfTheHill.<name>` read; anything else is skipped. It then runs the
+body and answers `Set` with the vars of the part the call names that the body set. The
+engine pre-fills the new record by its rules, so a var the upgrade leaves alone keeps
+what the rules gave it.
+
+[The slice-5 report](slice-5-report.md) records what was verified.

@@ -1,0 +1,83 @@
+# Rung 5 in the engine's test game (canary, local-release), MANIFOLD_TEST_LAUNCH=1 MANIFOLD_MUTE=1,
+# a throwaway MANIFOLD_HOME, a frame strip; a watched copy of patina-koth (min_players 1, a 20 s round).
+# The first column is seconds since the driver started; [patina] lines are `patina watch`, ## lines the driver's saves.
+   0.066 [patina] patina: host bundle from <engine> (contract 0.2.0) read in 60 ms
+   0.107 [patina] patina: built patina-koth in 38 ms (50 KiB; parsed 3, checked 15 reused 0, lowered 15 reused 0) -> C:\t\p5run\patina-koth\patina_koth.component.wasm
+   0.107 [patina] patina: watching C:\t\p5run\patina-koth (Ctrl+C to stop)
+   3.993 [1794386846.374s INFO manifold_host::frame_strip] frame strip: a frame every 1.0 s into C:\t\p5run\frames
+   4.157 MANIFOLD_STARTUP=ready
+   4.218 [1794386846.599s INFO manifold_host::run_frame] [console] Time set to 0.4167 days
+   4.218 [1794386846.599s INFO manifold_host::run_frame] [console] Time scale set to 0
+   4.218 [1794386846.599s INFO manifold_host::run_frame] [message] base:title: Round starting!
+   7.214 [1794386849.595s INFO manifold_host::run_frame] [console] spawned #6 patina-koth:hill at 0.5 33.0 0.5
+   8.198 [1794386850.578s INFO manifold_host::run_frame] [console] #6 is placed
+   9.214 [1794386851.595s INFO manifold_host::run_frame] [console] patina-koth:king_of_the_hill--settings.hill = I64(6)
+  10.198 [1794386852.578s INFO manifold_host::run_frame] [console] patina-koth:king_of_the_hill--settings:
+  11.639 [1794386854.020s INFO manifold_host::run_frame] [message] base:title: 3
+  12.210 [1794386854.591s INFO manifold_host::run_frame] [console] patina-koth:king_of_the_hill--public { phase=variant 1(), time_left=0.000 }
+  12.210 [1794386854.591s INFO manifold_host::run_frame] [console] patina-koth:scoreboard--public { red=0, blue=0 }
+  12.639 [1794386855.020s INFO manifold_host::run_frame] [message] base:title: 2
+  13.644 [1794386856.024s INFO manifold_host::run_frame] [message] base:title: 1
+  14.652 [1794386857.033s INFO manifold_host::run_frame] [message] base:title: Take the hill!
+  15.202 [1794386857.583s INFO manifold_host::run_frame] [console] patina-koth:king_of_the_hill--public { phase=variant 2(), time_left=20.000 }
+  18.206 [1794386860.587s INFO manifold_host::run_frame] [console] patina-koth:king_of_the_hill--public { phase=variant 2(), time_left=17.000 }
+  18.206 [1794386860.587s INFO manifold_host::run_frame] [console] patina-koth:scoreboard--public { red=3, blue=0 }
+  18.278 ## SAVED: a synced var `round`, counted at each countdown
+  18.372 [patina] patina: built patina-koth in 37 ms (50 KiB; parsed 1, checked 15 reused 0, lowered 6 reused 9) -> C:\t\p5run\patina-koth\patina_koth.component.wasm
+  18.737 [1794386861.117s INFO manifold_host_core::code_reload] mods: reloaded `patina-koth` (generation 1); `patina-koth:king_of_the_hill--public`: round added on 1 entity
+  18.739 [1794386861.119s INFO manifold_host_core::code_reload] code watch: reloaded `patina-koth` (generation 1); `patina-koth:king_of_the_hill--public`: round added on 1 entity
+  18.739 [1794386861.119s INFO manifold_host::run_frame] [console] Code ⁨reloaded `patina-koth` (generation 1); `patina-koth:king_of_the_hill--public`: round added on 1 entity⁩
+  18.739 [1794386861.120s INFO manifold_client_state::net_apply] mods: `patina-koth` reloaded its code (generation 1); `patina-koth:king_of_the_hill--public`: round added on 1 entity
+  21.206 [1794386863.587s INFO manifold_host::run_frame] [console] patina-koth:king_of_the_hill--public { phase=variant 2(), time_left=14.000, round=0 }
+  24.206 [1794386866.586s INFO manifold_host::run_frame] [console] patina-koth:king_of_the_hill--public { phase=variant 2(), time_left=11.000, round=0 }
+  24.206 [1794386866.586s INFO manifold_host::run_frame] [console] patina-koth:scoreboard--public { red=9, blue=0 }
+  24.206 [1794386866.586s INFO manifold_host::run_frame] [console] task 5 of patina-koth (owner 3): start line 64, waits for tick 804
+  27.205 [1794386869.586s INFO manifold_host::run_frame] [console] patina-koth:king_of_the_hill--public { phase=variant 2(), time_left=8.000, round=0 }
+  30.207 [1794386872.588s INFO manifold_host::run_frame] [console] patina-koth:king_of_the_hill--public { phase=variant 2(), time_left=5.000, round=0 }
+  30.207 [1794386872.588s INFO manifold_host::run_frame] [console] patina-koth:scoreboard--public { red=15, blue=0 }
+  33.205 [1794386875.585s INFO manifold_host::run_frame] [console] patina-koth:king_of_the_hill--public { phase=variant 2(), time_left=2.000, round=0 }
+  34.657 [1794386877.037s INFO manifold_host::run_frame] [message] base:title: Red wins!
+  36.205 [1794386878.585s INFO manifold_host::run_frame] [console] patina-koth:king_of_the_hill--public { phase=variant 3(), time_left=0.000, round=0 }
+  36.205 [1794386878.585s INFO manifold_host::run_frame] [console] patina-koth:scoreboard--public { red=20, blue=0 }
+  39.205 [1794386881.586s INFO manifold_host::run_frame] [console] patina-koth:king_of_the_hill--public { phase=variant 3(), time_left=0.000, round=0 }
+  42.205 [1794386884.586s INFO manifold_host::run_frame] [console] patina-koth:king_of_the_hill--public { phase=variant 3(), time_left=0.000, round=0 }
+  42.205 [1794386884.586s INFO manifold_host::run_frame] [console] patina-koth:scoreboard--public { red=20, blue=0 }
+  44.654 [1794386887.035s INFO manifold_host::run_frame] [message] base:title: Round starting!
+  45.207 [1794386887.587s INFO manifold_host::run_frame] [console] patina-koth:king_of_the_hill--public { phase=variant 1(), time_left=0.000, round=1 }
+  48.204 [1794386890.585s INFO manifold_host::run_frame] [console] patina-koth:king_of_the_hill--public { phase=variant 1(), time_left=0.000, round=1 }
+  48.204 [1794386890.585s INFO manifold_host::run_frame] [console] patina-koth:scoreboard--public { red=20, blue=0 }
+  51.204 [1794386893.585s INFO manifold_host::run_frame] [console] patina-koth:king_of_the_hill--public { phase=variant 1(), time_left=0.000, round=1 }
+  51.655 [1794386894.035s INFO manifold_host::run_frame] [message] base:title: 3
+  52.654 [1794386895.035s INFO manifold_host::run_frame] [message] base:title: 2
+  53.654 [1794386896.035s INFO manifold_host::run_frame] [message] base:title: 1
+  54.204 [1794386896.585s INFO manifold_host::run_frame] [console] patina-koth:king_of_the_hill--public { phase=variant 1(), time_left=0.000, round=1 }
+  54.204 [1794386896.585s INFO manifold_host::run_frame] [console] patina-koth:scoreboard--public { red=20, blue=0 }
+  54.204 [1794386896.585s INFO manifold_host::run_frame] [console] task 5 of patina-koth (owner 3): start line 52, waits for tick 2004
+  54.656 [1794386897.036s INFO manifold_host::run_frame] [message] base:title: Take the hill!
+  57.204 [1794386899.585s INFO manifold_host::run_frame] [console] patina-koth:king_of_the_hill--public { phase=variant 2(), time_left=18.000, round=1 }
+  60.206 [1794386902.586s INFO manifold_host::run_frame] [console] patina-koth:king_of_the_hill--public { phase=variant 2(), time_left=15.000, round=1 }
+  60.206 [1794386902.586s INFO manifold_host::run_frame] [console] patina-koth:scoreboard--public { red=5, blue=0 }
+  63.204 [1794386905.585s INFO manifold_host::run_frame] [console] patina-koth:king_of_the_hill--public { phase=variant 2(), time_left=12.000, round=1 }
+  63.337 ## SAVED: a synced var `best`, a local `bonus` kept across `wait 1s`, and `on load`
+  63.400 [patina] patina: built patina-koth in 40 ms (53 KiB; parsed 1, checked 16 reused 0, lowered 7 reused 9) -> C:\t\p5run\patina-koth\patina_koth.component.wasm
+  63.799 [1794386906.180s INFO manifold_host_core::code_reload] mods: reloaded `patina-koth` (generation 2); `patina-koth:king_of_the_hill--public`: best added on 1 entity
+  63.801 [1794386906.182s INFO manifold_host_core::code_reload] code watch: reloaded `patina-koth` (generation 2); `patina-koth:king_of_the_hill--public`: best added on 1 entity
+  63.804 [1794386906.185s INFO manifold_host::run_frame] [console] Code ⁨reloaded `patina-koth` (generation 2); `patina-koth:king_of_the_hill--public`: best added on 1 entity⁩
+  63.804 [1794386906.185s INFO manifold_client_state::net_apply] mods: `patina-koth` reloaded its code (generation 2); `patina-koth:king_of_the_hill--public`: best added on 1 entity
+  63.805 [1794386906.186s WARN manifold_server_state::guest_tasks] mod 'patina-koth': task 5 was dropped: no loaded code of the mod has its wait sites (the function it was paused in changed where it waits)
+  63.833 [1794386906.214s INFO manifold_host::run_frame] [message] base:title: Round starting!
+  66.207 [1794386908.588s INFO manifold_host::run_frame] [console] patina-koth:king_of_the_hill--public { phase=variant 1(), time_left=11.000, round=2, best=0 }
+  66.207 [1794386908.588s INFO manifold_host::run_frame] [console] patina-koth:scoreboard--public { red=9, blue=0 }
+  68.210 [1794386910.590s INFO manifold_host::run_frame] [console] task 7 of patina-koth (owner 3): start line 54, waits for tick 2651
+  69.208 [1794386911.588s INFO manifold_host::run_frame] [console] patina-koth:king_of_the_hill--public { phase=variant 1(), time_left=11.000, round=2, best=0 }
+  70.833 [1794386913.214s INFO manifold_host::run_frame] [message] base:title: 3
+  71.833 [1794386914.213s INFO manifold_host::run_frame] [message] base:title: 2
+  72.209 [1794386914.589s INFO manifold_host::run_frame] [console] patina-koth:king_of_the_hill--public { phase=variant 1(), time_left=11.000, round=2, best=0 }
+  72.209 [1794386914.589s INFO manifold_host::run_frame] [console] patina-koth:scoreboard--public { red=9, blue=0 }
+  72.832 [1794386915.213s INFO manifold_host::run_frame] [message] base:title: 1
+  73.832 [1794386916.213s INFO manifold_host::run_frame] [message] base:title: Take the hill!
+  75.208 [1794386917.588s INFO manifold_host::run_frame] [console] patina-koth:king_of_the_hill--public { phase=variant 2(), time_left=19.000, round=2, best=0 }
+  78.207 [1794386920.588s INFO manifold_host::run_frame] [console] patina-koth:king_of_the_hill--public { phase=variant 2(), time_left=16.000, round=2, best=0 }
+  78.208 [1794386920.588s INFO manifold_host::run_frame] [console] patina-koth:scoreboard--public { red=8, blue=0 }
+  81.207 [1794386923.588s INFO manifold_host::run_frame] [console] patina-koth:king_of_the_hill--public { phase=variant 2(), time_left=13.000, round=2, best=0 }
+  81.858 ## STOP

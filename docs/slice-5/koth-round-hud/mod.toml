@@ -1,0 +1,16 @@
+# Rung 5's in-game run (docs/slice-5-report.md): a HUD layer that shows the round
+# number, a synced var the run adds to the minigame while it plays. Until the var
+# exists the label is empty; the binding is data, so the Patina compiler does not
+# check it against the scripts.
+[package]
+id = "koth-round-hud"
+name = "koth-round-hud"
+display_name = "King of the hill: round number (tests)"
+version = "0.1.0"
+sdk = "0.2"
+side = "both"
+kind = "data-pack"
+data_format = 1
+
+[assets]
+dir = "assets"

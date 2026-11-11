@@ -117,6 +117,10 @@ not listed here is still open.
   and rates by division (`m/s`). A bare `0` works for any unit. Game time is an API,
   not a unit (`on dawn`, `world.clock.now > 20:00`).
 - `+=`, `-=`, `*=` and `/=` exist; `++` and `--` don't [C6].
+- `round(x)`, `floor(x)` and `ceil(x)` make a plain float a whole number; `round`
+  takes halves away from zero. A quantity is made plain first (`round(t / 1s)`), and a
+  value past the largest int saturates [decided under the owner's delegation,
+  2026-11-11].
 - `/` always divides exactly: `7 / 2` is 3.5. Whole-number division is `div` (`//` is a
   comment) and the remainder is `%`; both round down, towards minus infinity, so
   `-1 div 16` is -1 and `-1 % 16` is 15 and grid maths works at negative coordinates. A
@@ -357,6 +361,14 @@ not listed here is still open.
   [decided under the owner's delegation, 2026-11-11].
 - `wait until c` checks `c` first and doesn't pause when it already holds
   [decided under the owner's delegation, 2026-11-11].
+- `on load` runs on a component whose paused call the engine dropped: a reload or a
+  release changed where the call waited, or changed the fields the call's code ran over,
+  so it could not carry on (M4). It runs once per component that lost calls, on the
+  entity that owns them, before that tick's due calls resume, and is handed nothing; the
+  component's vars tell it what was going on (`if phase != .waiting { rounds = start
+  run_rounds() }`). It does not run on a load that lost nothing, so a call that carries
+  on is never started twice. A `Task?` var holding a lost call is not cleared;
+  cancelling it does nothing [decided under the owner's delegation, 2026-11-11].
 - `start f()` starts a function that waits; starting one that doesn't is an error, since
   it would be the same as calling it. The task belongs to `f`'s component on the entity
   the code runs on, so it stops when that component or entity goes away (M3)
@@ -864,6 +876,25 @@ not listed here is still open.
   exception: a block property whose range narrows clamps (age 9 under `0..7` becomes 7)
   rather than resetting; components reset as above [O5; the clamp exception agreed with
   the save-migrations engine spec, 2026-11-08].
+- In `upgrade(old)`, `old.time_left` has the type the var had in the newest earlier
+  version that saved it (the compiler's shape ledger knows every saved shape), and is
+  maybe-nothing: it is read only with `if let` (`if let t = old.time_left { … }`) or
+  `??`, since a copy from another older release may not have it. A copy whose saved
+  value is of another kind reads as missing. An upgrade sets only vars a saved copy
+  carries as plain values (ints, floats, times, angles, bools and text); an enum, a
+  `Task?` or a reference keeps its value by name or starts at its starting value. It
+  reads settings at their defaults (it has no world), and can't call functions, emit,
+  wait, start, fail or move amounts. One upgrade serves every part of the component: it
+  runs once per part, with that part's old fields, and answers that part's vars
+  [decided under the owner's delegation, 2026-11-11].
+- A save that a running game can't take live still compiles and is written; the
+  compiler says so at the line, as a warning, before the engine refuses it: a new
+  component, a component's first synced var or first setting (each adds a part), a
+  change to the mod's permissions and a new amount type need a restart; a var that
+  changes audience, a type change that doesn't widen with no `upgrade`, and a removed
+  var lose values on every copy. It compares with the last build of the session (what
+  `patina watch` and the studio hold), else with the shape ledger
+  [decided under the owner's delegation, 2026-11-11].
 
 ## Items
 

@@ -1,0 +1,4 @@
+// The round number's HUD layer.
+[
+    (key: "koth-round-hud:round_number", layout: "ui/hud/round_number.ui.ron"),
+]
