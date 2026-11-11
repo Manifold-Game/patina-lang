@@ -1,0 +1,537 @@
+# Compiler architecture
+
+How the Patina compiler is built: its crates, its stages, the data that flows between
+them, and the reasons for each choice. This is the design of the finished compiler, not
+of a prototype. The first slice (a click counter, end to end) builds every stage in this
+shape, each handling a small part of the language, and later work widens the stages
+rather than replacing them.
+
+The language itself is in [decisions](decisions.md) and [the grammar](grammar.md); the
+host surface is in [the host API page](host-api.md); the speed and iteration targets are
+in [performance goals](performance-goals.md).
+
+## What the compiler must do
+
+- **Turn a save into running code in about a second.** The budget, from the guest-runtime
+  engine spec: under 200 ms from a saved file to the swap for a small module, most of it
+  the engine's. The compiler's share is tens of milliseconds for an edit inside one
+  function. Every stage is incremental for that reason, not for build farms.
+- **Never break a running game.** A save that does not compile changes nothing: the world
+  keeps the last code that compiled, and the errors point at the source.
+- **Run anywhere the studio runs.** The compiler itself builds for
+  `wasm32-unknown-unknown`, so the browser studio compiles locally. No stage may need a
+  native toolchain, a subprocess, a file system or threads.
+- **Serve a language server from the same code.** Hovers, completions, diagnostics as
+  you type and quick fixes come from the same front end the build uses, over the same
+  database, so the editor and the build never disagree.
+- **Know nothing about one engine.** The compiler reads a host description. Manifold is
+  the first host; everything Manifold-specific sits in one backend crate.
+- **Keep the engine's guarantees.** Determinism (P7), the effect classes (H3), runs and
+  undo (A2), and the engine's scratch-memory contract (guest-runtime §1.4) are the
+  compiler's rules too.
+
+## The pipeline
+
+```text
+ .pta source ──► lex ──► parse ──► CST (lossless) ──► AST view
+                                                       │
+       host bundle ─────────────────────────┐          ▼
+  (host.json, WIT, payload schemas,         │   item tree (per file) ──► def map (per mod)
+   signature list)                          │          │                     │
+                                            ▼          ▼                     ▼
+                                     host model ──► resolve ──► type check (per body)
+                                                                     │
+                                                                     ▼
+                                                           typed bodies (THIR)
+                                                                     │  lower
+                                                                     ▼
+                                                     PIR (per function, structured)
+                                                                     │  passes: runs, suspend (later)
+                                                                     ▼
+                                       host backend (Manifold): entry points, glue, declarations
+                                                                     │
+                                                                     ▼
+                                     wasm backend: core module (wasm-encoder) + name + manifold.debug
+                                                                     │  wit-component
+                                                                     ▼
+                                        component + contract summary + persist rows ──► mod folder
+                                                                     │
+                                                       engine code watch: reload, migrate state
+```
+
+Each arrow is a query in the database (below), keyed so that an edit recomputes only what
+it touched.
+
+## Crate layout
+
+| Crate | Role | Depends on |
+|---|---|---|
+| `patina-syntax` | Lexer, lossless syntax tree, error-tolerant parser, typed AST views; later the formatter | nothing |
+| `patina-host` | The host model: reads the host bundle into typed tables (kinds, members, events, effects, sides, call modes, payload schemas, WIT packages, signatures); schema-driven postcard values | `serde_json`, `wit-parser` |
+| `patina-sema` | Item trees, name resolution, the type checker, effect inference, diagnostics with quick fixes; produces typed bodies | syntax, host |
+| `patina-ir` | PIR: the mid-level IR, lowering from typed bodies, its verifier and passes (runs, later suspension and the optimiser) | sema |
+| `patina-wasm` | PIR to a core module: instruction selection, the runtime library, the canonical ABI, the name section and `manifold.debug`; component encoding | ir, `wasm-encoder`, `wit-component` |
+| `patina-manifold` | The Manifold host backend: event and handler wiring, component parts, declarations, the package (component, `contract.toml`, persist rows), screen-binding checks | host, ir, wasm |
+| `patina-db` | The incremental database every tool queries | all of the above |
+| `patina` (CLI) | `patina build`, `patina check`, `patina watch` | db |
+| `patina-lsp` | The language server (later) | db |
+| `patina-corpus` | The conformance ladder over `examples/` | syntax, db |
+
+Why this split:
+
+- **Stages are crates because their dependencies differ.** The syntax crate has none, so
+  the formatter and the studio's highlighter take it alone. The wasm backend is the only
+  crate that knows WebAssembly, and the Manifold backend the only one that knows Manifold.
+  A second host is a second backend crate beside `patina-manifold`.
+- **The host model is separate from the checker** because the corpus tools, the studio's
+  API browser and the backend read it too, and because it is the one place that knows
+  the host bundle's file formats.
+- **Fewer, larger crates were considered** (one `patina-compiler` crate). It builds faster
+  from scratch, but every change then rebuilds the whole compiler, the boundaries erode,
+  and the wasm-only dependencies leak into the language server's build. The split costs
+  some `pub` surface; it is worth it.
+
+The existing `patina-syntax` recogniser (written to check the grammar against the corpus)
+stays until the tree-building parser accepts the whole corpus; the corpus runner then
+switches over and the recogniser is deleted. Until then the gap report keeps measuring
+the grammar.
+
+## Front end
+
+### Syntax: a lossless tree
+
+The parser builds a **lossless concrete syntax tree**: every byte of the file is in it,
+comments and whitespace as trivia tokens beside the tokens they surround. Typed AST views
+(`Component`, `Handler`, `BinaryExpr`…) are thin wrappers over tree nodes that find their
+children by kind.
+
+- **Why lossless.** The formatter, quick fixes (which edit text), rename, hover ranges and
+  the "end-of-line comment is a setting's tooltip" rule (E6) all need the exact source.
+  Rebuilding text from an abstract tree loses comments.
+- **Error tolerant.** The parser never stops at the first error: it records the error,
+  wraps what it could not parse in an `Error` node and resynchronises at the next line or
+  closing brace. A half-typed handler still yields an item tree, so the rest of the mod
+  still checks and the language server still answers.
+- **Newlines are tokens.** Patina ends statements at newlines (grammar: lexical
+  structure). The lexer keeps every newline as trivia; the parser decides where one ends
+  a statement, using the same continuation rules the draft lexer implements. Keeping the
+  decision in the parser, not the lexer, is what makes the tree lossless.
+- **Whole-file reparse.** Patina files are small, so a save reparses the file (well
+  under a millisecond). Incremental reparsing of edited ranges (red-green trees, as
+  rust-analyzer does) was weighed: it saves microseconds on files this size and costs a
+  more complex tree. Trees are immutable values, so the choice can be revisited without
+  touching other stages.
+
+### The database: queries with early cutoff
+
+Every stage is a **query**: a pure function of its inputs, memoised, recomputed only when
+an input changes, and allowed to stop the recomputation early when its answer comes out
+the same as before ("early cutoff"). The inputs are the files' text and the host bundle.
+
+| Query | Key | Recomputed when |
+|---|---|---|
+| `parse(file)` | file | its text changes |
+| `item_tree(file)` | file | its items' shapes change (not their bodies) |
+| `def_map(mod)` | mod | any file's item tree changes |
+| `signature(item)` | item | the def map or the item's own declaration changes |
+| `check_body(fn)` | function or handler | its body changes, or a signature it used changes |
+| `lower(fn)` | function | its typed body changes |
+| `codegen(fn)` | function | its PIR changes |
+| `package(mod)` | mod | any codegen, signature or declaration changes |
+
+The item tree is the key to fast saves: it holds what a file declares (names, signatures,
+component vars and their audiences, handler headers) and **not** bodies. An edit inside a
+handler changes the file's tree, but its item tree hashes the same, so the def map, every
+signature and every other body's check are reused; only that body is checked, lowered
+and generated again. Linking the module from cached function bodies is a copy.
+
+**One database, two users.** `patina watch` (and the studio's save) and the language
+server hold the same database. The language server asks `check_body` for the open
+function on every keystroke and gets diagnostics without building; the build asks
+`package` on save and reuses everything the editor already computed.
+
+**Salsa or our own.** Salsa (rust-analyzer's and ty's query engine, which runs in the
+browser in ty's playground) was weighed against a small database of our own. The design
+is salsa-shaped either way: inputs, memoised queries, early cutoff by value equality, ids
+that survive edits. We start with our own, about a few hundred lines, because:
+
+- Patina's dependency structure is shallow by design: one namespace per mod (X1),
+  explicit cross-mod interfaces (X6), no macros, so "which bodies does a signature change
+  affect" is answered by recording, per body, the signatures it looked up;
+- the compiler must run in a browser worker without threads, and our own tables have no
+  synchronisation at all;
+- salsa is pre-1.0 and its API has changed several times; the compiler's core should not
+  move with it.
+
+The cost is that cancellation (dropping a stale language-server request when the user
+types again) is ours to write. If the language server needs more than recording plus
+early cutoff, moving to salsa is mechanical, because the query boundaries are the same.
+
+**Stable ids.** Items are named by path within the mod (`Counter`, `Counter.on_use`),
+not by position, so inserting a function above another changes neither's id. The same
+ids give the engine its stable function numbers (calls, wait sites, upgrade functions:
+host-api, "Calls between mods"), so a reload that edits one body keeps every other
+function's identity.
+
+### Resolution and checking
+
+- **Item trees, then the def map.** Each file's item tree lists its items; the def map
+  merges a mod's files, its dependencies' published interfaces (X1, X6) and the host's
+  built-in kinds into one namespace, with the X1 shadowing and clash rules.
+- **Names in bodies** resolve against, innermost first: locals, parameters, the
+  component's members (used bare, C7), the mod's items, then the host. A local or
+  parameter that reuses a member's name is an error (C7).
+- **Types** are inferred from starting values and enforced (decisions, "Types and
+  values"). Inference is local and bidirectional: a body's expressions are typed from
+  the bottom up, with the expected type pushed down where it is known (a literal string
+  becomes `text` where `text` is expected, C11; a bare `0` takes the unit the context
+  wants, D18; `.countdown` needs a known enum, M5). There is no whole-program inference:
+  signatures are written or fixed by their starting value, which keeps checking per body
+  and the errors local.
+- **Effects** (computes only, waits, fails, predicted-safe, sides) are inferred per
+  function from the host's effect classes and the functions it calls, and checked where a
+  rule needs them (H3, P3, A1). They come from `host.json`, never from a hand list.
+- **Typed bodies (THIR)** are the checker's output: every expression carries its type,
+  every name its resolved definition, every call its target (a Patina function, a host
+  binding or an intrinsic). Lowering reads only this.
+
+## The IR: PIR
+
+PIR sits between typed bodies and WebAssembly. It is where the language's runtime
+meaning is decided once, so the wasm backend only selects instructions.
+
+- **Structured, typed, virtual registers.** A function is a tree of blocks (`Block`,
+  `If`, `Loop`, `Break`, `Return`) over typed local slots, with three-address
+  instructions inside. Types are the machine's (`i32`, `i64`, `f64`) plus the language's
+  value shapes (`Str`, `Text`, `Entity`, `Player`, records), which the backend lays out.
+- **Why structured, not an SSA graph.** WebAssembly is structured, so a structured IR
+  needs no relooper and maps one to one. Cranelift (and Winch for the fast tier, see
+  performance goals) already does register allocation and the low-level optimisation, so
+  the compiler's own optimiser only needs what Cranelift cannot see: inlining of small
+  Patina functions, unboxing, and removing redundant state loads. Those run fine on a
+  structured IR. SSA would help a heavy optimiser we do not plan to write.
+- **The language's runtime meaning is explicit.** Component state is not a variable: PIR
+  has `LoadState(part, field)` and `StoreState`, and a handler's state is materialised
+  once per run and written back at its end. A run is explicit (`BeginRun`, `CommitRun`,
+  `RollbackRun`) because A2's undo is the engine's journal. A host call is `CallHost`
+  with a binding id, not raw WIT; the backend lowers it through the canonical ABI.
+  Runtime faults are `Fault(kind, site)`, so every one has a position for the debug
+  section.
+- **Room for suspension.** `wait` will be `Suspend(site, live)`: an instruction that
+  names its wait site and the locals live across it. A PIR pass turns a function with
+  suspensions into a resumable state machine (see the spikes), before code generation,
+  so the wasm backend never sees `wait`.
+- **Determinism is checked here.** Float operations are explicit PIR instructions; a
+  pass rewrites the ones with no deterministic wasm instruction (transcendentals) to the
+  engine's deterministic versions (P7), and nothing reads a clock except through a host
+  binding.
+
+## Code generation
+
+### wasm-encoder, then wit-component
+
+The wasm backend writes a **core module** with `wasm-encoder` and wraps it into a
+**component** with `wit-component`, the same encoder `cargo mod build` uses (through
+`wasm-tools component new`). Both are pure Rust, maintained by the Bytecode Alliance
+with wasmtime, and build for wasm32.
+
+Alternatives weighed:
+
+| Route | Why not |
+|---|---|
+| Generate Rust and run rustc | No rustc in the browser; seconds to minutes per build, not milliseconds |
+| Generate C or WAT and assemble | WAT is a text detour that costs parse time and loses nothing we need; C needs clang |
+| Binaryen or LLVM as a library | C++, large, no in-browser build path that fits the studio, and an optimiser we mostly do not need |
+| Write the component binary ourselves | The component format is still moving; `wit-component` tracks it and is what the engine's own tooling uses |
+
+The backend owns the **canonical ABI** lowering for imports and exports: flattening, the
+return area, `cabi_realloc`, string and list passing. It uses `wit-parser`'s own
+`wasm_signature` and `SizeAlign`, so the layout of every WIT type comes from the
+reference implementation, not from tables we keep.
+
+### Memory and the runtime library
+
+- **Scratch memory, always.** Patina modules declare `memory = "scratch"` (guest-runtime
+  §1.4): linear memory holds nothing that must outlive a call. Component state lives in
+  the engine; a call reads what it needs and writes back what it changed.
+- **A bump allocator reset per call.** Every export call starts with an empty heap and
+  allocates forward; the heap is dropped when the call returns. That is the cheapest
+  allocator there is, needs no garbage collector, and suits the engine's model exactly:
+  nothing survives a call except through the host. Long-lived values (lists in state,
+  paused-call frames) are the host's. A call that allocates a lot (a big list built in a
+  loop) is the risk; a size-classed free list inside the call is the planned remedy if
+  measurements show it, and it changes nothing outside the runtime.
+- **The runtime library is PIR built in Rust**, not a precompiled blob: the allocator,
+  `cabi_realloc`, postcard varints, string building and the payload codecs are
+  generated into each module, so there is one toolchain, one link step and no runtime
+  version to keep in step with the compiler. As the language grows, the parts that can
+  be Patina move to the standard library in Patina.
+
+### Payload codecs from schemas
+
+Many host calls take or return postcard payloads (`entity-events`, `host-events`,
+`text-bytes`, `mod-declarations`). The engine publishes each payload's schema in its
+contract (`contract.json`'s `payloads`). The compiler generates encoders and decoders from
+those schemas: at compile time for constant payloads (the declarations, a fixed message),
+and as PIR functions for runtime payloads (decoding an event batch, encoding a component
+part). A new engine event therefore needs no compiler change, only a host-bundle update.
+
+## The host
+
+### The host bundle
+
+The compiler reads four generated files from the engine, together called the host
+bundle. The SDK ships them (`cargo mod host-description` prints the first):
+
+| File | What the compiler takes from it |
+|---|---|
+| `host.json` | built-in kinds and their members, events (channel, bit, payload), asset namespaces, effect classes, sides, call modes, features, field kinds |
+| `wit/` packages | the component types: what an import or export looks like, for `wit-component` and the canonical ABI |
+| `contract.json` `payloads` | the postcard schema of every payload, with envelope versions |
+| `signatures.txt` | each imported function's canonical signature hash, for the package's contract summary |
+
+`patina-host` turns these into typed tables once per bundle (memoised in the database by
+the bundle's content hash), so the checker asks "what is `Player.tell`" and gets a typed
+answer.
+
+### Bindings: Patina names to host functions
+
+`host.json` describes the host in its own terms (`manifold:entity/messages#tell(to:
+recipients, text: list<u8>, …)`); Patina's surface is `player.tell("Hi")`. A **binding**
+connects them: the Patina signature, and how its arguments become the host call's
+(`recipients::player(player.id)`, the text encoded as a `LocalizedText`, the style's key).
+
+The end state is that bindings are Patina source, in a host prelude shipped with the
+host bundle, written in a small foreign-function form that names WIT functions and
+types directly. Rust's standard library over `libc` is the model. That keeps the compiler
+generic: it knows WIT and the canonical ABI, and the host prelude knows the host. The
+first slice keeps its one binding (`Player.tell`) and its one event (`use`) as a table in
+`patina-manifold`, because the foreign-function form needs records, variants and lists,
+which the slice leaves out. The table has the shape the prelude will have (a Patina
+signature, a target, an argument mapping), so moving it is a change of where it lives,
+not of what it says.
+
+### The Manifold backend
+
+`patina-manifold` decides how Patina's constructs become a Manifold mod, as agreed in
+the engine specs (host-api, "Compiling onto the host"):
+
+- **Components become parts.** `<mod>:<component>` holds the server-only vars and always
+  exists; each synced audience in use is a part `<mod>:<component>--<audience>`. Every
+  part is a `ComponentDeclWire` with its field schema, replication, default, and persist
+  row; `ScriptDecls.parts` names the logical component and its vars, so screens and
+  diagnostics never see a part key.
+- **Handlers become systems.** Each component's handlers for one channel are one server
+  system, in the declarations, with the component access and domains the handlers need.
+  The system takes its events, opens a nested run per event (`journal.begin`), loads the
+  target's state, calls the handler, writes the state back, and commits. A failed event
+  undoes only its own run.
+- **Events come from the host's channels.** Host events (block, world, request) are
+  declared on the system (`ScriptDecls.handlers`) and acknowledged per record. Entity
+  events (`use`, `touch`, `died`) come through `entity.subscribe-mask`: the engine does not
+  yet take declared entity-event handlers (script-host-access §1.1 designed them; as built,
+  `HandlerDecl.kinds` are host-event kinds only), so the backend holds one subscription
+  per mod, made once and remembered in a server-only runtime resource, and filters each
+  event by the components its handlers belong to. When the engine accepts entity kinds on
+  `HandlerDecl`, the backend declares them instead and the runtime resource goes; the
+  language and PIR do not change.
+- **Declarations are compiled, not computed at run time.** The backend builds the
+  `ModDeclarations` value and encodes it with the schema-driven encoder at its envelope
+  version; the `declarations` export returns the constant bytes.
+- **The package** is the mod folder the engine loads with `--dev-mod`: the component,
+  `contract.toml` (written from the component's imports and the signature list), and the
+  creator's own `mod.toml`, `data/` and `assets/`. Writes are atomic (a temporary file
+  renamed into place, the summary before the component), so the engine's code watch never
+  reads half a build.
+
+## The debug section
+
+The wasm backend writes `manifold.debug` (script-diagnostics §3.1) into the core module:
+
+- one `file` record per source file: its path relative to the mod root, its SHA-256 and
+  whether it is library code;
+- one `function` record per function: its qualified name (`Counter.on_use`), file and
+  line;
+- one `lines` table per function: a row at each statement's first instruction, with its
+  body-relative offset, line and column, so a trap anywhere in a statement resolves to
+  that statement;
+- one `site` per runtime fault and per `print`, so `diagnostics.failing` and
+  `diagnostics.log` pass a number, not a string;
+- one `label` per handler, task, timer, hook and stroke, for the cost marks.
+
+The name section uses the same qualified names, so a host without the section still
+names frames. Function numbers in the section are the core module's own: `wit-component`
+embeds the main module unchanged, which the backend's tests check by extracting the core
+module from the finished component and comparing indices. Offsets are recorded while
+encoding each body, from `wasm-encoder`'s running byte length.
+
+A runtime fault calls `diagnostics.failing(reason, site, subject)` before it traps, with
+the entity the run is about as the subject (decisions, "Debugging"). A trap the compiler
+did not foresee (a host trap, an out-of-fuel stop) still resolves to its statement
+through the line table.
+
+## Reload with state kept
+
+The engine does the hard part (live-state-migration): a dev mod's component file is
+watched, the new code is prepared off the tick, resident component values are migrated
+to the new layout, and the swap happens at a tick boundary. The compiler's part:
+
+1. **Compile on save, atomically.** `patina watch` (or the studio) recompiles from the
+   database on each save and writes the package only if the mod compiles. A save with
+   errors prints them and writes nothing, so the engine never sees it and the old code
+   keeps running (done check 3).
+2. **Keep state in the engine.** Because every `var` is a part field and memory is
+   scratch, there is nothing in the guest to carry over; the engine's migration keeps
+   every value.
+3. **Keep identities stable.** Part keys, field names, system names, function ids and
+   wait-site ids come from source names, never from positions, so an edit to one body
+   leaves every other identity alone and the engine classifies the reload as `Code`.
+4. **Persist versions are the compiler's job** (O5). The compiler keeps a shape ledger
+   in the mod folder (`.patina/shapes.toml`: each saved part's field shape per persist
+   version). When a part's saved shape changes, it writes the next version, with `was`
+   aliases from the source; when it does not, the version stays. The engine refuses a
+   changed shape at an unchanged version, so the compiler must never get this wrong.
+5. **Explain refusals.** An edit the engine cannot apply live (an added component, a
+   changed audience) is reported by the engine's code watch; the compiler predicts the
+   common ones from the two declarations and warns at the edit (O5: the studio warns).
+
+## Error reporting
+
+- **One diagnostic type** for every stage: a severity, a stable code (`P0102`), a primary
+  span (file, byte range, from which line and column follow), secondary labelled spans,
+  a message, help text and quick fixes (each a set of text edits). This matches the
+  corpus's expected errors (`line`, `token`, `message`, `help`, `fix`), so the ladder
+  compares diagnostics directly.
+- **The primary span is the token the corpus names.** Corpus mistakes say which token an
+  error points at; the checker is built so its primary span lands there, not on the whole
+  statement.
+- **Messages follow the sketchbook's voice**: what is wrong in the creator's terms,
+  then what to do (`` `clicks` is an int, so `+=` needs an int, but `"a"` is a string ``).
+- **Errors do not cascade.** A name that does not resolve has the error type, which
+  every later check accepts silently, so one mistake gives one error.
+- **Rendering is a consumer's job.** The CLI prints them with a source excerpt; the
+  language server sends them as LSP diagnostics; the studio shows them in Problems.
+
+## Test strategy
+
+- **Unit tests per stage**: the lexer and parser over small inputs and round trips
+  (the tree's text equals the file's), resolution and checking over snippets with expected
+  diagnostics, PIR lowering checked by the verifier, the wasm backend validated with
+  `wasmparser` and its debug section parsed back.
+- **Snapshot tests** for the stable intermediate forms (PIR dumps, declarations), so a
+  change in output is reviewed, not missed.
+- **The conformance ladder.** `examples/` is the progress bar. Each rung is a set of
+  corpus files and what must hold for them:
+  1. parses (the tree parser, no errors);
+  2. checks with no errors;
+  3. its `mistakes/` give exactly the expected first diagnostic (line, token, message);
+  4. compiles to a valid component;
+  5. runs in the engine (a headless test drives it).
+
+  `patina-corpus` reports, per rung, how many files pass. A rung's count only goes up;
+  a drop fails the build. The pass rate across rungs is the compiler's progress.
+- **End to end in the engine.** A test crate outside the compiler's workspace (it pulls
+  in the engine) compiles a mod, loads it in a headless server through the engine's mod
+  test harness (`manifold-mod-test`, as an outside mod's tests do), and drives it: events
+  in, state and messages out, a reload with state kept, a fault with its source line.
+- **In the game.** Interactive checks run the native test game with the mod as a dev mod,
+  driven by console scripts and checked from the frame strip and the log, as the engine's
+  own smoke tests are.
+
+## Spikes that could force a redesign
+
+These are the language features most likely to break an assumption above. Each needs a
+small, early experiment, and the architecture already leaves the room named here.
+
+### `wait`: suspended functions that survive a reload
+
+A `wait` pauses one call; the engine stores the call's frames (guest-runtime §2: `Frame
+{ function, site, layout, locals }`) and resumes it in a declared task system.
+
+- **Compiling it.** A PIR pass turns a function with `Suspend` points into a state
+  machine: one resume entry per wait site, the locals live across a wait spilled into the
+  frame's `locals` bytes (encoded with the same codec as state), and calls that wait
+  becoming frames on the stack (M3). No stack switching is needed, which matters because
+  the engine's memory is scratch.
+- **Surviving a reload** (M4): a frame resumes in new code only if `(function, site,
+  layout)` still match. The compiler numbers functions by qualified name and sites by
+  position among the function's waits, and `layout` hashes the live locals' names and
+  types, so an edit to other lines keeps all three.
+- **The risk.** Liveness across `wait` inside loops and `wait first` (O4), the size of
+  spilled frames, and `defer` running at a cancelled wait (H5). The spike compiles M2's
+  minigame round loop and a `wait first` race, reloads mid-wait, and measures resume
+  cost. If frames prove too large, the fallback is the engine keeping guest memory for
+  waiting tasks (`kept`), which the engine supports but which costs a checkpoint per call.
+
+### Generics and traits
+
+Only the host's types are generic today (grammar, "Generics"); traits (X3) are used as
+types and in queries.
+
+- **Room.** The checker's type representation has type variables from the start (local
+  inference already needs them), and PIR functions are monomorphic: generic code is
+  instantiated per type at lowering, keyed in the database by `(item, type arguments)`.
+  Trait calls across mods are host calls (`interop/calls`), which are dynamic anyway;
+  traits within a mod are static calls after instantiation.
+- **The risk.** Code size from instantiation, and trait objects (a list of `Freezable`
+  holding several components) needing a vtable layout. The spike writes X3's freezable
+  contract and a generic helper, and checks code size and reload behaviour when one
+  instantiation's body changes.
+
+### Predicted client and server halves
+
+A `predicted on press` handler runs on the presser's machine and the server (P2, P3),
+with `server { }` blocks only on the server.
+
+- **Room.** One source handler becomes two PIR functions, split at `server { }`:
+  the predicted half (callable, declared in `ScriptDecls.predicted_handlers`) and a
+  server half that also runs the blocks. The effect checker already computes, per
+  expression, whether it is predictable (P3, from `host.json`'s `predicted` column), so
+  the split is a lowering decision, not a new analysis.
+- **The risk.** Both halves must make bit-identical decisions (P7), so they must share
+  code for everything outside `server { }`; and a reload must swap the client's copy
+  (the engine does not yet swap a client's instance; live-state-migration, as built). The
+  spike compiles the frost staff (`examples/scripts/12-frost-staff`) and diffs the
+  predicted half's run against the server's.
+
+### Reloads that change fields
+
+Adding, removing and renaming vars (O5) is the engine's live migration plus the
+compiler's persist versions and `was` aliases.
+
+- **Room.** The shape ledger (above) decides versions; `was` lowers to the persist
+  row's aliases; `upgrade(old)` lowers to an upgrade function (`ScriptDecls.upgrades`)
+  run in `pure` mode.
+- **The risk.** Added components still need a restart in the engine as built, a var
+  moving between audiences moves between parts and resets (O5 accepts this), and an
+  unsynced component gaining its first synced var adds a part, which is an added
+  component. The spike adds a `sync` var to a running component and records which
+  edits the engine refuses, so the studio can warn before the save instead of after.
+
+### Also watched
+
+- **Unique values** (A6): moves and "can't vanish" need a flow analysis on typed bodies.
+  Its home is the checker; it changes no other stage.
+- **Text and translation** (C11): collecting `text` literals into the mod's catalog is a
+  query over typed bodies, and `{expr}` interpolation is a `LocalizedText` with
+  arguments; the slice sends literals with the engine's plain key.
+- **Calls between mods** (X4): a call is a host call through `interop/calls` with a
+  stable function id and a signature hash, both derived from source names, which the
+  stable ids above already give.
+
+## The first slice
+
+The click counter, end to end. Its subset, by stage:
+
+| Stage | The slice handles |
+|---|---|
+| Syntax | `component`; `sync var` and `var` members; `on <event>(<name>: <Type>)` handlers; `let`, assignment and compound assignment, `if`/`else`, expression statements; int, bool and string literals, names, unary and binary operators, member calls with bare and labelled arguments |
+| Checking | `int`, `bool`, `string`/`text`, `Player`; inference from starting values; bare member access; the local-shadows-member rule; operator and assignment typing |
+| PIR | state loads and stores, runs, arithmetic with checked faults (`%` and `div` by zero), one host binding |
+| Wasm | the bump allocator, `cabi_realloc`, the canonical ABI for the imports used, the name and debug sections |
+| Manifold | one component with a synced part, the `use` event through one subscription, `Player.tell`, declarations, the package, persist version 1 |
+| Driver | `patina build`, `patina watch` |
+
+Everything else in the language (floats, units, generics, traits, lists and maps,
+closures, `wait`, modules, the standard library, the optimiser, the language server) is
+left for later rungs. [The slice report](slice-1-report.md) records what was verified.
