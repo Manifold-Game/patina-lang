@@ -1,0 +1,9 @@
+// The canary's crew carries the coin purse: its base part and its owner part.
+[
+    Patch(target: "canary-station:crew", ops: [
+        Merge(path: ["components"], value: {
+            "patina-coin:coin_purse": (),
+            "patina-coin:coin_purse--owner": (),
+        }),
+    ]),
+]

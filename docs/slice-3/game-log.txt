@@ -1,0 +1,23 @@
+[console] Time set to 0.4167 days
+[console] Time scale set to 0
+[console] patina-coin:coin_purse--owner { balance=0 }
+[console] spawned #5 patina-coin:coin at 0.5 33.0 0.5
+[console] patina-coin:coin_purse--owner { balance=1 }
+[console] spawned #6 patina-coin:coin at 0.5 33.0 0.5
+[console] spawned #7 patina-coin:coin at 0.5 33.0 0.5
+[console] patina-coin:coin_purse--owner { balance=3 }
+[console] spawned #8 patina-coin:well at 0.5 33.0 0.5
+[message] chat: Your wish is granted.
+[console] patina-coin:coin_purse--owner { balance=2 }
+[console] patina-coin:wishing_well--settings.price = I64(2)
+[message] chat: Your wish is granted.
+[console] patina-coin:coin_purse--owner { balance=0 }
+mods: reloaded `patina-coin` (generation 1)
+code watch: reloaded `patina-coin` (generation 1)
+[console] Code ⁨reloaded `patina-coin` (generation 1)⁩
+mods: reloaded `patina-coin`'s client code
+[console] spawned #9 patina-coin:coin at 0.5 33.0 0.5
+[console] spawned #10 patina-coin:coin at 0.5 33.0 0.5
+[message] chat: The well hums: wish granted.
+[console] patina-coin:coin_purse--owner { balance=0 }
+[console] No script problems

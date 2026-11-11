@@ -1,0 +1,15 @@
+# Gives the engine's test game's crew (canary-station) the Patina coin's
+# CoinPurse: a player component every player carries, as an experience's
+# Studio › Experience › Player components would list it. For running the coin
+# in the test game; the headless tests make their own player body.
+[package]
+id = "test-patina-crew"
+name = "test-patina-crew"
+display_name = "Patina Test Crew"
+version = "0.1.0"
+sdk = "0.2"
+default_locale = "en"
+side = "both"
+kind = "data-pack"
+data_format = 1
+namespace = "test"

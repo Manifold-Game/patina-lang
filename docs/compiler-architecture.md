@@ -580,3 +580,33 @@ The locked door (`examples/scripts/01-door`). What it added, by stage:
 | Driver | the asset catalog from the mod's data and its `--with` mods |
 
 [The slice-2 report](slice-2-report.md) records what was verified.
+
+## The third slice
+
+The coin and the coin purse (`examples/scripts/02-coin`), and the engine gaps the door
+found. What it added, by stage:
+
+| Stage | The slice handles |
+|---|---|
+| Syntax | `pub amount`, `pub event`, `pub component`; `with` after a type; `fails` after a result; `try`, `??` (with a value, `return` or `fail` on its right), `match` with `.case`, `name: Type`, `else` and `_` arms; `.case` where the enum is known; `fail` |
+| Checking | amount types (`Coins.mint`, `merge`, `split`, `burn`, `value`; an amount var starts at `Coins.zero` and is never assigned or added to); functions that fail and the three ways to handle them, a failing call nobody handles being an error; another entity's component (`player.CoinPurse`), required by a `with` on the parameter; `on need.event` and own events; the designed messages of the coin's three mistakes |
+| PIR | `Amount` ops (drafted host calls with a status for `.not_enough` and `.busy`), `Emit`, nested runs (`RunBegin`/`RunEnd`) around calls that can fail, frames saved and restored by the backend, calls on other entities through the backend's `patina.remote.<fn>` entries, results with a status first for functions that fail |
+| Manifold | `manifold:item/amounts` with cells (`<mod>:<component>` and the var's name) and an owner part's `U64` mirror (`ScriptDecls.field_roles`); the amount kind declared as data (`data/amount_kinds/<name>.ron`, written with the package); the `touch` event; dispatch by event (use, touch, script events by key) with `with` checked on the other entity; `emit` through `messages.raise` and handlers hearing `HostEvent::ScriptEvent`; `has_tag` through `entity.has-tag`; despawn and turns checked at the call (`entity.check-ops`), late refusals logged from `entity.take-results`; asset settings as `AssetRef` with a picker, defaults as `default_data`, ids turned back into keys (`entity.asset-key`) |
+| Driver | data files a build declares are written with the package |
+
+**Calls on other entities.** `player.CoinPurse.earn(1)` is a call into a function of
+the mod's own component on another entity. PIR calls `patina.remote.CoinPurse.earn(
+handle, id, params…)`; the backend writes that entry: it reads the parts of every
+component `CoinPurse` reaches on that entity through the bundle the handler system keeps
+in a global, fills a frame table of its own, calls the function, and writes the parts
+back when the call succeeds. An entity without the component fails the run. The callee
+runs inside the caller's run, so its amounts, events and failures are the caller's
+run's.
+
+**Calls that can fail.** A function that `fails E` returns its status first (-1 for
+success, else the case of `E`). Its caller opens a nested run around the call and saves
+the run's frames first (`patina.frames.save`); a failure rolls the nested run back and
+restores the frames, so a failed call leaves no trace (A2). `try` returns the status
+up; `??` and `match` branch on it.
+
+[The slice-3 report](slice-3-report.md) records what was verified.

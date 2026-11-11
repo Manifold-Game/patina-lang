@@ -74,6 +74,10 @@ not listed here is still open.
   the same tick or in the next one, each as a run of its own, so no handler sees half of
   another run, and a failed run's events are dropped with the rest of it (A2)
   [D4; timing agreed with the script-host-access engine spec, 2026-11-10].
+- An event a component emits reaches handlers in its own mod (`on hinge.opened` in a
+  component that needs the emitter, or `on opened` in the emitter itself), and handlers
+  in other mods only when it is a `pub event`, since across mods only `pub` things
+  exist (X4) [decided under the owner's delegation, 2026-11-10].
 - `pub fn` can be called by other scripts and by the wiring panel.
 - Your own entity's events are plain: `on use`. An event from something you hold is reached
   through its name: a needed component (`on health.died(by: Entity)`) or a setting that
@@ -168,6 +172,12 @@ not listed here is still open.
   `if let` takes the success alone.
 - Use `Type?` when there's nothing to explain, and `fails` when the reasons differ. Event
   handlers can't fail; they handle failures themselves.
+- An action the host refuses fails the run at the call when the refusal can be known
+  then (the mod lacks the permission, the target is not its own): the run is undone
+  and the problem names the line and the reason. A refusal only the host's later
+  apply step can see (the target went away in between) is reported in the script log
+  as a warning, since the run that asked has already succeeded
+  [decided under the owner's delegation, 2026-11-10].
 - Write failing functions check-first. It is reliable, because nothing runs between a check
   and the action (M2) [A2].
 - Undoing is the safety net. A function that fails leaves no trace: its changes, and those
