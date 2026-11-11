@@ -1,0 +1,11 @@
+// A counter post: something to use, carrying the script's Counter (its base
+// part and its synced part). The use volume is large and answers from inside,
+// so a press anywhere near it uses it.
+Archetype(id: "patina-counter:post", persistence: Saved,
+    components: {
+        "manifold-sim:position": (),
+        "manifold-gameplay:usable": (action: "patina-counter:use",
+            volumes: [(min: (-3.0, -2.0, -3.0), max: (3.0, 3.0, 3.0), reach: 6.0, from_inside: true)]),
+        "patina-counter:counter": (),
+        "patina-counter:counter--public": (),
+    })

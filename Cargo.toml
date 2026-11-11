@@ -1,8 +1,29 @@
 [workspace]
 resolver = "2"
-members = ["crates/patina-syntax", "crates/patina-corpus"]
+members = [
+    "crates/patina-syntax",
+    "crates/patina-host",
+    "crates/patina-sema",
+    "crates/patina-ir",
+    "crates/patina-wasm",
+    "crates/patina-manifold",
+    "crates/patina-db",
+    "crates/patina",
+    "crates/patina-corpus",
+]
+# The engine end-to-end tests pull in the engine; they build on their own
+# (e2e/manifold/README.md).
+exclude = ["e2e"]
 
 [workspace.package]
 edition = "2024"
 version = "0.0.0"
 publish = false
+
+[workspace.dependencies]
+serde_json = "1"
+sha2 = "0.10"
+wasm-encoder = "0.254.2"
+wasmparser = "0.254.2"
+wit-component = "0.254.2"
+wit-parser = "0.254.2"

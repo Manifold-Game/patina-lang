@@ -1,0 +1,13 @@
+[package]
+name = "patina-wasm"
+description = "The wasm backend: PIR to a core module, the debug section, the canonical ABI and component encoding."
+edition.workspace = true
+version.workspace = true
+publish.workspace = true
+
+[dependencies]
+patina-ir = { path = "../patina-ir" }
+wasm-encoder.workspace = true
+wasmparser.workspace = true
+wit-component.workspace = true
+wit-parser.workspace = true

@@ -1,0 +1,10 @@
+[package]
+name = "patina-sema"
+description = "Item trees, name resolution, type checking and diagnostics for Patina."
+edition.workspace = true
+version.workspace = true
+publish.workspace = true
+
+[dependencies]
+patina-host = { path = "../patina-host" }
+patina-syntax = { path = "../patina-syntax" }

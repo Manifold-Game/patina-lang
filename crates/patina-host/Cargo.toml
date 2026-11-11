@@ -1,0 +1,10 @@
+[package]
+name = "patina-host"
+description = "The host model: a host bundle (host.json, WIT, payload schemas, signatures) as typed tables, schema-driven postcard values, and the surface bindings the checker sees."
+edition.workspace = true
+version.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde_json.workspace = true
+wit-parser.workspace = true

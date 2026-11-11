@@ -1,0 +1,4 @@
+// The counter's HUD layer.
+[
+    (key: "patina-counter:counter", layout: "ui/hud/counter.ui.ron"),
+]

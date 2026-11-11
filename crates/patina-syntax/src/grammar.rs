@@ -1,0 +1,774 @@
+//! The tree-building parser: tokens in, a lossless [`SyntaxNode`] tree and the syntax
+//! errors out. It never stops at an error: what it cannot read goes into an
+//! [`SyntaxKind::Error`] node and parsing resumes at the next line or closing brace, so a
+//! half-typed file still has an item tree for the checker and the language server.
+//!
+//! It covers the first slice's subset of docs/grammar.md (components, `var` and `let`
+//! members, handlers, `let`, assignment, `if`, `return` and expressions) and grows rung
+//! by rung; the recogniser in `parser.rs` checks the rest of the grammar against the
+//! corpus until this parser covers it.
+
+use crate::lex::lex;
+use crate::text::TextRange;
+use crate::tree::{Builder, SyntaxKind as K, SyntaxNode, SyntaxToken};
+
+/// A syntax error: where, and what was expected.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SyntaxError {
+    pub range: TextRange,
+    pub message: String,
+}
+
+/// A parsed file: its tree and its syntax errors.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Parse {
+    pub tree: SyntaxNode,
+    pub errors: Vec<SyntaxError>,
+}
+
+pub fn parse_file(src: &str) -> Parse {
+    let tokens = lex(src);
+    let mut p = Parser {
+        tokens,
+        pos: 0,
+        emitted: 0,
+        builder: Builder::new(),
+        errors: Vec::new(),
+        end: src.len() as u32,
+    };
+    p.builder.start(K::SourceFile);
+    p.file();
+    p.flush_all();
+    let tree = p.builder.root(p.end);
+    Parse {
+        tree,
+        errors: p.errors,
+    }
+}
+
+/// Binary operators by binding power (higher binds tighter) [grammar, Expressions].
+fn binary_power(text: &str) -> Option<u8> {
+    Some(match text {
+        "||" => 1,
+        "&&" => 2,
+        "==" | "!=" | "<" | "<=" | ">" | ">=" => 3,
+        "+" | "-" => 5,
+        "*" | "/" | "%" | "div" => 6,
+        _ => return None,
+    })
+}
+
+const ASSIGN_OPS: &[&str] = &["=", "+=", "-=", "*=", "/="];
+
+/// Words that start a member or statement: recovery stops before one that starts a
+/// line, so a broken line never swallows the handler after it.
+const ANCHORS: &[&str] = &["component", "on", "var", "sync", "let", "if", "return"];
+
+struct Parser {
+    tokens: Vec<SyntaxToken>,
+    /// The next significant token.
+    pos: usize,
+    /// Tokens before this index are in the tree.
+    emitted: usize,
+    builder: Builder,
+    errors: Vec<SyntaxError>,
+    end: u32,
+}
+
+impl Parser {
+    // ---- tokens ------------------------------------------------------------------------
+
+    fn skip_trivia(&mut self) {
+        while self.pos < self.tokens.len() && self.tokens[self.pos].kind.is_trivia() {
+            self.pos += 1;
+        }
+    }
+
+    fn peek(&mut self) -> Option<&SyntaxToken> {
+        self.skip_trivia();
+        self.tokens.get(self.pos)
+    }
+
+    fn peek_nth(&mut self, n: usize) -> Option<&SyntaxToken> {
+        self.skip_trivia();
+        let mut i = self.pos;
+        let mut seen = 0;
+        while i < self.tokens.len() {
+            if !self.tokens[i].kind.is_trivia() {
+                if seen == n {
+                    return Some(&self.tokens[i]);
+                }
+                seen += 1;
+            }
+            i += 1;
+        }
+        None
+    }
+
+    fn at(&mut self, text: &str) -> bool {
+        self.peek()
+            .is_some_and(|t| matches!(t.kind, K::Punct | K::Ident) && t.text == text)
+    }
+
+    fn at_kind(&mut self, kind: K) -> bool {
+        self.peek().is_some_and(|t| t.kind == kind)
+    }
+
+    fn at_eof(&mut self) -> bool {
+        self.peek().is_none()
+    }
+
+    fn at_newline(&mut self) -> bool {
+        self.at_kind(K::Newline)
+    }
+
+    /// Put the trivia before the next token into the open node.
+    fn flush_trivia(&mut self) {
+        self.skip_trivia();
+        while self.emitted < self.pos {
+            let t = self.tokens[self.emitted].clone();
+            self.builder.token(t);
+            self.emitted += 1;
+        }
+    }
+
+    fn flush_all(&mut self) {
+        while self.emitted < self.tokens.len() {
+            let t = self.tokens[self.emitted].clone();
+            self.builder.token(t);
+            self.emitted += 1;
+        }
+    }
+
+    fn bump(&mut self) {
+        self.flush_trivia();
+        if self.pos < self.tokens.len() {
+            let t = self.tokens[self.pos].clone();
+            self.builder.token(t);
+            self.pos += 1;
+            self.emitted = self.pos;
+        }
+    }
+
+    fn eat(&mut self, text: &str) -> bool {
+        if self.at(text) {
+            self.bump();
+            true
+        } else {
+            false
+        }
+    }
+
+    fn start(&mut self, kind: K) {
+        self.flush_trivia();
+        self.builder.start(kind);
+    }
+
+    fn finish(&mut self) {
+        let at = self.tokens[..self.emitted]
+            .last()
+            .map_or(0, |t| t.range.end);
+        self.builder.finish(at);
+    }
+
+    fn checkpoint(&mut self) -> crate::tree::Checkpoint {
+        self.flush_trivia();
+        self.builder.checkpoint()
+    }
+
+    fn error_here(&mut self, message: impl Into<String>) {
+        let range = match self.peek() {
+            Some(t) => t.range,
+            None => TextRange::empty(self.end),
+        };
+        self.errors.push(SyntaxError {
+            range,
+            message: message.into(),
+        });
+    }
+
+    fn found(&mut self) -> String {
+        match self.peek() {
+            None => "the end of the file".into(),
+            Some(t) => match t.kind {
+                K::Newline => "the end of the line".into(),
+                K::Str => "a string".into(),
+                K::ErrorToken => format!("`{}`", t.text),
+                _ => format!("`{}`", t.text),
+            },
+        }
+    }
+
+    fn expect(&mut self, text: &str) -> bool {
+        if self.eat(text) {
+            true
+        } else {
+            let found = self.found();
+            self.error_here(format!("expected `{text}`, found {found}"));
+            false
+        }
+    }
+
+    /// Wrap tokens into an error node until a line ends or a block closes.
+    fn recover(&mut self, message: impl Into<String>) {
+        self.error_here(message);
+        self.start(K::Error);
+        let mut depth = 0i32;
+        while let Some(t) = self.peek() {
+            let (kind, text) = (t.kind, t.text.clone());
+            if depth == 0 && (kind == K::Newline || text == "}") {
+                break;
+            }
+            if depth == 0 && kind == K::Ident && ANCHORS.contains(&text.as_str()) && self.at_line_start() {
+                break;
+            }
+            if kind == K::Punct {
+                match text.as_str() {
+                    "{" | "(" | "[" => depth += 1,
+                    "}" | ")" | "]" => depth -= 1,
+                    _ => {}
+                }
+            }
+            self.bump();
+        }
+        self.finish();
+    }
+
+    /// Whether the next token is the first on its line.
+    fn at_line_start(&mut self) -> bool {
+        self.skip_trivia();
+        self.tokens[..self.pos]
+            .iter()
+            .rev()
+            .find(|t| !matches!(t.kind, K::Whitespace | K::Comment))
+            .is_none_or(|t| matches!(t.kind, K::Newline | K::LineBreak))
+    }
+
+    fn skip_newlines(&mut self) {
+        while self.at_newline() || self.at(";") {
+            self.bump();
+        }
+    }
+
+    /// A statement or member ends at a line end, `;`, before `}`, or at the end.
+    fn end_of_statement(&mut self) {
+        if self.at_newline() || self.at(";") {
+            self.bump();
+        } else if !(self.at("}") || self.at_eof()) {
+            let found = self.found();
+            self.recover(format!("expected the end of the line, found {found}"));
+        }
+    }
+
+    fn name(&mut self) -> bool {
+        if self.at_kind(K::Ident) {
+            self.start(K::Name);
+            self.bump();
+            self.finish();
+            true
+        } else {
+            let found = self.found();
+            self.error_here(format!("expected a name, found {found}"));
+            false
+        }
+    }
+
+    // ---- items -------------------------------------------------------------------------
+
+    fn file(&mut self) {
+        loop {
+            self.skip_newlines();
+            if self.at_eof() {
+                return;
+            }
+            if self.at("component") {
+                self.component();
+            } else {
+                let found = self.found();
+                self.recover(format!("expected an item such as `component`, found {found}"));
+                if self.at("}") {
+                    self.start(K::Error);
+                    self.bump();
+                    self.finish();
+                }
+            }
+        }
+    }
+
+    fn component(&mut self) {
+        self.start(K::Component);
+        self.bump();
+        self.name();
+        if self.expect("{") {
+            loop {
+                self.skip_newlines();
+                if self.at("}") || self.at_eof() {
+                    break;
+                }
+                self.member();
+            }
+            self.expect("}");
+        }
+        self.finish();
+    }
+
+    fn member(&mut self) {
+        if self.at("sync") || self.at("var") {
+            self.var_member();
+        } else if self.at("let") {
+            self.setting();
+        } else if self.at("on") {
+            self.handler();
+        } else {
+            let found = self.found();
+            self.recover(format!(
+                "expected a member (`var`, `let` or `on`), found {found}"
+            ));
+        }
+    }
+
+    fn var_member(&mut self) {
+        self.start(K::VarMember);
+        if self.at("sync") {
+            self.start(K::SyncModifier);
+            self.bump();
+            if self.eat("(") {
+                if self.at_kind(K::Ident) {
+                    self.bump();
+                }
+                self.expect(")");
+            }
+            self.finish();
+        }
+        self.expect("var");
+        self.name();
+        if self.eat(":") {
+            self.type_ref();
+        }
+        if self.eat("=") {
+            self.expr();
+        }
+        self.end_of_statement();
+        self.finish();
+    }
+
+    fn setting(&mut self) {
+        self.start(K::SettingMember);
+        self.bump();
+        self.name();
+        if self.eat(":") {
+            self.type_ref();
+        }
+        if self.eat("=") {
+            self.expr();
+        }
+        self.end_of_statement();
+        self.finish();
+    }
+
+    fn handler(&mut self) {
+        self.start(K::Handler);
+        self.bump();
+        self.start(K::EventRef);
+        if self.at_kind(K::Ident) {
+            self.bump();
+            while self.at(".") {
+                self.bump();
+                if self.at_kind(K::Ident) {
+                    self.bump();
+                } else {
+                    self.error_here("expected an event name after `.`");
+                    break;
+                }
+            }
+        } else {
+            let found = self.found();
+            self.error_here(format!("expected an event name, found {found}"));
+        }
+        self.finish();
+        if self.at("(") {
+            self.param_list();
+        }
+        if self.at("{") {
+            self.block();
+        } else {
+            let found = self.found();
+            self.recover(format!("expected `{{` to start the handler, found {found}"));
+        }
+        self.finish();
+    }
+
+    fn param_list(&mut self) {
+        self.start(K::ParamList);
+        self.bump();
+        while !self.at(")") && !self.at_eof() && !self.at_newline() {
+            self.start(K::Param);
+            self.name();
+            if self.eat(":") {
+                self.type_ref();
+            }
+            self.finish();
+            if !self.eat(",") {
+                break;
+            }
+        }
+        self.expect(")");
+        self.finish();
+    }
+
+    fn type_ref(&mut self) {
+        self.start(K::TypeRef);
+        if self.at_kind(K::Ident) {
+            self.bump();
+            self.eat("?");
+        } else {
+            let found = self.found();
+            self.error_here(format!("expected a type, found {found}"));
+        }
+        self.finish();
+    }
+
+    // ---- statements --------------------------------------------------------------------
+
+    fn block(&mut self) {
+        self.start(K::Block);
+        self.bump();
+        loop {
+            self.skip_newlines();
+            if self.at("}") || self.at_eof() {
+                break;
+            }
+            self.statement();
+        }
+        self.expect("}");
+        self.finish();
+    }
+
+    fn statement(&mut self) {
+        if self.at("let") || self.at("var") {
+            self.start(K::LetStmt);
+            self.bump();
+            self.name();
+            if self.eat(":") {
+                self.type_ref();
+            }
+            if self.expect("=") {
+                self.expr();
+            }
+            self.end_of_statement();
+            self.finish();
+        } else if self.at("if") {
+            self.if_stmt();
+            self.end_of_statement();
+        } else if self.at("return") {
+            self.start(K::ReturnStmt);
+            self.bump();
+            if !(self.at_newline() || self.at("}") || self.at(";") || self.at_eof()) {
+                self.expr();
+            }
+            self.end_of_statement();
+            self.finish();
+        } else {
+            let cp = self.checkpoint();
+            if !self.expr() {
+                // `expr` reported it; skip the rest of the line.
+                self.recover_quiet();
+                return;
+            }
+            let op = self.peek().map(|t| t.text.clone()).unwrap_or_default();
+            if ASSIGN_OPS.contains(&op.as_str()) && self.at_kind(K::Punct) {
+                self.builder.start_at(cp, K::AssignStmt);
+                self.bump();
+                self.expr();
+                self.end_of_statement();
+                self.finish();
+            } else {
+                self.builder.start_at(cp, K::ExprStmt);
+                self.end_of_statement();
+                self.finish();
+            }
+        }
+    }
+
+    fn recover_quiet(&mut self) {
+        self.start(K::Error);
+        let mut depth = 0i32;
+        while let Some(t) = self.peek() {
+            let (kind, text) = (t.kind, t.text.clone());
+            if depth == 0 && (kind == K::Newline || text == "}") {
+                break;
+            }
+            if depth == 0 && kind == K::Ident && ANCHORS.contains(&text.as_str()) && self.at_line_start() {
+                break;
+            }
+            if kind == K::Punct {
+                match text.as_str() {
+                    "{" | "(" | "[" => depth += 1,
+                    "}" | ")" | "]" => depth -= 1,
+                    _ => {}
+                }
+            }
+            self.bump();
+        }
+        self.finish();
+    }
+
+    fn if_stmt(&mut self) {
+        self.start(K::IfStmt);
+        self.bump();
+        self.expr();
+        if self.at("{") {
+            self.block();
+        } else {
+            let found = self.found();
+            self.error_here(format!("expected `{{` after the condition, found {found}"));
+        }
+        if self.at("else") {
+            self.start(K::ElseBranch);
+            self.bump();
+            if self.at("if") {
+                self.if_stmt();
+            } else if self.at("{") {
+                self.block();
+            } else {
+                let found = self.found();
+                self.error_here(format!("expected `{{` or `if` after `else`, found {found}"));
+            }
+            self.finish();
+        }
+        self.finish();
+    }
+
+    // ---- expressions -------------------------------------------------------------------
+
+    /// Parse an expression; false (with an error) when none starts here.
+    fn expr(&mut self) -> bool {
+        self.expr_bp(0)
+    }
+
+    fn expr_bp(&mut self, min: u8) -> bool {
+        let cp = self.checkpoint();
+        if !self.prefix() {
+            return false;
+        }
+        loop {
+            let Some(t) = self.peek() else { break };
+            if !matches!(t.kind, K::Punct | K::Ident) {
+                break;
+            }
+            let text = t.text.clone();
+            let Some(power) = binary_power(&text) else {
+                break;
+            };
+            if power <= min {
+                break;
+            }
+            self.builder.start_at(cp, K::BinaryExpr);
+            self.bump();
+            if !self.expr_bp(power) {
+                self.finish();
+                return true;
+            }
+            self.finish();
+            // Comparisons do not chain [grammar, level 5].
+            if power == 3 {
+                if let Some(next) = self.peek() {
+                    if binary_power(&next.text) == Some(3) && next.kind == K::Punct {
+                        self.error_here("comparisons don't chain: use `&&` between them");
+                    }
+                }
+            }
+        }
+        true
+    }
+
+    fn prefix(&mut self) -> bool {
+        if self.at("!") || self.at("-") {
+            self.start(K::PrefixExpr);
+            self.bump();
+            let ok = self.prefix();
+            self.finish();
+            return ok;
+        }
+        self.postfix()
+    }
+
+    fn postfix(&mut self) -> bool {
+        let cp = self.checkpoint();
+        if !self.primary() {
+            return false;
+        }
+        loop {
+            if self.at(".") {
+                self.builder.start_at(cp, K::FieldExpr);
+                self.bump();
+                if self.at_kind(K::Ident) {
+                    self.start(K::NameRef);
+                    self.bump();
+                    self.finish();
+                } else {
+                    self.error_here("expected a name after `.`");
+                }
+                self.finish();
+            } else if self.at("(") {
+                self.builder.start_at(cp, K::CallExpr);
+                self.arg_list();
+                self.finish();
+            } else {
+                break;
+            }
+        }
+        true
+    }
+
+    fn primary(&mut self) -> bool {
+        let Some(t) = self.peek() else {
+            self.error_here("expected an expression, found the end of the file");
+            return false;
+        };
+        match t.kind {
+            K::Int | K::Float | K::Str | K::Quantity => {
+                self.start(K::Literal);
+                self.bump();
+                self.finish();
+                true
+            }
+            K::Ident if t.text == "true" || t.text == "false" => {
+                self.start(K::Literal);
+                self.bump();
+                self.finish();
+                true
+            }
+            K::Ident if !is_reserved(&t.text) => {
+                self.start(K::NameRef);
+                self.bump();
+                self.finish();
+                true
+            }
+            K::Punct if t.text == "(" => {
+                self.start(K::ParenExpr);
+                self.bump();
+                self.expr();
+                self.expect(")");
+                self.finish();
+                true
+            }
+            _ => {
+                let found = self.found();
+                self.error_here(format!("expected an expression, found {found}"));
+                false
+            }
+        }
+    }
+
+    fn arg_list(&mut self) {
+        self.start(K::ArgList);
+        self.bump();
+        while !self.at(")") && !self.at_eof() {
+            self.start(K::Arg);
+            let labelled = self.peek().is_some_and(|t| t.kind == K::Ident)
+                && self
+                    .peek_nth(1)
+                    .is_some_and(|t| t.kind == K::Punct && t.text == ":");
+            if labelled {
+                self.start(K::Label);
+                self.bump();
+                self.bump();
+                self.finish();
+            }
+            self.expr();
+            self.finish();
+            if !self.eat(",") {
+                break;
+            }
+        }
+        self.expect(")");
+        self.finish();
+    }
+}
+
+/// Words that never stand alone as a value.
+fn is_reserved(word: &str) -> bool {
+    matches!(
+        word,
+        "component"
+            | "fn"
+            | "let"
+            | "var"
+            | "if"
+            | "else"
+            | "return"
+            | "on"
+            | "sync"
+            | "for"
+            | "while"
+            | "in"
+            | "pub"
+            | "needs"
+            | "event"
+            | "emit"
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const COUNTER: &str = "// A counter.\ncomponent Counter {\n    sync var clicks = 0\n\n    on use(by: Player) {\n        clicks += 1\n        let lap = clicks % 10 == 0\n        if lap {\n            by.tell(\"Ten more!\")\n        } else { return }\n    }\n}\n";
+
+    #[test]
+    fn the_counter_parses_losslessly() {
+        let p = parse_file(COUNTER);
+        assert!(p.errors.is_empty(), "{:?}", p.errors);
+        assert_eq!(p.tree.text(), COUNTER);
+        let handler = p
+            .tree
+            .descendants()
+            .into_iter()
+            .find(|n| n.kind == K::Handler)
+            .expect("a handler");
+        assert!(handler.node(K::ParamList).is_some());
+        let kinds: Vec<K> = p.tree.descendants().iter().map(|n| n.kind).collect();
+        for k in [K::AssignStmt, K::LetStmt, K::IfStmt, K::CallExpr, K::BinaryExpr] {
+            assert!(kinds.contains(&k), "{k:?} missing:\n{:?}", p.tree);
+        }
+    }
+
+    #[test]
+    fn precedence() {
+        let p = parse_file("component C {\n on use() {\n  let x = 1 + 2 * 3 == 7 && true\n }\n}\n");
+        assert!(p.errors.is_empty(), "{:?}", p.errors);
+        let let_stmt = p
+            .tree
+            .descendants()
+            .into_iter()
+            .find(|n| n.kind == K::LetStmt)
+            .unwrap();
+        let top = let_stmt.node(K::BinaryExpr).unwrap();
+        assert_eq!(top.token_text("&&").map(|t| t.text.as_str()), Some("&&"));
+    }
+
+    #[test]
+    fn errors_recover_and_keep_every_byte() {
+        let src = "component C {\n sync var x = \n on use() {\n  x += \n  let y = 2\n }\n wat\n}\n";
+        let p = parse_file(src);
+        assert_eq!(p.tree.text(), src);
+        assert!(!p.errors.is_empty());
+        // the handler and its `let` survived the broken line before them.
+        let kinds: Vec<K> = p.tree.descendants().iter().map(|n| n.kind).collect();
+        assert!(kinds.contains(&K::Handler) && kinds.contains(&K::LetStmt), "{:?}", p.tree);
+    }
+
+    #[test]
+    fn labelled_arguments() {
+        let p = parse_file("component C {\n on use() { f(a, from: \"x\") }\n}\n");
+        assert!(p.errors.is_empty(), "{:?}", p.errors);
+        let labels = p
+            .tree
+            .descendants()
+            .into_iter()
+            .filter(|n| n.kind == K::Label)
+            .count();
+        assert_eq!(labels, 1);
+    }
+}

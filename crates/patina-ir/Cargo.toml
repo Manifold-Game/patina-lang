@@ -1,0 +1,11 @@
+[package]
+name = "patina-ir"
+description = "PIR: Patina's structured mid-level IR, lowering from typed bodies, the runtime library and the verifier."
+edition.workspace = true
+version.workspace = true
+publish.workspace = true
+
+[dependencies]
+patina-host = { path = "../patina-host" }
+patina-sema = { path = "../patina-sema" }
+patina-syntax = { path = "../patina-syntax" }

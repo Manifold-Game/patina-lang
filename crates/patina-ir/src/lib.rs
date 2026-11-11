@@ -1,0 +1,305 @@
+//! PIR, the Patina IR (docs/compiler-architecture.md, "The IR: PIR").
+//!
+//! A structured, typed IR over machine values. Functions are trees of blocks (`Block`,
+//! `Loop`, `If`, `Br`, `Return`) over numbered local slots, with three-address
+//! instructions inside, so it maps one to one onto WebAssembly. Language values wider
+//! than one machine value (a string, an entity, a player) are flattened into several
+//! slots when bodies are lowered.
+//!
+//! Two kinds of instruction live here. **Machine** instructions (`Set`, `Store`, `Call`,
+//! `Br`…) are what the wasm backend translates. **Host** instructions (`HostCall`,
+//! `Fault`) say what the language means without saying how a host does it; a host
+//! backend rewrites them into machine instructions before code generation, so the wasm
+//! backend never knows a host.
+
+pub mod build;
+pub mod frame;
+pub mod lower;
+pub mod print;
+pub mod runtime;
+pub mod verify;
+
+use patina_host::BindingId;
+
+/// A machine value type.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum ValTy {
+    I32,
+    I64,
+}
+
+/// A local slot of a function; parameters come first.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct Local(pub u32);
+
+/// A constant data segment of the module (string literals, constant payloads).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct DataId(pub u32);
+
+/// A mutable global of the module.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct GlobalId(pub u32);
+
+/// A function to call: one of the module's own, or an import, by name. Names are
+/// resolved to indices when the module is assembled, so a function body can be
+/// generated (and cached) before the module's layout is known.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum Callee {
+    Func(String),
+    Import { module: String, name: String },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum Operand {
+    Local(Local),
+    I32(i32),
+    I64(i64),
+    /// The address of a data segment (an `i32`), fixed when the module is laid out.
+    Data(DataId),
+    Global(GlobalId),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum BinOp {
+    Add,
+    Sub,
+    Mul,
+    /// Signed division, truncating (the wasm instruction; the language's `div` rounds
+    /// down and is lowered onto this).
+    DivS,
+    RemS,
+    DivU,
+    RemU,
+    And,
+    Or,
+    Xor,
+    Shl,
+    ShrS,
+    ShrU,
+    Eq,
+    Ne,
+    LtS,
+    LeS,
+    GtS,
+    GeS,
+    LtU,
+    GeU,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum UnOp {
+    /// `x == 0`, giving an `i32`.
+    Eqz,
+    /// `i64` to `i32`, keeping the low bits.
+    Wrap,
+    /// `i32` to `i64`, unsigned.
+    ExtendU,
+    /// `i32` to `i64`, signed.
+    ExtendS,
+}
+
+/// How a load or store reads memory.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum MemTy {
+    I32,
+    I64,
+    /// One byte, zero-extended into an `i32`.
+    U8,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum Expr {
+    Op(Operand),
+    /// Both operands have type `ty`; a comparison gives an `i32`.
+    Bin(BinOp, ValTy, Operand, Operand),
+    Un(UnOp, ValTy, Operand),
+    Load { ty: MemTy, addr: Operand, offset: u32 },
+    /// The memory's size in 64 KiB pages.
+    MemorySize,
+    /// Grow the memory by this many pages: the old size, or -1.
+    MemoryGrow(Operand),
+}
+
+/// A place in source: a file of the module, a 1-based line and column.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct SrcPos {
+    pub file: u32,
+    pub line: u32,
+    pub col: u32,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum Inst {
+    Set(Local, Expr),
+    SetGlobal(GlobalId, Operand),
+    Store { ty: MemTy, addr: Operand, offset: u32, value: Operand },
+    /// Copy `len` bytes from `src` to `dst`.
+    Copy { dst: Operand, src: Operand, len: Operand },
+    Call { callee: Callee, args: Vec<Operand>, results: Vec<Local> },
+    Block(Vec<Inst>),
+    Loop(Vec<Inst>),
+    If { cond: Operand, then: Vec<Inst>, otherwise: Vec<Inst> },
+    /// Branch out of the `depth`-th enclosing `Block`/`If` (or to the start of a
+    /// `Loop`), as wasm's `br`.
+    Br(u32),
+    BrIf(Operand, u32),
+    Return(Vec<Operand>),
+    Trap,
+    /// A statement starts here: a row of the line table.
+    Pos(SrcPos),
+
+    // ---- host instructions, rewritten by a host backend ----
+    /// Call host binding `binding` with flattened arguments.
+    HostCall { binding: BindingId, args: Vec<Operand>, results: Vec<Local> },
+    /// A runtime fault: say why (`site` is an entry of the module's site table), then
+    /// trap. `subject` is the durable id of the entity the run is about, if any.
+    Fault { site: u32, reason: String, subject: Option<Operand> },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct Function {
+    /// Its qualified name: `Counter.use`, or `patina.rt.alloc` for runtime code.
+    pub name: String,
+    pub params: Vec<ValTy>,
+    pub results: Vec<ValTy>,
+    /// Every local, parameters first.
+    pub locals: Vec<ValTy>,
+    pub body: Vec<Inst>,
+    /// Where it is declared, for its `function` record; `None` for generated code,
+    /// which the debug section names without a place.
+    pub decl: Option<SrcPos>,
+}
+
+impl Function {
+    pub fn new(name: impl Into<String>, params: Vec<ValTy>, results: Vec<ValTy>) -> Self {
+        Function {
+            name: name.into(),
+            locals: params.clone(),
+            params,
+            results,
+            body: Vec::new(),
+            decl: None,
+        }
+    }
+
+    pub fn local(&mut self, ty: ValTy) -> Local {
+        self.locals.push(ty);
+        Local(self.locals.len() as u32 - 1)
+    }
+
+    pub fn param(&self, i: usize) -> Local {
+        Local(i as u32)
+    }
+
+    pub fn ty_of(&self, l: Local) -> ValTy {
+        self.locals[l.0 as usize]
+    }
+}
+
+/// A source file of the module, for the debug section.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct SourceFile {
+    /// Relative to the mod's root: `scripts/counter.pta`.
+    pub path: String,
+    pub sha256: [u8; 32],
+    pub library: bool,
+}
+
+/// A runtime fault's or a `print`'s place, by site number.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct Site {
+    pub pos: SrcPos,
+}
+
+/// A cost label: a handler, task or timer (script-diagnostics §4.2).
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct Label {
+    pub name: String,
+    pub pos: SrcPos,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct Import {
+    pub module: String,
+    pub name: String,
+    pub params: Vec<ValTy>,
+    pub results: Vec<ValTy>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct Export {
+    pub name: String,
+    pub func: String,
+}
+
+/// A whole module, before layout.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+pub struct Module {
+    pub imports: Vec<Import>,
+    pub functions: Vec<Function>,
+    pub exports: Vec<Export>,
+    pub data: Vec<Vec<u8>>,
+    /// Mutable `i32` globals with their starting values. Globals 0 and 1 are the
+    /// heap pointer and the heap's base: the wasm backend sets both to the first byte
+    /// after the data segments when it lays the module out.
+    pub globals: Vec<i32>,
+    pub files: Vec<SourceFile>,
+    pub sites: Vec<Site>,
+    pub labels: Vec<Label>,
+}
+
+/// The heap pointer: where the next allocation goes.
+pub const HEAP: GlobalId = GlobalId(0);
+/// Where the heap starts: the heap pointer is reset to it at every call.
+pub const HEAP_BASE: GlobalId = GlobalId(1);
+
+impl Module {
+    /// An empty module with the heap globals in place.
+    pub fn new() -> Self {
+        Module {
+            globals: vec![0, 0],
+            ..Default::default()
+        }
+    }
+
+    pub fn data(&mut self, bytes: impl Into<Vec<u8>>) -> DataId {
+        let bytes = bytes.into();
+        if let Some(i) = self.data.iter().position(|d| *d == bytes) {
+            return DataId(i as u32);
+        }
+        self.data.push(bytes);
+        DataId(self.data.len() as u32 - 1)
+    }
+
+    pub fn global(&mut self, init: i32) -> GlobalId {
+        self.globals.push(init);
+        GlobalId(self.globals.len() as u32 - 1)
+    }
+
+    pub fn site(&mut self, pos: SrcPos) -> u32 {
+        self.sites.push(Site { pos });
+        self.sites.len() as u32 - 1
+    }
+
+    pub fn label(&mut self, name: impl Into<String>, pos: SrcPos) -> u32 {
+        self.labels.push(Label {
+            name: name.into(),
+            pos,
+        });
+        self.labels.len() as u32 - 1
+    }
+
+    pub fn import(&mut self, import: Import) {
+        if !self
+            .imports
+            .iter()
+            .any(|i| i.module == import.module && i.name == import.name)
+        {
+            self.imports.push(import);
+        }
+    }
+
+    pub fn function(&self, name: &str) -> Option<&Function> {
+        self.functions.iter().find(|f| f.name == name)
+    }
+}

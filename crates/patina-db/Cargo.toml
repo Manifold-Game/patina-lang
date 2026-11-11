@@ -1,0 +1,17 @@
+[package]
+name = "patina-db"
+description = "The incremental database every Patina tool queries: memoised stages with early cutoff."
+edition.workspace = true
+version.workspace = true
+publish.workspace = true
+
+[dependencies]
+patina-host = { path = "../patina-host" }
+patina-ir = { path = "../patina-ir" }
+patina-manifold = { path = "../patina-manifold" }
+patina-sema = { path = "../patina-sema" }
+patina-syntax = { path = "../patina-syntax" }
+
+[dev-dependencies]
+patina-wasm = { path = "../patina-wasm" }
+wasmparser.workspace = true

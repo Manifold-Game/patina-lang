@@ -1,0 +1,13 @@
+[package]
+name = "patina"
+description = "The patina command: build, check and watch a Patina mod."
+edition.workspace = true
+version.workspace = true
+publish.workspace = true
+
+[dependencies]
+patina-db = { path = "../patina-db" }
+patina-host = { path = "../patina-host" }
+patina-ir = { path = "../patina-ir" }
+patina-manifold = { path = "../patina-manifold" }
+patina-syntax = { path = "../patina-syntax" }

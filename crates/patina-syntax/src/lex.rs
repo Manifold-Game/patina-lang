@@ -1,0 +1,349 @@
+//! The lossless lexer: every byte becomes part of a token, trivia included.
+//!
+//! Newlines end statements (grammar, "Lexical structure"). The lexer keeps every line
+//! break and classes each one: [`SyntaxKind::Newline`] where it ends a statement,
+//! [`SyntaxKind::LineBreak`] (trivia) where the line obviously continues: inside `(` or
+//! `[`, after an operator or comma, before a line starting with `&&`, `||` or `??`, and
+//! before a line starting with `.` (a method chain) unless that line has a top-level `=>`
+//! (a match arm). These are the draft lexer's rules, applied without dropping anything.
+
+use crate::text::TextRange;
+use crate::tree::{SyntaxKind, SyntaxToken};
+
+const PUNCT: &[&str] = &[
+    "=>", "->", "==", "!=", "<=", ">=", "&&", "||", "??", "?.", "..", "+=", "-=", "*=", "/=", "=",
+    "<", ">", "+", "-", "*", "/", "%", "!", "?", ".", ",", ":", ";", "(", ")", "[", "]", "{", "}",
+    "~", "|", "&", "#", "$", "^",
+];
+
+/// Units glued to numbers, longest first so `min` wins over `m` [D10, A8].
+const UNITS: &[&str] = &["turn", "min", "deg", "rad", "ms", "cm", "s", "t", "m", "h", "d"];
+
+/// Tokens after which a line break does not end the statement.
+const CONTINUES: &[&str] = &[
+    "+", "-", "*", "/", "%", "==", "!=", "<", "<=", ">", ">=", "&&", "||", "??", "..", "=", "+=",
+    "-=", "*=", "/=", "=>", "->", ",", ".", "?.", "div", "until", "down_to", "step",
+];
+
+/// Tokens that, starting a line, continue the previous one.
+const LEADS: &[&str] = &["&&", "||", "??"];
+
+fn is_word_start(c: char) -> bool {
+    c.is_ascii_alphabetic() || c == '_'
+}
+
+fn is_word(c: char) -> bool {
+    c.is_ascii_alphanumeric() || c == '_'
+}
+
+/// Tokens covering all of `src`, in order.
+pub fn lex(src: &str) -> Vec<SyntaxToken> {
+    let mut toks = raw(src);
+    classify_newlines(&mut toks);
+    toks
+}
+
+fn raw(src: &str) -> Vec<SyntaxToken> {
+    let chars: Vec<(usize, char)> = src.char_indices().collect();
+    let n = chars.len();
+    let at = |i: usize| -> u32 {
+        if i < n {
+            chars[i].0 as u32
+        } else {
+            src.len() as u32
+        }
+    };
+    let ch = |i: usize| chars.get(i).map(|&(_, c)| c);
+    let mut out = Vec::new();
+    let mut i = 0;
+    let push = |kind: SyntaxKind, from: usize, to: usize, out: &mut Vec<SyntaxToken>| {
+        let (s, e) = (at(from), at(to));
+        out.push(SyntaxToken {
+            kind,
+            range: TextRange::new(s, e),
+            text: src[s as usize..e as usize].to_string(),
+        });
+    };
+    while i < n {
+        let c = chars[i].1;
+        let start = i;
+        if c == '\n' {
+            i += 1;
+            push(SyntaxKind::Newline, start, i, &mut out);
+            continue;
+        }
+        if c == '\r' && ch(i + 1) == Some('\n') {
+            i += 2;
+            push(SyntaxKind::Newline, start, i, &mut out);
+            continue;
+        }
+        if c.is_whitespace() {
+            while i < n && chars[i].1.is_whitespace() && chars[i].1 != '\n' {
+                if chars[i].1 == '\r' && ch(i + 1) == Some('\n') {
+                    break;
+                }
+                i += 1;
+            }
+            push(SyntaxKind::Whitespace, start, i, &mut out);
+            continue;
+        }
+        if c == '/' && ch(i + 1) == Some('/') {
+            while i < n && chars[i].1 != '\n' && !(chars[i].1 == '\r' && ch(i + 1) == Some('\n')) {
+                i += 1;
+            }
+            push(SyntaxKind::Comment, start, i, &mut out);
+            continue;
+        }
+        if c == '"' {
+            i += 1;
+            let mut braces = 0i32;
+            let mut closed = false;
+            while i < n {
+                match chars[i].1 {
+                    '\n' => break,
+                    '\\' => i += 2,
+                    '{' => {
+                        braces += 1;
+                        i += 1
+                    }
+                    '}' => {
+                        braces -= 1;
+                        i += 1
+                    }
+                    '"' if braces <= 0 => {
+                        i += 1;
+                        closed = true;
+                        break;
+                    }
+                    _ => i += 1,
+                }
+            }
+            let i2 = i.min(n);
+            i = i2;
+            push(
+                if closed {
+                    SyntaxKind::Str
+                } else {
+                    SyntaxKind::ErrorToken
+                },
+                start,
+                i,
+                &mut out,
+            );
+            continue;
+        }
+        if c == '@' {
+            let mut j = i + 1;
+            while j < n && (is_word(chars[j].1) || chars[j].1 == '-') {
+                j += 1;
+            }
+            if j > i + 1 && ch(j) == Some(':') && ch(j + 1).is_some_and(is_word) {
+                j += 1;
+                while j < n {
+                    let cj = chars[j].1;
+                    let next_is_word = ch(j + 1).is_some_and(is_word);
+                    if is_word(cj) || cj == '/' || cj == '-' || (cj == '.' && next_is_word) {
+                        j += 1;
+                    } else {
+                        break;
+                    }
+                }
+                i = j;
+                push(SyntaxKind::Asset, start, i, &mut out);
+            } else {
+                i += 1;
+                push(SyntaxKind::ErrorToken, start, i, &mut out);
+            }
+            continue;
+        }
+        if c.is_ascii_digit() {
+            let mut j = i;
+            while j < n && (chars[j].1.is_ascii_digit() || chars[j].1 == '_') {
+                j += 1;
+            }
+            let mut kind = SyntaxKind::Int;
+            if j - i == 2
+                && ch(j) == Some(':')
+                && ch(j + 1).is_some_and(|c| c.is_ascii_digit())
+                && ch(j + 2).is_some_and(|c| c.is_ascii_digit())
+                && !ch(j + 3).is_some_and(|c| c.is_ascii_digit())
+            {
+                i = j + 3;
+                push(SyntaxKind::Clock, start, i, &mut out);
+                continue;
+            }
+            if ch(j) == Some('.') && ch(j + 1).is_some_and(|c| c.is_ascii_digit()) {
+                kind = SyntaxKind::Float;
+                j += 1;
+                while j < n && (chars[j].1.is_ascii_digit() || chars[j].1 == '_') {
+                    j += 1;
+                }
+            }
+            if ch(j).is_some_and(is_word_start) {
+                if let Some(len) = unit_at(&chars, j) {
+                    j += len;
+                    kind = SyntaxKind::Quantity;
+                    if ch(j) == Some('/') {
+                        if let Some(len2) = unit_at(&chars, j + 1) {
+                            j += 1 + len2;
+                        }
+                    }
+                } else {
+                    // `5x`: a number glued to a word that is no unit. One error token,
+                    // so the parser reports it once.
+                    while j < n && is_word(chars[j].1) {
+                        j += 1;
+                    }
+                    kind = SyntaxKind::ErrorToken;
+                }
+            }
+            i = j;
+            push(kind, start, i, &mut out);
+            continue;
+        }
+        if is_word_start(c) {
+            while i < n && is_word(chars[i].1) {
+                i += 1;
+            }
+            push(SyntaxKind::Ident, start, i, &mut out);
+            continue;
+        }
+        let rest: String = chars[i..n.min(i + 2)].iter().map(|&(_, c)| c).collect();
+        if let Some(p) = PUNCT.iter().find(|p| rest.starts_with(**p)) {
+            i += p.chars().count();
+            push(SyntaxKind::Punct, start, i, &mut out);
+            continue;
+        }
+        i += 1;
+        push(SyntaxKind::ErrorToken, start, i, &mut out);
+    }
+    out
+}
+
+fn unit_at(chars: &[(usize, char)], j: usize) -> Option<usize> {
+    for u in UNITS {
+        let len = u.len();
+        if j + len <= chars.len()
+            && chars[j..j + len].iter().map(|&(_, c)| c).eq(u.chars())
+            && !chars.get(j + len).is_some_and(|&(_, c)| is_word(c))
+        {
+            return Some(len);
+        }
+    }
+    None
+}
+
+/// Class each line break: a statement end, or trivia where the line continues.
+fn classify_newlines(toks: &mut [SyntaxToken]) {
+    let significant = |t: &SyntaxToken| {
+        !matches!(
+            t.kind,
+            SyntaxKind::Whitespace | SyntaxKind::Comment | SyntaxKind::Newline | SyntaxKind::LineBreak
+        )
+    };
+    let mut depth: Vec<char> = Vec::new();
+    let mut prev: Option<usize> = None;
+    for i in 0..toks.len() {
+        let t = &toks[i];
+        if t.kind == SyntaxKind::Punct {
+            match t.text.as_str() {
+                "(" | "[" | "{" => depth.push(t.text.chars().next().unwrap_or('(')),
+                ")" | "]" | "}" => {
+                    depth.pop();
+                }
+                _ => {}
+            }
+        }
+        if t.kind != SyntaxKind::Newline {
+            if significant(t) {
+                prev = Some(i);
+            }
+            continue;
+        }
+        let in_brackets = matches!(depth.last(), Some('(') | Some('['));
+        let prev_tok = prev.map(|p| &toks[p]);
+        let after_continuing = prev_tok.is_some_and(|p| {
+            matches!(p.kind, SyntaxKind::Punct | SyntaxKind::Ident)
+                && CONTINUES.contains(&p.text.as_str())
+        });
+        let next = (i + 1..toks.len()).find(|&j| significant(&toks[j]));
+        let next_tok = next.map(|j| &toks[j]);
+        let next_leads = next_tok
+            .is_some_and(|n| n.kind == SyntaxKind::Punct && LEADS.contains(&n.text.as_str()));
+        let method_chain = next_tok.is_some_and(|n| n.kind == SyntaxKind::Punct && n.text == ".")
+            && !line_has_top_arrow(toks, next.unwrap_or(0))
+            && !prev_tok.is_some_and(|p| p.text == "{");
+        // A line break with nothing significant before it on the file's first lines,
+        // or right after another statement end, ends nothing new.
+        let repeated = prev_tok.is_none()
+            || toks[..i]
+                .iter()
+                .rev()
+                .find(|t| t.kind == SyntaxKind::Newline || significant(t))
+                .is_some_and(|t| t.kind == SyntaxKind::Newline);
+        if in_brackets || after_continuing || next_leads || method_chain || repeated {
+            toks[i].kind = SyntaxKind::LineBreak;
+        }
+    }
+}
+
+/// Whether the line starting at token `start` has a `=>` outside brackets.
+fn line_has_top_arrow(toks: &[SyntaxToken], start: usize) -> bool {
+    let mut depth = 0i32;
+    for t in &toks[start..] {
+        match t.kind {
+            SyntaxKind::Newline | SyntaxKind::LineBreak => return false,
+            SyntaxKind::Punct => match t.text.as_str() {
+                "(" | "[" | "{" => depth += 1,
+                ")" | "]" | "}" => depth -= 1,
+                "=>" if depth == 0 => return true,
+                _ => {}
+            },
+            _ => {}
+        }
+    }
+    false
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn kinds(src: &str) -> Vec<(SyntaxKind, String)> {
+        lex(src)
+            .into_iter()
+            .filter(|t| !matches!(t.kind, SyntaxKind::Whitespace))
+            .map(|t| (t.kind, t.text))
+            .collect()
+    }
+
+    #[test]
+    fn lossless() {
+        let src = "component C {\r\n  // hi\n  sync var x = 8min + 2 // tail\n}\n\"unterminated";
+        let toks = lex(src);
+        let joined: String = toks.iter().map(|t| t.text.as_str()).collect();
+        assert_eq!(joined, src);
+        let mut pos = 0;
+        for t in &toks {
+            assert_eq!(t.range.start, pos);
+            pos = t.range.end;
+        }
+    }
+
+    #[test]
+    fn newlines_end_statements_unless_the_line_continues() {
+        let k = kinds("a = 1 +\n  2\nb(\n x)\nc\n  .d()\n");
+        let newlines: Vec<_> = k.iter().filter(|(k, _)| *k == SyntaxKind::Newline).collect();
+        // after `2`, after `)`, after `.d()`: three statement ends.
+        assert_eq!(newlines.len(), 3, "{k:?}");
+    }
+
+    #[test]
+    fn quantities_and_errors() {
+        let k = kinds("8min 18m/s 5x 20:00");
+        assert_eq!(k[0].0, SyntaxKind::Quantity);
+        assert_eq!(k[1].0, SyntaxKind::Quantity);
+        assert_eq!(k[2].0, SyntaxKind::ErrorToken);
+        assert_eq!(k[3].0, SyntaxKind::Clock);
+    }
+}

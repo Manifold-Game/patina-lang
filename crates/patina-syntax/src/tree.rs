@@ -1,0 +1,271 @@
+//! The lossless syntax tree: every byte of a file is in exactly one token, and
+//! tokens sit in nodes. Comments, spaces and line breaks the grammar ignores are
+//! trivia tokens beside the tokens they surround, so the tree prints back to the file
+//! byte for byte (the formatter, quick fixes and tooltips from comments need that).
+
+use std::fmt;
+
+use crate::text::TextRange;
+
+/// What a token or node is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum SyntaxKind {
+    // ---- tokens ----
+    /// Spaces and tabs.
+    Whitespace,
+    /// `// …` to the end of the line.
+    Comment,
+    /// A line break that does not end a statement (inside brackets, after an operator,
+    /// before a method chain).
+    LineBreak,
+    /// A line break that ends a statement.
+    Newline,
+    /// A word: names, types and keywords alike. The parser decides which (keywords are
+    /// contextual, grammar "Lexical structure").
+    Ident,
+    Int,
+    Float,
+    /// A number with a unit glued on: `8min`, `18m/s`.
+    Quantity,
+    Str,
+    /// `@base:door_creak`
+    Asset,
+    /// `20:00`
+    Clock,
+    /// Punctuation and operators (`+=`, `{`, `=>`); the text says which.
+    Punct,
+    /// A character the lexer does not know, or an unterminated string.
+    ErrorToken,
+
+    // ---- nodes ----
+    SourceFile,
+    Component,
+    /// `sync var clicks = 0` (state) or `var` alone.
+    VarMember,
+    /// `sync`, `sync(owner)`.
+    SyncModifier,
+    /// `let name = …` in a component: a setting.
+    SettingMember,
+    Handler,
+    /// The event a handler reacts to: `use`, `entity.motion.ended`.
+    EventRef,
+    ParamList,
+    Param,
+    /// A declared name.
+    Name,
+    TypeRef,
+    Block,
+    LetStmt,
+    AssignStmt,
+    IfStmt,
+    ElseBranch,
+    ReturnStmt,
+    ExprStmt,
+    Literal,
+    NameRef,
+    ParenExpr,
+    PrefixExpr,
+    BinaryExpr,
+    FieldExpr,
+    CallExpr,
+    ArgList,
+    Arg,
+    /// `label:` before an argument.
+    Label,
+    /// Something the parser could not read; its tokens are kept.
+    Error,
+}
+
+impl SyntaxKind {
+    pub fn is_trivia(self) -> bool {
+        matches!(
+            self,
+            SyntaxKind::Whitespace | SyntaxKind::Comment | SyntaxKind::LineBreak
+        )
+    }
+}
+
+#[derive(Clone, PartialEq, Eq)]
+pub struct SyntaxToken {
+    pub kind: SyntaxKind,
+    pub range: TextRange,
+    pub text: String,
+}
+
+impl fmt::Debug for SyntaxToken {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{:?}@{} {:?}", self.kind, self.range, self.text)
+    }
+}
+
+#[derive(Clone, PartialEq, Eq)]
+pub struct SyntaxNode {
+    pub kind: SyntaxKind,
+    pub range: TextRange,
+    pub children: Vec<SyntaxElement>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SyntaxElement {
+    Node(SyntaxNode),
+    Token(SyntaxToken),
+}
+
+impl SyntaxElement {
+    pub fn range(&self) -> TextRange {
+        match self {
+            SyntaxElement::Node(n) => n.range,
+            SyntaxElement::Token(t) => t.range,
+        }
+    }
+    pub fn kind(&self) -> SyntaxKind {
+        match self {
+            SyntaxElement::Node(n) => n.kind,
+            SyntaxElement::Token(t) => t.kind,
+        }
+    }
+}
+
+impl SyntaxNode {
+    /// Child nodes, in order.
+    pub fn nodes(&self) -> impl Iterator<Item = &SyntaxNode> {
+        self.children.iter().filter_map(|c| match c {
+            SyntaxElement::Node(n) => Some(n),
+            SyntaxElement::Token(_) => None,
+        })
+    }
+
+    /// Child tokens that are not trivia, in order.
+    pub fn tokens(&self) -> impl Iterator<Item = &SyntaxToken> {
+        self.children.iter().filter_map(|c| match c {
+            SyntaxElement::Token(t) if !t.kind.is_trivia() => Some(t),
+            _ => None,
+        })
+    }
+
+    pub fn node(&self, kind: SyntaxKind) -> Option<&SyntaxNode> {
+        self.nodes().find(|n| n.kind == kind)
+    }
+
+    /// The first child token with this text (`=`, `sync`, `else`).
+    pub fn token_text(&self, text: &str) -> Option<&SyntaxToken> {
+        self.tokens().find(|t| t.text == text)
+    }
+
+    pub fn token_kind(&self, kind: SyntaxKind) -> Option<&SyntaxToken> {
+        self.tokens().find(|t| t.kind == kind)
+    }
+
+    /// The node's text, trivia included.
+    pub fn text(&self) -> String {
+        let mut out = String::new();
+        self.write_text(&mut out);
+        out
+    }
+
+    fn write_text(&self, out: &mut String) {
+        for c in &self.children {
+            match c {
+                SyntaxElement::Node(n) => n.write_text(out),
+                SyntaxElement::Token(t) => out.push_str(&t.text),
+            }
+        }
+    }
+
+    /// Every node below this one, depth first, this one included.
+    pub fn descendants(&self) -> Vec<&SyntaxNode> {
+        let mut out = vec![self];
+        for n in self.nodes() {
+            out.extend(n.descendants());
+        }
+        out
+    }
+
+    fn fmt_indented(&self, f: &mut fmt::Formatter<'_>, depth: usize) -> fmt::Result {
+        writeln!(f, "{:indent$}{:?}@{}", "", self.kind, self.range, indent = depth * 2)?;
+        for c in &self.children {
+            match c {
+                SyntaxElement::Node(n) => n.fmt_indented(f, depth + 1)?,
+                SyntaxElement::Token(t) if !t.kind.is_trivia() => {
+                    writeln!(f, "{:indent$}{:?}", "", t, indent = (depth + 1) * 2)?
+                }
+                SyntaxElement::Token(_) => {}
+            }
+        }
+        Ok(())
+    }
+}
+
+impl fmt::Debug for SyntaxNode {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.fmt_indented(f, 0)
+    }
+}
+
+/// Builds a tree from start, token and finish events. A checkpoint marks a place in
+/// the open node so a node can be started there later, wrapping what was parsed since
+/// (how a binary expression wraps its already-parsed left side).
+pub(crate) struct Builder {
+    stack: Vec<(SyntaxKind, Vec<SyntaxElement>)>,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct Checkpoint(usize);
+
+impl Builder {
+    pub fn new() -> Self {
+        Builder { stack: Vec::new() }
+    }
+
+    pub fn start(&mut self, kind: SyntaxKind) {
+        self.stack.push((kind, Vec::new()));
+    }
+
+    pub fn checkpoint(&self) -> Checkpoint {
+        Checkpoint(self.stack.last().map_or(0, |(_, c)| c.len()))
+    }
+
+    pub fn start_at(&mut self, cp: Checkpoint, kind: SyntaxKind) {
+        let (_, children) = self.stack.last_mut().expect("an open node");
+        let moved = children.split_off(cp.0.min(children.len()));
+        self.stack.push((kind, moved));
+    }
+
+    pub fn token(&mut self, token: SyntaxToken) {
+        let (_, children) = self.stack.last_mut().expect("an open node");
+        children.push(SyntaxElement::Token(token));
+    }
+
+    pub fn finish(&mut self, at: u32) {
+        let (kind, children) = self.stack.pop().expect("an open node");
+        let node = make(kind, children, at);
+        match self.stack.last_mut() {
+            Some((_, parent)) => parent.push(SyntaxElement::Node(node)),
+            None => self.stack.push((
+                SyntaxKind::SourceFile,
+                vec![SyntaxElement::Node(node)],
+            )),
+        }
+    }
+
+    /// Close the root and return it.
+    pub fn root(mut self, at: u32) -> SyntaxNode {
+        while self.stack.len() > 1 {
+            self.finish(at);
+        }
+        let (kind, children) = self.stack.pop().expect("a root");
+        make(kind, children, at)
+    }
+}
+
+fn make(kind: SyntaxKind, children: Vec<SyntaxElement>, at: u32) -> SyntaxNode {
+    let range = match (children.first(), children.last()) {
+        (Some(a), Some(b)) => TextRange::new(a.range().start, b.range().end),
+        _ => TextRange::empty(at),
+    };
+    SyntaxNode {
+        kind,
+        range,
+        children,
+    }
+}

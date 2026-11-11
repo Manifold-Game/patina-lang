@@ -2,3 +2,7 @@
 **/*.rs.bk
 .DS_Store
 Thumbs.db
+# A link to the engine checkout the end-to-end tests build against (tools/link-engine.ps1).
+/engine
+# The engine end-to-end crate's own lock and build.
+/e2e/manifold/target/

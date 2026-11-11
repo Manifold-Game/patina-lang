@@ -1,0 +1,154 @@
+//! One diagnostic type for every stage (docs/compiler-architecture.md, "Error
+//! reporting"): a stable code, a primary span on the token the mistake is about, a
+//! message in the creator's terms, help, labelled secondary spans and quick fixes.
+
+use std::fmt::Write as _;
+
+use patina_syntax::{LineIndex, TextRange};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Severity {
+    Error,
+    Warning,
+}
+
+/// A text edit a quick fix makes.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct Edit {
+    pub range: TextRange,
+    pub insert: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct Fix {
+    pub title: String,
+    pub edits: Vec<Edit>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct Diagnostic {
+    pub severity: Severity,
+    /// `P0301`: stable across releases, so the studio and tests can name it.
+    pub code: &'static str,
+    /// The file, as the mod names it (`scripts/counter.pta`).
+    pub file: String,
+    /// The token the mistake is about.
+    pub range: TextRange,
+    pub message: String,
+    pub help: Option<String>,
+    pub labels: Vec<(TextRange, String)>,
+    pub fixes: Vec<Fix>,
+}
+
+impl Diagnostic {
+    pub fn error(code: &'static str, range: TextRange, message: impl Into<String>) -> Self {
+        Diagnostic {
+            severity: Severity::Error,
+            code,
+            file: String::new(),
+            range,
+            message: message.into(),
+            help: None,
+            labels: Vec::new(),
+            fixes: Vec::new(),
+        }
+    }
+
+    pub fn warning(code: &'static str, range: TextRange, message: impl Into<String>) -> Self {
+        Diagnostic {
+            severity: Severity::Warning,
+            ..Diagnostic::error(code, range, message)
+        }
+    }
+
+    pub fn help(mut self, help: impl Into<String>) -> Self {
+        self.help = Some(help.into());
+        self
+    }
+
+    pub fn label(mut self, range: TextRange, text: impl Into<String>) -> Self {
+        self.labels.push((range, text.into()));
+        self
+    }
+
+    pub fn fix(mut self, title: impl Into<String>, range: TextRange, insert: impl Into<String>) -> Self {
+        self.fixes.push(Fix {
+            title: title.into(),
+            edits: vec![Edit {
+                range,
+                insert: insert.into(),
+            }],
+        });
+        self
+    }
+
+    pub fn in_file(mut self, file: &str) -> Self {
+        self.file = file.to_string();
+        self
+    }
+
+    /// Move every range by `delta` bytes (a cached body's diagnostics, reused after
+    /// the text above it changed length).
+    pub fn shifted(mut self, delta: i64) -> Self {
+        let shift = |r: TextRange| {
+            TextRange::new(
+                (i64::from(r.start) + delta) as u32,
+                (i64::from(r.end) + delta) as u32,
+            )
+        };
+        self.range = shift(self.range);
+        for (r, _) in &mut self.labels {
+            *r = shift(*r);
+        }
+        for f in &mut self.fixes {
+            for e in &mut f.edits {
+                e.range = shift(e.range);
+            }
+        }
+        self
+    }
+
+    pub fn is_error(&self) -> bool {
+        self.severity == Severity::Error
+    }
+
+    /// The diagnostic as the CLI prints it: `file:line:col`, the message, the source
+    /// line with a caret under the token, then labels and help.
+    pub fn render(&self, index: &LineIndex) -> String {
+        let at = index.line_col(self.range.start);
+        let mut out = String::new();
+        let sev = match self.severity {
+            Severity::Error => "error",
+            Severity::Warning => "warning",
+        };
+        let _ = writeln!(out, "{sev}[{}]: {}", self.code, self.message);
+        let _ = writeln!(out, "  --> {}:{}:{}", self.file, at.line, at.col);
+        let text = index.line_text(at.line);
+        let width = index
+            .line_col(self.range.end.max(self.range.start + 1))
+            .col
+            .saturating_sub(at.col)
+            .max(1) as usize;
+        let gutter = at.line.to_string().len();
+        let _ = writeln!(out, "{:gutter$} |", "");
+        let _ = writeln!(out, "{} | {}", at.line, text);
+        let _ = writeln!(
+            out,
+            "{:gutter$} | {}{}",
+            "",
+            " ".repeat(at.col as usize - 1),
+            "^".repeat(width)
+        );
+        for (range, label) in &self.labels {
+            let l = index.line_col(range.start);
+            let _ = writeln!(out, "{:gutter$} = note: {label} (line {})", "", l.line);
+        }
+        if let Some(help) = &self.help {
+            let _ = writeln!(out, "{:gutter$} = help: {help}", "");
+        }
+        for fix in &self.fixes {
+            let _ = writeln!(out, "{:gutter$} = fix: {}", "", fix.title);
+        }
+        out
+    }
+}

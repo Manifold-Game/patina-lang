@@ -1,0 +1,326 @@
+//! Postcard codecs as PIR, generated from the host's payload schemas
+//! (docs/compiler-architecture.md, "Payload codecs from schemas"): varints, skipping
+//! any schema type (so an event batch can be walked past the events no handler
+//! wants), and a component part's encoder and decoder over the state frame.
+
+use std::collections::BTreeSet;
+
+use patina_host::schema::{Payload, Prim, Schemas, Ty as STy, TypeDef};
+use patina_ir::build::{FnBuilder, i32c, i64c, l};
+use patina_ir::frame::FrameLayout;
+use patina_ir::{BinOp, Function, Inst, Local, MemTy, Operand, UnOp, ValTy, runtime};
+use patina_sema::{ComponentSig, Ty};
+
+use crate::decls::Part;
+
+pub const VARINT_READ: &str = "patina.pc.varint_read";
+pub const VARINT_WRITE: &str = "patina.pc.varint_write";
+
+/// `varint_read(p) -> (value, next)`.
+pub fn varint_read() -> Function {
+    let mut b = FnBuilder::new(VARINT_READ, vec![ValTy::I32], vec![ValTy::I64, ValTy::I32]);
+    let p = b.param(0);
+    let v = b.set(ValTy::I64, patina_ir::Expr::Op(i64c(0)));
+    let shift = b.set(ValTy::I64, patina_ir::Expr::Op(i64c(0)));
+    b.loop_(|b| {
+        let byte = b.load(MemTy::U8, l(p), 0);
+        b.assign(p, patina_ir::Expr::Bin(BinOp::Add, ValTy::I32, l(p), i32c(1)));
+        let low = b.bin32(BinOp::And, l(byte), i32c(0x7f));
+        let low64 = b.un(UnOp::ExtendU, ValTy::I32, l(low));
+        let part = b.bin64(BinOp::Shl, l(low64), l(shift));
+        b.assign(v, patina_ir::Expr::Bin(BinOp::Or, ValTy::I64, l(v), l(part)));
+        b.assign(shift, patina_ir::Expr::Bin(BinOp::Add, ValTy::I64, l(shift), i64c(7)));
+        let more = b.bin32(BinOp::And, l(byte), i32c(0x80));
+        b.emit(Inst::BrIf(l(more), 0));
+        b.emit(Inst::Br(1));
+    });
+    b.ret(vec![l(v), l(p)]);
+    b.finish()
+}
+
+/// `varint_write(p, value) -> next`.
+pub fn varint_write() -> Function {
+    let mut b = FnBuilder::new(VARINT_WRITE, vec![ValTy::I32, ValTy::I64], vec![ValTy::I32]);
+    let (p, v) = (b.param(0), b.param(1));
+    b.loop_(|b| {
+        let low = b.bin64(BinOp::And, l(v), i64c(0x7f));
+        let byte = b.un(UnOp::Wrap, ValTy::I64, l(low));
+        b.assign(v, patina_ir::Expr::Bin(BinOp::ShrU, ValTy::I64, l(v), i64c(7)));
+        let more = b.bin64(BinOp::Ne, l(v), i64c(0));
+        b.if_else(
+            l(more),
+            |b| {
+                let marked = b.bin32(BinOp::Or, l(byte), i32c(0x80));
+                b.store(MemTy::U8, l(p), 0, l(marked));
+                b.assign(p, patina_ir::Expr::Bin(BinOp::Add, ValTy::I32, l(p), i32c(1)));
+                // Round the loop again (the `if` is depth 0, the loop 1).
+                b.emit(Inst::Br(1));
+            },
+            |b| {
+                b.store(MemTy::U8, l(p), 0, l(byte));
+                b.assign(p, patina_ir::Expr::Bin(BinOp::Add, ValTy::I32, l(p), i32c(1)));
+                // Leave the loop's block.
+                b.emit(Inst::Br(2));
+            },
+        );
+    });
+    b.ret(vec![l(p)]);
+    b.finish()
+}
+
+/// Read a varint at `p` (advancing it) into a new local.
+pub fn read_varint(b: &mut FnBuilder, p: Local) -> Local {
+    let r = b.call_fn(VARINT_READ, vec![l(p)], &[ValTy::I64, ValTy::I32]);
+    b.assign(p, patina_ir::Expr::Op(l(r[1])));
+    r[0]
+}
+
+/// The same, as an `i32`.
+pub fn read_varint32(b: &mut FnBuilder, p: Local) -> Local {
+    let v = read_varint(b, p);
+    b.un(UnOp::Wrap, ValTy::I64, l(v))
+}
+
+fn advance(b: &mut FnBuilder, p: Local, by: Operand) {
+    b.assign(p, patina_ir::Expr::Bin(BinOp::Add, ValTy::I32, l(p), by));
+}
+
+/// Generates `skip` functions for schema types, each `(p) -> next`.
+pub struct Skips<'s> {
+    schemas: &'s Schemas,
+    pub wanted: BTreeSet<String>,
+    pub done: BTreeSet<String>,
+}
+
+pub fn skip_name(ty: &str) -> String {
+    format!("patina.pc.skip.{ty}")
+}
+
+impl<'s> Skips<'s> {
+    pub fn new(schemas: &'s Schemas) -> Self {
+        Skips {
+            schemas,
+            wanted: BTreeSet::new(),
+            done: BTreeSet::new(),
+        }
+    }
+
+    /// Advance `p` past one value of `ty`.
+    pub fn skip(&mut self, b: &mut FnBuilder, ty: &STy, p: Local) {
+        match ty {
+            STy::Prim(prim) => match prim {
+                Prim::U8 | Prim::I8 | Prim::Bool => advance(b, p, i32c(1)),
+                Prim::F32 => advance(b, p, i32c(4)),
+                Prim::F64 => advance(b, p, i32c(8)),
+                Prim::String | Prim::Bytes => {
+                    let n = read_varint32(b, p);
+                    advance(b, p, l(n));
+                }
+                _ => {
+                    read_varint(b, p);
+                }
+            },
+            STy::List(elem) => {
+                let n = read_varint32(b, p);
+                if **elem == STy::Prim(Prim::U8) {
+                    advance(b, p, l(n));
+                } else {
+                    self.repeat(b, l(n), |s, b| s.skip(b, elem, p));
+                }
+            }
+            STy::Map(k, v) => {
+                let n = read_varint32(b, p);
+                self.repeat(b, l(n), |s, b| {
+                    s.skip(b, k, p);
+                    s.skip(b, v, p);
+                });
+            }
+            STy::Option(inner) => {
+                let tag = b.load(MemTy::U8, l(p), 0);
+                advance(b, p, i32c(1));
+                b.if_(l(tag), |b| self.skip(b, inner, p));
+            }
+            STy::Tuple(items) => {
+                for t in items {
+                    self.skip(b, t, p);
+                }
+            }
+            STy::Array(elem, len) => {
+                if **elem == STy::Prim(Prim::U8) {
+                    advance(b, p, i32c(*len as i32));
+                } else {
+                    for _ in 0..*len {
+                        self.skip(b, elem, p);
+                    }
+                }
+            }
+            STy::Ref(name) => {
+                self.wanted.insert(name.clone());
+                let r = b.call_fn(&skip_name(name), vec![l(p)], &[ValTy::I32]);
+                b.assign(p, patina_ir::Expr::Op(l(r[0])));
+            }
+        }
+    }
+
+    fn repeat(&mut self, b: &mut FnBuilder, n: Operand, body: impl FnOnce(&mut Self, &mut FnBuilder)) {
+        let i = b.set(ValTy::I32, patina_ir::Expr::Op(i32c(0)));
+        let mut body = Some(body);
+        b.loop_(|b| {
+            let done = b.bin32(BinOp::GeS, l(i), n.clone());
+            b.emit(Inst::BrIf(l(done), 1));
+            (body.take().expect("once"))(self, b);
+            b.assign(i, patina_ir::Expr::Bin(BinOp::Add, ValTy::I32, l(i), i32c(1)));
+            b.emit(Inst::Br(0));
+        });
+    }
+
+    /// Skip a payload of an enum variant.
+    pub fn skip_payload(&mut self, b: &mut FnBuilder, payload: &Payload, p: Local) {
+        match payload {
+            Payload::Unit => {}
+            Payload::Tuple(items) => {
+                for t in items {
+                    self.skip(b, t, p);
+                }
+            }
+            Payload::Struct(fields) => {
+                for f in fields {
+                    self.skip(b, &f.ty, p);
+                }
+            }
+        }
+    }
+
+    /// The function for named type `name`.
+    fn function(&mut self, name: &str) -> Result<Function, String> {
+        let def = self.schemas.get(name)?.clone();
+        let mut b = FnBuilder::new(skip_name(name), vec![ValTy::I32], vec![ValTy::I32]);
+        let p = b.param(0);
+        match def {
+            TypeDef::Struct(fields) => {
+                for f in &fields {
+                    self.skip(&mut b, &f.ty, p);
+                }
+            }
+            TypeDef::TupleStruct(items) => {
+                for t in &items {
+                    self.skip(&mut b, t, p);
+                }
+            }
+            TypeDef::Enum(variants) => {
+                let d = read_varint32(&mut b, p);
+                for v in &variants {
+                    let is = b.bin32(BinOp::Eq, l(d), i32c(v.index as i32));
+                    b.if_(l(is), |b| {
+                        self.skip_payload(b, &v.payload, p);
+                        b.ret(vec![l(p)]);
+                    });
+                }
+                // A variant the schema does not know: the payload cannot be walked.
+                b.emit(Inst::Trap);
+            }
+        }
+        b.ret(vec![l(p)]);
+        Ok(b.finish())
+    }
+
+    /// Every skip function asked for so far, and the ones they ask for.
+    pub fn finish(mut self) -> Result<Vec<Function>, String> {
+        let mut out = Vec::new();
+        while let Some(name) = self.wanted.iter().find(|n| !self.done.contains(*n)).cloned() {
+            self.done.insert(name.clone());
+            out.push(self.function(&name)?);
+        }
+        Ok(out)
+    }
+}
+
+/// `decode.<part>(bytes, len, frame)`: a part's fields into the frame's slots.
+pub fn part_decoder(name: &str, c: &ComponentSig, part: &Part, frame: &FrameLayout) -> Function {
+    let mut b = FnBuilder::new(name, vec![ValTy::I32, ValTy::I32, ValTy::I32], vec![]);
+    let (p, f) = (b.param(0), b.param(2));
+    for &i in &part.vars {
+        let slot = frame.slots[i];
+        match c.vars[i].ty {
+            Ty::Int => {
+                let u = read_varint(&mut b, p);
+                // zigzag: (u >> 1) ^ -(u & 1)
+                let half = b.bin64(BinOp::ShrU, l(u), i64c(1));
+                let low = b.bin64(BinOp::And, l(u), i64c(1));
+                let neg = b.bin64(BinOp::Sub, i64c(0), l(low));
+                let v = b.bin64(BinOp::Xor, l(half), l(neg));
+                b.store(MemTy::I64, l(f), slot.offset, l(v));
+            }
+            Ty::Bool => {
+                let v = b.load(MemTy::U8, l(p), 0);
+                advance(&mut b, p, i32c(1));
+                b.store(MemTy::I32, l(f), slot.offset, l(v));
+            }
+            _ => {
+                let n = read_varint32(&mut b, p);
+                b.store(MemTy::I32, l(f), slot.offset, l(p));
+                b.store(MemTy::I32, l(f), slot.offset + 4, l(n));
+                advance(&mut b, p, l(n));
+            }
+        }
+    }
+    b.ret(vec![]);
+    b.finish()
+}
+
+/// `encode.<part>(frame) -> (bytes, len)`.
+pub fn part_encoder(name: &str, c: &ComponentSig, part: &Part, frame: &FrameLayout) -> Function {
+    let mut b = FnBuilder::new(name, vec![ValTy::I32], vec![ValTy::I32, ValTy::I32]);
+    let f = b.param(0);
+    // The most the fields can take: ten bytes an int, one a bool, five and the
+    // bytes a string.
+    let size = b.set(ValTy::I32, patina_ir::Expr::Op(i32c(0)));
+    for &i in &part.vars {
+        let slot = frame.slots[i];
+        let add = match c.vars[i].ty {
+            Ty::Int => i32c(10),
+            Ty::Bool => i32c(1),
+            _ => {
+                let n = b.load(MemTy::I32, l(f), slot.offset + 4);
+                l(b.bin32(BinOp::Add, l(n), i32c(5)))
+            }
+        };
+        b.assign(size, patina_ir::Expr::Bin(BinOp::Add, ValTy::I32, l(size), add));
+    }
+    let buf = b.call_fn(runtime::ALLOC, vec![l(size), i32c(1)], &[ValTy::I32])[0];
+    let p = b.set(ValTy::I32, patina_ir::Expr::Op(l(buf)));
+    for &i in &part.vars {
+        let slot = frame.slots[i];
+        match c.vars[i].ty {
+            Ty::Int => {
+                let v = b.load(MemTy::I64, l(f), slot.offset);
+                let shl = b.bin64(BinOp::Shl, l(v), i64c(1));
+                let sign = b.bin64(BinOp::ShrS, l(v), i64c(63));
+                let z = b.bin64(BinOp::Xor, l(shl), l(sign));
+                let next = b.call_fn(VARINT_WRITE, vec![l(p), l(z)], &[ValTy::I32])[0];
+                b.assign(p, patina_ir::Expr::Op(l(next)));
+            }
+            Ty::Bool => {
+                let v = b.load(MemTy::I32, l(f), slot.offset);
+                b.store(MemTy::U8, l(p), 0, l(v));
+                advance(&mut b, p, i32c(1));
+            }
+            _ => {
+                let ptr = b.load(MemTy::I32, l(f), slot.offset);
+                let n = b.load(MemTy::I32, l(f), slot.offset + 4);
+                let n64 = b.un(UnOp::ExtendU, ValTy::I32, l(n));
+                let next = b.call_fn(VARINT_WRITE, vec![l(p), l(n64)], &[ValTy::I32])[0];
+                b.assign(p, patina_ir::Expr::Op(l(next)));
+                b.emit(Inst::Copy {
+                    dst: l(p),
+                    src: l(ptr),
+                    len: l(n),
+                });
+                advance(&mut b, p, l(n));
+            }
+        }
+    }
+    let len = b.bin32(BinOp::Sub, l(p), l(buf));
+    b.ret(vec![l(buf), l(len)]);
+    b.finish()
+}

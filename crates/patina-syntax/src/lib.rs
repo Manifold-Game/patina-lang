@@ -1,13 +1,26 @@
-//! Patina's lexer and parser.
+//! Patina's lexer and parsers.
 //!
-//! Today the parser only recognises source: it says whether a file fits the grammar in
-//! docs/grammar.md, where it first doesn't, and which constructs it used. The tree for
-//! the checker comes later.
+//! Two parsers live here while the compiler grows (docs/compiler-architecture.md,
+//! "Crate layout"):
+//!
+//! - the **tree parser** ([`grammar::parse_file`]): lossless syntax trees with error
+//!   recovery, which the compiler uses. It covers the language rung by rung;
+//! - the **recogniser** ([`parse`]): says whether a file fits all of docs/grammar.md,
+//!   where it first doesn't, and which constructs it used. The corpus runner's gap
+//!   report uses it until the tree parser covers the corpus, and then it goes.
 
+pub mod ast;
+pub mod grammar;
+pub mod lex;
 pub mod lexer;
 pub mod parser;
+pub mod text;
+pub mod tree;
 
+pub use grammar::{Parse, SyntaxError as TreeSyntaxError, parse_file};
 pub use parser::Mode;
+pub use text::{LineCol, LineIndex, TextRange};
+pub use tree::{SyntaxElement, SyntaxKind, SyntaxNode, SyntaxToken};
 
 /// Where and why parsing stopped.
 #[derive(Clone, Debug)]

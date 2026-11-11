@@ -1,0 +1,20 @@
+# The first slice's mod (docs/slice-1-report.md): a click counter written in
+# Patina. Use the post and its count goes up; every tenth use tells you so; the
+# HUD shows every counter you can see. Fixture content in its own namespace.
+[package]
+id = "patina-counter"
+name = "patina-counter"
+display_name = "Patina Counter"
+version = "0.1.0"
+sdk = "0.2"
+side = "both"
+kind = "game-module"
+wasm = "patina_counter.component.wasm"
+data_format = 1
+
+[assets]
+dir = "assets"
+
+# Patina modules keep nothing in their own memory between calls.
+[runtime]
+memory = "scratch"

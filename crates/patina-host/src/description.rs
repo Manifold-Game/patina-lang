@@ -1,0 +1,143 @@
+//! The host description (`host.json`): the authority for every host name a script
+//! uses. Built-in kinds and their members, events with their channel and payload, the
+//! effect class, sides and call modes of every host function, and the features the
+//! host offers.
+
+use std::collections::BTreeMap;
+
+use serde_json::Value as Json;
+
+/// What a host function does to the world (guest-runtime §1.2, script-host-access §1.4).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Effect {
+    Read,
+    Staged,
+    Journaled,
+    Undoable,
+    Kept,
+    Other,
+}
+
+impl Effect {
+    fn parse(s: &str) -> Effect {
+        match s {
+            "read" => Effect::Read,
+            "staged" => Effect::Staged,
+            "journaled" => Effect::Journaled,
+            "undoable" => Effect::Undoable,
+            "kept" => Effect::Kept,
+            _ => Effect::Other,
+        }
+    }
+
+    /// Whether code that "computes only" (H3) may call it.
+    pub fn computes_only(self) -> bool {
+        matches!(self, Effect::Read | Effect::Kept)
+    }
+}
+
+/// One member of a built-in kind: a host function.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Member {
+    /// `manifold:entity/messages#tell`.
+    pub function: String,
+    pub effect: Effect,
+    /// `server`, `client` or `both`.
+    pub sides: String,
+    pub call_modes: Vec<String>,
+}
+
+/// An event a kind raises.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Event {
+    /// Its bit in the channel's subscription mask (and its variant index there).
+    pub bit: u32,
+    /// `entity` or `host`.
+    pub channel: String,
+    /// `EntityEvent::Interacted`.
+    pub payload: String,
+    /// The payload schema's name (`entity-events`).
+    pub schema: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Kind {
+    pub members: BTreeMap<String, Member>,
+    pub events: BTreeMap<String, Event>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct HostDescription {
+    pub contract_version: String,
+    pub contract_hash: String,
+    pub kinds: BTreeMap<String, Kind>,
+    pub features: BTreeMap<String, bool>,
+}
+
+impl HostDescription {
+    pub fn parse(text: &str) -> Result<Self, String> {
+        let j: Json = serde_json::from_str(text).map_err(|e| format!("host.json: {e}"))?;
+        let mut out = HostDescription {
+            contract_version: j["contract_version"].as_str().unwrap_or("").to_string(),
+            contract_hash: j["contract_hash"].as_str().unwrap_or("").to_string(),
+            ..Default::default()
+        };
+        for (name, kind) in j["kinds"].as_object().ok_or("host.json: kinds")? {
+            let mut k = Kind::default();
+            if let Some(members) = kind["members"].as_object() {
+                for (mname, m) in members {
+                    k.members.insert(
+                        mname.clone(),
+                        Member {
+                            function: m["function"].as_str().unwrap_or("").to_string(),
+                            effect: Effect::parse(m["effect"].as_str().unwrap_or("")),
+                            sides: m["sides"].as_str().unwrap_or("").to_string(),
+                            call_modes: m["call_modes"]
+                                .as_array()
+                                .map(|a| {
+                                    a.iter()
+                                        .filter_map(|x| x.as_str().map(str::to_string))
+                                        .collect()
+                                })
+                                .unwrap_or_default(),
+                        },
+                    );
+                }
+            }
+            if let Some(events) = kind["events"].as_object() {
+                for (ename, e) in events {
+                    k.events.insert(
+                        ename.clone(),
+                        Event {
+                            bit: e["bit"].as_u64().unwrap_or(0) as u32,
+                            channel: e["channel"].as_str().unwrap_or("").to_string(),
+                            payload: e["payload"].as_str().unwrap_or("").to_string(),
+                            schema: e["schema"].as_str().unwrap_or("").to_string(),
+                        },
+                    );
+                }
+            }
+            out.kinds.insert(name.clone(), k);
+        }
+        if let Some(features) = j["features"].as_object() {
+            for (name, on) in features {
+                out.features.insert(name.clone(), on.as_bool().unwrap_or(false));
+            }
+        }
+        Ok(out)
+    }
+
+    pub fn member(&self, kind: &str, name: &str) -> Result<&Member, String> {
+        self.kinds
+            .get(kind)
+            .and_then(|k| k.members.get(name))
+            .ok_or_else(|| format!("the host describes no `{kind}.{name}`"))
+    }
+
+    pub fn event(&self, kind: &str, name: &str) -> Result<&Event, String> {
+        self.kinds
+            .get(kind)
+            .and_then(|k| k.events.get(name))
+            .ok_or_else(|| format!("the host describes no event `{kind}.{name}`"))
+    }
+}

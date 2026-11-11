@@ -1,0 +1,399 @@
+//! Typed views over the syntax tree. Each wraps a node of one kind and finds its parts
+//! by kind, so the checker reads `handler.params()` rather than walking children. They
+//! hold no data of their own: the tree is the truth.
+
+use crate::text::TextRange;
+use crate::tree::{SyntaxKind as K, SyntaxNode, SyntaxToken};
+
+macro_rules! view {
+    ($name:ident, $kind:ident) => {
+        #[derive(Clone, Copy, Debug)]
+        pub struct $name<'a>(pub &'a SyntaxNode);
+        impl<'a> $name<'a> {
+            pub fn cast(node: &'a SyntaxNode) -> Option<Self> {
+                (node.kind == K::$kind).then_some($name(node))
+            }
+            pub fn syntax(self) -> &'a SyntaxNode {
+                self.0
+            }
+            pub fn range(self) -> TextRange {
+                self.0.range
+            }
+        }
+    };
+}
+
+view!(SourceFile, SourceFile);
+view!(Component, Component);
+view!(VarMember, VarMember);
+view!(SettingMember, SettingMember);
+view!(Handler, Handler);
+view!(Param, Param);
+view!(TypeRef, TypeRef);
+view!(Block, Block);
+view!(LetStmt, LetStmt);
+view!(AssignStmt, AssignStmt);
+view!(IfStmt, IfStmt);
+view!(ReturnStmt, ReturnStmt);
+view!(ExprStmt, ExprStmt);
+view!(Arg, Arg);
+
+fn name_token(node: &SyntaxNode) -> Option<&SyntaxToken> {
+    node.node(K::Name).and_then(|n| n.token_kind(K::Ident))
+}
+
+impl<'a> SourceFile<'a> {
+    pub fn components(self) -> impl Iterator<Item = Component<'a>> {
+        self.0.nodes().filter_map(Component::cast)
+    }
+}
+
+/// A member of a component, in source order.
+#[derive(Clone, Copy, Debug)]
+pub enum Member<'a> {
+    Var(VarMember<'a>),
+    Setting(SettingMember<'a>),
+    Handler(Handler<'a>),
+}
+
+impl<'a> Component<'a> {
+    pub fn name(self) -> Option<&'a SyntaxToken> {
+        name_token(self.0)
+    }
+    pub fn members(self) -> impl Iterator<Item = Member<'a>> {
+        self.0.nodes().filter_map(|n| match n.kind {
+            K::VarMember => Some(Member::Var(VarMember(n))),
+            K::SettingMember => Some(Member::Setting(SettingMember(n))),
+            K::Handler => Some(Member::Handler(Handler(n))),
+            _ => None,
+        })
+    }
+}
+
+/// `sync`, `sync(owner)`: who sees a var [C4].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SyncSpec {
+    pub range: TextRange,
+    /// `None` for plain `sync`; `Some("owner")` for `sync(owner)`.
+    pub audience: Option<String>,
+}
+
+impl<'a> VarMember<'a> {
+    pub fn name(self) -> Option<&'a SyntaxToken> {
+        name_token(self.0)
+    }
+    pub fn sync(self) -> Option<SyncSpec> {
+        let node = self.0.node(K::SyncModifier)?;
+        let audience = node
+            .tokens()
+            .filter(|t| t.kind == K::Ident && t.text != "sync")
+            .map(|t| t.text.clone())
+            .next();
+        Some(SyncSpec {
+            range: node.range,
+            audience,
+        })
+    }
+    pub fn ty(self) -> Option<TypeRef<'a>> {
+        self.0.nodes().find_map(TypeRef::cast)
+    }
+    pub fn init(self) -> Option<Expr<'a>> {
+        self.0.nodes().find_map(Expr::cast)
+    }
+}
+
+impl<'a> SettingMember<'a> {
+    pub fn name(self) -> Option<&'a SyntaxToken> {
+        name_token(self.0)
+    }
+    pub fn ty(self) -> Option<TypeRef<'a>> {
+        self.0.nodes().find_map(TypeRef::cast)
+    }
+    pub fn init(self) -> Option<Expr<'a>> {
+        self.0.nodes().find_map(Expr::cast)
+    }
+}
+
+impl<'a> Handler<'a> {
+    /// The event's words: `["use"]`, `["entity", "motion", "ended"]`.
+    pub fn event(self) -> Vec<&'a SyntaxToken> {
+        self.0
+            .node(K::EventRef)
+            .map(|n| n.tokens().filter(|t| t.kind == K::Ident).collect())
+            .unwrap_or_default()
+    }
+    pub fn event_range(self) -> TextRange {
+        self.0.node(K::EventRef).map_or(self.0.range, |n| n.range)
+    }
+    pub fn params(self) -> impl Iterator<Item = Param<'a>> {
+        self.0
+            .node(K::ParamList)
+            .into_iter()
+            .flat_map(|l| l.nodes().filter_map(Param::cast))
+    }
+    pub fn body(self) -> Option<Block<'a>> {
+        self.0.nodes().find_map(Block::cast)
+    }
+    /// The `on` keyword: where a handler's header starts.
+    pub fn keyword(self) -> Option<&'a SyntaxToken> {
+        self.0.token_text("on")
+    }
+}
+
+impl<'a> Param<'a> {
+    pub fn name(self) -> Option<&'a SyntaxToken> {
+        name_token(self.0)
+    }
+    pub fn ty(self) -> Option<TypeRef<'a>> {
+        self.0.nodes().find_map(TypeRef::cast)
+    }
+}
+
+impl<'a> TypeRef<'a> {
+    pub fn name(self) -> Option<&'a SyntaxToken> {
+        self.0.token_kind(K::Ident)
+    }
+    pub fn optional(self) -> bool {
+        self.0.token_text("?").is_some()
+    }
+}
+
+/// A statement in a block.
+#[derive(Clone, Copy, Debug)]
+pub enum Stmt<'a> {
+    Let(LetStmt<'a>),
+    Assign(AssignStmt<'a>),
+    If(IfStmt<'a>),
+    Return(ReturnStmt<'a>),
+    Expr(ExprStmt<'a>),
+    /// A line the parser could not read (already reported).
+    Error(&'a SyntaxNode),
+}
+
+impl<'a> Stmt<'a> {
+    pub fn syntax(self) -> &'a SyntaxNode {
+        match self {
+            Stmt::Let(s) => s.0,
+            Stmt::Assign(s) => s.0,
+            Stmt::If(s) => s.0,
+            Stmt::Return(s) => s.0,
+            Stmt::Expr(s) => s.0,
+            Stmt::Error(n) => n,
+        }
+    }
+}
+
+impl<'a> Block<'a> {
+    pub fn stmts(self) -> impl Iterator<Item = Stmt<'a>> {
+        self.0.nodes().filter_map(|n| match n.kind {
+            K::LetStmt => Some(Stmt::Let(LetStmt(n))),
+            K::AssignStmt => Some(Stmt::Assign(AssignStmt(n))),
+            K::IfStmt => Some(Stmt::If(IfStmt(n))),
+            K::ReturnStmt => Some(Stmt::Return(ReturnStmt(n))),
+            K::ExprStmt => Some(Stmt::Expr(ExprStmt(n))),
+            K::Error => Some(Stmt::Error(n)),
+            _ => None,
+        })
+    }
+}
+
+impl<'a> LetStmt<'a> {
+    pub fn name(self) -> Option<&'a SyntaxToken> {
+        name_token(self.0)
+    }
+    /// `let` or `var`.
+    pub fn keyword(self) -> &'a str {
+        self.0.tokens().next().map_or("let", |t| t.text.as_str())
+    }
+    pub fn ty(self) -> Option<TypeRef<'a>> {
+        self.0.nodes().find_map(TypeRef::cast)
+    }
+    pub fn init(self) -> Option<Expr<'a>> {
+        self.0.nodes().find_map(Expr::cast)
+    }
+}
+
+impl<'a> AssignStmt<'a> {
+    pub fn place(self) -> Option<Expr<'a>> {
+        self.0.nodes().find_map(Expr::cast)
+    }
+    pub fn op(self) -> Option<&'a SyntaxToken> {
+        self.0
+            .tokens()
+            .find(|t| matches!(t.text.as_str(), "=" | "+=" | "-=" | "*=" | "/="))
+    }
+    pub fn value(self) -> Option<Expr<'a>> {
+        self.0.nodes().filter_map(Expr::cast).nth(1)
+    }
+}
+
+impl<'a> IfStmt<'a> {
+    pub fn cond(self) -> Option<Expr<'a>> {
+        self.0.nodes().find_map(Expr::cast)
+    }
+    pub fn then_block(self) -> Option<Block<'a>> {
+        self.0.nodes().find_map(Block::cast)
+    }
+    /// The `else` branch: a block or another `if`.
+    pub fn else_branch(self) -> Option<Else<'a>> {
+        let e = self.0.node(K::ElseBranch)?;
+        e.nodes().find_map(|n| match n.kind {
+            K::Block => Some(Else::Block(Block(n))),
+            K::IfStmt => Some(Else::If(IfStmt(n))),
+            _ => None,
+        })
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub enum Else<'a> {
+    Block(Block<'a>),
+    If(IfStmt<'a>),
+}
+
+impl<'a> ReturnStmt<'a> {
+    pub fn value(self) -> Option<Expr<'a>> {
+        self.0.nodes().find_map(Expr::cast)
+    }
+}
+
+impl<'a> ExprStmt<'a> {
+    pub fn expr(self) -> Option<Expr<'a>> {
+        self.0.nodes().find_map(Expr::cast)
+    }
+}
+
+/// An expression node.
+#[derive(Clone, Copy, Debug)]
+pub struct Expr<'a>(pub &'a SyntaxNode);
+
+#[derive(Clone, Debug)]
+pub enum ExprKind<'a> {
+    Literal(&'a SyntaxToken),
+    Name(&'a SyntaxToken),
+    Paren(Option<Expr<'a>>),
+    Prefix {
+        op: &'a SyntaxToken,
+        operand: Option<Expr<'a>>,
+    },
+    Binary {
+        lhs: Option<Expr<'a>>,
+        op: &'a SyntaxToken,
+        rhs: Option<Expr<'a>>,
+    },
+    Field {
+        base: Option<Expr<'a>>,
+        name: Option<&'a SyntaxToken>,
+    },
+    Call {
+        callee: Option<Expr<'a>>,
+        args: Vec<Arg<'a>>,
+    },
+    /// Broken beyond reading (already reported).
+    Missing,
+}
+
+impl<'a> Expr<'a> {
+    pub fn cast(node: &'a SyntaxNode) -> Option<Self> {
+        matches!(
+            node.kind,
+            K::Literal
+                | K::NameRef
+                | K::ParenExpr
+                | K::PrefixExpr
+                | K::BinaryExpr
+                | K::FieldExpr
+                | K::CallExpr
+        )
+        .then_some(Expr(node))
+    }
+
+    pub fn range(self) -> TextRange {
+        self.0.range
+    }
+
+    pub fn kind(self) -> ExprKind<'a> {
+        let n = self.0;
+        let sub = || n.nodes().filter_map(Expr::cast);
+        match n.kind {
+            K::Literal => n.tokens().next().map_or(ExprKind::Missing, ExprKind::Literal),
+            K::NameRef => n.tokens().next().map_or(ExprKind::Missing, ExprKind::Name),
+            K::ParenExpr => ExprKind::Paren(sub().next()),
+            K::PrefixExpr => match n.tokens().next() {
+                Some(op) => ExprKind::Prefix {
+                    op,
+                    operand: sub().next(),
+                },
+                None => ExprKind::Missing,
+            },
+            K::BinaryExpr => {
+                let mut it = sub();
+                let lhs = it.next();
+                let rhs = it.next();
+                match n.tokens().next() {
+                    Some(op) => ExprKind::Binary { lhs, op, rhs },
+                    None => ExprKind::Missing,
+                }
+            }
+            K::FieldExpr => {
+                // The name is the node after the `.`; the base may be a name too.
+                let mut after_dot = false;
+                let mut name = None;
+                for c in &n.children {
+                    match c {
+                        crate::tree::SyntaxElement::Token(t) if t.text == "." => after_dot = true,
+                        crate::tree::SyntaxElement::Node(x) if after_dot && x.kind == K::NameRef => {
+                            name = x.tokens().next();
+                            break;
+                        }
+                        _ => {}
+                    }
+                }
+                ExprKind::Field {
+                    base: sub().next(),
+                    name,
+                }
+            }
+            K::CallExpr => ExprKind::Call {
+                callee: sub().next(),
+                args: n
+                    .node(K::ArgList)
+                    .map(|l| l.nodes().filter_map(Arg::cast).collect())
+                    .unwrap_or_default(),
+            },
+            _ => ExprKind::Missing,
+        }
+    }
+}
+
+impl<'a> Arg<'a> {
+    pub fn label(self) -> Option<&'a SyntaxToken> {
+        self.0.node(K::Label).and_then(|l| l.tokens().next())
+    }
+    pub fn value(self) -> Option<Expr<'a>> {
+        self.0.nodes().find_map(Expr::cast)
+    }
+}
+
+/// The value of a string literal token: quotes removed, escapes applied. `{expr}`
+/// interpolation is not in the first slice; braces are kept as written.
+pub fn string_value(token: &SyntaxToken) -> String {
+    let t = token.text.as_str();
+    let inner = t.strip_prefix('"').unwrap_or(t);
+    let inner = inner.strip_suffix('"').unwrap_or(inner);
+    let mut out = String::new();
+    let mut chars = inner.chars();
+    while let Some(c) = chars.next() {
+        if c == '\\' {
+            match chars.next() {
+                Some('n') => out.push('\n'),
+                Some('t') => out.push('\t'),
+                Some(other) => out.push(other),
+                None => {}
+            }
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
