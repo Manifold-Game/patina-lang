@@ -1,0 +1,15 @@
+// The canary's crew carries the grapple: each component's base part and the parts
+// its synced vars and settings make.
+[
+    Patch(target: "canary-station:crew", ops: [
+        Merge(path: ["components"], value: {
+            "patina-grapple:grapple": (),
+            "patina-grapple:grapple--public": (),
+            "patina-grapple:grapple--settings": (),
+            "patina-grapple:cooldown": (),
+            "patina-grapple:cooldown--settings": (),
+            "patina-grapple:spotter": (),
+            "patina-grapple:spotter--public": (),
+        }),
+    ]),
+]
