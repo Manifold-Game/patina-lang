@@ -302,7 +302,7 @@ fn multiplication_faults_without_trapping_itself() {
     assert_eq!(run("r = a * b", MIN, 1), End::Value(MIN));
     assert_eq!(run("r = a * b", -7, 6), End::Value(-42));
     faults("r = a * b", 3_037_000_500, 3_037_000_500, "*");
-    // The two that would make the check's own division trap.
+    // The one whose check would trap if it divided (`MIN div -1`), and its mirror.
     faults("r = a * b", -1, MIN, "*");
     faults("r = a * b", MIN, -1, "*");
     faults("r = a * b", MIN, 2, "*");

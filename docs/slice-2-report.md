@@ -100,8 +100,8 @@ zero: `diagnostics.failing` with the source position, then a trap, so the run is
 and counts a strike. It is the same code in every build and on every host.
 
 - `crates/patina-ir/tests/overflow.rs`: a PIR evaluator with wasm's semantics runs the
-  lowered handler at the int range's edges (both ends for each operator; the two
-  products whose own check would trap, `-1 * MIN` and `MIN * -1`; compound assignment;
+  lowered handler at the int range's edges (both ends for each operator; `-1 * MIN`,
+  whose check would trap if it divided, and its mirror `MIN * -1`; compound assignment;
   negation), checking the fault's reason and line.
 - In the engine (`counter.rs`): `clicks += 9223372036854775807` on a post at 1 is a
   problem `` `+` overflowed `` at that line, and the post stays at 1.
