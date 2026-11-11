@@ -6,9 +6,9 @@ a running game the moment you save. It is built for
 [Manifold](https://github.com/Manifold-Game/manifold) and designed so other engines
 could host it.
 
-> **Status: fifth slice running.** The compiler goes end to end for a click counter,
-> the locked door and its hinge (example 1), the coin and the coin purse (example 2)
-> and the round-based minigame (example 3): source to a component that Manifold loads,
+> **Status: sixth slice running.** The compiler goes end to end for a click counter,
+> the locked door and its hinge (example 1), the coin and the coin purse (example 2),
+> the round-based minigame (example 3) and the predicted frost staff (example 12): source to a component that Manifold loads,
 > reloads live on save with its state kept, keeps the old code on a compile error, and
 > reports a runtime fault at its source line; settings, components that need each
 > other, units, conserved amounts, calls that can fail, events between components,
@@ -16,12 +16,15 @@ could host it.
 > `wait first`, `defer` on a cancel) work in the game; edits that change a component's
 > fields apply live and across a restart (new vars, `was` renames, `upgrade(old)`), a
 > paused call such an edit loses is restarted by `on load`, and an edit the game can't
-> take live is reported at its line; and each example's deliberate mistakes give their
-> designed diagnostics
+> take live is reported at its line; a `predicted on press` handler runs at once on the
+> player's machine and on the server from one source, its `server { }` only on the
+> server, checked for what only the server may do at the line, undone cleanly when the
+> server disagrees (with the line it disagreed at), and reloaded on both machines when
+> it is edited; and each example's deliberate mistakes give their designed diagnostics
 > ([architecture](docs/compiler-architecture.md), slice reports
 > [1](docs/slice-1-report.md), [2](docs/slice-2-report.md),
-> [3](docs/slice-3-report.md), [4](docs/slice-4-report.md) and
-> [5](docs/slice-5-report.md),
+> [3](docs/slice-3-report.md), [4](docs/slice-4-report.md),
+> [5](docs/slice-5-report.md) and [6](docs/slice-6-report.md),
 > [conformance ladder](docs/ladder.md)). Most of the language is still ahead. The draft
 > recogniser (`crates/patina-syntax`) checks the full grammar against the design, and
 > `cargo run -p patina-corpus` writes the [gap report](docs/gap-report.md). [The host API page](docs/host-api.md) says how much of

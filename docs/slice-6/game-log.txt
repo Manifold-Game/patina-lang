@@ -1,0 +1,114 @@
+   0.536 [patina] patina: host bundle from C:/Users/OWNER/Documents/manifold/.worktrees/patina-slice (contract 0.2.0) read in 62 ms
+   0.566 [patina] patina: built patina-frost in 26 ms (21 KiB; parsed 3, checked 4 reused 0, lowered 4 reused 0) -> C:/t/s6run\patina-frost\patina_frost.component.wasm
+   0.566 [patina] patina: watching C:/t/s6run\patina-frost (Ctrl+C to stop)
+   3.916 [1794395857.880s WARN manifold_modloader::dev_mods] dev mod 'patina-frost' 0.1.0 loaded from MANIFOLD_DEV_MODS entry C:/t/s6run\patina-frost
+   4.064 [1794395858.028s INFO manifold_wasm_host::mod_instance] mod `canary-station`: code ready in 101 ms
+   4.078 [1794395858.042s INFO manifold_wasm_host::mod_instance] mod `patina-frost`: code ready in 5 ms
+   4.176 [1794395858.140s INFO manifold_wasm_host::mod_instance] mod `test-world`: code ready in 75 ms
+   4.334 [1794395858.298s WARN manifold_client_state::ui_client] theme watcher unavailable: Input watch path is neither a file nor a directory. (hot-reload disabled)
+   4.334 [1794395858.299s INFO manifold_client_state::ui_client] ui_client: preloaded UiKey { namespace: NamespaceId(0), key: KeyId(0) } from manifold-debug-ui-harness/assets/debug_ui_target.ui.ron
+   4.435 [1794395858.400s INFO manifold_host::mouse_script] mouse-script: armed 1 step(s): [Move { start: 1.5s, duration: 400ms, dx: 0.0, dy: 900.0 }]
+   4.442 [1794395858.407s INFO manifold_host::host_state] ui-hot-reload: watching mods dir C:/t/s6run\home\default-game\mods
+   5.764 [1794395859.728s WARN manifold_host::net_shim] DEV net shim: injecting 150 ms each way on the singleplayer client connection (MANIFOLD_NET_DELAY_MS/MANIFOLD_NET_JITTER_MS/MANIFOLD_NET_LOSS_PCT/MANIFOLD_NET_BURST/MANIFOLD_NET_DUP_PCT)
+   5.770 [1794395859.734s INFO manifold_wasm_host::mod_instance] mod `canary-station`: code ready in 3 ms
+   5.772 [1794395859.736s INFO manifold_wasm_host::mod_instance] mod `patina-frost`: code ready in 0 ms
+   5.776 [1794395859.740s INFO manifold_wasm_host::mod_instance] mod `test-world`: code ready in 2 ms
+   5.848 [1794395859.813s INFO manifold_wasm_host::mod_instance] mod `canary-station`: code ready in 3 ms
+   5.851 [1794395859.815s INFO manifold_wasm_host::mod_instance] mod `patina-frost`: code ready in 0 ms
+   5.855 [1794395859.819s INFO manifold_wasm_host::mod_instance] mod `test-world`: code ready in 2 ms
+   5.864 [1794395859.829s INFO manifold_server::code_watch] code watch: 1 dev mod(s) reload their code when saved
+   6.881 [1794395860.845s INFO manifold_wasm_host::mod_instance] mod `canary-station`: code ready in 2 ms
+   6.883 [1794395860.847s INFO manifold_wasm_host::mod_instance] mod `patina-frost`: code ready in 0 ms
+   6.887 [1794395860.851s INFO manifold_wasm_host::mod_instance] mod `test-world`: code ready in 2 ms
+   6.893 [1794395860.857s INFO manifold_host::host_state] startup console command: time set 10:00
+   6.893 [1794395860.857s INFO manifold_host::host_state] startup console command: time scale 0
+   6.893 [1794395860.857s INFO manifold_host::host_state] startup console command: scripts watch on
+   6.893 MANIFOLD_STARTUP=ready
+   7.286 [1794395861.251s INFO manifold_host::run_frame] [console] Time set to 0.4167 days
+   7.286 [1794395861.251s INFO manifold_host::run_frame] [console] Time scale set to 0
+   7.286 [1794395861.251s INFO manifold_host::run_frame] [console] Watching every mod's scripts
+   8.849 [1794395862.813s INFO manifold_host::host_state] mouse-script: done
+   9.895 [1794395863.859s INFO manifold_host::host_state] startup console command (delayed): entity get @s patina-frost:frost_staff--public
+  10.241 [1794395864.205s INFO manifold_host::run_frame] [console] patina-frost:frost_staff--public { casts=0, frozen=false }
+  10.895 [1794395864.859s INFO manifold_host::host_state] startup console command (delayed): entity get @s patina-frost:frost_staff--public
+  11.266 [1794395865.230s INFO manifold_host::run_frame] [console] patina-frost:frost_staff--public { casts=0, frozen=false }
+  11.895 [1794395865.859s INFO manifold_host::host_state] startup console command (delayed): entity get @s patina-frost:frost_staff--public
+  12.245 [1794395866.210s INFO manifold_host::run_frame] [console] patina-frost:frost_staff--public { casts=0, frozen=false }
+  12.898 [1794395866.862s INFO manifold_host::host_state] startup console command (delayed): entity get @s patina-frost:frost_staff--public
+  13.249 [1794395867.214s INFO manifold_host::run_frame] [console] patina-frost:frost_staff--public { casts=1, frozen=false }
+  13.895 [1794395867.859s INFO manifold_host::host_state] startup console command (delayed): entity get @s patina-frost:frost_staff--public
+  14.241 [1794395868.205s INFO manifold_host::run_frame] [console] patina-frost:frost_staff--public { casts=1, frozen=false }
+  14.895 [1794395868.859s INFO manifold_host::host_state] startup console command (delayed): entity get @s patina-frost:frost_staff--public
+  15.245 [1794395869.209s INFO manifold_host::run_frame] [console] patina-frost:frost_staff--public { casts=1, frozen=false }
+  15.897 [1794395869.862s INFO manifold_host::host_state] startup console command (delayed): entity get @s patina-frost:frost_staff--public
+  16.232 [1794395870.197s INFO manifold_host::run_frame] [console] patina-frost:frost_staff--public { casts=1, frozen=false }
+  16.895 [1794395870.859s INFO manifold_host::host_state] startup console command (delayed): entity get @s patina-frost:frost_staff--public
+  17.262 [1794395871.226s INFO manifold_host::run_frame] [console] patina-frost:frost_staff--public { casts=2, frozen=false }
+  17.894 [1794395871.859s INFO manifold_host::host_state] startup console command (delayed): entity get @s patina-frost:frost_staff--public
+  18.237 [1794395872.201s INFO manifold_host::run_frame] [console] patina-frost:frost_staff--public { casts=2, frozen=false }
+  18.895 [1794395872.859s INFO manifold_host::host_state] startup console command (delayed): entity get @s patina-frost:frost_staff--public
+  19.241 [1794395873.205s INFO manifold_host::run_frame] [console] patina-frost:frost_staff--public { casts=2, frozen=false }
+  19.894 [1794395873.859s INFO manifold_host::host_state] startup console command (delayed): entity set @s patina-frost:frost_staff--public.frozen true
+  19.894 [1794395873.859s INFO manifold_host::host_state] startup console command (delayed): entity get @s patina-frost:frost_staff--public
+  20.253 [1794395874.217s INFO manifold_host::run_frame] [console] patina-frost:frost_staff--public.frozen = true
+  20.253 [1794395874.217s INFO manifold_host::run_frame] [console] patina-frost:frost_staff--public { casts=2, frozen=true }
+  20.896 [1794395874.861s INFO manifold_host::host_state] startup console command (delayed): entity get @s patina-frost:frost_staff--public
+  21.249 [1794395875.213s INFO manifold_host::run_frame] [console] patina-frost:frost_staff--public { casts=2, frozen=true }
+  21.895 [1794395875.859s INFO manifold_host::host_state] startup console line (client): /scripts problems
+  21.895 [1794395875.859s INFO manifold_host::host_state] startup console command (delayed): entity get @s patina-frost:frost_staff--public
+  22.261 [1794395876.226s INFO manifold_host::run_frame] [console] patina-frost:frost_staff--public { casts=2, frozen=true }
+  22.261 [1794395876.226s INFO manifold_host::run_frame] [console] No script problems
+  22.895 [1794395876.859s INFO manifold_host::host_state] startup console command (delayed): entity get @s patina-frost:frost_staff--public
+  23.245 [1794395877.209s INFO manifold_host::run_frame] [console] patina-frost:frost_staff--public { casts=2, frozen=true }
+  23.895 [1794395877.859s INFO manifold_host::host_state] startup console command (delayed): entity set @s patina-frost:frost_staff--public.frozen false
+  23.895 [1794395877.859s INFO manifold_host::host_state] startup console command (delayed): entity get @s patina-frost:frost_staff--public
+  24.245 [1794395878.209s INFO manifold_host::run_frame] [console] patina-frost:frost_staff--public.frozen = false
+  24.245 [1794395878.209s INFO manifold_host::run_frame] [console] patina-frost:frost_staff--public { casts=2, frozen=false }
+  24.895 [1794395878.859s INFO manifold_host::host_state] startup console command (delayed): entity get @s patina-frost:frost_staff--public
+  25.245 [1794395879.209s INFO manifold_host::run_frame] [console] patina-frost:frost_staff--public { casts=2, frozen=false }
+  25.895 [1794395879.859s INFO manifold_host::host_state] startup console command (delayed): entity get @s patina-frost:frost_staff--public
+  26.245 [1794395880.209s INFO manifold_host::run_frame] [console] patina-frost:frost_staff--public { casts=2, frozen=false }
+  26.895 [1794395880.859s INFO manifold_host::host_state] startup console command (delayed): entity get @s patina-frost:frost_staff--public
+  26.918 ## SAVED: a cast counts two
+  26.970 [patina] patina: built patina-frost in 25 ms (21 KiB; parsed 1, checked 1 reused 3, lowered 1 reused 3) -> C:/t/s6run\patina-frost\patina_frost.component.wasm
+  27.049 [1794395881.013s INFO manifold_wasm_host::mod_instance] mod `patina-frost`: code ready in 5 ms
+  27.050 [1794395881.014s INFO manifold_host_core::code_reload] mods: reloaded `patina-frost` (generation 1)
+  27.050 [1794395881.015s INFO manifold_host_core::code_reload] code watch: reloaded `patina-frost` (generation 1)
+  27.207 [1794395881.171s INFO manifold_host::run_frame] [console] Code ⁨reloaded `patina-frost` (generation 1)⁩
+  27.207 [1794395881.172s INFO manifold_client_state::net_apply] mods: `patina-frost` reloaded its code (generation 1)
+  27.219 [1794395881.183s INFO manifold_wasm_host::mod_instance] mod `patina-frost`: code ready in 0 ms
+  27.220 [1794395881.184s INFO manifold_host::run_frame] mods: reloaded `patina-frost`'s client code
+  27.222 [1794395881.186s INFO manifold_host::run_frame] [console] patina-frost:frost_staff--public { casts=2, frozen=false }
+  27.895 [1794395881.859s INFO manifold_host::host_state] startup console command (delayed): entity get @s patina-frost:frost_staff--public
+  28.249 [1794395882.213s INFO manifold_host::run_frame] [console] patina-frost:frost_staff--public { casts=2, frozen=false }
+  28.895 [1794395882.859s INFO manifold_host::host_state] startup console command (delayed): entity get @s patina-frost:frost_staff--public
+  29.248 [1794395883.213s INFO manifold_host::run_frame] [console] patina-frost:frost_staff--public { casts=2, frozen=false }
+  29.895 [1794395883.859s INFO manifold_host::host_state] startup console command (delayed): entity get @s patina-frost:frost_staff--public
+  30.248 [1794395884.213s INFO manifold_host::run_frame] [console] patina-frost:frost_staff--public { casts=2, frozen=false }
+  30.894 [1794395884.859s INFO manifold_host::host_state] startup console command (delayed): entity get @s patina-frost:frost_staff--public
+  31.248 [1794395885.213s INFO manifold_host::run_frame] [console] patina-frost:frost_staff--public { casts=2, frozen=false }
+  31.894 [1794395885.859s INFO manifold_host::host_state] startup console command (delayed): entity get @s patina-frost:frost_staff--public
+  32.248 [1794395886.213s INFO manifold_host::run_frame] [console] patina-frost:frost_staff--public { casts=2, frozen=false }
+  32.894 [1794395886.859s INFO manifold_host::host_state] startup console command (delayed): entity get @s patina-frost:frost_staff--public
+  33.248 [1794395887.213s INFO manifold_host::run_frame] [console] patina-frost:frost_staff--public { casts=2, frozen=false }
+  33.894 [1794395887.859s INFO manifold_host::host_state] startup console command (delayed): entity get @s patina-frost:frost_staff--public
+  34.248 [1794395888.213s INFO manifold_host::run_frame] [console] patina-frost:frost_staff--public { casts=2, frozen=false }
+  34.273 [1794395888.238s INFO manifold_host::run_frame] [console] patina-frost [client]: predicted patina-frost: FrostStaff.on press(@patina-frost:cast) (input 542 #0) failed at scripts/frost_staff.pta:26:9: the prediction differed from the server's run at effect 0: scripts/frost_staff.pta:26:9 (a synced write (field 0) only on this machine)
+  34.894 [1794395888.859s INFO manifold_host::host_state] startup console command (delayed): entity get @s patina-frost:frost_staff--public
+  35.244 [1794395889.209s INFO manifold_host::run_frame] [console] patina-frost:frost_staff--public { casts=4, frozen=false }
+  35.894 [1794395889.858s INFO manifold_host::host_state] startup console command (delayed): entity get @s patina-frost:frost_staff--public
+  36.248 [1794395890.212s INFO manifold_host::run_frame] [console] patina-frost:frost_staff--public { casts=4, frozen=false }
+  36.894 [1794395890.858s INFO manifold_host::host_state] startup console line (client): /scripts problems
+  36.894 [1794395890.858s INFO manifold_host::host_state] startup console command (delayed): entity get @s patina-frost:frost_staff--public
+  37.244 [1794395891.208s INFO manifold_host::run_frame] [console] patina-frost:frost_staff--public { casts=4, frozen=false }
+  37.244 [1794395891.208s INFO manifold_host::run_frame] [console] No script problems
+  37.894 [1794395891.859s INFO manifold_host::host_state] startup console command (delayed): entity get @s patina-frost:frost_staff--public
+  38.248 [1794395892.212s INFO manifold_host::run_frame] [console] patina-frost:frost_staff--public { casts=4, frozen=false }
+  38.894 [1794395892.858s INFO manifold_host::host_state] startup console command (delayed): scripts cost --labels
+  38.894 [1794395892.858s INFO manifold_host::host_state] startup console command (delayed): entity get @s patina-frost:frost_staff--public
+  39.248 [1794395893.212s INFO manifold_host::run_frame] [console] entries over the last 600 ticks: calls, fuel mean/p95/max per tick, self fuel, wall µs, budget ‰
+  39.248 [1794395893.212s INFO manifold_host::run_frame] [console]   (no runs)
+  39.248 [1794395893.212s INFO manifold_host::run_frame] [console] patina-frost:frost_staff--public { casts=4, frozen=false }
+  39.894 [1794395893.858s INFO manifold_host::host_state] startup console command (delayed): entity get @s patina-frost:frost_staff--public
+  40.248 [1794395894.212s INFO manifold_host::run_frame] [console] patina-frost:frost_staff--public { casts=4, frozen=false }
+  42.937 ## STOP

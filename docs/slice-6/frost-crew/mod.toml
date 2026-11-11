@@ -1,0 +1,12 @@
+# Rung 6's in-game run (docs/slice-6/run.py): gives the engine's test game's crew
+# (canary-station) the Patina frost staff, the Cooldown it needs and Effects, as an
+# experience's Studio › Experience › Player components would list them.
+[package]
+id = "frost-crew"
+name = "frost-crew"
+display_name = "Patina frost staff on the crew"
+version = "0.1.0"
+sdk = "0.2"
+side = "both"
+kind = "data-pack"
+data_format = 1

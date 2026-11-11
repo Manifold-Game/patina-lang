@@ -1,0 +1,15 @@
+// The canary's crew carries the frost staff: each component's base part and the
+// parts its synced vars and settings make.
+[
+    Patch(target: "canary-station:crew", ops: [
+        Merge(path: ["components"], value: {
+            "patina-frost:frost_staff": (),
+            "patina-frost:frost_staff--public": (),
+            "patina-frost:frost_staff--settings": (),
+            "patina-frost:cooldown": (),
+            "patina-frost:cooldown--settings": (),
+            "patina-frost:effects": (),
+            "patina-frost:effects--public": (),
+        }),
+    ]),
+]
