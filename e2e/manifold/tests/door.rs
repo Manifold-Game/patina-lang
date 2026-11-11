@@ -3,8 +3,8 @@
 //! assets from `tests/mods/test-patina`), in a development session.
 //!
 //! 1. It compiles and loads; a player carrying the brass key uses the door and the
-//!    hinge opens it (its `open` var), plays the creak at the door, and submits the
-//!    turn of the door's `hinge` part; a second use closes it.
+//!    hinge opens it (its `open` var), turns the door model's `hinge` part and plays
+//!    the creak at the door; a second use closes it.
 //! 2. A live edit of a setting (the door's key, as the inspector or `/entity set`
 //!    writes it) keeps the hinge's state, and the code reads the new value at once:
 //!    the player's key no longer fits.
@@ -145,6 +145,9 @@ impl Session {
             }
         }
         db.set_assets(assets);
+        db.set_uses(patina_manifold::package::uses_of_mod_toml(
+            &std::fs::read_to_string(dir.join("mod.toml")).unwrap(),
+        ));
         Session {
             dir,
             db,
@@ -260,6 +263,21 @@ fn part_bytes(server: &mut Server, entity: u64, key: &'static str) -> Vec<u8> {
                 .get_bytes(patina_manifold::decls::type_id(key))
                 .unwrap_or_else(|| panic!("{key}"))
                 .to_vec()
+        })
+        .unwrap()
+}
+
+/// The door's part poses, as their debug text (empty when it has none).
+fn part_poses(server: &mut Server, door: u64) -> String {
+    server
+        .with_world(move |world| {
+            world
+                .hecs_ref()
+                .get::<&manifold_ecs::Tracked<manifold_anim::part_pose::PartPoses>>(
+                    Entity::from_bits(door).unwrap().0,
+                )
+                .map(|p| format!("{:?}", p.get()))
+                .unwrap_or_default()
         })
         .unwrap()
 }
@@ -394,7 +412,7 @@ fn the_locked_door_end_to_end() {
         .boot()
         .expect("the mod boots");
     let mut server = booted
-        .serve_with(ServeOptions::default().development())
+        .serve_with(ServeOptions::default().development().with_model_catalog())
         .expect("a development session");
     let mut ada = server.join("ada").expect("ada joins");
     let mut found = None;
@@ -429,6 +447,12 @@ fn the_locked_door_end_to_end() {
     let creaks = |c: &manifold_mod_test::Client| {
         c.sound_events().iter().filter(|s| s.event == creak).count()
     };
+    // The hinge turned the door's `hinge` part: a part pose on every machine.
+    assert!(
+        part_poses(&mut server, door).contains("Rotate"),
+        "the hinge part turns: {}",
+        part_poses(&mut server, door)
+    );
     assert_eq!(
         creaks(&ada),
         1,

@@ -270,3 +270,52 @@ mod tests {
         assert_eq!(back, l);
     }
 }
+
+/// `[permissions] uses` from a `mod.toml`'s text: the platform nodes the mod's own
+/// operations use, which its declarations carry.
+pub fn uses_of_mod_toml(text: &str) -> Vec<String> {
+    let mut section = String::new();
+    let mut out = Vec::new();
+    let mut open = false;
+    for line in text.lines() {
+        let line = line.split('#').next().unwrap_or("").trim();
+        if !open && line.starts_with('[') && !line.starts_with("[\"") {
+            section = line.trim_matches(['[', ']']).trim().to_string();
+            continue;
+        }
+        let list = if open {
+            Some(line)
+        } else if section == "permissions" {
+            line.strip_prefix("uses")
+                .map(str::trim_start)
+                .and_then(|l| l.strip_prefix('='))
+                .map(str::trim)
+        } else {
+            None
+        };
+        let Some(list) = list else { continue };
+        open = !list.contains(']');
+        for item in list.trim_matches(['[', ']']).split(',') {
+            let item = item.trim().trim_matches('"');
+            if !item.is_empty() {
+                out.push(item.to_string());
+            }
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod uses_tests {
+    #[test]
+    fn uses_are_read_from_permissions() {
+        let toml = "[package]\nid = \"m\"\n\n# what it does\n[permissions]\nuses = [\"gameplay.presentation\", \"entity.others\"]\n\n[runtime]\nmemory = \"scratch\"\n";
+        assert_eq!(
+            super::uses_of_mod_toml(toml),
+            vec!["gameplay.presentation", "entity.others"]
+        );
+        let multi = "[permissions]\nuses = [\n    \"a.b\",\n    \"c.d\",\n]\n";
+        assert_eq!(super::uses_of_mod_toml(multi), vec!["a.b", "c.d"]);
+        assert!(super::uses_of_mod_toml("[package]\nid = \"m\"\n").is_empty());
+    }
+}

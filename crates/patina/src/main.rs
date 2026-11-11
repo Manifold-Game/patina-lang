@@ -244,6 +244,9 @@ fn run() -> Result<i32, String> {
         started.elapsed().as_millis()
     );
     let mut db = Db::new(backend);
+    if let Ok(text) = std::fs::read_to_string(m.dir.join("mod.toml")) {
+        db.set_uses(patina_manifold::package::uses_of_mod_toml(&text));
+    }
     let mut asset_dirs = vec![m.dir.clone()];
     asset_dirs.extend(with);
     db.set_assets(assets(&asset_dirs));

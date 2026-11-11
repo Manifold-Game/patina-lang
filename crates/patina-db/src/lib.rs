@@ -25,7 +25,7 @@ use patina_ir::{SourceFile, frame};
 use patina_manifold::{Backend, BodyRef, LinkInput, Linked, package::ShapeLedger, screens};
 use patina_sema::{
     Assets, BodySyntax, CheckCx, ComponentSig, Diagnostic, FileItems, HostPrelude, ItemCx,
-    TypedBody, check_body, file_items, ty::Names as _,
+    TypedBody, check_body, file_items,
 };
 use patina_syntax::{LineIndex, Parse, ast, parse_file};
 
@@ -117,6 +117,8 @@ pub struct Db {
     prelude: HostPrelude,
     /// The assets the mod can name (its own and its dependencies').
     assets: Assets,
+    /// The platform nodes the mod's own operations use (`[permissions] uses`).
+    uses: Vec<String>,
     /// Scripts by path relative to the mod root (`scripts/counter.pta`).
     files: BTreeMap<String, String>,
     /// Screen and HUD files by path (`assets/ui/hud/counter.ui.ron`).
@@ -132,6 +134,7 @@ impl Db {
         Db {
             prelude: backend.prelude(),
             assets: Assets::default(),
+            uses: Vec::new(),
             backend,
             files: BTreeMap::new(),
             screens: BTreeMap::new(),
@@ -153,6 +156,12 @@ impl Db {
             self.items.clear();
             self.checks.clear();
         }
+    }
+
+    /// The platform nodes the mod's own operations use (`mod.toml`'s `[permissions]
+    /// uses`), declared with the mod.
+    pub fn set_uses(&mut self, uses: Vec<String>) {
+        self.uses = uses;
     }
 
     pub fn set_screen(&mut self, path: &str, text: String) {
@@ -411,6 +420,7 @@ impl Db {
                 .map(|(c, h, l)| (*c, *h, l.as_ref()))
                 .collect(),
             persist: &persist,
+            uses: &self.uses,
         };
         match self.backend.link(&input) {
             Ok(linked) => Build {

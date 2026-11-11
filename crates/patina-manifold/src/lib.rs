@@ -61,6 +61,9 @@ pub struct LinkInput<'a> {
     pub bodies: Vec<(usize, BodyRef, &'a Lowered)>,
     /// A part's persist version, by its local id.
     pub persist: &'a dyn Fn(&str) -> u16,
+    /// The platform nodes the mod's own operations use (`mod.toml`'s `[permissions]
+    /// uses`): the host scopes a mod's `mod-self` operations by these.
+    pub uses: &'a [String],
 }
 
 /// A linked module: the component and what goes with it.
@@ -242,6 +245,7 @@ impl Backend {
                 systems: &systems,
                 handlers: &handlers,
                 persist: input.persist,
+                uses: input.uses,
             },
         )?;
         let names: Vec<&str> = system_fns.iter().map(String::as_str).collect();

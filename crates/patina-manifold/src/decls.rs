@@ -219,6 +219,8 @@ pub struct DeclInput<'a> {
     pub handlers: &'a [HandlerDecl],
     /// Each part's persist version, by part local id.
     pub persist: &'a dyn Fn(&str) -> u16,
+    /// `[permissions] uses`.
+    pub uses: &'a [String],
 }
 
 /// The mod's `ModDeclarations`, encoded at the host's envelope version.
@@ -364,6 +366,13 @@ pub fn encode(bundle: &HostBundle, input: &DeclInput<'_>) -> Result<Vec<u8>, Str
         ("shared", Value::list([manifest(vec![])])),
         ("server", Value::list([manifest(systems)])),
         ("client", Value::list([manifest(vec![])])),
+        (
+            "permissions",
+            Value::record([(
+                "uses",
+                Value::list(input.uses.iter().map(|u| Value::str(u.clone()))),
+            )]),
+        ),
         (
             "runtime",
             Value::some(Value::record([("memory", Value::unit("Scratch"))])),
