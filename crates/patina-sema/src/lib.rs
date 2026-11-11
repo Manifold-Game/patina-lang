@@ -5,6 +5,7 @@
 pub mod check;
 pub mod diag;
 pub mod items;
+pub mod predict;
 pub mod prelude;
 pub mod thir;
 pub mod ty;

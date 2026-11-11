@@ -1,0 +1,35 @@
+// The frost staff of examples/scripts/12-frost-staff/frost_staff_predicted.pta,
+// cast with a key: the sound and the recharge show at once on your screen; the
+// effects, which touch other entities, are the server's.
+//
+// Three changes from the example, for the test game: the cast is this mod's
+// action; the trace hits `.anything`, because the test game has no character an
+// entity trace reaches on both machines (the engine traces rigged hit regions on
+// the server and avatars and rendered models on the player's machine); and two
+// synced vars, the casts it counts and whether the server has frozen it solid, so
+// a prediction, a refusal the player's machine couldn't know of yet, and its
+// undoing show on the HUD.
+
+component FrostStaff {
+    needs cooldown: Cooldown              // per: player
+    sync var casts = 0
+    sync var frozen = false               // set by the server: the staff won't cast
+    let range = 20m
+    let slow = @base:effect/slowness
+    let haste = @base:effect/swiftness
+
+    predicted on press(@patina-frost:cast) {
+        if !cooldown.ready_for(holder) { return }
+        if frozen { return }
+        let hit = holder.aim.trace(within: range, hits: .anything) ?? return
+        cooldown.start_for(holder)
+        casts += 1
+        play_cue(@base:frost_cast, at: hit.point)
+        server {
+            if let target: Entity with Effects = hit.entity {
+                target.Effects.apply(slow, for: 5s)
+                holder.Effects.apply(haste, for: 3s)
+            }
+        }
+    }
+}

@@ -73,6 +73,15 @@ pub struct Assets {
 }
 
 impl Assets {
+    /// Whether every player's body carries the mod's component `component`
+    /// (`player_component` entries, from the archetype players join as) [C2].
+    pub fn players_carry(&self, component: &str) -> bool {
+        let snake = crate::predict::snake(component);
+        self.keys.iter().any(|(key, kind)| {
+            kind == "player_component" && key.split_once(':').is_some_and(|(_, c)| c == snake)
+        })
+    }
+
     /// Read a catalog: one `kind key` per line, `#` comments.
     pub fn parse(text: &str) -> Assets {
         let mut keys = BTreeMap::new();
@@ -187,9 +196,22 @@ pub struct HandlerSig {
     pub qualified: String,
     /// The handler's place among its component's members (for the body query).
     pub member_index: usize,
+    /// `predicted on …`: it also runs on the presser's machine, at once; the
+    /// `predicted` keyword's range [P2].
+    pub predicted: Option<TextRange>,
+    /// The input action it hears (`on press(@game:cast)`), by key [P1].
+    pub action: Option<String>,
 }
 
 impl HandlerSig {
+    /// How the engine and diagnostics name it: `FrostStaff.on press(@game:cast)`.
+    pub fn display_name(&self, component: &str) -> String {
+        match &self.action {
+            Some(a) => format!("{component}.on {}(@{a})", self.event),
+            None => format!("{component}.on {}", self.event),
+        }
+    }
+
     /// The handler's filter: the narrower type its first parameter names.
     pub fn filter(&self) -> Option<Ty> {
         self.params.first().and_then(|p| p.filter)
@@ -219,6 +241,9 @@ pub struct FnSig {
     /// The functions of the mod it calls, as written: `count_down` (its own
     /// component's) or `hinge.toggle` (a needed one's), for [`mark_waits`].
     pub calls: Vec<(Option<String>, String)>,
+    /// The body of handler `i` of the component, when that handler's code may wait:
+    /// the handler starts this function, which runs as a task [M2].
+    pub of_handler: Option<usize>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -312,7 +337,7 @@ impl FileItems {
             }
             for hd in &c.handlers {
                 put(&hd.qualified);
-                put(&format!("{:?}", hd.script));
+                put(&format!("{:?} {}", hd.script, hd.predicted.is_some()));
                 for p in &hd.params {
                     put(&p.name);
                     put(&format!("{:?}{:?}{:?}", p.ty, p.filter, p.with));
@@ -581,11 +606,11 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
                 }
                 Member::Handler(h) => {
                     if let Some(hs) = handler_sig(&sig, h, member_index, cx, &mut out.diagnostics) {
-                        if let Some(first) = sig
-                            .handlers
-                            .iter()
-                            .find(|x| x.event == hs.event && x.filter() == hs.filter())
-                        {
+                        if let Some(first) = sig.handlers.iter().find(|x| {
+                            x.event == hs.event
+                                && x.filter() == hs.filter()
+                                && x.action == hs.action
+                        }) {
                             out.diagnostics.push(
                                 Diagnostic::error(
                                     "P0403",
@@ -596,6 +621,31 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
                                 .help("put both in one handler; the most specific handler runs, so a second one for the same filter would never run"),
                             );
                             continue;
+                        }
+                        // A handler whose code waits runs as a task its event starts:
+                        // its body is a function of its own, which waits like any
+                        // other [M2; decided under the owner's delegation, 2026-11-11].
+                        if hs.predicted.is_none()
+                            && let Some(body) = h.body()
+                        {
+                            let (waits_itself, calls) = body_calls(body.syntax());
+                            if waits_itself || !calls.is_empty() {
+                                sig.fns.push(FnSig {
+                                    name: format!("{}#wait", hs.event),
+                                    name_range: hs.event_range,
+                                    public: false,
+                                    params: hs.params.clone(),
+                                    ret: Ty::Unit,
+                                    fails: None,
+                                    mints: None,
+                                    qualified: format!("{}#wait", hs.qualified),
+                                    member_index,
+                                    waits: waits_itself,
+                                    waits_itself,
+                                    calls,
+                                    of_handler: Some(sig.handlers.len()),
+                                });
+                            }
                         }
                         sig.handlers.push(hs);
                     }
@@ -910,6 +960,7 @@ fn var_type_ok(ty: Ty) -> bool {
         | Ty::Float
         | Ty::Angle
         | Ty::Time
+        | Ty::Distance
         | Ty::Task => true,
         Ty::Opt(t) => matches!(t, Ty::Task | Ty::Enum(_)),
         _ => false,
@@ -1002,7 +1053,7 @@ fn default_of(ty: Ty) -> Const {
         Ty::Opt(_) => Const::None,
         Ty::Bool => Const::Bool(false),
         Ty::Str | Ty::Text => Const::Str(String::new()),
-        Ty::Float | Ty::Angle | Ty::Time => Const::float(0.0),
+        Ty::Float | Ty::Angle | Ty::Time | Ty::Distance => Const::float(0.0),
         _ => Const::Int(0),
     }
 }
@@ -1301,6 +1352,9 @@ pub fn quantity(text: &str) -> Option<(f64, Ty)> {
         "min" => (n * 60.0, Ty::Time),
         "h" => (n * 3600.0, Ty::Time),
         "d" => (n * 86400.0, Ty::Time),
+        "m" => (n, Ty::Distance),
+        "cm" => (n / 100.0, Ty::Distance),
+        "km" => (n * 1000.0, Ty::Distance),
         _ => return None,
     })
 }
@@ -1500,6 +1554,7 @@ fn fn_sig(
         waits: waits_itself,
         waits_itself,
         calls,
+        of_handler: None,
     })
 }
 
@@ -1539,6 +1594,9 @@ fn handler_sig(
                 format!("`{event_name}` gives no values in this compiler yet"),
             ));
         }
+        if let Some(p) = h.predicted() {
+            diags.push(predicted_on_wrong_event(p.range, &event_name));
+        }
         return Some(HandlerSig {
             event: event_name.clone(),
             event_id: BindingId(0),
@@ -1547,6 +1605,8 @@ fn handler_sig(
             params: Vec::new(),
             qualified: format!("{component}.{event_name}"),
             member_index,
+            predicted: None,
+            action: None,
         });
     }
     let Some(event) = prelude.event(&event_name) else {
@@ -1565,7 +1625,74 @@ fn handler_sig(
         return None;
     };
     let mut params = Vec::new();
-    for (i, p) in h.params().enumerate() {
+    // The values written among the parameters (`on press(@game:cast)`): an input
+    // action the handler hears [P1].
+    let mut action: Option<String> = None;
+    let mut action_slots = 0usize;
+    let written: Vec<&SyntaxNode> = h
+        .syntax()
+        .node(SyntaxKind::ParamList)
+        .map(|l| {
+            l.nodes()
+                .filter(|n| matches!(n.kind, SyntaxKind::Param | SyntaxKind::Arg))
+                .collect()
+        })
+        .unwrap_or_default();
+    let action_ty = prelude.asset_type("action");
+    for (i, node) in written.iter().enumerate() {
+        let Some(arg) = ast::Arg::cast(node) else {
+            continue;
+        };
+        action_slots += 1;
+        let wants_action = event.params.get(i).map(|p| p.ty) == action_ty && action_ty.is_some();
+        let tok = arg.value().and_then(|v| match v.kind() {
+            ExprKind::Literal(t) if t.kind == SyntaxKind::Asset => Some(t),
+            _ => None,
+        });
+        match (wants_action, tok) {
+            (true, Some(t)) => {
+                if let Some((Const::Asset(key), ty)) = asset(t, cx, diags) {
+                    if Some(ty) == action_ty {
+                        action = Some(key);
+                    } else {
+                        diags.push(Diagnostic::error(
+                            "P0507",
+                            t.range,
+                            format!(
+                                "`{}` isn't an input action, so `{event_name}` can't hear it",
+                                t.text
+                            ),
+                        ));
+                    }
+                }
+            }
+            _ => diags.push(Diagnostic::error(
+                "P0508",
+                arg.range(),
+                format!("`{event_name}` takes a name for each value it gives here, not a value"),
+            )),
+        }
+    }
+    if event.params.first().map(|p| p.ty) == action_ty
+        && action_ty.is_some()
+        && action.is_none()
+        && action_slots == 0
+    {
+        diags.push(Diagnostic::error(
+            "P0509",
+            range,
+            format!(
+                "`{event_name}` needs the input action it hears: `on {event_name}(@game:cast)`"
+            ),
+        ));
+    }
+    let mut named = 0usize;
+    for (i, node) in written.iter().enumerate() {
+        let Some(p) = ast::Param::cast(node) else {
+            continue;
+        };
+        named += 1;
+        let _ = named;
         let Some(pname) = p.name() else { continue };
         let Some(ep) = event.params.get(i) else {
             diags.push(Diagnostic::error(
@@ -1623,15 +1750,53 @@ fn handler_sig(
             with_at,
         });
     }
+    let predicted = h.predicted().map(|t| t.range);
+    if let Some(p) = predicted
+        && !matches!(event_name.as_str(), "press" | "release")
+    {
+        diags.push(predicted_on_wrong_event(p, &event_name));
+    }
+    if predicted.is_none() && action.is_some() {
+        diags.push(
+            Diagnostic::error(
+                "P0839",
+                h.keyword().map_or(range, |k| k.range),
+                format!("this compiler runs `on {event_name}` only as a predicted handler"),
+            )
+            .help("presses reach scripts through `predicted on`: it runs on the player's machine at once and on the server")
+            .fix(
+                "Add predicted",
+                TextRange::empty(h.keyword().map_or(range.start, |k| k.range.start)),
+                "predicted ".to_string(),
+            ),
+        );
+    }
+    let qualified = match &action {
+        Some(a) => format!("{component}.{event_name}@{a}"),
+        None => format!("{component}.{event_name}"),
+    };
     Some(HandlerSig {
         event: event_name.clone(),
         event_id: event.id,
         script: None,
         event_range: range,
         params,
-        qualified: format!("{component}.{event_name}"),
+        qualified,
         member_index,
+        predicted,
+        action,
     })
+}
+
+/// `predicted` on an event the player's machine can't predict [P2].
+fn predicted_on_wrong_event(at: TextRange, event: &str) -> Diagnostic {
+    Diagnostic::error(
+        "P0830",
+        at,
+        format!("`{event}` can't be predicted: only `on press` and `on release` run on the player's machine"),
+    )
+    .help("other events, `use` among them, run on the server; remove `predicted`")
+    .fix("Remove predicted", TextRange::new(at.start, at.end + 1), String::new())
 }
 
 /// The candidate nearest `word` by edit distance, if it is near enough to be a typo.

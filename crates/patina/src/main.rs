@@ -128,6 +128,7 @@ fn assets(dirs: &[PathBuf]) -> patina_sema::Assets {
             patina_manifold::assets::add_listed(&mut assets, &text);
         }
     }
+    patina_manifold::assets::finish(&mut assets);
     assets
 }
 

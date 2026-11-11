@@ -542,11 +542,16 @@ impl Glue<'_> {
             args,
             results: vec![],
         });
+        // A host that can't answer here (a player's machine, which has no
+        // entity queries, or a predicted call, which declares no entity access)
+        // gives no key: the setting keeps its declared default (a gap: a tuned
+        // asset setting reads as its default in predicted code). A key the host
+        // doesn't have fails the run.
         let failed = b.load(MemTy::U8, l(rp), 0);
+        b.if_(l(failed), |b| b.ret(vec![i32c(0), i32c(0)]));
         let some = b.load(MemTy::U8, l(rp), po);
         let none = b.un(UnOp::Eqz, ValTy::I32, l(some));
-        let bad = b.bin32(BinOp::Or, l(failed), l(none));
-        b.if_(l(bad), |b| {
+        b.if_(l(none), |b| {
             b.call_fn(FAIL_HERE, vec![why.clone(), wlen.clone()], &[]);
         });
         let ptr = b.load(MemTy::I32, l(rp), po + some_po);

@@ -1,0 +1,553 @@
+//! Predicted handlers on Manifold (P2, P3, P5; the script-host-predicted engine
+//! spec, as built). One source handler, two machines: `predicted on press(@a)`
+//! becomes one function the engine calls through the mod's
+//! `manifold:ecs/plugin-calls` export, with a postcard `ReactionCallWire`, on the
+//! presser's machine (in the mod's client instance) and on the server for the same
+//! input tick. Both run the same code; `server { }` blocks run only where
+//! `predicted.server-begin` says so, so the client half is the same function with
+//! its server blocks skipped, and both halves decide alike.
+//!
+//! The entry decodes the call, keeps the press's aim in a state block whose address
+//! is a global (`entity.aim` and `aim.trace` read it; a zero global means "not in a
+//! predicted run"), loads the frames of the components the handler reaches on the
+//! presser's body from the call's bundle (the engine stages what that machine
+//! shows), runs the handler, and writes back the parts it changed: on the presser's
+//! machine those writes are the prediction (field patches), on the server they are
+//! the truth.
+//!
+//! The state block:
+//!
+//! | Offset | Value |
+//! |---|---|
+//! | 0, 8, 16 | the eye, `f64`s |
+//! | 24, 32, 40 | the view direction, `f64`s |
+//! | 48 | whether this is the server's run (`i32`) |
+
+use patina_ir::build::{FnBuilder, i32c, i64c, l};
+use patina_ir::lower::{SERVER_BEGIN, SERVER_END, has_component};
+use patina_ir::{BinOp, Expr, Function, GlobalId, Inst, MemTy, Module, Operand, UnOp, ValTy};
+use patina_sema::{ComponentSig, HandlerSig};
+
+use crate::codec::{read_varint, read_varint32};
+use crate::decls::type_id;
+use crate::glue::{Frame, Glue, fill};
+
+pub const TRACE: &str = "patina.host.trace";
+pub const PLAY_CUE: &str = "patina.host.play_cue";
+pub const COOLDOWN_READY: &str = "patina.host.cooldown_ready";
+pub const START_COOLDOWN: &str = "patina.host.start_cooldown";
+pub const ENTITY_WITHIN: &str = "patina.host.player.entity_within";
+/// `patina.predicted.key(key, len) -> (key, len)`: a cooldown's key in the mod's
+/// own namespace (`<mod>:<key>`).
+const KEY: &str = "patina.predicted.key";
+
+/// A predicted handler, ready to link.
+pub struct Handler<'a> {
+    pub component: usize,
+    pub index: usize,
+    pub comp: &'a ComponentSig,
+    pub sig: &'a HandlerSig,
+    /// The components a run reaches on the presser's body.
+    pub reach: Vec<usize>,
+}
+
+/// The function's name as the engine knows it: `<mod>::<qualified>`.
+pub fn function_name(mod_id: &str, sig: &HandlerSig) -> String {
+    format!("{mod_id}::{}", sig.qualified)
+}
+
+/// The id the engine calls a predicted handler by (`calls::function_id`).
+pub fn function_id(mod_id: &str, sig: &HandlerSig) -> u64 {
+    type_id(&function_name(mod_id, sig))
+}
+
+pub fn entry_name(sig: &HandlerSig) -> String {
+    format!("patina.predicted.{}", sig.qualified)
+}
+
+impl Glue<'_> {
+    fn pred_iface(&self) -> String {
+        format!("manifold:entity/predicted@{}", self.resolved.version)
+    }
+
+    /// `server-begin` and `server-end` [P2].
+    pub fn server_block_fns(&self, m: &mut Module) -> Result<Vec<Function>, String> {
+        let iface = self.pred_iface();
+        let (begin, _) = self.import(m, &iface, "server-begin")?;
+        let (end, _) = self.import(m, &iface, "server-end")?;
+        let mut b = FnBuilder::new(SERVER_BEGIN, vec![], vec![ValTy::I32]);
+        let r = b.call(begin, vec![], &[ValTy::I32]);
+        b.ret(vec![l(r[0])]);
+        let begin_fn = b.finish();
+        let mut b = FnBuilder::new(SERVER_END, vec![], vec![]);
+        b.call(end, vec![], &[]);
+        b.ret(vec![]);
+        Ok(vec![begin_fn, b.finish()])
+    }
+
+    /// `patina.has.<C>(handle) -> bool`: whether the entity carries component `c`
+    /// (its base part), through the bundle of the call or system running.
+    pub fn has_fn(
+        &self,
+        m: &mut Module,
+        frames: &[Frame<'_>],
+        c: usize,
+    ) -> Result<Function, String> {
+        let mut b = FnBuilder::new(
+            has_component(&frames[c].component.name),
+            vec![ValTy::I64],
+            vec![ValTy::I32],
+        );
+        let who = b.param(0);
+        let bundle = l(b.set(ValTy::I32, Expr::Op(Operand::Global(self.bundle_global))));
+        let reads = self.read_parts(&mut b, m, frames, &[c], bundle, who)?;
+        let has = b.load(MemTy::U8, l(reads[0][0]), 0);
+        b.ret(vec![l(has)]);
+        Ok(b.finish())
+    }
+
+    /// The functions the prediction lowerings call.
+    pub fn predicted_host_fns(
+        &self,
+        m: &mut Module,
+        pred: GlobalId,
+        trace: Option<&(String, String)>,
+        cue: Option<(&(String, String), &(String, String))>,
+        ready: Option<&(String, String)>,
+        start: Option<(&(String, String), &(String, String))>,
+    ) -> Result<Vec<Function>, String> {
+        let mut out = Vec::new();
+        if let Some(func) = trace {
+            out.push(self.trace_fn(m, pred, func)?);
+        }
+        if let Some((local, emit)) = cue {
+            out.push(self.play_cue_fn(m, pred, local, emit)?);
+        }
+        if ready.is_some() || start.is_some() {
+            out.push(self.key_fn(m));
+        }
+        if let Some(func) = ready {
+            let (callee, sig) = self.import(m, &func.0, &func.1)?;
+            let mut b = FnBuilder::new(
+                COOLDOWN_READY,
+                vec![ValTy::I64, ValTy::I64, ValTy::I32, ValTy::I32],
+                vec![ValTy::I32],
+            );
+            let k = b.call_fn(
+                KEY,
+                vec![l(b.param(2)), l(b.param(3))],
+                &[ValTy::I32, ValTy::I32],
+            );
+            let args = vec![l(k[0]), l(k[1])];
+            self.checked(&sig, &args, &b)?;
+            let r = b.call(callee, args, &[ValTy::I32]);
+            b.ret(vec![l(r[0])]);
+            out.push(b.finish());
+        }
+        if let Some((func, rate)) = start {
+            let (callee, sig) = self.import(m, &func.0, &func.1)?;
+            let (rate_c, _) = self.import(m, &rate.0, &rate.1)?;
+            let mut b = FnBuilder::new(
+                START_COOLDOWN,
+                vec![ValTy::I64, ValTy::I64, ValTy::I32, ValTy::I32, ValTy::F64],
+                vec![],
+            );
+            let k = b.call_fn(
+                KEY,
+                vec![l(b.param(2)), l(b.param(3))],
+                &[ValTy::I32, ValTy::I32],
+            );
+            // The time in input ticks at the session's rate, the nearest whole tick:
+            // both machines have the same rate, so both count alike.
+            let hz = b.call(rate_c, vec![], &[ValTy::I32]);
+            let hz64 = b.un(UnOp::ExtendU, ValTy::I32, l(hz[0]));
+            let hzf = b.un(UnOp::I64ToF64, ValTy::I64, l(hz64));
+            let t = b.set(
+                ValTy::F64,
+                Expr::Bin(BinOp::Mul, ValTy::F64, l(b.param(4)), l(hzf)),
+            );
+            let half = b.set(
+                ValTy::F64,
+                Expr::Bin(BinOp::Add, ValTy::F64, l(t), Operand::F64(0.5f64.to_bits())),
+            );
+            let down = b.un(UnOp::FFloor, ValTy::F64, l(half));
+            let ticks = b.un(UnOp::F64ToI64, ValTy::F64, l(down));
+            let ticks32 = b.un(UnOp::Wrap, ValTy::I64, l(ticks));
+            let args = vec![l(k[0]), l(k[1]), l(ticks32)];
+            self.checked(&sig, &args, &b)?;
+            b.call(callee, args, &[]);
+            b.ret(vec![]);
+            out.push(b.finish());
+        }
+        Ok(out)
+    }
+
+    /// `entity_within(peer, range) -> Entity?`: what the player's view ray meets
+    /// first within the range, as the server played their view (`aim-of`), when
+    /// that is an entity.
+    pub fn entity_within_fn(
+        &self,
+        m: &mut Module,
+        func: &(String, String),
+    ) -> Result<Function, String> {
+        let (callee, sig) = self.import(m, &func.0, &func.1)?;
+        let ret = self.types.result_of(&func.0, &func.1)?;
+        let (po, ok, _) = self.types.result_payload(&ret)?;
+        let ok = ok.ok_or("aim-of gives nothing on success")?;
+        let (opo, hit) = self.types.option_payload(&ok)?;
+        let (to, target) = self.types.field(&hit, "target")?;
+        let tpo = self.types.variant_payload(&target)?;
+        let entity_case = self.types.case(&target, "entity")?;
+        let mut b = FnBuilder::new(
+            ENTITY_WITHIN,
+            vec![ValTy::I64, ValTy::F64],
+            vec![ValTy::I32, ValTy::I64, ValTy::I64],
+        );
+        let none = vec![i32c(0), i64c(0), i64c(0)];
+        let range = b.un(UnOp::F64ToF32, ValTy::F64, l(b.param(1)));
+        let rp = Self::alloc(&mut b, self.types.size(&ret).max(32), 8);
+        let args = vec![l(b.param(0)), l(range), l(rp)];
+        self.checked(&sig, &args, &b)?;
+        b.emit(Inst::Call {
+            callee,
+            args,
+            results: vec![],
+        });
+        let err = b.load(MemTy::U8, l(rp), 0);
+        b.if_(l(err), |b| b.ret(none.clone()));
+        let some = b.load(MemTy::U8, l(rp), po);
+        let absent = b.un(UnOp::Eqz, ValTy::I32, l(some));
+        b.if_(l(absent), |b| b.ret(none.clone()));
+        let at = po + opo + to;
+        let case = b.load(MemTy::U8, l(rp), at);
+        let is = b.bin32(BinOp::Eq, l(case), i32c(entity_case as i32));
+        let not = b.un(UnOp::Eqz, ValTy::I32, l(is));
+        b.if_(l(not), |b| b.ret(none.clone()));
+        let handle = b.load(MemTy::I64, l(rp), at + tpo);
+        let id = b.load(MemTy::I64, l(rp), at + tpo + 8);
+        b.ret(vec![i32c(1), l(handle), l(id)]);
+        Ok(b.finish())
+    }
+
+    /// `key(k, len) -> (p, len)`: `<mod>:<k>`.
+    fn key_fn(&self, m: &mut Module) -> Function {
+        let prefix = format!("{}:", self.mod_id);
+        let d = m.data(prefix.as_bytes().to_vec());
+        let n = prefix.len() as i32;
+        let mut b = FnBuilder::new(
+            KEY,
+            vec![ValTy::I32, ValTy::I32],
+            vec![ValTy::I32, ValTy::I32],
+        );
+        let (k, len) = (b.param(0), b.param(1));
+        let total = b.bin32(BinOp::Add, l(len), i32c(n));
+        let buf = b.call_fn(
+            patina_ir::runtime::ALLOC,
+            vec![l(total), i32c(1)],
+            &[ValTy::I32],
+        )[0];
+        b.emit(Inst::Copy {
+            dst: l(buf),
+            src: Operand::Data(d),
+            len: i32c(n),
+        });
+        let rest = b.bin32(BinOp::Add, l(buf), i32c(n));
+        b.emit(Inst::Copy {
+            dst: l(rest),
+            src: l(k),
+            len: l(len),
+        });
+        b.ret(vec![l(buf), l(total)]);
+        b.finish()
+    }
+
+    /// `trace(within, hits) -> Hit?` from the press's eye along its view, through
+    /// `entity.trace`; a postcard `TraceSpecWire` in, the nearest `TraceHitWire` of
+    /// the answer out [P5].
+    fn trace_fn(
+        &self,
+        m: &mut Module,
+        pred: GlobalId,
+        func: &(String, String),
+    ) -> Result<Function, String> {
+        let (callee, sig) = self.import(m, &func.0, &func.1)?;
+        let space = self.types.param_of(&func.0, &func.1, "space")?;
+        let space_flat = self.types.flat(&space)?;
+        let ret = self.types.result_of(&func.0, &func.1)?;
+        let (po, ok, _) = self.types.result_payload(&ret)?;
+        let ok = ok.ok_or("entity.trace gives nothing on success")?;
+        let (opo, _) = self.types.option_payload(&ok)?;
+        let mut results = vec![ValTy::I32];
+        results.extend([ValTy::F64; 4]);
+        results.extend([ValTy::I32, ValTy::I64, ValTy::I64]);
+        let mut b = FnBuilder::new(TRACE, vec![ValTy::F64, ValTy::I32], results.clone());
+        let (within, hits) = (b.param(0), b.param(1));
+        let none: Vec<Operand> = vec![
+            i32c(0),
+            Operand::F64(0),
+            Operand::F64(0),
+            Operand::F64(0),
+            Operand::F64(0),
+            i32c(0),
+            i64c(0),
+            i64c(0),
+        ];
+        let s = b.set(ValTy::I32, Expr::Op(Operand::Global(pred)));
+        let outside = b.un(UnOp::Eqz, ValTy::I32, l(s));
+        b.if_(l(outside), |b| b.ret(none.clone()));
+        let mut eye = Vec::new();
+        let mut to = Vec::new();
+        for k in 0..3u32 {
+            let e = b.load(MemTy::F64, l(s), 8 * k);
+            let d = b.load(MemTy::F64, l(s), 24 + 8 * k);
+            let far = b.set(
+                ValTy::F64,
+                Expr::Bin(BinOp::Mul, ValTy::F64, l(d), l(within)),
+            );
+            let t = b.set(ValTy::F64, Expr::Bin(BinOp::Add, ValTy::F64, l(e), l(far)));
+            eye.push(l(e));
+            to.push(l(t));
+        }
+        // TraceSpecWire { hits: u8 (0 anything, 1 blocks, 2 entities), radius: f32,
+        // max_hits: u8 }; the prelude's `Hits` is blocks, entities, anything.
+        let spec = Self::alloc(&mut b, 8, 4);
+        let wire = b.set(ValTy::I32, Expr::Op(i32c(0)));
+        let is_blocks = b.bin32(BinOp::Eq, l(hits), i32c(0));
+        b.if_(l(is_blocks), |b| b.assign(wire, Expr::Op(i32c(1))));
+        let is_entities = b.bin32(BinOp::Eq, l(hits), i32c(1));
+        b.if_(l(is_entities), |b| b.assign(wire, Expr::Op(i32c(2))));
+        b.store(MemTy::U8, l(spec), 0, l(wire));
+        for k in 1..5 {
+            b.store(MemTy::U8, l(spec), k, i32c(0));
+        }
+        b.store(MemTy::U8, l(spec), 5, i32c(1));
+        let rp = Self::alloc(&mut b, self.types.size(&ret).max(16), 8);
+        let mut args = fill(vec![], &space_flat);
+        args.extend(eye);
+        args.extend(to);
+        args.extend([l(spec), i32c(6), l(rp)]);
+        self.checked(&sig, &args, &b)?;
+        b.emit(Inst::Call {
+            callee,
+            args,
+            results: vec![],
+        });
+        let err = b.load(MemTy::U8, l(rp), 0);
+        b.if_(l(err), |b| b.ret(none.clone()));
+        let some = b.load(MemTy::U8, l(rp), po);
+        let absent = b.un(UnOp::Eqz, ValTy::I32, l(some));
+        b.if_(l(absent), |b| b.ret(none.clone()));
+        let ptr = b.load(MemTy::I32, l(rp), po + opo);
+        let p = b.set(ValTy::I32, Expr::Op(l(ptr)));
+        let count = read_varint32(&mut b, p);
+        let empty = b.un(UnOp::Eqz, ValTy::I32, l(count));
+        b.if_(l(empty), |b| b.ret(none.clone()));
+        // TraceHitWire: point [f64; 3], normal [f32; 3], distance f32, block
+        // Option<([i32; 3], u32)>, entity Option<(u64, u64)>, region Option<u16>.
+        let px = b.load(MemTy::F64, l(p), 0);
+        let py = b.load(MemTy::F64, l(p), 8);
+        let pz = b.load(MemTy::F64, l(p), 16);
+        let dbits = b.load(MemTy::I32, l(p), 36);
+        let dist = b.un(UnOp::F32BitsToF64, ValTy::I32, l(dbits));
+        b.assign(p, Expr::Bin(BinOp::Add, ValTy::I32, l(p), i32c(40)));
+        let block = b.load(MemTy::U8, l(p), 0);
+        b.assign(p, Expr::Bin(BinOp::Add, ValTy::I32, l(p), i32c(1)));
+        b.if_(l(block), |b| {
+            for _ in 0..4 {
+                read_varint(b, p);
+            }
+        });
+        let has_entity = b.load(MemTy::U8, l(p), 0);
+        b.assign(p, Expr::Bin(BinOp::Add, ValTy::I32, l(p), i32c(1)));
+        let (eh, eid) = (
+            b.set(ValTy::I64, Expr::Op(i64c(0))),
+            b.set(ValTy::I64, Expr::Op(i64c(0))),
+        );
+        b.if_(l(has_entity), |b| {
+            let h = read_varint(b, p);
+            let i = read_varint(b, p);
+            b.assign(eh, Expr::Op(l(h)));
+            b.assign(eid, Expr::Op(l(i)));
+        });
+        b.ret(vec![
+            i32c(1),
+            l(px),
+            l(py),
+            l(pz),
+            l(dist),
+            l(has_entity),
+            l(eh),
+            l(eid),
+        ]);
+        Ok(b.finish())
+    }
+
+    /// `play_cue(handle, id, key, len, x, y, z)`: in a predicted run, a local cue
+    /// the reaction keeps (played at once on the presser's machine, sent to the
+    /// others by the server); anywhere else, a sound event at the point for the
+    /// players in its range.
+    fn play_cue_fn(
+        &self,
+        m: &mut Module,
+        pred: GlobalId,
+        local: &(String, String),
+        emit: &(String, String),
+    ) -> Result<Function, String> {
+        let (play, play_sig) = self.import(m, &local.0, &local.1)?;
+        let (emit_c, emit_sig) = self.import(m, &emit.0, &emit.1)?;
+        let emission = self.types.param_of(&emit.0, &emit.1, "e")?;
+        let ret = self.types.result_of(&emit.0, &emit.1)?;
+        let field = |name: &str| -> Result<(wit_parser::Type, Vec<ValTy>), String> {
+            let (_, ty) = self.types.field(&emission, name)?;
+            let flat = self.types.flat(&ty)?;
+            Ok((ty, flat))
+        };
+        let mut b = FnBuilder::new(
+            PLAY_CUE,
+            vec![
+                ValTy::I64,
+                ValTy::I64,
+                ValTy::I32,
+                ValTy::I32,
+                ValTy::F64,
+                ValTy::F64,
+                ValTy::F64,
+            ],
+            vec![],
+        );
+        let (key, len) = (b.param(2), b.param(3));
+        let (x, y, z) = (b.param(4), b.param(5), b.param(6));
+        let s = b.set(ValTy::I32, Expr::Op(Operand::Global(pred)));
+        let one = Operand::F32(1f32.to_bits());
+        let pargs = vec![l(key), l(len), i32c(1), l(x), l(y), l(z), one.clone(), one];
+        self.checked(&play_sig, &pargs, &b)?;
+        let mut eargs = vec![l(key), l(len)];
+        let (_, params) = field("params")?;
+        eargs.extend(fill(vec![], &params));
+        let (placement, placement_flat) = field("placement")?;
+        let at = self.types.case(&placement, "at")?;
+        // The point's floats share slots with the entity reference's integers: in
+        // a slot both use they travel as bits.
+        let mut pv = vec![i32c(at as i32)];
+        for (k, v) in [x, y, z].iter().enumerate() {
+            match placement_flat.get(k + 1) {
+                Some(ValTy::I64) => {
+                    let bits = b.un(UnOp::F64Bits, ValTy::F64, l(*v));
+                    pv.push(l(bits));
+                }
+                _ => pv.push(l(*v)),
+            }
+        }
+        eargs.extend(fill(pv, &placement_flat));
+        let (audience, audience_flat) = field("audience")?;
+        let in_range = self.types.case(&audience, "in-range")?;
+        eargs.extend(fill(vec![i32c(in_range as i32)], &audience_flat));
+        let (_, range) = field("range")?;
+        eargs.extend(fill(vec![], &range));
+        let (_, withhold) = field("withhold-from")?;
+        eargs.extend(fill(vec![], &withhold));
+        let (priority, _) = field("priority")?;
+        let normal = self.types.case(&priority, "normal")?;
+        eargs.push(i32c(normal as i32));
+        let rp = Self::alloc(&mut b, self.types.size(&ret).max(16), 8);
+        eargs.push(l(rp));
+        self.checked(&emit_sig, &eargs, &b)?;
+        b.if_else(
+            l(s),
+            |b| {
+                b.call(play.clone(), pargs.clone(), &[ValTy::I64]);
+            },
+            |b| {
+                b.emit(Inst::Call {
+                    callee: emit_c.clone(),
+                    args: eargs.clone(),
+                    results: vec![],
+                });
+            },
+        );
+        b.ret(vec![]);
+        Ok(b.finish())
+    }
+
+    /// `patina.predicted.<handler>(bundle, args, len)`: decode the
+    /// `ReactionCallWire`, keep the aim, load the presser's frames from the call's
+    /// bundle, run the handler, write back what it changed (module docs).
+    pub fn predicted_entry(
+        &self,
+        m: &mut Module,
+        pred: GlobalId,
+        frames: &[Frame<'_>],
+        h: &Handler<'_>,
+        rate: &(String, String),
+    ) -> Result<Function, String> {
+        let mut b = FnBuilder::new(
+            entry_name(h.sig),
+            vec![ValTy::I32, ValTy::I32, ValTy::I32],
+            vec![],
+        );
+        let (bundle, args) = (b.param(0), b.param(1));
+        let s = Self::alloc(&mut b, 64, 8);
+        let p = b.set(ValTy::I32, Expr::Op(l(args)));
+        // ReactionCallWire { input_tick, seq, server, player, entity, item, trigger,
+        // seed, position, velocity, on_ground, yaw, pitch, eye, dir }.
+        read_varint(&mut b, p);
+        read_varint(&mut b, p);
+        let server = b.load(MemTy::U8, l(p), 0);
+        b.assign(p, Expr::Bin(BinOp::Add, ValTy::I32, l(p), i32c(1)));
+        read_varint(&mut b, p);
+        let entity = read_varint(&mut b, p);
+        let item = b.load(MemTy::U8, l(p), 0);
+        b.assign(p, Expr::Bin(BinOp::Add, ValTy::I32, l(p), i32c(1)));
+        b.if_(l(item), |b| {
+            b.assign(p, Expr::Bin(BinOp::Add, ValTy::I32, l(p), i32c(1)))
+        });
+        let trigger = read_varint32(&mut b, p);
+        let held = b.set(ValTy::I64, Expr::Op(i64c(0)));
+        let release = b.bin32(BinOp::Eq, l(trigger), i32c(1));
+        b.if_(l(release), |b| {
+            let v = read_varint(b, p);
+            b.assign(held, Expr::Op(l(v)));
+        });
+        let ended = b.bin32(BinOp::Eq, l(trigger), i32c(2));
+        b.if_(l(ended), |b| {
+            read_varint(b, p);
+        });
+        read_varint(&mut b, p);
+        // position [f64; 3], velocity [f32; 3], on_ground, yaw f32, pitch f32.
+        b.assign(
+            p,
+            Expr::Bin(BinOp::Add, ValTy::I32, l(p), i32c(24 + 12 + 1 + 4 + 4)),
+        );
+        for k in 0..3u32 {
+            let e = b.load(MemTy::F64, l(p), 8 * k);
+            b.store(MemTy::F64, l(s), 8 * k, l(e));
+        }
+        for k in 0..3u32 {
+            let bits = b.load(MemTy::I32, l(p), 24 + 4 * k);
+            let d = b.un(UnOp::F32BitsToF64, ValTy::I32, l(bits));
+            b.store(MemTy::F64, l(s), 24 + 8 * k, l(d));
+        }
+        b.store(MemTy::I32, l(s), 48, l(server));
+        b.emit(Inst::SetGlobal(pred, l(s)));
+        b.emit(Inst::SetGlobal(self.bundle_global, l(bundle)));
+
+        let reads = self.read_parts(&mut b, m, frames, &h.reach, l(bundle), entity)?;
+        let (ctx, olds) = self.load_frames(&mut b, m, frames, &h.reach, &reads)?;
+        let mut call_args = vec![l(ctx), l(entity), i64c(0)];
+        // `on release(@a, held: time)`: the ticks held, as a time.
+        if h.sig.params.len() == 1 {
+            let (rate_c, _) = self.import(m, &rate.0, &rate.1)?;
+            let hz = b.call(rate_c, vec![], &[ValTy::I32]);
+            let hz64 = b.un(UnOp::ExtendU, ValTy::I32, l(hz[0]));
+            let hzf = b.un(UnOp::I64ToF64, ValTy::I64, l(hz64));
+            let n = b.un(UnOp::I64ToF64, ValTy::I64, l(held));
+            let secs = b.set(ValTy::F64, Expr::Bin(BinOp::DivS, ValTy::F64, l(n), l(hzf)));
+            call_args.push(l(secs));
+        }
+        b.call_fn(&h.sig.qualified, call_args, &[]);
+        self.write_back(&mut b, m, &olds, l(bundle), entity)?;
+        b.emit(Inst::SetGlobal(pred, i32c(0)));
+        b.ret(vec![]);
+        Ok(b.finish())
+    }
+}

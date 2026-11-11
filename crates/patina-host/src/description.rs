@@ -47,6 +47,9 @@ pub struct Member {
     /// `server`, `client` or `both`.
     pub sides: String,
     pub call_modes: Vec<String>,
+    /// What predicted code may do with it: `route`, `read` or `server`
+    /// (script-host-predicted §3); empty from a host that doesn't say.
+    pub predicted: String,
 }
 
 /// An event a kind raises.
@@ -102,6 +105,7 @@ impl HostDescription {
                             record: m["record"].as_str().unwrap_or("").to_string(),
                             effect: Effect::parse(m["effect"].as_str().unwrap_or("")),
                             sides: m["sides"].as_str().unwrap_or("").to_string(),
+                            predicted: m["predicted"].as_str().unwrap_or("").to_string(),
                             call_modes: m["call_modes"]
                                 .as_array()
                                 .map(|a| {

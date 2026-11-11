@@ -94,11 +94,72 @@ fn ledger_type(name: &str) -> Option<patina_sema::Ty> {
         "float" => Ty::Float,
         "bool" => Ty::Bool,
         "time" => Ty::Time,
+        "distance" => Ty::Distance,
         "angle" => Ty::Angle,
         "string" => Ty::Str,
         "text" => Ty::Text,
         _ => return None,
     })
+}
+
+/// The body of a handler whose code waits: it starts the function its code became,
+/// handing on its values [M2].
+fn starter(
+    ci: usize,
+    comp: &ComponentSig,
+    hi: usize,
+    fi: usize,
+    hs: ast::Handler<'_>,
+) -> TypedBody {
+    use patina_sema::thir::{BodyKind, Expr, ExprKind, Local, LocalId, Stmt};
+    let h = &comp.handlers[hi];
+    let f = &comp.fns[fi];
+    let range = hs.body().map_or(hs.range(), |b| b.range());
+    let start = hs.keyword().map_or(hs.range().start, |k| k.range.start);
+    let locals: Vec<Local> = h
+        .params
+        .iter()
+        .map(|p| Local {
+            name: p.name.clone(),
+            ty: p.ty,
+            mutable: false,
+            range: p.name_range,
+        })
+        .collect();
+    let params: Vec<LocalId> = (0..locals.len() as u32).map(LocalId).collect();
+    let args = params
+        .iter()
+        .zip(&h.params)
+        .map(|(id, p)| Expr {
+            kind: ExprKind::Local(*id),
+            ty: p.ty,
+            range: p.name_range,
+        })
+        .collect();
+    TypedBody {
+        qualified: h.qualified.clone(),
+        component: comp.name.clone(),
+        component_index: ci as u16,
+        kind: BodyKind::Handler,
+        event: h.event.clone(),
+        locals,
+        params,
+        ret: patina_sema::Ty::Unit,
+        fails: None,
+        stmts: vec![Stmt::Expr(Expr {
+            kind: ExprKind::Start {
+                component: ci as u16,
+                func: fi,
+                qualified: f.qualified.clone(),
+                args,
+                params: h.params.iter().map(|p| p.ty).collect(),
+            },
+            ty: patina_sema::Ty::Task,
+            range,
+        })],
+        range,
+        header: patina_syntax::TextRange::new(start, range.start.max(start)),
+    }
 }
 
 /// How much a build recomputed: what the early cutoff saved.
@@ -388,6 +449,29 @@ impl Db {
             let members: Vec<_> = syntax.members().collect();
             let mut todo = Vec::new();
             for (hi, h) in comp.handlers.iter().enumerate() {
+                // A handler whose code waits: its body is checked as the function it
+                // starts, and the handler only starts it [M2].
+                let waits = comp
+                    .fns
+                    .iter()
+                    .position(|f| f.of_handler == Some(hi) && f.waits);
+                if let (Some(fi), Some(ast::Member::Handler(hs))) =
+                    (waits, members.get(h.member_index).copied())
+                {
+                    todo.push((
+                        BodyRef::Fn(fi),
+                        BodySyntax::HandlerFn(fi, hs),
+                        hs.range(),
+                        comp.fns[fi].qualified.clone(),
+                    ));
+                    bodies.push((
+                        ci,
+                        BodyRef::Handler(hi),
+                        starter(ci, comp, hi, fi, hs),
+                        comp.file.clone(),
+                    ));
+                    continue;
+                }
                 if let Some(ast::Member::Handler(hs)) = members.get(h.member_index).copied() {
                     todo.push((
                         BodyRef::Handler(hi),
@@ -483,6 +567,29 @@ impl Db {
                 ));
             }
         }
+        // Predicted code: what it may do outside `server { }`, and where it makes the
+        // effects the engine compares [P2, P3].
+        let texts: BTreeMap<String, String> = parsed
+            .iter()
+            .map(|(p, t, _)| (p.clone(), t.clone()))
+            .collect();
+        let (predicted_diags, handler_effects) = {
+            let ins: Vec<patina_sema::predict::BodyIn<'_>> = bodies
+                .iter()
+                .map(|(ci, which, body, file)| patina_sema::predict::BodyIn {
+                    component: *ci,
+                    which: match which {
+                        BodyRef::Handler(h) => patina_sema::predict::Which::Handler(*h),
+                        BodyRef::Fn(f) => patina_sema::predict::Which::Fn(*f),
+                        BodyRef::Upgrade => patina_sema::predict::Which::Other,
+                    },
+                    body,
+                    file,
+                })
+                .collect();
+            patina_sema::predict::check(&components, &prelude, mod_id, &ins, &texts)
+        };
+        diagnostics.extend(predicted_diags);
         // In each file, in source order.
         diagnostics.sort_by(|a, b| {
             (a.file.as_str(), a.range.start).cmp(&(b.file.as_str(), b.range.start))
@@ -552,6 +659,25 @@ impl Db {
         }
 
         let persist = |part: &str| versions.get(part).copied().unwrap_or(1);
+        let mut effects = Vec::new();
+        for h in &handler_effects {
+            for s in &h.sites {
+                let file_ix = parsed.iter().position(|(p, ..)| *p == s.file).unwrap_or(0);
+                let index = LineIndex::new(&parsed[file_ix].1);
+                let lc = index.line_col(s.range.start);
+                effects.push(patina_ir::EffectRecord {
+                    handler: h.name.clone(),
+                    kind: s.kind,
+                    key: s.key.clone(),
+                    field: s.field,
+                    pos: patina_ir::SrcPos {
+                        file: file_ix as u32,
+                        line: lc.line,
+                        col: lc.col,
+                    },
+                });
+            }
+        }
         let input = LinkInput {
             mod_id,
             files,
@@ -564,6 +690,7 @@ impl Db {
             uses: &self.uses,
             amounts: &amounts,
             prelude: &prelude,
+            effects,
         };
         match self.backend.link(&input) {
             Ok(linked) => {

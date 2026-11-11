@@ -17,8 +17,9 @@
 //!
 //! A folder whose scripts use the base library's Scoreboard or Sides is compiled
 //! with the stand-ins the test mods carry (`tests/mods/patina-koth/scripts/
-//! scoreboard.pta`), as the assets come from `examples/assets.txt`: the base library
-//! is written in Patina and isn't written yet. A script that declares a component
+//! scoreboard.pta`), and one that uses its Cooldown or Effects with those of
+//! `tests/mods/patina-frost/scripts/`, as the assets come from `examples/assets.txt`:
+//! the base library is written in Patina and isn't written yet. A script that declares a component
 //! another script of its folder declares too is an alternative (03's `nowait.pta`
 //! beside `king_of_the_hill.pta`): it is built in a mod of its own, as a mistake is.
 
@@ -75,12 +76,28 @@ fn build(backend: &Arc<Backend>, assets: &Assets, scripts: &[(String, String)]) 
     if wants_base && let Some(standins) = STANDINS.with(|s| s.borrow().clone()) {
         db.set_file("scripts/base__scoreboard.pta", standins);
     }
+    for (name, text) in FROST_STANDINS.with(|s| s.borrow().clone()) {
+        let component = if name == "cooldown" {
+            "Cooldown"
+        } else {
+            "Effects"
+        };
+        let declares = scripts
+            .iter()
+            .any(|(_, t)| t.contains(&format!("component {component}")));
+        if !declares && scripts.iter().any(|(_, t)| t.contains(component)) {
+            db.set_file(&format!("scripts/base__{name}.pta"), text);
+        }
+    }
     db.build("ladder", &Default::default())
 }
 
 thread_local! {
     /// The base library's stand-ins, read once.
     static STANDINS: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+    /// Its Cooldown and Effects stand-ins, by name.
+    static FROST_STANDINS: std::cell::RefCell<Vec<(String, String)>> =
+        const { std::cell::RefCell::new(Vec::new()) };
 }
 
 /// The scripts of `texts` a mod built for script `i` holds: it and the ones that
@@ -128,8 +145,19 @@ pub fn run(root: &Path, files: &[PathBuf]) -> String {
     );
     STANDINS.with(|s| {
         *s.borrow_mut() =
-            std::fs::read_to_string(root.join("tests/mods/patina-koth/scripts/scoreboard.pta"))
+            std::fs::read_to_string(root.join("tests/mods/patina-koth/scripts/scoreboard.pta")).ok()
+    });
+    FROST_STANDINS.with(|s| {
+        *s.borrow_mut() = ["cooldown", "effects"]
+            .iter()
+            .filter_map(|n| {
+                std::fs::read_to_string(
+                    root.join(format!("tests/mods/patina-frost/scripts/{n}.pta")),
+                )
                 .ok()
+                .map(|t| (n.to_string(), t))
+            })
+            .collect()
     });
 
     // Example folders: their scripts, and their mistakes.

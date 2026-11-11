@@ -54,6 +54,7 @@ view!(FailStmt, FailStmt);
 view!(WhileStmt, WhileStmt);
 view!(ForStmt, ForStmt);
 view!(DeferStmt, DeferStmt);
+view!(ServerStmt, ServerStmt);
 view!(WaitExpr, WaitExpr);
 view!(RaceArm, RaceArm);
 
@@ -436,9 +437,22 @@ impl<'a> Handler<'a> {
     pub fn body(self) -> Option<Block<'a>> {
         self.0.nodes().find_map(Block::cast)
     }
-    /// The `on` keyword: where a handler's header starts.
+    /// The first keyword (`predicted` or `on`): where a handler's header starts.
     pub fn keyword(self) -> Option<&'a SyntaxToken> {
-        self.0.token_text("on")
+        self.0
+            .token_text("predicted")
+            .or_else(|| self.0.token_text("on"))
+    }
+    /// `predicted on …`: it also runs on the presser's machine [P2].
+    pub fn predicted(self) -> Option<&'a SyntaxToken> {
+        self.0.token_text("predicted")
+    }
+    /// The values written among its parameters: `on press(@game:cast)` [P1].
+    pub fn args(self) -> impl Iterator<Item = Arg<'a>> {
+        self.0
+            .node(K::ParamList)
+            .into_iter()
+            .flat_map(|l| l.nodes().filter_map(Arg::cast))
     }
 }
 
@@ -489,6 +503,8 @@ pub enum Stmt<'a> {
     While(WhileStmt<'a>),
     For(ForStmt<'a>),
     Defer(DeferStmt<'a>),
+    /// `server { … }` [P2].
+    Server(ServerStmt<'a>),
     /// A line the parser could not read (already reported).
     Error(&'a SyntaxNode),
 }
@@ -506,6 +522,7 @@ impl<'a> Stmt<'a> {
             Stmt::While(s) => s.0,
             Stmt::For(s) => s.0,
             Stmt::Defer(s) => s.0,
+            Stmt::Server(s) => s.0,
             Stmt::Error(n) => n,
         }
     }
@@ -524,6 +541,7 @@ impl<'a> Block<'a> {
             K::WhileStmt => Some(Stmt::While(WhileStmt(n))),
             K::ForStmt => Some(Stmt::For(ForStmt(n))),
             K::DeferStmt => Some(Stmt::Defer(DeferStmt(n))),
+            K::ServerStmt => Some(Stmt::Server(ServerStmt(n))),
             K::Error => Some(Stmt::Error(n)),
             _ => None,
         })
@@ -568,6 +586,10 @@ impl<'a> IfStmt<'a> {
     pub fn let_binding(self) -> Option<(Option<&'a SyntaxToken>, Option<Expr<'a>>)> {
         let b = self.0.node(K::IfLet)?;
         Some((name_token(b), b.nodes().find_map(Expr::cast)))
+    }
+    /// The type `if let name: Type = value` narrows to [F2].
+    pub fn let_type(self) -> Option<TypeRef<'a>> {
+        self.0.node(K::IfLet)?.nodes().find_map(TypeRef::cast)
     }
     pub fn then_block(self) -> Option<Block<'a>> {
         self.0.nodes().find_map(Block::cast)
@@ -825,6 +847,15 @@ impl<'a> ForStmt<'a> {
 }
 
 impl<'a> DeferStmt<'a> {
+    pub fn body(self) -> Option<Block<'a>> {
+        self.0.nodes().find_map(Block::cast)
+    }
+}
+
+impl<'a> ServerStmt<'a> {
+    pub fn keyword(self) -> Option<&'a SyntaxToken> {
+        self.0.token_text("server")
+    }
     pub fn body(self) -> Option<Block<'a>> {
         self.0.nodes().find_map(Block::cast)
     }

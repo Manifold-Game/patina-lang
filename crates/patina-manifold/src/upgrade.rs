@@ -67,7 +67,7 @@ fn entry_name(component: &str) -> String {
 fn wire_of(ty: Ty) -> Option<i32> {
     match ty {
         Ty::Int => Some(W_I64),
-        Ty::Float | Ty::Time | Ty::Angle => Some(W_F64),
+        Ty::Float | Ty::Time | Ty::Angle | Ty::Distance => Some(W_F64),
         Ty::Bool => Some(W_BOOL),
         Ty::Str | Ty::Text => Some(W_STR),
         _ => None,
@@ -100,7 +100,7 @@ impl Glue<'_> {
             let f = self.upgrade_entry(m, state, frames, u)?;
             m.functions.push(f);
         }
-        self.calls_export(m, ups)
+        Ok(())
     }
 
     /// `patina.upgrade.old.<C>.<name>() -> (there, value…)`.
@@ -370,9 +370,14 @@ impl Glue<'_> {
         Ok(b.finish())
     }
 
-    /// `manifold:ecs/plugin-calls#call`: the engine's call of a declared function;
-    /// here, only upgrades.
-    fn calls_export(&self, m: &mut Module, ups: &[Upgrade<'_>]) -> Result<(), String> {
+    /// `manifold:ecs/plugin-calls#call`: the engine's call of a declared function:
+    /// an upgrade [O5] or a predicted handler [P2].
+    pub fn calls_export(
+        &self,
+        m: &mut Module,
+        ups: &[Upgrade<'_>],
+        predicted: &[(u64, String)],
+    ) -> Result<(), String> {
         let v = &self.resolved.version;
         let iface = format!("manifold:ecs/plugin-calls@{v}");
         let sig = abi::export_sig(self.types.resolve, &iface, "call")?;
@@ -402,6 +407,15 @@ impl Glue<'_> {
                 );
                 b.assign(out, Expr::Op(l(r[0])));
                 b.assign(out_len, Expr::Op(l(r[1])));
+                b.assign(found, Expr::Op(i32c(1)));
+            });
+        }
+        // A predicted handler answers nothing; a failure is a trap, which fails the
+        // run on the machine that ran it.
+        for (id, entry) in predicted {
+            let is = b.bin64(BinOp::Eq, l(function), i64c(*id as i64));
+            b.if_(l(is), |b| {
+                b.call_fn(entry, vec![l(handle), l(args), l(len)], &[]);
                 b.assign(found, Expr::Op(i32c(1)));
             });
         }

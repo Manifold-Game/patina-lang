@@ -1,0 +1,24 @@
+# Rung 6's mod (docs/slice-6-report.md): the frost staff of
+# examples/scripts/12-frost-staff, cast with a key and predicted on the caster's
+# machine (frost_staff.pta). It sits on the caster's body: the test's player
+# archetype (or the test game's crew, patched by the run) carries it, with the base
+# library's Cooldown and Effects, which stand in here as Patina (cooldown.pta,
+# effects.pta).
+[package]
+id = "patina-frost"
+name = "patina-frost"
+display_name = "Patina Frost Staff"
+version = "0.1.0"
+sdk = "0.2"
+side = "both"
+kind = "game-module"
+wasm = "patina_frost.component.wasm"
+data_format = 1
+
+[assets]
+dir = "assets"
+
+# Patina modules keep nothing in their own memory between calls (and a mod with
+# predicted handlers must not).
+[runtime]
+memory = "scratch"

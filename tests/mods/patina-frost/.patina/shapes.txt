@@ -1,0 +1,7 @@
+cooldown 1 
+cooldown--settings 1 length:time
+effects 1 
+effects--public 1 applied:int
+frost_staff 1 
+frost_staff--public 1 casts:int,frozen:bool
+frost_staff--settings 1 range:distance,slow:Effect,haste:Effect

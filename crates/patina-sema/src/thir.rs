@@ -214,15 +214,23 @@ pub enum ExprKind {
         else_value: Box<Expr>,
     },
     /// `old.time_left` in an `upgrade`: the older copy's value of a var, which may
-    /// be missing (its type is `T?`). Only as the value of an `if let` [O5].
+    /// be missing (its type is `T?`). Only as the value of an `if let` or the left
+    /// of `??`, as any `T?` is read [O5].
     OldField(String),
-    /// `old.time_left ?? 0s` in an `upgrade` [O5].
-    OldOr {
-        name: String,
-        default: Box<Expr>,
-    },
     /// `round(x)`, `floor(x)`, `ceil(x)`: a float made a whole number [B8].
     ToInt(RoundMode, Box<Expr>),
+    /// A value where a `T?` is wanted: it is there [F1].
+    Some(Box<Expr>),
+    /// `value ?? default` over a `T?`: the value when it is there [F1, F11].
+    OptOr {
+        value: Box<Expr>,
+        default: Box<Expr>,
+    },
+    /// `value ?? return` over a `T?`: the value, or the way out [F1, F11].
+    OptExit {
+        value: Box<Expr>,
+        exit: Box<Stmt>,
+    },
     /// Already reported.
     Error,
 }
@@ -381,8 +389,16 @@ pub enum Stmt {
     IfLet {
         local: LocalId,
         value: Expr,
+        /// The components the value must have (`if let t: Entity with Effects`),
+        /// by name [F2].
+        with: Vec<String>,
         then: Vec<Stmt>,
         otherwise: Vec<Stmt>,
+        range: TextRange,
+    },
+    /// `server { … }` in predicted code: run only on the server [P2].
+    Server {
+        body: Vec<Stmt>,
         range: TextRange,
     },
 }
@@ -399,6 +415,7 @@ impl Stmt {
             | Stmt::For { range, .. }
             | Stmt::Defer { range, .. }
             | Stmt::IfLet { range, .. }
+            | Stmt::Server { range, .. }
             | Stmt::Return { range, .. } => *range,
             Stmt::Expr(e) => e.range,
         }
@@ -496,8 +513,15 @@ fn map_expr(e: &mut Expr, f: &dyn Fn(TextRange) -> TextRange) {
             map_expr(count, f);
             map_expr(reason, f);
         }
-        ExprKind::Try(x) | ExprKind::ToInt(_, x) => map_expr(x, f),
-        ExprKind::OldOr { default, .. } => map_expr(default, f),
+        ExprKind::Try(x) | ExprKind::ToInt(_, x) | ExprKind::Some(x) => map_expr(x, f),
+        ExprKind::OptOr { value, default } => {
+            map_expr(value, f);
+            map_expr(default, f);
+        }
+        ExprKind::OptExit { value, exit } => {
+            map_expr(value, f);
+            map_stmts(std::slice::from_mut(exit), f);
+        }
         ExprKind::OrElse { value, default } => {
             map_expr(value, f);
             map_expr(default, f);
@@ -568,7 +592,7 @@ fn map_stmts(v: &mut [Stmt], f: &dyn Fn(TextRange) -> TextRange) {
                 map_stmts(body, f);
                 *range = f(*range);
             }
-            Stmt::Defer { body, range } => {
+            Stmt::Defer { body, range } | Stmt::Server { body, range } => {
                 map_stmts(body, f);
                 *range = f(*range);
             }

@@ -259,11 +259,15 @@ fn each_mistake_gives_its_designed_diagnostic() {
 #[test]
 fn waits_stand_where_they_can() {
     let Some(backend) = backend() else { return };
+    // A handler may wait: it runs as a task its event starts (rung 6).
+    let mut db = Db::new(Arc::clone(&backend));
+    db.set_file(
+        "scripts/w.pta",
+        "component W {\n    on use(player: Player) {\n        wait 1s\n    }\n}\n".to_string(),
+    );
+    let build = db.build("w", &Default::default());
+    assert!(build.linked.is_some(), "{:#?}", build.diagnostics);
     let cases = [
-        (
-            "component W {\n    on use(player: Player) {\n        wait 1s\n    }\n}\n",
-            "P0806",
-        ),
         (
             "component W {\n    fn f() -> int fails AmountError {\n        wait 1s\n        return 1\n    }\n}\n",
             "P0807",

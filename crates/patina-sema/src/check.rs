@@ -57,6 +57,9 @@ pub enum BodySyntax<'a> {
     Fn(usize, ast::FnMember<'a>),
     /// The component's `upgrade(old)` [O5].
     Upgrade(ast::UpgradeMember<'a>),
+    /// A handler whose code waits, checked as its own function (`fns[i]`), which
+    /// the handler starts [M2].
+    HandlerFn(usize, ast::Handler<'a>),
 }
 
 /// Check handler `handler` of component `component` (an index into `cx.components`).
@@ -81,6 +84,9 @@ pub fn check_body(cx: CheckCx<'_>, component: usize, body: BodySyntax<'_>) -> Ch
         in_defer: false,
         old: None,
         old_ok: false,
+        predicted: false,
+        in_server: false,
+        let_bound: Vec::new(),
     };
     let (params_sig, block, keyword, syntax_range, qualified, event): (
         &[HandlerParam],
@@ -92,6 +98,7 @@ pub fn check_body(cx: CheckCx<'_>, component: usize, body: BodySyntax<'_>) -> Ch
     ) = match body {
         BodySyntax::Handler(i, h) => {
             let sig = &comp.handlers[i];
+            c.predicted = sig.predicted.is_some();
             (
                 &sig.params,
                 h.body(),
@@ -111,6 +118,18 @@ pub fn check_body(cx: CheckCx<'_>, component: usize, body: BodySyntax<'_>) -> Ch
                 f.body(),
                 f.keyword().map(|k| k.range.start),
                 f.range(),
+                sig.qualified.clone(),
+                String::new(),
+            )
+        }
+        BodySyntax::HandlerFn(i, h) => {
+            let sig = &comp.fns[i];
+            c.kind = BodyKind::Fn;
+            (
+                &sig.params,
+                h.body(),
+                h.keyword().map(|k| k.range.start),
+                h.range(),
                 sig.qualified.clone(),
                 String::new(),
             )
@@ -239,6 +258,12 @@ struct Cx<'a> {
     /// The next `old.x` is the value of an `if let` or the left of `??`, where a
     /// missing value is handled.
     old_ok: bool,
+    /// A `predicted on` handler: `server { }` may stand in it [P2].
+    predicted: bool,
+    /// Locals an `if let` bound (their `with` is written after a type there).
+    let_bound: Vec<LocalId>,
+    /// Inside `server { }`.
+    in_server: bool,
 }
 
 /// An expression's source text, as written.
@@ -617,6 +642,29 @@ impl Cx<'_> {
                     range,
                 })
             }
+            AS::Server(sv) => {
+                let at = sv.keyword().map_or(range, |k| k.range);
+                if !self.predicted {
+                    self.diags.push(
+                        Diagnostic::error(
+                            "P0831",
+                            at,
+                            "`server { }` belongs in a predicted handler: everything else already runs only on the server",
+                        )
+                        .help("take the block's lines out of it"),
+                    );
+                } else if self.in_server {
+                    self.diags.push(Diagnostic::error(
+                        "P0840",
+                        at,
+                        "this is already inside `server { }`",
+                    ));
+                }
+                let before = std::mem::replace(&mut self.in_server, true);
+                let body = sv.body().map(|b| self.block(b)).unwrap_or_default();
+                self.in_server = before;
+                Some(Stmt::Server { body, range })
+            }
             AS::Defer(d) => {
                 let before = std::mem::replace(&mut self.in_defer, true);
                 let body = d.body().map(|b| self.block(b)).unwrap_or_default();
@@ -685,11 +733,55 @@ impl Cx<'_> {
                     Ty::Error
                 }
             };
+            // `if let t: Entity with Effects = …`: a type the value must be, and
+            // components it must have; the branch runs only when it has them [F2].
+            let mut with_names: Vec<String> = Vec::new();
+            let mut with = Vec::new();
+            let mut with_at = name.map_or(range.start, |n| n.range.end);
+            if let Some(t) = i.let_type() {
+                with_at = t.range().end;
+                if let Some(declared) = self.type_ref(t)
+                    && !declared.is_error()
+                    && !inner.is_error()
+                    && declared != inner
+                {
+                    let (w, h) = (self.a(declared), self.a(inner));
+                    self.diags.push(Diagnostic::error(
+                        "P0328",
+                        t.range(),
+                        format!("this value is {h} when it's there, so it can't be {w}"),
+                    ));
+                }
+                for w in t.with() {
+                    match self.cx.components.iter().position(|c| c.name == w.text) {
+                        Some(_) => {
+                            with_names.push(w.text.clone());
+                            with.push(w.text.clone());
+                        }
+                        None => {
+                            let known = self.cx.components.iter().map(|c| c.name.as_str());
+                            let mut d = Diagnostic::error(
+                                "P0210",
+                                w.range,
+                                format!("there is no component `{}`", w.text),
+                            );
+                            if let Some(c) = closest(&w.text, known) {
+                                d = d.help(format!("did you mean `{c}`?"));
+                            }
+                            self.diags.push(d);
+                        }
+                    }
+                }
+            }
             self.scopes.push(Vec::new());
             let local = match name {
                 Some(n) => self.declare(&n.text, inner, false, n.range, None),
                 None => self.declare("_", inner, false, range, None),
             };
+            if matches!(inner, Ty::Entity | Ty::Player) {
+                self.withs.push((local, with_names, with_at));
+                self.let_bound.push(local);
+            }
             let then = i.then_block().map(|b| self.block(b)).unwrap_or_default();
             self.scopes.pop();
             let otherwise = match i.else_branch() {
@@ -700,6 +792,7 @@ impl Cx<'_> {
             return Stmt::IfLet {
                 local,
                 value,
+                with,
                 then,
                 otherwise,
                 range,
@@ -1050,6 +1143,23 @@ impl Cx<'_> {
         {
             out.ty = want;
         }
+        // A value where a `T?` is wanted is there; a `T?` that isn't carried as a
+        // `T` says so [F1].
+        if let Some(want @ Ty::Opt(inner)) = expected
+            && !inner.has_niche()
+            && out.ty != want
+            && !out.ty.is_error()
+            && out.ty != Ty::None
+            && out.ty.inner().is_none()
+            && out.ty.fits(*inner)
+        {
+            let range = out.range;
+            out = Expr {
+                kind: ExprKind::Some(Box::new(body_of(out, *inner))),
+                ty: want,
+                range,
+            };
+        }
         out
     }
 
@@ -1209,15 +1319,15 @@ impl Cx<'_> {
                     self.old_ok = true;
                     let x = self.expr(lhs, None);
                     self.old_ok = false;
-                    let ExprKind::OldField(name) = x.kind else {
+                    if !matches!(x.kind, ExprKind::OldField(_)) {
                         return x;
-                    };
+                    }
                     let want = x.ty.inner().unwrap_or(Ty::Error);
                     let d = self.expr(rhs, Some(want));
                     self.expect(&d, want, "the value after `??`");
                     return Expr {
-                        kind: ExprKind::OldOr {
-                            name,
+                        kind: ExprKind::OptOr {
+                            value: Box::new(x),
                             default: Box::new(d),
                         },
                         ty: want,
@@ -1225,6 +1335,21 @@ impl Cx<'_> {
                     };
                 }
                 let x = self.handled(lhs);
+                // `value ?? default` over a value that might be `none` [F1, F11].
+                if let Some(want) = x.ty.inner()
+                    && self.fails_of(&x).is_none()
+                {
+                    let d = self.expr(rhs, Some(want));
+                    self.expect(&d, want, "the value after `??`");
+                    return Expr {
+                        kind: ExprKind::OptOr {
+                            value: Box::new(x),
+                            default: Box::new(d),
+                        },
+                        ty: want,
+                        range,
+                    };
+                }
                 if self.fails_of(&x).is_none() {
                     if !x.ty.is_error() {
                         self.diags.push(Diagnostic::error(
@@ -1252,7 +1377,8 @@ impl Cx<'_> {
                     return error_expr(range);
                 };
                 let x = self.handled(lhs);
-                if self.fails_of(&x).is_none() && !x.ty.is_error() {
+                let optional = x.ty.inner().filter(|_| self.fails_of(&x).is_none());
+                if optional.is_none() && self.fails_of(&x).is_none() && !x.ty.is_error() {
                     self.diags.push(Diagnostic::error(
                         "P0710",
                         op.range,
@@ -1267,6 +1393,17 @@ impl Cx<'_> {
                 let Some(exit) = exit else {
                     return error_expr(range);
                 };
+                // `value ?? return` over a value that might be `none` [F1, F11].
+                if let Some(inner) = optional {
+                    return Expr {
+                        kind: ExprKind::OptExit {
+                            value: Box::new(x),
+                            exit: Box::new(exit),
+                        },
+                        ty: inner,
+                        range,
+                    };
+                }
                 let ty = x.ty;
                 Expr {
                     kind: ExprKind::OrExit {
@@ -1642,7 +1779,10 @@ impl Cx<'_> {
                 }
             };
         }
-        if t.text == "entity" {
+        // `holder` is whoever carries the component: for a component on a body,
+        // that body; for one on an item (O6), the player holding it [decided under
+        // the owner's delegation, 2026-11-11].
+        if t.text == "entity" || t.text == "holder" {
             return Expr {
                 kind: ExprKind::SelfEntity,
                 ty: Ty::Entity,
@@ -1877,6 +2017,10 @@ impl Cx<'_> {
         if with.iter().any(|w| w == component) {
             return;
         }
+        // Every player's body carries it [C2].
+        if self.locals[id.0 as usize].ty == Ty::Player && self.cx.assets.players_carry(component) {
+            return;
+        }
         let local = &self.locals[id.0 as usize];
         let (name, decl) = (local.name.clone(), local.range);
         if self
@@ -1884,6 +2028,35 @@ impl Cx<'_> {
             .iter()
             .any(|d| d.code == "P0212" && d.range == decl)
         {
+            return;
+        }
+        if self.let_bound.contains(&id) {
+            let ty = local.ty;
+            let typed = ty == Ty::Player;
+            let words = noun_words(component);
+            let written = if typed {
+                format!(" with {component}")
+            } else {
+                format!(": {} with {component}", ty.name(&self.cx))
+            };
+            self.diags.push(
+                Diagnostic::error(
+                    "P0212",
+                    decl,
+                    format!(
+                        "`{name}` might be a dropped item or an arrow, which can't take {words}."
+                    ),
+                )
+                .help(format!(
+                    "Add `{}` so this only runs for things that have {component}.",
+                    written.trim_start()
+                ))
+                .fix(
+                    format!("Add {}", written.trim_start()),
+                    TextRange::empty(at),
+                    written,
+                ),
+            );
             return;
         }
         self.diags.push(
@@ -2257,15 +2430,28 @@ impl Cx<'_> {
                 continue;
             };
             match (i, arg.label()) {
+                // The first argument may say its parameter's name when that reads
+                // better (`trace(within: 20m)`) [decided under the owner's
+                // delegation, 2026-11-11]; any other label is a mistake.
+                (0, Some(l)) if l.text == *pname => {}
                 (0, Some(l)) => self.diags.push(
                     Diagnostic::error("P0314", l.range, "the first argument has no label")
                         .help("functions are named so their first argument is obvious"),
                 ),
-                (i, None) if i > 0 => self.diags.push(Diagnostic::error(
-                    "P0315",
-                    arg.range(),
-                    format!("label this argument `{pname}:`"),
-                )),
+                (i, None) if i > 0 => {
+                    let text = arg.value().map(node_text).unwrap_or_default();
+                    self.diags.push(
+                        Diagnostic::error("P0315", arg.range(), "This argument needs its label.")
+                            .help(format!(
+                                "Only the first argument goes without a label. Write `{pname}: {text}`."
+                            ))
+                            .fix(
+                                format!("Add {pname}:"),
+                                TextRange::empty(arg.range().start),
+                                format!("{pname}: "),
+                            ),
+                    )
+                }
                 (_, Some(l)) if i > 0 && l.text != *pname => self.diags.push(Diagnostic::error(
                     "P0316",
                     l.range,
@@ -2608,7 +2794,11 @@ impl Cx<'_> {
         };
         let x = self.expr(v, Some(Ty::Float));
         if x.ty.is_quantity() {
-            let unit = if x.ty == Ty::Time { "1s" } else { "1deg" };
+            let unit = match x.ty {
+                Ty::Time => "1s",
+                Ty::Distance => "1m",
+                _ => "1deg",
+            };
             self.diags.push(
                 Diagnostic::error(
                     "P0217",
@@ -2684,6 +2874,7 @@ impl Cx<'_> {
                         | Ty::Float
                         | Ty::Angle
                         | Ty::Time
+                        | Ty::Distance
                         | Ty::Enum(_)
                         | Ty::Error
                 );
@@ -2796,6 +2987,15 @@ impl Cx<'_> {
             self.diags.push(
                 Diagnostic::error("P0805", at, format!("{what}, and a `defer` can't wait"))
                     .help("a `defer` cleans up at once, however its block ends"),
+            );
+        } else if self.predicted {
+            self.diags.push(
+                Diagnostic::error(
+                    "P0838",
+                    at,
+                    "a predicted handler can't wait: it runs at once, on both machines",
+                )
+                .help("start a function that waits, inside `server { }`"),
             );
         } else if self.kind == BodyKind::Handler {
             self.diags.push(
@@ -3295,6 +3495,18 @@ fn body_of(e: Expr, want: Ty) -> Expr {
     e
 }
 
+/// A component's name as words: `CoinPurse` is "coin purse", `Effects` "effects".
+fn noun_words(component: &str) -> String {
+    let mut out = String::new();
+    for (i, c) in component.chars().enumerate() {
+        if c.is_ascii_uppercase() && i > 0 {
+            out.push(' ');
+        }
+        out.push(c.to_ascii_lowercase());
+    }
+    out
+}
+
 /// What a component is, for messages: its name's last word (`LockedDoor` is a door).
 fn noun(component: &str) -> String {
     let start = component
@@ -3368,7 +3580,15 @@ fn upgrade_rules(body: &[Stmt], comp: &ComponentSig, diags: &mut Vec<Diagnostic>
                 expr(b, diags);
             }
             ExprKind::Unary(_, a) | ExprKind::EnumName(a) | ExprKind::ToInt(_, a) => expr(a, diags),
-            ExprKind::OldOr { default, .. } => expr(default, diags),
+            ExprKind::Some(a) => expr(a, diags),
+            ExprKind::OptOr { value, default } => {
+                expr(value, diags);
+                expr(default, diags);
+            }
+            ExprKind::OptExit { value, exit } => {
+                expr(value, diags);
+                stmts(std::slice::from_ref(exit), diags);
+            }
             ExprKind::Interp(parts) => {
                 for p in parts {
                     if let InterpPart::Value(v) = p {
@@ -3432,6 +3652,7 @@ fn upgrade_rules(body: &[Stmt], comp: &ComponentSig, diags: &mut Vec<Diagnostic>
                 Stmt::Emit { range, .. } => refuse(diags, *range, "emit events"),
                 Stmt::Fail { range, .. } => refuse(diags, *range, "fail"),
                 Stmt::Defer { range, .. } => refuse(diags, *range, "defer"),
+                Stmt::Server { range, .. } => refuse(diags, *range, "have a `server { }` block"),
                 Stmt::While { cond, body, .. } => {
                     expr(cond, diags);
                     stmts(body, diags);
@@ -3455,7 +3676,14 @@ fn upgrade_rules(body: &[Stmt], comp: &ComponentSig, diags: &mut Vec<Diagnostic>
                     let v = &comp.vars[*i];
                     let plain = matches!(
                         v.ty,
-                        Ty::Int | Ty::Float | Ty::Time | Ty::Angle | Ty::Bool | Ty::Str | Ty::Text
+                        Ty::Int
+                            | Ty::Float
+                            | Ty::Time
+                            | Ty::Angle
+                            | Ty::Distance
+                            | Ty::Bool
+                            | Ty::Str
+                            | Ty::Text
                     );
                     if !plain {
                         diags.push(

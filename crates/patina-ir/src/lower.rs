@@ -59,7 +59,7 @@ pub struct WaitSite {
 pub fn flat(ty: Ty) -> Vec<ValTy> {
     match ty {
         Ty::Int => vec![ValTy::I64],
-        Ty::Float | Ty::Angle | Ty::Time => vec![ValTy::F64],
+        Ty::Float | Ty::Angle | Ty::Time | Ty::Distance => vec![ValTy::F64],
         Ty::Bool | Ty::Enum(_) => vec![ValTy::I32],
         Ty::Str | Ty::Text => vec![ValTy::I32, ValTy::I32],
         Ty::Entity => vec![ValTy::I64, ValTy::I64],
@@ -71,24 +71,61 @@ pub fn flat(ty: Ty) -> Vec<ValTy> {
             Repr::EntityName => vec![ValTy::I64, ValTy::I64, ValTy::I32, ValTy::I32],
             Repr::Unit => vec![],
             Repr::Placed => vec![ValTy::I64],
+            // x, y, z.
+            Repr::Point => vec![ValTy::F64; 3],
+            // Its point, its distance, and its entity as an `Entity?`.
+            Repr::Hit => vec![
+                ValTy::F64,
+                ValTy::F64,
+                ValTy::F64,
+                ValTy::F64,
+                ValTy::I32,
+                ValTy::I64,
+                ValTy::I64,
+            ],
         },
         Ty::Remote(_) => vec![ValTy::I64, ValTy::I64],
         Ty::Amount(_) => vec![ValTy::I32],
         // A task by its id; `none` is 0 (ids are never 0) [M3].
         Ty::Task => vec![ValTy::I64],
-        Ty::Opt(t) => flat(*t),
+        // A `T?` whose `T` has a value it never takes is carried as a `T`; any
+        // other says whether it is there first [F1].
+        Ty::Opt(t) if t.has_niche() => flat(*t),
+        Ty::Opt(t) => {
+            let mut v = vec![ValTy::I32];
+            v.extend(flat(*t));
+            v
+        }
         Ty::Component(_) | Ty::Unit | Ty::Error | Ty::None => vec![],
     }
 }
 
-/// A missing value of optional type `T?`: a task id of 0, an enum case of -1.
+/// A missing value of optional type `T?`: a task id of 0, an enum case of -1,
+/// and for any other `T`, "not there" and zeros.
 pub fn none_of(ty: Ty) -> Vec<Operand> {
     match ty.inner().unwrap_or(ty) {
         Ty::Task => vec![Operand::I64(0)],
         Ty::Enum(_) => vec![Operand::I32(-1)],
         Ty::Host(h) if h.repr == Repr::Placed => vec![Operand::I64(0)],
-        other => flat(other).into_iter().map(zero_of).collect(),
+        other if other.has_niche() => flat(other).into_iter().map(zero_of).collect(),
+        other => {
+            let mut v = vec![Operand::I32(0)];
+            v.extend(flat(other).into_iter().map(zero_of));
+            v
+        }
     }
+}
+
+/// `server { }` begins: true on the server, where the block runs; false on the
+/// presser's machine, which skips it [P2]. The host backend provides it.
+pub const SERVER_BEGIN: &str = "patina.predicted.server_begin";
+/// `server { }` ends.
+pub const SERVER_END: &str = "patina.predicted.server_end";
+
+/// `patina.has.<Component>(handle) -> bool`: whether an entity carries one of the
+/// mod's components (an `if let … with` narrows by it) [F2].
+pub fn has_component(component: &str) -> String {
+    format!("patina.has.{component}")
 }
 
 /// What a function gives back, flattened: a function that can fail gives its
@@ -208,6 +245,7 @@ pub fn lower_body(
         next_for: 0,
         plain: 0,
         enum_names,
+        server_depth: 0,
     };
     lw.emit(Inst::Set(
         frame,
@@ -296,6 +334,7 @@ fn count_defers(stmts: &[Stmt]) -> u32 {
         .iter()
         .map(|s| match s {
             Stmt::Defer { body, .. } => 1 + count_defers(body),
+            Stmt::Server { body, .. } => count_defers(body),
             Stmt::If {
                 then, otherwise, ..
             }
@@ -339,6 +378,9 @@ struct Lw<'a> {
     plain: u32,
     /// Every enum's case names, by enum id (for `.name`).
     enum_names: &'a [Vec<String>],
+    /// How many `server { }` blocks the code being lowered is in: a `return` ends
+    /// each first.
+    server_depth: u32,
 }
 
 /// How a resumable function resumes (module docs of [`crate::suspend`]).
@@ -579,19 +621,15 @@ impl Lw<'_> {
             Stmt::IfLet {
                 local,
                 value,
+                with,
                 then,
                 otherwise,
                 ..
             } => {
-                let mut v = self.expr(value);
-                // An older copy's var comes with whether it was there [O5].
-                let some = if matches!(value.kind, TK::OldField(_)) {
-                    v.remove(0)
-                } else {
-                    self.is_some(value.ty, &v)
-                };
+                let v = self.expr(value);
+                let (some, inner) = self.let_some(value.ty, v, with);
                 self.out.push(Vec::new());
-                self.bind(*local, v);
+                self.bind(*local, inner);
                 let t = self.block(then);
                 for x in t {
                     self.emit(x);
@@ -607,8 +645,87 @@ impl Lw<'_> {
             Stmt::Fail { case, .. } => {
                 let mut vals = vec![Operand::I32(i32::from(*case))];
                 vals.extend(flat(self.ret).into_iter().map(zero_of));
+                self.end_server_blocks();
                 self.emit(Inst::Return(vals));
             }
+            Stmt::Server { body, .. } => {
+                // On the server the block runs, between `server-begin` and
+                // `server-end`; the presser's machine skips it [P2].
+                let begin = self.temp(ValTy::I32);
+                self.emit(Inst::Call {
+                    callee: Callee::Func(SERVER_BEGIN.into()),
+                    args: vec![],
+                    results: vec![begin],
+                });
+                self.server_depth += 1;
+                let mut b = self.block(body);
+                self.server_depth -= 1;
+                b.push(Inst::Call {
+                    callee: Callee::Func(SERVER_END.into()),
+                    args: vec![],
+                    results: vec![],
+                });
+                self.emit(Inst::If {
+                    cond: Operand::Local(begin),
+                    then: b,
+                    otherwise: vec![],
+                });
+            }
+        }
+    }
+
+    /// Before leaving the function from inside `server { }` blocks: end each.
+    fn end_server_blocks(&mut self) {
+        for _ in 0..self.server_depth {
+            self.emit(Inst::Call {
+                callee: Callee::Func(SERVER_END.into()),
+                args: vec![],
+                results: vec![],
+            });
+        }
+    }
+
+    /// `if let x = v` (with components `with`): whether the branch runs, and the
+    /// value it binds.
+    fn let_some(&mut self, ty: Ty, v: Vec<Operand>, with: &[String]) -> (Operand, Vec<Operand>) {
+        let some = self.is_some(ty, &v);
+        let inner = self.unwrap_opt(ty, v);
+        if with.is_empty() {
+            return (some, inner);
+        }
+        // An entity is its handle and durable id; the handle reaches its parts.
+        let ok = self.temp(ValTy::I32);
+        self.emit(Inst::Set(ok, Expr::Op(some.clone())));
+        let mut checks = Vec::new();
+        for c in with {
+            let has = self.temp(ValTy::I32);
+            checks.push(Inst::If {
+                cond: Operand::Local(ok),
+                then: vec![
+                    Inst::Call {
+                        callee: Callee::Func(has_component(c)),
+                        args: vec![inner.first().cloned().unwrap_or(Operand::I64(0))],
+                        results: vec![has],
+                    },
+                    Inst::Set(ok, Expr::Op(Operand::Local(has))),
+                ],
+                otherwise: vec![],
+            });
+        }
+        for c in checks {
+            self.emit(c);
+        }
+        (Operand::Local(ok), inner)
+    }
+
+    /// The value inside a `T?` that isn't `none`.
+    fn unwrap_opt(&mut self, ty: Ty, mut v: Vec<Operand>) -> Vec<Operand> {
+        match ty {
+            Ty::Opt(t) if !t.has_niche() && !v.is_empty() => {
+                v.remove(0);
+                v
+            }
+            _ => v,
         }
     }
 
@@ -878,17 +995,16 @@ impl Lw<'_> {
                 });
                 outs.into_iter().map(Operand::Local).collect()
             }
-            TK::OldOr { name, default } => {
-                let tys = flat(e.ty);
-                let mut all = vec![ValTy::I32];
-                all.extend(tys.iter().copied());
-                let got: Vec<Local> = all.iter().map(|t| self.temp(*t)).collect();
-                self.emit(Inst::Call {
-                    callee: Callee::Func(upgrade_old(self.component, name)),
-                    args: vec![],
-                    results: got.clone(),
-                });
-                let outs: Vec<Local> = tys.iter().map(|t| self.temp(*t)).collect();
+            TK::Some(x) => {
+                let mut v = vec![Operand::I32(1)];
+                v.extend(self.expr(x));
+                v
+            }
+            TK::OptOr { value, default } => {
+                let v = self.expr(value);
+                let some = self.is_some(value.ty, &v);
+                let inner = self.unwrap_opt(value.ty, v);
+                let outs: Vec<Local> = flat(e.ty).into_iter().map(|t| self.temp(t)).collect();
                 self.out.push(Vec::new());
                 let d = self.expr(default);
                 for (o, x) in outs.iter().zip(d) {
@@ -897,13 +1013,32 @@ impl Lw<'_> {
                 let missing = self.out.pop().expect("the branch");
                 let there = outs
                     .iter()
-                    .zip(got[1..].iter())
-                    .map(|(o, x)| Inst::Set(*o, Expr::Op(Operand::Local(*x))))
+                    .zip(inner)
+                    .map(|(o, x)| Inst::Set(*o, Expr::Op(x)))
                     .collect();
                 self.emit(Inst::If {
-                    cond: Operand::Local(got[0]),
+                    cond: some,
                     then: there,
                     otherwise: missing,
+                });
+                outs.into_iter().map(Operand::Local).collect()
+            }
+            TK::OptExit { value, exit } => {
+                let v = self.expr(value);
+                let some = self.is_some(value.ty, &v);
+                let inner = self.unwrap_opt(value.ty, v);
+                let outs: Vec<Local> = flat(e.ty).into_iter().map(|t| self.temp(t)).collect();
+                for (o, x) in outs.iter().zip(inner) {
+                    self.emit(Inst::Set(*o, Expr::Op(x)));
+                }
+                let none = self.set(ValTy::I32, Expr::Un(UnOp::Eqz, ValTy::I32, some));
+                self.out.push(Vec::new());
+                self.stmt_plain(exit);
+                let leave = self.out.pop().expect("the way out");
+                self.emit(Inst::If {
+                    cond: none,
+                    then: leave,
+                    otherwise: vec![],
                 });
                 outs.into_iter().map(Operand::Local).collect()
             }
@@ -1350,6 +1485,7 @@ impl Lw<'_> {
             TK::OptChain { value, local, then } => {
                 let v = self.expr(value);
                 let some = self.is_some(value.ty, &v);
+                let v = self.unwrap_opt(value.ty, v);
                 self.out.push(Vec::new());
                 self.bind(*local, v);
                 self.expr(then);
@@ -1752,6 +1888,11 @@ impl Lw<'_> {
 
     /// Whether an optional value isn't `none`.
     fn is_some(&mut self, ty: Ty, v: &[Operand]) -> Operand {
+        if let Ty::Opt(t) = ty
+            && !t.has_niche()
+        {
+            return v.first().cloned().unwrap_or(Operand::I32(0));
+        }
         let none = none_of(ty);
         match (v.first(), none.first()) {
             (Some(x), Some(Operand::I64(n))) => self.set(
@@ -1859,6 +2000,7 @@ impl Lw<'_> {
             }
         }
         self.run_all_defers();
+        self.end_server_blocks();
         if self.fails.is_some() {
             kept.insert(0, Operand::I32(-1));
         }
@@ -2058,9 +2200,14 @@ impl Lw<'_> {
     fn shape(ty: Ty) -> Vec<Piece> {
         match ty {
             Ty::Int | Ty::Task => vec![Piece::Long],
-            Ty::Opt(t) => Self::shape(*t),
+            Ty::Opt(t) if t.has_niche() => Self::shape(*t),
+            Ty::Opt(t) => {
+                let mut v = vec![Piece::Int];
+                v.extend(Self::shape(*t));
+                v
+            }
             Ty::Bool | Ty::Enum(_) | Ty::Amount(_) => vec![Piece::Int],
-            Ty::Float | Ty::Angle | Ty::Time => vec![Piece::Float],
+            Ty::Float | Ty::Angle | Ty::Time | Ty::Distance => vec![Piece::Float],
             Ty::Str | Ty::Text => vec![Piece::Str],
             Ty::Entity | Ty::Remote(_) => vec![Piece::Long, Piece::Long],
             Ty::Player => vec![Piece::Long; 5],
@@ -2070,6 +2217,16 @@ impl Lw<'_> {
                 Repr::EntityName => vec![Piece::Long, Piece::Long, Piece::Str],
                 Repr::Placed => vec![Piece::Long],
                 Repr::Unit => vec![],
+                Repr::Point => vec![Piece::Float; 3],
+                Repr::Hit => vec![
+                    Piece::Float,
+                    Piece::Float,
+                    Piece::Float,
+                    Piece::Float,
+                    Piece::Int,
+                    Piece::Long,
+                    Piece::Long,
+                ],
             },
             _ => vec![],
         }
@@ -2333,9 +2490,14 @@ impl Lw<'_> {
 
     /// A statement holding sites.
     fn stmt_sites(&mut self, s: &Stmt) {
+        // A predicted handler never waits: its `server { }` holds no sites.
+        if let Stmt::Server { .. } = s {
+            return self.stmt_plain(s);
+        }
         let p = self.pos(s.range());
         self.emit(Inst::Pos(p));
         match s {
+            Stmt::Server { .. } => {}
             Stmt::Let { local, init, .. } => {
                 let v = self.site_expr(init);
                 self.bind(*local, v);
@@ -2396,6 +2558,7 @@ impl Lw<'_> {
             Stmt::IfLet {
                 local,
                 value,
+                with,
                 then,
                 otherwise,
                 ..
@@ -2407,9 +2570,9 @@ impl Lw<'_> {
                 self.out.push(Vec::new());
                 self.plain += 1;
                 let v = self.expr(value);
-                let some = self.is_some(value.ty, &v);
+                let (some, inner) = self.let_some(value.ty, v, with);
                 self.emit(Inst::Set(c, Expr::Op(some)));
-                self.bind(*local, v);
+                self.bind(*local, inner);
                 self.plain -= 1;
                 let when_running = self.out.pop().expect("the value");
                 self.out.push(Vec::new());

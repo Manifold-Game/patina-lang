@@ -119,6 +119,8 @@ pub enum SyntaxKind {
     ForStmt,
     /// `defer { … }`: runs when its block ends, however it ends [H5].
     DeferStmt,
+    /// `server { … }`: in predicted code, runs only on the server [P2].
+    ServerStmt,
     /// `let name = value` after `if`: `if let team = hill.only_team(Side) { … }` [F1].
     IfLet,
     /// `wait 7s`, `wait until c`, `wait first { … }` [M2, O4].

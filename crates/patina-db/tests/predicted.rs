@@ -1,0 +1,494 @@
+//! Rung 6, predicted halves, against Manifold's real host bundle: the frost staff
+//! (`examples/scripts/12-frost-staff`) checks and links into one module whose
+//! predicted handler is a function the engine calls on both machines, with its
+//! `server { }` block between `server-begin` and `server-end` and its effects'
+//! places in the debug section; its two designed mistakes give their diagnostics;
+//! predicted code that does what only the server may is refused at the line, with
+//! a fix that wraps it in `server { }` where one helps; optionals of plain values;
+//! and a handler that waits. Skipped when no engine is linked.
+
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use patina_db::{Build, Db};
+use patina_host::HostBundle;
+use patina_manifold::Backend;
+use patina_sema::{Assets, Diagnostic};
+use patina_syntax::LineIndex;
+
+fn root() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
+}
+
+fn backend() -> Option<Arc<Backend>> {
+    let engine = std::env::var_os("PATINA_MANIFOLD_ENGINE")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| root().join("engine"));
+    if !engine
+        .join("crates/manifold-wasm-abi/wit/host.json")
+        .exists()
+    {
+        eprintln!("no engine linked; skipped");
+        return None;
+    }
+    let bundle = HostBundle::read_manifold_checkout(&engine).expect("the host bundle");
+    Some(Arc::new(Backend::new(bundle).expect("the backend")))
+}
+
+fn read(rel: &str) -> String {
+    std::fs::read_to_string(root().join(rel)).unwrap()
+}
+
+/// The corpus's catalog: the examples' assets, actions and player components.
+fn assets() -> Assets {
+    let mut a = Assets::parse(&read("examples/assets.txt"));
+    patina_manifold::assets::finish(&mut a);
+    a
+}
+
+/// A mod of the frost staff's folder: `staff` as its script, beside the base
+/// library's Cooldown and Effects stand-ins.
+fn db(backend: &Arc<Backend>, staff: &str) -> Db {
+    let mut db = Db::new(Arc::clone(backend));
+    db.set_assets(assets());
+    db.set_file("scripts/frost_staff.pta", staff.to_string());
+    db.set_file(
+        "scripts/cooldown.pta",
+        read("tests/mods/patina-frost/scripts/cooldown.pta"),
+    );
+    db.set_file(
+        "scripts/effects.pta",
+        read("tests/mods/patina-frost/scripts/effects.pta"),
+    );
+    db
+}
+
+fn predicted_staff() -> String {
+    read("examples/scripts/12-frost-staff/frost_staff_predicted.pta")
+}
+
+/// A diagnostic as (line, token, message, help, fix).
+fn seen(db: &Db, d: &Diagnostic) -> (u32, String, String, String, String) {
+    let text = db.file(&d.file).unwrap();
+    let at = LineIndex::new(text).line_col(d.range.start);
+    (
+        at.line,
+        text[d.range.start as usize..d.range.end as usize].to_string(),
+        d.message.clone(),
+        d.help.clone().unwrap_or_default(),
+        d.fixes.first().map(|f| f.title.clone()).unwrap_or_default(),
+    )
+}
+
+fn first_error(b: &Build) -> &Diagnostic {
+    b.diagnostics
+        .iter()
+        .find(|d| d.is_error())
+        .unwrap_or_else(|| panic!("no error: {:?}", b.diagnostics))
+}
+
+/// `text` with diagnostic `d`'s first fix applied.
+fn fixed(text: &str, d: &Diagnostic) -> String {
+    let mut out = text.to_string();
+    for e in d.fixes[0].edits.iter().rev() {
+        out.replace_range(e.range.start as usize..e.range.end as usize, &e.insert);
+    }
+    out
+}
+
+#[test]
+fn the_predicted_staff_links_into_one_module_for_both_machines() {
+    let Some(backend) = backend() else { return };
+    let mut db = db(&backend, &predicted_staff());
+    let b = db.build("game", &Default::default());
+    assert!(
+        b.diagnostics.iter().all(|d| !d.is_error()),
+        "{:?}",
+        b.diagnostics
+    );
+    let linked = b.linked.expect("it links");
+    let pir = &linked.pir;
+    let has = |name: &str| pir.functions.iter().any(|f| f.name == name);
+    // One handler, two machines: the entry the engine calls with the press, the
+    // handler it runs, and the server block's bracket.
+    assert!(has("patina.predicted.FrostStaff.press@game:cast"));
+    assert!(has("FrostStaff.press@game:cast"));
+    assert!(has(patina_ir::lower::SERVER_BEGIN) && has(patina_ir::lower::SERVER_END));
+    assert!(has(patina_manifold::predicted::TRACE));
+    assert!(
+        pir.exports
+            .iter()
+            .any(|e| e.name.starts_with("manifold:ecs/plugin-calls")),
+        "the engine reaches it through plugin-calls"
+    );
+    // The declarations name the handler, its trigger and its target.
+    let decls = String::from_utf8_lossy(&linked.declarations).to_string();
+    assert!(decls.contains("FrostStaff.on press(@game:cast)"), "{decls}");
+    assert!(decls.contains("game::FrostStaff.press@game:cast"));
+    // Where its code makes the effects both machines compare: the cooldown it
+    // starts (through `cooldown.start_for`) and the cue, on their lines.
+    let src = predicted_staff();
+    let line = |needle: &str| src.lines().position(|l| l.contains(needle)).unwrap() as u32 + 1;
+    let core = wasmparser::Parser::new(0)
+        .parse_all(&linked.core)
+        .find_map(|p| match p {
+            Ok(wasmparser::Payload::CustomSection(c)) if c.name() == "manifold.debug" => {
+                Some(c.data().to_vec())
+            }
+            _ => None,
+        })
+        .expect("a debug section");
+    let parsed = patina_wasm::debug::parse(&core).unwrap();
+    let effects: Vec<(u8, String, u32)> = parsed
+        .effects
+        .iter()
+        .map(|(h, k, key, _, _, l, _)| {
+            assert_eq!(h, "FrostStaff.on press(@game:cast)");
+            (*k, key.clone(), *l)
+        })
+        .collect();
+    assert!(
+        effects.contains(&(
+            1,
+            "game:cooldown".into(),
+            line("cooldown.start_for(holder)")
+        )),
+        "{effects:?}"
+    );
+    assert!(
+        effects.contains(&(5, "base:frost_cast".into(), line("play_cue("))),
+        "{effects:?}"
+    );
+}
+
+/// The frost staff's designed mistakes (examples/scripts/12-frost-staff/mistakes),
+/// in place of the staff: the line, the token and, where the compiler can know
+/// them, the words.
+#[test]
+fn the_frost_staffs_mistakes_give_their_diagnostics() {
+    let Some(backend) = backend() else { return };
+    // f1: the target might be anything; the help's own words ("things that can be
+    // affected") are the base library's, which the compiler can't know: it names
+    // the component instead.
+    let f1 = read("examples/scripts/12-frost-staff/mistakes/f1.pta");
+    let mut d1 = db(&backend, &f1);
+    let b = d1.build("game", &Default::default());
+    let e = first_error(&b);
+    assert_eq!(
+        seen(&d1, e),
+        (
+            16,
+            "target".into(),
+            "`target` might be a dropped item or an arrow, which can't take effects.".into(),
+            "Add `: Entity with Effects` so this only runs for things that have Effects.".into(),
+            "Add : Entity with Effects".into(),
+        )
+    );
+    // Its fix gives the staff as it should be.
+    let mut d = db(&backend, &fixed(&f1, e));
+    let b = d.build("game", &Default::default());
+    assert!(b.linked.is_some(), "{:?}", b.diagnostics);
+
+    // f2: the second argument without its label, word for word.
+    let f2 = read("examples/scripts/12-frost-staff/mistakes/f2.pta");
+    let mut d2 = db(&backend, &f2);
+    let b = d2.build("game", &Default::default());
+    let e = first_error(&b);
+    assert_eq!(
+        seen(&d2, e),
+        (
+            17,
+            "5s".into(),
+            "This argument needs its label.".into(),
+            "Only the first argument goes without a label. Write `for: 5s`.".into(),
+            "Add for:".into(),
+        )
+    );
+    let mut d = db(&backend, &fixed(&f2, e));
+    let b = d.build("game", &Default::default());
+    assert!(b.linked.is_some(), "{:?}", b.diagnostics);
+}
+
+/// The staff with `from` replaced by `to` (once).
+fn staff_with(from: &str, to: &str) -> String {
+    let s = predicted_staff();
+    assert!(s.contains(from), "{from}");
+    s.replacen(from, to, 1)
+}
+
+/// Predicted code is refused at the line when it does what only the server may,
+/// with a fix that wraps the line in `server { }` where that is the answer.
+#[test]
+fn predicted_code_that_only_the_server_may_run_is_refused() {
+    let Some(backend) = backend() else { return };
+    type Case = (
+        &'static str,
+        &'static str,
+        (u32, &'static str, &'static str, &'static str, &'static str),
+        bool,
+    );
+    let cases: Vec<Case> = vec![
+        (
+            "        cooldown.start_for(holder)\n",
+            "        cooldown.start_for(holder)\n        world.tell(\"Cast!\")\n",
+            (
+                14,
+                "world.tell(\"Cast!\")",
+                "`tell` changes what only the server may change, so in predicted code it goes in `server { }`",
+                "The player's machine runs this handler too, and changes only what it can take back: its own synced vars, cooldowns, cues and motion.",
+                "Wrap it in server { }",
+            ),
+            true,
+        ),
+        (
+            "    let range = 20m\n",
+            "    let range = 20m\n    var casts = 0\n",
+            (
+                15,
+                "casts",
+                "predicted code can't change `casts`: it's a plain `var`, which only the server has",
+                "Change it inside `server { }`, which runs only on the server.",
+                "Wrap it in server { }",
+            ),
+            true,
+        ),
+        (
+            "    let range = 20m\n",
+            "    let range = 20m\n    var charge = 3\n",
+            (
+                12,
+                "charge",
+                "`charge` is a plain `var`, which only the server has, so predicted code can't read it",
+                "Make it `sync var` so the player's machine has it too, or read it inside `server { }`.",
+                "",
+            ),
+            false,
+        ),
+        (
+            "        server {\n",
+            "        if let t: Entity with Effects = hit.entity { t.Effects.apply(slow, for: 5s) }\n        server {\n",
+            (
+                15,
+                "t.Effects.apply(slow, for: 5s)",
+                "`Effects.apply` runs on another entity, which only the server may change, so in predicted code it goes in `server { }`",
+                "The player's machine predicts only its own body.",
+                "Wrap it in server { }",
+            ),
+            true,
+        ),
+        (
+            "                holder.Effects.apply(haste, for: 3s)\n",
+            "                holder.Effects.apply(haste, for: 3s)\n                casts += 1\n",
+            (
+                19,
+                "casts",
+                "`casts` is synced, and the player's machine skips `server { }`, so the two machines would disagree about it",
+                "Change it outside `server { }`, where both machines run the same code.",
+                "",
+            ),
+            false,
+        ),
+        (
+            "        cooldown.start_for(holder)\n",
+            "        cooldown.start_for(holder)\n        wait 1s\n",
+            (
+                14,
+                "wait",
+                "a predicted handler can't wait: it runs at once, on both machines",
+                "start a function that waits, inside `server { }`",
+                "",
+            ),
+            false,
+        ),
+    ];
+    for (from, to, want, fix_builds) in cases {
+        let mut text = staff_with(from, to);
+        // The plain-var cases need the var used.
+        if to.contains("var casts") {
+            text = text.replace(
+                "        cooldown.start_for(holder)\n",
+                "        cooldown.start_for(holder)\n        casts += 1\n",
+            );
+        }
+        if to.contains("var charge") {
+            text = text.replace(
+                "        if !cooldown.ready_for(holder) { return }\n",
+                "        if !cooldown.ready_for(holder) { return }\n        if charge == 0 { return }\n",
+            );
+        }
+        if to.contains("casts += 1\n") && !to.contains("var casts") {
+            text = text.replace(
+                "    let range = 20m\n",
+                "    sync var casts = 0\n    let range = 20m\n",
+            );
+        }
+        let mut d = db(&backend, &text);
+        let b = d.build("game", &Default::default());
+        let e = first_error(&b);
+        let got = seen(&d, e);
+        assert_eq!(
+            (
+                got.1.as_str(),
+                got.2.as_str(),
+                got.3.as_str(),
+                got.4.as_str()
+            ),
+            (want.1, want.2, want.3, want.4),
+            "{text}"
+        );
+        if fix_builds {
+            let mut d = db(&backend, &fixed(&text, e));
+            let b = d.build("game", &Default::default());
+            assert!(b.linked.is_some(), "the fix builds: {:?}", b.diagnostics);
+        }
+    }
+}
+
+/// A function predicted code calls is checked the same way: the call is refused,
+/// naming what the function does and its line.
+#[test]
+fn a_function_predicted_code_calls_is_checked_too() {
+    let Some(backend) = backend() else { return };
+    let cooldown = read("tests/mods/patina-frost/scripts/cooldown.pta").replace(
+        "    pub fn start_for(user: Entity) {\n",
+        "    var starts = 0\n\n    pub fn start_for(user: Entity) {\n        starts += 1\n",
+    );
+    let mut d = db(&backend, &predicted_staff());
+    d.set_file("scripts/cooldown.pta", cooldown.clone());
+    let b = d.build("game", &Default::default());
+    let e = first_error(&b);
+    let line = cooldown
+        .lines()
+        .position(|l| l.contains("starts += 1"))
+        .unwrap()
+        + 1;
+    let got = seen(&d, e);
+    assert_eq!(got.1, "cooldown.start_for(holder)");
+    assert_eq!(
+        got.2,
+        format!(
+            "`start_for` can't run in predicted code: it changes `starts`, a plain var (scripts/cooldown.pta line {line})"
+        )
+    );
+    assert_eq!(got.4, "Wrap it in server { }");
+}
+
+#[test]
+fn predicted_and_server_belong_together() {
+    let Some(backend) = backend() else { return };
+    let staff = predicted_staff();
+    // `server { }` outside predicted code.
+    let mut d = db(&backend, &staff.replace("predicted on press", "on press"));
+    let b = d.build("game", &Default::default());
+    let e = first_error(&b);
+    let got = seen(&d, e);
+    assert_eq!(
+        got.2,
+        "this compiler runs `on press` only as a predicted handler"
+    );
+    assert_eq!(got.4, "Add predicted");
+    // `predicted` on an event the player's machine can't predict.
+    let mut d = db(
+        &backend,
+        &staff.replace(
+            "    predicted on press(@game:cast) {",
+            "    predicted on use(user: Entity) {",
+        ),
+    );
+    let b = d.build("game", &Default::default());
+    let e = first_error(&b);
+    let got = seen(&d, e);
+    assert_eq!(
+        (got.1.as_str(), got.2.as_str(), got.4.as_str()),
+        (
+            "predicted",
+            "`use` can't be predicted: only `on press` and `on release` run on the player's machine",
+            "Remove predicted",
+        )
+    );
+}
+
+/// Optionals of plain values: `int?` and `time?` carry whether they are there, and
+/// read with `if let`, `??` and `?? return`.
+#[test]
+fn optionals_of_plain_values() {
+    let Some(backend) = backend() else { return };
+    let src = r#"
+component Counter {
+    sync var clicks = 0
+
+    fn bonus(n: int) -> int? {
+        if n > 2 { return n * 2 }
+        return none
+    }
+
+    fn delay(n: int) -> time? {
+        if n > 0 { return 1s }
+        return none
+    }
+
+    on use(player: Player) {
+        clicks += bonus(clicks) ?? 1
+        if let d = delay(clicks) {
+            if d > 0s { clicks += 1 }
+        }
+        let b = bonus(clicks) ?? return
+        clicks += b
+    }
+}
+"#;
+    let mut d = Db::new(Arc::clone(&backend));
+    d.set_file("scripts/counter.pta", src.to_string());
+    let b = d.build("opt", &Default::default());
+    assert!(b.linked.is_some(), "{:?}", b.diagnostics);
+    // `bonus` gives whether it has a value, then the value.
+    let f = b
+        .linked
+        .as_ref()
+        .unwrap()
+        .pir
+        .functions
+        .iter()
+        .find(|f| f.name == "Counter.bonus")
+        .unwrap();
+    assert_eq!(
+        f.results,
+        vec![patina_ir::ValTy::I32, patina_ir::ValTy::I64]
+    );
+    // A plain value where an optional is wanted is "there"; an optional where a
+    // plain value is wanted is a mistake.
+    let mut d = Db::new(Arc::clone(&backend));
+    d.set_file(
+        "scripts/counter.pta",
+        src.replace("clicks += bonus(clicks) ?? 1", "clicks += bonus(clicks)"),
+    );
+    let b = d.build("opt", &Default::default());
+    assert!(b.has_errors());
+}
+
+/// A handler whose code waits runs as a task its event starts.
+#[test]
+fn a_handler_can_wait() {
+    let Some(backend) = backend() else { return };
+    let src = r#"
+component Bell {
+    sync var rings = 0
+
+    on use(player: Player) {
+        rings += 1
+        wait 2s
+        rings += 1
+        player.tell("Rung twice")
+    }
+}
+"#;
+    let mut d = Db::new(Arc::clone(&backend));
+    d.set_file("scripts/bell.pta", src.to_string());
+    let b = d.build("bell", &Default::default());
+    assert!(b.linked.is_some(), "{:?}", b.diagnostics);
+    let linked = b.linked.unwrap();
+    let has = |name: &str| linked.pir.functions.iter().any(|f| f.name == name);
+    // The handler starts its body, which waits as any function does.
+    assert!(has("Bell.use") && has("Bell.use#wait"));
+    assert!(has("patina.sys.tasks"), "the task system resumes it");
+}

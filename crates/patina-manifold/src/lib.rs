@@ -14,6 +14,7 @@ pub mod decls;
 pub mod glue;
 pub mod glue_ext;
 pub mod package;
+pub mod predicted;
 pub mod screens;
 pub mod tasks;
 pub mod upgrade;
@@ -76,6 +77,9 @@ pub struct LinkInput<'a> {
     pub amounts: &'a [String],
     /// The host prelude with the mod's own enums after its own.
     pub prelude: &'a HostPrelude,
+    /// Where predicted handlers' code makes the effects the engine compares (the
+    /// debug section's effect records).
+    pub effects: Vec<patina_ir::EffectRecord>,
 }
 
 /// A linked module: the component and what goes with it.
@@ -186,8 +190,12 @@ impl Backend {
     }
 
     pub fn new(bundle: HostBundle) -> Result<Self, String> {
-        let prelude = bindings::prelude();
+        let mut prelude = bindings::prelude();
         let resolved = bindings::resolve(&bundle, &prelude)?;
+        // What predicted code may do with each binding [P3].
+        for (id, p) in &resolved.predicted {
+            prelude.set_predicted(*id, *p);
+        }
         let mut resolve = bundle.wit.resolve()?;
         let pkg = resolve
             .push_source("patina-guest.wit", &guest_world(&resolved.version))
@@ -216,11 +224,13 @@ impl Backend {
     pub fn link(&self, input: &LinkInput<'_>) -> Result<Linked, String> {
         let mut m = Module::new();
         m.files = input.files.clone();
+        m.effects = input.effects.clone();
         m.functions.extend(runtime::functions());
         m.functions.push(codec::varint_read());
         m.functions.push(codec::varint_write());
 
         let bundle_global = m.global(0);
+        let pred_global = m.global(0);
         let mut glue = Glue::new(
             &self.bundle,
             &self.resolve,
@@ -229,6 +239,7 @@ impl Backend {
             bundle_global,
             input.amounts.to_vec(),
         );
+        glue.pred_global = pred_global;
         let frames: Vec<Frame<'_>> = input
             .components
             .iter()
@@ -576,15 +587,108 @@ impl Backend {
                     .map(move |p| (p.local_id, id))
             })
             .collect();
-        let functions: Vec<(u64, String)> = ups
+        let mut functions: Vec<decls::FunctionDecl> = ups
             .iter()
-            .map(|u| {
-                (
-                    upgrade::function_id(input.mod_id, &u.sig.name),
-                    upgrade::function_name(input.mod_id, &u.sig.name),
-                )
+            .map(|u| decls::FunctionDecl {
+                id: upgrade::function_id(input.mod_id, &u.sig.name),
+                name: upgrade::function_name(input.mod_id, &u.sig.name),
+                reads: vec![],
+                writes: vec![],
+                predicted: false,
             })
             .collect();
+        // Predicted handlers [P2]: each a function the engine calls through
+        // `plugin-calls`, on the presser's machine and on the server, for the same
+        // input tick.
+        let mut preds: Vec<predicted::Handler<'_>> = Vec::new();
+        for (ci, c) in input.components.iter().enumerate() {
+            for (hi, h) in c.handlers.iter().enumerate() {
+                let input_event = Some(h.event_id) == self.resolved.press_event
+                    || Some(h.event_id) == self.resolved.release_event;
+                if h.predicted.is_some()
+                    && h.action.is_some()
+                    && input_event
+                    && labels.contains_key(&(ci, BodyRef::Handler(hi)))
+                {
+                    preds.push(predicted::Handler {
+                        component: ci,
+                        index: hi,
+                        comp: c,
+                        sig: h,
+                        reach: reach(input.components, ci),
+                    });
+                }
+            }
+        }
+        let rate = (
+            format!("manifold:world/world-time@{}", self.resolved.version),
+            "tick-rate".to_string(),
+        );
+        let mut pred_entries: Vec<(u64, String)> = Vec::new();
+        let mut pred_decls: Vec<decls::PredictedDecl> = Vec::new();
+        let mut replicated: Vec<String> = Vec::new();
+        for p in &preds {
+            let f = glue.predicted_entry(&mut m, pred_global, &frames, p, &rate)?;
+            m.functions.push(f);
+            let id = predicted::function_id(input.mod_id, p.sig);
+            pred_entries.push((id, predicted::entry_name(p.sig)));
+            functions.push(decls::FunctionDecl {
+                id,
+                name: predicted::function_name(input.mod_id, p.sig),
+                reads: all_parts.clone(),
+                writes: all_writes.clone(),
+                predicted: true,
+            });
+            for &c in &p.reach {
+                let s = decls::snake(&input.components[c].name);
+                if !replicated.contains(&s) {
+                    replicated.push(s);
+                }
+            }
+            let ps = parts(p.comp);
+            let writes: Vec<String> = ps
+                .iter()
+                .filter(|x| !x.settings && x.audience != patina_sema::Audience::Server)
+                .map(|x| x.local_id.clone())
+                .collect();
+            let target = writes
+                .first()
+                .cloned()
+                .or_else(|| ps.iter().find(|x| x.settings).map(|x| x.local_id.clone()))
+                .ok_or_else(|| {
+                    format!(
+                        "`{}` has a predicted handler but nothing the player's machine has: give it a `sync` var or a setting",
+                        p.comp.name
+                    )
+                })?;
+            pred_decls.push(decls::PredictedDecl {
+                function: id,
+                target,
+                release: Some(p.sig.event_id) == self.resolved.release_event,
+                action: p.sig.action.clone().unwrap_or_default(),
+                writes,
+                name: p.sig.display_name(&p.comp.name),
+            });
+        }
+        // `server { }` and `if let … with` reach the host through glue.
+        if m.functions
+            .iter()
+            .any(|f| calls(&f.body, patina_ir::lower::SERVER_BEGIN))
+        {
+            for f in glue.server_block_fns(&mut m)? {
+                m.functions.push(f);
+            }
+        }
+        for c in 0..frames.len() {
+            let name = patina_ir::lower::has_component(&frames[c].component.name);
+            if m.function(&name).is_none() && m.functions.iter().any(|f| calls(&f.body, &name)) {
+                let f = glue.has_fn(&mut m, &frames, c)?;
+                m.functions.push(f);
+            }
+        }
+        if !ups.is_empty() || !preds.is_empty() {
+            glue.calls_export(&mut m, &ups, &pred_entries)?;
+        }
         // Glue added after the host instructions were lowered may fail the run.
         if m.function(glue_ext::FAIL_HERE).is_none() {
             let f = glue.fail_here(&mut m)?;
@@ -606,13 +710,15 @@ impl Backend {
                 asset_registries: &self.resolved.asset_registries,
                 upgrades: &upgrade_decls,
                 functions: &functions,
+                predicted: &pred_decls,
+                replicated_settings: &replicated,
             },
         )?;
         let names: Vec<&str> = system_fns.iter().map(String::as_str).collect();
         glue.exports(&mut m, declarations.clone(), &names)?;
 
         let core = patina_wasm::assemble(&m, PRODUCER)?;
-        let world = if ups.is_empty() {
+        let world = if ups.is_empty() && preds.is_empty() {
             self.world
         } else {
             self.world_calls

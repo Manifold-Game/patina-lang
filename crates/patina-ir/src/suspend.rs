@@ -116,7 +116,7 @@ pub fn count_stmt(s: &Stmt) -> u32 {
         Stmt::For { items, body, .. } => {
             items.iter().map(count_expr).sum::<u32>() + count_stmts(body)
         }
-        Stmt::Defer { body, .. } => count_stmts(body),
+        Stmt::Defer { body, .. } | Stmt::Server { body, .. } => count_stmts(body),
         Stmt::IfLet {
             value,
             then,
@@ -250,6 +250,7 @@ pub fn misplaced_site(stmts: &[Stmt]) -> Option<TextRange> {
                 .find_map(inner)
                 .or_else(|| misplaced_site(body)),
             Stmt::Defer { .. } => None,
+            Stmt::Server { body, .. } => misplaced_site(body),
             Stmt::IfLet {
                 value,
                 then,
@@ -274,9 +275,17 @@ fn each_child<'e>(e: &'e Expr, f: &mut dyn FnMut(&'e Expr)) {
             f(a);
             f(b);
         }
-        ExprKind::Unary(_, a) | ExprKind::BodyOf(a) | ExprKind::EnumName(a) | ExprKind::Try(a) => {
-            f(a)
+        ExprKind::Unary(_, a)
+        | ExprKind::BodyOf(a)
+        | ExprKind::EnumName(a)
+        | ExprKind::Try(a)
+        | ExprKind::ToInt(_, a)
+        | ExprKind::Some(a) => f(a),
+        ExprKind::OptOr { value, default } => {
+            f(value);
+            f(default);
         }
+        ExprKind::OptExit { value, .. } => f(value),
         ExprKind::HostCall { receiver, args, .. } => {
             f(receiver);
             args.iter().for_each(&mut *f);
@@ -517,6 +526,7 @@ impl Walk<'_> {
                 self.close();
                 self.block(otherwise);
             }
+            Stmt::Server { body, .. } => self.block(body),
         }
     }
 
@@ -630,7 +640,7 @@ impl Walk<'_> {
                 self.expr(then);
                 self.close();
             }
-            ExprKind::OrExit { value, exit } => {
+            ExprKind::OrExit { value, exit } | ExprKind::OptExit { value, exit } => {
                 self.expr(value);
                 self.stmt(exit);
             }
@@ -646,6 +656,7 @@ impl Walk<'_> {
                 | ExprKind::If { .. }
                 | ExprKind::OptChain { .. }
                 | ExprKind::OrExit { .. }
+                | ExprKind::OptExit { .. }
         ) {
             let mut kids: Vec<&Expr> = Vec::new();
             each_child(e, &mut |c| kids.push(c));

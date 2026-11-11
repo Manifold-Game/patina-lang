@@ -1,0 +1,4 @@
+// The staff's HUD layer: how many casts the caster's machine shows.
+[
+    (key: "patina-frost:staff", layout: "ui/hud/staff.ui.ron"),
+]

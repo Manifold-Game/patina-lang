@@ -531,6 +531,18 @@ with `server { }` blocks only on the server.
   (the engine does not yet swap a client's instance; live-state-migration, as built). The
   spike compiles the frost staff (`examples/scripts/12-frost-staff`) and diffs the
   predicted half's run against the server's.
+  *As built* (the sixth slice): the halves are one function, not two. The engine calls
+  the same predicted entry on the presser's machine (the mod's client instance) and on
+  the server, and `server { }` lowers to `predicted.server-begin`/`server-end`, which
+  answer "run" only on the server, so everything outside the blocks is the same code by
+  construction and P7 reduces to the host's inputs (the call's body, aim and seed, what
+  each machine stages, the session's tick rate). P3 is a pass over typed bodies
+  (`patina_sema::predict`) using the host description's `predicted` column for host
+  bindings and per-function summaries closed over calls for the mod's own functions;
+  the same pass finds where each predicted effect is made, which the debug section
+  carries (`effect` records) so a divergence names its line. The engine now swaps a
+  client's own instance at a reload (script-host-predicted, leftover 1), and the slice
+  proved it reaches the predicted code.
 
 ### Reloads that change fields
 
@@ -677,3 +689,31 @@ engine pre-fills the new record by its rules, so a var the upgrade leaves alone 
 what the rules gave it.
 
 [The slice-5 report](slice-5-report.md) records what was verified.
+
+## The sixth slice
+
+The frost staff (`examples/scripts/12-frost-staff/frost_staff_predicted.pta`): the
+predicted-halves spike. What it added, by stage:
+
+| Stage | The slice handles |
+|---|---|
+| Syntax | `predicted on press(@action)`; a value among a handler's parameters (the action); `server { }`; `if let name: Type with C = value`; `distance` and `m`, `cm`, `km` |
+| Checking | `press` and `release` events and input actions in the catalog (`data/declarations/actions.ron`); `holder`; the prelude's aim, trace, hit, point, cue and reaction cooldowns; optionals of plain values (`int?`, `time?`, `Entity?`) with `Some`, `??` and `?? return` over them; `old.x` as an ordinary `T?`; an `if let`'s narrowing with `with`; a handler that waits (its body becomes a function it starts); a first argument labelled with its parameter's name; components every player carries (from the player archetype's data); P3 (`patina_sema::predict`) and the effects predicted code makes |
+| PIR | flagged optionals (`[present, value…]` unless the type has a value it never takes); `server { }` (`patina.predicted.server_begin`/`_end`, ended before a `return`); `if let … with` through `patina.has.<C>`; `f32` reads and writes (`F32BitsToF64`, `F64ToF32`, `F64Bits`); effect records |
+| Manifold | the predicted entry (`patina.predicted.<handler>`: decode `ReactionCallWire`, keep the aim in a state block, load the presser's frames from the call's bundle, run, write back what changed); `plugin-calls` dispatching upgrades and predicted handlers; `ScriptDecls.predicted_handlers` and `CallDecls` entries marked predicted, with their component access; settings parts replicated for components a predicted handler reaches; `entity.trace` from the press's eye; `local-cues.play-sound` in predicted runs, a sound event at a point elsewhere; reaction cooldowns in the mod's names, their time in ticks at the session's rate; `entity.aim-of` for `entity_within`; asset settings that keep their default where the host can't look a key up |
+| Debug section | `kind 7 effect`: a predicted handler's effect (synced write, cooldown, tag, motion, cue), its key and field, and where its code makes it |
+| Engine | a predicted run stages every script part of its mod the presser's body carries, and reads the session's tick rate on the presser (with the fork's predicting test client and divergence lines, slice-6 report) |
+
+**A predicted handler.** `FrostStaff.press@game:cast(ctx, entity, id)` is lowered like
+any handler. Its entry, `patina.predicted.FrostStaff.press@game:cast(bundle, args,
+len)`, is reached through `plugin-calls` by the function id of
+`<mod>::FrostStaff.press@game:cast`. It reads the `ReactionCallWire` (the eye and view
+direction go into the state block whose address is the predicted global), sets the
+bundle global (so a remote call inside `server { }` reaches other entities), reads
+every part of the components the handler reaches on the presser's body from the call's
+bundle (a part the machine doesn't have, such as the server-only part on the presser,
+keeps its starting values, which P3 guarantees predicted code never reads), runs the
+handler and writes back each part that changed. On the presser those writes become the
+engine's field patches, the prediction; on the server, the truth.
+
+[The slice-6 report](slice-6-report.md) records what was verified.

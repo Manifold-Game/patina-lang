@@ -17,6 +17,10 @@ pub enum Repr {
     Unit,
     /// A placed thing a setting points at, by its durable id (`let hill: Zone`).
     Placed,
+    /// A place in the world: three floats, in metres [P5].
+    Point,
+    /// What a trace hit: its point, its distance and the entity, if one [P5].
+    Hit,
 }
 
 /// A type of the host's prelude (`host type Item: asset(item)`), by its index there.
@@ -39,6 +43,8 @@ pub enum Ty {
     Angle,
     /// A number with a time unit (`0.4s`), in seconds.
     Time,
+    /// A number with a distance unit (`20m`), in metres.
+    Distance,
     Entity,
     Player,
     /// Another type of the host's prelude.
@@ -77,6 +83,7 @@ impl Ty {
             "text" => Ty::Text,
             "angle" => Ty::Angle,
             "time" => Ty::Time,
+            "distance" => Ty::Distance,
             "Entity" => Ty::Entity,
             "Player" => Ty::Player,
             "Task" => Ty::Task,
@@ -119,12 +126,23 @@ impl Ty {
 
     /// A number with a unit.
     pub fn is_quantity(self) -> bool {
-        matches!(self, Ty::Angle | Ty::Time)
+        matches!(self, Ty::Angle | Ty::Time | Ty::Distance)
     }
 
     /// A float underneath: plain floats and quantities.
     pub fn is_floating(self) -> bool {
-        matches!(self, Ty::Float | Ty::Angle | Ty::Time)
+        matches!(self, Ty::Float | Ty::Angle | Ty::Time | Ty::Distance)
+    }
+
+    /// Whether `none` of `T?` is a value `T` never takes (a task id of 0, an enum
+    /// case of -1, a placed thing's id of 0), so `T?` is carried as a `T`. Any other
+    /// optional carries whether it is there first [F1].
+    pub fn has_niche(self) -> bool {
+        match self {
+            Ty::Task | Ty::Enum(_) => true,
+            Ty::Host(h) => matches!(h.repr, Repr::Placed | Repr::Unit),
+            _ => false,
+        }
     }
 
     /// Whether a value of type `self` may stand where `want` is expected. A `Player` is
@@ -197,6 +215,7 @@ impl fmt::Display for Ty {
             Ty::Text => "text",
             Ty::Angle => "angle",
             Ty::Time => "time",
+            Ty::Distance => "distance",
             Ty::Entity => "Entity",
             Ty::Player => "Player",
             Ty::Host(_) => "{host type}",

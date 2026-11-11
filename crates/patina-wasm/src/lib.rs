@@ -243,6 +243,11 @@ impl Emit<'_> {
                     w.instruction(&I::I32ReinterpretF32);
                     return;
                 }
+                if *op == UnOp::F32BitsToF64 {
+                    w.instruction(&I::F32ReinterpretI32);
+                    w.instruction(&I::F64PromoteF32);
+                    return;
+                }
                 w.instruction(&match (op, t) {
                     (UnOp::Eqz, ValTy::I32) => I::I32Eqz,
                     (UnOp::Eqz, ValTy::I64) => I::I64Eqz,
@@ -254,7 +259,9 @@ impl Emit<'_> {
                     (UnOp::FCeil, _) => I::F64Ceil,
                     (UnOp::I64ToF64, _) => I::F64ConvertI64S,
                     (UnOp::F64ToI64, _) => I::I64TruncSatF64S,
-                    (UnOp::F64ToF32Bits, _) => unreachable!("handled above"),
+                    (UnOp::F64Bits, _) => I::I64ReinterpretF64,
+                    (UnOp::F64ToF32, _) => I::F32DemoteF64,
+                    (UnOp::F64ToF32Bits | UnOp::F32BitsToF64, _) => unreachable!("handled above"),
                     (UnOp::Eqz, ValTy::F64 | ValTy::F32) => unreachable!("eqz of a float"),
                 });
             }

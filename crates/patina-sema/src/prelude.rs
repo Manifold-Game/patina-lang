@@ -32,6 +32,20 @@ pub struct EnumSig {
     pub cases: Vec<String>,
 }
 
+/// What predicted code may do with a host binding (P3; the host description's
+/// `predicted` column): the backend fills it in from its host.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Predicted {
+    /// Answered by the press's reaction on the presser's own body (motion, cues,
+    /// cooldowns, traces): predicted and undone with it.
+    Route,
+    /// A read of what the player's machine has.
+    Read,
+    /// Only the server may: in predicted code it goes in `server { }`.
+    #[default]
+    Server,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MemberKind {
     /// `host fn`: called with arguments.
@@ -61,6 +75,8 @@ pub struct HostMember {
     pub target: Option<String>,
     pub id: BindingId,
     pub doc: String,
+    /// What predicted code may do with it [P3].
+    pub predicted: Predicted,
 }
 
 /// A `host event`: what a component's `on` handler hears.
@@ -129,6 +145,15 @@ impl HostPrelude {
     /// Every binding: members, then globals.
     pub fn all_members(&self) -> impl Iterator<Item = &HostMember> {
         self.members.iter().chain(&self.globals)
+    }
+
+    /// Say what predicted code may do with binding `id` [P3].
+    pub fn set_predicted(&mut self, id: BindingId, p: Predicted) {
+        for m in self.members.iter_mut().chain(self.globals.iter_mut()) {
+            if m.id == id {
+                m.predicted = p;
+            }
+        }
     }
 
     /// A type named in source: a built-in or one of the prelude's.
@@ -218,6 +243,8 @@ pub fn read(src: &str) -> (HostPrelude, Vec<Diagnostic>) {
             Some("part") => (Repr::EntityName, None),
             Some("unit") => (Repr::Unit, None),
             Some("placed") => (Repr::Placed, None),
+            Some("point") => (Repr::Point, None),
+            Some("hit") => (Repr::Hit, None),
             other => {
                 diags.push(Diagnostic::error(
                     "P0801",
@@ -318,6 +345,7 @@ pub fn read(src: &str) -> (HostPrelude, Vec<Diagnostic>) {
                 target,
                 id,
                 doc,
+                predicted: Predicted::Server,
             });
             continue;
         }
@@ -354,6 +382,7 @@ pub fn read(src: &str) -> (HostPrelude, Vec<Diagnostic>) {
             target,
             id,
             doc,
+            predicted: Predicted::Server,
         });
     }
     (p, diags)

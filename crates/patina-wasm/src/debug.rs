@@ -12,7 +12,13 @@
 //! kind 4   lines     func:uleb  count:uleb  row*        row := Δoffset:uleb  file:uleb  line:uleb  column:uleb
 //! kind 5   site      id:uleb  file:uleb  line:uleb  column:uleb
 //! kind 6   label     id:uleb  name:str  file:uleb  line:uleb
+//! kind 7   effect    handler:str  effect:u8  key:str  field:uleb  file:uleb  line:uleb  column:uleb
 //! ```
+//!
+//! An `effect` record says where a predicted handler's code makes one of the effects
+//! the engine predicts and compares (0 a synced write, 1 a cooldown, 2 a tag, 3 a
+//! motion start, 4 a motion stop, 5 a sound cue, 6 an effect cue): when the
+//! presser's run and the server's differ, the engine names the line.
 
 use std::collections::BTreeMap;
 
@@ -113,6 +119,17 @@ pub fn section(
         uleb(u64::from(l.pos.line), &mut p);
         record(6, p, &mut out);
     }
+    for e in &module.effects {
+        let mut p = Vec::new();
+        string(&e.handler, &mut p);
+        p.push(e.kind);
+        string(&e.key, &mut p);
+        uleb(u64::from(e.field), &mut p);
+        uleb(u64::from(e.pos.file), &mut p);
+        uleb(u64::from(e.pos.line), &mut p);
+        uleb(u64::from(e.pos.col), &mut p);
+        record(7, p, &mut out);
+    }
     out
 }
 
@@ -126,6 +143,8 @@ pub struct Parsed {
     pub lines: Vec<(u32, Vec<(u32, u32, u32, u32)>)>,
     pub sites: Vec<(u32, u32, u32, u32)>,
     pub labels: Vec<(u32, String, u32, u32)>,
+    /// `(handler, effect, key, field, file, line, col)`.
+    pub effects: Vec<(String, u8, String, u32, u32, u32, u32)>,
 }
 
 impl Parsed {
@@ -208,6 +227,21 @@ pub fn parse(bytes: &[u8]) -> Result<Parsed, String> {
                 let id = rd(b, &mut p)?;
                 let n = st(b, &mut p)?;
                 out.labels.push((id, n, rd(b, &mut p)?, rd(b, &mut p)?));
+            }
+            7 => {
+                let h = st(b, &mut p)?;
+                let k = *b.get(p).ok_or("truncated")?;
+                p += 1;
+                let key = st(b, &mut p)?;
+                out.effects.push((
+                    h,
+                    k,
+                    key,
+                    rd(b, &mut p)?,
+                    rd(b, &mut p)?,
+                    rd(b, &mut p)?,
+                    rd(b, &mut p)?,
+                ));
             }
             _ => {}
         }

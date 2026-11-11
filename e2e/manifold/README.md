@@ -9,6 +9,10 @@ script problem with its source line.
 `tests/door.rs`, `tests/coin.rs` and `tests/koth.rs` do the same for rungs 2 to 4;
 `koth.rs` plays the round-based minigame (two players, a reload mid-wait, a reload
 that changes what a wait keeps, a cancel) and a race (`wait first`) with its cancels.
+`tests/frost.rs` is rung 6: the predicted frost staff with a predicting client (the
+engine's `Presser`) and simulated latency: a cast shown at once and kept, a cast the
+server refuses undone (its count, cue and cooldown) with the divergence naming its
+line, and a live edit reaching the player's own client instance.
 `tests/fields.rs` is rung 5: reloads that change the minigame's fields mid-round (a new
 synced var, a `was` rename, a type change with `upgrade(old)`, an edit that also changes
 what a wait keeps, restarted by `on load`, and an edit the engine refuses), a save and

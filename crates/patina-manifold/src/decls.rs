@@ -144,7 +144,7 @@ fn field_kind(ty: Ty, prelude: &HostPrelude, registries: &BTreeMap<String, Strin
         // A placed thing, by its durable id: 0 until it is picked.
         Ty::Host(h) if h.repr == Repr::Placed => Value::unit("I64"),
         Ty::Bool => Value::unit("Bool"),
-        Ty::Float | Ty::Angle | Ty::Time => Value::unit("F64"),
+        Ty::Float | Ty::Angle | Ty::Time | Ty::Distance => Value::unit("F64"),
         Ty::Enum(e) => Value::variant(
             "Enum",
             Value::list(prelude.enums[e as usize].cases.iter().map(|c| {
@@ -229,10 +229,11 @@ fn setting_meta(
         t if asset_registry(t, prelude, registries).is_some() => {
             Value::variant("Asset", Value::record([("with", Value::List(vec![]))]))
         }
-        Ty::Int | Ty::Float | Ty::Angle | Ty::Time => {
+        Ty::Int | Ty::Float | Ty::Angle | Ty::Time | Ty::Distance => {
             let (quantity, display) = match s.ty {
                 Ty::Angle => ("Angle", Some("deg")),
                 Ty::Time => ("Time", Some("s")),
+                Ty::Distance => ("Distance", Some("m")),
                 _ => ("Plain", None),
             };
             Value::variant(
@@ -308,8 +309,41 @@ pub struct DeclInput<'a> {
     pub wait_sites: &'a [patina_ir::lower::WaitSite],
     /// Each part with an upgrade, and the function that upgrades it [O5].
     pub upgrades: &'a [(String, u64)],
-    /// The functions the engine may call (`CallDecls.functions`): its upgrades.
-    pub functions: &'a [(u64, String)],
+    /// The functions the engine may call (`CallDecls.functions`): its upgrades and
+    /// predicted handlers.
+    pub functions: &'a [FunctionDecl],
+    /// The predicted handlers (`ScriptDecls.predicted_handlers`) [P2].
+    pub predicted: &'a [PredictedDecl],
+    /// The components (snake case) whose settings part reaches the players'
+    /// machines: those a predicted handler reaches [P3].
+    pub replicated_settings: &'a [String],
+}
+
+/// A function the engine may call.
+pub struct FunctionDecl {
+    pub id: u64,
+    /// `<mod>::<name>`.
+    pub name: String,
+    /// The components it reads and writes.
+    pub reads: Vec<u64>,
+    pub writes: Vec<u64>,
+    /// Safe in predicted code (a predicted handler is).
+    pub predicted: bool,
+}
+
+/// A predicted handler, as the engine registers it.
+pub struct PredictedDecl {
+    pub function: u64,
+    /// The part on the presser's body that says the handler applies: a replicated
+    /// part of its component (local id).
+    pub target: String,
+    pub release: bool,
+    /// The input action's key.
+    pub action: String,
+    /// The synced parts it may write (local ids).
+    pub writes: Vec<String>,
+    /// `FrostStaff.on press(@game:cast)`.
+    pub name: String,
 }
 
 /// The data files declaring the mod's amount types (`data/amount_kinds/coins.ron`
@@ -365,8 +399,11 @@ pub fn encode(bundle: &HostBundle, input: &DeclInput<'_>) -> Result<Vec<u8>, Str
                     ])
                 })
                 .collect();
+            // A predicted handler reads its component's settings, and those of what
+            // it needs, on the presser's machine too [P3].
+            let replicated = p.settings && input.replicated_settings.contains(&snake(&c.name));
             let replication = match p.audience {
-                Audience::Server => Value::unit("ServerOnly"),
+                Audience::Server if !replicated => Value::unit("ServerOnly"),
                 _ => Value::variant(
                     "Replicated",
                     Value::record([("mode", Value::unit("OnChange"))]),
@@ -584,6 +621,30 @@ pub fn encode(bundle: &HostBundle, input: &DeclInput<'_>) -> Result<Vec<u8>, Str
                         ])
                     })),
                 ),
+                (
+                    "predicted_handlers",
+                    Value::list(input.predicted.iter().map(|p| {
+                        Value::record([
+                            ("function", Value::Uint(p.function)),
+                            (
+                                "target",
+                                Value::variant("Component", Value::str(p.target.clone())),
+                            ),
+                            (
+                                "trigger",
+                                Value::variant(
+                                    if p.release { "Release" } else { "Press" },
+                                    Value::str(p.action.clone()),
+                                ),
+                            ),
+                            (
+                                "writes",
+                                Value::list(p.writes.iter().map(|w| Value::str(w.clone()))),
+                            ),
+                            ("name", Value::str(p.name.clone())),
+                        ])
+                    })),
+                ),
             ])),
         ),
         (
@@ -593,12 +654,20 @@ pub fn encode(bundle: &HostBundle, input: &DeclInput<'_>) -> Result<Vec<u8>, Str
             } else {
                 Value::some(Value::record([(
                     "functions",
-                    Value::list(input.functions.iter().map(|(id, name)| {
+                    Value::list(input.functions.iter().map(|f| {
+                        let ids = |v: &[u64]| Value::list(v.iter().map(|x| Value::Uint(*x)));
                         Value::record([
-                            ("id", Value::Uint(*id)),
-                            ("name", Value::str(name.clone())),
+                            ("id", Value::Uint(f.id)),
+                            ("name", Value::str(f.name.clone())),
                             ("signature", Value::Uint(0)),
-                            ("predicted", Value::Bool(false)),
+                            (
+                                "access",
+                                Value::record([
+                                    ("read_components", ids(&f.reads)),
+                                    ("write_components", ids(&f.writes)),
+                                ]),
+                            ),
+                            ("predicted", Value::Bool(f.predicted)),
                         ])
                     })),
                 )]))

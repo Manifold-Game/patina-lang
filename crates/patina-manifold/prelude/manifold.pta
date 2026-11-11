@@ -13,6 +13,10 @@
 host type Item: asset(item)
 host type Sound: asset(sound)
 host type Tag: asset(tag)
+// A status effect: `@base:effect/slowness`.
+host type Effect: asset(effect)
+// An input action, declared in the mod's data: `@game:cast` [P1].
+host type Action: asset(action)
 
 // What an entity has, carried as the entity.
 host type Inventory: entity
@@ -44,6 +48,10 @@ host fn Player.tell(message: text) = "Player.tell"
 
 // The player's inventory: the containers its body carries.
 host let Player.inventory: Inventory = "guest:inventory"
+
+// The entity the player is looking at, within a distance, as the server played
+// their view: the first thing their view ray meets. None when nothing is in reach.
+host fn Player.entity_within(range: distance) -> Entity? = "Player.aim"
 
 // Whether the inventory holds at least one of `item`.
 host fn Inventory.has(item: Item) -> bool = "Inventory.count"
@@ -104,6 +112,59 @@ host event load() = "guest:tasks.lost"
 
 // Stop a task: it ends at the wait it is paused at, and its `defer`s run [M3, H5].
 host fn Task.cancel() = "guest:task.cancel"
+
+// ---- Input and prediction [P1, P2, P3, P5] ----------------------------------------
+
+// The player pressed an input action: heard by the components on their body.
+// Written `predicted on press(@game:cast)`, it runs at once on the player's machine
+// and on the server for the same press; the server's answer keeps it or takes it
+// back.
+host event press(action: Action) = "guest:press"
+
+// The player let an input action go, after holding it for `held`.
+host event release(action: Action, held: time) = "guest:release"
+
+// A place in the world.
+host type Point: point
+
+// Where an entity looked from, and which way, when the player pressed: both
+// machines trace the same ray from it [P5].
+host type Aim: unit
+
+// What a trace may hit.
+enum Hits { blocks, entities, anything }
+
+// What a trace hit: where, how far along the ray, and the entity, if it was one.
+host type Hit: hit
+
+// The entity's aim, as the press saw it. Only a predicted handler has one.
+host let Entity.aim: Aim = "guest:aim"
+
+// The nearest thing along the aim, within a distance. On the player's machine
+// it is what that machine has; on the server, what the player saw.
+host fn Aim.trace(within: distance, hits: Hits) -> Hit? = "World.trace"
+
+// Where the trace hit.
+host let Hit.point: Point = "guest:hit.point"
+
+// The entity it hit. Only the server knows which entity it is: on the player's
+// machine this is none, so read it inside `server { }`.
+host let Hit.entity: Entity? = "guest:hit.entity"
+
+// How far along the ray it hit.
+host let Hit.distance: distance = "guest:hit.distance"
+
+// Play a sound at a point. In predicted code the presser hears it at once and
+// the others hear the server's; taken back, it stops.
+host fn Entity.play_cue(cue: Sound, at: Point) = "Client.play_sound"
+
+// Whether the entity's reaction cooldown `key` has run out. In predicted code,
+// the presser's own; a cooldown is in the mod's own names.
+host fn Entity.cooldown_ready(key: string) -> bool = "Reaction.cooldown_ready"
+
+// Start the entity's reaction cooldown `key`, for a time. In predicted code the
+// presser sees it at once; taken back, it ends.
+host fn Entity.start_cooldown(key: string, for: time) = "Reaction.start_cooldown"
 
 // ---- Base library stand-ins -------------------------------------------------------
 // The base library is written in Patina, and is not written yet. Until it is, the

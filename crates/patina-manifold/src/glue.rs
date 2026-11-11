@@ -44,6 +44,8 @@ pub struct Glue<'a> {
     pub amounts: Vec<String>,
     /// The handler system logs the entity ops the apply pass refused.
     pub logs_refusals: bool,
+    /// The global holding a predicted run's state block (0 outside one).
+    pub pred_global: patina_ir::GlobalId,
 }
 
 /// What [`Glue::lower_host`] found the module uses.
@@ -127,6 +129,7 @@ impl<'a> Glue<'a> {
             bundle_global,
             amounts,
             logs_refusals: false,
+            pred_global: bundle_global,
         }
     }
 
@@ -515,6 +518,49 @@ impl<'a> Glue<'a> {
                     used.fail = true;
                     self.zone_only_team(m)?
                 }
+                Lowering::EntityWithin { func } => self.entity_within_fn(m, func)?,
+                Lowering::Trace { func } => {
+                    for f in
+                        self.predicted_host_fns(m, self.pred_global, Some(func), None, None, None)?
+                    {
+                        add(m, f);
+                    }
+                    continue;
+                }
+                Lowering::PlayCue { local, emit } => {
+                    for f in self.predicted_host_fns(
+                        m,
+                        self.pred_global,
+                        None,
+                        Some((local, emit)),
+                        None,
+                        None,
+                    )? {
+                        add(m, f);
+                    }
+                    continue;
+                }
+                Lowering::CooldownReady { func } => {
+                    for f in
+                        self.predicted_host_fns(m, self.pred_global, None, None, Some(func), None)?
+                    {
+                        add(m, f);
+                    }
+                    continue;
+                }
+                Lowering::StartCooldown { func, tick_rate } => {
+                    for f in self.predicted_host_fns(
+                        m,
+                        self.pred_global,
+                        None,
+                        None,
+                        None,
+                        Some((func, tick_rate)),
+                    )? {
+                        add(m, f);
+                    }
+                    continue;
+                }
                 _ => continue,
             };
             add(m, f);
@@ -645,6 +691,37 @@ impl<'a> Glue<'a> {
                         Lowering::ZoneOnlyTeam => {
                             needed.insert(binding);
                             out.push(call(crate::tasks::ZONE_ONLY_TEAM, args, results));
+                        }
+                        // The press's aim is the predicted run's: nothing to carry.
+                        Lowering::Aim => {}
+                        // A player: peer, durable id, body; then the range.
+                        Lowering::EntityWithin { .. } => {
+                            needed.insert(binding);
+                            out.push(call(
+                                crate::predicted::ENTITY_WITHIN,
+                                vec![args[0].clone(), args[5].clone()],
+                                results,
+                            ));
+                        }
+                        Lowering::Trace { .. } => {
+                            needed.insert(binding);
+                            out.push(call(crate::predicted::TRACE, args, results));
+                        }
+                        // A hit is its point, its distance and its `Entity?`.
+                        Lowering::HitPoint => copy(&mut out, &args[0..3], &results),
+                        Lowering::HitDistance => copy(&mut out, &args[3..4], &results),
+                        Lowering::HitEntity => copy(&mut out, &args[4..7], &results),
+                        Lowering::PlayCue { .. } => {
+                            needed.insert(binding);
+                            out.push(call(crate::predicted::PLAY_CUE, args, results));
+                        }
+                        Lowering::CooldownReady { .. } => {
+                            needed.insert(binding);
+                            out.push(call(crate::predicted::COOLDOWN_READY, args, results));
+                        }
+                        Lowering::StartCooldown { .. } => {
+                            needed.insert(binding);
+                            out.push(call(crate::predicted::START_COOLDOWN, args, results));
                         }
                         Lowering::Missing => {
                             return Err(format!(

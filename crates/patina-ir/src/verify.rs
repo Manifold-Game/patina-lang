@@ -114,13 +114,16 @@ impl Cx<'_> {
                 self.want(a, *t)?;
                 match op {
                     crate::UnOp::Eqz | crate::UnOp::Wrap | crate::UnOp::F64ToF32Bits => ValTy::I32,
-                    crate::UnOp::ExtendU | crate::UnOp::ExtendS | crate::UnOp::F64ToI64 => {
-                        ValTy::I64
-                    }
+                    crate::UnOp::F64ToF32 => ValTy::F32,
+                    crate::UnOp::ExtendU
+                    | crate::UnOp::ExtendS
+                    | crate::UnOp::F64ToI64
+                    | crate::UnOp::F64Bits => ValTy::I64,
                     crate::UnOp::FNeg
                     | crate::UnOp::FFloor
                     | crate::UnOp::FCeil
-                    | crate::UnOp::I64ToF64 => ValTy::F64,
+                    | crate::UnOp::I64ToF64
+                    | crate::UnOp::F32BitsToF64 => ValTy::F64,
                 }
             }
             Expr::Load { ty, addr, .. } => {

@@ -22,6 +22,7 @@ manifold-mod-test = { path = "../../engine/crates/manifold-mod-test" }
 manifold-ecs = { path = "../../engine/crates/manifold-ecs" }
 manifold-engine = { path = "../../engine/crates/manifold-engine", default-features = false }
 manifold-server-state = { path = "../../engine/crates/manifold-server-state" }
+manifold-gameplay = { path = "../../engine/crates/manifold-gameplay" }
 manifold-ai = { path = "../../engine/crates/manifold-ai" }
 manifold-player = { path = "../../engine/crates/manifold-player" }
 manifold-anim = { path = "../../engine/crates/manifold-anim" }

@@ -79,6 +79,10 @@ not listed here is still open.
   the same tick or in the next one, each as a run of its own, so no handler sees half of
   another run, and a failed run's events are dropped with the rest of it (A2)
   [D4; timing agreed with the script-host-access engine spec, 2026-11-10].
+- A handler whose code waits runs as a task its event starts, owned by its component,
+  as `start` of a function holding its body would: its first lines run when the task
+  system next runs, in the same tick or the next, in a run of their own. Paused, it is
+  a paused call like any other, through reloads and saves (M4) [decided under the owner's delegation, 2026-11-11].
 - An event a component emits reaches handlers in its own mod (`on hinge.opened` in a
   component that needs the emitter, or `on opened` in the emitter itself), and handlers
   in other mods only when it is a `pub event`, since across mods only `pub` things
@@ -97,7 +101,9 @@ not listed here is still open.
   well defined and leaves room for the "not allowed" case. The compiler may still use an
   opening guard to skip the handler cheaply [O3].
 - Arguments: the first is bare and the rest are labelled. Functions are named so the
-  first argument is obvious. Any word can be a label (`for: 5s`). A function that takes a
+  first argument is obvious. Any word can be a label (`for: 5s`). The first may say its
+  parameter's name when that reads better (`aim.trace(within: 20m, hits: .blocks)`);
+  any other label on it is a mistake [decided under the owner's delegation, 2026-11-11]. A function that takes a
   list of the same thing (`fn min(values: ..int)`) takes its arguments bare [C12].
 - Once a call has three or more labelled arguments, the formatter puts one per line, and
   labels are dimmed.
@@ -140,6 +146,13 @@ not listed here is still open.
 - `text` is for player-facing words: it is collected for translation automatically, and
   `{count}` becomes a variable. `string` is internal and never translated [C11].
 - "Maybe nothing" is `Type?` with `none`, `if let`, `?.` and `??`.
+- Every type has an optional, plain values included (`int?`, `time?`, `Entity?`): a value
+  where a `T?` is wanted is there, `if let`, `??` (with a value, `return` or `fail`) and
+  `?.` read one, and an upgrade's `old.x` is an ordinary `T?`. Underneath, a `T?` whose
+  `T` has a value it never takes (a task's id 0, an enum's -1, a placed thing's 0) is
+  carried as a `T`; any other carries whether it is there first. A component var may
+  still be optional only for tasks and enums, since a saved part has no field for the
+  rest yet [decided under the owner's delegation, 2026-11-11].
 - `match` uses `=>`, `none =>` and `else =>`. Matching on a name narrows it in each arm.
   `match` can produce a value. The formatter aligns arrows, and if any arm needs braces,
   every arm gets them. `_` only skips a value.
@@ -215,6 +228,13 @@ not listed here is still open.
   (`tests/mods/patina-koth/scripts/scoreboard.pta`), which the ladder also compiles
   examples with. They go when the base library comes
   [decided under the owner's delegation, 2026-11-11].
+- A component every player's body carries needs no `with` on a `Player`: the
+  experience's player archetype (its data: `data/player/designate.ron` and the
+  archetype it names, with the patches other mods make to it) says which, so
+  `caster.Effects.apply(…)` checks when the base library gives every player Effects.
+  The base library's Cooldown and Effects stand in as Patina too, in the frost staff's
+  test mod (`tests/mods/patina-frost/scripts/`), which the ladder compiles the examples
+  that name them with [decided under the owner's delegation, 2026-11-11].
 - `world.spawn(…)` gives the new entity at once, so the run can keep it in a var or pass
   it on, but the entity exists from the next tick: reading its components before then
   gives nothing. A failed run spawns nothing.
@@ -703,6 +723,43 @@ not listed here is still open.
   compares predicted runs on both sides and shows where they diverged. The same rules
   keep server code repeatable for replays; only `now()` and client code may differ per
   machine [P7; the salt agreed with the script-host-predicted engine spec, 2026-11-09].
+
+- Predicted code is checked where it is written (P3), at the line, outside `server
+  { }`: reading a plain `var`, changing one, calling the host for what only the server
+  may do (by the host description's `predicted` column), calling a function on another
+  entity, `emit`, `start`, amounts and `wait` are errors, and the fix wraps the line in
+  `server { }` where that is the answer. A function predicted code calls is checked the
+  same way, through what its body does (closed over the functions it calls); the error
+  is at the call and names the function's line. Changing a synced var inside `server
+  { }` is an error too (the player's machine skips the block, so the two would
+  disagree), and so is setting, inside the block, a local declared outside it
+  [decided under the owner's delegation, 2026-11-11].
+- One source handler is one function on both machines: the engine calls it on the
+  presser's machine and on the server for the same input tick, and `server { }` asks
+  the host whether to run (`predicted.server-begin`). A `return` inside `server { }`
+  ends the block first [decided under the owner's delegation, 2026-11-11].
+- `holder` is whoever carries the component: for a component on a body, that body;
+  for one on an item (O6), the player holding it. This compiler puts components on
+  bodies only, so a predicted handler's target is its component's part on the
+  presser's body [decided under the owner's delegation, 2026-11-11].
+- A component with a predicted handler needs something the player's machine has to
+  say the handler applies there, a `sync` var or a setting; its settings, and those of
+  the components it needs, reach every player's machine, since predicted code reads
+  them [decided under the owner's delegation, 2026-11-11].
+- `on press` and `on release` run only as predicted handlers in this compiler: the
+  engine delivers a press to scripts through them [decided under the owner's delegation, 2026-11-11].
+- A reaction cooldown's key is in the mod's own names (`"recharge"` is
+  `<mod>:recharge`), so two mods never share one, and its time is the nearest whole
+  number of input ticks at the session's rate [decided under the owner's delegation, 2026-11-11].
+- `play_cue(sound, at:)` in predicted code plays at once on the presser's machine and is
+  sent to the others by the server, and stops if the prediction is undone; anywhere
+  else it is a sound at the point for the players in range [decided under the owner's delegation, 2026-11-11].
+- An entity trace from predicted code (`hits: .entities`) meets what each machine can
+  hit: the engine's server hits rigged characters' hit regions, a player's machine
+  hits other players' boxes and rendered models, so only rigged characters are hit
+  alike. Until the engine traces one set of volumes on both, aim predicted code at
+  `.blocks` or `.anything` where both must agree (a gap, recorded in the slice-6
+  report) [decided under the owner's delegation, 2026-11-11].
 
 ## Mods working together
 

@@ -14,6 +14,7 @@ use std::collections::BTreeMap;
 
 use patina_host::{BindingId, HostBundle};
 use patina_sema::HostPrelude;
+use patina_sema::prelude::Predicted;
 
 /// The Manifold host prelude, as shipped with this backend.
 pub const PRELUDE: &str = include_str!("../prelude/manifold.pta");
@@ -29,7 +30,10 @@ pub fn prelude() -> HostPrelude {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Lowering {
     /// `messages.tell` to one player, the text as a `LocalizedText`.
-    Tell { iface: String, func: String },
+    Tell {
+        iface: String,
+        func: String,
+    },
     /// A player's inventory: the containers its body carries (the body).
     Inventory,
     /// An entity's model: the entity.
@@ -52,15 +56,24 @@ pub enum Lowering {
         eases: Vec<u32>,
     },
     /// A sound event played at an entity.
-    PlaySound { emit: (String, String) },
+    PlaySound {
+        emit: (String, String),
+    },
     /// Whether an entity carries a gameplay tag.
-    HasTag { func: (String, String) },
+    HasTag {
+        func: (String, String),
+    },
     /// An entity op `Despawn` of the entity, checked at the call, submitted as the mod.
-    Despawn { op: u32, target_entity: u32 },
+    Despawn {
+        op: u32,
+        target_entity: u32,
+    },
     /// Something carried as nothing: the world, a query of it, a team kind.
     Unit,
     /// `world.players.count`: `entity.players-in` for the world.
-    PlayersCount { func: (String, String) },
+    PlayersCount {
+        func: (String, String),
+    },
     /// `world.tell(text, as:)`: `messages.tell` to the world's space, in a style.
     WorldTell {
         iface: String,
@@ -72,6 +85,35 @@ pub enum Lowering {
     TaskCancel,
     /// The base library stand-in `zone.only_team(kind)`.
     ZoneOnlyTeam,
+    /// `entity.aim`: the press's aim, which the predicted entry keeps [P5].
+    Aim,
+    /// `player.entity_within(range)`: `entity.aim-of`'s entity, if it hit one.
+    EntityWithin {
+        func: (String, String),
+    },
+    /// `aim.trace(within:, hits:)`: `entity.trace` from the press's eye.
+    Trace {
+        func: (String, String),
+    },
+    /// A hit's point, entity and distance.
+    HitPoint,
+    HitEntity,
+    HitDistance,
+    /// `play_cue(sound, at:)`: a local cue in predicted code, else a sound event
+    /// at the point.
+    PlayCue {
+        local: (String, String),
+        emit: (String, String),
+    },
+    /// The entity's reaction cooldown: whether it ran out, and starting it, its
+    /// time in ticks.
+    CooldownReady {
+        func: (String, String),
+    },
+    StartCooldown {
+        func: (String, String),
+        tick_rate: (String, String),
+    },
     /// This host has nothing for it: the call fails the run.
     Missing,
 }
@@ -112,6 +154,13 @@ pub struct Resolved {
     /// The prelude's `load` event: a component's paused call was lost
     /// (`tasks.take-lost`) [M4].
     pub load_event: Option<BindingId>,
+    /// The prelude's `press` and `release` events [P1].
+    pub press_event: Option<BindingId>,
+    pub release_event: Option<BindingId>,
+    /// What predicted code may do with each binding, from the host description's
+    /// `predicted` column (and, for what the backend makes in the guest, from what
+    /// it calls) [P3].
+    pub predicted: BTreeMap<BindingId, Predicted>,
 }
 
 fn split_function(function: &str, version: &str) -> Result<(String, String), String> {
@@ -184,8 +233,42 @@ pub fn resolve(bundle: &HostBundle, prelude: &HostPrelude) -> Result<Resolved, S
         }
         split_function(&m.function, &version)
     };
+    // A member's own function, wherever it runs (`both`, `client`).
+    let any_fn = |kind: &str, name: &str| -> Result<(String, String), String> {
+        split_function(&d.member(kind, name)?.function, &version)
+    };
+    let class = |s: &str| match s {
+        "route" => Predicted::Route,
+        "read" => Predicted::Read,
+        _ => Predicted::Server,
+    };
+    let mut predicted = BTreeMap::new();
     let mut lowerings = BTreeMap::new();
     for m in prelude.all_members() {
+        // What predicted code may do with it [P3]: the host's word for a host
+        // member; for what the guest makes, what it reaches.
+        let p = match m.target.as_deref() {
+            Some(
+                "guest:world"
+                | "guest:world.players"
+                | "guest:side"
+                | "guest:aim"
+                | "guest:hit.point"
+                | "guest:hit.entity"
+                | "guest:hit.distance"
+                | "guest:model"
+                | "guest:part",
+            ) => Predicted::Read,
+            Some("guest:players.count") => Predicted::Read,
+            Some(t) => match t.split_once('.') {
+                Some((kind, name)) if !t.starts_with("guest:") => d
+                    .member(kind, name)
+                    .map_or(Predicted::Server, |x| class(&x.predicted)),
+                _ => Predicted::Server,
+            },
+            None => Predicted::Server,
+        };
+        predicted.insert(m.id, p);
         let lowering = match m.target.as_deref() {
             None => Lowering::Missing,
             Some("guest:world" | "guest:world.players" | "guest:side") => Lowering::Unit,
@@ -208,6 +291,27 @@ pub fn resolve(bundle: &HostBundle, prelude: &HostPrelude) -> Result<Resolved, S
                 }
             }
             Some("guest:task.cancel") => Lowering::TaskCancel,
+            Some("guest:aim") => Lowering::Aim,
+            Some("Player.aim") => Lowering::EntityWithin {
+                func: member_fn("Player", "aim")?,
+            },
+            Some("World.trace") => Lowering::Trace {
+                func: member_fn("World", "trace")?,
+            },
+            Some("guest:hit.point") => Lowering::HitPoint,
+            Some("guest:hit.entity") => Lowering::HitEntity,
+            Some("guest:hit.distance") => Lowering::HitDistance,
+            Some("Client.play_sound") => Lowering::PlayCue {
+                local: any_fn("Client", "play_sound")?,
+                emit: member_fn("Entity", "play_sound")?,
+            },
+            Some("Reaction.cooldown_ready") => Lowering::CooldownReady {
+                func: any_fn("Reaction", "cooldown_ready")?,
+            },
+            Some("Reaction.start_cooldown") => Lowering::StartCooldown {
+                func: any_fn("Reaction", "start_cooldown")?,
+                tick_rate: split_function("manifold:world/world-time#tick-rate", &version)?,
+            },
             Some("guest:zone.only_team") => Lowering::ZoneOnlyTeam,
             Some("Player.tell") => {
                 let (iface, func) = member_fn("Player", "tell")?;
@@ -329,6 +433,17 @@ pub fn resolve(bundle: &HostBundle, prelude: &HostPrelude) -> Result<Resolved, S
             .iter()
             .find(|e| e.target.as_deref() == Some("guest:tasks.lost"))
             .map(|e| e.id),
+        press_event: prelude
+            .events
+            .iter()
+            .find(|e| e.target.as_deref() == Some("guest:press"))
+            .map(|e| e.id),
+        release_event: prelude
+            .events
+            .iter()
+            .find(|e| e.target.as_deref() == Some("guest:release"))
+            .map(|e| e.id),
+        predicted,
         interacted_bit: interacted.bit,
         interacted_variant: variant.index,
         entity_record_variant,

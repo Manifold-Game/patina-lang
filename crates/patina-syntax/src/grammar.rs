@@ -91,6 +91,7 @@ const ASSIGN_OPS: &[&str] = &["=", "+=", "-=", "*=", "/="];
 const ANCHORS: &[&str] = &[
     "component",
     "on",
+    "predicted",
     "var",
     "sync",
     "let",
@@ -403,7 +404,9 @@ impl Parser {
             self.var_member();
         } else if self.at("let") {
             self.setting();
-        } else if self.at("on") {
+        } else if self.at("on")
+            || (self.at("predicted") && self.peek_nth(1).is_some_and(|t| t.text == "on"))
+        {
             self.handler();
         } else if self.at("upgrade") && self.peek_nth(1).is_some_and(|t| t.text == "(") {
             self.upgrade_member();
@@ -641,6 +644,8 @@ impl Parser {
 
     fn handler(&mut self) {
         self.start(K::Handler);
+        // `predicted on press(@game:cast)` [P2].
+        self.eat("predicted");
         self.bump();
         self.start(K::EventRef);
         if self.at_kind(K::Ident) {
@@ -675,6 +680,16 @@ impl Parser {
         self.start(K::ParamList);
         self.bump();
         while !self.at(")") && !self.at_eof() && !self.at_newline() {
+            // A handler's argument may be a value: `on press(@game:cast)` [P1].
+            if self.at_kind(K::Asset) {
+                self.start(K::Arg);
+                self.expr();
+                self.finish();
+                if !self.eat(",") {
+                    break;
+                }
+                continue;
+            }
             self.start(K::Param);
             self.name();
             if self.eat(":") {
@@ -785,6 +800,12 @@ impl Parser {
             self.block_or_error("after the list");
             self.end_of_statement();
             self.finish();
+        } else if self.at("server") && self.peek_nth(1).is_some_and(|t| t.text == "{") {
+            self.start(K::ServerStmt);
+            self.bump();
+            self.block_or_error("after `server`");
+            self.end_of_statement();
+            self.finish();
         } else if self.at("defer") {
             self.start(K::DeferStmt);
             self.bump();
@@ -871,10 +892,14 @@ impl Parser {
         self.start(K::IfStmt);
         self.bump();
         if self.at("let") {
-            // `if let name = value`: runs when the value isn't `none` [F1].
+            // `if let name = value`: runs when the value isn't `none` [F1]; a type
+            // after the name narrows it (`if let t: Entity with Effects = …`) [F2].
             self.start(K::IfLet);
             self.bump();
             self.name();
+            if self.eat(":") {
+                self.type_ref();
+            }
             self.expect("=");
             self.expr();
             self.finish();

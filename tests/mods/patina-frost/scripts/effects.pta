@@ -1,0 +1,11 @@
+// Stand-in for the base library's Effects, which is written in Patina and isn't
+// written yet: it only counts what it is given, so a test can see the server's
+// `server { }` block reach another entity.
+
+component Effects {
+    sync var applied = 0
+
+    pub fn apply(effect: Effect, for: time) {
+        applied += 1
+    }
+}

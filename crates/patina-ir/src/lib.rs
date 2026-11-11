@@ -116,6 +116,13 @@ pub enum UnOp {
     F64ToI64,
     /// An `f64` rounded to the nearest `f32`, as that `f32`'s bits in an `i32`.
     F64ToF32Bits,
+    /// An `f32`'s bits in an `i32`, as the `f64` of the same value (exact).
+    F32BitsToF64,
+    /// An `f64`'s bits as an `i64` (where the canonical ABI joins a float with an
+    /// integer in one slot).
+    F64Bits,
+    /// An `f64` rounded to the nearest `f32`.
+    F64ToF32,
 }
 
 /// How a load or store reads memory.
@@ -340,6 +347,20 @@ pub struct Label {
     pub pos: SrcPos,
 }
 
+/// Where a predicted handler's code makes one effect the engine predicts and
+/// compares (script diagnostics: a divergence names it).
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct EffectRecord {
+    /// The handler's declared name: `FrostStaff.on press(@game:cast)`.
+    pub handler: String,
+    /// 0 a synced write, 1 a cooldown start, 2 a tag, 3 a motion start, 4 a motion
+    /// stop, 5 a sound cue, 6 an effect cue.
+    pub kind: u8,
+    pub key: String,
+    pub field: u32,
+    pub pos: SrcPos,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Import {
     pub module: String,
@@ -368,6 +389,8 @@ pub struct Module {
     pub files: Vec<SourceFile>,
     pub sites: Vec<Site>,
     pub labels: Vec<Label>,
+    /// Predicted handlers' effects, by where their code makes them.
+    pub effects: Vec<EffectRecord>,
 }
 
 /// The heap pointer: where the next allocation goes.

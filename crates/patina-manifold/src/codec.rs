@@ -284,8 +284,11 @@ pub fn part_decoder(
         if let Some(glue) = asset_glue(ty) {
             let id = read_varint32(&mut b, p);
             let key = b.call_fn(&glue, vec![l(id)], &[ValTy::I32, ValTy::I32]);
-            b.store(MemTy::I32, l(f), slot.offset, l(key[0]));
-            b.store(MemTy::I32, l(f), slot.offset + 4, l(key[1]));
+            // No key: the declared default stays.
+            b.if_(l(key[1]), |b| {
+                b.store(MemTy::I32, l(f), slot.offset, l(key[0]));
+                b.store(MemTy::I32, l(f), slot.offset + 4, l(key[1]));
+            });
             continue;
         }
         if let Ty::Amount(_) = ty {
