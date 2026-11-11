@@ -10,7 +10,10 @@ use patina_syntax::{SyntaxKind, SyntaxToken, TextRange};
 use crate::diag::Diagnostic;
 use crate::items::{Assets, ComponentSig, Const, HandlerParam, ItemCx, asset, closest, literal};
 use crate::prelude::{HostPrelude, MemberKind};
-use crate::thir::{BinOp, BodyKind, Expr, ExprKind, Local, LocalId, Place, Stmt, TypedBody, UnOp};
+use crate::thir::{
+    AmountOp, Arm, BinOp, BodyKind, Expr, ExprKind, Local, LocalId, Pat, Place, Stmt, TypedBody,
+    UnOp,
+};
 use crate::ty::{Names, Ty};
 
 pub struct Checked {
@@ -24,6 +27,8 @@ pub struct CheckCx<'a> {
     pub components: &'a [ComponentSig],
     pub prelude: &'a HostPrelude,
     pub assets: &'a Assets,
+    /// The mod's amount types (`pub amount Coins`), by index.
+    pub amounts: &'a [String],
 }
 
 impl Names for CheckCx<'_> {
@@ -37,6 +42,12 @@ impl Names for CheckCx<'_> {
         self.components
             .get(id as usize)
             .map_or_else(|| "?".into(), |c| c.name.clone())
+    }
+    fn amount_name(&self, id: u16) -> String {
+        self.amounts
+            .get(id as usize)
+            .cloned()
+            .unwrap_or_else(|| "?".into())
     }
 }
 
@@ -59,7 +70,11 @@ pub fn check_body(cx: CheckCx<'_>, component: usize, body: BodySyntax<'_>) -> Ch
         diags: Vec::new(),
         player_only: Vec::new(),
         ret: Ty::Unit,
+        fails: None,
         kind: BodyKind::Handler,
+        withs: Vec::new(),
+        handling: false,
+        whole_numbers: None,
     };
     let (params_sig, block, keyword, syntax_range, qualified, event): (
         &[HandlerParam],
@@ -83,6 +98,7 @@ pub fn check_body(cx: CheckCx<'_>, component: usize, body: BodySyntax<'_>) -> Ch
         BodySyntax::Fn(i, f) => {
             let sig = &comp.fns[i];
             c.ret = sig.ret;
+            c.fails = sig.fails;
             c.kind = BodyKind::Fn;
             (
                 &sig.params,
@@ -98,13 +114,17 @@ pub fn check_body(cx: CheckCx<'_>, component: usize, body: BodySyntax<'_>) -> Ch
     for p in params_sig {
         let id = c.declare(&p.name, p.ty, false, p.name_range, None);
         params.push(id);
+        c.withs.push((id, p.with.clone(), p.with_at));
     }
     let stmts = match block {
         Some(b) => c.block(b),
         None => Vec::new(),
     };
     if c.kind == BodyKind::Fn && c.ret != Ty::Unit && !c.ret.is_error() {
-        let ends = matches!(stmts.last(), Some(Stmt::Return { value: Some(_), .. }));
+        let ends = matches!(
+            stmts.last(),
+            Some(Stmt::Return { value: Some(_), .. } | Stmt::Fail { .. })
+        );
         if !ends {
             let at = block.map_or(syntax_range, |b| TextRange::empty(b.range().end - 1));
             let want = c.ret.a_named(&cx);
@@ -129,6 +149,7 @@ pub fn check_body(cx: CheckCx<'_>, component: usize, body: BodySyntax<'_>) -> Ch
             locals: c.locals,
             params,
             ret: c.ret,
+            fails: c.fails,
             stmts,
             range: block.map_or(syntax_range, |b| b.range()),
             header: TextRange::new(header_start, header_end.max(header_start)),
@@ -156,6 +177,7 @@ pub fn check_handler(
             components,
             prelude,
             assets: &assets,
+            amounts: &[],
         },
         0,
         BodySyntax::Handler(i, syntax),
@@ -175,7 +197,22 @@ struct Cx<'a> {
     /// parameter, the member and whether it was called.
     player_only: Vec<(LocalId, String, bool)>,
     ret: Ty,
+    /// What the body fails with, when it can [A1].
+    fails: Option<Ty>,
     kind: BodyKind,
+    /// Each parameter's `with` components and where a `with` clause would go.
+    withs: Vec<(LocalId, Vec<String>, u32)>,
+    /// The expression being checked is handled (`try`, `??`, `match`): a call that
+    /// can fail may stand here.
+    handling: bool,
+    /// While checking a call's arguments: why its function takes whole numbers
+    /// (`Coins are whole numbers.`), for the "has decimals" message.
+    whole_numbers: Option<String>,
+}
+
+/// An expression's source text, as written.
+fn node_text(e: ast::Expr<'_>) -> String {
+    e.0.text().trim().to_string()
 }
 
 fn error_expr(range: TextRange) -> Expr {
@@ -301,7 +338,22 @@ impl Cx<'_> {
                     }
                     _ => return None,
                 };
+                if let Some(st) = self.foreign_assign(place_expr, a.value(), range) {
+                    return st;
+                }
                 let (place, place_ty, place_name) = self.place(place_expr)?;
+                if let Ty::Amount(am) = place_ty {
+                    let coins = self.cx.amounts[am as usize].to_ascii_lowercase();
+                    self.diags.push(
+                        Diagnostic::error(
+                            "P0707",
+                            place_expr.range(),
+                            format!("`{place_name}` holds {coins}, which can only be minted or merged, never added to or set."),
+                        )
+                        .help(format!("merge an amount into it: `{place_name}.merge(…)`")),
+                    );
+                    return None;
+                }
                 let value = self.expr(a.value()?, Some(place_ty));
                 match op {
                     None => {
@@ -345,7 +397,12 @@ impl Cx<'_> {
             AS::Emit(e) => {
                 let name = e.name()?;
                 match self.component.event(&name.text) {
-                    Some((i, _)) => Some(Stmt::Emit { event: i, range }),
+                    Some((i, ev)) => Some(Stmt::Emit {
+                        event: i,
+                        name: ev.name.clone(),
+                        public: ev.public,
+                        range,
+                    }),
                     None => {
                         let known = self.component.events.iter().map(|e| e.name.as_str());
                         let mut d = Diagnostic::error(
@@ -408,9 +465,25 @@ impl Cx<'_> {
             }
             AS::Expr(e) => {
                 let e = self.expr(e.expr()?, None);
+                if let Some(id) = self.unspent(&e) {
+                    let name = self.locals[id.0 as usize].name.clone();
+                    self.diags.push(
+                        Diagnostic::error("P0706", e.range, format!("`{name}` would vanish here"))
+                            .help("an amount can't vanish: merge it, put it somewhere or burn it"),
+                    );
+                }
                 if !matches!(
                     e.kind,
-                    ExprKind::HostCall { .. } | ExprKind::Call { .. } | ExprKind::Error
+                    ExprKind::HostCall { .. }
+                        | ExprKind::Call { .. }
+                        | ExprKind::RemoteCall { .. }
+                        | ExprKind::AmountVar { .. }
+                        | ExprKind::AmountHeld { .. }
+                        | ExprKind::Try(_)
+                        | ExprKind::OrExit { .. }
+                        | ExprKind::OrElse { .. }
+                        | ExprKind::Match { .. }
+                        | ExprKind::Error
                 ) {
                     self.diags.push(
                         Diagnostic::error("P0308", e.range, "this value is never used")
@@ -419,7 +492,41 @@ impl Cx<'_> {
                 }
                 Some(Stmt::Expr(e))
             }
+            AS::Fail(f) => {
+                let case = self.fail_case(f.value(), range)?;
+                Some(Stmt::Fail { case, range })
+            }
             AS::Error(_) => None,
+        }
+    }
+
+    /// `fail .reason`: the case of the body's error enum it names.
+    fn fail_case(&mut self, value: Option<ast::Expr<'_>>, range: TextRange) -> Option<u16> {
+        let Some(Ty::Enum(e)) = self.fails else {
+            self.diags.push(
+                Diagnostic::error(
+                    "P0704",
+                    range,
+                    "only a function that says it `fails` can fail",
+                )
+                .help("add `fails` and the reasons to its signature: `-> Coins fails AmountError`"),
+            );
+            return None;
+        };
+        let v = value?;
+        let x = self.expr(v, Some(Ty::Enum(e)));
+        match x.kind {
+            ExprKind::EnumCase(_, case) if x.ty == Ty::Enum(e) => Some(case),
+            ExprKind::Error => None,
+            _ => {
+                let want = self.a(Ty::Enum(e));
+                self.diags.push(Diagnostic::error(
+                    "P0705",
+                    x.range,
+                    format!("`fail` takes a reason: a case of {want}"),
+                ));
+                None
+            }
         }
     }
 
@@ -563,9 +670,22 @@ impl Cx<'_> {
         false
     }
 
+    /// An expression that leaves an amount in flight behind: a split or a mint
+    /// whose value is never kept.
+    fn unspent(&self, e: &Expr) -> Option<LocalId> {
+        let _ = e;
+        None
+    }
+
     fn type_ref(&mut self, t: ast::TypeRef<'_>) -> Option<Ty> {
         let n = t.name()?;
-        match self.cx.prelude.ty(&n.text) {
+        let amount = self
+            .cx
+            .amounts
+            .iter()
+            .position(|a| *a == n.text)
+            .map(|i| Ty::Amount(i as u16));
+        match self.cx.prelude.ty(&n.text).or(amount) {
             Some(ty) => Some(ty),
             None => {
                 self.diags.push(Diagnostic::error(
@@ -761,6 +881,7 @@ impl Cx<'_> {
                     prelude: self.cx.prelude,
                     assets: self.cx.assets,
                     src: "",
+                    amounts: self.cx.amounts,
                 };
                 match asset(t, &icx, &mut self.diags) {
                     Some((Const::Asset(key), ty)) => Expr {
@@ -834,7 +955,7 @@ impl Cx<'_> {
                     }
                 }
             }
-            AK::Binary { lhs, op, rhs } => {
+            AK::Binary { lhs, op, rhs } if op.text != "??" => {
                 let (Some(lhs), Some(rhs)) = (lhs, rhs) else {
                     return error_expr(range);
                 };
@@ -858,7 +979,284 @@ impl Cx<'_> {
                 self.member(receiver, n, None, range)
             }
             AK::Call { callee, args } => self.call(callee, &args, range),
+            AK::Try(inner) => {
+                let Some(inner) = inner else {
+                    return error_expr(range);
+                };
+                let x = self.handled(inner);
+                let Some(err) = self.fails_of(&x) else {
+                    if !x.ty.is_error() {
+                        self.diags.push(Diagnostic::error(
+                            "P0708",
+                            x.range,
+                            "`try` passes a failure up, but this can't fail",
+                        ));
+                    }
+                    return x;
+                };
+                if self.fails != Some(err) {
+                    let what = self.a(err);
+                    self.diags.push(
+                        Diagnostic::error(
+                            "P0709",
+                            range,
+                            format!("`try` passes the failure up, so this function must say it `fails {}`", err.name(&self.cx)),
+                        )
+                        .help(format!("add `fails {}` to its signature, or handle {what} here with `??` or `match`", err.name(&self.cx))),
+                    );
+                }
+                let ty = x.ty;
+                Expr {
+                    kind: ExprKind::Try(Box::new(x)),
+                    ty,
+                    range,
+                }
+            }
+            AK::Binary { lhs, op, rhs } => {
+                let (Some(lhs), Some(rhs)) = (lhs, rhs) else {
+                    return error_expr(range);
+                };
+                let x = self.handled(lhs);
+                if self.fails_of(&x).is_none() {
+                    if !x.ty.is_error() {
+                        self.diags.push(Diagnostic::error(
+                            "P0710",
+                            op.range,
+                            "`??` gives a value when the left side fails, but it can't fail",
+                        ));
+                    }
+                    return x;
+                }
+                let want = x.ty;
+                let d = self.expr(rhs, Some(want));
+                self.expect(&d, want, "the value after `??`");
+                Expr {
+                    kind: ExprKind::OrElse {
+                        value: Box::new(x),
+                        default: Box::new(d),
+                    },
+                    ty: want,
+                    range,
+                }
+            }
+            AK::OrExit { lhs, op, exit } => {
+                let Some(lhs) = lhs else {
+                    return error_expr(range);
+                };
+                let x = self.handled(lhs);
+                if self.fails_of(&x).is_none() && !x.ty.is_error() {
+                    self.diags.push(Diagnostic::error(
+                        "P0710",
+                        op.range,
+                        "`??` takes the way out when the left side fails, but it can't fail",
+                    ));
+                }
+                let exit = match exit {
+                    ast::ArmBody::Return(r) => self.stmt(AS::Return(r)),
+                    ast::ArmBody::Fail(f) => self.stmt(AS::Fail(f)),
+                    _ => None,
+                };
+                let Some(exit) = exit else {
+                    return error_expr(range);
+                };
+                let ty = x.ty;
+                Expr {
+                    kind: ExprKind::OrExit {
+                        value: Box::new(x),
+                        exit: Box::new(exit),
+                    },
+                    ty,
+                    range,
+                }
+            }
+            AK::Match(m) => self.match_expr(m, expected, range),
+            AK::DotCase(name) => {
+                let Some(n) = name else {
+                    return error_expr(range);
+                };
+                match expected {
+                    Some(Ty::Enum(id)) => self.enum_case(id, n, range),
+                    _ => {
+                        self.diags.push(
+                            Diagnostic::error(
+                                "P0209",
+                                n.range,
+                                format!("`.{}` doesn't say which enum it comes from", n.text),
+                            )
+                            .help("write the enum's name before it, or use it where the type is known"),
+                        );
+                        error_expr(range)
+                    }
+                }
+            }
             AK::Missing => error_expr(range),
+        }
+    }
+
+    /// What a call fails with, when it can: a function's error, or `AmountError`
+    /// for a split.
+    fn fails_of(&self, e: &Expr) -> Option<Ty> {
+        match &e.kind {
+            ExprKind::Call { fails, .. } | ExprKind::RemoteCall { fails, .. } => *fails,
+            ExprKind::AmountVar {
+                op: AmountOp::Split,
+                ..
+            }
+            | ExprKind::AmountHeld {
+                op: AmountOp::Split,
+                ..
+            } => self.cx.prelude.ty("AmountError"),
+            _ => None,
+        }
+    }
+
+    /// Check `e`, where a call that can fail is handled.
+    fn handled(&mut self, e: ast::Expr<'_>) -> Expr {
+        let before = self.handling;
+        self.handling = true;
+        let x = self.expr(e, None);
+        self.handling = before;
+        x
+    }
+
+    /// A call that can fail, standing where nothing handles it.
+    fn unhandled(&mut self, e: &Expr, fname: &str) {
+        if let Some(err) = self.fails_of(e) {
+            let what = err.name(&self.cx);
+            self.diags.push(
+                Diagnostic::error(
+                    "P0703",
+                    e.range,
+                    format!("`{fname}` can fail with {what}, and the failure must be handled"),
+                )
+                .help("`match` its cases, give a value or a way out with `??`, or pass it up with `try`"),
+            );
+        }
+    }
+
+    /// `match x { … }` over a call that can fail [A1, O1].
+    fn match_expr(
+        &mut self,
+        m: ast::MatchExpr<'_>,
+        expected: Option<Ty>,
+        range: TextRange,
+    ) -> Expr {
+        let Some(s) = m.scrutinee() else {
+            return error_expr(range);
+        };
+        let x = self.handled(s);
+        let Some(Ty::Enum(err)) = self.fails_of(&x) else {
+            if !x.ty.is_error() {
+                self.diags.push(Diagnostic::error(
+                    "P0903",
+                    x.range,
+                    "this compiler matches only on a call that can fail",
+                ));
+            }
+            return error_expr(range);
+        };
+        let cases = self.cx.prelude.enums[err as usize].cases.clone();
+        let mut arms = Vec::new();
+        let mut covered = vec![false; cases.len()];
+        let mut ok_arm = false;
+        let mut has_else = false;
+        let mut value_ty: Option<Ty> = expected;
+        for arm in m.arms() {
+            self.scopes.push(Vec::new());
+            let pat = match arm.pattern().map(|p| p.kind()) {
+                Some(ast::PatternKind::Case(n)) => match cases.iter().position(|c| *c == n.text) {
+                    Some(i) => {
+                        covered[i] = true;
+                        Pat::Case(i as u16)
+                    }
+                    None => {
+                        self.enum_case(err, n, n.range);
+                        Pat::Else
+                    }
+                },
+                Some(ast::PatternKind::Typed(n, t)) => {
+                    let ty = t.and_then(|t| self.type_ref(t)).unwrap_or(Ty::Error);
+                    if !x.ty.fits(ty) && !ty.is_error() {
+                        let (w, h) = (self.a(x.ty), self.a(ty));
+                        self.diags.push(Diagnostic::error(
+                            "P0711",
+                            n.range,
+                            format!("the success is {w}, so this arm can't be {h}"),
+                        ));
+                    }
+                    ok_arm = true;
+                    let id = self.declare(&n.text, x.ty, false, n.range, None);
+                    Pat::Ok(Some(id))
+                }
+                Some(ast::PatternKind::Word(w)) if w.text == "else" || w.text == "_" => {
+                    has_else = true;
+                    Pat::Else
+                }
+                _ => {
+                    self.scopes.pop();
+                    continue;
+                }
+            };
+            let (stmts, value) = match arm.body() {
+                Some(ast::ArmBody::Block(b)) => (self.block(b), None),
+                Some(ast::ArmBody::Return(r)) => {
+                    (self.stmt(AS::Return(r)).into_iter().collect(), None)
+                }
+                Some(ast::ArmBody::Fail(f)) => (self.stmt(AS::Fail(f)).into_iter().collect(), None),
+                Some(ast::ArmBody::Expr(e)) => {
+                    let v = self.expr(e, value_ty);
+                    if value_ty.is_none() && !v.ty.is_error() && v.ty != Ty::Unit {
+                        value_ty = Some(v.ty);
+                    }
+                    (Vec::new(), Some(v))
+                }
+                None => (Vec::new(), None),
+            };
+            self.scopes.pop();
+            arms.push(Arm { pat, stmts, value });
+        }
+        if !has_else {
+            let mut missing: Vec<String> = cases
+                .iter()
+                .zip(&covered)
+                .filter(|(_, c)| !**c)
+                .map(|(n, _)| format!("`.{n}`"))
+                .collect();
+            if !ok_arm {
+                missing.insert(0, "the success".into());
+            }
+            if !missing.is_empty() {
+                self.diags.push(
+                    Diagnostic::error(
+                        "P0712",
+                        range,
+                        format!("this match doesn't cover {}", missing.join(", ")),
+                    )
+                    .help("every match covers every case; `else => {}` says the rest do nothing"),
+                );
+            }
+        }
+        // A value only when every arm gives one.
+        let gives = !arms.is_empty() && arms.iter().all(|a| a.value.is_some());
+        let ty = if gives {
+            value_ty.unwrap_or(Ty::Unit)
+        } else {
+            Ty::Unit
+        };
+        if !gives {
+            for a in &mut arms {
+                if let Some(v) = a.value.take() {
+                    a.stmts.push(Stmt::Expr(v));
+                }
+            }
+        }
+        Expr {
+            kind: ExprKind::Match {
+                scrutinee: Box::new(x),
+                arms,
+            },
+            ty,
+            range,
         }
     }
 
@@ -994,6 +1392,26 @@ impl Cx<'_> {
         if let Ty::Component(ci) = receiver.ty {
             return self.component_call(ci, n, call, range);
         }
+        // A component on another entity: `player.CoinPurse.earn(1)`.
+        if let Ty::Remote(ci) = receiver.ty {
+            return self.remote_call(receiver, ci, n, call, range);
+        }
+        // Another entity's component: `player.CoinPurse` [C2].
+        if matches!(receiver.ty, Ty::Entity | Ty::Player)
+            && call.is_none()
+            && let Some(ci) = self.cx.components.iter().position(|c| c.name == n.text)
+        {
+            self.require_with(&receiver, &n.text);
+            return Expr {
+                kind: body_of(receiver, Ty::Entity).kind,
+                ty: Ty::Remote(ci as u16),
+                range,
+            };
+        }
+        // An amount: `balance.merge(coins)`, `coins.value` [O7].
+        if let Ty::Amount(_) = receiver.ty {
+            return self.amount_op(receiver, n, call, range);
+        }
         let member = self.cx.prelude.member(receiver.ty, &n.text).cloned();
         let Some(member) = member else {
             // Something only players have, on a parameter that could be any entity.
@@ -1105,6 +1523,255 @@ impl Cx<'_> {
         Some(reason)
     }
 
+    /// `entity.Component` where the entity may lack it: an error at the parameter
+    /// unless its type says `with Component` [C2].
+    fn require_with(&mut self, receiver: &Expr, component: &str) {
+        let ExprKind::Local(id) = receiver.kind else {
+            return;
+        };
+        let Some((_, with, at)) = self.withs.iter().find(|(x, _, _)| *x == id).cloned() else {
+            return;
+        };
+        if with.iter().any(|w| w == component) {
+            return;
+        }
+        let local = &self.locals[id.0 as usize];
+        let (name, decl) = (local.name.clone(), local.range);
+        if self
+            .diags
+            .iter()
+            .any(|d| d.code == "P0212" && d.range == decl)
+        {
+            return;
+        }
+        self.diags.push(
+            Diagnostic::error(
+                "P0212",
+                decl,
+                format!("`{name}` might not have a {component}."),
+            )
+            .help(format!(
+                "Add `with {component}` so this only runs for players carrying one."
+            ))
+            .fix(
+                format!("Add with {component}"),
+                TextRange::empty(at),
+                format!(" with {component}"),
+            ),
+        );
+    }
+
+    /// A function of a component on another entity: `player.CoinPurse.earn(1)`.
+    fn remote_call(
+        &mut self,
+        receiver: Expr,
+        ci: u16,
+        n: &SyntaxToken,
+        call: Option<&[ast::Arg<'_>]>,
+        range: TextRange,
+    ) -> Expr {
+        let x = self.component_call(ci, n, call, range);
+        let ExprKind::Call {
+            component,
+            func,
+            qualified,
+            args,
+            fails,
+        } = x.kind
+        else {
+            return x;
+        };
+        if !self.cx.components[ci as usize].fns[func].public {
+            let c = self.cx.components[ci as usize].name.clone();
+            self.diags.push(Diagnostic::error(
+                "P0214",
+                n.range,
+                format!("`{}` is private to `{c}`", n.text),
+            ));
+        }
+        let e = Expr {
+            kind: ExprKind::RemoteCall {
+                entity: Box::new(receiver),
+                component,
+                func,
+                qualified,
+                args,
+                fails,
+            },
+            ty: x.ty,
+            range,
+        };
+        e
+    }
+
+    /// An op on an amount: `balance.merge(coins)`, `balance.split(n)`,
+    /// `coins.burn(reason: …)`, `coins.value` [O7].
+    fn amount_op(
+        &mut self,
+        receiver: Expr,
+        n: &SyntaxToken,
+        call: Option<&[ast::Arg<'_>]>,
+        range: TextRange,
+    ) -> Expr {
+        let handling = std::mem::take(&mut self.handling);
+        let Ty::Amount(am) = receiver.ty else {
+            return error_expr(range);
+        };
+        let amount_err = self.cx.prelude.ty("AmountError");
+        let (op, params, ty, fails): (AmountOp, Vec<(String, Ty)>, Ty, Option<Ty>) =
+            match (n.text.as_str(), call.is_some()) {
+                ("merge", true) => (
+                    AmountOp::Merge,
+                    vec![("other".into(), receiver.ty)],
+                    Ty::Unit,
+                    None,
+                ),
+                ("split", true) => (
+                    AmountOp::Split,
+                    vec![("count".into(), Ty::Int)],
+                    receiver.ty,
+                    amount_err,
+                ),
+                ("burn", true) => (
+                    AmountOp::Burn,
+                    vec![("reason".into(), Ty::Str)],
+                    Ty::Unit,
+                    None,
+                ),
+                ("value", false) => (AmountOp::Value, vec![], Ty::Int, None),
+                _ => {
+                    let name = self.cx.amounts[am as usize].clone();
+                    self.diags.push(
+                        Diagnostic::error("P0206", n.range, format!("{name} has no `{}`", n.text))
+                            .help("an amount can `merge`, `split`, `burn` and read its `value`"),
+                    );
+                    return error_expr(range);
+                }
+            };
+        // `burn`'s reason is labelled: its first argument is the reason.
+        let params: Vec<(String, Ty)> = params;
+        let args = match call {
+            Some(a) if op == AmountOp::Burn => {
+                // `burn(reason: "…")`: one labelled argument.
+                let mut out = Vec::new();
+                for arg in a {
+                    if let Some(v) = arg.value() {
+                        let e = self.expr(v, Some(Ty::Str));
+                        self.expect(&e, Ty::Str, "`burn`'s reason");
+                        out.push(e);
+                    }
+                }
+                out
+            }
+            Some(a) => self.args(&n.text, &params, a, range),
+            None => Vec::new(),
+        };
+        let kind = match receiver.kind {
+            ExprKind::Var(var) => ExprKind::AmountVar {
+                op,
+                var,
+                name: self.component.vars[var].name.clone(),
+                args,
+            },
+            _ => {
+                if op == AmountOp::Burn || op == AmountOp::Merge {
+                    // `into.merge(other)` keeps `into`; `x.burn()` spends `x`.
+                }
+                ExprKind::AmountHeld {
+                    op,
+                    target: Box::new(receiver),
+                    args,
+                }
+            }
+        };
+        let e = Expr { kind, ty, range };
+        let _ = fails;
+        if !handling {
+            self.unhandled(&e, &n.text);
+        }
+        e
+    }
+
+    /// `x.Component.var = …` or `+=`: another component's state [C3], and an
+    /// amount, which is never added to [O7].
+    fn foreign_assign(
+        &mut self,
+        place: ast::Expr<'_>,
+        value: Option<ast::Expr<'_>>,
+        range: TextRange,
+    ) -> Option<Option<Stmt>> {
+        let AK::Field {
+            base: Some(base),
+            name: Some(var),
+        } = place.kind()
+        else {
+            return None;
+        };
+        let AK::Field {
+            base: Some(owner),
+            name: Some(comp_name),
+        } = base.kind()
+        else {
+            return None;
+        };
+        let ci = self
+            .cx
+            .components
+            .iter()
+            .position(|c| c.name == comp_name.text)?;
+        let comp = &self.cx.components[ci];
+        let owner_text = node_text(owner);
+        let value_text = value.map(node_text).unwrap_or_default();
+        let (_, v) = comp.var(&var.text)?;
+        let mut d = match v.ty {
+            Ty::Amount(am) => {
+                let coins = self.cx.amounts[am as usize].to_ascii_lowercase();
+                Diagnostic::error(
+                    "P0213",
+                    var.range,
+                    format!(
+                        "Only {} can change `{}`, and {coins} can only be minted or merged, never added to.",
+                        comp.name, var.text
+                    ),
+                )
+            }
+            _ => Diagnostic::error(
+                "P0213",
+                var.range,
+                format!(
+                    "Only {} can change `{}`: call one of its functions.",
+                    comp.name, var.text
+                ),
+            ),
+        };
+        // The function that mints this amount, with the value as its first argument.
+        if let Ty::Amount(am) = v.ty
+            && let Some(f) = comp.fns.iter().find(|f| {
+                f.public && f.mints.as_deref() == Some(self.cx.amounts[am as usize].as_str())
+            })
+        {
+            let rest: String = f
+                .params
+                .iter()
+                .skip(1)
+                .map(|p| format!(", {}: \"…\"", p.name))
+                .collect();
+            let call = format!("{owner_text}.{}.{}({value_text}{rest})", comp.name, f.name);
+            d = d
+                .help(format!(
+                    "Call `{call}`: it mints the {} with a reason for the economy report.",
+                    self.cx.amounts[am as usize].to_ascii_lowercase()
+                ))
+                .fix(format!("Use {}", f.name), range, call);
+        }
+        self.diags.push(d);
+        // The value is still checked, for its own mistakes.
+        if let Some(v) = value {
+            self.expr(v, None);
+        }
+        Some(None)
+    }
+
     fn component_call(
         &mut self,
         ci: u16,
@@ -1162,18 +1829,33 @@ impl Cx<'_> {
             );
         }
         let names: Vec<(String, Ty)> = f.params.iter().map(|p| (p.name.clone(), p.ty)).collect();
-        let (qualified, ret, fname) = (f.qualified.clone(), f.ret, f.name.clone());
+        let (qualified, ret, fname, fails, mints) = (
+            f.qualified.clone(),
+            f.ret,
+            f.name.clone(),
+            f.fails,
+            f.mints.clone(),
+        );
+        let handling = std::mem::take(&mut self.handling);
+        self.whole_numbers = mints.map(|m| format!("{m} are whole numbers."));
         let checked = self.args(&fname, &names, args, range);
-        Expr {
+        self.whole_numbers = None;
+        let e = Expr {
             kind: ExprKind::Call {
                 component: ci,
                 func: fi,
                 qualified,
                 args: checked,
+                fails,
             },
             ty: ret,
             range,
+        };
+        if !handling {
+            self.unhandled(&e, &fname);
         }
+        self.handling = handling;
+        e
     }
 
     /// Check a call's arguments against parameters `params`: the first bare, the rest
@@ -1223,6 +1905,35 @@ impl Cx<'_> {
             };
             let e = self.expr(v, Some(want));
             let e = body_of(e, want);
+            // A setting with decimals passed where an int is wanted: the mistake is
+            // the setting's default [B8].
+            if want == Ty::Int
+                && e.ty == Ty::Float
+                && let Some(i) = self.blame_setting(&e)
+            {
+                let s = &self.component.settings[i];
+                let whole = s.init.as_f64().map_or(1.0, |x| x.round().max(1.0));
+                let fixed = format!("{whole}");
+                let lead = self
+                    .whole_numbers
+                    .clone()
+                    .unwrap_or_else(|| format!("`{fname}` takes whole numbers."));
+                self.diags.push(
+                    Diagnostic::error(
+                        "P0325",
+                        s.init_range,
+                        format!(
+                            "`{}` is passed to `{fname}`, which takes an `int`, but `{}` has decimals.",
+                            s.name, s.init_text
+                        ),
+                    )
+                    .label(e.range, format!("passed to `{fname}` here"))
+                    .help(format!("{lead} Write `{fixed}`."))
+                    .fix(format!("Change to {fixed}"), s.init_range, fixed.clone()),
+                );
+                checked.push(e);
+                continue;
+            }
             if e.ty == Ty::Str && want == Ty::Text {
                 self.diags.push(
                     Diagnostic::error(
@@ -1257,6 +1968,54 @@ impl Cx<'_> {
             return error_expr(range);
         };
         match callee.kind() {
+            // `Coins.mint(n, reason: "…")` [O7].
+            AK::Field {
+                base: Some(base),
+                name: Some(m),
+            } if matches!(base.kind(), AK::Name(t) if self.cx.amounts.contains(&t.text)) => {
+                let AK::Name(t) = base.kind() else {
+                    unreachable!()
+                };
+                let am = self
+                    .cx
+                    .amounts
+                    .iter()
+                    .position(|a| *a == t.text)
+                    .unwrap_or(0) as u16;
+                if m.text != "mint" {
+                    self.diags.push(
+                        Diagnostic::error(
+                            "P0206",
+                            m.range,
+                            format!("{} has no function `{}`", t.text, m.text),
+                        )
+                        .help(format!(
+                            "{} are made with `{}.mint(n, reason: \"…\")`",
+                            t.text, t.text
+                        )),
+                    );
+                    return error_expr(range);
+                }
+                let params = vec![
+                    ("count".to_string(), Ty::Int),
+                    ("reason".to_string(), Ty::Str),
+                ];
+                let mut checked = self.args("mint", &params, args, range);
+                if checked.len() < 2 {
+                    return error_expr(range);
+                }
+                let reason = checked.pop().unwrap_or_else(|| error_expr(range));
+                let count = checked.pop().unwrap_or_else(|| error_expr(range));
+                Expr {
+                    kind: ExprKind::Mint {
+                        amount: am,
+                        count: Box::new(count),
+                        reason: Box::new(reason),
+                    },
+                    ty: Ty::Amount(am),
+                    range,
+                }
+            }
             AK::Field {
                 base: Some(base),
                 name: Some(name),

@@ -376,7 +376,12 @@ impl Emit<'_> {
                         _ => self.rows.push(LineRow { offset, pos: *p }),
                     }
                 }
-                Inst::HostCall { .. } | Inst::Fault { .. } => {
+                Inst::HostCall { .. }
+                | Inst::Fault { .. }
+                | Inst::Amount { .. }
+                | Inst::Emit { .. }
+                | Inst::RunBegin
+                | Inst::RunEnd { .. } => {
                     return Err(format!(
                         "a host instruction reached the wasm backend: {i:?}"
                     ));

@@ -121,11 +121,20 @@ pub struct NeedSig {
     pub component_range: TextRange,
 }
 
-/// `event opened`.
+/// `event opened`, or `pub event opened` (other mods hear it too) [X4].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct EventDecl {
     pub name: String,
     pub name_range: TextRange,
+    pub public: bool,
+}
+
+/// `pub amount Coins`: a conserved amount type of the mod [O7].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AmountSig {
+    pub name: String,
+    pub name_range: TextRange,
+    pub public: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -136,12 +145,20 @@ pub struct HandlerParam {
     pub ty: Ty,
     /// A narrower type than the event's: the handler runs only for those [D21].
     pub filter: Option<Ty>,
+    /// The components a `with` clause requires (`Player with CoinPurse`): the
+    /// handler runs only for entities that have them [C2].
+    pub with: Vec<String>,
+    /// Where a `with` clause would go: the end of the written type, or of the name.
+    pub with_at: u32,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HandlerSig {
     pub event: String,
     pub event_id: BindingId,
+    /// A script event of the mod instead of a host one: the component that
+    /// declares it and the event (`on hinge.opened` is `("Hinge", "opened")`).
+    pub script: Option<(String, String)>,
     pub event_range: TextRange,
     pub params: Vec<HandlerParam>,
     /// `Counter.use`, or `LockedDoor.use(Player)` for a filtered one when the
@@ -166,6 +183,10 @@ pub struct FnSig {
     pub public: bool,
     pub params: Vec<HandlerParam>,
     pub ret: Ty,
+    /// What it fails with: `fails AmountError` [A1].
+    pub fails: Option<Ty>,
+    /// The amount type its body mints (`Coins.mint(…)`), for messages.
+    pub mints: Option<String>,
     /// `Hinge.toggle`.
     pub qualified: String,
     pub member_index: usize,
@@ -218,6 +239,7 @@ impl ComponentSig {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct FileItems {
     pub components: Vec<ComponentSig>,
+    pub amounts: Vec<AmountSig>,
     pub diagnostics: Vec<Diagnostic>,
 }
 
@@ -227,6 +249,9 @@ impl FileItems {
     pub fn shape(&self) -> u64 {
         let mut h = FNV_OFFSET;
         let mut put = |s: &str| h = fnv1a(s.as_bytes(), fnv1a(b"\x1f", h));
+        for a in &self.amounts {
+            put(&format!("amount {} {}", a.name, a.public));
+        }
         for c in &self.components {
             put("component");
             put(&c.name);
@@ -242,20 +267,24 @@ impl FileItems {
                 put(&format!("needs {} {}", n.name, n.component));
             }
             for e in &c.events {
-                put(&format!("event {}", e.name));
+                put(&format!("event {} {}", e.name, e.public));
             }
             for f in &c.fns {
                 put(&f.qualified);
-                put(&format!("{} {:?}", f.public, f.ret));
+                put(&format!(
+                    "{} {:?} {:?} {:?}",
+                    f.public, f.ret, f.fails, f.mints
+                ));
                 for p in &f.params {
                     put(&format!("{}:{:?}", p.name, p.ty));
                 }
             }
             for hd in &c.handlers {
                 put(&hd.qualified);
+                put(&format!("{:?}", hd.script));
                 for p in &hd.params {
                     put(&p.name);
-                    put(&format!("{:?}{:?}", p.ty, p.filter));
+                    put(&format!("{:?}{:?}{:?}", p.ty, p.filter, p.with));
                 }
             }
         }
@@ -276,6 +305,32 @@ pub struct ItemCx<'a> {
     pub prelude: &'a HostPrelude,
     pub assets: &'a Assets,
     pub src: &'a str,
+    /// The mod's amount types, from every file (`pub amount Coins`), by index.
+    pub amounts: &'a [String],
+}
+
+impl ItemCx<'_> {
+    /// A type named in source: a built-in, the prelude's, or one of the mod's amounts.
+    pub fn ty(&self, name: &str) -> Option<Ty> {
+        self.prelude.ty(name).or_else(|| {
+            self.amounts
+                .iter()
+                .position(|a| a == name)
+                .map(|i| Ty::Amount(i as u16))
+        })
+    }
+}
+
+/// The amount types a file declares, before anything else is read: every file's
+/// items see every amount of the mod.
+pub fn amounts_of(tree: &SyntaxNode) -> Vec<String> {
+    ast::SourceFile::cast(tree)
+        .map(|sf| {
+            sf.amounts()
+                .filter_map(|a| a.name().map(|n| n.text.clone()))
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 /// The item tree and signatures of one parsed file.
@@ -284,6 +339,14 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
     let Some(sf) = ast::SourceFile::cast(tree) else {
         return out;
     };
+    for a in sf.amounts() {
+        let Some(name) = a.name() else { continue };
+        out.amounts.push(AmountSig {
+            name: name.text.clone(),
+            name_range: name.range,
+            public: a.is_pub(),
+        });
+    }
     for comp in sf.components() {
         let Some(name) = comp.name() else { continue };
         if !is_capitalized(&name.text) {
@@ -314,7 +377,7 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
         // whichever comes first in the file.
         for member in &members {
             let declared = match *member {
-                Member::Var(v) => var_sig(v, &mut out.diagnostics).map(|var| {
+                Member::Var(v) => var_sig(v, cx, &mut out.diagnostics).map(|var| {
                     let (n, r) = (var.name.clone(), var.name_range);
                     sig.vars.push(var);
                     (n, r)
@@ -340,6 +403,7 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
                     sig.events.push(EventDecl {
                         name: nm.text.clone(),
                         name_range: nm.range,
+                        public: e.is_pub(),
                     });
                     (nm.text.clone(), nm.range)
                 }),
@@ -478,7 +542,7 @@ fn lower_name_check(name: &SyntaxToken, diags: &mut Vec<Diagnostic>) {
     }
 }
 
-fn var_sig(v: ast::VarMember<'_>, diags: &mut Vec<Diagnostic>) -> Option<VarSig> {
+fn var_sig(v: ast::VarMember<'_>, cx: &ItemCx<'_>, diags: &mut Vec<Diagnostic>) -> Option<VarSig> {
     let name = v.name()?;
     lower_name_check(name, diags);
     let audience = match v.sync() {
@@ -501,8 +565,8 @@ fn var_sig(v: ast::VarMember<'_>, diags: &mut Vec<Diagnostic>) -> Option<VarSig>
     };
     let declared = v.ty().and_then(|t| {
         let tn = t.name()?;
-        match Ty::builtin(&tn.text) {
-            Some(ty) if matches!(ty, Ty::Int | Ty::Bool | Ty::Str | Ty::Text) => {
+        match Ty::builtin(&tn.text).or_else(|| cx.ty(&tn.text)) {
+            Some(ty) if matches!(ty, Ty::Int | Ty::Bool | Ty::Str | Ty::Text | Ty::Amount(_)) => {
                 Some((ty, tn.range))
             }
             Some(ty) => {
@@ -523,6 +587,42 @@ fn var_sig(v: ast::VarMember<'_>, diags: &mut Vec<Diagnostic>) -> Option<VarSig>
             }
         }
     });
+    // `Coins.zero`: an amount var starts with none [O7].
+    if let Some((Ty::Amount(a), _)) = declared {
+        let zero = v.init().is_none_or(|e| match e.kind() {
+            ExprKind::Field {
+                base: Some(base),
+                name: Some(n),
+            } => {
+                matches!(base.kind(), ExprKind::Name(t) if cx.amounts.get(a as usize) == Some(&t.text))
+                    && n.text == "zero"
+            }
+            _ => false,
+        });
+        if !zero {
+            let at = v.init().map_or(name.range, |e| e.range());
+            diags.push(
+                Diagnostic::error(
+                    "P0701",
+                    at,
+                    format!(
+                        "`{}` starts empty: write `{}.zero`",
+                        name.text, cx.amounts[a as usize]
+                    ),
+                )
+                .help(
+                    "conserved amounts appear only through `mint`, so a var of one starts at zero",
+                ),
+            );
+        }
+        return Some(VarSig {
+            name: name.text.clone(),
+            name_range: name.range,
+            ty: Ty::Amount(a),
+            audience,
+            init: Const::Int(0),
+        });
+    }
     let init = v.init().and_then(|e| const_value(e, diags));
     let (ty, init) = match (declared, init) {
         (Some((ty, _)), Some((value, vty, range))) => {
@@ -913,7 +1013,7 @@ fn param_type(
     diags: &mut Vec<Diagnostic>,
 ) -> Option<Ty> {
     let tn = t?.name()?;
-    match cx.prelude.ty(&tn.text) {
+    match cx.ty(&tn.text) {
         Some(ty) => Some(ty),
         None => {
             diags.push(Diagnostic::error(
@@ -1006,15 +1106,45 @@ fn fn_sig(
             name_range: pname.range,
             ty,
             filter: None,
+            with: p
+                .ty()
+                .map(|t| t.with().iter().map(|w| w.text.clone()).collect())
+                .unwrap_or_default(),
+            with_at: p.ty().map_or(pname.range.end, |t| t.range().end),
         });
     }
     let ret = param_type(f.ret(), cx, diags).unwrap_or(Ty::Unit);
+    let fails = f.fails().and_then(|t| param_type(Some(t), cx, diags));
+    if let Some(e) = fails
+        && !matches!(e, Ty::Enum(_) | Ty::Error)
+    {
+        diags.push(Diagnostic::error(
+            "P0702",
+            f.fails().map_or(name.range, |t| t.range()),
+            "a function fails with an enum of reasons",
+        ));
+    }
+    // The amount its body mints: `Coins.mint(`.
+    let mints = f.body().and_then(|b| {
+        let toks: Vec<&SyntaxToken> = b
+            .syntax()
+            .descendant_tokens()
+            .into_iter()
+            .filter(|t| !t.kind.is_trivia() && t.kind != SyntaxKind::Newline)
+            .collect();
+        toks.windows(3).find_map(|w| {
+            (cx.amounts.contains(&w[0].text) && w[1].text == "." && w[2].text == "mint")
+                .then(|| w[0].text.clone())
+        })
+    });
     Some(FnSig {
         name: name.text.clone(),
         name_range: name.range,
         public: f.is_pub(),
         params,
         ret,
+        fails,
+        mints,
         qualified: format!("{}.{}", sig.name, name.text),
         member_index,
     })
@@ -1033,6 +1163,39 @@ fn handler_sig(
     let event_name: Vec<&str> = words.iter().map(|t| t.text.as_str()).collect();
     let event_name = event_name.join(".");
     let range = h.event_range();
+    // A script event: of a component this one needs (`on hinge.opened`), or its own
+    // (`on changed`) [T7].
+    let script = match words.as_slice() {
+        [need, ev] => sig
+            .needs
+            .iter()
+            .find(|n| n.name == need.text)
+            .map(|n| (n.component.clone(), ev.text.clone())),
+        [ev] if prelude.event(&ev.text).is_none() => sig
+            .events
+            .iter()
+            .any(|e| e.name == ev.text)
+            .then(|| (sig.name.clone(), ev.text.clone())),
+        _ => None,
+    };
+    if let Some(script) = script {
+        if h.params().next().is_some() {
+            diags.push(Diagnostic::error(
+                "P0506",
+                range,
+                format!("`{event_name}` gives no values in this compiler yet"),
+            ));
+        }
+        return Some(HandlerSig {
+            event: event_name.clone(),
+            event_id: BindingId(0),
+            script: Some(script),
+            event_range: range,
+            params: Vec::new(),
+            qualified: format!("{component}.{event_name}"),
+            member_index,
+        });
+    }
     let Some(event) = prelude.event(&event_name) else {
         let known: Vec<&str> = prelude.events.iter().map(|e| e.name.as_str()).collect();
         let mut d = Diagnostic::error("P0501", range, format!("there is no event `{event_name}`"));
@@ -1065,6 +1228,11 @@ fn handler_sig(
         };
         param_clash(sig, pname, h.body().map(|b| b.syntax()), diags);
         let base = ep.ty;
+        let with: Vec<String> = p
+            .ty()
+            .map(|t| t.with().iter().map(|w| w.text.clone()).collect())
+            .unwrap_or_default();
+        let with_at = p.ty().map_or(pname.range.end, |t| t.range().end);
         let (ty, filter) = match p.ty().and_then(|t| t.name()) {
             None => (base, None),
             Some(tn) => match prelude.ty(&tn.text) {
@@ -1098,11 +1266,14 @@ fn handler_sig(
             name_range: pname.range,
             ty,
             filter,
+            with,
+            with_at,
         });
     }
     Some(HandlerSig {
         event: event_name.clone(),
         event_id: event.id,
+        script: None,
         event_range: range,
         params,
         qualified: format!("{component}.{event_name}"),

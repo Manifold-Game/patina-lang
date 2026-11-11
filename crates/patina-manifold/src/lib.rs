@@ -12,6 +12,7 @@ pub mod bindings;
 pub mod codec;
 pub mod decls;
 pub mod glue;
+pub mod glue_ext;
 pub mod package;
 pub mod screens;
 
@@ -23,7 +24,7 @@ use wit_parser::{Resolve, WorldId};
 
 use crate::bindings::Resolved;
 use crate::decls::{DeclInput, HandlerDecl, SystemDecl, parts, type_id};
-use crate::glue::{Frame, Glue, SYSTEM_ENTITY, UseDispatch};
+use crate::glue::{DispatchEvent, Frame, Glue, SYSTEM_ENTITY, UseDispatch};
 
 /// The producer named in the debug section.
 pub const PRODUCER: &str = concat!("patina ", env!("CARGO_PKG_VERSION"));
@@ -64,6 +65,8 @@ pub struct LinkInput<'a> {
     /// The platform nodes the mod's own operations use (`mod.toml`'s `[permissions]
     /// uses`): the host scopes a mod's `mod-self` operations by these.
     pub uses: &'a [String],
+    /// The mod's amount types (`pub amount Coins`), by index.
+    pub amounts: &'a [String],
 }
 
 /// A linked module: the component and what goes with it.
@@ -72,6 +75,9 @@ pub struct Linked {
     pub core: Vec<u8>,
     pub declarations: Vec<u8>,
     pub contract_toml: String,
+    /// Data files the scripts declare, by path in the mod folder: each amount
+    /// type's kind (`data/amount_kinds/coins.ron`).
+    pub data_files: Vec<(String, String)>,
     /// The module as PIR, after host lowering (for `--emit pir` and tests).
     pub pir: Module,
 }
@@ -94,7 +100,67 @@ fn reach(components: &[ComponentSig], c: usize) -> Vec<usize> {
     out
 }
 
+/// Every `patina.remote.` function a body calls.
+fn remote_calls(body: &[patina_ir::Inst], found: &mut dyn FnMut(&str)) {
+    for i in body {
+        match i {
+            patina_ir::Inst::Call {
+                callee: patina_ir::Callee::Func(name),
+                ..
+            } if name.starts_with("patina.remote.") => found(name),
+            patina_ir::Inst::Block(b) | patina_ir::Inst::Loop(b) => remote_calls(b, found),
+            patina_ir::Inst::If {
+                then, otherwise, ..
+            } => {
+                remote_calls(then, found);
+                remote_calls(otherwise, found);
+            }
+            _ => {}
+        }
+    }
+}
+
 impl Backend {
+    /// The glue that turns an asset setting of type `ty` back into its key, when
+    /// the host keeps that asset type in a registry.
+    fn asset_glue(&self, ty: Ty) -> Option<String> {
+        let Ty::Host(h) = ty else { return None };
+        if h.repr != patina_sema::Repr::Asset {
+            return None;
+        }
+        let kind = self.prelude.types.get(h.id as usize)?.asset_kind.clone()?;
+        let registry = self.resolved.asset_registries.get(&kind)?;
+        Some(glue_ext::asset_key_name(registry))
+    }
+
+    /// Whether the module submits entity ops: then its handler system logs the
+    /// ones the apply pass refused.
+    fn uses_entity_ops(&self, m: &Module) -> bool {
+        fn any(body: &[patina_ir::Inst], ids: &[patina_host::BindingId]) -> bool {
+            body.iter().any(|i| match i {
+                patina_ir::Inst::HostCall { binding, .. } => ids.contains(binding),
+                patina_ir::Inst::Block(b) | patina_ir::Inst::Loop(b) => any(b, ids),
+                patina_ir::Inst::If {
+                    then, otherwise, ..
+                } => any(then, ids) || any(otherwise, ids),
+                _ => false,
+            })
+        }
+        let ids: Vec<patina_host::BindingId> = self
+            .resolved
+            .lowerings
+            .iter()
+            .filter(|(_, l)| {
+                matches!(
+                    l,
+                    bindings::Lowering::TurnPart { .. } | bindings::Lowering::Despawn { .. }
+                )
+            })
+            .map(|(id, _)| *id)
+            .collect();
+        m.functions.iter().any(|f| any(&f.body, &ids))
+    }
+
     pub fn new(bundle: HostBundle) -> Result<Self, String> {
         let prelude = bindings::prelude();
         let resolved = bindings::resolve(&bundle, &prelude)?;
@@ -126,7 +192,15 @@ impl Backend {
         m.functions.push(codec::varint_read());
         m.functions.push(codec::varint_write());
 
-        let glue = Glue::new(&self.bundle, &self.resolve, &self.resolved, input.mod_id);
+        let bundle_global = m.global(0);
+        let mut glue = Glue::new(
+            &self.bundle,
+            &self.resolve,
+            &self.resolved,
+            input.mod_id,
+            bundle_global,
+            input.amounts.to_vec(),
+        );
         let frames: Vec<Frame<'_>> = input
             .components
             .iter()
@@ -141,59 +215,134 @@ impl Backend {
             let label = m.add_lowered(lowered);
             labels.insert((*ci, *body), label);
         }
-        // Each component's `use` handlers: the one for players and the one for anything.
-        let mut dispatches = Vec::new();
+        // Each component's handlers of each event: the one for players and the one
+        // for anything.
+        let mut dispatches: Vec<UseDispatch<'_>> = Vec::new();
         for (ci, c) in input.components.iter().enumerate() {
-            let mut d = UseDispatch {
-                component: ci,
-                player: None,
-                other: None,
-                reach: reach(input.components, ci),
-            };
             for (hi, h) in c.handlers.iter().enumerate() {
-                if h.event_id != self.resolved.use_event {
-                    continue;
-                }
+                let event = match &h.script {
+                    Some((comp, ev)) => DispatchEvent::Script(format!(
+                        "{}:{}.{ev}",
+                        input.mod_id,
+                        decls::snake(comp)
+                    )),
+                    None if h.event_id == self.resolved.use_event => DispatchEvent::Use,
+                    None if self.resolved.touch_event.map(|t| t.0) == Some(h.event_id) => {
+                        DispatchEvent::Touch
+                    }
+                    None => continue,
+                };
                 let Some(label) = labels.get(&(ci, BodyRef::Handler(hi))) else {
                     continue;
                 };
+                let at = match dispatches
+                    .iter()
+                    .position(|d| d.component == ci && d.event == event)
+                {
+                    Some(i) => i,
+                    None => {
+                        dispatches.push(UseDispatch {
+                            component: ci,
+                            event: event.clone(),
+                            player: None,
+                            other: None,
+                            reach: reach(input.components, ci),
+                        });
+                        dispatches.len() - 1
+                    }
+                };
                 if h.filter() == Some(Ty::Player) {
-                    d.player = Some((h, *label));
+                    dispatches[at].player = Some((h, *label));
                 } else {
-                    d.other = Some((h, *label));
+                    dispatches[at].other = Some((h, *label));
                 }
             }
-            if d.player.is_some() || d.other.is_some() {
-                dispatches.push(d);
-            }
         }
-        // Part codecs for every component a dispatch reaches.
-        let mut coded = std::collections::BTreeSet::new();
-        for d in &dispatches {
-            for &c in &d.reach {
-                let fr = &frames[c];
-                for part in &fr.parts {
-                    if part.vars.is_empty() || !coded.insert(part.key(input.mod_id)) {
-                        continue;
+        // Calls on other entities (`player.CoinPurse.earn`) each get an entry.
+        let mut remote: Vec<(usize, usize)> = Vec::new();
+        for f in &m.functions {
+            remote_calls(&f.body, &mut |name| {
+                for (ci, c) in input.components.iter().enumerate() {
+                    for (fi, func) in c.fns.iter().enumerate() {
+                        if patina_ir::remote_entry(&func.qualified) == name
+                            && !remote.contains(&(ci, fi))
+                        {
+                            remote.push((ci, fi));
+                        }
                     }
-                    m.functions.push(codec::part_decoder(
-                        &glue::decode_name(input.mod_id, part),
+                }
+            });
+        }
+        // Part codecs for every component: a run may reach any of them (through
+        // calls on other entities, too).
+        for fr in &frames {
+            for part in &fr.parts {
+                if part.vars.is_empty() {
+                    continue;
+                }
+                m.functions.push(codec::part_decoder(
+                    &glue::decode_name(input.mod_id, part),
+                    fr.component,
+                    part,
+                    &fr.layout,
+                    &|ty| self.asset_glue(ty),
+                ));
+                if !part.settings {
+                    m.functions.push(codec::part_encoder(
+                        &glue::encode_name(input.mod_id, part),
                         fr.component,
                         part,
                         &fr.layout,
                     ));
-                    if !part.settings {
-                        m.functions.push(codec::part_encoder(
-                            &glue::encode_name(input.mod_id, part),
-                            fr.component,
-                            part,
-                            &fr.layout,
-                        ));
+                }
+            }
+        }
+        glue.logs_refusals = self.uses_entity_ops(&m);
+        glue.lower_host(&mut m)?;
+        // Asset settings turned back into keys, one glue per registry used.
+        for fr in &frames {
+            for s in &fr.component.settings {
+                if let Some(name) = self.asset_glue(s.ty) {
+                    let registry = name
+                        .strip_prefix("patina.host.asset_key.")
+                        .unwrap_or_default()
+                        .to_string();
+                    if m.function(&name).is_none() {
+                        let f = glue.asset_key(&mut m, &registry)?;
+                        m.functions.push(f);
                     }
                 }
             }
         }
-        glue.lower_host(&mut m)?;
+        // Saving and restoring frames, for calls that can fail.
+        for f in glue.frame_saves(&frames) {
+            m.functions.push(f);
+        }
+        for &(ci, fi) in &remote {
+            let f = &input.components[ci].fns[fi];
+            let mut params = Vec::new();
+            for p in &f.params {
+                params.extend(patina_ir::lower::flat(p.ty));
+            }
+            let results = patina_ir::lower::flat_result(f.ret, f.fails);
+            let e = glue.remote_entry(
+                &mut m,
+                &frames,
+                ci,
+                f,
+                &reach(input.components, ci),
+                &params,
+                &results,
+            )?;
+            m.functions.push(e);
+        }
+        if glue.logs_refusals {
+            for f in glue.log_refusals(&mut m)? {
+                if m.function(&f.name).is_none() {
+                    m.functions.push(f);
+                }
+            }
+        }
 
         let mut systems = Vec::new();
         let mut handlers = Vec::new();
@@ -208,18 +357,18 @@ impl Backend {
             let sys = glue.entity_system(&mut m, &dispatches, &frames)?;
             system_fns.push(sys.name.clone());
             m.functions.push(sys);
+            // Every part of the mod: a run reaches its own entity's and, through
+            // calls, other entities'.
             let mut components: Vec<u64> = Vec::new();
             let mut writes: Vec<u64> = Vec::new();
-            for d in &dispatches {
-                for &c in &d.reach {
-                    for part in &frames[c].parts {
-                        let id = type_id(&part.key(input.mod_id));
-                        if !components.contains(&id) {
-                            components.push(id);
-                        }
-                        if !part.settings && !writes.contains(&id) {
-                            writes.push(id);
-                        }
+            for fr in &frames {
+                for part in &fr.parts {
+                    let id = type_id(&part.key(input.mod_id));
+                    if !components.contains(&id) {
+                        components.push(id);
+                    }
+                    if !part.settings && !writes.contains(&id) {
+                        writes.push(id);
                     }
                 }
             }
@@ -230,11 +379,36 @@ impl Backend {
                 components,
                 writes,
             });
-            // The engine fills the system's inbox with the entity events it handles.
+            // The engine fills the system's inbox with the events it handles.
+            let mut entity_kinds = 0u32;
+            let mut host_kinds = 0u32;
+            for d in &dispatches {
+                match &d.event {
+                    DispatchEvent::Use => entity_kinds |= 1 << self.resolved.interacted_bit,
+                    DispatchEvent::Touch => {
+                        if let Some(t) = self.resolved.touch_event {
+                            entity_kinds |= 1 << t.1;
+                        }
+                    }
+                    DispatchEvent::Script(_) => {
+                        let bit = self
+                            .resolved
+                            .script_event
+                            .ok_or("this engine delivers no script events to handlers")?;
+                        host_kinds |= 1 << bit;
+                    }
+                }
+            }
             handlers.push(HandlerDecl {
                 system: SYSTEM_ENTITY.into(),
-                entity_kinds: 1 << self.resolved.interacted_bit,
+                entity_kinds,
+                host_kinds,
             });
+        }
+        // Glue added after the host instructions were lowered may fail the run.
+        if m.function(glue_ext::FAIL_HERE).is_none() {
+            let f = glue.fail_here(&mut m)?;
+            m.functions.push(f);
         }
         let declarations = decls::encode(
             &self.bundle,
@@ -246,6 +420,8 @@ impl Backend {
                 handlers: &handlers,
                 persist: input.persist,
                 uses: input.uses,
+                amounts: input.amounts,
+                asset_registries: &self.resolved.asset_registries,
             },
         )?;
         let names: Vec<&str> = system_fns.iter().map(String::as_str).collect();
@@ -256,6 +432,7 @@ impl Backend {
             patina_wasm::component::componentize(&core.bytes, &self.resolve, self.world)?;
         let contract_toml = package::contract_toml(&self.bundle, &component)?;
         Ok(Linked {
+            data_files: decls::amount_kind_files(input.mod_id, input.amounts),
             component,
             core: core.bytes,
             declarations,

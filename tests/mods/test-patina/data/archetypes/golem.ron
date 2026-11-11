@@ -1,0 +1,4 @@
+// A stand-in creature that opens doors: it carries the `test:opens_doors` tag.
+Archetype(id: "test:golem", persistence: Session,
+    tags: ["test:opens_doors"],
+    components: { "manifold-sim:position": (), "manifold-sim:yaw": () })

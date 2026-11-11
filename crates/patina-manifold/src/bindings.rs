@@ -53,6 +53,10 @@ pub enum Lowering {
     },
     /// A sound event played at an entity.
     PlaySound { emit: (String, String) },
+    /// Whether an entity carries a gameplay tag.
+    HasTag { func: (String, String) },
+    /// An entity op `Despawn` of the entity, checked at the call, submitted as the mod.
+    Despawn { op: u32, target_entity: u32 },
     /// This host has nothing for it: the call fails the run.
     Missing,
 }
@@ -79,6 +83,14 @@ pub struct Resolved {
     pub lowerings: BTreeMap<BindingId, Lowering>,
     /// The prelude's `use` event.
     pub use_event: BindingId,
+    /// The prelude's `touch` event, with its entity-channel bit and its
+    /// `EntityEvent::Touched` variant, and `TouchKind::Started`'s index.
+    pub touch_event: Option<(BindingId, u32, u32, u32)>,
+    /// `HostEvent::ScriptEvent`'s variant index and its kind bit: how a declared
+    /// handler hears the mod's own events.
+    pub script_event: Option<u32>,
+    /// Each asset type's registry (`sound` → `manifold-audio:sound-event`).
+    pub asset_registries: BTreeMap<String, String>,
 }
 
 fn split_function(function: &str, version: &str) -> Result<(String, String), String> {
@@ -169,6 +181,25 @@ pub fn resolve(bundle: &HostBundle, prelude: &HostPrelude) -> Result<Resolved, S
             Some("Entity.play_sound") => Lowering::PlaySound {
                 emit: member_fn("Entity", "play_sound")?,
             },
+            Some("Entity.has_tag") => Lowering::HasTag {
+                func: member_fn("Entity", "has_tag")?,
+            },
+            Some("Entity.despawn") => {
+                let m = d.member("Entity", "despawn")?;
+                if m.record != "EntityOp::Despawn" {
+                    return Err(format!(
+                        "`Entity.despawn` is `{}`, not a despawn op",
+                        m.record
+                    ));
+                }
+                // The checks before submitting: an engine without them cannot fail
+                // a refused op at the call.
+                d.member("Entity", "check_ops")?;
+                Lowering::Despawn {
+                    op: bundle.schemas.variant("EntityOp", "Despawn")?.index,
+                    target_entity: bundle.schemas.variant("Target", "Entity")?.index,
+                }
+            }
             Some("Entity.turn_part") => {
                 let ease_enum = prelude
                     .enums
@@ -197,8 +228,38 @@ pub fn resolve(bundle: &HostBundle, prelude: &HostPrelude) -> Result<Resolved, S
         };
         lowerings.insert(m.id, lowering);
     }
+    let touch_event = match prelude.event("touch") {
+        Some(t) => {
+            let target = t.target.as_deref().unwrap_or_default();
+            let (kind, name) = target
+                .split_once('.')
+                .ok_or_else(|| format!("the `touch` event names `{target}`, not a host event"))?;
+            let ev = d.event(kind, name)?;
+            let variant = ev
+                .payload
+                .rsplit("::")
+                .next()
+                .unwrap_or(&ev.payload)
+                .to_string();
+            Some((
+                t.id,
+                ev.bit,
+                bundle.schemas.variant("EntityEvent", &variant)?.index,
+                bundle.schemas.variant("TouchKind", "Started")?.index,
+            ))
+        }
+        None => None,
+    };
+    let script_event = bundle
+        .schemas
+        .variant("HostEvent", "ScriptEvent")
+        .ok()
+        .map(|v| v.index);
     Ok(Resolved {
         version,
+        touch_event,
+        script_event,
+        asset_registries: d.assets.clone(),
         interacted_bit: interacted.bit,
         interacted_variant: variant.index,
         entity_record_variant,

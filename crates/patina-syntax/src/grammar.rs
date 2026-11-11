@@ -49,9 +49,10 @@ pub fn parse_file(src: &str) -> Parse {
 /// Binary operators by binding power (higher binds tighter) [grammar, Expressions].
 fn binary_power(text: &str) -> Option<u8> {
     Some(match text {
-        "||" => 1,
-        "&&" => 2,
-        "==" | "!=" | "<" | "<=" | ">" | ">=" => 3,
+        "??" => 1,
+        "||" => 2,
+        "&&" => 3,
+        "==" | "!=" | "<" | "<=" | ">" | ">=" => 4,
         "+" | "-" => 5,
         "*" | "/" | "%" | "div" => 6,
         _ => return None,
@@ -77,6 +78,7 @@ const ANCHORS: &[&str] = &[
     "pub",
     "enum",
     "host",
+    "fail",
 ];
 
 struct Parser {
@@ -324,6 +326,17 @@ impl Parser {
                 self.enum_item();
             } else if self.at("host") {
                 self.host_item();
+            } else if self.at("amount")
+                || (self.at("pub") && self.peek_nth(1).is_some_and(|t| t.text == "amount"))
+            {
+                self.start(K::AmountItem);
+                self.eat("pub");
+                self.bump();
+                self.name();
+                self.end_of_statement();
+                self.finish();
+            } else if self.at("pub") && self.peek_nth(1).is_some_and(|t| t.text == "component") {
+                self.component();
             } else {
                 let found = self.found();
                 self.recover(format!(
@@ -340,6 +353,7 @@ impl Parser {
 
     fn component(&mut self) {
         self.start(K::Component);
+        self.eat("pub");
         self.bump();
         self.name();
         if self.expect("{") {
@@ -371,8 +385,11 @@ impl Parser {
             }
             self.end_of_statement();
             self.finish();
-        } else if self.at("event") {
+        } else if self.at("event")
+            || (self.at("pub") && self.peek_nth(1).is_some_and(|t| t.text == "event"))
+        {
             self.start(K::EventMember);
+            self.eat("pub");
             self.bump();
             self.name();
             if self.at("(") {
@@ -407,6 +424,12 @@ impl Parser {
         }
         if self.at("->") {
             self.start(K::RetType);
+            self.bump();
+            self.type_ref();
+            self.finish();
+        }
+        if self.at("fails") {
+            self.start(K::FailsClause);
             self.bump();
             self.type_ref();
             self.finish();
@@ -614,6 +637,23 @@ impl Parser {
         if self.at_kind(K::Ident) {
             self.bump();
             self.eat("?");
+            if self.at("with") {
+                self.start(K::WithClause);
+                self.bump();
+                loop {
+                    self.name();
+                    // `a: T with A, b: U`: a parameter after the comma ends it.
+                    if !self.at(",")
+                        || self
+                            .peek_nth(2)
+                            .is_some_and(|t| t.kind == K::Punct && t.text == ":")
+                    {
+                        break;
+                    }
+                    self.bump();
+                }
+                self.finish();
+            }
         } else {
             let found = self.found();
             self.error_here(format!("expected a type, found {found}"));
@@ -660,6 +700,12 @@ impl Parser {
             if self.at("(") {
                 self.arg_list();
             }
+            self.end_of_statement();
+            self.finish();
+        } else if self.at("fail") {
+            self.start(K::FailStmt);
+            self.bump();
+            self.expr();
             self.end_of_statement();
             self.finish();
         } else if self.at("return") {
@@ -807,16 +853,23 @@ impl Parser {
                 break;
             }
             self.builder.start_at(cp, K::BinaryExpr);
+            let or_else = text == "??";
             self.bump();
+            // `?? return` and `?? fail .reason` stand where a value would [A1].
+            if or_else && (self.at("return") || self.at("fail")) {
+                self.exit_expr();
+                self.finish();
+                continue;
+            }
             if !self.expr_bp(power) {
                 self.finish();
                 return true;
             }
             self.finish();
             // Comparisons do not chain [grammar, level 5].
-            if power == 3
+            if power == 4
                 && let Some(next) = self.peek()
-                && binary_power(&next.text) == Some(3)
+                && binary_power(&next.text) == Some(4)
                 && next.kind == K::Punct
             {
                 self.error_here("comparisons don't chain: use `&&` between them");
@@ -825,7 +878,33 @@ impl Parser {
         true
     }
 
+    /// `return` or `fail .x` after `??` or `=>`: a statement node inside the
+    /// expression.
+    fn exit_expr(&mut self) {
+        if self.at("return") {
+            self.start(K::ReturnStmt);
+            self.bump();
+            if !(self.at_newline() || self.at("}") || self.at(";") || self.at_eof() || self.at(","))
+            {
+                self.expr();
+            }
+            self.finish();
+        } else {
+            self.start(K::FailStmt);
+            self.bump();
+            self.expr();
+            self.finish();
+        }
+    }
+
     fn prefix(&mut self) -> bool {
+        if self.at("try") {
+            self.start(K::TryExpr);
+            self.bump();
+            let ok = self.prefix();
+            self.finish();
+            return ok;
+        }
         if self.at("!") || self.at("-") {
             self.start(K::PrefixExpr);
             self.bump();
@@ -892,6 +971,23 @@ impl Parser {
                 self.if_expr();
                 true
             }
+            K::Ident if t.text == "match" => {
+                self.match_expr();
+                true
+            }
+            K::Punct if t.text == "." => {
+                self.start(K::DotCase);
+                self.bump();
+                if self.at_kind(K::Ident) {
+                    self.start(K::NameRef);
+                    self.bump();
+                    self.finish();
+                } else {
+                    self.error_here("expected a case name after `.`");
+                }
+                self.finish();
+                true
+            }
             K::Punct if t.text == "(" => {
                 self.start(K::ParenExpr);
                 self.bump();
@@ -906,6 +1002,72 @@ impl Parser {
                 false
             }
         }
+    }
+
+    /// `match x { pattern => value … }`; an arm's value is an expression or a block.
+    fn match_expr(&mut self) {
+        self.start(K::MatchExpr);
+        self.bump();
+        self.expr();
+        if self.expect("{") {
+            loop {
+                self.skip_newlines();
+                if self.at("}") || self.at_eof() {
+                    break;
+                }
+                self.start(K::MatchArm);
+                self.pattern();
+                if self.expect("=>") {
+                    if self.at("{") {
+                        self.block();
+                    } else if self.at("return") || self.at("fail") {
+                        self.exit_expr();
+                    } else {
+                        self.expr();
+                    }
+                }
+                self.finish();
+                if !self.eat(",") && !self.at_newline() && !self.at("}") {
+                    let found = self.found();
+                    self.recover(format!("expected the end of the arm, found {found}"));
+                }
+            }
+            self.expect("}");
+        }
+        self.finish();
+    }
+
+    /// A pattern: `.case`, `none`, `else`, `_`, `name: Type`, or a literal.
+    fn pattern(&mut self) {
+        self.start(K::Pattern);
+        if self.at(".") {
+            self.bump();
+            if self.at_kind(K::Ident) {
+                self.start(K::Name);
+                self.bump();
+                self.finish();
+            } else {
+                self.error_here("expected a case name after `.`");
+            }
+        } else if self.at_kind(K::Ident)
+            && self
+                .peek_nth(1)
+                .is_some_and(|t| t.kind == K::Punct && t.text == ":")
+        {
+            self.name();
+            self.bump();
+            self.type_ref();
+        } else if self.at_kind(K::Ident)
+            || self.at_kind(K::Int)
+            || self.at_kind(K::Str)
+            || self.at_kind(K::Float)
+        {
+            self.bump();
+        } else {
+            let found = self.found();
+            self.error_here(format!("expected a pattern, found {found}"));
+        }
+        self.finish();
     }
 
     fn arg_list(&mut self) {
@@ -954,6 +1116,9 @@ fn is_reserved(word: &str) -> bool {
             | "needs"
             | "event"
             | "emit"
+            | "try"
+            | "match"
+            | "fail"
     )
 }
 

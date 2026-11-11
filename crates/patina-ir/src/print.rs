@@ -127,6 +127,32 @@ fn list(out: &mut String, body: &[Inst], depth: usize) {
             Inst::Pos(p) => {
                 let _ = writeln!(out, "{pad}# line {}:{}", p.line, p.col);
             }
+            Inst::Amount { op, args, results } => {
+                let rs: Vec<String> = results.iter().map(|r| format!("%{}", r.0)).collect();
+                let _ = writeln!(
+                    out,
+                    "{pad}[{}] = amount {op:?}({})",
+                    rs.join(", "),
+                    ops(args)
+                );
+            }
+            Inst::Emit {
+                component,
+                event,
+                public,
+                subject,
+            } => {
+                let _ = writeln!(
+                    out,
+                    "{pad}emit {component}.{event} public={public} on {subject:?}"
+                );
+            }
+            Inst::RunBegin => {
+                let _ = writeln!(out, "{pad}run begin");
+            }
+            Inst::RunEnd { ok } => {
+                let _ = writeln!(out, "{pad}run end ok={ok:?}");
+            }
             Inst::HostCall {
                 binding,
                 args,

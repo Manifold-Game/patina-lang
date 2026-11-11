@@ -1,0 +1,5 @@
+// A coin's pickup chime: the clip is assets/test/sounds/coin_pickup.ogg (a copy of
+// the door's generated sine, an original stand-in).
+SoundEvent(id: "test:coin_pickup", bus: "test:patina_door",
+    variants: [(clip: "test:coin_pickup")],
+    spatial: World(range: Some(16.0)))

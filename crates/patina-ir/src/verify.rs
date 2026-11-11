@@ -200,7 +200,12 @@ impl Cx<'_> {
                     }
                 }
                 Inst::Trap | Inst::Pos(_) => {}
-                Inst::HostCall { .. } | Inst::Fault { .. } => {
+                Inst::HostCall { .. }
+                | Inst::Fault { .. }
+                | Inst::Amount { .. }
+                | Inst::Emit { .. }
+                | Inst::RunBegin
+                | Inst::RunEnd { .. } => {
                     if self.after_host {
                         return Err(format!("a host instruction is left: {i:?}"));
                     }

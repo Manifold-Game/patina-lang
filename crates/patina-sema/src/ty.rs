@@ -42,6 +42,12 @@ pub enum Ty {
     Enum(u16),
     /// A component of the mod (what a `needs` names), by its index in the mod.
     Component(u16),
+    /// A component of the mod on another entity (`player.CoinPurse`), by its index:
+    /// carried as that entity.
+    Remote(u16),
+    /// A conserved amount type of the mod (`pub amount Coins`), by its index: a
+    /// value in flight (the host's `held`) [O7].
+    Amount(u16),
     Unit,
     /// A mistake already reported: every check accepts it, so one mistake gives one
     /// error.
@@ -100,6 +106,7 @@ pub trait Names {
     fn host_type_name(&self, id: u16) -> String;
     fn enum_name(&self, id: u16) -> String;
     fn component_name(&self, id: u16) -> String;
+    fn amount_name(&self, id: u16) -> String;
 }
 
 impl Ty {
@@ -108,7 +115,8 @@ impl Ty {
         match self {
             Ty::Host(h) => n.host_type_name(h.id),
             Ty::Enum(e) => n.enum_name(e),
-            Ty::Component(c) => n.component_name(c),
+            Ty::Component(c) | Ty::Remote(c) => n.component_name(c),
+            Ty::Amount(a) => n.amount_name(a),
             other => other.to_string(),
         }
     }
@@ -154,7 +162,8 @@ impl fmt::Display for Ty {
             Ty::Player => "Player",
             Ty::Host(_) => "{host type}",
             Ty::Enum(_) => "{enum}",
-            Ty::Component(_) => "{component}",
+            Ty::Component(_) | Ty::Remote(_) => "{component}",
+            Ty::Amount(_) => "{amount}",
             Ty::Unit => "nothing",
             Ty::Error => "{unknown}",
         })

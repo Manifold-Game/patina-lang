@@ -1,0 +1,12 @@
+// Counts the door's openings: it hears the hinge's `opened`, which the hinge
+// emits after a turn (a test of events a mod's own handlers hear).
+
+component DoorLog {
+    needs hinge: Hinge
+
+    sync var openings = 0
+
+    on hinge.opened {
+        openings += 1
+    }
+}

@@ -39,8 +39,10 @@ impl Effect {
 /// One member of a built-in kind: a host function.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Member {
-    /// `manifold:entity/messages#tell`.
+    /// `manifold:entity/messages#tell`; for an op, the function that submits it.
     pub function: String,
+    /// For an op: the op record (`EntityOp::Despawn`); empty otherwise.
+    pub record: String,
     pub effect: Effect,
     /// `server`, `client` or `both`.
     pub sides: String,
@@ -72,6 +74,9 @@ pub struct HostDescription {
     pub contract_hash: String,
     pub kinds: BTreeMap<String, Kind>,
     pub features: BTreeMap<String, bool>,
+    /// Each asset type a script names, and the registry an asset reference of
+    /// that type resolves in (`sound` → `manifold-audio:sound-event`).
+    pub assets: BTreeMap<String, String>,
 }
 
 impl HostDescription {
@@ -89,7 +94,12 @@ impl HostDescription {
                     k.members.insert(
                         mname.clone(),
                         Member {
-                            function: m["function"].as_str().unwrap_or("").to_string(),
+                            function: m["function"]
+                                .as_str()
+                                .or_else(|| m["op"].as_str())
+                                .unwrap_or("")
+                                .to_string(),
+                            record: m["record"].as_str().unwrap_or("").to_string(),
                             effect: Effect::parse(m["effect"].as_str().unwrap_or("")),
                             sides: m["sides"].as_str().unwrap_or("").to_string(),
                             call_modes: m["call_modes"]
@@ -118,6 +128,13 @@ impl HostDescription {
                 }
             }
             out.kinds.insert(name.clone(), k);
+        }
+        if let Some(assets) = j["assets"].as_object() {
+            for (kind, registry) in assets {
+                if let Some(r) = registry.as_str() {
+                    out.assets.insert(kind.clone(), r.to_string());
+                }
+            }
         }
         if let Some(features) = j["features"].as_object() {
             for (name, on) in features {

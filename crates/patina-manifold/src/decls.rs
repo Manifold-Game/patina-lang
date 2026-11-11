@@ -8,6 +8,8 @@
 //! source names, so an edit to a body never changes them and the engine reloads the
 //! code live.
 
+use std::collections::BTreeMap;
+
 use patina_host::{HostBundle, Value};
 use patina_sema::{Audience, ComponentSig, Const, HostPrelude, Repr, Ty};
 
@@ -104,9 +106,40 @@ pub fn parts(c: &ComponentSig) -> Vec<Part> {
     out
 }
 
+/// The registry an asset type's values resolve in, if the host keeps one.
+fn asset_registry<'r>(
+    ty: Ty,
+    prelude: &HostPrelude,
+    registries: &'r BTreeMap<String, String>,
+) -> Option<&'r String> {
+    let Ty::Host(h) = ty else { return None };
+    if h.repr != Repr::Asset {
+        return None;
+    }
+    let kind = prelude.types.get(h.id as usize)?.asset_kind.as_ref()?;
+    registries.get(kind)
+}
+
+/// An asset key as its registry spells it: Patina names a tag `ns:tag/a/b`, the
+/// host's tag registry `ns:a.b`.
+pub fn host_key(registry: &str, key: &str) -> String {
+    if registry == "manifold:tag"
+        && let Some((ns, rest)) = key.split_once(':')
+    {
+        let rest = rest.strip_prefix("tag/").unwrap_or(rest);
+        return format!("{ns}:{}", rest.replace('/', "."));
+    }
+    key.to_string()
+}
+
 /// A member's field kind (`FieldKindWire`).
-fn field_kind(ty: Ty, prelude: &HostPrelude) -> Value {
+fn field_kind(ty: Ty, prelude: &HostPrelude, registries: &BTreeMap<String, String>) -> Value {
+    if let Some(r) = asset_registry(ty, prelude, registries) {
+        return Value::variant("AssetRef", Value::str(r.clone()));
+    }
     match ty {
+        // A conserved amount's mirror: the host writes its cell's value here.
+        Ty::Amount(_) => Value::unit("U64"),
         Ty::Int => Value::unit("I64"),
         Ty::Bool => Value::unit("Bool"),
         Ty::Float | Ty::Angle | Ty::Time => Value::unit("F64"),
@@ -139,21 +172,59 @@ pub fn write_const(ty: Ty, value: &Const, out: &mut Vec<u8>) {
     }
 }
 
-/// The postcard bytes of a part's starting value.
-pub fn default_bytes(c: &ComponentSig, part: &Part) -> Vec<u8> {
+/// The postcard bytes of a part's starting value. An asset setting the host keeps
+/// in a registry holds a dense id, unknown here: 0, with the key in
+/// [`default_data`].
+pub fn default_bytes(
+    c: &ComponentSig,
+    part: &Part,
+    prelude: &HostPrelude,
+    registries: &BTreeMap<String, String>,
+) -> Vec<u8> {
     let mut out = Vec::new();
     for &i in &part.vars {
         let (_, ty, init) = part.member(c, i);
+        if asset_registry(ty, prelude, registries).is_some() {
+            out.push(0);
+            continue;
+        }
         write_const(ty, init, &mut out);
     }
     out
 }
 
+/// A part's asset defaults as authored data (`(key: "test:brass_key")`): the host
+/// resolves each by key when it builds the part (settings declarations §2).
+pub fn default_data(
+    c: &ComponentSig,
+    part: &Part,
+    prelude: &HostPrelude,
+    registries: &BTreeMap<String, String>,
+) -> Option<String> {
+    let mut fields = Vec::new();
+    for &i in &part.vars {
+        let (name, ty, init) = part.member(c, i);
+        if let (Some(r), Const::Asset(key)) = (asset_registry(ty, prelude, registries), init) {
+            fields.push(format!("{name}: \"{}\"", host_key(r, key)));
+        }
+    }
+    (!fields.is_empty()).then(|| format!("({})", fields.join(", ")))
+}
+
 /// A setting's metadata (`SettingMetaWire`): its tooltip and the control its type
 /// picks.
-fn setting_meta(c: &ComponentSig, i: usize) -> Value {
+fn setting_meta(
+    c: &ComponentSig,
+    i: usize,
+    prelude: &HostPrelude,
+    registries: &BTreeMap<String, String>,
+) -> Value {
     let s = &c.settings[i];
     let control = match s.ty {
+        // A picker of the registry's assets, in the inspector.
+        t if asset_registry(t, prelude, registries).is_some() => {
+            Value::variant("Asset", Value::record([("with", Value::List(vec![]))]))
+        }
         Ty::Int | Ty::Float | Ty::Angle | Ty::Time => {
             let (quantity, display) = match s.ty {
                 Ty::Angle => ("Angle", Some("deg")),
@@ -205,6 +276,8 @@ pub struct HandlerDecl {
     pub system: String,
     /// Entity-event kinds, as the entity interface's `event-kinds` bits.
     pub entity_kinds: u32,
+    /// Host-event kinds, as `HostEvent` variant bits (the mod's script events).
+    pub host_kinds: u32,
 }
 
 /// Where entity-event kinds start in a `HandlerDecl.kinds` mask: host-event kinds
@@ -221,6 +294,27 @@ pub struct DeclInput<'a> {
     pub persist: &'a dyn Fn(&str) -> u16,
     /// `[permissions] uses`.
     pub uses: &'a [String],
+    /// The mod's amount types, by index.
+    pub amounts: &'a [String],
+    /// Each asset type's registry, from the host description.
+    pub asset_registries: &'a BTreeMap<String, String>,
+}
+
+/// The data files declaring the mod's amount types (`data/amount_kinds/coins.ron`
+/// for `pub amount Coins`): the host knows a kind from its data.
+pub fn amount_kind_files(mod_id: &str, amounts: &[String]) -> Vec<(String, String)> {
+    amounts
+        .iter()
+        .map(|a| {
+            let s = snake(a);
+            (
+                format!("data/amount_kinds/{s}.ron"),
+                format!(
+                    "// Generated by patina from `pub amount {a}`: the conserved amount's kind.\nAmountKind(id: \"{mod_id}:{s}\", name: \"{mod_id}.amount.{s}\")\n"
+                ),
+            )
+        })
+        .collect()
 }
 
 /// The mod's `ModDeclarations`, encoded at the host's envelope version.
@@ -242,6 +336,7 @@ pub fn encode(bundle: &HostBundle, input: &DeclInput<'_>) -> Result<Vec<u8>, Str
 
     let mut components = Vec::new();
     let mut part_decls = Vec::new();
+    let mut roles = Vec::new();
     for c in input.components {
         for p in parts(c) {
             let schema: Vec<Value> = p
@@ -251,7 +346,10 @@ pub fn encode(bundle: &HostBundle, input: &DeclInput<'_>) -> Result<Vec<u8>, Str
                     let (name, ty, _) = p.member(c, i);
                     Value::record([
                         ("name", Value::str(name)),
-                        ("kind", field_kind(ty, input.prelude)),
+                        (
+                            "kind",
+                            field_kind(ty, input.prelude, input.asset_registries),
+                        ),
                     ])
                 })
                 .collect();
@@ -274,7 +372,10 @@ pub fn encode(bundle: &HostBundle, input: &DeclInput<'_>) -> Result<Vec<u8>, Str
                                     "path",
                                     Value::list([Value::variant("Field", Value::Uint(i as u64))]),
                                 ),
-                                ("meta", setting_meta(c, i)),
+                                (
+                                    "meta",
+                                    setting_meta(c, i, input.prelude, input.asset_registries),
+                                ),
                             ])
                         })),
                     ),
@@ -286,9 +387,24 @@ pub fn encode(bundle: &HostBundle, input: &DeclInput<'_>) -> Result<Vec<u8>, Str
                 ("local_id", Value::str(p.local_id.clone())),
                 ("schema", Value::List(schema)),
                 ("replication", replication),
-                ("default", Value::some(Value::Bytes(default_bytes(c, &p)))),
+                (
+                    "default",
+                    Value::some(Value::Bytes(default_bytes(
+                        c,
+                        &p,
+                        input.prelude,
+                        input.asset_registries,
+                    ))),
+                ),
                 ("opaque", Value::Bool(false)),
                 ("settings", settings),
+                (
+                    "default_data",
+                    Value::Option(
+                        default_data(c, &p, input.prelude, input.asset_registries)
+                            .map(|d| Box::new(Value::str(d))),
+                    ),
+                ),
                 (
                     "persist",
                     Value::some(Value::record([
@@ -300,6 +416,23 @@ pub fn encode(bundle: &HostBundle, input: &DeclInput<'_>) -> Result<Vec<u8>, Str
                     ])),
                 ),
             ]));
+            // An amount var's field mirrors its cell (script-host-access §1.6).
+            if !p.settings {
+                for &i in &p.vars {
+                    if let Ty::Amount(a) = c.vars[i].ty {
+                        let kind = input
+                            .amounts
+                            .get(a as usize)
+                            .map(|n| format!("{}:{}", input.mod_id, snake(n)))
+                            .unwrap_or_default();
+                        roles.push(Value::record([
+                            ("component", Value::str(p.local_id.clone())),
+                            ("field", Value::str(c.vars[i].name.clone())),
+                            ("role", Value::variant("Amount", Value::str(kind))),
+                        ]));
+                    }
+                }
+            }
             // Every part is declared, the settings part with its settings' names:
             // `--` in a key is kept for the parts a script component declares.
             part_decls.push(Value::record([
@@ -343,7 +476,9 @@ pub fn encode(bundle: &HostBundle, input: &DeclInput<'_>) -> Result<Vec<u8>, Str
                 ("system", Value::str(h.system.clone())),
                 (
                     "kinds",
-                    Value::Uint(u64::from(h.entity_kinds) << ENTITY_KINDS_SHIFT),
+                    Value::Uint(
+                        (u64::from(h.entity_kinds) << ENTITY_KINDS_SHIFT) | u64::from(h.host_kinds),
+                    ),
                 ),
                 ("spaces", Value::List(vec![])),
             ])
@@ -382,6 +517,7 @@ pub fn encode(bundle: &HostBundle, input: &DeclInput<'_>) -> Result<Vec<u8>, Str
             Value::some(Value::record([
                 ("handlers", Value::List(handlers)),
                 ("parts", Value::List(part_decls)),
+                ("field_roles", Value::List(roles)),
             ])),
         ),
     ]);

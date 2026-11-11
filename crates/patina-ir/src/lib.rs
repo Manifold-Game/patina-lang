@@ -199,6 +199,78 @@ pub enum Inst {
         reason: String,
         subject: Option<Operand>,
     },
+    /// A conserved amount op (decisions O7). `args` and `results` by op:
+    ///
+    /// | Op | args | results |
+    /// |---|---|---|
+    /// | `Mint` | count `i64`, reason (ptr, len) | held `i32` |
+    /// | `Take` | entity id `i64`, count `i64` | status `i32`, held `i32` |
+    /// | `Put` | entity id `i64`, held `i32` | |
+    /// | `ValueOf` | entity id `i64` | value `i64` |
+    /// | `Split` | held `i32`, count `i64` | status `i32`, held `i32` |
+    /// | `Merge` | into `i32`, other `i32` | |
+    /// | `Burn` | held `i32`, reason (ptr, len) | |
+    /// | `HeldValue` | held `i32` | value `i64` |
+    ///
+    /// A status is -1 for success, else the case of `AmountError` (`not_enough`,
+    /// `busy`); any other failure is a fault of the run.
+    Amount {
+        op: AmountInst,
+        args: Vec<Operand>,
+        results: Vec<Local>,
+    },
+    /// `emit event` on the entity whose durable id is `subject`: handlers run
+    /// after this run, as runs of their own; a failed run emits nothing (D4).
+    Emit {
+        component: String,
+        event: String,
+        public: bool,
+        subject: Operand,
+    },
+    /// Open a nested run: what follows until its [`Inst::RunEnd`] is undone
+    /// together (A2).
+    RunBegin,
+    /// Close the nested run: kept when `ok` is nonzero, undone otherwise.
+    RunEnd {
+        ok: Operand,
+    },
+}
+
+/// Which conserved amount op ([`Inst::Amount`]).
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum AmountInst {
+    /// Of the amount type named `kind` (`Coins`).
+    Mint {
+        kind: String,
+    },
+    /// From the cell of var `var` of component `component`.
+    Take {
+        component: String,
+        var: String,
+    },
+    Put {
+        component: String,
+        var: String,
+    },
+    ValueOf {
+        component: String,
+        var: String,
+    },
+    Split,
+    Merge,
+    Burn,
+    HeldValue,
+}
+
+/// A function that saves every frame of a run's table and gives a token for
+/// [`RESTORE_FRAMES`]: the host backend provides it, since it knows the frames.
+pub const SAVE_FRAMES: &str = "patina.frames.save";
+/// Put the frames [`SAVE_FRAMES`] saved back: a failed call leaves no trace (A2).
+pub const RESTORE_FRAMES: &str = "patina.frames.restore";
+/// The entry the host backend provides for calling component function `f` of the
+/// mod on another entity: `patina.remote.CoinPurse.earn(handle, id, params…)`.
+pub fn remote_entry(qualified: &str) -> String {
+    format!("patina.remote.{qualified}")
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]

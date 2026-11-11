@@ -1,0 +1,683 @@
+//! The glue the third slice added: conserved amounts (`manifold:item/amounts`), script
+//! events (`messages.raise`), nested runs for calls that can fail, a run's frames saved
+//! and restored, entity ops checked at the call (`entity.check-ops`), entity tags,
+//! asset settings turned back into keys, and the refusals the apply pass reports
+//! (`entity.take-results`), logged as script problems.
+
+use patina_ir::build::{FnBuilder, i32c, i64c, l};
+use patina_ir::{BinOp, Callee, Expr, Function, Inst, Local, MemTy, Module, Operand, UnOp, ValTy};
+use wit_parser::Type;
+
+use crate::codec::{self, Skips, read_varint, read_varint32};
+use crate::glue::{Frame, Glue, fill};
+
+pub const FAIL_HERE: &str = "patina.host.fail_here";
+pub const SUBMIT_CHECKED: &str = "patina.host.submit_checked";
+pub const HAS_TAG: &str = "patina.host.entity.has_tag";
+pub const DESPAWN: &str = "patina.host.entity.despawn";
+pub const EMIT: &str = "patina.host.emit";
+pub const RUN_BEGIN: &str = "patina.host.run_begin";
+pub const RUN_END: &str = "patina.host.run_end";
+pub const LOG_REFUSALS: &str = "patina.host.log_refusals";
+
+pub const AMOUNT_MINT: &str = "patina.amount.mint";
+pub const AMOUNT_TAKE: &str = "patina.amount.take";
+pub const AMOUNT_PUT: &str = "patina.amount.put";
+pub const AMOUNT_VALUE_OF: &str = "patina.amount.value_of";
+pub const AMOUNT_SPLIT: &str = "patina.amount.split";
+pub const AMOUNT_MERGE: &str = "patina.amount.merge";
+pub const AMOUNT_BURN: &str = "patina.amount.burn";
+pub const AMOUNT_HELD_VALUE: &str = "patina.amount.held_value";
+
+/// The glue that turns an asset setting's dense id in registry `registry` back
+/// into its key.
+pub fn asset_key_name(registry: &str) -> String {
+    format!("patina.host.asset_key.{registry}")
+}
+
+/// What an amount call gives back when it succeeds.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Gives {
+    Nothing,
+    Held,
+    Value,
+}
+
+impl Glue<'_> {
+    fn amounts_if(&self) -> String {
+        format!("manifold:item/amounts@{}", self.resolved.version)
+    }
+
+    /// A string constant: its data segment's address and its length.
+    fn text(m: &mut Module, s: &str) -> (Operand, Operand) {
+        let d = m.data(s.as_bytes().to_vec());
+        (Operand::Data(d), i32c(s.len() as i32))
+    }
+
+    /// `fail_here(reason, len)`: say why the run fails, then trap. The problem's line
+    /// is the statement the trap is in (the line table).
+    pub fn fail_here(&self, m: &mut Module) -> Result<Function, String> {
+        let iface = format!("manifold:core/diagnostics@{}", self.resolved.version);
+        let (callee, sig) = self.import(m, &iface, "failing")?;
+        let at = self.types.param_of(&iface, "failing", "at")?;
+        let none = self.types.case(&at, "none")?;
+        let mut b = FnBuilder::new(FAIL_HERE, vec![ValTy::I32, ValTy::I32], vec![]);
+        let mut args = vec![l(b.param(0)), l(b.param(1)), i32c(none as i32)];
+        args.extend(fill(vec![], &sig.params[args.len()..sig.params.len() - 2]));
+        args.extend([i32c(0), i64c(0)]);
+        self.checked(&sig, &args, &b)?;
+        b.emit(Inst::Call {
+            callee,
+            args,
+            results: vec![],
+        });
+        b.emit(Inst::Trap);
+        Ok(b.finish())
+    }
+
+    /// `submit_checked(buf, total)`: an entity op batch (`[u32 len][op]` records),
+    /// checked against the world now (`entity.check-ops`): a refusal the host can
+    /// foresee fails the run at the call, with its reason [A2]; otherwise it is
+    /// submitted as the mod, atomically.
+    pub fn submit_checked(&self, m: &mut Module) -> Result<Function, String> {
+        let entity_if = format!("manifold:entity/entity@{}", self.resolved.version);
+        let (check, check_sig) = self.import(m, &entity_if, "check-ops")?;
+        let (submit, submit_sig) = self.import(m, &entity_if, "submit")?;
+        let actor = self.types.param_of(&entity_if, "submit", "actor")?;
+        let mod_self = self.types.case(&actor, "mod-self")?;
+        let actor_flat = self.types.flat(&actor)?;
+        let mode = self.types.param_of(&entity_if, "submit", "mode")?;
+        let atomic = self.types.case(&mode, "atomic")?;
+        let check_ret = self.types.result_of(&entity_if, "check-ops")?;
+        let (check_po, check_ok, _) = self.types.result_payload(&check_ret)?;
+        let (some_po, _) = self
+            .types
+            .option_payload(&check_ok.ok_or("check-ops gives nothing")?)?;
+        let submit_ret = self.types.result_of(&entity_if, "submit")?;
+        let (malformed, mlen) = Self::text(m, "the op could not be checked");
+
+        let mut b = FnBuilder::new(SUBMIT_CHECKED, vec![ValTy::I32, ValTy::I32], vec![]);
+        let (buf, total) = (b.param(0), b.param(1));
+        let rp = Self::alloc(&mut b, self.types.size(&check_ret).max(16), 8);
+        let mut args = fill(vec![i32c(mod_self as i32)], &actor_flat);
+        args.extend([l(buf), l(total), l(rp)]);
+        self.checked(&check_sig, &args, &b)?;
+        b.emit(Inst::Call {
+            callee: check,
+            args,
+            results: vec![],
+        });
+        let failed = b.load(MemTy::U8, l(rp), 0);
+        b.if_(l(failed), |b| {
+            b.call_fn(FAIL_HERE, vec![malformed.clone(), mlen.clone()], &[]);
+        });
+        let some = b.load(MemTy::U8, l(rp), check_po);
+        b.if_(l(some), |b| {
+            let ptr = b.load(MemTy::I32, l(rp), check_po + some_po);
+            let len = b.load(MemTy::I32, l(rp), check_po + some_po + 4);
+            b.call_fn(FAIL_HERE, vec![l(ptr), l(len)], &[]);
+        });
+        let sp = Self::alloc(&mut b, self.types.size(&submit_ret).max(16), 8);
+        let mut args = fill(vec![i32c(mod_self as i32)], &actor_flat);
+        args.extend([i32c(atomic as i32), l(buf), l(total), l(sp)]);
+        self.checked(&submit_sig, &args, &b)?;
+        b.emit(Inst::Call {
+            callee: submit,
+            args,
+            results: vec![],
+        });
+        b.ret(vec![]);
+        Ok(b.finish())
+    }
+
+    /// `despawn(handle, id)`: the entity op `Despawn` of the entity, checked and
+    /// submitted as the mod.
+    pub fn despawn(&self, op: u32, target_entity: u32) -> Function {
+        let mut b = FnBuilder::new(DESPAWN, vec![ValTy::I64, ValTy::I64], vec![]);
+        let handle = b.param(0);
+        let buf = Self::alloc(&mut b, 32, 4);
+        let p = b.bin32(BinOp::Add, l(buf), i32c(4));
+        for v in [
+            i64c(i64::from(op)),
+            i64c(i64::from(target_entity)),
+            l(handle),
+        ] {
+            let next = b.call_fn(codec::VARINT_WRITE, vec![l(p), v], &[ValTy::I32])[0];
+            b.assign(p, Expr::Op(l(next)));
+        }
+        let total = b.bin32(BinOp::Sub, l(p), l(buf));
+        let body = b.bin32(BinOp::Sub, l(total), i32c(4));
+        b.store(MemTy::I32, l(buf), 0, l(body));
+        b.call_fn(SUBMIT_CHECKED, vec![l(buf), l(total)], &[]);
+        b.ret(vec![]);
+        b.finish()
+    }
+
+    /// `has_tag(handle, id, key, len) -> bool`: Patina names a tag `@ns:tag/a/b`; the
+    /// host's key is `ns:a.b`.
+    pub fn has_tag(&self, m: &mut Module, func: &(String, String)) -> Result<Function, String> {
+        let (callee, sig) = self.import(m, &func.0, &func.1)?;
+        let ret = self.types.result_of(&func.0, &func.1)?;
+        let (po, _, _) = self.types.result_payload(&ret)?;
+        let (why, wlen) = Self::text(m, "the tag is not declared in this world");
+        let mut b = FnBuilder::new(
+            HAS_TAG,
+            vec![ValTy::I64, ValTy::I64, ValTy::I32, ValTy::I32],
+            vec![ValTy::I32],
+        );
+        let (handle, key, len) = (b.param(0), b.param(2), b.param(3));
+        // Copy, dropping `tag/` after the `:` and turning `/` into `.`.
+        let out = b.call_fn(
+            patina_ir::runtime::ALLOC,
+            vec![l(len), i32c(1)],
+            &[ValTy::I32],
+        )[0];
+        let (i, o) = (
+            b.set(ValTy::I32, Expr::Op(i32c(0))),
+            b.set(ValTy::I32, Expr::Op(i32c(0))),
+        );
+        let after_colon = b.set(ValTy::I32, Expr::Op(i32c(0)));
+        b.loop_(|b| {
+            let done = b.bin32(BinOp::GeS, l(i), l(len));
+            b.emit(Inst::BrIf(l(done), 1));
+            let at = b.bin32(BinOp::Add, l(key), l(i));
+            let c = b.load(MemTy::U8, l(at), 0);
+            b.assign(i, Expr::Bin(BinOp::Add, ValTy::I32, l(i), i32c(1)));
+            // `tag/` right after the colon is the kind, not part of the key.
+            let just = b.bin32(BinOp::Eq, l(after_colon), i32c(1));
+            let rest = b.bin32(BinOp::Sub, l(len), l(i));
+            let room = b.bin32(BinOp::GeS, l(rest), i32c(3));
+            let check = b.bin32(BinOp::And, l(just), l(room));
+            b.assign(after_colon, Expr::Op(i32c(0)));
+            b.if_(l(check), |b| {
+                let w = b.load(MemTy::I32, l(at), 0);
+                // "tag/" little-endian.
+                let is = b.bin32(BinOp::Eq, l(w), i32c(i32::from_le_bytes(*b"tag/")));
+                b.if_(l(is), |b| {
+                    b.assign(i, Expr::Bin(BinOp::Add, ValTy::I32, l(i), i32c(3)));
+                    b.emit(Inst::Br(2));
+                });
+            });
+            let colon = b.bin32(BinOp::Eq, l(c), i32c(i32::from(b':')));
+            b.if_(l(colon), |b| b.assign(after_colon, Expr::Op(i32c(1))));
+            let slash = b.bin32(BinOp::Eq, l(c), i32c(i32::from(b'/')));
+            let ch = b.set(ValTy::I32, Expr::Op(l(c)));
+            b.if_(l(slash), |b| b.assign(ch, Expr::Op(i32c(i32::from(b'.')))));
+            let dst = b.bin32(BinOp::Add, l(out), l(o));
+            b.store(MemTy::U8, l(dst), 0, l(ch));
+            b.assign(o, Expr::Bin(BinOp::Add, ValTy::I32, l(o), i32c(1)));
+            b.emit(Inst::Br(0));
+        });
+        let rp = Self::alloc(&mut b, self.types.size(&ret).max(16), 8);
+        let args = vec![l(handle), l(out), l(o), l(rp)];
+        self.checked(&sig, &args, &b)?;
+        b.emit(Inst::Call {
+            callee,
+            args,
+            results: vec![],
+        });
+        let failed = b.load(MemTy::U8, l(rp), 0);
+        b.if_(l(failed), |b| {
+            b.call_fn(FAIL_HERE, vec![why.clone(), wlen.clone()], &[]);
+        });
+        let v = b.load(MemTy::U8, l(rp), po);
+        b.ret(vec![l(v)]);
+        Ok(b.finish())
+    }
+
+    /// `emit(subject, key, len, public)`: `messages.raise` on the entity.
+    pub fn emit(&self, m: &mut Module) -> Result<Function, String> {
+        let iface = format!("manifold:entity/messages@{}", self.resolved.version);
+        let (callee, sig) = self.import(m, &iface, "raise")?;
+        let ret = self.types.result_of(&iface, "raise")?;
+        let (why, wlen) = Self::text(m, "the event could not be raised");
+        let mut b = FnBuilder::new(
+            EMIT,
+            vec![ValTy::I64, ValTy::I32, ValTy::I32, ValTy::I32],
+            vec![],
+        );
+        let rp = Self::alloc(&mut b, self.types.size(&ret).max(16), 8);
+        let args = vec![
+            l(b.param(0)),
+            l(b.param(1)),
+            l(b.param(2)),
+            i32c(0),
+            i32c(0),
+            l(b.param(3)),
+            l(rp),
+        ];
+        self.checked(&sig, &args, &b)?;
+        b.emit(Inst::Call {
+            callee,
+            args,
+            results: vec![],
+        });
+        let failed = b.load(MemTy::U8, l(rp), 0);
+        b.if_(l(failed), |b| {
+            b.call_fn(FAIL_HERE, vec![why.clone(), wlen.clone()], &[]);
+        });
+        b.ret(vec![]);
+        Ok(b.finish())
+    }
+
+    /// `run_begin()` and `run_end(ok)`: a nested run of the journal.
+    pub fn runs(&self, m: &mut Module) -> Result<[Function; 2], String> {
+        let journal = format!("manifold:core/journal@{}", self.resolved.version);
+        let (begin, _) = self.import(m, &journal, "begin")?;
+        let (commit, _) = self.import(m, &journal, "commit")?;
+        let (rollback, _) = self.import(m, &journal, "rollback")?;
+        let mut b = FnBuilder::new(RUN_BEGIN, vec![], vec![]);
+        b.call(begin, vec![], &[ValTy::I32]);
+        b.ret(vec![]);
+        let begin_fn = b.finish();
+        let mut b = FnBuilder::new(RUN_END, vec![ValTy::I32], vec![]);
+        let ok = b.param(0);
+        b.if_else(
+            l(ok),
+            |b| {
+                b.call(commit.clone(), vec![], &[ValTy::I32]);
+            },
+            |b| {
+                b.call(rollback.clone(), vec![], &[ValTy::I32]);
+            },
+        );
+        b.ret(vec![]);
+        Ok([begin_fn, b.finish()])
+    }
+
+    /// One amount import, called with `args`; its result's error turned into a
+    /// status (`not-enough` 0, `busy` 1) when `status`, anything else failing the
+    /// run. Gives `[status], [value]`.
+    #[allow(clippy::too_many_arguments)]
+    fn amount_call(
+        &self,
+        m: &mut Module,
+        b: &mut FnBuilder,
+        func: &str,
+        args: Vec<Operand>,
+        gives: Gives,
+        status: bool,
+    ) -> Result<Vec<Local>, String> {
+        let iface = self.amounts_if();
+        let (callee, sig) = self.import(m, &iface, func)?;
+        let ret = self.types.result_of(&iface, func)?;
+        let (po, _, err) = self.types.result_payload(&ret)?;
+        let err: Type = err.ok_or("an amount call without its error")?;
+        let rp = Self::alloc(b, self.types.size(&ret).max(16), 8);
+        let mut args = args;
+        args.push(l(rp));
+        self.checked(&sig, &args, b)?;
+        b.emit(Inst::Call {
+            callee,
+            args,
+            results: vec![],
+        });
+        let st = b.set(ValTy::I32, Expr::Op(i32c(-1)));
+        let failed = b.load(MemTy::U8, l(rp), 0);
+        let not_enough = self.types.case(&err, "not-enough")?;
+        let busy = self.types.case(&err, "busy")?;
+        let mut reasons = Vec::new();
+        for (name, words) in [
+            ("kind-mismatch", "the amounts are of different kinds"),
+            ("unknown-kind", "this world has no such amount kind"),
+            ("too-many-cells", "the entity holds too many amounts"),
+            ("not-permitted", "the mod may not change that amount"),
+            ("unknown-value", "the amount was already spent"),
+            ("other", "the amount call failed"),
+        ] {
+            if let Ok(c) = self.types.case(&err, name) {
+                reasons.push((c, Self::text(m, words)));
+            }
+        }
+        let busy_text = Self::text(m, "another run this tick holds that amount");
+        let short_text = Self::text(m, "there is not enough of it");
+        b.if_(l(failed), |b| {
+            let case = b.load(MemTy::U8, l(rp), po);
+            if status {
+                let is = b.bin32(BinOp::Eq, l(case), i32c(not_enough as i32));
+                b.if_(l(is), |b| b.assign(st, Expr::Op(i32c(0))));
+                let is = b.bin32(BinOp::Eq, l(case), i32c(busy as i32));
+                b.if_(l(is), |b| b.assign(st, Expr::Op(i32c(1))));
+            } else {
+                let is = b.bin32(BinOp::Eq, l(case), i32c(not_enough as i32));
+                b.if_(l(is), |b| {
+                    b.call_fn(
+                        FAIL_HERE,
+                        vec![short_text.0.clone(), short_text.1.clone()],
+                        &[],
+                    );
+                });
+                let is = b.bin32(BinOp::Eq, l(case), i32c(busy as i32));
+                b.if_(l(is), |b| {
+                    b.call_fn(
+                        FAIL_HERE,
+                        vec![busy_text.0.clone(), busy_text.1.clone()],
+                        &[],
+                    );
+                });
+            }
+            for (c, (ptr, len)) in &reasons {
+                let is = b.bin32(BinOp::Eq, l(case), i32c(*c as i32));
+                b.if_(l(is), |b| {
+                    b.call_fn(FAIL_HERE, vec![ptr.clone(), len.clone()], &[]);
+                });
+            }
+        });
+        let mut out = Vec::new();
+        if status {
+            out.push(st);
+        }
+        match gives {
+            Gives::Nothing => {}
+            Gives::Held => {
+                let v = b.set(ValTy::I32, Expr::Op(i32c(0)));
+                let ok = b.un(UnOp::Eqz, ValTy::I32, l(failed));
+                b.if_(l(ok), |b| {
+                    let x = b.load(MemTy::I32, l(rp), po);
+                    b.assign(v, Expr::Op(l(x)));
+                });
+                out.push(v);
+            }
+            Gives::Value => {
+                let v = b.set(ValTy::I64, Expr::Op(i64c(0)));
+                let ok = b.un(UnOp::Eqz, ValTy::I32, l(failed));
+                b.if_(l(ok), |b| {
+                    let x = b.load(MemTy::I64, l(rp), po);
+                    b.assign(v, Expr::Op(l(x)));
+                });
+                out.push(v);
+            }
+        }
+        Ok(out)
+    }
+
+    /// The amount glue every [`patina_ir::Inst::Amount`] lowers to.
+    pub fn amount_fns(&self, m: &mut Module) -> Result<Vec<Function>, String> {
+        let mut out = Vec::new();
+        let cell = [ValTy::I64, ValTy::I32, ValTy::I32, ValTy::I32, ValTy::I32];
+        // mint(count, kind, len, reason, len) -> held
+        let mut b = FnBuilder::new(
+            AMOUNT_MINT,
+            vec![ValTy::I64, ValTy::I32, ValTy::I32, ValTy::I32, ValTy::I32],
+            vec![ValTy::I32],
+        );
+        let args = vec![
+            l(b.param(1)),
+            l(b.param(2)),
+            l(b.param(0)),
+            l(b.param(3)),
+            l(b.param(4)),
+        ];
+        let r = self.amount_call(m, &mut b, "mint", args, Gives::Held, false)?;
+        b.ret(vec![l(r[0])]);
+        out.push(b.finish());
+        // take(cell…, count) -> (status, held)
+        let mut params = cell.to_vec();
+        params.push(ValTy::I64);
+        let mut b = FnBuilder::new(AMOUNT_TAKE, params, vec![ValTy::I32, ValTy::I32]);
+        let mut args: Vec<Operand> = (0..5).map(|i| l(b.param(i))).collect();
+        args.extend([i32c(1), l(b.param(5))]);
+        let r = self.amount_call(m, &mut b, "take", args, Gives::Held, true)?;
+        b.ret(vec![l(r[0]), l(r[1])]);
+        out.push(b.finish());
+        // put(cell…, held)
+        let mut params = cell.to_vec();
+        params.push(ValTy::I32);
+        let mut b = FnBuilder::new(AMOUNT_PUT, params, vec![]);
+        let mut args = vec![l(b.param(5))];
+        args.extend((0..5).map(|i| l(b.param(i))));
+        self.amount_call(m, &mut b, "put", args, Gives::Nothing, false)?;
+        b.ret(vec![]);
+        out.push(b.finish());
+        // value_of(cell…) -> value
+        let mut b = FnBuilder::new(AMOUNT_VALUE_OF, cell.to_vec(), vec![ValTy::I64]);
+        let args = (0..5).map(|i| l(b.param(i))).collect();
+        let r = self.amount_call(m, &mut b, "value-of", args, Gives::Value, false)?;
+        b.ret(vec![l(r[0])]);
+        out.push(b.finish());
+        // split(held, count) -> (status, held)
+        let mut b = FnBuilder::new(
+            AMOUNT_SPLIT,
+            vec![ValTy::I32, ValTy::I64],
+            vec![ValTy::I32, ValTy::I32],
+        );
+        let args = vec![l(b.param(0)), l(b.param(1))];
+        let r = self.amount_call(m, &mut b, "split", args, Gives::Held, true)?;
+        b.ret(vec![l(r[0]), l(r[1])]);
+        out.push(b.finish());
+        // merge(into, other)
+        let mut b = FnBuilder::new(AMOUNT_MERGE, vec![ValTy::I32, ValTy::I32], vec![]);
+        let args = vec![l(b.param(0)), l(b.param(1))];
+        self.amount_call(m, &mut b, "merge", args, Gives::Nothing, false)?;
+        b.ret(vec![]);
+        out.push(b.finish());
+        // burn(held, reason, len)
+        let mut b = FnBuilder::new(
+            AMOUNT_BURN,
+            vec![ValTy::I32, ValTy::I32, ValTy::I32],
+            vec![],
+        );
+        let args = vec![l(b.param(0)), l(b.param(1)), l(b.param(2))];
+        self.amount_call(m, &mut b, "burn", args, Gives::Nothing, false)?;
+        b.ret(vec![]);
+        out.push(b.finish());
+        // held_value(held) -> value
+        let mut b = FnBuilder::new(AMOUNT_HELD_VALUE, vec![ValTy::I32], vec![ValTy::I64]);
+        let args = vec![l(b.param(0))];
+        let r = self.amount_call(m, &mut b, "held-value", args, Gives::Value, false)?;
+        b.ret(vec![l(r[0])]);
+        out.push(b.finish());
+        Ok(out)
+    }
+
+    /// `patina.frames.save(ctx) -> saved` and `restore(ctx, saved)`: every frame
+    /// the run's table holds, copied out and back, so a call that fails leaves its
+    /// frames as they were [A2].
+    pub fn frame_saves(&self, frames: &[Frame<'_>]) -> [Function; 2] {
+        let sizes: Vec<u32> = frames.iter().map(|f| f.layout.size.max(8)).collect();
+        let total: u32 = sizes.iter().sum();
+        let mut b = FnBuilder::new(patina_ir::SAVE_FRAMES, vec![ValTy::I32], vec![ValTy::I32]);
+        let ctx = b.param(0);
+        let buf = Self::alloc(&mut b, total.max(8), 8);
+        let mut at = 0;
+        for (c, size) in sizes.iter().enumerate() {
+            let f = b.load(MemTy::I32, l(ctx), patina_ir::lower::ctx_offset(c as u16));
+            let dst = b.bin32(BinOp::Add, l(buf), i32c(at as i32));
+            b.if_(l(f), |b| {
+                b.emit(Inst::Copy {
+                    dst: l(dst),
+                    src: l(f),
+                    len: i32c(*size as i32),
+                })
+            });
+            at += size;
+        }
+        b.ret(vec![l(buf)]);
+        let save = b.finish();
+        let mut b = FnBuilder::new(
+            patina_ir::RESTORE_FRAMES,
+            vec![ValTy::I32, ValTy::I32],
+            vec![],
+        );
+        let (ctx, buf) = (b.param(0), b.param(1));
+        let mut at = 0;
+        for (c, size) in sizes.iter().enumerate() {
+            let f = b.load(MemTy::I32, l(ctx), patina_ir::lower::ctx_offset(c as u16));
+            let src = b.bin32(BinOp::Add, l(buf), i32c(at as i32));
+            b.if_(l(f), |b| {
+                b.emit(Inst::Copy {
+                    dst: l(f),
+                    src: l(src),
+                    len: i32c(*size as i32),
+                })
+            });
+            at += size;
+        }
+        b.ret(vec![]);
+        [save, b.finish()]
+    }
+
+    /// `asset_key.<registry>(id) -> (ptr, len)`: an asset setting's dense id back
+    /// to its key (`entity.asset-key`); a key this world lacks fails the run.
+    pub fn asset_key(&self, m: &mut Module, registry: &str) -> Result<Function, String> {
+        let entity_if = format!("manifold:entity/entity@{}", self.resolved.version);
+        let (callee, sig) = self.import(m, &entity_if, "asset-key")?;
+        let ret = self.types.result_of(&entity_if, "asset-key")?;
+        let (po, ok, _) = self.types.result_payload(&ret)?;
+        let (some_po, _) = self
+            .types
+            .option_payload(&ok.ok_or("asset-key gives nothing")?)?;
+        let (reg, reg_len) = Self::text(m, registry);
+        let (why, wlen) = Self::text(m, "an asset setting names an asset this world lacks");
+        let mut b = FnBuilder::new(
+            asset_key_name(registry),
+            vec![ValTy::I32],
+            vec![ValTy::I32, ValTy::I32],
+        );
+        let rp = Self::alloc(&mut b, self.types.size(&ret).max(16), 8);
+        let args = vec![reg, reg_len, l(b.param(0)), l(rp)];
+        self.checked(&sig, &args, &b)?;
+        b.emit(Inst::Call {
+            callee,
+            args,
+            results: vec![],
+        });
+        let failed = b.load(MemTy::U8, l(rp), 0);
+        let some = b.load(MemTy::U8, l(rp), po);
+        let none = b.un(UnOp::Eqz, ValTy::I32, l(some));
+        let bad = b.bin32(BinOp::Or, l(failed), l(none));
+        b.if_(l(bad), |b| {
+            b.call_fn(FAIL_HERE, vec![why.clone(), wlen.clone()], &[]);
+        });
+        let ptr = b.load(MemTy::I32, l(rp), po + some_po);
+        let len = b.load(MemTy::I32, l(rp), po + some_po + 4);
+        b.ret(vec![l(ptr), l(len)]);
+        Ok(b.finish())
+    }
+
+    /// `log_refusals()`: the mod's entity batches the apply pass refused
+    /// (`entity.take-results`), each logged as a warning in the script feed: what
+    /// the call could not foresee (the target went away first) still reaches the
+    /// creator.
+    pub fn log_refusals(&self, m: &mut Module) -> Result<Vec<Function>, String> {
+        let v = &self.resolved.version;
+        let entity_if = format!("manifold:entity/entity@{v}");
+        let diag = format!("manifold:core/diagnostics@{v}");
+        let (take, take_sig) = self.import(m, &entity_if, "take-results")?;
+        let (log, log_sig) = self.import(m, &diag, "log")?;
+        let level = self.types.param_of(&diag, "log", "level")?;
+        let warn = self.types.case(&level, "warn")?;
+        let at = self.types.param_of(&diag, "log", "at")?;
+        let none = self.types.case(&at, "none")?;
+        let schemas = &self.bundle.schemas;
+        let rejected = schemas.variant("EntityBatchOutcome", "Rejected")?.clone();
+        let reasons = schemas.variants("EntityReject")?;
+        let mut texts = Vec::new();
+        for r in &reasons {
+            texts.push((
+                r.index,
+                Self::text(
+                    m,
+                    &format!(
+                        "an entity op this mod queued was refused when it applied: {}",
+                        r.name
+                    ),
+                ),
+            ));
+        }
+        let mut b = FnBuilder::new(LOG_REFUSALS, vec![], vec![]);
+        let te = Self::alloc(&mut b, 8, 4);
+        self.checked(&take_sig, &[l(te)], &b)?;
+        b.emit(Inst::Call {
+            callee: take,
+            args: vec![l(te)],
+            results: vec![],
+        });
+        let ptr = b.load(MemTy::I32, l(te), 0);
+        let len = b.load(MemTy::I32, l(te), 4);
+        let empty = b.un(UnOp::Eqz, ValTy::I32, l(len));
+        b.if_(l(empty), |b| b.ret(vec![]));
+        let p = b.set(ValTy::I32, Expr::Op(l(ptr)));
+        let count = read_varint32(&mut b, p);
+        let i = b.set(ValTy::I32, Expr::Op(i32c(0)));
+        let mut skips = Skips::new(schemas);
+        let fields = schemas.fields("EntityBatchResult")?.to_vec();
+        let mut failure = Ok(());
+        b.loop_(|b| {
+            let done = b.bin32(BinOp::GeS, l(i), l(count));
+            b.emit(Inst::BrIf(l(done), 1));
+            b.assign(i, Expr::Bin(BinOp::Add, ValTy::I32, l(i), i32c(1)));
+            for f in &fields {
+                if f.name != "outcome" {
+                    skips.skip(b, &f.ty, p);
+                    continue;
+                }
+                let at = b.set(ValTy::I32, Expr::Op(l(p)));
+                let d = read_varint32(b, p);
+                let is = b.bin32(BinOp::Eq, l(d), i32c(rejected.index as i32));
+                b.if_else(
+                    l(is),
+                    |b| {
+                        // `Rejected { op: u16, reason }`.
+                        read_varint(b, p);
+                        let rat = b.set(ValTy::I32, Expr::Op(l(p)));
+                        let rd = read_varint32(b, p);
+                        for (index, (tp, tl)) in &texts {
+                            let is = b.bin32(BinOp::Eq, l(rd), i32c(*index as i32));
+                            let mut args = vec![i32c(warn as i32), tp.clone(), tl.clone()];
+                            args.push(i32c(none as i32));
+                            let rest = log_sig.params.len().saturating_sub(args.len());
+                            args.extend(log_sig.params[args.len()..args.len() + rest].iter().map(
+                                |t| match t {
+                                    ValTy::I64 => i64c(0),
+                                    _ => i32c(0),
+                                },
+                            ));
+                            if let Err(e) = self.checked(&log_sig, &args, b) {
+                                failure = Err(e);
+                            }
+                            b.if_(l(is), |b| {
+                                b.emit(Inst::Call {
+                                    callee: log.clone(),
+                                    args,
+                                    results: vec![],
+                                });
+                            });
+                        }
+                        let r = b.call_fn(
+                            &codec::skip_name("EntityReject"),
+                            vec![l(rat)],
+                            &[ValTy::I32],
+                        );
+                        b.assign(p, Expr::Op(l(r[0])));
+                    },
+                    |b| {
+                        let r = b.call_fn(
+                            &codec::skip_name("EntityBatchOutcome"),
+                            vec![l(at)],
+                            &[ValTy::I32],
+                        );
+                        b.assign(p, Expr::Op(l(r[0])));
+                    },
+                );
+                skips.wanted.insert("EntityReject".into());
+                skips.wanted.insert("EntityBatchOutcome".into());
+            }
+            b.emit(Inst::Br(0));
+        });
+        failure?;
+        b.ret(vec![]);
+        let mut out = vec![b.finish()];
+        out.extend(skips.finish()?);
+        Ok(out)
+    }
+}
+
+/// `Callee::Func(name)` for a glue function.
+pub fn call(name: &str, args: Vec<Operand>, results: Vec<Local>) -> Inst {
+    Inst::Call {
+        callee: Callee::Func(name.into()),
+        args,
+        results,
+    }
+}

@@ -267,12 +267,32 @@ impl<'s> Skips<'s> {
 }
 
 /// `decode.<part>(bytes, len, frame)`: a part's fields into the frame's slots.
-pub fn part_decoder(name: &str, c: &ComponentSig, part: &Part, frame: &FrameLayout) -> Function {
+/// An amount's mirror is a `U64`: a plain varint, no zigzag.
+pub fn part_decoder(
+    name: &str,
+    c: &ComponentSig,
+    part: &Part,
+    frame: &FrameLayout,
+    asset_glue: &dyn Fn(Ty) -> Option<String>,
+) -> Function {
     let mut b = FnBuilder::new(name, vec![ValTy::I32, ValTy::I32, ValTy::I32], vec![]);
     let (p, f) = (b.param(0), b.param(2));
     for &i in &part.vars {
         let slot = frame.slots[part.slot(c, i)];
         let (_, ty, _) = part.member(c, i);
+        // An asset setting holds a dense id: its key comes from the host.
+        if let Some(glue) = asset_glue(ty) {
+            let id = read_varint32(&mut b, p);
+            let key = b.call_fn(&glue, vec![l(id)], &[ValTy::I32, ValTy::I32]);
+            b.store(MemTy::I32, l(f), slot.offset, l(key[0]));
+            b.store(MemTy::I32, l(f), slot.offset + 4, l(key[1]));
+            continue;
+        }
+        if let Ty::Amount(_) = ty {
+            let v = read_varint(&mut b, p);
+            b.store(MemTy::I64, l(f), slot.offset, l(v));
+            continue;
+        }
         match stored(ty) {
             Stored::I64 => {
                 let u = read_varint(&mut b, p);
@@ -338,6 +358,12 @@ pub fn part_encoder(name: &str, c: &ComponentSig, part: &Part, frame: &FrameLayo
     for &i in &part.vars {
         let slot = frame.slots[part.slot(c, i)];
         let (_, ty, _) = part.member(c, i);
+        if let Ty::Amount(_) = ty {
+            let v = b.load(MemTy::I64, l(f), slot.offset);
+            let next = b.call_fn(VARINT_WRITE, vec![l(p), l(v)], &[ValTy::I32])[0];
+            b.assign(p, patina_ir::Expr::Op(l(next)));
+            continue;
+        }
         match stored(ty) {
             Stored::I64 => {
                 let v = b.load(MemTy::I64, l(f), slot.offset);

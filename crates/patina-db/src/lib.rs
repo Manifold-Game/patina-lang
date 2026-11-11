@@ -192,8 +192,14 @@ impl Db {
         p
     }
 
-    fn file_items(&mut self, path: &str, text: &str, parse: &Parse) -> Arc<FileItems> {
-        let key = hash(&(path, text));
+    fn file_items(
+        &mut self,
+        path: &str,
+        text: &str,
+        parse: &Parse,
+        amounts: &[String],
+    ) -> Arc<FileItems> {
+        let key = hash(&(path, text, amounts));
         if let Some(i) = self.items.get(&key) {
             return Arc::clone(i);
         }
@@ -204,6 +210,7 @@ impl Db {
                 prelude: &self.prelude,
                 assets: &self.assets,
                 src: text,
+                amounts,
             },
         ));
         self.items.insert(key, Arc::clone(&i));
@@ -217,14 +224,21 @@ impl Db {
         let paths: Vec<String> = self.files.keys().cloned().collect();
         let mut parsed = Vec::new();
         let mut components: Vec<ComponentSig> = Vec::new();
+        // Every file's amount types first: each file's items see every amount.
+        let mut amounts: Vec<String> = Vec::new();
+        let mut parses = Vec::new();
         for path in &paths {
             let text = self.files[path].clone();
             let parse = self.parse(&text, &mut stats);
+            amounts.extend(patina_sema::items::amounts_of(&parse.tree));
+            parses.push((path, text, parse));
+        }
+        for (path, text, parse) in parses {
             for e in &parse.errors {
                 diagnostics
                     .push(Diagnostic::error("P0101", e.range, e.message.clone()).in_file(path));
             }
-            let items = self.file_items(path, &text, &parse);
+            let items = self.file_items(path, &text, &parse, &amounts);
             diagnostics.extend(items.diagnostics.iter().cloned().map(|d| d.in_file(path)));
             for c in &items.components {
                 if let Some(first) = components.iter().find(|x| x.name == c.name) {
@@ -246,7 +260,10 @@ impl Db {
 
         // Bodies: checked per handler and function, reused when neither the body nor
         // the mod's signatures changed.
-        let mod_shape = hash(&components.iter().map(signature_shape).collect::<Vec<_>>());
+        let mod_shape = hash(&(
+            components.iter().map(signature_shape).collect::<Vec<_>>(),
+            &amounts,
+        ));
         let mut bodies: Vec<(usize, BodyRef, TypedBody, String)> = Vec::new();
         for (ci, comp) in components.iter().enumerate() {
             let Some((_, text, parse)) = parsed.iter().find(|(p, ..)| *p == comp.file) else {
@@ -306,6 +323,7 @@ impl Db {
                                 components: &components,
                                 prelude: &self.prelude,
                                 assets: &self.assets,
+                                amounts: &amounts,
                             },
                             ci,
                             syntax,
@@ -394,6 +412,7 @@ impl Db {
             components: &components,
             prelude: &self.prelude,
             assets: &self.assets,
+            amounts: &amounts,
         };
         let mut versions = BTreeMap::new();
         for c in &components {
@@ -421,6 +440,7 @@ impl Db {
                 .collect(),
             persist: &persist,
             uses: &self.uses,
+            amounts: &amounts,
         };
         match self.backend.link(&input) {
             Ok(linked) => Build {

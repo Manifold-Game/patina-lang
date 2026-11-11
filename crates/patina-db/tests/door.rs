@@ -73,14 +73,14 @@ fn the_door_checks_and_links() {
         .filter(|d| d.severity == Severity::Error)
         .collect();
     assert!(errors.is_empty(), "{errors:#?}");
-    // The one call this host can't run yet is a warning at the call.
+    // Every call has a host target now (`has_tag` since slice 3): no warnings.
     let warnings: Vec<_> = build
         .diagnostics
         .iter()
         .filter(|d| d.severity == Severity::Warning)
         .map(|d| (d.file.as_str(), d.code))
         .collect();
-    assert_eq!(warnings, vec![("scripts/locked_door.pta", "P0905")]);
+    assert_eq!(warnings, vec![]);
     let linked = build.linked.expect("a component");
     wasmparser::Validator::new_with_features(wasmparser::WasmFeatures::all())
         .validate_all(&linked.component)

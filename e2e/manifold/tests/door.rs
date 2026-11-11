@@ -11,8 +11,11 @@
 //! 3. A live code edit keeps the state: the hinge stays as it was, and the new code
 //!    runs on it.
 //! 4. A setting's default edited in the source (`open_angle`) reloads with the state
-//!    kept and the door still working (the engine does not yet carry a reload's new
-//!    default to placed things: an engine gap the slice-2 report records).
+//!    kept, the door nobody tuned takes the new default, and it still works.
+//! 5. (Slice 3) The hinge's `emit opened` reaches the DoorLog's `on hinge.opened`; a
+//!    creature carrying the `test:opens_doors` tag opens the door (`other.has_tag`);
+//!    the key setting is a real asset reference (an `AssetRef` the script turns back
+//!    into its key).
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -30,6 +33,8 @@ const MOD_ID: &str = "patina-door";
 const HINGE: &str = "patina-door:hinge";
 const HINGE_SETTINGS: &str = "patina-door:hinge--settings";
 const DOOR_SETTINGS: &str = "patina-door:locked_door--settings";
+const DOOR_LOG: &str = "patina-door:door_log--public";
+const ITEMS: &str = "manifold:item-kind";
 
 fn repo() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
@@ -163,7 +168,7 @@ impl Session {
     /// when it compiles.
     fn save(&mut self, name: &str, src: &str) -> Result<(), Vec<String>> {
         std::fs::write(self.dir.join("scripts").join(name), src).unwrap();
-        for f in ["hinge.pta", "locked_door.pta"] {
+        for f in ["hinge.pta", "locked_door.pta", "door_log.pta"] {
             let text = std::fs::read_to_string(self.dir.join("scripts").join(f)).unwrap();
             self.db.set_file(&format!("scripts/{f}"), text);
         }
@@ -317,13 +322,39 @@ fn open_angle(server: &mut Server, door: u64) -> f64 {
     f64::from_le_bytes(b[at..at + 8].try_into().unwrap())
 }
 
-/// The door's `key` setting.
-fn key(server: &mut Server, door: u64) -> String {
-    string(&part_bytes(server, door, DOOR_SETTINGS), &mut 0)
+/// An asset's dense id in a registry of the world (its index among the keys).
+fn asset_id(server: &mut Server, registry: &'static str, key: &'static str) -> u64 {
+    server
+        .with_world(move |world| {
+            let templates = Arc::clone(
+                &world.resource::<Arc<manifold_engine::archetype::ArchetypeTemplates>>(),
+            );
+            templates
+                .data()
+                .registry(registry)
+                .expect("the registry")
+                .keys()
+                .iter()
+                .position(|k| k == key)
+                .unwrap_or_else(|| panic!("{key}")) as u64
+        })
+        .unwrap()
+}
+
+/// The door's `key` setting: an asset reference, the item's dense id.
+fn key(server: &mut Server, door: u64) -> u64 {
+    varint(&part_bytes(server, door, DOOR_SETTINGS), &mut 0)
+}
+
+/// The DoorLog's `openings`.
+fn openings(server: &mut Server, door: u64) -> i64 {
+    let u = varint(&part_bytes(server, door, DOOR_LOG), &mut 0);
+    ((u >> 1) as i64) ^ -((u & 1) as i64)
 }
 
 /// Set the door's key, as an editor does (settings declarations: an edit).
 fn set_key(server: &mut Server, door: u64, item: &'static str) {
+    let item_id = asset_id(server, ITEMS, item) as u32;
     server
         .with_world(move |world| {
             let id = manifold_engine::entity_identity::durable_id(
@@ -337,7 +368,7 @@ fn set_key(server: &mut Server, door: u64, item: &'static str) {
                     component: DOOR_SETTINGS.into(),
                     field: 0,
                     change: manifold_server_state::settings::SettingChange::Set(
-                        manifold_engine::dyn_value::DynScalar::Str(item.into()),
+                        manifold_engine::dyn_value::DynScalar::RegistryRef(item_id),
                     ),
                     expect: None,
                 }],
@@ -345,9 +376,28 @@ fn set_key(server: &mut Server, door: u64, item: &'static str) {
             let result = manifold_server_state::settings::apply(world, &batch);
             format!("{result:?}")
         })
-        .map(|r| eprintln!("set key: {r}"))
+        .map(|r| eprintln!("set key {item}: {r}"))
         .unwrap();
     server.step(2).unwrap();
+}
+
+/// A stand-in creature carrying the `test:opens_doors` tag, near `at`.
+fn spawn_golem(server: &mut Server, at: glam::Vec3) -> u64 {
+    server
+        .with_world(move |world: &mut VoxelWorld| {
+            let templates = Arc::clone(
+                &world.resource::<Arc<manifold_engine::archetype::ArchetypeTemplates>>(),
+            );
+            let id = templates.id("test:golem").expect("the golem archetype");
+            let params = manifold_engine::archetype::SpawnParams {
+                position: at,
+                ..Default::default()
+            };
+            manifold_engine::archetype::spawn_archetype(world, id, params)
+                .expect("the golem spawns")
+                .to_bits()
+        })
+        .unwrap()
 }
 
 fn reloads(server: &Server) -> usize {
@@ -432,7 +482,11 @@ fn the_locked_door_end_to_end() {
     let door = spawn_door(&mut server, at + glam::Vec3::new(1.5, 0.0, 0.0));
     server.step_with(&mut [&mut ada], 2).unwrap();
     assert!(!open(&mut server, door), "a door starts closed");
-    assert_eq!(key(&mut server, door), "test:brass_key");
+    assert_eq!(
+        key(&mut server, door),
+        asset_id(&mut server, ITEMS, "test:brass_key"),
+        "the key is an asset reference to the brass key"
+    );
     assert!(
         (open_angle(&mut server, door) - std::f64::consts::FRAC_PI_2).abs() < 1e-12,
         "90deg is π/2 radians"
@@ -443,6 +497,8 @@ fn the_locked_door_end_to_end() {
         .expect("the creak is a sound event");
     use_door(&mut server, user, door);
     assert!(open(&mut server, door), "the brass key opens it");
+    server.step(2).unwrap();
+    assert_eq!(openings(&mut server, door), 1, "the DoorLog heard `opened`");
     server.step_with(&mut [&mut ada], 10).unwrap();
     let creaks = |c: &manifold_mod_test::Client| {
         c.sound_events().iter().filter(|s| s.event == creak).count()
@@ -475,7 +531,10 @@ fn the_locked_door_end_to_end() {
     use_door(&mut server, user, door);
     assert!(open(&mut server, door));
     set_key(&mut server, door, "test:iron_key");
-    assert_eq!(key(&mut server, door), "test:iron_key");
+    assert_eq!(
+        key(&mut server, door),
+        asset_id(&mut server, ITEMS, "test:iron_key")
+    );
     assert!(open(&mut server, door), "the edit kept the hinge's state");
     use_door(&mut server, user, door);
     assert!(
@@ -517,16 +576,31 @@ fn the_locked_door_end_to_end() {
     );
     server.step(3).unwrap();
     assert!(open(&mut server, door), "the reload kept the hinge open");
-    // An engine gap (slice-2 report): a code reload declares the new default, but the
-    // engine does not yet carry it to placed things nobody tuned, as settings
-    // declarations §4 says a release's new default does; this door keeps 90deg.
+    // Nobody tuned this door's angle: it takes the new default (settings declarations
+    // §4, as built in slice 3).
     let angle = open_angle(&mut server, door);
     eprintln!(
-        "open_angle after the default edit: {} deg (the declared default is 110deg)",
+        "open_angle after the default edit: {} deg",
+        angle.to_degrees()
+    );
+    assert!(
+        (angle.to_degrees() - 110.0).abs() < 1e-9,
+        "the new default reached the door: {} deg",
         angle.to_degrees()
     );
     use_door(&mut server, user, door);
     assert!(!open(&mut server, door), "it still works");
+
+    // 5. A creature carrying the tag opens it: `on use(other)` and `has_tag`.
+    let before = openings(&mut server, door);
+    let golem = spawn_golem(&mut server, at + glam::Vec3::new(2.5, 0.0, 0.0));
+    server.step(2).unwrap();
+    use_door(&mut server, golem, door);
+    assert!(open(&mut server, door), "the tagged golem opened it");
+    server.step(2).unwrap();
+    assert_eq!(openings(&mut server, door), before + 1);
+    use_door(&mut server, golem, door);
+    assert!(!open(&mut server, door), "and closed it");
     assert!(
         problems(&mut server).is_empty(),
         "{:?}",

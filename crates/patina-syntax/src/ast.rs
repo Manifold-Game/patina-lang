@@ -45,6 +45,11 @@ view!(FnMember, FnMember);
 view!(EmitStmt, EmitStmt);
 view!(IfExpr, IfExpr);
 view!(HostItem, HostItem);
+view!(AmountItem, AmountItem);
+view!(MatchExpr, MatchExpr);
+view!(MatchArm, MatchArm);
+view!(Pattern, Pattern);
+view!(FailStmt, FailStmt);
 
 fn name_token(node: &SyntaxNode) -> Option<&SyntaxToken> {
     node.node(K::Name).and_then(|n| n.token_kind(K::Ident))
@@ -59,6 +64,83 @@ impl<'a> SourceFile<'a> {
     }
     pub fn host_items(self) -> impl Iterator<Item = HostItem<'a>> {
         self.0.nodes().filter_map(HostItem::cast)
+    }
+    pub fn amounts(self) -> impl Iterator<Item = AmountItem<'a>> {
+        self.0.nodes().filter_map(AmountItem::cast)
+    }
+}
+
+impl<'a> AmountItem<'a> {
+    pub fn name(self) -> Option<&'a SyntaxToken> {
+        name_token(self.0)
+    }
+    pub fn is_pub(self) -> bool {
+        self.0.tokens().next().is_some_and(|t| t.text == "pub")
+    }
+}
+
+impl<'a> MatchExpr<'a> {
+    pub fn scrutinee(self) -> Option<Expr<'a>> {
+        self.0.nodes().find_map(Expr::cast)
+    }
+    pub fn arms(self) -> impl Iterator<Item = MatchArm<'a>> {
+        self.0.nodes().filter_map(MatchArm::cast)
+    }
+}
+
+/// What a match arm gives: a value, a block, or a way out.
+#[derive(Clone, Copy, Debug)]
+pub enum ArmBody<'a> {
+    Expr(Expr<'a>),
+    Block(Block<'a>),
+    Return(ReturnStmt<'a>),
+    Fail(FailStmt<'a>),
+}
+
+impl<'a> MatchArm<'a> {
+    pub fn pattern(self) -> Option<Pattern<'a>> {
+        self.0.nodes().find_map(Pattern::cast)
+    }
+    pub fn body(self) -> Option<ArmBody<'a>> {
+        self.0.nodes().find_map(|n| match n.kind {
+            K::Block => Some(ArmBody::Block(Block(n))),
+            K::ReturnStmt => Some(ArmBody::Return(ReturnStmt(n))),
+            K::FailStmt => Some(ArmBody::Fail(FailStmt(n))),
+            _ => Expr::cast(n).map(ArmBody::Expr),
+        })
+    }
+}
+
+/// A pattern's shape.
+#[derive(Clone, Copy, Debug)]
+pub enum PatternKind<'a> {
+    /// `.case`
+    Case(&'a SyntaxToken),
+    /// `name: Type`
+    Typed(&'a SyntaxToken, Option<TypeRef<'a>>),
+    /// `none`, `else`, `_`, a name or a literal.
+    Word(&'a SyntaxToken),
+    Missing,
+}
+
+impl<'a> Pattern<'a> {
+    pub fn kind(self) -> PatternKind<'a> {
+        if let Some(n) = self.0.node(K::Name).and_then(|n| n.token_kind(K::Ident)) {
+            if self.0.token_text(".").is_some() {
+                return PatternKind::Case(n);
+            }
+            return PatternKind::Typed(n, self.0.nodes().find_map(TypeRef::cast));
+        }
+        match self.0.tokens().next() {
+            Some(t) => PatternKind::Word(t),
+            None => PatternKind::Missing,
+        }
+    }
+}
+
+impl<'a> FailStmt<'a> {
+    pub fn value(self) -> Option<Expr<'a>> {
+        self.0.nodes().find_map(Expr::cast)
     }
 }
 
@@ -173,6 +255,9 @@ impl<'a> EventMember<'a> {
     pub fn name(self) -> Option<&'a SyntaxToken> {
         name_token(self.0)
     }
+    pub fn is_pub(self) -> bool {
+        self.0.tokens().next().is_some_and(|t| t.text == "pub")
+    }
 }
 
 impl<'a> FnMember<'a> {
@@ -194,6 +279,12 @@ impl<'a> FnMember<'a> {
     pub fn ret(self) -> Option<TypeRef<'a>> {
         self.0
             .node(K::RetType)
+            .and_then(|r| r.nodes().find_map(TypeRef::cast))
+    }
+    /// What it fails with: `fails AmountError`.
+    pub fn fails(self) -> Option<TypeRef<'a>> {
+        self.0
+            .node(K::FailsClause)
             .and_then(|r| r.nodes().find_map(TypeRef::cast))
     }
     pub fn body(self) -> Option<Block<'a>> {
@@ -337,6 +428,18 @@ impl<'a> TypeRef<'a> {
     pub fn optional(self) -> bool {
         self.0.token_text("?").is_some()
     }
+    /// The components a `with` clause names: `Player with CoinPurse`.
+    pub fn with(self) -> Vec<&'a SyntaxToken> {
+        self.0
+            .node(K::WithClause)
+            .map(|w| {
+                w.nodes()
+                    .filter(|n| n.kind == K::Name)
+                    .filter_map(|n| n.token_kind(K::Ident))
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
 }
 
 /// A statement in a block.
@@ -348,6 +451,7 @@ pub enum Stmt<'a> {
     Return(ReturnStmt<'a>),
     Expr(ExprStmt<'a>),
     Emit(EmitStmt<'a>),
+    Fail(FailStmt<'a>),
     /// A line the parser could not read (already reported).
     Error(&'a SyntaxNode),
 }
@@ -361,6 +465,7 @@ impl<'a> Stmt<'a> {
             Stmt::Return(s) => s.0,
             Stmt::Expr(s) => s.0,
             Stmt::Emit(s) => s.0,
+            Stmt::Fail(s) => s.0,
             Stmt::Error(n) => n,
         }
     }
@@ -375,6 +480,7 @@ impl<'a> Block<'a> {
             K::ReturnStmt => Some(Stmt::Return(ReturnStmt(n))),
             K::ExprStmt => Some(Stmt::Expr(ExprStmt(n))),
             K::EmitStmt => Some(Stmt::Emit(EmitStmt(n))),
+            K::FailStmt => Some(Stmt::Fail(FailStmt(n))),
             K::Error => Some(Stmt::Error(n)),
             _ => None,
         })
@@ -474,6 +580,17 @@ pub enum ExprKind<'a> {
         args: Vec<Arg<'a>>,
     },
     If(IfExpr<'a>),
+    /// `try call`.
+    Try(Option<Expr<'a>>),
+    /// `a ?? return` or `a ?? fail .x`: the way out in place of a value.
+    OrExit {
+        lhs: Option<Expr<'a>>,
+        op: &'a SyntaxToken,
+        exit: ArmBody<'a>,
+    },
+    Match(MatchExpr<'a>),
+    /// `.case`, its enum from the context.
+    DotCase(Option<&'a SyntaxToken>),
     /// Broken beyond reading (already reported).
     Missing,
 }
@@ -490,6 +607,9 @@ impl<'a> Expr<'a> {
                 | K::FieldExpr
                 | K::CallExpr
                 | K::IfExpr
+                | K::TryExpr
+                | K::MatchExpr
+                | K::DotCase
         )
         .then_some(Expr(node))
     }
@@ -519,11 +639,20 @@ impl<'a> Expr<'a> {
                 let mut it = sub();
                 let lhs = it.next();
                 let rhs = it.next();
-                match n.tokens().next() {
-                    Some(op) => ExprKind::Binary { lhs, op, rhs },
-                    None => ExprKind::Missing,
+                let exit = n.nodes().find_map(|x| match x.kind {
+                    K::ReturnStmt => Some(ArmBody::Return(ReturnStmt(x))),
+                    K::FailStmt => Some(ArmBody::Fail(FailStmt(x))),
+                    _ => None,
+                });
+                match (n.tokens().next(), exit) {
+                    (Some(op), Some(exit)) => ExprKind::OrExit { lhs, op, exit },
+                    (Some(op), None) => ExprKind::Binary { lhs, op, rhs },
+                    (None, _) => ExprKind::Missing,
                 }
             }
+            K::TryExpr => ExprKind::Try(sub().next()),
+            K::MatchExpr => ExprKind::Match(MatchExpr(n)),
+            K::DotCase => ExprKind::DotCase(n.node(K::NameRef).and_then(|x| x.tokens().next())),
             K::FieldExpr => {
                 // The name is the node after the `.`; the base may be a name too.
                 let mut after_dot = false;

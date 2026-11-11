@@ -1,3 +1,0 @@
-# Assets the door's scripts name that no data declares: entity tags have no
-# registry yet (docs/slice-2-report.md, engine gaps).
-tag test:tag/opens_doors

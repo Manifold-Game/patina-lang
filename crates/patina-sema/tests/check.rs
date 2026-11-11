@@ -25,6 +25,7 @@ fn check(src: &str) -> (Vec<(u32, &'static str, String)>, Vec<Diagnostic>) {
             prelude: &p,
             assets: &assets,
             src,
+            amounts: &[],
         },
     );
     let mut all = items.diagnostics.clone();
@@ -75,6 +76,7 @@ fn the_counter_checks() {
             prelude: &p,
             assets: &assets,
             src: COUNTER,
+            amounts: &[],
         },
     );
     let c = &items.components[0];

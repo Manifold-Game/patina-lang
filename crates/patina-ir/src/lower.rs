@@ -16,7 +16,9 @@
 //! takes the function renumbers them ([`Lowered`]), so a function lowered once is
 //! reused in any module.
 
-use patina_sema::thir::{BinOp as TB, Expr as TE, ExprKind as TK, Place, Stmt, UnOp as TU};
+use patina_sema::thir::{
+    AmountOp, BinOp as TB, Expr as TE, ExprKind as TK, Pat, Place, Stmt, UnOp as TU,
+};
 use patina_sema::{Repr, Ty, TypedBody};
 use patina_syntax::{LineIndex, TextRange};
 
@@ -52,7 +54,29 @@ pub fn flat(ty: Ty) -> Vec<ValTy> {
             Repr::Entity => vec![ValTy::I64, ValTy::I64],
             Repr::EntityName => vec![ValTy::I64, ValTy::I64, ValTy::I32, ValTy::I32],
         },
+        Ty::Remote(_) => vec![ValTy::I64, ValTy::I64],
+        Ty::Amount(_) => vec![ValTy::I32],
         Ty::Component(_) | Ty::Unit | Ty::Error => vec![],
+    }
+}
+
+/// What a function gives back, flattened: a function that can fail gives its
+/// status first (-1 for success, else its error's case) [A1].
+pub fn flat_result(ret: Ty, fails: Option<Ty>) -> Vec<ValTy> {
+    let mut out = Vec::new();
+    if fails.is_some() {
+        out.push(ValTy::I32);
+    }
+    out.extend(flat(ret));
+    out
+}
+
+fn zero_of(t: ValTy) -> Operand {
+    match t {
+        ValTy::I32 => Operand::I32(0),
+        ValTy::I64 => Operand::I64(0),
+        ValTy::F64 => Operand::F64(0),
+        ValTy::F32 => Operand::F32(0),
     }
 }
 
@@ -76,7 +100,11 @@ pub fn lower_handler(
     for p in &body.params {
         params.extend(flat(body.local(*p).ty));
     }
-    let mut f = Function::new(body.qualified.clone(), params, flat(body.ret));
+    let mut f = Function::new(
+        body.qualified.clone(),
+        params,
+        flat_result(body.ret, body.fails),
+    );
     let pos = |r: TextRange| {
         let lc = index.line_col(r.start);
         SrcPos {
@@ -107,6 +135,9 @@ pub fn lower_handler(
         out: vec![Vec::new()],
         locals: &body.locals,
         frame,
+        component: &body.component,
+        ret: body.ret,
+        fails: body.fails,
     };
     lw.emit(Inst::Set(
         frame,
@@ -122,6 +153,9 @@ pub fn lower_handler(
     if !body.ret.eq(&Ty::Unit) && !body.ret.is_error() {
         // The checker makes a function that gives a value end with `return`.
         lw.emit(Inst::Trap);
+    } else if body.fails.is_some() {
+        // Falling off the end of a function that can fail is its success.
+        lw.emit(Inst::Return(vec![Operand::I32(-1)]));
     }
     let code = lw.out.pop().expect("the body");
     lw.f.body = code;
@@ -146,6 +180,10 @@ struct Lw<'a> {
     locals: &'a [patina_sema::thir::Local],
     /// The component's frame.
     frame: Local,
+    /// The body's component's name.
+    component: &'a str,
+    ret: Ty,
+    fails: Option<Ty>,
 }
 
 const CTX: Local = Local(0);
@@ -253,15 +291,25 @@ impl Lw<'_> {
             Stmt::Expr(e) => {
                 self.expr(e);
             }
-            // No handler in the mod hears this component's own events yet, so an
-            // event goes nowhere (an engine gap: events other mods and the wiring
-            // panel hear, slice-2 report).
-            Stmt::Emit { .. } => {}
+            Stmt::Emit { name, public, .. } => self.emit(Inst::Emit {
+                component: self.component.to_string(),
+                event: name.clone(),
+                public: *public,
+                subject: Operand::Local(SELF_ID),
+            }),
             Stmt::Return { value, .. } => {
-                let vals = match value {
+                let mut vals = match value {
                     Some(v) => self.expr(v),
                     None => vec![],
                 };
+                if self.fails.is_some() {
+                    vals.insert(0, Operand::I32(-1));
+                }
+                self.emit(Inst::Return(vals));
+            }
+            Stmt::Fail { case, .. } => {
+                let mut vals = vec![Operand::I32(i32::from(*case))];
+                vals.extend(flat(self.ret).into_iter().map(zero_of));
                 self.emit(Inst::Return(vals));
             }
         }
@@ -606,7 +654,10 @@ impl Lw<'_> {
                 results.into_iter().map(Operand::Local).collect()
             }
             TK::Call {
-                qualified, args, ..
+                qualified,
+                args,
+                fails,
+                ..
             } => {
                 let mut flat_args = vec![
                     Operand::Local(CTX),
@@ -616,13 +667,278 @@ impl Lw<'_> {
                 for a in args {
                     flat_args.extend(self.expr(a));
                 }
-                let results: Vec<Local> = flat(e.ty).into_iter().map(|t| self.temp(t)).collect();
-                self.emit(Inst::Call {
-                    callee: Callee::Func(qualified.clone()),
-                    args: flat_args,
-                    results: results.clone(),
+                self.call_fn(
+                    Callee::Func(qualified.clone()),
+                    flat_args,
+                    e.ty,
+                    *fails,
+                    true,
+                )
+            }
+            TK::RemoteCall {
+                entity,
+                qualified,
+                args,
+                fails,
+                ..
+            } => {
+                let mut flat_args = self.expr(entity);
+                for a in args {
+                    flat_args.extend(self.expr(a));
+                }
+                self.call_fn(
+                    Callee::Func(crate::remote_entry(qualified)),
+                    flat_args,
+                    e.ty,
+                    *fails,
+                    false,
+                )
+            }
+            TK::Mint {
+                amount: _,
+                count,
+                reason,
+            } => {
+                let n = self.expr(count);
+                let r = self.expr(reason);
+                let neg = self.set(
+                    ValTy::I32,
+                    Expr::Bin(BinOp::LtS, ValTy::I64, n[0].clone(), Operand::I64(0)),
+                );
+                self.fault_if(neg, "`mint` can't make a negative amount".into(), e.range);
+                let held = self.temp(ValTy::I32);
+                let mut args = vec![n[0].clone()];
+                args.extend(r);
+                let kind = self.amount_name(e.ty);
+                self.emit(Inst::Amount {
+                    op: crate::AmountInst::Mint { kind },
+                    args,
+                    results: vec![held],
                 });
-                results.into_iter().map(Operand::Local).collect()
+                vec![Operand::Local(held)]
+            }
+            TK::AmountVar { op, name, args, .. } => {
+                let (component, var) = (self.component.to_string(), name.clone());
+                let vals: Vec<Vec<Operand>> = args.iter().map(|a| self.expr(a)).collect();
+                let id = Operand::Local(SELF_ID);
+                match op {
+                    AmountOp::Merge => {
+                        self.emit(Inst::Amount {
+                            op: crate::AmountInst::Put { component, var },
+                            args: vec![id, vals[0][0].clone()],
+                            results: vec![],
+                        });
+                        vec![]
+                    }
+                    AmountOp::Split => {
+                        let n = vals[0][0].clone();
+                        self.negative_count(n.clone(), e.range);
+                        let (s, h) = (self.temp(ValTy::I32), self.temp(ValTy::I32));
+                        self.emit(Inst::Amount {
+                            op: crate::AmountInst::Take { component, var },
+                            args: vec![id, n],
+                            results: vec![s, h],
+                        });
+                        vec![Operand::Local(s), Operand::Local(h)]
+                    }
+                    AmountOp::Value => {
+                        let v = self.temp(ValTy::I64);
+                        self.emit(Inst::Amount {
+                            op: crate::AmountInst::ValueOf { component, var },
+                            args: vec![id],
+                            results: vec![v],
+                        });
+                        vec![Operand::Local(v)]
+                    }
+                    AmountOp::Burn => {
+                        // The cell's whole value, taken and burned.
+                        let (s, h) = (self.temp(ValTy::I32), self.temp(ValTy::I32));
+                        let all = self.temp(ValTy::I64);
+                        self.emit(Inst::Amount {
+                            op: crate::AmountInst::ValueOf {
+                                component: component.clone(),
+                                var: var.clone(),
+                            },
+                            args: vec![id.clone()],
+                            results: vec![all],
+                        });
+                        self.emit(Inst::Amount {
+                            op: crate::AmountInst::Take { component, var },
+                            args: vec![id, Operand::Local(all)],
+                            results: vec![s, h],
+                        });
+                        let mut a = vec![Operand::Local(h)];
+                        a.extend(vals[0].clone());
+                        self.emit(Inst::Amount {
+                            op: crate::AmountInst::Burn,
+                            args: a,
+                            results: vec![],
+                        });
+                        vec![]
+                    }
+                }
+            }
+            TK::AmountHeld { op, target, args } => {
+                let t = self.expr(target);
+                let vals: Vec<Vec<Operand>> = args.iter().map(|a| self.expr(a)).collect();
+                match op {
+                    AmountOp::Merge => {
+                        self.emit(Inst::Amount {
+                            op: crate::AmountInst::Merge,
+                            args: vec![t[0].clone(), vals[0][0].clone()],
+                            results: vec![],
+                        });
+                        vec![]
+                    }
+                    AmountOp::Split => {
+                        let n = vals[0][0].clone();
+                        self.negative_count(n.clone(), e.range);
+                        let (s, h) = (self.temp(ValTy::I32), self.temp(ValTy::I32));
+                        self.emit(Inst::Amount {
+                            op: crate::AmountInst::Split,
+                            args: vec![t[0].clone(), n],
+                            results: vec![s, h],
+                        });
+                        vec![Operand::Local(s), Operand::Local(h)]
+                    }
+                    AmountOp::Burn => {
+                        let mut a = vec![t[0].clone()];
+                        a.extend(vals[0].clone());
+                        self.emit(Inst::Amount {
+                            op: crate::AmountInst::Burn,
+                            args: a,
+                            results: vec![],
+                        });
+                        vec![]
+                    }
+                    AmountOp::Value => {
+                        let v = self.temp(ValTy::I64);
+                        self.emit(Inst::Amount {
+                            op: crate::AmountInst::HeldValue,
+                            args: vec![t[0].clone()],
+                            results: vec![v],
+                        });
+                        vec![Operand::Local(v)]
+                    }
+                }
+            }
+            TK::Try(x) => {
+                let v = self.expr(x);
+                let failed = self.set(
+                    ValTy::I32,
+                    Expr::Bin(BinOp::Ne, ValTy::I32, v[0].clone(), Operand::I32(-1)),
+                );
+                let mut out = vec![v[0].clone()];
+                out.extend(flat(self.ret).into_iter().map(zero_of));
+                self.emit(Inst::If {
+                    cond: failed,
+                    then: vec![Inst::Return(out)],
+                    otherwise: vec![],
+                });
+                v[1..].to_vec()
+            }
+            TK::OrElse { value, default } => {
+                let v = self.expr(value);
+                let outs: Vec<Local> = flat(e.ty).into_iter().map(|t| self.temp(t)).collect();
+                let failed = self.set(
+                    ValTy::I32,
+                    Expr::Bin(BinOp::Ne, ValTy::I32, v[0].clone(), Operand::I32(-1)),
+                );
+                self.out.push(Vec::new());
+                let d = self.expr(default);
+                for (o, x) in outs.iter().zip(d) {
+                    self.emit(Inst::Set(*o, Expr::Op(x)));
+                }
+                let then = self.out.pop().expect("the branch");
+                let otherwise = outs
+                    .iter()
+                    .zip(v[1..].iter())
+                    .map(|(o, x)| Inst::Set(*o, Expr::Op(x.clone())))
+                    .collect();
+                self.emit(Inst::If {
+                    cond: failed,
+                    then,
+                    otherwise,
+                });
+                outs.into_iter().map(Operand::Local).collect()
+            }
+            TK::OrExit { value, exit } => {
+                let v = self.expr(value);
+                let failed = self.set(
+                    ValTy::I32,
+                    Expr::Bin(BinOp::Ne, ValTy::I32, v[0].clone(), Operand::I32(-1)),
+                );
+                let then = self.block(std::slice::from_ref(exit));
+                self.emit(Inst::If {
+                    cond: failed,
+                    then,
+                    otherwise: vec![],
+                });
+                v[1..].to_vec()
+            }
+            TK::Match { scrutinee, arms } => {
+                let v = self.expr(scrutinee);
+                let status = v[0].clone();
+                let rest = v[1..].to_vec();
+                let outs: Vec<Local> = flat(e.ty).into_iter().map(|t| self.temp(t)).collect();
+                // Arms in order, each an `if` around the ones after it.
+                let mut chain: Vec<Inst> = Vec::new();
+                for arm in arms.iter().rev() {
+                    self.out.push(Vec::new());
+                    if let Pat::Ok(Some(id)) = &arm.pat {
+                        let tys = flat(self.locals[id.0 as usize].ty);
+                        let mut ls = Vec::new();
+                        for (x, ty) in rest.iter().zip(tys) {
+                            let l = self.temp(ty);
+                            self.emit(Inst::Set(l, Expr::Op(x.clone())));
+                            ls.push(l);
+                        }
+                        self.slots[id.0 as usize] = ls;
+                    }
+                    for s in &arm.stmts {
+                        self.stmt(s);
+                    }
+                    if let Some(val) = &arm.value {
+                        let x = self.expr(val);
+                        for (o, x) in outs.iter().zip(x) {
+                            self.emit(Inst::Set(*o, Expr::Op(x)));
+                        }
+                    }
+                    let body = self.out.pop().expect("the arm");
+                    let cond = match &arm.pat {
+                        Pat::Ok(_) => Some(Expr::Bin(
+                            BinOp::Eq,
+                            ValTy::I32,
+                            status.clone(),
+                            Operand::I32(-1),
+                        )),
+                        Pat::Case(c) => Some(Expr::Bin(
+                            BinOp::Eq,
+                            ValTy::I32,
+                            status.clone(),
+                            Operand::I32(i32::from(*c)),
+                        )),
+                        Pat::Else => None,
+                    };
+                    chain = match cond {
+                        None => body,
+                        Some(c) => {
+                            let t = self.temp(ValTy::I32);
+                            vec![
+                                Inst::Set(t, c),
+                                Inst::If {
+                                    cond: Operand::Local(t),
+                                    then: body,
+                                    otherwise: chain,
+                                },
+                            ]
+                        }
+                    };
+                }
+                for i in chain {
+                    self.emit(i);
+                }
+                outs.into_iter().map(Operand::Local).collect()
             }
             TK::If {
                 cond,
@@ -660,6 +976,88 @@ impl Lw<'_> {
             }
             TK::Error => vec![],
         }
+    }
+
+    /// The amount type's name for a `Ty::Amount`: the guest names kinds by it.
+    fn amount_name(&self, ty: Ty) -> String {
+        match ty {
+            Ty::Amount(a) => format!("#{a}"),
+            _ => String::new(),
+        }
+    }
+
+    /// A negative count to split or take is a fault [O7].
+    fn negative_count(&mut self, n: Operand, at: TextRange) {
+        let neg = self.set(
+            ValTy::I32,
+            Expr::Bin(BinOp::LtS, ValTy::I64, n, Operand::I64(0)),
+        );
+        self.fault_if(
+            neg,
+            "an amount can't be split by a negative count".into(),
+            at,
+        );
+    }
+
+    /// Call a function of the mod: a function that can fail runs in a nested run,
+    /// undone with the frames it changed when it fails [A1, A2]. `frames`: the call
+    /// shares this run's frame table (a call on the same entity).
+    fn call_fn(
+        &mut self,
+        callee: Callee,
+        args: Vec<Operand>,
+        ret: Ty,
+        fails: Option<Ty>,
+        frames: bool,
+    ) -> Vec<Operand> {
+        let results: Vec<Local> = flat_result(ret, fails)
+            .into_iter()
+            .map(|t| self.temp(t))
+            .collect();
+        if fails.is_none() {
+            self.emit(Inst::Call {
+                callee,
+                args,
+                results: results.clone(),
+            });
+            return results.into_iter().map(Operand::Local).collect();
+        }
+        let saved = self.temp(ValTy::I32);
+        if frames {
+            self.emit(Inst::Call {
+                callee: Callee::Func(crate::SAVE_FRAMES.into()),
+                args: vec![Operand::Local(CTX)],
+                results: vec![saved],
+            });
+        }
+        self.emit(Inst::RunBegin);
+        self.emit(Inst::Call {
+            callee,
+            args,
+            results: results.clone(),
+        });
+        let ok = self.set(
+            ValTy::I32,
+            Expr::Bin(
+                BinOp::Eq,
+                ValTy::I32,
+                Operand::Local(results[0]),
+                Operand::I32(-1),
+            ),
+        );
+        self.emit(Inst::RunEnd { ok: ok.clone() });
+        if frames {
+            self.emit(Inst::If {
+                cond: ok,
+                then: vec![],
+                otherwise: vec![Inst::Call {
+                    callee: Callee::Func(crate::RESTORE_FRAMES.into()),
+                    args: vec![Operand::Local(CTX), Operand::Local(saved)],
+                    results: vec![],
+                }],
+            });
+        }
+        results.into_iter().map(Operand::Local).collect()
     }
 
     fn binary(&mut self, op: TB, a: &TE, b: &TE, at: TextRange) -> Vec<Operand> {
@@ -801,9 +1199,13 @@ fn renumber(body: &mut [Inst], data: &[DataId], sites: &[u32]) {
                 fix(src);
                 fix(len);
             }
-            Inst::Call { args, .. } | Inst::HostCall { args, .. } | Inst::Return(args) => {
-                args.iter_mut().for_each(fix)
-            }
+            Inst::Call { args, .. }
+            | Inst::HostCall { args, .. }
+            | Inst::Amount { args, .. }
+            | Inst::Return(args) => args.iter_mut().for_each(fix),
+            Inst::Emit { subject, .. } => fix(subject),
+            Inst::RunEnd { ok } => fix(ok),
+            Inst::RunBegin => {}
             Inst::Block(b) | Inst::Loop(b) => renumber(b, data, sites),
             Inst::If {
                 cond,

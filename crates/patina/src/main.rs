@@ -183,6 +183,14 @@ fn build_once(db: &mut Db, m: &ModFolder, write: bool, emit_pir: bool) -> Result
     if write {
         std::fs::create_dir_all(m.dir.join(".patina")).map_err(|e| e.to_string())?;
         write_atomic(&ledger_path(m), build.ledger.text().as_bytes())?;
+        // Data the scripts declare (`pub amount Coins` is an amount kind).
+        for (rel, text) in &linked.data_files {
+            let path = m.dir.join(rel);
+            if let Some(dir) = path.parent() {
+                std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+            }
+            write_atomic(&path, text.as_bytes())?;
+        }
         // The summary first: the engine's watch reads the component and checks it
         // against the summary.
         write_atomic(

@@ -26,9 +26,17 @@ enum Axis { yaw, pitch, roll }
 // How a motion eases from its start to its end.
 enum Ease { linear, in, out, in_out, out_back, out_bounce }
 
+// Why taking from an amount failed: there is not enough of it, or another run this
+// tick is holding it [O7].
+enum AmountError { not_enough, busy }
+
 // Something used this entity: a player's press on one of its use volumes, or a hold
 // that completed.
 host event use(user: Entity) = "Entity.interacted"
+
+// Something started touching this entity: a character walked into one of its touch
+// boxes (`manifold-gameplay:touch`).
+host event touch(other: Entity) = "Entity.touch"
 
 // Show the player a chat line. Sent when the run succeeds; a failed run sends
 // nothing.
@@ -54,6 +62,10 @@ host fn Part.turn(axis: Axis, to: angle, over: time, ease: Ease) = "Entity.turn_
 // succeeds.
 host fn Entity.play_sound(sound: Sound) = "Entity.play_sound"
 
-// Whether the entity carries the tag. This host has no entity tags for scripts yet,
-// so the call fails the run.
-host fn Entity.has_tag(tag: Tag) -> bool
+// Whether the entity carries the gameplay tag, or one of its descendants.
+host fn Entity.has_tag(tag: Tag) -> bool = "Entity.has_tag"
+
+// Remove the entity from the world, when the run succeeds; a failed run removes
+// nothing. A refusal the host can foresee (the mod lacks a permission) fails the run
+// at the call.
+host fn Entity.despawn() = "Entity.despawn"

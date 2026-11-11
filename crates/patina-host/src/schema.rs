@@ -233,6 +233,14 @@ impl Schemas {
         }
     }
 
+    /// Every variant of enum `ty`.
+    pub fn variants(&self, ty: &str) -> Result<Vec<Variant>, String> {
+        match self.get(ty)? {
+            TypeDef::Enum(vs) => Ok(vs.to_vec()),
+            _ => Err(format!("`{ty}` is not an enum")),
+        }
+    }
+
     /// The fields of struct `ty`.
     pub fn fields(&self, ty: &str) -> Result<&[Field], String> {
         match self.get(ty)? {

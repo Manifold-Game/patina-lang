@@ -130,6 +130,54 @@ pub enum ExprKind {
         func: usize,
         qualified: String,
         args: Vec<Expr>,
+        /// What it fails with, when it can fail.
+        fails: Option<Ty>,
+    },
+    /// A function of a mod component on another entity: `player.CoinPurse.earn(1)`.
+    RemoteCall {
+        entity: Box<Expr>,
+        component: u16,
+        func: usize,
+        qualified: String,
+        args: Vec<Expr>,
+        fails: Option<Ty>,
+    },
+    /// `Coins.mint(n, reason: …)`.
+    Mint {
+        amount: u16,
+        count: Box<Expr>,
+        reason: Box<Expr>,
+    },
+    /// An amount op on the body's own amount var (its cell): `balance.merge(c)`.
+    AmountVar {
+        op: AmountOp,
+        var: usize,
+        /// The var's name: its cell's path.
+        name: String,
+        args: Vec<Expr>,
+    },
+    /// An amount op on a value in flight: `coins.burn(reason: …)`.
+    AmountHeld {
+        op: AmountOp,
+        target: Box<Expr>,
+        args: Vec<Expr>,
+    },
+    /// `try call`: a failure passes up unchanged.
+    Try(Box<Expr>),
+    /// `call ?? value`.
+    OrElse {
+        value: Box<Expr>,
+        default: Box<Expr>,
+    },
+    /// `call ?? return` / `call ?? fail .x`.
+    OrExit {
+        value: Box<Expr>,
+        exit: Box<Stmt>,
+    },
+    /// `match call { … }` over a failing call: a success arm and failure cases.
+    Match {
+        scrutinee: Box<Expr>,
+        arms: Vec<Arm>,
     },
     /// `if c { … a } else { … b }` as a value.
     If {
@@ -141,6 +189,38 @@ pub enum ExprKind {
     },
     /// Already reported.
     Error,
+}
+
+/// What a conserved amount does (decisions: things that can't be copied, O7).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum AmountOp {
+    /// `into.merge(other)`: `other` joins `into`.
+    Merge,
+    /// `from.split(n)`: `n` of it in flight; fails `.not_enough` or `.busy`.
+    Split,
+    /// `x.burn(reason: …)`: it ends.
+    Burn,
+    /// `x.value`: how much.
+    Value,
+}
+
+/// A match arm's pattern.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum Pat {
+    /// `coins: Coins =>`: the success, bound to a local.
+    Ok(Option<LocalId>),
+    /// `.not_enough =>`: a failure's case.
+    Case(u16),
+    /// `else =>`.
+    Else,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct Arm {
+    pub pat: Pat,
+    pub stmts: Vec<Stmt>,
+    /// The arm's value, when the match gives one.
+    pub value: Option<Expr>,
 }
 
 /// Something that can be assigned.
@@ -174,10 +254,18 @@ pub enum Stmt {
     /// `emit opened`: an event of the body's own component, by its index.
     Emit {
         event: usize,
+        name: String,
+        /// A `pub event`: other mods hear it too.
+        public: bool,
         range: TextRange,
     },
     Return {
         value: Option<Expr>,
+        range: TextRange,
+    },
+    /// `fail .reason`: the function fails with case `case` of its error.
+    Fail {
+        case: u16,
         range: TextRange,
     },
 }
@@ -189,6 +277,7 @@ impl Stmt {
             | Stmt::Assign { range, .. }
             | Stmt::If { range, .. }
             | Stmt::Emit { range, .. }
+            | Stmt::Fail { range, .. }
             | Stmt::Return { range, .. } => *range,
             Stmt::Expr(e) => e.range,
         }
@@ -220,6 +309,8 @@ pub struct TypedBody {
     pub params: Vec<LocalId>,
     /// What a function gives back.
     pub ret: Ty,
+    /// What it fails with, when it can fail [A1].
+    pub fails: Option<Ty>,
     pub stmts: Vec<Stmt>,
     /// The body's `{ … }` range.
     pub range: TextRange,
@@ -239,7 +330,40 @@ fn map_expr(e: &mut Expr, f: &dyn Fn(TextRange) -> TextRange) {
             map_expr(receiver, f);
             args.iter_mut().for_each(|a| map_expr(a, f));
         }
-        ExprKind::Call { args, .. } => args.iter_mut().for_each(|a| map_expr(a, f)),
+        ExprKind::Call { args, .. } | ExprKind::AmountVar { args, .. } => {
+            args.iter_mut().for_each(|a| map_expr(a, f))
+        }
+        ExprKind::RemoteCall { entity, args, .. }
+        | ExprKind::AmountHeld {
+            target: entity,
+            args,
+            ..
+        } => {
+            map_expr(entity, f);
+            args.iter_mut().for_each(|a| map_expr(a, f));
+        }
+        ExprKind::Mint { count, reason, .. } => {
+            map_expr(count, f);
+            map_expr(reason, f);
+        }
+        ExprKind::Try(x) => map_expr(x, f),
+        ExprKind::OrElse { value, default } => {
+            map_expr(value, f);
+            map_expr(default, f);
+        }
+        ExprKind::OrExit { value, exit } => {
+            map_expr(value, f);
+            map_stmts(std::slice::from_mut(exit), f);
+        }
+        ExprKind::Match { scrutinee, arms } => {
+            map_expr(scrutinee, f);
+            for a in arms {
+                map_stmts(&mut a.stmts, f);
+                if let Some(v) = &mut a.value {
+                    map_expr(v, f);
+                }
+            }
+        }
         ExprKind::If {
             cond,
             then,
@@ -280,7 +404,7 @@ fn map_stmts(v: &mut [Stmt], f: &dyn Fn(TextRange) -> TextRange) {
                 *range = f(*range);
             }
             Stmt::Expr(e) => map_expr(e, f),
-            Stmt::Emit { range, .. } => *range = f(*range),
+            Stmt::Emit { range, .. } | Stmt::Fail { range, .. } => *range = f(*range),
             Stmt::Return { value, range } => {
                 if let Some(v) = value {
                     map_expr(v, f);

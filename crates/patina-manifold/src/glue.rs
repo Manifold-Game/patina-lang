@@ -37,6 +37,42 @@ pub struct Glue<'a> {
     pub types: Types<'a>,
     pub resolved: &'a Resolved,
     pub mod_id: &'a str,
+    /// The global the handler system keeps its bundle handle in, for calls on
+    /// other entities.
+    pub bundle_global: patina_ir::GlobalId,
+    /// The mod's amount types, by index (`#i` in PIR).
+    pub amounts: Vec<String>,
+    /// The handler system logs the entity ops the apply pass refused.
+    pub logs_refusals: bool,
+}
+
+/// What [`Glue::lower_host`] found the module uses.
+#[derive(Default)]
+pub struct Used {
+    pub amounts: bool,
+    pub emit: bool,
+    pub runs: bool,
+    pub submit: bool,
+    pub fail: bool,
+    pub fault: bool,
+}
+
+/// A part a run may change, as read: for [`Glue::write_back`].
+pub struct Old {
+    frame: Local,
+    part: Part,
+    has: Local,
+    ptr: Local,
+    len: Local,
+}
+
+/// Which event a dispatch handles.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum DispatchEvent {
+    Use,
+    Touch,
+    /// A script event of the mod, by its full key (`patina-door:hinge.opened`).
+    Script(String),
 }
 
 /// A component's frame: its parts and layout.
@@ -51,6 +87,7 @@ pub struct Frame<'a> {
 /// component first, then what it needs).
 pub struct UseDispatch<'a> {
     pub component: usize,
+    pub event: DispatchEvent,
     pub player: Option<(&'a HandlerSig, u32)>,
     pub other: Option<(&'a HandlerSig, u32)>,
     pub reach: Vec<usize>,
@@ -66,7 +103,7 @@ fn zero(t: ValTy) -> Operand {
 }
 
 /// `values` then zeros, to fill the flat slots `slots`.
-fn fill(values: Vec<Operand>, slots: &[ValTy]) -> Vec<Operand> {
+pub(crate) fn fill(values: Vec<Operand>, slots: &[ValTy]) -> Vec<Operand> {
     let n = values.len();
     let mut out = values;
     out.extend(slots[n.min(slots.len())..].iter().map(|t| zero(*t)));
@@ -79,12 +116,17 @@ impl<'a> Glue<'a> {
         resolve: &'a Resolve,
         resolved: &'a Resolved,
         mod_id: &'a str,
+        bundle_global: patina_ir::GlobalId,
+        amounts: Vec<String>,
     ) -> Self {
         Glue {
             bundle,
             types: Types::new(resolve),
             resolved,
             mod_id,
+            bundle_global,
+            amounts,
+            logs_refusals: false,
         }
     }
 
@@ -92,7 +134,12 @@ impl<'a> Glue<'a> {
         format!("{name}@{}", self.resolved.version)
     }
 
-    fn import(&self, m: &mut Module, iface: &str, func: &str) -> Result<(Callee, CoreSig), String> {
+    pub(crate) fn import(
+        &self,
+        m: &mut Module,
+        iface: &str,
+        func: &str,
+    ) -> Result<(Callee, CoreSig), String> {
         let sig = abi::import_sig(self.types.resolve, iface, func)?;
         m.import(sig.import());
         Ok((
@@ -106,7 +153,12 @@ impl<'a> Glue<'a> {
 
     /// Check a call's flattened arguments against the host's core signature: a
     /// changed host function is a build error naming it, never a broken module.
-    fn checked(&self, sig: &CoreSig, args: &[Operand], b: &FnBuilder) -> Result<(), String> {
+    pub(crate) fn checked(
+        &self,
+        sig: &CoreSig,
+        args: &[Operand],
+        b: &FnBuilder,
+    ) -> Result<(), String> {
         if sig.indirect_params {
             return Err(format!(
                 "the host's {}#{} takes its arguments in memory, which this compiler does not pass yet",
@@ -140,7 +192,7 @@ impl<'a> Glue<'a> {
         Ok(())
     }
 
-    fn alloc(b: &mut FnBuilder, size: u32, align: i32) -> Local {
+    pub(crate) fn alloc(b: &mut FnBuilder, size: u32, align: i32) -> Local {
         b.call_fn(
             runtime::ALLOC,
             vec![i32c(size as i32), i32c(align)],
@@ -259,14 +311,8 @@ impl<'a> Glue<'a> {
         rotate: u32,
         eases: &[u32],
     ) -> Result<Function, String> {
-        let (submit_callee, submit_sig) = self.import(m, &submit.0, &submit.1)?;
+        let _ = submit;
         let (rate_callee, rate_sig) = self.import(m, &tick_rate.0, &tick_rate.1)?;
-        let actor = self.types.param_of(&submit.0, &submit.1, "actor")?;
-        let mod_self = self.types.case(&actor, "mod-self")?;
-        let actor_flat = self.types.flat(&actor)?;
-        let mode = self.types.param_of(&submit.0, &submit.1, "mode")?;
-        let atomic = self.types.case(&mode, "atomic")?;
-        let submit_ret = self.types.result_of(&submit.0, &submit.1)?;
         let ease_table = m.data(eases.iter().map(|e| *e as u8).collect::<Vec<u8>>());
 
         let mut b = FnBuilder::new(
@@ -360,15 +406,9 @@ impl<'a> Glue<'a> {
         let body = b.bin32(BinOp::Sub, l(total), i32c(4));
         b.store(MemTy::I32, l(buf), 0, l(body));
 
-        let rp = Self::alloc(&mut b, self.types.size(&submit_ret).max(16), 8);
-        let mut args = fill(vec![i32c(mod_self as i32)], &actor_flat);
-        args.extend([i32c(atomic as i32), l(buf), l(total), l(rp)]);
-        self.checked(&submit_sig, &args, &b)?;
-        b.emit(Inst::Call {
-            callee: submit_callee,
-            args,
-            results: vec![],
-        });
+        // Checked at the call, then submitted as the mod (a refusal the host can
+        // foresee fails the run here).
+        b.call_fn(crate::glue_ext::SUBMIT_CHECKED, vec![l(buf), l(total)], &[]);
         b.ret(vec![]);
         Ok(b.finish())
     }
@@ -425,13 +465,18 @@ impl<'a> Glue<'a> {
     /// functions they call.
     pub fn lower_host(&self, m: &mut Module) -> Result<(), String> {
         let mut needed: BTreeSet<patina_host::BindingId> = BTreeSet::new();
-        let mut fault = false;
+        let mut used = Used::default();
         let mut functions = std::mem::take(&mut m.functions);
         for f in &mut functions {
             let body = std::mem::take(&mut f.body);
-            f.body = self.rewrite(body, m, &mut needed, &mut fault)?;
+            f.body = self.rewrite(body, m, &mut needed, &mut used)?;
         }
         m.functions = functions;
+        let add = |m: &mut Module, f: Function| {
+            if m.function(&f.name).is_none() {
+                m.functions.push(f);
+            }
+        };
         for binding in needed {
             let f = match &self.resolved.lowerings[&binding] {
                 Lowering::Tell { iface, func } => self.tell(m, iface, func)?,
@@ -446,19 +491,66 @@ impl<'a> Glue<'a> {
                     target_entity,
                     rotate,
                     eases,
-                } => self.turn_part(m, submit, tick_rate, *op, *target_entity, *rotate, eases)?,
+                } => {
+                    used.submit = true;
+                    self.turn_part(m, submit, tick_rate, *op, *target_entity, *rotate, eases)?
+                }
                 Lowering::PlaySound { emit } => self.play_sound(m, emit)?,
+                Lowering::HasTag { func } => {
+                    used.fail = true;
+                    self.has_tag(m, func)?
+                }
+                Lowering::Despawn { op, target_entity } => {
+                    used.submit = true;
+                    self.despawn(*op, *target_entity)
+                }
                 _ => continue,
             };
-            if m.function(&f.name).is_none() {
-                m.functions.push(f);
+            add(m, f);
+        }
+        if used.amounts {
+            used.fail = true;
+            for f in self.amount_fns(m)? {
+                add(m, f);
             }
         }
-        if fault {
+        if used.emit {
+            used.fail = true;
+            let f = self.emit(m)?;
+            add(m, f);
+        }
+        if used.runs {
+            for f in self.runs(m)? {
+                add(m, f);
+            }
+        }
+        if used.submit {
+            used.fail = true;
+            let f = self.submit_checked(m)?;
+            add(m, f);
+        }
+        if used.fail {
+            let f = self.fail_here(m)?;
+            add(m, f);
+        }
+        if used.fault {
             let f = self.fault(m)?;
-            m.functions.push(f);
+            add(m, f);
         }
         Ok(())
+    }
+
+    /// The registry key of the mod's amount type `#i`: `<mod>:<amount_in_snake>`.
+    fn amount_key(&self, kind: &str) -> Result<String, String> {
+        let i: usize = kind
+            .strip_prefix('#')
+            .and_then(|n| n.parse().ok())
+            .ok_or_else(|| format!("amount `{kind}` is not one of the mod's"))?;
+        let name = self
+            .amounts
+            .get(i)
+            .ok_or_else(|| format!("the mod has no amount #{i}"))?;
+        Ok(format!("{}:{}", self.mod_id, crate::decls::snake(name)))
     }
 
     /// Host instructions to calls: bindings to their glue, faults to `failing` then a
@@ -468,7 +560,7 @@ impl<'a> Glue<'a> {
         body: Vec<Inst>,
         m: &mut Module,
         needed: &mut BTreeSet<patina_host::BindingId>,
-        fault: &mut bool,
+        used: &mut Used,
     ) -> Result<Vec<Inst>, String> {
         let mut out = Vec::with_capacity(body.len());
         for i in body {
@@ -518,6 +610,14 @@ impl<'a> Glue<'a> {
                             needed.insert(binding);
                             out.push(call(PLAY_SOUND, args, results));
                         }
+                        Lowering::HasTag { .. } => {
+                            needed.insert(binding);
+                            out.push(call(crate::glue_ext::HAS_TAG, args, results));
+                        }
+                        Lowering::Despawn { .. } => {
+                            needed.insert(binding);
+                            out.push(call(crate::glue_ext::DESPAWN, args, results));
+                        }
                         Lowering::Missing => {
                             return Err(format!(
                                 "binding {} has no host target and was not lowered as a fault",
@@ -526,12 +626,86 @@ impl<'a> Glue<'a> {
                         }
                     }
                 }
+                Inst::Amount { op, args, results } => {
+                    use crate::glue_ext::*;
+                    use patina_ir::AmountInst as A;
+                    used.amounts = true;
+                    let mut text = |s: &str| {
+                        let d = m.data(s.as_bytes().to_vec());
+                        [Operand::Data(d), i32c(s.len() as i32)]
+                    };
+                    let (name, args) = match &op {
+                        A::Mint { kind } => {
+                            let key = self.amount_key(kind)?;
+                            let mut a = vec![args[0].clone()];
+                            a.extend(text(&key));
+                            a.extend_from_slice(&args[1..]);
+                            (AMOUNT_MINT, a)
+                        }
+                        A::Take { component, var }
+                        | A::Put { component, var }
+                        | A::ValueOf { component, var } => {
+                            let key = format!("{}:{}", self.mod_id, crate::decls::snake(component));
+                            let mut a = vec![args[0].clone()];
+                            a.extend(text(&key));
+                            a.extend(text(var));
+                            a.extend_from_slice(&args[1..]);
+                            let name = match op {
+                                A::Take { .. } => AMOUNT_TAKE,
+                                A::Put { .. } => AMOUNT_PUT,
+                                _ => AMOUNT_VALUE_OF,
+                            };
+                            (name, a)
+                        }
+                        A::Split => (AMOUNT_SPLIT, args),
+                        A::Merge => (AMOUNT_MERGE, args),
+                        A::Burn => (AMOUNT_BURN, args),
+                        A::HeldValue => (AMOUNT_HELD_VALUE, args),
+                    };
+                    out.push(crate::glue_ext::call(name, args, results));
+                }
+                Inst::Emit {
+                    component,
+                    event,
+                    public,
+                    subject,
+                } => {
+                    used.emit = true;
+                    let key = format!("{}.{event}", crate::decls::snake(&component));
+                    let d = m.data(key.as_bytes().to_vec());
+                    out.push(crate::glue_ext::call(
+                        crate::glue_ext::EMIT,
+                        vec![
+                            subject,
+                            Operand::Data(d),
+                            i32c(key.len() as i32),
+                            i32c(i32::from(public)),
+                        ],
+                        vec![],
+                    ));
+                }
+                Inst::RunBegin => {
+                    used.runs = true;
+                    out.push(crate::glue_ext::call(
+                        crate::glue_ext::RUN_BEGIN,
+                        vec![],
+                        vec![],
+                    ));
+                }
+                Inst::RunEnd { ok } => {
+                    used.runs = true;
+                    out.push(crate::glue_ext::call(
+                        crate::glue_ext::RUN_END,
+                        vec![ok],
+                        vec![],
+                    ));
+                }
                 Inst::Fault {
                     site,
                     reason,
                     subject,
                 } => {
-                    *fault = true;
+                    used.fault = true;
                     let len = reason.len() as i32;
                     let d = m.data(reason.into_bytes());
                     out.push(Inst::Call {
@@ -546,16 +720,16 @@ impl<'a> Glue<'a> {
                     });
                     out.push(Inst::Trap);
                 }
-                Inst::Block(b) => out.push(Inst::Block(self.rewrite(b, m, needed, fault)?)),
-                Inst::Loop(b) => out.push(Inst::Loop(self.rewrite(b, m, needed, fault)?)),
+                Inst::Block(b) => out.push(Inst::Block(self.rewrite(b, m, needed, used)?)),
+                Inst::Loop(b) => out.push(Inst::Loop(self.rewrite(b, m, needed, used)?)),
                 Inst::If {
                     cond,
                     then,
                     otherwise,
                 } => out.push(Inst::If {
                     cond,
-                    then: self.rewrite(then, m, needed, fault)?,
-                    otherwise: self.rewrite(otherwise, m, needed, fault)?,
+                    then: self.rewrite(then, m, needed, used)?,
+                    otherwise: self.rewrite(otherwise, m, needed, used)?,
                 }),
                 other => out.push(other),
             }
@@ -733,12 +907,13 @@ impl<'a> Glue<'a> {
 
     // ---- the handler system ------------------------------------------------------------
 
-    /// `patina.sys.entity(bundle)`: the declared handler system for entity events
-    /// (script-host-access §1.1, as built). The engine fills its inbox with
-    /// `HostEvent::Entity` records of the kinds the declarations name; each record is
-    /// handled in its own nested run and marked handled there, so a run that fails
-    /// undoes only its record, which the engine drops (a strike), and delivers the
-    /// records after it again.
+    /// `patina.sys.entity(bundle)`: the declared handler system (script-host-access
+    /// §1.1, as built). The engine fills its inbox with the records of the kinds the
+    /// declarations name: `HostEvent::Entity` records (a use, a touch) and
+    /// `HostEvent::ScriptEvent` records (the mod's own events). Each record is handled
+    /// in its own nested run and marked handled there, so a run that fails undoes only
+    /// its record, which the engine drops (a strike), and delivers the records after
+    /// it again. First, the entity ops the apply pass refused are logged.
     pub fn entity_system(
         &self,
         m: &mut Module,
@@ -755,6 +930,10 @@ impl<'a> Glue<'a> {
 
         let mut b = FnBuilder::new("patina.sys.entity", vec![ValTy::I32], vec![]);
         let handle = b.param(0);
+        b.emit(Inst::SetGlobal(self.bundle_global, l(handle)));
+        if self.logs_refusals {
+            b.call_fn(crate::glue_ext::LOG_REFUSALS, vec![], &[]);
+        }
 
         // The records waiting for this system.
         let te = Self::alloc(&mut b, 8, 4);
@@ -776,11 +955,35 @@ impl<'a> Glue<'a> {
 
         let schemas = &self.bundle.schemas;
         let record = schemas.fields("HostEventRecord")?.to_vec();
-        let interacted = schemas.variant("EntityEvent", "Interacted")?.clone();
-        let Payload::Struct(fields) = &interacted.payload else {
-            return Err("`EntityEvent::Interacted` carries no fields".into());
+        let entity_fields = |name: &str| -> Result<(u32, Vec<patina_host::schema::Field>), String> {
+            let v = schemas.variant("EntityEvent", name)?.clone();
+            let Payload::Struct(fields) = &v.payload else {
+                return Err(format!("`EntityEvent::{name}` carries no fields"));
+            };
+            Ok((v.index, fields.clone()))
         };
-        let fields = fields.clone();
+        let (interacted_index, interacted_fields) = entity_fields("Interacted")?;
+        let touched = match self.resolved.touch_event {
+            Some(_) => Some(entity_fields("Touched")?),
+            None => None,
+        };
+        let script_fields = match self.resolved.script_event {
+            Some(_) => {
+                let v = schemas.variant("HostEvent", "ScriptEvent")?.clone();
+                match &v.payload {
+                    Payload::Struct(f) => Some(f.clone()),
+                    _ => return Err("`HostEvent::ScriptEvent` carries no fields".into()),
+                }
+            }
+            None => None,
+        };
+        let keys: Vec<(String, patina_ir::DataId)> = dispatches
+            .iter()
+            .filter_map(|d| match &d.event {
+                DispatchEvent::Script(k) => Some((k.clone(), m.data(k.as_bytes().to_vec()))),
+                _ => None,
+            })
+            .collect();
         let mut skips = Skips::new(schemas);
         let mut failure: Result<(), String> = Ok(());
         b.loop_(|b| {
@@ -799,33 +1002,59 @@ impl<'a> Glue<'a> {
                     l(d),
                     i32c(self.resolved.entity_record_variant as i32),
                 );
-                b.if_else(
-                    l(is_entity),
-                    |b| {
-                        // `Entity { event }`: the bytes are a postcard `EntityEvent`.
-                        let n = read_varint32(b, p);
-                        let end = b.bin32(BinOp::Add, l(p), l(n));
-                        let ed = read_varint32(b, p);
-                        let is = b.bin32(
-                            BinOp::Eq,
-                            l(ed),
-                            i32c(self.resolved.interacted_variant as i32),
-                        );
+                let is_script = match self.resolved.script_event {
+                    Some(sv) => b.bin32(BinOp::Eq, l(d), i32c(sv as i32)),
+                    None => b.set(ValTy::I32, Expr::Op(i32c(0))),
+                };
+                let not_entity = b.un(UnOp::Eqz, ValTy::I32, l(is_entity));
+                let script_only = b.bin32(BinOp::And, l(not_entity), l(is_script));
+                let not_script = b.un(UnOp::Eqz, ValTy::I32, l(is_script));
+                let neither = b.bin32(BinOp::And, l(not_entity), l(not_script));
+                b.if_(l(is_entity), |b| {
+                    // `Entity { event }`: the bytes are a postcard `EntityEvent`.
+                    let n = read_varint32(b, p);
+                    let end = b.bin32(BinOp::Add, l(p), l(n));
+                    let ed = read_varint32(b, p);
+                    let is = b.bin32(BinOp::Eq, l(ed), i32c(interacted_index as i32));
+                    b.if_(l(is), |b| {
+                        if let Err(e) = self.entity_event(
+                            b,
+                            &interacted_fields,
+                            p,
+                            handle,
+                            dispatches,
+                            frames,
+                            &mut skips,
+                            false,
+                        ) {
+                            failure = Err(e);
+                        }
+                    });
+                    if let Some((touched_index, fields)) = &touched {
+                        let is = b.bin32(BinOp::Eq, l(ed), i32c(*touched_index as i32));
                         b.if_(l(is), |b| {
-                            if let Err(e) = self
-                                .interacted(b, &fields, p, handle, dispatches, frames, &mut skips)
-                            {
+                            if let Err(e) = self.entity_event(
+                                b, fields, p, handle, dispatches, frames, &mut skips, true,
+                            ) {
                                 failure = Err(e);
                             }
                         });
-                        b.assign(p, Expr::Op(l(end)));
-                    },
-                    |b| {
-                        let r =
-                            b.call_fn(&codec::skip_name("HostEvent"), vec![l(at)], &[ValTy::I32]);
-                        b.assign(p, Expr::Op(l(r[0])));
-                    },
-                );
+                    }
+                    b.assign(p, Expr::Op(l(end)));
+                });
+                b.if_(l(script_only), |b| {
+                    if let Some(fields) = &script_fields
+                        && let Err(e) = self.script_event(
+                            b, fields, p, handle, dispatches, frames, &mut skips, &keys,
+                        )
+                    {
+                        failure = Err(e);
+                    }
+                });
+                b.if_(l(neither), |b| {
+                    let r = b.call_fn(&codec::skip_name("HostEvent"), vec![l(at)], &[ValTy::I32]);
+                    b.assign(p, Expr::Op(l(r[0])));
+                });
                 skips.wanted.insert("HostEvent".into());
             }
             b.emit(Inst::Call {
@@ -845,10 +1074,12 @@ impl<'a> Glue<'a> {
         Ok(b.finish())
     }
 
-    /// Read an `Interacted` event's fields and dispatch a use to every component that
-    /// handles one.
+    /// An entity event's `target`, other entity and kind, read from `fields`: an
+    /// `Interacted` (`target`, `user`, `kind`) or a `Touched` (`target`, `by`,
+    /// `kind`). A use (a press, or a hold that completed) or a touch that started
+    /// goes to every component that handles it.
     #[allow(clippy::too_many_arguments)]
-    fn interacted(
+    fn entity_event(
         &self,
         b: &mut FnBuilder,
         fields: &[patina_host::schema::Field],
@@ -857,13 +1088,14 @@ impl<'a> Glue<'a> {
         dispatches: &[UseDispatch<'_>],
         frames: &[Frame<'_>],
         skips: &mut Skips<'_>,
+        touch: bool,
     ) -> Result<(), String> {
         let mut target = None;
-        let mut user = None;
+        let mut other = None;
         let mut kind = None;
         for f in fields {
             match (f.name.as_str(), &f.ty) {
-                ("target" | "user", STy::Ref(r)) => {
+                ("target" | "user" | "by", STy::Ref(r)) => {
                     let ref_fields = self.bundle.schemas.fields(r)?;
                     let mut pair = (None, None);
                     for rf in ref_fields {
@@ -880,30 +1112,98 @@ impl<'a> Glue<'a> {
                     if f.name == "target" {
                         target = Some(pair);
                     } else {
-                        user = Some(pair);
+                        other = Some(pair);
                     }
                 }
                 ("kind", STy::Ref(_)) => kind = Some(read_varint32(b, p)),
                 _ => skips.skip(b, &f.ty, p),
             }
         }
-        let (Some(target), Some(user), Some(kind)) = (target, user, kind) else {
-            return Err("`EntityEvent::Interacted` lacks its target, user or kind".into());
+        let (Some(target), Some(other), Some(kind)) = (target, other, kind) else {
+            return Err("an entity event lacks its target, other entity or kind".into());
         };
-        let used = b.set(ValTy::I32, Expr::Op(i32c(0)));
-        for k in &self.resolved.use_kinds {
-            let is = b.bin32(BinOp::Eq, l(kind), i32c(*k as i32));
-            b.assign(used, Expr::Bin(BinOp::Or, ValTy::I32, l(used), l(is)));
+        let fires = b.set(ValTy::I32, Expr::Op(i32c(0)));
+        let kinds: Vec<u32> = if touch {
+            self.resolved
+                .touch_event
+                .map(|t| vec![t.3])
+                .unwrap_or_default()
+        } else {
+            self.resolved.use_kinds.clone()
+        };
+        for k in kinds {
+            let is = b.bin32(BinOp::Eq, l(kind), i32c(k as i32));
+            b.assign(fires, Expr::Bin(BinOp::Or, ValTy::I32, l(fires), l(is)));
         }
-        b.if_(l(used), |b| {
-            for d in dispatches {
+        let want = if touch {
+            DispatchEvent::Touch
+        } else {
+            DispatchEvent::Use
+        };
+        b.if_(l(fires), |b| {
+            for d in dispatches.iter().filter(|d| d.event == want) {
                 b.call_fn(
-                    &dispatch_name(&frames[d.component]),
-                    vec![l(handle), l(target.0), l(target.1), l(user.0), l(user.1)],
+                    &dispatch_name(&frames[d.component], &d.event),
+                    vec![l(handle), l(target.0), l(target.1), l(other.0), l(other.1)],
                     &[],
                 );
             }
         });
+        Ok(())
+    }
+
+    /// A `ScriptEvent { entity, id, key, args, public }`: to every component that
+    /// handles the event of that key, on that entity.
+    #[allow(clippy::too_many_arguments)]
+    fn script_event(
+        &self,
+        b: &mut FnBuilder,
+        fields: &[patina_host::schema::Field],
+        p: Local,
+        handle: Local,
+        dispatches: &[UseDispatch<'_>],
+        frames: &[Frame<'_>],
+        skips: &mut Skips<'_>,
+        keys: &[(String, patina_ir::DataId)],
+    ) -> Result<(), String> {
+        let (mut entity, mut id, mut key) = (None, None, None);
+        for f in fields {
+            match f.name.as_str() {
+                "entity" => entity = Some(read_varint(b, p)),
+                "id" => id = Some(read_varint(b, p)),
+                "key" => {
+                    let n = read_varint32(b, p);
+                    let at = b.set(ValTy::I32, Expr::Op(l(p)));
+                    b.assign(p, Expr::Bin(BinOp::Add, ValTy::I32, l(p), l(n)));
+                    key = Some((at, n));
+                }
+                _ => skips.skip(b, &f.ty, p),
+            }
+        }
+        let (Some(entity), Some(id), Some((kp, kn))) = (entity, id, key) else {
+            return Err("`HostEvent::ScriptEvent` lacks its entity, id or key".into());
+        };
+        for d in dispatches {
+            let DispatchEvent::Script(full) = &d.event else {
+                continue;
+            };
+            let Some((_, data)) = keys.iter().find(|(k, _)| k == full) else {
+                continue;
+            };
+            let data = *data;
+            let same = b.call_fn(
+                runtime::STR_EQ,
+                vec![l(kp), l(kn), Operand::Data(data), i32c(full.len() as i32)],
+                &[ValTy::I32],
+            );
+            b.if_(l(same[0]), |b| {
+                b.call_fn(
+                    &dispatch_name(&frames[d.component], &d.event),
+                    vec![l(handle), l(entity), l(id), i64c(0), i64c(0)],
+                    &[],
+                );
+            });
+        }
         Ok(())
     }
 
@@ -942,64 +1242,40 @@ impl<'a> Glue<'a> {
         }
     }
 
-    /// `patina.dispatch.<Component>.use(bundle, target, target_id, user, user_id)`: one
-    /// use of one component. The handler that fits runs (a player's use goes to the
-    /// handler for players when there is one), in its own nested run, over the frames
-    /// of every component the run reaches on the entity; the vars it changed are
-    /// written back.
-    pub fn dispatch(
+    /// Read every part of the components `reach` on entity `target` (the bundle
+    /// `bundle`): one return area per part, for [`Self::load_frames`].
+    fn read_parts(
         &self,
+        b: &mut FnBuilder,
         m: &mut Module,
-        d: &UseDispatch<'_>,
         frames: &[Frame<'_>],
-    ) -> Result<Function, String> {
-        let v = &self.resolved.version;
-        let bundle_if = format!("manifold:ecs/resource-bundle@{v}");
-        let journal = format!("manifold:core/journal@{v}");
-        let diag = format!("manifold:core/diagnostics@{v}");
+        reach: &[usize],
+        bundle: Operand,
+        target: Local,
+    ) -> Result<Vec<Vec<Local>>, String> {
+        let bundle_if = format!("manifold:ecs/resource-bundle@{}", self.resolved.version);
         let (read_c, read_sig) = self.import(
             m,
             &bundle_if,
             "[method]resource-bundle-handle.read-entity-component",
         )?;
-        let (write_c, write_sig) = self.import(
-            m,
-            &bundle_if,
-            "[method]resource-bundle-handle.write-entity-component",
-        )?;
-        let (begin, _) = self.import(m, &journal, "begin")?;
-        let (commit, _) = self.import(m, &journal, "commit")?;
-        let (enter, _) = self.import(m, &diag, "enter")?;
-        let (leave, _) = self.import(m, &diag, "leave")?;
         let opt = self.types.result_of(
             &bundle_if,
             "[method]resource-bundle-handle.read-entity-component",
         )?;
-        let (opt_po, _) = self.types.option_payload(&opt)?;
         let opt_size = self.types.size(&opt).max(4);
-        let ncomp = frames.len() as u32;
-
-        let mut b = FnBuilder::new(
-            dispatch_name(&frames[d.component]),
-            vec![ValTy::I32, ValTy::I64, ValTy::I64, ValTy::I64, ValTy::I64],
-            vec![],
-        );
-        let (handle, target, target_id, user, user_id) =
-            (b.param(0), b.param(1), b.param(2), b.param(3), b.param(4));
-
-        // Every part of every component the run reaches, as the entity holds it.
-        let mut reads: Vec<Vec<Local>> = Vec::new();
-        for &c in &d.reach {
+        let mut reads = Vec::new();
+        for &c in reach {
             let mut rs = Vec::new();
             for part in &frames[c].parts {
-                let r = Self::alloc(&mut b, opt_size, 8);
+                let r = Self::alloc(b, opt_size, 8);
                 let args = vec![
-                    l(handle),
+                    bundle.clone(),
                     l(target),
                     i64c(type_id(&part.key(self.mod_id)) as i64),
                     l(r),
                 ];
-                self.checked(&read_sig, &args, &b)?;
+                self.checked(&read_sig, &args, b)?;
                 b.emit(Inst::Call {
                     callee: read_c.clone(),
                     args,
@@ -1009,6 +1285,169 @@ impl<'a> Glue<'a> {
             }
             reads.push(rs);
         }
+        Ok(reads)
+    }
+
+    /// Fill a run's frame table from the parts read: each frame starts at its
+    /// declared values, then takes what the entity holds. Gives the table and, for
+    /// each part code may change, what [`Self::write_back`] needs.
+    fn load_frames(
+        &self,
+        b: &mut FnBuilder,
+        m: &mut Module,
+        frames: &[Frame<'_>],
+        reach: &[usize],
+        reads: &[Vec<Local>],
+    ) -> Result<(Local, Vec<Old>), String> {
+        let bundle_if = format!("manifold:ecs/resource-bundle@{}", self.resolved.version);
+        let opt = self.types.result_of(
+            &bundle_if,
+            "[method]resource-bundle-handle.read-entity-component",
+        )?;
+        let (opt_po, _) = self.types.option_payload(&opt)?;
+        let ncomp = frames.len() as u32;
+        let ctx = Self::alloc(b, (ncomp * 4).max(4), 4);
+        // Components the run does not reach have no frame.
+        for c in 0..frames.len() {
+            b.store(MemTy::I32, l(ctx), ctx_offset(c as u16), i32c(0));
+        }
+        let mut olds = Vec::new();
+        for (k, &c) in reach.iter().enumerate() {
+            let fr = &frames[c];
+            let frame = Self::alloc(b, fr.layout.size.max(8), 8);
+            for (i, var) in fr.component.vars.iter().enumerate() {
+                Self::store_const(b, m, frame, fr.layout.var(i).offset, var.ty, &var.init);
+            }
+            for (i, s) in fr.component.settings.iter().enumerate() {
+                Self::store_const(b, m, frame, fr.layout.setting(i).offset, s.ty, &s.init);
+            }
+            for (part, r) in fr.parts.iter().zip(&reads[k]) {
+                if part.vars.is_empty() {
+                    continue;
+                }
+                let has = b.load(MemTy::U8, l(*r), 0);
+                let ptr = b.load(MemTy::I32, l(*r), opt_po);
+                let len = b.load(MemTy::I32, l(*r), opt_po + 4);
+                b.if_(l(has), |b| {
+                    b.call_fn(
+                        &decode_name(self.mod_id, part),
+                        vec![l(ptr), l(len), l(frame)],
+                        &[],
+                    );
+                });
+                // Settings are only read.
+                if !part.settings {
+                    olds.push(Old {
+                        frame,
+                        part: part.clone(),
+                        has,
+                        ptr,
+                        len,
+                    });
+                }
+            }
+            b.store(MemTy::I32, l(ctx), ctx_offset(c as u16), l(frame));
+        }
+        Ok((ctx, olds))
+    }
+
+    /// Write back each part whose value changed.
+    fn write_back(
+        &self,
+        b: &mut FnBuilder,
+        m: &mut Module,
+        olds: &[Old],
+        bundle: Operand,
+        target: Local,
+    ) -> Result<(), String> {
+        let bundle_if = format!("manifold:ecs/resource-bundle@{}", self.resolved.version);
+        let (write_c, write_sig) = self.import(
+            m,
+            &bundle_if,
+            "[method]resource-bundle-handle.write-entity-component",
+        )?;
+        for o in olds {
+            let enc = b.call_fn(
+                &encode_name(self.mod_id, &o.part),
+                vec![l(o.frame)],
+                &[ValTy::I32, ValTy::I32],
+            );
+            let same = b.call_fn(
+                runtime::STR_EQ,
+                vec![l(o.ptr), l(o.len), l(enc[0]), l(enc[1])],
+                &[ValTy::I32],
+            );
+            let unchanged = b.bin32(BinOp::And, l(o.has), l(same[0]));
+            let changed = b.un(UnOp::Eqz, ValTy::I32, l(unchanged));
+            let args = vec![
+                bundle.clone(),
+                l(target),
+                i64c(type_id(&o.part.key(self.mod_id)) as i64),
+                l(enc[0]),
+                l(enc[1]),
+            ];
+            self.checked(&write_sig, &args, b)?;
+            b.if_(l(changed), |b| {
+                b.emit(Inst::Call {
+                    callee: write_c.clone(),
+                    args,
+                    results: vec![],
+                });
+            });
+        }
+        Ok(())
+    }
+
+    /// Whether entity `who` has every component `with` names (their base parts).
+    fn has_components(
+        &self,
+        b: &mut FnBuilder,
+        m: &mut Module,
+        frames: &[Frame<'_>],
+        with: &[String],
+        bundle: Operand,
+        who: Local,
+    ) -> Result<Local, String> {
+        let ok = b.set(ValTy::I32, Expr::Op(i32c(1)));
+        for name in with {
+            let Some(c) = frames.iter().position(|f| f.component.name == *name) else {
+                continue;
+            };
+            let reads = self.read_parts(b, m, frames, &[c], bundle.clone(), who)?;
+            let has = b.load(MemTy::U8, l(reads[0][0]), 0);
+            b.assign(ok, Expr::Bin(BinOp::And, ValTy::I32, l(ok), l(has)));
+        }
+        Ok(ok)
+    }
+
+    /// `patina.dispatch.<Component>.<event>(bundle, target, target_id, other,
+    /// other_id)`: one event of one component. The handler that fits runs (a
+    /// player's goes to the handler for players when there is one, and a handler
+    /// whose parameter says `with` runs only for an entity that has those
+    /// components), in its own nested run, over the frames of every component the run
+    /// reaches on the entity; the vars it changed are written back.
+    pub fn dispatch(
+        &self,
+        m: &mut Module,
+        d: &UseDispatch<'_>,
+        frames: &[Frame<'_>],
+    ) -> Result<Function, String> {
+        let v = &self.resolved.version;
+        let journal = format!("manifold:core/journal@{v}");
+        let diag = format!("manifold:core/diagnostics@{v}");
+        let (begin, _) = self.import(m, &journal, "begin")?;
+        let (commit, _) = self.import(m, &journal, "commit")?;
+        let (enter, _) = self.import(m, &diag, "enter")?;
+        let (leave, _) = self.import(m, &diag, "leave")?;
+
+        let mut b = FnBuilder::new(
+            dispatch_name(&frames[d.component], &d.event),
+            vec![ValTy::I32, ValTy::I64, ValTy::I64, ValTy::I64, ValTy::I64],
+            vec![],
+        );
+        let (handle, target, target_id, user, user_id) =
+            (b.param(0), b.param(1), b.param(2), b.param(3), b.param(4));
+        let reads = self.read_parts(&mut b, m, frames, &d.reach, l(handle), target)?;
         // Not ours, or something it needs is missing: nothing runs.
         for rs in &reads {
             let present = b.load(MemTy::U8, l(rs[0]), 0);
@@ -1017,92 +1456,53 @@ impl<'a> Glue<'a> {
         }
 
         let mut failure: Result<(), String> = Ok(());
-        let mut run = |b: &mut FnBuilder,
-                       m: &mut Module,
-                       h: &HandlerSig,
-                       label: u32,
-                       args: Vec<Operand>| {
-            b.call(begin.clone(), vec![], &[ValTy::I32]);
-            b.emit(Inst::Call {
-                callee: enter.clone(),
-                args: vec![i32c(label as i32), i64c(0)],
-                results: vec![],
-            });
-            let ctx = Self::alloc(b, (ncomp * 4).max(4), 4);
-            let mut olds = Vec::new();
-            for (k, &c) in d.reach.iter().enumerate() {
-                let fr = &frames[c];
-                let frame = Self::alloc(b, fr.layout.size.max(8), 8);
-                for (i, var) in fr.component.vars.iter().enumerate() {
-                    Self::store_const(b, m, frame, fr.layout.var(i).offset, var.ty, &var.init);
-                }
-                for (i, s) in fr.component.settings.iter().enumerate() {
-                    Self::store_const(b, m, frame, fr.layout.setting(i).offset, s.ty, &s.init);
-                }
-                for (part, r) in fr.parts.iter().zip(&reads[k]) {
-                    if part.vars.is_empty() {
-                        olds.push(None);
-                        continue;
+        let mut run =
+            |b: &mut FnBuilder, m: &mut Module, h: &HandlerSig, label: u32, args: Vec<Operand>| {
+                let with = h.params.first().map(|p| p.with.clone()).unwrap_or_default();
+                let fits = match self.has_components(b, m, frames, &with, l(handle), user) {
+                    Ok(x) => x,
+                    Err(e) => {
+                        failure = Err(e);
+                        return;
                     }
-                    let has = b.load(MemTy::U8, l(*r), 0);
-                    let ptr = b.load(MemTy::I32, l(*r), opt_po);
-                    let len = b.load(MemTy::I32, l(*r), opt_po + 4);
-                    b.if_(l(has), |b| {
-                        b.call_fn(
-                            &decode_name(self.mod_id, part),
-                            vec![l(ptr), l(len), l(frame)],
-                            &[],
-                        );
-                    });
-                    // Settings are only read.
-                    olds.push((!part.settings).then_some((c, frame, part.clone(), has, ptr, len)));
-                }
-                b.store(MemTy::I32, l(ctx), ctx_offset(c as u16), l(frame));
-            }
-            let mut call_args = vec![l(ctx), l(target), l(target_id)];
-            call_args.extend(args);
-            b.call_fn(&h.qualified, call_args, &[]);
-            for (_, frame, part, has, ptr, len) in olds.into_iter().flatten() {
-                let enc = b.call_fn(
-                    &encode_name(self.mod_id, &part),
-                    vec![l(frame)],
-                    &[ValTy::I32, ValTy::I32],
-                );
-                let same = b.call_fn(
-                    runtime::STR_EQ,
-                    vec![l(ptr), l(len), l(enc[0]), l(enc[1])],
-                    &[ValTy::I32],
-                );
-                let unchanged = b.bin32(BinOp::And, l(has), l(same[0]));
-                let changed = b.un(UnOp::Eqz, ValTy::I32, l(unchanged));
-                let args = vec![
-                    l(handle),
-                    l(target),
-                    i64c(type_id(&part.key(self.mod_id)) as i64),
-                    l(enc[0]),
-                    l(enc[1]),
-                ];
-                if let Err(e) = self.checked(&write_sig, &args, b) {
-                    failure = Err(e);
-                }
-                b.if_(l(changed), |b| {
+                };
+                let mut inner = Ok(());
+                b.if_(l(fits), |b| {
+                    b.call(begin.clone(), vec![], &[ValTy::I32]);
                     b.emit(Inst::Call {
-                        callee: write_c.clone(),
-                        args,
+                        callee: enter.clone(),
+                        args: vec![i32c(label as i32), i64c(0)],
                         results: vec![],
                     });
+                    let (ctx, olds) = match self.load_frames(b, m, frames, &d.reach, &reads) {
+                        Ok(x) => x,
+                        Err(e) => {
+                            inner = Err(e);
+                            return;
+                        }
+                    };
+                    let mut call_args = vec![l(ctx), l(target), l(target_id)];
+                    call_args.extend(args);
+                    b.call_fn(&h.qualified, call_args, &[]);
+                    if let Err(e) = self.write_back(b, m, &olds, l(handle), target) {
+                        inner = Err(e);
+                    }
+                    b.emit(Inst::Call {
+                        callee: leave.clone(),
+                        args: vec![i64c(0)],
+                        results: vec![],
+                    });
+                    b.call(commit.clone(), vec![], &[ValTy::I32]);
+                    b.ret(vec![]);
                 });
-            }
-            b.emit(Inst::Call {
-                callee: leave.clone(),
-                args: vec![i64c(0)],
-                results: vec![],
-            });
-            b.call(commit.clone(), vec![], &[ValTy::I32]);
-        };
+                if let Err(e) = inner {
+                    failure = Err(e);
+                }
+            };
 
-        // A player's use goes to the handler for players; anything else's, or a
-        // player's when there is none, to the handler for anything [D21].
+        // A player's event goes to the handler for players; anything else's, or a
+        // player's when there is none (or it doesn't fit), to the handler for
+        // anything [D21].
         if let Some((h, label)) = d.player {
             let r = b.call_fn(
                 FIND_PLAYER,
@@ -1117,14 +1517,71 @@ impl<'a> Glue<'a> {
                     label,
                     vec![l(r[1]), l(r[2]), l(r[3]), l(user), l(user_id)],
                 );
-                b.ret(vec![]);
             });
         }
         if let Some((h, label)) = d.other {
-            run(&mut b, m, h, label, vec![l(user), l(user_id)]);
+            let args = if matches!(d.event, DispatchEvent::Script(_)) {
+                vec![]
+            } else {
+                vec![l(user), l(user_id)]
+            };
+            run(&mut b, m, h, label, args);
         }
         failure?;
         b.ret(vec![]);
+        Ok(b.finish())
+    }
+
+    /// `patina.remote.<Component>.<fn>(target, target_id, params…)`: a function of a
+    /// component on another entity (`player.CoinPurse.earn(1)`), called inside the
+    /// caller's run: the components it reaches are loaded from that entity, and
+    /// written back when it succeeds. An entity without the component fails the run.
+    pub fn remote_entry(
+        &self,
+        m: &mut Module,
+        frames: &[Frame<'_>],
+        component: usize,
+        f: &patina_sema::items::FnSig,
+        reach: &[usize],
+        params: &[ValTy],
+        results: &[ValTy],
+    ) -> Result<Function, String> {
+        let name = patina_ir::remote_entry(&f.qualified);
+        let mut ps = vec![ValTy::I64, ValTy::I64];
+        ps.extend_from_slice(params);
+        let mut b = FnBuilder::new(name, ps, results.to_vec());
+        let (target, target_id) = (b.param(0), b.param(1));
+        let bundle = l(b.set(ValTy::I32, Expr::Op(Operand::Global(self.bundle_global))));
+        let reads = self.read_parts(&mut b, m, frames, reach, bundle.clone(), target)?;
+        let why = format!("the entity has no {}", frames[component].component.name);
+        let (wp, wl) = (m.data(why.as_bytes().to_vec()), why.len() as i32);
+        for rs in &reads {
+            let present = b.load(MemTy::U8, l(rs[0]), 0);
+            let absent = b.un(UnOp::Eqz, ValTy::I32, l(present));
+            b.if_(l(absent), |b| {
+                b.call_fn(
+                    crate::glue_ext::FAIL_HERE,
+                    vec![Operand::Data(wp), i32c(wl)],
+                    &[],
+                );
+            });
+        }
+        let (ctx, olds) = self.load_frames(&mut b, m, frames, reach, &reads)?;
+        let mut args = vec![l(ctx), l(target), l(target_id)];
+        args.extend((0..params.len()).map(|i| l(b.param(2 + i))));
+        let r = b.call_fn(&f.qualified, args, results);
+        let ok = match f.fails {
+            Some(_) => b.bin32(BinOp::Eq, l(r[0]), i32c(-1)),
+            None => b.set(ValTy::I32, Expr::Op(i32c(1))),
+        };
+        let mut failure = Ok(());
+        b.if_(l(ok), |b| {
+            if let Err(e) = self.write_back(b, m, &olds, bundle.clone(), target) {
+                failure = Err(e);
+            }
+        });
+        failure?;
+        b.ret(r.into_iter().map(l).collect());
         Ok(b.finish())
     }
 
@@ -1233,8 +1690,12 @@ impl<'a> Glue<'a> {
     }
 }
 
-pub fn dispatch_name(frame: &Frame<'_>) -> String {
-    format!("patina.dispatch.{}.use", frame.component.name)
+pub fn dispatch_name(frame: &Frame<'_>, event: &DispatchEvent) -> String {
+    match event {
+        DispatchEvent::Use => format!("patina.dispatch.{}.use", frame.component.name),
+        DispatchEvent::Touch => format!("patina.dispatch.{}.touch", frame.component.name),
+        DispatchEvent::Script(k) => format!("patina.dispatch.{}.on.{k}", frame.component.name),
+    }
 }
 
 pub fn decode_name(mod_id: &str, part: &Part) -> String {

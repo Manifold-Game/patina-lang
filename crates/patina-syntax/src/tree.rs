@@ -90,6 +90,24 @@ pub enum SyntaxKind {
     IfExpr,
     /// A host prelude item: `host fn Player.tell(message: text) = "Player.tell"`.
     HostItem,
+    /// `pub amount Coins`: a conserved amount type [O7].
+    AmountItem,
+    /// `with CoinPurse, Health` after a type [C2, T8].
+    WithClause,
+    /// `fails AmountError` after a function's result [A1].
+    FailsClause,
+    /// `try expr`: pass a failure up unchanged [A1].
+    TryExpr,
+    /// `match x { … }` [O1].
+    MatchExpr,
+    /// One arm of a match: a pattern, `=>`, a value or a block.
+    MatchArm,
+    /// A match arm's pattern.
+    Pattern,
+    /// `.not_enough`: an enum case whose enum the context gives [M5].
+    DotCase,
+    /// `fail .gone` [A1].
+    FailStmt,
     /// Something the parser could not read; its tokens are kept.
     Error,
 }
@@ -188,6 +206,18 @@ impl SyntaxNode {
                 SyntaxElement::Token(t) => out.push_str(&t.text),
             }
         }
+    }
+
+    /// Every token below this one, in source order.
+    pub fn descendant_tokens(&self) -> Vec<&SyntaxToken> {
+        let mut out = Vec::new();
+        for c in &self.children {
+            match c {
+                SyntaxElement::Node(n) => out.extend(n.descendant_tokens()),
+                SyntaxElement::Token(t) => out.push(t),
+            }
+        }
+        out
     }
 
     /// Every node below this one, depth first, this one included.

@@ -3,9 +3,10 @@
 //! kind its folder holds. The driver reads the files (a mod's own `data/` and its
 //! dependencies'); this reads only their text, so the compiler needs no file system.
 //!
-//! Some kinds have no data in the engine yet (tags): a mod lists those in an
-//! `assets.txt` beside its `mod.toml`, one `kind key` per line, which is added as it
-//! is.
+//! A tag is spelled with its kind in Patina (`@test:tag/opens_doors`) and with dots
+//! in the host's data (`test:opens_doors`). A kind with no data in the engine can
+//! still be listed in an `assets.txt` beside `mod.toml`, one `kind key` per line,
+//! added as it is.
 
 use patina_sema::Assets;
 
@@ -21,6 +22,7 @@ pub fn kind_of_folder(folder: &str) -> Option<&'static str> {
         "loot_tables" => "loot_table",
         "damage_types" => "damage_type",
         "amount_kinds" => "amount",
+        "tags" => "tag",
         _ => return None,
     })
 }
@@ -50,7 +52,13 @@ pub fn add_data_file(assets: &mut Assets, path: &str, text: &str) {
             continue;
         };
         if let Some(end) = s.find('"') {
-            assets.keys.insert(s[..end].to_string(), kind.to_string());
+            let key = &s[..end];
+            let key = match (kind, key.split_once(':')) {
+                // `test:opens_doors` is `@test:tag/opens_doors` in a script.
+                ("tag", Some((ns, rest))) => format!("{ns}:tag/{}", rest.replace('.', "/")),
+                _ => key.to_string(),
+            };
+            assets.keys.insert(key, kind.to_string());
         }
     }
 }
