@@ -1151,13 +1151,57 @@ fn the_cost_of_a_field_change() {
     // A field edit on the same part: every drill migrates.
     let fields = body.replacen("    sync var ", "    sync var added = 0\n    sync var ", 1);
     assert_ne!(fields, body);
-    let t_fields = reload(&mut session, &mut server, &mut ada, 2, fields);
+    let t_fields = reload(&mut session, &mut server, &mut ada, 2, fields.clone());
     let line = log_has(&server, "drill--public").unwrap_or_default();
     eprintln!("{line}");
+    // Another field, a time, then that field made whole seconds by an upgrade: every
+    // drill's copy goes through the guest's upgrade.
+    let timed = fields.replacen(
+        "    sync var added = 0\n",
+        "    sync var added = 0\n    sync var timer = 2.5s\n",
+        1,
+    );
+    let t_timed = reload(&mut session, &mut server, &mut ada, 3, timed.clone());
+    let upgraded = timed
+        .replacen("    sync var timer = 2.5s\n", "    sync var timer = 0\n", 1)
+        .replacen(
+            "    on use(player: Player) {",
+            "    upgrade(old) {\n        if let t = old.timer { timer = round(t / 1s) }\n    }\n\n    on use(player: Player) {",
+            1,
+        );
+    let t_upgrade = reload(&mut session, &mut server, &mut ada, 4, upgraded);
+    let line = log_has(&server, "timer").unwrap_or_default();
+    eprintln!("{line}");
+    let some = server.entities_with(DRILL_PUBLIC).unwrap().len();
+    assert_eq!(some, N);
+    let per = |a: u32, b: u32| (f64::from(a) - f64::from(b)) / N as f64;
     eprintln!(
-        "the reload tick: {} us with a body change, {} us with a field change over {N} drills: {:.2} us a drill",
-        t_body,
-        t_fields,
-        (f64::from(t_fields) - f64::from(t_body)) / N as f64
+        "the reload tick: {t_body} us with a body change; {t_fields} us adding a field over {N} drills ({:.2} us a drill); {t_timed} us adding another; {t_upgrade} us with an upgrade on each ({:.2} us a drill over the plain migration)",
+        per(t_fields, t_body),
+        per(t_upgrade, t_timed),
+    );
+    // Every drill was upgraded: 2.5 s became 3 (halves away from zero).
+    let timers: Vec<i64> = server
+        .with_world(|world| {
+            let id = patina_manifold::decls::type_id(DRILL_PUBLIC);
+            world
+                .hecs_ref()
+                .query::<&manifold_engine::DynComponents>()
+                .iter()
+                .filter_map(|(_, c)| c.get_bytes(id).map(<[u8]>::to_vec))
+                .map(|b| {
+                    // added, timer, stage, cleanups, presses
+                    let mut at = 0;
+                    varint(&b, &mut at);
+                    zigzag(varint(&b, &mut at))
+                })
+                .collect()
+        })
+        .unwrap();
+    assert_eq!(timers.len(), N);
+    assert!(
+        timers.iter().all(|t| *t == 3),
+        "upgraded: {:?}",
+        &timers[..4]
     );
 }
