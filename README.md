@@ -6,10 +6,14 @@ a running game the moment you save. It is built for
 [Manifold](https://github.com/Manifold-Game/manifold) and designed so other engines
 could host it.
 
-> **Status: first slice running.** The compiler goes end to end for a click counter:
-> source to a component that Manifold loads, reloads live on save with its state kept,
-> keeps the old code on a compile error, and reports a runtime fault at its source line
-> ([architecture](docs/compiler-architecture.md), [slice report](docs/slice-1-report.md),
+> **Status: second slice running.** The compiler goes end to end for a click counter
+> and for the locked door and its hinge (example 1): source to a component that
+> Manifold loads, reloads live on save with its state kept, keeps the old code on a
+> compile error, and reports a runtime fault at its source line; the door's settings,
+> components that need each other, units and host calls work in the game, and its
+> deliberate mistakes give their designed diagnostics
+> ([architecture](docs/compiler-architecture.md), slice reports
+> [1](docs/slice-1-report.md) and [2](docs/slice-2-report.md),
 > [conformance ladder](docs/ladder.md)). Most of the language is still ahead. The draft
 > recogniser (`crates/patina-syntax`) checks the full grammar against the design, and
 > `cargo run -p patina-corpus` writes the [gap report](docs/gap-report.md). [The host API page](docs/host-api.md) says how much of

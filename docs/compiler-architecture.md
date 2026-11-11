@@ -304,12 +304,31 @@ connects them: the Patina signature, and how its arguments become the host call'
 The end state is that bindings are Patina source, in a host prelude shipped with the
 host bundle, written in a small foreign-function form that names WIT functions and
 types directly. Rust's standard library over `libc` is the model. That keeps the compiler
-generic: it knows WIT and the canonical ABI, and the host prelude knows the host. The
-first slice keeps its one binding (`Player.tell`) and its one event (`use`) as a table in
-`patina-manifold`, because the foreign-function form needs records, variants and lists,
-which the slice leaves out. The table has the shape the prelude will have (a Patina
-signature, a target, an argument mapping), so moving it is a change of where it lives,
-not of what it says.
+generic: it knows WIT and the canonical ABI, and the host prelude knows the host.
+
+**As built (second slice).** The surface is Patina source now: the host prelude
+(`patina-manifold/prelude/manifold.pta`) declares the host's types, enums, events and
+functions as `host` items, each naming its target by the host description's own names:
+
+```text
+host type Item: asset(item)
+enum Axis { yaw, pitch, roll }
+host event use(user: Entity) = "Entity.interacted"
+host let Player.inventory: Inventory = "guest:inventory"
+host fn Inventory.has(item: Item) -> bool = "Inventory.count"
+host fn Entity.has_tag(tag: Tag) -> bool
+```
+
+The checker reads only the prelude (`patina_sema::prelude`): a `host type` says how its
+values are carried (an asset key, an entity, an entity and a name), and a signature's id
+is its place in the prelude. The backend resolves every target against the bundle when
+it starts (a target the bundle lacks is a backend error naming it) and keeps, per target,
+the argument mapping in Rust (`bindings::Lowering`), because the foreign-function form
+still needs records, variants and lists. A target written `guest:…` is made in the guest
+(a model's part is the entity and a name); a signature with no target checks, warns at
+the call, and fails the run that reaches it, so a prelude can describe what a host will
+have before it has it. The prelude ships with the backend for now; when the engine ships
+it in the host bundle, it moves there unchanged.
 
 ### The Manifold backend
 
@@ -317,24 +336,36 @@ not of what it says.
 the engine specs (host-api, "Compiling onto the host"):
 
 - **Components become parts.** `<mod>:<component>` holds the server-only vars and always
-  exists; each synced audience in use is a part `<mod>:<component>--<audience>`. Every
-  part is a `ComponentDeclWire` with its field schema, replication, default, and persist
-  row; `ScriptDecls.parts` names the logical component and its vars, so screens and
+  exists; each synced audience in use is a part `<mod>:<component>--<audience>`; the
+  settings (`let`) are a settings-only part `<mod>:<component>--settings`, with each
+  setting's metadata (its tooltip, the control its type picks, its unit), which the
+  inspector and `/entity set` edit and code only reads. Every part is a
+  `ComponentDeclWire` with its field schema, replication, default, and persist row;
+  `ScriptDecls.parts` names the logical component and its members, so screens and
   diagnostics never see a part key.
+- **A run reaches its entity's components through a frame table.** A component's code
+  takes a pointer to one `i32` per component of the mod: the address of that
+  component's state frame on the run's entity. The dispatch fills it for the component
+  and everything it `needs`, so `hinge.toggle()` is a direct call with the same table
+  and entity, and every frame it changed is written back when the run ends.
 - **Handlers become systems.** Each component's handlers for one channel are one server
   system, in the declarations, with the component access and domains the handlers need.
   The system takes its events, opens a nested run per event (`journal.begin`), loads the
   target's state, calls the handler, writes the state back, and commits. A failed event
   undoes only its own run.
-- **Events come from the host's channels.** Host events (block, world, request) are
-  declared on the system (`ScriptDecls.handlers`) and acknowledged per record. Entity
-  events (`use`, `touch`, `died`) come through `entity.subscribe-mask`: the engine does not
-  yet take declared entity-event handlers (script-host-access §1.1 designed them; as built,
-  `HandlerDecl.kinds` are host-event kinds only), so the backend holds one subscription
-  per mod, made once and remembered in a server-only runtime resource, and filters each
-  event by the components its handlers belong to. When the engine accepts entity kinds on
-  `HandlerDecl`, the backend declares them instead and the runtime resource goes; the
-  language and PIR do not change.
+- **Events come from the host's channels, to declared handlers.** The handler system is
+  declared in `ScriptDecls.handlers` with the kinds it handles: host events (block,
+  world, request) by the mask's low half, entity events (`use`, `touch`, `died`) by its
+  high half (script-host-access §1.1, as built). The engine fills the system's inbox, and
+  an entity event arrives as a `HostEvent::Entity` record holding the postcard
+  `EntityEvent`. Each record runs in its own nested run and is marked handled there: a
+  record whose run fails is dropped with a strike, and the records the failed call took
+  after it are delivered again. Nothing is subscribed at run time, so nothing has to be
+  remembered across a reload or a restart. (The first slice subscribed through a
+  runtime resource, which lost the events a failed call had taken; it is gone.)
+- **The most specific handler runs.** A component may handle `use` once for players
+  (`on use(player: Player)`) and once for anything (`on use(other)`); its dispatch gives
+  a player's use to the first and anything else's to the second [D21].
 - **Declarations are compiled, not computed at run time.** The backend builds the
   `ModDeclarations` value and encodes it with the schema-driven encoder at its envelope
   version; the `declarations` export returns the constant bytes.
@@ -535,3 +566,17 @@ The click counter, end to end. Its subset, by stage:
 Everything else in the language (floats, units, generics, traits, lists and maps,
 closures, `wait`, modules, the standard library, the optimiser, the language server) is
 left for later rungs. [The slice report](slice-1-report.md) records what was verified.
+
+## The second slice
+
+The locked door (`examples/scripts/01-door`). What it added, by stage:
+
+| Stage | The slice handles |
+|---|---|
+| Syntax | `needs`, `event`, `pub fn` and `fn` with parameters and results, `emit`, `if` as a value, asset literals, quantities, `enum` and `host` prelude items |
+| Checking | settings with constant defaults (literals, units, assets, enum cases, `entity.model.part(…)`); `needs` and calls into another component's `pub fn`; own functions; floats, angles and times, a bare `0` taking its unit; enum cases; the host prelude's types, fields and functions; asset literals against the mod's catalog; filtered and unfiltered handlers of one event; the designed messages of the door's five mistakes |
+| PIR | `f64` (and `f32` for host arguments), the frame table, calls between components, `if` values, int overflow faults |
+| Manifold | declared entity-event handlers, settings parts and their metadata, a dispatch per component, the inventory query, a part's turn (an entity op) and a sound at an entity |
+| Driver | the asset catalog from the mod's data and its `--with` mods |
+
+[The slice-2 report](slice-2-report.md) records what was verified.
