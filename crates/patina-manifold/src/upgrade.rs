@@ -1,0 +1,529 @@
+//! Upgrades on Manifold (O5; live state migration §4, as built: the script host's
+//! guest upgrade hooks). A component's `upgrade(old) { … }` becomes one function the
+//! engine calls once per saved copy from an older release, in `pure` mode, through
+//! the mod's `manifold:ecs/plugin-calls` export: a postcard `UpgradeCall` in (the
+//! component's part key, the versions, and the old record's fields by name as
+//! `ScalarWire`s), a postcard `UpgradeAnswer` out (`Set`: the vars the upgrade set,
+//! by name). The engine pre-fills the new record by its own rules (names, `was`
+//! names, safe widening, starting values), so an answer names only what the
+//! upgrade set. One function serves every part of the component: the call names
+//! the part, and the answer holds only that part's vars.
+//!
+//! While the body runs, a block of memory whose address is a global holds:
+//!
+//! | Offset | Value |
+//! |---|---|
+//! | 0 | the address of the "set" flags, one byte per var of the component |
+//! | 16 + 16·k | old field k: whether the old copy had it (`i32`), then its value at +8 |
+
+use patina_ir::build::{FnBuilder, i32c, i64c, l};
+use patina_ir::frame::{Stored, stored};
+use patina_ir::lower::{UPGRADE_MARK, ctx_offset, flat, upgrade_old};
+use patina_ir::{
+    BinOp, Callee, Export, Expr, Function, GlobalId, Inst, Local, MemTy, Module, Operand, UnOp,
+    ValTy, runtime,
+};
+use patina_sema::{ComponentSig, Ty};
+use patina_wasm::abi;
+
+use crate::codec::{VARINT_WRITE, read_varint, read_varint32};
+use crate::decls::{parts, type_id};
+use crate::glue::{Frame, Glue};
+
+const SKIP: &str = "patina.upgrade.skip";
+const SKIP_AFTER: &str = "patina.upgrade.skip_after";
+
+/// `ScalarWire`'s cases, as the host's payload numbers them.
+const W_U64: i32 = 0;
+const W_I64: i32 = 1;
+const W_F64: i32 = 2;
+const W_BOOL: i32 = 3;
+const W_STR: i32 = 4;
+const W_LIST: i32 = 5;
+const W_OPTION: i32 = 6;
+const W_RECORD: i32 = 7;
+
+/// A component with an `upgrade`, ready to link.
+pub struct Upgrade<'a> {
+    pub component: usize,
+    pub sig: &'a ComponentSig,
+}
+
+/// The id the engine calls a component's upgrade by: the function id of
+/// `<mod>::<Component>.upgrade` (`manifold_mod_types::calls::function_id`).
+pub fn function_id(mod_id: &str, component: &str) -> u64 {
+    type_id(&function_name(mod_id, component))
+}
+
+pub fn function_name(mod_id: &str, component: &str) -> String {
+    format!("{mod_id}::{component}.upgrade")
+}
+
+fn entry_name(component: &str) -> String {
+    format!("patina.upgrade.{component}")
+}
+
+/// What a value of type `ty` is in a `ScalarWire`, if an upgrade can read or set it.
+fn wire_of(ty: Ty) -> Option<i32> {
+    match ty {
+        Ty::Int => Some(W_I64),
+        Ty::Float | Ty::Time | Ty::Angle => Some(W_F64),
+        Ty::Bool => Some(W_BOOL),
+        Ty::Str | Ty::Text => Some(W_STR),
+        _ => None,
+    }
+}
+
+/// Zero `n` bytes at `p` (`n` a multiple of 8).
+fn zero(b: &mut FnBuilder, p: Local, n: u32) {
+    for k in 0..n.div_ceil(8) {
+        b.store(MemTy::I64, l(p), k * 8, i64c(0));
+    }
+}
+
+impl Glue<'_> {
+    /// Every function the mod's upgrades need, and the `plugin-calls` export that
+    /// reaches them.
+    pub fn upgrades(
+        &self,
+        m: &mut Module,
+        state: GlobalId,
+        frames: &[Frame<'_>],
+        ups: &[Upgrade<'_>],
+    ) -> Result<(), String> {
+        m.functions.push(mark(state));
+        m.functions.extend(skips());
+        for u in ups {
+            for f in self.old_getters(state, u) {
+                m.functions.push(f);
+            }
+            let f = self.upgrade_entry(m, state, frames, u)?;
+            m.functions.push(f);
+        }
+        self.calls_export(m, ups)
+    }
+
+    /// `patina.upgrade.old.<C>.<name>() -> (there, value…)`.
+    fn old_getters(&self, state: GlobalId, u: &Upgrade<'_>) -> Vec<Function> {
+        let olds = &u.sig.upgrade.as_ref().expect("an upgrade").old_fields;
+        let mut out = Vec::new();
+        for (k, (name, ty)) in olds.iter().enumerate() {
+            let mut results = vec![ValTy::I32];
+            results.extend(flat(*ty));
+            let mut b = FnBuilder::new(upgrade_old(&u.sig.name, name), vec![], results);
+            let s = b.set(ValTy::I32, Expr::Op(Operand::Global(state)));
+            let at = 16 + 16 * k as u32;
+            let there = b.load(MemTy::I32, l(s), at);
+            let vals: Vec<Operand> = match stored(*ty) {
+                Stored::I64 => vec![l(b.load(MemTy::I64, l(s), at + 8))],
+                Stored::F64 => vec![l(b.load(MemTy::F64, l(s), at + 8))],
+                Stored::I32 => vec![l(b.load(MemTy::I32, l(s), at + 8))],
+                Stored::Bytes => vec![
+                    l(b.load(MemTy::I32, l(s), at + 8)),
+                    l(b.load(MemTy::I32, l(s), at + 12)),
+                ],
+            };
+            let mut ret = vec![l(there)];
+            ret.extend(vals);
+            b.ret(ret);
+            out.push(b.finish());
+        }
+        out
+    }
+
+    /// `patina.upgrade.<C>(args, len) -> (answer, len)`: decode the `UpgradeCall`,
+    /// run the body over a frame of starting values, encode the `UpgradeAnswer`.
+    fn upgrade_entry(
+        &self,
+        m: &mut Module,
+        state: GlobalId,
+        frames: &[Frame<'_>],
+        u: &Upgrade<'_>,
+    ) -> Result<Function, String> {
+        let c = u.sig;
+        let up = c.upgrade.as_ref().expect("an upgrade");
+        let fr = &frames[u.component];
+        let mut b = FnBuilder::new(
+            entry_name(&c.name),
+            vec![ValTy::I32, ValTy::I32],
+            vec![ValTy::I32, ValTy::I32],
+        );
+        let (args, _len) = (b.param(0), b.param(1));
+        // The state block and the "set" flags.
+        let nold = up.old_fields.len() as u32;
+        let s = Self::alloc(&mut b, 16 + 16 * nold, 8);
+        zero(&mut b, s, 16 + 16 * nold);
+        let nvars = c.vars.len() as u32;
+        let marks = Self::alloc(&mut b, nvars.max(1).next_multiple_of(8), 8);
+        zero(&mut b, marks, nvars.max(1).next_multiple_of(8));
+        b.store(MemTy::I32, l(s), 0, l(marks));
+        b.emit(Inst::SetGlobal(state, l(s)));
+
+        // UpgradeCall { component, from_version, to_version, old: [(name, wire)] }
+        let p = b.set(ValTy::I32, Expr::Op(l(args)));
+        let clen = read_varint32(&mut b, p);
+        let cptr = b.set(ValTy::I32, Expr::Op(l(p)));
+        b.assign(p, Expr::Bin(BinOp::Add, ValTy::I32, l(p), l(clen)));
+        read_varint(&mut b, p);
+        read_varint(&mut b, p);
+        let n = read_varint32(&mut b, p);
+        let names: Vec<(patina_ir::DataId, i32)> = up
+            .old_fields
+            .iter()
+            .map(|(name, _)| (m.data(name.as_bytes().to_vec()), name.len() as i32))
+            .collect();
+        let i = b.set(ValTy::I32, Expr::Op(i32c(0)));
+        b.loop_(|b| {
+            let done = b.bin32(BinOp::GeS, l(i), l(n));
+            b.emit(Inst::BrIf(l(done), 1));
+            b.assign(i, Expr::Bin(BinOp::Add, ValTy::I32, l(i), i32c(1)));
+            let nlen = read_varint32(b, p);
+            let nptr = b.set(ValTy::I32, Expr::Op(l(p)));
+            b.assign(p, Expr::Bin(BinOp::Add, ValTy::I32, l(p), l(nlen)));
+            let tag = read_varint32(b, p);
+            let taken = b.set(ValTy::I32, Expr::Op(i32c(0)));
+            for (k, (_, ty)) in up.old_fields.iter().enumerate() {
+                let Some(want) = wire_of(*ty) else { continue };
+                let (d, dlen) = names[k];
+                let same = b.call_fn(
+                    runtime::STR_EQ,
+                    vec![l(nptr), l(nlen), Operand::Data(d), i32c(dlen)],
+                    &[ValTy::I32],
+                )[0];
+                let fits = if want == W_I64 {
+                    // An int may come as either integer case.
+                    let a = b.bin32(BinOp::Eq, l(tag), i32c(W_I64));
+                    let z = b.bin32(BinOp::Eq, l(tag), i32c(W_U64));
+                    b.bin32(BinOp::Or, l(a), l(z))
+                } else {
+                    b.bin32(BinOp::Eq, l(tag), i32c(want))
+                };
+                let both = b.bin32(BinOp::And, l(same), l(fits));
+                let at = 16 + 16 * k as u32;
+                b.if_(l(both), |b| {
+                    b.assign(taken, Expr::Op(i32c(1)));
+                    b.store(MemTy::I32, l(s), at, i32c(1));
+                    match want {
+                        W_I64 => {
+                            let v = read_varint(b, p);
+                            let signed = b.bin32(BinOp::Eq, l(tag), i32c(W_I64));
+                            let out = b.set(ValTy::I64, Expr::Op(l(v)));
+                            b.if_(l(signed), |b| {
+                                // zigzag: (v >> 1) ^ -(v & 1)
+                                let half = b.bin64(BinOp::ShrU, l(v), i64c(1));
+                                let low = b.bin64(BinOp::And, l(v), i64c(1));
+                                let neg = b.bin64(BinOp::Sub, i64c(0), l(low));
+                                b.assign(out, Expr::Bin(BinOp::Xor, ValTy::I64, l(half), l(neg)));
+                            });
+                            b.store(MemTy::I64, l(s), at + 8, l(out));
+                        }
+                        W_F64 => {
+                            let v = b.load(MemTy::F64, l(p), 0);
+                            b.store(MemTy::F64, l(s), at + 8, l(v));
+                            b.assign(p, Expr::Bin(BinOp::Add, ValTy::I32, l(p), i32c(8)));
+                        }
+                        W_BOOL => {
+                            let v = b.load(MemTy::U8, l(p), 0);
+                            b.store(MemTy::I32, l(s), at + 8, l(v));
+                            b.assign(p, Expr::Bin(BinOp::Add, ValTy::I32, l(p), i32c(1)));
+                        }
+                        _ => {
+                            let slen = read_varint32(b, p);
+                            b.store(MemTy::I32, l(s), at + 8, l(p));
+                            b.store(MemTy::I32, l(s), at + 12, l(slen));
+                            b.assign(p, Expr::Bin(BinOp::Add, ValTy::I32, l(p), l(slen)));
+                        }
+                    }
+                });
+            }
+            let skip = b.un(UnOp::Eqz, ValTy::I32, l(taken));
+            b.if_(l(skip), |b| {
+                let r = b.call_fn(SKIP_AFTER, vec![l(tag), l(p)], &[ValTy::I32])[0];
+                b.assign(p, Expr::Op(l(r)));
+            });
+            b.emit(Inst::Br(0));
+        });
+
+        // A frame of starting values (settings read their defaults: an upgrade has
+        // no world), then the body.
+        let ncomp = frames.len() as u32;
+        let ctx = Self::alloc(&mut b, (ncomp * 4).max(4), 4);
+        for k in 0..frames.len() {
+            b.store(MemTy::I32, l(ctx), ctx_offset(k as u16), i32c(0));
+        }
+        let frame = Self::alloc(&mut b, fr.layout.size.max(8), 8);
+        for (i, var) in c.vars.iter().enumerate() {
+            Self::store_const(&mut b, m, frame, fr.layout.var(i).offset, var.ty, &var.init);
+        }
+        for (i, st) in c.settings.iter().enumerate() {
+            Self::store_const(
+                &mut b,
+                m,
+                frame,
+                fr.layout.setting(i).offset,
+                st.ty,
+                &st.init,
+            );
+        }
+        b.store(MemTy::I32, l(ctx), ctx_offset(u.component as u16), l(frame));
+        b.call_fn(
+            &format!("{}.upgrade", c.name),
+            vec![l(ctx), i64c(0), i64c(0)],
+            &[],
+        );
+
+        // UpgradeAnswer::Set([(name, wire)]): the vars of the part the call names
+        // that the upgrade set.
+        let mut room: u32 = 16;
+        for v in &c.vars {
+            room += v.name.len() as u32 + 24;
+        }
+        let extra = b.set(ValTy::I32, Expr::Op(i32c(room as i32)));
+        for (i, v) in c.vars.iter().enumerate() {
+            if wire_of(v.ty) == Some(W_STR) {
+                let sl = b.load(MemTy::I32, l(frame), fr.layout.var(i).offset + 4);
+                b.assign(extra, Expr::Bin(BinOp::Add, ValTy::I32, l(extra), l(sl)));
+            }
+        }
+        let buf = b.call_fn(runtime::ALLOC, vec![l(extra), i32c(1)], &[ValTy::I32])[0];
+        let q = b.set(ValTy::I32, Expr::Op(l(buf)));
+        let w = |b: &mut FnBuilder, v: Operand| {
+            let next = b.call_fn(VARINT_WRITE, vec![l(q), v], &[ValTy::I32])[0];
+            b.assign(q, Expr::Op(l(next)));
+        };
+        w(&mut b, i64c(0));
+        // The count goes in one byte: a component has fewer than 128 vars.
+        let count_at = b.set(ValTy::I32, Expr::Op(l(q)));
+        b.store(MemTy::U8, l(q), 0, i32c(0));
+        b.assign(q, Expr::Bin(BinOp::Add, ValTy::I32, l(q), i32c(1)));
+        let count = b.set(ValTy::I32, Expr::Op(i32c(0)));
+        for part in parts(c)
+            .iter()
+            .filter(|p| !p.settings && !p.vars.is_empty())
+        {
+            let key = part.key(self.mod_id);
+            let kd = m.data(key.as_bytes().to_vec());
+            let is = b.call_fn(
+                runtime::STR_EQ,
+                vec![l(cptr), l(clen), Operand::Data(kd), i32c(key.len() as i32)],
+                &[ValTy::I32],
+            )[0];
+            b.if_(l(is), |b| {
+                for &vi in &part.vars {
+                    let v = &c.vars[vi];
+                    let Some(wire) = wire_of(v.ty) else { continue };
+                    let set = b.load(MemTy::U8, l(marks), vi as u32);
+                    let nd = m.data(v.name.as_bytes().to_vec());
+                    let off = fr.layout.var(vi).offset;
+                    b.if_(l(set), |b| {
+                        b.assign(count, Expr::Bin(BinOp::Add, ValTy::I32, l(count), i32c(1)));
+                        w(b, i64c(v.name.len() as i64));
+                        b.emit(Inst::Copy {
+                            dst: l(q),
+                            src: Operand::Data(nd),
+                            len: i32c(v.name.len() as i32),
+                        });
+                        b.assign(
+                            q,
+                            Expr::Bin(BinOp::Add, ValTy::I32, l(q), i32c(v.name.len() as i32)),
+                        );
+                        w(b, i64c(i64::from(wire)));
+                        match wire {
+                            W_I64 => {
+                                let x = b.load(MemTy::I64, l(frame), off);
+                                let dbl = b.bin64(BinOp::Shl, l(x), i64c(1));
+                                let sign = b.bin64(BinOp::ShrS, l(x), i64c(63));
+                                let zz = b.bin64(BinOp::Xor, l(dbl), l(sign));
+                                w(b, l(zz));
+                            }
+                            W_F64 => {
+                                let x = b.load(MemTy::F64, l(frame), off);
+                                b.store(MemTy::F64, l(q), 0, l(x));
+                                b.assign(q, Expr::Bin(BinOp::Add, ValTy::I32, l(q), i32c(8)));
+                            }
+                            W_BOOL => {
+                                let x = b.load(MemTy::I32, l(frame), off);
+                                let nz = b.bin32(BinOp::Ne, l(x), i32c(0));
+                                b.store(MemTy::U8, l(q), 0, l(nz));
+                                b.assign(q, Expr::Bin(BinOp::Add, ValTy::I32, l(q), i32c(1)));
+                            }
+                            _ => {
+                                let sp = b.load(MemTy::I32, l(frame), off);
+                                let sl = b.load(MemTy::I32, l(frame), off + 4);
+                                let sl64 = b.un(UnOp::ExtendU, ValTy::I32, l(sl));
+                                w(b, l(sl64));
+                                b.emit(Inst::Copy {
+                                    dst: l(q),
+                                    src: l(sp),
+                                    len: l(sl),
+                                });
+                                b.assign(q, Expr::Bin(BinOp::Add, ValTy::I32, l(q), l(sl)));
+                            }
+                        }
+                    });
+                }
+            });
+        }
+        b.store(MemTy::U8, l(count_at), 0, l(count));
+        let total = b.bin32(BinOp::Sub, l(q), l(buf));
+        b.ret(vec![l(buf), l(total)]);
+        Ok(b.finish())
+    }
+
+    /// `manifold:ecs/plugin-calls#call`: the engine's call of a declared function;
+    /// here, only upgrades.
+    fn calls_export(&self, m: &mut Module, ups: &[Upgrade<'_>]) -> Result<(), String> {
+        let v = &self.resolved.version;
+        let iface = format!("manifold:ecs/plugin-calls@{v}");
+        let sig = abi::export_sig(self.types.resolve, &iface, "call")?;
+        if sig.params.len() != 10 {
+            return Err(format!(
+                "plugin-calls.call takes {} flat parameters here, not the 10 this compiler knows",
+                sig.params.len()
+            ));
+        }
+        let mut b = FnBuilder::new(
+            "patina.export.call",
+            sig.params.clone(),
+            sig.results.clone(),
+        );
+        let (handle, function, args, len) = (b.param(0), b.param(7), b.param(8), b.param(9));
+        let out = b.set(ValTy::I32, Expr::Op(i32c(0)));
+        let out_len = b.set(ValTy::I32, Expr::Op(i32c(0)));
+        let found = b.set(ValTy::I32, Expr::Op(i32c(0)));
+        for u in ups {
+            let id = function_id(self.mod_id, &u.sig.name) as i64;
+            let is = b.bin64(BinOp::Eq, l(function), i64c(id));
+            b.if_(l(is), |b| {
+                let r = b.call_fn(
+                    &entry_name(&u.sig.name),
+                    vec![l(args), l(len)],
+                    &[ValTy::I32, ValTy::I32],
+                );
+                b.assign(out, Expr::Op(l(r[0])));
+                b.assign(out_len, Expr::Op(l(r[1])));
+                b.assign(found, Expr::Op(i32c(1)));
+            });
+        }
+        // The bundle is lent for the call: give the borrow back before returning.
+        let bundle_if = format!("manifold:ecs/resource-bundle@{v}");
+        let drop = patina_ir::Import {
+            module: bundle_if,
+            name: "[resource-drop]resource-bundle-handle".into(),
+            params: vec![ValTy::I32],
+            results: vec![],
+        };
+        m.import(drop.clone());
+        b.emit(Inst::Call {
+            callee: Callee::Import {
+                module: drop.module,
+                name: drop.name,
+            },
+            args: vec![l(handle)],
+            results: vec![],
+        });
+        // reply: returned(list<u8>) | failed(list<u8>), an unknown function failing.
+        let rp = Self::alloc(&mut b, 16, 4);
+        let failed = b.un(UnOp::Eqz, ValTy::I32, l(found));
+        b.store(MemTy::U8, l(rp), 0, l(failed));
+        b.store(MemTy::I32, l(rp), 4, l(out));
+        b.store(MemTy::I32, l(rp), 8, l(out_len));
+        b.ret(vec![l(rp)]);
+        let name = sig.module.clone();
+        let f = b.finish();
+        m.exports.push(Export {
+            name: name.clone(),
+            func: f.name.clone(),
+        });
+        m.exports.push(Export {
+            name: format!("cabi_post_{name}"),
+            func: crate::glue::POST.into(),
+        });
+        m.functions.push(f);
+        Ok(())
+    }
+}
+
+/// `patina.upgrade.mark(var)`: the upgrade set component var `var`.
+fn mark(state: GlobalId) -> Function {
+    let mut b = FnBuilder::new(UPGRADE_MARK, vec![ValTy::I32], vec![]);
+    let s = b.set(ValTy::I32, Expr::Op(Operand::Global(state)));
+    let marks = b.load(MemTy::I32, l(s), 0);
+    let at = b.bin32(BinOp::Add, l(marks), l(b.param(0)));
+    b.store(MemTy::U8, l(at), 0, i32c(1));
+    b.ret(vec![]);
+    b.finish()
+}
+
+/// `skip(p) -> p` and `skip_after(tag, p) -> p`: past one `ScalarWire`.
+fn skips() -> Vec<Function> {
+    let mut b = FnBuilder::new(SKIP, vec![ValTy::I32], vec![ValTy::I32]);
+    let p = b.set(ValTy::I32, Expr::Op(l(b.param(0))));
+    let tag = read_varint32(&mut b, p);
+    let r = b.call_fn(SKIP_AFTER, vec![l(tag), l(p)], &[ValTy::I32])[0];
+    b.ret(vec![l(r)]);
+    let skip = b.finish();
+
+    let mut b = FnBuilder::new(SKIP_AFTER, vec![ValTy::I32, ValTy::I32], vec![ValTy::I32]);
+    let tag = b.param(0);
+    let p = b.set(ValTy::I32, Expr::Op(l(b.param(1))));
+    let is = |b: &mut FnBuilder, t: i32| b.bin32(BinOp::Eq, l(tag), i32c(t));
+    let int = {
+        let a = is(&mut b, W_U64);
+        let c = is(&mut b, W_I64);
+        b.bin32(BinOp::Or, l(a), l(c))
+    };
+    b.if_(l(int), |b| {
+        read_varint(b, p);
+    });
+    let f = is(&mut b, W_F64);
+    b.if_(l(f), |b| {
+        b.assign(p, Expr::Bin(BinOp::Add, ValTy::I32, l(p), i32c(8)))
+    });
+    let bo = is(&mut b, W_BOOL);
+    b.if_(l(bo), |b| {
+        b.assign(p, Expr::Bin(BinOp::Add, ValTy::I32, l(p), i32c(1)))
+    });
+    let st = is(&mut b, W_STR);
+    b.if_(l(st), |b| {
+        let n = read_varint32(b, p);
+        b.assign(p, Expr::Bin(BinOp::Add, ValTy::I32, l(p), l(n)));
+    });
+    let list = is(&mut b, W_LIST);
+    b.if_(l(list), |b| {
+        let n = read_varint32(b, p);
+        b.loop_(|b| {
+            let done = b.bin32(BinOp::LeS, l(n), i32c(0));
+            b.emit(Inst::BrIf(l(done), 1));
+            b.assign(n, Expr::Bin(BinOp::Sub, ValTy::I32, l(n), i32c(1)));
+            let r = b.call_fn(SKIP, vec![l(p)], &[ValTy::I32])[0];
+            b.assign(p, Expr::Op(l(r)));
+            b.emit(Inst::Br(0));
+        });
+    });
+    let opt = is(&mut b, W_OPTION);
+    b.if_(l(opt), |b| {
+        let some = b.load(MemTy::U8, l(p), 0);
+        b.assign(p, Expr::Bin(BinOp::Add, ValTy::I32, l(p), i32c(1)));
+        b.if_(l(some), |b| {
+            let r = b.call_fn(SKIP, vec![l(p)], &[ValTy::I32])[0];
+            b.assign(p, Expr::Op(l(r)));
+        });
+    });
+    let rec = is(&mut b, W_RECORD);
+    b.if_(l(rec), |b| {
+        let n = read_varint32(b, p);
+        b.loop_(|b| {
+            let done = b.bin32(BinOp::LeS, l(n), i32c(0));
+            b.emit(Inst::BrIf(l(done), 1));
+            b.assign(n, Expr::Bin(BinOp::Sub, ValTy::I32, l(n), i32c(1)));
+            let k = read_varint32(b, p);
+            b.assign(p, Expr::Bin(BinOp::Add, ValTy::I32, l(p), l(k)));
+            let r = b.call_fn(SKIP, vec![l(p)], &[ValTy::I32])[0];
+            b.assign(p, Expr::Op(l(r)));
+            b.emit(Inst::Br(0));
+        });
+    });
+    b.ret(vec![l(p)]);
+    vec![skip, b.finish()]
+}

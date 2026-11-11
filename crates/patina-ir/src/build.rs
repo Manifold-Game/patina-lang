@@ -80,7 +80,7 @@ impl FnBuilder {
         let out = match op {
             UnOp::Eqz | UnOp::Wrap | UnOp::F64ToF32Bits => ValTy::I32,
             UnOp::ExtendU | UnOp::ExtendS | UnOp::F64ToI64 => ValTy::I64,
-            UnOp::FNeg | UnOp::I64ToF64 => ValTy::F64,
+            UnOp::FNeg | UnOp::FFloor | UnOp::FCeil | UnOp::I64ToF64 => ValTy::F64,
         };
         self.set(out, Expr::Un(op, ty, a))
     }

@@ -97,6 +97,11 @@ host event player_joined(player: Player) = "World.player_joined"
 // A player left the world: they left the game, went to another world, or died.
 host event player_left(player: Player) = "World.player_left"
 
+// The component's code came back without one of its paused calls: a reload or a
+// release changed where the call waited (or the fields it ran over), so the call
+// could not carry on and was dropped. Restart what it was doing [M4].
+host event load() = "guest:tasks.lost"
+
 // Stop a task: it ends at the wait it is paused at, and its `defer`s run [M3, H5].
 host fn Task.cancel() = "guest:task.cancel"
 

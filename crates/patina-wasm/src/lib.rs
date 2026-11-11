@@ -250,6 +250,8 @@ impl Emit<'_> {
                     (UnOp::ExtendU, _) => I::I64ExtendI32U,
                     (UnOp::ExtendS, _) => I::I64ExtendI32S,
                     (UnOp::FNeg, _) => I::F64Neg,
+                    (UnOp::FFloor, _) => I::F64Floor,
+                    (UnOp::FCeil, _) => I::F64Ceil,
                     (UnOp::I64ToF64, _) => I::F64ConvertI64S,
                     (UnOp::F64ToI64, _) => I::I64TruncSatF64S,
                     (UnOp::F64ToF32Bits, _) => unreachable!("handled above"),

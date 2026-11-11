@@ -237,6 +237,16 @@ impl ShapeLedger {
         out
     }
 
+    /// Every part the ledger knows.
+    pub fn parts(&self) -> Vec<String> {
+        self.rows.keys().cloned().collect()
+    }
+
+    /// Every version of `part` with its shape, oldest first.
+    pub fn rows(&self, part: &str) -> Vec<(u16, String)> {
+        self.rows.get(part).cloned().unwrap_or_default()
+    }
+
     /// The persist version of `part` with `shape`, recording a new one if the shape
     /// changed.
     pub fn version(&mut self, part: &str, shape: &str) -> u16 {

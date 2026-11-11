@@ -117,7 +117,10 @@ impl Cx<'_> {
                     crate::UnOp::ExtendU | crate::UnOp::ExtendS | crate::UnOp::F64ToI64 => {
                         ValTy::I64
                     }
-                    crate::UnOp::FNeg | crate::UnOp::I64ToF64 => ValTy::F64,
+                    crate::UnOp::FNeg
+                    | crate::UnOp::FFloor
+                    | crate::UnOp::FCeil
+                    | crate::UnOp::I64ToF64 => ValTy::F64,
                 }
             }
             Expr::Load { ty, addr, .. } => {

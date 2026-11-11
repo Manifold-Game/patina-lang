@@ -306,6 +306,10 @@ pub struct DeclInput<'a> {
     pub task_system: Option<&'a str>,
     /// Where the mod's code waits [M4].
     pub wait_sites: &'a [patina_ir::lower::WaitSite],
+    /// Each part with an upgrade, and the function that upgrades it [O5].
+    pub upgrades: &'a [(String, u64)],
+    /// The functions the engine may call (`CallDecls.functions`): its upgrades.
+    pub functions: &'a [(u64, String)],
 }
 
 /// The data files declaring the mod's amount types (`data/amount_kinds/coins.ron`
@@ -420,7 +424,30 @@ pub fn encode(bundle: &HostBundle, input: &DeclInput<'_>) -> Result<Vec<u8>, Str
                             "version",
                             Value::Uint(u64::from((input.persist)(&p.local_id))),
                         ),
-                        ("upgrade", Value::Bool(false)),
+                        // A var's old names, newest first (`was`) [O5].
+                        (
+                            "was",
+                            Value::list(
+                                p.vars
+                                    .iter()
+                                    .filter(|_| !p.settings)
+                                    .map(|&i| &c.vars[i])
+                                    .filter(|v| !v.was.is_empty())
+                                    .map(|v| {
+                                        Value::record([
+                                            ("path", Value::str(v.name.clone())),
+                                            (
+                                                "names",
+                                                Value::list(
+                                                    v.was.iter().map(|w| Value::str(w.clone())),
+                                                ),
+                                            ),
+                                        ])
+                                    }),
+                            ),
+                        ),
+                        ("variants_were", Value::List(vec![])),
+                        ("upgrade", Value::Bool(c.upgrade.is_some() && !p.settings)),
                     ])),
                 ),
             ]));
@@ -548,7 +575,34 @@ pub fn encode(bundle: &HostBundle, input: &DeclInput<'_>) -> Result<Vec<u8>, Str
                 ("handlers", Value::List(handlers)),
                 ("parts", Value::List(part_decls)),
                 ("field_roles", Value::List(roles)),
+                (
+                    "upgrades",
+                    Value::list(input.upgrades.iter().map(|(part, f)| {
+                        Value::record([
+                            ("component", Value::str(part.clone())),
+                            ("function", Value::Uint(*f)),
+                        ])
+                    })),
+                ),
             ])),
+        ),
+        (
+            "calls",
+            if input.functions.is_empty() {
+                Value::Option(None)
+            } else {
+                Value::some(Value::record([(
+                    "functions",
+                    Value::list(input.functions.iter().map(|(id, name)| {
+                        Value::record([
+                            ("id", Value::Uint(*id)),
+                            ("name", Value::str(name.clone())),
+                            ("signature", Value::Uint(0)),
+                            ("predicted", Value::Bool(false)),
+                        ])
+                    })),
+                )]))
+            },
         ),
     ]);
     patina_host::value::encode(&bundle.schemas, &def.shape, &value)

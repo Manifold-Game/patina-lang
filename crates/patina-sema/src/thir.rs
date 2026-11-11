@@ -213,8 +213,29 @@ pub enum ExprKind {
         otherwise: Vec<Stmt>,
         else_value: Box<Expr>,
     },
+    /// `old.time_left` in an `upgrade`: the older copy's value of a var, which may
+    /// be missing (its type is `T?`). Only as the value of an `if let` [O5].
+    OldField(String),
+    /// `old.time_left ?? 0s` in an `upgrade` [O5].
+    OldOr {
+        name: String,
+        default: Box<Expr>,
+    },
+    /// `round(x)`, `floor(x)`, `ceil(x)`: a float made a whole number [B8].
+    ToInt(RoundMode, Box<Expr>),
     /// Already reported.
     Error,
+}
+
+/// How `round`, `floor` and `ceil` make a whole number [B8].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum RoundMode {
+    /// To the nearest, halves away from zero.
+    Nearest,
+    /// Down, towards minus infinity.
+    Floor,
+    /// Up, towards plus infinity.
+    Ceil,
 }
 
 /// A piece of interpolated text.
@@ -391,6 +412,9 @@ pub enum BodyKind {
     Handler,
     /// A function: called.
     Fn,
+    /// A component's `upgrade(old)`: run once per saved copy from an older
+    /// release, with no world [O5].
+    Upgrade,
 }
 
 /// A checked handler or function body.
@@ -472,7 +496,8 @@ fn map_expr(e: &mut Expr, f: &dyn Fn(TextRange) -> TextRange) {
             map_expr(count, f);
             map_expr(reason, f);
         }
-        ExprKind::Try(x) => map_expr(x, f),
+        ExprKind::Try(x) | ExprKind::ToInt(_, x) => map_expr(x, f),
+        ExprKind::OldOr { default, .. } => map_expr(default, f),
         ExprKind::OrElse { value, default } => {
             map_expr(value, f);
             map_expr(default, f);

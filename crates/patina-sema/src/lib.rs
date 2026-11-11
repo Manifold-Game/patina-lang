@@ -13,8 +13,8 @@ pub use check::{BodySyntax, CheckCx, Checked, check_body, check_handler};
 pub use diag::{Diagnostic, Edit, Fix, Severity};
 pub use items::{
     Assets, Audience, ComponentSig, Const, FileItems, FnSig, HandlerSig, ItemCx, SettingSig,
-    VarSig, file_items,
+    UpgradeSig, VarSig, file_items,
 };
 pub use prelude::HostPrelude;
 pub use thir::TypedBody;
-pub use ty::{HostTy, Repr, Ty};
+pub use ty::{HostTy, Names, Repr, Ty};

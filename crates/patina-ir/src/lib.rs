@@ -106,6 +106,10 @@ pub enum UnOp {
     ExtendS,
     /// `-x` of an `f64`.
     FNeg,
+    /// An `f64` rounded down, to an `f64`.
+    FFloor,
+    /// An `f64` rounded up, to an `f64`.
+    FCeil,
     /// A signed `i64` to the nearest `f64`.
     I64ToF64,
     /// An `f64` to an `i64`, toward zero, saturating (NaN is 0).

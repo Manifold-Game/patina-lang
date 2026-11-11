@@ -44,6 +44,11 @@ pub enum SyntaxKind {
     VarMember,
     /// `sync`, `sync(owner)`.
     SyncModifier,
+    /// `was items_on_belt, load`: a var's old names, newest first [O5].
+    WasClause,
+    /// `upgrade(old) { … }`: how a saved component from an older release becomes
+    /// this one [O5].
+    UpgradeMember,
     /// `let name = …` in a component: a setting.
     SettingMember,
     Handler,

@@ -29,7 +29,9 @@ use patina_sema::{
 };
 use patina_syntax::{LineIndex, Parse, ast, parse_file};
 
+pub mod reload;
 mod sha;
+pub use reload::ReloadShape;
 pub use sha::sha256;
 
 fn hash<T: Hash + ?Sized>(t: &T) -> u64 {
@@ -78,7 +80,25 @@ fn signature_shape(c: &ComponentSig) -> u64 {
             )
         })
         .collect();
-    hash(&(&c.name, vars, settings, needs, events, fns, handlers))
+    // What an upgrade reads from older copies comes from the shape ledger.
+    let olds = c.upgrade.as_ref().map(|u| (&u.old, &u.old_fields));
+    hash(&(&c.name, vars, settings, needs, events, fns, handlers, olds))
+}
+
+/// A type as the shape ledger spells it (`int`, `time`), for what an upgrade can
+/// read: the plain types a saved copy carries.
+fn ledger_type(name: &str) -> Option<patina_sema::Ty> {
+    use patina_sema::Ty;
+    Some(match name {
+        "int" => Ty::Int,
+        "float" => Ty::Float,
+        "bool" => Ty::Bool,
+        "time" => Ty::Time,
+        "angle" => Ty::Angle,
+        "string" => Ty::Str,
+        "text" => Ty::Text,
+        _ => return None,
+    })
 }
 
 /// How much a build recomputed: what the early cutoff saved.
@@ -128,6 +148,8 @@ pub struct Db {
     items: HashMap<u64, Arc<FileItems>>,
     checks: HashMap<u64, Arc<CheckedBody>>,
     lowers: HashMap<u64, Arc<Lowered>>,
+    /// The shape of the last build that linked: what a watched game runs.
+    last: Option<ReloadShape>,
 }
 
 impl Db {
@@ -143,7 +165,15 @@ impl Db {
             items: HashMap::new(),
             checks: HashMap::new(),
             lowers: HashMap::new(),
+            last: None,
         }
+    }
+
+    /// What the game runs, for the next build's reload check: the shape of the last
+    /// build that linked (`patina watch` and the studio keep it), else what the
+    /// ledger last recorded.
+    pub fn set_running(&mut self, shape: Option<ReloadShape>) {
+        self.last = shape;
     }
 
     pub fn set_file(&mut self, path: &str, text: String) {
@@ -223,6 +253,7 @@ impl Db {
 
     /// Check and build the mod `mod_id`. `ledger` holds the persist versions so far.
     pub fn build(&mut self, mod_id: &str, ledger: &ShapeLedger) -> Build {
+        let ledger_before = ledger;
         let mut stats = Stats::default();
         let mut diagnostics = Vec::new();
         let paths: Vec<String> = self.files.keys().cloned().collect();
@@ -231,6 +262,7 @@ impl Db {
         // Every file's amount types first: each file's items see every amount.
         let mut amounts: Vec<String> = Vec::new();
         let mut parses = Vec::new();
+        let mut amount_ranges: Vec<(String, patina_syntax::TextRange, String)> = Vec::new();
         // The mod's enums join the prelude's: every file sees them.
         let mut prelude = self.prelude.clone();
         for path in &paths {
@@ -249,6 +281,9 @@ impl Db {
             }
             let items = self.file_items(path, &text, &parse, &amounts, &prelude);
             diagnostics.extend(items.diagnostics.iter().cloned().map(|d| d.in_file(path)));
+            for a in &items.amounts {
+                amount_ranges.push((a.name.clone(), a.name_range, path.clone()));
+            }
             for c in &items.components {
                 if let Some(first) = components.iter().find(|x| x.name == c.name) {
                     diagnostics.push(
@@ -271,6 +306,64 @@ impl Db {
         // the mod's signatures changed.
         // Which functions wait: theirs and their callers' [M3].
         patina_sema::items::mark_waits(&mut components);
+
+        // Persist versions: each part's saved shape (O5), its types by name. An
+        // upgrade reads what earlier versions saved, typed by the newest of them that
+        // had each var.
+        let mut ledger = ledger.clone();
+        let mut versions = BTreeMap::new();
+        let mut olds: Vec<Vec<(String, patina_sema::Ty)>> = Vec::new();
+        {
+            let names = CheckCx {
+                components: &components,
+                prelude: &prelude,
+                assets: &self.assets,
+                amounts: &amounts,
+            };
+            for c in &components {
+                let mut fields: Vec<(String, patina_sema::Ty)> = Vec::new();
+                for part in patina_manifold::decls::parts(c) {
+                    let shape: Vec<String> = part
+                        .vars
+                        .iter()
+                        .map(|&i| {
+                            let (name, ty, _) = part.member(c, i);
+                            format!("{name}:{}", ty.name(&names))
+                        })
+                        .collect();
+                    let v = ledger.version(&part.local_id, &shape.join(","));
+                    versions.insert(part.local_id.clone(), v);
+                    if part.settings {
+                        continue;
+                    }
+                    for (_, old) in ledger
+                        .rows(&part.local_id)
+                        .iter()
+                        .rev()
+                        .filter(|(pv, _)| *pv < v)
+                    {
+                        for field in old.split(',').filter(|f| !f.is_empty()) {
+                            let Some((n, t)) = field.split_once(':') else {
+                                continue;
+                            };
+                            if fields.iter().any(|(f, _)| f == n) {
+                                continue;
+                            }
+                            if let Some(t) = ledger_type(t) {
+                                fields.push((n.to_string(), t));
+                            }
+                        }
+                    }
+                }
+                fields.sort_by(|a, b| a.0.cmp(&b.0));
+                olds.push(fields);
+            }
+        }
+        for (c, fields) in components.iter_mut().zip(olds) {
+            if let Some(u) = &mut c.upgrade {
+                u.old_fields = fields;
+            }
+        }
         let enum_shape: Vec<(&String, &Vec<String>)> =
             prelude.enums.iter().map(|e| (&e.name, &e.cases)).collect();
         let mod_shape = hash(&(
@@ -313,6 +406,16 @@ impl Db {
                         f.qualified.clone(),
                     ));
                 }
+            }
+            if let Some(u) = &comp.upgrade
+                && let Some(ast::Member::Upgrade(us)) = members.get(u.member_index).copied()
+            {
+                todo.push((
+                    BodyRef::Upgrade,
+                    BodySyntax::Upgrade(us),
+                    us.range(),
+                    format!("{}.upgrade", comp.name),
+                ));
             }
             for (which, syntax, range, qualified) in todo {
                 let start = range.start;
@@ -390,7 +493,6 @@ impl Db {
             diagnostics.extend(screens::check(path, text, mod_id, &components));
         }
 
-        let mut ledger = ledger.clone();
         if diagnostics.iter().any(Diagnostic::is_error) {
             return Build {
                 diagnostics,
@@ -449,28 +551,6 @@ impl Db {
             lowered.push((*ci, *which, l));
         }
 
-        // Persist versions: each part's saved shape (O5), its types by name.
-        let names = CheckCx {
-            components: &components,
-            prelude: &prelude,
-            assets: &self.assets,
-            amounts: &amounts,
-        };
-        let mut versions = BTreeMap::new();
-        for c in &components {
-            for part in patina_manifold::decls::parts(c) {
-                let shape: Vec<String> = part
-                    .vars
-                    .iter()
-                    .map(|&i| {
-                        let (name, ty, _) = part.member(c, i);
-                        format!("{name}:{}", ty.name(&names))
-                    })
-                    .collect();
-                let v = ledger.version(&part.local_id, &shape.join(","));
-                versions.insert(part.local_id.clone(), v);
-            }
-        }
         let persist = |part: &str| versions.get(part).copied().unwrap_or(1);
         let input = LinkInput {
             mod_id,
@@ -486,12 +566,33 @@ impl Db {
             prelude: &prelude,
         };
         match self.backend.link(&input) {
-            Ok(linked) => Build {
-                diagnostics,
-                linked: Some(linked),
-                stats,
-                ledger,
-            },
+            Ok(linked) => {
+                // What the save does to the running game [O5].
+                let names = CheckCx {
+                    components: &components,
+                    prelude: &prelude,
+                    assets: &self.assets,
+                    amounts: &amounts,
+                };
+                let after = ReloadShape::of(&components, &names, &self.uses, &amounts);
+                let before = self
+                    .last
+                    .clone()
+                    .unwrap_or_else(|| ReloadShape::from_ledger(ledger_before));
+                let mut warnings =
+                    reload::check(&before, &after, &components, &names, &amount_ranges);
+                warnings.sort_by(|a, b| {
+                    (a.file.as_str(), a.range.start).cmp(&(b.file.as_str(), b.range.start))
+                });
+                diagnostics.extend(warnings);
+                self.last = Some(after);
+                Build {
+                    diagnostics,
+                    linked: Some(linked),
+                    stats,
+                    ledger,
+                }
+            }
             Err(e) => {
                 diagnostics.push(Diagnostic::error(
                     "P0990",

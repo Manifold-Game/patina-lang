@@ -109,6 +109,9 @@ pub struct Resolved {
     /// The world events the prelude names (`player_joined`): each binding's
     /// `HostEvent` variant index and kind bit.
     pub world_events: BTreeMap<BindingId, (u32, u32)>,
+    /// The prelude's `load` event: a component's paused call was lost
+    /// (`tasks.take-lost`) [M4].
+    pub load_event: Option<BindingId>,
 }
 
 fn split_function(function: &str, version: &str) -> Result<(String, String), String> {
@@ -321,6 +324,11 @@ pub fn resolve(bundle: &HostBundle, prelude: &HostPrelude) -> Result<Resolved, S
         script_event,
         asset_registries: d.assets.clone(),
         world_events,
+        load_event: prelude
+            .events
+            .iter()
+            .find(|e| e.target.as_deref() == Some("guest:tasks.lost"))
+            .map(|e| e.id),
         interacted_bit: interacted.bit,
         interacted_variant: variant.index,
         entity_record_variant,

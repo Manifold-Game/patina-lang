@@ -16,6 +16,7 @@ pub mod glue_ext;
 pub mod package;
 pub mod screens;
 pub mod tasks;
+pub mod upgrade;
 
 use patina_host::HostBundle;
 use patina_ir::lower::Lowered;
@@ -35,6 +36,9 @@ pub struct Backend {
     pub bundle: HostBundle,
     pub resolve: Resolve,
     pub world: WorldId,
+    /// The world of a mod the engine calls functions of (its upgrades): the guest
+    /// world and `plugin-calls`.
+    pub world_calls: WorldId,
     pub prelude: HostPrelude,
     pub resolved: Resolved,
 }
@@ -43,7 +47,7 @@ pub struct Backend {
 /// exports the engine calls.
 fn guest_world(version: &str) -> String {
     format!(
-        "package patina:guest;\n\nworld guest {{\n    include manifold:worlds/imports@{version};\n    export manifold:core/plugin-lifecycle@{version};\n    export manifold:ecs/plugin-systems@{version};\n}}\n"
+        "package patina:guest;\n\nworld guest {{\n    include manifold:worlds/imports@{version};\n    export manifold:core/plugin-lifecycle@{version};\n    export manifold:ecs/plugin-systems@{version};\n}}\n\nworld guest-calls {{\n    include guest;\n    export manifold:ecs/plugin-calls@{version};\n}}\n"
     )
 }
 
@@ -52,6 +56,8 @@ fn guest_world(version: &str) -> String {
 pub enum BodyRef {
     Handler(usize),
     Fn(usize),
+    /// The component's `upgrade(old)` [O5].
+    Upgrade,
 }
 
 /// What a module is linked from.
@@ -189,10 +195,14 @@ impl Backend {
         let world = resolve
             .select_world(&[pkg], Some("guest"))
             .map_err(|e| format!("the guest world: {e:#}"))?;
+        let world_calls = resolve
+            .select_world(&[pkg], Some("guest-calls"))
+            .map_err(|e| format!("the guest world: {e:#}"))?;
         Ok(Backend {
             bundle,
             resolve,
             world,
+            world_calls,
             prelude,
             resolved,
         })
@@ -402,11 +412,30 @@ impl Backend {
             reaches.push(reach(input.components, *ci));
             wait_sites.extend(lowered.sites_wait.iter().cloned());
         }
+        // `on load`: a component whose paused call was lost hears it [M4].
+        let mut loads: Vec<tasks::WorldDispatch<'_>> = Vec::new();
+        for (ci, c) in input.components.iter().enumerate() {
+            for (hi, h) in c.handlers.iter().enumerate() {
+                if h.script.is_none() && Some(h.event_id) == self.resolved.load_event {
+                    loads.push(tasks::WorldDispatch {
+                        component: ci,
+                        variant: tasks::LOAD,
+                        handler: h,
+                        label: labels
+                            .get(&(ci, BodyRef::Handler(hi)))
+                            .copied()
+                            .unwrap_or(0),
+                        reach: reach(input.components, ci),
+                    });
+                }
+            }
+        }
+        let task_runs = !resumables.is_empty() || !loads.is_empty();
         let spawns = m
             .functions
             .iter()
             .any(|f| calls(&f.body, patina_ir::lower::SPAWN));
-        if !resumables.is_empty() || spawns {
+        if task_runs || spawns {
             for f in glue.task_runtime(&mut m, state)? {
                 if m.function(&f.name).is_none() {
                     m.functions.push(f);
@@ -417,8 +446,12 @@ impl Backend {
             let f = glue.spawn(&mut m, input.components)?;
             m.functions.push(f);
         }
-        if !resumables.is_empty() {
-            let sys = glue.task_system(&mut m, state, &resumables, &frames, &reaches)?;
+        if task_runs {
+            for d in &loads {
+                let f = glue.world_dispatch(&mut m, d, &frames)?;
+                m.functions.push(f);
+            }
+            let sys = glue.task_system(&mut m, state, &resumables, &frames, &reaches, &loads)?;
             system_fns.push(sys.name.clone());
             m.functions.push(sys);
             systems.push(SystemDecl {
@@ -520,6 +553,38 @@ impl Backend {
                 host_kinds,
             });
         }
+        // Upgrades: one function per component with `upgrade(old)`, which the
+        // engine calls through `plugin-calls` [O5].
+        let ups: Vec<upgrade::Upgrade<'_>> = input
+            .components
+            .iter()
+            .enumerate()
+            .filter(|(ci, c)| c.upgrade.is_some() && labels.contains_key(&(*ci, BodyRef::Upgrade)))
+            .map(|(component, sig)| upgrade::Upgrade { component, sig })
+            .collect();
+        if !ups.is_empty() {
+            let ustate = m.global(0);
+            glue.upgrades(&mut m, ustate, &frames, &ups)?;
+        }
+        let upgrade_decls: Vec<(String, u64)> = ups
+            .iter()
+            .flat_map(|u| {
+                let id = upgrade::function_id(input.mod_id, &u.sig.name);
+                parts(u.sig)
+                    .into_iter()
+                    .filter(|p| !p.settings)
+                    .map(move |p| (p.local_id, id))
+            })
+            .collect();
+        let functions: Vec<(u64, String)> = ups
+            .iter()
+            .map(|u| {
+                (
+                    upgrade::function_id(input.mod_id, &u.sig.name),
+                    upgrade::function_name(input.mod_id, &u.sig.name),
+                )
+            })
+            .collect();
         // Glue added after the host instructions were lowered may fail the run.
         if m.function(glue_ext::FAIL_HERE).is_none() {
             let f = glue.fail_here(&mut m)?;
@@ -533,20 +598,26 @@ impl Backend {
                 prelude: input.prelude,
                 systems: &systems,
                 handlers: &handlers,
-                task_system: (!resumables.is_empty()).then_some(tasks::SYSTEM_TASKS),
+                task_system: task_runs.then_some(tasks::SYSTEM_TASKS),
                 wait_sites: &wait_sites,
                 persist: input.persist,
                 uses: input.uses,
                 amounts: input.amounts,
                 asset_registries: &self.resolved.asset_registries,
+                upgrades: &upgrade_decls,
+                functions: &functions,
             },
         )?;
         let names: Vec<&str> = system_fns.iter().map(String::as_str).collect();
         glue.exports(&mut m, declarations.clone(), &names)?;
 
         let core = patina_wasm::assemble(&m, PRODUCER)?;
-        let component =
-            patina_wasm::component::componentize(&core.bytes, &self.resolve, self.world)?;
+        let world = if ups.is_empty() {
+            self.world
+        } else {
+            self.world_calls
+        };
+        let component = patina_wasm::component::componentize(&core.bytes, &self.resolve, world)?;
         let contract_toml = package::contract_toml(&self.bundle, &component)?;
         Ok(Linked {
             data_files: decls::amount_kind_files(input.mod_id, input.amounts),

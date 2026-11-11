@@ -327,6 +327,7 @@ impl Glue<'_> {
         resumables: &[Resumable],
         frames: &[Frame<'_>],
         reaches: &[Vec<usize>],
+        loads: &[WorldDispatch<'_>],
     ) -> Result<Function, String> {
         let v = &self.resolved.version;
         let iface = self.tasks_if();
@@ -360,6 +361,128 @@ impl Glue<'_> {
         b.store(MemTy::I64, l(s), 40, l(now));
         let r = b.call(rate, vec![], &[ValTy::I32])[0];
         b.store(MemTy::I32, l(s), 48, l(r));
+        // Paused calls the engine dropped (`take-lost`, `Vec<LostTask>`): each owner
+        // whose component handles `load` hears it once, before the due tasks resume,
+        // so it can restart what the call was doing [M4].
+        if !loads.is_empty() {
+            let (take_lost, lost_sig) = self.import(m, &iface, "take-lost")?;
+            let tl = Self::alloc(&mut b, 8, 4);
+            let args = vec![l(tl)];
+            self.checked(&lost_sig, &args, &b)?;
+            b.emit(Inst::Call {
+                callee: take_lost,
+                args,
+                results: vec![],
+            });
+            let lptr = b.load(MemTy::I32, l(tl), 0);
+            let llen = b.load(MemTy::I32, l(tl), 4);
+            let some = b.bin32(BinOp::Ne, l(llen), i32c(0));
+            let mut failure: Result<(), String> = Ok(());
+            b.if_(l(some), |b| {
+                let q = b.set(ValTy::I32, Expr::Op(l(lptr)));
+                let n = read_varint32(b, q);
+                // The owners already told, as (entity, component) pairs.
+                let room = b.bin32(BinOp::Mul, l(n), i32c(16));
+                let room = b.bin32(BinOp::Add, l(room), i32c(16));
+                let seen = b.call_fn(
+                    patina_ir::runtime::ALLOC,
+                    vec![l(room), i32c(8)],
+                    &[ValTy::I32],
+                )[0];
+                let nseen = b.set(ValTy::I32, Expr::Op(i32c(0)));
+                let i = b.set(ValTy::I32, Expr::Op(i32c(0)));
+                b.loop_(|b| {
+                    let done = b.bin32(BinOp::GeS, l(i), l(n));
+                    b.emit(Inst::BrIf(l(done), 1));
+                    b.assign(i, Expr::Bin(BinOp::Add, ValTy::I32, l(i), i32c(1)));
+                    let _task = read_varint(b, q);
+                    let owner = read_varint(b, q);
+                    let comp = read_varint(b, q);
+                    let nframes = read_varint32(b, q);
+                    let k = b.set(ValTy::I32, Expr::Op(i32c(0)));
+                    b.loop_(|b| {
+                        let done = b.bin32(BinOp::GeS, l(k), l(nframes));
+                        b.emit(Inst::BrIf(l(done), 1));
+                        read_varint(b, q);
+                        read_varint(b, q);
+                        read_varint(b, q);
+                        let nl = read_varint32(b, q);
+                        b.assign(q, Expr::Bin(BinOp::Add, ValTy::I32, l(q), l(nl)));
+                        b.assign(k, Expr::Bin(BinOp::Add, ValTy::I32, l(k), i32c(1)));
+                        b.emit(Inst::Br(0));
+                    });
+                    // Told already?
+                    let dup = b.set(ValTy::I32, Expr::Op(i32c(0)));
+                    let j = b.set(ValTy::I32, Expr::Op(i32c(0)));
+                    b.loop_(|b| {
+                        let done = b.bin32(BinOp::GeS, l(j), l(nseen));
+                        b.emit(Inst::BrIf(l(done), 1));
+                        let off = b.bin32(BinOp::Mul, l(j), i32c(16));
+                        let e = b.bin32(BinOp::Add, l(seen), l(off));
+                        let se = b.load(MemTy::I64, l(e), 0);
+                        let sc = b.load(MemTy::I64, l(e), 8);
+                        let a = b.bin64(BinOp::Eq, l(se), l(owner));
+                        let c = b.bin64(BinOp::Eq, l(sc), l(comp));
+                        let both = b.bin32(BinOp::And, l(a), l(c));
+                        b.assign(dup, Expr::Bin(BinOp::Or, ValTy::I32, l(dup), l(both)));
+                        b.assign(j, Expr::Bin(BinOp::Add, ValTy::I32, l(j), i32c(1)));
+                        b.emit(Inst::Br(0));
+                    });
+                    let fresh = b.un(UnOp::Eqz, ValTy::I32, l(dup));
+                    b.if_(l(fresh), |b| {
+                        let off = b.bin32(BinOp::Mul, l(nseen), i32c(16));
+                        let e = b.bin32(BinOp::Add, l(seen), l(off));
+                        b.store(MemTy::I64, l(e), 0, l(owner));
+                        b.store(MemTy::I64, l(e), 8, l(comp));
+                        b.assign(nseen, Expr::Bin(BinOp::Add, ValTy::I32, l(nseen), i32c(1)));
+                        // The owner's live handle; an owner that is gone hears nothing.
+                        let rr = Self::alloc(b, self.types.size(&resolve_ret).max(16), 8);
+                        let args = vec![l(owner), l(rr)];
+                        if let Err(e) = self.checked(&resolve_sig, &args, b) {
+                            failure = Err(e);
+                        }
+                        b.emit(Inst::Call {
+                            callee: resolve.clone(),
+                            args,
+                            results: vec![],
+                        });
+                        let bad = b.load(MemTy::U8, l(rr), 0);
+                        let some = b.load(MemTy::U8, l(rr), rpo);
+                        let ok = b.un(UnOp::Eqz, ValTy::I32, l(bad));
+                        let live = b.bin32(BinOp::And, l(ok), l(some));
+                        let target = b.load(MemTy::I64, l(rr), rpo + opt_po);
+                        b.if_(l(live), |b| {
+                            for d in loads {
+                                let tid = type_id(&format!(
+                                    "{}:{}",
+                                    self.mod_id,
+                                    crate::decls::snake(&frames[d.component].component.name)
+                                )) as i64;
+                                let is = b.bin64(BinOp::Eq, l(comp), i64c(tid));
+                                b.if_(l(is), |b| {
+                                    b.call_fn(
+                                        &world_dispatch_name(&frames[d.component], d),
+                                        vec![
+                                            l(handle),
+                                            l(target),
+                                            l(owner),
+                                            i64c(0),
+                                            i64c(0),
+                                            i64c(0),
+                                            i64c(0),
+                                            i64c(0),
+                                        ],
+                                        &[],
+                                    );
+                                });
+                            }
+                        });
+                    });
+                    b.emit(Inst::Br(0));
+                });
+            });
+            failure?;
+        }
         // The due tasks: `Vec<DueTask>`.
         let te = Self::alloc(&mut b, 8, 4);
         let args = fill(vec![i32c(0)], &take_sig.params[..take_sig.params.len() - 1]);
@@ -870,7 +993,7 @@ impl Glue<'_> {
 
     /// One world event of one component, on the carrier `target`: its handler, in
     /// a nested run, over the frames of what it reaches; changed vars written back.
-    fn world_dispatch(
+    pub fn world_dispatch(
         &self,
         m: &mut Module,
         d: &WorldDispatch<'_>,
@@ -1312,7 +1435,14 @@ fn zero_op(t: ValTy) -> Operand {
     }
 }
 
+/// The `variant` of a [`WorldDispatch`] that is a component's `on load` (a lost
+/// paused call), not a world event.
+pub const LOAD: u32 = u32::MAX;
+
 pub fn world_dispatch_name(frame: &Frame<'_>, d: &WorldDispatch<'_>) -> String {
+    if d.variant == LOAD {
+        return format!("patina.dispatch.{}.load", frame.component.name);
+    }
     format!(
         "patina.dispatch.{}.world.{}",
         frame.component.name, d.variant

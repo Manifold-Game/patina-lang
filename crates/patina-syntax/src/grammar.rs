@@ -405,6 +405,8 @@ impl Parser {
             self.setting();
         } else if self.at("on") {
             self.handler();
+        } else if self.at("upgrade") && self.peek_nth(1).is_some_and(|t| t.text == "(") {
+            self.upgrade_member();
         } else if self.at("needs") {
             self.start(K::NeedsMember);
             self.bump();
@@ -593,7 +595,33 @@ impl Parser {
         if self.eat("=") {
             self.expr();
         }
+        if self.at("was") {
+            self.start(K::WasClause);
+            self.bump();
+            self.name();
+            while self.eat(",") {
+                self.name();
+            }
+            self.finish();
+        }
         self.end_of_statement();
+        self.finish();
+    }
+
+    /// `upgrade(old) { … }` [O5].
+    fn upgrade_member(&mut self) {
+        self.start(K::UpgradeMember);
+        self.bump();
+        if self.expect("(") {
+            self.name();
+            self.expect(")");
+        }
+        if self.at("{") {
+            self.block();
+        } else {
+            let found = self.found();
+            self.recover(format!("expected `{{` to start the upgrade, found {found}"));
+        }
         self.finish();
     }
 

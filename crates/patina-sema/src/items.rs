@@ -96,6 +96,25 @@ pub struct VarSig {
     pub ty: Ty,
     pub audience: Audience,
     pub init: Const,
+    /// Its old names, newest first: `var load = 0.0 was items_on_belt` [O5].
+    pub was: Vec<String>,
+}
+
+/// `upgrade(old) { … }`: how a saved copy of the component from an older release
+/// becomes this one [O5].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UpgradeSig {
+    /// The old record's name: `old`.
+    pub old: String,
+    pub old_range: TextRange,
+    /// The `upgrade` keyword.
+    pub keyword_range: TextRange,
+    /// Its place among the component's members (for the body query).
+    pub member_index: usize,
+    /// The vars an upgrade can read from an older copy (`old.time_left`), each
+    /// with the type it had in the newest earlier version that saved it. The build
+    /// fills it from its shape ledger; empty until then.
+    pub old_fields: Vec<(String, Ty)>,
 }
 
 /// A setting (`let` in a component): tuned per entity in the inspector, read by code.
@@ -213,6 +232,8 @@ pub struct ComponentSig {
     pub events: Vec<EventDecl>,
     pub fns: Vec<FnSig>,
     pub handlers: Vec<HandlerSig>,
+    /// Its `upgrade(old)`, if it has one [O5].
+    pub upgrade: Option<UpgradeSig>,
 }
 
 impl ComponentSig {
@@ -498,6 +519,7 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
             events: Vec::new(),
             fns: Vec::new(),
             handlers: Vec::new(),
+            upgrade: None,
         };
         let members: Vec<Member<'_>> = comp.members().collect();
         // Members first, so a parameter checked below sees every member's name
@@ -535,7 +557,7 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
                     (nm.text.clone(), nm.range)
                 }),
                 Member::Fn(f) => f.name().map(|nm| (nm.text.clone(), nm.range)),
-                Member::Handler(_) => None,
+                Member::Handler(_) | Member::Upgrade(_) => None,
             };
             let Some((n, r)) = declared else { continue };
             let earlier = members_before(&sig, &n, r);
@@ -578,7 +600,64 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
                         sig.handlers.push(hs);
                     }
                 }
+                Member::Upgrade(u) => {
+                    let keyword_range = u.keyword().map_or(u.range(), |k| k.range);
+                    if let Some(first) = &sig.upgrade {
+                        out.diagnostics.push(
+                            Diagnostic::error(
+                                "P0960",
+                                keyword_range,
+                                format!("`{}` already has an upgrade", sig.name),
+                            )
+                            .label(first.keyword_range, "the first is here")
+                            .help("put everything an older copy needs into one `upgrade`"),
+                        );
+                        continue;
+                    }
+                    let (old, old_range) =
+                        u.old().map_or(("old".to_string(), keyword_range), |t| {
+                            (t.text.clone(), t.range)
+                        });
+                    sig.upgrade = Some(UpgradeSig {
+                        old,
+                        old_range,
+                        keyword_range,
+                        member_index,
+                        old_fields: Vec::new(),
+                    });
+                }
                 _ => {}
+            }
+        }
+        // Old names [O5]: a var's old name is free, and given once.
+        let mut olds: Vec<(String, TextRange)> = Vec::new();
+        for member in members.iter().filter_map(|m| match m {
+            Member::Var(v) => Some(v),
+            _ => None,
+        }) {
+            for t in member.was() {
+                if let Some(r) = sig.member_range(&t.text) {
+                    out.diagnostics.push(
+                        Diagnostic::error(
+                            "P0961",
+                            t.range,
+                            format!("`{}` is still a member of `{}`, so it can't be an old name", t.text, sig.name),
+                        )
+                        .label(r, "declared here")
+                        .help("`was` names what a var was called before; a var of that name now would take its saved value"),
+                    );
+                } else if let Some((_, first)) = olds.iter().find(|(n, _)| *n == t.text) {
+                    out.diagnostics.push(
+                        Diagnostic::error(
+                            "P0962",
+                            t.range,
+                            format!("`{}` is already an old name of another var", t.text),
+                        )
+                        .label(*first, "here"),
+                    );
+                } else {
+                    olds.push((t.text.clone(), t.range));
+                }
             }
         }
         // A filtered handler beside an unfiltered one for the same event is named by
@@ -739,6 +818,7 @@ fn var_sig(v: ast::VarMember<'_>, cx: &ItemCx<'_>, diags: &mut Vec<Diagnostic>) 
             ty: Ty::Amount(a),
             audience,
             init: Const::Int(0),
+            was: v.was().iter().map(|t| t.text.clone()).collect(),
         });
     }
     let init = v.init().and_then(|e| var_init(e, &name.text, cx, diags));
@@ -814,6 +894,7 @@ fn var_sig(v: ast::VarMember<'_>, cx: &ItemCx<'_>, diags: &mut Vec<Diagnostic>) 
         ty,
         audience,
         init,
+        was: v.was().iter().map(|t| t.text.clone()).collect(),
     })
 }
 

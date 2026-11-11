@@ -116,12 +116,14 @@ mod tests {
                 ty: Ty::Int,
                 audience,
                 init: Const::Int(0),
+                was: vec![],
             }],
             settings: vec![],
             needs: vec![],
             events: vec![],
             fns: vec![],
             handlers: vec![],
+            upgrade: None,
         }
     }
 

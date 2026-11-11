@@ -12,7 +12,7 @@ use crate::items::{Assets, ComponentSig, Const, HandlerParam, ItemCx, asset, clo
 use crate::prelude::{HostPrelude, MemberKind};
 use crate::thir::{
     AmountOp, Arm, BinOp, BodyKind, Expr, ExprKind, InterpPart, Local, LocalId, Pat, Place,
-    RaceArm, Stmt, Trigger, TypedBody, UnOp, Wait, WaitKind,
+    RaceArm, RoundMode, Stmt, Trigger, TypedBody, UnOp, Wait, WaitKind,
 };
 use crate::ty::{Names, Ty};
 
@@ -55,6 +55,8 @@ impl Names for CheckCx<'_> {
 pub enum BodySyntax<'a> {
     Handler(usize, ast::Handler<'a>),
     Fn(usize, ast::FnMember<'a>),
+    /// The component's `upgrade(old)` [O5].
+    Upgrade(ast::UpgradeMember<'a>),
 }
 
 /// Check handler `handler` of component `component` (an index into `cx.components`).
@@ -77,6 +79,8 @@ pub fn check_body(cx: CheckCx<'_>, component: usize, body: BodySyntax<'_>) -> Ch
         whole_numbers: None,
         starting: false,
         in_defer: false,
+        old: None,
+        old_ok: false,
     };
     let (params_sig, block, keyword, syntax_range, qualified, event): (
         &[HandlerParam],
@@ -111,6 +115,18 @@ pub fn check_body(cx: CheckCx<'_>, component: usize, body: BodySyntax<'_>) -> Ch
                 String::new(),
             )
         }
+        BodySyntax::Upgrade(u) => {
+            c.kind = BodyKind::Upgrade;
+            c.old = comp.upgrade.as_ref().map(|s| s.old.clone());
+            (
+                &[][..],
+                u.body(),
+                u.keyword().map(|k| k.range.start),
+                u.range(),
+                format!("{}.upgrade", comp.name),
+                String::new(),
+            )
+        }
     };
     let mut params = Vec::new();
     for p in params_sig {
@@ -138,6 +154,9 @@ pub fn check_body(cx: CheckCx<'_>, component: usize, body: BodySyntax<'_>) -> Ch
     }
     if c.kind == BodyKind::Handler {
         c.player_only_errors(&event);
+    }
+    if c.kind == BodyKind::Upgrade {
+        upgrade_rules(&stmts, comp, &mut c.diags);
     }
     let header_start = keyword.unwrap_or(syntax_range.start);
     let header_end = block.map_or(syntax_range.end, |b| b.range().start);
@@ -215,6 +234,11 @@ struct Cx<'a> {
     starting: bool,
     /// Inside a `defer`: nothing there may wait [H5].
     in_defer: bool,
+    /// In an `upgrade(old)`: the old record's name [O5].
+    old: Option<String>,
+    /// The next `old.x` is the value of an `if let` or the left of `??`, where a
+    /// missing value is handled.
+    old_ok: bool,
 }
 
 /// An expression's source text, as written.
@@ -637,7 +661,12 @@ impl Cx<'_> {
         let range = statement_range(i.0);
         if let Some((name, value)) = i.let_binding() {
             let value = match value {
-                Some(v) => self.expr(v, None),
+                Some(v) => {
+                    self.old_ok = self.is_old_field(v);
+                    let x = self.expr(v, None);
+                    self.old_ok = false;
+                    x
+                }
                 None => error_expr(range),
             };
             let inner = match value.ty {
@@ -1120,6 +1149,13 @@ impl Cx<'_> {
                 let (Some(b), Some(n)) = (base, name) else {
                     return error_expr(range);
                 };
+                // `old.time_left` in an upgrade [O5].
+                if let AK::Name(t) = b.kind()
+                    && self.old.as_deref() == Some(t.text.as_str())
+                    && self.lookup(&t.text).is_none()
+                {
+                    return self.old_field(n, range);
+                }
                 // `Axis.yaw`: an enum case.
                 if let AK::Name(t) = b.kind()
                     && self.lookup(&t.text).is_none()
@@ -1168,6 +1204,26 @@ impl Cx<'_> {
                 let (Some(lhs), Some(rhs)) = (lhs, rhs) else {
                     return error_expr(range);
                 };
+                // `old.time_left ?? 0s` in an upgrade [O5].
+                if self.is_old_field(lhs) {
+                    self.old_ok = true;
+                    let x = self.expr(lhs, None);
+                    self.old_ok = false;
+                    let ExprKind::OldField(name) = x.kind else {
+                        return x;
+                    };
+                    let want = x.ty.inner().unwrap_or(Ty::Error);
+                    let d = self.expr(rhs, Some(want));
+                    self.expect(&d, want, "the value after `??`");
+                    return Expr {
+                        kind: ExprKind::OldOr {
+                            name,
+                            default: Box::new(d),
+                        },
+                        ty: want,
+                        range,
+                    };
+                }
                 let x = self.handled(lhs);
                 if self.fails_of(&x).is_none() {
                     if !x.ty.is_error() {
@@ -1523,6 +1579,20 @@ impl Cx<'_> {
     }
 
     fn name(&mut self, t: &SyntaxToken, range: TextRange) -> Expr {
+        if self.old.as_deref() == Some(t.text.as_str()) && self.lookup(&t.text).is_none() {
+            self.diags.push(
+                Diagnostic::error(
+                    "P0965",
+                    t.range,
+                    format!(
+                        "`{0}` is the older copy: read one of its vars, as in `{0}.time_left`",
+                        t.text
+                    ),
+                )
+                .help("an older copy is read one var at a time, and any of them may be missing"),
+            );
+            return error_expr(range);
+        }
         if let Some(id) = self.lookup(&t.text) {
             let ty = self.locals[id.0 as usize].ty;
             return Expr {
@@ -2389,6 +2459,12 @@ impl Cx<'_> {
                     range,
                 }
             }
+            AK::Name(t)
+                if matches!(t.text.as_str(), "round" | "floor" | "ceil")
+                    && self.component.func(&t.text).is_none() =>
+            {
+                self.to_int(t, args, range)
+            }
             AK::Name(t) => {
                 // The component's own function, else a function of its entity
                 // (`play_sound(…)` plays from the entity) [decisions: calls default
@@ -2441,6 +2517,124 @@ impl Cx<'_> {
                 ));
                 error_expr(range)
             }
+        }
+    }
+
+    /// Whether `e` is `old.<name>` in an upgrade.
+    fn is_old_field(&self, e: ast::Expr<'_>) -> bool {
+        matches!(e.kind(), AK::Field { base: Some(b), name: Some(_) }
+            if matches!(b.kind(), AK::Name(t) if self.old.as_deref() == Some(t.text.as_str())
+                && self.lookup(&t.text).is_none()))
+    }
+
+    /// `old.time_left`: an older copy's var, typed from the newest earlier version
+    /// that saved it, maybe missing [O5].
+    fn old_field(&mut self, n: &SyntaxToken, range: TextRange) -> Expr {
+        let ok = std::mem::replace(&mut self.old_ok, false);
+        let old = self.old.clone().unwrap_or_default();
+        let fields = self
+            .component
+            .upgrade
+            .as_ref()
+            .map(|u| u.old_fields.clone())
+            .unwrap_or_default();
+        let Some((_, ty)) = fields.iter().find(|(f, _)| *f == n.text) else {
+            let mut d = Diagnostic::error(
+                "P0963",
+                n.range,
+                format!(
+                    "no earlier version of `{}` saved a var `{}`",
+                    self.component.name, n.text
+                ),
+            );
+            let known: Vec<&str> = fields.iter().map(|(f, _)| f.as_str()).collect();
+            if let Some(c) = closest(&n.text, known.iter().copied()) {
+                d = d.help(format!("did you mean `{old}.{c}`?")).fix(
+                    format!("change it to `{c}`"),
+                    n.range,
+                    c.to_string(),
+                );
+            } else if known.is_empty() {
+                d = d.help(
+                    "an upgrade reads the vars older releases saved, and no older release of this component saved one it can read",
+                );
+            } else {
+                d = d.help(format!("older copies saved: {}", known.join(", ")));
+            }
+            self.diags.push(d);
+            return error_expr(range);
+        };
+        if !ok {
+            self.diags.push(
+                Diagnostic::error(
+                    "P0964",
+                    range,
+                    format!(
+                        "`{old}.{}` might be missing: an older copy may not have it",
+                        n.text
+                    ),
+                )
+                .help(format!(
+                    "read it with `if let before = {old}.{0} {{ … }}`, or say what to use when it's missing: `{old}.{0} ?? …`",
+                    n.text
+                )),
+            );
+            return error_expr(range);
+        }
+        Expr {
+            kind: ExprKind::OldField(n.text.clone()),
+            ty: Ty::opt(*ty),
+            range,
+        }
+    }
+
+    /// `round(x)`, `floor(x)`, `ceil(x)` [B8].
+    fn to_int(&mut self, t: &SyntaxToken, args: &[ast::Arg<'_>], range: TextRange) -> Expr {
+        let mode = match t.text.as_str() {
+            "floor" => RoundMode::Floor,
+            "ceil" => RoundMode::Ceil,
+            _ => RoundMode::Nearest,
+        };
+        let [arg] = args else {
+            self.diags.push(Diagnostic::error(
+                "P0216",
+                range,
+                format!("`{}` takes one number", t.text),
+            ));
+            return error_expr(range);
+        };
+        let Some(v) = arg.value() else {
+            return error_expr(range);
+        };
+        let x = self.expr(v, Some(Ty::Float));
+        if x.ty.is_quantity() {
+            let unit = if x.ty == Ty::Time { "1s" } else { "1deg" };
+            self.diags.push(
+                Diagnostic::error(
+                    "P0217",
+                    x.range,
+                    format!(
+                        "`{}` takes a plain number, but this is {}",
+                        t.text,
+                        x.ty.a()
+                    ),
+                )
+                .help(format!(
+                    "make it plain first by dividing by its unit: `{}(x / {unit})`",
+                    t.text
+                )),
+            );
+            return error_expr(range);
+        }
+        if x.ty == Ty::Int {
+            // A whole number already.
+            return x;
+        }
+        self.expect(&x, Ty::Float, &format!("`{}`'s value", t.text));
+        Expr {
+            kind: ExprKind::ToInt(mode, Box::new(x)),
+            ty: Ty::Int,
+            range,
         }
     }
 
@@ -3141,4 +3335,159 @@ fn statement_range(node: &patina_syntax::SyntaxNode) -> TextRange {
         (Some(a), Some(b)) => a.cover(b),
         _ => node.range,
     }
+}
+
+/// What an `upgrade` may do [O5]: compute and set this component's vars. It runs
+/// with no world (the engine calls it in `pure` mode), so it can't call functions,
+/// emit, wait, start, fail or touch amounts, and it sets only the vars a saved copy
+/// carries as plain values.
+fn upgrade_rules(body: &[Stmt], comp: &ComponentSig, diags: &mut Vec<Diagnostic>) {
+    fn refuse(diags: &mut Vec<Diagnostic>, range: TextRange, what: &str) {
+        diags.push(
+            Diagnostic::error("P0966", range, format!("an upgrade can't {what}")).help(
+                "an upgrade runs once per saved copy, without the world: it reads `old` and the settings, computes, and sets this component's vars",
+            ),
+        );
+    }
+    fn expr(e: &Expr, diags: &mut Vec<Diagnostic>) {
+        match &e.kind {
+            ExprKind::HostCall { .. } | ExprKind::RemoteCall { .. } | ExprKind::OptChain { .. } => {
+                refuse(diags, e.range, "call the host")
+            }
+            ExprKind::Call { .. } => refuse(diags, e.range, "call the component's functions"),
+            ExprKind::Start { .. } => refuse(diags, e.range, "start a task"),
+            ExprKind::Wait(_) => refuse(diags, e.range, "wait"),
+            ExprKind::Mint { .. } | ExprKind::AmountVar { .. } | ExprKind::AmountHeld { .. } => {
+                refuse(diags, e.range, "move amounts")
+            }
+            ExprKind::SelfEntity | ExprKind::Need(_) | ExprKind::BodyOf(_) => {
+                refuse(diags, e.range, "reach the entity")
+            }
+            ExprKind::Binary(_, a, b) => {
+                expr(a, diags);
+                expr(b, diags);
+            }
+            ExprKind::Unary(_, a) | ExprKind::EnumName(a) | ExprKind::ToInt(_, a) => expr(a, diags),
+            ExprKind::OldOr { default, .. } => expr(default, diags),
+            ExprKind::Interp(parts) => {
+                for p in parts {
+                    if let InterpPart::Value(v) = p {
+                        expr(v, diags);
+                    }
+                }
+            }
+            ExprKind::If {
+                cond,
+                then,
+                then_value,
+                otherwise,
+                else_value,
+            } => {
+                expr(cond, diags);
+                stmts(then, diags);
+                expr(then_value, diags);
+                stmts(otherwise, diags);
+                expr(else_value, diags);
+            }
+            ExprKind::Match { scrutinee, arms } => {
+                expr(scrutinee, diags);
+                for a in arms {
+                    stmts(&a.stmts, diags);
+                    if let Some(v) = &a.value {
+                        expr(v, diags);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    fn stmts(list: &[Stmt], diags: &mut Vec<Diagnostic>) {
+        for s in list {
+            match s {
+                Stmt::Let { init, .. } => expr(init, diags),
+                Stmt::Assign { value, .. } => expr(value, diags),
+                Stmt::If {
+                    cond,
+                    then,
+                    otherwise,
+                    ..
+                } => {
+                    expr(cond, diags);
+                    stmts(then, diags);
+                    stmts(otherwise, diags);
+                }
+                Stmt::IfLet {
+                    value,
+                    then,
+                    otherwise,
+                    ..
+                } => {
+                    expr(value, diags);
+                    stmts(then, diags);
+                    stmts(otherwise, diags);
+                }
+                Stmt::Expr(e) => expr(e, diags),
+                Stmt::Return { value: None, .. } => {}
+                Stmt::Return { range, .. } => refuse(diags, *range, "give back a value"),
+                Stmt::Emit { range, .. } => refuse(diags, *range, "emit events"),
+                Stmt::Fail { range, .. } => refuse(diags, *range, "fail"),
+                Stmt::Defer { range, .. } => refuse(diags, *range, "defer"),
+                Stmt::While { cond, body, .. } => {
+                    expr(cond, diags);
+                    stmts(body, diags);
+                }
+                Stmt::For { items, body, .. } => {
+                    items.iter().for_each(|i| expr(i, diags));
+                    stmts(body, diags);
+                }
+            }
+        }
+    }
+    // Only vars a saved copy carries as plain values can be set.
+    fn sets(list: &[Stmt], comp: &ComponentSig, diags: &mut Vec<Diagnostic>) {
+        for s in list {
+            match s {
+                Stmt::Assign {
+                    place: Place::Var(i),
+                    range,
+                    ..
+                } => {
+                    let v = &comp.vars[*i];
+                    let plain = matches!(
+                        v.ty,
+                        Ty::Int | Ty::Float | Ty::Time | Ty::Angle | Ty::Bool | Ty::Str | Ty::Text
+                    );
+                    if !plain {
+                        diags.push(
+                            Diagnostic::error(
+                                "P0967",
+                                *range,
+                                format!(
+                                    "an upgrade can't set `{}`: it sets ints, floats, times, angles, bools and text",
+                                    v.name
+                                ),
+                            )
+                            .help(format!(
+                                "`{}` keeps its saved value by name (or a `was` name), else starts at its starting value",
+                                v.name
+                            )),
+                        );
+                    }
+                }
+                Stmt::If {
+                    then, otherwise, ..
+                }
+                | Stmt::IfLet {
+                    then, otherwise, ..
+                } => {
+                    sets(then, comp, diags);
+                    sets(otherwise, comp, diags);
+                }
+                Stmt::While { body, .. } | Stmt::For { body, .. } => sets(body, comp, diags),
+                _ => {}
+            }
+        }
+    }
+    stmts(body, diags);
+    sets(body, comp, diags);
 }

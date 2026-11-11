@@ -26,6 +26,7 @@ macro_rules! view {
 view!(SourceFile, SourceFile);
 view!(Component, Component);
 view!(VarMember, VarMember);
+view!(UpgradeMember, UpgradeMember);
 view!(SettingMember, SettingMember);
 view!(Handler, Handler);
 view!(Param, Param);
@@ -232,6 +233,7 @@ pub enum Member<'a> {
     Needs(NeedsMember<'a>),
     Event(EventMember<'a>),
     Fn(FnMember<'a>),
+    Upgrade(UpgradeMember<'a>),
 }
 
 impl<'a> Member<'a> {
@@ -243,6 +245,7 @@ impl<'a> Member<'a> {
             Member::Needs(m) => m.range(),
             Member::Event(m) => m.range(),
             Member::Fn(m) => m.range(),
+            Member::Upgrade(m) => m.range(),
         }
     }
 }
@@ -342,6 +345,7 @@ impl<'a> Component<'a> {
             K::NeedsMember => Some(Member::Needs(NeedsMember(n))),
             K::EventMember => Some(Member::Event(EventMember(n))),
             K::FnMember => Some(Member::Fn(FnMember(n))),
+            K::UpgradeMember => Some(Member::Upgrade(UpgradeMember(n))),
             _ => None,
         })
     }
@@ -376,6 +380,27 @@ impl<'a> VarMember<'a> {
     }
     pub fn init(self) -> Option<Expr<'a>> {
         self.0.nodes().find_map(Expr::cast)
+    }
+    /// Its old names, newest first: `was items_on_belt` [O5].
+    pub fn was(self) -> Vec<&'a SyntaxToken> {
+        self.0
+            .node(K::WasClause)
+            .map(|w| w.nodes().filter_map(|n| n.token_kind(K::Ident)).collect())
+            .unwrap_or_default()
+    }
+}
+
+impl<'a> UpgradeMember<'a> {
+    /// The name the old record goes by: `old` in `upgrade(old)`.
+    pub fn old(self) -> Option<&'a SyntaxToken> {
+        name_token(self.0)
+    }
+    /// The `upgrade` keyword, where its diagnostics point.
+    pub fn keyword(self) -> Option<&'a SyntaxToken> {
+        self.0.tokens().next()
+    }
+    pub fn body(self) -> Option<Block<'a>> {
+        self.0.nodes().find_map(Block::cast)
     }
 }
 

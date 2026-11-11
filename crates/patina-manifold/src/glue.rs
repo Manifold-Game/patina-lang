@@ -30,7 +30,7 @@ const FAULT: &str = "patina.host.fault";
 const INVENTORY_HAS: &str = "patina.host.inventory.has";
 const TURN_PART: &str = "patina.host.part.turn";
 const PLAY_SOUND: &str = "patina.host.entity.play_sound";
-const POST: &str = "patina.rt.post";
+pub(crate) const POST: &str = "patina.rt.post";
 
 pub struct Glue<'a> {
     pub bundle: &'a HostBundle,
@@ -1236,7 +1236,7 @@ impl<'a> Glue<'a> {
     }
 
     /// Store a constant into a frame slot.
-    fn store_const(
+    pub(crate) fn store_const(
         b: &mut FnBuilder,
         m: &mut Module,
         frame: Local,

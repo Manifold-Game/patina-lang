@@ -19,8 +19,8 @@
 use std::collections::BTreeMap;
 
 use patina_sema::thir::{
-    AmountOp, BinOp as TB, Expr as TE, ExprKind as TK, InterpPart, LocalId, Pat, Place, Stmt,
-    Trigger, UnOp as TU, WaitKind,
+    AmountOp, BinOp as TB, BodyKind, Expr as TE, ExprKind as TK, InterpPart, LocalId, Pat, Place,
+    RoundMode, Stmt, Trigger, UnOp as TU, WaitKind,
 };
 use patina_sema::{Repr, Ty, TypedBody};
 use patina_syntax::{LineIndex, TextRange};
@@ -132,6 +132,15 @@ pub fn lower_handler(
 
 /// Lower a body; `resumable` for a function that waits (module docs of
 /// [`crate::suspend`]).
+/// `patina.upgrade.mark(var)`: an upgrade set component var `var` [O5].
+pub const UPGRADE_MARK: &str = "patina.upgrade.mark";
+
+/// `patina.upgrade.old.<Component>.<name>() -> (there, value…)`: an older copy's
+/// var [O5].
+pub fn upgrade_old(component: &str, name: &str) -> String {
+    format!("patina.upgrade.old.{component}.{name}")
+}
+
 pub fn lower_body(
     body: &TypedBody,
     layout: &FrameLayout,
@@ -475,6 +484,14 @@ impl Lw<'_> {
                     }
                 };
                 self.write_place(*place, new);
+                // An upgrade answers with the vars it set [O5].
+                if let (Place::Var(i), BodyKind::Upgrade) = (place, self.body.kind) {
+                    self.emit(Inst::Call {
+                        callee: Callee::Func(UPGRADE_MARK.into()),
+                        args: vec![Operand::I32(*i as i32)],
+                        results: vec![],
+                    });
+                }
             }
             Stmt::If {
                 cond,
@@ -566,8 +583,13 @@ impl Lw<'_> {
                 otherwise,
                 ..
             } => {
-                let v = self.expr(value);
-                let some = self.is_some(value.ty, &v);
+                let mut v = self.expr(value);
+                // An older copy's var comes with whether it was there [O5].
+                let some = if matches!(value.kind, TK::OldField(_)) {
+                    v.remove(0)
+                } else {
+                    self.is_some(value.ty, &v)
+                };
                 self.out.push(Vec::new());
                 self.bind(*local, v);
                 let t = self.block(then);
@@ -844,6 +866,84 @@ impl Lw<'_> {
 
     fn expr(&mut self, e: &TE) -> Vec<Operand> {
         match &e.kind {
+            TK::OldField(name) => {
+                let inner = e.ty.inner().unwrap_or(e.ty);
+                let mut tys = vec![ValTy::I32];
+                tys.extend(flat(inner));
+                let outs: Vec<Local> = tys.iter().map(|t| self.temp(*t)).collect();
+                self.emit(Inst::Call {
+                    callee: Callee::Func(upgrade_old(self.component, name)),
+                    args: vec![],
+                    results: outs.clone(),
+                });
+                outs.into_iter().map(Operand::Local).collect()
+            }
+            TK::OldOr { name, default } => {
+                let tys = flat(e.ty);
+                let mut all = vec![ValTy::I32];
+                all.extend(tys.iter().copied());
+                let got: Vec<Local> = all.iter().map(|t| self.temp(*t)).collect();
+                self.emit(Inst::Call {
+                    callee: Callee::Func(upgrade_old(self.component, name)),
+                    args: vec![],
+                    results: got.clone(),
+                });
+                let outs: Vec<Local> = tys.iter().map(|t| self.temp(*t)).collect();
+                self.out.push(Vec::new());
+                let d = self.expr(default);
+                for (o, x) in outs.iter().zip(d) {
+                    self.emit(Inst::Set(*o, Expr::Op(x)));
+                }
+                let missing = self.out.pop().expect("the branch");
+                let there = outs
+                    .iter()
+                    .zip(got[1..].iter())
+                    .map(|(o, x)| Inst::Set(*o, Expr::Op(Operand::Local(*x))))
+                    .collect();
+                self.emit(Inst::If {
+                    cond: Operand::Local(got[0]),
+                    then: there,
+                    otherwise: missing,
+                });
+                outs.into_iter().map(Operand::Local).collect()
+            }
+            TK::ToInt(mode, x) => {
+                let v = self.expr(x)[0].clone();
+                let r = match mode {
+                    RoundMode::Floor => self.set(ValTy::F64, Expr::Un(UnOp::FFloor, ValTy::F64, v)),
+                    RoundMode::Ceil => self.set(ValTy::F64, Expr::Un(UnOp::FCeil, ValTy::F64, v)),
+                    RoundMode::Nearest => {
+                        // Halves away from zero: floor(x + 0.5), or ceil(x - 0.5) below 0.
+                        let neg = self.set(
+                            ValTy::I32,
+                            Expr::Bin(BinOp::LtS, ValTy::F64, v.clone(), Operand::F64(0)),
+                        );
+                        let up = self.set(
+                            ValTy::F64,
+                            Expr::Bin(
+                                BinOp::Add,
+                                ValTy::F64,
+                                v.clone(),
+                                Operand::F64(0.5f64.to_bits()),
+                            ),
+                        );
+                        let up = self.set(ValTy::F64, Expr::Un(UnOp::FFloor, ValTy::F64, up));
+                        let down = self.set(
+                            ValTy::F64,
+                            Expr::Bin(BinOp::Sub, ValTy::F64, v, Operand::F64(0.5f64.to_bits())),
+                        );
+                        let down = self.set(ValTy::F64, Expr::Un(UnOp::FCeil, ValTy::F64, down));
+                        let out = self.temp(ValTy::F64);
+                        self.emit(Inst::If {
+                            cond: neg,
+                            then: vec![Inst::Set(out, Expr::Op(down))],
+                            otherwise: vec![Inst::Set(out, Expr::Op(up))],
+                        });
+                        Operand::Local(out)
+                    }
+                };
+                vec![self.set(ValTy::I64, Expr::Un(UnOp::F64ToI64, ValTy::F64, r))]
+            }
             TK::Int(n) => vec![Operand::I64(*n)],
             TK::Float(b) => vec![Operand::F64(*b)],
             TK::Bool(b) => vec![Operand::I32(i32::from(*b))],
