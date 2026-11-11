@@ -1,0 +1,2 @@
+// The creak's bus, under the player's effects volume.
+Bus(id: "test:patina_door", parent: Category(Effects))

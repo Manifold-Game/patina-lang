@@ -1,0 +1,13 @@
+// A door: something to use, carrying the scripts' LockedDoor and the Hinge it
+// needs (each a base part and a settings part). The use volume answers from
+// inside, so a press anywhere near it uses it.
+Archetype(id: "patina-door:door", persistence: Saved,
+    components: {
+        "manifold-sim:position": (),
+        "manifold-gameplay:usable": (action: "patina-door:use",
+            volumes: [(min: (-2.0, -1.0, -2.0), max: (2.0, 3.0, 2.0), reach: 5.0, from_inside: true)]),
+        "patina-door:locked_door": (),
+        "patina-door:locked_door--settings": (),
+        "patina-door:hinge": (),
+        "patina-door:hinge--settings": (),
+    })

@@ -1,0 +1,19 @@
+# Stand-in content for the Patina test mods, under the engine's `test:`
+# fixture keys: a key to carry and one not to, a door's creak, and pockets
+# to carry them in. No third-party or base-library content. The creak is a
+# copy of the engine's generated 0.1 s sine (sound-cue-probe's `ding.ogg`).
+[package]
+id = "test-patina"
+name = "test-patina"
+display_name = "Patina Test Content"
+version = "0.1.0"
+sdk = "0.2"
+default_locale = "en"
+side = "both"
+kind = "data-pack"
+data_format = 1
+# A `test-<name>` id may declare the engine's `test:` fixture namespace.
+namespace = "test"
+
+[assets]
+dir = "assets"

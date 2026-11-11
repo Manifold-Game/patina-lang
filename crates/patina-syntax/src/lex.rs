@@ -185,10 +185,10 @@ fn raw(src: &str) -> Vec<SyntaxToken> {
                 if let Some(len) = unit_at(&chars, j) {
                     j += len;
                     kind = SyntaxKind::Quantity;
-                    if ch(j) == Some('/') {
-                        if let Some(len2) = unit_at(&chars, j + 1) {
-                            j += 1 + len2;
-                        }
+                    if ch(j) == Some('/')
+                        && let Some(len2) = unit_at(&chars, j + 1)
+                    {
+                        j += 1 + len2;
                     }
                 } else {
                     // `5x`: a number glued to a word that is no unit. One error token,
@@ -277,7 +277,7 @@ fn classify_newlines(toks: &mut [SyntaxToken]) {
             .is_some_and(|n| n.kind == SyntaxKind::Punct && LEADS.contains(&n.text.as_str()));
         let method_chain = next_tok.is_some_and(|n| n.kind == SyntaxKind::Punct && n.text == ".")
             && !line_has_top_arrow(toks, next.unwrap_or(0))
-            && !prev_tok.is_some_and(|p| p.text == "{");
+            && prev_tok.is_none_or(|p| p.text != "{");
         // A line break with nothing significant before it on the file's first lines,
         // or right after another statement end, ends nothing new.
         let repeated = prev_tok.is_none()

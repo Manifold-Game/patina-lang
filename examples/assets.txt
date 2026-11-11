@@ -1,0 +1,57 @@
+# The assets the example corpus assumes: one `kind key` per line. The `base:` keys are
+# the base library's, the others each example's own mods'. The conformance ladder
+# compiles every example against this catalog, as a build compiles a mod against its
+# own and its dependencies' data. A misspelled key in a deliberate mistake
+# (`base:brass_kye`) is left out on purpose.
+
+# Items
+item base:brass_key
+item base:copper_coin
+item base:gold_nugget
+item base:glass_bead
+item base:diamond
+item game:night_petal
+
+# Sounds
+sound base:door_creak
+sound base:coin_pickup
+sound base:frost_cast
+sound game:arrow_shot
+sound game:hook_thunk
+sound game:magpie_tuck
+sound frostcraft:nova_burst
+
+# Tags
+tag base:tag/opens_doors
+
+# Effects
+effect base:effect/swiftness
+effect base:effect/slowness
+effect frostcraft:nova
+
+# Blocks
+block base:water
+block base:grass
+block base:stone
+block base:sandstone
+block base:red_sandstone
+block base:liquid
+block base:air
+block base:oak_log
+block base:glass
+block game:nightbloom
+
+# Prefabs and creatures
+prefab game:oak_tall
+prefab game:oak_small
+prefab game:birch
+prefab game:goblin
+prefab game:brute
+team_kind game:friend
+
+# Input actions
+action game:grapple
+action game:cast
+
+# Sockets
+socket base:hand_r

@@ -29,6 +29,8 @@ fn op(o: &Operand) -> String {
         Operand::Local(l) => format!("%{}", l.0),
         Operand::I32(n) => format!("{n}i32"),
         Operand::I64(n) => format!("{n}i64"),
+        Operand::F64(b) => format!("{}f64", f64::from_bits(*b)),
+        Operand::F32(b) => format!("{}f32", f32::from_bits(*b)),
         Operand::Data(d) => format!("@data{}", d.0),
         Operand::Global(g) => format!("$g{}", g.0),
     }

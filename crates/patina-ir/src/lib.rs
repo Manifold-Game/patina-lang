@@ -26,6 +26,9 @@ use patina_host::BindingId;
 pub enum ValTy {
     I32,
     I64,
+    F64,
+    /// Only as a host call's argument (a canonical ABI `f32`).
+    F32,
 }
 
 /// A local slot of a function; parameters come first.
@@ -54,6 +57,10 @@ pub enum Operand {
     Local(Local),
     I32(i32),
     I64(i64),
+    /// An `f64` constant, as its bits.
+    F64(u64),
+    /// An `f32` constant, as its bits.
+    F32(u32),
     /// The address of a data segment (an `i32`), fixed when the module is laid out.
     Data(DataId),
     Global(GlobalId),
@@ -96,6 +103,14 @@ pub enum UnOp {
     ExtendU,
     /// `i32` to `i64`, signed.
     ExtendS,
+    /// `-x` of an `f64`.
+    FNeg,
+    /// A signed `i64` to the nearest `f64`.
+    I64ToF64,
+    /// An `f64` to an `i64`, toward zero, saturating (NaN is 0).
+    F64ToI64,
+    /// An `f64` rounded to the nearest `f32`, as that `f32`'s bits in an `i32`.
+    F64ToF32Bits,
 }
 
 /// How a load or store reads memory.
@@ -105,6 +120,7 @@ pub enum MemTy {
     I64,
     /// One byte, zero-extended into an `i32`.
     U8,
+    F64,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]

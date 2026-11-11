@@ -37,6 +37,14 @@ view!(IfStmt, IfStmt);
 view!(ReturnStmt, ReturnStmt);
 view!(ExprStmt, ExprStmt);
 view!(Arg, Arg);
+view!(EnumItem, EnumItem);
+view!(EnumCase, EnumCase);
+view!(NeedsMember, NeedsMember);
+view!(EventMember, EventMember);
+view!(FnMember, FnMember);
+view!(EmitStmt, EmitStmt);
+view!(IfExpr, IfExpr);
+view!(HostItem, HostItem);
 
 fn name_token(node: &SyntaxNode) -> Option<&SyntaxToken> {
     node.node(K::Name).and_then(|n| n.token_kind(K::Ident))
@@ -46,6 +54,86 @@ impl<'a> SourceFile<'a> {
     pub fn components(self) -> impl Iterator<Item = Component<'a>> {
         self.0.nodes().filter_map(Component::cast)
     }
+    pub fn enums(self) -> impl Iterator<Item = EnumItem<'a>> {
+        self.0.nodes().filter_map(EnumItem::cast)
+    }
+    pub fn host_items(self) -> impl Iterator<Item = HostItem<'a>> {
+        self.0.nodes().filter_map(HostItem::cast)
+    }
+}
+
+impl<'a> EnumItem<'a> {
+    pub fn name(self) -> Option<&'a SyntaxToken> {
+        name_token(self.0)
+    }
+    pub fn cases(self) -> impl Iterator<Item = EnumCase<'a>> {
+        self.0.nodes().filter_map(EnumCase::cast)
+    }
+}
+
+impl<'a> EnumCase<'a> {
+    pub fn name(self) -> Option<&'a SyntaxToken> {
+        name_token(self.0)
+    }
+}
+
+/// What a host prelude item declares.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HostKind {
+    Type,
+    Fn,
+    Let,
+    Event,
+}
+
+impl<'a> HostItem<'a> {
+    pub fn kind(self) -> Option<HostKind> {
+        Some(match self.0.tokens().nth(1)?.text.as_str() {
+            "type" => HostKind::Type,
+            "fn" => HostKind::Fn,
+            "let" => HostKind::Let,
+            "event" => HostKind::Event,
+            _ => return None,
+        })
+    }
+    /// The declared names in order: `[Player, tell]` for `Player.tell`, `[Item, asset,
+    /// item]` for `Item: asset(item)`.
+    pub fn names(self) -> Vec<&'a SyntaxToken> {
+        self.0
+            .nodes()
+            .filter(|n| n.kind == K::Name)
+            .filter_map(|n| n.token_kind(K::Ident))
+            .collect()
+    }
+    /// Whether the name is on a receiver (`Player.tell`).
+    pub fn has_receiver(self) -> bool {
+        self.0.token_text(".").is_some()
+    }
+    pub fn params(self) -> impl Iterator<Item = Param<'a>> {
+        self.0
+            .node(K::ParamList)
+            .into_iter()
+            .flat_map(|l| l.nodes().filter_map(Param::cast))
+    }
+    /// The type of a `host let`, or the result of a `host fn`.
+    pub fn ty(self) -> Option<TypeRef<'a>> {
+        self.0.nodes().find_map(TypeRef::cast).or_else(|| {
+            self.0
+                .node(K::RetType)
+                .and_then(|r| r.nodes().find_map(TypeRef::cast))
+        })
+    }
+    /// The host target, as written in its string.
+    pub fn target(self) -> Option<String> {
+        self.0
+            .node(K::Literal)
+            .and_then(|l| l.token_kind(K::Str))
+            .map(string_value)
+    }
+    /// The doc comment: the `//` lines just above the item.
+    pub fn doc(self) -> String {
+        String::new()
+    }
 }
 
 /// A member of a component, in source order.
@@ -54,6 +142,96 @@ pub enum Member<'a> {
     Var(VarMember<'a>),
     Setting(SettingMember<'a>),
     Handler(Handler<'a>),
+    Needs(NeedsMember<'a>),
+    Event(EventMember<'a>),
+    Fn(FnMember<'a>),
+}
+
+impl<'a> Member<'a> {
+    pub fn range(self) -> TextRange {
+        match self {
+            Member::Var(m) => m.range(),
+            Member::Setting(m) => m.range(),
+            Member::Handler(m) => m.range(),
+            Member::Needs(m) => m.range(),
+            Member::Event(m) => m.range(),
+            Member::Fn(m) => m.range(),
+        }
+    }
+}
+
+impl<'a> NeedsMember<'a> {
+    pub fn name(self) -> Option<&'a SyntaxToken> {
+        name_token(self.0)
+    }
+    pub fn ty(self) -> Option<TypeRef<'a>> {
+        self.0.nodes().find_map(TypeRef::cast)
+    }
+}
+
+impl<'a> EventMember<'a> {
+    pub fn name(self) -> Option<&'a SyntaxToken> {
+        name_token(self.0)
+    }
+}
+
+impl<'a> FnMember<'a> {
+    pub fn name(self) -> Option<&'a SyntaxToken> {
+        name_token(self.0)
+    }
+    pub fn is_pub(self) -> bool {
+        self.0.tokens().next().is_some_and(|t| t.text == "pub")
+    }
+    pub fn keyword(self) -> Option<&'a SyntaxToken> {
+        self.0.tokens().next()
+    }
+    pub fn params(self) -> impl Iterator<Item = Param<'a>> {
+        self.0
+            .node(K::ParamList)
+            .into_iter()
+            .flat_map(|l| l.nodes().filter_map(Param::cast))
+    }
+    pub fn ret(self) -> Option<TypeRef<'a>> {
+        self.0
+            .node(K::RetType)
+            .and_then(|r| r.nodes().find_map(TypeRef::cast))
+    }
+    pub fn body(self) -> Option<Block<'a>> {
+        self.0.nodes().find_map(Block::cast)
+    }
+    /// The value of a one-line function (`=> expr`).
+    pub fn arrow_value(self) -> Option<Expr<'a>> {
+        self.0.nodes().find_map(Expr::cast)
+    }
+}
+
+impl<'a> EmitStmt<'a> {
+    pub fn name(self) -> Option<&'a SyntaxToken> {
+        name_token(self.0)
+    }
+}
+
+impl<'a> IfExpr<'a> {
+    pub fn cond(self) -> Option<Expr<'a>> {
+        self.0.nodes().find_map(Expr::cast)
+    }
+    pub fn then_block(self) -> Option<Block<'a>> {
+        self.0.nodes().find_map(Block::cast)
+    }
+    pub fn else_branch(self) -> Option<ElseExpr<'a>> {
+        let e = self.0.node(K::ElseBranch)?;
+        e.nodes().find_map(|n| match n.kind {
+            K::Block => Some(ElseExpr::Block(Block(n))),
+            K::IfExpr => Some(ElseExpr::If(IfExpr(n))),
+            _ => None,
+        })
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub enum ElseExpr<'a> {
+    Block(Block<'a>),
+    If(IfExpr<'a>),
 }
 
 impl<'a> Component<'a> {
@@ -65,6 +243,9 @@ impl<'a> Component<'a> {
             K::VarMember => Some(Member::Var(VarMember(n))),
             K::SettingMember => Some(Member::Setting(SettingMember(n))),
             K::Handler => Some(Member::Handler(Handler(n))),
+            K::NeedsMember => Some(Member::Needs(NeedsMember(n))),
+            K::EventMember => Some(Member::Event(EventMember(n))),
+            K::FnMember => Some(Member::Fn(FnMember(n))),
             _ => None,
         })
     }
@@ -166,6 +347,7 @@ pub enum Stmt<'a> {
     If(IfStmt<'a>),
     Return(ReturnStmt<'a>),
     Expr(ExprStmt<'a>),
+    Emit(EmitStmt<'a>),
     /// A line the parser could not read (already reported).
     Error(&'a SyntaxNode),
 }
@@ -178,6 +360,7 @@ impl<'a> Stmt<'a> {
             Stmt::If(s) => s.0,
             Stmt::Return(s) => s.0,
             Stmt::Expr(s) => s.0,
+            Stmt::Emit(s) => s.0,
             Stmt::Error(n) => n,
         }
     }
@@ -191,6 +374,7 @@ impl<'a> Block<'a> {
             K::IfStmt => Some(Stmt::If(IfStmt(n))),
             K::ReturnStmt => Some(Stmt::Return(ReturnStmt(n))),
             K::ExprStmt => Some(Stmt::Expr(ExprStmt(n))),
+            K::EmitStmt => Some(Stmt::Emit(EmitStmt(n))),
             K::Error => Some(Stmt::Error(n)),
             _ => None,
         })
@@ -289,6 +473,7 @@ pub enum ExprKind<'a> {
         callee: Option<Expr<'a>>,
         args: Vec<Arg<'a>>,
     },
+    If(IfExpr<'a>),
     /// Broken beyond reading (already reported).
     Missing,
 }
@@ -304,6 +489,7 @@ impl<'a> Expr<'a> {
                 | K::BinaryExpr
                 | K::FieldExpr
                 | K::CallExpr
+                | K::IfExpr
         )
         .then_some(Expr(node))
     }
@@ -366,6 +552,7 @@ impl<'a> Expr<'a> {
                     .map(|l| l.nodes().filter_map(Arg::cast).collect())
                     .unwrap_or_default(),
             },
+            K::IfExpr => ExprKind::If(IfExpr(n)),
             _ => ExprKind::Missing,
         }
     }

@@ -1,49 +1,60 @@
 //! The Patina surface of Manifold's host, and how each binding lowers onto it
 //! (docs/compiler-architecture.md, "Bindings: Patina names to host functions").
 //!
-//! The first slice has one event and one function. Each row names its host target
-//! by the host description's own names (`Entity.interacted`, `Player.tell`), and
-//! [`resolve`] reads every number the backend needs (event bits, variant indices,
-//! interfaces) from the host bundle, never from constants here. When the language has
-//! its foreign-function form, these rows move into a host prelude written in Patina.
+//! The surface is Patina source: the host prelude `prelude/manifold.pta`, whose
+//! `host fn`, `host let` and `host event` items each name their target by the host
+//! description's own names (`Player.tell`, `Entity.interacted`). [`resolve`] reads the
+//! prelude and the host bundle together: every target must exist in the bundle, and
+//! every number the backend needs (event bits, variant indices, interfaces) comes from
+//! the bundle, never from constants here. What stays in Rust is each target's argument
+//! mapping ([`Lowering`]), until the language has the records, variants and lists a
+//! foreign-function form needs.
 
-use patina_host::{
-    BindingId, EventParam, EventSig, HostBundle, MethodSig, ParamSig, Prelude, SurfaceTy,
-};
+use std::collections::BTreeMap;
 
-/// `on use(by)`: an entity was used [C1]: a press of its use volume, or a completed
-/// hold.
-pub const USE: BindingId = BindingId(1);
-/// `player.tell(message)`: a chat line for one player [M7].
-pub const PLAYER_TELL: BindingId = BindingId(2);
+use patina_host::{BindingId, HostBundle};
+use patina_sema::HostPrelude;
 
-/// What the checker sees.
-pub fn prelude() -> Prelude {
-    Prelude {
-        events: vec![EventSig {
-            name: "use".into(),
-            params: vec![EventParam {
-                name: "user".into(),
-                ty: SurfaceTy::Entity,
-                filters: vec![SurfaceTy::Player],
-            }],
-            id: USE,
-            doc: "Something used this entity: a player's press on one of its use volumes, or a hold that completed.".into(),
-        }],
-        methods: vec![MethodSig {
-            receiver: SurfaceTy::Player,
-            name: "tell".into(),
-            params: vec![ParamSig {
-                name: "message".into(),
-                ty: SurfaceTy::Text,
-            }],
-            result: SurfaceTy::Unit,
-            id: PLAYER_TELL,
-            server_only: true,
-            computes_only: false,
-            doc: "Show the player a chat line. Sent when the run succeeds; a failed run sends nothing.".into(),
-        }],
-    }
+/// The Manifold host prelude, as shipped with this backend.
+pub const PRELUDE: &str = include_str!("../prelude/manifold.pta");
+
+/// What the checker sees: the prelude, read.
+pub fn prelude() -> HostPrelude {
+    let (p, diags) = patina_sema::prelude::read(PRELUDE);
+    debug_assert!(diags.is_empty(), "the Manifold prelude: {diags:?}");
+    p
+}
+
+/// How one binding becomes host calls.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Lowering {
+    /// `messages.tell` to one player, the text as a `LocalizedText`.
+    Tell { iface: String, func: String },
+    /// A player's inventory: the containers its body carries (the body).
+    Inventory,
+    /// An entity's model: the entity.
+    Model,
+    /// A model's part: the entity and the part's name.
+    Part,
+    /// Whether any of an entity's containers holds a kind of item.
+    InventoryHas {
+        containers_of: (String, String),
+        count: (String, String),
+    },
+    /// An entity op `TurnPart`, submitted as the mod, its time in ticks.
+    TurnPart {
+        submit: (String, String),
+        tick_rate: (String, String),
+        op: u32,
+        target_entity: u32,
+        rotate: u32,
+        /// The engine's ease index for each case of the prelude's `Ease`.
+        eases: Vec<u32>,
+    },
+    /// A sound event played at an entity.
+    PlaySound { emit: (String, String) },
+    /// This host has nothing for it: the call fails the run.
+    Missing,
 }
 
 /// The host facts the backend lowers onto, read from the bundle.
@@ -51,7 +62,7 @@ pub fn prelude() -> Prelude {
 pub struct Resolved {
     /// The contract version imports name (`0.2.0`).
     pub version: String,
-    /// `interacted`'s bit in the entity channel's subscription mask.
+    /// The `use` event: `interacted`'s bit in the entity channel's kinds.
     pub interacted_bit: u32,
     /// `EntityEvent::Interacted`'s variant index in the `entity-events` payload.
     pub interacted_variant: u32,
@@ -60,12 +71,14 @@ pub struct Resolved {
     pub entity_record_variant: u32,
     /// The `InteractKind`s that are a use: a press, and a hold that completed.
     pub use_kinds: Vec<u32>,
-    /// `tell`'s interface (`manifold:entity/messages@0.2.0`) and function.
-    pub tell: (String, String),
     /// The text payload's type (`LocalizedText`), and the key whose single `text`
     /// argument is shown as written in every language.
     pub text_type: String,
     pub plain_key: String,
+    /// Each binding of the prelude, by id.
+    pub lowerings: BTreeMap<BindingId, Lowering>,
+    /// The prelude's `use` event.
+    pub use_event: BindingId,
 }
 
 fn split_function(function: &str, version: &str) -> Result<(String, String), String> {
@@ -75,13 +88,32 @@ fn split_function(function: &str, version: &str) -> Result<(String, String), Str
     Ok((format!("{iface}@{version}"), func.to_string()))
 }
 
-pub fn resolve(bundle: &HostBundle) -> Result<Resolved, String> {
+/// `in_out` to `InOut`.
+fn camel(case: &str) -> String {
+    case.split('_')
+        .map(|w| {
+            let mut c = w.chars();
+            c.next()
+                .map(|f| f.to_ascii_uppercase().to_string() + c.as_str())
+                .unwrap_or_default()
+        })
+        .collect()
+}
+
+pub fn resolve(bundle: &HostBundle, prelude: &HostPrelude) -> Result<Resolved, String> {
     let d = &bundle.description;
     let version = d.contract_version.clone();
-    let interacted = d.event("Entity", "interacted")?;
+    let use_event = prelude
+        .event("use")
+        .ok_or("the prelude has no `use` event")?;
+    let target = use_event.target.as_deref().unwrap_or_default();
+    let (kind, name) = target
+        .split_once('.')
+        .ok_or_else(|| format!("the `use` event names `{target}`, not a host event"))?;
+    let interacted = d.event(kind, name)?;
     if interacted.channel != "entity" {
         return Err(format!(
-            "`interacted` arrives on the {} channel; this backend expects entity",
+            "`{target}` arrives on the {} channel; this backend expects entity",
             interacted.channel
         ));
     }
@@ -104,28 +136,78 @@ pub fn resolve(bundle: &HostBundle) -> Result<Resolved, String> {
     for kind in ["Used", "HoldCompleted"] {
         use_kinds.push(bundle.schemas.variant("InteractKind", kind)?.index);
     }
-    let tell = d.member("Player", "tell")?;
-    if tell.sides != "server" {
-        return Err(format!(
-            "`Player.tell` runs on {}; this backend expects the server",
-            tell.sides
-        ));
-    }
-    let tell = split_function(&tell.function, &version)?;
     // The text payload: a key and named arguments (`LocalizedText`), whose first
     // argument kind is plain text.
     bundle.schemas.fields("LocalizedText")?;
     bundle.schemas.variant("LocArg", "Str")?;
+
+    let member_fn = |kind: &str, name: &str| -> Result<(String, String), String> {
+        let m = d.member(kind, name)?;
+        if m.sides != "server" {
+            return Err(format!(
+                "`{kind}.{name}` runs on {}; this backend expects the server",
+                m.sides
+            ));
+        }
+        split_function(&m.function, &version)
+    };
+    let mut lowerings = BTreeMap::new();
+    for m in &prelude.members {
+        let lowering = match m.target.as_deref() {
+            None => Lowering::Missing,
+            Some("Player.tell") => {
+                let (iface, func) = member_fn("Player", "tell")?;
+                Lowering::Tell { iface, func }
+            }
+            Some("guest:inventory") => Lowering::Inventory,
+            Some("guest:model") => Lowering::Model,
+            Some("guest:part") => Lowering::Part,
+            Some("Inventory.count") => Lowering::InventoryHas {
+                containers_of: member_fn("Inventory", "of")?,
+                count: member_fn("Inventory", "count")?,
+            },
+            Some("Entity.play_sound") => Lowering::PlaySound {
+                emit: member_fn("Entity", "play_sound")?,
+            },
+            Some("Entity.turn_part") => {
+                let ease_enum = prelude
+                    .enums
+                    .iter()
+                    .find(|e| e.name == "Ease")
+                    .ok_or("the prelude has no `Ease`")?;
+                let mut eases = Vec::new();
+                for case in &ease_enum.cases {
+                    eases.push(bundle.schemas.variant("PartEase", &camel(case))?.index);
+                }
+                Lowering::TurnPart {
+                    submit: split_function("manifold:entity/entity#submit", &version)?,
+                    tick_rate: split_function("manifold:world/world-time#tick-rate", &version)?,
+                    op: bundle.schemas.variant("EntityOp", "TurnPart")?.index,
+                    target_entity: bundle.schemas.variant("Target", "Entity")?.index,
+                    rotate: bundle.schemas.variant("PartMove", "Rotate")?.index,
+                    eases,
+                }
+            }
+            Some(other) => {
+                return Err(format!(
+                    "the prelude's `{}` names `{other}`, which this backend cannot lower",
+                    m.name
+                ));
+            }
+        };
+        lowerings.insert(m.id, lowering);
+    }
     Ok(Resolved {
         version,
         interacted_bit: interacted.bit,
         interacted_variant: variant.index,
         entity_record_variant,
         use_kinds,
-        tell,
         text_type: "LocalizedText".into(),
         // The engine's verbatim-text key (`manifold-l10n-types::PLAIN_KEY`). Literals
         // become catalog keys of the mod once text is collected for translation [C11].
         plain_key: "engine.plain".into(),
+        lowerings,
+        use_event: use_event.id,
     })
 }

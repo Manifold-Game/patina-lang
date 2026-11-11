@@ -1,0 +1,59 @@
+// The Manifold host's surface for Patina scripts (docs/compiler-architecture.md,
+// "Bindings: Patina names to host functions"): every type, event and function a
+// script can use on this host, as a Patina signature that names the host target it
+// is. Targets are the host description's names (`Player.tell`, `Entity.interacted`),
+// something the backend makes in the guest (`guest:...`), or none: a signature this
+// host cannot run yet, which checks but fails the run that calls it.
+//
+// The checker reads only this file. How each target's arguments become the host
+// call's stays in the Manifold backend (`patina-manifold/src/bindings.rs`) until the
+// language has the records, variants and lists a foreign-function form needs.
+
+// Assets, named by key: `@base:brass_key`.
+host type Item: asset(item)
+host type Sound: asset(sound)
+host type Tag: asset(tag)
+
+// What an entity has, carried as the entity.
+host type Inventory: entity
+host type Model: entity
+// A named part of an entity's model.
+host type Part: part
+
+// An axis of a part's own frame.
+enum Axis { yaw, pitch, roll }
+
+// How a motion eases from its start to its end.
+enum Ease { linear, in, out, in_out, out_back, out_bounce }
+
+// Something used this entity: a player's press on one of its use volumes, or a hold
+// that completed.
+host event use(user: Entity) = "Entity.interacted"
+
+// Show the player a chat line. Sent when the run succeeds; a failed run sends
+// nothing.
+host fn Player.tell(message: text) = "Player.tell"
+
+// The player's inventory: the containers its body carries.
+host let Player.inventory: Inventory = "guest:inventory"
+
+// Whether the inventory holds at least one of `item`.
+host fn Inventory.has(item: Item) -> bool = "Inventory.count"
+
+// The entity's model.
+host let Entity.model: Model = "guest:model"
+
+// A part of the model, by its name in the model.
+host fn Model.part(name: string) -> Part = "guest:part"
+
+// Turn the part about its own `axis` to angle `to`, over a time, eased. Every
+// machine sees the same turn; a failed run turns nothing.
+host fn Part.turn(axis: Axis, to: angle, over: time, ease: Ease) = "Entity.turn_part"
+
+// Play a sound at the entity, for the players in its range. Sent when the run
+// succeeds.
+host fn Entity.play_sound(sound: Sound) = "Entity.play_sound"
+
+// Whether the entity carries the tag. This host has no entity tags for scripts yet,
+// so the call fails the run.
+host fn Entity.has_tag(tag: Tag) -> bool

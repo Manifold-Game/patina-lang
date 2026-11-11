@@ -5761,16 +5761,19 @@ dependencies = [
 name = "patina-manifold-e2e"
 version = "0.0.0"
 dependencies = [
+ "glam 0.29.3",
  "manifold-ai",
  "manifold-ecs",
  "manifold-engine",
  "manifold-mod-test",
  "manifold-net-protocol",
+ "manifold-player",
  "manifold-server-state",
  "manifold-wasm-host-core",
  "patina-db",
  "patina-host",
  "patina-manifold",
+ "patina-sema",
  "patina-syntax",
  "tempfile",
 ]

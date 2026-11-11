@@ -85,6 +85,8 @@ impl Cx<'_> {
                 .ok_or_else(|| format!("no local {}", l.0)),
             Operand::I32(_) | Operand::Data(_) | Operand::Global(_) => Ok(ValTy::I32),
             Operand::I64(_) => Ok(ValTy::I64),
+            Operand::F64(_) => Ok(ValTy::F64),
+            Operand::F32(_) => Ok(ValTy::F32),
         }
     }
 
@@ -111,14 +113,18 @@ impl Cx<'_> {
             Expr::Un(op, t, a) => {
                 self.want(a, *t)?;
                 match op {
-                    crate::UnOp::Eqz | crate::UnOp::Wrap => ValTy::I32,
-                    crate::UnOp::ExtendU | crate::UnOp::ExtendS => ValTy::I64,
+                    crate::UnOp::Eqz | crate::UnOp::Wrap | crate::UnOp::F64ToF32Bits => ValTy::I32,
+                    crate::UnOp::ExtendU | crate::UnOp::ExtendS | crate::UnOp::F64ToI64 => {
+                        ValTy::I64
+                    }
+                    crate::UnOp::FNeg | crate::UnOp::I64ToF64 => ValTy::F64,
                 }
             }
             Expr::Load { ty, addr, .. } => {
                 self.want(addr, ValTy::I32)?;
                 match ty {
                     crate::MemTy::I64 => ValTy::I64,
+                    crate::MemTy::F64 => ValTy::F64,
                     _ => ValTy::I32,
                 }
             }
@@ -146,6 +152,7 @@ impl Cx<'_> {
                         value,
                         match ty {
                             crate::MemTy::I64 => ValTy::I64,
+                            crate::MemTy::F64 => ValTy::F64,
                             _ => ValTy::I32,
                         },
                     )?;

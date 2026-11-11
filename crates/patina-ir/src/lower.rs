@@ -1,23 +1,29 @@
 //! Lowering a typed body to PIR.
 //!
-//! A handler becomes one function: `Counter.use(frame, self_handle, self_id,
-//! params…)`. `frame` points at the component's state frame ([`crate::frame`]);
-//! `self_handle` and `self_id` are the entity the run is about; the event's values
-//! follow, flattened. Statements start with a [`Inst::Pos`], so the line table has a
-//! row for each. Integer arithmetic that overflows faults (decisions, "Types and
+//! A handler or function becomes one function: `Counter.use(ctx, self_handle, self_id,
+//! params…)`. `ctx` points at the run's frame table: one `i32` per component of the mod,
+//! the address of that component's state frame ([`crate::frame`]) on the run's entity,
+//! filled by the host backend for the components the run can reach. `self_handle` and
+//! `self_id` are the entity the run is about; the values follow, flattened. A call to a
+//! function of the mod (`hinge.toggle()`) passes the same table and entity, so sibling
+//! components share one run. Statements start with a [`Inst::Pos`], so the line table
+//! has a row for each. Integer arithmetic that overflows faults (decisions, "Types and
 //! values": the run fails, the same way in dev and release); `div` and `%` round down
-//! [B8] and fault on a zero divisor, saying so before they trap.
+//! [B8] and fault on a zero divisor, saying so before they trap. Floats and quantities
+//! are `f64`s in their canonical unit.
 //!
 //! Data segments and fault sites are numbered within the function; the module that
 //! takes the function renumbers them ([`Lowered`]), so a function lowered once is
 //! reused in any module.
 
 use patina_sema::thir::{BinOp as TB, Expr as TE, ExprKind as TK, Place, Stmt, UnOp as TU};
-use patina_sema::{Ty, TypedBody};
+use patina_sema::{Repr, Ty, TypedBody};
 use patina_syntax::{LineIndex, TextRange};
 
-use crate::frame::FrameLayout;
-use crate::{BinOp, DataId, Expr, Function, Inst, Local, MemTy, Operand, SrcPos, UnOp, ValTy};
+use crate::frame::{FrameLayout, Slot, Stored, stored};
+use crate::{
+    BinOp, Callee, DataId, Expr, Function, Inst, Local, MemTy, Operand, SrcPos, UnOp, ValTy,
+};
 
 /// A lowered function with its own data segments and fault sites.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -27,7 +33,7 @@ pub struct Lowered {
     pub data: Vec<Vec<u8>>,
     /// Fault sites, by the site numbers the function uses.
     pub sites: Vec<SrcPos>,
-    /// The handler's cost label: its name and where it is declared.
+    /// The body's cost label: its name and where it is declared.
     pub label: (String, SrcPos),
 }
 
@@ -35,18 +41,31 @@ pub struct Lowered {
 pub fn flat(ty: Ty) -> Vec<ValTy> {
     match ty {
         Ty::Int => vec![ValTy::I64],
-        Ty::Bool => vec![ValTy::I32],
+        Ty::Float | Ty::Angle | Ty::Time => vec![ValTy::F64],
+        Ty::Bool | Ty::Enum(_) => vec![ValTy::I32],
         Ty::Str | Ty::Text => vec![ValTy::I32, ValTy::I32],
         Ty::Entity => vec![ValTy::I64, ValTy::I64],
-        // peer, durable id high and low.
-        Ty::Player => vec![ValTy::I64, ValTy::I64, ValTy::I64],
-        Ty::Unit | Ty::Error => vec![],
+        // peer, durable id high and low, and its body's handle and durable id.
+        Ty::Player => vec![ValTy::I64; 5],
+        Ty::Host(h) => match h.repr {
+            Repr::Asset => vec![ValTy::I32, ValTy::I32],
+            Repr::Entity => vec![ValTy::I64, ValTy::I64],
+            Repr::EntityName => vec![ValTy::I64, ValTy::I64, ValTy::I32, ValTy::I32],
+        },
+        Ty::Component(_) | Ty::Unit | Ty::Error => vec![],
     }
 }
 
-/// The parameters every handler takes before the event's values.
+/// The parameters every handler and function takes before its own: the frame table,
+/// the entity's handle and its durable id.
 pub const HANDLER_PREFIX: [ValTy; 3] = [ValTy::I32, ValTy::I64, ValTy::I64];
 
+/// The frame table's slot for component `index`.
+pub fn ctx_offset(index: u16) -> u32 {
+    u32::from(index) * 4
+}
+
+/// Lower a body of the component whose frame is `layout`.
 pub fn lower_handler(
     body: &TypedBody,
     layout: &FrameLayout,
@@ -57,7 +76,7 @@ pub fn lower_handler(
     for p in &body.params {
         params.extend(flat(body.local(*p).ty));
     }
-    let mut f = Function::new(body.qualified.clone(), params, vec![]);
+    let mut f = Function::new(body.qualified.clone(), params, flat(body.ret));
     let pos = |r: TextRange| {
         let lc = index.line_col(r.start);
         SrcPos {
@@ -75,6 +94,8 @@ pub fn lower_handler(
         slots[p.0 as usize] = (next..next + n).map(Local).collect();
         next += n;
     }
+    // The component's own frame, from the run's table.
+    let frame = f.local(ValTy::I32);
     let mut lw = Lw {
         f,
         layout,
@@ -85,9 +106,22 @@ pub fn lower_handler(
         sites: Vec::new(),
         out: vec![Vec::new()],
         locals: &body.locals,
+        frame,
     };
+    lw.emit(Inst::Set(
+        frame,
+        Expr::Load {
+            ty: MemTy::I32,
+            addr: Operand::Local(CTX),
+            offset: ctx_offset(body.component_index),
+        },
+    ));
     for s in &body.stmts {
         lw.stmt(s);
+    }
+    if !body.ret.eq(&Ty::Unit) && !body.ret.is_error() {
+        // The checker makes a function that gives a value end with `return`.
+        lw.emit(Inst::Trap);
     }
     let code = lw.out.pop().expect("the body");
     lw.f.body = code;
@@ -110,9 +144,12 @@ struct Lw<'a> {
     /// Instruction lists being filled, innermost last.
     out: Vec<Vec<Inst>>,
     locals: &'a [patina_sema::thir::Local],
+    /// The component's frame.
+    frame: Local,
 }
 
-const FRAME: Local = Local(0);
+const CTX: Local = Local(0);
+const SELF_HANDLE: Local = Local(1);
 const SELF_ID: Local = Local(2);
 
 impl Lw<'_> {
@@ -216,7 +253,17 @@ impl Lw<'_> {
             Stmt::Expr(e) => {
                 self.expr(e);
             }
-            Stmt::Return { .. } => self.emit(Inst::Return(vec![])),
+            // No handler in the mod hears this component's own events yet, so an
+            // event goes nowhere (an engine gap: events other mods and the wiring
+            // panel hear, slice-2 report).
+            Stmt::Emit { .. } => {}
+            Stmt::Return { value, .. } => {
+                let vals = match value {
+                    Some(v) => self.expr(v),
+                    None => vec![],
+                };
+                self.emit(Inst::Return(vals));
+            }
         }
     }
 
@@ -226,7 +273,7 @@ impl Lw<'_> {
                 .iter()
                 .map(|l| Operand::Local(*l))
                 .collect(),
-            Place::Var(i) => self.load_var(i),
+            Place::Var(i) => self.load_slot(self.layout.var(i)),
         }
     }
 
@@ -239,51 +286,67 @@ impl Lw<'_> {
                 }
             }
             Place::Var(i) => {
-                let slot = self.layout.slots[i];
-                match slot.ty {
-                    Ty::Int => self.emit(Inst::Store {
+                let slot = self.layout.var(i);
+                let frame = Operand::Local(self.frame);
+                match stored(slot.ty) {
+                    Stored::I64 => self.emit(Inst::Store {
                         ty: MemTy::I64,
-                        addr: Operand::Local(FRAME),
+                        addr: frame,
                         offset: slot.offset,
                         value: vals[0].clone(),
                     }),
-                    Ty::Bool => self.emit(Inst::Store {
+                    Stored::F64 => self.emit(Inst::Store {
+                        ty: MemTy::F64,
+                        addr: frame,
+                        offset: slot.offset,
+                        value: vals[0].clone(),
+                    }),
+                    Stored::I32 => self.emit(Inst::Store {
                         ty: MemTy::I32,
-                        addr: Operand::Local(FRAME),
+                        addr: frame,
                         offset: slot.offset,
                         value: vals[0].clone(),
                     }),
-                    Ty::Str | Ty::Text => {
+                    Stored::Bytes => {
                         for (k, v) in vals.into_iter().enumerate() {
                             self.emit(Inst::Store {
                                 ty: MemTy::I32,
-                                addr: Operand::Local(FRAME),
+                                addr: frame.clone(),
                                 offset: slot.offset + 4 * k as u32,
                                 value: v,
                             });
                         }
                     }
-                    _ => {}
                 }
             }
         }
     }
 
-    fn load_var(&mut self, i: usize) -> Vec<Operand> {
-        let slot = self.layout.slots[i];
+    /// A var's or setting's value from the frame.
+    fn load_slot(&mut self, slot: Slot) -> Vec<Operand> {
+        let frame = Operand::Local(self.frame);
         let load = |ty, offset| Expr::Load {
             ty,
-            addr: Operand::Local(FRAME),
+            addr: frame.clone(),
             offset,
         };
-        match slot.ty {
-            Ty::Int => vec![self.set(ValTy::I64, load(MemTy::I64, slot.offset))],
-            Ty::Bool => vec![self.set(ValTy::I32, load(MemTy::I32, slot.offset))],
-            Ty::Str | Ty::Text => vec![
+        let stored_vals = match stored(slot.ty) {
+            Stored::I64 => vec![self.set(ValTy::I64, load(MemTy::I64, slot.offset))],
+            Stored::F64 => vec![self.set(ValTy::F64, load(MemTy::F64, slot.offset))],
+            Stored::I32 => vec![self.set(ValTy::I32, load(MemTy::I32, slot.offset))],
+            Stored::Bytes => vec![
                 self.set(ValTy::I32, load(MemTy::I32, slot.offset)),
                 self.set(ValTy::I32, load(MemTy::I32, slot.offset + 4)),
             ],
-            _ => vec![],
+        };
+        // A part is kept by its name; its value is the entity's part.
+        match slot.ty {
+            Ty::Host(h) if h.repr == Repr::EntityName => {
+                let mut v = vec![Operand::Local(SELF_HANDLE), Operand::Local(SELF_ID)];
+                v.extend(stored_vals);
+                v
+            }
+            _ => stored_vals,
         }
     }
 
@@ -459,20 +522,28 @@ impl Lw<'_> {
     fn expr(&mut self, e: &TE) -> Vec<Operand> {
         match &e.kind {
             TK::Int(n) => vec![Operand::I64(*n)],
+            TK::Float(b) => vec![Operand::F64(*b)],
             TK::Bool(b) => vec![Operand::I32(i32::from(*b))],
-            TK::Str(s) => {
+            TK::Str(s) | TK::Asset(s) => {
                 let len = s.len() as i32;
                 let d = self.data(s.as_bytes().to_vec());
                 vec![Operand::Data(d), Operand::I32(len)]
             }
+            TK::EnumCase(_, case) => vec![Operand::I32(i32::from(*case))],
             TK::Local(id) => self.slots[id.0 as usize]
                 .iter()
                 .map(|l| Operand::Local(*l))
                 .collect(),
-            TK::Var(i) => self.load_var(*i),
+            TK::Var(i) => self.load_slot(self.layout.var(*i)),
+            TK::Setting(i) => self.load_slot(self.layout.setting(*i)),
+            TK::SelfEntity => vec![Operand::Local(SELF_HANDLE), Operand::Local(SELF_ID)],
+            TK::Need(_) => vec![],
             TK::Unary(op, x) => {
                 let v = self.expr(x);
                 match op {
+                    TU::Neg if x.ty.is_floating() => {
+                        vec![self.set(ValTy::F64, Expr::Un(UnOp::FNeg, ValTy::F64, v[0].clone()))]
+                    }
                     TU::Neg => {
                         let min = self.set(
                             ValTy::I32,
@@ -494,22 +565,98 @@ impl Lw<'_> {
                 }
             }
             TK::Binary(op, a, b) => self.binary(*op, a, b, e.range),
+            TK::BodyOf(p) => {
+                // A player is its peer, durable id and body: the body is the last two.
+                let v = self.expr(p);
+                v[v.len().saturating_sub(2)..].to_vec()
+            }
+            TK::HostCall {
+                missing: Some(reason),
+                ..
+            } => {
+                self.fault_if(Operand::I32(1), reason.clone(), e.range);
+                flat(e.ty)
+                    .into_iter()
+                    .map(|t| match t {
+                        ValTy::I32 => Operand::I32(0),
+                        ValTy::I64 => Operand::I64(0),
+                        ValTy::F64 => Operand::F64(0),
+                        ValTy::F32 => Operand::F32(0),
+                    })
+                    .collect()
+            }
             TK::HostCall {
                 binding,
                 receiver,
                 args,
+                missing: None,
             } => {
                 let mut flat_args = self.expr(receiver);
                 for a in args {
                     flat_args.extend(self.expr(a));
                 }
                 let results: Vec<Local> = flat(e.ty).into_iter().map(|t| self.temp(t)).collect();
+                // The run's entity, for a binding that needs to know it (a fault's
+                // subject, a sound's source).
                 self.emit(Inst::HostCall {
                     binding: *binding,
                     args: flat_args,
                     results: results.clone(),
                 });
                 results.into_iter().map(Operand::Local).collect()
+            }
+            TK::Call {
+                qualified, args, ..
+            } => {
+                let mut flat_args = vec![
+                    Operand::Local(CTX),
+                    Operand::Local(SELF_HANDLE),
+                    Operand::Local(SELF_ID),
+                ];
+                for a in args {
+                    flat_args.extend(self.expr(a));
+                }
+                let results: Vec<Local> = flat(e.ty).into_iter().map(|t| self.temp(t)).collect();
+                self.emit(Inst::Call {
+                    callee: Callee::Func(qualified.clone()),
+                    args: flat_args,
+                    results: results.clone(),
+                });
+                results.into_iter().map(Operand::Local).collect()
+            }
+            TK::If {
+                cond,
+                then,
+                then_value,
+                otherwise,
+                else_value,
+            } => {
+                let c = self.expr(cond);
+                let outs: Vec<Local> = flat(e.ty).into_iter().map(|t| self.temp(t)).collect();
+                self.out.push(Vec::new());
+                for s in then {
+                    self.stmt(s);
+                }
+                let v = self.expr(then_value);
+                for (o, x) in outs.iter().zip(v) {
+                    self.emit(Inst::Set(*o, Expr::Op(x)));
+                }
+                let then_code = self.out.pop().expect("the branch");
+                self.out.push(Vec::new());
+                for s in otherwise {
+                    self.stmt(s);
+                }
+                let v = self.expr(else_value);
+                for (o, x) in outs.iter().zip(v) {
+                    self.emit(Inst::Set(*o, Expr::Op(x)));
+                }
+                let else_code = self.out.pop().expect("the branch");
+                self.emit(Inst::If {
+                    cond: c[0].clone(),
+                    then: then_code,
+                    otherwise: else_code,
+                });
+                outs.into_iter().map(Operand::Local).collect()
             }
             TK::Error => vec![],
         }
@@ -543,16 +690,32 @@ impl Lw<'_> {
                 if av.is_empty() || bv.is_empty() {
                     return vec![];
                 }
-                let cmp = |o| Some(o);
-                let int_cmp = match op {
-                    TB::Lt => cmp(BinOp::LtS),
-                    TB::Le => cmp(BinOp::LeS),
-                    TB::Gt => cmp(BinOp::GtS),
-                    TB::Ge => cmp(BinOp::GeS),
-                    TB::Eq => cmp(BinOp::Eq),
-                    TB::Ne => cmp(BinOp::Ne),
+                let cmp = match op {
+                    TB::Lt => Some(BinOp::LtS),
+                    TB::Le => Some(BinOp::LeS),
+                    TB::Gt => Some(BinOp::GtS),
+                    TB::Ge => Some(BinOp::GeS),
+                    TB::Eq => Some(BinOp::Eq),
+                    TB::Ne => Some(BinOp::Ne),
                     _ => None,
                 };
+                if a.ty.is_floating() || b.ty.is_floating() {
+                    // Floats and quantities: no overflow to check (they go to infinity).
+                    let o = cmp.unwrap_or(match op {
+                        TB::Add => BinOp::Add,
+                        TB::Sub => BinOp::Sub,
+                        TB::Mul => BinOp::Mul,
+                        _ => BinOp::DivS,
+                    });
+                    let ty = if cmp.is_some() {
+                        ValTy::I32
+                    } else {
+                        ValTy::F64
+                    };
+                    return vec![
+                        self.set(ty, Expr::Bin(o, ValTy::F64, av[0].clone(), bv[0].clone())),
+                    ];
+                }
                 match (op, a.ty) {
                     (TB::Add | TB::Sub | TB::Mul | TB::Div | TB::Rem, _) => {
                         vec![self.int_op(op, av[0].clone(), bv[0].clone(), at)]
@@ -560,7 +723,7 @@ impl Lw<'_> {
                     (_, Ty::Str | Ty::Text) => {
                         let r = self.temp(ValTy::I32);
                         self.emit(Inst::Call {
-                            callee: crate::Callee::Func(crate::runtime::STR_EQ.into()),
+                            callee: Callee::Func(crate::runtime::STR_EQ.into()),
                             args: vec![av[0].clone(), av[1].clone(), bv[0].clone(), bv[1].clone()],
                             results: vec![r],
                         });
@@ -573,10 +736,10 @@ impl Lw<'_> {
                             vec![Operand::Local(r)]
                         }
                     }
-                    (_, Ty::Bool) => vec![self.set(
+                    (_, Ty::Bool | Ty::Enum(_)) => vec![self.set(
                         ValTy::I32,
                         Expr::Bin(
-                            int_cmp.expect("a comparison"),
+                            cmp.expect("a comparison"),
                             ValTy::I32,
                             av[0].clone(),
                             bv[0].clone(),
@@ -585,7 +748,7 @@ impl Lw<'_> {
                     _ => vec![self.set(
                         ValTy::I32,
                         Expr::Bin(
-                            int_cmp.expect("a comparison"),
+                            cmp.expect("a comparison"),
                             ValTy::I64,
                             av[0].clone(),
                             bv[0].clone(),

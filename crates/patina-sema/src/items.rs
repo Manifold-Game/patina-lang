@@ -3,11 +3,14 @@
 //! depends only on signatures is recomputed (docs/compiler-architecture.md, "The
 //! database").
 
-use patina_host::{BindingId, FNV_OFFSET, Prelude, fnv1a};
+use std::collections::BTreeMap;
+
+use patina_host::{BindingId, FNV_OFFSET, fnv1a};
 use patina_syntax::ast::{self, ExprKind, Member};
-use patina_syntax::{SyntaxKind, SyntaxNode, TextRange};
+use patina_syntax::{SyntaxKind, SyntaxNode, SyntaxToken, TextRange};
 
 use crate::diag::Diagnostic;
+use crate::prelude::HostPrelude;
 use crate::ty::Ty;
 
 /// Who a var's value is sent to [C4].
@@ -32,12 +35,56 @@ impl Audience {
     }
 }
 
-/// A constant starting value.
+/// A constant: a starting value or a setting's default.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Const {
     Int(i64),
     Bool(bool),
     Str(String),
+    /// A float or a quantity in its canonical unit (radians, seconds), as its bits.
+    Float(u64),
+    /// An asset by key, without its `@`: `base:brass_key`.
+    Asset(String),
+    /// A case of a prelude enum.
+    Enum(u16, u16),
+    /// A part of the entity's model, by name.
+    Part(String),
+}
+
+impl Const {
+    pub fn float(x: f64) -> Const {
+        Const::Float(x.to_bits())
+    }
+    pub fn as_f64(&self) -> Option<f64> {
+        match self {
+            Const::Float(b) => Some(f64::from_bits(*b)),
+            _ => None,
+        }
+    }
+}
+
+/// The assets a mod can name: its own and its dependencies', by key, with their kind
+/// (`item`, `sound`, `tag`).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+pub struct Assets {
+    pub keys: BTreeMap<String, String>,
+}
+
+impl Assets {
+    /// Read a catalog: one `kind key` per line, `#` comments.
+    pub fn parse(text: &str) -> Assets {
+        let mut keys = BTreeMap::new();
+        for line in text.lines() {
+            let line = line.trim();
+            if line.is_empty() || line.starts_with('#') {
+                continue;
+            }
+            if let Some((kind, key)) = line.split_once(char::is_whitespace) {
+                keys.insert(key.trim().to_string(), kind.to_string());
+            }
+        }
+        Assets { keys }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -47,6 +94,38 @@ pub struct VarSig {
     pub ty: Ty,
     pub audience: Audience,
     pub init: Const,
+}
+
+/// A setting (`let` in a component): tuned per entity in the inspector, read by code.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SettingSig {
+    pub name: String,
+    pub name_range: TextRange,
+    pub ty: Ty,
+    pub init: Const,
+    /// The default as written (the token a "plain number" mistake points at).
+    pub init_range: TextRange,
+    pub init_text: String,
+    /// Whether the default is a number with no unit, other than `0`.
+    pub plain_number: bool,
+    /// The comment at the end of the line: its tooltip [E6].
+    pub tooltip: Option<String>,
+}
+
+/// `needs hinge: Hinge`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NeedSig {
+    pub name: String,
+    pub name_range: TextRange,
+    pub component: String,
+    pub component_range: TextRange,
+}
+
+/// `event opened`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct EventDecl {
+    pub name: String,
+    pub name_range: TextRange,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -65,9 +144,30 @@ pub struct HandlerSig {
     pub event_id: BindingId,
     pub event_range: TextRange,
     pub params: Vec<HandlerParam>,
-    /// `Counter.use`: the handler's qualified name, its identity across edits.
+    /// `Counter.use`, or `LockedDoor.use(Player)` for a filtered one when the
+    /// component has several: the handler's identity across edits.
     pub qualified: String,
     /// The handler's place among its component's members (for the body query).
+    pub member_index: usize,
+}
+
+impl HandlerSig {
+    /// The handler's filter: the narrower type its first parameter names.
+    pub fn filter(&self) -> Option<Ty> {
+        self.params.first().and_then(|p| p.filter)
+    }
+}
+
+/// A function of a component: `pub fn toggle()`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FnSig {
+    pub name: String,
+    pub name_range: TextRange,
+    pub public: bool,
+    pub params: Vec<HandlerParam>,
+    pub ret: Ty,
+    /// `Hinge.toggle`.
+    pub qualified: String,
     pub member_index: usize,
 }
 
@@ -77,12 +177,40 @@ pub struct ComponentSig {
     pub name_range: TextRange,
     pub file: String,
     pub vars: Vec<VarSig>,
+    pub settings: Vec<SettingSig>,
+    pub needs: Vec<NeedSig>,
+    pub events: Vec<EventDecl>,
+    pub fns: Vec<FnSig>,
     pub handlers: Vec<HandlerSig>,
 }
 
 impl ComponentSig {
     pub fn var(&self, name: &str) -> Option<(usize, &VarSig)> {
         self.vars.iter().enumerate().find(|(_, v)| v.name == name)
+    }
+    pub fn setting(&self, name: &str) -> Option<(usize, &SettingSig)> {
+        self.settings
+            .iter()
+            .enumerate()
+            .find(|(_, s)| s.name == name)
+    }
+    pub fn need(&self, name: &str) -> Option<(usize, &NeedSig)> {
+        self.needs.iter().enumerate().find(|(_, n)| n.name == name)
+    }
+    pub fn func(&self, name: &str) -> Option<(usize, &FnSig)> {
+        self.fns.iter().enumerate().find(|(_, f)| f.name == name)
+    }
+    pub fn event(&self, name: &str) -> Option<(usize, &EventDecl)> {
+        self.events.iter().enumerate().find(|(_, e)| e.name == name)
+    }
+    /// Where a member of this name is declared, of any kind.
+    pub fn member_range(&self, name: &str) -> Option<TextRange> {
+        self.var(name)
+            .map(|(_, v)| v.name_range)
+            .or_else(|| self.setting(name).map(|(_, s)| s.name_range))
+            .or_else(|| self.need(name).map(|(_, n)| n.name_range))
+            .or_else(|| self.func(name).map(|(_, f)| f.name_range))
+            .or_else(|| self.event(name).map(|(_, e)| e.name_range))
     }
 }
 
@@ -95,7 +223,7 @@ pub struct FileItems {
 
 impl FileItems {
     /// A hash of the items' shape: names, types, audiences, starting values, handler
-    /// headers. Ranges and bodies are left out.
+    /// and function headers. Ranges and bodies are left out.
     pub fn shape(&self) -> u64 {
         let mut h = FNV_OFFSET;
         let mut put = |s: &str| h = fnv1a(s.as_bytes(), fnv1a(b"\x1f", h));
@@ -105,6 +233,23 @@ impl FileItems {
             for v in &c.vars {
                 put(&v.name);
                 put(&format!("{:?}{:?}{:?}", v.ty, v.audience, v.init));
+            }
+            for s in &c.settings {
+                put(&s.name);
+                put(&format!("{:?}{:?}", s.ty, s.init));
+            }
+            for n in &c.needs {
+                put(&format!("needs {} {}", n.name, n.component));
+            }
+            for e in &c.events {
+                put(&format!("event {}", e.name));
+            }
+            for f in &c.fns {
+                put(&f.qualified);
+                put(&format!("{} {:?}", f.public, f.ret));
+                for p in &f.params {
+                    put(&format!("{}:{:?}", p.name, p.ty));
+                }
             }
             for hd in &c.handlers {
                 put(&hd.qualified);
@@ -126,8 +271,15 @@ fn is_capitalized(s: &str) -> bool {
     s.chars().next().is_some_and(|c| c.is_ascii_uppercase())
 }
 
+/// What the items stage reads besides the file: the host's surface and the assets.
+pub struct ItemCx<'a> {
+    pub prelude: &'a HostPrelude,
+    pub assets: &'a Assets,
+    pub src: &'a str,
+}
+
 /// The item tree and signatures of one parsed file.
-pub fn file_items(file: &str, tree: &SyntaxNode, prelude: &Prelude) -> FileItems {
+pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
     let mut out = FileItems::default();
     let Some(sf) = ast::SourceFile::cast(tree) else {
         return out;
@@ -151,48 +303,76 @@ pub fn file_items(file: &str, tree: &SyntaxNode, prelude: &Prelude) -> FileItems
             name_range: name.range,
             file: file.to_string(),
             vars: Vec::new(),
+            settings: Vec::new(),
+            needs: Vec::new(),
+            events: Vec::new(),
+            fns: Vec::new(),
             handlers: Vec::new(),
         };
-        let mut seen: Vec<(String, TextRange)> = Vec::new();
-        for (member_index, member) in comp.members().enumerate() {
-            match member {
-                Member::Var(v) => {
-                    if let Some(var) = var_sig(v, &mut out.diagnostics) {
-                        if let Some((_, first)) = seen.iter().find(|(n, _)| *n == var.name) {
-                            out.diagnostics.push(
-                                Diagnostic::error(
-                                    "P0402",
-                                    var.name_range,
-                                    format!("`{}` already belongs to `{}`", var.name, sig.name),
-                                )
-                                .label(*first, "declared here first"),
-                            );
-                            continue;
-                        }
-                        seen.push((var.name.clone(), var.name_range));
-                        sig.vars.push(var);
+        let members: Vec<Member<'_>> = comp.members().collect();
+        // Members first, so a parameter checked below sees every member's name
+        // whichever comes first in the file.
+        for member in &members {
+            let declared = match *member {
+                Member::Var(v) => var_sig(v, &mut out.diagnostics).map(|var| {
+                    let (n, r) = (var.name.clone(), var.name_range);
+                    sig.vars.push(var);
+                    (n, r)
+                }),
+                Member::Setting(s) => setting_sig(s, cx, &mut out.diagnostics).map(|set| {
+                    let (n, r) = (set.name.clone(), set.name_range);
+                    sig.settings.push(set);
+                    (n, r)
+                }),
+                Member::Needs(n) => match (n.name(), n.ty().and_then(|t| t.name())) {
+                    (Some(nm), Some(ty)) => {
+                        sig.needs.push(NeedSig {
+                            name: nm.text.clone(),
+                            name_range: nm.range,
+                            component: ty.text.clone(),
+                            component_range: ty.range,
+                        });
+                        Some((nm.text.clone(), nm.range))
+                    }
+                    _ => None,
+                },
+                Member::Event(e) => e.name().map(|nm| {
+                    sig.events.push(EventDecl {
+                        name: nm.text.clone(),
+                        name_range: nm.range,
+                    });
+                    (nm.text.clone(), nm.range)
+                }),
+                Member::Fn(f) => f.name().map(|nm| (nm.text.clone(), nm.range)),
+                Member::Handler(_) => None,
+            };
+            let Some((n, r)) = declared else { continue };
+            let earlier = members_before(&sig, &n, r);
+            if let Some(first) = earlier {
+                out.diagnostics.push(
+                    Diagnostic::error(
+                        "P0402",
+                        r,
+                        format!("`{n}` already belongs to `{}`", sig.name),
+                    )
+                    .label(first, "declared here first"),
+                );
+            }
+        }
+        for (member_index, member) in members.iter().enumerate() {
+            match *member {
+                Member::Fn(f) => {
+                    if let Some(fs) = fn_sig(&sig, f, member_index, cx, &mut out.diagnostics) {
+                        sig.fns.push(fs);
                     }
                 }
-                Member::Setting(s) => {
-                    out.diagnostics.push(
-                        Diagnostic::error(
-                            "P0901",
-                            s.range(),
-                            "settings (`let` in a component) aren't supported by this compiler yet",
-                        )
-                        .help("use a `var` for now"),
-                    );
-                }
                 Member::Handler(h) => {
-                    if let Some(hs) = handler_sig(
-                        &sig.name,
-                        h,
-                        member_index,
-                        prelude,
-                        &sig.vars,
-                        &mut out.diagnostics,
-                    ) {
-                        if let Some(first) = sig.handlers.iter().find(|x| x.event == hs.event) {
+                    if let Some(hs) = handler_sig(&sig, h, member_index, cx, &mut out.diagnostics) {
+                        if let Some(first) = sig
+                            .handlers
+                            .iter()
+                            .find(|x| x.event == hs.event && x.filter() == hs.filter())
+                        {
                             out.diagnostics.push(
                                 Diagnostic::error(
                                     "P0403",
@@ -207,6 +387,17 @@ pub fn file_items(file: &str, tree: &SyntaxNode, prelude: &Prelude) -> FileItems
                         sig.handlers.push(hs);
                     }
                 }
+                _ => {}
+            }
+        }
+        // A filtered handler beside an unfiltered one for the same event is named by
+        // its filter, so both have their own identity.
+        let events: Vec<String> = sig.handlers.iter().map(|h| h.event.clone()).collect();
+        for h in &mut sig.handlers {
+            if events.iter().filter(|e| **e == h.event).count() > 1
+                && let Some(f) = h.filter()
+            {
+                h.qualified = format!("{}.{}({f})", sig.name, h.event);
             }
         }
         if let Some(first) = out.components.iter().find(|c| c.name == sig.name) {
@@ -227,6 +418,38 @@ pub fn file_items(file: &str, tree: &SyntaxNode, prelude: &Prelude) -> FileItems
     out
 }
 
+/// The earlier declaration of member `name` (other than at `at`), if any.
+fn members_before(sig: &ComponentSig, name: &str, at: TextRange) -> Option<TextRange> {
+    let mut all: Vec<TextRange> = Vec::new();
+    all.extend(
+        sig.vars
+            .iter()
+            .filter(|v| v.name == name)
+            .map(|v| v.name_range),
+    );
+    all.extend(
+        sig.settings
+            .iter()
+            .filter(|s| s.name == name)
+            .map(|s| s.name_range),
+    );
+    all.extend(
+        sig.needs
+            .iter()
+            .filter(|n| n.name == name)
+            .map(|n| n.name_range),
+    );
+    all.extend(
+        sig.events
+            .iter()
+            .filter(|e| e.name == name)
+            .map(|e| e.name_range),
+    );
+    all.into_iter()
+        .filter(|r| r.start < at.start)
+        .min_by_key(|r| r.start)
+}
+
 fn capitalize(s: &str) -> String {
     let mut c = s.chars();
     match c.next() {
@@ -235,8 +458,7 @@ fn capitalize(s: &str) -> String {
     }
 }
 
-fn var_sig(v: ast::VarMember<'_>, diags: &mut Vec<Diagnostic>) -> Option<VarSig> {
-    let name = v.name()?;
+fn lower_name_check(name: &SyntaxToken, diags: &mut Vec<Diagnostic>) {
     if is_capitalized(&name.text) {
         diags.push(
             Diagnostic::error(
@@ -254,6 +476,11 @@ fn var_sig(v: ast::VarMember<'_>, diags: &mut Vec<Diagnostic>) -> Option<VarSig>
             ),
         );
     }
+}
+
+fn var_sig(v: ast::VarMember<'_>, diags: &mut Vec<Diagnostic>) -> Option<VarSig> {
+    let name = v.name()?;
+    lower_name_check(name, diags);
     let audience = match v.sync() {
         None => Audience::Server,
         Some(s) => match s.audience.as_deref() {
@@ -274,7 +501,7 @@ fn var_sig(v: ast::VarMember<'_>, diags: &mut Vec<Diagnostic>) -> Option<VarSig>
     };
     let declared = v.ty().and_then(|t| {
         let tn = t.name()?;
-        match Ty::from_name(&tn.text) {
+        match Ty::builtin(&tn.text) {
             Some(ty) if matches!(ty, Ty::Int | Ty::Bool | Ty::Str | Ty::Text) => {
                 Some((ty, tn.range))
             }
@@ -319,7 +546,17 @@ fn var_sig(v: ast::VarMember<'_>, diags: &mut Vec<Diagnostic>) -> Option<VarSig>
             (ty, value)
         }
         (Some((ty, _)), None) => (ty, default_of(ty)),
-        (None, Some((value, vty, _))) => (vty, value),
+        (None, Some((value, vty, range))) => {
+            if !matches!(vty, Ty::Int | Ty::Bool | Ty::Str) {
+                diags.push(Diagnostic::error(
+                    "P0407",
+                    range,
+                    format!("a component var can't be {} in this compiler yet", vty.a()),
+                ));
+                return None;
+            }
+            (vty, value)
+        }
         (None, None) => {
             if v.init().is_none() {
                 diags.push(
@@ -347,7 +584,234 @@ fn default_of(ty: Ty) -> Const {
     match ty {
         Ty::Bool => Const::Bool(false),
         Ty::Str | Ty::Text => Const::Str(String::new()),
+        Ty::Float | Ty::Angle | Ty::Time => Const::float(0.0),
         _ => Const::Int(0),
+    }
+}
+
+/// The end-of-line comment after `range`: a setting's tooltip [E6].
+fn line_comment_after(src: &str, range: TextRange) -> Option<String> {
+    let rest = src.get(range.end as usize..)?;
+    let line = rest.lines().next()?;
+    let at = line.find("//")?;
+    let text = line[at + 2..].trim();
+    (!text.is_empty()).then(|| text.to_string())
+}
+
+fn setting_sig(
+    s: ast::SettingMember<'_>,
+    cx: &ItemCx<'_>,
+    diags: &mut Vec<Diagnostic>,
+) -> Option<SettingSig> {
+    let name = s.name()?;
+    lower_name_check(name, diags);
+    let declared = s.ty().and_then(|t| {
+        let tn = t.name()?;
+        match cx.prelude.ty(&tn.text) {
+            Some(ty) => Some(ty),
+            None => {
+                diags.push(Diagnostic::error(
+                    "P0201",
+                    tn.range,
+                    format!("there is no type `{}`", tn.text),
+                ));
+                None
+            }
+        }
+    });
+    let Some(e) = s.init() else {
+        diags.push(
+            Diagnostic::error(
+                "P0410",
+                name.range,
+                format!("`{}` needs a default value", name.text),
+            )
+            .help("a setting's default is what each placed thing starts with: `let range = 4m`"),
+        );
+        return None;
+    };
+    let (init, ty, plain) = setting_value(e, cx, diags)?;
+    let ty = match declared {
+        Some(d) if d != ty && !(ty == Ty::Int && d == Ty::Float) => {
+            diags.push(Diagnostic::error(
+                "P0301",
+                e.range(),
+                format!(
+                    "`{}` is {}, but its default is {}",
+                    name.text,
+                    d.a(),
+                    ty.a()
+                ),
+            ));
+            d
+        }
+        Some(d) => d,
+        None => ty,
+    };
+    let init = match (ty, init) {
+        (Ty::Float, Const::Int(n)) => Const::float(n as f64),
+        (_, c) => c,
+    };
+    Some(SettingSig {
+        name: name.text.clone(),
+        name_range: name.range,
+        ty,
+        init,
+        init_range: e.range(),
+        init_text: cx
+            .src
+            .get(e.range().start as usize..e.range().end as usize)
+            .unwrap_or_default()
+            .to_string(),
+        plain_number: plain,
+        tooltip: line_comment_after(cx.src, s.range()),
+    })
+}
+
+/// A setting's default: a literal, a quantity, an asset, an enum case or a model part.
+/// Gives its value, type and whether it is a plain number other than `0`.
+fn setting_value(
+    e: ast::Expr<'_>,
+    cx: &ItemCx<'_>,
+    diags: &mut Vec<Diagnostic>,
+) -> Option<(Const, Ty, bool)> {
+    match e.kind() {
+        ExprKind::Literal(t) if t.kind == SyntaxKind::Asset => {
+            asset(t, cx, diags).map(|(c, ty)| (c, ty, false))
+        }
+        ExprKind::Literal(t) => {
+            let (c, ty) = literal(t, diags)?;
+            let plain = c == Const::Int(0) || c == Const::float(0.0);
+            Some((c, ty, matches!(ty, Ty::Int | Ty::Float) && !plain))
+        }
+        ExprKind::Prefix {
+            op,
+            operand: Some(inner),
+        } if op.text == "-" => match setting_value(inner, cx, diags)? {
+            (Const::Int(n), ty, p) => Some((Const::Int(-n), ty, p)),
+            (Const::Float(b), ty, p) => Some((Const::float(-f64::from_bits(b)), ty, p)),
+            _ => None,
+        },
+        // `Axis.yaw`
+        ExprKind::Field {
+            base: Some(base),
+            name: Some(case),
+        } if matches!(base.kind(), ExprKind::Name(_)) => {
+            let ExprKind::Name(en) = base.kind() else {
+                unreachable!()
+            };
+            match cx.prelude.ty(&en.text) {
+                Some(Ty::Enum(id)) => {
+                    let cases = &cx.prelude.enums[id as usize].cases;
+                    match cases.iter().position(|c| *c == case.text) {
+                        Some(i) => Some((Const::Enum(id, i as u16), Ty::Enum(id), false)),
+                        None => {
+                            let mut d = Diagnostic::error(
+                                "P0207",
+                                case.range,
+                                format!("`{}` has no case `{}`", en.text, case.text),
+                            );
+                            if let Some(c) = closest(&case.text, cases.iter().map(String::as_str)) {
+                                d = d.help(format!("did you mean `{c}`?")).fix(
+                                    format!("change it to `{c}`"),
+                                    case.range,
+                                    c.to_string(),
+                                );
+                            }
+                            diags.push(d);
+                            None
+                        }
+                    }
+                }
+                _ => not_constant(e, diags),
+            }
+        }
+        // `entity.model.part("hinge")`: a part of the entity's model, by name.
+        ExprKind::Call {
+            callee: Some(c),
+            args,
+        } => {
+            let ExprKind::Field {
+                base: Some(model),
+                name: Some(part),
+            } = c.kind()
+            else {
+                return not_constant(e, diags);
+            };
+            let ExprKind::Field {
+                base: Some(ent),
+                name: Some(model_name),
+            } = model.kind()
+            else {
+                return not_constant(e, diags);
+            };
+            let is_entity = matches!(ent.kind(), ExprKind::Name(t) if t.text == "entity");
+            let model_member = cx.prelude.member(Ty::Entity, &model_name.text);
+            let part_member = model_member.and_then(|m| cx.prelude.member(m.result, &part.text));
+            let arg = args.first().and_then(|a| a.value());
+            match (is_entity, part_member, arg.map(|a| a.kind())) {
+                (true, Some(pm), Some(ExprKind::Literal(t)))
+                    if t.kind == SyntaxKind::Str
+                        && pm.target.as_deref() == Some("guest:part")
+                        && args.len() == 1 =>
+                {
+                    Some((Const::Part(ast::string_value(t)), pm.result, false))
+                }
+                _ => not_constant(e, diags),
+            }
+        }
+        ExprKind::Paren(Some(inner)) => setting_value(inner, cx, diags),
+        _ => not_constant(e, diags),
+    }
+}
+
+fn not_constant<T>(e: ast::Expr<'_>, diags: &mut Vec<Diagnostic>) -> Option<T> {
+    diags.push(
+        Diagnostic::error(
+            "P0409",
+            e.range(),
+            "a setting's default must be a value written out in this compiler",
+        )
+        .help("write the value itself: a number with its unit, an asset, an enum case or `entity.model.part(\"name\")`"),
+    );
+    None
+}
+
+/// An asset literal: its key, and its type from the catalog's kind.
+pub fn asset(t: &SyntaxToken, cx: &ItemCx<'_>, diags: &mut Vec<Diagnostic>) -> Option<(Const, Ty)> {
+    let key = t.text.trim_start_matches('@').to_string();
+    match cx.assets.keys.get(&key) {
+        Some(kind) => match cx.prelude.asset_type(kind) {
+            Some(ty) => Some((Const::Asset(key), ty)),
+            None => {
+                diags.push(Diagnostic::error(
+                    "P0602",
+                    t.range,
+                    format!("`{key}` is a {kind}, which scripts can't use on this host yet"),
+                ));
+                None
+            }
+        },
+        None => {
+            let close = closest(&key, cx.assets.keys.keys().map(String::as_str));
+            let kind = close
+                .and_then(|c| cx.assets.keys.get(c))
+                .map_or("asset", String::as_str);
+            let mut d = Diagnostic::error(
+                "P0601",
+                t.range,
+                format!("There is no {kind} named `{key}`."),
+            );
+            if let Some(c) = close {
+                d = d.help(format!("Did you mean `@{c}`?")).fix(
+                    format!("Use @{c}"),
+                    t.range,
+                    format!("@{c}"),
+                );
+            }
+            diags.push(d);
+            None
+        }
     }
 }
 
@@ -376,8 +840,29 @@ fn const_value(e: ast::Expr<'_>, diags: &mut Vec<Diagnostic>) -> Option<(Const, 
     }
 }
 
+/// A quantity token's value in its canonical unit, and its type: `90deg` is
+/// `(π/2, angle)`.
+pub fn quantity(text: &str) -> Option<(f64, Ty)> {
+    let split = text
+        .find(|c: char| c.is_ascii_alphabetic())
+        .unwrap_or(text.len());
+    let (num, unit) = text.split_at(split);
+    let n: f64 = num.replace('_', "").parse().ok()?;
+    Some(match unit {
+        "deg" => (n * std::f64::consts::PI / 180.0, Ty::Angle),
+        "rad" => (n, Ty::Angle),
+        "turn" => (n * std::f64::consts::TAU, Ty::Angle),
+        "ms" => (n / 1000.0, Ty::Time),
+        "s" => (n, Ty::Time),
+        "min" => (n * 60.0, Ty::Time),
+        "h" => (n * 3600.0, Ty::Time),
+        "d" => (n * 86400.0, Ty::Time),
+        _ => return None,
+    })
+}
+
 /// A literal token's value and type.
-pub fn literal(t: &patina_syntax::SyntaxToken, diags: &mut Vec<Diagnostic>) -> Option<(Const, Ty)> {
+pub fn literal(t: &SyntaxToken, diags: &mut Vec<Diagnostic>) -> Option<(Const, Ty)> {
     match t.kind {
         SyntaxKind::Int => {
             let digits: String = t.text.chars().filter(|c| *c != '_').collect();
@@ -393,32 +878,157 @@ pub fn literal(t: &patina_syntax::SyntaxToken, diags: &mut Vec<Diagnostic>) -> O
                 }
             }
         }
+        SyntaxKind::Float => {
+            let digits: String = t.text.chars().filter(|c| *c != '_').collect();
+            digits
+                .parse::<f64>()
+                .ok()
+                .map(|x| (Const::float(x), Ty::Float))
+        }
+        SyntaxKind::Quantity => match quantity(&t.text) {
+            Some((x, ty)) => Some((Const::float(x), ty)),
+            None => {
+                diags.push(Diagnostic::error(
+                    "P0902",
+                    t.range,
+                    format!(
+                        "`{}`: this unit isn't supported by this compiler yet",
+                        t.text
+                    ),
+                ));
+                None
+            }
+        },
         SyntaxKind::Str => Some((Const::Str(ast::string_value(t)), Ty::Str)),
         SyntaxKind::Ident if t.text == "true" => Some((Const::Bool(true), Ty::Bool)),
         SyntaxKind::Ident if t.text == "false" => Some((Const::Bool(false), Ty::Bool)),
-        SyntaxKind::Float | SyntaxKind::Quantity => {
-            diags.push(Diagnostic::error(
-                "P0902",
-                t.range,
-                format!(
-                    "`{}`: floats and units aren't supported by this compiler yet",
-                    t.text
-                ),
-            ));
-            None
-        }
         _ => None,
     }
 }
 
+/// The type a parameter names, from the prelude.
+fn param_type(
+    t: Option<ast::TypeRef<'_>>,
+    cx: &ItemCx<'_>,
+    diags: &mut Vec<Diagnostic>,
+) -> Option<Ty> {
+    let tn = t?.name()?;
+    match cx.prelude.ty(&tn.text) {
+        Some(ty) => Some(ty),
+        None => {
+            diags.push(Diagnostic::error(
+                "P0201",
+                tn.range,
+                format!("there is no type `{}`", tn.text),
+            ));
+            Some(Ty::Error)
+        }
+    }
+}
+
+/// Every name a body refers to (for suggesting a parameter's new name).
+fn names_in(node: &SyntaxNode, out: &mut Vec<String>) {
+    for c in &node.children {
+        if let patina_syntax::SyntaxElement::Node(n) = c {
+            if n.kind == SyntaxKind::NameRef
+                && let Some(t) = n.token_kind(SyntaxKind::Ident)
+            {
+                out.push(t.text.clone());
+            }
+            names_in(n, out);
+        }
+    }
+}
+
+/// A parameter that reuses a member's name [C7]: the error, with a better name. A name
+/// the body uses that starts with the parameter's is the one meant (`open` for
+/// `opening`); otherwise `new_<name>`.
+fn param_clash(
+    sig: &ComponentSig,
+    pname: &SyntaxToken,
+    body: Option<&SyntaxNode>,
+    diags: &mut Vec<Diagnostic>,
+) {
+    let Some(member) = sig.member_range(&pname.text) else {
+        return;
+    };
+    let mut used = Vec::new();
+    if let Some(b) = body {
+        names_in(b, &mut used);
+    }
+    let better = used
+        .into_iter()
+        .find(|n| n.starts_with(&pname.text) && *n != pname.text && sig.member_range(n).is_none())
+        .unwrap_or_else(|| format!("new_{}", pname.text));
+    diags.push(
+        Diagnostic::error(
+            "P0202",
+            pname.range,
+            format!("`{}` already belongs to `{}`.", pname.text, sig.name),
+        )
+        .label(member, "the member")
+        .help(format!(
+            "A parameter can't reuse a member's name, so it's always clear which one you mean. Rename it, for example to `{better}`."
+        ))
+        .fix(format!("Rename to {better}"), pname.range, better.clone()),
+    );
+}
+
+fn fn_sig(
+    sig: &ComponentSig,
+    f: ast::FnMember<'_>,
+    member_index: usize,
+    cx: &ItemCx<'_>,
+    diags: &mut Vec<Diagnostic>,
+) -> Option<FnSig> {
+    let name = f.name()?;
+    lower_name_check(name, diags);
+    let mut params = Vec::new();
+    for p in f.params() {
+        let Some(pname) = p.name() else { continue };
+        param_clash(sig, pname, f.body().map(|b| b.syntax()), diags);
+        let ty = match param_type(p.ty(), cx, diags) {
+            Some(t) => t,
+            None => {
+                diags.push(
+                    Diagnostic::error(
+                        "P0411",
+                        pname.range,
+                        format!("`{}` needs a type", pname.text),
+                    )
+                    .help("a function's parameters say what they take: `opening: bool`"),
+                );
+                Ty::Error
+            }
+        };
+        params.push(HandlerParam {
+            name: pname.text.clone(),
+            name_range: pname.range,
+            ty,
+            filter: None,
+        });
+    }
+    let ret = param_type(f.ret(), cx, diags).unwrap_or(Ty::Unit);
+    Some(FnSig {
+        name: name.text.clone(),
+        name_range: name.range,
+        public: f.is_pub(),
+        params,
+        ret,
+        qualified: format!("{}.{}", sig.name, name.text),
+        member_index,
+    })
+}
+
 fn handler_sig(
-    component: &str,
+    sig: &ComponentSig,
     h: ast::Handler<'_>,
     member_index: usize,
-    prelude: &Prelude,
-    vars: &[VarSig],
+    cx: &ItemCx<'_>,
     diags: &mut Vec<Diagnostic>,
 ) -> Option<HandlerSig> {
+    let component = &sig.name;
+    let prelude = cx.prelude;
     let words = h.event();
     let event_name: Vec<&str> = words.iter().map(|t| t.text.as_str()).collect();
     let event_name = event_name.join(".");
@@ -453,23 +1063,13 @@ fn handler_sig(
             ));
             continue;
         };
-        if let Some(v) = vars.iter().find(|v| v.name == pname.text) {
-            diags.push(
-                Diagnostic::error(
-                    "P0202",
-                    pname.range,
-                    format!("`{}` is already a member of `{component}`", pname.text),
-                )
-                .label(v.name_range, "the member")
-                .help("members are used by their bare name, so a parameter can't reuse one: rename the parameter"),
-            );
-        }
-        let base = Ty::from_surface(ep.ty);
+        param_clash(sig, pname, h.body().map(|b| b.syntax()), diags);
+        let base = ep.ty;
         let (ty, filter) = match p.ty().and_then(|t| t.name()) {
             None => (base, None),
-            Some(tn) => match Ty::from_name(&tn.text) {
+            Some(tn) => match prelude.ty(&tn.text) {
                 Some(t) if t == base => (base, None),
-                Some(t) if ep.filters.iter().any(|f| Ty::from_surface(*f) == t) => (t, Some(t)),
+                Some(Ty::Player) if base == Ty::Entity => (Ty::Player, Some(Ty::Player)),
                 Some(t) => {
                     diags.push(Diagnostic::error(
                         "P0503",

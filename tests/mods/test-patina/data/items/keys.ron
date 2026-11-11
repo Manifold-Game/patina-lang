@@ -1,0 +1,5 @@
+// Two keys: the door's (`test:brass_key`) and another.
+[
+    ItemKind(id: "test:brass_key", components: {}),
+    ItemKind(id: "test:iron_key", components: {}),
+]

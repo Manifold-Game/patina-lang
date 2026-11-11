@@ -87,6 +87,7 @@ dependencies = [
  "patina-host",
  "patina-ir",
  "patina-manifold",
+ "patina-sema",
  "patina-syntax",
 ]
 

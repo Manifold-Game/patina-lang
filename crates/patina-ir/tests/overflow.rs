@@ -2,26 +2,13 @@
 //! handler is run by a small PIR evaluator with wasm's semantics, over operands put in
 //! its state frame, at the edges of the int range.
 
-use patina_host::{BindingId, EventParam, EventSig, Prelude, SurfaceTy};
 use patina_ir::lower::lower_handler;
 use patina_ir::{BinOp, Expr, Function, Inst, MemTy, Operand, UnOp, ValTy, frame};
-use patina_sema::{check_handler, file_items};
+use patina_sema::{Assets, HostPrelude, ItemCx, check_handler, file_items};
 use patina_syntax::{LineIndex, ast, parse_file};
 
-fn prelude() -> Prelude {
-    Prelude {
-        events: vec![EventSig {
-            name: "use".into(),
-            params: vec![EventParam {
-                name: "user".into(),
-                ty: SurfaceTy::Entity,
-                filters: vec![SurfaceTy::Player],
-            }],
-            id: BindingId(1),
-            doc: String::new(),
-        }],
-        ..Default::default()
-    }
+fn prelude() -> HostPrelude {
+    patina_sema::prelude::read("host event use(user: Entity)\n").0
 }
 
 /// How a run ended.
@@ -107,6 +94,7 @@ impl Machine<'_> {
                     other => panic!("unsupported {other:?}"),
                 })
             }
+            other => panic!("unsupported {other:?}"),
         })
     }
 
@@ -122,6 +110,7 @@ impl Machine<'_> {
                     (UnOp::Wrap, _) => i64::from(a as i32),
                     (UnOp::ExtendU, _) => i64::from(a as u32),
                     (UnOp::ExtendS, _) => i64::from(a as i32),
+                    other => panic!("unsupported {other:?}"),
                 }
             }
             Expr::Load { ty, addr, offset } => {
@@ -132,6 +121,7 @@ impl Machine<'_> {
                         i64::from(i32::from_le_bytes(self.mem[at..at + 4].try_into().unwrap()))
                     }
                     MemTy::U8 => i64::from(self.mem[at]),
+                    MemTy::F64 => panic!("unsupported f64"),
                 }
             }
             other => panic!("unsupported {other:?}"),
@@ -159,6 +149,7 @@ impl Machine<'_> {
                             self.mem[at..at + 4].copy_from_slice(&(v as i32).to_le_bytes())
                         }
                         MemTy::U8 => self.mem[at] = v as u8,
+                        MemTy::F64 => panic!("unsupported f64"),
                     }
                 }
                 Inst::Block(b) => match self.run(b) {
@@ -215,7 +206,16 @@ fn run(body: &str, a: i64, b: i64) -> End {
     let parse = parse_file(&src);
     assert!(parse.errors.is_empty(), "{:?}", parse.errors);
     let prelude = prelude();
-    let items = file_items("t.pta", &parse.tree, &prelude);
+    let assets = Assets::default();
+    let items = file_items(
+        "t.pta",
+        &parse.tree,
+        &ItemCx {
+            prelude: &prelude,
+            assets: &assets,
+            src: &src,
+        },
+    );
     assert!(items.diagnostics.is_empty(), "{:?}", items.diagnostics);
     let comp = &items.components[0];
     let sf = ast::SourceFile::cast(&parse.tree).unwrap();
@@ -236,8 +236,10 @@ fn run(body: &str, a: i64, b: i64) -> End {
         mem: vec![0; 4096],
         line: 0,
     };
+    // The frame table at 512 holds the one component's frame, at 1024.
     let frame = 1024i64;
-    m.locals[0] = frame;
+    m.locals[0] = 512;
+    m.mem[512..516].copy_from_slice(&(frame as i32).to_le_bytes());
     let slot = |i: usize| layout.slots[i].offset as usize + frame as usize;
     m.mem[slot(0)..slot(0) + 8].copy_from_slice(&a.to_le_bytes());
     m.mem[slot(1)..slot(1) + 8].copy_from_slice(&b.to_le_bytes());

@@ -36,11 +36,8 @@ fn val(t: &WasmType) -> Result<ValTy, String> {
     Ok(match t {
         WasmType::I32 | WasmType::Pointer | WasmType::Length => ValTy::I32,
         WasmType::I64 | WasmType::PointerOrI64 => ValTy::I64,
-        other => {
-            return Err(format!(
-                "{other:?} values are not supported by this compiler yet"
-            ));
-        }
+        WasmType::F32 => ValTy::F32,
+        WasmType::F64 => ValTy::F64,
     })
 }
 
@@ -239,5 +236,25 @@ impl<'r> Types<'r> {
 
     pub fn size(&self, ty: &Type) -> u32 {
         self.layouts.size(ty)
+    }
+
+    /// A variant's payload offset, after its discriminant.
+    pub fn variant_payload(&self, ty: &Type) -> Result<u32, String> {
+        match self.def(ty) {
+            Some(wit_parser::TypeDefKind::Variant(v)) => Ok(self
+                .layouts
+                .payload_offset(v.tag(), v.cases.iter().map(|c| c.ty.as_ref()))),
+            _ => Err(format!("{ty:?} is not a variant")),
+        }
+    }
+
+    /// The core values `ty` flattens into.
+    pub fn flat(&self, ty: &Type) -> Result<Vec<ValTy>, String> {
+        let mut storage = [WasmType::I32; 64];
+        let mut flat = wit_parser::abi::FlatTypes::new(&mut storage);
+        if !self.resolve.push_flat(ty, &mut flat) {
+            return Err(format!("{ty:?} flattens past the limit"));
+        }
+        flat.to_vec().iter().map(val).collect()
     }
 }

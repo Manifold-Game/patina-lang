@@ -7,7 +7,7 @@ use std::collections::BTreeSet;
 
 use patina_host::schema::{Payload, Prim, Schemas, Ty as STy, TypeDef};
 use patina_ir::build::{FnBuilder, i32c, i64c, l};
-use patina_ir::frame::FrameLayout;
+use patina_ir::frame::{FrameLayout, Stored, stored};
 use patina_ir::{BinOp, Function, Inst, Local, MemTy, Operand, UnOp, ValTy, runtime};
 use patina_sema::{ComponentSig, Ty};
 
@@ -271,9 +271,10 @@ pub fn part_decoder(name: &str, c: &ComponentSig, part: &Part, frame: &FrameLayo
     let mut b = FnBuilder::new(name, vec![ValTy::I32, ValTy::I32, ValTy::I32], vec![]);
     let (p, f) = (b.param(0), b.param(2));
     for &i in &part.vars {
-        let slot = frame.slots[i];
-        match c.vars[i].ty {
-            Ty::Int => {
+        let slot = frame.slots[part.slot(c, i)];
+        let (_, ty, _) = part.member(c, i);
+        match stored(ty) {
+            Stored::I64 => {
                 let u = read_varint(&mut b, p);
                 // zigzag: (u >> 1) ^ -(u & 1)
                 let half = b.bin64(BinOp::ShrU, l(u), i64c(1));
@@ -282,12 +283,21 @@ pub fn part_decoder(name: &str, c: &ComponentSig, part: &Part, frame: &FrameLayo
                 let v = b.bin64(BinOp::Xor, l(half), l(neg));
                 b.store(MemTy::I64, l(f), slot.offset, l(v));
             }
-            Ty::Bool => {
+            Stored::F64 => {
+                let v = b.load(MemTy::F64, l(p), 0);
+                advance(&mut b, p, i32c(8));
+                b.store(MemTy::F64, l(f), slot.offset, l(v));
+            }
+            Stored::I32 if ty == Ty::Bool => {
                 let v = b.load(MemTy::U8, l(p), 0);
                 advance(&mut b, p, i32c(1));
                 b.store(MemTy::I32, l(f), slot.offset, l(v));
             }
-            _ => {
+            Stored::I32 => {
+                let v = read_varint32(&mut b, p);
+                b.store(MemTy::I32, l(f), slot.offset, l(v));
+            }
+            Stored::Bytes => {
                 let n = read_varint32(&mut b, p);
                 b.store(MemTy::I32, l(f), slot.offset, l(p));
                 b.store(MemTy::I32, l(f), slot.offset + 4, l(n));
@@ -303,15 +313,17 @@ pub fn part_decoder(name: &str, c: &ComponentSig, part: &Part, frame: &FrameLayo
 pub fn part_encoder(name: &str, c: &ComponentSig, part: &Part, frame: &FrameLayout) -> Function {
     let mut b = FnBuilder::new(name, vec![ValTy::I32], vec![ValTy::I32, ValTy::I32]);
     let f = b.param(0);
-    // The most the fields can take: ten bytes an int, one a bool, five and the
-    // bytes a string.
+    // The most the fields can take: ten bytes an int, eight a float, five an enum
+    // case, one a bool, five and the bytes a string.
     let size = b.set(ValTy::I32, patina_ir::Expr::Op(i32c(0)));
     for &i in &part.vars {
-        let slot = frame.slots[i];
-        let add = match c.vars[i].ty {
-            Ty::Int => i32c(10),
-            Ty::Bool => i32c(1),
-            _ => {
+        let slot = frame.slots[part.slot(c, i)];
+        let (_, ty, _) = part.member(c, i);
+        let add = match stored(ty) {
+            Stored::I64 => i32c(10),
+            Stored::F64 => i32c(8),
+            Stored::I32 => i32c(5),
+            Stored::Bytes => {
                 let n = b.load(MemTy::I32, l(f), slot.offset + 4);
                 l(b.bin32(BinOp::Add, l(n), i32c(5)))
             }
@@ -324,9 +336,10 @@ pub fn part_encoder(name: &str, c: &ComponentSig, part: &Part, frame: &FrameLayo
     let buf = b.call_fn(runtime::ALLOC, vec![l(size), i32c(1)], &[ValTy::I32])[0];
     let p = b.set(ValTy::I32, patina_ir::Expr::Op(l(buf)));
     for &i in &part.vars {
-        let slot = frame.slots[i];
-        match c.vars[i].ty {
-            Ty::Int => {
+        let slot = frame.slots[part.slot(c, i)];
+        let (_, ty, _) = part.member(c, i);
+        match stored(ty) {
+            Stored::I64 => {
                 let v = b.load(MemTy::I64, l(f), slot.offset);
                 let shl = b.bin64(BinOp::Shl, l(v), i64c(1));
                 let sign = b.bin64(BinOp::ShrS, l(v), i64c(63));
@@ -334,12 +347,23 @@ pub fn part_encoder(name: &str, c: &ComponentSig, part: &Part, frame: &FrameLayo
                 let next = b.call_fn(VARINT_WRITE, vec![l(p), l(z)], &[ValTy::I32])[0];
                 b.assign(p, patina_ir::Expr::Op(l(next)));
             }
-            Ty::Bool => {
+            Stored::F64 => {
+                let v = b.load(MemTy::F64, l(f), slot.offset);
+                b.store(MemTy::F64, l(p), 0, l(v));
+                advance(&mut b, p, i32c(8));
+            }
+            Stored::I32 if ty == Ty::Bool => {
                 let v = b.load(MemTy::I32, l(f), slot.offset);
                 b.store(MemTy::U8, l(p), 0, l(v));
                 advance(&mut b, p, i32c(1));
             }
-            _ => {
+            Stored::I32 => {
+                let v = b.load(MemTy::I32, l(f), slot.offset);
+                let v64 = b.un(UnOp::ExtendU, ValTy::I32, l(v));
+                let next = b.call_fn(VARINT_WRITE, vec![l(p), l(v64)], &[ValTy::I32])[0];
+                b.assign(p, patina_ir::Expr::Op(l(next)));
+            }
+            Stored::Bytes => {
                 let ptr = b.load(MemTy::I32, l(f), slot.offset);
                 let n = b.load(MemTy::I32, l(f), slot.offset + 4);
                 let n64 = b.un(UnOp::ExtendU, ValTy::I32, l(n));

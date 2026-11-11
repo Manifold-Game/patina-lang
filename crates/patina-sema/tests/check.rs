@@ -1,35 +1,15 @@
 //! The checker over small sources, against a test prelude shaped like a host's.
 
-use patina_host::{BindingId, EventParam, EventSig, MethodSig, ParamSig, Prelude, SurfaceTy};
-use patina_sema::{Diagnostic, Ty, check_handler, file_items};
+use patina_sema::{Assets, Diagnostic, HostPrelude, ItemCx, Ty, check_handler, file_items};
 use patina_syntax::{LineIndex, ast, parse_file};
 
-fn prelude() -> Prelude {
-    Prelude {
-        events: vec![EventSig {
-            name: "use".into(),
-            params: vec![EventParam {
-                name: "user".into(),
-                ty: SurfaceTy::Entity,
-                filters: vec![SurfaceTy::Player],
-            }],
-            id: BindingId(1),
-            doc: String::new(),
-        }],
-        methods: vec![MethodSig {
-            receiver: SurfaceTy::Player,
-            name: "tell".into(),
-            params: vec![ParamSig {
-                name: "message".into(),
-                ty: SurfaceTy::Text,
-            }],
-            result: SurfaceTy::Unit,
-            id: BindingId(2),
-            server_only: true,
-            computes_only: false,
-            doc: String::new(),
-        }],
-    }
+fn prelude() -> HostPrelude {
+    let (p, diags) = patina_sema::prelude::read(
+        "host event use(user: Entity) = \"Entity.interacted\"\n\
+         host fn Player.tell(message: text) = \"Player.tell\"\n",
+    );
+    assert!(diags.is_empty(), "{diags:?}");
+    p
 }
 
 /// Every diagnostic, items first, as `(line, code, message)`.
@@ -37,7 +17,16 @@ fn check(src: &str) -> (Vec<(u32, &'static str, String)>, Vec<Diagnostic>) {
     let parse = parse_file(src);
     assert!(parse.errors.is_empty(), "{:?}", parse.errors);
     let p = prelude();
-    let items = file_items("scripts/t.pta", &parse.tree, &p);
+    let assets = Assets::default();
+    let items = file_items(
+        "scripts/t.pta",
+        &parse.tree,
+        &ItemCx {
+            prelude: &p,
+            assets: &assets,
+            src,
+        },
+    );
     let mut all = items.diagnostics.clone();
     let sf = ast::SourceFile::cast(&parse.tree).unwrap();
     for (comp_sig, comp) in items.components.iter().zip(sf.components()) {
@@ -77,7 +66,17 @@ fn the_counter_checks() {
     let (d, _) = check(COUNTER);
     assert!(d.is_empty(), "{d:?}");
     let parse = parse_file(COUNTER);
-    let items = file_items("scripts/t.pta", &parse.tree, &prelude());
+    let p = prelude();
+    let assets = Assets::default();
+    let items = file_items(
+        "scripts/t.pta",
+        &parse.tree,
+        &ItemCx {
+            prelude: &p,
+            assets: &assets,
+            src: COUNTER,
+        },
+    );
     let c = &items.components[0];
     assert_eq!(c.vars[0].ty, Ty::Int);
     assert_eq!(c.handlers[0].params[0].ty, Ty::Player);

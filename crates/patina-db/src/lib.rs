@@ -22,8 +22,11 @@ use std::sync::Arc;
 
 use patina_ir::lower::{Lowered, lower_handler};
 use patina_ir::{SourceFile, frame};
-use patina_manifold::{Backend, LinkInput, Linked, package::ShapeLedger, screens};
-use patina_sema::{ComponentSig, Diagnostic, FileItems, TypedBody, check_handler, file_items};
+use patina_manifold::{Backend, BodyRef, LinkInput, Linked, package::ShapeLedger, screens};
+use patina_sema::{
+    Assets, BodySyntax, CheckCx, ComponentSig, Diagnostic, FileItems, HostPrelude, ItemCx,
+    TypedBody, check_body, file_items, ty::Names as _,
+};
 use patina_syntax::{LineIndex, Parse, ast, parse_file};
 
 mod sha;
@@ -42,6 +45,25 @@ fn signature_shape(c: &ComponentSig) -> u64 {
         .iter()
         .map(|v| (&v.name, v.ty, v.audience, &v.init))
         .collect();
+    let settings: Vec<_> = c
+        .settings
+        .iter()
+        .map(|s| (&s.name, s.ty, &s.init, &s.init_text, s.plain_number))
+        .collect();
+    let needs: Vec<_> = c.needs.iter().map(|n| (&n.name, &n.component)).collect();
+    let events: Vec<_> = c.events.iter().map(|e| &e.name).collect();
+    let fns: Vec<_> = c
+        .fns
+        .iter()
+        .map(|f| {
+            (
+                &f.qualified,
+                f.public,
+                f.ret,
+                f.params.iter().map(|p| (&p.name, p.ty)).collect::<Vec<_>>(),
+            )
+        })
+        .collect();
     let handlers: Vec<_> = c
         .handlers
         .iter()
@@ -55,7 +77,7 @@ fn signature_shape(c: &ComponentSig) -> u64 {
             )
         })
         .collect();
-    hash(&(&c.name, vars, handlers))
+    hash(&(&c.name, vars, settings, needs, events, fns, handlers))
 }
 
 /// How much a build recomputed: what the early cutoff saved.
@@ -92,7 +114,9 @@ impl Build {
 
 pub struct Db {
     pub backend: Arc<Backend>,
-    prelude: patina_host::Prelude,
+    prelude: HostPrelude,
+    /// The assets the mod can name (its own and its dependencies').
+    assets: Assets,
     /// Scripts by path relative to the mod root (`scripts/counter.pta`).
     files: BTreeMap<String, String>,
     /// Screen and HUD files by path (`assets/ui/hud/counter.ui.ron`).
@@ -107,6 +131,7 @@ impl Db {
     pub fn new(backend: Arc<Backend>) -> Self {
         Db {
             prelude: backend.prelude(),
+            assets: Assets::default(),
             backend,
             files: BTreeMap::new(),
             screens: BTreeMap::new(),
@@ -119,6 +144,15 @@ impl Db {
 
     pub fn set_file(&mut self, path: &str, text: String) {
         self.files.insert(path.to_string(), text);
+    }
+
+    /// The assets the mod can name: every key with its kind.
+    pub fn set_assets(&mut self, assets: Assets) {
+        if assets != self.assets {
+            self.assets = assets;
+            self.items.clear();
+            self.checks.clear();
+        }
     }
 
     pub fn set_screen(&mut self, path: &str, text: String) {
@@ -154,7 +188,15 @@ impl Db {
         if let Some(i) = self.items.get(&key) {
             return Arc::clone(i);
         }
-        let i = Arc::new(file_items(path, &parse.tree, &self.prelude));
+        let i = Arc::new(file_items(
+            path,
+            &parse.tree,
+            &ItemCx {
+                prelude: &self.prelude,
+                assets: &self.assets,
+                src: text,
+            },
+        ));
         self.items.insert(key, Arc::clone(&i));
         i
     }
@@ -193,9 +235,10 @@ impl Db {
             parsed.push((path.clone(), text, parse));
         }
 
-        // Bodies: checked per handler, reused when neither the body nor its component's
-        // signature changed.
-        let mut bodies: Vec<(usize, usize, TypedBody, String)> = Vec::new();
+        // Bodies: checked per handler and function, reused when neither the body nor
+        // the mod's signatures changed.
+        let mod_shape = hash(&components.iter().map(signature_shape).collect::<Vec<_>>());
+        let mut bodies: Vec<(usize, BodyRef, TypedBody, String)> = Vec::new();
         for (ci, comp) in components.iter().enumerate() {
             let Some((_, text, parse)) = parsed.iter().find(|(p, ..)| *p == comp.file) else {
                 continue;
@@ -210,14 +253,38 @@ impl Db {
                 continue;
             };
             let members: Vec<_> = syntax.members().collect();
-            let shape = signature_shape(comp);
+            let mut todo = Vec::new();
             for (hi, h) in comp.handlers.iter().enumerate() {
-                let Some(ast::Member::Handler(hs)) = members.get(h.member_index).copied() else {
-                    continue;
-                };
-                let start = hs.range().start;
-                let body_text = &text[hs.range().start as usize..hs.range().end as usize];
-                let key = hash(&(shape, &h.qualified, body_text));
+                if let Some(ast::Member::Handler(hs)) = members.get(h.member_index).copied() {
+                    todo.push((
+                        BodyRef::Handler(hi),
+                        BodySyntax::Handler(hi, hs),
+                        hs.range(),
+                        h.qualified.clone(),
+                    ));
+                }
+            }
+            for (fi, f) in comp.fns.iter().enumerate() {
+                if let Some(ast::Member::Fn(fs)) = members.get(f.member_index).copied() {
+                    todo.push((
+                        BodyRef::Fn(fi),
+                        BodySyntax::Fn(fi, fs),
+                        fs.range(),
+                        f.qualified.clone(),
+                    ));
+                }
+            }
+            for (which, syntax, range, qualified) in todo {
+                let start = range.start;
+                let body_text = &text[range.start as usize..range.end as usize];
+                // A diagnostic may point at a setting above the body: its place
+                // relative to the body is part of the key.
+                let settings_at: Vec<i64> = comp
+                    .settings
+                    .iter()
+                    .map(|s| i64::from(start) - i64::from(s.init_range.start))
+                    .collect();
+                let key = hash(&(mod_shape, ci, &qualified, body_text, settings_at));
                 let cached = match self.checks.get(&key) {
                     Some(c) => {
                         stats.checks_reused += 1;
@@ -225,7 +292,15 @@ impl Db {
                     }
                     None => {
                         stats.checked += 1;
-                        let checked = check_handler(comp, h, hs, &self.prelude);
+                        let checked = check_body(
+                            CheckCx {
+                                components: &components,
+                                prelude: &self.prelude,
+                                assets: &self.assets,
+                            },
+                            ci,
+                            syntax,
+                        );
                         let c = Arc::new(CheckedBody {
                             body: checked.body.shifted(-i64::from(start)),
                             diagnostics: checked
@@ -247,12 +322,16 @@ impl Db {
                 );
                 bodies.push((
                     ci,
-                    hi,
+                    which,
                     cached.body.shifted(i64::from(start)),
                     comp.file.clone(),
                 ));
             }
         }
+        // In each file, in source order.
+        diagnostics.sort_by(|a, b| {
+            (a.file.as_str(), a.range.start).cmp(&(b.file.as_str(), b.range.start))
+        });
 
         // Screens bind only real, synced state.
         for (path, text) in &self.screens {
@@ -279,7 +358,7 @@ impl Db {
             })
             .collect();
         let mut lowered = Vec::new();
-        for (ci, hi, body, file) in &bodies {
+        for (ci, which, body, file) in &bodies {
             let file_ix = parsed.iter().position(|(p, ..)| p == file).unwrap_or(0) as u32;
             let (_, text, _) = &parsed[file_ix as usize];
             let index = LineIndex::new(text);
@@ -298,17 +377,25 @@ impl Db {
                     l
                 }
             };
-            lowered.push((*ci, *hi, l));
+            lowered.push((*ci, *which, l));
         }
 
-        // Persist versions: each part's saved shape (O5).
+        // Persist versions: each part's saved shape (O5), its types by name.
+        let names = CheckCx {
+            components: &components,
+            prelude: &self.prelude,
+            assets: &self.assets,
+        };
         let mut versions = BTreeMap::new();
         for c in &components {
             for part in patina_manifold::decls::parts(c) {
                 let shape: Vec<String> = part
                     .vars
                     .iter()
-                    .map(|&i| format!("{}:{}", c.vars[i].name, c.vars[i].ty))
+                    .map(|&i| {
+                        let (name, ty, _) = part.member(c, i);
+                        format!("{name}:{}", ty.name(&names))
+                    })
                     .collect();
                 let v = ledger.version(&part.local_id, &shape.join(","));
                 versions.insert(part.local_id.clone(), v);
@@ -319,7 +406,7 @@ impl Db {
             mod_id,
             files,
             components: &components,
-            handlers: lowered
+            bodies: lowered
                 .iter()
                 .map(|(c, h, l)| (*c, *h, l.as_ref()))
                 .collect(),

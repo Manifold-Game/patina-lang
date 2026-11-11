@@ -1,0 +1,13 @@
+// Four pockets a test body carries things in. Only the owner sees them.
+[
+    ContainerLayout(
+        id: "test:pockets",
+        hosts: [Entity],
+        audience: Owner,
+        acl: Owner,
+        sections: [
+            Section(name: "pockets", topology: List(4)),
+        ],
+        aliases: {},
+    ),
+]

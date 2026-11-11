@@ -1,12 +1,13 @@
 //! The Manifold host backend (docs/compiler-architecture.md, "The Manifold backend").
 //!
-//! Everything Manifold-specific is here: the Patina surface of its host
-//! ([`bindings`]), components as parts and the mod's declarations ([`decls`]), the
-//! glue the engine calls and the lowering of host instructions ([`glue`]), payload
-//! codecs from its schemas ([`codec`]), screen bindings checked against the scripts
-//! ([`screens`]), and the package it loads ([`package`]). The rest of the compiler
-//! knows only the host bundle's shape.
+//! Everything Manifold-specific is here: the Patina surface of its host (the prelude
+//! and its lowerings, [`bindings`]), components as parts and the mod's declarations
+//! ([`decls`]), the glue the engine calls and the lowering of host instructions
+//! ([`glue`]), payload codecs from its schemas ([`codec`]), screen bindings checked
+//! against the scripts ([`screens`]), and the package it loads ([`package`]). The rest
+//! of the compiler knows only the host bundle's shape and the prelude's signatures.
 
+pub mod assets;
 pub mod bindings;
 pub mod codec;
 pub mod decls;
@@ -14,15 +15,15 @@ pub mod glue;
 pub mod package;
 pub mod screens;
 
-use patina_host::{HostBundle, Prelude};
+use patina_host::HostBundle;
 use patina_ir::lower::Lowered;
 use patina_ir::{Module, SourceFile, frame, runtime};
-use patina_sema::ComponentSig;
+use patina_sema::{ComponentSig, HostPrelude, Ty};
 use wit_parser::{Resolve, WorldId};
 
 use crate::bindings::Resolved;
 use crate::decls::{DeclInput, HandlerDecl, SystemDecl, parts, type_id};
-use crate::glue::{Glue, SYSTEM_ENTITY, UseHandler};
+use crate::glue::{Frame, Glue, SYSTEM_ENTITY, UseDispatch};
 
 /// The producer named in the debug section.
 pub const PRODUCER: &str = concat!("patina ", env!("CARGO_PKG_VERSION"));
@@ -32,6 +33,7 @@ pub struct Backend {
     pub bundle: HostBundle,
     pub resolve: Resolve,
     pub world: WorldId,
+    pub prelude: HostPrelude,
     pub resolved: Resolved,
 }
 
@@ -43,13 +45,20 @@ fn guest_world(version: &str) -> String {
     )
 }
 
+/// Which body of a component.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum BodyRef {
+    Handler(usize),
+    Fn(usize),
+}
+
 /// What a module is linked from.
 pub struct LinkInput<'a> {
     pub mod_id: &'a str,
     pub files: Vec<SourceFile>,
     pub components: &'a [ComponentSig],
-    /// Each handler's lowered function, by `(component index, handler index)`.
-    pub handlers: Vec<(usize, usize, &'a Lowered)>,
+    /// Each body's lowered function, by component index and which body.
+    pub bodies: Vec<(usize, BodyRef, &'a Lowered)>,
     /// A part's persist version, by its local id.
     pub persist: &'a dyn Fn(&str) -> u16,
 }
@@ -64,9 +73,28 @@ pub struct Linked {
     pub pir: Module,
 }
 
+/// The components a run on component `c` reaches: itself, then what it needs, and
+/// what those need.
+fn reach(components: &[ComponentSig], c: usize) -> Vec<usize> {
+    let mut out = vec![c];
+    let mut k = 0;
+    while k < out.len() {
+        for n in &components[out[k]].needs {
+            if let Some(i) = components.iter().position(|x| x.name == n.component)
+                && !out.contains(&i)
+            {
+                out.push(i);
+            }
+        }
+        k += 1;
+    }
+    out
+}
+
 impl Backend {
     pub fn new(bundle: HostBundle) -> Result<Self, String> {
-        let resolved = bindings::resolve(&bundle)?;
+        let prelude = bindings::prelude();
+        let resolved = bindings::resolve(&bundle, &prelude)?;
         let mut resolve = bundle.wit.resolve()?;
         let pkg = resolve
             .push_source("patina-guest.wit", &guest_world(&resolved.version))
@@ -78,12 +106,14 @@ impl Backend {
             bundle,
             resolve,
             world,
+            prelude,
             resolved,
         })
     }
 
-    pub fn prelude(&self) -> Prelude {
-        bindings::prelude()
+    /// What the checker sees: the host prelude.
+    pub fn prelude(&self) -> HostPrelude {
+        self.prelude.clone()
     }
 
     pub fn link(&self, input: &LinkInput<'_>) -> Result<Linked, String> {
@@ -94,40 +124,70 @@ impl Backend {
         m.functions.push(codec::varint_write());
 
         let glue = Glue::new(&self.bundle, &self.resolve, &self.resolved, input.mod_id);
-        let mut uses = Vec::new();
-        for (ci, hi, lowered) in &input.handlers {
+        let frames: Vec<Frame<'_>> = input
+            .components
+            .iter()
+            .map(|c| Frame {
+                component: c,
+                parts: parts(c),
+                layout: frame::layout(c),
+            })
+            .collect();
+        let mut labels = std::collections::BTreeMap::new();
+        for (ci, body, lowered) in &input.bodies {
             let label = m.add_lowered(lowered);
-            let component = &input.components[*ci];
-            let handler = &component.handlers[*hi];
-            if handler.event == "use" {
-                uses.push(UseHandler {
-                    component,
-                    handler,
-                    parts: parts(component),
-                    frame: frame::layout(component),
-                    label,
-                });
-            }
+            labels.insert((*ci, *body), label);
         }
-        // Part codecs for every component a handler touches.
-        let mut coded = std::collections::BTreeSet::new();
-        for h in &uses {
-            for part in &h.parts {
-                if part.vars.is_empty() || !coded.insert(part.key(input.mod_id)) {
+        // Each component's `use` handlers: the one for players and the one for anything.
+        let mut dispatches = Vec::new();
+        for (ci, c) in input.components.iter().enumerate() {
+            let mut d = UseDispatch {
+                component: ci,
+                player: None,
+                other: None,
+                reach: reach(input.components, ci),
+            };
+            for (hi, h) in c.handlers.iter().enumerate() {
+                if h.event_id != self.resolved.use_event {
                     continue;
                 }
-                m.functions.push(codec::part_decoder(
-                    &glue::decode_name(input.mod_id, part),
-                    h.component,
-                    part,
-                    &h.frame,
-                ));
-                m.functions.push(codec::part_encoder(
-                    &glue::encode_name(input.mod_id, part),
-                    h.component,
-                    part,
-                    &h.frame,
-                ));
+                let Some(label) = labels.get(&(ci, BodyRef::Handler(hi))) else {
+                    continue;
+                };
+                if h.filter() == Some(Ty::Player) {
+                    d.player = Some((h, *label));
+                } else {
+                    d.other = Some((h, *label));
+                }
+            }
+            if d.player.is_some() || d.other.is_some() {
+                dispatches.push(d);
+            }
+        }
+        // Part codecs for every component a dispatch reaches.
+        let mut coded = std::collections::BTreeSet::new();
+        for d in &dispatches {
+            for &c in &d.reach {
+                let fr = &frames[c];
+                for part in &fr.parts {
+                    if part.vars.is_empty() || !coded.insert(part.key(input.mod_id)) {
+                        continue;
+                    }
+                    m.functions.push(codec::part_decoder(
+                        &glue::decode_name(input.mod_id, part),
+                        fr.component,
+                        part,
+                        &fr.layout,
+                    ));
+                    if !part.settings {
+                        m.functions.push(codec::part_encoder(
+                            &glue::encode_name(input.mod_id, part),
+                            fr.component,
+                            part,
+                            &fr.layout,
+                        ));
+                    }
+                }
             }
         }
         glue.lower_host(&mut m)?;
@@ -135,22 +195,28 @@ impl Backend {
         let mut systems = Vec::new();
         let mut handlers = Vec::new();
         let mut system_fns = Vec::new();
-        if !uses.is_empty() {
-            for h in &uses {
-                let d = glue.dispatch(&mut m, h)?;
-                m.functions.push(d);
+        if !dispatches.is_empty() {
+            for d in &dispatches {
+                let f = glue.dispatch(&mut m, d, &frames)?;
+                m.functions.push(f);
             }
             let fp = glue.find_player_fn(&mut m)?;
             m.functions.push(fp);
-            let sys = glue.entity_system(&mut m, &uses)?;
+            let sys = glue.entity_system(&mut m, &dispatches, &frames)?;
             system_fns.push(sys.name.clone());
             m.functions.push(sys);
             let mut components: Vec<u64> = Vec::new();
-            for h in &uses {
-                for part in &h.parts {
-                    let id = type_id(&part.key(input.mod_id));
-                    if !components.contains(&id) {
-                        components.push(id);
+            let mut writes: Vec<u64> = Vec::new();
+            for d in &dispatches {
+                for &c in &d.reach {
+                    for part in &frames[c].parts {
+                        let id = type_id(&part.key(input.mod_id));
+                        if !components.contains(&id) {
+                            components.push(id);
+                        }
+                        if !part.settings && !writes.contains(&id) {
+                            writes.push(id);
+                        }
                     }
                 }
             }
@@ -159,6 +225,7 @@ impl Backend {
                 read_set: vec![],
                 write_set: vec![],
                 components,
+                writes,
             });
             // The engine fills the system's inbox with the entity events it handles.
             handlers.push(HandlerDecl {
@@ -171,6 +238,7 @@ impl Backend {
             &DeclInput {
                 mod_id: input.mod_id,
                 components: input.components,
+                prelude: &self.prelude,
                 systems: &systems,
                 handlers: &handlers,
                 persist: input.persist,

@@ -10,4 +10,5 @@ patina-db = { path = "../patina-db" }
 patina-host = { path = "../patina-host" }
 patina-ir = { path = "../patina-ir" }
 patina-manifold = { path = "../patina-manifold" }
+patina-sema = { path = "../patina-sema" }
 patina-syntax = { path = "../patina-syntax" }

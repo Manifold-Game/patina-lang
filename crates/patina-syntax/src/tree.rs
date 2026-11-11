@@ -72,6 +72,24 @@ pub enum SyntaxKind {
     Arg,
     /// `label:` before an argument.
     Label,
+    /// `enum Axis { yaw, pitch, roll }`.
+    EnumItem,
+    /// One case of an enum.
+    EnumCase,
+    /// `needs hinge: Hinge`: a sibling component.
+    NeedsMember,
+    /// `event opened`.
+    EventMember,
+    /// `pub fn toggle() { … }` or `fn` alone.
+    FnMember,
+    /// `-> Type` after a function's parameters.
+    RetType,
+    /// `emit opened`.
+    EmitStmt,
+    /// `if c { a } else { b }` used as a value.
+    IfExpr,
+    /// A host prelude item: `host fn Player.tell(message: text) = "Player.tell"`.
+    HostItem,
     /// Something the parser could not read; its tokens are kept.
     Error,
 }

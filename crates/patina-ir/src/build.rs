@@ -78,8 +78,9 @@ impl FnBuilder {
 
     pub fn un(&mut self, op: UnOp, ty: ValTy, a: Operand) -> Local {
         let out = match op {
-            UnOp::Eqz | UnOp::Wrap => ValTy::I32,
-            UnOp::ExtendU | UnOp::ExtendS => ValTy::I64,
+            UnOp::Eqz | UnOp::Wrap | UnOp::F64ToF32Bits => ValTy::I32,
+            UnOp::ExtendU | UnOp::ExtendS | UnOp::F64ToI64 => ValTy::I64,
+            UnOp::FNeg | UnOp::I64ToF64 => ValTy::F64,
         };
         self.set(out, Expr::Un(op, ty, a))
     }
@@ -87,6 +88,7 @@ impl FnBuilder {
     pub fn load(&mut self, ty: MemTy, addr: Operand, offset: u32) -> Local {
         let vt = match ty {
             MemTy::I64 => ValTy::I64,
+            MemTy::F64 => ValTy::F64,
             _ => ValTy::I32,
         };
         self.set(vt, Expr::Load { ty, addr, offset })

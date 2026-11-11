@@ -62,7 +62,22 @@ const ASSIGN_OPS: &[&str] = &["=", "+=", "-=", "*=", "/="];
 
 /// Words that start a member or statement: recovery stops before one that starts a
 /// line, so a broken line never swallows the handler after it.
-const ANCHORS: &[&str] = &["component", "on", "var", "sync", "let", "if", "return"];
+const ANCHORS: &[&str] = &[
+    "component",
+    "on",
+    "var",
+    "sync",
+    "let",
+    "if",
+    "return",
+    "needs",
+    "event",
+    "emit",
+    "fn",
+    "pub",
+    "enum",
+    "host",
+];
 
 struct Parser {
     tokens: Vec<SyntaxToken>,
@@ -305,6 +320,10 @@ impl Parser {
             }
             if self.at("component") {
                 self.component();
+            } else if self.at("enum") {
+                self.enum_item();
+            } else if self.at("host") {
+                self.host_item();
             } else {
                 let found = self.found();
                 self.recover(format!(
@@ -343,12 +362,162 @@ impl Parser {
             self.setting();
         } else if self.at("on") {
             self.handler();
+        } else if self.at("needs") {
+            self.start(K::NeedsMember);
+            self.bump();
+            self.name();
+            if self.expect(":") {
+                self.type_ref();
+            }
+            self.end_of_statement();
+            self.finish();
+        } else if self.at("event") {
+            self.start(K::EventMember);
+            self.bump();
+            self.name();
+            if self.at("(") {
+                self.param_list();
+            }
+            self.end_of_statement();
+            self.finish();
+        } else if self.at("fn")
+            || (self.at("pub") && self.peek_nth(1).is_some_and(|t| t.text == "fn"))
+        {
+            self.fn_member();
         } else {
             let found = self.found();
             self.recover(format!(
-                "expected a member (`var`, `let` or `on`), found {found}"
+                "expected a member (`var`, `let`, `on`, `fn` or `needs`), found {found}"
             ));
         }
+    }
+
+    fn fn_member(&mut self) {
+        self.start(K::FnMember);
+        self.eat("pub");
+        self.bump();
+        self.name();
+        if self.at("(") {
+            self.param_list();
+        } else {
+            let found = self.found();
+            self.error_here(format!(
+                "expected `(` after the function's name, found {found}"
+            ));
+        }
+        if self.at("->") {
+            self.start(K::RetType);
+            self.bump();
+            self.type_ref();
+            self.finish();
+        }
+        if self.at("{") {
+            self.block();
+        } else if self.eat("=>") {
+            self.expr();
+            self.end_of_statement();
+        } else {
+            let found = self.found();
+            self.recover(format!(
+                "expected `{{` to start the function, found {found}"
+            ));
+        }
+        self.finish();
+    }
+
+    fn enum_item(&mut self) {
+        self.start(K::EnumItem);
+        self.bump();
+        self.name();
+        if self.expect("{") {
+            loop {
+                self.skip_newlines();
+                if self.at("}") || self.at_eof() {
+                    break;
+                }
+                self.start(K::EnumCase);
+                self.name();
+                if self.at("(") {
+                    self.param_list();
+                }
+                self.finish();
+                if !self.eat(",") && !self.at_newline() && !self.at("}") {
+                    let found = self.found();
+                    self.recover(format!("expected `,` between cases, found {found}"));
+                }
+            }
+            self.expect("}");
+        }
+        self.finish();
+    }
+
+    /// A host prelude item (the surface a host ships in its prelude):
+    /// `host type Item: asset(item)`, `host fn Player.tell(message: text) = "Player.tell"`,
+    /// `host let Player.inventory: Inventory = "Player.inventory"`,
+    /// `host event use(user: Entity, only: Player) = "Entity.interacted"`.
+    fn host_item(&mut self) {
+        self.start(K::HostItem);
+        self.bump();
+        let kind = self.peek().map(|t| t.text.clone()).unwrap_or_default();
+        match kind.as_str() {
+            "type" | "fn" | "let" | "event" => self.bump(),
+            _ => {
+                let found = self.found();
+                self.recover(format!(
+                    "expected `type`, `fn`, `let` or `event`, found {found}"
+                ));
+                self.finish();
+                return;
+            }
+        }
+        // The receiver and the name (`Player.tell`), or a name alone.
+        self.name();
+        if self.at(".") {
+            self.bump();
+            self.name();
+        }
+        match kind.as_str() {
+            "type" => {
+                if self.eat(":") {
+                    // `asset(item)`: one of the host's asset kinds.
+                    self.name();
+                    if self.eat("(") {
+                        self.name();
+                        self.expect(")");
+                    }
+                }
+            }
+            "let" => {
+                if self.expect(":") {
+                    self.type_ref();
+                }
+            }
+            _ => {
+                if self.at("(") {
+                    self.param_list();
+                }
+                if self.at("->") {
+                    self.start(K::RetType);
+                    self.bump();
+                    self.type_ref();
+                    self.finish();
+                }
+            }
+        }
+        if self.eat("=") {
+            if self.at_kind(K::Str) {
+                self.start(K::Literal);
+                self.bump();
+                self.finish();
+            } else {
+                let found = self.found();
+                self.error_here(format!(
+                    "expected the host target as a string, found {found}"
+                ));
+            }
+        }
+        self.end_of_statement();
+        self.finish();
     }
 
     fn var_member(&mut self) {
@@ -484,6 +653,15 @@ impl Parser {
         } else if self.at("if") {
             self.if_stmt();
             self.end_of_statement();
+        } else if self.at("emit") {
+            self.start(K::EmitStmt);
+            self.bump();
+            self.name();
+            if self.at("(") {
+                self.arg_list();
+            }
+            self.end_of_statement();
+            self.finish();
         } else if self.at("return") {
             self.start(K::ReturnStmt);
             self.bump();
@@ -577,6 +755,33 @@ impl Parser {
         self.finish();
     }
 
+    /// `if c { a } else { b }` as a value: each branch gives its last expression.
+    fn if_expr(&mut self) {
+        self.start(K::IfExpr);
+        self.bump();
+        self.expr();
+        if self.at("{") {
+            self.block();
+        } else {
+            let found = self.found();
+            self.error_here(format!("expected `{{` after the condition, found {found}"));
+        }
+        if self.at("else") {
+            self.start(K::ElseBranch);
+            self.bump();
+            if self.at("if") {
+                self.if_expr();
+            } else if self.at("{") {
+                self.block();
+            } else {
+                let found = self.found();
+                self.error_here(format!("expected `{{` or `if` after `else`, found {found}"));
+            }
+            self.finish();
+        }
+        self.finish();
+    }
+
     // ---- expressions -------------------------------------------------------------------
 
     /// Parse an expression; false (with an error) when none starts here.
@@ -609,12 +814,12 @@ impl Parser {
             }
             self.finish();
             // Comparisons do not chain [grammar, level 5].
-            if power == 3 {
-                if let Some(next) = self.peek() {
-                    if binary_power(&next.text) == Some(3) && next.kind == K::Punct {
-                        self.error_here("comparisons don't chain: use `&&` between them");
-                    }
-                }
+            if power == 3
+                && let Some(next) = self.peek()
+                && binary_power(&next.text) == Some(3)
+                && next.kind == K::Punct
+            {
+                self.error_here("comparisons don't chain: use `&&` between them");
             }
         }
         true
@@ -665,7 +870,7 @@ impl Parser {
             return false;
         };
         match t.kind {
-            K::Int | K::Float | K::Str | K::Quantity => {
+            K::Int | K::Float | K::Str | K::Quantity | K::Asset => {
                 self.start(K::Literal);
                 self.bump();
                 self.finish();
@@ -681,6 +886,10 @@ impl Parser {
                 self.start(K::NameRef);
                 self.bump();
                 self.finish();
+                true
+            }
+            K::Ident if t.text == "if" => {
+                self.if_expr();
                 true
             }
             K::Punct if t.text == "(" => {

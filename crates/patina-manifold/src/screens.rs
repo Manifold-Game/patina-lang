@@ -117,6 +117,10 @@ mod tests {
                 audience,
                 init: Const::Int(0),
             }],
+            settings: vec![],
+            needs: vec![],
+            events: vec![],
+            fns: vec![],
             handlers: vec![],
         }
     }

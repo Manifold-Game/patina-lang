@@ -41,6 +41,8 @@ fn vt(t: ValTy) -> ValType {
     match t {
         ValTy::I32 => ValType::I32,
         ValTy::I64 => ValType::I64,
+        ValTy::F64 => ValType::F64,
+        ValTy::F32 => ValType::F32,
     }
 }
 
@@ -207,7 +209,7 @@ fn memarg(ty: MemTy, offset: u32) -> MemArg {
         align: match ty {
             MemTy::U8 => 0,
             MemTy::I32 => 2,
-            MemTy::I64 => 3,
+            MemTy::I64 | MemTy::F64 => 3,
         },
         memory_index: 0,
     }
@@ -219,6 +221,8 @@ impl Emit<'_> {
             Operand::Local(l) => w.instruction(&I::LocalGet(l.0)),
             Operand::I32(n) => w.instruction(&I::I32Const(*n)),
             Operand::I64(n) => w.instruction(&I::I64Const(*n)),
+            Operand::F64(b) => w.instruction(&I::F64Const(f64::from_bits(*b).into())),
+            Operand::F32(b) => w.instruction(&I::F32Const(f32::from_bits(*b).into())),
             Operand::Data(d) => w.instruction(&I::I32Const(self.data_addr[d.0 as usize] as i32)),
             Operand::Global(g) => w.instruction(&I::GlobalGet(g.0)),
         };
@@ -234,12 +238,22 @@ impl Emit<'_> {
             }
             Expr::Un(op, t, a) => {
                 self.op(w, a);
+                if *op == UnOp::F64ToF32Bits {
+                    w.instruction(&I::F32DemoteF64);
+                    w.instruction(&I::I32ReinterpretF32);
+                    return;
+                }
                 w.instruction(&match (op, t) {
                     (UnOp::Eqz, ValTy::I32) => I::I32Eqz,
                     (UnOp::Eqz, ValTy::I64) => I::I64Eqz,
                     (UnOp::Wrap, _) => I::I32WrapI64,
                     (UnOp::ExtendU, _) => I::I64ExtendI32U,
                     (UnOp::ExtendS, _) => I::I64ExtendI32S,
+                    (UnOp::FNeg, _) => I::F64Neg,
+                    (UnOp::I64ToF64, _) => I::F64ConvertI64S,
+                    (UnOp::F64ToI64, _) => I::I64TruncSatF64S,
+                    (UnOp::F64ToF32Bits, _) => unreachable!("handled above"),
+                    (UnOp::Eqz, ValTy::F64 | ValTy::F32) => unreachable!("eqz of a float"),
                 });
             }
             Expr::Load { ty, addr, offset } => {
@@ -248,6 +262,7 @@ impl Emit<'_> {
                     MemTy::I32 => I::I32Load(memarg(*ty, *offset)),
                     MemTy::I64 => I::I64Load(memarg(*ty, *offset)),
                     MemTy::U8 => I::I32Load8U(memarg(*ty, *offset)),
+                    MemTy::F64 => I::F64Load(memarg(*ty, *offset)),
                 });
             }
             Expr::MemorySize => {
@@ -283,6 +298,7 @@ impl Emit<'_> {
                         MemTy::I32 => I::I32Store(memarg(*ty, *offset)),
                         MemTy::I64 => I::I64Store(memarg(*ty, *offset)),
                         MemTy::U8 => I::I32Store8(memarg(*ty, *offset)),
+                        MemTy::F64 => I::F64Store(memarg(*ty, *offset)),
                     });
                 }
                 Inst::Copy { dst, src, len } => {
@@ -416,5 +432,16 @@ fn bin(op: BinOp, t: ValTy) -> I<'static> {
         (GeS, ValTy::I64) => I::I64GeS,
         (LtU, ValTy::I64) => I::I64LtU,
         (GeU, ValTy::I64) => I::I64GeU,
+        (Add, ValTy::F64) => I::F64Add,
+        (Sub, ValTy::F64) => I::F64Sub,
+        (Mul, ValTy::F64) => I::F64Mul,
+        (DivS, ValTy::F64) => I::F64Div,
+        (Eq, ValTy::F64) => I::F64Eq,
+        (Ne, ValTy::F64) => I::F64Ne,
+        (LtS, ValTy::F64) => I::F64Lt,
+        (LeS, ValTy::F64) => I::F64Le,
+        (GtS, ValTy::F64) => I::F64Gt,
+        (GeS, ValTy::F64) => I::F64Ge,
+        (op, ValTy::F64 | ValTy::F32) => unreachable!("{op:?} on a float"),
     }
 }

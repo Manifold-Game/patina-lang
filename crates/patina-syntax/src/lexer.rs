@@ -254,10 +254,10 @@ fn lex_raw(src: &str) -> Result<Vec<Token>, LexError> {
                     Some(len) => {
                         j += len;
                         kind = Kind::Quantity;
-                        if chars.get(j) == Some(&'/') {
-                            if let Some(len2) = match_unit(&chars, j + 1) {
-                                j += 1 + len2;
-                            }
+                        if chars.get(j) == Some(&'/')
+                            && let Some(len2) = match_unit(&chars, j + 1)
+                        {
+                            j += 1 + len2;
                         }
                     }
                     None => {
@@ -325,10 +325,11 @@ fn lex_raw(src: &str) -> Result<Vec<Token>, LexError> {
 fn match_unit(chars: &[char], j: usize) -> Option<usize> {
     for u in UNITS {
         let n = u.len();
-        if j + n <= chars.len() && chars[j..j + n].iter().copied().eq(u.chars()) {
-            if !chars.get(j + n).is_some_and(|&c| is_word(c)) {
-                return Some(n);
-            }
+        if j + n <= chars.len()
+            && chars[j..j + n].iter().copied().eq(u.chars())
+            && !chars.get(j + n).is_some_and(|&c| is_word(c))
+        {
+            return Some(n);
         }
     }
     None

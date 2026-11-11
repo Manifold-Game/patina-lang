@@ -16,12 +16,15 @@ publish = false
 patina-db = { path = "../../crates/patina-db" }
 patina-host = { path = "../../crates/patina-host" }
 patina-manifold = { path = "../../crates/patina-manifold" }
+patina-sema = { path = "../../crates/patina-sema" }
 patina-syntax = { path = "../../crates/patina-syntax" }
 manifold-mod-test = { path = "../../engine/crates/manifold-mod-test" }
 manifold-ecs = { path = "../../engine/crates/manifold-ecs" }
 manifold-engine = { path = "../../engine/crates/manifold-engine", default-features = false }
 manifold-server-state = { path = "../../engine/crates/manifold-server-state" }
 manifold-ai = { path = "../../engine/crates/manifold-ai" }
+manifold-player = { path = "../../engine/crates/manifold-player" }
+glam = { version = "0.29", default-features = false, features = ["serde"] }
 manifold-wasm-host-core = { path = "../../engine/crates/manifold-wasm-host-core" }
 manifold-net-protocol = { path = "../../engine/crates/manifold-net-protocol" }
 tempfile = "3"

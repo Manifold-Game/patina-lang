@@ -2,18 +2,46 @@
 
 use std::fmt;
 
-use patina_host::SurfaceTy;
+/// How a host type's values are carried in code (its machine slots follow from it).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Repr {
+    /// A reference to one of the host's assets by key (`@base:brass_key`): a string.
+    Asset,
+    /// Something an entity has (its inventory, its model): the entity.
+    Entity,
+    /// A named piece of something an entity has (a model's part): the entity and the
+    /// name.
+    EntityName,
+}
+
+/// A type of the host's prelude (`host type Item: asset(item)`), by its index there.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct HostTy {
+    pub id: u16,
+    pub repr: Repr,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Ty {
     Int,
+    Float,
     Bool,
     /// Internal text [C11].
     Str,
     /// Player-facing text [C11].
     Text,
+    /// A number with an angle unit (`90deg`), in radians.
+    Angle,
+    /// A number with a time unit (`0.4s`), in seconds.
+    Time,
     Entity,
     Player,
+    /// Another type of the host's prelude.
+    Host(HostTy),
+    /// An enum of the host's prelude, by its index there.
+    Enum(u16),
+    /// A component of the mod (what a `needs` names), by its index in the mod.
+    Component(u16),
     Unit,
     /// A mistake already reported: every check accepts it, so one mistake gives one
     /// error.
@@ -21,56 +49,40 @@ pub enum Ty {
 }
 
 impl Ty {
-    pub fn from_surface(s: SurfaceTy) -> Ty {
-        match s {
-            SurfaceTy::Int => Ty::Int,
-            SurfaceTy::Bool => Ty::Bool,
-            SurfaceTy::Str => Ty::Str,
-            SurfaceTy::Text => Ty::Text,
-            SurfaceTy::Entity => Ty::Entity,
-            SurfaceTy::Player => Ty::Player,
-            SurfaceTy::Unit => Ty::Unit,
-        }
-    }
-
-    pub fn to_surface(self) -> Option<SurfaceTy> {
-        Some(match self {
-            Ty::Int => SurfaceTy::Int,
-            Ty::Bool => SurfaceTy::Bool,
-            Ty::Str => SurfaceTy::Str,
-            Ty::Text => SurfaceTy::Text,
-            Ty::Entity => SurfaceTy::Entity,
-            Ty::Player => SurfaceTy::Player,
-            Ty::Unit => SurfaceTy::Unit,
-            Ty::Error => return None,
-        })
-    }
-
-    /// A type written in source: `int`, `Player`.
-    pub fn from_name(name: &str) -> Option<Ty> {
+    /// A built-in type written in source: `int`, `Player`. Host and component types are
+    /// looked up by the checker.
+    pub fn builtin(name: &str) -> Option<Ty> {
         Some(match name {
             "int" => Ty::Int,
+            "float" => Ty::Float,
             "bool" => Ty::Bool,
             "string" => Ty::Str,
             "text" => Ty::Text,
+            "angle" => Ty::Angle,
+            "time" => Ty::Time,
             "Entity" => Ty::Entity,
             "Player" => Ty::Player,
             _ => return None,
         })
     }
 
-    /// With an article, for messages: "an int", "a Player".
-    pub fn a(self) -> String {
-        match self {
-            Ty::Int => "an int".into(),
-            Ty::Entity => "an Entity".into(),
-            Ty::Unit => "nothing".into(),
-            other => format!("a {other}"),
-        }
+    /// The old name for [`Ty::builtin`].
+    pub fn from_name(name: &str) -> Option<Ty> {
+        Ty::builtin(name)
     }
 
     pub fn is_error(self) -> bool {
         self == Ty::Error
+    }
+
+    /// A number with a unit.
+    pub fn is_quantity(self) -> bool {
+        matches!(self, Ty::Angle | Ty::Time)
+    }
+
+    /// A float underneath: plain floats and quantities.
+    pub fn is_floating(self) -> bool {
+        matches!(self, Ty::Float | Ty::Angle | Ty::Time)
     }
 
     /// Whether a value of type `self` may stand where `want` is expected. A `Player` is
@@ -83,15 +95,66 @@ impl Ty {
     }
 }
 
+/// Names for messages, which need the prelude's and the mod's names.
+pub trait Names {
+    fn host_type_name(&self, id: u16) -> String;
+    fn enum_name(&self, id: u16) -> String;
+    fn component_name(&self, id: u16) -> String;
+}
+
+impl Ty {
+    /// The type's name: `int`, `Player`, `Item`, `Hinge`.
+    pub fn name(self, n: &dyn Names) -> String {
+        match self {
+            Ty::Host(h) => n.host_type_name(h.id),
+            Ty::Enum(e) => n.enum_name(e),
+            Ty::Component(c) => n.component_name(c),
+            other => other.to_string(),
+        }
+    }
+
+    /// With an article, for messages: "an int", "a Player", "an Item".
+    pub fn a_named(self, n: &dyn Names) -> String {
+        match self {
+            Ty::Unit => "nothing".into(),
+            _ => {
+                let name = self.name(n);
+                let vowel = name
+                    .chars()
+                    .next()
+                    .is_some_and(|c| "aeiouAEIOU".contains(c));
+                format!("{} {name}", if vowel { "an" } else { "a" })
+            }
+        }
+    }
+
+    /// With an article, for types that need no names: "an int", "a Player".
+    pub fn a(self) -> String {
+        match self {
+            Ty::Int => "an int".into(),
+            Ty::Entity => "an Entity".into(),
+            Ty::Angle => "an angle".into(),
+            Ty::Unit => "nothing".into(),
+            other => format!("a {other}"),
+        }
+    }
+}
+
 impl fmt::Display for Ty {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
             Ty::Int => "int",
+            Ty::Float => "float",
             Ty::Bool => "bool",
             Ty::Str => "string",
             Ty::Text => "text",
+            Ty::Angle => "angle",
+            Ty::Time => "time",
             Ty::Entity => "Entity",
             Ty::Player => "Player",
+            Ty::Host(_) => "{host type}",
+            Ty::Enum(_) => "{enum}",
+            Ty::Component(_) => "{component}",
             Ty::Unit => "nothing",
             Ty::Error => "{unknown}",
         })
