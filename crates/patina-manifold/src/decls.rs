@@ -108,18 +108,24 @@ pub struct SystemDecl {
     pub components: Vec<u64>,
 }
 
-/// A server-only resource the backend keeps for its own bookkeeping.
+/// A declared handler system (`ScriptDecls.handlers`): the engine fills its inbox
+/// with the events of these kinds (script-host-access §1.1, as built).
 #[derive(Clone, Debug)]
-pub struct ResourceDecl {
-    pub local_id: String,
-    pub default: Vec<u8>,
+pub struct HandlerDecl {
+    pub system: String,
+    /// Entity-event kinds, as the entity interface's `event-kinds` bits.
+    pub entity_kinds: u32,
 }
+
+/// Where entity-event kinds start in a `HandlerDecl.kinds` mask: host-event kinds
+/// take the low half (the engine's `ENTITY_KINDS_SHIFT`).
+pub const ENTITY_KINDS_SHIFT: u32 = 32;
 
 pub struct DeclInput<'a> {
     pub mod_id: &'a str,
     pub components: &'a [ComponentSig],
     pub systems: &'a [SystemDecl],
-    pub resources: &'a [ResourceDecl],
+    pub handlers: &'a [HandlerDecl],
     /// Each part's persist version, by part local id.
     pub persist: &'a dyn Fn(&str) -> u16,
 }
@@ -212,14 +218,17 @@ pub fn encode(bundle: &HostBundle, input: &DeclInput<'_>) -> Result<Vec<u8>, Str
             ])
         })
         .collect();
-    let host_resources: Vec<Value> = input
-        .resources
+    let handlers: Vec<Value> = input
+        .handlers
         .iter()
-        .map(|r| {
+        .map(|h| {
             Value::record([
-                ("local_id", Value::str(r.local_id.clone())),
-                ("replication", Value::unit("ServerOnly")),
-                ("default_bytes", Value::Bytes(r.default.clone())),
+                ("system", Value::str(h.system.clone())),
+                (
+                    "kinds",
+                    Value::Uint(u64::from(h.entity_kinds) << ENTITY_KINDS_SHIFT),
+                ),
+                ("spaces", Value::List(vec![])),
             ])
         })
         .collect();
@@ -238,7 +247,7 @@ pub fn encode(bundle: &HostBundle, input: &DeclInput<'_>) -> Result<Vec<u8>, Str
             Value::Uint(u64::from(start_version)),
         ),
         ("shared", Value::list([manifest(vec![], vec![])])),
-        ("server", Value::list([manifest(systems, host_resources)])),
+        ("server", Value::list([manifest(systems, vec![])])),
         ("client", Value::list([manifest(vec![], vec![])])),
         (
             "runtime",
@@ -246,7 +255,10 @@ pub fn encode(bundle: &HostBundle, input: &DeclInput<'_>) -> Result<Vec<u8>, Str
         ),
         (
             "script",
-            Value::some(Value::record([("parts", Value::List(part_decls))])),
+            Value::some(Value::record([
+                ("handlers", Value::List(handlers)),
+                ("parts", Value::List(part_decls)),
+            ])),
         ),
     ]);
     patina_host::value::encode(&bundle.schemas, &def.shape, &value)

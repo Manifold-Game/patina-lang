@@ -1,7 +1,7 @@
 //! The glue between Manifold and a Patina module, as PIR: the exports the engine
-//! calls, the handler system that takes entity events and runs each in its own
-//! nested run, and the lowering of host instructions (bindings and faults) onto the
-//! host's imports through the canonical ABI.
+//! calls, the declared handler system that takes entity events and runs each in its
+//! own nested run, and the lowering of host instructions (bindings and faults) onto
+//! the host's imports through the canonical ABI.
 
 use patina_host::schema::{Payload, Prim, Ty as STy};
 use patina_host::{HostBundle, Value};
@@ -24,9 +24,6 @@ const FIND_PLAYER: &str = "patina.host.find_player";
 const TELL: &str = "patina.host.player.tell";
 const FAULT: &str = "patina.host.fault";
 const POST: &str = "patina.rt.post";
-
-/// How many entity events a mod's subscription keeps for one tick.
-pub const EVENTS_PER_TICK: i32 = 256;
 
 pub struct Glue<'a> {
     pub bundle: &'a HostBundle,
@@ -311,115 +308,29 @@ impl<'a> Glue<'a> {
 
     // ---- the handler system ------------------------------------------------------------
 
-    fn runtime_tid(&self) -> u64 {
-        type_id(&format!("{}:{}", self.mod_id, crate::RUNTIME_RESOURCE))
-    }
-
-    /// `patina.sys.entity(bundle)`: subscribe once, take this tick's entity events and
-    /// hand each `use` to the components that handle it.
+    /// `patina.sys.entity(bundle)`: the declared handler system for entity events
+    /// (script-host-access §1.1, as built). The engine fills its inbox with
+    /// `HostEvent::Entity` records of the kinds the declarations name; each record is
+    /// handled in its own nested run and marked handled there, so a run that fails
+    /// undoes only its record, which the engine drops (a strike), and delivers the
+    /// records after it again.
     pub fn entity_system(
         &self,
         m: &mut Module,
         handlers: &[UseHandler<'_>],
     ) -> Result<Function, String> {
         let v = &self.resolved.version;
-        let entity = format!("manifold:entity/entity@{v}");
-        let bundle_if = format!("manifold:ecs/resource-bundle@{v}");
+        let host_events = format!("manifold:core/host-events@{v}");
         let journal = format!("manifold:core/journal@{v}");
-        let (read_res, read_res_sig) = self.import(
-            m,
-            &bundle_if,
-            "[method]resource-bundle-handle.read-resource",
-        )?;
-        let (write_res, write_res_sig) = self.import(
-            m,
-            &bundle_if,
-            "[method]resource-bundle-handle.write-resource",
-        )?;
-        let (subscribe, subscribe_sig) = self.import(m, &entity, "subscribe-mask")?;
-        let (take, take_sig) = self.import(m, &entity, "take-events")?;
+        let (take, take_sig) = self.import(m, &host_events, "take-events")?;
+        let (handled, handled_sig) = self.import(m, &host_events, "handled")?;
         let (begin, _) = self.import(m, &journal, "begin")?;
         let (commit, _) = self.import(m, &journal, "commit")?;
-
-        let opt_bytes = self
-            .types
-            .result_of(&bundle_if, "[method]resource-bundle-handle.read-resource")?;
-        let (opt_po, _) = self.types.option_payload(&opt_bytes)?;
-        let sub_ret = self.types.result_of(&entity, "subscribe-mask")?;
-        let (sub_po, _, _) = self.types.result_payload(&sub_ret)?;
-        let scope = self.types.param_of(&entity, "subscribe-mask", "scope")?;
-        let all = self.types.case(&scope, "all")?;
-        let mask: i64 = 1 << self.resolved.interacted_bit;
-        let tid = self.runtime_tid() as i64;
 
         let mut b = FnBuilder::new("patina.sys.entity", vec![ValTy::I32], vec![]);
         let handle = b.param(0);
 
-        // One subscription per mod, kept in the runtime resource, in its own run.
-        b.call(begin, vec![], &[ValTy::I32]);
-        let rr = Self::alloc(&mut b, self.types.size(&opt_bytes).max(4), 8);
-        let args = vec![l(handle), i64c(tid), l(rr)];
-        self.checked(&read_res_sig, &args, &b)?;
-        b.emit(Inst::Call {
-            callee: read_res,
-            args,
-            results: vec![],
-        });
-        let sub = b.set(ValTy::I32, Expr::Op(i32c(0)));
-        let have = b.load(MemTy::U8, l(rr), 0);
-        b.if_(l(have), |b| {
-            let ptr = b.load(MemTy::I32, l(rr), opt_po);
-            let len = b.load(MemTy::I32, l(rr), opt_po + 4);
-            b.if_(l(len), |b| {
-                let p = b.set(ValTy::I32, Expr::Op(l(ptr)));
-                let id = read_varint32(b, p);
-                b.assign(sub, Expr::Op(l(id)));
-            });
-        });
-        let none = b.un(UnOp::Eqz, ValTy::I32, l(sub));
-        let mut sub_call: Result<(), String> = Ok(());
-        b.if_(l(none), |b| {
-            let rs = Self::alloc(b, self.types.size(&sub_ret).max(4), 8);
-            let mut args = vec![i64c(mask), i32c(all as i32)];
-            let payload = subscribe_sig.params.len().saturating_sub(args.len() + 2);
-            args.extend(
-                subscribe_sig.params[2..2 + payload]
-                    .iter()
-                    .map(|t| zero(*t)),
-            );
-            args.push(i32c(EVENTS_PER_TICK));
-            args.push(l(rs));
-            sub_call = self.checked(&subscribe_sig, &args, b);
-            b.emit(Inst::Call {
-                callee: subscribe,
-                args,
-                results: vec![],
-            });
-            let failed = b.load(MemTy::U8, l(rs), 0);
-            let ok = b.un(UnOp::Eqz, ValTy::I32, l(failed));
-            b.if_(l(ok), |b| {
-                let id = b.load(MemTy::I32, l(rs), sub_po);
-                let buf = Self::alloc(b, 8, 1);
-                let id64 = b.un(UnOp::ExtendU, ValTy::I32, l(id));
-                let end = b.call_fn(codec::VARINT_WRITE, vec![l(buf), l(id64)], &[ValTy::I32])[0];
-                let n = b.bin32(BinOp::Sub, l(end), l(buf));
-                let args = vec![l(handle), i64c(tid), l(buf), l(n)];
-                b.emit(Inst::Call {
-                    callee: write_res.clone(),
-                    args,
-                    results: vec![],
-                });
-            });
-        });
-        sub_call?;
-        self.checked(
-            &write_res_sig,
-            &[l(handle), i64c(tid), i32c(0), i32c(0)],
-            &b,
-        )?;
-        b.call(commit, vec![], &[ValTy::I32]);
-
-        // This tick's events.
+        // The records waiting for this system.
         let te = Self::alloc(&mut b, 8, 4);
         let args = vec![l(te)];
         self.checked(&take_sig, &args, &b)?;
@@ -435,9 +346,10 @@ impl<'a> Glue<'a> {
         let p = b.set(ValTy::I32, Expr::Op(l(ptr)));
         let count = read_varint32(&mut b, p);
         let i = b.set(ValTy::I32, Expr::Op(i32c(0)));
+        self.checked(&handled_sig, &[i32c(1)], &b)?;
 
         let schemas = &self.bundle.schemas;
-        let record = schemas.fields("EventRecord")?.to_vec();
+        let record = schemas.fields("HostEventRecord")?.to_vec();
         let interacted = schemas.variant("EntityEvent", "Interacted")?.clone();
         let Payload::Struct(fields) = &interacted.payload else {
             return Err("`EntityEvent::Interacted` carries no fields".into());
@@ -448,6 +360,7 @@ impl<'a> Glue<'a> {
         b.loop_(|b| {
             let done = b.bin32(BinOp::GeS, l(i), l(count));
             b.emit(Inst::BrIf(l(done), 1));
+            b.call(begin.clone(), vec![], &[ValTy::I32]);
             for f in &record {
                 if f.name != "event" {
                     skips.skip(b, &f.ty, p);
@@ -455,27 +368,46 @@ impl<'a> Glue<'a> {
                 }
                 let at = b.set(ValTy::I32, Expr::Op(l(p)));
                 let d = read_varint32(b, p);
-                let is = b.bin32(
+                let is_entity = b.bin32(
                     BinOp::Eq,
                     l(d),
-                    i32c(self.resolved.interacted_variant as i32),
+                    i32c(self.resolved.entity_record_variant as i32),
                 );
                 b.if_else(
-                    l(is),
+                    l(is_entity),
                     |b| {
-                        if let Err(e) = self.interacted(b, &fields, p, handle, handlers, &mut skips)
-                        {
-                            failure = Err(e);
-                        }
+                        // `Entity { event }`: the bytes are a postcard `EntityEvent`.
+                        let n = read_varint32(b, p);
+                        let end = b.bin32(BinOp::Add, l(p), l(n));
+                        let ed = read_varint32(b, p);
+                        let is = b.bin32(
+                            BinOp::Eq,
+                            l(ed),
+                            i32c(self.resolved.interacted_variant as i32),
+                        );
+                        b.if_(l(is), |b| {
+                            if let Err(e) =
+                                self.interacted(b, &fields, p, handle, handlers, &mut skips)
+                            {
+                                failure = Err(e);
+                            }
+                        });
+                        b.assign(p, Expr::Op(l(end)));
                     },
                     |b| {
                         let r =
-                            b.call_fn(&codec::skip_name("EntityEvent"), vec![l(at)], &[ValTy::I32]);
+                            b.call_fn(&codec::skip_name("HostEvent"), vec![l(at)], &[ValTy::I32]);
                         b.assign(p, Expr::Op(l(r[0])));
                     },
                 );
-                skips.wanted.insert("EntityEvent".into());
+                skips.wanted.insert("HostEvent".into());
             }
+            b.emit(Inst::Call {
+                callee: handled.clone(),
+                args: vec![i32c(1)],
+                results: vec![],
+            });
+            b.call(commit.clone(), vec![], &[ValTy::I32]);
             b.assign(i, Expr::Bin(BinOp::Add, ValTy::I32, l(i), i32c(1)));
             b.emit(Inst::Br(0));
         });

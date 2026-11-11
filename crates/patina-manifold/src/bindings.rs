@@ -55,6 +55,9 @@ pub struct Resolved {
     pub interacted_bit: u32,
     /// `EntityEvent::Interacted`'s variant index in the `entity-events` payload.
     pub interacted_variant: u32,
+    /// `HostEvent::Entity`'s variant index in the `host-events` payload: how a
+    /// declared handler receives an entity event.
+    pub entity_record_variant: u32,
     /// The `InteractKind`s that are a use: a press, and a hold that completed.
     pub use_kinds: Vec<u32>,
     /// `tell`'s interface (`manifold:entity/messages@0.2.0`) and function.
@@ -89,6 +92,14 @@ pub fn resolve(bundle: &HostBundle) -> Result<Resolved, String> {
         .unwrap_or(&interacted.payload)
         .to_string();
     let variant = bundle.schemas.variant("EntityEvent", &variant_name)?;
+    // A declared handler takes entity events as `HostEvent::Entity` records
+    // (script-host-access §1.1, as built); an engine without it has no declared
+    // entity-event handlers.
+    let entity_record_variant = bundle
+        .schemas
+        .variant("HostEvent", "Entity")
+        .map_err(|e| format!("this engine takes no declared entity-event handlers: {e}"))?
+        .index;
     let mut use_kinds = Vec::new();
     for kind in ["Used", "HoldCompleted"] {
         use_kinds.push(bundle.schemas.variant("InteractKind", kind)?.index);
@@ -109,6 +120,7 @@ pub fn resolve(bundle: &HostBundle) -> Result<Resolved, String> {
         version,
         interacted_bit: interacted.bit,
         interacted_variant: variant.index,
+        entity_record_variant,
         use_kinds,
         tell,
         text_type: "LocalizedText".into(),

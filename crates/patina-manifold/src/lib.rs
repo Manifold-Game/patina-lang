@@ -21,12 +21,8 @@ use patina_sema::ComponentSig;
 use wit_parser::{Resolve, WorldId};
 
 use crate::bindings::Resolved;
-use crate::decls::{DeclInput, ResourceDecl, SystemDecl, parts, type_id};
+use crate::decls::{DeclInput, HandlerDecl, SystemDecl, parts, type_id};
 use crate::glue::{Glue, SYSTEM_ENTITY, UseHandler};
-
-/// The server-only resource the backend keeps its entity-event subscription in, until
-/// the engine takes declared entity-event handlers (script-host-access §1.1).
-pub const RUNTIME_RESOURCE: &str = "patina-runtime";
 
 /// The producer named in the debug section.
 pub const PRODUCER: &str = concat!("patina ", env!("CARGO_PKG_VERSION"));
@@ -137,8 +133,8 @@ impl Backend {
         glue.lower_host(&mut m)?;
 
         let mut systems = Vec::new();
+        let mut handlers = Vec::new();
         let mut system_fns = Vec::new();
-        let runtime_key = format!("{}:{RUNTIME_RESOURCE}", input.mod_id);
         if !uses.is_empty() {
             for h in &uses {
                 let d = glue.dispatch(&mut m, h)?;
@@ -160,23 +156,23 @@ impl Backend {
             }
             systems.push(SystemDecl {
                 name: SYSTEM_ENTITY.into(),
-                read_set: vec![type_id(&runtime_key)],
-                write_set: vec![type_id(&runtime_key)],
+                read_set: vec![],
+                write_set: vec![],
                 components,
             });
+            // The engine fills the system's inbox with the entity events it handles.
+            handlers.push(HandlerDecl {
+                system: SYSTEM_ENTITY.into(),
+                entity_kinds: 1 << self.resolved.interacted_bit,
+            });
         }
-        let resources = vec![ResourceDecl {
-            local_id: RUNTIME_RESOURCE.into(),
-            // `{ entity_subscription: u32 }`: none yet.
-            default: vec![0],
-        }];
         let declarations = decls::encode(
             &self.bundle,
             &DeclInput {
                 mod_id: input.mod_id,
                 components: input.components,
                 systems: &systems,
-                resources: &resources,
+                handlers: &handlers,
                 persist: input.persist,
             },
         )?;

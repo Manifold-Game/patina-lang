@@ -10,7 +10,12 @@
 //! 3. a save with a type error writes nothing: the error names its line, and the
 //!    running code keeps counting;
 //! 4. a fault (`%` by zero) fails the run, which is undone, and is a script problem
-//!    whose frames carry the source line, from the module's `manifold.debug`.
+//!    whose frames carry the source line, from the module's `manifold.debug`;
+//! 5. uses reach the mod through a declared handler (no subscription): when one of
+//!    two uses taken in the same call fails, the other is delivered again and counts;
+//!    an int that overflows fails its run the same way;
+//! 6. after a save and a restart, the counts are kept and a use still counts: the
+//!    handler is declared, so nothing has to be subscribed again.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -189,6 +194,12 @@ fn spawn_post(server: &mut Server) -> u64 {
 
 /// A player's press on the post, as the interaction system decides one.
 fn use_post(server: &mut Server, user: u64, post: u64) {
+    press(server, user, post);
+    server.step(2).unwrap();
+}
+
+/// A press, not yet stepped: presses made before one step reach the mod in one call.
+fn press(server: &mut Server, user: u64, post: u64) {
     server
         .with_world(move |world| {
             manifold_server_state::interaction::use_entity(
@@ -202,7 +213,63 @@ fn use_post(server: &mut Server, user: u64, post: u64) {
             );
         })
         .unwrap();
-    server.step(2).unwrap();
+}
+
+/// Every post's handle, by its synced part.
+fn posts(server: &mut Server) -> Vec<u64> {
+    server
+        .with_world(|world| {
+            let id = manifold_mod_types_type_id(PUBLIC_PART);
+            let mut found: Vec<u64> = world
+                .hecs_ref()
+                .query::<&manifold_engine::DynComponents>()
+                .iter()
+                .filter(|(_, bag)| bag.get_bytes(id).is_some())
+                .map(|(e, _)| Entity(e).to_bits())
+                .collect();
+            found.sort();
+            found
+        })
+        .unwrap()
+}
+
+fn problems(
+    server: &mut Server,
+) -> Vec<manifold_net_protocol::protocol::script_feed::ScriptProblem> {
+    server
+        .with_world(|world| {
+            world
+                .resource::<manifold_wasm_host_core::diagnostics::ScriptFeedLog>()
+                .problems()
+                .cloned()
+                .collect()
+        })
+        .unwrap()
+}
+
+/// Boot the mod in `dir` beside the player pack, as a development session over the
+/// saves folder `saves`, and wait for a player's body.
+fn serve(dir: &Path, players: &Path, saves: &Path) -> (Server, manifold_mod_test::Client, u64) {
+    let booted = ModTest::at(dir)
+        .with_dev_mod(players)
+        .boot()
+        .expect("the mod boots");
+    assert!(booted.mod_ids().contains(&MOD_ID.to_string()));
+    let mut server = booted
+        .serve_with(ServeOptions::default().development().saves_in(saves))
+        .expect("a development session");
+    let mut ada = server.join("ada").expect("ada joins");
+    let mut user = None;
+    for _ in 0..400 {
+        user = body(&mut server);
+        if user.is_some() {
+            break;
+        }
+        server.step_with(&mut [&mut ada], 1).unwrap();
+    }
+    let user = user.expect("ada's body");
+    server.step(5).unwrap();
+    (server, ada, user)
 }
 
 /// The post's `clicks`, from its synced part's bytes (one zigzag varint).
@@ -287,25 +354,8 @@ fn the_click_counter_end_to_end() {
     // 1. It loads, and each use counts. A small data pack gives players a body.
     let players = tmp.path().join("patina-e2e-player");
     player_pack(&players);
-    let booted = ModTest::at(&dir)
-        .with_dev_mod(&players)
-        .boot()
-        .expect("the mod boots");
-    assert!(booted.mod_ids().contains(&MOD_ID.to_string()));
-    let mut server = booted
-        .serve_with(ServeOptions::default().development())
-        .expect("a development session");
-    let mut ada = server.join("ada").expect("ada joins");
-    let mut user = None;
-    for _ in 0..400 {
-        user = body(&mut server);
-        if user.is_some() {
-            break;
-        }
-        server.step_with(&mut [&mut ada], 1).unwrap();
-    }
-    let user = user.expect("ada's body");
-    server.step(5).unwrap();
+    let saves = tmp.path().join("saves");
+    let (mut server, ada, user) = serve(&dir, &players, &saves);
     let post = spawn_post(&mut server);
     server.step(2).unwrap();
     assert_eq!(
@@ -370,16 +420,8 @@ fn the_click_counter_end_to_end() {
     use_post(&mut server, user, post);
     server.step(2).unwrap();
     assert_eq!(clicks(&mut server, post), 14, "the failed run is undone");
-    let problems: Vec<manifold_net_protocol::protocol::script_feed::ScriptProblem> = server
-        .with_world(|world| {
-            world
-                .resource::<manifold_wasm_host_core::diagnostics::ScriptFeedLog>()
-                .problems()
-                .cloned()
-                .collect()
-        })
-        .unwrap();
-    let problem = problems.last().expect("a script problem");
+    let found = problems(&mut server);
+    let problem = found.last().expect("a script problem");
     eprintln!("{}", problem.notice());
     let fault_line = line_of(&faulty, "clicks % none");
     assert_eq!(problem.module, MOD_ID);
@@ -409,5 +451,80 @@ fn the_click_counter_end_to_end() {
     wait_for_reload(&mut server, 3);
     use_post(&mut server, user, post);
     assert_eq!(clicks(&mut server, post), 15);
+
+    // 5. Redelivery. This code fails a use that takes a post to 3. Two posts, at 2
+    // and 0, are used before one step, so both uses reach one call of the handler
+    // system: the first fails and is dropped (a strike); the second, taken by the
+    // same call, is delivered again and counts.
+    let third_fails = original.replace(
+        "let lap = clicks % 10 == 0",
+        "let left = 3 - clicks\n        let lap = 6 % left == 0",
+    );
+    session
+        .save(&third_fails)
+        .expect("the failing code compiles");
+    wait_for_reload(&mut server, 4);
+    let (a, b) = (spawn_post(&mut server), spawn_post(&mut server));
+    server.step(2).unwrap();
+    use_post(&mut server, user, a);
+    use_post(&mut server, user, a);
+    assert_eq!(clicks(&mut server, a), 2);
+    let before = problems(&mut server).len();
+    press(&mut server, user, a);
+    press(&mut server, user, b);
+    server.step(2).unwrap();
+    let after = problems(&mut server);
+    assert_eq!(after.len(), before + 1, "one failed use: {after:#?}");
+    let failed = after.last().unwrap();
+    assert!(failed.reason.contains("by zero"), "{}", failed.reason);
+    assert_eq!(clicks(&mut server, a), 2, "the failed use is undone");
+    assert_eq!(
+        clicks(&mut server, b),
+        1,
+        "the use taken with it is delivered again"
+    );
+
+    // An int that overflows fails the run as a fault does: undone, a problem with
+    // its line (decisions, "Types and values").
+    let overflows = original.replace("clicks += 1", "clicks += 9223372036854775807");
+    session.save(&overflows).expect("the overflow compiles");
+    wait_for_reload(&mut server, 5);
+    use_post(&mut server, user, b);
+    let found = problems(&mut server);
+    let overflow = found.last().unwrap();
+    assert!(
+        overflow.reason.contains("`+` overflowed"),
+        "{}",
+        overflow.reason
+    );
+    assert_eq!(
+        overflow.primary_position().map(|p| p.line),
+        Some(line_of(&overflows, "clicks += 9223372036854775807"))
+    );
+    assert_eq!(clicks(&mut server, b), 1, "the overflowing run is undone");
+
+    // 6. Save and restart: the counts are kept, and the declared handler hears uses
+    // again with nothing to subscribe.
+    session.save(&original).expect("the original compiles");
+    wait_for_reload(&mut server, 6);
+    let all = posts(&mut server);
+    let mut counts: Vec<i64> = all.iter().map(|p| clicks(&mut server, *p)).collect();
+    assert_eq!(counts.len(), 3, "three posts");
+    drop(ada);
+    server.shutdown().unwrap();
+    let (mut server, _ada, user) = serve(&dir, &players, &saves);
+    let all = posts(&mut server);
+    let mut kept: Vec<i64> = all.iter().map(|p| clicks(&mut server, *p)).collect();
+    counts.sort();
+    kept.sort();
+    assert_eq!(kept, counts, "the counts are loaded from the save");
+    let first = all[0];
+    let was = clicks(&mut server, first);
+    use_post(&mut server, user, first);
+    assert_eq!(
+        clicks(&mut server, first),
+        was + 1,
+        "a use counts after the restart"
+    );
     server.shutdown().unwrap();
 }
