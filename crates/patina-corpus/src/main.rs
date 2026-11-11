@@ -1,4 +1,5 @@
-//! Runs the parser over the example corpus and writes docs/gap-report.md.
+//! Runs the parser over the example corpus and writes docs/gap-report.md; with
+//! `--ladder`, runs the compiler's conformance ladder and writes docs/ladder.md.
 //!
 //!   cargo run -p patina-corpus            (from the repository root)
 //!
@@ -26,15 +27,26 @@ struct Tally {
     failed: Vec<Failure>,
 }
 
+mod ladder;
+
 fn main() {
-    let root = std::env::args()
-        .nth(1)
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let ladder_mode = args.iter().any(|a| a == "--ladder");
+    let root = args
+        .iter()
+        .find(|a| !a.starts_with("--"))
         .map(PathBuf::from)
         .unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."));
     let examples = root.join("examples");
     let mut files = Vec::new();
     walk(&examples, &mut files);
     files.sort();
+    if ladder_mode {
+        let report = ladder::run(&root, &files);
+        fs::write(root.join("docs").join("ladder.md"), report).expect("write the ladder");
+        println!("wrote docs/ladder.md");
+        return;
+    }
 
     let mut scripts = Tally::default();
     let mut mistakes = Tally::default();

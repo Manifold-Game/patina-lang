@@ -94,6 +94,10 @@ dependencies = [
 name = "patina-corpus"
 version = "0.0.0"
 dependencies = [
+ "patina-db",
+ "patina-host",
+ "patina-manifold",
+ "patina-sema",
  "patina-syntax",
 ]
 

@@ -1,0 +1,33 @@
+[package]
+name = "patina-manifold-e2e"
+description = "End to end: compile the slice's mod and run it in a headless Manifold server."
+edition = "2024"
+version = "0.0.0"
+publish = false
+
+# Its own workspace: it pulls in the engine, which the compiler's workspace must
+# never build. The engine is the checkout linked at `engine/` in this repository
+# (tools/link-engine.ps1); README.md says how to run it.
+[workspace]
+
+[dependencies]
+
+[dev-dependencies]
+patina-db = { path = "../../crates/patina-db" }
+patina-host = { path = "../../crates/patina-host" }
+patina-manifold = { path = "../../crates/patina-manifold" }
+patina-syntax = { path = "../../crates/patina-syntax" }
+manifold-mod-test = { path = "../../engine/crates/manifold-mod-test" }
+manifold-ecs = { path = "../../engine/crates/manifold-ecs" }
+manifold-engine = { path = "../../engine/crates/manifold-engine", default-features = false }
+manifold-server-state = { path = "../../engine/crates/manifold-server-state" }
+manifold-ai = { path = "../../engine/crates/manifold-ai" }
+manifold-wasm-host-core = { path = "../../engine/crates/manifold-wasm-host-core" }
+manifold-net-protocol = { path = "../../engine/crates/manifold-net-protocol" }
+tempfile = "3"
+
+# The engine's patched parry3d and hecs: the engine's own [patch] does not reach
+# this workspace (as `cargo mod new` writes them for an outside mod).
+[patch.crates-io]
+parry3d = { path = "../../engine/tools/patches/parry3d/generated" }
+hecs = { path = "../../engine/tools/patches/hecs/generated" }

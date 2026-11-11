@@ -7,3 +7,7 @@ publish.workspace = true
 
 [dependencies]
 patina-syntax = { path = "../patina-syntax" }
+patina-db = { path = "../patina-db" }
+patina-host = { path = "../patina-host" }
+patina-manifold = { path = "../patina-manifold" }
+patina-sema = { path = "../patina-sema" }

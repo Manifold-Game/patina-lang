@@ -211,9 +211,16 @@ impl Parser {
 
     /// Wrap tokens into an error node until a line ends or a block closes.
     fn recover(&mut self, message: impl Into<String>) {
+        self.recover_with(message, true);
+    }
+
+    /// [`Self::recover`]; `must_progress` takes the next token even when it is one
+    /// recovery stops at, for callers whose loop would otherwise not move.
+    fn recover_with(&mut self, message: impl Into<String>, must_progress: bool) {
         self.error_here(message);
         self.start(K::Error);
         let mut depth = 0i32;
+        let before = self.pos;
         while let Some(t) = self.peek() {
             let (kind, text) = (t.kind, t.text.clone());
             if depth == 0 && (kind == K::Newline || text == "}") {
@@ -229,6 +236,11 @@ impl Parser {
                     _ => {}
                 }
             }
+            self.bump();
+        }
+        // Always make progress: a token recovery stops at straight away (an anchor
+        // word where it can't start anything) is taken into the error node.
+        if must_progress && self.pos == before && !(self.at_newline() || self.at("}") || self.at_eof()) {
             self.bump();
         }
         self.finish();
@@ -256,7 +268,7 @@ impl Parser {
             self.bump();
         } else if !(self.at("}") || self.at_eof()) {
             let found = self.found();
-            self.recover(format!("expected the end of the line, found {found}"));
+            self.recover_with(format!("expected the end of the line, found {found}"), false);
         }
     }
 
@@ -491,8 +503,10 @@ impl Parser {
     }
 
     fn recover_quiet(&mut self) {
+        let must_progress = true;
         self.start(K::Error);
         let mut depth = 0i32;
+        let before = self.pos;
         while let Some(t) = self.peek() {
             let (kind, text) = (t.kind, t.text.clone());
             if depth == 0 && (kind == K::Newline || text == "}") {
@@ -508,6 +522,11 @@ impl Parser {
                     _ => {}
                 }
             }
+            self.bump();
+        }
+        // Always make progress: a token recovery stops at straight away (an anchor
+        // word where it can't start anything) is taken into the error node.
+        if must_progress && self.pos == before && !(self.at_newline() || self.at("}") || self.at_eof()) {
             self.bump();
         }
         self.finish();
@@ -770,5 +789,31 @@ mod tests {
             .filter(|n| n.kind == K::Label)
             .count();
         assert_eq!(labels, 1);
+    }
+}
+
+#[cfg(test)]
+mod corpus {
+    /// Whatever the tree parser cannot read yet, it must still finish and keep every
+    /// byte: every file of the corpus, scripts, mistakes and decision fragments.
+    #[test]
+    fn the_tree_parser_survives_every_example() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples");
+        let mut stack = vec![root];
+        let mut n = 0;
+        while let Some(dir) = stack.pop() {
+            for e in std::fs::read_dir(dir).unwrap().flatten() {
+                let p = e.path();
+                if p.is_dir() {
+                    stack.push(p);
+                } else if p.extension().is_some_and(|x| x == "pta") {
+                    let src = std::fs::read_to_string(&p).unwrap();
+                    let parse = super::parse_file(&src);
+                    assert_eq!(parse.tree.text(), src, "{}", p.display());
+                    n += 1;
+                }
+            }
+        }
+        assert!(n > 100, "found only {n} files");
     }
 }
