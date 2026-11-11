@@ -1,0 +1,9 @@
+// A wishing well: something to use, carrying the script's WishingWell.
+Archetype(id: "patina-coin:well", persistence: Saved,
+    components: {
+        "manifold-sim:position": (),
+        "manifold-gameplay:usable": (action: "patina-coin:use",
+            volumes: [(min: (-3.0, -2.0, -3.0), max: (3.0, 3.0, 3.0), reach: 6.0, from_inside: true)]),
+        "patina-coin:wishing_well": (),
+        "patina-coin:wishing_well--settings": (),
+    })

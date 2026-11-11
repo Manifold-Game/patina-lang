@@ -1,0 +1,16 @@
+// The player's own coins: bound to the purse's `sync(owner)` balance, which only
+// its owner's client receives (the compiler checks the path against
+// coin_purse.pta).
+UiDocument(
+    format_version: 1,
+    root: HudLayer(
+        visible_when: Bind("InputModeState.gameplay_hud"),
+        root: Anchor(
+            position: Position(anchor: TopLeft, offset: (x: 24.0, y: 24.0)),
+            child: HBox(spacing: 8.0, align: Center, children: [
+                Label(text: Literal("Coins"), style_class: Some("manifold:hud_panel")),
+                Label(text: Bind("me/patina-coin:coin_purse.balance"), style_class: Some("manifold:hud_panel")),
+            ]),
+        ),
+    ),
+)

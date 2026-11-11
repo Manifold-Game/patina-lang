@@ -1,0 +1,10 @@
+// A coin: something a character walks into (its touch box), carrying the script's
+// Coin (its base part and its settings part). Drawn as nothing: tests find it by
+// its components.
+Archetype(id: "patina-coin:coin", persistence: Saved,
+    components: {
+        "manifold-sim:position": (),
+        "manifold-gameplay:touch": (boxes: [(min: (-0.6, -0.5, -0.6), max: (0.6, 1.5, 0.6))], who: Characters),
+        "patina-coin:coin": (),
+        "patina-coin:coin--settings": (),
+    })

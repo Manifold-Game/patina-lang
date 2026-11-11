@@ -1,0 +1,18 @@
+// A wishing well: use it to spend a coin on a wish. Not in the example corpus: it
+// spends what the coin earns, through `withdraw`, a call that can fail, handled
+// with `match` (a stand-in for the test mod).
+
+component WishingWell {
+    let price = 1                    // coins a wish costs
+
+    on use(player: Player with CoinPurse) {
+        match player.CoinPurse.withdraw(price) {
+            coins: Coins => {
+                coins.burn(reason: "wishing well")
+                player.tell("Your wish is granted.")
+            }
+            .not_enough => player.tell("You need a coin.")
+            .busy => player.tell("Try again in a moment.")
+        }
+    }
+}

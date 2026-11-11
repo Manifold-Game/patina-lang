@@ -1,0 +1,6 @@
+coin 1 
+coin--settings 1 value:int,sound:Sound
+coin_purse 1 
+coin_purse--owner 1 balance:Coins
+wishing_well 1 
+wishing_well--settings 1 price:int
