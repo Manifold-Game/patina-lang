@@ -18,7 +18,8 @@
 //! A folder whose scripts use the base library's Scoreboard or Sides is compiled
 //! with the stand-ins the test mods carry (`tests/mods/patina-koth/scripts/
 //! scoreboard.pta`), and one that uses its Cooldown or Effects with those of
-//! `tests/mods/patina-frost/scripts/`, as the assets come from `examples/assets.txt`:
+//! `tests/mods/patina-frost/scripts/`, and one that pulls with `motion.pull` with
+//! `tests/mods/patina-grapple/scripts/pull.pta`, as the assets come from `examples/assets.txt`:
 //! the base library is written in Patina and isn't written yet. A script that declares a component
 //! another script of its folder declares too is an alternative (03's `nowait.pta`
 //! beside `king_of_the_hill.pta`): it is built in a mod of its own, as a mistake is.
@@ -89,6 +90,12 @@ fn build(backend: &Arc<Backend>, assets: &Assets, scripts: &[(String, String)]) 
             db.set_file(&format!("scripts/base__{name}.pta"), text);
         }
     }
+    let wants_pull = scripts
+        .iter()
+        .any(|(_, t)| t.contains("motion.pull") && !t.contains("struct Pull"));
+    if wants_pull && let Some(pull) = PULL_STANDIN.with(|s| s.borrow().clone()) {
+        db.set_file("scripts/base__pull.pta", pull);
+    }
     db.build("ladder", &Default::default())
 }
 
@@ -98,6 +105,8 @@ thread_local! {
     /// Its Cooldown and Effects stand-ins, by name.
     static FROST_STANDINS: std::cell::RefCell<Vec<(String, String)>> =
         const { std::cell::RefCell::new(Vec::new()) };
+    /// Its Pull motion and `Motions.pull` shortcut.
+    static PULL_STANDIN: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
 }
 
 /// The scripts of `texts` a mod built for script `i` holds: it and the ones that
@@ -158,6 +167,10 @@ pub fn run(root: &Path, files: &[PathBuf]) -> String {
                 .map(|t| (n.to_string(), t))
             })
             .collect()
+    });
+    PULL_STANDIN.with(|s| {
+        *s.borrow_mut() =
+            std::fs::read_to_string(root.join("tests/mods/patina-grapple/scripts/pull.pta")).ok()
     });
 
     // Example folders: their scripts, and their mistakes.

@@ -47,7 +47,7 @@ already reached most of it, and the script-host-access layer (engine spec
 | Worlds and realms | `realm.open_world`, `experience.worlds`, `closing` | `manifold:world/world-spaces`, world events, the `world.manage` permission |
 | Conserved amounts and stacks | `mint`, `split`, `merge`, `burn`, `withdraw`, stacks held in state | `manifold:item/amounts`, drafted at the call, `.busy`, an unbalanced run undone |
 | Teams and messages | `player.team`, `team.players`, `tell`, synced events | `manifold:entity/teams` (drafted, undoable), `messages` with whole text, `team.manage`, `message.send` |
-| Motion | `entity.motion.start`, `stop`, `on entity.motion.ended` | guest motion kinds whose `step` the movement code calls; `motion_ended` (entity event 18, bit 29) |
+| Motion | `entity.motion.start`, `stop`, `on entity.motion.ended` | guest motion kinds whose `step` the movement code calls; `motion_ended` (entity event 18, bit 29); since rung 7 `motion.start-until-released` (the motion ends `released` when its player lets an action go) and `MotionStepCall.dt` |
 | Looks | `play_cue`, local sounds and effects | `manifold:render/local-cues` with stoppable cue ids, `effect-cues` |
 | Brains | `Script("…")` hooks, `brain.remember`, `recall`, `forget`, `mover.*` | hooks as callable functions, memories lent to a hook's call |
 | Saves | `was`, `upgrade(old)` | persist declarations and the upgrade call, per part |

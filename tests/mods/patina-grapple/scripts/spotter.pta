@@ -1,0 +1,15 @@
+// A spotter, for rung 7's entity traces: press Spot and the player's machine traces
+// the entities along the aim at once, as the server does for the same press, and
+// counts what it saw. Both machines trace one set of volumes (a body by its box),
+// so the count the player's machine predicts is the one the server keeps.
+
+component Spotter {
+    sync var spotted = 0
+    sync var last_distance = 0m
+
+    predicted on press(@patina-grapple:spot) {
+        let hit = entity.aim.trace(within: 20m, hits: .entities) ?? return
+        spotted += 1
+        last_distance = hit.distance
+    }
+}

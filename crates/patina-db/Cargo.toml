@@ -13,5 +13,6 @@ patina-sema = { path = "../patina-sema" }
 patina-syntax = { path = "../patina-syntax" }
 
 [dev-dependencies]
+serde_json = { workspace = true }
 patina-wasm = { path = "../patina-wasm" }
 wasmparser.workspace = true

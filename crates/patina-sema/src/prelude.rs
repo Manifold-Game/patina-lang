@@ -92,10 +92,62 @@ pub struct HostEventSig {
 }
 
 /// A host's surface, read from its prelude.
+/// A struct: the prelude's or the mod's [A4].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StructSig {
+    pub name: String,
+    /// Its type (a [`Ty::Struct`]): the fields and their types.
+    pub ty: Ty,
+    /// Each field's default, when it has one [Q2].
+    pub defaults: Vec<Option<crate::items::Const>>,
+    /// The traits it offers, by index in [`HostPrelude::traits`] [X3].
+    pub traits: Vec<u16>,
+    pub public: bool,
+    /// The file it is declared in (empty for the prelude's) and its name's range.
+    pub file: String,
+    pub name_range: TextRange,
+}
+
+impl StructSig {
+    pub fn shape(&self) -> &'static crate::ty::StructTy {
+        match self.ty {
+            Ty::Struct(s) => s,
+            _ => unreachable!("a struct's type is a struct"),
+        }
+    }
+}
+
+/// One function a trait promises [X3].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TraitFn {
+    pub name: String,
+    pub params: Vec<(String, Ty)>,
+    pub ret: Ty,
+    /// It has a default (`=> false`): an offerer may leave it out.
+    pub has_default: bool,
+}
+
+/// A trait: what the types offering it promise [X3].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TraitSig {
+    pub name: String,
+    pub fns: Vec<TraitFn>,
+    pub events: Vec<String>,
+    pub public: bool,
+    pub file: String,
+    pub name_range: TextRange,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct HostPrelude {
     pub types: Vec<HostTypeSig>,
     pub enums: Vec<EnumSig>,
+    /// Enums whose cases carry values (each a [`Ty::Payload`]) [A3].
+    pub payloads: Vec<Ty>,
+    /// Structs, the prelude's then the mod's [A4].
+    pub structs: Vec<StructSig>,
+    /// Traits, the prelude's then the mod's [X3].
+    pub traits: Vec<TraitSig>,
     pub members: Vec<HostMember>,
     pub events: Vec<HostEventSig>,
     /// Values named on their own: `world`, `Side` (their receiver is `Unit`).
@@ -167,10 +219,50 @@ impl HostPrelude {
                 repr: self.types[i].repr,
             }));
         }
-        self.enums
+        if let Some(e) = self
+            .enums
             .iter()
             .position(|e| e.name == name)
             .map(|i| Ty::Enum(i as u16))
+        {
+            return Some(e);
+        }
+        if let Some(p) = self
+            .payloads
+            .iter()
+            .find(|p| matches!(p, Ty::Payload(x) if x.name == name))
+        {
+            return Some(*p);
+        }
+        if let Some(s) = self.structs.iter().find(|s| s.name == name) {
+            return Some(s.ty);
+        }
+        self.traits
+            .iter()
+            .position(|t| t.name == name)
+            .map(|i| Ty::Trait(i as u16))
+    }
+
+    /// The struct named `name`.
+    pub fn strukt(&self, name: &str) -> Option<&StructSig> {
+        self.structs.iter().find(|s| s.name == name)
+    }
+
+    /// The struct of type `ty`.
+    pub fn struct_of(&self, ty: Ty) -> Option<&StructSig> {
+        let Ty::Struct(s) = ty else { return None };
+        self.structs.iter().find(|x| x.name == s.name)
+    }
+
+    /// Whether type `ty` offers trait `t` [X3].
+    pub fn offers(&self, ty: Ty, t: u16) -> bool {
+        self.struct_of(ty).is_some_and(|s| s.traits.contains(&t))
+    }
+
+    pub fn trait_name(&self, id: u16) -> String {
+        self.traits
+            .get(id as usize)
+            .map_or_else(|| "?".into(), |t| t.name.clone())
     }
 
     /// The asset type of asset kind `kind` (`item` to `Item`).
@@ -263,15 +355,9 @@ pub fn read(src: &str) -> (HostPrelude, Vec<Diagnostic>) {
             asset_kind,
         });
     }
-    for e in sf.enums() {
-        let Some(name) = e.name() else { continue };
-        p.enums.push(EnumSig {
-            name: name.text.clone(),
-            cases: e
-                .cases()
-                .filter_map(|c| c.name().map(|t| t.text.clone()))
-                .collect(),
-        });
+    // Enums, structs and traits: shared with the mod's files.
+    for (_, d) in declare_types(&mut p, &[("", &parse.tree)]) {
+        diags.push(d);
     }
     let mut next_id = 1u32;
     for item in sf.host_items() {
@@ -302,13 +388,17 @@ pub fn read(src: &str) -> (HostPrelude, Vec<Diagnostic>) {
         for param in item.params() {
             let Some(pn) = param.name() else { continue };
             let ty = ty_of(param.ty(), &mut diags);
-            // A default is an enum case: `as: Style = .chat`.
+            // A default is an enum case: `as: Style = .chat`, `until: Until = .itself`.
             let default = param.default().and_then(|d| match (d.kind(), ty) {
                 (ast::ExprKind::DotCase(Some(c)), Ty::Enum(e)) => p.enums[e as usize]
                     .cases
                     .iter()
                     .position(|x| *x == c.text)
                     .map(|i| crate::items::Const::Enum(e, i as u16)),
+                (ast::ExprKind::DotCase(Some(c)), Ty::Payload(pl)) => pl
+                    .case(&c.text)
+                    .filter(|i| pl.cases[*i].1.is_empty())
+                    .map(|i| crate::items::Const::Case(i as u16)),
                 _ => None,
             });
             params.push(ParamSig {
@@ -320,9 +410,13 @@ pub fn read(src: &str) -> (HostPrelude, Vec<Diagnostic>) {
         let id = BindingId(next_id);
         next_id += 1;
         if kind == HostKind::Event {
-            let Some(name) = names.first() else { continue };
+            if names.is_empty() {
+                continue;
+            }
+            // `entity.motion.ended`: an event named in several words.
+            let name: Vec<&str> = names.iter().map(|t| t.text.as_str()).collect();
             p.events.push(HostEventSig {
-                name: name.text.clone(),
+                name: name.join("."),
                 params,
                 target,
                 id,
@@ -386,4 +480,284 @@ pub fn read(src: &str) -> (HostPrelude, Vec<Diagnostic>) {
         });
     }
     (p, diags)
+}
+
+/// Declare the enums, structs and traits of `files` (each `(path, tree)`) into
+/// `prelude`, after its own: plain enums first, then the enums whose cases carry
+/// values and the structs, each once every type it names is known (so they may
+/// name each other in any order, but never themselves), then the traits and what
+/// each struct offers. Each diagnostic comes with the path of its file.
+pub fn declare_types(
+    prelude: &mut HostPrelude,
+    files: &[(&str, &patina_syntax::SyntaxNode)],
+) -> Vec<(String, Diagnostic)> {
+    use crate::ty::{PayloadTy, StructTy};
+    let mut diags: Vec<(String, Diagnostic)> = Vec::new();
+    // Plain enums.
+    for (_, tree) in files {
+        let Some(sf) = ast::SourceFile::cast(tree) else {
+            continue;
+        };
+        for e in sf.enums() {
+            let Some(name) = e.name() else { continue };
+            if e.cases().any(|c| c.params().next().is_some()) {
+                continue;
+            }
+            prelude.enums.push(EnumSig {
+                name: name.text.clone(),
+                cases: e
+                    .cases()
+                    .filter_map(|c| c.name().map(|t| t.text.clone()))
+                    .collect(),
+            });
+        }
+    }
+    // Trait names, so a parameter can name one before its signature is read.
+    let first_trait = prelude.traits.len();
+    for (file, tree) in files {
+        let Some(sf) = ast::SourceFile::cast(tree) else {
+            continue;
+        };
+        for t in sf.traits() {
+            let Some(name) = t.name() else { continue };
+            prelude.traits.push(TraitSig {
+                name: name.text.clone(),
+                fns: Vec::new(),
+                events: Vec::new(),
+                public: t.is_pub(),
+                file: file.to_string(),
+                name_range: name.range,
+            });
+        }
+    }
+    // Structs and enums with values: each once all the types it names are known.
+    #[derive(Clone, Copy)]
+    enum Pending<'a> {
+        Struct(&'a str, ast::StructItem<'a>),
+        Payload(&'a str, ast::EnumItem<'a>),
+    }
+    let mut pending: Vec<Pending<'_>> = Vec::new();
+    for (file, tree) in files {
+        let Some(sf) = ast::SourceFile::cast(tree) else {
+            continue;
+        };
+        for e in sf.enums() {
+            if e.cases().any(|c| c.params().next().is_some()) {
+                pending.push(Pending::Payload(file, e));
+            }
+        }
+        for s in sf.structs() {
+            pending.push(Pending::Struct(file, s));
+        }
+    }
+    fn resolve(p: &HostPrelude, t: Option<ast::TypeRef<'_>>) -> Option<Ty> {
+        let t = t?;
+        let n = t.name()?;
+        match p.ty(&n.text)? {
+            Ty::Trait(_) => None,
+            ty if t.optional() => Some(Ty::opt(ty)),
+            ty => Some(ty),
+        }
+    }
+    loop {
+        let before = pending.len();
+        let mut left = Vec::new();
+        for item in pending {
+            match item {
+                Pending::Payload(_, e) => {
+                    let mut cases = Vec::new();
+                    let mut ok = true;
+                    for c in e.cases() {
+                        let mut fields = Vec::new();
+                        for prm in c.params() {
+                            let Some(pn) = prm.name() else { continue };
+                            match resolve(prelude, prm.ty()) {
+                                Some(ty) => fields.push((pn.text.clone(), ty)),
+                                None => ok = false,
+                            }
+                        }
+                        if let Some(n) = c.name() {
+                            cases.push((n.text.clone(), fields));
+                        }
+                    }
+                    match (ok, e.name()) {
+                        (true, Some(n)) => prelude.payloads.push(Ty::payload(PayloadTy {
+                            name: n.text.clone(),
+                            cases,
+                        })),
+                        (true, None) => {}
+                        (false, _) => left.push(item),
+                    }
+                }
+                Pending::Struct(file, s) => {
+                    let mut fields = Vec::new();
+                    let mut defaults = Vec::new();
+                    let mut ok = true;
+                    for f in s.fields() {
+                        let Some(fname) = f.name() else { continue };
+                        match resolve(prelude, f.ty()) {
+                            Some(ty) => {
+                                defaults
+                                    .push(f.default().and_then(|d| field_default(d, ty, prelude)));
+                                fields.push((fname.text.clone(), ty));
+                            }
+                            None => ok = false,
+                        }
+                    }
+                    match (ok, s.name()) {
+                        (true, Some(n)) => {
+                            let ty = Ty::strukt(StructTy {
+                                name: n.text.clone(),
+                                fields,
+                            });
+                            prelude.structs.push(StructSig {
+                                name: n.text.clone(),
+                                ty,
+                                defaults,
+                                traits: Vec::new(),
+                                public: s.is_pub(),
+                                file: file.to_string(),
+                                name_range: n.range,
+                            });
+                        }
+                        (true, None) => {}
+                        (false, _) => left.push(item),
+                    }
+                }
+            }
+        }
+        pending = left;
+        if pending.is_empty() || pending.len() == before {
+            break;
+        }
+    }
+    // What is left names a type that doesn't exist, a trait, or itself.
+    for item in &pending {
+        let (file, owner, types): (&str, String, Vec<Option<ast::TypeRef<'_>>>) = match *item {
+            Pending::Struct(file, s) => (
+                file,
+                s.name().map(|n| n.text.clone()).unwrap_or_default(),
+                s.fields().map(|f| f.ty()).collect(),
+            ),
+            Pending::Payload(file, e) => (
+                file,
+                e.name().map(|n| n.text.clone()).unwrap_or_default(),
+                e.cases()
+                    .flat_map(|c| c.params().map(|p| p.ty()).collect::<Vec<_>>())
+                    .collect(),
+            ),
+        };
+        for t in types {
+            let Some(n) = t.and_then(|t| t.name()) else {
+                continue;
+            };
+            let msg = match prelude.ty(&n.text) {
+                Some(Ty::Trait(_)) => format!(
+                    "a field can't be a trait in this compiler yet: name a struct that offers `{}`",
+                    n.text
+                ),
+                Some(_) if n.text != owner => continue,
+                _ if n.text == owner => format!("`{owner}` can't hold itself"),
+                _ => format!("there is no type `{}`", n.text),
+            };
+            diags.push((file.to_string(), Diagnostic::error("P0201", n.range, msg)));
+            break;
+        }
+    }
+    // Trait signatures.
+    let mut k = first_trait;
+    for (_, tree) in files {
+        let Some(sf) = ast::SourceFile::cast(tree) else {
+            continue;
+        };
+        for t in sf.traits() {
+            if t.name().is_none() {
+                continue;
+            }
+            let mut fns = Vec::new();
+            for f in t.fns() {
+                let Some(name) = f.name() else { continue };
+                let params = f
+                    .params()
+                    .filter_map(|prm| {
+                        let pn = prm.name()?;
+                        Some((
+                            pn.text.clone(),
+                            resolve(prelude, prm.ty()).unwrap_or(Ty::Error),
+                        ))
+                    })
+                    .collect();
+                let ret = match f.ret() {
+                    None => Ty::Unit,
+                    Some(r) => resolve(prelude, Some(r)).unwrap_or(Ty::Error),
+                };
+                fns.push(TraitFn {
+                    name: name.text.clone(),
+                    params,
+                    ret,
+                    has_default: f.body().is_some() || f.arrow_value().is_some(),
+                });
+            }
+            let events = t
+                .events()
+                .filter_map(|e| e.name().map(|n| n.text.clone()))
+                .collect();
+            if let Some(sig) = prelude.traits.get_mut(k) {
+                sig.fns = fns;
+                sig.events = events;
+            }
+            k += 1;
+        }
+    }
+    // What each struct offers.
+    for (file, tree) in files {
+        let Some(sf) = ast::SourceFile::cast(tree) else {
+            continue;
+        };
+        for s in sf.structs() {
+            let Some(name) = s.name() else { continue };
+            let mut offered = Vec::new();
+            for t in s.traits() {
+                match prelude.traits.iter().position(|x| x.name == t.text) {
+                    Some(i) => offered.push(i as u16),
+                    None => diags.push((
+                        file.to_string(),
+                        Diagnostic::error(
+                            "P0421",
+                            t.range,
+                            format!("there is no trait `{}`", t.text),
+                        ),
+                    )),
+                }
+            }
+            if let Some(sig) = prelude.structs.iter_mut().find(|x| x.name == name.text) {
+                sig.traits = offered;
+            }
+        }
+    }
+    diags
+}
+
+/// A field's default, written out: a literal, a quantity, `none` or an enum case.
+fn field_default(e: ast::Expr<'_>, ty: Ty, p: &HostPrelude) -> Option<crate::items::Const> {
+    use crate::items::Const;
+    match e.kind() {
+        ast::ExprKind::Literal(t) => {
+            let (c, _) = crate::items::literal(t, &mut Vec::new())?;
+            Some(match (ty, c) {
+                (t, Const::Int(n)) if t.is_floating() => Const::float(n as f64),
+                (_, c) => c,
+            })
+        }
+        ast::ExprKind::Name(t) if t.text == "none" => Some(Const::None),
+        ast::ExprKind::DotCase(Some(c)) => match ty {
+            Ty::Enum(id) => p.enums[id as usize]
+                .cases
+                .iter()
+                .position(|x| *x == c.text)
+                .map(|i| Const::Enum(id, i as u16)),
+            _ => None,
+        },
+        _ => None,
+    }
 }

@@ -59,8 +59,20 @@ pub struct WaitSite {
 pub fn flat(ty: Ty) -> Vec<ValTy> {
     match ty {
         Ty::Int => vec![ValTy::I64],
-        Ty::Float | Ty::Angle | Ty::Time | Ty::Distance => vec![ValTy::F64],
+        Ty::Float | Ty::Angle | Ty::Time | Ty::Distance | Ty::Speed => vec![ValTy::F64],
         Ty::Bool | Ty::Enum(_) => vec![ValTy::I32],
+        // A struct is its fields in order [A4].
+        Ty::Struct(s) => s.fields.iter().flat_map(|(_, t)| flat(*t)).collect(),
+        // An enum whose cases carry values: its case, then every case's values.
+        Ty::Payload(p) => {
+            let mut v = vec![ValTy::I32];
+            for (_, fields) in &p.cases {
+                for (_, t) in fields {
+                    v.extend(flat(*t));
+                }
+            }
+            v
+        }
         Ty::Str | Ty::Text => vec![ValTy::I32, ValTy::I32],
         Ty::Entity => vec![ValTy::I64, ValTy::I64],
         // peer, durable id high and low, and its body's handle and durable id.
@@ -96,8 +108,31 @@ pub fn flat(ty: Ty) -> Vec<ValTy> {
             v.extend(flat(*t));
             v
         }
+        // A value passed where a trait is wanted: its type's name, then its bytes.
+        Ty::Trait(_) => vec![ValTy::I32; 4],
         Ty::Component(_) | Ty::Unit | Ty::Error | Ty::None => vec![],
     }
+}
+
+/// Where field `index` of a struct (or a place's coordinate) starts among its flat
+/// values, and how many it has.
+pub fn field_span(ty: Ty, index: usize) -> (usize, usize) {
+    match ty {
+        Ty::Struct(s) => {
+            let start = s.fields[..index].iter().map(|(_, t)| flat(*t).len()).sum();
+            (start, flat(s.fields[index].1).len())
+        }
+        _ => (index, 1),
+    }
+}
+
+/// Where case `case`'s values start among an enum's flat values (after its case
+/// number), and how many there are.
+pub fn case_span(ty: Ty, case: usize) -> (usize, usize) {
+    let Ty::Payload(p) = ty else { return (1, 0) };
+    let width = |c: usize| -> usize { p.cases[c].1.iter().map(|(_, t)| flat(*t).len()).sum() };
+    let start = 1 + (0..case).map(width).sum::<usize>();
+    (start, width(case))
 }
 
 /// A missing value of optional type `T?`: a task id of 0, an enum case of -1,
@@ -729,6 +764,28 @@ impl Lw<'_> {
         }
     }
 
+    /// A value kept as cells, one flat value each [A4, F1].
+    fn load_cells(&mut self, slot: Slot) -> Vec<Operand> {
+        let frame = Operand::Local(self.frame);
+        flat(slot.ty)
+            .into_iter()
+            .enumerate()
+            .map(|(k, t)| {
+                let ty = match t {
+                    ValTy::I32 => MemTy::I32,
+                    ValTy::I64 => MemTy::I64,
+                    _ => MemTy::F64,
+                };
+                let load = Expr::Load {
+                    ty,
+                    addr: frame.clone(),
+                    offset: slot.offset + crate::frame::SLOT * k as u32,
+                };
+                self.set(if ty == MemTy::F64 { ValTy::F64 } else { t }, load)
+            })
+            .collect()
+    }
+
     fn read_place(&mut self, place: Place) -> Vec<Operand> {
         match place {
             Place::Local(id) => self.slots[id.0 as usize]
@@ -779,6 +836,21 @@ impl Lw<'_> {
                             });
                         }
                     }
+                    Stored::Cells(_) => {
+                        for ((k, t), v) in flat(slot.ty).into_iter().enumerate().zip(vals) {
+                            let ty = match t {
+                                ValTy::I32 => MemTy::I32,
+                                ValTy::I64 => MemTy::I64,
+                                _ => MemTy::F64,
+                            };
+                            self.emit(Inst::Store {
+                                ty,
+                                addr: frame.clone(),
+                                offset: slot.offset + crate::frame::SLOT * k as u32,
+                                value: v,
+                            });
+                        }
+                    }
                 }
             }
         }
@@ -793,6 +865,7 @@ impl Lw<'_> {
             offset,
         };
         let stored_vals = match stored(slot.ty) {
+            Stored::Cells(_) => return self.load_cells(slot),
             Stored::I64 => vec![self.set(ValTy::I64, load(MemTy::I64, slot.offset))],
             Stored::F64 => vec![self.set(ValTy::F64, load(MemTy::F64, slot.offset))],
             Stored::I32 => vec![self.set(ValTy::I32, load(MemTy::I32, slot.offset))],
@@ -1088,6 +1161,103 @@ impl Lw<'_> {
                 vec![Operand::Data(d), Operand::I32(len)]
             }
             TK::EnumCase(_, case) => vec![Operand::I32(i32::from(*case))],
+            TK::StructLit(fields) => {
+                let mut v = Vec::new();
+                for f in fields {
+                    v.extend(self.expr(f));
+                }
+                v
+            }
+            TK::Field { base, index } => {
+                let v = self.expr(base);
+                let (start, len) = field_span(base.ty, *index);
+                v[start..start + len].to_vec()
+            }
+            TK::CaseValue { case, args } => {
+                let mut v: Vec<Operand> = flat(e.ty).into_iter().map(zero_of).collect();
+                v[0] = Operand::I32(i32::from(*case));
+                let (start, _) = case_span(e.ty, usize::from(*case));
+                let mut k = start;
+                for a in args {
+                    for x in self.expr(a) {
+                        v[k] = x;
+                        k += 1;
+                    }
+                }
+                v
+            }
+            TK::ToTrait { value, name } => {
+                // The type's name, then its value's bytes (postcard): what a host
+                // function taking a trait reads [X3].
+                let vals = self.expr(value);
+                let len = name.len() as i32;
+                let d = self.data(name.as_bytes().to_vec());
+                let size = postcard_size(value.ty);
+                let buf = self.temp(ValTy::I32);
+                self.emit(Inst::Call {
+                    callee: Callee::Func(crate::runtime::ALLOC.into()),
+                    args: vec![Operand::I32(size as i32), Operand::I32(8)],
+                    results: vec![buf],
+                });
+                let p = self.temp(ValTy::I32);
+                self.emit(Inst::Set(p, Expr::Op(Operand::Local(buf))));
+                let mut k = 0;
+                self.postcard_out(value.ty, &vals, &mut k, p);
+                let n = self.set(
+                    ValTy::I32,
+                    Expr::Bin(
+                        BinOp::Sub,
+                        ValTy::I32,
+                        Operand::Local(p),
+                        Operand::Local(buf),
+                    ),
+                );
+                vec![Operand::Data(d), Operand::I32(len), Operand::Local(buf), n]
+            }
+            TK::VecOp(op, x) => {
+                let v = self.expr(x);
+                let sq = |s: &mut Self, a: &Operand| {
+                    s.set(
+                        ValTy::F64,
+                        Expr::Bin(BinOp::Mul, ValTy::F64, a.clone(), a.clone()),
+                    )
+                };
+                let (x2, y2, z2) = (sq(self, &v[0]), sq(self, &v[1]), sq(self, &v[2]));
+                let s = self.set(ValTy::F64, Expr::Bin(BinOp::Add, ValTy::F64, x2, y2));
+                let s = self.set(ValTy::F64, Expr::Bin(BinOp::Add, ValTy::F64, s, z2));
+                let len = self.set(ValTy::F64, Expr::Un(UnOp::FSqrt, ValTy::F64, s));
+                match op {
+                    patina_sema::thir::VecOp::Length => vec![len],
+                    patina_sema::thir::VecOp::Normal => {
+                        // A zero vector has no direction: it stays zero.
+                        let zero = self.set(
+                            ValTy::I32,
+                            Expr::Bin(BinOp::Eq, ValTy::F64, len.clone(), Operand::F64(0)),
+                        );
+                        let outs: Vec<Local> = (0..3).map(|_| self.temp(ValTy::F64)).collect();
+                        let then = outs
+                            .iter()
+                            .map(|o| Inst::Set(*o, Expr::Op(Operand::F64(0))))
+                            .collect();
+                        let otherwise = outs
+                            .iter()
+                            .zip(&v)
+                            .map(|(o, c)| {
+                                Inst::Set(
+                                    *o,
+                                    Expr::Bin(BinOp::DivS, ValTy::F64, c.clone(), len.clone()),
+                                )
+                            })
+                            .collect();
+                        self.emit(Inst::If {
+                            cond: zero,
+                            then,
+                            otherwise,
+                        });
+                        outs.into_iter().map(Operand::Local).collect()
+                    }
+                }
+            }
             TK::Local(id) => self.slots[id.0 as usize]
                 .iter()
                 .map(|l| Operand::Local(*l))
@@ -1096,9 +1266,20 @@ impl Lw<'_> {
             TK::Setting(i) => self.load_slot(self.layout.setting(*i)),
             TK::SelfEntity => vec![Operand::Local(SELF_HANDLE), Operand::Local(SELF_ID)],
             TK::Need(_) => vec![],
+            // Client code's read of a needed component's var: client components are
+            // not built yet (the build refuses them before lowering), so this never
+            // runs.
+            TK::NeedVar { .. } => {
+                self.emit(Inst::Trap);
+                flat(e.ty).into_iter().map(zero_of).collect()
+            }
             TK::Unary(op, x) => {
                 let v = self.expr(x);
                 match op {
+                    TU::Neg if is_vec(x.ty) => v
+                        .into_iter()
+                        .map(|c| self.set(ValTy::F64, Expr::Un(UnOp::FNeg, ValTy::F64, c)))
+                        .collect(),
                     TU::Neg if x.ty.is_floating() => {
                         vec![self.set(ValTy::F64, Expr::Un(UnOp::FNeg, ValTy::F64, v[0].clone()))]
                     }
@@ -1731,6 +1912,31 @@ impl Lw<'_> {
                 });
                 vec![Operand::Local(out)]
             }
+            _ if is_vec(a.ty) || is_vec(b.ty) => {
+                let av = self.expr(a);
+                let bv = self.expr(b);
+                let o = match op {
+                    TB::Add => BinOp::Add,
+                    TB::Sub => BinOp::Sub,
+                    TB::Mul => BinOp::Mul,
+                    _ => BinOp::DivS,
+                };
+                let pick = |v: &[Operand], k: usize| -> Operand {
+                    if v.len() == 3 {
+                        v[k].clone()
+                    } else {
+                        v[0].clone()
+                    }
+                };
+                (0..3)
+                    .map(|k| {
+                        self.set(
+                            ValTy::F64,
+                            Expr::Bin(o, ValTy::F64, pick(&av, k), pick(&bv, k)),
+                        )
+                    })
+                    .collect()
+            }
             _ => {
                 let av = self.expr(a);
                 let bv = self.expr(b);
@@ -1805,6 +2011,29 @@ impl Lw<'_> {
             }
         }
     }
+}
+
+/// The most bytes [`Cx::postcard_out`] writes for a value of type `ty`.
+fn postcard_size(ty: Ty) -> u32 {
+    match ty {
+        Ty::Struct(s) => s
+            .fields
+            .iter()
+            .map(|(_, t)| postcard_size(*t))
+            .sum::<u32>()
+            .max(1),
+        Ty::Host(h) if h.repr == Repr::Point => 24,
+        Ty::Int => 10,
+        Ty::Bool => 1,
+        Ty::Enum(_) => 5,
+        t if t.is_floating() => 8,
+        _ => 0,
+    }
+}
+
+/// A place (`Vec3`): three floats.
+fn is_vec(ty: Ty) -> bool {
+    matches!(ty, Ty::Host(h) if h.repr == Repr::Point)
 }
 
 /// A case name as players read it: `red` is `Red`, `in_out` is `In out`.
@@ -2147,6 +2376,74 @@ impl Lw<'_> {
 
     // ---- the frame codec: postcard, as state is [M4] ----
 
+    /// Write flat values `vals` (from `*k`) of a value of type `ty` at `p` as
+    /// postcard, advancing `p`: what the host and the value's own decoder in the
+    /// guest read (`patina-manifold`'s cell codec). Plain values, places and
+    /// structs of them; anything else writes nothing (the checker keeps them out).
+    fn postcard_out(&mut self, ty: Ty, vals: &[Operand], k: &mut usize, p: Local) {
+        let float = |s: &mut Self, v: Operand| {
+            s.emit(Inst::Store {
+                ty: MemTy::F64,
+                addr: Operand::Local(p),
+                offset: 0,
+                value: v,
+            });
+            s.emit(Inst::Set(
+                p,
+                Expr::Bin(BinOp::Add, ValTy::I32, Operand::Local(p), Operand::I32(8)),
+            ));
+        };
+        match ty {
+            Ty::Struct(s) => {
+                for (_, t) in &s.fields {
+                    self.postcard_out(*t, vals, k, p);
+                }
+            }
+            Ty::Host(h) if h.repr == Repr::Point => {
+                for _ in 0..3 {
+                    float(self, vals[*k].clone());
+                    *k += 1;
+                }
+            }
+            Ty::Int => {
+                self.varint_out(p, vals[*k].clone(), false);
+                *k += 1;
+            }
+            Ty::Bool => {
+                self.emit(Inst::Store {
+                    ty: MemTy::U8,
+                    addr: Operand::Local(p),
+                    offset: 0,
+                    value: vals[*k].clone(),
+                });
+                self.emit(Inst::Set(
+                    p,
+                    Expr::Bin(BinOp::Add, ValTy::I32, Operand::Local(p), Operand::I32(1)),
+                ));
+                *k += 1;
+            }
+            Ty::Enum(_) => {
+                let v64 = self.set(
+                    ValTy::I64,
+                    Expr::Un(UnOp::ExtendU, ValTy::I32, vals[*k].clone()),
+                );
+                let next = self.temp(ValTy::I32);
+                self.emit(Inst::Call {
+                    callee: Callee::Func(VARINT_WRITE.into()),
+                    args: vec![Operand::Local(p), v64],
+                    results: vec![next],
+                });
+                self.emit(Inst::Set(p, Expr::Op(Operand::Local(next))));
+                *k += 1;
+            }
+            t if t.is_floating() => {
+                float(self, vals[*k].clone());
+                *k += 1;
+            }
+            other => *k += flat(other).len(),
+        }
+    }
+
     fn varint_out(&mut self, p: Local, v: Operand, signed32: bool) {
         let v64 = if signed32 {
             self.set(ValTy::I64, Expr::Un(UnOp::ExtendS, ValTy::I32, v))
@@ -2207,7 +2504,17 @@ impl Lw<'_> {
                 v
             }
             Ty::Bool | Ty::Enum(_) | Ty::Amount(_) => vec![Piece::Int],
-            Ty::Float | Ty::Angle | Ty::Time | Ty::Distance => vec![Piece::Float],
+            Ty::Float | Ty::Angle | Ty::Time | Ty::Distance | Ty::Speed => vec![Piece::Float],
+            Ty::Struct(s) => s.fields.iter().flat_map(|(_, t)| Self::shape(*t)).collect(),
+            Ty::Payload(p) => {
+                let mut v = vec![Piece::Int];
+                for (_, fields) in &p.cases {
+                    for (_, t) in fields {
+                        v.extend(Self::shape(*t));
+                    }
+                }
+                v
+            }
             Ty::Str | Ty::Text => vec![Piece::Str],
             Ty::Entity | Ty::Remote(_) => vec![Piece::Long, Piece::Long],
             Ty::Player => vec![Piece::Long; 5],

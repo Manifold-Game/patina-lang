@@ -408,6 +408,17 @@ not listed here is still open.
   acts, it's a component.
 - A struct is a shape known when you write the code. A map is a collection whose keys come
   from the game.
+- A struct's functions read its fields by their bare names, and the whole value as `self`;
+  they compute only, so reading the world or the host from one is an error at the line
+  (the engine runs them in its compute-only mode as the backstop). A struct is carried as
+  its fields' values, one after another, never by reference, so a struct can't hold
+  itself. Fields may hold plain values, places, enum cases and other structs [decided under the owner's delegation, 2026-11-11].
+- An enum whose cases carry values (`enum Step { keep(velocity: Vec3), end(why:
+  MotionEnd) }`) is built with `.case(values)` where its type is known, the first value
+  bare and the rest labelled as for a call; a case with no values is `.case`. Matching
+  on the values comes later [decided under the owner's delegation, 2026-11-11].
+- A component var may be a place or a struct of plain values that may be missing
+  (`sync var anchor: Vec3? = none`): it is saved and synced as an optional record [decided under the owner's delegation, 2026-11-11].
 
 ## Things that can't be copied
 
@@ -754,12 +765,33 @@ not listed here is still open.
 - `play_cue(sound, at:)` in predicted code plays at once on the presser's machine and is
   sent to the others by the server, and stops if the prediction is undone; anywhere
   else it is a sound at the point for the players in range [decided under the owner's delegation, 2026-11-11].
-- An entity trace from predicted code (`hits: .entities`) meets what each machine can
-  hit: the engine's server hits rigged characters' hit regions, a player's machine
-  hits other players' boxes and rendered models, so only rigged characters are hit
-  alike. Until the engine traces one set of volumes on both, aim predicted code at
-  `.blocks` or `.anything` where both must agree (a gap, recorded in the slice-6
-  report) [decided under the owner's delegation, 2026-11-11].
+- An entity trace (`hits: .entities` or `.anything`) meets one set of volumes on both
+  machines: a character whose model has hit volumes by those volumes (rewound on the
+  server to where the player saw it), any other body that moves as a player body by
+  that body's box at its feet (not rewound: a box keeps no history). So a predicted
+  trace decides alike wherever the two machines agree on where things stand, and the
+  server's answer wins where they don't. (Replaces slice 6's "aim predicted code at
+  `.blocks`".) [decided under the owner's delegation, 2026-11-11]
+- Motions [P4]: the host's surface declares `trait Motion { fn step(body: Body, input:
+  StepInput) -> Step }`, `Body` (position, velocity, on the ground), `StepInput` (the
+  step's length and how many steps ran), `Step`, `MotionEnd` and `Until`; a motion kind
+  is a struct offering `Motion`, keyed `<mod>:<struct_in_snake>`, its fields its
+  parameters (at most 64 bytes). `entity.motion.start(m, until:)` starts it:
+  `.released(@action)` ends it when the player lets the action go, `.after(time)` after
+  that many steps at the session's rate, `.itself` only by its own step. A step's
+  `.end(why)` reaches `on entity.motion.ended(why:)` as the same `MotionEnd` case as the
+  engine's own ends [decided under the owner's delegation, 2026-11-11].
+- `on entity.motion.ended` runs only as a predicted handler in this compiler: the end of
+  a motion predicted code started, chained to its press on both machines [decided under the owner's delegation, 2026-11-11].
+- Places and speeds: `Vec3` (the place type, `hit.point`'s) has `x`, `y`, `z`
+  (distances), `length` and `normal`, adds and takes away, and scales by a number or a
+  quantity; `18m/s` is a `speed`, a speed for a time is a distance and a distance over a
+  time a speed [decided under the owner's delegation, 2026-11-11].
+- A reaction cooldown server code starts or reads (`player.start_cooldown(…)` in `on
+  use`) is the same engine cooldown predicted code uses, counted from the player's next
+  press, so the player's machine predicts against it once it arrives [decided under the owner's delegation, 2026-11-11].
+- `make_noise(loudness:)` is a sound creatures hear, as far as that many blocks away; the
+  server's alone [decided under the owner's delegation, 2026-11-11].
 
 ## Mods working together
 
@@ -778,6 +810,20 @@ not listed here is still open.
 - A glue mod that depends on both can `extend beltworks.Conveyor: Freezable { … }`, using
   only the other mod's pub surface. Each type offers a trait once per server; clashes are
   refused at load [X3].
+- A struct offering a trait has each function the trait promises with exactly its
+  parameters and result, unless the trait gives a default; a missing or different one
+  is an error at the struct naming the signature to write. A call on a struct value
+  goes straight to its type's function: static dispatch, no table [decided under the owner's delegation, 2026-11-11].
+- Generics go as far as traits need, and no further in this compiler: a parameter whose
+  type is a trait (`motion: Motion`) takes any struct offering it, and the call is made
+  for the struct's type (the host's `entity.motion.start` gets the struct's name and its
+  value as bytes; each struct offering `Motion` gets its own step entry). Only the
+  host's functions take one yet; a mod's own generic functions and trait objects (a
+  trait as a var's, field's or list's type) come with the freeze spell [decided under the owner's delegation, 2026-11-11].
+- `extend Motions { fn … }` adds functions to a type of the host's (or a struct) within
+  a mod: inside, the value is `self` and the type's functions are called bare
+  (`start(…)`), and outside they are called on a value like the type's own
+  (`entity.motion.pull(…)`). The base library writes its shortcuts this way [decided under the owner's delegation, 2026-11-11].
 - Within a mod, C3 and D5 stand. Across mods only `pub` things exist (components,
   functions, events, settings, vars, traits, enums, structs); everything else is private.
   Other mods read a `pub var` but never write it, calling a `pub fn` instead; `pub var`'s

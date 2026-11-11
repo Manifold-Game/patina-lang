@@ -133,6 +133,16 @@ pub enum SyntaxKind {
     ListExpr,
     /// `x?.name`: the member when `x` isn't `none` [F1].
     OptFieldExpr,
+    /// `struct Pull: Motion { toward: Vec3 … fn step(…) … }`: plain data [A4].
+    StructItem,
+    /// `toward: Vec3` or `count: int = 1` in a struct [A4, Q2].
+    FieldMember,
+    /// `trait Motion { fn step(…) -> Step }`: what a type promises [X3].
+    TraitItem,
+    /// `extend Motions { fn pull(…) … }`: functions added to a type.
+    ExtendItem,
+    /// `: Motion, Freezable` after a struct's or component's name [X3].
+    TraitList,
     /// Something the parser could not read; its tokens are kept.
     Error,
 }

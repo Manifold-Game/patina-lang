@@ -110,6 +110,8 @@ pub enum UnOp {
     FFloor,
     /// An `f64` rounded up, to an `f64`.
     FCeil,
+    /// The square root of an `f64` (exact to the last bit on every machine).
+    FSqrt,
     /// A signed `i64` to the nearest `f64`.
     I64ToF64,
     /// An `f64` to an `i64`, toward zero, saturating (NaN is 0).

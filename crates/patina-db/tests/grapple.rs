@@ -1,0 +1,433 @@
+//! Rung 7, structs and traits, against Manifold's real host bundle: the grapple
+//! (`examples/scripts/08-grapple/grapple.pta`) checks and links with the base
+//! library's stand-ins (`Pull`, a struct offering the prelude's `Motion`, and the
+//! `entity.motion.pull` shortcut an `extend Motions` adds; the Cooldown) into one
+//! module: its pull is a motion kind whose `step` the engine calls, its press and
+//! its motion's end are predicted handlers, and the debug section places the
+//! motion it starts. Its designed mistakes give their diagnostics word for word,
+//! and each fix builds. Structs, traits and their mistakes; generics as far as
+//! traits need them. Skipped when no engine is linked.
+
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use patina_db::{Build, Db};
+use patina_host::HostBundle;
+use patina_manifold::Backend;
+use patina_sema::{Assets, Diagnostic};
+use patina_syntax::LineIndex;
+
+fn root() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
+}
+
+fn backend() -> Option<Arc<Backend>> {
+    let engine = std::env::var_os("PATINA_MANIFOLD_ENGINE")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| root().join("engine"));
+    if !engine
+        .join("crates/manifold-wasm-abi/wit/host.json")
+        .exists()
+    {
+        eprintln!("no engine linked; skipped");
+        return None;
+    }
+    let bundle = HostBundle::read_manifold_checkout(&engine).expect("the host bundle");
+    Some(Arc::new(Backend::new(bundle).expect("the backend")))
+}
+
+fn read(rel: &str) -> String {
+    std::fs::read_to_string(root().join(rel)).unwrap()
+}
+
+fn assets() -> Assets {
+    let mut a = Assets::parse(&read("examples/assets.txt"));
+    patina_manifold::assets::finish(&mut a);
+    a
+}
+
+/// The grapple's folder as one mod: `grapple` as its script, beside the base
+/// library's stand-ins.
+fn db(backend: &Arc<Backend>, grapple: &str) -> Db {
+    let mut db = Db::new(Arc::clone(backend));
+    db.set_assets(assets());
+    db.set_file("scripts/grapple.pta", grapple.to_string());
+    db.set_file(
+        "scripts/pull.pta",
+        read("tests/mods/patina-grapple/scripts/pull.pta"),
+    );
+    db.set_file(
+        "scripts/cooldown.pta",
+        read("tests/mods/patina-grapple/scripts/cooldown.pta"),
+    );
+    db
+}
+
+fn grapple() -> String {
+    read("examples/scripts/08-grapple/grapple.pta")
+}
+
+/// A diagnostic as (line, token, message, help, fix).
+fn seen(db: &Db, d: &Diagnostic) -> (u32, String, String, String, String) {
+    let text = db.file(&d.file).unwrap();
+    let at = LineIndex::new(text).line_col(d.range.start);
+    (
+        at.line,
+        text[d.range.start as usize..d.range.end as usize].to_string(),
+        d.message.clone(),
+        d.help.clone().unwrap_or_default(),
+        d.fixes.first().map(|f| f.title.clone()).unwrap_or_default(),
+    )
+}
+
+fn first_error(b: &Build) -> &Diagnostic {
+    b.diagnostics
+        .iter()
+        .find(|d| d.is_error())
+        .unwrap_or_else(|| panic!("no error: {:?}", b.diagnostics))
+}
+
+fn fixed(text: &str, d: &Diagnostic) -> String {
+    let mut out = text.to_string();
+    for e in d.fixes[0].edits.iter().rev() {
+        out.replace_range(e.range.start as usize..e.range.end as usize, &e.insert);
+    }
+    out
+}
+
+/// The mistake's expected first error, from its `.expect.json`.
+fn expected(name: &str) -> (u32, String, String, String, String) {
+    let text = read(&format!(
+        "examples/scripts/08-grapple/mistakes/{name}.expect.json"
+    ));
+    let v: serde_json::Value = serde_json::from_str(&text).unwrap();
+    let s = |k: &str| v[k].as_str().unwrap_or_default().to_string();
+    (
+        v["line"].as_u64().unwrap() as u32,
+        s("token"),
+        s("message"),
+        s("help"),
+        s("fix"),
+    )
+}
+
+#[test]
+fn the_grapple_links_with_its_motion() {
+    let Some(backend) = backend() else { return };
+    let mut db = db(&backend, &grapple());
+    let b = db.build("game", &Default::default());
+    assert!(
+        b.diagnostics.iter().all(|d| !d.is_error()),
+        "{:?}",
+        b.diagnostics
+    );
+    let linked = b.linked.expect("it links");
+    let pir = &linked.pir;
+    let has = |name: &str| pir.functions.iter().any(|f| f.name == name);
+    // The motion: the struct's step (a plain function over the struct's fields,
+    // the body and the step), the entry the engine calls, and the shortcut.
+    assert!(has("Pull.step"), "the struct's function");
+    assert!(has("patina.motion.Pull"), "the motion kind's entry");
+    assert!(has("Motions.pull"), "the extended type's function");
+    assert!(has(patina_manifold::motion::MOTION_START));
+    // Both predicted handlers: the press and the motion's end.
+    assert!(has("patina.predicted.Grapple.press@game:grapple"));
+    assert!(has("patina.predicted.Grapple.entity.motion.ended"));
+    // `Pull.step` takes the struct's flat values: toward (three floats) and speed,
+    // after the body's seven and the step's two, and gives a `Step`: its case,
+    // `keep`'s velocity and `end`'s reason.
+    let step = pir
+        .functions
+        .iter()
+        .find(|f| f.name == "Pull.step")
+        .unwrap();
+    use patina_ir::ValTy::*;
+    assert_eq!(
+        step.params,
+        vec![
+            I32, I64, I64, F64, F64, F64, F64, F64, F64, F64, F64, F64, F64, I32, F64, I64
+        ]
+    );
+    assert_eq!(step.results, vec![I32, F64, F64, F64, I32]);
+    // The debug section places the motion's start at the shortcut's call.
+    let line = grapple()
+        .lines()
+        .position(|l| l.contains("entity.motion.pull("))
+        .unwrap()
+        + 1;
+    assert!(
+        pir.effects
+            .iter()
+            .any(|e| e.kind == 3 && e.key == "game:pull" && e.pos.line == line as u32),
+        "{:?}",
+        pir.effects
+    );
+}
+
+/// q1: a server-only call in predicted code, at its name, with the fix that wraps
+/// it in `server { }`.
+#[test]
+fn q1_a_server_call_in_predicted_code() {
+    let Some(backend) = backend() else { return };
+    let text = read("examples/scripts/08-grapple/mistakes/q1.pta");
+    let mut d = db(&backend, &text);
+    let b = d.build("game", &Default::default());
+    let e = first_error(&b);
+    assert_eq!(seen(&d, e), expected("q1"));
+    let mut d = db(&backend, &fixed(&text, e));
+    let b = d.build("game", &Default::default());
+    assert!(b.linked.is_some(), "the fix builds: {:?}", b.diagnostics);
+}
+
+/// q2: a wait in predicted code; the fix removes it.
+#[test]
+fn q2_a_wait_in_predicted_code() {
+    let Some(backend) = backend() else { return };
+    let text = read("examples/scripts/08-grapple/mistakes/q2.pta");
+    let mut d = db(&backend, &text);
+    let b = d.build("game", &Default::default());
+    let e = first_error(&b);
+    assert_eq!(seen(&d, e), expected("q2"));
+    let mut d = db(&backend, &fixed(&text, e));
+    let b = d.build("game", &Default::default());
+    assert!(b.linked.is_some(), "the fix builds: {:?}", b.diagnostics);
+}
+
+/// A struct: built by labelling its fields (a value named as the field is written
+/// once, a field with a default may be left out), its fields read by name, its
+/// functions called on a value; a trait it offers checked against its functions;
+/// a function taking a trait, called with a struct that offers it.
+#[test]
+fn structs_and_traits() {
+    let Some(backend) = backend() else { return };
+    let src = r#"
+struct Stride {
+    length: distance
+    count: float = 2.0
+
+    fn total() -> distance {
+        return length * count
+    }
+}
+
+component Walker {
+    sync var walked = 0m
+
+    on use(player: Player) {
+        let length = 1.5m
+        let s = Stride(length)
+        let t = Stride(length: 2m, count: 3.0)
+        walked += s.total() + t.total() + s.length
+    }
+}
+"#;
+    let mut d = Db::new(Arc::clone(&backend));
+    d.set_file("scripts/walker.pta", src.to_string());
+    let b = d.build("walk", &Default::default());
+    assert!(b.linked.is_some(), "{:?}", b.diagnostics);
+
+    // The mistakes a struct's maker meets, each at its place.
+    let cases: [(&str, &str, &str); 5] = [
+        (
+            "let s = Stride(length)",
+            "let s = Stride(length, steps: 3.0)",
+            "`Stride` has no field `steps`",
+        ),
+        (
+            "let t = Stride(length: 2m, count: 3.0)",
+            "let t = Stride(count: 3.0)",
+            "this `Stride` needs its `length`",
+        ),
+        (
+            "walked += s.total() + t.total() + s.length",
+            "walked += s.totl() + t.total() + s.length",
+            "`Stride` has no field or function `totl`",
+        ),
+        (
+            "        return length * count\n",
+            "        world.tell(\"step\")\n        return length * count\n",
+            "`world` reads the world, and a struct's function computes only from its values",
+        ),
+        (
+            "struct Stride {",
+            "struct Stride: Motion {",
+            "`Stride` offers `Motion`, so it needs `step`",
+        ),
+    ];
+    for (from, to, want) in cases {
+        let mut d = Db::new(Arc::clone(&backend));
+        d.set_file("scripts/walker.pta", src.replacen(from, to, 1));
+        let b = d.build("walk", &Default::default());
+        let e = first_error(&b);
+        assert_eq!(e.message, want, "{to}");
+    }
+}
+
+/// A trait's function must be exactly as the trait says; a struct passed where a
+/// trait is wanted must offer it.
+#[test]
+fn a_motions_step_is_as_the_trait_says() {
+    let Some(backend) = backend() else { return };
+    let pull = read("tests/mods/patina-grapple/scripts/pull.pta");
+    let mut d = db(&backend, &grapple());
+    d.set_file(
+        "scripts/pull.pta",
+        pull.replace(
+            "fn step(body: Body, input: StepInput) -> Step {",
+            "fn step(body: Body) -> Step {",
+        ),
+    );
+    let b = d.build("game", &Default::default());
+    let e = first_error(&b);
+    assert_eq!(
+        e.message,
+        "`step` must be exactly as `Motion` says: `fn step(body: Body, input: StepInput) -> Step`"
+    );
+    let mut d = db(&backend, &grapple());
+    d.set_file(
+        "scripts/pull.pta",
+        pull.replace("pub struct Pull: Motion {", "pub struct Pull {"),
+    );
+    let b = d.build("game", &Default::default());
+    let e = first_error(&b);
+    assert_eq!(
+        e.message,
+        "`start`'s `motion` is a `Motion`, but a Pull doesn't offer it"
+    );
+}
+
+/// q3: client code changing game state. Word for word but the fix: "Draw the rope"
+/// is the example's, which the compiler can't know; it gives none.
+#[test]
+fn q3_client_code_changes_only_looks() {
+    let Some(backend) = backend() else { return };
+    let text = read("examples/scripts/08-grapple/mistakes/q3.pta");
+    let mut d = db(&backend, &grapple());
+    d.set_file("scripts/grapple_rope.pta", text);
+    let b = d.build("game", &Default::default());
+    let e = first_error(&b);
+    let (line, token, message, help, fix) = expected("q3");
+    assert_eq!(seen(&d, e), (line, token, message, help, String::new()));
+    assert_eq!(fix, "Draw the rope");
+}
+
+/// The rope checks (client code reading what it needs, drawing), and the build says
+/// client code isn't built yet.
+#[test]
+fn the_rope_checks_but_is_not_built_yet() {
+    let Some(backend) = backend() else { return };
+    let mut d = db(&backend, &grapple());
+    d.set_file(
+        "scripts/grapple_rope.pta",
+        read("examples/scripts/08-grapple/grapple_rope.pta"),
+    );
+    let b = d.build("game", &Default::default());
+    let errors: Vec<_> = b.diagnostics.iter().filter(|d| d.is_error()).collect();
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert_eq!(errors[0].code, "P0851");
+    assert_eq!(
+        errors[0].message,
+        "`GrappleRope` is client code, which this compiler checks but does not build yet"
+    );
+}
+
+/// What a motion costs in code (printed for the report): each function's body in
+/// the core module, the motion's entry (one per struct offering `Motion`: the
+/// monomorphised glue) beside its step (plain code), and the module with a second
+/// motion added.
+#[test]
+fn the_cost_of_a_motion_in_code() {
+    let Some(backend) = backend() else { return };
+    let sizes = |core: &[u8]| -> Vec<(String, usize)> {
+        use wasmparser::{Name, Parser, Payload};
+        let mut imported = 0u32;
+        let mut bodies = Vec::new();
+        let mut names = std::collections::BTreeMap::new();
+        for p in Parser::new(0).parse_all(core) {
+            match p.unwrap() {
+                Payload::ImportSection(r) => {
+                    for i in r.into_imports() {
+                        if matches!(i.unwrap().ty, wasmparser::TypeRef::Func(_)) {
+                            imported += 1;
+                        }
+                    }
+                }
+                Payload::CodeSectionEntry(b) => bodies.push(b.range().len()),
+                Payload::CustomSection(c) if c.name() == "name" => {
+                    if let wasmparser::KnownCustom::Name(r) = c.as_known() {
+                        for n in r {
+                            if let Ok(Name::Function(m)) = n {
+                                for x in m {
+                                    let x = x.unwrap();
+                                    names.insert(x.index, x.name.to_string());
+                                }
+                            }
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        bodies
+            .into_iter()
+            .enumerate()
+            .map(|(i, n)| {
+                let name = names
+                    .get(&(i as u32 + imported))
+                    .cloned()
+                    .unwrap_or_default();
+                (name, n)
+            })
+            .collect()
+    };
+    let mut d = db(&backend, &grapple());
+    let b = d.build("game", &Default::default());
+    let one = b.linked.expect("it links");
+    let s1 = sizes(&one.core);
+    let get = |s: &[(String, usize)], n: &str| s.iter().find(|(x, _)| x == n).map(|(_, b)| *b);
+    eprintln!(
+        "one motion: component {} bytes, core {} bytes; Pull.step {:?} B, its entry patina.motion.Pull {:?} B, Motions.pull {:?} B, motion start glue {:?} B, the press handler {:?} B",
+        one.component.len(),
+        one.core.len(),
+        get(&s1, "Pull.step"),
+        get(&s1, "patina.motion.Pull"),
+        get(&s1, "Motions.pull"),
+        get(&s1, patina_manifold::motion::MOTION_START),
+        get(&s1, "Grapple.press@game:grapple"),
+    );
+    // A second motion: the same shape under another name, and a shortcut for it.
+    let pull = read("tests/mods/patina-grapple/scripts/pull.pta");
+    let second = pull.clone()
+        + "\npub struct Glide: Motion {\n    toward: Vec3\n    speed: speed\n\n    fn step(body: Body, input: StepInput) -> Step {\n        let to = toward - body.position\n        if to.length <= speed * input.dt {\n            return .keep(to / input.dt)\n        }\n        return .keep(to.normal * speed)\n    }\n}\n\nextend Motions {\n    pub fn glide(toward: Vec3, speed: speed, until: Until) {\n        start(Glide(toward, speed), until: until)\n    }\n}\n";
+    let mut d = db(&backend, &grapple());
+    d.set_file("scripts/pull.pta", second);
+    let b = d.build("game", &Default::default());
+    // The second `extend Motions` is refused as a duplicate holder name: give its
+    // shortcut in the first block instead.
+    let two = match b.linked {
+        Some(l) => l,
+        None => {
+            let merged = pull.replace(
+                "extend Motions {\n",
+                "pub struct Glide: Motion {\n    toward: Vec3\n    speed: speed\n\n    fn step(body: Body, input: StepInput) -> Step {\n        let to = toward - body.position\n        if to.length <= speed * input.dt {\n            return .keep(to / input.dt)\n        }\n        return .keep(to.normal * speed)\n    }\n}\n\nextend Motions {\n    pub fn glide(toward: Vec3, speed: speed, until: Until) {\n        start(Glide(toward, speed), until: until)\n    }\n\n",
+            );
+            let mut d = db(&backend, &grapple());
+            d.set_file("scripts/pull.pta", merged);
+            let b = d.build("game", &Default::default());
+            b.linked
+                .unwrap_or_else(|| panic!("two motions link: {:?}", b.diagnostics))
+        }
+    };
+    let s2 = sizes(&two.core);
+    eprintln!(
+        "two motions: component {} bytes (+{}), core {} bytes (+{}); Glide.step {:?} B, patina.motion.Glide {:?} B, Motions.glide {:?} B",
+        two.component.len(),
+        two.component.len() as i64 - one.component.len() as i64,
+        two.core.len(),
+        two.core.len() as i64 - one.core.len() as i64,
+        get(&s2, "Glide.step"),
+        get(&s2, "patina.motion.Glide"),
+        get(&s2, "Motions.glide"),
+    );
+    assert!(get(&s2, "patina.motion.Glide").is_some());
+}

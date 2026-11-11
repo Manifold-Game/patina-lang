@@ -561,6 +561,16 @@ impl<'a> Glue<'a> {
                     }
                     continue;
                 }
+                Lowering::StartMotion {
+                    start,
+                    released,
+                    tick_rate,
+                } => {
+                    used.fail = true;
+                    self.motion_start_fn(m, start, released, tick_rate)?
+                }
+                Lowering::StopMotion { func } => self.motion_stop_fn(m, func)?,
+                Lowering::MakeNoise { func } => self.make_noise_fn(m, func)?,
                 _ => continue,
             };
             add(m, f);
@@ -722,6 +732,18 @@ impl<'a> Glue<'a> {
                         Lowering::StartCooldown { .. } => {
                             needed.insert(binding);
                             out.push(call(crate::predicted::START_COOLDOWN, args, results));
+                        }
+                        Lowering::StartMotion { .. } => {
+                            needed.insert(binding);
+                            out.push(call(crate::motion::MOTION_START, args, results));
+                        }
+                        Lowering::StopMotion { .. } => {
+                            needed.insert(binding);
+                            out.push(call(crate::motion::MOTION_STOP, args, results));
+                        }
+                        Lowering::MakeNoise { .. } => {
+                            needed.insert(binding);
+                            out.push(call(crate::motion::MAKE_NOISE, args, results));
                         }
                         Lowering::Missing => {
                             return Err(format!(

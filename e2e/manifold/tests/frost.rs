@@ -360,6 +360,7 @@ fn rig() -> Option<Rig> {
             "Caster",
             PresserOptions {
                 latency_ticks: LATENCY,
+                ..Default::default()
             },
         )
         .expect("a predicting player joins");

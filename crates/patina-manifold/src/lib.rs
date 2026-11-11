@@ -13,6 +13,7 @@ pub mod codec;
 pub mod decls;
 pub mod glue;
 pub mod glue_ext;
+pub mod motion;
 pub mod package;
 pub mod predicted;
 pub mod screens;
@@ -605,9 +606,10 @@ impl Backend {
             for (hi, h) in c.handlers.iter().enumerate() {
                 let input_event = Some(h.event_id) == self.resolved.press_event
                     || Some(h.event_id) == self.resolved.release_event;
+                let ended =
+                    h.script.is_none() && Some(h.event_id) == self.resolved.motion_ended_event;
                 if h.predicted.is_some()
-                    && h.action.is_some()
-                    && input_event
+                    && ((h.action.is_some() && input_event) || ended)
                     && labels.contains_key(&(ci, BodyRef::Handler(hi)))
                 {
                     preds.push(predicted::Handler {
@@ -665,10 +667,59 @@ impl Backend {
                 function: id,
                 target,
                 release: Some(p.sig.event_id) == self.resolved.release_event,
+                motion_ended: Some(p.sig.event_id) == self.resolved.motion_ended_event,
                 action: p.sig.action.clone().unwrap_or_default(),
                 writes,
                 name: p.sig.display_name(&p.comp.name),
             });
+        }
+        // Motions [P4]: each struct offering the prelude's `Motion` is a motion
+        // kind, its `step` a function the engine calls through `plugin-calls` in
+        // its compute-only mode, on both machines.
+        let mut motion_kinds: Vec<(String, u64)> = Vec::new();
+        let mut motion_entries: Vec<(u64, String)> = Vec::new();
+        if let Some(t) = input.prelude.traits.iter().position(|t| t.name == "Motion") {
+            for s in input
+                .prelude
+                .structs
+                .iter()
+                .filter(|s| s.traits.contains(&(t as u16)))
+            {
+                let Some(ci) = input
+                    .components
+                    .iter()
+                    .position(|c| c.holder == patina_sema::Holder::Struct(s.ty))
+                else {
+                    continue;
+                };
+                let Some(fi) = input.components[ci]
+                    .fns
+                    .iter()
+                    .position(|f| f.name == "step")
+                else {
+                    continue;
+                };
+                if !labels.contains_key(&(ci, BodyRef::Fn(fi))) {
+                    continue;
+                }
+                let kind = motion::Kind {
+                    name: s.name.clone(),
+                    ty: s.ty,
+                    step: input.components[ci].fns[fi].qualified.clone(),
+                };
+                let f = glue.motion_entry(&mut m, &kind)?;
+                m.functions.push(f);
+                let id = kind.function_id(input.mod_id);
+                motion_kinds.push((kind.local(), id));
+                motion_entries.push((id, kind.entry_name()));
+                functions.push(decls::FunctionDecl {
+                    id,
+                    name: kind.function_name(input.mod_id),
+                    reads: vec![],
+                    writes: vec![],
+                    predicted: true,
+                });
+            }
         }
         // `server { }` and `if let … with` reach the host through glue.
         if m.functions
@@ -686,8 +737,8 @@ impl Backend {
                 m.functions.push(f);
             }
         }
-        if !ups.is_empty() || !preds.is_empty() {
-            glue.calls_export(&mut m, &ups, &pred_entries)?;
+        if !ups.is_empty() || !preds.is_empty() || !motion_entries.is_empty() {
+            glue.calls_export(&mut m, &ups, &pred_entries, &motion_entries)?;
         }
         // Glue added after the host instructions were lowered may fail the run.
         if m.function(glue_ext::FAIL_HERE).is_none() {
@@ -712,13 +763,14 @@ impl Backend {
                 functions: &functions,
                 predicted: &pred_decls,
                 replicated_settings: &replicated,
+                motion_kinds: &motion_kinds,
             },
         )?;
         let names: Vec<&str> = system_fns.iter().map(String::as_str).collect();
         glue.exports(&mut m, declarations.clone(), &names)?;
 
         let core = patina_wasm::assemble(&m, PRODUCER)?;
-        let world = if ups.is_empty() && preds.is_empty() {
+        let world = if ups.is_empty() && preds.is_empty() && motion_entries.is_empty() {
             self.world
         } else {
             self.world_calls

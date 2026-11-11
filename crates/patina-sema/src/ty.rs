@@ -23,6 +23,54 @@ pub enum Repr {
     Hit,
 }
 
+/// A struct's shape: its name and its fields in order [A4]. Interned, so a [`Ty`]
+/// stays `Copy`; two structs are the same type when they have the same name and
+/// fields.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct StructTy {
+    pub name: String,
+    pub fields: Vec<(String, Ty)>,
+}
+
+impl StructTy {
+    pub fn field(&self, name: &str) -> Option<(usize, Ty)> {
+        self.fields
+            .iter()
+            .position(|(n, _)| n == name)
+            .map(|i| (i, self.fields[i].1))
+    }
+}
+
+/// An enum whose cases carry values (`enum Step { keep(velocity: Vec3), end(why:
+/// MotionEnd) }`): its name and each case's fields [A3]. Interned like a struct.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct PayloadTy {
+    pub name: String,
+    pub cases: Vec<(String, Vec<(String, Ty)>)>,
+}
+
+impl PayloadTy {
+    pub fn case(&self, name: &str) -> Option<usize> {
+        self.cases.iter().position(|(n, _)| n == name)
+    }
+}
+
+fn intern<T: PartialEq + 'static>(
+    store: &'static std::sync::OnceLock<std::sync::Mutex<Vec<&'static T>>>,
+    value: T,
+) -> &'static T {
+    let mut v = store
+        .get_or_init(|| std::sync::Mutex::new(Vec::new()))
+        .lock()
+        .unwrap();
+    if let Some(t) = v.iter().find(|t| ***t == value) {
+        return t;
+    }
+    let t: &'static T = Box::leak(Box::new(value));
+    v.push(t);
+    t
+}
+
 /// A type of the host's prelude (`host type Item: asset(item)`), by its index there.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct HostTy {
@@ -45,6 +93,15 @@ pub enum Ty {
     Time,
     /// A number with a distance unit (`20m`), in metres.
     Distance,
+    /// A rate of distance (`18m/s`), in metres per second.
+    Speed,
+    /// A struct value [A4].
+    Struct(&'static StructTy),
+    /// A value of an enum whose cases carry values [A3].
+    Payload(&'static PayloadTy),
+    /// A trait, as a parameter's type: any struct offering it, the function
+    /// instantiated for each [X3]. By its index in the prelude's traits.
+    Trait(u16),
     Entity,
     Player,
     /// Another type of the host's prelude.
@@ -84,6 +141,7 @@ impl Ty {
             "angle" => Ty::Angle,
             "time" => Ty::Time,
             "distance" => Ty::Distance,
+            "speed" => Ty::Speed,
             "Entity" => Ty::Entity,
             "Player" => Ty::Player,
             "Task" => Ty::Task,
@@ -116,6 +174,20 @@ impl Ty {
         Ty::Opt(t)
     }
 
+    /// A struct type, interned.
+    pub fn strukt(s: StructTy) -> Ty {
+        static TYPES: std::sync::OnceLock<std::sync::Mutex<Vec<&'static StructTy>>> =
+            std::sync::OnceLock::new();
+        Ty::Struct(intern(&TYPES, s))
+    }
+
+    /// An enum with values in its cases, interned.
+    pub fn payload(p: PayloadTy) -> Ty {
+        static TYPES: std::sync::OnceLock<std::sync::Mutex<Vec<&'static PayloadTy>>> =
+            std::sync::OnceLock::new();
+        Ty::Payload(intern(&TYPES, p))
+    }
+
     /// What a `T?` holds when it isn't `none`.
     pub fn inner(self) -> Option<Ty> {
         match self {
@@ -126,12 +198,15 @@ impl Ty {
 
     /// A number with a unit.
     pub fn is_quantity(self) -> bool {
-        matches!(self, Ty::Angle | Ty::Time | Ty::Distance)
+        matches!(self, Ty::Angle | Ty::Time | Ty::Distance | Ty::Speed)
     }
 
     /// A float underneath: plain floats and quantities.
     pub fn is_floating(self) -> bool {
-        matches!(self, Ty::Float | Ty::Angle | Ty::Time | Ty::Distance)
+        matches!(
+            self,
+            Ty::Float | Ty::Angle | Ty::Time | Ty::Distance | Ty::Speed
+        )
     }
 
     /// Whether `none` of `T?` is a value `T` never takes (a task id of 0, an enum
@@ -163,6 +238,9 @@ pub trait Names {
     fn enum_name(&self, id: u16) -> String;
     fn component_name(&self, id: u16) -> String;
     fn amount_name(&self, id: u16) -> String;
+    fn trait_name(&self, id: u16) -> String {
+        format!("trait {id}")
+    }
 }
 
 impl Ty {
@@ -173,6 +251,7 @@ impl Ty {
             Ty::Enum(e) => n.enum_name(e),
             Ty::Component(c) | Ty::Remote(c) => n.component_name(c),
             Ty::Amount(a) => n.amount_name(a),
+            Ty::Trait(t) => n.trait_name(t),
             Ty::Opt(t) => format!("{}?", t.name(n)),
             other => other.to_string(),
         }
@@ -216,6 +295,10 @@ impl fmt::Display for Ty {
             Ty::Angle => "angle",
             Ty::Time => "time",
             Ty::Distance => "distance",
+            Ty::Speed => "speed",
+            Ty::Struct(s) => return f.write_str(&s.name),
+            Ty::Payload(p) => return f.write_str(&p.name),
+            Ty::Trait(_) => "{trait}",
             Ty::Entity => "Entity",
             Ty::Player => "Player",
             Ty::Host(_) => "{host type}",

@@ -1,0 +1,6 @@
+// The grapple's hook striking (`@base:hook_thunk`): the same clip as
+// `@base:frost_cast` (assets/base/sounds/frost_cast.ogg, a generated sine, an
+// original stand-in).
+SoundEvent(id: "base:hook_thunk", bus: "base:stand_ins",
+    variants: [(clip: "base:frost_cast")],
+    spatial: World(range: Some(16.0)))

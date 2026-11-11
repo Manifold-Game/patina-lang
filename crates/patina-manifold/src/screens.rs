@@ -124,6 +124,8 @@ mod tests {
             fns: vec![],
             handlers: vec![],
             upgrade: None,
+            holder: Default::default(),
+            client: None,
         }
     }
 

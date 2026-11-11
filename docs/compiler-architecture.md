@@ -515,6 +515,19 @@ types and in queries.
   holding several components) needing a vtable layout. The spike writes X3's freezable
   contract and a generic helper, and checks code size and reload behaviour when one
   instantiation's body changes.
+  *As built* (the seventh slice, structs and traits through the grapple): a struct type
+  is interned (`Ty::Struct`, its name and fields), and a value is its fields' flat
+  values in order, so PIR stays monomorphic with no new machinery: a field read is a
+  slice of the value's locals. A struct's (or an `extend`ed type's) functions are
+  checked and lowered as functions of a *holder* (`Holder::Struct`, `Holder::Extend`),
+  the component-shaped table every body already belongs to, with the value as a first
+  parameter `self`; holders make no parts. Calls on a struct value are static
+  (`Pull.step`). Traits are signatures the checker matches against a struct's
+  functions. The one generic form is a trait-typed parameter of a host function: the
+  argument becomes `ToTrait` (the struct's name and its value as postcard bytes), and
+  the backend instantiates per struct where the host needs one (each struct offering
+  `Motion` gets its own step entry). Trait objects and a mod's own generic functions
+  are not built yet (the freeze spell is the next rung for them).
 
 ### Predicted client and server halves
 
@@ -717,3 +730,27 @@ handler and writes back each part that changed. On the presser those writes beco
 engine's field patches, the prediction; on the server, the truth.
 
 [The slice-6 report](slice-6-report.md) records what was verified.
+
+## The seventh slice
+
+The grapple (`examples/scripts/08-grapple/grapple.pta`): structs and traits, and
+motions predicted on both machines. What it added, by stage:
+
+| Stage | The slice handles |
+|---|---|
+| Syntax | `struct Name: Trait { field: Type [= default] … fn … }`, `trait Name { fn sig [=> value] … event … }`, `extend Type { fn … }`, `client component` and `: Traits` after a component's name (parsed), a function signature with no body (a trait's), a host event named in several words (`entity.motion.ended`), `18m/s` |
+| Declarations | a mod's structs, enums whose cases carry values and traits join the prelude's in one pass (`prelude::declare_types`), each struct or enum once the types it names are known; what each struct offers |
+| Checking | `Ty::Struct` and `Ty::Payload` (interned), `Ty::Speed`, `Ty::Trait` for a trait-typed parameter; struct literals (every field labelled, a value named as its field written once, defaults filled), field reads, calls on a struct value or an extended type's value (`holder_call`); a holder's own fields and functions by bare name; "computes only" in a struct's functions (P0440); `.case(values)` of an enum with values; `Vec3` members and arithmetic; rates; a struct passed where a trait is wanted (`ToTrait`, P0423); trait conformance (P0425, P0426); `predicted on entity.motion.ended`; the grapple's designed P3 wording (P0835 at the function's name, P0838 with "Remove the wait") |
+| PIR | flat structs and enums with values (`field_span`, `case_span`); `Field`, `StructLit`, `CaseValue`, `VecOp` (`f64.sqrt`, deterministic); place arithmetic per component; `ToTrait` as a name and postcard bytes (`postcard_out`); frame slots of several cells (`Stored::Cells`) for a `Vec3?` or a struct var |
+| Manifold | motion kinds (`ScriptDecls.motion_kinds`, a `patina.motion.<Struct>` entry per struct offering `Motion`: decode `MotionStepCall` into the struct, a `Body` and a `StepInput`, call `<Struct>.step`, answer `MotionStepAnswer`); `entity.motion.start(m, until:)` through `motion.start` or `start-until-released`, `.after(t)` as steps at the session's rate; `entity.motion.stop`; `make_noise` through `brain.make-noise`; the predicted handler of a motion's end (trigger `MotionEnded`, its reason back to a `MotionEnd` case); a cooldown on any body (`cooldown-ready-of`, `start-cooldown-of`); optional records and records in parts (field kinds `Option`, `Record`, `Enum` with fields; the cell codec) |
+| Debug section | `effect` records for a motion's start (its kind's key) and stop |
+| Engine | one set of entity volumes on both machines; reaction cooldowns from server code; `motion.start-until-released`; `brain.make-noise`; `MotionStepCall.dt`; divergences that name the var; the predicting test client's movement (the slice-7 report) |
+
+**A motion step.** `Pull.step(ctx, entity, id, toward.x, toward.y, toward.z, speed,
+body…, input…) -> (case, velocity…, why)` is an ordinary function of the `Pull` holder.
+Its entry, `patina.motion.Pull(args, len) -> (answer, len)`, is reached through
+`plugin-calls` by the id of `<mod>::Pull.step`; the movement code calls it every step, on
+the server and in the owner's prediction and replays, in the engine's compute-only mode.
+Both machines run the same wasm on the same inputs, so they decide alike to the bit.
+
+[The slice-7 report](slice-7-report.md) records what was verified.

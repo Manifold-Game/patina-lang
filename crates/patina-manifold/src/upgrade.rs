@@ -122,6 +122,9 @@ impl Glue<'_> {
                     l(b.load(MemTy::I32, l(s), at + 8)),
                     l(b.load(MemTy::I32, l(s), at + 12)),
                 ],
+                // The shape ledger keeps plain types only: an older copy's record is
+                // not read.
+                Stored::Cells(_) => patina_ir::lower::none_of(*ty),
             };
             let mut ret = vec![l(there)];
             ret.extend(vals);
@@ -377,6 +380,7 @@ impl Glue<'_> {
         m: &mut Module,
         ups: &[Upgrade<'_>],
         predicted: &[(u64, String)],
+        answering: &[(u64, String)],
     ) -> Result<(), String> {
         let v = &self.resolved.version;
         let iface = format!("manifold:ecs/plugin-calls@{v}");
@@ -405,6 +409,16 @@ impl Glue<'_> {
                     vec![l(args), l(len)],
                     &[ValTy::I32, ValTy::I32],
                 );
+                b.assign(out, Expr::Op(l(r[0])));
+                b.assign(out_len, Expr::Op(l(r[1])));
+                b.assign(found, Expr::Op(i32c(1)));
+            });
+        }
+        // A motion's step answers its `MotionStepAnswer` [P4].
+        for (id, entry) in answering {
+            let is = b.bin64(BinOp::Eq, l(function), i64c(*id as i64));
+            b.if_(l(is), |b| {
+                let r = b.call_fn(entry, vec![l(args), l(len)], &[ValTy::I32, ValTy::I32]);
                 b.assign(out, Expr::Op(l(r[0])));
                 b.assign(out_len, Expr::Op(l(r[1])));
                 b.assign(found, Expr::Op(i32c(1)));

@@ -73,6 +73,10 @@ impl Part {
 /// A component's parts: the base part first, then each synced audience in use, then
 /// the settings.
 pub fn parts(c: &ComponentSig) -> Vec<Part> {
+    // A struct's functions, or an extended type's, are no part of anything.
+    if !c.is_component() {
+        return Vec::new();
+    }
     let base = snake(&c.name);
     let mut out = vec![Part {
         local_id: base.clone(),
@@ -140,11 +144,41 @@ fn field_kind(ty: Ty, prelude: &HostPrelude, registries: &BTreeMap<String, Strin
     match ty {
         // A conserved amount's mirror: the host writes its cell's value here.
         Ty::Amount(_) => Value::unit("U64"),
+        // A place, a struct, or one that may be missing: a record, an optional [A4].
+        Ty::Host(h) if h.repr == Repr::Point => record_kind(
+            ["x", "y", "z"]
+                .into_iter()
+                .map(|n| (n.to_string(), Ty::Float))
+                .collect(),
+            prelude,
+            registries,
+        ),
+        Ty::Struct(s) => record_kind(s.fields.clone(), prelude, registries),
+        Ty::Payload(p) => Value::variant(
+            "Enum",
+            Value::list(p.cases.iter().map(|(name, fields)| {
+                Value::record([
+                    ("name", Value::str(name.clone())),
+                    (
+                        "fields",
+                        Value::list(fields.iter().map(|(n, t)| {
+                            Value::record([
+                                ("name", Value::str(n.clone())),
+                                ("kind", field_kind(*t, prelude, registries)),
+                            ])
+                        })),
+                    ),
+                ])
+            })),
+        ),
+        Ty::Opt(t) if !t.has_niche() => {
+            Value::variant("Option", field_kind(*t, prelude, registries))
+        }
         Ty::Int | Ty::Task | Ty::Opt(_) => Value::unit("I64"),
         // A placed thing, by its durable id: 0 until it is picked.
         Ty::Host(h) if h.repr == Repr::Placed => Value::unit("I64"),
         Ty::Bool => Value::unit("Bool"),
-        Ty::Float | Ty::Angle | Ty::Time | Ty::Distance => Value::unit("F64"),
+        Ty::Float | Ty::Angle | Ty::Time | Ty::Distance | Ty::Speed => Value::unit("F64"),
         Ty::Enum(e) => Value::variant(
             "Enum",
             Value::list(prelude.enums[e as usize].cases.iter().map(|c| {
@@ -166,7 +200,7 @@ pub fn write_const(ty: Ty, value: &Const, out: &mut Vec<u8>) {
         Const::Int(n) => write_varint(zigzag(*n), out),
         Const::Bool(b) => out.push(u8::from(*b)),
         Const::Float(b) => out.extend_from_slice(&f64::from_bits(*b).to_le_bytes()),
-        Const::Enum(_, case) => write_varint(u64::from(*case), out),
+        Const::Enum(_, case) | Const::Case(case) => write_varint(u64::from(*case), out),
         // An optional task is its id, 0 for `none`.
         Const::None => write_varint(0, out),
         Const::Str(s) | Const::Asset(s) | Const::Part(s) => {
@@ -317,6 +351,9 @@ pub struct DeclInput<'a> {
     /// The components (snake case) whose settings part reaches the players'
     /// machines: those a predicted handler reaches [P3].
     pub replicated_settings: &'a [String],
+    /// The mod's motion kinds (`ScriptDecls.motion_kinds`): each name and its
+    /// step function's id [P4].
+    pub motion_kinds: &'a [(String, u64)],
 }
 
 /// A function the engine may call.
@@ -338,6 +375,8 @@ pub struct PredictedDecl {
     /// part of its component (local id).
     pub target: String,
     pub release: bool,
+    /// It hears the end of a motion its component's predicted code started.
+    pub motion_ended: bool,
     /// The input action's key.
     pub action: String,
     /// The synced parts it may write (local ids).
@@ -622,6 +661,15 @@ pub fn encode(bundle: &HostBundle, input: &DeclInput<'_>) -> Result<Vec<u8>, Str
                     })),
                 ),
                 (
+                    "motion_kinds",
+                    Value::list(input.motion_kinds.iter().map(|(name, f)| {
+                        Value::record([
+                            ("name", Value::str(name.clone())),
+                            ("function", Value::Uint(*f)),
+                        ])
+                    })),
+                ),
+                (
                     "predicted_handlers",
                     Value::list(input.predicted.iter().map(|p| {
                         Value::record([
@@ -632,10 +680,14 @@ pub fn encode(bundle: &HostBundle, input: &DeclInput<'_>) -> Result<Vec<u8>, Str
                             ),
                             (
                                 "trigger",
-                                Value::variant(
-                                    if p.release { "Release" } else { "Press" },
-                                    Value::str(p.action.clone()),
-                                ),
+                                if p.motion_ended {
+                                    Value::unit("MotionEnded")
+                                } else {
+                                    Value::variant(
+                                        if p.release { "Release" } else { "Press" },
+                                        Value::str(p.action.clone()),
+                                    )
+                                },
                             ),
                             (
                                 "writes",
@@ -675,4 +727,21 @@ pub fn encode(bundle: &HostBundle, input: &DeclInput<'_>) -> Result<Vec<u8>, Str
         ),
     ]);
     patina_host::value::encode(&bundle.schemas, &def.shape, &value)
+}
+
+/// A record's field kind: its fields in order, each named.
+fn record_kind(
+    fields: Vec<(String, Ty)>,
+    prelude: &HostPrelude,
+    registries: &BTreeMap<String, String>,
+) -> Value {
+    Value::variant(
+        "Record",
+        Value::list(fields.into_iter().map(|(n, t)| {
+            Value::record([
+                ("name", Value::str(n)),
+                ("kind", field_kind(t, prelude, registries)),
+            ])
+        })),
+    )
 }

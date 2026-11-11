@@ -350,8 +350,19 @@ impl Parser {
             if self.at_eof() {
                 return;
             }
-            if self.at("component") {
+            let modified = |p: &mut Self, word: &str| {
+                p.at(word)
+                    || ((p.at("pub") || p.at("client"))
+                        && p.peek_nth(1).is_some_and(|t| t.text == word))
+            };
+            if modified(self, "component") {
                 self.component();
+            } else if modified(self, "struct") {
+                self.struct_item();
+            } else if modified(self, "trait") {
+                self.trait_item();
+            } else if self.at("extend") {
+                self.extend_item();
             } else if self.at("enum") {
                 self.enum_item();
             } else if self.at("host") {
@@ -365,8 +376,6 @@ impl Parser {
                 self.name();
                 self.end_of_statement();
                 self.finish();
-            } else if self.at("pub") && self.peek_nth(1).is_some_and(|t| t.text == "component") {
-                self.component();
             } else {
                 let found = self.found();
                 self.recover(format!(
@@ -384,6 +393,83 @@ impl Parser {
     fn component(&mut self) {
         self.start(K::Component);
         self.eat("pub");
+        self.eat("client");
+        self.bump();
+        self.name();
+        self.trait_list();
+        if self.expect("{") {
+            loop {
+                self.skip_newlines();
+                if self.at("}") || self.at_eof() {
+                    break;
+                }
+                self.member();
+            }
+            self.expect("}");
+        }
+        self.finish();
+    }
+
+    /// `: Motion, Freezable` after a type's name [X3].
+    fn trait_list(&mut self) {
+        if !self.at(":") {
+            return;
+        }
+        self.start(K::TraitList);
+        self.bump();
+        loop {
+            self.name();
+            if !self.eat(",") {
+                break;
+            }
+        }
+        self.finish();
+    }
+
+    /// `struct Pull: Motion { toward: Vec3 … fn step(…) { … } }` [A4].
+    fn struct_item(&mut self) {
+        self.start(K::StructItem);
+        self.eat("pub");
+        self.bump();
+        self.name();
+        self.trait_list();
+        if self.expect("{") {
+            loop {
+                self.skip_newlines();
+                if self.at("}") || self.at_eof() {
+                    break;
+                }
+                if self.at("fn")
+                    || (self.at("pub") && self.peek_nth(1).is_some_and(|t| t.text == "fn"))
+                {
+                    self.fn_member();
+                } else if self.at_kind(K::Ident) && self.peek_nth(1).is_some_and(|t| t.text == ":")
+                {
+                    self.start(K::FieldMember);
+                    self.name();
+                    self.bump();
+                    self.type_ref();
+                    if self.eat("=") {
+                        self.expr();
+                    }
+                    self.end_of_statement();
+                    self.finish();
+                } else {
+                    let found = self.found();
+                    self.recover(format!(
+                        "expected a field (`name: Type`) or a function, found {found}"
+                    ));
+                }
+            }
+            self.expect("}");
+        }
+        self.finish();
+    }
+
+    /// `trait Motion { fn step(body: Body, input: StepInput) -> Step }` [X3].
+    fn trait_item(&mut self) {
+        self.start(K::TraitItem);
+        self.eat("pub");
         self.bump();
         self.name();
         if self.expect("{") {
@@ -392,7 +478,52 @@ impl Parser {
                 if self.at("}") || self.at_eof() {
                     break;
                 }
-                self.member();
+                if self.at("fn") {
+                    self.fn_member();
+                } else if self.at("event") {
+                    self.start(K::EventMember);
+                    self.bump();
+                    self.name();
+                    if self.at("(") {
+                        self.param_list();
+                    }
+                    self.end_of_statement();
+                    self.finish();
+                } else {
+                    let found = self.found();
+                    self.recover(format!("expected `fn` or `event`, found {found}"));
+                }
+            }
+            self.expect("}");
+        }
+        self.finish();
+    }
+
+    /// `extend Motions { pub fn pull(…) { … } }`: functions added to a type.
+    fn extend_item(&mut self) {
+        self.start(K::ExtendItem);
+        self.bump();
+        self.name();
+        // `extend beltworks.Conveyor: Freezable` names a type of another mod.
+        while self.at(".") {
+            self.bump();
+            self.name();
+        }
+        self.trait_list();
+        if self.expect("{") {
+            loop {
+                self.skip_newlines();
+                if self.at("}") || self.at_eof() {
+                    break;
+                }
+                if self.at("fn")
+                    || (self.at("pub") && self.peek_nth(1).is_some_and(|t| t.text == "fn"))
+                {
+                    self.fn_member();
+                } else {
+                    let found = self.found();
+                    self.recover(format!("expected a function, found {found}"));
+                }
             }
             self.expect("}");
         }
@@ -473,6 +604,10 @@ impl Parser {
         } else if self.eat("=>") {
             self.expr();
             self.end_of_statement();
+        } else if self.at_newline() || self.at("}") || self.at(";") || self.at_eof() {
+            // A signature alone: a trait's function, which the types offering the
+            // trait write [X3]. The checker says where one needs a body.
+            self.end_of_statement();
         } else {
             let found = self.found();
             self.recover(format!(
@@ -527,9 +662,10 @@ impl Parser {
                 return;
             }
         }
-        // The receiver and the name (`Player.tell`), or a name alone.
+        // The receiver and the name (`Player.tell`), or a name alone; an event may
+        // be named in several words (`entity.motion.ended`).
         self.name();
-        if self.at(".") {
+        while self.at(".") {
             self.bump();
             self.name();
         }

@@ -257,6 +257,7 @@ impl Emit<'_> {
                     (UnOp::FNeg, _) => I::F64Neg,
                     (UnOp::FFloor, _) => I::F64Floor,
                     (UnOp::FCeil, _) => I::F64Ceil,
+                    (UnOp::FSqrt, _) => I::F64Sqrt,
                     (UnOp::I64ToF64, _) => I::F64ConvertI64S,
                     (UnOp::F64ToI64, _) => I::I64TruncSatF64S,
                     (UnOp::F64Bits, _) => I::I64ReinterpretF64,

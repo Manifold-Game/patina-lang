@@ -233,10 +233,10 @@ fn predicted_code_that_only_the_server_may_run_is_refused() {
             "        cooldown.start_for(holder)\n        world.tell(\"Cast!\")\n",
             (
                 14,
-                "world.tell(\"Cast!\")",
-                "`tell` changes what only the server may change, so in predicted code it goes in `server { }`",
-                "The player's machine runs this handler too, and changes only what it can take back: its own synced vars, cooldowns, cues and motion.",
-                "Wrap it in server { }",
+                "tell",
+                "`tell` only happens on the server, and this handler is `predicted`: it also runs on the player's machine.",
+                "Wrap it in `server { }`, so the player's machine skips it and the server does it once.",
+                "Wrap in server { }",
             ),
             true,
         ),
@@ -248,7 +248,7 @@ fn predicted_code_that_only_the_server_may_run_is_refused() {
                 "casts",
                 "predicted code can't change `casts`: it's a plain `var`, which only the server has",
                 "Change it inside `server { }`, which runs only on the server.",
-                "Wrap it in server { }",
+                "Wrap in server { }",
             ),
             true,
         ),
@@ -272,7 +272,7 @@ fn predicted_code_that_only_the_server_may_run_is_refused() {
                 "t.Effects.apply(slow, for: 5s)",
                 "`Effects.apply` runs on another entity, which only the server may change, so in predicted code it goes in `server { }`",
                 "The player's machine predicts only its own body.",
-                "Wrap it in server { }",
+                "Wrap in server { }",
             ),
             true,
         ),
@@ -294,9 +294,9 @@ fn predicted_code_that_only_the_server_may_run_is_refused() {
             (
                 14,
                 "wait",
-                "a predicted handler can't wait: it runs at once, on both machines",
-                "start a function that waits, inside `server { }`",
-                "",
+                "`predicted` code can't `wait`.",
+                "If the server disagrees, the player's machine must undo it at once. For something over time, use an engine motion or a timer.",
+                "Remove the wait",
             ),
             false,
         ),
@@ -370,7 +370,7 @@ fn a_function_predicted_code_calls_is_checked_too() {
             "`start_for` can't run in predicted code: it changes `starts`, a plain var (scripts/cooldown.pta line {line})"
         )
     );
-    assert_eq!(got.4, "Wrap it in server { }");
+    assert_eq!(got.4, "Wrap in server { }");
 }
 
 #[test]
@@ -402,7 +402,7 @@ fn predicted_and_server_belong_together() {
         (got.1.as_str(), got.2.as_str(), got.4.as_str()),
         (
             "predicted",
-            "`use` can't be predicted: only `on press` and `on release` run on the player's machine",
+            "`use` can't be predicted: only `on press`, `on release` and `on entity.motion.ended` run on the player's machine",
             "Remove predicted",
         )
     );

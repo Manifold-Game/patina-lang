@@ -112,7 +112,7 @@ pub fn check(
         Diagnostic::warning("P0970", range, format!("this edit needs a restart: {what}"))
             .help("the running game keeps the code it has until it restarts; the edit is saved and applies then")
     };
-    for c in components {
+    for c in components.iter().filter(|c| c.is_component()) {
         let base = snake(&c.name);
         let known = before.parts.contains_key(&base);
         let file = c.file.as_str();

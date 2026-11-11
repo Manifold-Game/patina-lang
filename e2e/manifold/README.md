@@ -13,6 +13,14 @@ that changes what a wait keeps, a cancel) and a race (`wait first`) with its can
 engine's `Presser`) and simulated latency: a cast shown at once and kept, a cast the
 server refuses undone (its count, cue and cooldown) with the divergence naming its
 line, and a live edit reaching the player's own client instance.
+`tests/grapple.rs` is rung 7: the grapple, whose pull is a motion (a struct offering
+`Motion`), with a presser that predicts its body's movement too: the pull predicted at
+once and matching the server's body after every input tick, ended `released` with the
+chained `predicted on entity.motion.ended` on both machines; a predicted entity trace
+meeting another player's box alike on both; and a live edit to the motion's step
+reaching both machines. `tests/frost_baseline.rs` runs the server-only frost staff as
+the example writes it, its Cooldown the engine's reaction cooldown started and read by
+server code.
 `tests/fields.rs` is rung 5: reloads that change the minigame's fields mid-round (a new
 synced var, a `was` rename, a type change with `upgrade(old)`, an edit that also changes
 what a wait keeps, restarted by `on load`, and an edit the engine refuses), a save and

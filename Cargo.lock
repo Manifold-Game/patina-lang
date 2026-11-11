@@ -112,6 +112,7 @@ dependencies = [
  "patina-sema",
  "patina-syntax",
  "patina-wasm",
+ "serde_json",
  "wasmparser",
 ]
 

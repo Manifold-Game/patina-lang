@@ -138,7 +138,9 @@ impl Glue<'_> {
                 vec![l(b.param(2)), l(b.param(3))],
                 &[ValTy::I32, ValTy::I32],
             );
-            let args = vec![l(k[0]), l(k[1])];
+            // The entity's own: the presser's in predicted code, any body in
+            // server code.
+            let args = vec![l(b.param(0)), l(k[0]), l(k[1])];
             self.checked(&sig, &args, &b)?;
             let r = b.call(callee, args, &[ValTy::I32]);
             b.ret(vec![l(r[0])]);
@@ -173,7 +175,7 @@ impl Glue<'_> {
             let down = b.un(UnOp::FFloor, ValTy::F64, l(half));
             let ticks = b.un(UnOp::F64ToI64, ValTy::F64, l(down));
             let ticks32 = b.un(UnOp::Wrap, ValTy::I64, l(ticks));
-            let args = vec![l(k[0]), l(k[1]), l(ticks32)];
+            let args = vec![l(b.param(0)), l(k[0]), l(k[1]), l(ticks32)];
             self.checked(&sig, &args, &b)?;
             b.call(callee, args, &[]);
             b.ret(vec![]);
@@ -508,9 +510,29 @@ impl Glue<'_> {
             let v = read_varint(b, p);
             b.assign(held, Expr::Op(l(v)));
         });
+        // A motion's end: the engine's reasons 0 to 7, a motion's own `8 + case`;
+        // both name a `MotionEnd` case [P4].
+        let why = b.set(ValTy::I32, Expr::Op(i32c(0)));
         let ended = b.bin32(BinOp::Eq, l(trigger), i32c(2));
         b.if_(l(ended), |b| {
-            read_varint(b, p);
+            let r = read_varint32(b, p);
+            b.assign(why, Expr::Op(l(r)));
+            let own = b.bin32(
+                BinOp::GeU,
+                l(why),
+                i32c(i32::from(crate::motion::OWN_REASONS)),
+            );
+            b.if_(l(own), |b| {
+                b.assign(
+                    why,
+                    Expr::Bin(
+                        BinOp::Sub,
+                        ValTy::I32,
+                        l(why),
+                        i32c(i32::from(crate::motion::OWN_REASONS)),
+                    ),
+                )
+            });
         });
         read_varint(&mut b, p);
         // position [f64; 3], velocity [f32; 3], on_ground, yaw f32, pitch f32.
@@ -534,8 +556,13 @@ impl Glue<'_> {
         let reads = self.read_parts(&mut b, m, frames, &h.reach, l(bundle), entity)?;
         let (ctx, olds) = self.load_frames(&mut b, m, frames, &h.reach, &reads)?;
         let mut call_args = vec![l(ctx), l(entity), i64c(0)];
+        // `on entity.motion.ended(why:)`: the reason.
+        if h.sig.event == "entity.motion.ended" {
+            if h.sig.params.len() == 1 {
+                call_args.push(l(why));
+            }
         // `on release(@a, held: time)`: the ticks held, as a time.
-        if h.sig.params.len() == 1 {
+        } else if h.sig.params.len() == 1 {
             let (rate_c, _) = self.import(m, &rate.0, &rate.1)?;
             let hz = b.call(rate_c, vec![], &[ValTy::I32]);
             let hz64 = b.un(UnOp::ExtendU, ValTy::I32, l(hz[0]));

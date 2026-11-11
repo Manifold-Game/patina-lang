@@ -124,8 +124,10 @@ host event press(action: Action) = "guest:press"
 // The player let an input action go, after holding it for `held`.
 host event release(action: Action, held: time) = "guest:release"
 
-// A place in the world.
-host type Point: point
+// A place in the world, or a direction: three numbers, in metres. `v.x`, `v.y` and
+// `v.z`, `v.length` and `v.normal` (one metre long the same way); places add and
+// take away, and scale by a number or a quantity.
+host type Vec3: point
 
 // Where an entity looked from, and which way, when the player pressed: both
 // machines trace the same ray from it [P5].
@@ -145,7 +147,7 @@ host let Entity.aim: Aim = "guest:aim"
 host fn Aim.trace(within: distance, hits: Hits) -> Hit? = "World.trace"
 
 // Where the trace hit.
-host let Hit.point: Point = "guest:hit.point"
+host let Hit.point: Vec3 = "guest:hit.point"
 
 // The entity it hit. Only the server knows which entity it is: on the player's
 // machine this is none, so read it inside `server { }`.
@@ -156,15 +158,88 @@ host let Hit.distance: distance = "guest:hit.distance"
 
 // Play a sound at a point. In predicted code the presser hears it at once and
 // the others hear the server's; taken back, it stops.
-host fn Entity.play_cue(cue: Sound, at: Point) = "Client.play_sound"
+host fn Entity.play_cue(cue: Sound, at: Vec3) = "Client.play_sound"
 
 // Whether the entity's reaction cooldown `key` has run out. In predicted code,
-// the presser's own; a cooldown is in the mod's own names.
-host fn Entity.cooldown_ready(key: string) -> bool = "Reaction.cooldown_ready"
+// the presser's own; in server code, at the player's next press. A cooldown is in
+// the mod's own names.
+host fn Entity.cooldown_ready(key: string) -> bool = "Reaction.cooldown_ready_of"
 
 // Start the entity's reaction cooldown `key`, for a time. In predicted code the
-// presser sees it at once; taken back, it ends.
-host fn Entity.start_cooldown(key: string, for: time) = "Reaction.start_cooldown"
+// presser sees it at once, and taken back, it ends; from server code it holds from
+// the player's next press, and their machine learns of it.
+host fn Entity.start_cooldown(key: string, for: time) = "Reaction.start_cooldown_of"
+
+// Make a noise creatures hear, as far as `loudness` blocks away. The server's.
+host fn Entity.make_noise(loudness: int) = "Entity.make_noise"
+
+// ---- Motion [P4] ------------------------------------------------------------------
+
+// The entity's motion: one runs at a time.
+host type Motions: entity
+host let Entity.motion: Motions = "guest:motion"
+
+// A body as one movement step finds it.
+struct Body {
+    position: Vec3
+    velocity: Vec3
+    on_ground: bool
+}
+
+// What one movement step knows: how long it is, and how many steps the motion has
+// run before it.
+struct StepInput {
+    dt: time
+    step: int
+}
+
+// Why a motion ended.
+enum MotionEnd { arrived, released, hit_wall, ledge, replaced, stopped, timed_out, failed }
+
+// What a step decides: keep moving at a velocity (metres a second), or end.
+enum Step { keep(velocity: Vec3), end(why: MotionEnd) }
+
+// When the engine ends a motion, besides its own step: never (the motion ends
+// itself), when the player lets an input action go, or after a time.
+enum Until { itself, released(action: Action), after(time: time) }
+
+// A motion: a struct whose `step` the engine calls every movement step, on the
+// server and on the player's machine, to say how the body moves. It computes only,
+// from its own values, the body and the step.
+trait Motion {
+    fn step(body: Body, input: StepInput) -> Step
+}
+
+// Start a motion, ending the one running. In predicted code the player's machine
+// moves at once, and the server's answer keeps or undoes it.
+host fn Motions.start(motion: Motion, until: Until = .itself) = "Entity.start_motion"
+
+// Stop the motion running.
+host fn Motions.stop() = "Entity.stop_motion"
+
+// The entity's motion ended, and why. Written `predicted on entity.motion.ended`, it
+// runs on the player's machine too, for a motion predicted code started.
+host event entity.motion.ended(why: MotionEnd) = "guest:motion.ended"
+
+// ---- Client code [P6] ---------------------------------------------------------------
+// Client components run on every machine that sees their entity and only change how
+// things look. This compiler checks them; it does not build them yet.
+
+// A named attachment point on a model: `@base:hand_r`.
+host type Socket: asset(socket)
+
+// The frame being drawn: what client code draws into it lasts this frame only.
+host type Draw: unit
+host let draw: Draw
+
+// Every frame, on every machine that sees the entity: client code only.
+host event frame(dt: time)
+
+// Where a socket of the entity's model is this frame.
+host fn Entity.socket(socket: Socket) -> Vec3
+
+// A rope from one place to another, sagging by a share of its length.
+host fn Draw.rope(from: Vec3, to: Vec3, sag: float)
 
 // ---- Base library stand-ins -------------------------------------------------------
 // The base library is written in Patina, and is not written yet. Until it is, the

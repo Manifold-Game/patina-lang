@@ -239,7 +239,10 @@ checker will be stricter.
 - **`try`:** decided in A1 for passing a failure on; its exact place in expressions is
   assumed here.
 - **Generics:** only the host's types are generic (`Memory<T>`, `[T]`); whether creators
-  can write generic functions or structs is undecided.
+  can write generic functions or structs is undecided. As far as traits need them
+  (rung 7): a parameter whose type is a trait takes any struct offering it, and the
+  call is made for the struct's type; only host functions take one so far (decisions,
+  "Mods working together").
 - **Tests:** a scripting language needs a way to write tests (`test "…" { }`), not yet
   designed.
 - **Visibility of top-level functions** inside a mod, and helper functions shared between

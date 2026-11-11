@@ -42,41 +42,61 @@ pub enum Stored {
     I32,
     /// A pointer and a length.
     Bytes,
+    /// Several flat values, one per eight-byte cell: a place, a struct, or a `T?`
+    /// that says whether it is there [A4, F1].
+    Cells(u32),
 }
 
 pub fn stored(ty: Ty) -> Stored {
     match ty {
         Ty::Int | Ty::Amount(_) | Ty::Task => Stored::I64,
         Ty::Host(h) if h.repr == patina_sema::Repr::Placed => Stored::I64,
+        Ty::Host(h) if h.repr == patina_sema::Repr::Point => {
+            Stored::Cells(crate::lower::flat(ty).len() as u32)
+        }
+        Ty::Struct(_) | Ty::Payload(_) => Stored::Cells(crate::lower::flat(ty).len() as u32),
+        Ty::Opt(t) if t.has_niche() => stored(*t),
+        Ty::Opt(t) if matches!(stored(*t), Stored::Cells(_)) => {
+            Stored::Cells(crate::lower::flat(ty).len() as u32)
+        }
         Ty::Opt(t) => stored(*t),
-        Ty::Float | Ty::Angle | Ty::Time | Ty::Distance => Stored::F64,
+        Ty::Float | Ty::Angle | Ty::Time | Ty::Distance | Ty::Speed => Stored::F64,
         Ty::Bool | Ty::Enum(_) => Stored::I32,
 
         _ => Stored::Bytes,
     }
 }
 
+/// The cells a slot of type `ty` takes.
+pub fn cells(ty: Ty) -> u32 {
+    match stored(ty) {
+        Stored::Cells(n) => n.max(1),
+        _ => 1,
+    }
+}
+
 pub fn layout(component: &ComponentSig) -> FrameLayout {
-    let mut slots: Vec<Slot> = component
-        .vars
-        .iter()
-        .enumerate()
-        .map(|(i, v)| Slot {
+    let mut slots: Vec<Slot> = Vec::new();
+    let mut at = 0u32;
+    for (i, v) in component.vars.iter().enumerate() {
+        slots.push(Slot {
             var: i,
             ty: v.ty,
-            offset: i as u32 * SLOT,
-        })
-        .collect();
+            offset: at,
+        });
+        at += cells(v.ty) * SLOT;
+    }
     let vars = slots.len();
     for (j, s) in component.settings.iter().enumerate() {
         slots.push(Slot {
             var: j,
             ty: s.ty,
-            offset: (vars + j) as u32 * SLOT,
+            offset: at,
         });
+        at += cells(s.ty) * SLOT;
     }
     FrameLayout {
-        size: slots.len() as u32 * SLOT,
+        size: at,
         vars,
         slots,
     }

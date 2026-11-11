@@ -81,9 +81,12 @@ impl FnBuilder {
             UnOp::Eqz | UnOp::Wrap | UnOp::F64ToF32Bits => ValTy::I32,
             UnOp::F64ToF32 => ValTy::F32,
             UnOp::ExtendU | UnOp::ExtendS | UnOp::F64ToI64 | UnOp::F64Bits => ValTy::I64,
-            UnOp::FNeg | UnOp::FFloor | UnOp::FCeil | UnOp::I64ToF64 | UnOp::F32BitsToF64 => {
-                ValTy::F64
-            }
+            UnOp::FNeg
+            | UnOp::FFloor
+            | UnOp::FCeil
+            | UnOp::FSqrt
+            | UnOp::I64ToF64
+            | UnOp::F32BitsToF64 => ValTy::F64,
         };
         self.set(out, Expr::Un(op, ty, a))
     }

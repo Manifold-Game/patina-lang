@@ -8,11 +8,13 @@ use patina_syntax::ast::{self, Else, ElseExpr, ExprKind as AK, Stmt as AS};
 use patina_syntax::{SyntaxKind, SyntaxToken, TextRange};
 
 use crate::diag::Diagnostic;
-use crate::items::{Assets, ComponentSig, Const, HandlerParam, ItemCx, asset, closest, literal};
+use crate::items::{
+    Assets, ComponentSig, Const, HandlerParam, Holder, ItemCx, asset, closest, literal,
+};
 use crate::prelude::{HostPrelude, MemberKind};
 use crate::thir::{
     AmountOp, Arm, BinOp, BodyKind, Expr, ExprKind, InterpPart, Local, LocalId, Pat, Place,
-    RaceArm, RoundMode, Stmt, Trigger, TypedBody, UnOp, Wait, WaitKind,
+    RaceArm, RoundMode, Stmt, Trigger, TypedBody, UnOp, VecOp, Wait, WaitKind,
 };
 use crate::ty::{Names, Ty};
 
@@ -48,6 +50,9 @@ impl Names for CheckCx<'_> {
             .get(id as usize)
             .cloned()
             .unwrap_or_else(|| "?".into())
+    }
+    fn trait_name(&self, id: u16) -> String {
+        self.prelude.trait_name(id)
     }
 }
 
@@ -87,6 +92,7 @@ pub fn check_body(cx: CheckCx<'_>, component: usize, body: BodySyntax<'_>) -> Ch
         predicted: false,
         in_server: false,
         let_bound: Vec::new(),
+        stmt_node: TextRange::default(),
     };
     let (params_sig, block, keyword, syntax_range, qualified, event): (
         &[HandlerParam],
@@ -264,6 +270,8 @@ struct Cx<'a> {
     let_bound: Vec<LocalId>,
     /// Inside `server { }`.
     in_server: bool,
+    /// The statement being checked, its line end and `;` included.
+    stmt_node: TextRange,
 }
 
 /// An expression's source text, as written.
@@ -328,6 +336,7 @@ impl Cx<'_> {
 
     fn stmt(&mut self, s: AS<'_>) -> Option<Stmt> {
         let range = statement_range(s.syntax());
+        self.stmt_node = s.syntax().range;
         match s {
             AS::Let(l) => {
                 let name = l.name()?;
@@ -1007,6 +1016,23 @@ impl Cx<'_> {
                 self.unknown_name(t);
                 None
             }
+            // Client code changes only looks: another component's var is game
+            // state (designed: examples/scripts/08-grapple/mistakes/q3) [P6].
+            AK::Field {
+                base: Some(base),
+                name: Some(field),
+            } if self.component.client.is_some()
+                && matches!(base.kind(), AK::Name(t) if self.component.need(&t.text).is_some()) =>
+            {
+                self.diags.push(
+                    Diagnostic::error("P0850", field.range, "Client code can only change how things look.")
+                        .help(format!(
+                            "`{}` is game state: only the server (or predicted code) changes it. To ask the server for something, send a `request` (A7).",
+                            field.text
+                        )),
+                );
+                None
+            }
             _ => {
                 self.diags.push(Diagnostic::error(
                     "P0310",
@@ -1225,9 +1251,15 @@ impl Cx<'_> {
                     "-" => {
                         let x = self.expr(
                             operand,
-                            expected.filter(|t| t.is_floating()).or(Some(Ty::Int)),
+                            expected
+                                .filter(|t| t.is_floating() || self.is_vec(*t))
+                                .or(Some(Ty::Int)),
                         );
-                        let ty = if x.ty.is_floating() { x.ty } else { Ty::Int };
+                        let ty = if x.ty.is_floating() || self.is_vec(x.ty) {
+                            x.ty
+                        } else {
+                            Ty::Int
+                        };
                         self.expect(&x, ty, "`-`'s value");
                         Expr {
                             kind: ExprKind::Unary(UnOp::Neg, Box::new(x)),
@@ -1273,10 +1305,17 @@ impl Cx<'_> {
                 {
                     return self.enum_case(id, n, range);
                 }
+                // `MotionEnd.arrived` of an enum whose cases carry values.
+                if let AK::Name(t) = b.kind()
+                    && self.lookup(&t.text).is_none()
+                    && let Some(ty @ Ty::Payload(_)) = self.cx.prelude.ty(&t.text)
+                {
+                    return self.case_value(ty, n, None, range);
+                }
                 let receiver = self.expr(b, None);
                 self.member(receiver, n, None, range)
             }
-            AK::Call { callee, args } => self.call(callee, &args, range),
+            AK::Call { callee, args } => self.call(callee, &args, range, expected),
             AK::Try(inner) => {
                 let Some(inner) = inner else {
                     return error_expr(range);
@@ -1421,6 +1460,7 @@ impl Cx<'_> {
                 };
                 match expected.map(|t| t.inner().unwrap_or(t)) {
                     Some(Ty::Enum(id)) => self.enum_case(id, n, range),
+                    Some(ty @ Ty::Payload(_)) => self.case_value(ty, n, None, range),
                     _ => {
                         self.diags.push(
                             Diagnostic::error(
@@ -1779,6 +1819,39 @@ impl Cx<'_> {
                 }
             };
         }
+        // A struct's function reads its fields by their bare names [A4].
+        if let Some(Ty::Struct(s)) = self.self_struct()
+            && let Some((index, ty)) = s.field(&t.text)
+            && let Some(me) = self.lookup("self")
+        {
+            return Expr {
+                kind: ExprKind::Field {
+                    base: Box::new(Expr {
+                        kind: ExprKind::Local(me),
+                        ty: Ty::Struct(s),
+                        range,
+                    }),
+                    index,
+                },
+                ty,
+                range,
+            };
+        }
+        if (t.text == "entity" || t.text == "holder") && !self.component.is_component() {
+            self.diags.push(
+                Diagnostic::error(
+                    "P0441",
+                    t.range,
+                    format!(
+                        "`{}` computes only, so it has no `{}`",
+                        self.holder_name(),
+                        t.text
+                    ),
+                )
+                .help("pass what it needs as a parameter"),
+            );
+            return error_expr(range);
+        }
         // `holder` is whoever carries the component: for a component on a body,
         // that body; for one on an item (O6), the player holding it [decided under
         // the owner's delegation, 2026-11-11].
@@ -1798,6 +1871,9 @@ impl Cx<'_> {
         }
         // A value the host names on its own: `world`, `Side`.
         if let Some(g) = self.cx.prelude.global(&t.text).cloned() {
+            if self.computes_only(&g, t.range) {
+                return error_expr(range);
+            }
             let missing = self.missing(&g, t.range);
             return Expr {
                 kind: ExprKind::HostCall {
@@ -1860,6 +1936,98 @@ impl Cx<'_> {
         // A needed component's function: `hinge.toggle()`.
         if let Ty::Component(ci) = receiver.ty {
             return self.component_call(ci, n, call, range);
+        }
+        // A struct's field or function [A4].
+        if let Ty::Struct(s) = receiver.ty {
+            if call.is_none()
+                && let Some((index, ty)) = s.field(&n.text)
+            {
+                return Expr {
+                    kind: ExprKind::Field {
+                        base: Box::new(receiver),
+                        index,
+                    },
+                    ty,
+                    range,
+                };
+            }
+            if let Some(ci) = self.holder_of(Holder::Struct(receiver.ty), &n.text) {
+                return self.holder_call(ci, receiver, n, call, range);
+            }
+            let mut known: Vec<&str> = s.fields.iter().map(|(f, _)| f.as_str()).collect();
+            if let Some(ci) = self.holder_index(Holder::Struct(receiver.ty)) {
+                known.extend(self.cx.components[ci].fns.iter().map(|f| f.name.as_str()));
+            }
+            let mut d = Diagnostic::error(
+                "P0205",
+                n.range,
+                format!("`{}` has no field or function `{}`", s.name, n.text),
+            );
+            if let Some(c) = closest(&n.text, known.into_iter()) {
+                d = d.help(format!("did you mean `{c}`?")).fix(
+                    format!("change it to `{c}`"),
+                    n.range,
+                    c.to_string(),
+                );
+            }
+            self.diags.push(d);
+            for a in call.unwrap_or_default() {
+                if let Some(v) = a.value() {
+                    self.expr(v, None);
+                }
+            }
+            return error_expr(range);
+        }
+        // A place's coordinates, length and direction.
+        if self.is_vec(receiver.ty) && call.is_none() {
+            let dist = Ty::Distance;
+            let (kind, ty) = match n.text.as_str() {
+                "x" | "y" | "z" => {
+                    let index = match n.text.as_str() {
+                        "x" => 0,
+                        "y" => 1,
+                        _ => 2,
+                    };
+                    (
+                        ExprKind::Field {
+                            base: Box::new(receiver),
+                            index,
+                        },
+                        dist,
+                    )
+                }
+                "length" => (ExprKind::VecOp(VecOp::Length, Box::new(receiver)), dist),
+                "normal" => {
+                    let ty = receiver.ty;
+                    (ExprKind::VecOp(VecOp::Normal, Box::new(receiver)), ty)
+                }
+                _ => {
+                    let mut d = Diagnostic::error(
+                        "P0205",
+                        n.range,
+                        format!("a Vec3 has no field `{}`", n.text),
+                    );
+                    if let Some(c) =
+                        closest(&n.text, ["x", "y", "z", "length", "normal"].into_iter())
+                    {
+                        d = d.help(format!("did you mean `{c}`?")).fix(
+                            format!("change it to `{c}`"),
+                            n.range,
+                            c.to_string(),
+                        );
+                    }
+                    self.diags.push(d);
+                    return error_expr(range);
+                }
+            };
+            return Expr { kind, ty, range };
+        }
+        // A function an `extend` added to the receiver's type.
+        if call.is_some()
+            && self.cx.prelude.member(receiver.ty, &n.text).is_none()
+            && let Some(ci) = self.holder_of(Holder::Extend(receiver.ty), &n.text)
+        {
+            return self.holder_call(ci, receiver, n, call, range);
         }
         // A component on another entity: `player.CoinPurse.earn(1)`.
         if let Ty::Remote(ci) = receiver.ty {
@@ -1934,6 +2102,14 @@ impl Cx<'_> {
             }
             return error_expr(range);
         };
+        if self.computes_only(&member, n.range) {
+            for a in call.unwrap_or_default() {
+                if let Some(v) = a.value() {
+                    self.expr(v, None);
+                }
+            }
+            return error_expr(range);
+        }
         match (member.kind, call) {
             (MemberKind::Let, Some(_)) => {
                 self.diags.push(Diagnostic::error(
@@ -1988,6 +2164,267 @@ impl Cx<'_> {
                     range,
                 }
             }
+        }
+    }
+
+    /// The struct whose function this is, if it is one.
+    fn self_struct(&self) -> Option<Ty> {
+        match self.component.holder {
+            Holder::Struct(t) => Some(t),
+            _ => None,
+        }
+    }
+
+    /// The type or component the body belongs to, for messages: `Pull.step`.
+    fn holder_name(&self) -> String {
+        self.component.name.clone()
+    }
+
+    fn is_vec(&self, ty: Ty) -> bool {
+        matches!(ty, Ty::Host(h) if h.repr == crate::ty::Repr::Point)
+    }
+
+    /// The index of the holder of a struct's or extended type's functions.
+    fn holder_index(&self, holder: Holder) -> Option<usize> {
+        self.cx.components.iter().position(|c| c.holder == holder)
+    }
+
+    /// The holder of `holder`'s function `name`, if it has one.
+    fn holder_of(&self, holder: Holder, name: &str) -> Option<usize> {
+        self.cx
+            .components
+            .iter()
+            .position(|c| c.holder == holder && c.func(name).is_some())
+    }
+
+    /// A struct's code computes only: anything from the host other than its
+    /// values is an error there [A4, P4].
+    fn computes_only(&mut self, member: &crate::prelude::HostMember, at: TextRange) -> bool {
+        if !matches!(self.component.holder, Holder::Struct(_)) {
+            return false;
+        }
+        self.diags.push(
+            Diagnostic::error(
+                "P0440",
+                at,
+                format!(
+                    "`{}` reads the world, and a struct's function computes only from its values",
+                    member.name
+                ),
+            )
+            .help("pass what it needs as a parameter, or do this in a component"),
+        );
+        true
+    }
+
+    /// `value.f(…)` for function `f` of holder `ci` (a struct's or an extended
+    /// type's): the value is the call's first argument, `self` [A4].
+    fn holder_call(
+        &mut self,
+        ci: usize,
+        receiver: Expr,
+        n: &SyntaxToken,
+        call: Option<&[ast::Arg<'_>]>,
+        range: TextRange,
+    ) -> Expr {
+        let Some(args) = call else {
+            self.diags.push(Diagnostic::error(
+                "P0212",
+                n.range,
+                format!("`{}` is a function: call it with `( )`", n.text),
+            ));
+            return error_expr(range);
+        };
+        let comp = &self.cx.components[ci];
+        let Some((fi, f)) = comp.func(&n.text) else {
+            return error_expr(range);
+        };
+        if !f.public && ci != self.comp_index as usize && !comp.file.is_empty() {
+            // Within a mod, a struct's functions are its own and its users' alike.
+        }
+        let names: Vec<(String, Ty)> = f
+            .params
+            .iter()
+            .skip(1)
+            .map(|p| (p.name.clone(), p.ty))
+            .collect();
+        let (qualified, ret, fname, fails) = (f.qualified.clone(), f.ret, f.name.clone(), f.fails);
+        let handling = std::mem::take(&mut self.handling);
+        let mut checked = vec![receiver];
+        checked.extend(self.args(&fname, &names, args, range));
+        let e = Expr {
+            kind: ExprKind::Call {
+                component: ci as u16,
+                func: fi,
+                qualified,
+                args: checked,
+                fails,
+                waits: None,
+            },
+            ty: ret,
+            range,
+        };
+        if !handling {
+            self.unhandled(&e, &fname);
+        }
+        self.handling = handling;
+        e
+    }
+
+    /// `Pull(toward: hit.point, speed: speed)`: a struct from its fields, each
+    /// labelled; a value whose name is the field's is written once (`Pull(toward,
+    /// speed)`), and a field with a default may be left out [A4].
+    fn struct_lit(
+        &mut self,
+        sig: crate::prelude::StructSig,
+        name: &SyntaxToken,
+        args: &[ast::Arg<'_>],
+        range: TextRange,
+    ) -> Expr {
+        let shape = sig.shape();
+        let mut given: Vec<Option<Expr>> = vec![None; shape.fields.len()];
+        for a in args {
+            let (label, value) = (a.label(), a.value());
+            let field = match (label, value.map(|v| v.kind())) {
+                (Some(l), _) => Some((l.text.clone(), l.range)),
+                (None, Some(AK::Name(t))) => Some((t.text.clone(), t.range)),
+                _ => None,
+            };
+            let Some((fname, frange)) = field else {
+                self.diags.push(
+                    Diagnostic::error(
+                        "P0430",
+                        a.range(),
+                        format!("each value of a `{}` says which field it is", sig.name),
+                    )
+                    .help(format!(
+                        "write `field: value`; the fields are {}",
+                        shape
+                            .fields
+                            .iter()
+                            .map(|(f, _)| format!("`{f}`"))
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    )),
+                );
+                if let Some(v) = value {
+                    self.expr(v, None);
+                }
+                continue;
+            };
+            let Some((i, want)) = shape.field(&fname) else {
+                let mut d = Diagnostic::error(
+                    "P0431",
+                    frange,
+                    format!("`{}` has no field `{fname}`", sig.name),
+                );
+                if let Some(c) = closest(&fname, shape.fields.iter().map(|(f, _)| f.as_str())) {
+                    d = d.help(format!("did you mean `{c}`?"));
+                }
+                self.diags.push(d);
+                if let Some(v) = value {
+                    self.expr(v, None);
+                }
+                continue;
+            };
+            if given[i].is_some() {
+                self.diags.push(Diagnostic::error(
+                    "P0432",
+                    frange,
+                    format!("`{fname}` is given twice"),
+                ));
+                continue;
+            }
+            let Some(v) = value else {
+                given[i] = Some(error_expr(a.range()));
+                continue;
+            };
+            let e = self.expr(v, Some(want));
+            let e = body_of(e, want);
+            self.expect(&e, want, &format!("`{}`'s `{fname}`", sig.name));
+            given[i] = Some(e);
+        }
+        let mut fields = Vec::new();
+        for (i, slot) in given.into_iter().enumerate() {
+            match slot {
+                Some(e) => fields.push(e),
+                None => match sig.defaults.get(i).cloned().flatten() {
+                    Some(d) => fields.push(const_expr(&d, shape.fields[i].1, range)),
+                    None => {
+                        self.diags.push(Diagnostic::error(
+                            "P0433",
+                            name.range,
+                            format!("this `{}` needs its `{}`", sig.name, shape.fields[i].0),
+                        ));
+                        fields.push(error_expr(range));
+                    }
+                },
+            }
+        }
+        Expr {
+            kind: ExprKind::StructLit(fields),
+            ty: sig.ty,
+            range,
+        }
+    }
+
+    /// `.keep(velocity)`: a case of an enum whose cases carry values, with its
+    /// values, the first bare and the rest labelled [A3].
+    fn case_value(
+        &mut self,
+        ty: Ty,
+        n: &SyntaxToken,
+        args: Option<&[ast::Arg<'_>]>,
+        range: TextRange,
+    ) -> Expr {
+        let Ty::Payload(p) = ty else {
+            return error_expr(range);
+        };
+        let Some(case) = p.case(&n.text) else {
+            let mut d = Diagnostic::error(
+                "P0207",
+                n.range,
+                format!("`{}` has no case `{}`", p.name, n.text),
+            );
+            if let Some(c) = closest(&n.text, p.cases.iter().map(|(c, _)| c.as_str())) {
+                d = d.help(format!("did you mean `{c}`?")).fix(
+                    format!("change it to `{c}`"),
+                    n.range,
+                    c.to_string(),
+                );
+            }
+            self.diags.push(d);
+            return error_expr(range);
+        };
+        let fields = p.cases[case].1.clone();
+        let args = match args {
+            Some(a) => self.args(&n.text, &fields, a, range),
+            None if fields.is_empty() => Vec::new(),
+            None => {
+                self.diags.push(Diagnostic::error(
+                    "P0434",
+                    n.range,
+                    format!(
+                        "`.{}` carries {}: write `.{}(…)`",
+                        n.text,
+                        fields
+                            .iter()
+                            .map(|(f, _)| format!("`{f}`"))
+                            .collect::<Vec<_>>()
+                            .join(", "),
+                        n.text
+                    ),
+                ));
+                return error_expr(range);
+            }
+        };
+        Expr {
+            kind: ExprKind::CaseValue {
+                case: case as u16,
+                args,
+            },
+            ty,
+            range,
         }
     }
 
@@ -2306,6 +2743,18 @@ impl Cx<'_> {
         range: TextRange,
     ) -> Expr {
         let comp = &self.cx.components[ci as usize];
+        // Client code reads the synced vars of what it needs [P6].
+        if call.is_none()
+            && self.component.client.is_some()
+            && let Some((var, v)) = comp.var(&n.text)
+            && v.audience != crate::items::Audience::Server
+        {
+            return Expr {
+                kind: ExprKind::NeedVar { component: ci, var },
+                ty: v.ty,
+                range,
+            };
+        }
         let Some(args) = call else {
             self.diags.push(Diagnostic::error(
                 "P0213",
@@ -2466,6 +2915,43 @@ impl Cx<'_> {
                 checked.push(error_expr(arg.range()));
                 continue;
             };
+            // A trait: any struct offering it, as itself (the call is made for its
+            // type) [X3].
+            if let Ty::Trait(t) = want {
+                let e = self.expr(v, None);
+                if !e.ty.is_error() && !self.cx.prelude.offers(e.ty, t) {
+                    let tn = self.cx.prelude.trait_name(t);
+                    let what = self.a(e.ty);
+                    self.diags.push(
+                        Diagnostic::error(
+                            "P0423",
+                            e.range,
+                            format!(
+                                "`{fname}`'s `{pname}` is a `{tn}`, but {what} doesn't offer it"
+                            ),
+                        )
+                        .help(format!(
+                            "pass a struct that offers `{tn}`: `struct Name: {tn} {{ … }}`"
+                        )),
+                    );
+                    checked.push(error_expr(e.range));
+                    continue;
+                }
+                let range = e.range;
+                let name = match e.ty {
+                    Ty::Struct(s) => crate::predict::snake(&s.name),
+                    _ => String::new(),
+                };
+                checked.push(Expr {
+                    kind: ExprKind::ToTrait {
+                        value: Box::new(e),
+                        name,
+                    },
+                    ty: want,
+                    range,
+                });
+                continue;
+            }
             // An enum argument whose case doesn't exist: say what it takes.
             if let (Ty::Enum(en), AK::DotCase(Some(case))) = (want, v.kind())
                 && !self.cx.prelude.enums[en as usize]
@@ -2537,6 +3023,7 @@ impl Cx<'_> {
         callee: Option<ast::Expr<'_>>,
         args: &[ast::Arg<'_>],
         range: TextRange,
+        expected: Option<Ty>,
     ) -> Expr {
         let Some(callee) = callee else {
             return error_expr(range);
@@ -2589,6 +3076,19 @@ impl Cx<'_> {
                     ty: Ty::Amount(am),
                     range,
                 }
+            }
+            // `Step.keep(velocity)`.
+            AK::Field {
+                base: Some(base),
+                name: Some(n),
+            } if matches!(base.kind(), AK::Name(t) if self.lookup(&t.text).is_none()
+                && matches!(self.cx.prelude.ty(&t.text), Some(Ty::Payload(_)))) =>
+            {
+                let AK::Name(t) = base.kind() else {
+                    unreachable!()
+                };
+                let ty = self.cx.prelude.ty(&t.text).unwrap_or(Ty::Error);
+                self.case_value(ty, n, Some(args), range)
             }
             AK::Field {
                 base: Some(base),
@@ -2650,6 +3150,56 @@ impl Cx<'_> {
                     && self.component.func(&t.text).is_none() =>
             {
                 self.to_int(t, args, range)
+            }
+            // `Pull(toward: …, speed: …)`: a struct [A4].
+            AK::Name(t)
+                if self.lookup(&t.text).is_none()
+                    && self.component.func(&t.text).is_none()
+                    && self.cx.prelude.strukt(&t.text).is_some() =>
+            {
+                let sig = self.cx.prelude.strukt(&t.text).cloned().expect("a struct");
+                self.struct_lit(sig, t, args, range)
+            }
+            // `.keep(velocity)`: a case with values, of the enum the context wants.
+            AK::DotCase(Some(n)) => match expected.map(|t| t.inner().unwrap_or(t)) {
+                Some(ty @ Ty::Payload(_)) => self.case_value(ty, n, Some(args), range),
+                _ => {
+                    self.diags.push(
+                        Diagnostic::error(
+                            "P0209",
+                            n.range,
+                            format!("`.{}` doesn't say which enum it comes from", n.text),
+                        )
+                        .help("write the enum's name before it, or use it where the type is known"),
+                    );
+                    for a in args {
+                        if let Some(v) = a.value() {
+                            self.expr(v, None);
+                        }
+                    }
+                    error_expr(range)
+                }
+            },
+            AK::Name(t) if !self.component.is_component() => {
+                // A struct's or extended type's own function, else (for an extended
+                // type) one of the type's: `start(…)` in `extend Motions`.
+                let me = self.lookup("self");
+                let me_ty = self.component.holder.self_ty().unwrap_or(Ty::Error);
+                let receiver = Expr {
+                    kind: me.map_or(ExprKind::Error, ExprKind::Local),
+                    ty: if me.is_some() { me_ty } else { Ty::Error },
+                    range: t.range,
+                };
+                if self.component.func(&t.text).is_some() {
+                    return self.holder_call(
+                        self.comp_index as usize,
+                        receiver,
+                        t,
+                        Some(args),
+                        range,
+                    );
+                }
+                self.member(receiver, t, Some(args), range)
             }
             AK::Name(t) => {
                 // The component's own function, else a function of its entity
@@ -2907,12 +3457,65 @@ impl Cx<'_> {
         // Arithmetic and ordering: ints with ints, floats and quantities with their own
         // kind (a quantity scales by a plain float).
         let mut a = self.expr(lhs, None);
-        let want_b = if a.ty.is_floating() {
+        let want_b = if self.is_vec(a.ty) {
+            if matches!(op, BinOp::Add | BinOp::Sub) {
+                Some(a.ty)
+            } else {
+                None
+            }
+        } else if a.ty.is_floating() {
             Some(a.ty)
         } else {
             Some(Ty::Int)
         };
-        let mut b = self.expr(rhs, if op == BinOp::Mul { None } else { want_b });
+        let mixed = matches!(op, BinOp::Mul | BinOp::FDiv)
+            && (a.ty == Ty::Speed || a.ty == Ty::Distance || a.ty == Ty::Time);
+        let mut b = self.expr(
+            rhs,
+            if op == BinOp::Mul || mixed {
+                None
+            } else {
+                want_b
+            },
+        );
+        // Places: added and taken away, scaled by a number or a quantity [P4].
+        if self.is_vec(a.ty) || self.is_vec(b.ty) {
+            let vec = if self.is_vec(a.ty) { a.ty } else { b.ty };
+            if b.ty == Ty::Int {
+                self.coerce_zero(&mut b, Ty::Float);
+            }
+            if a.ty == Ty::Int {
+                self.coerce_zero(&mut a, Ty::Float);
+            }
+            let scalar = |t: Ty| t.is_floating();
+            let ty = match op {
+                BinOp::Add | BinOp::Sub if a.ty == b.ty => Some(vec),
+                BinOp::Mul if self.is_vec(a.ty) && scalar(b.ty) => Some(vec),
+                BinOp::Mul if scalar(a.ty) && self.is_vec(b.ty) => Some(vec),
+                BinOp::FDiv if self.is_vec(a.ty) && scalar(b.ty) => Some(vec),
+                _ => None,
+            };
+            if a.ty.is_error() || b.ty.is_error() {
+                return error_expr(range);
+            }
+            let Some(ty) = ty else {
+                let (x, y) = (self.a(a.ty), self.a(b.ty));
+                self.diags.push(
+                    Diagnostic::error(
+                        "P0311",
+                        b.range,
+                        format!("`{}` doesn't work on {x} and {y}", op.symbol()),
+                    )
+                    .label(op_range, "the operator"),
+                );
+                return error_expr(range);
+            };
+            return Expr {
+                kind: ExprKind::Binary(op, Box::new(a), Box::new(b)),
+                ty,
+                range,
+            };
+        }
         if a.ty.is_error() || b.ty.is_error() {
             let ty = match op {
                 BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => Ty::Bool,
@@ -2951,6 +3554,13 @@ impl Cx<'_> {
             (x, Ty::Float, BinOp::Mul | BinOp::FDiv) if x.is_floating() => Some(x),
             (Ty::Float, y, BinOp::Mul) if y.is_floating() => Some(y),
             (x, y, BinOp::FDiv) if x == y && x.is_quantity() => Some(Ty::Float),
+            // A rate: a speed for a time is a distance, a distance over a time a
+            // speed [D10].
+            (Ty::Speed, Ty::Time, BinOp::Mul) | (Ty::Time, Ty::Speed, BinOp::Mul) => {
+                Some(Ty::Distance)
+            }
+            (Ty::Distance, Ty::Time, BinOp::FDiv) => Some(Ty::Speed),
+            (Ty::Distance, Ty::Speed, BinOp::FDiv) => Some(Ty::Time),
             _ => None,
         };
         let Some(ty) = result else {
@@ -2989,13 +3599,12 @@ impl Cx<'_> {
                     .help("a `defer` cleans up at once, however its block ends"),
             );
         } else if self.predicted {
+            // Designed (examples/scripts/08-grapple/mistakes/q2): the fix takes
+            // the wait's statement out.
             self.diags.push(
-                Diagnostic::error(
-                    "P0838",
-                    at,
-                    "a predicted handler can't wait: it runs at once, on both machines",
-                )
-                .help("start a function that waits, inside `server { }`"),
+                Diagnostic::error("P0838", at, "`predicted` code can't `wait`.")
+                    .help("If the server disagrees, the player's machine must undo it at once. For something over time, use an engine motion or a timer.")
+                    .fix("Remove the wait", self.stmt_node, String::new()),
             );
         } else if self.kind == BodyKind::Handler {
             self.diags.push(
@@ -3477,6 +4086,10 @@ fn const_expr(c: &Const, ty: Ty, range: TextRange) -> Expr {
         Const::Float(b) => ExprKind::Float(*b),
         Const::Asset(s) => ExprKind::Asset(s.clone()),
         Const::Enum(e, i) => ExprKind::EnumCase(*e, *i),
+        Const::Case(i) => ExprKind::CaseValue {
+            case: *i,
+            args: Vec::new(),
+        },
         Const::Part(_) | Const::None => ExprKind::None,
     };
     Expr { kind, ty, range }

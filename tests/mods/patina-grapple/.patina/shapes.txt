@@ -1,0 +1,7 @@
+cooldown 1 
+cooldown--settings 1 length:time
+grapple 1 
+grapple--public 1 anchor:Vec3?
+grapple--settings 1 range:distance,speed:speed
+spotter 1 
+spotter--public 1 spotted:int,last_distance:distance

@@ -114,6 +114,21 @@ pub enum Lowering {
         func: (String, String),
         tick_rate: (String, String),
     },
+    /// `entity.motion.start(m, until:)`: the motion's kind and bytes, ended as
+    /// `until` says (`motion.start`, or `start-until-released`) [P4].
+    StartMotion {
+        start: (String, String),
+        released: (String, String),
+        tick_rate: (String, String),
+    },
+    /// `entity.motion.stop()`.
+    StopMotion {
+        func: (String, String),
+    },
+    /// `make_noise(loudness:)`: a hearing stimulus at the entity.
+    MakeNoise {
+        func: (String, String),
+    },
     /// This host has nothing for it: the call fails the run.
     Missing,
 }
@@ -157,6 +172,8 @@ pub struct Resolved {
     /// The prelude's `press` and `release` events [P1].
     pub press_event: Option<BindingId>,
     pub release_event: Option<BindingId>,
+    /// The prelude's `entity.motion.ended` event [P4].
+    pub motion_ended_event: Option<BindingId>,
     /// What predicted code may do with each binding, from the host description's
     /// `predicted` column (and, for what the backend makes in the guest, from what
     /// it calls) [P3].
@@ -257,6 +274,7 @@ pub fn resolve(bundle: &HostBundle, prelude: &HostPrelude) -> Result<Resolved, S
                 | "guest:hit.entity"
                 | "guest:hit.distance"
                 | "guest:model"
+                | "guest:motion"
                 | "guest:part",
             ) => Predicted::Read,
             Some("guest:players.count") => Predicted::Read,
@@ -305,12 +323,24 @@ pub fn resolve(bundle: &HostBundle, prelude: &HostPrelude) -> Result<Resolved, S
                 local: any_fn("Client", "play_sound")?,
                 emit: member_fn("Entity", "play_sound")?,
             },
-            Some("Reaction.cooldown_ready") => Lowering::CooldownReady {
-                func: any_fn("Reaction", "cooldown_ready")?,
+            Some("Reaction.cooldown_ready_of") => Lowering::CooldownReady {
+                func: any_fn("Reaction", "cooldown_ready_of")?,
             },
-            Some("Reaction.start_cooldown") => Lowering::StartCooldown {
-                func: any_fn("Reaction", "start_cooldown")?,
+            Some("Reaction.start_cooldown_of") => Lowering::StartCooldown {
+                func: any_fn("Reaction", "start_cooldown_of")?,
                 tick_rate: split_function("manifold:world/world-time#tick-rate", &version)?,
+            },
+            Some("guest:motion") => Lowering::Model,
+            Some("Entity.start_motion") => Lowering::StartMotion {
+                start: member_fn("Entity", "start_motion")?,
+                released: member_fn("Entity", "start_motion_until_released")?,
+                tick_rate: split_function("manifold:world/world-time#tick-rate", &version)?,
+            },
+            Some("Entity.stop_motion") => Lowering::StopMotion {
+                func: member_fn("Entity", "stop_motion")?,
+            },
+            Some("Entity.make_noise") => Lowering::MakeNoise {
+                func: member_fn("Entity", "make_noise")?,
             },
             Some("guest:zone.only_team") => Lowering::ZoneOnlyTeam,
             Some("Player.tell") => {
@@ -442,6 +472,11 @@ pub fn resolve(bundle: &HostBundle, prelude: &HostPrelude) -> Result<Resolved, S
             .events
             .iter()
             .find(|e| e.target.as_deref() == Some("guest:release"))
+            .map(|e| e.id),
+        motion_ended_event: prelude
+            .events
+            .iter()
+            .find(|e| e.target.as_deref() == Some("guest:motion.ended"))
             .map(|e| e.id),
         predicted,
         interacted_bit: interacted.bit,

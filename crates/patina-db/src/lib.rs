@@ -162,6 +162,31 @@ fn starter(
     }
 }
 
+/// The mod's structs, enums with values and traits, as a hashable shape: what a
+/// file's items and a body's check read of them.
+fn type_shape(prelude: &HostPrelude) -> u64 {
+    let structs: Vec<_> = prelude
+        .structs
+        .iter()
+        .map(|s| (&s.name, s.ty, &s.defaults, &s.traits, s.public))
+        .collect();
+    let traits: Vec<_> = prelude
+        .traits
+        .iter()
+        .map(|t| {
+            (
+                &t.name,
+                t.fns
+                    .iter()
+                    .map(|f| (&f.name, &f.params, f.ret, f.has_default))
+                    .collect::<Vec<_>>(),
+                &t.events,
+            )
+        })
+        .collect();
+    hash(&(structs, traits, &prelude.payloads))
+}
+
 /// How much a build recomputed: what the early cutoff saved.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Stats {
@@ -294,7 +319,8 @@ impl Db {
     ) -> Arc<FileItems> {
         let enums: Vec<(&String, &Vec<String>)> =
             prelude.enums.iter().map(|e| (&e.name, &e.cases)).collect();
-        let key = hash(&(path, text, amounts, enums));
+        let types = type_shape(prelude);
+        let key = hash(&(path, text, amounts, enums, types));
         if let Some(i) = self.items.get(&key) {
             return Arc::clone(i);
         }
@@ -324,16 +350,23 @@ impl Db {
         let mut amounts: Vec<String> = Vec::new();
         let mut parses = Vec::new();
         let mut amount_ranges: Vec<(String, patina_syntax::TextRange, String)> = Vec::new();
-        // The mod's enums join the prelude's: every file sees them.
+        // The mod's enums, structs and traits join the prelude's: every file sees
+        // them.
         let mut prelude = self.prelude.clone();
         for path in &paths {
             let text = self.files[path].clone();
             let parse = self.parse(&text, &mut stats);
             amounts.extend(patina_sema::items::amounts_of(&parse.tree));
-            prelude
-                .enums
-                .extend(patina_sema::items::enums_of(&parse.tree));
             parses.push((path, text, parse));
+        }
+        {
+            let trees: Vec<(&str, &patina_syntax::SyntaxNode)> = parses
+                .iter()
+                .map(|(p, _, parse)| (p.as_str(), &parse.tree))
+                .collect();
+            for (file, d) in patina_sema::prelude::declare_types(&mut prelude, &trees) {
+                diagnostics.push(d.in_file(&file));
+            }
         }
         for (path, text, parse) in parses {
             for e in &parse.errors {
@@ -363,6 +396,10 @@ impl Db {
             parsed.push((path.clone(), text, parse));
         }
 
+        // Each struct has what its traits promise [X3].
+        for (file, d) in patina_sema::items::check_traits(&prelude, &components) {
+            diagnostics.push(d.in_file(&file));
+        }
         // Bodies: checked per handler and function, reused when neither the body nor
         // the mod's signatures changed.
         // Which functions wait: theirs and their callers' [M3].
@@ -431,6 +468,7 @@ impl Db {
             components.iter().map(signature_shape).collect::<Vec<_>>(),
             &amounts,
             enum_shape,
+            type_shape(&prelude),
         ));
         let mut bodies: Vec<(usize, BodyRef, TypedBody, String)> = Vec::new();
         for (ci, comp) in components.iter().enumerate() {
@@ -440,13 +478,24 @@ impl Db {
             let Some(sf) = ast::SourceFile::cast(&parse.tree) else {
                 continue;
             };
-            let Some(syntax) = sf
-                .components()
-                .find(|c| c.name().is_some_and(|n| n.text == comp.name))
-            else {
-                continue;
+            let named =
+                |n: Option<&patina_syntax::SyntaxToken>| n.is_some_and(|n| n.text == comp.name);
+            let members: Vec<_> = match comp.holder {
+                patina_sema::Holder::Component => match sf.components().find(|c| named(c.name())) {
+                    Some(c) => c.members().collect(),
+                    None => continue,
+                },
+                patina_sema::Holder::Struct(_) => match sf.structs().find(|s| named(s.name())) {
+                    Some(s) => s.members().collect(),
+                    None => continue,
+                },
+                patina_sema::Holder::Extend(_) => {
+                    match sf.extends().find(|e| named(e.path().last().copied())) {
+                        Some(e) => e.members().collect(),
+                        None => continue,
+                    }
+                }
             };
-            let members: Vec<_> = syntax.members().collect();
             let mut todo = Vec::new();
             for (hi, h) in comp.handlers.iter().enumerate() {
                 // A handler whose code waits: its body is checked as the function it
@@ -600,6 +649,22 @@ impl Db {
             diagnostics.extend(screens::check(path, text, mod_id, &components));
         }
 
+        // Client code checks, but is not built yet [P6].
+        if !diagnostics.iter().any(Diagnostic::is_error) {
+            for c in components.iter().filter(|c| c.client.is_some()) {
+                diagnostics.push(
+                    Diagnostic::error(
+                        "P0851",
+                        c.name_range,
+                        format!(
+                            "`{}` is client code, which this compiler checks but does not build yet",
+                            c.name
+                        ),
+                    )
+                    .in_file(&c.file),
+                );
+            }
+        }
         if diagnostics.iter().any(Diagnostic::is_error) {
             return Build {
                 diagnostics,

@@ -25,6 +25,7 @@ manifold-server-state = { path = "../../engine/crates/manifold-server-state" }
 manifold-gameplay = { path = "../../engine/crates/manifold-gameplay" }
 manifold-ai = { path = "../../engine/crates/manifold-ai" }
 manifold-player = { path = "../../engine/crates/manifold-player" }
+manifold-client-state = { path = "../../engine/crates/manifold-client-state" }
 manifold-anim = { path = "../../engine/crates/manifold-anim" }
 glam = { version = "0.29", default-features = false, features = ["serde"] }
 manifold-wasm-host-core = { path = "../../engine/crates/manifold-wasm-host-core" }

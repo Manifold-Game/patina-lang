@@ -111,6 +111,11 @@ pub enum ExprKind {
     SelfEntity,
     /// A needed component (`hinge`), by its index in the mod: only a call's receiver.
     Need(u16),
+    /// A synced var of a needed component, read by client code [P6].
+    NeedVar {
+        component: u16,
+        var: usize,
+    },
     /// A player's body: a `Player` where an `Entity` is wanted.
     BodyOf(Box<Expr>),
     Binary(BinOp, Box<Expr>, Box<Expr>),
@@ -231,8 +236,37 @@ pub enum ExprKind {
         value: Box<Expr>,
         exit: Box<Stmt>,
     },
+    /// A struct built from its fields, in their declared order [A4].
+    StructLit(Vec<Expr>),
+    /// Field `index` of a struct value, or a place's `x`, `y` or `z`.
+    Field {
+        base: Box<Expr>,
+        index: usize,
+    },
+    /// A case of an enum whose cases carry values, with the case's values [A3].
+    CaseValue {
+        case: u16,
+        args: Vec<Expr>,
+    },
+    /// A place's length or direction.
+    VecOp(VecOp, Box<Expr>),
+    /// A struct passed where a trait is wanted (a host function's `motion:
+    /// Motion`): its type's name (snake case) and the value [X3].
+    ToTrait {
+        value: Box<Expr>,
+        name: String,
+    },
     /// Already reported.
     Error,
+}
+
+/// What is computed from a place (`Vec3`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum VecOp {
+    /// `v.length`: how long it is.
+    Length,
+    /// `v.normal`: the same direction, one metre long (none long when it is zero).
+    Normal,
 }
 
 /// How `round`, `floor` and `ceil` make a whole number [B8].
@@ -473,7 +507,12 @@ fn map_expr(e: &mut Expr, f: &dyn Fn(TextRange) -> TextRange) {
         }
         ExprKind::Call { args, .. }
         | ExprKind::AmountVar { args, .. }
-        | ExprKind::Start { args, .. } => args.iter_mut().for_each(|a| map_expr(a, f)),
+        | ExprKind::Start { args, .. }
+        | ExprKind::StructLit(args)
+        | ExprKind::CaseValue { args, .. } => args.iter_mut().for_each(|a| map_expr(a, f)),
+        ExprKind::Field { base: x, .. }
+        | ExprKind::VecOp(_, x)
+        | ExprKind::ToTrait { value: x, .. } => map_expr(x, f),
         ExprKind::OptChain { value, then, .. } => {
             map_expr(value, f);
             map_expr(then, f);

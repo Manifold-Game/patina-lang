@@ -47,6 +47,9 @@ pub enum Const {
     Asset(String),
     /// A case of a prelude enum.
     Enum(u16, u16),
+    /// A case with no values of an enum whose other cases carry some
+    /// (`until: Until = .arrived`) [A3].
+    Case(u16),
     /// A part of the entity's model, by name.
     Part(String),
     /// `none`: an optional var that starts empty [F1].
@@ -246,6 +249,30 @@ pub struct FnSig {
     pub of_handler: Option<usize>,
 }
 
+/// What holds a set of functions: a component (the engine runs it on entities), or
+/// a struct or an extended type, whose functions only compute and are reached
+/// through a value (`pull.step(…)`, `entity.motion.pull(…)`). The checker and the
+/// lowering treat each as a holder of functions; only components become parts.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Holder {
+    #[default]
+    Component,
+    /// A struct's functions: the struct value is their `self` [A4].
+    Struct(Ty),
+    /// Functions added to a type with `extend`: the value is their `self`.
+    Extend(Ty),
+}
+
+impl Holder {
+    /// The type of `self` in the holder's functions, if they have one.
+    pub fn self_ty(self) -> Option<Ty> {
+        match self {
+            Holder::Component => None,
+            Holder::Struct(t) | Holder::Extend(t) => Some(t),
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ComponentSig {
     pub name: String,
@@ -259,9 +286,17 @@ pub struct ComponentSig {
     pub handlers: Vec<HandlerSig>,
     /// Its `upgrade(old)`, if it has one [O5].
     pub upgrade: Option<UpgradeSig>,
+    /// What it is: a component, or a struct's or an extended type's functions.
+    pub holder: Holder,
+    /// `client component`: the `client` word, if written [P6].
+    pub client: Option<TextRange>,
 }
 
 impl ComponentSig {
+    /// A component the engine runs on entities (not a struct's functions).
+    pub fn is_component(&self) -> bool {
+        self.holder == Holder::Component
+    }
     pub fn var(&self, name: &str) -> Option<(usize, &VarSig)> {
         self.vars.iter().enumerate().find(|(_, v)| v.name == name)
     }
@@ -545,6 +580,8 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
             fns: Vec::new(),
             handlers: Vec::new(),
             upgrade: None,
+            holder: Holder::Component,
+            client: comp.client().map(|t| t.range),
         };
         let members: Vec<Member<'_>> = comp.members().collect();
         // Members first, so a parameter checked below sees every member's name
@@ -733,9 +770,183 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
         }
         out.components.push(sig);
     }
+    // Structs' and extended types' functions: each holder's functions take its
+    // value as `self` [A4].
+    let holders = sf
+        .structs()
+        .filter_map(|s| {
+            let name = s.name()?;
+            let ty = cx.prelude.strukt(&name.text)?.ty;
+            Some((name, Holder::Struct(ty), s.members().collect::<Vec<_>>()))
+        })
+        .chain(sf.extends().filter_map(|e| {
+            let path = e.path();
+            let name = *path.last()?;
+            match cx.prelude.ty(&name.text) {
+                Some(ty @ (Ty::Host(_) | Ty::Struct(_) | Ty::Entity | Ty::Player)) => {
+                    Some((name, Holder::Extend(ty), e.members().collect::<Vec<_>>()))
+                }
+                Some(_) | None => {
+                    out.diagnostics.push(Diagnostic::error(
+                        "P0424",
+                        name.range,
+                        format!("there is no type `{}` to extend here", name.text),
+                    ));
+                    None
+                }
+            }
+        }))
+        .collect::<Vec<_>>();
+    for (name, holder, members) in holders {
+        let mut sig = ComponentSig {
+            name: name.text.clone(),
+            name_range: name.range,
+            file: file.to_string(),
+            vars: Vec::new(),
+            settings: Vec::new(),
+            needs: Vec::new(),
+            events: Vec::new(),
+            fns: Vec::new(),
+            handlers: Vec::new(),
+            upgrade: None,
+            holder,
+            client: None,
+        };
+        let me = holder.self_ty().unwrap_or(Ty::Error);
+        for (member_index, member) in members.iter().enumerate() {
+            let Member::Fn(f) = *member else { continue };
+            if f.body().is_none() && f.arrow_value().is_none() {
+                if let Some(n) = f.name() {
+                    out.diagnostics.push(Diagnostic::error(
+                        "P0422",
+                        n.range,
+                        format!("`{}` needs a body here: write it with `{{ … }}`", n.text),
+                    ));
+                }
+                continue;
+            }
+            if let Some(mut fs) = fn_sig(&sig, f, member_index, cx, &mut out.diagnostics) {
+                fs.params.insert(
+                    0,
+                    HandlerParam {
+                        name: "self".into(),
+                        name_range: fs.name_range,
+                        ty: me,
+                        filter: None,
+                        with: Vec::new(),
+                        with_at: fs.name_range.end,
+                    },
+                );
+                if let Some(first) = sig.fns.iter().find(|x| x.name == fs.name) {
+                    out.diagnostics.push(
+                        Diagnostic::error(
+                            "P0402",
+                            fs.name_range,
+                            format!("`{}` already belongs to `{}`", fs.name, sig.name),
+                        )
+                        .label(first.name_range, "declared here first"),
+                    );
+                    continue;
+                }
+                sig.fns.push(fs);
+            }
+        }
+        out.components.push(sig);
+    }
     // Error nodes at the item level were reported by the parser.
     let _ = SyntaxKind::Error;
     out
+}
+
+/// Each struct of the mod offers its traits: every function a trait promises, with
+/// exactly its types, unless the trait gives a default [X3]. `structs` are the
+/// mod's (not the prelude's) and `holders` the holders of their functions.
+pub fn check_traits(
+    prelude: &HostPrelude,
+    components: &[ComponentSig],
+) -> Vec<(String, Diagnostic)> {
+    let mut out = Vec::new();
+    for s in prelude.structs.iter().filter(|s| !s.file.is_empty()) {
+        let holder = components.iter().find(|c| c.holder == Holder::Struct(s.ty));
+        for &t in &s.traits {
+            let Some(tr) = prelude.traits.get(t as usize) else {
+                continue;
+            };
+            for tf in &tr.fns {
+                let found = holder.and_then(|h| h.func(&tf.name)).map(|(_, f)| f);
+                let want = format!(
+                    "fn {}({}){}",
+                    tf.name,
+                    tf.params
+                        .iter()
+                        .map(|(n, ty)| format!("{n}: {}", type_name(prelude, *ty)))
+                        .collect::<Vec<_>>()
+                        .join(", "),
+                    if tf.ret == Ty::Unit {
+                        String::new()
+                    } else {
+                        format!(" -> {}", type_name(prelude, tf.ret))
+                    }
+                );
+                match found {
+                    None if tf.has_default => {}
+                    None => out.push((
+                        s.file.clone(),
+                        Diagnostic::error(
+                            "P0425",
+                            s.name_range,
+                            format!(
+                                "`{}` offers `{}`, so it needs `{}`",
+                                s.name, tr.name, tf.name
+                            ),
+                        )
+                        .help(format!("add `{want} {{ … }}` to `{}`", s.name)),
+                    )),
+                    Some(f) => {
+                        let params: Vec<Ty> = f.params.iter().skip(1).map(|p| p.ty).collect();
+                        let wanted: Vec<Ty> = tf.params.iter().map(|(_, t)| *t).collect();
+                        if params != wanted || f.ret != tf.ret {
+                            out.push((
+                                s.file.clone(),
+                                Diagnostic::error(
+                                    "P0426",
+                                    f.name_range,
+                                    format!(
+                                        "`{}` must be exactly as `{}` says: `{want}`",
+                                        f.name, tr.name
+                                    ),
+                                ),
+                            ));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+/// A type's name with the prelude's names, for messages.
+fn type_name(prelude: &HostPrelude, ty: Ty) -> String {
+    struct N<'a>(&'a HostPrelude);
+    impl crate::ty::Names for N<'_> {
+        fn host_type_name(&self, id: u16) -> String {
+            self.0.type_name(id)
+        }
+        fn enum_name(&self, id: u16) -> String {
+            self.0.enum_name(id)
+        }
+        fn component_name(&self, _: u16) -> String {
+            "?".into()
+        }
+        fn amount_name(&self, _: u16) -> String {
+            "?".into()
+        }
+        fn trait_name(&self, id: u16) -> String {
+            self.0.trait_name(id)
+        }
+    }
+    ty.name(&N(prelude))
 }
 
 /// The earlier declaration of member `name` (other than at `at`), if any.
@@ -961,8 +1172,34 @@ fn var_type_ok(ty: Ty) -> bool {
         | Ty::Angle
         | Ty::Time
         | Ty::Distance
+        | Ty::Speed
         | Ty::Task => true,
-        Ty::Opt(t) => matches!(t, Ty::Task | Ty::Enum(_)),
+        // A place, or a struct of plain values, that may be missing: saved and
+        // synced as an optional record [A4, F1].
+        Ty::Opt(t) => match *t {
+            Ty::Task | Ty::Enum(_) => true,
+            Ty::Host(h) => h.repr == crate::ty::Repr::Point,
+            Ty::Struct(s) => s.fields.iter().all(|(_, f)| record_field_ok(*f)),
+            _ => false,
+        },
+        _ => false,
+    }
+}
+
+/// A type a saved record's field may have: plain numbers, bools, enum cases and
+/// places.
+fn record_field_ok(ty: Ty) -> bool {
+    match ty {
+        Ty::Int
+        | Ty::Bool
+        | Ty::Enum(_)
+        | Ty::Float
+        | Ty::Angle
+        | Ty::Time
+        | Ty::Distance
+        | Ty::Speed => true,
+        Ty::Host(h) => h.repr == crate::ty::Repr::Point,
+        Ty::Struct(s) => s.fields.iter().all(|(_, f)| record_field_ok(*f)),
         _ => false,
     }
 }
@@ -1355,6 +1592,9 @@ pub fn quantity(text: &str) -> Option<(f64, Ty)> {
         "m" => (n, Ty::Distance),
         "cm" => (n / 100.0, Ty::Distance),
         "km" => (n * 1000.0, Ty::Distance),
+        "m/s" => (n, Ty::Speed),
+        "cm/s" => (n / 100.0, Ty::Speed),
+        "km/h" => (n / 3.6, Ty::Speed),
         _ => return None,
     })
 }
@@ -1752,9 +1992,29 @@ fn handler_sig(
     }
     let predicted = h.predicted().map(|t| t.range);
     if let Some(p) = predicted
-        && !matches!(event_name.as_str(), "press" | "release")
+        && !matches!(
+            event_name.as_str(),
+            "press" | "release" | "entity.motion.ended"
+        )
     {
         diags.push(predicted_on_wrong_event(p, &event_name));
+    }
+    // The end of a motion reaches scripts as the predicted reaction it chains to
+    // [P2, P4].
+    if predicted.is_none() && event_name == "entity.motion.ended" {
+        diags.push(
+            Diagnostic::error(
+                "P0839",
+                h.keyword().map_or(range, |k| k.range),
+                format!("this compiler runs `on {event_name}` only as a predicted handler"),
+            )
+            .help("a motion predicted code started ends on both machines: `predicted on entity.motion.ended`")
+            .fix(
+                "Add predicted",
+                TextRange::empty(h.keyword().map_or(range.start, |k| k.range.start)),
+                "predicted ".to_string(),
+            ),
+        );
     }
     if predicted.is_none() && action.is_some() {
         diags.push(
@@ -1770,6 +2030,24 @@ fn handler_sig(
                 "predicted ".to_string(),
             ),
         );
+    }
+    // Client code hears the frame; the frame is client code's [P6].
+    match (sig.client.is_some(), event_name.as_str()) {
+        (false, "frame") => diags.push(
+            Diagnostic::error(
+                "P0852",
+                range,
+                "`frame` is client code's: it runs on every machine that sees the entity",
+            )
+            .help("put it in a `client component`, which only changes how things look"),
+        ),
+        (true, "frame") => {}
+        (true, _) => diags.push(Diagnostic::error(
+            "P0853",
+            range,
+            format!("client code hears only `on frame` in this compiler, not `on {event_name}`"),
+        )),
+        _ => {}
     }
     let qualified = match &action {
         Some(a) => format!("{component}.{event_name}@{a}"),
@@ -1793,7 +2071,7 @@ fn predicted_on_wrong_event(at: TextRange, event: &str) -> Diagnostic {
     Diagnostic::error(
         "P0830",
         at,
-        format!("`{event}` can't be predicted: only `on press` and `on release` run on the player's machine"),
+        format!("`{event}` can't be predicted: only `on press`, `on release` and `on entity.motion.ended` run on the player's machine"),
     )
     .help("other events, `use` among them, run on the server; remove `predicted`")
     .fix("Remove predicted", TextRange::new(at.start, at.end + 1), String::new())

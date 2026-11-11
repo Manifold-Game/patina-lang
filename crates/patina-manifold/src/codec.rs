@@ -297,6 +297,10 @@ pub fn part_decoder(
             continue;
         }
         match stored(ty) {
+            Stored::Cells(_) => {
+                let mut k = 0;
+                decode_cells(&mut b, ty, p, f, slot.offset, &mut k);
+            }
             Stored::I64 => {
                 let u = read_varint(&mut b, p);
                 // zigzag: (u >> 1) ^ -(u & 1)
@@ -343,6 +347,8 @@ pub fn part_encoder(name: &str, c: &ComponentSig, part: &Part, frame: &FrameLayo
         let slot = frame.slots[part.slot(c, i)];
         let (_, ty, _) = part.member(c, i);
         let add = match stored(ty) {
+            // A tag or a value per cell, at most ten bytes each.
+            Stored::Cells(n) => i32c(11 * n as i32 + 2),
             Stored::I64 => i32c(10),
             Stored::F64 => i32c(8),
             Stored::I32 => i32c(5),
@@ -368,6 +374,10 @@ pub fn part_encoder(name: &str, c: &ComponentSig, part: &Part, frame: &FrameLayo
             continue;
         }
         match stored(ty) {
+            Stored::Cells(_) => {
+                let mut k = 0;
+                encode_cells(&mut b, ty, p, f, slot.offset, &mut k);
+            }
             Stored::I64 => {
                 let v = b.load(MemTy::I64, l(f), slot.offset);
                 let shl = b.bin64(BinOp::Shl, l(v), i64c(1));
@@ -410,4 +420,218 @@ pub fn part_encoder(name: &str, c: &ComponentSig, part: &Part, frame: &FrameLayo
     let len = b.bin32(BinOp::Sub, l(p), l(buf));
     b.ret(vec![l(buf), l(len)]);
     b.finish()
+}
+
+/// The memory type of one cell of a flat value.
+fn cell_mem(t: ValTy) -> MemTy {
+    match t {
+        ValTy::I32 => MemTy::I32,
+        ValTy::I64 => MemTy::I64,
+        _ => MemTy::F64,
+    }
+}
+
+/// Read a value of type `ty` (postcard) at `p` into the cells of `f` from cell `*k`
+/// of the slot at `offset`: a place's three floats, a struct's fields in order, an
+/// optional's tag byte and value, an enum's case and that case's values [A4, F1].
+pub fn decode_cells(b: &mut FnBuilder, ty: Ty, p: Local, f: Local, offset: u32, k: &mut u32) {
+    use patina_ir::frame::SLOT;
+    let at = |k: u32| offset + SLOT * k;
+    match ty {
+        Ty::Struct(s) => {
+            for (_, t) in &s.fields {
+                decode_cells(b, *t, p, f, offset, k);
+            }
+        }
+        Ty::Host(h) if h.repr == patina_sema::Repr::Point => {
+            for _ in 0..3 {
+                let v = b.load(MemTy::F64, l(p), 0);
+                advance(b, p, i32c(8));
+                b.store(MemTy::F64, l(f), at(*k), l(v));
+                *k += 1;
+            }
+        }
+        Ty::Opt(t) if t.has_niche() => {
+            // `none` is the value it never takes: a tag of 0 leaves it.
+            let tag = b.load(MemTy::U8, l(p), 0);
+            advance(b, p, i32c(1));
+            let none = patina_ir::lower::none_of(ty);
+            let start = *k;
+            for (j, v) in none.into_iter().enumerate() {
+                let t = patina_ir::lower::flat(*t)[j];
+                b.store(cell_mem(t), l(f), at(start + j as u32), v);
+            }
+            let mut inner_k = start;
+            b.if_(l(tag), |b| decode_cells(b, *t, p, f, offset, &mut inner_k));
+            *k = start + patina_ir::lower::flat(*t).len() as u32;
+        }
+        Ty::Opt(t) => {
+            let tag = b.load(MemTy::U8, l(p), 0);
+            advance(b, p, i32c(1));
+            b.store(MemTy::I32, l(f), at(*k), l(tag));
+            *k += 1;
+            let start = *k;
+            // Missing: zeros.
+            for (j, vt) in patina_ir::lower::flat(*t).into_iter().enumerate() {
+                let zero = match vt {
+                    ValTy::I32 => i32c(0),
+                    ValTy::I64 => i64c(0),
+                    _ => Operand::F64(0),
+                };
+                b.store(cell_mem(vt), l(f), at(start + j as u32), zero);
+            }
+            let mut inner_k = start;
+            b.if_(l(tag), |b| decode_cells(b, *t, p, f, offset, &mut inner_k));
+            *k = start + patina_ir::lower::flat(*t).len() as u32;
+        }
+        Ty::Payload(pl) => {
+            let case = read_varint32(b, p);
+            b.store(MemTy::I32, l(f), at(*k), l(case));
+            *k += 1;
+            for (ci, (_, fields)) in pl.cases.iter().enumerate() {
+                let start = *k;
+                let width: u32 = fields
+                    .iter()
+                    .map(|(_, t)| patina_ir::lower::flat(*t).len() as u32)
+                    .sum();
+                let is = b.bin32(BinOp::Eq, l(case), i32c(ci as i32));
+                let mut inner_k = start;
+                b.if_(l(is), |b| {
+                    for (_, t) in fields {
+                        decode_cells(b, *t, p, f, offset, &mut inner_k);
+                    }
+                });
+                *k = start + width;
+            }
+        }
+        Ty::Int => {
+            let u = read_varint(b, p);
+            let half = b.bin64(BinOp::ShrU, l(u), i64c(1));
+            let low = b.bin64(BinOp::And, l(u), i64c(1));
+            let neg = b.bin64(BinOp::Sub, i64c(0), l(low));
+            let v = b.bin64(BinOp::Xor, l(half), l(neg));
+            b.store(MemTy::I64, l(f), at(*k), l(v));
+            *k += 1;
+        }
+        Ty::Bool => {
+            let v = b.load(MemTy::U8, l(p), 0);
+            advance(b, p, i32c(1));
+            b.store(MemTy::I32, l(f), at(*k), l(v));
+            *k += 1;
+        }
+        Ty::Enum(_) => {
+            let v = read_varint32(b, p);
+            b.store(MemTy::I32, l(f), at(*k), l(v));
+            *k += 1;
+        }
+        t if t.is_floating() => {
+            let v = b.load(MemTy::F64, l(p), 0);
+            advance(b, p, i32c(8));
+            b.store(MemTy::F64, l(f), at(*k), l(v));
+            *k += 1;
+        }
+        // Not kept in cells (the checker refuses such fields).
+        _ => *k += patina_ir::lower::flat(ty).len() as u32,
+    }
+}
+
+/// Write the value of type `ty` in the cells of `f` from cell `*k` of the slot at
+/// `offset` at `p` (postcard), advancing `p`: [`decode_cells`]'s other half.
+pub fn encode_cells(b: &mut FnBuilder, ty: Ty, p: Local, f: Local, offset: u32, k: &mut u32) {
+    use patina_ir::frame::SLOT;
+    let at = |k: u32| offset + SLOT * k;
+    match ty {
+        Ty::Struct(s) => {
+            for (_, t) in &s.fields {
+                encode_cells(b, *t, p, f, offset, k);
+            }
+        }
+        Ty::Host(h) if h.repr == patina_sema::Repr::Point => {
+            for _ in 0..3 {
+                let v = b.load(MemTy::F64, l(f), at(*k));
+                b.store(MemTy::F64, l(p), 0, l(v));
+                advance(b, p, i32c(8));
+                *k += 1;
+            }
+        }
+        Ty::Opt(t) if t.has_niche() => {
+            // There unless it holds the value its type never takes.
+            let first = patina_ir::lower::flat(*t)[0];
+            let none = patina_ir::lower::none_of(ty)[0].clone();
+            let v = b.load(cell_mem(first), l(f), at(*k));
+            let there = match first {
+                ValTy::I64 => b.bin64(BinOp::Ne, l(v), none),
+                _ => b.bin32(BinOp::Ne, l(v), none),
+            };
+            b.store(MemTy::U8, l(p), 0, l(there));
+            advance(b, p, i32c(1));
+            let start = *k;
+            let mut inner_k = start;
+            b.if_(l(there), |b| {
+                encode_cells(b, *t, p, f, offset, &mut inner_k)
+            });
+            *k = start + patina_ir::lower::flat(*t).len() as u32;
+        }
+        Ty::Opt(t) => {
+            let tag = b.load(MemTy::I32, l(f), at(*k));
+            *k += 1;
+            b.store(MemTy::U8, l(p), 0, l(tag));
+            advance(b, p, i32c(1));
+            let start = *k;
+            let mut inner_k = start;
+            b.if_(l(tag), |b| encode_cells(b, *t, p, f, offset, &mut inner_k));
+            *k = start + patina_ir::lower::flat(*t).len() as u32;
+        }
+        Ty::Payload(pl) => {
+            let case = b.load(MemTy::I32, l(f), at(*k));
+            *k += 1;
+            let c64 = b.un(UnOp::ExtendU, ValTy::I32, l(case));
+            let next = b.call_fn(VARINT_WRITE, vec![l(p), l(c64)], &[ValTy::I32])[0];
+            b.assign(p, patina_ir::Expr::Op(l(next)));
+            for (ci, (_, fields)) in pl.cases.iter().enumerate() {
+                let start = *k;
+                let width: u32 = fields
+                    .iter()
+                    .map(|(_, t)| patina_ir::lower::flat(*t).len() as u32)
+                    .sum();
+                let is = b.bin32(BinOp::Eq, l(case), i32c(ci as i32));
+                let mut inner_k = start;
+                b.if_(l(is), |b| {
+                    for (_, t) in fields {
+                        encode_cells(b, *t, p, f, offset, &mut inner_k);
+                    }
+                });
+                *k = start + width;
+            }
+        }
+        Ty::Int => {
+            let v = b.load(MemTy::I64, l(f), at(*k));
+            let shl = b.bin64(BinOp::Shl, l(v), i64c(1));
+            let sign = b.bin64(BinOp::ShrS, l(v), i64c(63));
+            let z = b.bin64(BinOp::Xor, l(shl), l(sign));
+            let next = b.call_fn(VARINT_WRITE, vec![l(p), l(z)], &[ValTy::I32])[0];
+            b.assign(p, patina_ir::Expr::Op(l(next)));
+            *k += 1;
+        }
+        Ty::Bool => {
+            let v = b.load(MemTy::I32, l(f), at(*k));
+            b.store(MemTy::U8, l(p), 0, l(v));
+            advance(b, p, i32c(1));
+            *k += 1;
+        }
+        Ty::Enum(_) => {
+            let v = b.load(MemTy::I32, l(f), at(*k));
+            let v64 = b.un(UnOp::ExtendU, ValTy::I32, l(v));
+            let next = b.call_fn(VARINT_WRITE, vec![l(p), l(v64)], &[ValTy::I32])[0];
+            b.assign(p, patina_ir::Expr::Op(l(next)));
+            *k += 1;
+        }
+        t if t.is_floating() => {
+            let v = b.load(MemTy::F64, l(f), at(*k));
+            b.store(MemTy::F64, l(p), 0, l(v));
+            advance(b, p, i32c(8));
+            *k += 1;
+        }
+        _ => *k += patina_ir::lower::flat(ty).len() as u32,
+    }
 }

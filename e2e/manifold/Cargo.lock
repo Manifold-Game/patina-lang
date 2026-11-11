@@ -5781,6 +5781,7 @@ dependencies = [
  "glam 0.29.3",
  "manifold-ai",
  "manifold-anim",
+ "manifold-client-state",
  "manifold-ecs",
  "manifold-engine",
  "manifold-gameplay",

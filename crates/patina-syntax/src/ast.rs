@@ -57,6 +57,10 @@ view!(DeferStmt, DeferStmt);
 view!(ServerStmt, ServerStmt);
 view!(WaitExpr, WaitExpr);
 view!(RaceArm, RaceArm);
+view!(StructItem, StructItem);
+view!(FieldMember, FieldMember);
+view!(TraitItem, TraitItem);
+view!(ExtendItem, ExtendItem);
 
 fn name_token(node: &SyntaxNode) -> Option<&SyntaxToken> {
     node.node(K::Name).and_then(|n| n.token_kind(K::Ident))
@@ -74,6 +78,97 @@ impl<'a> SourceFile<'a> {
     }
     pub fn amounts(self) -> impl Iterator<Item = AmountItem<'a>> {
         self.0.nodes().filter_map(AmountItem::cast)
+    }
+    pub fn structs(self) -> impl Iterator<Item = StructItem<'a>> {
+        self.0.nodes().filter_map(StructItem::cast)
+    }
+    pub fn traits(self) -> impl Iterator<Item = TraitItem<'a>> {
+        self.0.nodes().filter_map(TraitItem::cast)
+    }
+    pub fn extends(self) -> impl Iterator<Item = ExtendItem<'a>> {
+        self.0.nodes().filter_map(ExtendItem::cast)
+    }
+}
+
+/// The trait names after a type's name: `: Motion, Freezable` [X3].
+fn trait_names(node: &SyntaxNode) -> Vec<&SyntaxToken> {
+    node.node(K::TraitList)
+        .map(|l| {
+            l.nodes()
+                .filter(|n| n.kind == K::Name)
+                .filter_map(|n| n.token_kind(K::Ident))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// The functions among a node's children, as members.
+fn fn_members(node: &SyntaxNode) -> impl Iterator<Item = Member<'_>> {
+    node.nodes()
+        .filter(|n| n.kind == K::FnMember)
+        .map(|n| Member::Fn(FnMember(n)))
+}
+
+impl<'a> StructItem<'a> {
+    pub fn name(self) -> Option<&'a SyntaxToken> {
+        name_token(self.0)
+    }
+    pub fn is_pub(self) -> bool {
+        self.0.tokens().next().is_some_and(|t| t.text == "pub")
+    }
+    pub fn traits(self) -> Vec<&'a SyntaxToken> {
+        trait_names(self.0)
+    }
+    pub fn fields(self) -> impl Iterator<Item = FieldMember<'a>> {
+        self.0.nodes().filter_map(FieldMember::cast)
+    }
+    /// Its functions, in order: what a function's `member_index` counts.
+    pub fn members(self) -> impl Iterator<Item = Member<'a>> {
+        fn_members(self.0)
+    }
+}
+
+impl<'a> FieldMember<'a> {
+    pub fn name(self) -> Option<&'a SyntaxToken> {
+        name_token(self.0)
+    }
+    pub fn ty(self) -> Option<TypeRef<'a>> {
+        self.0.nodes().find_map(TypeRef::cast)
+    }
+    pub fn default(self) -> Option<Expr<'a>> {
+        self.0.nodes().find_map(Expr::cast)
+    }
+}
+
+impl<'a> TraitItem<'a> {
+    pub fn name(self) -> Option<&'a SyntaxToken> {
+        name_token(self.0)
+    }
+    pub fn is_pub(self) -> bool {
+        self.0.tokens().next().is_some_and(|t| t.text == "pub")
+    }
+    pub fn fns(self) -> impl Iterator<Item = FnMember<'a>> {
+        self.0.nodes().filter_map(FnMember::cast)
+    }
+    pub fn events(self) -> impl Iterator<Item = EventMember<'a>> {
+        self.0.nodes().filter_map(EventMember::cast)
+    }
+}
+
+impl<'a> ExtendItem<'a> {
+    /// The type extended, as written: `[Motions]`, `[beltworks, Conveyor]`.
+    pub fn path(self) -> Vec<&'a SyntaxToken> {
+        self.0
+            .nodes()
+            .filter(|n| n.kind == K::Name)
+            .filter_map(|n| n.token_kind(K::Ident))
+            .collect()
+    }
+    pub fn traits(self) -> Vec<&'a SyntaxToken> {
+        trait_names(self.0)
+    }
+    pub fn members(self) -> impl Iterator<Item = Member<'a>> {
+        fn_members(self.0)
     }
 }
 
@@ -163,6 +258,13 @@ impl<'a> EnumItem<'a> {
 impl<'a> EnumCase<'a> {
     pub fn name(self) -> Option<&'a SyntaxToken> {
         name_token(self.0)
+    }
+    /// The values the case carries: `too_poor(need: int)` [A3].
+    pub fn params(self) -> impl Iterator<Item = Param<'a>> {
+        self.0
+            .node(K::ParamList)
+            .into_iter()
+            .flat_map(|l| l.nodes().filter_map(Param::cast))
     }
 }
 
@@ -337,6 +439,16 @@ pub enum ElseExpr<'a> {
 impl<'a> Component<'a> {
     pub fn name(self) -> Option<&'a SyntaxToken> {
         name_token(self.0)
+    }
+    /// `client component`: it runs on every machine and only changes looks [P6].
+    pub fn client(self) -> Option<&'a SyntaxToken> {
+        self.0
+            .tokens()
+            .take_while(|t| t.text != "component")
+            .find(|t| t.text == "client")
+    }
+    pub fn traits(self) -> Vec<&'a SyntaxToken> {
+        trait_names(self.0)
     }
     pub fn members(self) -> impl Iterator<Item = Member<'a>> {
         self.0.nodes().filter_map(|n| match n.kind {

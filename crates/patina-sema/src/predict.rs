@@ -143,7 +143,12 @@ fn children<'e>(e: &'e Expr, ex: &mut dyn FnMut(&'e Expr), st: &mut dyn FnMut(&'
         }
         ExprKind::Call { args, .. }
         | ExprKind::Start { args, .. }
-        | ExprKind::AmountVar { args, .. } => args.iter().for_each(&mut *ex),
+        | ExprKind::AmountVar { args, .. }
+        | ExprKind::StructLit(args)
+        | ExprKind::CaseValue { args, .. } => args.iter().for_each(&mut *ex),
+        ExprKind::Field { base: a, .. }
+        | ExprKind::VecOp(_, a)
+        | ExprKind::ToTrait { value: a, .. } => ex(a),
         ExprKind::RemoteCall { entity, args, .. } => {
             ex(entity);
             args.iter().for_each(&mut *ex);
@@ -368,6 +373,8 @@ impl Pass<'_> {
                 if let Some(m) = self.prelude.binding(*binding) {
                     let key = args.first().and_then(|a| match &a.kind {
                         ExprKind::Str(s) | ExprKind::Asset(s) => Some(s.clone()),
+                        // A motion's kind is its struct's name in the mod's.
+                        ExprKind::ToTrait { name, .. } => Some(name.clone()),
                         _ => None,
                     });
                     if m.target.as_deref() == Some("guest:aim") {
@@ -421,8 +428,10 @@ impl Pass<'_> {
     /// The effect a host call makes when predicted, if it makes one.
     fn host_effect(&self, target: Option<&str>, key: Option<&str>) -> Option<(u8, String, u32)> {
         match target? {
-            "Reaction.start_cooldown" => Some((1, cooldown_key(self.mod_id, key?), 0)),
+            "Reaction.start_cooldown_of" => Some((1, cooldown_key(self.mod_id, key?), 0)),
             "Client.play_sound" => Some((5, key?.to_string(), 0)),
+            "Entity.start_motion" => Some((3, format!("{}:{}", self.mod_id, key?), 0)),
+            "Entity.stop_motion" => Some((4, String::new(), 0)),
             "Client.play_fx" => Some((6, key?.to_string(), 0)),
             _ => None,
         }
@@ -563,6 +572,29 @@ pub fn check(
             .get(file)
             .map_or(0, |t| LineIndex::new(t).line_col(r.start).line)
     };
+    // A host function's name within its call: `tell` in `world.tell("Hi")`.
+    let name_in = |file: &str, at: TextRange, name: &str| -> TextRange {
+        let Some(text) = texts.get(file) else {
+            return at;
+        };
+        let Some(call) = text.get(at.start as usize..at.end as usize) else {
+            return at;
+        };
+        let found = call
+            .match_indices(name)
+            .filter(|(i, _)| {
+                let before = call[..*i].chars().last();
+                let after = call[i + name.len()..].chars().next();
+                !before.is_some_and(|c| c.is_alphanumeric() || c == '_')
+                    && !after.is_some_and(|c| c.is_alphanumeric() || c == '_')
+            })
+            .map(|(i, _)| i)
+            .last();
+        match found {
+            Some(i) => TextRange::new(at.start + i as u32, at.start + (i + name.len()) as u32),
+            None => at,
+        }
+    };
     let wrap = |file: &str, stmt: TextRange| -> Option<String> {
         let text = texts.get(file)?;
         let s = text.get(stmt.start as usize..stmt.end as usize)?;
@@ -597,7 +629,7 @@ pub fn check(
                     return;
                 }
                 let wrap_fix = |d: Diagnostic| match wrap(file, stmt) {
-                    Some(text) => d.fix("Wrap it in server { }", stmt, text),
+                    Some(text) => d.fix("Wrap in server { }", stmt, text),
                     None => d,
                 };
                 match op {
@@ -672,15 +704,17 @@ pub fn check(
                             });
                         }
                         if class == Predicted::Server {
+                            // Designed (examples/scripts/08-grapple/mistakes/q1): at
+                            // the function's name.
                             out.push(wrap_fix(
                                 Diagnostic::error(
                                     "P0835",
-                                    at,
+                                    name_in(file, at, &name),
                                     format!(
-                                        "`{name}` changes what only the server may change, so in predicted code it goes in `server {{ }}`"
+                                        "`{name}` only happens on the server, and this handler is `predicted`: it also runs on the player's machine."
                                     ),
                                 )
-                                .help("The player's machine runs this handler too, and changes only what it can take back: its own synced vars, cooldowns, cues and motion."),
+                                .help("Wrap it in `server { }`, so the player's machine skips it and the server does it once."),
                             ));
                         }
                     }
