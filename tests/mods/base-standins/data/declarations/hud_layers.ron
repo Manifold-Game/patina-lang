@@ -1,0 +1,5 @@
+// The title layer: the messages told in the `base:title` style, across the top
+// middle of the screen.
+[
+    (key: "base:title", layout: "ui/hud/title.ui.ron"),
+]

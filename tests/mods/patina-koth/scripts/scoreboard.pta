@@ -1,0 +1,39 @@
+// Stand-ins for the base library's Scoreboard and Sides (the base library is written
+// in Patina and isn't written yet): the surface king_of_the_hill.pta uses, with two
+// fixed sides. A player's side follows the order the host lists players in (the
+// prelude's `Zone.only_team` stand-in), so there is nothing to balance.
+
+component Scoreboard {
+    sync var red = 0
+    sync var blue = 0
+
+    pub fn reset() {
+        red = 0
+        blue = 0
+    }
+
+    pub fn award(points: int, to: Team) {
+        match to {
+            .red => { red += points }
+            .blue => { blue += points }
+        }
+    }
+
+    pub fn of(team: Team) -> int {
+        return match team {
+            .red => red
+            .blue => blue
+        }
+    }
+
+    pub fn leader() -> Team? {
+        if red > blue { return .red }
+        if blue > red { return .blue }
+        return none
+    }
+}
+
+component Sides {
+    pub fn balance() {
+    }
+}

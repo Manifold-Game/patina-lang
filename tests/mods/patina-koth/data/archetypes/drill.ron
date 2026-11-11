@@ -1,0 +1,11 @@
+// The drill: something to use, carrying the script's Drill (rung 4's test-only
+// race and cancel).
+Archetype(id: "patina-koth:drill", persistence: Saved,
+    components: {
+        "manifold-sim:position": (),
+        "manifold-gameplay:usable": (action: "patina-koth:use",
+            volumes: [(min: (-3.0, -2.0, -3.0), max: (3.0, 3.0, 3.0), reach: 6.0, from_inside: true)]),
+        "patina-koth:drill": (),
+        "patina-koth:drill--public": (),
+        "patina-koth:drill--settings": (),
+    })

@@ -50,6 +50,11 @@ view!(MatchExpr, MatchExpr);
 view!(MatchArm, MatchArm);
 view!(Pattern, Pattern);
 view!(FailStmt, FailStmt);
+view!(WhileStmt, WhileStmt);
+view!(ForStmt, ForStmt);
+view!(DeferStmt, DeferStmt);
+view!(WaitExpr, WaitExpr);
+view!(RaceArm, RaceArm);
 
 fn name_token(node: &SyntaxNode) -> Option<&SyntaxToken> {
     node.node(K::Name).and_then(|n| n.token_kind(K::Ident))
@@ -419,6 +424,10 @@ impl<'a> Param<'a> {
     pub fn ty(self) -> Option<TypeRef<'a>> {
         self.0.nodes().find_map(TypeRef::cast)
     }
+    /// Its default: `as: Style = .chat`.
+    pub fn default(self) -> Option<Expr<'a>> {
+        self.0.nodes().find_map(Expr::cast)
+    }
 }
 
 impl<'a> TypeRef<'a> {
@@ -452,6 +461,9 @@ pub enum Stmt<'a> {
     Expr(ExprStmt<'a>),
     Emit(EmitStmt<'a>),
     Fail(FailStmt<'a>),
+    While(WhileStmt<'a>),
+    For(ForStmt<'a>),
+    Defer(DeferStmt<'a>),
     /// A line the parser could not read (already reported).
     Error(&'a SyntaxNode),
 }
@@ -466,6 +478,9 @@ impl<'a> Stmt<'a> {
             Stmt::Expr(s) => s.0,
             Stmt::Emit(s) => s.0,
             Stmt::Fail(s) => s.0,
+            Stmt::While(s) => s.0,
+            Stmt::For(s) => s.0,
+            Stmt::Defer(s) => s.0,
             Stmt::Error(n) => n,
         }
     }
@@ -481,6 +496,9 @@ impl<'a> Block<'a> {
             K::ExprStmt => Some(Stmt::Expr(ExprStmt(n))),
             K::EmitStmt => Some(Stmt::Emit(EmitStmt(n))),
             K::FailStmt => Some(Stmt::Fail(FailStmt(n))),
+            K::WhileStmt => Some(Stmt::While(WhileStmt(n))),
+            K::ForStmt => Some(Stmt::For(ForStmt(n))),
+            K::DeferStmt => Some(Stmt::Defer(DeferStmt(n))),
             K::Error => Some(Stmt::Error(n)),
             _ => None,
         })
@@ -520,6 +538,11 @@ impl<'a> AssignStmt<'a> {
 impl<'a> IfStmt<'a> {
     pub fn cond(self) -> Option<Expr<'a>> {
         self.0.nodes().find_map(Expr::cast)
+    }
+    /// `if let name = value`: the name and the value.
+    pub fn let_binding(self) -> Option<(Option<&'a SyntaxToken>, Option<Expr<'a>>)> {
+        let b = self.0.node(K::IfLet)?;
+        Some((name_token(b), b.nodes().find_map(Expr::cast)))
     }
     pub fn then_block(self) -> Option<Block<'a>> {
         self.0.nodes().find_map(Block::cast)
@@ -591,6 +614,17 @@ pub enum ExprKind<'a> {
     Match(MatchExpr<'a>),
     /// `.case`, its enum from the context.
     DotCase(Option<&'a SyntaxToken>),
+    /// `wait …` [M2, O4].
+    Wait(WaitExpr<'a>),
+    /// `start f()` [M3].
+    Start(Option<Expr<'a>>),
+    /// `[a, b]`.
+    List(Vec<Expr<'a>>),
+    /// `x?.name` [F1].
+    OptField {
+        base: Option<Expr<'a>>,
+        name: Option<&'a SyntaxToken>,
+    },
     /// Broken beyond reading (already reported).
     Missing,
 }
@@ -610,6 +644,10 @@ impl<'a> Expr<'a> {
                 | K::TryExpr
                 | K::MatchExpr
                 | K::DotCase
+                | K::WaitExpr
+                | K::StartExpr
+                | K::ListExpr
+                | K::OptFieldExpr
         )
         .then_some(Expr(node))
     }
@@ -682,6 +720,27 @@ impl<'a> Expr<'a> {
                     .unwrap_or_default(),
             },
             K::IfExpr => ExprKind::If(IfExpr(n)),
+            K::WaitExpr => ExprKind::Wait(WaitExpr(n)),
+            K::StartExpr => ExprKind::Start(sub().next()),
+            K::ListExpr => ExprKind::List(sub().collect()),
+            K::OptFieldExpr => {
+                let mut after = false;
+                let mut name = None;
+                for c in &n.children {
+                    match c {
+                        crate::tree::SyntaxElement::Token(t) if t.text == "?." => after = true,
+                        crate::tree::SyntaxElement::Node(x) if after && x.kind == K::NameRef => {
+                            name = x.tokens().next();
+                            break;
+                        }
+                        _ => {}
+                    }
+                }
+                ExprKind::OptField {
+                    base: sub().next(),
+                    name,
+                }
+            }
             _ => ExprKind::Missing,
         }
     }
@@ -717,4 +776,92 @@ pub fn string_value(token: &SyntaxToken) -> String {
         }
     }
     out
+}
+
+impl<'a> WhileStmt<'a> {
+    pub fn cond(self) -> Option<Expr<'a>> {
+        self.0.nodes().find_map(Expr::cast)
+    }
+    pub fn body(self) -> Option<Block<'a>> {
+        self.0.nodes().find_map(Block::cast)
+    }
+}
+
+impl<'a> ForStmt<'a> {
+    pub fn name(self) -> Option<&'a SyntaxToken> {
+        name_token(self.0)
+    }
+    pub fn list(self) -> Option<Expr<'a>> {
+        self.0.nodes().find_map(Expr::cast)
+    }
+    pub fn body(self) -> Option<Block<'a>> {
+        self.0.nodes().find_map(Block::cast)
+    }
+}
+
+impl<'a> DeferStmt<'a> {
+    pub fn body(self) -> Option<Block<'a>> {
+        self.0.nodes().find_map(Block::cast)
+    }
+}
+
+/// What a `wait` waits for.
+#[derive(Clone, Debug)]
+pub enum WaitKind<'a> {
+    /// `wait 7s`, or `wait call()`.
+    For(Option<Expr<'a>>),
+    /// `wait until c`.
+    Until(Option<Expr<'a>>),
+    /// `wait first { … }`.
+    First(Vec<RaceArm<'a>>),
+}
+
+impl<'a> WaitExpr<'a> {
+    pub fn keyword(self) -> Option<&'a SyntaxToken> {
+        self.0.tokens().next()
+    }
+    pub fn kind(self) -> WaitKind<'a> {
+        let second = self.0.tokens().nth(1).map(|t| t.text.as_str());
+        let first_expr = self.0.nodes().find_map(Expr::cast);
+        match second {
+            Some("until") => WaitKind::Until(first_expr),
+            Some("first") => WaitKind::First(self.0.nodes().filter_map(RaceArm::cast).collect()),
+            _ => WaitKind::For(first_expr),
+        }
+    }
+    /// The `at_most:` limit.
+    pub fn at_most(self) -> Option<Expr<'a>> {
+        self.0.node(K::Label)?;
+        self.0.nodes().filter_map(Expr::cast).last()
+    }
+}
+
+impl<'a> RaceArm<'a> {
+    /// `until c => …`.
+    pub fn is_until(self) -> bool {
+        self.0.tokens().next().is_some_and(|t| t.text == "until")
+    }
+    /// What the arm waits for.
+    pub fn trigger(self) -> Option<Expr<'a>> {
+        self.0.nodes().find_map(Expr::cast)
+    }
+    /// What it gives: a block or a value.
+    pub fn body(self) -> Option<ArmBody<'a>> {
+        let mut seen_arrow = false;
+        for c in &self.0.children {
+            match c {
+                crate::tree::SyntaxElement::Token(t) if t.text == "=>" => seen_arrow = true,
+                crate::tree::SyntaxElement::Node(n) if seen_arrow => {
+                    if n.kind == K::Block {
+                        return Some(ArmBody::Block(Block(n)));
+                    }
+                    if let Some(e) = Expr::cast(n) {
+                        return Some(ArmBody::Expr(e));
+                    }
+                }
+                _ => {}
+            }
+        }
+        None
+    }
 }

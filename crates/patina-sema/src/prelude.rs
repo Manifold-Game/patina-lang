@@ -45,6 +45,8 @@ pub enum MemberKind {
 pub struct ParamSig {
     pub name: String,
     pub ty: Ty,
+    /// What a labelled parameter takes when the call leaves it out.
+    pub default: Option<crate::items::Const>,
 }
 
 /// A `host fn` or `host let` on a receiver type.
@@ -80,6 +82,8 @@ pub struct HostPrelude {
     pub enums: Vec<EnumSig>,
     pub members: Vec<HostMember>,
     pub events: Vec<HostEventSig>,
+    /// Values named on their own: `world`, `Side` (their receiver is `Unit`).
+    pub globals: Vec<HostMember>,
 }
 
 impl HostPrelude {
@@ -111,7 +115,20 @@ impl HostPrelude {
     }
 
     pub fn binding(&self, id: BindingId) -> Option<&HostMember> {
-        self.members.iter().find(|m| m.id == id)
+        self.members
+            .iter()
+            .chain(&self.globals)
+            .find(|m| m.id == id)
+    }
+
+    /// A value named on its own: `world`.
+    pub fn global(&self, name: &str) -> Option<&HostMember> {
+        self.globals.iter().find(|m| m.name == name)
+    }
+
+    /// Every binding: members, then globals.
+    pub fn all_members(&self) -> impl Iterator<Item = &HostMember> {
+        self.members.iter().chain(&self.globals)
     }
 
     /// A type named in source: a built-in or one of the prelude's.
@@ -199,6 +216,8 @@ pub fn read(src: &str) -> (HostPrelude, Vec<Diagnostic>) {
             Some("asset") => (Repr::Asset, names.get(2).map(|t| t.text.clone())),
             Some("entity") => (Repr::Entity, None),
             Some("part") => (Repr::EntityName, None),
+            Some("unit") => (Repr::Unit, None),
+            Some("placed") => (Repr::Placed, None),
             other => {
                 diags.push(Diagnostic::error(
                     "P0801",
@@ -240,21 +259,35 @@ pub fn read(src: &str) -> (HostPrelude, Vec<Diagnostic>) {
             let Some(n) = t.and_then(|t| t.name()) else {
                 return Ty::Unit;
             };
-            p.ty(&n.text).unwrap_or_else(|| {
-                diags.push(Diagnostic::error(
-                    "P0802",
-                    n.range,
-                    format!("the prelude names no type `{}`", n.text),
-                ));
-                Ty::Error
-            })
+            let optional = t.is_some_and(|t| t.optional());
+            p.ty(&n.text)
+                .map(|ty| if optional { Ty::opt(ty) } else { ty })
+                .unwrap_or_else(|| {
+                    diags.push(Diagnostic::error(
+                        "P0802",
+                        n.range,
+                        format!("the prelude names no type `{}`", n.text),
+                    ));
+                    Ty::Error
+                })
         };
         let mut params = Vec::new();
         for param in item.params() {
             let Some(pn) = param.name() else { continue };
+            let ty = ty_of(param.ty(), &mut diags);
+            // A default is an enum case: `as: Style = .chat`.
+            let default = param.default().and_then(|d| match (d.kind(), ty) {
+                (ast::ExprKind::DotCase(Some(c)), Ty::Enum(e)) => p.enums[e as usize]
+                    .cases
+                    .iter()
+                    .position(|x| *x == c.text)
+                    .map(|i| crate::items::Const::Enum(e, i as u16)),
+                _ => None,
+            });
             params.push(ParamSig {
                 name: pn.text.clone(),
-                ty: ty_of(param.ty(), &mut diags),
+                ty,
+                default,
             });
         }
         let id = BindingId(next_id);
@@ -264,6 +297,24 @@ pub fn read(src: &str) -> (HostPrelude, Vec<Diagnostic>) {
             p.events.push(HostEventSig {
                 name: name.text.clone(),
                 params,
+                target,
+                id,
+                doc,
+            });
+            continue;
+        }
+        // A value named on its own: `host let world: World`.
+        if !item.has_receiver()
+            && kind == HostKind::Let
+            && let Some(name) = names.first()
+        {
+            let result = ty_of(item.ty(), &mut diags);
+            p.globals.push(HostMember {
+                receiver: Ty::Unit,
+                name: name.text.clone(),
+                kind: MemberKind::Let,
+                params,
+                result,
                 target,
                 id,
                 doc,

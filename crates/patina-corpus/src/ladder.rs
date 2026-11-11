@@ -14,6 +14,13 @@
 //! 4. **compiles**: a script whose folder's mod checks also links into a component.
 //!
 //! Rungs 2 to 4 need the host bundle: an engine linked at `engine/`.
+//!
+//! A folder whose scripts use the base library's Scoreboard or Sides is compiled
+//! with the stand-ins the test mods carry (`tests/mods/patina-koth/scripts/
+//! scoreboard.pta`), as the assets come from `examples/assets.txt`: the base library
+//! is written in Patina and isn't written yet. A script that declares a component
+//! another script of its folder declares too is an alternative (03's `nowait.pta`
+//! beside `king_of_the_hill.pta`): it is built in a mod of its own, as a mistake is.
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -54,14 +61,43 @@ fn components_of(src: &str) -> Vec<String> {
         .unwrap_or_default()
 }
 
-/// Build a mod of `scripts` (path in the mod, text).
+/// Build a mod of `scripts` (path in the mod, text), with the base library's
+/// stand-ins when they name what the stand-ins give.
 fn build(backend: &Arc<Backend>, assets: &Assets, scripts: &[(String, String)]) -> Build {
     let mut db = Db::new(Arc::clone(backend));
     db.set_assets(assets.clone());
     for (path, text) in scripts {
         db.set_file(path, text.clone());
     }
+    let wants_base = scripts
+        .iter()
+        .any(|(_, t)| t.contains("Scoreboard") || t.contains("Sides"));
+    if wants_base && let Some(standins) = STANDINS.with(|s| s.borrow().clone()) {
+        db.set_file("scripts/base__scoreboard.pta", standins);
+    }
     db.build("ladder", &Default::default())
+}
+
+thread_local! {
+    /// The base library's stand-ins, read once.
+    static STANDINS: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+}
+
+/// The scripts of `texts` a mod built for script `i` holds: it and the ones that
+/// declare none of its components.
+fn mod_for(texts: &[(String, String)], i: usize) -> Vec<(String, String)> {
+    let declares = components_of(&texts[i].1);
+    texts
+        .iter()
+        .enumerate()
+        .filter(|(k, (_, t))| {
+            *k == i || {
+                let other = components_of(t);
+                other.is_empty() || !other.iter().any(|c| declares.contains(c))
+            }
+        })
+        .map(|(_, x)| x.clone())
+        .collect()
 }
 
 fn first_error_in<'d>(diags: &'d [Diagnostic], file: &str) -> Option<&'d Diagnostic> {
@@ -90,6 +126,11 @@ pub fn run(root: &Path, files: &[PathBuf]) -> String {
     let assets = Assets::parse(
         &std::fs::read_to_string(root.join("examples/assets.txt")).unwrap_or_default(),
     );
+    STANDINS.with(|s| {
+        *s.borrow_mut() =
+            std::fs::read_to_string(root.join("tests/mods/patina-koth/scripts/scoreboard.pta"))
+                .ok()
+    });
 
     // Example folders: their scripts, and their mistakes.
     let mut folders: BTreeMap<PathBuf, (Vec<PathBuf>, Vec<PathBuf>)> = BTreeMap::new();
@@ -147,10 +188,18 @@ pub fn run(root: &Path, files: &[PathBuf]) -> String {
         let Some(backend) = &backend else {
             continue;
         };
-        // Rungs 2 and 4: the folder as one mod.
-        let built = build(backend, &assets, &texts);
-        for (path, (mod_path, src)) in scripts.iter().zip(&texts) {
+        // Rungs 2 and 4: the folder as one mod, or, where scripts are alternatives,
+        // each in a mod of its own.
+        let whole = build(backend, &assets, &texts);
+        for (i, (path, (mod_path, src))) in scripts.iter().zip(&texts).enumerate() {
             let name = rel(path);
+            let alone = mod_for(&texts, i);
+            let built = if alone.len() == texts.len() {
+                None
+            } else {
+                Some(build(backend, &assets, &alone))
+            };
+            let built = built.as_ref().unwrap_or(&whole);
             if !parse_file(src).errors.is_empty() {
                 checks.fail.push((name, "does not parse yet".into()));
                 continue;

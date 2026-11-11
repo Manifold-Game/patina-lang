@@ -13,10 +13,11 @@ pub const ALLOC: &str = "patina.rt.alloc";
 pub const RESET: &str = "patina.rt.reset";
 pub const REALLOC: &str = "cabi_realloc";
 pub const STR_EQ: &str = "patina.rt.str_eq";
+pub const INT_TO_STR: &str = "patina.rt.int_to_str";
 
 /// Every runtime function.
 pub fn functions() -> Vec<Function> {
-    vec![alloc(), reset(), realloc(), str_eq()]
+    vec![alloc(), reset(), realloc(), str_eq(), int_to_str()]
 }
 
 fn l(i: u32) -> Operand {
@@ -267,4 +268,43 @@ fn str_eq() -> Function {
     ];
     let _ = UnOp::Eqz;
     f
+}
+
+/// `int_to_str(n) -> (ptr, len)`: an int in decimal, `-` first when negative.
+fn int_to_str() -> Function {
+    use crate::build::{FnBuilder, i32c, i64c, l as bl};
+    let mut b = FnBuilder::new(INT_TO_STR, vec![ValTy::I64], vec![ValTy::I32, ValTy::I32]);
+    let n = b.param(0);
+    // 20 digits and a sign, written from the end.
+    let buf = b.call_fn(ALLOC, vec![i32c(24), i32c(1)], &[ValTy::I32])[0];
+    let end = b.bin32(BinOp::Add, bl(buf), i32c(24));
+    let p = b.set(ValTy::I32, Expr::Op(bl(end)));
+    let neg = b.bin64(BinOp::LtS, bl(n), i64c(0));
+    // Work on the negative, so the smallest int has room.
+    let v = b.set(ValTy::I64, Expr::Op(bl(n)));
+    b.if_(bl(neg), |_| {});
+    let pos = b.un(UnOp::Eqz, ValTy::I32, bl(neg));
+    b.if_(bl(pos), |b| {
+        b.assign(v, Expr::Bin(BinOp::Sub, ValTy::I64, i64c(0), bl(v)));
+    });
+    b.loop_(|b| {
+        let q = b.bin64(BinOp::DivS, bl(v), i64c(10));
+        let r = b.bin64(BinOp::RemS, bl(v), i64c(10));
+        // r is in -9..=0.
+        let d = b.bin64(BinOp::Sub, i64c(48), bl(r));
+        let d32 = b.un(UnOp::Wrap, ValTy::I64, bl(d));
+        b.assign(p, Expr::Bin(BinOp::Sub, ValTy::I32, bl(p), i32c(1)));
+        b.store(MemTy::U8, bl(p), 0, bl(d32));
+        b.assign(v, Expr::Op(bl(q)));
+        let more = b.bin64(BinOp::Ne, bl(v), i64c(0));
+        b.emit(Inst::BrIf(bl(more), 0));
+        b.emit(Inst::Br(1));
+    });
+    b.if_(bl(neg), |b| {
+        b.assign(p, Expr::Bin(BinOp::Sub, ValTy::I32, bl(p), i32c(1)));
+        b.store(MemTy::U8, bl(p), 0, i32c(45));
+    });
+    let len = b.bin32(BinOp::Sub, bl(end), bl(p));
+    b.ret(vec![bl(p), bl(len)]);
+    b.finish()
 }

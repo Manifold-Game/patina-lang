@@ -57,6 +57,21 @@ pub enum Lowering {
     HasTag { func: (String, String) },
     /// An entity op `Despawn` of the entity, checked at the call, submitted as the mod.
     Despawn { op: u32, target_entity: u32 },
+    /// Something carried as nothing: the world, a query of it, a team kind.
+    Unit,
+    /// `world.players.count`: `entity.players-in` for the world.
+    PlayersCount { func: (String, String) },
+    /// `world.tell(text, as:)`: `messages.tell` to the world's space, in a style.
+    WorldTell {
+        iface: String,
+        func: String,
+        /// The `Style` cases, by index.
+        styles: Vec<String>,
+    },
+    /// `task.cancel()`: `tasks.cancel` [M3].
+    TaskCancel,
+    /// The base library stand-in `zone.only_team(kind)`.
+    ZoneOnlyTeam,
     /// This host has nothing for it: the call fails the run.
     Missing,
 }
@@ -91,6 +106,9 @@ pub struct Resolved {
     pub script_event: Option<u32>,
     /// Each asset type's registry (`sound` → `manifold-audio:sound-event`).
     pub asset_registries: BTreeMap<String, String>,
+    /// The world events the prelude names (`player_joined`): each binding's
+    /// `HostEvent` variant index and kind bit.
+    pub world_events: BTreeMap<BindingId, (u32, u32)>,
 }
 
 fn split_function(function: &str, version: &str) -> Result<(String, String), String> {
@@ -164,9 +182,30 @@ pub fn resolve(bundle: &HostBundle, prelude: &HostPrelude) -> Result<Resolved, S
         split_function(&m.function, &version)
     };
     let mut lowerings = BTreeMap::new();
-    for m in &prelude.members {
+    for m in prelude.all_members() {
         let lowering = match m.target.as_deref() {
             None => Lowering::Missing,
+            Some("guest:world" | "guest:world.players" | "guest:side") => Lowering::Unit,
+            Some("guest:players.count") => Lowering::PlayersCount {
+                func: split_function("manifold:entity/entity#players-in", &version)?,
+            },
+            Some("World.tell") | Some("guest:world.tell") => {
+                let (iface, func) = member_fn("Player", "tell")?;
+                let styles = prelude
+                    .enums
+                    .iter()
+                    .find(|e| e.name == "Style")
+                    .ok_or("the prelude has no `Style`")?
+                    .cases
+                    .clone();
+                Lowering::WorldTell {
+                    iface,
+                    func,
+                    styles,
+                }
+            }
+            Some("guest:task.cancel") => Lowering::TaskCancel,
+            Some("guest:zone.only_team") => Lowering::ZoneOnlyTeam,
             Some("Player.tell") => {
                 let (iface, func) = member_fn("Player", "tell")?;
                 Lowering::Tell { iface, func }
@@ -250,6 +289,27 @@ pub fn resolve(bundle: &HostBundle, prelude: &HostPrelude) -> Result<Resolved, S
         }
         None => None,
     };
+    // World events: on the host channel, as `HostEvent` records.
+    let mut world_events = BTreeMap::new();
+    for e in &prelude.events {
+        let Some(target) = e.target.as_deref() else {
+            continue;
+        };
+        let Some(("World", name)) = target.split_once('.') else {
+            continue;
+        };
+        let ev = d.event("World", name)?;
+        let variant = ev
+            .payload
+            .rsplit("::")
+            .next()
+            .unwrap_or(&ev.payload)
+            .to_string();
+        world_events.insert(
+            e.id,
+            (bundle.schemas.variant("HostEvent", &variant)?.index, ev.bit),
+        );
+    }
     let script_event = bundle
         .schemas
         .variant("HostEvent", "ScriptEvent")
@@ -260,6 +320,7 @@ pub fn resolve(bundle: &HostBundle, prelude: &HostPrelude) -> Result<Resolved, S
         touch_event,
         script_event,
         asset_registries: d.assets.clone(),
+        world_events,
         interacted_bit: interacted.bit,
         interacted_variant: variant.index,
         entity_record_variant,

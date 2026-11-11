@@ -140,7 +140,9 @@ fn field_kind(ty: Ty, prelude: &HostPrelude, registries: &BTreeMap<String, Strin
     match ty {
         // A conserved amount's mirror: the host writes its cell's value here.
         Ty::Amount(_) => Value::unit("U64"),
-        Ty::Int => Value::unit("I64"),
+        Ty::Int | Ty::Task | Ty::Opt(_) => Value::unit("I64"),
+        // A placed thing, by its durable id: 0 until it is picked.
+        Ty::Host(h) if h.repr == Repr::Placed => Value::unit("I64"),
         Ty::Bool => Value::unit("Bool"),
         Ty::Float | Ty::Angle | Ty::Time => Value::unit("F64"),
         Ty::Enum(e) => Value::variant(
@@ -165,6 +167,8 @@ pub fn write_const(ty: Ty, value: &Const, out: &mut Vec<u8>) {
         Const::Bool(b) => out.push(u8::from(*b)),
         Const::Float(b) => out.extend_from_slice(&f64::from_bits(*b).to_le_bytes()),
         Const::Enum(_, case) => write_varint(u64::from(*case), out),
+        // An optional task is its id, 0 for `none`.
+        Const::None => write_varint(0, out),
         Const::Str(s) | Const::Asset(s) | Const::Part(s) => {
             write_varint(s.len() as u64, out);
             out.extend_from_slice(s.as_bytes());
@@ -298,6 +302,10 @@ pub struct DeclInput<'a> {
     pub amounts: &'a [String],
     /// Each asset type's registry, from the host description.
     pub asset_registries: &'a BTreeMap<String, String>,
+    /// The system that resumes the mod's paused calls, if it has any.
+    pub task_system: Option<&'a str>,
+    /// Where the mod's code waits [M4].
+    pub wait_sites: &'a [patina_ir::lower::WaitSite],
 }
 
 /// The data files declaring the mod's amount types (`data/amount_kinds/coins.ron`
@@ -510,7 +518,29 @@ pub fn encode(bundle: &HostBundle, input: &DeclInput<'_>) -> Result<Vec<u8>, Str
         ),
         (
             "runtime",
-            Value::some(Value::record([("memory", Value::unit("Scratch"))])),
+            Value::some(Value::record([
+                ("memory", Value::unit("Scratch")),
+                ("tasks", Value::list(input.task_system.map(Value::str))),
+            ])),
+        ),
+        (
+            "tasks",
+            if input.wait_sites.is_empty() {
+                Value::Option(None)
+            } else {
+                Value::some(Value::record([(
+                    "sites",
+                    Value::list(input.wait_sites.iter().map(|w| {
+                        Value::record([
+                            ("function", Value::Uint(u64::from(w.function))),
+                            ("site", Value::Uint(u64::from(w.site))),
+                            ("layout", Value::Uint(w.layout)),
+                            ("name", Value::str(w.name.clone())),
+                            ("line", Value::Uint(u64::from(w.line))),
+                        ])
+                    })),
+                )]))
+            },
         ),
         (
             "script",

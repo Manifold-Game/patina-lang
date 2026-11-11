@@ -1,0 +1,9 @@
+drill 1 running:Task?
+drill--public 1 stage:int,cleanups:int,presses:int
+drill--settings 1 patience:time
+king_of_the_hill 1 rounds:Task?
+king_of_the_hill--public 1 phase:Phase,time_left:time
+king_of_the_hill--settings 1 hill:Zone,min_players:int,round_length:time,points_to_win:int
+scoreboard 1 
+scoreboard--public 1 red:int,blue:int
+sides 1 

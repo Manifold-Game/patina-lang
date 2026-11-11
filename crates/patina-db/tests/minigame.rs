@@ -1,0 +1,290 @@
+//! Rung 4, the round-based minigame (`examples/scripts/03-minigame`, king of the
+//! hill), through every stage against Manifold's real host bundle: the script checks
+//! and links beside the base library's stand-ins (`tests/mods/patina-koth`), its
+//! functions that wait become resumable with their wait sites declared, and each
+//! deliberate mistake, put in place of the script, gives its designed diagnostic:
+//! the line, the token, the message, the help and the quick fix. Skipped when no
+//! engine is linked.
+
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use patina_db::Db;
+use patina_host::HostBundle;
+use patina_manifold::Backend;
+use patina_sema::Severity;
+use patina_syntax::LineIndex;
+
+fn root() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
+}
+
+fn backend() -> Option<Arc<Backend>> {
+    let engine = std::env::var_os("PATINA_MANIFOLD_ENGINE")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| root().join("engine"));
+    if !engine
+        .join("crates/manifold-wasm-abi/wit/host.json")
+        .exists()
+    {
+        eprintln!("no engine linked; skipped");
+        return None;
+    }
+    let bundle = HostBundle::read_manifold_checkout(&engine).expect("the host bundle");
+    Some(Arc::new(Backend::new(bundle).expect("the backend")))
+}
+
+fn example(file: &str) -> String {
+    std::fs::read_to_string(root().join("examples/scripts/03-minigame").join(file)).unwrap()
+}
+
+fn standins() -> String {
+    std::fs::read_to_string(root().join("tests/mods/patina-koth/scripts/scoreboard.pta")).unwrap()
+}
+
+fn db(backend: &Arc<Backend>, koth: &str) -> Db {
+    let mut db = Db::new(Arc::clone(backend));
+    db.set_file("scripts/king_of_the_hill.pta", koth.to_string());
+    db.set_file("scripts/scoreboard.pta", standins());
+    db
+}
+
+/// A field of a flat JSON object: a string or a number.
+fn field(json: &str, key: &str) -> String {
+    let start = json.find(&format!("\"{key}\"")).expect(key);
+    let rest = &json[start + key.len() + 2..];
+    let rest = rest[rest.find(':').unwrap() + 1..].trim_start();
+    match rest.strip_prefix('"') {
+        Some(s) => {
+            let mut out = String::new();
+            let mut chars = s.chars();
+            while let Some(c) = chars.next() {
+                match c {
+                    '\\' => out.extend(chars.next()),
+                    '"' => break,
+                    c => out.push(c),
+                }
+            }
+            out
+        }
+        None => rest
+            .split([',', '\n', '}'])
+            .next()
+            .unwrap()
+            .trim()
+            .to_string(),
+    }
+}
+
+#[test]
+fn the_minigame_checks_and_links_with_its_waits() {
+    let Some(backend) = backend() else { return };
+    let mut db = db(&backend, &example("king_of_the_hill.pta"));
+    let build = db.build("koth", &Default::default());
+    let errors: Vec<_> = build
+        .diagnostics
+        .iter()
+        .filter(|d| d.severity != Severity::Warning)
+        .collect();
+    assert!(errors.is_empty(), "{errors:#?}");
+    let linked = build.linked.expect("a component");
+    wasmparser::Validator::new_with_features(wasmparser::WasmFeatures::all())
+        .validate_all(&linked.component)
+        .expect("a valid component");
+    for name in [
+        "KingOfTheHill.run_rounds",
+        "KingOfTheHill.count_down",
+        "KingOfTheHill.play_round",
+        "KingOfTheHill.show_results",
+        "patina.sys.tasks",
+        "patina.sys.world",
+        "patina.task.spawn",
+        "patina.task.next_frame",
+    ] {
+        assert!(linked.pir.function(name).is_some(), "{name} missing");
+    }
+    // A function that waits takes a mode last and gives a status first.
+    let f = linked.pir.function("KingOfTheHill.count_down").unwrap();
+    assert_eq!(f.params.len(), 4, "the frame table, the entity, the mode");
+    assert_eq!(f.results, vec![patina_ir::ValTy::I32]);
+}
+
+/// Wait sites are named by what they say, so an edit to other lines keeps every
+/// site's id and layout; a new local kept across a wait changes that wait's layout
+/// only [M4].
+#[test]
+fn wait_sites_keep_their_ids_across_edits_elsewhere() {
+    let Some(backend) = backend() else { return };
+    let src = example("king_of_the_hill.pta");
+    let sites = |text: &str| -> Vec<(String, u32, u64)> {
+        let mut db = db(&backend, text);
+        let build = db.build("koth", &Default::default());
+        assert!(build.linked.is_some(), "{:#?}", build.diagnostics);
+        let mut out = Vec::new();
+        // Each lowered resumable body's sites, by name.
+        let decls = build.linked.unwrap().declarations;
+        let text = String::from_utf8_lossy(&decls).to_string();
+        for name in [
+            "wait 7s",
+            "wait 1s",
+            "wait 1s#2",
+            "wait 10s",
+            "start",
+            "KingOfTheHill.count_down()",
+        ] {
+            if text.contains(name) {
+                out.push((name.to_string(), 0, 0));
+            }
+        }
+        out
+    };
+    let before = sites(&src);
+    assert!(before.iter().any(|(n, ..)| n == "wait 7s"), "{before:?}");
+    // The functions' sites in full, through the PIR's lowered bodies.
+    let lowered = |text: &str| {
+        let mut db = db(&backend, text);
+        let build = db.build("koth", &Default::default());
+        build.linked.expect("it links").pir
+    };
+    let a = lowered(&src);
+    let edited = src.replace("Take the hill!", "Hold the hill!");
+    let b = lowered(&edited);
+    let fid = |m: &patina_ir::Module, f: &str| {
+        let body = patina_ir::print::function(m.function(f).unwrap());
+        body.lines()
+            .filter(|l| l.contains("push_frame"))
+            .map(str::to_string)
+            .collect::<Vec<_>>()
+    };
+    for f in [
+        "KingOfTheHill.count_down",
+        "KingOfTheHill.play_round",
+        "KingOfTheHill.show_results",
+        "KingOfTheHill.run_rounds",
+    ] {
+        assert_eq!(
+            fid(&a, f),
+            fid(&b, f),
+            "{f}: an edit elsewhere keeps its frames"
+        );
+    }
+    // A local live across `wait 1s` changes play_round's layout there, nothing else.
+    let reshaped = src
+        .replace(
+            "        while time_left > 0 {",
+            "        let bonus = 1\n        while time_left > 0 {",
+        )
+        .replace("score.award(1, to: team)", "score.award(bonus, to: team)");
+    let c = lowered(&reshaped);
+    assert_ne!(
+        fid(&a, "KingOfTheHill.play_round"),
+        fid(&c, "KingOfTheHill.play_round"),
+        "the wait keeps `bonus` now"
+    );
+    for f in [
+        "KingOfTheHill.count_down",
+        "KingOfTheHill.show_results",
+        "KingOfTheHill.run_rounds",
+    ] {
+        assert_eq!(fid(&a, f), fid(&c, f), "{f} is untouched");
+    }
+}
+
+#[test]
+fn each_mistake_gives_its_designed_diagnostic() {
+    let Some(backend) = backend() else { return };
+    let mistakes = root().join("examples/scripts/03-minigame/mistakes");
+    let mut names: Vec<String> = std::fs::read_dir(&mistakes)
+        .unwrap()
+        .flatten()
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .filter(|n| n.ends_with(".pta"))
+        .collect();
+    names.sort();
+    assert_eq!(names.len(), 3);
+    for name in names {
+        let src = std::fs::read_to_string(mistakes.join(&name)).unwrap();
+        let expect =
+            std::fs::read_to_string(mistakes.join(name.replace(".pta", ".expect.json"))).unwrap();
+        let mut first = db(&backend, &src);
+        let build = first.build("koth", &Default::default());
+        assert!(build.linked.is_none(), "{name} built");
+        let d = build
+            .diagnostics
+            .iter()
+            .find(|d| d.severity == Severity::Error)
+            .unwrap_or_else(|| panic!("{name}: no error"));
+        assert_eq!(d.file, "scripts/king_of_the_hill.pta", "{name}");
+        let at = LineIndex::new(&src).line_col(d.range.start);
+        let token = &src[d.range.start as usize..d.range.end as usize];
+        let fix = d.fixes.first().map(|f| f.title.as_str());
+        eprintln!(
+            "{name}: {}:{} `{token}` {} | {} | {:?}",
+            at.line,
+            at.col,
+            d.message,
+            d.help.as_deref().unwrap_or(""),
+            fix
+        );
+        assert_eq!(at.line.to_string(), field(&expect, "line"), "{name}: line");
+        assert_eq!(token, field(&expect, "token"), "{name}: token");
+        assert_eq!(d.message, field(&expect, "message"), "{name}: message");
+        assert_eq!(
+            d.help.clone().unwrap_or_default(),
+            field(&expect, "help"),
+            "{name}: help"
+        );
+        assert_eq!(fix, Some(field(&expect, "fix").as_str()), "{name}: fix");
+        // Applying the fix gives a mod that builds.
+        let f = &d.fixes[0];
+        let mut fixed = src.clone();
+        for e in f.edits.iter().rev() {
+            fixed.replace_range(e.range.start as usize..e.range.end as usize, &e.insert);
+        }
+        let mut again = db(&backend, &fixed);
+        let build = again.build("koth", &Default::default());
+        assert!(
+            build.linked.is_some(),
+            "{name}: the fixed mod builds: {:#?}",
+            build
+                .diagnostics
+                .iter()
+                .filter(|d| d.severity == Severity::Error)
+                .collect::<Vec<_>>()
+        );
+    }
+}
+
+/// The checker's limits on where a wait stands [M2, A2, H5].
+#[test]
+fn waits_stand_where_they_can() {
+    let Some(backend) = backend() else { return };
+    let cases = [
+        (
+            "component W {\n    on use(player: Player) {\n        wait 1s\n    }\n}\n",
+            "P0806",
+        ),
+        (
+            "component W {\n    fn f() -> int fails AmountError {\n        wait 1s\n        return 1\n    }\n}\n",
+            "P0807",
+        ),
+        (
+            "component W {\n    fn f() {\n        defer {\n            wait 1s\n        }\n    }\n}\n",
+            "P0805",
+        ),
+        (
+            "component W {\n    var t: Task? = none\n    fn f() {\n        let x = 1\n    }\n    on use(player: Player) {\n        t = start f()\n    }\n}\n",
+            "P0813",
+        ),
+    ];
+    for (src, code) in cases {
+        let mut db = Db::new(Arc::clone(&backend));
+        db.set_file("scripts/w.pta", src.to_string());
+        let build = db.build("w", &Default::default());
+        assert!(
+            build.diagnostics.iter().any(|d| d.code == code),
+            "{code}: {:#?}",
+            build.diagnostics
+        );
+    }
+}

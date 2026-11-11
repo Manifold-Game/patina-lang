@@ -20,7 +20,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::Arc;
 
-use patina_ir::lower::{Lowered, lower_handler};
+use patina_ir::lower::{Lowered, lower_body};
 use patina_ir::{SourceFile, frame};
 use patina_manifold::{Backend, BodyRef, LinkInput, Linked, package::ShapeLedger, screens};
 use patina_sema::{
@@ -60,6 +60,7 @@ fn signature_shape(c: &ComponentSig) -> u64 {
                 &f.qualified,
                 f.public,
                 f.ret,
+                f.waits,
                 f.params.iter().map(|p| (&p.name, p.ty)).collect::<Vec<_>>(),
             )
         })
@@ -198,8 +199,11 @@ impl Db {
         text: &str,
         parse: &Parse,
         amounts: &[String],
+        prelude: &HostPrelude,
     ) -> Arc<FileItems> {
-        let key = hash(&(path, text, amounts));
+        let enums: Vec<(&String, &Vec<String>)> =
+            prelude.enums.iter().map(|e| (&e.name, &e.cases)).collect();
+        let key = hash(&(path, text, amounts, enums));
         if let Some(i) = self.items.get(&key) {
             return Arc::clone(i);
         }
@@ -207,7 +211,7 @@ impl Db {
             path,
             &parse.tree,
             &ItemCx {
-                prelude: &self.prelude,
+                prelude,
                 assets: &self.assets,
                 src: text,
                 amounts,
@@ -227,10 +231,15 @@ impl Db {
         // Every file's amount types first: each file's items see every amount.
         let mut amounts: Vec<String> = Vec::new();
         let mut parses = Vec::new();
+        // The mod's enums join the prelude's: every file sees them.
+        let mut prelude = self.prelude.clone();
         for path in &paths {
             let text = self.files[path].clone();
             let parse = self.parse(&text, &mut stats);
             amounts.extend(patina_sema::items::amounts_of(&parse.tree));
+            prelude
+                .enums
+                .extend(patina_sema::items::enums_of(&parse.tree));
             parses.push((path, text, parse));
         }
         for (path, text, parse) in parses {
@@ -238,7 +247,7 @@ impl Db {
                 diagnostics
                     .push(Diagnostic::error("P0101", e.range, e.message.clone()).in_file(path));
             }
-            let items = self.file_items(path, &text, &parse, &amounts);
+            let items = self.file_items(path, &text, &parse, &amounts, &prelude);
             diagnostics.extend(items.diagnostics.iter().cloned().map(|d| d.in_file(path)));
             for c in &items.components {
                 if let Some(first) = components.iter().find(|x| x.name == c.name) {
@@ -260,9 +269,14 @@ impl Db {
 
         // Bodies: checked per handler and function, reused when neither the body nor
         // the mod's signatures changed.
+        // Which functions wait: theirs and their callers' [M3].
+        patina_sema::items::mark_waits(&mut components);
+        let enum_shape: Vec<(&String, &Vec<String>)> =
+            prelude.enums.iter().map(|e| (&e.name, &e.cases)).collect();
         let mod_shape = hash(&(
             components.iter().map(signature_shape).collect::<Vec<_>>(),
             &amounts,
+            enum_shape,
         ));
         let mut bodies: Vec<(usize, BodyRef, TypedBody, String)> = Vec::new();
         for (ci, comp) in components.iter().enumerate() {
@@ -318,16 +332,27 @@ impl Db {
                     }
                     None => {
                         stats.checked += 1;
-                        let checked = check_body(
+                        let mut checked = check_body(
                             CheckCx {
                                 components: &components,
-                                prelude: &self.prelude,
+                                prelude: &prelude,
                                 assets: &self.assets,
                                 amounts: &amounts,
                             },
                             ci,
                             syntax,
                         );
+                        // A wait stands on a line of its own [M2].
+                        if let Some(r) = patina_ir::suspend::misplaced_site(&checked.body.stmts) {
+                            checked.diagnostics.push(
+                                Diagnostic::error(
+                                    "P0811",
+                                    r,
+                                    "this waits in the middle of an expression",
+                                )
+                                .help("put the wait on a line of its own, or keep its value with `let x = …`"),
+                            );
+                        }
                         let c = Arc::new(CheckedBody {
                             body: checked.body.shifted(-i64::from(start)),
                             diagnostics: checked
@@ -385,13 +410,23 @@ impl Db {
             })
             .collect();
         let mut lowered = Vec::new();
+        let enum_names: Vec<Vec<String>> = prelude.enums.iter().map(|e| e.cases.clone()).collect();
         for (ci, which, body, file) in &bodies {
             let file_ix = parsed.iter().position(|(p, ..)| p == file).unwrap_or(0) as u32;
             let (_, text, _) = &parsed[file_ix as usize];
             let index = LineIndex::new(text);
             let at = index.line_col(body.range.start);
             let layout = frame::layout(&components[*ci]);
-            let key = hash(&(body, at.line, at.col, file_ix, &layout));
+            let resumable = matches!(which, BodyRef::Fn(fi) if components[*ci].fns[*fi].waits);
+            let key = hash(&(
+                body,
+                at.line,
+                at.col,
+                file_ix,
+                &layout,
+                resumable,
+                &enum_names,
+            ));
             let l = match self.lowers.get(&key) {
                 Some(l) => {
                     stats.lowers_reused += 1;
@@ -399,7 +434,14 @@ impl Db {
                 }
                 None => {
                     stats.lowered += 1;
-                    let l = Arc::new(lower_handler(body, &layout, &index, file_ix));
+                    let l = Arc::new(lower_body(
+                        body,
+                        &layout,
+                        &index,
+                        file_ix,
+                        resumable,
+                        &enum_names,
+                    ));
                     self.lowers.insert(key, Arc::clone(&l));
                     l
                 }
@@ -410,7 +452,7 @@ impl Db {
         // Persist versions: each part's saved shape (O5), its types by name.
         let names = CheckCx {
             components: &components,
-            prelude: &self.prelude,
+            prelude: &prelude,
             assets: &self.assets,
             amounts: &amounts,
         };
@@ -441,6 +483,7 @@ impl Db {
             persist: &persist,
             uses: &self.uses,
             amounts: &amounts,
+            prelude: &prelude,
         };
         match self.backend.link(&input) {
             Ok(linked) => Build {

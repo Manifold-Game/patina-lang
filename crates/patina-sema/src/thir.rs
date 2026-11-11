@@ -132,7 +132,33 @@ pub enum ExprKind {
         args: Vec<Expr>,
         /// What it fails with, when it can fail.
         fails: Option<Ty>,
+        /// It waits, so this call is a wait site of the caller, named by its text
+        /// (`count_down()`) [M3].
+        waits: Option<String>,
     },
+    /// `start f()`: a task running `f` alongside, owned by the component [M3].
+    Start {
+        component: u16,
+        func: usize,
+        qualified: String,
+        args: Vec<Expr>,
+        /// The function's parameters' types: its start's layout.
+        params: Vec<Ty>,
+    },
+    /// `none` of an optional type [F1].
+    None,
+    /// `x?.f()`: `then` (which reads `local`) when `value` isn't `none`.
+    OptChain {
+        value: Box<Expr>,
+        local: LocalId,
+        then: Box<Expr>,
+    },
+    /// An enum value's case name, as players read it: `winner.name`.
+    EnumName(Box<Expr>),
+    /// `"{n} left"`: text with values in it [C11].
+    Interp(Vec<InterpPart>),
+    /// `wait …`: the run pauses here [M2, O4].
+    Wait(Box<Wait>),
     /// A function of a mod component on another entity: `player.CoinPurse.earn(1)`.
     RemoteCall {
         entity: Box<Expr>,
@@ -189,6 +215,51 @@ pub enum ExprKind {
     },
     /// Already reported.
     Error,
+}
+
+/// A piece of interpolated text.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum InterpPart {
+    Lit(String),
+    Value(Expr),
+}
+
+/// A `wait`, with the name of its site: the function's wait sites are named by their
+/// source text, so an edit elsewhere keeps them [M4].
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct Wait {
+    pub kind: WaitKind,
+    /// `wait 7s`, `wait first`.
+    pub site: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum WaitKind {
+    /// `wait 7s`.
+    Time(Expr),
+    /// `wait until c`: rechecked every tick.
+    Until(Expr),
+    /// `wait first { … }`: the first arm that happens wins; the others are cancelled
+    /// [O4].
+    First(Vec<RaceArm>),
+}
+
+/// An arm of `wait first`.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct RaceArm {
+    pub trigger: Trigger,
+    pub stmts: Vec<Stmt>,
+    pub value: Option<Expr>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum Trigger {
+    /// `7s =>`.
+    Time(Expr),
+    /// `until c =>`.
+    Until(Expr),
+    /// `run() =>`: a call to a function that waits; it wins when it returns.
+    Call(Expr),
 }
 
 /// What a conserved amount does (decisions: things that can't be copied, O7).
@@ -268,6 +339,31 @@ pub enum Stmt {
         case: u16,
         range: TextRange,
     },
+    While {
+        cond: Expr,
+        body: Vec<Stmt>,
+        range: TextRange,
+    },
+    /// `for n in [3, 2, 1]`: over a list written out.
+    For {
+        local: LocalId,
+        items: Vec<Expr>,
+        body: Vec<Stmt>,
+        range: TextRange,
+    },
+    /// `defer { … }` [H5].
+    Defer {
+        body: Vec<Stmt>,
+        range: TextRange,
+    },
+    /// `if let x = value { … } else { … }` [F1].
+    IfLet {
+        local: LocalId,
+        value: Expr,
+        then: Vec<Stmt>,
+        otherwise: Vec<Stmt>,
+        range: TextRange,
+    },
 }
 
 impl Stmt {
@@ -278,6 +374,10 @@ impl Stmt {
             | Stmt::If { range, .. }
             | Stmt::Emit { range, .. }
             | Stmt::Fail { range, .. }
+            | Stmt::While { range, .. }
+            | Stmt::For { range, .. }
+            | Stmt::Defer { range, .. }
+            | Stmt::IfLet { range, .. }
             | Stmt::Return { range, .. } => *range,
             Stmt::Expr(e) => e.range,
         }
@@ -330,9 +430,35 @@ fn map_expr(e: &mut Expr, f: &dyn Fn(TextRange) -> TextRange) {
             map_expr(receiver, f);
             args.iter_mut().for_each(|a| map_expr(a, f));
         }
-        ExprKind::Call { args, .. } | ExprKind::AmountVar { args, .. } => {
-            args.iter_mut().for_each(|a| map_expr(a, f))
+        ExprKind::Call { args, .. }
+        | ExprKind::AmountVar { args, .. }
+        | ExprKind::Start { args, .. } => args.iter_mut().for_each(|a| map_expr(a, f)),
+        ExprKind::OptChain { value, then, .. } => {
+            map_expr(value, f);
+            map_expr(then, f);
         }
+        ExprKind::EnumName(x) => map_expr(x, f),
+        ExprKind::Interp(parts) => {
+            for p in parts {
+                if let InterpPart::Value(x) = p {
+                    map_expr(x, f);
+                }
+            }
+        }
+        ExprKind::Wait(w) => match &mut w.kind {
+            WaitKind::Time(x) | WaitKind::Until(x) => map_expr(x, f),
+            WaitKind::First(arms) => {
+                for a in arms {
+                    match &mut a.trigger {
+                        Trigger::Time(x) | Trigger::Until(x) | Trigger::Call(x) => map_expr(x, f),
+                    }
+                    map_stmts(&mut a.stmts, f);
+                    if let Some(v) = &mut a.value {
+                        map_expr(v, f);
+                    }
+                }
+            }
+        },
         ExprKind::RemoteCall { entity, args, .. }
         | ExprKind::AmountHeld {
             target: entity,
@@ -405,6 +531,34 @@ fn map_stmts(v: &mut [Stmt], f: &dyn Fn(TextRange) -> TextRange) {
             }
             Stmt::Expr(e) => map_expr(e, f),
             Stmt::Emit { range, .. } | Stmt::Fail { range, .. } => *range = f(*range),
+            Stmt::While { cond, body, range } => {
+                map_expr(cond, f);
+                map_stmts(body, f);
+                *range = f(*range);
+            }
+            Stmt::For {
+                items, body, range, ..
+            } => {
+                items.iter_mut().for_each(|x| map_expr(x, f));
+                map_stmts(body, f);
+                *range = f(*range);
+            }
+            Stmt::Defer { body, range } => {
+                map_stmts(body, f);
+                *range = f(*range);
+            }
+            Stmt::IfLet {
+                value,
+                then,
+                otherwise,
+                range,
+                ..
+            } => {
+                map_expr(value, f);
+                map_stmts(then, f);
+                map_stmts(otherwise, f);
+                *range = f(*range);
+            }
             Stmt::Return { value, range } => {
                 if let Some(v) = value {
                     map_expr(v, f);

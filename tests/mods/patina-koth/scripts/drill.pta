@@ -1,0 +1,45 @@
+// Test-only (rung 4): a placed thing whose uses drive a race and a cancel. The
+// first use starts `race`; its `wait first` is won by the second use (a call that
+// waits) or by `patience` running out, and the loser is cancelled, so its `defer`
+// runs. Then a second race waits on a call that never returns, until the third use
+// cancels the whole task: the `defer` of the call it is paused in runs.
+
+component Drill {
+    sync var stage = 0            // 1 racing, 2 the use won, 3 time won, 5 the second race
+    sync var cleanups = 0         // each stopped or finished hold adds its mark
+    sync var presses = 0
+    let patience = 3s
+    var running: Task? = none
+
+    on use(player: Player) {
+        presses += 1
+        if presses == 1 { running = start race() }
+        if presses == 3 { running?.cancel() }
+    }
+
+    fn race() {
+        stage = 1
+        let winner = wait first {
+            hold() => 2
+            patience => 3
+        }
+        stage = winner
+        wait 1s
+        stage = 5
+        let second = wait first {
+            hold_again() => 6
+            60s => 7
+        }
+        stage = second
+    }
+
+    fn hold() {
+        defer { cleanups += 1 }
+        wait until presses >= 2
+    }
+
+    fn hold_again() {
+        defer { cleanups += 10 }
+        wait until presses >= 99
+    }
+}

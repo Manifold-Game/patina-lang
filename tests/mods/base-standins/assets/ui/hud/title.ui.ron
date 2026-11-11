@@ -1,0 +1,21 @@
+// base:title (test stand-in): titles across the top middle of the screen.
+UiDocument(
+    format_version: 1,
+    root: HudLayer(
+        visible_when: Bind("InputModeState.gameplay_hud"),
+        root: Anchor(
+            position: Position(anchor: TopCenter, offset: (x: 0.0, y: 96.0)),
+            child: ForEach(
+                binding: "MessagesView.lines",
+                item_var: "m",
+                direction: Vertical,
+                spacing: 2.0,
+                template: Label(
+                    text: Bind("m.text"),
+                    style_class: Some("manifold:hud_panel"),
+                    visible_when: Some(Eq(left: "m.style", right: Literal(Str("base:title")))),
+                ),
+            ),
+        ),
+    ),
+)

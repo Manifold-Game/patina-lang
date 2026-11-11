@@ -1,0 +1,3 @@
+// The base library's `base:subtitle` style, as a test stand-in: one at a time, a new one
+// replacing it, drawn by the `base:title` HUD layer and kept in chat.
+MessageStyle(id: "base:subtitle", lifetime_ms: 3000, fade_ms: 400, shown: 1, arrival: Replace, also_chat: true)

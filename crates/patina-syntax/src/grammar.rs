@@ -46,6 +46,31 @@ pub fn parse_file(src: &str) -> Parse {
     }
 }
 
+/// Parse one expression (the inside of a `{…}` in text): a tree whose root holds it.
+pub fn parse_expr(src: &str) -> Parse {
+    let tokens = lex(src);
+    let mut p = Parser {
+        tokens,
+        pos: 0,
+        emitted: 0,
+        builder: Builder::new(),
+        errors: Vec::new(),
+        end: src.len() as u32,
+    };
+    p.builder.start(K::SourceFile);
+    p.expr();
+    if !p.at_eof() {
+        let found = p.found();
+        p.error_here(format!("expected the end of the value, found {found}"));
+    }
+    p.flush_all();
+    let tree = p.builder.root(p.end);
+    Parse {
+        tree,
+        errors: p.errors,
+    }
+}
+
 /// Binary operators by binding power (higher binds tighter) [grammar, Expressions].
 fn binary_power(text: &str) -> Option<u8> {
     Some(match text {
@@ -79,6 +104,10 @@ const ANCHORS: &[&str] = &[
     "enum",
     "host",
     "fail",
+    "while",
+    "for",
+    "defer",
+    "wait",
 ];
 
 struct Parser {
@@ -623,6 +652,10 @@ impl Parser {
             if self.eat(":") {
                 self.type_ref();
             }
+            // A default, for a labelled parameter that may be left out.
+            if self.eat("=") {
+                self.expr();
+            }
             self.finish();
             if !self.eat(",") {
                 break;
@@ -708,6 +741,28 @@ impl Parser {
             self.expr();
             self.end_of_statement();
             self.finish();
+        } else if self.at("while") {
+            self.start(K::WhileStmt);
+            self.bump();
+            self.expr();
+            self.block_or_error("after the condition");
+            self.end_of_statement();
+            self.finish();
+        } else if self.at("for") {
+            self.start(K::ForStmt);
+            self.bump();
+            self.name();
+            self.expect("in");
+            self.expr();
+            self.block_or_error("after the list");
+            self.end_of_statement();
+            self.finish();
+        } else if self.at("defer") {
+            self.start(K::DeferStmt);
+            self.bump();
+            self.block_or_error("after `defer`");
+            self.end_of_statement();
+            self.finish();
         } else if self.at("return") {
             self.start(K::ReturnStmt);
             self.bump();
@@ -775,10 +830,29 @@ impl Parser {
         self.finish();
     }
 
+    fn block_or_error(&mut self, after: &str) {
+        if self.at("{") {
+            self.block();
+        } else {
+            let found = self.found();
+            self.error_here(format!("expected `{{` {after}, found {found}"));
+        }
+    }
+
     fn if_stmt(&mut self) {
         self.start(K::IfStmt);
         self.bump();
-        self.expr();
+        if self.at("let") {
+            // `if let name = value`: runs when the value isn't `none` [F1].
+            self.start(K::IfLet);
+            self.bump();
+            self.name();
+            self.expect("=");
+            self.expr();
+            self.finish();
+        } else {
+            self.expr();
+        }
         if self.at("{") {
             self.block();
         } else {
@@ -905,6 +979,17 @@ impl Parser {
             self.finish();
             return ok;
         }
+        if self.at("start") && self.peek_nth(1).is_some_and(|t| t.kind == K::Ident) {
+            self.start(K::StartExpr);
+            self.bump();
+            let ok = self.postfix();
+            self.finish();
+            return ok;
+        }
+        if self.at("wait") {
+            self.wait_expr();
+            return true;
+        }
         if self.at("!") || self.at("-") {
             self.start(K::PrefixExpr);
             self.bump();
@@ -915,13 +1000,71 @@ impl Parser {
         self.postfix()
     }
 
+    /// `wait 7s`, `wait until c`, `wait first { arm … }`, each with an optional
+    /// `, at_most: t` [M2, T6, O4].
+    fn wait_expr(&mut self) {
+        self.start(K::WaitExpr);
+        self.bump();
+        if self.at("until") {
+            self.bump();
+            self.expr();
+        } else if self.at("first") && self.peek_nth(1).is_some_and(|t| t.text == "{") {
+            self.bump();
+            self.bump();
+            loop {
+                self.skip_newlines();
+                if self.at("}") || self.at_eof() {
+                    break;
+                }
+                self.start(K::RaceArm);
+                self.eat("until");
+                self.expr();
+                if self.expect("=>") {
+                    if self.at("{") {
+                        self.block();
+                    } else {
+                        self.expr();
+                    }
+                }
+                self.finish();
+                if !self.eat(",") && !self.at_newline() && !self.at("}") {
+                    let found = self.found();
+                    self.recover(format!("expected the end of the arm, found {found}"));
+                }
+            }
+            self.expect("}");
+        } else {
+            self.expr_bp(1);
+        }
+        if self.at(",") && self.peek_nth(1).is_some_and(|t| t.text == "at_most") {
+            self.bump();
+            self.start(K::Label);
+            self.bump();
+            self.expect(":");
+            self.finish();
+            self.expr();
+        }
+        self.finish();
+    }
+
     fn postfix(&mut self) -> bool {
         let cp = self.checkpoint();
         if !self.primary() {
             return false;
         }
         loop {
-            if self.at(".") {
+            if self.at("?.") {
+                self.builder.start_at(cp, K::OptFieldExpr);
+                self.bump();
+                if self.at_kind(K::Ident) {
+                    self.start(K::NameRef);
+                    self.bump();
+                    self.finish();
+                } else {
+                    self.error_here("expected a name after `?.`");
+                }
+                self.finish();
+            } else if self.at(".") {
                 self.builder.start_at(cp, K::FieldExpr);
                 self.bump();
                 if self.at_kind(K::Ident) {
@@ -985,6 +1128,21 @@ impl Parser {
                 } else {
                     self.error_here("expected a case name after `.`");
                 }
+                self.finish();
+                true
+            }
+            K::Punct if t.text == "[" => {
+                self.start(K::ListExpr);
+                self.bump();
+                while !self.at("]") && !self.at_eof() && !self.at_newline() {
+                    if !self.expr() {
+                        break;
+                    }
+                    if !self.eat(",") {
+                        break;
+                    }
+                }
+                self.expect("]");
                 self.finish();
                 true
             }
@@ -1119,6 +1277,8 @@ fn is_reserved(word: &str) -> bool {
             | "try"
             | "match"
             | "fail"
+            | "defer"
+            | "wait"
     )
 }
 

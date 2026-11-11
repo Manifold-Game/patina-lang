@@ -17,7 +17,7 @@ pub mod parser;
 pub mod text;
 pub mod tree;
 
-pub use grammar::{Parse, SyntaxError as TreeSyntaxError, parse_file};
+pub use grammar::{Parse, SyntaxError as TreeSyntaxError, parse_expr, parse_file};
 pub use parser::Mode;
 pub use text::{LineCol, LineIndex, TextRange};
 pub use tree::{SyntaxElement, SyntaxKind, SyntaxNode, SyntaxToken};

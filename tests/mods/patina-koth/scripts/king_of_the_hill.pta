@@ -1,0 +1,80 @@
+// King of the hill: stand on the hill with no rivals on it to score a point
+// a second. First team to 100 wins, or the leader when time runs out.
+
+enum Phase { waiting, countdown, playing, results }
+
+component KingOfTheHill {
+    let hill: Zone               // click the hill in the viewport to set it
+    needs score: Scoreboard      // base library: points per team, on the HUD
+    needs sides: Sides           // base library: the match's sides, Red and Blue
+    let min_players = 2
+    let round_length = 3min
+    let points_to_win = 100
+
+    sync var phase = Phase.waiting
+    sync var time_left = 0s
+    var rounds: Task? = none     // the rounds while they run, so they can be stopped
+
+    on player_joined(player: Player) {
+        match phase {
+            .waiting   => if world.players.count >= min_players { rounds = start run_rounds() }
+            .countdown => player.tell("A round is about to start.")
+            .playing   => sides.balance()             // puts them on the smaller side
+            .results   => player.tell("The next round starts soon.")
+        }
+    }
+
+    on player_left(player: Player) {
+        if world.players.count < min_players {
+            rounds?.cancel()
+            phase = .waiting
+            world.tell("Not enough players. Waiting for more.")
+        }
+    }
+
+    fn run_rounds() {
+        while world.players.count >= min_players {
+            count_down()
+            play_round()
+            show_results()
+        }
+        phase = .waiting
+    }
+
+    fn count_down() {
+        phase = .countdown
+        world.tell("Round starting!", as: .title)
+        wait 7s
+        for n in [3, 2, 1] {
+            world.tell("{n}", as: .title)
+            wait 1s
+        }
+    }
+
+    fn play_round() {
+        phase = .playing
+        sides.balance()
+        score.reset()
+        time_left = round_length
+        world.tell("Take the hill!", as: .title)
+
+        while time_left > 0 {
+            wait 1s
+            time_left -= 1s
+            if let team = hill.only_team(Side) {
+                score.award(1, to: team)
+                if score.of(team) >= points_to_win { return }
+            }
+        }
+    }
+
+    fn show_results() {
+        phase = .results
+        if let winner = score.leader() {
+            world.tell("{winner.name} wins!", as: .title)
+        } else {
+            world.tell("It's a draw.", as: .title)
+        }
+        wait 10s
+    }
+}

@@ -16,13 +16,17 @@
 //! takes the function renumbers them ([`Lowered`]), so a function lowered once is
 //! reused in any module.
 
+use std::collections::BTreeMap;
+
 use patina_sema::thir::{
-    AmountOp, BinOp as TB, Expr as TE, ExprKind as TK, Pat, Place, Stmt, UnOp as TU,
+    AmountOp, BinOp as TB, Expr as TE, ExprKind as TK, InterpPart, LocalId, Pat, Place, Stmt,
+    Trigger, UnOp as TU, WaitKind,
 };
 use patina_sema::{Repr, Ty, TypedBody};
 use patina_syntax::{LineIndex, TextRange};
 
 use crate::frame::{FrameLayout, Slot, Stored, stored};
+use crate::suspend::{self, Analysis, Hidden, Live};
 use crate::{
     BinOp, Callee, DataId, Expr, Function, Inst, Local, MemTy, Operand, SrcPos, UnOp, ValTy,
 };
@@ -37,6 +41,18 @@ pub struct Lowered {
     pub sites: Vec<SrcPos>,
     /// The body's cost label: its name and where it is declared.
     pub label: (String, SrcPos),
+    /// A function that waits: its wait sites, for the declarations [M4].
+    pub sites_wait: Vec<WaitSite>,
+}
+
+/// A wait site of a resumable function, as the engine is told it.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct WaitSite {
+    pub function: u32,
+    pub site: u32,
+    pub layout: u64,
+    pub name: String,
+    pub line: u32,
 }
 
 /// The machine values a language type is flattened into.
@@ -53,10 +69,25 @@ pub fn flat(ty: Ty) -> Vec<ValTy> {
             Repr::Asset => vec![ValTy::I32, ValTy::I32],
             Repr::Entity => vec![ValTy::I64, ValTy::I64],
             Repr::EntityName => vec![ValTy::I64, ValTy::I64, ValTy::I32, ValTy::I32],
+            Repr::Unit => vec![],
+            Repr::Placed => vec![ValTy::I64],
         },
         Ty::Remote(_) => vec![ValTy::I64, ValTy::I64],
         Ty::Amount(_) => vec![ValTy::I32],
-        Ty::Component(_) | Ty::Unit | Ty::Error => vec![],
+        // A task by its id; `none` is 0 (ids are never 0) [M3].
+        Ty::Task => vec![ValTy::I64],
+        Ty::Opt(t) => flat(*t),
+        Ty::Component(_) | Ty::Unit | Ty::Error | Ty::None => vec![],
+    }
+}
+
+/// A missing value of optional type `T?`: a task id of 0, an enum case of -1.
+pub fn none_of(ty: Ty) -> Vec<Operand> {
+    match ty.inner().unwrap_or(ty) {
+        Ty::Task => vec![Operand::I64(0)],
+        Ty::Enum(_) => vec![Operand::I32(-1)],
+        Ty::Host(h) if h.repr == Repr::Placed => vec![Operand::I64(0)],
+        other => flat(other).into_iter().map(zero_of).collect(),
     }
 }
 
@@ -96,15 +127,29 @@ pub fn lower_handler(
     index: &LineIndex,
     file: u32,
 ) -> Lowered {
+    lower_body(body, layout, index, file, false, &[])
+}
+
+/// Lower a body; `resumable` for a function that waits (module docs of
+/// [`crate::suspend`]).
+pub fn lower_body(
+    body: &TypedBody,
+    layout: &FrameLayout,
+    index: &LineIndex,
+    file: u32,
+    resumable: bool,
+    enum_names: &[Vec<String>],
+) -> Lowered {
     let mut params: Vec<ValTy> = HANDLER_PREFIX.to_vec();
     for p in &body.params {
         params.extend(flat(body.local(*p).ty));
     }
-    let mut f = Function::new(
-        body.qualified.clone(),
-        params,
-        flat_result(body.ret, body.fails),
-    );
+    let mut results = flat_result(body.ret, body.fails);
+    if resumable {
+        params.push(ValTy::I32);
+        results.insert(0, ValTy::I32);
+    }
+    let mut f = Function::new(body.qualified.clone(), params, results);
     let pos = |r: TextRange| {
         let lc = index.line_col(r.start);
         SrcPos {
@@ -122,8 +167,17 @@ pub fn lower_handler(
         slots[p.0 as usize] = (next..next + n).map(Local).collect();
         next += n;
     }
+    let mode = resumable.then_some(Local(next));
+    // Every local has its slots from the start: a resumed call fills them before
+    // the statements that declared them, which it skips.
+    for (i, l) in body.locals.iter().enumerate() {
+        if slots[i].is_empty() {
+            slots[i] = flat(l.ty).into_iter().map(|t| f.local(t)).collect();
+        }
+    }
     // The component's own frame, from the run's table.
     let frame = f.local(ValTy::I32);
+    let analysis = resumable.then(|| suspend::analyze(body));
     let mut lw = Lw {
         f,
         layout,
@@ -133,11 +187,18 @@ pub fn lower_handler(
         data: Vec::new(),
         sites: Vec::new(),
         out: vec![Vec::new()],
-        locals: &body.locals,
         frame,
         component: &body.component,
         ret: body.ret,
         fails: body.fails,
+        body,
+        res: None,
+        defer_flags: Vec::new(),
+        defer_blocks: Vec::new(),
+        next_defer: 0,
+        next_for: 0,
+        plain: 0,
+        enum_names,
     };
     lw.emit(Inst::Set(
         frame,
@@ -147,15 +208,51 @@ pub fn lower_handler(
             offset: ctx_offset(body.component_index),
         },
     ));
+    // `defer` flags, cleared: a fresh call has reached none.
+    let ndefers = analysis
+        .as_ref()
+        .map_or_else(|| count_defers(&body.stmts), |a| a.defers);
+    for _ in 0..ndefers {
+        let flag = lw.temp(ValTy::I32);
+        lw.emit(Inst::Set(flag, Expr::Op(Operand::I32(0))));
+        lw.defer_flags.push(flag);
+    }
+    let mut wait_sites = Vec::new();
+    if let (Some(analysis), Some(mode)) = (analysis, mode) {
+        let fid = suspend::function_id(&body.qualified);
+        for s in &analysis.sites {
+            let p = lw.pos(s.range);
+            wait_sites.push(WaitSite {
+                function: fid,
+                site: s.id,
+                layout: s.layout,
+                name: s.name.clone(),
+                line: p.line,
+            });
+        }
+        let param_tys: Vec<Ty> = body.params.iter().map(|p| body.local(*p).ty).collect();
+        wait_sites.push(WaitSite {
+            function: fid,
+            site: suspend::site_id(&body.qualified, suspend::START_SITE),
+            layout: suspend::start_layout(&param_tys),
+            name: suspend::START_SITE.into(),
+            line: pos(body.header).line,
+        });
+        lw.begin_resumable(analysis, mode, fid);
+    }
+    lw.open_block();
     for s in &body.stmts {
         lw.stmt(s);
     }
+    lw.close_block();
     if !body.ret.eq(&Ty::Unit) && !body.ret.is_error() {
         // The checker makes a function that gives a value end with `return`.
         lw.emit(Inst::Trap);
     } else if body.fails.is_some() {
         // Falling off the end of a function that can fail is its success.
         lw.emit(Inst::Return(vec![Operand::I32(-1)]));
+    } else if lw.res.is_some() {
+        lw.emit(Inst::Return(vec![Operand::I32(0)]));
     }
     let code = lw.out.pop().expect("the body");
     lw.f.body = code;
@@ -164,7 +261,43 @@ pub fn lower_handler(
         function: lw.f,
         data: lw.data,
         sites: lw.sites,
+        sites_wait: wait_sites,
     }
+}
+
+/// How many `defer`s a body has (a body that doesn't wait has no analysis).
+fn count_defers(stmts: &[Stmt]) -> u32 {
+    fn expr(e: &TE) -> u32 {
+        match &e.kind {
+            TK::Match { arms, .. } => arms
+                .iter()
+                .map(|a| count_defers(&a.stmts) + a.value.as_ref().map_or(0, expr))
+                .sum(),
+            TK::If {
+                then, otherwise, ..
+            } => count_defers(then) + count_defers(otherwise),
+            TK::Wait(w) => match &w.kind {
+                WaitKind::First(arms) => arms.iter().map(|a| count_defers(&a.stmts)).sum(),
+                _ => 0,
+            },
+            _ => 0,
+        }
+    }
+    stmts
+        .iter()
+        .map(|s| match s {
+            Stmt::Defer { body, .. } => 1 + count_defers(body),
+            Stmt::If {
+                then, otherwise, ..
+            }
+            | Stmt::IfLet {
+                then, otherwise, ..
+            } => count_defers(then) + count_defers(otherwise),
+            Stmt::While { body, .. } | Stmt::For { body, .. } => count_defers(body),
+            Stmt::Expr(e) | Stmt::Let { init: e, .. } | Stmt::Assign { value: e, .. } => expr(e),
+            _ => 0,
+        })
+        .sum()
 }
 
 struct Lw<'a> {
@@ -177,13 +310,40 @@ struct Lw<'a> {
     sites: Vec<SrcPos>,
     /// Instruction lists being filled, innermost last.
     out: Vec<Vec<Inst>>,
-    locals: &'a [patina_sema::thir::Local],
     /// The component's frame.
     frame: Local,
     /// The body's component's name.
     component: &'a str,
     ret: Ty,
     fails: Option<Ty>,
+    body: &'a TypedBody,
+    /// A function that waits: how it resumes.
+    res: Option<Res>,
+    /// Each `defer`'s flag: reached and not yet run.
+    defer_flags: Vec<Local>,
+    /// Open blocks, innermost last: the `defer`s each has reached, by index, with
+    /// their bodies.
+    defer_blocks: Vec<Vec<(u32, Vec<Stmt>)>>,
+    next_defer: u32,
+    next_for: u32,
+    /// Inside a statement with no wait site: no guards are needed.
+    plain: u32,
+    /// Every enum's case names, by enum id (for `.name`).
+    enum_names: &'a [Vec<String>],
+}
+
+/// How a resumable function resumes (module docs of [`crate::suspend`]).
+struct Res {
+    analysis: Analysis,
+    /// The site being resumed, or 0 when running.
+    rs: Local,
+    fid: u32,
+    /// The next site's number.
+    next_site: u32,
+    /// Compiler-made values' slots.
+    hidden: BTreeMap<Hidden, Local>,
+    /// Each `for` loop's index slot, by loop.
+    for_index: Vec<Local>,
 }
 
 const CTX: Local = Local(0);
@@ -239,26 +399,57 @@ impl Lw<'_> {
 
     fn block(&mut self, stmts: &[Stmt]) -> Vec<Inst> {
         self.out.push(Vec::new());
+        self.open_block();
         for s in stmts {
             self.stmt(s);
         }
+        self.close_block();
         self.out.pop().expect("the block")
     }
 
+    /// A statement. In a function that waits, a statement with no site runs only
+    /// when the call isn't resuming; one with sites takes the resume to them.
     fn stmt(&mut self, s: &Stmt) {
+        if self.res.is_none() || self.plain > 0 {
+            return self.stmt_plain(s);
+        }
+        let n = suspend::count_stmt(s);
+        if n == 0 {
+            let running = self.running();
+            self.out.push(Vec::new());
+            self.plain += 1;
+            self.stmt_plain(s);
+            self.plain -= 1;
+            let then = self.out.pop().expect("the statement");
+            self.emit(Inst::If {
+                cond: running,
+                then,
+                otherwise: vec![],
+            });
+            return;
+        }
+        // Run it when running, or when the site resumed is in it.
+        let a = self.next_site();
+        let running = self.running();
+        let into = self.resuming_in(a, a + n);
+        let go = self.set(ValTy::I32, Expr::Bin(BinOp::Or, ValTy::I32, running, into));
+        self.out.push(Vec::new());
+        self.stmt_sites(s);
+        let then = self.out.pop().expect("the statement");
+        self.emit(Inst::If {
+            cond: go,
+            then,
+            otherwise: vec![],
+        });
+    }
+
+    fn stmt_plain(&mut self, s: &Stmt) {
         let p = self.pos(s.range());
         self.emit(Inst::Pos(p));
         match s {
             Stmt::Let { local, init, .. } => {
                 let vals = self.expr(init);
-                let tys = flat(self.locals[local.0 as usize].ty);
-                let mut ls = Vec::new();
-                for (v, ty) in vals.into_iter().zip(tys) {
-                    let l = self.temp(ty);
-                    self.emit(Inst::Set(l, Expr::Op(v)));
-                    ls.push(l);
-                }
-                self.slots[local.0 as usize] = ls;
+                self.bind(*local, vals);
             }
             Stmt::Assign {
                 place, op, value, ..
@@ -266,6 +457,18 @@ impl Lw<'_> {
                 let rhs = self.expr(value);
                 let new = match op {
                     None => rhs,
+                    Some(bop) if value.ty.is_floating() => {
+                        let cur = self.read_place(*place);
+                        let o = match bop {
+                            TB::Sub => BinOp::Sub,
+                            TB::Mul => BinOp::Mul,
+                            _ => BinOp::Add,
+                        };
+                        vec![self.set(
+                            ValTy::F64,
+                            Expr::Bin(o, ValTy::F64, cur[0].clone(), rhs[0].clone()),
+                        )]
+                    }
                     Some(bop) => {
                         let cur = self.read_place(*place);
                         vec![self.int_op(*bop, cur[0].clone(), rhs[0].clone(), value.range)]
@@ -298,14 +501,86 @@ impl Lw<'_> {
                 subject: Operand::Local(SELF_ID),
             }),
             Stmt::Return { value, .. } => {
-                let mut vals = match value {
+                let vals = match value {
                     Some(v) => self.expr(v),
                     None => vec![],
                 };
-                if self.fails.is_some() {
-                    vals.insert(0, Operand::I32(-1));
+                self.ret(vals);
+            }
+            Stmt::While { cond, body, .. } => {
+                // block { loop { if !cond { leave } body; again } }
+                self.out.push(Vec::new());
+                let c = self.expr(cond);
+                let stop = self.set(ValTy::I32, Expr::Un(UnOp::Eqz, ValTy::I32, c[0].clone()));
+                self.emit(Inst::BrIf(stop, 1));
+                let b = self.block(body);
+                for i in b {
+                    self.emit(i);
                 }
-                self.emit(Inst::Return(vals));
+                self.emit(Inst::Br(0));
+                let l = self.out.pop().expect("the loop");
+                self.emit(Inst::Block(vec![Inst::Loop(l)]));
+            }
+            Stmt::For {
+                local, items, body, ..
+            } => {
+                let i = self.for_index();
+                self.emit(Inst::Set(i, Expr::Op(Operand::I64(0))));
+                self.out.push(Vec::new());
+                let done = self.set(
+                    ValTy::I32,
+                    Expr::Bin(
+                        BinOp::GeS,
+                        ValTy::I64,
+                        Operand::Local(i),
+                        Operand::I64(items.len() as i64),
+                    ),
+                );
+                self.emit(Inst::BrIf(done, 1));
+                self.for_item(*local, items, i);
+                let b = self.block(body);
+                for x in b {
+                    self.emit(x);
+                }
+                self.emit(Inst::Set(
+                    i,
+                    Expr::Bin(BinOp::Add, ValTy::I64, Operand::Local(i), Operand::I64(1)),
+                ));
+                self.emit(Inst::Br(0));
+                let l = self.out.pop().expect("the loop");
+                self.emit(Inst::Block(vec![Inst::Loop(l)]));
+            }
+            Stmt::Defer { body, .. } => {
+                let d = self.next_defer;
+                self.next_defer += 1;
+                let flag = self.defer_flags[d as usize];
+                self.emit(Inst::Set(flag, Expr::Op(Operand::I32(1))));
+                if let Some(b) = self.defer_blocks.last_mut() {
+                    b.push((d, body.clone()));
+                }
+            }
+            Stmt::IfLet {
+                local,
+                value,
+                then,
+                otherwise,
+                ..
+            } => {
+                let v = self.expr(value);
+                let some = self.is_some(value.ty, &v);
+                self.out.push(Vec::new());
+                self.bind(*local, v);
+                let t = self.block(then);
+                for x in t {
+                    self.emit(x);
+                }
+                let then = self.out.pop().expect("the branch");
+                let otherwise = self.block(otherwise);
+                self.emit(Inst::If {
+                    cond: some,
+                    then,
+                    otherwise,
+                });
             }
             Stmt::Fail { case, .. } => {
                 let mut vals = vec![Operand::I32(i32::from(*case))];
@@ -653,6 +928,10 @@ impl Lw<'_> {
                 });
                 results.into_iter().map(Operand::Local).collect()
             }
+            TK::Call { waits: Some(_), .. } => {
+                self.emit(Inst::Trap);
+                flat(e.ty).into_iter().map(zero_of).collect()
+            }
             TK::Call {
                 qualified,
                 args,
@@ -886,14 +1165,7 @@ impl Lw<'_> {
                 for arm in arms.iter().rev() {
                     self.out.push(Vec::new());
                     if let Pat::Ok(Some(id)) = &arm.pat {
-                        let tys = flat(self.locals[id.0 as usize].ty);
-                        let mut ls = Vec::new();
-                        for (x, ty) in rest.iter().zip(tys) {
-                            let l = self.temp(ty);
-                            self.emit(Inst::Set(l, Expr::Op(x.clone())));
-                            ls.push(l);
-                        }
-                        self.slots[id.0 as usize] = ls;
+                        self.bind(*id, rest.clone());
                     }
                     for s in &arm.stmts {
                         self.stmt(s);
@@ -973,6 +1245,147 @@ impl Lw<'_> {
                     otherwise: else_code,
                 });
                 outs.into_iter().map(Operand::Local).collect()
+            }
+            TK::None => none_of(e.ty),
+            TK::OptChain { value, local, then } => {
+                let v = self.expr(value);
+                let some = self.is_some(value.ty, &v);
+                self.out.push(Vec::new());
+                self.bind(*local, v);
+                self.expr(then);
+                let t = self.out.pop().expect("the branch");
+                self.emit(Inst::If {
+                    cond: some,
+                    then: t,
+                    otherwise: vec![],
+                });
+                vec![]
+            }
+            TK::EnumName(x) => {
+                let v = self.expr(x);
+                let Ty::Enum(en) = x.ty else {
+                    return vec![Operand::I32(0), Operand::I32(0)];
+                };
+                let names = self
+                    .enum_names
+                    .get(en as usize)
+                    .cloned()
+                    .unwrap_or_default();
+                let (ptr, len) = (self.temp(ValTy::I32), self.temp(ValTy::I32));
+                self.emit(Inst::Set(ptr, Expr::Op(Operand::I32(0))));
+                self.emit(Inst::Set(len, Expr::Op(Operand::I32(0))));
+                for (i, n) in names.iter().enumerate() {
+                    let d = self.data(display_name(n).into_bytes());
+                    let is = self.set(
+                        ValTy::I32,
+                        Expr::Bin(BinOp::Eq, ValTy::I32, v[0].clone(), Operand::I32(i as i32)),
+                    );
+                    self.emit(Inst::If {
+                        cond: is,
+                        then: vec![
+                            Inst::Set(ptr, Expr::Op(Operand::Data(d))),
+                            Inst::Set(len, Expr::Op(Operand::I32(display_name(n).len() as i32))),
+                        ],
+                        otherwise: vec![],
+                    });
+                }
+                vec![Operand::Local(ptr), Operand::Local(len)]
+            }
+            TK::Interp(parts) => self.interp(parts),
+            TK::Start {
+                component,
+                qualified,
+                args,
+                params,
+                ..
+            } => {
+                // The start's frame: the arguments, as the function's parameters.
+                let mut vals: Vec<(Ty, Vec<Local>)> = Vec::new();
+                for (x, ty) in args.iter().zip(params) {
+                    let v = self.expr(x);
+                    let v = if *ty == Ty::Entity && x.ty == Ty::Player {
+                        v[v.len().saturating_sub(2)..].to_vec()
+                    } else {
+                        v
+                    };
+                    let ls: Vec<Local> = flat(*ty).into_iter().map(|t| self.temp(t)).collect();
+                    for (l, o) in ls.iter().zip(v) {
+                        self.emit(Inst::Set(*l, Expr::Op(o)));
+                    }
+                    vals.push((*ty, ls));
+                }
+                let mut size = 16i32;
+                let mut strings = Vec::new();
+                for (ty, ls) in &vals {
+                    let mut j = 0;
+                    for piece in Self::shape(*ty) {
+                        match piece {
+                            Piece::Str => {
+                                size += 10;
+                                strings.push(ls[j + 1]);
+                                j += 2;
+                            }
+                            _ => {
+                                size += 10;
+                                j += 1;
+                            }
+                        }
+                    }
+                }
+                let total = self.temp(ValTy::I32);
+                self.emit(Inst::Set(total, Expr::Op(Operand::I32(size))));
+                for st in strings {
+                    self.emit(Inst::Set(
+                        total,
+                        Expr::Bin(
+                            BinOp::Add,
+                            ValTy::I32,
+                            Operand::Local(total),
+                            Operand::Local(st),
+                        ),
+                    ));
+                }
+                let buf = self.temp(ValTy::I32);
+                self.emit(Inst::Call {
+                    callee: Callee::Func(crate::runtime::ALLOC.into()),
+                    args: vec![Operand::Local(total), Operand::I32(8)],
+                    results: vec![buf],
+                });
+                let p = self.temp(ValTy::I32);
+                self.emit(Inst::Set(p, Expr::Op(Operand::Local(buf))));
+                for (ty, ls) in &vals {
+                    self.encode(*ty, ls, p);
+                }
+                let len = self.set(
+                    ValTy::I32,
+                    Expr::Bin(
+                        BinOp::Sub,
+                        ValTy::I32,
+                        Operand::Local(p),
+                        Operand::Local(buf),
+                    ),
+                );
+                let id = self.temp(ValTy::I64);
+                self.emit(Inst::Call {
+                    callee: Callee::Func(SPAWN.into()),
+                    args: vec![
+                        Operand::I32(i32::from(*component)),
+                        Operand::Local(SELF_ID),
+                        Operand::I32(suspend::function_id(qualified) as i32),
+                        Operand::I32(suspend::site_id(qualified, suspend::START_SITE) as i32),
+                        Operand::I64(suspend::start_layout(params) as i64),
+                        Operand::Local(buf),
+                        len,
+                    ],
+                    results: vec![id],
+                });
+                vec![Operand::Local(id)]
+            }
+            TK::Wait(_) => {
+                // Only a function that waits has waits; its statements reach them
+                // through `stmt_sites`.
+                self.emit(Inst::Trap);
+                flat(e.ty).into_iter().map(zero_of).collect()
             }
             TK::Error => vec![],
         }
@@ -1157,6 +1570,1580 @@ impl Lw<'_> {
         }
     }
 }
+
+/// A case name as players read it: `red` is `Red`, `in_out` is `In out`.
+pub fn display_name(case: &str) -> String {
+    let words = case.replace('_', " ");
+    let mut c = words.chars();
+    match c.next() {
+        Some(f) => f.to_uppercase().collect::<String>() + c.as_str(),
+        None => String::new(),
+    }
+}
+
+/// `spawn(component, owner, function, site, layout, locals, len) -> task`: the
+/// host backend's entry that starts a task.
+pub const SPAWN: &str = "patina.task.spawn";
+
+/// The task runtime the host backend provides (module docs of [`crate::suspend`]).
+pub mod task_rt {
+    /// `() -> (site, locals_ptr)`: the frame being resumed, and move to the next.
+    pub const NEXT_FRAME: &str = "patina.task.next_frame";
+    /// `(function, site, layout, ptr, len)`: push this call's frame (innermost first).
+    pub const PUSH_FRAME: &str = "patina.task.push_frame";
+    /// `() -> i32`: the task is being cancelled.
+    pub const CANCELLING: &str = "patina.task.cancelling";
+    pub const SET_CANCELLING: &str = "patina.task.set_cancelling";
+    /// `() -> i64`: the world's tick.
+    pub const NOW: &str = "patina.task.now";
+    /// `(seconds f64) -> i64`: a time in ticks.
+    pub const TICKS: &str = "patina.task.ticks";
+    /// `() -> (at i64, every i32)` and `(at, every)`: the wake being built.
+    pub const WAKE_GET: &str = "patina.task.wake_get";
+    pub const WAKE_SET: &str = "patina.task.wake_set";
+    /// `()`: push the frames below this call again, as they were.
+    pub const KEEP_INNER: &str = "patina.task.keep_inner";
+}
+
+impl Lw<'_> {
+    fn running(&mut self) -> Operand {
+        let rs = self.res.as_ref().expect("resumable").rs;
+        self.set(
+            ValTy::I32,
+            Expr::Un(UnOp::Eqz, ValTy::I32, Operand::Local(rs)),
+        )
+    }
+
+    /// `rs` is in `a..b`.
+    fn resuming_in(&mut self, a: u32, b: u32) -> Operand {
+        let rs = self.res.as_ref().expect("resumable").rs;
+        let lo = self.set(
+            ValTy::I32,
+            Expr::Bin(
+                BinOp::GeS,
+                ValTy::I32,
+                Operand::Local(rs),
+                Operand::I32(a as i32),
+            ),
+        );
+        let hi = self.set(
+            ValTy::I32,
+            Expr::Bin(
+                BinOp::LtS,
+                ValTy::I32,
+                Operand::Local(rs),
+                Operand::I32(b as i32),
+            ),
+        );
+        self.set(ValTy::I32, Expr::Bin(BinOp::And, ValTy::I32, lo, hi))
+    }
+
+    fn next_site(&self) -> u32 {
+        self.res.as_ref().map_or(1, |r| r.next_site)
+    }
+
+    /// Put values into a local's slots.
+    fn bind(&mut self, local: LocalId, vals: Vec<Operand>) {
+        let ls = self.slots[local.0 as usize].clone();
+        for (l, v) in ls.into_iter().zip(vals) {
+            self.emit(Inst::Set(l, Expr::Op(v)));
+        }
+    }
+
+    /// Whether an optional value isn't `none`.
+    fn is_some(&mut self, ty: Ty, v: &[Operand]) -> Operand {
+        let none = none_of(ty);
+        match (v.first(), none.first()) {
+            (Some(x), Some(Operand::I64(n))) => self.set(
+                ValTy::I32,
+                Expr::Bin(BinOp::Ne, ValTy::I64, x.clone(), Operand::I64(*n)),
+            ),
+            (Some(x), Some(Operand::I32(n))) => self.set(
+                ValTy::I32,
+                Expr::Bin(BinOp::Ne, ValTy::I32, x.clone(), Operand::I32(*n)),
+            ),
+            _ => Operand::I32(1),
+        }
+    }
+
+    fn for_index(&mut self) -> Local {
+        let j = self.next_for;
+        self.next_for += 1;
+        if let Some(r) = &self.res
+            && let Some(l) = r.for_index.get(j as usize)
+        {
+            return *l;
+        }
+        self.temp(ValTy::I64)
+    }
+
+    /// The `for` loop's variable takes item `i`.
+    fn for_item(&mut self, local: LocalId, items: &[TE], i: Local) {
+        for (k, item) in items.iter().enumerate() {
+            let is = self.set(
+                ValTy::I32,
+                Expr::Bin(
+                    BinOp::Eq,
+                    ValTy::I64,
+                    Operand::Local(i),
+                    Operand::I64(k as i64),
+                ),
+            );
+            self.out.push(Vec::new());
+            let v = self.expr(item);
+            self.bind(local, v);
+            let then = self.out.pop().expect("the item");
+            self.emit(Inst::If {
+                cond: is,
+                then,
+                otherwise: vec![],
+            });
+        }
+    }
+
+    fn open_block(&mut self) {
+        self.defer_blocks.push(Vec::new());
+    }
+
+    /// The block ends: its reached `defer`s run, last first [H5].
+    fn close_block(&mut self) {
+        let defers = self.defer_blocks.pop().unwrap_or_default();
+        for (d, body) in defers.into_iter().rev() {
+            self.run_defer(d, &body);
+        }
+    }
+
+    fn run_defer(&mut self, d: u32, body: &[Stmt]) {
+        let flag = self.defer_flags[d as usize];
+        self.out.push(Vec::new());
+        self.emit(Inst::Set(flag, Expr::Op(Operand::I32(0))));
+        self.plain += 1;
+        let saved = std::mem::take(&mut self.defer_blocks);
+        for s in body {
+            self.stmt_plain(s);
+        }
+        self.defer_blocks = saved;
+        self.plain -= 1;
+        let then = self.out.pop().expect("the defer");
+        self.emit(Inst::If {
+            cond: Operand::Local(flag),
+            then,
+            otherwise: vec![],
+        });
+    }
+
+    /// Every reached `defer` of every open block, innermost first: the body is
+    /// leaving early (a `return`, or a cancel at a wait).
+    fn run_all_defers(&mut self) {
+        let blocks = self.defer_blocks.clone();
+        for b in blocks.iter().rev() {
+            for (d, body) in b.iter().rev() {
+                self.run_defer(*d, body);
+            }
+        }
+    }
+
+    /// `return vals`: the `defer`s run first; a resumable function says it returned.
+    fn ret(&mut self, mut vals: Vec<Operand>) {
+        // The values are computed before the defers run: copy them out.
+        let mut kept = Vec::new();
+        for v in vals.drain(..) {
+            match v {
+                Operand::Local(l) => {
+                    let t = self.f.ty_of(l);
+                    let c = self.temp(t);
+                    self.emit(Inst::Set(c, Expr::Op(Operand::Local(l))));
+                    kept.push(Operand::Local(c));
+                }
+                other => kept.push(other),
+            }
+        }
+        self.run_all_defers();
+        if self.fails.is_some() {
+            kept.insert(0, Operand::I32(-1));
+        }
+        if self.res.is_some() {
+            kept.insert(0, Operand::I32(0));
+        }
+        self.emit(Inst::Return(kept));
+    }
+
+    /// Leave with status `status` (1: paused, 2: cancelled) and no values.
+    fn leave(&mut self, status: i32) {
+        let mut vals = vec![Operand::I32(status)];
+        vals.extend(flat(self.ret).into_iter().map(zero_of));
+        self.emit(Inst::Return(vals));
+    }
+
+    fn begin_resumable(&mut self, analysis: Analysis, mode: Local, fid: u32) {
+        let rs = self.temp(ValTy::I32);
+        self.emit(Inst::Set(rs, Expr::Op(Operand::I32(0))));
+        let mut hidden = BTreeMap::new();
+        let mut for_index = Vec::new();
+        for j in 0..analysis.fors {
+            let l = self.temp(ValTy::I64);
+            hidden.insert(Hidden::ForIndex(j), l);
+            for_index.push(l);
+        }
+        for (d, flag) in self.defer_flags.iter().enumerate() {
+            hidden.insert(Hidden::Defer(d as u32), *flag);
+        }
+        for s in &analysis.sites {
+            for l in &s.live {
+                if let Live::Hidden(h) = l
+                    && !hidden.contains_key(h)
+                {
+                    let t = match h {
+                        Hidden::RaceEvery(_) => ValTy::I32,
+                        _ => ValTy::I64,
+                    };
+                    let x = self.temp(t);
+                    hidden.insert(*h, x);
+                }
+            }
+        }
+        self.res = Some(Res {
+            analysis,
+            rs,
+            fid,
+            next_site: 1,
+            hidden,
+            for_index,
+        });
+        // Resuming: read this call's frame, put its values back, and go to its site.
+        self.out.push(Vec::new());
+        let r = self.temp(ValTy::I32);
+        let ptr = self.temp(ValTy::I32);
+        self.emit(Inst::Call {
+            callee: Callee::Func(task_rt::NEXT_FRAME.into()),
+            args: vec![],
+            results: vec![r, ptr],
+        });
+        let p = self.temp(ValTy::I32);
+        self.emit(Inst::Set(p, Expr::Op(Operand::Local(ptr))));
+        // The start: the arguments.
+        let start = suspend::site_id(&self.body.qualified, suspend::START_SITE);
+        let is = self.set(
+            ValTy::I32,
+            Expr::Bin(
+                BinOp::Eq,
+                ValTy::I32,
+                Operand::Local(r),
+                Operand::I32(start as i32),
+            ),
+        );
+        self.out.push(Vec::new());
+        let params: Vec<(Ty, Vec<Local>)> = self
+            .body
+            .params
+            .iter()
+            .map(|id| (self.body.local(*id).ty, self.slots[id.0 as usize].clone()))
+            .collect();
+        for (ty, ls) in &params {
+            self.decode(*ty, ls, p);
+        }
+        let then = self.out.pop().expect("the start");
+        self.emit(Inst::If {
+            cond: is,
+            then,
+            otherwise: vec![],
+        });
+        let sites = self
+            .res
+            .as_ref()
+            .map(|r| r.analysis.sites.clone())
+            .unwrap_or_default();
+        for (k, site) in sites.iter().enumerate() {
+            let is = self.set(
+                ValTy::I32,
+                Expr::Bin(
+                    BinOp::Eq,
+                    ValTy::I32,
+                    Operand::Local(r),
+                    Operand::I32(site.id as i32),
+                ),
+            );
+            self.out.push(Vec::new());
+            for l in &site.live {
+                let (ty, ls) = self.live_slots(*l);
+                self.decode(ty, &ls, p);
+            }
+            self.emit(Inst::Set(rs, Expr::Op(Operand::I32(k as i32 + 1))));
+            let then = self.out.pop().expect("the site");
+            self.emit(Inst::If {
+                cond: is,
+                then,
+                otherwise: vec![],
+            });
+        }
+        let resume = self.out.pop().expect("the resume");
+        let m = self.set(
+            ValTy::I32,
+            Expr::Bin(BinOp::Ne, ValTy::I32, Operand::Local(mode), Operand::I32(0)),
+        );
+        self.emit(Inst::If {
+            cond: m,
+            then: resume,
+            otherwise: vec![],
+        });
+    }
+
+    /// A live value's type and slots.
+    fn live_slots(&self, l: Live) -> (Ty, Vec<Local>) {
+        match l {
+            Live::Local(id) => (self.body.local(id).ty, self.slots[id.0 as usize].clone()),
+            Live::Hidden(h) => {
+                let slot = self.res.as_ref().and_then(|r| r.hidden.get(&h).copied());
+                let ty = match h {
+                    Hidden::Defer(_) | Hidden::RaceEvery(_) => Ty::Bool,
+                    _ => Ty::Int,
+                };
+                (ty, slot.into_iter().collect())
+            }
+        }
+    }
+
+    // ---- the frame codec: postcard, as state is [M4] ----
+
+    fn varint_out(&mut self, p: Local, v: Operand, signed32: bool) {
+        let v64 = if signed32 {
+            self.set(ValTy::I64, Expr::Un(UnOp::ExtendS, ValTy::I32, v))
+        } else {
+            v
+        };
+        // zigzag: (v << 1) ^ (v >> 63)
+        let a = self.set(
+            ValTy::I64,
+            Expr::Bin(BinOp::Shl, ValTy::I64, v64.clone(), Operand::I64(1)),
+        );
+        let b = self.set(
+            ValTy::I64,
+            Expr::Bin(BinOp::ShrS, ValTy::I64, v64, Operand::I64(63)),
+        );
+        let z = self.set(ValTy::I64, Expr::Bin(BinOp::Xor, ValTy::I64, a, b));
+        let next = self.temp(ValTy::I32);
+        self.emit(Inst::Call {
+            callee: Callee::Func(VARINT_WRITE.into()),
+            args: vec![Operand::Local(p), z],
+            results: vec![next],
+        });
+        self.emit(Inst::Set(p, Expr::Op(Operand::Local(next))));
+    }
+
+    fn varint_in(&mut self, p: Local) -> Operand {
+        let (v, next) = (self.temp(ValTy::I64), self.temp(ValTy::I32));
+        self.emit(Inst::Call {
+            callee: Callee::Func(VARINT_READ.into()),
+            args: vec![Operand::Local(p)],
+            results: vec![v, next],
+        });
+        self.emit(Inst::Set(p, Expr::Op(Operand::Local(next))));
+        // unzigzag: (u >> 1) ^ -(u & 1)
+        let a = self.set(
+            ValTy::I64,
+            Expr::Bin(BinOp::ShrU, ValTy::I64, Operand::Local(v), Operand::I64(1)),
+        );
+        let b = self.set(
+            ValTy::I64,
+            Expr::Bin(BinOp::And, ValTy::I64, Operand::Local(v), Operand::I64(1)),
+        );
+        let nb = self.set(
+            ValTy::I64,
+            Expr::Bin(BinOp::Sub, ValTy::I64, Operand::I64(0), b),
+        );
+        self.set(ValTy::I64, Expr::Bin(BinOp::Xor, ValTy::I64, a, nb))
+    }
+
+    /// How a type's flat values cross a frame: varints, floats, strings.
+    fn shape(ty: Ty) -> Vec<Piece> {
+        match ty {
+            Ty::Int | Ty::Task => vec![Piece::Long],
+            Ty::Opt(t) => Self::shape(*t),
+            Ty::Bool | Ty::Enum(_) | Ty::Amount(_) => vec![Piece::Int],
+            Ty::Float | Ty::Angle | Ty::Time => vec![Piece::Float],
+            Ty::Str | Ty::Text => vec![Piece::Str],
+            Ty::Entity | Ty::Remote(_) => vec![Piece::Long, Piece::Long],
+            Ty::Player => vec![Piece::Long; 5],
+            Ty::Host(h) => match h.repr {
+                Repr::Asset => vec![Piece::Str],
+                Repr::Entity => vec![Piece::Long, Piece::Long],
+                Repr::EntityName => vec![Piece::Long, Piece::Long, Piece::Str],
+                Repr::Placed => vec![Piece::Long],
+                Repr::Unit => vec![],
+            },
+            _ => vec![],
+        }
+    }
+
+    fn encode(&mut self, ty: Ty, ls: &[Local], p: Local) {
+        let mut k = 0;
+        for piece in Self::shape(ty) {
+            match piece {
+                Piece::Long => {
+                    self.varint_out(p, Operand::Local(ls[k]), false);
+                    k += 1;
+                }
+                Piece::Int => {
+                    self.varint_out(p, Operand::Local(ls[k]), true);
+                    k += 1;
+                }
+                Piece::Float => {
+                    self.emit(Inst::Store {
+                        ty: MemTy::F64,
+                        addr: Operand::Local(p),
+                        offset: 0,
+                        value: Operand::Local(ls[k]),
+                    });
+                    self.emit(Inst::Set(
+                        p,
+                        Expr::Bin(BinOp::Add, ValTy::I32, Operand::Local(p), Operand::I32(8)),
+                    ));
+                    k += 1;
+                }
+                Piece::Str => {
+                    let len64 = self.set(
+                        ValTy::I64,
+                        Expr::Un(UnOp::ExtendU, ValTy::I32, Operand::Local(ls[k + 1])),
+                    );
+                    let next = self.temp(ValTy::I32);
+                    self.emit(Inst::Call {
+                        callee: Callee::Func(VARINT_WRITE.into()),
+                        args: vec![Operand::Local(p), len64],
+                        results: vec![next],
+                    });
+                    self.emit(Inst::Copy {
+                        dst: Operand::Local(next),
+                        src: Operand::Local(ls[k]),
+                        len: Operand::Local(ls[k + 1]),
+                    });
+                    self.emit(Inst::Set(
+                        p,
+                        Expr::Bin(
+                            BinOp::Add,
+                            ValTy::I32,
+                            Operand::Local(next),
+                            Operand::Local(ls[k + 1]),
+                        ),
+                    ));
+                    k += 2;
+                }
+            }
+        }
+    }
+
+    fn decode(&mut self, ty: Ty, ls: &[Local], p: Local) {
+        let mut k = 0;
+        for piece in Self::shape(ty) {
+            match piece {
+                Piece::Long => {
+                    let v = self.varint_in(p);
+                    self.emit(Inst::Set(ls[k], Expr::Op(v)));
+                    k += 1;
+                }
+                Piece::Int => {
+                    let v = self.varint_in(p);
+                    self.emit(Inst::Set(ls[k], Expr::Un(UnOp::Wrap, ValTy::I64, v)));
+                    k += 1;
+                }
+                Piece::Float => {
+                    self.emit(Inst::Set(
+                        ls[k],
+                        Expr::Load {
+                            ty: MemTy::F64,
+                            addr: Operand::Local(p),
+                            offset: 0,
+                        },
+                    ));
+                    self.emit(Inst::Set(
+                        p,
+                        Expr::Bin(BinOp::Add, ValTy::I32, Operand::Local(p), Operand::I32(8)),
+                    ));
+                    k += 1;
+                }
+                Piece::Str => {
+                    let n = self.varint_in(p);
+                    let n32 = self.set(ValTy::I32, Expr::Un(UnOp::Wrap, ValTy::I64, n));
+                    self.emit(Inst::Set(ls[k], Expr::Op(Operand::Local(p))));
+                    self.emit(Inst::Set(ls[k + 1], Expr::Op(n32.clone())));
+                    self.emit(Inst::Set(
+                        p,
+                        Expr::Bin(BinOp::Add, ValTy::I32, Operand::Local(p), n32),
+                    ));
+                    k += 2;
+                }
+            }
+        }
+    }
+
+    /// Pause at site `k`: this call's live values into its frame, the frame pushed,
+    /// and leave saying so. The wake was set by the caller of this.
+    fn suspend_at(&mut self, k: u32) {
+        let (fid, site) = {
+            let r = self.res.as_ref().expect("resumable");
+            let s = &r.analysis.sites[k as usize - 1];
+            (r.fid, s.clone())
+        };
+        // Room: 10 bytes a varint, 8 a float, 10 and its bytes a string.
+        let mut fixed = 0i32;
+        let mut strings = Vec::new();
+        let lives: Vec<(Ty, Vec<Local>)> = site.live.iter().map(|l| self.live_slots(*l)).collect();
+        for (ty, ls) in &lives {
+            let mut j = 0;
+            for piece in Self::shape(*ty) {
+                match piece {
+                    Piece::Long | Piece::Int => {
+                        fixed += 10;
+                        j += 1;
+                    }
+                    Piece::Float => {
+                        fixed += 8;
+                        j += 1;
+                    }
+                    Piece::Str => {
+                        fixed += 10;
+                        strings.push(ls[j + 1]);
+                        j += 2;
+                    }
+                }
+            }
+        }
+        let size = self.temp(ValTy::I32);
+        self.emit(Inst::Set(size, Expr::Op(Operand::I32(fixed.max(1)))));
+        for s in strings {
+            self.emit(Inst::Set(
+                size,
+                Expr::Bin(
+                    BinOp::Add,
+                    ValTy::I32,
+                    Operand::Local(size),
+                    Operand::Local(s),
+                ),
+            ));
+        }
+        let buf = self.temp(ValTy::I32);
+        self.emit(Inst::Call {
+            callee: Callee::Func(crate::runtime::ALLOC.into()),
+            args: vec![Operand::Local(size), Operand::I32(8)],
+            results: vec![buf],
+        });
+        let p = self.temp(ValTy::I32);
+        self.emit(Inst::Set(p, Expr::Op(Operand::Local(buf))));
+        for (ty, ls) in &lives {
+            self.encode(*ty, ls, p);
+        }
+        let len = self.set(
+            ValTy::I32,
+            Expr::Bin(
+                BinOp::Sub,
+                ValTy::I32,
+                Operand::Local(p),
+                Operand::Local(buf),
+            ),
+        );
+        self.emit(Inst::Call {
+            callee: Callee::Func(task_rt::PUSH_FRAME.into()),
+            args: vec![
+                Operand::I32(fid as i32),
+                Operand::I32(site.id as i32),
+                Operand::I64(site.layout as i64),
+                Operand::Local(buf),
+                len,
+            ],
+            results: vec![],
+        });
+        self.leave(1);
+    }
+
+    /// At a resumed site: a cancelled task runs its `defer`s here and ends [H5].
+    fn cancel_check(&mut self) {
+        let c = self.temp(ValTy::I32);
+        self.emit(Inst::Call {
+            callee: Callee::Func(task_rt::CANCELLING.into()),
+            args: vec![],
+            results: vec![c],
+        });
+        self.out.push(Vec::new());
+        self.run_all_defers();
+        self.leave(2);
+        let then = self.out.pop().expect("the cancel");
+        self.emit(Inst::If {
+            cond: Operand::Local(c),
+            then,
+            otherwise: vec![],
+        });
+    }
+
+    fn take_site(&mut self) -> u32 {
+        let r = self.res.as_mut().expect("resumable");
+        let k = r.next_site;
+        r.next_site += 1;
+        k
+    }
+
+    fn rs_is(&mut self, k: u32) -> Operand {
+        let rs = self.res.as_ref().expect("resumable").rs;
+        self.set(
+            ValTy::I32,
+            Expr::Bin(
+                BinOp::Eq,
+                ValTy::I32,
+                Operand::Local(rs),
+                Operand::I32(k as i32),
+            ),
+        )
+    }
+
+    fn clear_rs(&mut self) {
+        let rs = self.res.as_ref().expect("resumable").rs;
+        self.emit(Inst::Set(rs, Expr::Op(Operand::I32(0))));
+    }
+
+    fn now(&mut self) -> Operand {
+        let t = self.temp(ValTy::I64);
+        self.emit(Inst::Call {
+            callee: Callee::Func(task_rt::NOW.into()),
+            args: vec![],
+            results: vec![t],
+        });
+        Operand::Local(t)
+    }
+
+    /// The tick a time from now is due.
+    fn due_in(&mut self, secs: Operand) -> Operand {
+        let n = self.now();
+        let t = self.temp(ValTy::I64);
+        self.emit(Inst::Call {
+            callee: Callee::Func(task_rt::TICKS.into()),
+            args: vec![secs],
+            results: vec![t],
+        });
+        self.set(
+            ValTy::I64,
+            Expr::Bin(BinOp::Add, ValTy::I64, n, Operand::Local(t)),
+        )
+    }
+
+    fn wake_set(&mut self, at: Operand, every: Operand) {
+        self.emit(Inst::Call {
+            callee: Callee::Func(task_rt::WAKE_SET.into()),
+            args: vec![at, every],
+            results: vec![],
+        });
+    }
+
+    /// A statement holding sites.
+    fn stmt_sites(&mut self, s: &Stmt) {
+        let p = self.pos(s.range());
+        self.emit(Inst::Pos(p));
+        match s {
+            Stmt::Let { local, init, .. } => {
+                let v = self.site_expr(init);
+                self.bind(*local, v);
+            }
+            Stmt::Assign {
+                place, op, value, ..
+            } => {
+                let v = self.site_expr(value);
+                let new = match op {
+                    None => v,
+                    Some(_) => v,
+                };
+                self.write_place(*place, new);
+            }
+            Stmt::Expr(e) => {
+                self.site_expr(e);
+            }
+            Stmt::Return { value, .. } => {
+                let v = match value {
+                    Some(v) => self.site_expr(v),
+                    None => vec![],
+                };
+                self.ret(v);
+            }
+            Stmt::If {
+                cond,
+                then,
+                otherwise,
+                ..
+            } => {
+                let a = self.next_site();
+                let nt = suspend::count_stmts(then);
+                let c = self.temp(ValTy::I32);
+                let running = self.running();
+                self.out.push(Vec::new());
+                self.plain += 1;
+                let x = self.expr(cond);
+                self.plain -= 1;
+                self.emit(Inst::Set(c, Expr::Op(x[0].clone())));
+                let when_running = self.out.pop().expect("the condition");
+                self.out.push(Vec::new());
+                let into = self.resuming_in(a, a + nt);
+                self.emit(Inst::Set(c, Expr::Op(into)));
+                let when_resuming = self.out.pop().expect("the resume");
+                self.emit(Inst::If {
+                    cond: running,
+                    then: when_running,
+                    otherwise: when_resuming,
+                });
+                let then = self.block(then);
+                let otherwise = self.block(otherwise);
+                self.emit(Inst::If {
+                    cond: Operand::Local(c),
+                    then,
+                    otherwise,
+                });
+            }
+            Stmt::IfLet {
+                local,
+                value,
+                then,
+                otherwise,
+                ..
+            } => {
+                let a = self.next_site();
+                let nt = suspend::count_stmts(then);
+                let c = self.temp(ValTy::I32);
+                let running = self.running();
+                self.out.push(Vec::new());
+                self.plain += 1;
+                let v = self.expr(value);
+                let some = self.is_some(value.ty, &v);
+                self.emit(Inst::Set(c, Expr::Op(some)));
+                self.bind(*local, v);
+                self.plain -= 1;
+                let when_running = self.out.pop().expect("the value");
+                self.out.push(Vec::new());
+                let into = self.resuming_in(a, a + nt);
+                self.emit(Inst::Set(c, Expr::Op(into)));
+                let when_resuming = self.out.pop().expect("the resume");
+                self.emit(Inst::If {
+                    cond: running,
+                    then: when_running,
+                    otherwise: when_resuming,
+                });
+                let then = self.block(then);
+                let otherwise = self.block(otherwise);
+                self.emit(Inst::If {
+                    cond: Operand::Local(c),
+                    then,
+                    otherwise,
+                });
+            }
+            Stmt::While { cond, body, .. } => {
+                self.out.push(Vec::new());
+                let running = self.running();
+                self.out.push(Vec::new());
+                self.plain += 1;
+                let c = self.expr(cond);
+                self.plain -= 1;
+                let stop = self.set(ValTy::I32, Expr::Un(UnOp::Eqz, ValTy::I32, c[0].clone()));
+                // In the `if`: 0 is the if, 1 the loop, 2 the block around it.
+                self.emit(Inst::BrIf(stop, 2));
+                let check = self.out.pop().expect("the check");
+                self.emit(Inst::If {
+                    cond: running,
+                    then: check,
+                    otherwise: vec![],
+                });
+                let b = self.block(body);
+                for i in b {
+                    self.emit(i);
+                }
+                self.emit(Inst::Br(0));
+                let l = self.out.pop().expect("the loop");
+                self.emit(Inst::Block(vec![Inst::Loop(l)]));
+            }
+            Stmt::For {
+                local, items, body, ..
+            } => {
+                let i = self.for_index();
+                let running = self.running();
+                self.emit(Inst::If {
+                    cond: running,
+                    then: vec![Inst::Set(i, Expr::Op(Operand::I64(0)))],
+                    otherwise: vec![],
+                });
+                self.out.push(Vec::new());
+                let running = self.running();
+                self.out.push(Vec::new());
+                let done = self.set(
+                    ValTy::I32,
+                    Expr::Bin(
+                        BinOp::GeS,
+                        ValTy::I64,
+                        Operand::Local(i),
+                        Operand::I64(items.len() as i64),
+                    ),
+                );
+                self.emit(Inst::BrIf(done, 2));
+                self.plain += 1;
+                self.for_item(*local, items, i);
+                self.plain -= 1;
+                let check = self.out.pop().expect("the check");
+                self.emit(Inst::If {
+                    cond: running,
+                    then: check,
+                    otherwise: vec![],
+                });
+                let b = self.block(body);
+                for x in b {
+                    self.emit(x);
+                }
+                self.emit(Inst::Set(
+                    i,
+                    Expr::Bin(BinOp::Add, ValTy::I64, Operand::Local(i), Operand::I64(1)),
+                ));
+                self.emit(Inst::Br(0));
+                let l = self.out.pop().expect("the loop");
+                self.emit(Inst::Block(vec![Inst::Loop(l)]));
+            }
+            Stmt::Defer { .. } | Stmt::Emit { .. } | Stmt::Fail { .. } => self.stmt_plain(s),
+        }
+    }
+
+    /// An expression at a statement's top that holds sites: a wait, a call that
+    /// waits, a `match` whose arms wait.
+    fn site_expr(&mut self, e: &TE) -> Vec<Operand> {
+        match &e.kind {
+            TK::Wait(w) => match &w.kind {
+                WaitKind::Time(x) => {
+                    let k = self.take_site();
+                    let is = self.rs_is(k);
+                    self.out.push(Vec::new());
+                    self.clear_rs();
+                    self.cancel_check();
+                    let resumed = self.out.pop().expect("the resume");
+                    self.out.push(Vec::new());
+                    self.plain += 1;
+                    let secs = self.expr(x);
+                    self.plain -= 1;
+                    let due = self.due_in(secs[0].clone());
+                    self.wake_set(due, Operand::I32(0));
+                    self.suspend_at(k);
+                    let pause = self.out.pop().expect("the pause");
+                    self.emit(Inst::If {
+                        cond: is,
+                        then: resumed,
+                        otherwise: pause,
+                    });
+                    vec![]
+                }
+                WaitKind::Until(x) => {
+                    let k = self.take_site();
+                    // block { loop { if rs == k { rs = 0; cancel? } else { if c leave; pause } again } }
+                    self.out.push(Vec::new());
+                    let is = self.rs_is(k);
+                    self.out.push(Vec::new());
+                    self.clear_rs();
+                    self.cancel_check();
+                    let resumed = self.out.pop().expect("the resume");
+                    self.out.push(Vec::new());
+                    self.plain += 1;
+                    let c = self.expr(x);
+                    self.plain -= 1;
+                    self.emit(Inst::BrIf(c[0].clone(), 2));
+                    self.wake_set(Operand::I64(-1), Operand::I32(1));
+                    self.suspend_at(k);
+                    let pause = self.out.pop().expect("the pause");
+                    self.emit(Inst::If {
+                        cond: is,
+                        then: resumed,
+                        otherwise: pause,
+                    });
+                    self.emit(Inst::Br(0));
+                    let l = self.out.pop().expect("the loop");
+                    self.emit(Inst::Block(vec![Inst::Loop(l)]));
+                    vec![]
+                }
+                WaitKind::First(arms) => self.race(e, arms),
+            },
+            TK::Call {
+                qualified,
+                args,
+                waits: Some(_),
+                ..
+            } => {
+                let k = self.take_site();
+                let mut flat_args = vec![
+                    Operand::Local(CTX),
+                    Operand::Local(SELF_HANDLE),
+                    Operand::Local(SELF_ID),
+                ];
+                let mut arg_locals = Vec::new();
+                for a in args {
+                    for t in flat(a.ty) {
+                        let l = self.temp(t);
+                        self.emit(Inst::Set(l, Expr::Op(zero_of(t))));
+                        arg_locals.push(l);
+                    }
+                }
+                let m = self.temp(ValTy::I32);
+                let is = self.rs_is(k);
+                self.out.push(Vec::new());
+                self.plain += 1;
+                let mut vals = Vec::new();
+                for a in args {
+                    vals.extend(self.expr(a));
+                }
+                self.plain -= 1;
+                for (l, v) in arg_locals.iter().zip(vals) {
+                    self.emit(Inst::Set(*l, Expr::Op(v)));
+                }
+                self.emit(Inst::Set(m, Expr::Op(Operand::I32(0))));
+                let fresh = self.out.pop().expect("the arguments");
+                self.emit(Inst::If {
+                    cond: is,
+                    then: vec![Inst::Set(m, Expr::Op(Operand::I32(1)))],
+                    otherwise: fresh,
+                });
+                flat_args.extend(arg_locals.iter().map(|l| Operand::Local(*l)));
+                flat_args.push(Operand::Local(m));
+                let mut results = vec![self.temp(ValTy::I32)];
+                for t in flat(e.ty) {
+                    results.push(self.temp(t));
+                }
+                self.emit(Inst::Call {
+                    callee: Callee::Func(qualified.clone()),
+                    args: flat_args,
+                    results: results.clone(),
+                });
+                self.clear_rs();
+                self.after_call(k, results[0]);
+                results[1..].iter().map(|l| Operand::Local(*l)).collect()
+            }
+            TK::Match { scrutinee, arms } => {
+                let outs: Vec<Local> = flat(e.ty).into_iter().map(|t| self.temp(t)).collect();
+                let running = self.running();
+                let sel = self.temp(ValTy::I32);
+                self.out.push(Vec::new());
+                self.plain += 1;
+                let v = self.expr(scrutinee);
+                self.plain -= 1;
+                self.emit(Inst::Set(sel, Expr::Op(v[0].clone())));
+                let when_running = self.out.pop().expect("the scrutinee");
+                // Resuming: the arm whose sites hold the one resumed.
+                self.out.push(Vec::new());
+                let mut at = self.next_site();
+                for arm in arms {
+                    let n = suspend::count_stmts(&arm.stmts)
+                        + arm.value.as_ref().map_or(0, suspend::count_expr);
+                    let into = self.resuming_in(at, at + n);
+                    let case = match arm.pat {
+                        Pat::Case(c) => i32::from(c),
+                        _ => -2,
+                    };
+                    self.emit(Inst::If {
+                        cond: into,
+                        then: vec![Inst::Set(sel, Expr::Op(Operand::I32(case)))],
+                        otherwise: vec![],
+                    });
+                    at += n;
+                }
+                let when_resuming = self.out.pop().expect("the resume");
+                self.emit(Inst::If {
+                    cond: running,
+                    then: when_running,
+                    otherwise: when_resuming,
+                });
+                let mut chain: Vec<Inst> = Vec::new();
+                // Lower the arms in order (their sites are numbered in order), then
+                // chain them from the last.
+                let mut bodies = Vec::new();
+                for arm in arms {
+                    self.out.push(Vec::new());
+                    self.open_block();
+                    for st in &arm.stmts {
+                        self.stmt(st);
+                    }
+                    if let Some(val) = &arm.value {
+                        let x = self.site_or_plain(val);
+                        for (o, x) in outs.iter().zip(x) {
+                            self.emit(Inst::Set(*o, Expr::Op(x)));
+                        }
+                    }
+                    self.close_block();
+                    bodies.push(self.out.pop().expect("the arm"));
+                }
+                for (arm, body) in arms.iter().zip(bodies).rev() {
+                    chain = match arm.pat {
+                        Pat::Case(c) => {
+                            let t = self.temp(ValTy::I32);
+                            vec![
+                                Inst::Set(
+                                    t,
+                                    Expr::Bin(
+                                        BinOp::Eq,
+                                        ValTy::I32,
+                                        Operand::Local(sel),
+                                        Operand::I32(i32::from(c)),
+                                    ),
+                                ),
+                                Inst::If {
+                                    cond: Operand::Local(t),
+                                    then: body,
+                                    otherwise: chain,
+                                },
+                            ]
+                        }
+                        _ => body,
+                    };
+                }
+                for i in chain {
+                    self.emit(i);
+                }
+                outs.into_iter().map(Operand::Local).collect()
+            }
+            _ => self.expr(e),
+        }
+    }
+
+    fn site_or_plain(&mut self, e: &TE) -> Vec<Operand> {
+        if suspend::count_expr(e) > 0 {
+            self.site_expr(e)
+        } else {
+            let running = self.running();
+            let outs: Vec<Local> = flat(e.ty).into_iter().map(|t| self.temp(t)).collect();
+            self.out.push(Vec::new());
+            self.plain += 1;
+            let v = self.expr(e);
+            self.plain -= 1;
+            for (o, x) in outs.iter().zip(v) {
+                self.emit(Inst::Set(*o, Expr::Op(x)));
+            }
+            let then = self.out.pop().expect("the value");
+            self.emit(Inst::If {
+                cond: running,
+                then,
+                otherwise: vec![],
+            });
+            outs.into_iter().map(Operand::Local).collect()
+        }
+    }
+
+    /// After a call that may have paused at site `k`: pause too (keeping this
+    /// call's frame), or end with it when it was cancelled.
+    fn after_call(&mut self, k: u32, status: Local) {
+        let paused = self.set(
+            ValTy::I32,
+            Expr::Bin(
+                BinOp::Eq,
+                ValTy::I32,
+                Operand::Local(status),
+                Operand::I32(1),
+            ),
+        );
+        self.out.push(Vec::new());
+        self.suspend_at(k);
+        let then = self.out.pop().expect("the pause");
+        self.emit(Inst::If {
+            cond: paused,
+            then,
+            otherwise: vec![],
+        });
+        let cancelled = self.set(
+            ValTy::I32,
+            Expr::Bin(
+                BinOp::Eq,
+                ValTy::I32,
+                Operand::Local(status),
+                Operand::I32(2),
+            ),
+        );
+        self.out.push(Vec::new());
+        self.run_all_defers();
+        self.leave(2);
+        let then = self.out.pop().expect("the cancel");
+        self.emit(Inst::If {
+            cond: cancelled,
+            then,
+            otherwise: vec![],
+        });
+    }
+
+    /// `wait first { … }`: the first arm to happen wins; a losing call is
+    /// cancelled, so its `defer`s run [O4]. Time and `until` arms are checked
+    /// before a call arm, so a call loses a tie to them.
+    fn race(&mut self, e: &TE, arms: &[patina_sema::thir::RaceArm]) -> Vec<Operand> {
+        let k = self.take_site();
+        let outs: Vec<Local> = flat(e.ty).into_iter().map(|t| self.temp(t)).collect();
+        let win = self.temp(ValTy::I32);
+        self.emit(Inst::Set(win, Expr::Op(Operand::I32(-1))));
+        let first_body = self.next_site();
+        let body_counts: Vec<u32> = arms
+            .iter()
+            .map(|a| {
+                suspend::count_stmts(&a.stmts) + a.value.as_ref().map_or(0, suspend::count_expr)
+            })
+            .collect();
+        let end = first_body + body_counts.iter().sum::<u32>();
+        let hidden = |s: &Self, h: Hidden| s.res.as_ref().and_then(|r| r.hidden.get(&h).copied());
+        let call_arm = arms
+            .iter()
+            .position(|a| matches!(a.trigger, Trigger::Call(_)));
+        let (at, every) = (
+            hidden(self, Hidden::RaceAt(k)),
+            hidden(self, Hidden::RaceEvery(k)),
+        );
+        let call_results: Vec<Local> = match call_arm.map(|i| &arms[i].trigger) {
+            Some(Trigger::Call(c)) => {
+                let mut r = vec![self.temp(ValTy::I32)];
+                for t in flat(c.ty) {
+                    r.push(self.temp(t));
+                }
+                r
+            }
+            _ => vec![],
+        };
+        // Call the racing function: mode 0 with its arguments, or 1 to resume it.
+        let call = |s: &mut Self, mode: i32, args: Vec<Operand>| {
+            if let Some(Trigger::Call(c)) = call_arm.map(|i| &arms[i].trigger)
+                && let TK::Call { qualified, .. } = &c.kind
+            {
+                let mut a = vec![
+                    Operand::Local(CTX),
+                    Operand::Local(SELF_HANDLE),
+                    Operand::Local(SELF_ID),
+                ];
+                a.extend(args);
+                a.push(Operand::I32(mode));
+                s.emit(Inst::Call {
+                    callee: Callee::Func(qualified.clone()),
+                    args: a,
+                    results: call_results.clone(),
+                });
+            }
+        };
+        let call_arg_tys: Vec<ValTy> = match call_arm.map(|i| &arms[i].trigger) {
+            Some(Trigger::Call(c)) => match &c.kind {
+                TK::Call { args, .. } => args.iter().flat_map(|a| flat(a.ty)).collect(),
+                _ => vec![],
+            },
+            _ => vec![],
+        };
+        // The racing call's own wake, kept to know when it is due.
+        let keep_wake = |s: &mut Self| {
+            if let (Some(at), Some(every)) = (at, every) {
+                let (a, ev) = (s.temp(ValTy::I64), s.temp(ValTy::I32));
+                s.emit(Inst::Call {
+                    callee: Callee::Func(task_rt::WAKE_GET.into()),
+                    args: vec![],
+                    results: vec![a, ev],
+                });
+                s.emit(Inst::Set(at, Expr::Op(Operand::Local(a))));
+                s.emit(Inst::Set(every, Expr::Op(Operand::Local(ev))));
+            }
+        };
+        // The wake for the whole race: the earliest time arm, the call's, and every
+        // tick if an `until` arm is waiting.
+        let set_wake = |s: &mut Self| {
+            let w = s.temp(ValTy::I64);
+            s.emit(Inst::Set(w, Expr::Op(Operand::I64(-1))));
+            let ev = s.temp(ValTy::I32);
+            let untils = arms.iter().any(|a| matches!(a.trigger, Trigger::Until(_)));
+            s.emit(Inst::Set(ev, Expr::Op(Operand::I32(i32::from(untils)))));
+            let mut candidates = Vec::new();
+            for (i, a) in arms.iter().enumerate() {
+                if let Trigger::Time(_) = a.trigger
+                    && let Some(d) = hidden(s, Hidden::RaceDue(k, i as u32))
+                {
+                    candidates.push(d);
+                }
+            }
+            if let Some(at) = at {
+                candidates.push(at);
+            }
+            for c in candidates {
+                // w = min over the ones that are set (>= 0)
+                let set = s.set(
+                    ValTy::I32,
+                    Expr::Bin(BinOp::GeS, ValTy::I64, Operand::Local(c), Operand::I64(0)),
+                );
+                let none = s.set(
+                    ValTy::I32,
+                    Expr::Bin(BinOp::LtS, ValTy::I64, Operand::Local(w), Operand::I64(0)),
+                );
+                let less = s.set(
+                    ValTy::I32,
+                    Expr::Bin(BinOp::LtS, ValTy::I64, Operand::Local(c), Operand::Local(w)),
+                );
+                let better = s.set(ValTy::I32, Expr::Bin(BinOp::Or, ValTy::I32, none, less));
+                let take = s.set(ValTy::I32, Expr::Bin(BinOp::And, ValTy::I32, set, better));
+                s.emit(Inst::If {
+                    cond: take,
+                    then: vec![Inst::Set(w, Expr::Op(Operand::Local(c)))],
+                    otherwise: vec![],
+                });
+            }
+            if let Some(every) = every {
+                s.emit(Inst::Set(
+                    ev,
+                    Expr::Bin(
+                        BinOp::Or,
+                        ValTy::I32,
+                        Operand::Local(ev),
+                        Operand::Local(every),
+                    ),
+                ));
+            }
+            s.wake_set(Operand::Local(w), Operand::Local(ev));
+        };
+
+        let in_body = self.resuming_in(first_body, end);
+        // Resuming inside an arm's body: that arm won earlier.
+        self.out.push(Vec::new());
+        let mut at_site = first_body;
+        for (i, n) in body_counts.iter().enumerate() {
+            let into = self.resuming_in(at_site, at_site + n);
+            self.emit(Inst::If {
+                cond: into,
+                then: vec![Inst::Set(win, Expr::Op(Operand::I32(i as i32)))],
+                otherwise: vec![],
+            });
+            at_site += n;
+        }
+        let pick = self.out.pop().expect("the pick");
+
+        // The race itself.
+        self.out.push(Vec::new());
+        let is = self.rs_is(k);
+        // -- resumed at the race --
+        self.out.push(Vec::new());
+        self.clear_rs();
+        {
+            // Cancelled: a racing call unwinds first, then this call's defers.
+            let c = self.temp(ValTy::I32);
+            self.emit(Inst::Call {
+                callee: Callee::Func(task_rt::CANCELLING.into()),
+                args: vec![],
+                results: vec![c],
+            });
+            self.out.push(Vec::new());
+            if call_arm.is_some() {
+                let zeros: Vec<Operand> = call_arg_tys.iter().map(|t| zero_of(*t)).collect();
+                call(self, 1, zeros);
+            }
+            self.run_all_defers();
+            self.leave(2);
+            let then = self.out.pop().expect("the cancel");
+            self.emit(Inst::If {
+                cond: Operand::Local(c),
+                then,
+                otherwise: vec![],
+            });
+        }
+        let now = self.now();
+        self.plain += 1;
+        for (i, a) in arms.iter().enumerate() {
+            let free = self.set(
+                ValTy::I32,
+                Expr::Bin(BinOp::LtS, ValTy::I32, Operand::Local(win), Operand::I32(0)),
+            );
+            self.out.push(Vec::new());
+            match &a.trigger {
+                Trigger::Time(_) => {
+                    if let Some(d) = hidden(self, Hidden::RaceDue(k, i as u32)) {
+                        let due = self.set(
+                            ValTy::I32,
+                            Expr::Bin(BinOp::GeS, ValTy::I64, now.clone(), Operand::Local(d)),
+                        );
+                        self.emit(Inst::If {
+                            cond: due,
+                            then: vec![Inst::Set(win, Expr::Op(Operand::I32(i as i32)))],
+                            otherwise: vec![],
+                        });
+                    }
+                }
+                Trigger::Until(c) => {
+                    let x = self.expr(c);
+                    self.emit(Inst::If {
+                        cond: x[0].clone(),
+                        then: vec![Inst::Set(win, Expr::Op(Operand::I32(i as i32)))],
+                        otherwise: vec![],
+                    });
+                }
+                Trigger::Call(_) => {}
+            }
+            let then = self.out.pop().expect("the arm check");
+            self.emit(Inst::If {
+                cond: free,
+                then,
+                otherwise: vec![],
+            });
+        }
+        self.plain -= 1;
+        if let (Some(ci), Some(at), Some(every)) = (call_arm, at, every) {
+            let free = self.set(
+                ValTy::I32,
+                Expr::Bin(BinOp::LtS, ValTy::I32, Operand::Local(win), Operand::I32(0)),
+            );
+            // Another arm won: the call is cancelled where it waits.
+            self.out.push(Vec::new());
+            self.emit(Inst::Call {
+                callee: Callee::Func(task_rt::SET_CANCELLING.into()),
+                args: vec![Operand::I32(1)],
+                results: vec![],
+            });
+            let zeros: Vec<Operand> = call_arg_tys.iter().map(|t| zero_of(*t)).collect();
+            call(self, 1, zeros.clone());
+            self.emit(Inst::Call {
+                callee: Callee::Func(task_rt::SET_CANCELLING.into()),
+                args: vec![Operand::I32(0)],
+                results: vec![],
+            });
+            let lost = self.out.pop().expect("the loss");
+            // Nothing else won: resume the call if its wait is due, else keep it.
+            self.out.push(Vec::new());
+            let due_set = self.set(
+                ValTy::I32,
+                Expr::Bin(BinOp::GeS, ValTy::I64, Operand::Local(at), Operand::I64(0)),
+            );
+            let due_now = self.set(
+                ValTy::I32,
+                Expr::Bin(BinOp::GeS, ValTy::I64, now.clone(), Operand::Local(at)),
+            );
+            let timed = self.set(
+                ValTy::I32,
+                Expr::Bin(BinOp::And, ValTy::I32, due_set, due_now),
+            );
+            let due = self.set(
+                ValTy::I32,
+                Expr::Bin(BinOp::Or, ValTy::I32, timed, Operand::Local(every)),
+            );
+            self.out.push(Vec::new());
+            call(self, 1, zeros);
+            let returned = self.set(
+                ValTy::I32,
+                Expr::Un(UnOp::Eqz, ValTy::I32, Operand::Local(call_results[0])),
+            );
+            let mut keep = Vec::new();
+            for (o, r) in outs.iter().zip(&call_results[1..]) {
+                keep.push(Inst::Set(*o, Expr::Op(Operand::Local(*r))));
+            }
+            keep.push(Inst::Set(win, Expr::Op(Operand::I32(ci as i32))));
+            self.out.push(Vec::new());
+            keep_wake(self);
+            let rewait = self.out.pop().expect("the wake");
+            self.emit(Inst::If {
+                cond: returned,
+                then: if arms[ci].value.is_some() {
+                    vec![Inst::Set(win, Expr::Op(Operand::I32(ci as i32)))]
+                } else {
+                    keep
+                },
+                otherwise: rewait,
+            });
+            let resume_call = self.out.pop().expect("the resume");
+            self.emit(Inst::If {
+                cond: due,
+                then: resume_call,
+                otherwise: vec![Inst::Call {
+                    callee: Callee::Func(task_rt::KEEP_INNER.into()),
+                    args: vec![],
+                    results: vec![],
+                }],
+            });
+            let waiting = self.out.pop().expect("the call");
+            self.emit(Inst::If {
+                cond: free,
+                then: waiting,
+                otherwise: lost,
+            });
+        }
+        // Still nobody: wait again.
+        let none_won = self.set(
+            ValTy::I32,
+            Expr::Bin(BinOp::LtS, ValTy::I32, Operand::Local(win), Operand::I32(0)),
+        );
+        self.out.push(Vec::new());
+        set_wake(self);
+        self.suspend_at(k);
+        let again = self.out.pop().expect("the wait");
+        self.emit(Inst::If {
+            cond: none_won,
+            then: again,
+            otherwise: vec![],
+        });
+        let resumed = self.out.pop().expect("the resumed race");
+
+        // -- a fresh race --
+        self.out.push(Vec::new());
+        self.plain += 1;
+        for (i, a) in arms.iter().enumerate() {
+            if let Trigger::Time(x) = &a.trigger
+                && let Some(d) = hidden(self, Hidden::RaceDue(k, i as u32))
+            {
+                let secs = self.expr(x);
+                let due = self.due_in(secs[0].clone());
+                self.emit(Inst::Set(d, Expr::Op(due)));
+            }
+        }
+        let mut call_args = Vec::new();
+        if let Some(Trigger::Call(c)) = call_arm.map(|i| &arms[i].trigger)
+            && let TK::Call { args, .. } = &c.kind
+        {
+            for a in args {
+                call_args.extend(self.expr(a));
+            }
+        }
+        self.plain -= 1;
+        if let Some(ci) = call_arm {
+            call(self, 0, call_args);
+            let returned = self.set(
+                ValTy::I32,
+                Expr::Un(UnOp::Eqz, ValTy::I32, Operand::Local(call_results[0])),
+            );
+            let mut keep = Vec::new();
+            for (o, r) in outs.iter().zip(&call_results[1..]) {
+                keep.push(Inst::Set(*o, Expr::Op(Operand::Local(*r))));
+            }
+            keep.push(Inst::Set(win, Expr::Op(Operand::I32(ci as i32))));
+            self.out.push(Vec::new());
+            keep_wake(self);
+            let rewait = self.out.pop().expect("the wake");
+            self.emit(Inst::If {
+                cond: returned,
+                then: if arms[ci].value.is_some() {
+                    vec![Inst::Set(win, Expr::Op(Operand::I32(ci as i32)))]
+                } else {
+                    keep
+                },
+                otherwise: rewait,
+            });
+        }
+        let none_won = self.set(
+            ValTy::I32,
+            Expr::Bin(BinOp::LtS, ValTy::I32, Operand::Local(win), Operand::I32(0)),
+        );
+        self.out.push(Vec::new());
+        set_wake(self);
+        self.suspend_at(k);
+        let wait = self.out.pop().expect("the wait");
+        self.emit(Inst::If {
+            cond: none_won,
+            then: wait,
+            otherwise: vec![],
+        });
+        let fresh = self.out.pop().expect("the fresh race");
+        self.emit(Inst::If {
+            cond: is,
+            then: resumed,
+            otherwise: fresh,
+        });
+        let race = self.out.pop().expect("the race");
+        self.emit(Inst::If {
+            cond: in_body,
+            then: pick,
+            otherwise: race,
+        });
+
+        // The winner's arm (its sites follow the race's).
+        let mut bodies = Vec::new();
+        for a in arms {
+            self.out.push(Vec::new());
+            self.open_block();
+            for st in &a.stmts {
+                self.stmt(st);
+            }
+            if let Some(v) = &a.value {
+                let x = self.site_or_plain(v);
+                for (o, x) in outs.iter().zip(x) {
+                    self.emit(Inst::Set(*o, Expr::Op(x)));
+                }
+            }
+            self.close_block();
+            bodies.push(self.out.pop().expect("the arm"));
+        }
+        for (i, body) in bodies.into_iter().enumerate() {
+            let is = self.set(
+                ValTy::I32,
+                Expr::Bin(
+                    BinOp::Eq,
+                    ValTy::I32,
+                    Operand::Local(win),
+                    Operand::I32(i as i32),
+                ),
+            );
+            self.emit(Inst::If {
+                cond: is,
+                then: body,
+                otherwise: vec![],
+            });
+        }
+        outs.into_iter().map(Operand::Local).collect()
+    }
+
+    /// `"{n} left"`: the pieces, laid end to end in a new buffer.
+    fn interp(&mut self, parts: &[InterpPart]) -> Vec<Operand> {
+        let mut pieces: Vec<(Operand, Operand)> = Vec::new();
+        for p in parts {
+            match p {
+                InterpPart::Lit(s) => {
+                    let d = self.data(s.as_bytes().to_vec());
+                    pieces.push((Operand::Data(d), Operand::I32(s.len() as i32)));
+                }
+                InterpPart::Value(x) => {
+                    let v = self.expr(x);
+                    match x.ty {
+                        Ty::Int => {
+                            let (ptr, len) = (self.temp(ValTy::I32), self.temp(ValTy::I32));
+                            self.emit(Inst::Call {
+                                callee: Callee::Func(crate::runtime::INT_TO_STR.into()),
+                                args: vec![v[0].clone()],
+                                results: vec![ptr, len],
+                            });
+                            pieces.push((Operand::Local(ptr), Operand::Local(len)));
+                        }
+                        _ if v.len() == 2 => pieces.push((v[0].clone(), v[1].clone())),
+                        _ => {}
+                    }
+                }
+            }
+        }
+        let total = self.temp(ValTy::I32);
+        self.emit(Inst::Set(total, Expr::Op(Operand::I32(0))));
+        for (_, len) in &pieces {
+            self.emit(Inst::Set(
+                total,
+                Expr::Bin(BinOp::Add, ValTy::I32, Operand::Local(total), len.clone()),
+            ));
+        }
+        let buf = self.temp(ValTy::I32);
+        self.emit(Inst::Call {
+            callee: Callee::Func(crate::runtime::ALLOC.into()),
+            args: vec![Operand::Local(total), Operand::I32(1)],
+            results: vec![buf],
+        });
+        let p = self.temp(ValTy::I32);
+        self.emit(Inst::Set(p, Expr::Op(Operand::Local(buf))));
+        for (ptr, len) in pieces {
+            self.emit(Inst::Copy {
+                dst: Operand::Local(p),
+                src: ptr,
+                len: len.clone(),
+            });
+            self.emit(Inst::Set(
+                p,
+                Expr::Bin(BinOp::Add, ValTy::I32, Operand::Local(p), len),
+            ));
+        }
+        vec![Operand::Local(buf), Operand::Local(total)]
+    }
+}
+
+/// How a value crosses a frame.
+#[derive(Clone, Copy)]
+enum Piece {
+    /// A zigzag varint of an `i64`.
+    Long,
+    /// A zigzag varint of an `i32`.
+    Int,
+    Float,
+    /// A length and the bytes.
+    Str,
+}
+
+const VARINT_WRITE: &str = "patina.pc.varint_write";
+const VARINT_READ: &str = "patina.pc.varint_read";
 
 impl crate::Module {
     /// Take a lowered function, renumbering its data segments and fault sites into the

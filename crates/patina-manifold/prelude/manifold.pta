@@ -69,3 +69,56 @@ host fn Entity.has_tag(tag: Tag) -> bool = "Entity.has_tag"
 // nothing. A refusal the host can foresee (the mod lacks a permission) fails the run
 // at the call.
 host fn Entity.despawn() = "Entity.despawn"
+
+// The world the code's entity, block or item is in [O8]. A world component is one
+// per world and sits on the world itself [M1].
+host type World: unit
+host let world: World = "guest:world"
+
+// The players in the world.
+host type Players: unit
+host let World.players: Players = "guest:world.players"
+
+// How many there are.
+host let Players.count: int = "guest:players.count"
+
+// How the experience's HUD shows a message: in chat, as a title across the screen,
+// as the line under a title, or as a hint [M7].
+enum Style { chat, title, subtitle, hint }
+
+// Show everyone in the world a message, in a style. Sent when the run succeeds; a
+// failed run sends nothing.
+host fn World.tell(message: text, as: Style = .chat) = "World.tell"
+
+// A player came into the world: they joined, arrived from another world, or came
+// back after dying.
+host event player_joined(player: Player) = "World.player_joined"
+
+// A player left the world: they left the game, went to another world, or died.
+host event player_left(player: Player) = "World.player_left"
+
+// Stop a task: it ends at the wait it is paused at, and its `defer`s run [M3, H5].
+host fn Task.cancel() = "guest:task.cancel"
+
+// ---- Base library stand-ins -------------------------------------------------------
+// The base library is written in Patina, and is not written yet. Until it is, the
+// few pieces of it the examples use that need what the language cannot say yet
+// (lists of players, teams) stand in here, with fixed behaviour: two sides, Red and
+// Blue, a player's side following the order players joined in, and a zone that is
+// the 6 m cube around the placed thing a setting points at.
+
+// A side of a match.
+enum Team { red, blue }
+
+// A kind of team; the base library's are components on teams [M6].
+host type TeamKind: unit
+
+// The match's sides, Red and Blue.
+host let Side: TeamKind = "guest:side"
+
+// A placed thing a setting points at, as an area of the world [M1].
+host type Zone: placed
+
+// The team every player standing in the zone is on, when there is at least one and
+// they all share one.
+host fn Zone.only_team(kind: TeamKind) -> Team? = "guest:zone.only_team"

@@ -1,0 +1,6 @@
+// The hill: a placed marker the round's `hill` setting points at (Zone stand-in:
+// the 6 m cube around it).
+Archetype(id: "patina-koth:hill", persistence: Saved,
+    components: {
+        "manifold-sim:position": (),
+    })

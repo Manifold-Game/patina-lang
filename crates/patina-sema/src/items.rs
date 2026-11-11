@@ -49,6 +49,8 @@ pub enum Const {
     Enum(u16, u16),
     /// A part of the entity's model, by name.
     Part(String),
+    /// `none`: an optional var that starts empty [F1].
+    None,
 }
 
 impl Const {
@@ -190,6 +192,14 @@ pub struct FnSig {
     /// `Hinge.toggle`.
     pub qualified: String,
     pub member_index: usize,
+    /// It pauses: it waits itself, or calls a function that does, so its caller
+    /// waits with it [M3]. Set for the whole mod by [`mark_waits`].
+    pub waits: bool,
+    /// Its body has a `wait` of its own.
+    pub waits_itself: bool,
+    /// The functions of the mod it calls, as written: `count_down` (its own
+    /// component's) or `hinge.toggle` (a needed one's), for [`mark_waits`].
+    pub calls: Vec<(Option<String>, String)>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -272,8 +282,8 @@ impl FileItems {
             for f in &c.fns {
                 put(&f.qualified);
                 put(&format!(
-                    "{} {:?} {:?} {:?}",
-                    f.public, f.ret, f.fails, f.mints
+                    "{} {:?} {:?} {:?} {} {:?}",
+                    f.public, f.ret, f.fails, f.mints, f.waits_itself, f.calls
                 ));
                 for p in &f.params {
                     put(&format!("{}:{:?}", p.name, p.ty));
@@ -310,6 +320,23 @@ pub struct ItemCx<'a> {
 }
 
 impl ItemCx<'_> {
+    /// A written type, `T?` included: `None` (reported) when it names nothing.
+    pub fn type_ref(&self, t: ast::TypeRef<'_>, diags: &mut Vec<Diagnostic>) -> Option<Ty> {
+        let tn = t.name()?;
+        match self.ty(&tn.text) {
+            Some(ty) if t.optional() => Some(Ty::opt(ty)),
+            Some(ty) => Some(ty),
+            None => {
+                diags.push(Diagnostic::error(
+                    "P0201",
+                    tn.range,
+                    format!("there is no type `{}`", tn.text),
+                ));
+                None
+            }
+        }
+    }
+
     /// A type named in source: a built-in, the prelude's, or one of the mod's amounts.
     pub fn ty(&self, name: &str) -> Option<Ty> {
         self.prelude.ty(name).or_else(|| {
@@ -331,6 +358,106 @@ pub fn amounts_of(tree: &SyntaxNode) -> Vec<String> {
                 .collect()
         })
         .unwrap_or_default()
+}
+
+/// The enums a file declares (`enum Phase { waiting, … }`): they join the prelude's,
+/// so every file of the mod sees them.
+pub fn enums_of(tree: &SyntaxNode) -> Vec<crate::prelude::EnumSig> {
+    ast::SourceFile::cast(tree)
+        .map(|sf| {
+            sf.enums()
+                .filter_map(|e| {
+                    Some(crate::prelude::EnumSig {
+                        name: e.name()?.text.clone(),
+                        cases: e
+                            .cases()
+                            .filter_map(|c| c.name().map(|t| t.text.clone()))
+                            .collect(),
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Which functions of the mod wait: those with a `wait`, and their callers [M3].
+pub fn mark_waits(components: &mut [ComponentSig]) {
+    for c in components.iter_mut() {
+        for f in &mut c.fns {
+            f.waits = f.waits_itself;
+        }
+    }
+    loop {
+        let mut changed = false;
+        for ci in 0..components.len() {
+            for fi in 0..components[ci].fns.len() {
+                if components[ci].fns[fi].waits {
+                    continue;
+                }
+                let calls = components[ci].fns[fi].calls.clone();
+                let waits = calls.iter().any(|(need, name)| {
+                    let target = match need {
+                        None => Some(ci),
+                        Some(n) => components[ci].need(n).and_then(|(_, nd)| {
+                            components.iter().position(|x| x.name == nd.component)
+                        }),
+                    };
+                    target.is_some_and(|t| {
+                        components[t].fns.iter().any(|g| g.name == *name && g.waits)
+                    })
+                });
+                if waits {
+                    components[ci].fns[fi].waits = true;
+                    changed = true;
+                }
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+}
+
+/// What a body does that matters to its signature: whether it has a `wait` of its
+/// own, and the functions of the mod it calls (a `start f()` is not a call: it runs
+/// alongside).
+fn body_calls(body: &SyntaxNode) -> (bool, Vec<(Option<String>, String)>) {
+    let mut waits = false;
+    let mut calls = Vec::new();
+    fn walk(n: &SyntaxNode, waits: &mut bool, calls: &mut Vec<(Option<String>, String)>) {
+        match n.kind {
+            SyntaxKind::WaitExpr => *waits = true,
+            SyntaxKind::StartExpr => return,
+            SyntaxKind::CallExpr => {
+                if let Some(e) = ast::Expr::cast(n)
+                    && let ExprKind::Call {
+                        callee: Some(c), ..
+                    } = e.kind()
+                {
+                    match c.kind() {
+                        ExprKind::Name(t) => calls.push((None, t.text.clone())),
+                        ExprKind::Field {
+                            base: Some(b),
+                            name: Some(m),
+                        } => {
+                            if let ExprKind::Name(t) = b.kind() {
+                                calls.push((Some(t.text.clone()), m.text.clone()));
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            _ => {}
+        }
+        for c in n.nodes() {
+            walk(c, waits, calls);
+        }
+    }
+    walk(body, &mut waits, &mut calls);
+    calls.sort();
+    calls.dedup();
+    (waits, calls)
 }
 
 /// The item tree and signatures of one parsed file.
@@ -565,10 +692,8 @@ fn var_sig(v: ast::VarMember<'_>, cx: &ItemCx<'_>, diags: &mut Vec<Diagnostic>) 
     };
     let declared = v.ty().and_then(|t| {
         let tn = t.name()?;
-        match Ty::builtin(&tn.text).or_else(|| cx.ty(&tn.text)) {
-            Some(ty) if matches!(ty, Ty::Int | Ty::Bool | Ty::Str | Ty::Text | Ty::Amount(_)) => {
-                Some((ty, tn.range))
-            }
+        match cx.type_ref(t, diags) {
+            Some(ty) if var_type_ok(ty) => Some((ty, tn.range)),
             Some(ty) => {
                 diags.push(Diagnostic::error(
                     "P0407",
@@ -577,14 +702,7 @@ fn var_sig(v: ast::VarMember<'_>, cx: &ItemCx<'_>, diags: &mut Vec<Diagnostic>) 
                 ));
                 None
             }
-            None => {
-                diags.push(Diagnostic::error(
-                    "P0201",
-                    tn.range,
-                    format!("there is no type `{}`", tn.text),
-                ));
-                None
-            }
+            None => None,
         }
     });
     // `Coins.zero`: an amount var starts with none [O7].
@@ -623,7 +741,7 @@ fn var_sig(v: ast::VarMember<'_>, cx: &ItemCx<'_>, diags: &mut Vec<Diagnostic>) 
             init: Const::Int(0),
         });
     }
-    let init = v.init().and_then(|e| const_value(e, diags));
+    let init = v.init().and_then(|e| var_init(e, &name.text, cx, diags));
     let (ty, init) = match (declared, init) {
         (Some((ty, _)), Some((value, vty, range))) => {
             let vty = if vty == Ty::Str && ty == Ty::Text {
@@ -631,7 +749,12 @@ fn var_sig(v: ast::VarMember<'_>, cx: &ItemCx<'_>, diags: &mut Vec<Diagnostic>) 
             } else {
                 vty
             };
-            if vty != ty {
+            // A bare `0` takes the var's unit [D18].
+            let (vty, value) = match (ty, &value) {
+                (t, Const::Int(0)) if t.is_floating() => (t, Const::float(0.0)),
+                _ => (vty, value),
+            };
+            if !vty.fits(ty) {
                 diags.push(Diagnostic::error(
                     "P0301",
                     range,
@@ -647,7 +770,21 @@ fn var_sig(v: ast::VarMember<'_>, cx: &ItemCx<'_>, diags: &mut Vec<Diagnostic>) 
         }
         (Some((ty, _)), None) => (ty, default_of(ty)),
         (None, Some((value, vty, range))) => {
-            if !matches!(vty, Ty::Int | Ty::Bool | Ty::Str) {
+            if vty == Ty::None {
+                diags.push(
+                    Diagnostic::error(
+                        "P0412",
+                        range,
+                        format!(
+                            "`{}` starts as `none`, so say what it holds otherwise",
+                            name.text
+                        ),
+                    )
+                    .help("give it a type: `var rounds: Task? = none`"),
+                );
+                return None;
+            }
+            if !var_type_ok(vty) {
                 diags.push(Diagnostic::error(
                     "P0407",
                     range,
@@ -680,8 +817,108 @@ fn var_sig(v: ast::VarMember<'_>, cx: &ItemCx<'_>, diags: &mut Vec<Diagnostic>) 
     })
 }
 
+/// The types a component var may have in this compiler.
+fn var_type_ok(ty: Ty) -> bool {
+    match ty {
+        Ty::Int
+        | Ty::Bool
+        | Ty::Str
+        | Ty::Text
+        | Ty::Amount(_)
+        | Ty::Enum(_)
+        | Ty::Float
+        | Ty::Angle
+        | Ty::Time
+        | Ty::Task => true,
+        Ty::Opt(t) => matches!(t, Ty::Task | Ty::Enum(_)),
+        _ => false,
+    }
+}
+
+/// A var's starting value: a literal, `none`, or an enum case named in full. A bare
+/// `.case` can't say which enum the var is [M5].
+fn var_init(
+    e: ast::Expr<'_>,
+    var: &str,
+    cx: &ItemCx<'_>,
+    diags: &mut Vec<Diagnostic>,
+) -> Option<(Const, Ty, TextRange)> {
+    let enum_named = |b: ast::Expr<'_>| -> Option<(u16, String)> {
+        let ExprKind::Name(t) = b.kind() else {
+            return None;
+        };
+        match cx.prelude.ty(&t.text) {
+            Some(Ty::Enum(id)) => Some((id, t.text.clone())),
+            _ => None,
+        }
+    };
+    match e.kind() {
+        ExprKind::Name(t) if t.text == "none" => Some((Const::None, Ty::None, t.range)),
+        ExprKind::Field {
+            base: Some(base),
+            name: Some(case),
+        } if enum_named(base).is_some() => {
+            let (id, en) = enum_named(base)?;
+            let cases = &cx.prelude.enums[id as usize].cases;
+            match cases.iter().position(|c| *c == case.text) {
+                Some(i) => Some((Const::Enum(id, i as u16), Ty::Enum(id), e.range())),
+                None => {
+                    let mut d = Diagnostic::error(
+                        "P0207",
+                        case.range,
+                        format!("`{en}` has no case `{}`", case.text),
+                    );
+                    if let Some(c) = closest(&case.text, cases.iter().map(String::as_str)) {
+                        d = d.help(format!("did you mean `{c}`?")).fix(
+                            format!("change it to `{c}`"),
+                            case.range,
+                            c.to_string(),
+                        );
+                    }
+                    diags.push(d);
+                    None
+                }
+            }
+        }
+        ExprKind::DotCase(Some(case)) => {
+            // The enum that has the case is the one meant: the help names it.
+            let owner = cx
+                .prelude
+                .enums
+                .iter()
+                .find(|en| en.cases.contains(&case.text));
+            let mut d = Diagnostic::error(
+                "P0209",
+                case.range,
+                format!("`.{}` doesn't say which enum it comes from.", case.text),
+            );
+            if let Some(en) = owner {
+                let full = format!("{}.{}", en.name, case.text);
+                let at = en.cases.iter().position(|c| *c == case.text).unwrap_or(0);
+                let other = en
+                    .cases
+                    .get(at + 1)
+                    .or_else(|| en.cases.first())
+                    .cloned()
+                    .unwrap_or_default();
+                d = d
+                    .help(format!(
+                        "`{var}` gets its type from its starting value, so the starting value has to name it: `{full}`. After that, `.{other}` works anywhere `{var}` is used."
+                    ))
+                    .fix(format!("Write {full}"), e.range(), full.clone());
+            } else {
+                d = d.help("write the enum's name before it: `Phase.waiting`");
+            }
+            diags.push(d);
+            None
+        }
+        _ => const_value(e, diags),
+    }
+}
+
 fn default_of(ty: Ty) -> Const {
     match ty {
+        Ty::Opt(_) => Const::None,
         Ty::Bool => Const::Bool(false),
         Ty::Str | Ty::Text => Const::Str(String::new()),
         Ty::Float | Ty::Angle | Ty::Time => Const::float(0.0),
@@ -719,6 +956,32 @@ fn setting_sig(
             }
         }
     });
+    // A setting that points at a placed thing starts unset: the creator picks it in
+    // the viewport (`let hill: Zone`) [M1].
+    if let Some(ty) = declared
+        && matches!(ty, Ty::Host(h) if h.repr == crate::ty::Repr::Placed)
+    {
+        if let Some(e) = s.init() {
+            diags.push(Diagnostic::error(
+                "P0413",
+                e.range(),
+                format!(
+                    "`{}` points at a placed thing, which is picked in the viewport, not written",
+                    name.text
+                ),
+            ));
+        }
+        return Some(SettingSig {
+            name: name.text.clone(),
+            name_range: name.range,
+            ty,
+            init: Const::Int(0),
+            init_range: name.range,
+            init_text: String::new(),
+            plain_number: false,
+            tooltip: line_comment_after(cx.src, s.range()),
+        });
+    }
     let Some(e) = s.init() else {
         diags.push(
             Diagnostic::error(
@@ -1012,8 +1275,10 @@ fn param_type(
     cx: &ItemCx<'_>,
     diags: &mut Vec<Diagnostic>,
 ) -> Option<Ty> {
-    let tn = t?.name()?;
+    let t = t?;
+    let tn = t.name()?;
     match cx.ty(&tn.text) {
+        Some(ty) if t.optional() => Some(Ty::opt(ty)),
         Some(ty) => Some(ty),
         None => {
             diags.push(Diagnostic::error(
@@ -1113,7 +1378,11 @@ fn fn_sig(
             with_at: p.ty().map_or(pname.range.end, |t| t.range().end),
         });
     }
-    let ret = param_type(f.ret(), cx, diags).unwrap_or(Ty::Unit);
+    let ret = f
+        .ret()
+        .map_or(Some(Ty::Unit), |t| cx.type_ref(t, diags))
+        .unwrap_or(Ty::Error);
+    let (waits_itself, calls) = f.body().map(|b| body_calls(b.syntax())).unwrap_or_default();
     let fails = f.fails().and_then(|t| param_type(Some(t), cx, diags));
     if let Some(e) = fails
         && !matches!(e, Ty::Enum(_) | Ty::Error)
@@ -1147,6 +1416,9 @@ fn fn_sig(
         mints,
         qualified: format!("{}.{}", sig.name, name.text),
         member_index,
+        waits: waits_itself,
+        waits_itself,
+        calls,
     })
 }
 

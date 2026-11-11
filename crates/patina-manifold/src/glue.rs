@@ -504,6 +504,17 @@ impl<'a> Glue<'a> {
                     used.submit = true;
                     self.despawn(*op, *target_entity)
                 }
+                Lowering::PlayersCount { func } => self.players_count(m, &func.0, &func.1)?,
+                Lowering::WorldTell {
+                    iface,
+                    func,
+                    styles,
+                } => self.world_tell(m, iface, func, styles)?,
+                Lowering::TaskCancel => self.task_cancel(m)?,
+                Lowering::ZoneOnlyTeam => {
+                    used.fail = true;
+                    self.zone_only_team(m)?
+                }
                 _ => continue,
             };
             add(m, f);
@@ -617,6 +628,23 @@ impl<'a> Glue<'a> {
                         Lowering::Despawn { .. } => {
                             needed.insert(binding);
                             out.push(call(crate::glue_ext::DESPAWN, args, results));
+                        }
+                        Lowering::Unit => {}
+                        Lowering::PlayersCount { .. } => {
+                            needed.insert(binding);
+                            out.push(call(crate::tasks::PLAYERS_COUNT, vec![], results));
+                        }
+                        Lowering::WorldTell { .. } => {
+                            needed.insert(binding);
+                            out.push(call(crate::tasks::WORLD_TELL, args, results));
+                        }
+                        Lowering::TaskCancel => {
+                            needed.insert(binding);
+                            out.push(call(crate::tasks::TASK_CANCEL, args, results));
+                        }
+                        Lowering::ZoneOnlyTeam => {
+                            needed.insert(binding);
+                            out.push(call(crate::tasks::ZONE_ONLY_TEAM, args, results));
                         }
                         Lowering::Missing => {
                             return Err(format!(
@@ -1244,7 +1272,7 @@ impl<'a> Glue<'a> {
 
     /// Read every part of the components `reach` on entity `target` (the bundle
     /// `bundle`): one return area per part, for [`Self::load_frames`].
-    fn read_parts(
+    pub(crate) fn read_parts(
         &self,
         b: &mut FnBuilder,
         m: &mut Module,
@@ -1291,7 +1319,7 @@ impl<'a> Glue<'a> {
     /// Fill a run's frame table from the parts read: each frame starts at its
     /// declared values, then takes what the entity holds. Gives the table and, for
     /// each part code may change, what [`Self::write_back`] needs.
-    fn load_frames(
+    pub(crate) fn load_frames(
         &self,
         b: &mut FnBuilder,
         m: &mut Module,
@@ -1352,7 +1380,7 @@ impl<'a> Glue<'a> {
     }
 
     /// Write back each part whose value changed.
-    fn write_back(
+    pub(crate) fn write_back(
         &self,
         b: &mut FnBuilder,
         m: &mut Module,

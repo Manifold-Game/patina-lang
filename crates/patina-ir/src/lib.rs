@@ -17,6 +17,7 @@ pub mod frame;
 pub mod lower;
 pub mod print;
 pub mod runtime;
+pub mod suspend;
 pub mod verify;
 
 use patina_host::BindingId;

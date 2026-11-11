@@ -1,0 +1,1329 @@
+//! Paused calls on Manifold (guest-runtime §2, as built): the task runtime a
+//! resumable function calls (`patina_ir::lower::task_rt`), `start`, the task
+//! system that resumes due tasks, the world-event handler system, and the world's
+//! host bindings (`world.tell`, `world.players.count`, the base library stand-ins).
+//!
+//! A task's record is the engine's (`manifold:core/tasks`). While one resumes, a
+//! block of the call's heap holds the state the runtime functions share; its address
+//! is a global:
+//!
+//! | Offset | Value |
+//! |---|---|
+//! | 0 | the frames being resumed: an array of 24-byte frames (function, site, layout, locals pointer, length) |
+//! | 4 | how many |
+//! | 8 | the next to resume |
+//! | 12 | the frames pushed by pausing calls, innermost first, the same shape |
+//! | 16 | how many |
+//! | 20 | the task is being cancelled |
+//! | 24 | the wake waits every tick |
+//! | 32 | the wake's tick, -1 for none |
+//! | 40 | the world's tick |
+//! | 48 | ticks a second |
+
+use patina_ir::build::{FnBuilder, i32c, i64c, l};
+use patina_ir::lower::{flat, task_rt};
+use patina_ir::{
+    BinOp, Expr, Function, GlobalId, Inst, Local, MemTy, Module, Operand, UnOp, ValTy,
+};
+use patina_sema::ComponentSig;
+
+use crate::codec::{VARINT_WRITE, read_varint, read_varint32};
+use crate::decls::type_id;
+use crate::glue::{Frame, Glue, fill};
+
+pub const SYSTEM_TASKS: &str = "patina_tasks";
+pub const SYSTEM_WORLD: &str = "world_events";
+pub const SPAWN: &str = "patina.task.spawn";
+pub const TASK_CANCEL: &str = "patina.host.task.cancel";
+pub const WORLD_TELL: &str = "patina.host.world.tell";
+pub const PLAYERS_COUNT: &str = "patina.host.players.count";
+pub const ZONE_ONLY_TEAM: &str = "patina.host.zone.only_team";
+const FIND_BODY: &str = "patina.host.find_body";
+const STATE_SIZE: i32 = 56;
+const FRAME: i32 = 24;
+const MAX_FRAMES: i32 = 32;
+
+/// A resumable function the task system can resume: its engine number, its
+/// component and its parameters' flat types.
+pub struct Resumable {
+    pub fid: u32,
+    pub qualified: String,
+    pub component: usize,
+    pub params: Vec<ValTy>,
+    pub results: Vec<ValTy>,
+    pub label: u32,
+}
+
+/// A world event a component handles: which dispatch, by event.
+pub struct WorldDispatch<'a> {
+    pub component: usize,
+    /// `HostEvent`'s variant index.
+    pub variant: u32,
+    pub handler: &'a patina_sema::HandlerSig,
+    pub label: u32,
+    pub reach: Vec<usize>,
+}
+
+fn st(b: &mut FnBuilder, g: GlobalId) -> Local {
+    b.set(ValTy::I32, Expr::Op(Operand::Global(g)))
+}
+
+impl Glue<'_> {
+    /// The task runtime: the functions a resumable function calls.
+    pub fn task_runtime(&self, m: &mut Module, state: GlobalId) -> Result<Vec<Function>, String> {
+        let mut out = Vec::new();
+
+        // next_frame() -> (site, locals)
+        let mut b = FnBuilder::new(task_rt::NEXT_FRAME, vec![], vec![ValTy::I32, ValTy::I32]);
+        let s = st(&mut b, state);
+        let depth = b.load(MemTy::I32, l(s), 8);
+        let n = b.load(MemTy::I32, l(s), 4);
+        let past = b.bin32(BinOp::GeS, l(depth), l(n));
+        b.if_(l(past), |b| b.ret(vec![i32c(0), i32c(0)]));
+        let base = b.load(MemTy::I32, l(s), 0);
+        let off = b.bin32(BinOp::Mul, l(depth), i32c(FRAME));
+        let e = b.bin32(BinOp::Add, l(base), l(off));
+        let next = b.bin32(BinOp::Add, l(depth), i32c(1));
+        b.store(MemTy::I32, l(s), 8, l(next));
+        let site = b.load(MemTy::I32, l(e), 4);
+        let ptr = b.load(MemTy::I32, l(e), 16);
+        b.ret(vec![l(site), l(ptr)]);
+        out.push(b.finish());
+
+        // push_frame(function, site, layout, ptr, len)
+        let mut b = FnBuilder::new(
+            task_rt::PUSH_FRAME,
+            vec![ValTy::I32, ValTy::I32, ValTy::I64, ValTy::I32, ValTy::I32],
+            vec![],
+        );
+        let s = st(&mut b, state);
+        let n = b.load(MemTy::I32, l(s), 16);
+        let full = b.bin32(BinOp::GeS, l(n), i32c(MAX_FRAMES));
+        let (why, wlen) = (
+            m.data(b"calls that wait are nested too deep (at most 32)".to_vec()),
+            48,
+        );
+        b.if_(l(full), |b| {
+            b.call_fn(
+                crate::glue_ext::FAIL_HERE,
+                vec![Operand::Data(why), i32c(wlen)],
+                &[],
+            );
+        });
+        let base = b.load(MemTy::I32, l(s), 12);
+        let off = b.bin32(BinOp::Mul, l(n), i32c(FRAME));
+        let e = b.bin32(BinOp::Add, l(base), l(off));
+        b.store(MemTy::I32, l(e), 0, l(b.param(0)));
+        b.store(MemTy::I32, l(e), 4, l(b.param(1)));
+        b.store(MemTy::I64, l(e), 8, l(b.param(2)));
+        b.store(MemTy::I32, l(e), 16, l(b.param(3)));
+        b.store(MemTy::I32, l(e), 20, l(b.param(4)));
+        let n1 = b.bin32(BinOp::Add, l(n), i32c(1));
+        b.store(MemTy::I32, l(s), 16, l(n1));
+        b.ret(vec![]);
+        out.push(b.finish());
+
+        // cancelling() -> i32, set_cancelling(i32)
+        let mut b = FnBuilder::new(task_rt::CANCELLING, vec![], vec![ValTy::I32]);
+        let s = st(&mut b, state);
+        let c = b.load(MemTy::I32, l(s), 20);
+        b.ret(vec![l(c)]);
+        out.push(b.finish());
+        let mut b = FnBuilder::new(task_rt::SET_CANCELLING, vec![ValTy::I32], vec![]);
+        let s = st(&mut b, state);
+        b.store(MemTy::I32, l(s), 20, l(b.param(0)));
+        b.ret(vec![]);
+        out.push(b.finish());
+
+        // now() -> i64
+        let mut b = FnBuilder::new(task_rt::NOW, vec![], vec![ValTy::I64]);
+        let s = st(&mut b, state);
+        let t = b.load(MemTy::I64, l(s), 40);
+        b.ret(vec![l(t)]);
+        out.push(b.finish());
+
+        // ticks(seconds) -> i64: rounded at the world's rate, at least 0.
+        let mut b = FnBuilder::new(task_rt::TICKS, vec![ValTy::F64], vec![ValTy::I64]);
+        let s = st(&mut b, state);
+        let rate = b.load(MemTy::I32, l(s), 48);
+        let r64 = b.un(UnOp::ExtendU, ValTy::I32, l(rate));
+        let rf = b.un(UnOp::I64ToF64, ValTy::I64, l(r64));
+        let x = b.set(
+            ValTy::F64,
+            Expr::Bin(BinOp::Mul, ValTy::F64, l(b.param(0)), l(rf)),
+        );
+        let x = b.set(
+            ValTy::F64,
+            Expr::Bin(BinOp::Add, ValTy::F64, l(x), Operand::F64(0.5f64.to_bits())),
+        );
+        let t = b.un(UnOp::F64ToI64, ValTy::F64, l(x));
+        let neg = b.bin64(BinOp::LtS, l(t), i64c(0));
+        b.if_(l(neg), |b| b.assign(t, Expr::Op(i64c(0))));
+        b.ret(vec![l(t)]);
+        out.push(b.finish());
+
+        // wake_get() -> (at, every), wake_set(at, every)
+        let mut b = FnBuilder::new(task_rt::WAKE_GET, vec![], vec![ValTy::I64, ValTy::I32]);
+        let s = st(&mut b, state);
+        let at = b.load(MemTy::I64, l(s), 32);
+        let ev = b.load(MemTy::I32, l(s), 24);
+        b.ret(vec![l(at), l(ev)]);
+        out.push(b.finish());
+        let mut b = FnBuilder::new(task_rt::WAKE_SET, vec![ValTy::I64, ValTy::I32], vec![]);
+        let s = st(&mut b, state);
+        b.store(MemTy::I64, l(s), 32, l(b.param(0)));
+        b.store(MemTy::I32, l(s), 24, l(b.param(1)));
+        b.ret(vec![]);
+        out.push(b.finish());
+
+        // keep_inner(): the frames below the cursor, pushed again innermost first.
+        let mut b = FnBuilder::new(task_rt::KEEP_INNER, vec![], vec![]);
+        let s = st(&mut b, state);
+        let depth = b.load(MemTy::I32, l(s), 8);
+        let i = b.load(MemTy::I32, l(s), 4);
+        let base = b.load(MemTy::I32, l(s), 0);
+        b.loop_(|b| {
+            b.assign(i, Expr::Bin(BinOp::Sub, ValTy::I32, l(i), i32c(1)));
+            let done = b.bin32(BinOp::LtS, l(i), l(depth));
+            b.emit(Inst::BrIf(l(done), 1));
+            let off = b.bin32(BinOp::Mul, l(i), i32c(FRAME));
+            let e = b.bin32(BinOp::Add, l(base), l(off));
+            let f = b.load(MemTy::I32, l(e), 0);
+            let site = b.load(MemTy::I32, l(e), 4);
+            let lay = b.load(MemTy::I64, l(e), 8);
+            let p = b.load(MemTy::I32, l(e), 16);
+            let n = b.load(MemTy::I32, l(e), 20);
+            b.call_fn(
+                task_rt::PUSH_FRAME,
+                vec![l(f), l(site), l(lay), l(p), l(n)],
+                &[],
+            );
+            b.emit(Inst::Br(0));
+        });
+        b.ret(vec![]);
+        out.push(b.finish());
+        Ok(out)
+    }
+
+    fn tasks_if(&self) -> String {
+        format!("manifold:core/tasks@{}", self.resolved.version)
+    }
+
+    /// `spawn(component, owner, function, site, layout, locals, len) -> task`: a task
+    /// owned by component `component` (by index) of entity `owner`, its one frame the
+    /// function's start [M3].
+    pub fn spawn(&self, m: &mut Module, components: &[ComponentSig]) -> Result<Function, String> {
+        let iface = self.tasks_if();
+        let (start, sig) = self.import(m, &iface, "start")?;
+        let ret = self.types.result_of(&iface, "start")?;
+        let (po, _, _) = self.types.result_payload(&ret)?;
+        let (why, wlen) = (m.data(b"the task could not be started".to_vec()), 29);
+        let mut b = FnBuilder::new(
+            SPAWN,
+            vec![
+                ValTy::I32,
+                ValTy::I64,
+                ValTy::I32,
+                ValTy::I32,
+                ValTy::I64,
+                ValTy::I32,
+                ValTy::I32,
+            ],
+            vec![ValTy::I64],
+        );
+        let (ci, owner, fid, site, layout, ptr, len) = (
+            b.param(0),
+            b.param(1),
+            b.param(2),
+            b.param(3),
+            b.param(4),
+            b.param(5),
+            b.param(6),
+        );
+        // The owning component's base part's type id.
+        let tid = b.set(ValTy::I64, Expr::Op(i64c(0)));
+        for (k, c) in components.iter().enumerate() {
+            let is = b.bin32(BinOp::Eq, l(ci), i32c(k as i32));
+            let id = type_id(&format!("{}:{}", self.mod_id, crate::decls::snake(&c.name))) as i64;
+            b.if_(l(is), |b| b.assign(tid, Expr::Op(i64c(id))));
+        }
+        // TaskSpawn { owner { entity, component }, stack: [frame] }
+        let room = b.bin32(BinOp::Add, l(len), i32c(80));
+        let buf = b.call_fn(
+            patina_ir::runtime::ALLOC,
+            vec![l(room), i32c(1)],
+            &[ValTy::I32],
+        )[0];
+        let p = b.set(ValTy::I32, Expr::Op(l(buf)));
+        let w = |b: &mut FnBuilder, v: Operand| {
+            let next = b.call_fn(VARINT_WRITE, vec![l(p), v], &[ValTy::I32])[0];
+            b.assign(p, Expr::Op(l(next)));
+        };
+        w(&mut b, l(owner));
+        w(&mut b, l(tid));
+        w(&mut b, i64c(1));
+        let f64_ = b.un(UnOp::ExtendU, ValTy::I32, l(fid));
+        w(&mut b, l(f64_));
+        let s64 = b.un(UnOp::ExtendU, ValTy::I32, l(site));
+        w(&mut b, l(s64));
+        w(&mut b, l(layout));
+        let n64 = b.un(UnOp::ExtendU, ValTy::I32, l(len));
+        w(&mut b, l(n64));
+        b.emit(Inst::Copy {
+            dst: l(p),
+            src: l(ptr),
+            len: l(len),
+        });
+        b.assign(p, Expr::Bin(BinOp::Add, ValTy::I32, l(p), l(len)));
+        let total = b.bin32(BinOp::Sub, l(p), l(buf));
+        let rp = Self::alloc(&mut b, self.types.size(&ret).max(16), 8);
+        let args = vec![l(buf), l(total), l(rp)];
+        self.checked(&sig, &args, &b)?;
+        b.emit(Inst::Call {
+            callee: start,
+            args,
+            results: vec![],
+        });
+        let failed = b.load(MemTy::U8, l(rp), 0);
+        b.if_(l(failed), |b| {
+            b.call_fn(
+                crate::glue_ext::FAIL_HERE,
+                vec![Operand::Data(why), i32c(wlen)],
+                &[],
+            );
+        });
+        let id = b.load(MemTy::I64, l(rp), po);
+        b.ret(vec![l(id)]);
+        Ok(b.finish())
+    }
+
+    /// `task.cancel()`: it resumes once more, cancelled, so its `defer`s run [M3].
+    pub fn task_cancel(&self, m: &mut Module) -> Result<Function, String> {
+        let iface = self.tasks_if();
+        let (cancel, sig) = self.import(m, &iface, "cancel")?;
+        let ret = self.types.result_of(&iface, "cancel")?;
+        let mut b = FnBuilder::new(TASK_CANCEL, vec![ValTy::I64], vec![]);
+        let rp = Self::alloc(&mut b, self.types.size(&ret).max(16), 8);
+        let args = vec![l(b.param(0)), l(rp)];
+        self.checked(&sig, &args, &b)?;
+        b.emit(Inst::Call {
+            callee: cancel,
+            args,
+            results: vec![],
+        });
+        b.ret(vec![]);
+        Ok(b.finish())
+    }
+
+    /// `patina.sys.tasks(bundle)`: the task system (guest-runtime §2.2). It takes the
+    /// mod's due tasks and resumes each in a nested run of its own: the owner's
+    /// components into their frames, the outermost frame's function resumed, the
+    /// state written back, then the task paused again or finished.
+    #[allow(clippy::too_many_arguments)]
+    pub fn task_system(
+        &self,
+        m: &mut Module,
+        state: GlobalId,
+        resumables: &[Resumable],
+        frames: &[Frame<'_>],
+        reaches: &[Vec<usize>],
+    ) -> Result<Function, String> {
+        let v = &self.resolved.version;
+        let iface = self.tasks_if();
+        let journal = format!("manifold:core/journal@{v}");
+        let diag = format!("manifold:core/diagnostics@{v}");
+        let time = format!("manifold:world/world-time@{v}");
+        let entity = format!("manifold:entity/entity@{v}");
+        let (take, take_sig) = self.import(m, &iface, "take-due")?;
+        let (pause, pause_sig) = self.import(m, &iface, "pause")?;
+        let (finish, finish_sig) = self.import(m, &iface, "finish")?;
+        let pause_ret = self.types.result_of(&iface, "pause")?;
+        let (begin, _) = self.import(m, &journal, "begin")?;
+        let (commit, _) = self.import(m, &journal, "commit")?;
+        let (enter, _) = self.import(m, &diag, "enter")?;
+        let (leave, _) = self.import(m, &diag, "leave")?;
+        let (tick, _) = self.import(m, &time, "tick")?;
+        let (rate, _) = self.import(m, &time, "tick-rate")?;
+        let (resolve, resolve_sig) = self.import(m, &entity, "resolve-id")?;
+        let resolve_ret = self.types.result_of(&entity, "resolve-id")?;
+        let (rpo, rok, _) = self.types.result_payload(&resolve_ret)?;
+        let (opt_po, _) = self
+            .types
+            .option_payload(&rok.ok_or("resolve-id gives nothing")?)?;
+
+        let mut b = FnBuilder::new("patina.sys.tasks", vec![ValTy::I32], vec![]);
+        let handle = b.param(0);
+        b.emit(Inst::SetGlobal(self.bundle_global, l(handle)));
+        let s = Self::alloc(&mut b, STATE_SIZE as u32, 8);
+        b.emit(Inst::SetGlobal(state, l(s)));
+        let now = b.call(tick, vec![], &[ValTy::I64])[0];
+        b.store(MemTy::I64, l(s), 40, l(now));
+        let r = b.call(rate, vec![], &[ValTy::I32])[0];
+        b.store(MemTy::I32, l(s), 48, l(r));
+        // The due tasks: `Vec<DueTask>`.
+        let te = Self::alloc(&mut b, 8, 4);
+        let args = fill(vec![i32c(0)], &take_sig.params[..take_sig.params.len() - 1]);
+        let mut args = args;
+        args.push(l(te));
+        self.checked(&take_sig, &args, &b)?;
+        b.emit(Inst::Call {
+            callee: take,
+            args,
+            results: vec![],
+        });
+        let ptr = b.load(MemTy::I32, l(te), 0);
+        let len = b.load(MemTy::I32, l(te), 4);
+        let empty = b.un(UnOp::Eqz, ValTy::I32, l(len));
+        b.if_(l(empty), |b| b.ret(vec![]));
+        let p = b.set(ValTy::I32, Expr::Op(l(ptr)));
+        let count = read_varint32(&mut b, p);
+        let i = b.set(ValTy::I32, Expr::Op(i32c(0)));
+        let mut failure: Result<(), String> = Ok(());
+        b.loop_(|b| {
+            let done = b.bin32(BinOp::GeS, l(i), l(count));
+            b.emit(Inst::BrIf(l(done), 1));
+            b.assign(i, Expr::Bin(BinOp::Add, ValTy::I32, l(i), i32c(1)));
+            b.call(begin.clone(), vec![], &[ValTy::I32]);
+            let task = read_varint(b, p);
+            let owner = read_varint(b, p);
+            let _component = read_varint(b, p);
+            let nframes = read_varint32(b, p);
+            let size = b.bin32(BinOp::Mul, l(nframes), i32c(FRAME));
+            let size = b.bin32(BinOp::Add, l(size), i32c(FRAME));
+            let inp = b.call_fn(
+                patina_ir::runtime::ALLOC,
+                vec![l(size), i32c(8)],
+                &[ValTy::I32],
+            )[0];
+            let k = b.set(ValTy::I32, Expr::Op(i32c(0)));
+            b.loop_(|b| {
+                let done = b.bin32(BinOp::GeS, l(k), l(nframes));
+                b.emit(Inst::BrIf(l(done), 1));
+                let off = b.bin32(BinOp::Mul, l(k), i32c(FRAME));
+                let e = b.bin32(BinOp::Add, l(inp), l(off));
+                let f = read_varint32(b, p);
+                let site = read_varint32(b, p);
+                let lay = read_varint(b, p);
+                let n = read_varint32(b, p);
+                b.store(MemTy::I32, l(e), 0, l(f));
+                b.store(MemTy::I32, l(e), 4, l(site));
+                b.store(MemTy::I64, l(e), 8, l(lay));
+                b.store(MemTy::I32, l(e), 16, l(p));
+                b.store(MemTy::I32, l(e), 20, l(n));
+                b.assign(p, Expr::Bin(BinOp::Add, ValTy::I32, l(p), l(n)));
+                b.assign(k, Expr::Bin(BinOp::Add, ValTy::I32, l(k), i32c(1)));
+                b.emit(Inst::Br(0));
+            });
+            // `WokeBy`: its tag, then what it carries.
+            let tag = read_varint32(b, p);
+            for (t, skip) in [(1, 1), (3, 1), (6, 1)] {
+                let is = b.bin32(BinOp::Eq, l(tag), i32c(t));
+                b.if_(l(is), |b| {
+                    for _ in 0..skip {
+                        read_varint(b, p);
+                    }
+                });
+            }
+            let is_signal = b.bin32(BinOp::Eq, l(tag), i32c(2));
+            b.if_(l(is_signal), |b| {
+                read_varint(b, p);
+                let n = read_varint32(b, p);
+                b.assign(p, Expr::Bin(BinOp::Add, ValTy::I32, l(p), l(n)));
+            });
+            let cancelled = b.bin32(BinOp::Eq, l(tag), i32c(6));
+            b.store(MemTy::I32, l(s), 0, l(inp));
+            b.store(MemTy::I32, l(s), 4, l(nframes));
+            b.store(MemTy::I32, l(s), 8, i32c(0));
+            let outp = b.call_fn(
+                patina_ir::runtime::ALLOC,
+                vec![i32c(FRAME * MAX_FRAMES), i32c(8)],
+                &[ValTy::I32],
+            )[0];
+            b.store(MemTy::I32, l(s), 12, l(outp));
+            b.store(MemTy::I32, l(s), 16, i32c(0));
+            b.store(MemTy::I32, l(s), 20, l(cancelled));
+            b.store(MemTy::I32, l(s), 24, i32c(0));
+            b.store(MemTy::I64, l(s), 32, i64c(-1));
+            // The owner's live handle; a task whose owner is gone ends.
+            let rr = Self::alloc(b, self.types.size(&resolve_ret).max(16), 8);
+            let args = vec![l(owner), l(rr)];
+            if let Err(e) = self.checked(&resolve_sig, &args, b) {
+                failure = Err(e);
+            }
+            b.emit(Inst::Call {
+                callee: resolve.clone(),
+                args,
+                results: vec![],
+            });
+            let bad = b.load(MemTy::U8, l(rr), 0);
+            let some = b.load(MemTy::U8, l(rr), rpo);
+            let ok = b.un(UnOp::Eqz, ValTy::I32, l(bad));
+            let live = b.bin32(BinOp::And, l(ok), l(some));
+            let target = b.load(MemTy::I64, l(rr), rpo + opt_po);
+            let status = b.set(ValTy::I32, Expr::Op(i32c(0)));
+            let outer = b.load(MemTy::I32, l(inp), 0);
+            b.if_(l(live), |b| {
+                for (ri, res) in resumables.iter().enumerate() {
+                    let is = b.bin32(BinOp::Eq, l(outer), i32c(res.fid as i32));
+                    let mut inner = Ok(());
+                    b.if_(l(is), |b| {
+                        let reach = &reaches[ri];
+                        let reads = match self.read_parts(b, m, frames, reach, l(handle), target) {
+                            Ok(x) => x,
+                            Err(e) => {
+                                inner = Err(e);
+                                return;
+                            }
+                        };
+                        // The component is gone: the task ends.
+                        let present = b.load(MemTy::U8, l(reads[0][0]), 0);
+                        let absent = b.un(UnOp::Eqz, ValTy::I32, l(present));
+                        b.if_(l(absent), |b| b.emit(Inst::Br(1)));
+                        b.emit(Inst::Call {
+                            callee: enter.clone(),
+                            args: vec![i32c(res.label as i32), i64c(0)],
+                            results: vec![],
+                        });
+                        let (ctx, olds) = match self.load_frames(b, m, frames, reach, &reads) {
+                            Ok(x) => x,
+                            Err(e) => {
+                                inner = Err(e);
+                                return;
+                            }
+                        };
+                        let mut args = vec![l(ctx), l(target), l(owner)];
+                        args.extend(res.params.iter().map(|t| zero_op(*t)));
+                        args.push(i32c(1));
+                        let mut rs = vec![ValTy::I32];
+                        rs.extend(res.results.iter().copied());
+                        let r = b.call_fn(&res.qualified, args, &rs);
+                        b.assign(status, Expr::Op(l(r[0])));
+                        if let Err(e) = self.write_back(b, m, &olds, l(handle), target) {
+                            inner = Err(e);
+                        }
+                        b.emit(Inst::Call {
+                            callee: leave.clone(),
+                            args: vec![i64c(0)],
+                            results: vec![],
+                        });
+                    });
+                    if let Err(e) = inner {
+                        failure = Err(e);
+                    }
+                }
+            });
+            // Paused again: `TaskPause { stack, wake }`, outermost frame first.
+            let paused = b.bin32(BinOp::Eq, l(status), i32c(1));
+            let mut inner = Ok(());
+            let mut inner2 = Ok(());
+            b.if_else(
+                l(paused),
+                |b| {
+                    let n = b.load(MemTy::I32, l(s), 16);
+                    let size = b.set(ValTy::I32, Expr::Op(i32c(32)));
+                    let k = b.set(ValTy::I32, Expr::Op(i32c(0)));
+                    b.loop_(|b| {
+                        let done = b.bin32(BinOp::GeS, l(k), l(n));
+                        b.emit(Inst::BrIf(l(done), 1));
+                        let off = b.bin32(BinOp::Mul, l(k), i32c(FRAME));
+                        let e = b.bin32(BinOp::Add, l(outp), l(off));
+                        let fl = b.load(MemTy::I32, l(e), 20);
+                        let add = b.bin32(BinOp::Add, l(fl), i32c(40));
+                        b.assign(size, Expr::Bin(BinOp::Add, ValTy::I32, l(size), l(add)));
+                        b.assign(k, Expr::Bin(BinOp::Add, ValTy::I32, l(k), i32c(1)));
+                        b.emit(Inst::Br(0));
+                    });
+                    let buf = b.call_fn(
+                        patina_ir::runtime::ALLOC,
+                        vec![l(size), i32c(1)],
+                        &[ValTy::I32],
+                    )[0];
+                    let q = b.set(ValTy::I32, Expr::Op(l(buf)));
+                    let w = |b: &mut FnBuilder, v: Operand| {
+                        let next = b.call_fn(VARINT_WRITE, vec![l(q), v], &[ValTy::I32])[0];
+                        b.assign(q, Expr::Op(l(next)));
+                    };
+                    let n64 = b.un(UnOp::ExtendU, ValTy::I32, l(n));
+                    w(b, l(n64));
+                    let k = b.set(ValTy::I32, Expr::Op(l(n)));
+                    b.loop_(|b| {
+                        b.assign(k, Expr::Bin(BinOp::Sub, ValTy::I32, l(k), i32c(1)));
+                        let done = b.bin32(BinOp::LtS, l(k), i32c(0));
+                        b.emit(Inst::BrIf(l(done), 1));
+                        let off = b.bin32(BinOp::Mul, l(k), i32c(FRAME));
+                        let e = b.bin32(BinOp::Add, l(outp), l(off));
+                        for (off, wide) in [(0u32, false), (4, false), (8, true)] {
+                            let x = if wide {
+                                b.load(MemTy::I64, l(e), off)
+                            } else {
+                                let x = b.load(MemTy::I32, l(e), off);
+                                b.un(UnOp::ExtendU, ValTy::I32, l(x))
+                            };
+                            w(b, l(x));
+                        }
+                        let fp = b.load(MemTy::I32, l(e), 16);
+                        let fl = b.load(MemTy::I32, l(e), 20);
+                        let fl64 = b.un(UnOp::ExtendU, ValTy::I32, l(fl));
+                        w(b, l(fl64));
+                        b.emit(Inst::Copy {
+                            dst: l(q),
+                            src: l(fp),
+                            len: l(fl),
+                        });
+                        b.assign(q, Expr::Bin(BinOp::Add, ValTy::I32, l(q), l(fl)));
+                        b.emit(Inst::Br(0));
+                    });
+                    // TaskWake { at_tick, signals, gone, changed, every_tick }
+                    let at = b.load(MemTy::I64, l(s), 32);
+                    let has = b.bin64(BinOp::GeS, l(at), i64c(0));
+                    b.store(MemTy::U8, l(q), 0, l(has));
+                    b.assign(q, Expr::Bin(BinOp::Add, ValTy::I32, l(q), i32c(1)));
+                    b.if_(l(has), |b| w(b, l(at)));
+                    for _ in 0..3 {
+                        b.store(MemTy::U8, l(q), 0, i32c(0));
+                        b.assign(q, Expr::Bin(BinOp::Add, ValTy::I32, l(q), i32c(1)));
+                    }
+                    let ev = b.load(MemTy::I32, l(s), 24);
+                    b.store(MemTy::U8, l(q), 0, l(ev));
+                    b.assign(q, Expr::Bin(BinOp::Add, ValTy::I32, l(q), i32c(1)));
+                    let total = b.bin32(BinOp::Sub, l(q), l(buf));
+                    let rp = Self::alloc(b, self.types.size(&pause_ret).max(16), 8);
+                    let args = vec![l(task), l(buf), l(total), l(rp)];
+                    if let Err(e) = self.checked(&pause_sig, &args, b) {
+                        inner = Err(e);
+                    }
+                    b.emit(Inst::Call {
+                        callee: pause.clone(),
+                        args,
+                        results: vec![],
+                    });
+                },
+                |b| {
+                    let rp = Self::alloc(b, 16, 8);
+                    let args = vec![l(task), l(rp)];
+                    if let Err(e) = self.checked(&finish_sig, &args, b) {
+                        inner2 = Err(e);
+                    }
+                    b.emit(Inst::Call {
+                        callee: finish.clone(),
+                        args,
+                        results: vec![],
+                    });
+                },
+            );
+            if let Err(e) = inner.and(inner2) {
+                failure = Err(e);
+            }
+            b.call(commit.clone(), vec![], &[ValTy::I32]);
+            b.emit(Inst::Br(0));
+        });
+        failure?;
+        b.ret(vec![]);
+        Ok(b.finish())
+    }
+
+    // ---- the world ----------------------------------------------------------------------
+
+    /// `find_body(peer) -> (found, hi, lo, body, body_id)`: a connected player's
+    /// durable id and body, by peer.
+    fn find_body(&self, m: &mut Module) -> Result<Function, String> {
+        let iface = format!("manifold:entity/entity@{}", self.resolved.version);
+        let (callee, sig) = self.import(m, &iface, "players")?;
+        let ret = self.types.result_of(&iface, "players")?;
+        let (po, ok, _) = self.types.result_payload(&ret)?;
+        let list = ok.ok_or("players returns no list")?;
+        let entry = self.types.list_element(&list)?;
+        let entry_size = self.types.size(&entry);
+        let (player_off, player_ref) = self.types.field(&entry, "player")?;
+        let (peer_off, _) = self.types.field(&player_ref, "peer")?;
+        let (id_off, player_id) = self.types.field(&player_ref, "id")?;
+        let (hi_off, _) = self.types.field(&player_id, "high")?;
+        let (lo_off, _) = self.types.field(&player_id, "low")?;
+        let (body_off, body) = self.types.field(&entry, "body")?;
+        let (body_po, entity_ref) = self.types.option_payload(&body)?;
+        let (entity_off, _) = self.types.field(&entity_ref, "entity")?;
+        let (eid_off, _) = self.types.field(&entity_ref, "id")?;
+        let mut b = FnBuilder::new(
+            FIND_BODY,
+            vec![ValTy::I64],
+            vec![ValTy::I32, ValTy::I64, ValTy::I64, ValTy::I64, ValTy::I64],
+        );
+        let peer = b.param(0);
+        let none = vec![i32c(0), i64c(0), i64c(0), i64c(0), i64c(0)];
+        let rp = Self::alloc(&mut b, self.types.size(&ret).max(4), 8);
+        let args = vec![l(rp)];
+        self.checked(&sig, &args, &b)?;
+        b.emit(Inst::Call {
+            callee,
+            args,
+            results: vec![],
+        });
+        let disc = b.load(MemTy::U8, l(rp), 0);
+        let none2 = none.clone();
+        b.if_(l(disc), |b| b.ret(none2));
+        let ptr = b.load(MemTy::I32, l(rp), po);
+        let n = b.load(MemTy::I32, l(rp), po + 4);
+        let i = b.set(ValTy::I32, Expr::Op(i32c(0)));
+        b.loop_(|b| {
+            let done = b.bin32(BinOp::GeS, l(i), l(n));
+            b.emit(Inst::BrIf(l(done), 1));
+            let at = b.bin32(BinOp::Mul, l(i), i32c(entry_size as i32));
+            let e = b.bin32(BinOp::Add, l(ptr), l(at));
+            b.assign(i, Expr::Bin(BinOp::Add, ValTy::I32, l(i), i32c(1)));
+            let p = b.load(MemTy::I64, l(e), player_off + peer_off);
+            let same = b.bin64(BinOp::Eq, l(p), l(peer));
+            b.if_(l(same), |b| {
+                let hi = b.load(MemTy::I64, l(e), player_off + id_off + hi_off);
+                let lo = b.load(MemTy::I64, l(e), player_off + id_off + lo_off);
+                let has = b.load(MemTy::U8, l(e), body_off);
+                let ent = b.set(ValTy::I64, Expr::Op(i64c(0)));
+                let eid = b.set(ValTy::I64, Expr::Op(i64c(0)));
+                b.if_(l(has), |b| {
+                    let x = b.load(MemTy::I64, l(e), body_off + body_po + entity_off);
+                    let y = b.load(MemTy::I64, l(e), body_off + body_po + eid_off);
+                    b.assign(ent, Expr::Op(l(x)));
+                    b.assign(eid, Expr::Op(l(y)));
+                });
+                b.ret(vec![i32c(1), l(hi), l(lo), l(ent), l(eid)]);
+            });
+            b.emit(Inst::Br(0));
+        });
+        b.ret(none);
+        Ok(b.finish())
+    }
+
+    /// `patina.sys.world(bundle)`: the handler system for world events (a player
+    /// joined or left). Each record runs in its own nested run, on the world's
+    /// carrier: the components there that handle the event hear it [M1, O8].
+    pub fn world_system(
+        &self,
+        m: &mut Module,
+        dispatches: &[WorldDispatch<'_>],
+        frames: &[Frame<'_>],
+    ) -> Result<Vec<Function>, String> {
+        let v = &self.resolved.version;
+        let host_events = format!("manifold:core/host-events@{v}");
+        let journal = format!("manifold:core/journal@{v}");
+        let spaces = format!("manifold:world/world-spaces@{v}");
+        let entity = format!("manifold:entity/entity@{v}");
+        let (take, take_sig) = self.import(m, &host_events, "take-events")?;
+        let (handled, _) = self.import(m, &host_events, "handled")?;
+        let (begin, _) = self.import(m, &journal, "begin")?;
+        let (commit, _) = self.import(m, &journal, "commit")?;
+        let (carrier, carrier_sig) = self.import(m, &spaces, "scope-carrier")?;
+        let scope = self.types.param_of(&spaces, "scope-carrier", "scope")?;
+        let world_case = self.types.case(&scope, "world")?;
+        let scope_flat = self.types.flat(&scope)?;
+        let carrier_ret = self.types.result_of(&spaces, "scope-carrier")?;
+        let (cpo, _) = self.types.option_payload(&carrier_ret)?;
+        let (ref_of, ref_sig) = self.import(m, &entity, "ref-of")?;
+        let ref_ret = self.types.result_of(&entity, "ref-of")?;
+        let (rpo, rok, _) = self.types.result_payload(&ref_ret)?;
+        let (ropt_po, eref) = self
+            .types
+            .option_payload(&rok.ok_or("ref-of gives nothing")?)?;
+        let (rid_off, _) = self.types.field(&eref, "id")?;
+
+        let mut out = vec![self.find_body(m)?];
+        for d in dispatches {
+            out.push(self.world_dispatch(m, d, frames)?);
+        }
+
+        let schemas = &self.bundle.schemas;
+        let record = schemas.fields("HostEventRecord")?.to_vec();
+        let mut skips = crate::codec::Skips::new(schemas);
+        let mut b = FnBuilder::new("patina.sys.world", vec![ValTy::I32], vec![]);
+        let handle = b.param(0);
+        b.emit(Inst::SetGlobal(self.bundle_global, l(handle)));
+        let te = Self::alloc(&mut b, 8, 4);
+        let args = vec![l(te)];
+        self.checked(&take_sig, &args, &b)?;
+        b.emit(Inst::Call {
+            callee: take,
+            args,
+            results: vec![],
+        });
+        let ptr = b.load(MemTy::I32, l(te), 0);
+        let len = b.load(MemTy::I32, l(te), 4);
+        let empty = b.un(UnOp::Eqz, ValTy::I32, l(len));
+        b.if_(l(empty), |b| b.ret(vec![]));
+        let p = b.set(ValTy::I32, Expr::Op(l(ptr)));
+        let count = read_varint32(&mut b, p);
+        let i = b.set(ValTy::I32, Expr::Op(i32c(0)));
+        let mut failure: Result<(), String> = Ok(());
+        let variants: Vec<u32> = {
+            let mut v: Vec<u32> = dispatches.iter().map(|d| d.variant).collect();
+            v.sort();
+            v.dedup();
+            v
+        };
+        b.loop_(|b| {
+            let done = b.bin32(BinOp::GeS, l(i), l(count));
+            b.emit(Inst::BrIf(l(done), 1));
+            b.call(begin.clone(), vec![], &[ValTy::I32]);
+            for f in &record {
+                if f.name != "event" {
+                    skips.skip(b, &f.ty, p);
+                    continue;
+                }
+                let at = b.set(ValTy::I32, Expr::Op(l(p)));
+                let tag = read_varint32(b, p);
+                let ours = b.set(ValTy::I32, Expr::Op(i32c(0)));
+                for &var in &variants {
+                    let is = b.bin32(BinOp::Eq, l(tag), i32c(var as i32));
+                    b.assign(ours, Expr::Bin(BinOp::Or, ValTy::I32, l(ours), l(is)));
+                }
+                let mut inner = Ok(());
+                b.if_else(
+                    l(ours),
+                    |b| {
+                        // `PlayerJoined { peer, player: [u8; 16], space }`.
+                        let peer = read_varint(b, p);
+                        b.assign(p, Expr::Bin(BinOp::Add, ValTy::I32, l(p), i32c(16)));
+                        let space = read_varint(b, p);
+                        let high = b.set(ValTy::I64, Expr::Op(i64c(0)));
+                        let rt = b.bin64(BinOp::Ne, l(space), i64c(0));
+                        b.if_(l(rt), |b| b.assign(high, Expr::Op(i64c(1))));
+                        let cr = Self::alloc(b, self.types.size(&carrier_ret).max(16), 8);
+                        let mut args = fill(
+                            vec![i32c(world_case as i32), l(high), l(space)],
+                            &scope_flat,
+                        );
+                        args.push(l(cr));
+                        if let Err(e) = self.checked(&carrier_sig, &args, b) {
+                            inner = Err(e);
+                        }
+                        b.emit(Inst::Call {
+                            callee: carrier.clone(),
+                            args,
+                            results: vec![],
+                        });
+                        let has = b.load(MemTy::U8, l(cr), 0);
+                        b.if_(l(has), |b| {
+                            let target = b.load(MemTy::I64, l(cr), cpo);
+                            let rr = Self::alloc(b, self.types.size(&ref_ret).max(16), 8);
+                            let args = vec![l(target), l(rr)];
+                            if let Err(e) = self.checked(&ref_sig, &args, b) {
+                                inner = Err(e);
+                            }
+                            b.emit(Inst::Call {
+                                callee: ref_of.clone(),
+                                args,
+                                results: vec![],
+                            });
+                            let tid = b.load(MemTy::I64, l(rr), rpo + ropt_po + rid_off);
+                            let found = b.call_fn(
+                                FIND_BODY,
+                                vec![l(peer)],
+                                &[ValTy::I32, ValTy::I64, ValTy::I64, ValTy::I64, ValTy::I64],
+                            );
+                            for d in dispatches {
+                                let is = b.bin32(BinOp::Eq, l(tag), i32c(d.variant as i32));
+                                b.if_(l(is), |b| {
+                                    b.call_fn(
+                                        &world_dispatch_name(&frames[d.component], d),
+                                        vec![
+                                            l(handle),
+                                            l(target),
+                                            l(tid),
+                                            l(peer),
+                                            l(found[1]),
+                                            l(found[2]),
+                                            l(found[3]),
+                                            l(found[4]),
+                                        ],
+                                        &[],
+                                    );
+                                });
+                            }
+                        });
+                    },
+                    |b| {
+                        let r = b.call_fn(
+                            &crate::codec::skip_name("HostEvent"),
+                            vec![l(at)],
+                            &[ValTy::I32],
+                        );
+                        b.assign(p, Expr::Op(l(r[0])));
+                    },
+                );
+                skips.wanted.insert("HostEvent".into());
+                if let Err(e) = inner {
+                    failure = Err(e);
+                }
+            }
+            b.emit(Inst::Call {
+                callee: handled.clone(),
+                args: vec![i32c(1)],
+                results: vec![],
+            });
+            b.call(commit.clone(), vec![], &[ValTy::I32]);
+            b.assign(i, Expr::Bin(BinOp::Add, ValTy::I32, l(i), i32c(1)));
+            b.emit(Inst::Br(0));
+        });
+        failure?;
+        b.ret(vec![]);
+        out.extend(skips.finish()?);
+        out.push(b.finish());
+        Ok(out)
+    }
+
+    /// One world event of one component, on the carrier `target`: its handler, in
+    /// a nested run, over the frames of what it reaches; changed vars written back.
+    fn world_dispatch(
+        &self,
+        m: &mut Module,
+        d: &WorldDispatch<'_>,
+        frames: &[Frame<'_>],
+    ) -> Result<Function, String> {
+        let v = &self.resolved.version;
+        let journal = format!("manifold:core/journal@{v}");
+        let diag = format!("manifold:core/diagnostics@{v}");
+        let (begin, _) = self.import(m, &journal, "begin")?;
+        let (commit, _) = self.import(m, &journal, "commit")?;
+        let (enter, _) = self.import(m, &diag, "enter")?;
+        let (leave, _) = self.import(m, &diag, "leave")?;
+        let mut b = FnBuilder::new(
+            world_dispatch_name(&frames[d.component], d),
+            vec![
+                ValTy::I32,
+                ValTy::I64,
+                ValTy::I64,
+                ValTy::I64,
+                ValTy::I64,
+                ValTy::I64,
+                ValTy::I64,
+                ValTy::I64,
+            ],
+            vec![],
+        );
+        let (handle, target, tid) = (b.param(0), b.param(1), b.param(2));
+        let player: Vec<Operand> = (3..8).map(|k| l(b.param(k))).collect();
+        let reads = self.read_parts(&mut b, m, frames, &d.reach, l(handle), target)?;
+        for rs in &reads {
+            let present = b.load(MemTy::U8, l(rs[0]), 0);
+            let absent = b.un(UnOp::Eqz, ValTy::I32, l(present));
+            b.if_(l(absent), |b| b.ret(vec![]));
+        }
+        b.call(begin, vec![], &[ValTy::I32]);
+        b.emit(Inst::Call {
+            callee: enter,
+            args: vec![i32c(d.label as i32), i64c(0)],
+            results: vec![],
+        });
+        let (ctx, olds) = self.load_frames(&mut b, m, frames, &d.reach, &reads)?;
+        let mut args = vec![l(ctx), l(target), l(tid)];
+        if !d.handler.params.is_empty() {
+            args.extend(player);
+        }
+        b.call_fn(&d.handler.qualified, args, &[]);
+        self.write_back(&mut b, m, &olds, l(handle), target)?;
+        b.emit(Inst::Call {
+            callee: leave,
+            args: vec![i64c(0)],
+            results: vec![],
+        });
+        b.call(commit, vec![], &[ValTy::I32]);
+        b.ret(vec![]);
+        Ok(b.finish())
+    }
+
+    /// A world-space id for "this world": the save's own world, `{0, 0}`.
+    fn default_space() -> [Operand; 2] {
+        [i64c(0), i64c(0)]
+    }
+
+    /// `world.tell(text, as:)`: everyone in the world, in a style (`.chat` is none;
+    /// the others are the base library's `base:<style>`) [M7].
+    pub fn world_tell(
+        &self,
+        m: &mut Module,
+        iface: &str,
+        func: &str,
+        styles: &[String],
+    ) -> Result<Function, String> {
+        let (callee, sig) = self.import(m, iface, func)?;
+        let mut prefix = patina_host::value::encode(
+            &self.bundle.schemas,
+            &patina_host::schema::Ty::Ref(self.resolved.text_type.clone()),
+            &patina_host::Value::record([
+                (
+                    "key",
+                    patina_host::Value::str(self.resolved.plain_key.clone()),
+                ),
+                (
+                    "args",
+                    patina_host::Value::list([patina_host::Value::Tuple(vec![
+                        patina_host::Value::str("text"),
+                        patina_host::Value::variant("Str", patina_host::Value::str("")),
+                    ])]),
+                ),
+            ]),
+        )?;
+        prefix.pop();
+        let prefix_len = prefix.len() as i32;
+        let prefix = m.data(prefix);
+        let to = self.types.param_of(iface, func, "to")?;
+        let space_case = self.types.case(&to, "space")?;
+        let to_flat = self.types.flat(&to)?;
+        let style_ty = self.types.param_of(iface, func, "style")?;
+        let style_flat = self.types.flat(&style_ty)?;
+        let lifetime = self.types.param_of(iface, func, "lifetime-ms")?;
+        let lifetime_flat = self.types.flat(&lifetime)?;
+        let ret = self.types.result_of(iface, func)?;
+        let keys: Vec<Option<(patina_ir::DataId, i32)>> = styles
+            .iter()
+            .map(|s| {
+                (s != "chat").then(|| {
+                    let k = format!("base:{s}");
+                    (m.data(k.as_bytes().to_vec()), k.len() as i32)
+                })
+            })
+            .collect();
+
+        let mut b = FnBuilder::new(WORLD_TELL, vec![ValTy::I32, ValTy::I32, ValTy::I32], vec![]);
+        let (ptr, len, style) = (b.param(0), b.param(1), b.param(2));
+        let size = b.bin32(BinOp::Add, l(len), i32c(prefix_len + 5));
+        let buf = b.call_fn(
+            patina_ir::runtime::ALLOC,
+            vec![l(size), i32c(1)],
+            &[ValTy::I32],
+        )[0];
+        b.emit(Inst::Copy {
+            dst: l(buf),
+            src: Operand::Data(prefix),
+            len: i32c(prefix_len),
+        });
+        let p = b.bin32(BinOp::Add, l(buf), i32c(prefix_len));
+        let len64 = b.un(UnOp::ExtendU, ValTy::I32, l(len));
+        let p = b.call_fn(VARINT_WRITE, vec![l(p), l(len64)], &[ValTy::I32])[0];
+        b.emit(Inst::Copy {
+            dst: l(p),
+            src: l(ptr),
+            len: l(len),
+        });
+        let end = b.bin32(BinOp::Add, l(p), l(len));
+        let n = b.bin32(BinOp::Sub, l(end), l(buf));
+        let (has, kp, kl) = (
+            b.set(ValTy::I32, Expr::Op(i32c(0))),
+            b.set(ValTy::I32, Expr::Op(i32c(0))),
+            b.set(ValTy::I32, Expr::Op(i32c(0))),
+        );
+        for (i, k) in keys.iter().enumerate() {
+            if let Some((d, kn)) = k {
+                let is = b.bin32(BinOp::Eq, l(style), i32c(i as i32));
+                let (d, kn) = (*d, *kn);
+                b.if_(l(is), |b| {
+                    b.assign(has, Expr::Op(i32c(1)));
+                    b.assign(kp, Expr::Op(Operand::Data(d)));
+                    b.assign(kl, Expr::Op(i32c(kn)));
+                });
+            }
+        }
+        let [hi, lo] = Self::default_space();
+        let rp = Self::alloc(&mut b, self.types.size(&ret).max(4), 8);
+        let mut args = fill(vec![i32c(space_case as i32), hi, lo], &to_flat);
+        args.extend([l(buf), l(n)]);
+        args.extend(fill(vec![l(has), l(kp), l(kl)], &style_flat));
+        args.extend(fill(vec![], &lifetime_flat));
+        args.push(l(rp));
+        self.checked(&sig, &args, &b)?;
+        b.emit(Inst::Call {
+            callee,
+            args,
+            results: vec![],
+        });
+        b.ret(vec![]);
+        Ok(b.finish())
+    }
+
+    /// `world.players.count`: how many players are in the world.
+    pub fn players_count(
+        &self,
+        m: &mut Module,
+        iface: &str,
+        func: &str,
+    ) -> Result<Function, String> {
+        let (callee, sig) = self.import(m, iface, func)?;
+        let ret = self.types.result_of(iface, func)?;
+        let (po, _, _) = self.types.result_payload(&ret)?;
+        let mut b = FnBuilder::new(PLAYERS_COUNT, vec![], vec![ValTy::I64]);
+        let rp = Self::alloc(&mut b, self.types.size(&ret).max(4), 8);
+        let [hi, lo] = Self::default_space();
+        let args = vec![hi, lo, l(rp)];
+        self.checked(&sig, &args, &b)?;
+        b.emit(Inst::Call {
+            callee,
+            args,
+            results: vec![],
+        });
+        let bad = b.load(MemTy::U8, l(rp), 0);
+        b.if_(l(bad), |b| b.ret(vec![i64c(0)]));
+        let n = b.load(MemTy::I32, l(rp), po + 4);
+        let n64 = b.un(UnOp::ExtendU, ValTy::I32, l(n));
+        b.ret(vec![l(n64)]);
+        Ok(b.finish())
+    }
+
+    /// The base library stand-in `zone.only_team(Side) -> Team?`: the players
+    /// standing within 3 m of the zone's placed thing on each axis, each on Red or
+    /// Blue by their place in the host's list of players (even Red, odd Blue); their
+    /// side when they all share one, else `none` (-1).
+    pub fn zone_only_team(&self, m: &mut Module) -> Result<Function, String> {
+        let v = &self.resolved.version;
+        let entity = format!("manifold:entity/entity@{v}");
+        let (resolve, resolve_sig) = self.import(m, &entity, "resolve-id")?;
+        let resolve_ret = self.types.result_of(&entity, "resolve-id")?;
+        let (rpo, rok, _) = self.types.result_payload(&resolve_ret)?;
+        let (opt_po, _) = self
+            .types
+            .option_payload(&rok.ok_or("resolve-id gives nothing")?)?;
+        let (players, players_sig) = self.import(m, &entity, "players-in")?;
+        let pret = self.types.result_of(&entity, "players-in")?;
+        let (ppo, pok, _) = self.types.result_payload(&pret)?;
+        let entry = self
+            .types
+            .list_element(&pok.ok_or("players-in gives nothing")?)?;
+        let entry_size = self.types.size(&entry);
+        let (body_off, body) = self.types.field(&entry, "body")?;
+        let (body_po, entity_ref) = self.types.option_payload(&body)?;
+        let (ent_off, _) = self.types.field(&entity_ref, "entity")?;
+        let (read, read_sig) = self.import(m, &entity, "read-entities")?;
+        let read_ret = self.types.result_of(&entity, "read-entities")?;
+        let (rdpo, _, _) = self.types.result_payload(&read_ret)?;
+        let (unset, unset_len) = (
+            m.data(b"the zone isn't set: pick its placed thing in the viewport".to_vec()),
+            57,
+        );
+        let (gone, gone_len) = (m.data(b"the zone's placed thing is gone".to_vec()), 31);
+        let (unread, unread_len) = (m.data(b"the zone's players could not be read".to_vec()), 36);
+        let (noplace, noplace_len) = (m.data(b"the zone's placed thing has no place".to_vec()), 36);
+
+        let mut b = FnBuilder::new(ZONE_ONLY_TEAM, vec![ValTy::I64], vec![ValTy::I32]);
+        let zone = b.param(0);
+        let is_unset = b.bin64(BinOp::Eq, l(zone), i64c(0));
+        b.if_(l(is_unset), |b| {
+            b.call_fn(
+                crate::glue_ext::FAIL_HERE,
+                vec![Operand::Data(unset), i32c(unset_len)],
+                &[],
+            );
+        });
+        let rr = Self::alloc(&mut b, self.types.size(&resolve_ret).max(16), 8);
+        let args = vec![l(zone), l(rr)];
+        self.checked(&resolve_sig, &args, &b)?;
+        b.emit(Inst::Call {
+            callee: resolve,
+            args,
+            results: vec![],
+        });
+        let bad = b.load(MemTy::U8, l(rr), 0);
+        let some = b.load(MemTy::U8, l(rr), rpo);
+        let ok = b.un(UnOp::Eqz, ValTy::I32, l(bad));
+        let live = b.bin32(BinOp::And, l(ok), l(some));
+        let dead = b.un(UnOp::Eqz, ValTy::I32, l(live));
+        b.if_(l(dead), |b| {
+            b.call_fn(
+                crate::glue_ext::FAIL_HERE,
+                vec![Operand::Data(gone), i32c(gone_len)],
+                &[],
+            );
+        });
+        let zh = b.load(MemTy::I64, l(rr), rpo + opt_po);
+        // The players.
+        let pr = Self::alloc(&mut b, self.types.size(&pret).max(16), 8);
+        let [hi, lo] = Self::default_space();
+        let args = vec![hi, lo, l(pr)];
+        self.checked(&players_sig, &args, &b)?;
+        b.emit(Inst::Call {
+            callee: players,
+            args,
+            results: vec![],
+        });
+        let pbad = b.load(MemTy::U8, l(pr), 0);
+        b.if_(l(pbad), |b| {
+            b.call_fn(
+                crate::glue_ext::FAIL_HERE,
+                vec![Operand::Data(unread), i32c(unread_len)],
+                &[],
+            );
+        });
+        let list = b.load(MemTy::I32, l(pr), ppo);
+        let n = b.load(MemTy::I32, l(pr), ppo + 4);
+        // Handles: the zone's, then each player's body (0 for none).
+        let room = b.bin32(BinOp::Add, l(n), i32c(1));
+        let room = b.bin32(BinOp::Mul, l(room), i32c(8));
+        let hs = b.call_fn(
+            patina_ir::runtime::ALLOC,
+            vec![l(room), i32c(8)],
+            &[ValTy::I32],
+        )[0];
+        b.store(MemTy::I64, l(hs), 0, l(zh));
+        let i = b.set(ValTy::I32, Expr::Op(i32c(0)));
+        b.loop_(|b| {
+            let done = b.bin32(BinOp::GeS, l(i), l(n));
+            b.emit(Inst::BrIf(l(done), 1));
+            let at = b.bin32(BinOp::Mul, l(i), i32c(entry_size as i32));
+            let e = b.bin32(BinOp::Add, l(list), l(at));
+            let has = b.load(MemTy::U8, l(e), body_off);
+            let h = b.set(ValTy::I64, Expr::Op(i64c(0)));
+            b.if_(l(has), |b| {
+                let x = b.load(MemTy::I64, l(e), body_off + body_po + ent_off);
+                b.assign(h, Expr::Op(l(x)));
+            });
+            let slot = b.bin32(BinOp::Add, l(i), i32c(1));
+            let slot = b.bin32(BinOp::Mul, l(slot), i32c(8));
+            let dst = b.bin32(BinOp::Add, l(hs), l(slot));
+            b.store(MemTy::I64, l(dst), 0, l(h));
+            b.assign(i, Expr::Bin(BinOp::Add, ValTy::I32, l(i), i32c(1)));
+            b.emit(Inst::Br(0));
+        });
+        let rd = Self::alloc(&mut b, self.types.size(&read_ret).max(16), 8);
+        let hn = b.bin32(BinOp::Add, l(n), i32c(1));
+        let hbytes = b.bin32(BinOp::Mul, l(hn), i32c(8));
+        // fields: pose (bit 0)
+        let args = vec![l(hs), l(hbytes), i32c(1), l(rd)];
+        self.checked(&read_sig, &args, &b)?;
+        b.emit(Inst::Call {
+            callee: read,
+            args,
+            results: vec![],
+        });
+        let rbad = b.load(MemTy::U8, l(rd), 0);
+        b.if_(l(rbad), |b| {
+            b.call_fn(
+                crate::glue_ext::FAIL_HERE,
+                vec![Operand::Data(unread), i32c(unread_len)],
+                &[],
+            );
+        });
+        let rows = b.load(MemTy::I32, l(rd), rdpo);
+        // rows: u32 count, u32 spaces, 16 bytes a space, then 64-byte rows (24 header
+        // + 40 pose).
+        let rcount = b.load(MemTy::I32, l(rows), 0);
+        let nsp = b.load(MemTy::I32, l(rows), 4);
+        let sp = b.bin32(BinOp::Mul, l(nsp), i32c(16));
+        let first = b.bin32(BinOp::Add, l(rows), i32c(8));
+        let first = b.bin32(BinOp::Add, l(first), l(sp));
+        // Where the handle `h`'s row is: its feet position, or 0.
+        let pos_of = |b: &mut FnBuilder, h: Local| -> (Local, Local, Local, Local) {
+            let found = b.set(ValTy::I32, Expr::Op(i32c(0)));
+            let (x, y, z) = (
+                b.set(ValTy::F64, Expr::Op(Operand::F64(0))),
+                b.set(ValTy::F64, Expr::Op(Operand::F64(0))),
+                b.set(ValTy::F64, Expr::Op(Operand::F64(0))),
+            );
+            let j = b.set(ValTy::I32, Expr::Op(i32c(0)));
+            b.loop_(|b| {
+                let done = b.bin32(BinOp::GeS, l(j), l(rcount));
+                b.emit(Inst::BrIf(l(done), 1));
+                let off = b.bin32(BinOp::Mul, l(j), i32c(64));
+                let row = b.bin32(BinOp::Add, l(first), l(off));
+                b.assign(j, Expr::Bin(BinOp::Add, ValTy::I32, l(j), i32c(1)));
+                let rh = b.load(MemTy::I64, l(row), 0);
+                let same = b.bin64(BinOp::Eq, l(rh), l(h));
+                b.if_(l(same), |b| {
+                    let present = b.load(MemTy::I32, l(row), 16);
+                    let pose = b.bin32(BinOp::And, l(present), i32c(1));
+                    b.if_(l(pose), |b| {
+                        let a = b.load(MemTy::F64, l(row), 32);
+                        let c = b.load(MemTy::F64, l(row), 40);
+                        let d = b.load(MemTy::F64, l(row), 48);
+                        b.assign(x, Expr::Op(l(a)));
+                        b.assign(y, Expr::Op(l(c)));
+                        b.assign(z, Expr::Op(l(d)));
+                        b.assign(found, Expr::Op(i32c(1)));
+                    });
+                    b.emit(Inst::Br(2));
+                });
+                b.emit(Inst::Br(0));
+            });
+            (found, x, y, z)
+        };
+        let (zf, zx, zy, zz) = pos_of(&mut b, zh);
+        let zmissing = b.un(UnOp::Eqz, ValTy::I32, l(zf));
+        b.if_(l(zmissing), |b| {
+            b.call_fn(
+                crate::glue_ext::FAIL_HERE,
+                vec![Operand::Data(noplace), i32c(noplace_len)],
+                &[],
+            );
+        });
+        let team = b.set(ValTy::I32, Expr::Op(i32c(-1)));
+        let mixed = b.set(ValTy::I32, Expr::Op(i32c(0)));
+        let i = b.set(ValTy::I32, Expr::Op(i32c(0)));
+        b.loop_(|b| {
+            let done = b.bin32(BinOp::GeS, l(i), l(n));
+            b.emit(Inst::BrIf(l(done), 1));
+            let slot = b.bin32(BinOp::Add, l(i), i32c(1));
+            let slot = b.bin32(BinOp::Mul, l(slot), i32c(8));
+            let src = b.bin32(BinOp::Add, l(hs), l(slot));
+            let h = b.load(MemTy::I64, l(src), 0);
+            let side = b.bin32(BinOp::And, l(i), i32c(1));
+            b.assign(i, Expr::Bin(BinOp::Add, ValTy::I32, l(i), i32c(1)));
+            let has = b.bin64(BinOp::Ne, l(h), i64c(0));
+            b.if_(l(has), |b| {
+                let (f, x, y, z) = pos_of(b, h);
+                let mut near = f;
+                for (a, c) in [(x, zx), (y, zy), (z, zz)] {
+                    let d = b.set(ValTy::F64, Expr::Bin(BinOp::Sub, ValTy::F64, l(a), l(c)));
+                    let lo = b.set(
+                        ValTy::I32,
+                        Expr::Bin(
+                            BinOp::GeS,
+                            ValTy::F64,
+                            l(d),
+                            Operand::F64((-3.0f64).to_bits()),
+                        ),
+                    );
+                    let hi = b.set(
+                        ValTy::I32,
+                        Expr::Bin(BinOp::LeS, ValTy::F64, l(d), Operand::F64(3.0f64.to_bits())),
+                    );
+                    let both = b.bin32(BinOp::And, l(lo), l(hi));
+                    near = b.bin32(BinOp::And, l(near), l(both));
+                }
+                b.if_(l(near), |b| {
+                    let first = b.bin32(BinOp::LtS, l(team), i32c(0));
+                    b.if_else(
+                        l(first),
+                        |b| b.assign(team, Expr::Op(l(side))),
+                        |b| {
+                            let other = b.bin32(BinOp::Ne, l(team), l(side));
+                            b.if_(l(other), |b| b.assign(mixed, Expr::Op(i32c(1))));
+                        },
+                    );
+                });
+            });
+            b.emit(Inst::Br(0));
+        });
+        b.if_(l(mixed), |b| b.ret(vec![i32c(-1)]));
+        b.ret(vec![l(team)]);
+        Ok(b.finish())
+    }
+}
+
+fn zero_op(t: ValTy) -> Operand {
+    match t {
+        ValTy::I32 => i32c(0),
+        ValTy::I64 => i64c(0),
+        ValTy::F64 => Operand::F64(0),
+        ValTy::F32 => Operand::F32(0),
+    }
+}
+
+pub fn world_dispatch_name(frame: &Frame<'_>, d: &WorldDispatch<'_>) -> String {
+    format!(
+        "patina.dispatch.{}.world.{}",
+        frame.component.name, d.variant
+    )
+}
+
+/// A resumable function's flat parameters (after the frame table and entity).
+pub fn resumable_params(f: &patina_sema::FnSig) -> Vec<ValTy> {
+    let mut out = Vec::new();
+    for p in &f.params {
+        out.extend(flat(p.ty));
+    }
+    out
+}

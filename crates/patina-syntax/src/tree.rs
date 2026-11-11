@@ -108,6 +108,24 @@ pub enum SyntaxKind {
     DotCase,
     /// `fail .gone` [A1].
     FailStmt,
+    /// `while cond { … }`.
+    WhileStmt,
+    /// `for n in list { … }` [M8].
+    ForStmt,
+    /// `defer { … }`: runs when its block ends, however it ends [H5].
+    DeferStmt,
+    /// `let name = value` after `if`: `if let team = hill.only_team(Side) { … }` [F1].
+    IfLet,
+    /// `wait 7s`, `wait until c`, `wait first { … }` [M2, O4].
+    WaitExpr,
+    /// One arm of `wait first`: `until c => …`, `7s => …`, `call() => …`.
+    RaceArm,
+    /// `start f()`: a task alongside [M3].
+    StartExpr,
+    /// `[3, 2, 1]`.
+    ListExpr,
+    /// `x?.name`: the member when `x` isn't `none` [F1].
+    OptFieldExpr,
     /// Something the parser could not read; its tokens are kept.
     Error,
 }

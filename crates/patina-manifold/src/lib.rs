@@ -15,6 +15,7 @@ pub mod glue;
 pub mod glue_ext;
 pub mod package;
 pub mod screens;
+pub mod tasks;
 
 use patina_host::HostBundle;
 use patina_ir::lower::Lowered;
@@ -67,6 +68,8 @@ pub struct LinkInput<'a> {
     pub uses: &'a [String],
     /// The mod's amount types (`pub amount Coins`), by index.
     pub amounts: &'a [String],
+    /// The host prelude with the mod's own enums after its own.
+    pub prelude: &'a HostPrelude,
 }
 
 /// A linked module: the component and what goes with it.
@@ -98,6 +101,21 @@ fn reach(components: &[ComponentSig], c: usize) -> Vec<usize> {
         k += 1;
     }
     out
+}
+
+/// Whether a body calls function `name`.
+fn calls(body: &[patina_ir::Inst], name: &str) -> bool {
+    body.iter().any(|i| match i {
+        patina_ir::Inst::Call {
+            callee: patina_ir::Callee::Func(n),
+            ..
+        } => n == name,
+        patina_ir::Inst::Block(b) | patina_ir::Inst::Loop(b) => calls(b, name),
+        patina_ir::Inst::If {
+            then, otherwise, ..
+        } => calls(then, name) || calls(otherwise, name),
+        _ => false,
+    })
 }
 
 /// Every `patina.remote.` function a body calls.
@@ -347,6 +365,118 @@ impl Backend {
         let mut systems = Vec::new();
         let mut handlers = Vec::new();
         let mut system_fns = Vec::new();
+        // Every part of the mod: a run reaches its own entity's and, through calls,
+        // other entities'.
+        let mut all_parts: Vec<u64> = Vec::new();
+        let mut all_writes: Vec<u64> = Vec::new();
+        for fr in &frames {
+            for part in &fr.parts {
+                let id = type_id(&part.key(input.mod_id));
+                if !all_parts.contains(&id) {
+                    all_parts.push(id);
+                }
+                if !part.settings && !all_writes.contains(&id) {
+                    all_writes.push(id);
+                }
+            }
+        }
+        // Paused calls: the functions that wait, their sites, and `start` [M2, M3].
+        let state = m.global(0);
+        let mut resumables = Vec::new();
+        let mut reaches = Vec::new();
+        let mut wait_sites = Vec::new();
+        for (ci, body, lowered) in &input.bodies {
+            let BodyRef::Fn(fi) = body else { continue };
+            let f = &input.components[*ci].fns[*fi];
+            if !f.waits {
+                continue;
+            }
+            resumables.push(tasks::Resumable {
+                fid: patina_ir::suspend::function_id(&f.qualified),
+                qualified: f.qualified.clone(),
+                component: *ci,
+                params: tasks::resumable_params(f),
+                results: patina_ir::lower::flat_result(f.ret, f.fails),
+                label: labels.get(&(*ci, *body)).copied().unwrap_or(0),
+            });
+            reaches.push(reach(input.components, *ci));
+            wait_sites.extend(lowered.sites_wait.iter().cloned());
+        }
+        let spawns = m
+            .functions
+            .iter()
+            .any(|f| calls(&f.body, patina_ir::lower::SPAWN));
+        if !resumables.is_empty() || spawns {
+            for f in glue.task_runtime(&mut m, state)? {
+                if m.function(&f.name).is_none() {
+                    m.functions.push(f);
+                }
+            }
+        }
+        if spawns {
+            let f = glue.spawn(&mut m, input.components)?;
+            m.functions.push(f);
+        }
+        if !resumables.is_empty() {
+            let sys = glue.task_system(&mut m, state, &resumables, &frames, &reaches)?;
+            system_fns.push(sys.name.clone());
+            m.functions.push(sys);
+            systems.push(SystemDecl {
+                name: tasks::SYSTEM_TASKS.into(),
+                read_set: vec![],
+                write_set: vec![],
+                components: all_parts.clone(),
+                writes: all_writes.clone(),
+            });
+        }
+        // World events (a player joined or left), to the components on the world's
+        // carrier that handle them [M1].
+        let mut world: Vec<tasks::WorldDispatch<'_>> = Vec::new();
+        let mut world_bits = 0u32;
+        for (ci, c) in input.components.iter().enumerate() {
+            for (hi, h) in c.handlers.iter().enumerate() {
+                if h.script.is_some() {
+                    continue;
+                }
+                let Some(&(variant, bit)) = self.resolved.world_events.get(&h.event_id) else {
+                    continue;
+                };
+                world_bits |= 1 << bit;
+                world.push(tasks::WorldDispatch {
+                    component: ci,
+                    variant,
+                    handler: h,
+                    label: labels
+                        .get(&(ci, BodyRef::Handler(hi)))
+                        .copied()
+                        .unwrap_or(0),
+                    reach: reach(input.components, ci),
+                });
+            }
+        }
+        if !world.is_empty() {
+            let fs = glue.world_system(&mut m, &world, &frames)?;
+            for f in fs {
+                if f.name == "patina.sys.world" {
+                    system_fns.push(f.name.clone());
+                }
+                if m.function(&f.name).is_none() {
+                    m.functions.push(f);
+                }
+            }
+            systems.push(SystemDecl {
+                name: tasks::SYSTEM_WORLD.into(),
+                read_set: vec![],
+                write_set: vec![],
+                components: all_parts.clone(),
+                writes: all_writes.clone(),
+            });
+            handlers.push(HandlerDecl {
+                system: tasks::SYSTEM_WORLD.into(),
+                entity_kinds: 0,
+                host_kinds: world_bits,
+            });
+        }
         if !dispatches.is_empty() {
             for d in &dispatches {
                 let f = glue.dispatch(&mut m, d, &frames)?;
@@ -357,27 +487,12 @@ impl Backend {
             let sys = glue.entity_system(&mut m, &dispatches, &frames)?;
             system_fns.push(sys.name.clone());
             m.functions.push(sys);
-            // Every part of the mod: a run reaches its own entity's and, through
-            // calls, other entities'.
-            let mut components: Vec<u64> = Vec::new();
-            let mut writes: Vec<u64> = Vec::new();
-            for fr in &frames {
-                for part in &fr.parts {
-                    let id = type_id(&part.key(input.mod_id));
-                    if !components.contains(&id) {
-                        components.push(id);
-                    }
-                    if !part.settings && !writes.contains(&id) {
-                        writes.push(id);
-                    }
-                }
-            }
             systems.push(SystemDecl {
                 name: SYSTEM_ENTITY.into(),
                 read_set: vec![],
                 write_set: vec![],
-                components,
-                writes,
+                components: all_parts.clone(),
+                writes: all_writes.clone(),
             });
             // The engine fills the system's inbox with the events it handles.
             let mut entity_kinds = 0u32;
@@ -415,9 +530,11 @@ impl Backend {
             &DeclInput {
                 mod_id: input.mod_id,
                 components: input.components,
-                prelude: &self.prelude,
+                prelude: input.prelude,
                 systems: &systems,
                 handlers: &handlers,
+                task_system: (!resumables.is_empty()).then_some(tasks::SYSTEM_TASKS),
+                wait_sites: &wait_sites,
                 persist: input.persist,
                 uses: input.uses,
                 amounts: input.amounts,

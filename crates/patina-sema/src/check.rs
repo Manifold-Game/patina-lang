@@ -11,8 +11,8 @@ use crate::diag::Diagnostic;
 use crate::items::{Assets, ComponentSig, Const, HandlerParam, ItemCx, asset, closest, literal};
 use crate::prelude::{HostPrelude, MemberKind};
 use crate::thir::{
-    AmountOp, Arm, BinOp, BodyKind, Expr, ExprKind, Local, LocalId, Pat, Place, Stmt, TypedBody,
-    UnOp,
+    AmountOp, Arm, BinOp, BodyKind, Expr, ExprKind, InterpPart, Local, LocalId, Pat, Place,
+    RaceArm, Stmt, Trigger, TypedBody, UnOp, Wait, WaitKind,
 };
 use crate::ty::{Names, Ty};
 
@@ -75,6 +75,8 @@ pub fn check_body(cx: CheckCx<'_>, component: usize, body: BodySyntax<'_>) -> Ch
         withs: Vec::new(),
         handling: false,
         whole_numbers: None,
+        starting: false,
+        in_defer: false,
     };
     let (params_sig, block, keyword, syntax_range, qualified, event): (
         &[HandlerParam],
@@ -208,6 +210,11 @@ struct Cx<'a> {
     /// While checking a call's arguments: why its function takes whole numbers
     /// (`Coins are whole numbers.`), for the "has decimals" message.
     whole_numbers: Option<String>,
+    /// The call being checked is `start`ed: it runs alongside, so it may wait
+    /// wherever it is written [M3].
+    starting: bool,
+    /// Inside a `defer`: nothing there may wait [H5].
+    in_defer: bool,
 }
 
 /// An expression's source text, as written.
@@ -359,6 +366,37 @@ impl Cx<'_> {
                     None => {
                         self.expect(&value, place_ty, &format!("`{place_name}`"));
                     }
+                    Some(_) if place_ty.is_floating() => {
+                        let mut value = value;
+                        if !value.ty.fits(place_ty) && !self.coerce_zero(&mut value, place_ty) {
+                            if let ExprKind::Int(n) = value.kind
+                                && place_ty == Ty::Time
+                            {
+                                let what = if place_ty == Ty::Time {
+                                    "a time"
+                                } else {
+                                    "an angle"
+                                };
+                                self.diags.push(
+                                    Diagnostic::error(
+                                        "P0324",
+                                        value.range,
+                                        format!("`{place_name}` is {what}, but `{n}` has no unit."),
+                                    )
+                                    .help(format!("Write `{n}s`, `{n}min` or `20t`. Only `0` works without a unit."))
+                                    .fix(format!("Change to {n}s"), value.range, format!("{n}s")),
+                                );
+                            } else {
+                                self.expect(&value, place_ty, &format!("`{place_name}`"));
+                            }
+                        }
+                        return Some(Stmt::Assign {
+                            place,
+                            op,
+                            value,
+                            range,
+                        });
+                    }
                     Some(_) => {
                         if !place_ty.is_error() && place_ty != Ty::Int {
                             self.diags.push(Diagnostic::error(
@@ -475,6 +513,9 @@ impl Cx<'_> {
                 if !matches!(
                     e.kind,
                     ExprKind::HostCall { .. }
+                        | ExprKind::Wait(_)
+                        | ExprKind::Start { .. }
+                        | ExprKind::OptChain { .. }
                         | ExprKind::Call { .. }
                         | ExprKind::RemoteCall { .. }
                         | ExprKind::AmountVar { .. }
@@ -495,6 +536,68 @@ impl Cx<'_> {
             AS::Fail(f) => {
                 let case = self.fail_case(f.value(), range)?;
                 Some(Stmt::Fail { case, range })
+            }
+            AS::While(w) => {
+                let cond = match w.cond() {
+                    Some(c) => self.expr(c, Some(Ty::Bool)),
+                    None => error_expr(range),
+                };
+                self.expect(&cond, Ty::Bool, "the condition");
+                let body = w.body().map(|b| self.block(b)).unwrap_or_default();
+                Some(Stmt::While { cond, body, range })
+            }
+            AS::For(f) => {
+                let name = f.name()?;
+                let mut items = Vec::new();
+                match f.list().map(|l| (l, l.kind())) {
+                    Some((_, AK::List(xs))) => {
+                        let mut want = None;
+                        for x in xs {
+                            let e = self.expr(x, want);
+                            if want.is_none() && !e.ty.is_error() {
+                                want = Some(e.ty);
+                            }
+                            if let Some(w) = want {
+                                self.expect(&e, w, "each item");
+                            }
+                            items.push(e);
+                        }
+                    }
+                    Some((l, _)) => {
+                        self.diags.push(
+                            Diagnostic::error(
+                                "P0906",
+                                l.range(),
+                                "this compiler loops only over a list written out: `for n in [3, 2, 1]`",
+                            ),
+                        );
+                    }
+                    None => {}
+                }
+                let ty = items.first().map_or(Ty::Error, |e| e.ty);
+                if items.is_empty() {
+                    self.diags.push(Diagnostic::error(
+                        "P0907",
+                        range,
+                        "`for` needs at least one item to loop over",
+                    ));
+                }
+                self.scopes.push(Vec::new());
+                let local = self.declare(&name.text, ty, false, name.range, None);
+                let body = f.body().map(|b| self.block(b)).unwrap_or_default();
+                self.scopes.pop();
+                Some(Stmt::For {
+                    local,
+                    items,
+                    body,
+                    range,
+                })
+            }
+            AS::Defer(d) => {
+                let before = std::mem::replace(&mut self.in_defer, true);
+                let body = d.body().map(|b| self.block(b)).unwrap_or_default();
+                self.in_defer = before;
+                Some(Stmt::Defer { body, range })
             }
             AS::Error(_) => None,
         }
@@ -532,6 +635,47 @@ impl Cx<'_> {
 
     fn if_stmt(&mut self, i: ast::IfStmt<'_>) -> Stmt {
         let range = statement_range(i.0);
+        if let Some((name, value)) = i.let_binding() {
+            let value = match value {
+                Some(v) => self.expr(v, None),
+                None => error_expr(range),
+            };
+            let inner = match value.ty {
+                Ty::Opt(t) => *t,
+                Ty::Error => Ty::Error,
+                other => {
+                    let what = self.a(other);
+                    self.diags.push(
+                        Diagnostic::error(
+                            "P0326",
+                            value.range,
+                            format!("`if let` takes a value that might be `none`, but this is always {what}"),
+                        )
+                        .help("use a plain `let` for a value that is always there"),
+                    );
+                    Ty::Error
+                }
+            };
+            self.scopes.push(Vec::new());
+            let local = match name {
+                Some(n) => self.declare(&n.text, inner, false, n.range, None),
+                None => self.declare("_", inner, false, range, None),
+            };
+            let then = i.then_block().map(|b| self.block(b)).unwrap_or_default();
+            self.scopes.pop();
+            let otherwise = match i.else_branch() {
+                Some(Else::Block(b)) => self.block(b),
+                Some(Else::If(nested)) => vec![self.if_stmt(nested)],
+                None => Vec::new(),
+            };
+            return Stmt::IfLet {
+                local,
+                value,
+                then,
+                otherwise,
+                range,
+            };
+        }
         let cond = match i.cond() {
             Some(c) => self.expr(c, Some(Ty::Bool)),
             None => error_expr(range),
@@ -686,6 +830,7 @@ impl Cx<'_> {
             .position(|a| *a == n.text)
             .map(|i| Ty::Amount(i as u16));
         match self.cx.prelude.ty(&n.text).or(amount) {
+            Some(ty) if t.optional() => Some(Ty::opt(ty)),
             Some(ty) => Some(ty),
             None => {
                 self.diags.push(Diagnostic::error(
@@ -870,6 +1015,12 @@ impl Cx<'_> {
         {
             self.coerce_zero(&mut out, want);
         }
+        // `none` takes the optional type the context wants.
+        if out.ty == Ty::None
+            && let Some(want @ Ty::Opt(_)) = expected
+        {
+            out.ty = want;
+        }
         out
     }
 
@@ -908,6 +1059,7 @@ impl Cx<'_> {
                     ty: Ty::Bool,
                     range,
                 },
+                Some((Const::Str(s), _)) if s.contains('{') => self.interp(t, &s, expected),
                 Some((Const::Str(s), _)) => Expr {
                     kind: ExprKind::Str(s),
                     // Where text is expected, a literal is text [C11].
@@ -1074,7 +1226,7 @@ impl Cx<'_> {
                 let Some(n) = name else {
                     return error_expr(range);
                 };
-                match expected {
+                match expected.map(|t| t.inner().unwrap_or(t)) {
                     Some(Ty::Enum(id)) => self.enum_case(id, n, range),
                     _ => {
                         self.diags.push(
@@ -1088,6 +1240,83 @@ impl Cx<'_> {
                         error_expr(range)
                     }
                 }
+            }
+            AK::Wait(w) => self.wait(w, expected, range),
+            AK::Start(inner) => {
+                let Some(inner) = inner else {
+                    return error_expr(range);
+                };
+                let before = std::mem::replace(&mut self.starting, true);
+                let x = self.expr(inner, None);
+                self.starting = before;
+                match x.kind {
+                    ExprKind::Call {
+                        component,
+                        func,
+                        qualified,
+                        args,
+                        fails,
+                        ..
+                    } => {
+                        if fails.is_some() {
+                            self.diags.push(Diagnostic::error(
+                                "P0812",
+                                x.range,
+                                "a function that can fail can't be started: its failure would have nowhere to go",
+                            ));
+                        }
+                        let f = &self.cx.components[component as usize].fns[func];
+                        if !f.waits {
+                            self.diags.push(
+                                Diagnostic::error(
+                                    "P0813",
+                                    x.range,
+                                    format!("`{}` doesn't wait, so starting it is the same as calling it", f.name),
+                                )
+                                .help("call it, or `start` a function that waits"),
+                            );
+                        }
+                        let params = f.params.iter().map(|p| p.ty).collect();
+                        Expr {
+                            kind: ExprKind::Start {
+                                component,
+                                func,
+                                qualified,
+                                args,
+                                params,
+                            },
+                            ty: Ty::Task,
+                            range,
+                        }
+                    }
+                    ExprKind::Error => error_expr(range),
+                    _ => {
+                        self.diags.push(Diagnostic::error(
+                            "P0814",
+                            x.range,
+                            "`start` runs a function of the mod alongside: `start run_rounds()`",
+                        ));
+                        error_expr(range)
+                    }
+                }
+            }
+            AK::List(_) => {
+                self.diags.push(Diagnostic::error(
+                    "P0906",
+                    range,
+                    "this compiler takes a list only after `for … in`",
+                ));
+                error_expr(range)
+            }
+            AK::OptField { name, .. } => {
+                if let Some(n) = name {
+                    self.diags.push(Diagnostic::error(
+                        "P0908",
+                        n.range,
+                        "this compiler takes `?.` only to call a function that gives nothing",
+                    ));
+                }
+                error_expr(range)
             }
             AK::Missing => error_expr(range),
         }
@@ -1145,6 +1374,11 @@ impl Cx<'_> {
             return error_expr(range);
         };
         let x = self.handled(s);
+        if self.fails_of(&x).is_none()
+            && let Ty::Enum(e) = x.ty
+        {
+            return self.enum_match(m, x, e, expected, range);
+        }
         let Some(Ty::Enum(err)) = self.fails_of(&x) else {
             if !x.ty.is_error() {
                 self.diags.push(Diagnostic::error(
@@ -1345,6 +1579,31 @@ impl Cx<'_> {
                 range,
             };
         }
+        if t.text == "none" {
+            return Expr {
+                kind: ExprKind::None,
+                ty: Ty::None,
+                range,
+            };
+        }
+        // A value the host names on its own: `world`, `Side`.
+        if let Some(g) = self.cx.prelude.global(&t.text).cloned() {
+            let missing = self.missing(&g, t.range);
+            return Expr {
+                kind: ExprKind::HostCall {
+                    binding: g.id,
+                    receiver: Box::new(Expr {
+                        kind: ExprKind::Error,
+                        ty: Ty::Unit,
+                        range,
+                    }),
+                    args: Vec::new(),
+                    missing,
+                },
+                ty: g.result,
+                range,
+            };
+        }
         if t.text == "self" {
             self.diags.push(
                 Diagnostic::error("P0204", t.range, "members are used by their bare name").help(
@@ -1411,6 +1670,17 @@ impl Cx<'_> {
         // An amount: `balance.merge(coins)`, `coins.value` [O7].
         if let Ty::Amount(_) = receiver.ty {
             return self.amount_op(receiver, n, call, range);
+        }
+        // An enum value's case name, as players read it: `winner.name`.
+        if let Ty::Enum(_) = receiver.ty
+            && n.text == "name"
+            && call.is_none()
+        {
+            return Expr {
+                kind: ExprKind::EnumName(Box::new(receiver)),
+                ty: Ty::Text,
+                range,
+            };
         }
         let member = self.cx.prelude.member(receiver.ty, &n.text).cloned();
         let Some(member) = member else {
@@ -1493,7 +1763,9 @@ impl Cx<'_> {
                     .iter()
                     .map(|p| (p.name.clone(), p.ty))
                     .collect();
-                let checked = self.args(&member.name, &names, args, range);
+                let defaults: Vec<Option<Const>> =
+                    member.params.iter().map(|p| p.default.clone()).collect();
+                let checked = self.args_with(&member.name, &names, &defaults, args, range);
                 let missing = self.missing(&member, n.range);
                 Expr {
                     kind: ExprKind::HostCall {
@@ -1577,10 +1849,21 @@ impl Cx<'_> {
             qualified,
             args,
             fails,
+            waits,
         } = x.kind
         else {
             return x;
         };
+        if waits.is_some() {
+            self.diags.push(Diagnostic::error(
+                "P0804",
+                n.range,
+                format!(
+                    "`{}` waits, and this compiler can't wait on another entity's function yet",
+                    n.text
+                ),
+            ));
+        }
         if !self.cx.components[ci as usize].fns[func].public {
             let c = self.cx.components[ci as usize].name.clone();
             self.diags.push(Diagnostic::error(
@@ -1840,6 +2123,13 @@ impl Cx<'_> {
         self.whole_numbers = mints.map(|m| format!("{m} are whole numbers."));
         let checked = self.args(&fname, &names, args, range);
         self.whole_numbers = None;
+        let waits = self.cx.components[ci as usize].fns[fi].waits;
+        let site = if waits && !self.starting {
+            self.may_wait(range, &format!("`{fname}` waits"));
+            Some(format!("{qualified}()"))
+        } else {
+            None
+        };
         let e = Expr {
             kind: ExprKind::Call {
                 component: ci,
@@ -1847,6 +2137,7 @@ impl Cx<'_> {
                 qualified,
                 args: checked,
                 fails,
+                waits: site,
             },
             ty: ret,
             range,
@@ -1867,10 +2158,26 @@ impl Cx<'_> {
         args: &[ast::Arg<'_>],
         range: TextRange,
     ) -> Vec<Expr> {
+        self.args_with(fname, params, &[], args, range)
+    }
+
+    /// [`Self::args`], with each parameter's default for when it is left out.
+    fn args_with(
+        &mut self,
+        fname: &str,
+        params: &[(String, Ty)],
+        defaults: &[Option<Const>],
+        args: &[ast::Arg<'_>],
+        range: TextRange,
+    ) -> Vec<Expr> {
         let mut checked = Vec::new();
         for (i, (pname, want)) in params.iter().enumerate() {
             let want = *want;
             let Some(arg) = args.get(i) else {
+                if let Some(d) = defaults.get(i).cloned().flatten() {
+                    checked.push(const_expr(&d, want, range));
+                    continue;
+                }
                 self.diags.push(Diagnostic::error(
                     "P0313",
                     TextRange::empty(range.end.saturating_sub(1)),
@@ -1903,6 +2210,17 @@ impl Cx<'_> {
                 checked.push(error_expr(arg.range()));
                 continue;
             };
+            // An enum argument whose case doesn't exist: say what it takes.
+            if let (Ty::Enum(en), AK::DotCase(Some(case))) = (want, v.kind())
+                && !self.cx.prelude.enums[en as usize]
+                    .cases
+                    .contains(&case.text)
+            {
+                let def = defaults.get(i).cloned().flatten();
+                self.unknown_case_arg(en, case, pname, def);
+                checked.push(error_expr(v.range()));
+                continue;
+            }
             let e = self.expr(v, Some(want));
             let e = body_of(e, want);
             // A setting with decimals passed where an int is wanted: the mistake is
@@ -2022,6 +2340,54 @@ impl Cx<'_> {
             } => {
                 let receiver = self.expr(base, None);
                 self.member(receiver, name, Some(args), range)
+            }
+            // `rounds?.cancel()`: called when `rounds` isn't `none` [F1].
+            AK::OptField {
+                base: Some(base),
+                name: Some(name),
+            } => {
+                let value = self.expr(base, None);
+                let inner = match value.ty {
+                    Ty::Opt(t) => *t,
+                    Ty::Error => return error_expr(range),
+                    other => {
+                        let what = self.a(other);
+                        self.diags.push(
+                            Diagnostic::error(
+                                "P0327",
+                                name.range,
+                                format!("`?.` is for a value that might be `none`, but this is always {what}"),
+                            )
+                            .fix("use `.`", TextRange::new(name.range.start - 2, name.range.start), "."),
+                        );
+                        return error_expr(range);
+                    }
+                };
+                self.scopes.push(Vec::new());
+                let local = self.declare("?", inner, false, value.range, None);
+                let receiver = Expr {
+                    kind: ExprKind::Local(local),
+                    ty: inner,
+                    range: value.range,
+                };
+                let then = self.member(receiver, name, Some(args), range);
+                self.scopes.pop();
+                if then.ty != Ty::Unit && !then.ty.is_error() {
+                    self.diags.push(Diagnostic::error(
+                        "P0908",
+                        name.range,
+                        "this compiler takes `?.` only to call a function that gives nothing",
+                    ));
+                }
+                Expr {
+                    kind: ExprKind::OptChain {
+                        value: Box::new(value),
+                        local,
+                        then: Box::new(then),
+                    },
+                    ty: Ty::Unit,
+                    range,
+                }
             }
             AK::Name(t) => {
                 // The component's own function, else a function of its entity
@@ -2229,6 +2595,434 @@ impl Cx<'_> {
         }
     }
 
+    /// Whether a wait may stand here: in a function (not a handler), one that can't
+    /// fail, outside `defer` [M2, A2, H5].
+    fn may_wait(&mut self, at: TextRange, what: &str) {
+        if self.in_defer {
+            self.diags.push(
+                Diagnostic::error("P0805", at, format!("{what}, and a `defer` can't wait"))
+                    .help("a `defer` cleans up at once, however its block ends"),
+            );
+        } else if self.kind == BodyKind::Handler {
+            self.diags.push(
+                Diagnostic::error(
+                    "P0806",
+                    at,
+                    format!("{what}, and a handler can't wait in this compiler yet"),
+                )
+                .help("put the waiting part in a function and `start` it, so it runs alongside"),
+            );
+        } else if self.fails.is_some() {
+            self.diags.push(
+                Diagnostic::error(
+                    "P0807",
+                    at,
+                    format!("{what}, and a function that can fail can't wait"),
+                )
+                .help(
+                    "its half-done state would be seen: make it check first and wait in its caller",
+                ),
+            );
+        }
+    }
+
+    /// A wait site's source text, spaces collapsed and comments left out: what
+    /// names it [M4].
+    fn site_text(node: &patina_syntax::SyntaxNode) -> String {
+        node.descendant_tokens()
+            .iter()
+            .filter(|t| !t.kind.is_trivia() && t.kind != SyntaxKind::Newline)
+            .map(|t| t.text.as_str())
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
+
+    /// `wait 7s`, `wait until c`, `wait first { … }` [M2, T6, O4].
+    fn wait(&mut self, w: ast::WaitExpr<'_>, expected: Option<Ty>, range: TextRange) -> Expr {
+        let at = w.keyword().map_or(range, |k| k.range);
+        self.may_wait(at, "`wait` pauses here");
+        if let Some(limit) = w.at_most() {
+            self.diags.push(Diagnostic::error(
+                "P0908",
+                limit.range(),
+                "`at_most:` isn't supported by this compiler yet",
+            ));
+        }
+        let (kind, ty, site) = match w.kind() {
+            ast::WaitKind::For(e) => {
+                let x = match e {
+                    Some(e) => self.expr(e, Some(Ty::Time)),
+                    None => error_expr(range),
+                };
+                if !x.ty.is_error() && x.ty != Ty::Time {
+                    self.diags.push(
+                        Diagnostic::error(
+                            "P0808",
+                            x.range,
+                            format!("`wait` takes a time, but this is {}", self.a(x.ty)),
+                        )
+                        .help("wait for a time (`wait 7s`), a condition (`wait until done`) or the first of several (`wait first { … }`)"),
+                    );
+                }
+                (WaitKind::Time(x), Ty::Unit, Self::site_text(w.syntax()))
+            }
+            ast::WaitKind::Until(c) => {
+                let x = match c {
+                    Some(c) => self.expr(c, Some(Ty::Bool)),
+                    None => error_expr(range),
+                };
+                self.expect(&x, Ty::Bool, "the condition");
+                (WaitKind::Until(x), Ty::Unit, Self::site_text(w.syntax()))
+            }
+            ast::WaitKind::First(arms) => {
+                let mut out = Vec::new();
+                let mut value_ty: Option<Ty> = expected;
+                for arm in arms {
+                    let Some(t) = arm.trigger() else { continue };
+                    let trigger = if arm.is_until() {
+                        let x = self.expr(t, Some(Ty::Bool));
+                        self.expect(&x, Ty::Bool, "the condition");
+                        Trigger::Until(x)
+                    } else {
+                        let x = self.expr(t, Some(Ty::Time));
+                        match (&x.kind, x.ty) {
+                            (_, Ty::Time) => Trigger::Time(x),
+                            (ExprKind::Call { waits: Some(_), .. }, _) => Trigger::Call(x),
+                            (_, Ty::Error) => Trigger::Time(x),
+                            _ => {
+                                self.diags.push(
+                                    Diagnostic::error(
+                                        "P0809",
+                                        x.range,
+                                        "an arm of `wait first` is a time, `until` a condition, or a call to a function that waits",
+                                    ),
+                                );
+                                Trigger::Time(error_expr(x.range))
+                            }
+                        }
+                    };
+                    let (stmts, value) = match arm.body() {
+                        Some(ast::ArmBody::Block(b)) => (self.block(b), None),
+                        Some(ast::ArmBody::Expr(e)) => {
+                            let v = self.expr(e, value_ty);
+                            if value_ty.is_none() && !v.ty.is_error() && v.ty != Ty::Unit {
+                                value_ty = Some(v.ty);
+                            }
+                            (Vec::new(), Some(v))
+                        }
+                        _ => (Vec::new(), None),
+                    };
+                    out.push(RaceArm {
+                        trigger,
+                        stmts,
+                        value,
+                    });
+                }
+                let gives = !out.is_empty() && out.iter().all(|a| a.value.is_some());
+                let ty = if gives {
+                    let t = value_ty.unwrap_or(Ty::Unit);
+                    for a in &out {
+                        if let Some(v) = &a.value {
+                            self.expect(v, t, "each arm's value");
+                        }
+                    }
+                    t
+                } else {
+                    for a in &mut out {
+                        if let Some(v) = a.value.take() {
+                            a.stmts.push(Stmt::Expr(v));
+                        }
+                    }
+                    Ty::Unit
+                };
+                if out.is_empty() {
+                    self.diags.push(Diagnostic::error(
+                        "P0810",
+                        range,
+                        "`wait first` needs at least one arm",
+                    ));
+                }
+                (WaitKind::First(out), ty, "wait first".to_string())
+            }
+        };
+        Expr {
+            kind: ExprKind::Wait(Box::new(Wait { kind, site })),
+            ty,
+            range,
+        }
+    }
+
+    /// `match phase { .waiting => … }`: over an enum, every case or `else` [O1].
+    fn enum_match(
+        &mut self,
+        m: ast::MatchExpr<'_>,
+        x: Expr,
+        en: u16,
+        expected: Option<Ty>,
+        range: TextRange,
+    ) -> Expr {
+        let cases = self.cx.prelude.enums[en as usize].cases.clone();
+        let mut covered = vec![false; cases.len()];
+        let mut has_else = false;
+        let mut arms = Vec::new();
+        let mut value_ty: Option<Ty> = expected;
+        for arm in m.arms() {
+            let pat = match arm.pattern().map(|p| p.kind()) {
+                Some(ast::PatternKind::Case(n)) => match cases.iter().position(|c| *c == n.text) {
+                    Some(i) => {
+                        covered[i] = true;
+                        Pat::Case(i as u16)
+                    }
+                    None => {
+                        self.enum_case(en, n, n.range);
+                        Pat::Else
+                    }
+                },
+                Some(ast::PatternKind::Word(w)) if w.text == "else" || w.text == "_" => {
+                    has_else = true;
+                    Pat::Else
+                }
+                _ => continue,
+            };
+            self.scopes.push(Vec::new());
+            let (stmts, value) = match arm.body() {
+                Some(ast::ArmBody::Block(b)) => (self.block(b), None),
+                Some(ast::ArmBody::Return(r)) => {
+                    (self.stmt(AS::Return(r)).into_iter().collect(), None)
+                }
+                Some(ast::ArmBody::Fail(f)) => (self.stmt(AS::Fail(f)).into_iter().collect(), None),
+                // `.waiting => if c { … }`: an `if` with no `else` is a statement.
+                Some(ast::ArmBody::Expr(e)) if matches!(e.kind(), AK::If(i) if i.else_branch().is_none()) =>
+                {
+                    let AK::If(i) = e.kind() else { unreachable!() };
+                    let cond = match i.cond() {
+                        Some(c) => self.expr(c, Some(Ty::Bool)),
+                        None => error_expr(e.range()),
+                    };
+                    self.expect(&cond, Ty::Bool, "the condition");
+                    let then = i.then_block().map(|b| self.block(b)).unwrap_or_default();
+                    (
+                        vec![Stmt::If {
+                            cond,
+                            then,
+                            otherwise: Vec::new(),
+                            range: e.range(),
+                        }],
+                        None,
+                    )
+                }
+                Some(ast::ArmBody::Expr(e)) => {
+                    let v = self.expr(e, value_ty);
+                    if value_ty.is_none() && !v.ty.is_error() && v.ty != Ty::Unit {
+                        value_ty = Some(v.ty);
+                    }
+                    (Vec::new(), Some(v))
+                }
+                None => (Vec::new(), None),
+            };
+            self.scopes.pop();
+            arms.push(Arm { pat, stmts, value });
+        }
+        if !has_else {
+            let missing: Vec<String> = cases
+                .iter()
+                .zip(&covered)
+                .filter(|(_, c)| !**c)
+                .map(|(n, _)| format!("`.{n}`"))
+                .collect();
+            if !missing.is_empty() {
+                self.diags.push(
+                    Diagnostic::error(
+                        "P0712",
+                        range,
+                        format!("this match doesn't cover {}", missing.join(", ")),
+                    )
+                    .help("every match covers every case; `else => {}` says the rest do nothing"),
+                );
+            }
+        }
+        let gives = !arms.is_empty() && arms.iter().all(|a| a.value.is_some());
+        let ty = if gives {
+            let t = value_ty.unwrap_or(Ty::Unit);
+            for a in &arms {
+                if let Some(v) = &a.value {
+                    self.expect(v, t, "each arm's value");
+                }
+            }
+            t
+        } else {
+            for a in &mut arms {
+                if let Some(v) = a.value.take() {
+                    a.stmts.push(Stmt::Expr(v));
+                }
+            }
+            Ty::Unit
+        };
+        Expr {
+            kind: ExprKind::Match {
+                scrutinee: Box::new(x),
+                arms,
+            },
+            ty,
+            range,
+        }
+    }
+
+    /// An argument naming a case its enum doesn't have: what the parameter takes,
+    /// and, when nothing is close, the first case other than the default (writing
+    /// the argument out means not wanting the default).
+    fn unknown_case_arg(
+        &mut self,
+        en: u16,
+        case: &SyntaxToken,
+        pname: &str,
+        default: Option<Const>,
+    ) {
+        let e = &self.cx.prelude.enums[en as usize];
+        let name = e.name.clone();
+        let def = match default {
+            Some(Const::Enum(_, i)) => Some(i as usize),
+            _ => None,
+        };
+        let listed: Vec<String> = e
+            .cases
+            .iter()
+            .enumerate()
+            .map(|(i, c)| {
+                if Some(i) == def {
+                    format!("`.{c}` (the default)")
+                } else {
+                    format!("`.{c}`")
+                }
+            })
+            .collect();
+        let pick = closest(&case.text, e.cases.iter().map(String::as_str))
+            .map(str::to_string)
+            .or_else(|| {
+                e.cases
+                    .iter()
+                    .enumerate()
+                    .find(|(i, _)| Some(*i) != def)
+                    .map(|(_, c)| c.clone())
+            });
+        let extra = if name == "Style" {
+            ", or one this experience added in the UI editor"
+        } else {
+            ""
+        };
+        let list = match listed.as_slice() {
+            [rest @ .., last] if !rest.is_empty() && extra.is_empty() => {
+                format!("{}, or {last}", rest.join(", "))
+            }
+            all => all.join(", "),
+        };
+        let mut d = Diagnostic::error(
+            "P0207",
+            case.range,
+            format!("`{name}` has no `{}`.", case.text),
+        )
+        .help(format!("`{pname}:` takes a {name}: {list}{extra}."));
+        if let Some(c) = pick {
+            d = d.fix(
+                format!("Change to .{c}"),
+                TextRange::new(case.range.start.saturating_sub(1), case.range.end),
+                format!(".{c}"),
+            );
+        }
+        self.diags.push(d);
+    }
+
+    /// `"{n} left"`: the literal's pieces, each `{…}` checked as an expression in
+    /// place (its ranges are the file's) [C11].
+    fn interp(&mut self, t: &SyntaxToken, text: &str, expected: Option<Ty>) -> Expr {
+        let range = t.range;
+        let raw = t.text.as_str();
+        let mut parts = Vec::new();
+        let mut lit = String::new();
+        // Walk the token's own text, so positions are the file's.
+        let bytes: Vec<(usize, char)> = raw.char_indices().collect();
+        let mut k = 1usize; // after the opening quote
+        let end = bytes.len().saturating_sub(1);
+        while k < end {
+            let (at, c) = bytes[k];
+            if c == '\\' && k + 1 < end {
+                match bytes[k + 1].1 {
+                    'n' => lit.push('\n'),
+                    't' => lit.push('\t'),
+                    o => lit.push(o),
+                }
+                k += 2;
+                continue;
+            }
+            if c == '{' {
+                let close = (k + 1..end).find(|&j| bytes[j].1 == '}');
+                let Some(close) = close else {
+                    lit.push(c);
+                    k += 1;
+                    continue;
+                };
+                if !lit.is_empty() {
+                    parts.push(InterpPart::Lit(std::mem::take(&mut lit)));
+                }
+                let inner_start = bytes[k + 1].0;
+                let inner_end = bytes[close].0;
+                let offset = range.start as usize + inner_start;
+                let src = format!("{}{}", " ".repeat(offset), &raw[inner_start..inner_end]);
+                let parse = patina_syntax::parse_expr(&src);
+                for e in &parse.errors {
+                    self.diags
+                        .push(Diagnostic::error("P0101", e.range, e.message.clone()));
+                }
+                if let Some(e) = parse.tree.nodes().find_map(ast::Expr::cast) {
+                    let x = self.expr(e, None);
+                    match x.ty {
+                        Ty::Int | Ty::Str | Ty::Text | Ty::Error => {}
+                        Ty::Enum(_) => {}
+                        other => {
+                            let what = self.a(other);
+                            self.diags.push(Diagnostic::error(
+                                "P0328",
+                                x.range,
+                                format!(
+                                    "this compiler puts ints and text in text, but this is {what}"
+                                ),
+                            ));
+                        }
+                    }
+                    let x = if let Ty::Enum(_) = x.ty {
+                        let r = x.range;
+                        Expr {
+                            kind: ExprKind::EnumName(Box::new(x)),
+                            ty: Ty::Text,
+                            range: r,
+                        }
+                    } else {
+                        x
+                    };
+                    parts.push(InterpPart::Value(x));
+                }
+                k = close + 1;
+                continue;
+            }
+            let _ = at;
+            lit.push(c);
+            k += 1;
+        }
+        if !lit.is_empty() {
+            parts.push(InterpPart::Lit(lit));
+        }
+        let _ = text;
+        Expr {
+            kind: ExprKind::Interp(parts),
+            ty: if expected == Some(Ty::Str) {
+                Ty::Str
+            } else {
+                Ty::Text
+            },
+            range,
+        }
+    }
+
     /// One error per unfiltered `Entity` parameter used for what only players have.
     fn player_only_errors(&mut self, event: &str) {
         let mut seen: Vec<LocalId> = Vec::new();
@@ -2278,6 +3072,20 @@ impl Cx<'_> {
             );
         }
     }
+}
+
+/// A constant as an expression: a parameter's default.
+fn const_expr(c: &Const, ty: Ty, range: TextRange) -> Expr {
+    let kind = match c {
+        Const::Int(n) => ExprKind::Int(*n),
+        Const::Bool(b) => ExprKind::Bool(*b),
+        Const::Str(s) => ExprKind::Str(s.clone()),
+        Const::Float(b) => ExprKind::Float(*b),
+        Const::Asset(s) => ExprKind::Asset(s.clone()),
+        Const::Enum(e, i) => ExprKind::EnumCase(*e, *i),
+        Const::Part(_) | Const::None => ExprKind::None,
+    };
+    Expr { kind, ty, range }
 }
 
 /// A `Player` where an `Entity` is wanted is its body.

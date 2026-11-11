@@ -12,6 +12,11 @@ pub enum Repr {
     /// A named piece of something an entity has (a model's part): the entity and the
     /// name.
     EntityName,
+    /// Carried as nothing: a scope (`world`), a query of it (`world.players`), a
+    /// team kind (`Side`).
+    Unit,
+    /// A placed thing a setting points at, by its durable id (`let hill: Zone`).
+    Placed,
 }
 
 /// A type of the host's prelude (`host type Item: asset(item)`), by its index there.
@@ -48,6 +53,12 @@ pub enum Ty {
     /// A conserved amount type of the mod (`pub amount Coins`), by its index: a
     /// value in flight (the host's `held`) [O7].
     Amount(u16),
+    /// A paused call running alongside (`start f()`), by its task id [M3].
+    Task,
+    /// A value that may be missing (`Task?`, `Team?`) [F1].
+    Opt(&'static Ty),
+    /// `none` before the context says what it is missing.
+    None,
     Unit,
     /// A mistake already reported: every check accepts it, so one mistake gives one
     /// error.
@@ -68,6 +79,7 @@ impl Ty {
             "time" => Ty::Time,
             "Entity" => Ty::Entity,
             "Player" => Ty::Player,
+            "Task" => Ty::Task,
             _ => return None,
         })
     }
@@ -79,6 +91,30 @@ impl Ty {
 
     pub fn is_error(self) -> bool {
         self == Ty::Error
+    }
+
+    /// `T?`. Optional types are interned, so a type stays `Copy`.
+    pub fn opt(inner: Ty) -> Ty {
+        use std::sync::{Mutex, OnceLock};
+        static TYPES: OnceLock<Mutex<Vec<&'static Ty>>> = OnceLock::new();
+        if let Ty::Opt(_) | Ty::Error = inner {
+            return inner;
+        }
+        let mut v = TYPES.get_or_init(|| Mutex::new(Vec::new())).lock().unwrap();
+        if let Some(t) = v.iter().find(|t| ***t == inner) {
+            return Ty::Opt(t);
+        }
+        let t: &'static Ty = Box::leak(Box::new(inner));
+        v.push(t);
+        Ty::Opt(t)
+    }
+
+    /// What a `T?` holds when it isn't `none`.
+    pub fn inner(self) -> Option<Ty> {
+        match self {
+            Ty::Opt(t) => Some(*t),
+            _ => None,
+        }
     }
 
     /// A number with a unit.
@@ -98,6 +134,8 @@ impl Ty {
             || self.is_error()
             || want.is_error()
             || (self == Ty::Player && want == Ty::Entity)
+            || (self == Ty::None && matches!(want, Ty::Opt(_)))
+            || want.inner().is_some_and(|w| self.fits(w))
     }
 }
 
@@ -117,6 +155,7 @@ impl Ty {
             Ty::Enum(e) => n.enum_name(e),
             Ty::Component(c) | Ty::Remote(c) => n.component_name(c),
             Ty::Amount(a) => n.amount_name(a),
+            Ty::Opt(t) => format!("{}?", t.name(n)),
             other => other.to_string(),
         }
     }
@@ -164,6 +203,9 @@ impl fmt::Display for Ty {
             Ty::Enum(_) => "{enum}",
             Ty::Component(_) | Ty::Remote(_) => "{component}",
             Ty::Amount(_) => "{amount}",
+            Ty::Task => "Task",
+            Ty::Opt(t) => return write!(f, "{t}?"),
+            Ty::None => "none",
             Ty::Unit => "nothing",
             Ty::Error => "{unknown}",
         })
