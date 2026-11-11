@@ -1,0 +1,20 @@
+// The round on the HUD: each side's points and the time left, bound to the world's
+// Scoreboard and KingOfTheHill (the world's carrier, `world/`); the compiler checks
+// the paths against the scripts.
+UiDocument(
+    format_version: 1,
+    root: HudLayer(
+        visible_when: Bind("InputModeState.gameplay_hud"),
+        root: Anchor(
+            position: Position(anchor: TopLeft, offset: (x: 24.0, y: 24.0)),
+            child: HBox(spacing: 8.0, align: Center, children: [
+                Label(text: Literal("Red"), style_class: Some("manifold:hud_panel")),
+                Label(text: Bind("world/patina-koth:scoreboard.red"), style_class: Some("manifold:hud_panel")),
+                Label(text: Literal("Blue"), style_class: Some("manifold:hud_panel")),
+                Label(text: Bind("world/patina-koth:scoreboard.blue"), style_class: Some("manifold:hud_panel")),
+                Label(text: Literal("Time left"), style_class: Some("manifold:hud_panel")),
+                Label(text: Bind("world/patina-koth:king_of_the_hill.time_left"), style_class: Some("manifold:hud_panel")),
+            ]),
+        ),
+    ),
+)

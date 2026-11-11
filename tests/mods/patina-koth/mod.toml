@@ -16,6 +16,9 @@ kind = "game-module"
 wasm = "patina_koth.component.wasm"
 data_format = 1
 
+[assets]
+dir = "assets"
+
 # Rounds tell the world what is happening.
 [permissions]
 uses = ["message.send"]

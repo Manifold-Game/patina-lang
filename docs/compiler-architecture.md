@@ -220,7 +220,11 @@ meaning is decided once, so the wasm backend only selects instructions.
 - **Room for suspension.** `wait` will be `Suspend(site, live)`: an instruction that
   names its wait site and the locals live across it. A PIR pass turns a function with
   suspensions into a resumable state machine (see the spikes), before code generation,
-  so the wasm backend never sees `wait`.
+  so the wasm backend never sees `wait`. *As built (fourth slice):* the state machine
+  is made while a function that waits is lowered (`patina_ir::suspend` and
+  `lower::lower_body`), not by a pass over finished PIR: liveness is computed on the
+  typed body, whose locals have the names and types a site's layout hashes. The wasm
+  backend still never sees `wait`.
 - **Determinism is checked here.** Float operations are explicit PIR instructions; a
   pass rewrites the ones with no deterministic wasm instruction (transcendentals) to the
   engine's deterministic versions (P7), and nothing reads a clock except through a host
@@ -487,7 +491,10 @@ A `wait` pauses one call; the engine stores the call's frames (guest-runtime §2
 - **Surviving a reload** (M4): a frame resumes in new code only if `(function, site,
   layout)` still match. The compiler numbers functions by qualified name and sites by
   position among the function's waits, and `layout` hashes the live locals' names and
-  types, so an edit to other lines keeps all three.
+  types, so an edit to other lines keeps all three. *As built:* sites are numbered by
+  what they say, not by position (`wait 7s`, `KingOfTheHill.count_down()`, `#2` for a
+  repeat), so adding a wait elsewhere in the function keeps the others' ids too
+  (decisions, "Time and waiting").
 - **The risk.** Liveness across `wait` inside loops and `wait first` (O4), the size of
   spilled frames, and `defer` running at a cancelled wait (H5). The spike compiles M2's
   minigame round loop and a `wait first` race, reloads mid-wait, and measures resume
@@ -610,3 +617,30 @@ restores the frames, so a failed call leaves no trace (A2). `try` returns the st
 up; `??` and `match` branch on it.
 
 [The slice-3 report](slice-3-report.md) records what was verified.
+
+## The fourth slice
+
+The round-based minigame (`examples/scripts/03-minigame`, king of the hill): the `wait`
+spike. What it added, by stage:
+
+| Stage | The slice handles |
+|---|---|
+| Syntax | `while`; `for x in [ … ]`; `defer { }`; `if let x = v`; `wait <time>`, `wait until c`, `wait first { arm => … }`; `start f()`; `x?.f()`; list literals; a parameter's default (`as: Style = .chat`, in the prelude) |
+| Checking | the mod's own enums (`enum Phase`) and enum vars; `match` over an enum (statement or value, every case); optional types (`Task?`, `Team?`), `none`, `if let`, `?.`; `Task` and `start`; which functions wait, as part of their signature (theirs and their callers'); where a wait may stand; time vars and `-=` on quantities; text with `{values}`; an enum's `.name`; the `world` scope, its `players.count` and `tell(…, as:)`; world events (`player_joined`, `player_left`); the minigame's three designed mistakes |
+| PIR | resumable functions (a mode after the parameters, a status before the results); sites named by their text; a resumed call skipping to its site through guards on each statement's range of sites; live locals spilled into the frame with the state's postcard codec, decoded on resume; `wait first` (times, `until` conditions, one call that waits); `defer` at a block's end, at `return` and at a cancelled wait; `while` and `for` loops; string building |
+| Manifold | the task runtime (the frames being resumed and the ones pushed, the wake), `start` (`tasks.start`, the owner the started function's component), the task system (`take-due`, a nested run per task, `pause` or `finish`), `task.cancel()`; the world handler system (host events on the world's carrier, found with `scope-carrier`); `world.tell` to the world in a style; the wait sites and the task system in the declarations (`ModDeclarations.tasks`, `runtime.tasks`); the base library's stand-ins (`Zone.only_team`) |
+| Engine | world components declared in data (`data/scope_components/`), attached to every world's carrier |
+
+**A function that waits.** `KingOfTheHill.count_down(ctx, entity, id, mode) -> status`.
+With `mode` 0 it runs from the start; with 1 it takes the next frame of the task being
+resumed (`patina.task.next_frame`), decodes the values its site keeps and sets `rs`, the
+site it resumes at. Every statement runs only when `rs` is 0 or its range of sites holds
+`rs`; a loop's condition and an `if`'s are evaluated only when running, and resuming
+picks the branch holding the site. At its site, a resumed wait clears `rs` (or, when the
+task is being cancelled, runs the `defer`s in reach and gives status 2); a running wait
+sets the wake, encodes what its site keeps into a frame, pushes it
+(`patina.task.push_frame`) and gives status 1. A call that waits does the same after its
+callee gives 1, so the frames pile up innermost first and the task system pauses the task
+with them outermost first.
+
+[The slice-4 report](slice-4-report.md) records what was verified.

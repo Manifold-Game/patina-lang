@@ -56,6 +56,11 @@ not listed here is still open.
   succeeds; a failed run opens nothing. Another world is reached through
   `experience.worlds(kind)`; an unloaded one reads `none` and refuses edits. The base
   questbook is a realm component [O8].
+- Which components are world components is the experience's to say (Studio › Experience
+  › World components); in a mod's data that is `data/scope_components/<name>.ron`
+  (`ScopeComponents(scope: World, components: [...])`), and the engine puts them on
+  every world. A component that handles `player_joined` or `player_left` hears them on
+  the world it sits on [decided under the owner's delegation, 2026-11-11].
 - Settings can point at placed things, chosen in the viewport (`let hill: Zone`). The
   studio flags them until they're set, and the engine won't let code despawn a placed
   thing a setting points at. A setting's type stays `Zone`, never `Zone?`: reading one
@@ -198,6 +203,14 @@ not listed here is still open.
   `Entity with Effects`. Creators name combinations with type aliases
   (`pub type StoneCritter = Critter with Stone`). Blocks are not entities [F6; the scopes
   added with the script-host-access engine spec, 2026-11-10].
+- Until the base library is written in Patina (it needs lists of players and teams),
+  the pieces the examples use stand in: the Manifold prelude gives `Team` as two sides
+  (`red`, `blue`), the team kind `Side`, and `Zone.only_team` (the 6 m cube around the
+  placed thing a `Zone` setting points at; a player's side follows the order the host
+  lists players in); `Scoreboard` and `Sides` are Patina in the test mods
+  (`tests/mods/patina-koth/scripts/scoreboard.pta`), which the ladder also compiles
+  examples with. They go when the base library comes
+  [decided under the owner's delegation, 2026-11-11].
 - `world.spawn(…)` gives the new entity at once, so the run can keep it in a var or pass
   it on, but the entity exists from the next tick: reading its components before then
   gives nothing. A failed run spawns nothing.
@@ -282,6 +295,11 @@ not listed here is still open.
 
 ## Time and waiting
 
+- `as: .title` (and `.subtitle`, `.hint`) is the base library's message style of that
+  name (`base:title`); `.chat` is the chat. Which styles exist and how they look is the
+  experience's (its HUD layers) [decided under the owner's delegation, 2026-11-11].
+- An enum value's `.name` is its case as players read it: `red` is "Red", `in_out` is
+  "In out" [decided under the owner's delegation, 2026-11-11].
 - There are three clocks:
   - real-world time, `now()`, which keeps going while the server is off;
   - play time, used by `wait` and `on every`, which stops while the server is off or the
@@ -322,6 +340,27 @@ not listed here is still open.
   locals alone continues paused calls in the new code; any other edit lets them finish on
   the old version. A release that changes where a function waits cancels that task and
   runs `on load` [M4].
+- A wait is named by what it says: `wait 7s`, `wait first`, or the call of a function
+  that waits (`KingOfTheHill.count_down()`), with `#2` for a second wait saying the same
+  in one function. Its id hashes the function and that name, and its layout the names
+  and types of the locals it keeps (those still in scope and read after it, or anywhere
+  in a loop around it). Edits to other lines, or adding a wait elsewhere, keep every
+  other wait's id and layout; changing what a wait says (`7s` to `8s`) or what it keeps
+  is an edit to that wait [decided under the owner's delegation, 2026-11-11].
+- A paused call whose wait changed finishes on the old version, as above; as soon as
+  every function it is paused in matches the new code again (its next wait is in a
+  function the edit left alone), it carries on in the new code
+  [decided under the owner's delegation, 2026-11-11].
+- A wait stands on a line of its own: a statement, or a `let`, assignment or `return`
+  value (`let winner = wait first { … }`), anywhere in blocks; never inside an
+  expression. A `defer` can't wait, and a function that can fail can't (above)
+  [decided under the owner's delegation, 2026-11-11].
+- `wait until c` checks `c` first and doesn't pause when it already holds
+  [decided under the owner's delegation, 2026-11-11].
+- `start f()` starts a function that waits; starting one that doesn't is an error, since
+  it would be the same as calling it. The task belongs to `f`'s component on the entity
+  the code runs on, so it stops when that component or entity goes away (M3)
+  [decided under the owner's delegation, 2026-11-11].
 
 ## Records
 

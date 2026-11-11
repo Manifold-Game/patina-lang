@@ -6,6 +6,10 @@ runs it in a headless Manifold server through the engine's mod test harness
 with the count kept, a type error leaves the running code alone, and a fault is a
 script problem with its source line.
 
+`tests/door.rs`, `tests/coin.rs` and `tests/koth.rs` do the same for rungs 2 to 4;
+`koth.rs` plays the round-based minigame (two players, a reload mid-wait, a reload
+that changes what a wait keeps, a cancel) and a race (`wait first`) with its cancels.
+
 It is its own Cargo workspace because it builds the engine, which the compiler's
 workspace never does. The engine is the checkout linked at `engine/`
 (`tools/link-engine.ps1 <checkout>`); it needs the engine's toolchain

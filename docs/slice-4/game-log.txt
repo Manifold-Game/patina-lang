@@ -1,0 +1,53 @@
+# The minigame in the engine's test game (canary, local-release), MANIFOLD_TEST_LAUNCH=1 MANIFOLD_MUTE=1,
+# a throwaway MANIFOLD_HOME; console replies, titles and reloads, in order. Timestamps are the game's.
+[1794382232.313s INFO manifold_client_state::ui_client] ui_client: preloaded UiKey { namespace: NamespaceId(0), key: KeyId(0) } from manifold-debug-ui-harness/assets/debug_ui_target.ui.ron
+[1794382233.066s INFO manifold_host::frame_strip] frame strip: a frame every 1.0 s into C:\t\koth-run\frames
+MANIFOLD_STARTUP=ready
+[1794382233.284s INFO manifold_host::run_frame] [console] Time set to 0.4167 days
+[1794382233.284s INFO manifold_host::run_frame] [console] Time scale set to 0
+[1794382233.284s INFO manifold_host::run_frame] [message] base:title: Round starting!
+[1794382235.284s INFO manifold_host::run_frame] [console] patina-koth:king_of_the_hill--public { phase=variant 1(), time_left=0.000 }
+[1794382236.271s INFO manifold_host::run_frame] [console] spawned #6 patina-koth:hill at 0.5 33.0 0.5
+[1794382237.279s INFO manifold_host::run_frame] [console] patina-koth:king_of_the_hill--settings.hill = I64(6)
+[1794382238.279s INFO manifold_host::run_frame] [console] patina-koth:king_of_the_hill--settings { hill=6, min_players=1, round_length=20.000, points_to_win=100 }
+[1794382240.339s INFO manifold_host::run_frame] [message] base:title: 3
+[1794382241.346s INFO manifold_host::run_frame] [message] base:title: 2
+[1794382242.346s INFO manifold_host::run_frame] [message] base:title: 1
+[1794382243.367s INFO manifold_host::run_frame] [message] base:title: Take the hill!
+[1794382245.300s INFO manifold_host::run_frame] [console] patina-koth:king_of_the_hill--public { phase=variant 2(), time_left=19.000 }
+[1794382247.271s INFO manifold_host::run_frame] [console] patina-koth:scoreboard--public { red=3, blue=0 }
+[1794382248.841s INFO manifold_host_core::code_reload] mods: reloaded `patina-koth` (generation 1)
+[1794382248.841s INFO manifold_host_core::code_reload] code watch: reloaded `patina-koth` (generation 1)
+[1794382248.842s INFO manifold_host::run_frame] [console] Code ⁨reloaded `patina-koth` (generation 1)⁩
+[1794382248.842s INFO manifold_client_state::net_apply] mods: `patina-koth` reloaded its code (generation 1)
+[1794382248.856s INFO manifold_host::run_frame] mods: reloaded `patina-koth`'s client code
+[1794382248.875s INFO manifold_wasm_host_core::reload] mod 'patina-koth': its earlier code (generation 0) has no paused call left and was unloaded
+[1794382250.279s INFO manifold_host::run_frame] [console] patina-koth:scoreboard--public { red=7, blue=0 }
+[1794382253.275s INFO manifold_host::run_frame] [console] patina-koth:scoreboard--public { red=13, blue=0 }
+[1794382254.275s INFO manifold_host::run_frame] [console] task 5 of patina-koth (owner 3): start line 62, waits for tick 844
+[1794382256.275s INFO manifold_host::run_frame] [console] patina-koth:scoreboard--public { red=19, blue=0 }
+[1794382259.279s INFO manifold_host::run_frame] [console] patina-koth:scoreboard--public { red=25, blue=0 }
+[1794382262.278s INFO manifold_host::run_frame] [console] patina-koth:king_of_the_hill--public { phase=variant 2(), time_left=2.000 }
+[1794382263.404s INFO manifold_host::run_frame] [message] base:title: Red wins!
+[1794382264.278s INFO manifold_host::run_frame] [console] patina-koth:scoreboard--public { red=35, blue=0 }
+[1794382265.278s INFO manifold_host::run_frame] [console] labels over the last 600 ticks: calls, fuel mean/p95/max per tick, self fuel, wall µs, budget ‰
+[1794382265.278s INFO manifold_host::run_frame] [console]   patina-koth · KingOfTheHill.run_rounds (scripts/king_of_the_hill.pta:35): 14 calls, 0/0/0, self 0, 0 µs, 0‰
+[1794382266.278s INFO manifold_host::run_frame] [console] patina-koth:king_of_the_hill--public { phase=variant 3(), time_left=0.000 }
+[1794382273.403s INFO manifold_host::run_frame] [message] base:title: Round starting!
+[1794382277.278s INFO manifold_host::run_frame] [console] patina-koth:king_of_the_hill--public { phase=variant 1(), time_left=0.000 }
+[1794382278.278s INFO manifold_host::run_frame] [console] task 5 of patina-koth (owner 3): start line 47, waits for tick 1884
+[1794382279.278s INFO manifold_host::run_frame] [console] entries over the last 600 ticks: calls, fuel mean/p95/max per tick, self fuel, wall µs, budget ‰
+[1794382279.278s INFO manifold_host::run_frame] [console]   patina-koth · patina_tasks: 1 calls, 0/0/0, self 0, 55 µs, 0‰
+[1794382280.403s INFO manifold_host::run_frame] [message] base:title: 3
+[1794382281.403s INFO manifold_host::run_frame] [message] base:title: 2
+[1794382282.403s INFO manifold_host::run_frame] [message] base:title: 1
+[1794382283.278s INFO manifold_host::run_frame] [console] No script problems
+[1794382283.400s INFO manifold_host::run_frame] [message] base:title: Take the hill!
+# patina watch
+patina: host bundle from C:/Users/OWNER/Documents/patina-lang/engine (contract 0.2.0) read in 60 ms
+patina: built patina-koth in 38 ms (50 KiB; parsed 3, checked 15 reused 0, lowered 15 reused 0) -> C:/t/koth-run/patina-koth\patina_koth.component.wasm
+patina: host bundle from C:/Users/OWNER/Documents/patina-lang/engine (contract 0.2.0) read in 61 ms
+patina: built patina-koth in 38 ms (50 KiB; parsed 3, checked 15 reused 0, lowered 15 reused 0) -> C:/t/koth-run/patina-koth\patina_koth.component.wasm
+patina: watching C:/t/koth-run/patina-koth (Ctrl+C to stop)
+patina: built patina-koth in 36 ms (50 KiB; parsed 1, checked 1 reused 14, lowered 1 reused 14) -> C:/t/koth-run/patina-koth\patina_koth.component.wasm
+edited king_of_the_hill.pta (award 2) at 02:30:48
