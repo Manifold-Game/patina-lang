@@ -115,6 +115,14 @@ not listed here is still open.
   and `x /= 2` on an int is the same error. Units carry through (`8min / 2` is `4min`,
   `10m / 2s` is `5 m/s`, `30s / 10s` is `3.0`). There is no percent unit: fractions are
   plain decimals (`let fee = 0.05`) [B8].
+- `int` arithmetic that overflows fails the run: `+`, `-`, `*`, `-x` and `div` past
+  the largest or smallest int are a run failure (A2) like `div` by zero, reported in
+  `/scripts problems` with the source line, undone, and counted as a strike. It is the
+  same in development and release builds and on native and browser hosts. Silent
+  wrapping would corrupt game state quietly, and behaviour that differed between dev
+  and release would break replays and determinism, which depend on every machine
+  running the same code the same way [decided under the owner's delegation,
+  2026-11-10].
 - Assets are literals: `@base:door_creak`.
 - `text` is for player-facing words: it is collected for translation automatically, and
   `{count}` becomes a variable. `string` is internal and never translated [C11].

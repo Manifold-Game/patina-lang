@@ -4,8 +4,9 @@
 //! params…)`. `frame` points at the component's state frame ([`crate::frame`]);
 //! `self_handle` and `self_id` are the entity the run is about; the event's values
 //! follow, flattened. Statements start with a [`Inst::Pos`], so the line table has a
-//! row for each. Integer arithmetic wraps; `div` and `%` round down [B8] and fault on a
-//! zero divisor, saying so before they trap.
+//! row for each. Integer arithmetic that overflows faults (decisions, "Types and
+//! values": the run fails, the same way in dev and release); `div` and `%` round down
+//! [B8] and fault on a zero divisor, saying so before they trap.
 //!
 //! Data segments and fault sites are numbered within the function; the module that
 //! takes the function renumbers them ([`Lowered`]), so a function lowered once is
@@ -295,7 +296,21 @@ impl Lw<'_> {
             _ => None,
         };
         if let Some(o) = simple {
-            return self.set(ValTy::I64, Expr::Bin(o, ValTy::I64, a, b));
+            let r = self.set(ValTy::I64, Expr::Bin(o, ValTy::I64, a.clone(), b.clone()));
+            let over = match op {
+                TB::Add => self.add_overflowed(a, b, r.clone()),
+                TB::Sub => self.sub_overflowed(a, b, r.clone()),
+                _ => self.mul_overflowed(a, b, r.clone()),
+            };
+            self.fault_if(
+                over,
+                format!(
+                    "`{}` overflowed: the result doesn't fit in an int",
+                    op.symbol()
+                ),
+                at,
+            );
+            return r;
         }
         match op {
             TB::Div | TB::Rem => {
@@ -362,6 +377,67 @@ impl Lw<'_> {
         }
     }
 
+    /// Whether `a + b`, which wrapped to `r`, overflowed: both operands have the
+    /// same sign and the result's differs, `((a ^ r) & (b ^ r)) < 0`.
+    fn add_overflowed(&mut self, a: Operand, b: Operand, r: Operand) -> Operand {
+        let ar = self.set(ValTy::I64, Expr::Bin(BinOp::Xor, ValTy::I64, a, r.clone()));
+        let br = self.set(ValTy::I64, Expr::Bin(BinOp::Xor, ValTy::I64, b, r));
+        let both = self.set(ValTy::I64, Expr::Bin(BinOp::And, ValTy::I64, ar, br));
+        self.set(
+            ValTy::I32,
+            Expr::Bin(BinOp::LtS, ValTy::I64, both, Operand::I64(0)),
+        )
+    }
+
+    /// Whether `a - b`, which wrapped to `r`, overflowed: the operands' signs differ
+    /// and the result's differs from `a`'s, `((a ^ b) & (a ^ r)) < 0`.
+    fn sub_overflowed(&mut self, a: Operand, b: Operand, r: Operand) -> Operand {
+        let ab = self.set(ValTy::I64, Expr::Bin(BinOp::Xor, ValTy::I64, a.clone(), b));
+        let ar = self.set(ValTy::I64, Expr::Bin(BinOp::Xor, ValTy::I64, a, r));
+        let both = self.set(ValTy::I64, Expr::Bin(BinOp::And, ValTy::I64, ab, ar));
+        self.set(
+            ValTy::I32,
+            Expr::Bin(BinOp::LtS, ValTy::I64, both, Operand::I64(0)),
+        )
+    }
+
+    /// Whether `a * b`, which wrapped to `r`, overflowed. With `a` 0 it cannot; with
+    /// `a` -1 it does only for the smallest int; otherwise it did when `r div a`
+    /// is not `b` (a division that cannot trap: `a` is neither 0 nor -1).
+    fn mul_overflowed(&mut self, a: Operand, b: Operand, r: Operand) -> Operand {
+        let out = self.temp(ValTy::I32);
+        self.emit(Inst::Set(out, Expr::Op(Operand::I32(0))));
+        let zero = self.set(ValTy::I32, Expr::Un(UnOp::Eqz, ValTy::I64, a.clone()));
+        let neg1 = self.set(
+            ValTy::I32,
+            Expr::Bin(BinOp::Eq, ValTy::I64, a.clone(), Operand::I64(-1)),
+        );
+        // a == -1: overflow exactly when b is the smallest int.
+        self.out.push(Vec::new());
+        let min = self.set(
+            ValTy::I32,
+            Expr::Bin(BinOp::Eq, ValTy::I64, b.clone(), Operand::I64(i64::MIN)),
+        );
+        self.emit(Inst::Set(out, Expr::Op(min)));
+        let when_neg1 = self.out.pop().expect("the branch");
+        // Otherwise: r div a != b.
+        self.out.push(Vec::new());
+        let q = self.set(ValTy::I64, Expr::Bin(BinOp::DivS, ValTy::I64, r, a));
+        let differs = self.set(ValTy::I32, Expr::Bin(BinOp::Ne, ValTy::I64, q, b));
+        self.emit(Inst::Set(out, Expr::Op(differs)));
+        let otherwise = self.out.pop().expect("the branch");
+        self.emit(Inst::If {
+            cond: zero,
+            then: vec![],
+            otherwise: vec![Inst::If {
+                cond: neg1,
+                then: when_neg1,
+                otherwise,
+            }],
+        });
+        Operand::Local(out)
+    }
+
     /// `r != 0 && (r < 0) != (b < 0)`, as an `i32`.
     fn round_down_needed(&mut self, r: Operand, b: Operand) -> Operand {
         let nz = self.set(
@@ -397,10 +473,21 @@ impl Lw<'_> {
             TK::Unary(op, x) => {
                 let v = self.expr(x);
                 match op {
-                    TU::Neg => vec![self.set(
-                        ValTy::I64,
-                        Expr::Bin(BinOp::Sub, ValTy::I64, Operand::I64(0), v[0].clone()),
-                    )],
+                    TU::Neg => {
+                        let min = self.set(
+                            ValTy::I32,
+                            Expr::Bin(BinOp::Eq, ValTy::I64, v[0].clone(), Operand::I64(i64::MIN)),
+                        );
+                        self.fault_if(
+                            min,
+                            "`-` overflowed: the smallest int has no positive int".into(),
+                            e.range,
+                        );
+                        vec![self.set(
+                            ValTy::I64,
+                            Expr::Bin(BinOp::Sub, ValTy::I64, Operand::I64(0), v[0].clone()),
+                        )]
+                    }
                     TU::Not => {
                         vec![self.set(ValTy::I32, Expr::Un(UnOp::Eqz, ValTy::I32, v[0].clone()))]
                     }
