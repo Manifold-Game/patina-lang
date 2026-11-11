@@ -316,7 +316,10 @@ impl<'a> Expr<'a> {
         let n = self.0;
         let sub = || n.nodes().filter_map(Expr::cast);
         match n.kind {
-            K::Literal => n.tokens().next().map_or(ExprKind::Missing, ExprKind::Literal),
+            K::Literal => n
+                .tokens()
+                .next()
+                .map_or(ExprKind::Missing, ExprKind::Literal),
             K::NameRef => n.tokens().next().map_or(ExprKind::Missing, ExprKind::Name),
             K::ParenExpr => ExprKind::Paren(sub().next()),
             K::PrefixExpr => match n.tokens().next() {
@@ -342,7 +345,9 @@ impl<'a> Expr<'a> {
                 for c in &n.children {
                     match c {
                         crate::tree::SyntaxElement::Token(t) if t.text == "." => after_dot = true,
-                        crate::tree::SyntaxElement::Node(x) if after_dot && x.kind == K::NameRef => {
+                        crate::tree::SyntaxElement::Node(x)
+                            if after_dot && x.kind == K::NameRef =>
+                        {
                             name = x.tokens().next();
                             break;
                         }

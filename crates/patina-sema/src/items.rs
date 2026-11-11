@@ -3,7 +3,7 @@
 //! depends only on signatures is recomputed (docs/compiler-architecture.md, "The
 //! database").
 
-use patina_host::{BindingId, Prelude, fnv1a, FNV_OFFSET};
+use patina_host::{BindingId, FNV_OFFSET, Prelude, fnv1a};
 use patina_syntax::ast::{self, ExprKind, Member};
 use patina_syntax::{SyntaxKind, SyntaxNode, TextRange};
 
@@ -184,7 +184,14 @@ pub fn file_items(file: &str, tree: &SyntaxNode, prelude: &Prelude) -> FileItems
                     );
                 }
                 Member::Handler(h) => {
-                    if let Some(hs) = handler_sig(&sig.name, h, member_index, prelude, &sig.vars, &mut out.diagnostics) {
+                    if let Some(hs) = handler_sig(
+                        &sig.name,
+                        h,
+                        member_index,
+                        prelude,
+                        &sig.vars,
+                        &mut out.diagnostics,
+                    ) {
                         if let Some(first) = sig.handlers.iter().find(|x| x.event == hs.event) {
                             out.diagnostics.push(
                                 Diagnostic::error(
@@ -204,8 +211,12 @@ pub fn file_items(file: &str, tree: &SyntaxNode, prelude: &Prelude) -> FileItems
         }
         if let Some(first) = out.components.iter().find(|c| c.name == sig.name) {
             out.diagnostics.push(
-                Diagnostic::error("P0404", sig.name_range, format!("`{}` is declared twice", sig.name))
-                    .label(first.name_range, "first declared here"),
+                Diagnostic::error(
+                    "P0404",
+                    sig.name_range,
+                    format!("`{}` is declared twice", sig.name),
+                )
+                .label(first.name_range, "first declared here"),
             );
             continue;
         }
@@ -231,7 +242,10 @@ fn var_sig(v: ast::VarMember<'_>, diags: &mut Vec<Diagnostic>) -> Option<VarSig>
             Diagnostic::error(
                 "P0405",
                 name.range,
-                format!("values and fields start with a small letter: `{}`", name.text),
+                format!(
+                    "values and fields start with a small letter: `{}`",
+                    name.text
+                ),
             )
             .fix(
                 format!("rename it `{}`", name.text.to_ascii_lowercase()),
@@ -261,7 +275,9 @@ fn var_sig(v: ast::VarMember<'_>, diags: &mut Vec<Diagnostic>) -> Option<VarSig>
     let declared = v.ty().and_then(|t| {
         let tn = t.name()?;
         match Ty::from_name(&tn.text) {
-            Some(ty) if matches!(ty, Ty::Int | Ty::Bool | Ty::Str | Ty::Text) => Some((ty, tn.range)),
+            Some(ty) if matches!(ty, Ty::Int | Ty::Bool | Ty::Str | Ty::Text) => {
+                Some((ty, tn.range))
+            }
             Some(ty) => {
                 diags.push(Diagnostic::error(
                     "P0407",
@@ -271,7 +287,11 @@ fn var_sig(v: ast::VarMember<'_>, diags: &mut Vec<Diagnostic>) -> Option<VarSig>
                 None
             }
             None => {
-                diags.push(Diagnostic::error("P0201", tn.range, format!("there is no type `{}`", tn.text)));
+                diags.push(Diagnostic::error(
+                    "P0201",
+                    tn.range,
+                    format!("there is no type `{}`", tn.text),
+                ));
                 None
             }
         }
@@ -279,12 +299,21 @@ fn var_sig(v: ast::VarMember<'_>, diags: &mut Vec<Diagnostic>) -> Option<VarSig>
     let init = v.init().and_then(|e| const_value(e, diags));
     let (ty, init) = match (declared, init) {
         (Some((ty, _)), Some((value, vty, range))) => {
-            let vty = if vty == Ty::Str && ty == Ty::Text { Ty::Text } else { vty };
+            let vty = if vty == Ty::Str && ty == Ty::Text {
+                Ty::Text
+            } else {
+                vty
+            };
             if vty != ty {
                 diags.push(Diagnostic::error(
                     "P0301",
                     range,
-                    format!("`{}` is {}, but its starting value is {}", name.text, ty.a(), vty.a()),
+                    format!(
+                        "`{}` is {}, but its starting value is {}",
+                        name.text,
+                        ty.a(),
+                        vty.a()
+                    ),
                 ));
             }
             (ty, value)
@@ -326,16 +355,21 @@ fn default_of(ty: Ty) -> Const {
 fn const_value(e: ast::Expr<'_>, diags: &mut Vec<Diagnostic>) -> Option<(Const, Ty, TextRange)> {
     match e.kind() {
         ExprKind::Literal(t) => literal(t, diags).map(|(c, ty)| (c, ty, t.range)),
-        ExprKind::Prefix { op, operand: Some(inner) } if op.text == "-" => {
-            match const_value(inner, diags)? {
-                (Const::Int(n), Ty::Int, _) => Some((Const::Int(-n), Ty::Int, e.range())),
-                _ => None,
-            }
-        }
+        ExprKind::Prefix {
+            op,
+            operand: Some(inner),
+        } if op.text == "-" => match const_value(inner, diags)? {
+            (Const::Int(n), Ty::Int, _) => Some((Const::Int(-n), Ty::Int, e.range())),
+            _ => None,
+        },
         _ => {
             diags.push(
-                Diagnostic::error("P0409", e.range(), "a starting value must be a literal in this compiler")
-                    .help("write the value itself, such as `0`, `true` or `\"\"`"),
+                Diagnostic::error(
+                    "P0409",
+                    e.range(),
+                    "a starting value must be a literal in this compiler",
+                )
+                .help("write the value itself, such as `0`, `true` or `\"\"`"),
             );
             None
         }
@@ -350,7 +384,11 @@ pub fn literal(t: &patina_syntax::SyntaxToken, diags: &mut Vec<Diagnostic>) -> O
             match digits.parse::<i64>() {
                 Ok(n) => Some((Const::Int(n), Ty::Int)),
                 Err(_) => {
-                    diags.push(Diagnostic::error("P0302", t.range, format!("`{}` is too big for an int", t.text)));
+                    diags.push(Diagnostic::error(
+                        "P0302",
+                        t.range,
+                        format!("`{}` is too big for an int", t.text),
+                    ));
                     None
                 }
             }
@@ -362,7 +400,10 @@ pub fn literal(t: &patina_syntax::SyntaxToken, diags: &mut Vec<Diagnostic>) -> O
             diags.push(Diagnostic::error(
                 "P0902",
                 t.range,
-                format!("`{}`: floats and units aren't supported by this compiler yet", t.text),
+                format!(
+                    "`{}`: floats and units aren't supported by this compiler yet",
+                    t.text
+                ),
             ));
             None
         }
@@ -386,9 +427,11 @@ fn handler_sig(
         let known: Vec<&str> = prelude.events.iter().map(|e| e.name.as_str()).collect();
         let mut d = Diagnostic::error("P0501", range, format!("there is no event `{event_name}`"));
         if let Some(close) = closest(&event_name, known.iter().copied()) {
-            d = d
-                .help(format!("did you mean `{close}`?"))
-                .fix(format!("change it to `{close}`"), range, close);
+            d = d.help(format!("did you mean `{close}`?")).fix(
+                format!("change it to `{close}`"),
+                range,
+                close,
+            );
         } else {
             d = d.help(format!("events a component hears: {}", known.join(", ")));
         }
@@ -402,7 +445,11 @@ fn handler_sig(
             diags.push(Diagnostic::error(
                 "P0502",
                 p.range(),
-                format!("`{event_name}` gives {} value(s); there is nothing for `{}`", event.params.len(), pname.text),
+                format!(
+                    "`{event_name}` gives {} value(s); there is nothing for `{}`",
+                    event.params.len(),
+                    pname.text
+                ),
             ));
             continue;
         };
@@ -427,12 +474,21 @@ fn handler_sig(
                     diags.push(Diagnostic::error(
                         "P0503",
                         tn.range,
-                        format!("`{event_name}`'s {} is {}, so it can't be {}", ep.name, base.a(), t.a()),
+                        format!(
+                            "`{event_name}`'s {} is {}, so it can't be {}",
+                            ep.name,
+                            base.a(),
+                            t.a()
+                        ),
                     ));
                     (Ty::Error, None)
                 }
                 None => {
-                    diags.push(Diagnostic::error("P0201", tn.range, format!("there is no type `{}`", tn.text)));
+                    diags.push(Diagnostic::error(
+                        "P0201",
+                        tn.range,
+                        format!("there is no type `{}`", tn.text),
+                    ));
                     (Ty::Error, None)
                 }
             },

@@ -113,7 +113,11 @@ pub enum Expr {
     /// Both operands have type `ty`; a comparison gives an `i32`.
     Bin(BinOp, ValTy, Operand, Operand),
     Un(UnOp, ValTy, Operand),
-    Load { ty: MemTy, addr: Operand, offset: u32 },
+    Load {
+        ty: MemTy,
+        addr: Operand,
+        offset: u32,
+    },
     /// The memory's size in 64 KiB pages.
     MemorySize,
     /// Grow the memory by this many pages: the old size, or -1.
@@ -132,13 +136,30 @@ pub struct SrcPos {
 pub enum Inst {
     Set(Local, Expr),
     SetGlobal(GlobalId, Operand),
-    Store { ty: MemTy, addr: Operand, offset: u32, value: Operand },
+    Store {
+        ty: MemTy,
+        addr: Operand,
+        offset: u32,
+        value: Operand,
+    },
     /// Copy `len` bytes from `src` to `dst`.
-    Copy { dst: Operand, src: Operand, len: Operand },
-    Call { callee: Callee, args: Vec<Operand>, results: Vec<Local> },
+    Copy {
+        dst: Operand,
+        src: Operand,
+        len: Operand,
+    },
+    Call {
+        callee: Callee,
+        args: Vec<Operand>,
+        results: Vec<Local>,
+    },
     Block(Vec<Inst>),
     Loop(Vec<Inst>),
-    If { cond: Operand, then: Vec<Inst>, otherwise: Vec<Inst> },
+    If {
+        cond: Operand,
+        then: Vec<Inst>,
+        otherwise: Vec<Inst>,
+    },
     /// Branch out of the `depth`-th enclosing `Block`/`If` (or to the start of a
     /// `Loop`), as wasm's `br`.
     Br(u32),
@@ -150,10 +171,18 @@ pub enum Inst {
 
     // ---- host instructions, rewritten by a host backend ----
     /// Call host binding `binding` with flattened arguments.
-    HostCall { binding: BindingId, args: Vec<Operand>, results: Vec<Local> },
+    HostCall {
+        binding: BindingId,
+        args: Vec<Operand>,
+        results: Vec<Local>,
+    },
     /// A runtime fault: say why (`site` is an entry of the module's site table), then
     /// trap. `subject` is the durable id of the entity the run is about, if any.
-    Fault { site: u32, reason: String, subject: Option<Operand> },
+    Fault {
+        site: u32,
+        reason: String,
+        subject: Option<Operand>,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]

@@ -127,7 +127,10 @@ fn parse_ty(j: &Json) -> Result<Ty, String> {
             Box::new(parse_ty(&v["element"])?),
             v["len"].as_u64().ok_or("array len")? as usize,
         ),
-        "map" => Ty::Map(Box::new(parse_ty(&v["key"])?), Box::new(parse_ty(&v["value"])?)),
+        "map" => Ty::Map(
+            Box::new(parse_ty(&v["key"])?),
+            Box::new(parse_ty(&v["value"])?),
+        ),
         other => return Err(format!("unknown type shape `{other}`")),
     })
 }
@@ -166,7 +169,11 @@ impl Schemas {
                 ),
                 "enum" => {
                     let mut variants = Vec::new();
-                    for v in def["variants"].as_array().map(|a| a.as_slice()).unwrap_or_default() {
+                    for v in def["variants"]
+                        .as_array()
+                        .map(|a| a.as_slice())
+                        .unwrap_or_default()
+                    {
                         let payload = if let Some(t) = v.get("tuple") {
                             Payload::Tuple(
                                 t.as_array()

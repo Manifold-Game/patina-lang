@@ -184,7 +184,8 @@ impl Backend {
         glue.exports(&mut m, declarations.clone(), &names)?;
 
         let core = patina_wasm::assemble(&m, PRODUCER)?;
-        let component = patina_wasm::component::componentize(&core.bytes, &self.resolve, self.world)?;
+        let component =
+            patina_wasm::component::componentize(&core.bytes, &self.resolve, self.world)?;
         let contract_toml = package::contract_toml(&self.bundle, &component)?;
         Ok(Linked {
             component,

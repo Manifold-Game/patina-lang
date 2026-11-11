@@ -33,7 +33,9 @@ struct ModFolder {
 }
 
 fn usage() -> ! {
-    eprintln!("usage: patina build|check|watch <mod folder> [--engine <engine checkout>] [--emit pir]");
+    eprintln!(
+        "usage: patina build|check|watch <mod folder> [--engine <engine checkout>] [--emit pir]"
+    );
     std::process::exit(2)
 }
 
@@ -71,7 +73,9 @@ fn read_mod(dir: &Path) -> Result<ModFolder, String> {
 }
 
 fn walk(dir: &Path, ext: &str, out: &mut Vec<PathBuf>) {
-    let Ok(entries) = std::fs::read_dir(dir) else { return };
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
     for e in entries.flatten() {
         let p = e.path();
         if p.is_dir() {
@@ -123,7 +127,10 @@ fn ledger_path(m: &ModFolder) -> PathBuf {
 
 fn print_diagnostics(db: &Db, build: &Build) {
     for d in &build.diagnostics {
-        let text = db.file(&d.file).or_else(|| db.screen(&d.file)).unwrap_or("");
+        let text = db
+            .file(&d.file)
+            .or_else(|| db.screen(&d.file))
+            .unwrap_or("");
         eprintln!("{}", d.render(&LineIndex::new(text)));
     }
 }
@@ -155,7 +162,10 @@ fn build_once(db: &mut Db, m: &ModFolder, write: bool, emit_pir: bool) -> Result
         write_atomic(&ledger_path(m), build.ledger.text().as_bytes())?;
         // The summary first: the engine's watch reads the component and checks it
         // against the summary.
-        write_atomic(&m.dir.join("contract.toml"), linked.contract_toml.as_bytes())?;
+        write_atomic(
+            &m.dir.join("contract.toml"),
+            linked.contract_toml.as_bytes(),
+        )?;
         write_atomic(&m.dir.join(&m.wasm), &linked.component)?;
     }
     let s = build.stats;
@@ -180,7 +190,9 @@ fn build_once(db: &mut Db, m: &ModFolder, write: bool, emit_pir: bool) -> Result
 
 fn run() -> Result<i32, String> {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let Some(cmd) = args.first().cloned() else { usage() };
+    let Some(cmd) = args.first().cloned() else {
+        usage()
+    };
     let mut dir = None;
     let mut engine = std::env::var_os("PATINA_MANIFOLD_ENGINE").map(PathBuf::from);
     let mut emit_pir = false;
@@ -194,7 +206,8 @@ fn run() -> Result<i32, String> {
         }
     }
     let dir = dir.unwrap_or_else(|| usage());
-    let engine = engine.ok_or("name the engine checkout with --engine or PATINA_MANIFOLD_ENGINE")?;
+    let engine =
+        engine.ok_or("name the engine checkout with --engine or PATINA_MANIFOLD_ENGINE")?;
     let m = read_mod(&dir)?;
     let started = Instant::now();
     let bundle = HostBundle::read_manifold_checkout(&engine)?;
@@ -208,8 +221,16 @@ fn run() -> Result<i32, String> {
     let mut db = Db::new(backend);
     load(&mut db, &m)?;
     match cmd.as_str() {
-        "build" => Ok(if build_once(&mut db, &m, true, emit_pir)? { 0 } else { 1 }),
-        "check" => Ok(if build_once(&mut db, &m, false, emit_pir)? { 0 } else { 1 }),
+        "build" => Ok(if build_once(&mut db, &m, true, emit_pir)? {
+            0
+        } else {
+            1
+        }),
+        "check" => Ok(if build_once(&mut db, &m, false, emit_pir)? {
+            0
+        } else {
+            1
+        }),
         "watch" => {
             build_once(&mut db, &m, true, emit_pir)?;
             let mut seen = sources(&m);

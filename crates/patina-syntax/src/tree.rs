@@ -182,7 +182,14 @@ impl SyntaxNode {
     }
 
     fn fmt_indented(&self, f: &mut fmt::Formatter<'_>, depth: usize) -> fmt::Result {
-        writeln!(f, "{:indent$}{:?}@{}", "", self.kind, self.range, indent = depth * 2)?;
+        writeln!(
+            f,
+            "{:indent$}{:?}@{}",
+            "",
+            self.kind,
+            self.range,
+            indent = depth * 2
+        )?;
         for c in &self.children {
             match c {
                 SyntaxElement::Node(n) => n.fmt_indented(f, depth + 1)?,
@@ -241,10 +248,9 @@ impl Builder {
         let node = make(kind, children, at);
         match self.stack.last_mut() {
             Some((_, parent)) => parent.push(SyntaxElement::Node(node)),
-            None => self.stack.push((
-                SyntaxKind::SourceFile,
-                vec![SyntaxElement::Node(node)],
-            )),
+            None => self
+                .stack
+                .push((SyntaxKind::SourceFile, vec![SyntaxElement::Node(node)])),
         }
     }
 

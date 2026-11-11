@@ -19,7 +19,9 @@ fn bound_paths(text: &str) -> Vec<(String, TextRange)> {
         let mut from = 0;
         while let Some(at) = text[from..].find(marker) {
             let start = from + at + marker.len();
-            let Some(len) = text[start..].find('"') else { break };
+            let Some(len) = text[start..].find('"') else {
+                break;
+            };
             out.push((
                 text[start..start + len].to_string(),
                 TextRange::new(start as u32, (start + len) as u32),
@@ -38,7 +40,14 @@ pub fn check(path: &str, text: &str, mod_id: &str, components: &[ComponentSig]) 
     for (bound, range) in bound_paths(text) {
         // `all(game:score, by: …)`: the component must exist.
         let (component_path, list) = match bound.strip_prefix("all(") {
-            Some(rest) => (rest.split([',', ')']).next().unwrap_or("").trim().to_string(), true),
+            Some(rest) => (
+                rest.split([',', ')'])
+                    .next()
+                    .unwrap_or("")
+                    .trim()
+                    .to_string(),
+                true,
+            ),
             None => (bound.clone(), false),
         };
         let after_subject = component_path.rsplit('/').next().unwrap_or(&component_path);
@@ -57,7 +66,11 @@ pub fn check(path: &str, text: &str, mod_id: &str, components: &[ComponentSig]) 
                 )
                 .help(format!(
                     "components of this mod: {}",
-                    components.iter().map(|c| snake(&c.name)).collect::<Vec<_>>().join(", ")
+                    components
+                        .iter()
+                        .map(|c| snake(&c.name))
+                        .collect::<Vec<_>>()
+                        .join(", ")
                 ))
                 .in_file(path),
             );
@@ -69,7 +82,8 @@ pub fn check(path: &str, text: &str, mod_id: &str, components: &[ComponentSig]) 
         let Some(var) = var else { continue };
         match c.var(var) {
             None => out.push(
-                Diagnostic::error("P0602", range, format!("`{}` has no var `{var}`", c.name)).in_file(path),
+                Diagnostic::error("P0602", range, format!("`{}` has no var `{var}`", c.name))
+                    .in_file(path),
             ),
             Some((_, v)) if v.audience == Audience::Server => out.push(
                 Diagnostic::error(
@@ -112,20 +126,41 @@ mod tests {
 
     #[test]
     fn a_synced_var_binds() {
-        assert!(check("ui.ron", HUD, "patina-counter", &[counter(Audience::Public)]).is_empty());
+        assert!(
+            check(
+                "ui.ron",
+                HUD,
+                "patina-counter",
+                &[counter(Audience::Public)]
+            )
+            .is_empty()
+        );
     }
 
     #[test]
     fn an_unsynced_var_cannot_be_shown() {
-        let d = check("ui.ron", HUD, "patina-counter", &[counter(Audience::Server)]);
+        let d = check(
+            "ui.ron",
+            HUD,
+            "patina-counter",
+            &[counter(Audience::Server)],
+        );
         assert_eq!(d.len(), 1);
         assert_eq!(d[0].code, "P0603");
-        assert_eq!(&HUD[d[0].range.start as usize..d[0].range.end as usize], "e/patina-counter:counter.clicks");
+        assert_eq!(
+            &HUD[d[0].range.start as usize..d[0].range.end as usize],
+            "e/patina-counter:counter.clicks"
+        );
     }
 
     #[test]
     fn a_misnamed_var_is_an_error_in_the_screen() {
-        let d = check("ui.ron", &HUD.replace(".clicks", ".clocks"), "patina-counter", &[counter(Audience::Public)]);
+        let d = check(
+            "ui.ron",
+            &HUD.replace(".clicks", ".clocks"),
+            "patina-counter",
+            &[counter(Audience::Public)],
+        );
         assert_eq!(d[0].code, "P0602");
     }
 }

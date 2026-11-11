@@ -38,7 +38,9 @@ pub fn check_handler(
     }
     let block = syntax.body();
     let stmts = block.map(|b| cx.block(b)).unwrap_or_default();
-    let header_start = syntax.keyword().map_or(syntax.range().start, |k| k.range.start);
+    let header_start = syntax
+        .keyword()
+        .map_or(syntax.range().start, |k| k.range.start);
     let header_end = block.map_or(syntax.range().end, |b| b.range().start);
     Checked {
         body: TypedBody {
@@ -72,7 +74,10 @@ impl Cx<'_> {
             mutable,
             range,
         });
-        self.scopes.last_mut().expect("a scope").push((name.to_string(), id));
+        self.scopes
+            .last_mut()
+            .expect("a scope")
+            .push((name.to_string(), id));
         id
     }
 
@@ -254,8 +259,11 @@ impl Cx<'_> {
         match Ty::from_name(&n.text) {
             Some(ty) => Some(ty),
             None => {
-                self.diags
-                    .push(Diagnostic::error("P0201", n.range, format!("there is no type `{}`", n.text)));
+                self.diags.push(Diagnostic::error(
+                    "P0201",
+                    n.range,
+                    format!("there is no type `{}`", n.text),
+                ));
                 Some(Ty::Error)
             }
         }
@@ -306,11 +314,17 @@ impl Cx<'_> {
             .flat_map(|s| s.iter().map(|(n, _)| n.clone()))
             .collect();
         names.extend(self.component.vars.iter().map(|v| v.name.clone()));
-        let mut d = Diagnostic::error("P0203", t.range, format!("there is nothing called `{}` here", t.text));
+        let mut d = Diagnostic::error(
+            "P0203",
+            t.range,
+            format!("there is nothing called `{}` here", t.text),
+        );
         if let Some(c) = closest(&t.text, names.iter().map(String::as_str)) {
-            d = d
-                .help(format!("did you mean `{c}`?"))
-                .fix(format!("change it to `{c}`"), t.range, c.to_string());
+            d = d.help(format!("did you mean `{c}`?")).fix(
+                format!("change it to `{c}`"),
+                t.range,
+                c.to_string(),
+            );
         }
         self.diags.push(d);
     }
@@ -351,7 +365,11 @@ impl Cx<'_> {
                 Some((Const::Str(s), _)) => Expr {
                     kind: ExprKind::Str(s),
                     // Where text is expected, a literal is text [C11].
-                    ty: if expected == Some(Ty::Text) { Ty::Text } else { Ty::Str },
+                    ty: if expected == Some(Ty::Text) {
+                        Ty::Text
+                    } else {
+                        Ty::Str
+                    },
                     range,
                 },
                 None => Self::error_expr(range),
@@ -450,9 +468,18 @@ impl Cx<'_> {
         }
     }
 
-    fn binary(&mut self, op: BinOp, lhs: ast::Expr<'_>, rhs: ast::Expr<'_>, op_range: TextRange, range: TextRange) -> Expr {
+    fn binary(
+        &mut self,
+        op: BinOp,
+        lhs: ast::Expr<'_>,
+        rhs: ast::Expr<'_>,
+        op_range: TextRange,
+        range: TextRange,
+    ) -> Expr {
         let (operand, result) = match op {
-            BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Rem => (Some(Ty::Int), Ty::Int),
+            BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Rem => {
+                (Some(Ty::Int), Ty::Int)
+            }
             BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => (Some(Ty::Int), Ty::Bool),
             BinOp::And | BinOp::Or => (Some(Ty::Bool), Ty::Bool),
             BinOp::Eq | BinOp::Ne => (None, Ty::Bool),
@@ -467,7 +494,12 @@ impl Cx<'_> {
                             Diagnostic::error(
                                 "P0311",
                                 side.range,
-                                format!("`{}` works on {}s, but this is {}", op.symbol(), want, side.ty.a()),
+                                format!(
+                                    "`{}` works on {}s, but this is {}",
+                                    op.symbol(),
+                                    want,
+                                    side.ty.a()
+                                ),
                             )
                             .label(op_range, "the operator"),
                         );
@@ -502,11 +534,20 @@ impl Cx<'_> {
         }
     }
 
-    fn call(&mut self, callee: Option<ast::Expr<'_>>, args: &[ast::Arg<'_>], range: TextRange) -> Expr {
+    fn call(
+        &mut self,
+        callee: Option<ast::Expr<'_>>,
+        args: &[ast::Arg<'_>],
+        range: TextRange,
+    ) -> Expr {
         let Some(callee) = callee else {
             return Self::error_expr(range);
         };
-        let AK::Field { base: Some(base), name: Some(name) } = callee.kind() else {
+        let AK::Field {
+            base: Some(base),
+            name: Some(name),
+        } = callee.kind()
+        else {
             self.diags.push(Diagnostic::error(
                 "P0904",
                 callee.range(),
@@ -546,9 +587,11 @@ impl Cx<'_> {
                 format!("{} has no function `{}`", receiver.ty.a(), name.text),
             );
             if let Some(c) = closest(&name.text, known.iter().copied()) {
-                d = d
-                    .help(format!("did you mean `{c}`?"))
-                    .fix(format!("change it to `{c}`"), name.range, c.to_string());
+                d = d.help(format!("did you mean `{c}`?")).fix(
+                    format!("change it to `{c}`"),
+                    name.range,
+                    c.to_string(),
+                );
             }
             self.diags.push(d);
             return Self::error_expr(range);
@@ -557,13 +600,11 @@ impl Cx<'_> {
         for (i, p) in method.params.iter().enumerate() {
             let want = Ty::from_surface(p.ty);
             let Some(arg) = args.get(i) else {
-                self.diags.push(
-                    Diagnostic::error(
-                        "P0313",
-                        TextRange::empty(range.end.saturating_sub(1)),
-                        format!("`{}` needs its `{}`", method.name, p.name),
-                    ),
-                );
+                self.diags.push(Diagnostic::error(
+                    "P0313",
+                    TextRange::empty(range.end.saturating_sub(1)),
+                    format!("`{}` needs its `{}`", method.name, p.name),
+                ));
                 checked.push(Self::error_expr(range));
                 continue;
             };
@@ -581,7 +622,10 @@ impl Cx<'_> {
                 (_, Some(l)) if i > 0 && l.text != p.name => self.diags.push(Diagnostic::error(
                     "P0316",
                     l.range,
-                    format!("`{}` has no `{}:`; this argument is `{}:`", method.name, l.text, p.name),
+                    format!(
+                        "`{}` has no `{}:`; this argument is `{}:`",
+                        method.name, l.text, p.name
+                    ),
                 )),
                 _ => {}
             }
@@ -608,7 +652,11 @@ impl Cx<'_> {
             self.diags.push(Diagnostic::error(
                 "P0318",
                 extra.range(),
-                format!("`{}` takes {} argument(s)", method.name, method.params.len()),
+                format!(
+                    "`{}` takes {} argument(s)",
+                    method.name,
+                    method.params.len()
+                ),
             ));
         }
         Expr {
@@ -627,7 +675,11 @@ impl Cx<'_> {
 fn statement_range(node: &patina_syntax::SyntaxNode) -> TextRange {
     let mut first = None;
     let mut last = None;
-    fn walk(n: &patina_syntax::SyntaxNode, first: &mut Option<TextRange>, last: &mut Option<TextRange>) {
+    fn walk(
+        n: &patina_syntax::SyntaxNode,
+        first: &mut Option<TextRange>,
+        last: &mut Option<TextRange>,
+    ) {
         for c in &n.children {
             match c {
                 patina_syntax::SyntaxElement::Node(x) => walk(x, first, last),

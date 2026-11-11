@@ -71,7 +71,12 @@ impl Diagnostic {
         self
     }
 
-    pub fn fix(mut self, title: impl Into<String>, range: TextRange, insert: impl Into<String>) -> Self {
+    pub fn fix(
+        mut self,
+        title: impl Into<String>,
+        range: TextRange,
+        insert: impl Into<String>,
+    ) -> Self {
         self.fixes.push(Fix {
             title: title.into(),
             edits: vec![Edit {

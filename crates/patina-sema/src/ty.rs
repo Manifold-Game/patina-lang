@@ -76,7 +76,10 @@ impl Ty {
     /// Whether a value of type `self` may stand where `want` is expected. A `Player` is
     /// an `Entity` (its body), and anything goes with an earlier error.
     pub fn fits(self, want: Ty) -> bool {
-        self == want || self.is_error() || want.is_error() || (self == Ty::Player && want == Ty::Entity)
+        self == want
+            || self.is_error()
+            || want.is_error()
+            || (self == Ty::Player && want == Ty::Entity)
     }
 }
 

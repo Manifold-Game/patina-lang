@@ -36,13 +36,21 @@ fn val(t: &WasmType) -> Result<ValTy, String> {
     Ok(match t {
         WasmType::I32 | WasmType::Pointer | WasmType::Length => ValTy::I32,
         WasmType::I64 | WasmType::PointerOrI64 => ValTy::I64,
-        other => return Err(format!("{other:?} values are not supported by this compiler yet")),
+        other => {
+            return Err(format!(
+                "{other:?} values are not supported by this compiler yet"
+            ));
+        }
     })
 }
 
 /// The interface `id` (`manifold:entity/entity@0.2.0`) and its function `func`
 /// (`take-events`, or `[method]resource-bundle-handle.read-entity-component`).
-pub fn function<'r>(resolve: &'r Resolve, interface: &str, func: &str) -> Result<&'r Function, String> {
+pub fn function<'r>(
+    resolve: &'r Resolve,
+    interface: &str,
+    func: &str,
+) -> Result<&'r Function, String> {
     let (iid, _) = resolve
         .interfaces
         .iter()

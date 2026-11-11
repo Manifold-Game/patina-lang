@@ -63,9 +63,14 @@ impl FnBuilder {
 
     pub fn bin64(&mut self, op: BinOp, a: Operand, b: Operand) -> Local {
         let ty = match op {
-            BinOp::Eq | BinOp::Ne | BinOp::LtS | BinOp::LeS | BinOp::GtS | BinOp::GeS | BinOp::LtU | BinOp::GeU => {
-                ValTy::I32
-            }
+            BinOp::Eq
+            | BinOp::Ne
+            | BinOp::LtS
+            | BinOp::LeS
+            | BinOp::GtS
+            | BinOp::GeS
+            | BinOp::LtU
+            | BinOp::GeU => ValTy::I32,
             _ => ValTy::I64,
         };
         self.set(ty, Expr::Bin(op, ValTy::I64, a, b))
@@ -115,7 +120,12 @@ impl FnBuilder {
         self.if_else(cond, then, |_| {});
     }
 
-    pub fn if_else(&mut self, cond: Operand, then: impl FnOnce(&mut Self), otherwise: impl FnOnce(&mut Self)) {
+    pub fn if_else(
+        &mut self,
+        cond: Operand,
+        then: impl FnOnce(&mut Self),
+        otherwise: impl FnOnce(&mut Self),
+    ) {
         self.out.push(Vec::new());
         then(self);
         let t = self.out.pop().expect("then");

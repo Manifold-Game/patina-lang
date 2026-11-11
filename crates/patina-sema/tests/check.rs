@@ -43,7 +43,9 @@ fn check(src: &str) -> (Vec<(u32, &'static str, String)>, Vec<Diagnostic>) {
     for (comp_sig, comp) in items.components.iter().zip(sf.components()) {
         let members: Vec<_> = comp.members().collect();
         for h in &comp_sig.handlers {
-            let ast::Member::Handler(syntax) = members[h.member_index] else { panic!() };
+            let ast::Member::Handler(syntax) = members[h.member_index] else {
+                panic!()
+            };
             let checked = check_handler(comp_sig, h, syntax, &p);
             all.extend(checked.diagnostics);
         }

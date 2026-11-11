@@ -271,7 +271,12 @@ impl Emit<'_> {
                     self.op(w, o);
                     w.instruction(&I::GlobalSet(g.0));
                 }
-                Inst::Store { ty, addr, offset, value } => {
+                Inst::Store {
+                    ty,
+                    addr,
+                    offset,
+                    value,
+                } => {
                     self.op(w, addr);
                     self.op(w, value);
                     w.instruction(&match ty {
@@ -289,7 +294,11 @@ impl Emit<'_> {
                         dst_mem: 0,
                     });
                 }
-                Inst::Call { callee, args, results } => {
+                Inst::Call {
+                    callee,
+                    args,
+                    results,
+                } => {
                     for a in args {
                         self.op(w, a);
                     }
@@ -312,7 +321,11 @@ impl Emit<'_> {
                     self.list(w, b)?;
                     w.instruction(&I::End);
                 }
-                Inst::If { cond, then, otherwise } => {
+                Inst::If {
+                    cond,
+                    then,
+                    otherwise,
+                } => {
                     self.op(w, cond);
                     w.instruction(&I::If(BlockType::Empty));
                     self.list(w, then)?;
@@ -348,7 +361,9 @@ impl Emit<'_> {
                     }
                 }
                 Inst::HostCall { .. } | Inst::Fault { .. } => {
-                    return Err(format!("a host instruction reached the wasm backend: {i:?}"));
+                    return Err(format!(
+                        "a host instruction reached the wasm backend: {i:?}"
+                    ));
                 }
             }
         }

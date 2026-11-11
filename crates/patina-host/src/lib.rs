@@ -114,9 +114,8 @@ impl HostBundle {
     /// Read a bundle from a WIT directory holding `host.json`, `contract.json`, `ORDER`
     /// and the packages, and a signature list.
     pub fn read_dir(wit_dir: &Path, signatures: &Path) -> Result<Self, String> {
-        let read = |p: &Path| {
-            std::fs::read_to_string(p).map_err(|e| format!("{}: {e}", p.display()))
-        };
+        let read =
+            |p: &Path| std::fs::read_to_string(p).map_err(|e| format!("{}: {e}", p.display()));
         let order = read(&wit_dir.join("ORDER"))?;
         let mut wit = WitSources::default();
         for dir in order
@@ -134,7 +133,10 @@ impl HostBundle {
                 .collect();
             entries.sort();
             for path in entries {
-                files.push((format!("{dir}/{}", path.file_name().unwrap().to_string_lossy()), read(&path)?));
+                files.push((
+                    format!("{dir}/{}", path.file_name().unwrap().to_string_lossy()),
+                    read(&path)?,
+                ));
             }
             wit.packages.push((dir.to_string(), files));
         }

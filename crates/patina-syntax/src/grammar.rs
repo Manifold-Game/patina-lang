@@ -226,7 +226,11 @@ impl Parser {
             if depth == 0 && (kind == K::Newline || text == "}") {
                 break;
             }
-            if depth == 0 && kind == K::Ident && ANCHORS.contains(&text.as_str()) && self.at_line_start() {
+            if depth == 0
+                && kind == K::Ident
+                && ANCHORS.contains(&text.as_str())
+                && self.at_line_start()
+            {
                 break;
             }
             if kind == K::Punct {
@@ -240,7 +244,10 @@ impl Parser {
         }
         // Always make progress: a token recovery stops at straight away (an anchor
         // word where it can't start anything) is taken into the error node.
-        if must_progress && self.pos == before && !(self.at_newline() || self.at("}") || self.at_eof()) {
+        if must_progress
+            && self.pos == before
+            && !(self.at_newline() || self.at("}") || self.at_eof())
+        {
             self.bump();
         }
         self.finish();
@@ -268,7 +275,10 @@ impl Parser {
             self.bump();
         } else if !(self.at("}") || self.at_eof()) {
             let found = self.found();
-            self.recover_with(format!("expected the end of the line, found {found}"), false);
+            self.recover_with(
+                format!("expected the end of the line, found {found}"),
+                false,
+            );
         }
     }
 
@@ -297,7 +307,9 @@ impl Parser {
                 self.component();
             } else {
                 let found = self.found();
-                self.recover(format!("expected an item such as `component`, found {found}"));
+                self.recover(format!(
+                    "expected an item such as `component`, found {found}"
+                ));
                 if self.at("}") {
                     self.start(K::Error);
                     self.bump();
@@ -512,7 +524,11 @@ impl Parser {
             if depth == 0 && (kind == K::Newline || text == "}") {
                 break;
             }
-            if depth == 0 && kind == K::Ident && ANCHORS.contains(&text.as_str()) && self.at_line_start() {
+            if depth == 0
+                && kind == K::Ident
+                && ANCHORS.contains(&text.as_str())
+                && self.at_line_start()
+            {
                 break;
             }
             if kind == K::Punct {
@@ -526,7 +542,10 @@ impl Parser {
         }
         // Always make progress: a token recovery stops at straight away (an anchor
         // word where it can't start anything) is taken into the error node.
-        if must_progress && self.pos == before && !(self.at_newline() || self.at("}") || self.at_eof()) {
+        if must_progress
+            && self.pos == before
+            && !(self.at_newline() || self.at("}") || self.at_eof())
+        {
             self.bump();
         }
         self.finish();
@@ -748,7 +767,13 @@ mod tests {
             .expect("a handler");
         assert!(handler.node(K::ParamList).is_some());
         let kinds: Vec<K> = p.tree.descendants().iter().map(|n| n.kind).collect();
-        for k in [K::AssignStmt, K::LetStmt, K::IfStmt, K::CallExpr, K::BinaryExpr] {
+        for k in [
+            K::AssignStmt,
+            K::LetStmt,
+            K::IfStmt,
+            K::CallExpr,
+            K::BinaryExpr,
+        ] {
             assert!(kinds.contains(&k), "{k:?} missing:\n{:?}", p.tree);
         }
     }
@@ -775,7 +800,11 @@ mod tests {
         assert!(!p.errors.is_empty());
         // the handler and its `let` survived the broken line before them.
         let kinds: Vec<K> = p.tree.descendants().iter().map(|n| n.kind).collect();
-        assert!(kinds.contains(&K::Handler) && kinds.contains(&K::LetStmt), "{:?}", p.tree);
+        assert!(
+            kinds.contains(&K::Handler) && kinds.contains(&K::LetStmt),
+            "{:?}",
+            p.tree
+        );
     }
 
     #[test]

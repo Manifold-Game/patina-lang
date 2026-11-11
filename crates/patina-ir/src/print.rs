@@ -12,7 +12,13 @@ pub fn function(f: &Function) -> String {
         .enumerate()
         .map(|(i, t)| format!("%{i}: {t:?}"))
         .collect();
-    let _ = writeln!(out, "fn {}({}) -> {:?} {{", f.name, params.join(", "), f.results);
+    let _ = writeln!(
+        out,
+        "fn {}({}) -> {:?} {{",
+        f.name,
+        params.join(", "),
+        f.results
+    );
     list(&mut out, &f.body, 1);
     out.push_str("}\n");
     out
@@ -53,13 +59,27 @@ fn list(out: &mut String, body: &[Inst], depth: usize) {
             Inst::SetGlobal(g, o) => {
                 let _ = writeln!(out, "{pad}$g{} = {}", g.0, op(o));
             }
-            Inst::Store { ty, addr, offset, value } => {
-                let _ = writeln!(out, "{pad}store.{ty:?} {}+{offset}, {}", op(addr), op(value));
+            Inst::Store {
+                ty,
+                addr,
+                offset,
+                value,
+            } => {
+                let _ = writeln!(
+                    out,
+                    "{pad}store.{ty:?} {}+{offset}, {}",
+                    op(addr),
+                    op(value)
+                );
             }
             Inst::Copy { dst, src, len } => {
                 let _ = writeln!(out, "{pad}copy {} <- {} ({})", op(dst), op(src), op(len));
             }
-            Inst::Call { callee, args, results } => {
+            Inst::Call {
+                callee,
+                args,
+                results,
+            } => {
                 let name = match callee {
                     Callee::Func(n) => n.clone(),
                     Callee::Import { module, name } => format!("{module}#{name}"),
@@ -77,7 +97,11 @@ fn list(out: &mut String, body: &[Inst], depth: usize) {
                 list(out, b, depth + 1);
                 let _ = writeln!(out, "{pad}}}");
             }
-            Inst::If { cond, then, otherwise } => {
+            Inst::If {
+                cond,
+                then,
+                otherwise,
+            } => {
                 let _ = writeln!(out, "{pad}if {} {{", op(cond));
                 list(out, then, depth + 1);
                 if !otherwise.is_empty() {
@@ -101,11 +125,25 @@ fn list(out: &mut String, body: &[Inst], depth: usize) {
             Inst::Pos(p) => {
                 let _ = writeln!(out, "{pad}# line {}:{}", p.line, p.col);
             }
-            Inst::HostCall { binding, args, results } => {
+            Inst::HostCall {
+                binding,
+                args,
+                results,
+            } => {
                 let rs: Vec<String> = results.iter().map(|r| format!("%{}", r.0)).collect();
-                let _ = writeln!(out, "{pad}[{}] = host#{}({})", rs.join(", "), binding.0, ops(args));
+                let _ = writeln!(
+                    out,
+                    "{pad}[{}] = host#{}({})",
+                    rs.join(", "),
+                    binding.0,
+                    ops(args)
+                );
             }
-            Inst::Fault { site, reason, subject } => {
+            Inst::Fault {
+                site,
+                reason,
+                subject,
+            } => {
                 let _ = writeln!(
                     out,
                     "{pad}fault site{site} {reason:?} about {}",

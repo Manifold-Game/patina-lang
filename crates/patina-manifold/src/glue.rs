@@ -7,7 +7,10 @@ use patina_host::schema::{Payload, Prim, Ty as STy};
 use patina_host::{HostBundle, Value};
 use patina_ir::build::{FnBuilder, i32c, i64c, l};
 use patina_ir::frame::FrameLayout;
-use patina_ir::{BinOp, Callee, Export, Expr, Function, Inst, Local, MemTy, Module, Operand, UnOp, ValTy, runtime};
+use patina_ir::{
+    BinOp, Callee, Export, Expr, Function, Inst, Local, MemTy, Module, Operand, UnOp, ValTy,
+    runtime,
+};
 use patina_sema::{ComponentSig, Const, HandlerSig, Ty};
 use patina_wasm::abi::{self, CoreSig, Types};
 use wit_parser::Resolve;
@@ -49,7 +52,12 @@ fn zero(t: ValTy) -> Operand {
 }
 
 impl<'a> Glue<'a> {
-    pub fn new(bundle: &'a HostBundle, resolve: &'a Resolve, resolved: &'a Resolved, mod_id: &'a str) -> Self {
+    pub fn new(
+        bundle: &'a HostBundle,
+        resolve: &'a Resolve,
+        resolved: &'a Resolved,
+        mod_id: &'a str,
+    ) -> Self {
         Glue {
             bundle,
             types: Types::new(resolve),
@@ -93,14 +101,21 @@ impl<'a> Glue<'a> {
                 _ => ValTy::I32,
             };
             if have != *want {
-                return Err(format!("{}#{}: a {have:?} where the host takes {want:?}", sig.module, sig.name));
+                return Err(format!(
+                    "{}#{}: a {have:?} where the host takes {want:?}",
+                    sig.module, sig.name
+                ));
             }
         }
         Ok(())
     }
 
     fn alloc(b: &mut FnBuilder, size: u32, align: i32) -> Local {
-        b.call_fn(runtime::ALLOC, vec![i32c(size as i32), i32c(align)], &[ValTy::I32])[0]
+        b.call_fn(
+            runtime::ALLOC,
+            vec![i32c(size as i32), i32c(align)],
+            &[ValTy::I32],
+        )[0]
     }
 
     // ---- bindings and faults -----------------------------------------------------------
@@ -160,7 +175,11 @@ impl<'a> Glue<'a> {
         // to: player(id), text, style: none, lifetime: none, the return area.
         let mut args = vec![i32c(player_case as i32), l(hi), l(lo), l(buf), l(n)];
         let rest = sig.params.len().saturating_sub(args.len() + 1);
-        args.extend(sig.params[args.len()..args.len() + rest].iter().map(|t| zero(*t)));
+        args.extend(
+            sig.params[args.len()..args.len() + rest]
+                .iter()
+                .map(|t| zero(*t)),
+        );
         args.push(l(rp));
         self.checked(&sig, &args, &b)?;
         b.emit(Inst::Call {
@@ -179,11 +198,24 @@ impl<'a> Glue<'a> {
         let (callee, sig) = self.import(m, &iface, "failing")?;
         let at = self.types.param_of(&iface, "failing", "at")?;
         let mapped = self.types.case(&at, "mapped")?;
-        let mut b = FnBuilder::new(FAULT, vec![ValTy::I32, ValTy::I32, ValTy::I32, ValTy::I64], vec![]);
+        let mut b = FnBuilder::new(
+            FAULT,
+            vec![ValTy::I32, ValTy::I32, ValTy::I32, ValTy::I64],
+            vec![],
+        );
         // reason; at: mapped(site); subject: some(id).
-        let mut args = vec![l(b.param(0)), l(b.param(1)), i32c(mapped as i32), l(b.param(2))];
+        let mut args = vec![
+            l(b.param(0)),
+            l(b.param(1)),
+            i32c(mapped as i32),
+            l(b.param(2)),
+        ];
         let fill = sig.params.len().saturating_sub(args.len() + 2);
-        args.extend(sig.params[args.len()..args.len() + fill].iter().map(|t| zero(*t)));
+        args.extend(
+            sig.params[args.len()..args.len() + fill]
+                .iter()
+                .map(|t| zero(*t)),
+        );
         args.push(i32c(1));
         args.push(l(b.param(3)));
         self.checked(&sig, &args, &b)?;
@@ -285,13 +317,25 @@ impl<'a> Glue<'a> {
 
     /// `patina.sys.entity(bundle)`: subscribe once, take this tick's entity events and
     /// hand each `use` to the components that handle it.
-    pub fn entity_system(&self, m: &mut Module, handlers: &[UseHandler<'_>]) -> Result<Function, String> {
+    pub fn entity_system(
+        &self,
+        m: &mut Module,
+        handlers: &[UseHandler<'_>],
+    ) -> Result<Function, String> {
         let v = &self.resolved.version;
         let entity = format!("manifold:entity/entity@{v}");
         let bundle_if = format!("manifold:ecs/resource-bundle@{v}");
         let journal = format!("manifold:core/journal@{v}");
-        let (read_res, read_res_sig) = self.import(m, &bundle_if, "[method]resource-bundle-handle.read-resource")?;
-        let (write_res, write_res_sig) = self.import(m, &bundle_if, "[method]resource-bundle-handle.write-resource")?;
+        let (read_res, read_res_sig) = self.import(
+            m,
+            &bundle_if,
+            "[method]resource-bundle-handle.read-resource",
+        )?;
+        let (write_res, write_res_sig) = self.import(
+            m,
+            &bundle_if,
+            "[method]resource-bundle-handle.write-resource",
+        )?;
         let (subscribe, subscribe_sig) = self.import(m, &entity, "subscribe-mask")?;
         let (take, take_sig) = self.import(m, &entity, "take-events")?;
         let (begin, _) = self.import(m, &journal, "begin")?;
@@ -338,7 +382,11 @@ impl<'a> Glue<'a> {
             let rs = Self::alloc(b, self.types.size(&sub_ret).max(4), 8);
             let mut args = vec![i64c(mask), i32c(all as i32)];
             let payload = subscribe_sig.params.len().saturating_sub(args.len() + 2);
-            args.extend(subscribe_sig.params[2..2 + payload].iter().map(|t| zero(*t)));
+            args.extend(
+                subscribe_sig.params[2..2 + payload]
+                    .iter()
+                    .map(|t| zero(*t)),
+            );
             args.push(i32c(EVENTS_PER_TICK));
             args.push(l(rs));
             sub_call = self.checked(&subscribe_sig, &args, b);
@@ -364,7 +412,11 @@ impl<'a> Glue<'a> {
             });
         });
         sub_call?;
-        self.checked(&write_res_sig, &[l(handle), i64c(tid), i32c(0), i32c(0)], &b)?;
+        self.checked(
+            &write_res_sig,
+            &[l(handle), i64c(tid), i32c(0), i32c(0)],
+            &b,
+        )?;
         b.call(commit, vec![], &[ValTy::I32]);
 
         // This tick's events.
@@ -403,16 +455,22 @@ impl<'a> Glue<'a> {
                 }
                 let at = b.set(ValTy::I32, Expr::Op(l(p)));
                 let d = read_varint32(b, p);
-                let is = b.bin32(BinOp::Eq, l(d), i32c(self.resolved.interacted_variant as i32));
+                let is = b.bin32(
+                    BinOp::Eq,
+                    l(d),
+                    i32c(self.resolved.interacted_variant as i32),
+                );
                 b.if_else(
                     l(is),
                     |b| {
-                        if let Err(e) = self.interacted(b, &fields, p, handle, handlers, &mut skips) {
+                        if let Err(e) = self.interacted(b, &fields, p, handle, handlers, &mut skips)
+                        {
                             failure = Err(e);
                         }
                     },
                     |b| {
-                        let r = b.call_fn(&codec::skip_name("EntityEvent"), vec![l(at)], &[ValTy::I32]);
+                        let r =
+                            b.call_fn(&codec::skip_name("EntityEvent"), vec![l(at)], &[ValTy::I32]);
                         b.assign(p, Expr::Op(l(r[0])));
                     },
                 );
@@ -495,15 +553,24 @@ impl<'a> Glue<'a> {
         let bundle_if = format!("manifold:ecs/resource-bundle@{v}");
         let journal = format!("manifold:core/journal@{v}");
         let diag = format!("manifold:core/diagnostics@{v}");
-        let (read_c, read_sig) = self.import(m, &bundle_if, "[method]resource-bundle-handle.read-entity-component")?;
-        let (write_c, write_sig) = self.import(m, &bundle_if, "[method]resource-bundle-handle.write-entity-component")?;
+        let (read_c, read_sig) = self.import(
+            m,
+            &bundle_if,
+            "[method]resource-bundle-handle.read-entity-component",
+        )?;
+        let (write_c, write_sig) = self.import(
+            m,
+            &bundle_if,
+            "[method]resource-bundle-handle.write-entity-component",
+        )?;
         let (begin, _) = self.import(m, &journal, "begin")?;
         let (commit, _) = self.import(m, &journal, "commit")?;
         let (enter, _) = self.import(m, &diag, "enter")?;
         let (leave, _) = self.import(m, &diag, "leave")?;
-        let opt = self
-            .types
-            .result_of(&bundle_if, "[method]resource-bundle-handle.read-entity-component")?;
+        let opt = self.types.result_of(
+            &bundle_if,
+            "[method]resource-bundle-handle.read-entity-component",
+        )?;
         let (opt_po, _) = self.types.option_payload(&opt)?;
         let opt_size = self.types.size(&opt).max(4);
 
@@ -519,7 +586,12 @@ impl<'a> Glue<'a> {
         let mut reads = Vec::new();
         for part in &h.parts {
             let r = Self::alloc(&mut b, opt_size, 8);
-            let args = vec![l(handle), l(target), i64c(type_id(&part.key(self.mod_id)) as i64), l(r)];
+            let args = vec![
+                l(handle),
+                l(target),
+                i64c(type_id(&part.key(self.mod_id)) as i64),
+                l(r),
+            ];
             self.checked(&read_sig, &args, &b)?;
             b.emit(Inst::Call {
                 callee: read_c.clone(),
@@ -537,7 +609,11 @@ impl<'a> Glue<'a> {
         if let Some(param) = h.handler.params.first() {
             match param.ty {
                 Ty::Player => {
-                    let r = b.call_fn(FIND_PLAYER, vec![l(user)], &[ValTy::I32, ValTy::I64, ValTy::I64, ValTy::I64]);
+                    let r = b.call_fn(
+                        FIND_PLAYER,
+                        vec![l(user)],
+                        &[ValTy::I32, ValTy::I64, ValTy::I64, ValTy::I64],
+                    );
                     let not = b.un(UnOp::Eqz, ValTy::I32, l(r[0]));
                     // `by: Player`: the handler runs only for players [D21].
                     b.if_(l(not), |b| b.ret(vec![]));
@@ -576,7 +652,11 @@ impl<'a> Glue<'a> {
             let ptr = b.load(MemTy::I32, l(*r), opt_po);
             let len = b.load(MemTy::I32, l(*r), opt_po + 4);
             b.if_(l(has), |b| {
-                b.call_fn(&decode_name(self.mod_id, part), vec![l(ptr), l(len), l(frame)], &[]);
+                b.call_fn(
+                    &decode_name(self.mod_id, part),
+                    vec![l(ptr), l(len), l(frame)],
+                    &[],
+                );
             });
             olds.push(Some((has, ptr, len)));
         }
@@ -585,8 +665,16 @@ impl<'a> Glue<'a> {
         b.call_fn(&h.handler.qualified, call_args, &[]);
         for (part, old) in h.parts.iter().zip(&olds) {
             let Some((has, ptr, len)) = old else { continue };
-            let enc = b.call_fn(&encode_name(self.mod_id, part), vec![l(frame)], &[ValTy::I32, ValTy::I32]);
-            let same = b.call_fn(runtime::STR_EQ, vec![l(*ptr), l(*len), l(enc[0]), l(enc[1])], &[ValTy::I32]);
+            let enc = b.call_fn(
+                &encode_name(self.mod_id, part),
+                vec![l(frame)],
+                &[ValTy::I32, ValTy::I32],
+            );
+            let same = b.call_fn(
+                runtime::STR_EQ,
+                vec![l(*ptr), l(*len), l(enc[0]), l(enc[1])],
+                &[ValTy::I32],
+            );
             let unchanged = b.bin32(BinOp::And, l(*has), l(same[0]));
             let changed = b.un(UnOp::Eqz, ValTy::I32, l(unchanged));
             let args = vec![
@@ -619,7 +707,12 @@ impl<'a> Glue<'a> {
 
     /// The engine's entry points: `declarations`, `start`, `run-system`, and a
     /// post-return for each that drops the call's heap.
-    pub fn exports(&self, m: &mut Module, declarations: Vec<u8>, systems: &[&str]) -> Result<(), String> {
+    pub fn exports(
+        &self,
+        m: &mut Module,
+        declarations: Vec<u8>,
+        systems: &[&str],
+    ) -> Result<(), String> {
         let v = &self.resolved.version;
         let lifecycle = format!("manifold:core/plugin-lifecycle@{v}");
         let systems_if = format!("manifold:ecs/plugin-systems@{v}");
@@ -627,7 +720,11 @@ impl<'a> Glue<'a> {
         let decl = m.data(declarations);
 
         let sig = abi::export_sig(self.types.resolve, &lifecycle, "declarations")?;
-        let mut b = FnBuilder::new("patina.export.declarations", sig.params.clone(), sig.results.clone());
+        let mut b = FnBuilder::new(
+            "patina.export.declarations",
+            sig.params.clone(),
+            sig.results.clone(),
+        );
         let rp = Self::alloc(&mut b, 8, 4);
         b.store(MemTy::I32, l(rp), 0, Operand::Data(decl));
         b.store(MemTy::I32, l(rp), 4, i32c(decl_len));
@@ -636,7 +733,11 @@ impl<'a> Glue<'a> {
 
         let sig = abi::export_sig(self.types.resolve, &lifecycle, "start")?;
         let ret = self.types.result_of(&lifecycle, "start")?;
-        let mut b = FnBuilder::new("patina.export.start", sig.params.clone(), sig.results.clone());
+        let mut b = FnBuilder::new(
+            "patina.export.start",
+            sig.params.clone(),
+            sig.results.clone(),
+        );
         let rp = Self::alloc(&mut b, self.types.size(&ret).max(4), 8);
         b.store(MemTy::U8, l(rp), 0, i32c(0));
         b.ret(vec![l(rp)]);
@@ -644,7 +745,11 @@ impl<'a> Glue<'a> {
 
         let sig = abi::export_sig(self.types.resolve, &systems_if, "run-system")?;
         let ret = self.types.result_of(&systems_if, "run-system")?;
-        let mut b = FnBuilder::new("patina.export.run_system", sig.params.clone(), sig.results.clone());
+        let mut b = FnBuilder::new(
+            "patina.export.run_system",
+            sig.params.clone(),
+            sig.results.clone(),
+        );
         let (id, handle) = (b.param(0), b.param(1));
         for (k, name) in systems.iter().enumerate() {
             let is = b.bin32(BinOp::Eq, l(id), i32c(k as i32));
@@ -716,11 +821,19 @@ pub fn encode_name(mod_id: &str, part: &Part) -> String {
 }
 
 /// Host instructions to calls: bindings to their glue, faults to `failing` then a trap.
-fn rewrite(body: Vec<Inst>, m: &mut Module, needed: &mut (bool, bool)) -> Result<Vec<Inst>, String> {
+fn rewrite(
+    body: Vec<Inst>,
+    m: &mut Module,
+    needed: &mut (bool, bool),
+) -> Result<Vec<Inst>, String> {
     let mut out = Vec::with_capacity(body.len());
     for i in body {
         match i {
-            Inst::HostCall { binding, args, results } => {
+            Inst::HostCall {
+                binding,
+                args,
+                results,
+            } => {
                 if binding == bindings::PLAYER_TELL {
                     needed.0 = true;
                     out.push(Inst::Call {
@@ -732,20 +845,33 @@ fn rewrite(body: Vec<Inst>, m: &mut Module, needed: &mut (bool, bool)) -> Result
                     return Err(format!("binding {} has no lowering", binding.0));
                 }
             }
-            Inst::Fault { site, reason, subject } => {
+            Inst::Fault {
+                site,
+                reason,
+                subject,
+            } => {
                 needed.1 = true;
                 let len = reason.len() as i32;
                 let d = m.data(reason.into_bytes());
                 out.push(Inst::Call {
                     callee: Callee::Func(FAULT.into()),
-                    args: vec![Operand::Data(d), i32c(len), i32c(site as i32), subject.unwrap_or(i64c(0))],
+                    args: vec![
+                        Operand::Data(d),
+                        i32c(len),
+                        i32c(site as i32),
+                        subject.unwrap_or(i64c(0)),
+                    ],
                     results: vec![],
                 });
                 out.push(Inst::Trap);
             }
             Inst::Block(b) => out.push(Inst::Block(rewrite(b, m, needed)?)),
             Inst::Loop(b) => out.push(Inst::Loop(rewrite(b, m, needed)?)),
-            Inst::If { cond, then, otherwise } => out.push(Inst::If {
+            Inst::If {
+                cond,
+                then,
+                otherwise,
+            } => out.push(Inst::If {
                 cond,
                 then: rewrite(then, m, needed)?,
                 otherwise: rewrite(otherwise, m, needed)?,

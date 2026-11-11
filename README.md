@@ -6,9 +6,13 @@ a running game the moment you save. It is built for
 [Manifold](https://github.com/Manifold-Game/manifold) and designed so other engines
 could host it.
 
-> **Status: design.** No compiler exists yet; a draft parser (`crates/patina-syntax`) checks
-> the grammar against the design, and `cargo run -p patina-corpus` writes the
-> [gap report](docs/gap-report.md). [The host API page](docs/host-api.md) says how much of
+> **Status: first slice running.** The compiler goes end to end for a click counter:
+> source to a component that Manifold loads, reloads live on save with its state kept,
+> keeps the old code on a compile error, and reports a runtime fault at its source line
+> ([architecture](docs/compiler-architecture.md), [slice report](docs/slice-1-report.md),
+> [conformance ladder](docs/ladder.md)). Most of the language is still ahead. The draft
+> recogniser (`crates/patina-syntax`) checks the full grammar against the design, and
+> `cargo run -p patina-corpus` writes the [gap report](docs/gap-report.md). [The host API page](docs/host-api.md) says how much of
 > the design Manifold's host description covers, and how Patina compiles onto it. The language was designed one example
 > script at a time: [decisions](docs/decisions.md) records what is settled,
 > [the grammar](docs/grammar.md) is a first draft of the syntax, the
@@ -40,13 +44,19 @@ This repository will hold the language itself:
 
 | Piece | Purpose |
 |---|---|
-| `patina-syntax` | Parser and formatter for `.pta` files |
-| `patina-check` | Type checking, errors and quick fixes |
-| `patina-wasm` | Code generation to WebAssembly |
-| `patina-lsp` | Language server: hovers, inlays and diagnostics for the studio and editors |
+| `patina-syntax` | Lossless syntax trees and the parser for `.pta` files; later the formatter |
+| `patina-host` | The host bundle a host gives the compiler, as typed tables |
+| `patina-sema` | Names, type checking, errors and quick fixes |
+| `patina-ir` | PIR, the mid-level IR, and the runtime library |
+| `patina-wasm` | Code generation to WebAssembly and components, and the debug section |
+| `patina-manifold` | Manifold's backend: bindings, parts, declarations, glue, the package |
+| `patina-db` | The incremental database the build and the language server share |
+| `patina` | The command: `build`, `check`, `watch` |
+| `patina-lsp` | Language server: hovers, inlays and diagnostics for the studio and editors (later) |
 | `std/` | The standard library, mostly written in Patina |
 | `docs/` | The specification and design records |
-| `tests/` | Source files paired with their expected errors or output |
+| `tests/` | Source files paired with their expected errors or output; `tests/mods/` holds mods the tests build |
+| `e2e/` | End-to-end tests against a host engine, in their own workspace |
 | `examples/` | The design corpus: example scripts, deliberate mistakes with their expected errors, and decision fragments |
 | `design/`, `tools/` | The design sketchbook, and the script that exports it into `examples/` |
 

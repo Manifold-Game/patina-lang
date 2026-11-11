@@ -7,7 +7,9 @@
 //! interfaces) from the host bundle, never from constants here. When the language has
 //! its foreign-function form, these rows move into a host prelude written in Patina.
 
-use patina_host::{BindingId, EventParam, EventSig, HostBundle, MethodSig, ParamSig, Prelude, SurfaceTy};
+use patina_host::{
+    BindingId, EventParam, EventSig, HostBundle, MethodSig, ParamSig, Prelude, SurfaceTy,
+};
 
 /// `on use(by)`: an entity was used [C1]: a press of its use volume, or a completed
 /// hold.
@@ -75,7 +77,10 @@ pub fn resolve(bundle: &HostBundle) -> Result<Resolved, String> {
     let version = d.contract_version.clone();
     let interacted = d.event("Entity", "interacted")?;
     if interacted.channel != "entity" {
-        return Err(format!("`interacted` arrives on the {} channel; this backend expects entity", interacted.channel));
+        return Err(format!(
+            "`interacted` arrives on the {} channel; this backend expects entity",
+            interacted.channel
+        ));
     }
     let variant_name = interacted
         .payload
@@ -90,7 +95,10 @@ pub fn resolve(bundle: &HostBundle) -> Result<Resolved, String> {
     }
     let tell = d.member("Player", "tell")?;
     if tell.sides != "server" {
-        return Err(format!("`Player.tell` runs on {}; this backend expects the server", tell.sides));
+        return Err(format!(
+            "`Player.tell` runs on {}; this backend expects the server",
+            tell.sides
+        ));
     }
     let tell = split_function(&tell.function, &version)?;
     // The text payload: a key and named arguments (`LocalizedText`), whose first

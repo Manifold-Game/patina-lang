@@ -86,7 +86,9 @@ pub fn default_bytes(c: &ComponentSig, part: &Part) -> Vec<u8> {
     let mut out = Vec::new();
     for &i in &part.vars {
         match &c.vars[i].init {
-            Const::Int(n) => patina_host::value::write_varint(patina_host::value::zigzag(*n), &mut out),
+            Const::Int(n) => {
+                patina_host::value::write_varint(patina_host::value::zigzag(*n), &mut out)
+            }
             Const::Bool(b) => out.push(u8::from(*b)),
             Const::Str(s) => {
                 patina_host::value::write_varint(s.len() as u64, &mut out);
@@ -129,7 +131,9 @@ pub fn encode(bundle: &HostBundle, input: &DeclInput<'_>) -> Result<Vec<u8>, Str
         .payloads
         .get("mod-declarations")
         .ok_or("the host contract has no mod-declarations payload")?;
-    let version = def.envelope.ok_or("mod-declarations is not an envelope payload")?;
+    let version = def
+        .envelope
+        .ok_or("mod-declarations is not an envelope payload")?;
     let start_version = bundle
         .schemas
         .payloads
@@ -153,7 +157,10 @@ pub fn encode(bundle: &HostBundle, input: &DeclInput<'_>) -> Result<Vec<u8>, Str
                 .collect();
             let replication = match p.audience {
                 Audience::Server => Value::unit("ServerOnly"),
-                _ => Value::variant("Replicated", Value::record([("mode", Value::unit("OnChange"))])),
+                _ => Value::variant(
+                    "Replicated",
+                    Value::record([("mode", Value::unit("OnChange"))]),
+                ),
             };
             components.push(Value::record([
                 ("local_id", Value::str(p.local_id.clone())),
@@ -164,7 +171,10 @@ pub fn encode(bundle: &HostBundle, input: &DeclInput<'_>) -> Result<Vec<u8>, Str
                 (
                     "persist",
                     Value::some(Value::record([
-                        ("version", Value::Uint(u64::from((input.persist)(&p.local_id)))),
+                        (
+                            "version",
+                            Value::Uint(u64::from((input.persist)(&p.local_id))),
+                        ),
                         ("upgrade", Value::Bool(false)),
                     ])),
                 ),
@@ -223,7 +233,10 @@ pub fn encode(bundle: &HostBundle, input: &DeclInput<'_>) -> Result<Vec<u8>, Str
     };
     let value = Value::record([
         ("format_version", Value::Uint(u64::from(version))),
-        ("start_context_version", Value::Uint(u64::from(start_version))),
+        (
+            "start_context_version",
+            Value::Uint(u64::from(start_version)),
+        ),
         ("shared", Value::list([manifest(vec![], vec![])])),
         ("server", Value::list([manifest(systems, host_resources)])),
         ("client", Value::list([manifest(vec![], vec![])])),

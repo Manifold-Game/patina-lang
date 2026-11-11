@@ -198,9 +198,12 @@ pub fn parse(bytes: &[u8]) -> Result<Parsed, String> {
                 }
                 out.lines.push((f, rows));
             }
-            5 => out
-                .sites
-                .push((rd(b, &mut p)?, rd(b, &mut p)?, rd(b, &mut p)?, rd(b, &mut p)?)),
+            5 => out.sites.push((
+                rd(b, &mut p)?,
+                rd(b, &mut p)?,
+                rd(b, &mut p)?,
+                rd(b, &mut p)?,
+            )),
             6 => {
                 let id = rd(b, &mut p)?;
                 let n = st(b, &mut p)?;

@@ -46,7 +46,12 @@ pub fn flat(ty: Ty) -> Vec<ValTy> {
 /// The parameters every handler takes before the event's values.
 pub const HANDLER_PREFIX: [ValTy; 3] = [ValTy::I32, ValTy::I64, ValTy::I64];
 
-pub fn lower_handler(body: &TypedBody, layout: &FrameLayout, index: &LineIndex, file: u32) -> Lowered {
+pub fn lower_handler(
+    body: &TypedBody,
+    layout: &FrameLayout,
+    index: &LineIndex,
+    file: u32,
+) -> Lowered {
     let mut params: Vec<ValTy> = HANDLER_PREFIX.to_vec();
     for p in &body.params {
         params.extend(flat(body.local(*p).ty));
@@ -179,7 +184,9 @@ impl Lw<'_> {
                 }
                 self.slots[local.0 as usize] = ls;
             }
-            Stmt::Assign { place, op, value, .. } => {
+            Stmt::Assign {
+                place, op, value, ..
+            } => {
                 let rhs = self.expr(value);
                 let new = match op {
                     None => rhs,
@@ -295,15 +302,31 @@ impl Lw<'_> {
                 let zero = self.set(ValTy::I32, Expr::Un(UnOp::Eqz, ValTy::I64, b.clone()));
                 let what = if op == TB::Div { "`div`" } else { "`%`" };
                 self.fault_if(zero, format!("{what} by zero"), at);
-                let min = self.set(ValTy::I32, Expr::Bin(BinOp::Eq, ValTy::I64, a.clone(), Operand::I64(i64::MIN)));
-                let neg1 = self.set(ValTy::I32, Expr::Bin(BinOp::Eq, ValTy::I64, b.clone(), Operand::I64(-1)));
+                let min = self.set(
+                    ValTy::I32,
+                    Expr::Bin(BinOp::Eq, ValTy::I64, a.clone(), Operand::I64(i64::MIN)),
+                );
+                let neg1 = self.set(
+                    ValTy::I32,
+                    Expr::Bin(BinOp::Eq, ValTy::I64, b.clone(), Operand::I64(-1)),
+                );
                 let both = self.set(ValTy::I32, Expr::Bin(BinOp::And, ValTy::I32, min, neg1));
                 if op == TB::Div {
-                    self.fault_if(both, "`div` overflowed: the smallest int divided by -1".into(), at);
+                    self.fault_if(
+                        both,
+                        "`div` overflowed: the smallest int divided by -1".into(),
+                        at,
+                    );
                     // Truncated quotient, then one less when the signs differ and
                     // something was left over: rounding down.
-                    let q = self.set(ValTy::I64, Expr::Bin(BinOp::DivS, ValTy::I64, a.clone(), b.clone()));
-                    let r = self.set(ValTy::I64, Expr::Bin(BinOp::RemS, ValTy::I64, a.clone(), b.clone()));
+                    let q = self.set(
+                        ValTy::I64,
+                        Expr::Bin(BinOp::DivS, ValTy::I64, a.clone(), b.clone()),
+                    );
+                    let r = self.set(
+                        ValTy::I64,
+                        Expr::Bin(BinOp::RemS, ValTy::I64, a.clone(), b.clone()),
+                    );
                     let fix = self.round_down_needed(r, b);
                     let fix64 = self.set(ValTy::I64, Expr::Un(UnOp::ExtendU, ValTy::I32, fix));
                     self.set(ValTy::I64, Expr::Bin(BinOp::Sub, ValTy::I64, q, fix64))
@@ -312,11 +335,20 @@ impl Lw<'_> {
                     let out = self.temp(ValTy::I64);
                     let r = self.temp(ValTy::I64);
                     self.out.push(Vec::new());
-                    self.emit(Inst::Set(r, Expr::Bin(BinOp::RemS, ValTy::I64, a.clone(), b.clone())));
+                    self.emit(Inst::Set(
+                        r,
+                        Expr::Bin(BinOp::RemS, ValTy::I64, a.clone(), b.clone()),
+                    ));
                     let fix = self.round_down_needed(Operand::Local(r), b.clone());
                     let fix64 = self.set(ValTy::I64, Expr::Un(UnOp::ExtendU, ValTy::I32, fix));
-                    let add = self.set(ValTy::I64, Expr::Bin(BinOp::Mul, ValTy::I64, fix64, b.clone()));
-                    self.emit(Inst::Set(out, Expr::Bin(BinOp::Add, ValTy::I64, Operand::Local(r), add)));
+                    let add = self.set(
+                        ValTy::I64,
+                        Expr::Bin(BinOp::Mul, ValTy::I64, fix64, b.clone()),
+                    );
+                    self.emit(Inst::Set(
+                        out,
+                        Expr::Bin(BinOp::Add, ValTy::I64, Operand::Local(r), add),
+                    ));
                     let otherwise = self.out.pop().expect("the branch");
                     self.emit(Inst::If {
                         cond: both,
@@ -332,9 +364,18 @@ impl Lw<'_> {
 
     /// `r != 0 && (r < 0) != (b < 0)`, as an `i32`.
     fn round_down_needed(&mut self, r: Operand, b: Operand) -> Operand {
-        let nz = self.set(ValTy::I32, Expr::Bin(BinOp::Ne, ValTy::I64, r.clone(), Operand::I64(0)));
-        let rneg = self.set(ValTy::I32, Expr::Bin(BinOp::LtS, ValTy::I64, r, Operand::I64(0)));
-        let bneg = self.set(ValTy::I32, Expr::Bin(BinOp::LtS, ValTy::I64, b, Operand::I64(0)));
+        let nz = self.set(
+            ValTy::I32,
+            Expr::Bin(BinOp::Ne, ValTy::I64, r.clone(), Operand::I64(0)),
+        );
+        let rneg = self.set(
+            ValTy::I32,
+            Expr::Bin(BinOp::LtS, ValTy::I64, r, Operand::I64(0)),
+        );
+        let bneg = self.set(
+            ValTy::I32,
+            Expr::Bin(BinOp::LtS, ValTy::I64, b, Operand::I64(0)),
+        );
         let differ = self.set(ValTy::I32, Expr::Bin(BinOp::Ne, ValTy::I32, rneg, bneg));
         self.set(ValTy::I32, Expr::Bin(BinOp::And, ValTy::I32, nz, differ))
     }
@@ -356,8 +397,13 @@ impl Lw<'_> {
             TK::Unary(op, x) => {
                 let v = self.expr(x);
                 match op {
-                    TU::Neg => vec![self.set(ValTy::I64, Expr::Bin(BinOp::Sub, ValTy::I64, Operand::I64(0), v[0].clone()))],
-                    TU::Not => vec![self.set(ValTy::I32, Expr::Un(UnOp::Eqz, ValTy::I32, v[0].clone()))],
+                    TU::Neg => vec![self.set(
+                        ValTy::I64,
+                        Expr::Bin(BinOp::Sub, ValTy::I64, Operand::I64(0), v[0].clone()),
+                    )],
+                    TU::Not => {
+                        vec![self.set(ValTy::I32, Expr::Un(UnOp::Eqz, ValTy::I32, v[0].clone()))]
+                    }
                 }
             }
             TK::Binary(op, a, b) => self.binary(*op, a, b, e.range),
@@ -432,18 +478,31 @@ impl Lw<'_> {
                             results: vec![r],
                         });
                         if op == TB::Ne {
-                            vec![self.set(ValTy::I32, Expr::Un(UnOp::Eqz, ValTy::I32, Operand::Local(r)))]
+                            vec![self.set(
+                                ValTy::I32,
+                                Expr::Un(UnOp::Eqz, ValTy::I32, Operand::Local(r)),
+                            )]
                         } else {
                             vec![Operand::Local(r)]
                         }
                     }
                     (_, Ty::Bool) => vec![self.set(
                         ValTy::I32,
-                        Expr::Bin(int_cmp.expect("a comparison"), ValTy::I32, av[0].clone(), bv[0].clone()),
+                        Expr::Bin(
+                            int_cmp.expect("a comparison"),
+                            ValTy::I32,
+                            av[0].clone(),
+                            bv[0].clone(),
+                        ),
                     )],
                     _ => vec![self.set(
                         ValTy::I32,
-                        Expr::Bin(int_cmp.expect("a comparison"), ValTy::I64, av[0].clone(), bv[0].clone()),
+                        Expr::Bin(
+                            int_cmp.expect("a comparison"),
+                            ValTy::I64,
+                            av[0].clone(),
+                            bv[0].clone(),
+                        ),
                     )],
                 }
             }
@@ -496,7 +555,11 @@ fn renumber(body: &mut [Inst], data: &[DataId], sites: &[u32]) {
                 args.iter_mut().for_each(fix)
             }
             Inst::Block(b) | Inst::Loop(b) => renumber(b, data, sites),
-            Inst::If { cond, then, otherwise } => {
+            Inst::If {
+                cond,
+                then,
+                otherwise,
+            } => {
                 fix(cond);
                 renumber(then, data, sites);
                 renumber(otherwise, data, sites);

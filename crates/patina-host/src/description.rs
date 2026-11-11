@@ -121,7 +121,8 @@ impl HostDescription {
         }
         if let Some(features) = j["features"].as_object() {
             for (name, on) in features {
-                out.features.insert(name.clone(), on.as_bool().unwrap_or(false));
+                out.features
+                    .insert(name.clone(), on.as_bool().unwrap_or(false));
             }
         }
         Ok(out)

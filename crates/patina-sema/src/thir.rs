@@ -177,7 +177,10 @@ impl TypedBody {
     /// The same body with every range moved by `delta` bytes.
     pub fn shifted(&self, delta: i64) -> TypedBody {
         let s = |r: TextRange| {
-            TextRange::new((i64::from(r.start) + delta) as u32, (i64::from(r.end) + delta) as u32)
+            TextRange::new(
+                (i64::from(r.start) + delta) as u32,
+                (i64::from(r.end) + delta) as u32,
+            )
         };
         fn expr(e: &Expr, s: &dyn Fn(TextRange) -> TextRange) -> Expr {
             let kind = match &e.kind {

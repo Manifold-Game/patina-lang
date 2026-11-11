@@ -24,12 +24,21 @@ pub fn varint_read() -> Function {
     let shift = b.set(ValTy::I64, patina_ir::Expr::Op(i64c(0)));
     b.loop_(|b| {
         let byte = b.load(MemTy::U8, l(p), 0);
-        b.assign(p, patina_ir::Expr::Bin(BinOp::Add, ValTy::I32, l(p), i32c(1)));
+        b.assign(
+            p,
+            patina_ir::Expr::Bin(BinOp::Add, ValTy::I32, l(p), i32c(1)),
+        );
         let low = b.bin32(BinOp::And, l(byte), i32c(0x7f));
         let low64 = b.un(UnOp::ExtendU, ValTy::I32, l(low));
         let part = b.bin64(BinOp::Shl, l(low64), l(shift));
-        b.assign(v, patina_ir::Expr::Bin(BinOp::Or, ValTy::I64, l(v), l(part)));
-        b.assign(shift, patina_ir::Expr::Bin(BinOp::Add, ValTy::I64, l(shift), i64c(7)));
+        b.assign(
+            v,
+            patina_ir::Expr::Bin(BinOp::Or, ValTy::I64, l(v), l(part)),
+        );
+        b.assign(
+            shift,
+            patina_ir::Expr::Bin(BinOp::Add, ValTy::I64, l(shift), i64c(7)),
+        );
         let more = b.bin32(BinOp::And, l(byte), i32c(0x80));
         b.emit(Inst::BrIf(l(more), 0));
         b.emit(Inst::Br(1));
@@ -45,20 +54,29 @@ pub fn varint_write() -> Function {
     b.loop_(|b| {
         let low = b.bin64(BinOp::And, l(v), i64c(0x7f));
         let byte = b.un(UnOp::Wrap, ValTy::I64, l(low));
-        b.assign(v, patina_ir::Expr::Bin(BinOp::ShrU, ValTy::I64, l(v), i64c(7)));
+        b.assign(
+            v,
+            patina_ir::Expr::Bin(BinOp::ShrU, ValTy::I64, l(v), i64c(7)),
+        );
         let more = b.bin64(BinOp::Ne, l(v), i64c(0));
         b.if_else(
             l(more),
             |b| {
                 let marked = b.bin32(BinOp::Or, l(byte), i32c(0x80));
                 b.store(MemTy::U8, l(p), 0, l(marked));
-                b.assign(p, patina_ir::Expr::Bin(BinOp::Add, ValTy::I32, l(p), i32c(1)));
+                b.assign(
+                    p,
+                    patina_ir::Expr::Bin(BinOp::Add, ValTy::I32, l(p), i32c(1)),
+                );
                 // Round the loop again (the `if` is depth 0, the loop 1).
                 b.emit(Inst::Br(1));
             },
             |b| {
                 b.store(MemTy::U8, l(p), 0, l(byte));
-                b.assign(p, patina_ir::Expr::Bin(BinOp::Add, ValTy::I32, l(p), i32c(1)));
+                b.assign(
+                    p,
+                    patina_ir::Expr::Bin(BinOp::Add, ValTy::I32, l(p), i32c(1)),
+                );
                 // Leave the loop's block.
                 b.emit(Inst::Br(2));
             },
@@ -162,14 +180,22 @@ impl<'s> Skips<'s> {
         }
     }
 
-    fn repeat(&mut self, b: &mut FnBuilder, n: Operand, body: impl FnOnce(&mut Self, &mut FnBuilder)) {
+    fn repeat(
+        &mut self,
+        b: &mut FnBuilder,
+        n: Operand,
+        body: impl FnOnce(&mut Self, &mut FnBuilder),
+    ) {
         let i = b.set(ValTy::I32, patina_ir::Expr::Op(i32c(0)));
         let mut body = Some(body);
         b.loop_(|b| {
             let done = b.bin32(BinOp::GeS, l(i), n.clone());
             b.emit(Inst::BrIf(l(done), 1));
             (body.take().expect("once"))(self, b);
-            b.assign(i, patina_ir::Expr::Bin(BinOp::Add, ValTy::I32, l(i), i32c(1)));
+            b.assign(
+                i,
+                patina_ir::Expr::Bin(BinOp::Add, ValTy::I32, l(i), i32c(1)),
+            );
             b.emit(Inst::Br(0));
         });
     }
@@ -227,7 +253,12 @@ impl<'s> Skips<'s> {
     /// Every skip function asked for so far, and the ones they ask for.
     pub fn finish(mut self) -> Result<Vec<Function>, String> {
         let mut out = Vec::new();
-        while let Some(name) = self.wanted.iter().find(|n| !self.done.contains(*n)).cloned() {
+        while let Some(name) = self
+            .wanted
+            .iter()
+            .find(|n| !self.done.contains(*n))
+            .cloned()
+        {
             self.done.insert(name.clone());
             out.push(self.function(&name)?);
         }
@@ -285,7 +316,10 @@ pub fn part_encoder(name: &str, c: &ComponentSig, part: &Part, frame: &FrameLayo
                 l(b.bin32(BinOp::Add, l(n), i32c(5)))
             }
         };
-        b.assign(size, patina_ir::Expr::Bin(BinOp::Add, ValTy::I32, l(size), add));
+        b.assign(
+            size,
+            patina_ir::Expr::Bin(BinOp::Add, ValTy::I32, l(size), add),
+        );
     }
     let buf = b.call_fn(runtime::ALLOC, vec![l(size), i32c(1)], &[ValTy::I32])[0];
     let p = b.set(ValTy::I32, patina_ir::Expr::Op(l(buf)));

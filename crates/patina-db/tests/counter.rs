@@ -21,7 +21,10 @@ fn backend() -> Option<Arc<Backend>> {
     let engine = std::env::var_os("PATINA_MANIFOLD_ENGINE")
         .map(PathBuf::from)
         .unwrap_or_else(|| root().join("engine"));
-    if !engine.join("crates/manifold-wasm-abi/wit/host.json").exists() {
+    if !engine
+        .join("crates/manifold-wasm-abi/wit/host.json")
+        .exists()
+    {
         eprintln!("no engine linked; skipped");
         return None;
     }
@@ -34,7 +37,8 @@ fn source() -> String {
 }
 
 fn hud() -> String {
-    std::fs::read_to_string(root().join("tests/mods/patina-counter/assets/ui/hud/counter.ui.ron")).unwrap()
+    std::fs::read_to_string(root().join("tests/mods/patina-counter/assets/ui/hud/counter.ui.ron"))
+        .unwrap()
 }
 
 fn db(backend: Arc<Backend>, src: &str) -> Db {
@@ -63,8 +67,12 @@ fn the_counter_compiles_to_a_component_with_its_lines() {
         .expect("the component validates");
     let cores = patina_wasm::component::core_modules(&linked.component);
     let ours = patina_wasm::debug::find(&linked.core).expect("our debug section");
-    let embedded = patina_wasm::debug::find(&cores[0]).expect("the embedded module keeps the section");
-    assert_eq!(ours, embedded, "the debug section survives componentization");
+    let embedded =
+        patina_wasm::debug::find(&cores[0]).expect("the embedded module keeps the section");
+    assert_eq!(
+        ours, embedded,
+        "the debug section survives componentization"
+    );
     let count = |m: &[u8]| {
         wasmparser::Parser::new(0)
             .parse_all(m)
@@ -82,27 +90,49 @@ fn the_counter_compiles_to_a_component_with_its_lines() {
         .find(|f| f.1 == "Counter.use")
         .cloned()
         .expect("the handler's record");
-    assert_eq!((name.as_str(), line), ("Counter.use", line_of(&src, "on use(")));
+    assert_eq!(
+        (name.as_str(), line),
+        ("Counter.use", line_of(&src, "on use("))
+    );
     let (_, rows) = debug.lines.iter().find(|(f, _)| *f == func).unwrap();
     let lines: Vec<u32> = rows.iter().map(|r| r.2).collect();
     for needle in ["clicks += 1", "let lap", "if lap", "by.tell"] {
-        assert!(lines.contains(&line_of(&src, needle)), "{needle}: {lines:?}");
+        assert!(
+            lines.contains(&line_of(&src, needle)),
+            "{needle}: {lines:?}"
+        );
     }
     // `%` can fault: its site is the line it is on.
-    assert!(debug.sites.iter().any(|s| s.2 == line_of(&src, "clicks % 10")));
+    assert!(
+        debug
+            .sites
+            .iter()
+            .any(|s| s.2 == line_of(&src, "clicks % 10"))
+    );
     assert!(debug.labels.iter().any(|l| l.1 == "Counter.use"));
 
     // The declarations: the base part and the synced part, persisted at version 1.
     let schemas = &backend.bundle.schemas;
-    let decl = patina_host::value::decode(schemas, &schemas.payloads["mod-declarations"].shape, &linked.declarations)
-        .expect("the declarations decode");
-    let Some(Value::Option(Some(script))) = decl.field("script") else { panic!("no script decls") };
-    let Some(Value::List(parts)) = script.field("parts") else { panic!() };
+    let decl = patina_host::value::decode(
+        schemas,
+        &schemas.payloads["mod-declarations"].shape,
+        &linked.declarations,
+    )
+    .expect("the declarations decode");
+    let Some(Value::Option(Some(script))) = decl.field("script") else {
+        panic!("no script decls")
+    };
+    let Some(Value::List(parts)) = script.field("parts") else {
+        panic!()
+    };
     let names: Vec<_> = parts
         .iter()
         .map(|p| p.field("component").cloned().unwrap())
         .collect();
-    assert_eq!(names, vec![Value::str("counter"), Value::str("counter--public")]);
+    assert_eq!(
+        names,
+        vec![Value::str("counter"), Value::str("counter--public")]
+    );
 
     // contract.toml lists the host functions it calls, signed.
     assert!(linked.contract_toml.contains("name = \"tell\""));
@@ -118,7 +148,10 @@ fn an_edit_recompiles_only_what_it_touched() {
     assert_eq!((first.stats.checked, first.stats.lowered), (1, 1));
 
     // A comment added above: the body is the same, only moved.
-    db.set_file("scripts/counter.pta", format!("// moved down a line\n{src}"));
+    db.set_file(
+        "scripts/counter.pta",
+        format!("// moved down a line\n{src}"),
+    );
     let moved = db.build("patina-counter", &ShapeLedger::default());
     assert_eq!((moved.stats.checked, moved.stats.checks_reused), (0, 1));
     assert!(moved.linked.is_some());

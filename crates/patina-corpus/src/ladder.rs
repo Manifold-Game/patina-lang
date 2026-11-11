@@ -35,7 +35,10 @@ fn diagnostics(src: &str) -> Vec<Diagnostic> {
     out.extend(items.diagnostics.iter().cloned());
     if let Some(sf) = ast::SourceFile::cast(&parse.tree) {
         for comp in &items.components {
-            let Some(syntax) = sf.components().find(|c| c.name().is_some_and(|n| n.text == comp.name)) else {
+            let Some(syntax) = sf
+                .components()
+                .find(|c| c.name().is_some_and(|n| n.text == comp.name))
+            else {
                 continue;
             };
             let members: Vec<_> = syntax.members().collect();
@@ -98,28 +101,46 @@ pub fn run(root: &Path, files: &[PathBuf]) -> String {
         let name = rel(path);
         let src = std::fs::read_to_string(path).unwrap_or_default();
         if name.contains("/mistakes/") {
-            let expect = std::fs::read_to_string(path.with_extension("expect.json")).unwrap_or_default();
-            let line: u32 = json_field(&expect, "line").and_then(|l| l.parse().ok()).unwrap_or(0);
+            let expect =
+                std::fs::read_to_string(path.with_extension("expect.json")).unwrap_or_default();
+            let line: u32 = json_field(&expect, "line")
+                .and_then(|l| l.parse().ok())
+                .unwrap_or(0);
             let token = json_field(&expect, "token").unwrap_or_default();
             let first = diagnostics(&src).into_iter().find(Diagnostic::is_error);
             match first {
                 Some(d) => {
                     let at = LineIndex::new(&src).line_col(d.range.start);
-                    let covered = &src[d.range.start as usize..d.range.end.min(src.len() as u32) as usize];
-                    if at.line == line && (covered.contains(&token) || token.contains(covered) && !covered.is_empty()) {
+                    let covered =
+                        &src[d.range.start as usize..d.range.end.min(src.len() as u32) as usize];
+                    if at.line == line
+                        && (covered.contains(&token)
+                            || token.contains(covered) && !covered.is_empty())
+                    {
                         mistakes.pass.push(name);
                     } else {
-                        mistakes.fail.push((name, format!("wanted line {line} `{token}`; got {}:{} {}", at.line, at.col, d.message)));
+                        mistakes.fail.push((
+                            name,
+                            format!(
+                                "wanted line {line} `{token}`; got {}:{} {}",
+                                at.line, at.col, d.message
+                            ),
+                        ));
                     }
                 }
-                None => mistakes.fail.push((name, format!("wanted line {line} `{token}`; no error"))),
+                None => mistakes
+                    .fail
+                    .push((name, format!("wanted line {line} `{token}`; no error"))),
             }
             continue;
         }
         let parse = parse_file(&src);
         if let Some(e) = parse.errors.first() {
             let at = LineIndex::new(&src).line_col(e.range.start);
-            parses.fail.push((name.clone(), format!("{}:{} {}", at.line, at.col, e.message)));
+            parses.fail.push((
+                name.clone(),
+                format!("{}:{} {}", at.line, at.col, e.message),
+            ));
             checks.fail.push((name, "does not parse yet".into()));
             continue;
         }
@@ -137,7 +158,14 @@ pub fn run(root: &Path, files: &[PathBuf]) -> String {
             if build.linked.is_some() {
                 compiles.pass.push(name);
             } else {
-                compiles.fail.push((name, build.diagnostics.first().map(|d| d.message.clone()).unwrap_or_default()));
+                compiles.fail.push((
+                    name,
+                    build
+                        .diagnostics
+                        .first()
+                        .map(|d| d.message.clone())
+                        .unwrap_or_default(),
+                ));
             }
         }
     }
@@ -151,15 +179,40 @@ pub fn run(root: &Path, files: &[PathBuf]) -> String {
     );
     let _ = writeln!(out, "| Rung | Passing |\n|---|---|");
     let total = |r: &Rung| r.pass.len() + r.fail.len();
-    let _ = writeln!(out, "| 1. parses (tree parser) | {} of {} |", parses.pass.len(), total(&parses));
-    let _ = writeln!(out, "| 2. checks with no errors | {} of {} |", checks.pass.len(), total(&checks));
-    let _ = writeln!(out, "| 3. mistakes: expected first error | {} of {} |", mistakes.pass.len(), total(&mistakes));
+    let _ = writeln!(
+        out,
+        "| 1. parses (tree parser) | {} of {} |",
+        parses.pass.len(),
+        total(&parses)
+    );
+    let _ = writeln!(
+        out,
+        "| 2. checks with no errors | {} of {} |",
+        checks.pass.len(),
+        total(&checks)
+    );
+    let _ = writeln!(
+        out,
+        "| 3. mistakes: expected first error | {} of {} |",
+        mistakes.pass.len(),
+        total(&mistakes)
+    );
     if backend.is_some() {
-        let _ = writeln!(out, "| 4. compiles to a component | {} of {} |", compiles.pass.len(), total(&compiles));
+        let _ = writeln!(
+            out,
+            "| 4. compiles to a component | {} of {} |",
+            compiles.pass.len(),
+            total(&compiles)
+        );
     } else {
         let _ = writeln!(out, "| 4. compiles to a component | (no engine linked) |");
     }
-    for (title, rung) in [("parses", &parses), ("checks", &checks), ("mistakes", &mistakes), ("compiles", &compiles)] {
+    for (title, rung) in [
+        ("parses", &parses),
+        ("checks", &checks),
+        ("mistakes", &mistakes),
+        ("compiles", &compiles),
+    ] {
         if rung.pass.is_empty() && rung.fail.is_empty() {
             continue;
         }

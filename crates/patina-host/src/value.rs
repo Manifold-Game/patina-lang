@@ -33,7 +33,12 @@ pub enum Value {
 
 impl Value {
     pub fn record(fields: impl IntoIterator<Item = (&'static str, Value)>) -> Value {
-        Value::Struct(fields.into_iter().map(|(k, v)| (k.to_string(), v)).collect())
+        Value::Struct(
+            fields
+                .into_iter()
+                .map(|(k, v)| (k.to_string(), v))
+                .collect(),
+        )
     }
     pub fn unit(name: &str) -> Value {
         Value::Variant(name.to_string(), None)
@@ -199,7 +204,13 @@ impl Encoder<'_> {
         Ok(())
     }
 
-    fn named(&self, name: &str, v: Option<&Value>, out: &mut Vec<u8>, path: &str) -> Result<(), String> {
+    fn named(
+        &self,
+        name: &str,
+        v: Option<&Value>,
+        out: &mut Vec<u8>,
+        path: &str,
+    ) -> Result<(), String> {
         let path = if path.is_empty() {
             name.to_string()
         } else {
@@ -258,7 +269,9 @@ impl Encoder<'_> {
                                 self.ty(t, None, out, &vpath)?;
                             }
                         }
-                        Some(Value::Tuple(vals)) if vals.len() == items.len() && items.len() != 1 => {
+                        Some(Value::Tuple(vals))
+                            if vals.len() == items.len() && items.len() != 1 =>
+                        {
                             for (t, x) in items.iter().zip(vals) {
                                 self.ty(t, Some(x), out, &vpath)?;
                             }
@@ -374,7 +387,9 @@ impl Decoder<'_, '_> {
                 1 => Value::Option(Some(Box::new(self.ty(inner)?))),
                 b => return Err(format!("an option tag {b}")),
             },
-            Ty::Tuple(items) => Value::Tuple(items.iter().map(|t| self.ty(t)).collect::<Result<_, _>>()?),
+            Ty::Tuple(items) => {
+                Value::Tuple(items.iter().map(|t| self.ty(t)).collect::<Result<_, _>>()?)
+            }
             Ty::Array(elem, len) => {
                 Value::List((0..*len).map(|_| self.ty(elem)).collect::<Result<_, _>>()?)
             }
@@ -396,7 +411,9 @@ impl Decoder<'_, '_> {
                         .ok_or_else(|| format!("`{name}` has no variant {ix}"))?;
                     let payload = match &v.payload {
                         Payload::Unit => None,
-                        Payload::Tuple(items) if items.len() == 1 => Some(Box::new(self.ty(&items[0])?)),
+                        Payload::Tuple(items) if items.len() == 1 => {
+                            Some(Box::new(self.ty(&items[0])?))
+                        }
                         Payload::Tuple(items) => Some(Box::new(Value::Tuple(
                             items.iter().map(|t| self.ty(t)).collect::<Result<_, _>>()?,
                         ))),
@@ -424,21 +441,40 @@ mod tests {
         s.types.insert(
             "Ref".into(),
             TypeDef::Struct(vec![
-                Field { name: "entity".into(), ty: Ty::Prim(Prim::U64) },
-                Field { name: "id".into(), ty: Ty::Prim(Prim::U64) },
+                Field {
+                    name: "entity".into(),
+                    ty: Ty::Prim(Prim::U64),
+                },
+                Field {
+                    name: "id".into(),
+                    ty: Ty::Prim(Prim::U64),
+                },
             ]),
         );
         s.types.insert(
             "Ev".into(),
             TypeDef::Enum(vec![
-                Variant { name: "None".into(), index: 0, payload: Payload::Unit },
+                Variant {
+                    name: "None".into(),
+                    index: 0,
+                    payload: Payload::Unit,
+                },
                 Variant {
                     name: "Hit".into(),
                     index: 9,
                     payload: Payload::Struct(vec![
-                        Field { name: "target".into(), ty: Ty::Ref("Ref".into()) },
-                        Field { name: "n".into(), ty: Ty::Prim(Prim::I64) },
-                        Field { name: "peer".into(), ty: Ty::Option(Box::new(Ty::Prim(Prim::U64))) },
+                        Field {
+                            name: "target".into(),
+                            ty: Ty::Ref("Ref".into()),
+                        },
+                        Field {
+                            name: "n".into(),
+                            ty: Ty::Prim(Prim::I64),
+                        },
+                        Field {
+                            name: "peer".into(),
+                            ty: Ty::Option(Box::new(Ty::Prim(Prim::U64))),
+                        },
                     ]),
                 },
             ]),
@@ -461,7 +497,9 @@ mod tests {
         assert_eq!(bytes, vec![9, 0xac, 0x02, 0, 3, 0]);
         let back = decode(&s, &Ty::Ref("Ev".into()), &bytes).unwrap();
         assert_eq!(back.field("x"), None);
-        let Value::Variant(name, Some(payload)) = back else { panic!() };
+        let Value::Variant(name, Some(payload)) = back else {
+            panic!()
+        };
         assert_eq!(name, "Hit");
         assert_eq!(payload.field("n"), Some(&Value::Int(-2)));
     }
@@ -470,6 +508,10 @@ mod tests {
     fn unknown_fields_are_refused() {
         let s = schemas();
         let v = Value::record([("entity", Value::Uint(1)), ("wrong", Value::Uint(2))]);
-        assert!(encode(&s, &Ty::Ref("Ref".into()), &v).unwrap_err().contains("no field"));
+        assert!(
+            encode(&s, &Ty::Ref("Ref".into()), &v)
+                .unwrap_err()
+                .contains("no field")
+        );
     }
 }

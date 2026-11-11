@@ -170,16 +170,21 @@ impl Db {
             let text = self.files[path].clone();
             let parse = self.parse(&text, &mut stats);
             for e in &parse.errors {
-                diagnostics.push(Diagnostic::error("P0101", e.range, e.message.clone()).in_file(path));
+                diagnostics
+                    .push(Diagnostic::error("P0101", e.range, e.message.clone()).in_file(path));
             }
             let items = self.file_items(path, &text, &parse);
             diagnostics.extend(items.diagnostics.iter().cloned().map(|d| d.in_file(path)));
             for c in &items.components {
                 if let Some(first) = components.iter().find(|x| x.name == c.name) {
                     diagnostics.push(
-                        Diagnostic::error("P0404", c.name_range, format!("`{}` is declared twice", c.name))
-                            .help(format!("the first is in {}", first.file))
-                            .in_file(path),
+                        Diagnostic::error(
+                            "P0404",
+                            c.name_range,
+                            format!("`{}` is declared twice", c.name),
+                        )
+                        .help(format!("the first is in {}", first.file))
+                        .in_file(path),
                     );
                     continue;
                 }
@@ -195,7 +200,9 @@ impl Db {
             let Some((_, text, parse)) = parsed.iter().find(|(p, ..)| *p == comp.file) else {
                 continue;
             };
-            let Some(sf) = ast::SourceFile::cast(&parse.tree) else { continue };
+            let Some(sf) = ast::SourceFile::cast(&parse.tree) else {
+                continue;
+            };
             let Some(syntax) = sf
                 .components()
                 .find(|c| c.name().is_some_and(|n| n.text == comp.name))
@@ -238,7 +245,12 @@ impl Db {
                         .cloned()
                         .map(|d| d.shifted(i64::from(start)).in_file(&comp.file)),
                 );
-                bodies.push((ci, hi, cached.body.shifted(i64::from(start)), comp.file.clone()));
+                bodies.push((
+                    ci,
+                    hi,
+                    cached.body.shifted(i64::from(start)),
+                    comp.file.clone(),
+                ));
             }
         }
 
@@ -307,7 +319,10 @@ impl Db {
             mod_id,
             files,
             components: &components,
-            handlers: lowered.iter().map(|(c, h, l)| (*c, *h, l.as_ref())).collect(),
+            handlers: lowered
+                .iter()
+                .map(|(c, h, l)| (*c, *h, l.as_ref()))
+                .collect(),
             persist: &persist,
         };
         match self.backend.link(&input) {

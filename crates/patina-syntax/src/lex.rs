@@ -17,7 +17,9 @@ const PUNCT: &[&str] = &[
 ];
 
 /// Units glued to numbers, longest first so `min` wins over `m` [D10, A8].
-const UNITS: &[&str] = &["turn", "min", "deg", "rad", "ms", "cm", "s", "t", "m", "h", "d"];
+const UNITS: &[&str] = &[
+    "turn", "min", "deg", "rad", "ms", "cm", "s", "t", "m", "h", "d",
+];
 
 /// Tokens after which a line break does not end the statement.
 const CONTINUES: &[&str] = &[
@@ -238,7 +240,10 @@ fn classify_newlines(toks: &mut [SyntaxToken]) {
     let significant = |t: &SyntaxToken| {
         !matches!(
             t.kind,
-            SyntaxKind::Whitespace | SyntaxKind::Comment | SyntaxKind::Newline | SyntaxKind::LineBreak
+            SyntaxKind::Whitespace
+                | SyntaxKind::Comment
+                | SyntaxKind::Newline
+                | SyntaxKind::LineBreak
         )
     };
     let mut depth: Vec<char> = Vec::new();
@@ -333,7 +338,10 @@ mod tests {
     #[test]
     fn newlines_end_statements_unless_the_line_continues() {
         let k = kinds("a = 1 +\n  2\nb(\n x)\nc\n  .d()\n");
-        let newlines: Vec<_> = k.iter().filter(|(k, _)| *k == SyntaxKind::Newline).collect();
+        let newlines: Vec<_> = k
+            .iter()
+            .filter(|(k, _)| *k == SyntaxKind::Newline)
+            .collect();
         // after `2`, after `)`, after `.d()`: three statement ends.
         assert_eq!(newlines.len(), 3, "{k:?}");
     }

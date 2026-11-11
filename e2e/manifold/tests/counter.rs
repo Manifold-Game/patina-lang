@@ -69,8 +69,11 @@ kind = \"data-pack\"
 data_format = 1
 ",
     );
-    write("data/player/designate.ron", "(archetype: \"patina-e2e-player:body\")
-");
+    write(
+        "data/player/designate.ron",
+        "(archetype: \"patina-e2e-player:body\")
+",
+    );
     write(
         "data/archetypes/body.ron",
         r#"Archetype(id: "patina-e2e-player:body", persistence: External,
@@ -105,7 +108,8 @@ struct Session {
 
 impl Session {
     fn new(dir: PathBuf) -> Self {
-        let bundle = HostBundle::read_manifold_checkout(&repo().join("engine")).expect("the host bundle");
+        let bundle =
+            HostBundle::read_manifold_checkout(&repo().join("engine")).expect("the host bundle");
         let backend = Arc::new(Backend::new(bundle).expect("the backend"));
         let mut db = Db::new(backend);
         let hud = "assets/ui/hud/counter.ui.ron";
@@ -134,8 +138,16 @@ impl Session {
                 .collect());
         };
         self.ledger = build.ledger;
-        write_atomic(&self.dir.join("contract.toml"), linked.contract_toml.as_bytes()).unwrap();
-        write_atomic(&self.dir.join("patina_counter.component.wasm"), &linked.component).unwrap();
+        write_atomic(
+            &self.dir.join("contract.toml"),
+            linked.contract_toml.as_bytes(),
+        )
+        .unwrap();
+        write_atomic(
+            &self.dir.join("patina_counter.component.wasm"),
+            &linked.component,
+        )
+        .unwrap();
         Ok(())
     }
 }
@@ -165,7 +177,9 @@ fn spawn_post(server: &mut Server) -> u64 {
             let templates = Arc::clone(
                 &world.resource::<Arc<manifold_engine::archetype::ArchetypeTemplates>>(),
             );
-            let id = templates.id("patina-counter:post").expect("the post archetype");
+            let id = templates
+                .id("patina-counter:post")
+                .expect("the post archetype");
             manifold_engine::archetype::spawn_archetype(world, id, Default::default())
                 .expect("the post spawns")
                 .to_bits()
@@ -236,7 +250,9 @@ fn reloads(server: &Server) -> usize {
     server
         .log()
         .iter()
-        .filter(|r| r.message.contains("reloaded `patina-counter`") && r.message.starts_with("code watch"))
+        .filter(|r| {
+            r.message.contains("reloaded `patina-counter`") && r.message.starts_with("code watch")
+        })
         .count()
 }
 
@@ -292,7 +308,11 @@ fn the_click_counter_end_to_end() {
     server.step(5).unwrap();
     let post = spawn_post(&mut server);
     server.step(2).unwrap();
-    assert_eq!(persist_version(&mut server), Some(1), "the counter is saved");
+    assert_eq!(
+        persist_version(&mut server),
+        Some(1),
+        "the counter is saved"
+    );
     assert_eq!(clicks(&mut server, post), 0);
     for n in 1..=12 {
         use_post(&mut server, user, post);
@@ -304,8 +324,16 @@ fn the_click_counter_end_to_end() {
     session.save(&five).expect("the edit compiles");
     let took = wait_for_reload(&mut server, 1);
     eprintln!("the edit reloaded {} ms after the save", took.as_millis());
-    assert_eq!(clicks(&mut server, post), 12, "the count survives the reload");
-    assert_eq!(persist_version(&mut server), Some(1), "the counter is still saved");
+    assert_eq!(
+        clicks(&mut server, post),
+        12,
+        "the count survives the reload"
+    );
+    assert_eq!(
+        persist_version(&mut server),
+        Some(1),
+        "the counter is still saved"
+    );
     use_post(&mut server, user, post);
     assert_eq!(clicks(&mut server, post), 13);
 
@@ -315,7 +343,8 @@ fn the_click_counter_end_to_end() {
     let errors = session.save(&wrong).expect_err("a type error");
     let line = line_of(&wrong, "clicks += \"a\"");
     assert!(
-        errors[0].starts_with(&format!("scripts/counter.pta:{line}:")) && errors[0].contains("P0306"),
+        errors[0].starts_with(&format!("scripts/counter.pta:{line}:"))
+            && errors[0].contains("P0306"),
         "{errors:?}"
     );
     for _ in 0..40 {
@@ -324,7 +353,11 @@ fn the_click_counter_end_to_end() {
     }
     assert_eq!(reloads(&server), 1, "nothing reloaded");
     use_post(&mut server, user, post);
-    assert_eq!(clicks(&mut server, post), 14, "the last code that compiled runs");
+    assert_eq!(
+        clicks(&mut server, post),
+        14,
+        "the last code that compiled runs"
+    );
 
     // 4. A fault: `%` by zero fails the run, which is undone, and the problem has its
     // line from the debug section.
@@ -352,7 +385,10 @@ fn the_click_counter_end_to_end() {
     assert_eq!(problem.module, MOD_ID);
     assert!(problem.reason.contains("by zero"), "{}", problem.reason);
     let at = problem.primary_position().expect("a source position");
-    assert_eq!((at.path.as_str(), at.line), ("scripts/counter.pta", fault_line));
+    assert_eq!(
+        (at.path.as_str(), at.line),
+        ("scripts/counter.pta", fault_line)
+    );
     // The fault's site, then the trapping frame resolved through the line table.
     let frame = problem
         .frames
@@ -360,7 +396,12 @@ fn the_click_counter_end_to_end() {
         .skip(1)
         .find(|f| f.function == "Counter.use")
         .expect("the handler's frame");
-    assert_eq!(frame.at.as_ref().map(|p| p.line), Some(fault_line), "{:#?}", problem.frames);
+    assert_eq!(
+        frame.at.as_ref().map(|p| p.line),
+        Some(fault_line),
+        "{:#?}",
+        problem.frames
+    );
     assert_eq!(problem.label.as_deref(), Some("Counter.use"));
 
     // The original code back: it counts again from the kept value.

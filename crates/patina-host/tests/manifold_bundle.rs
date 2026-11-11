@@ -38,7 +38,10 @@ fn manifold_bundle_reads() {
         &bundle.schemas,
         "mod-declarations",
         &Value::record([
-            ("format_version", Value::Uint(u64::from(decl.envelope.unwrap()))),
+            (
+                "format_version",
+                Value::Uint(u64::from(decl.envelope.unwrap())),
+            ),
             ("start_context_version", Value::Uint(1)),
         ]),
     )
@@ -54,6 +57,11 @@ fn manifold_bundle_reads() {
             .starts_with("sig1:")
     );
     let resolve = bundle.wit.resolve().expect("the WIT resolves");
-    assert!(resolve.packages.iter().any(|(_, p)| p.name.namespace == "manifold"));
+    assert!(
+        resolve
+            .packages
+            .iter()
+            .any(|(_, p)| p.name.namespace == "manifold")
+    );
     let _ = Ty::Prim(patina_host::schema::Prim::U8);
 }

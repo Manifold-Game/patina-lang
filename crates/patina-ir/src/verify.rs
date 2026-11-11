@@ -6,8 +6,7 @@ use crate::{Callee, Expr, Function, Inst, Module, Operand, ValTy};
 
 pub fn verify_function(f: &Function, after_host: bool) -> Result<(), String> {
     let mut cx = Cx { f, after_host };
-    cx.list(&f.body, 0)
-        .map_err(|e| format!("{}: {e}", f.name))
+    cx.list(&f.body, 0).map_err(|e| format!("{}: {e}", f.name))
 }
 
 pub fn verify_module(m: &Module, after_host: bool) -> Result<(), String> {
@@ -26,10 +25,16 @@ pub fn verify_module(m: &Module, after_host: bool) -> Result<(), String> {
 fn check_calls(m: &Module, body: &[Inst]) -> Result<(), String> {
     for i in body {
         match i {
-            Inst::Call { callee, args, results } => {
+            Inst::Call {
+                callee,
+                args,
+                results,
+            } => {
                 let (params, res) = match callee {
                     Callee::Func(name) => {
-                        let f = m.function(name).ok_or_else(|| format!("no function {name}"))?;
+                        let f = m
+                            .function(name)
+                            .ok_or_else(|| format!("no function {name}"))?;
                         (f.params.clone(), f.results.clone())
                     }
                     Callee::Import { module, name } => {
@@ -52,7 +57,9 @@ fn check_calls(m: &Module, body: &[Inst]) -> Result<(), String> {
                 }
             }
             Inst::Block(b) | Inst::Loop(b) => check_calls(m, b)?,
-            Inst::If { then, otherwise, .. } => {
+            Inst::If {
+                then, otherwise, ..
+            } => {
                 check_calls(m, then)?;
                 check_calls(m, otherwise)?;
             }
@@ -131,7 +138,9 @@ impl Cx<'_> {
                     self.want(&Operand::Local(*l), t)?;
                 }
                 Inst::SetGlobal(_, o) => self.want(o, ValTy::I32)?,
-                Inst::Store { ty, addr, value, .. } => {
+                Inst::Store {
+                    ty, addr, value, ..
+                } => {
                     self.want(addr, ValTy::I32)?;
                     self.want(
                         value,
@@ -155,7 +164,11 @@ impl Cx<'_> {
                     }
                 }
                 Inst::Block(b) | Inst::Loop(b) => self.list(b, depth + 1)?,
-                Inst::If { cond, then, otherwise } => {
+                Inst::If {
+                    cond,
+                    then,
+                    otherwise,
+                } => {
                     self.want(cond, ValTy::I32)?;
                     self.list(then, depth + 1)?;
                     self.list(otherwise, depth + 1)?;
