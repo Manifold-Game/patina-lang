@@ -95,22 +95,12 @@ fn alive(server: &mut Server, entity: u64) -> bool {
 
 /// The purse's balance, as its owner-synced mirror holds it.
 fn balance(server: &mut Server, body: u64) -> u64 {
-    let bytes = server
-        .with_world(move |world| {
-            world
-                .get_component::<manifold_engine::DynComponents>(Entity::from_bits(body).unwrap())
-                .ok()
-                .and_then(|c| {
-                    c.get_bytes(patina_manifold::decls::type_id(OWNER_PART))
-                        .map(<[u8]>::to_vec)
-                })
-                .unwrap_or_default()
-        })
-        .unwrap();
-    if bytes.is_empty() {
-        return 0;
-    }
-    varint(&bytes, &mut 0)
+    varint(&support::part(server, body, OWNER_PART), &mut 0)
+}
+
+/// How often `client` has been told `text`.
+fn told(client: &manifold_mod_test::Client, text: &str) -> usize {
+    client.messages().iter().filter(|m| m.text == text).count()
 }
 
 /// A player's use of the well, as the interaction system decides one.
@@ -301,20 +291,23 @@ fn the_coin_end_to_end() {
         other_seen.len() <= 1 && other_seen.iter().all(|(_, b)| b == &vec![0]),
         "the other client is never sent that balance: {other_seen:?}"
     );
-    let chimes: usize = [&ada, &bo]
-        .iter()
-        .map(|c| {
-            c.sound_events()
-                .iter()
-                .filter(|s| s.event == pickup)
-                .count()
-        })
-        .sum();
-    assert!(
-        chimes >= 1,
-        "the pickup played at the coin: {:#?}",
-        server.warnings()
-    );
+    // The chime is heard 16 m around (test-patina's `coin_pickup`), and the second
+    // player stands 12 m from the coin: each client hears it, once.
+    for (name, client) in [("ada", &ada), ("bo", &bo)] {
+        let chimes = client
+            .sound_events()
+            .iter()
+            .filter(|s| s.event == pickup)
+            .count();
+        assert_eq!(
+            chimes,
+            1,
+            "{name} hears the pickup once: {:#?}",
+            server.warnings()
+        );
+    }
+    // Which client is whose: the first body's player is its purse's owner.
+    let ada_owns_first = support::body_of(&mut server, ada.player_id().unwrap()) == Some(first);
 
     // 2. The well spends a coin through `withdraw`, and refuses a player with none.
     let well = spawn(
@@ -326,12 +319,47 @@ fn the_coin_end_to_end() {
     use_well(&mut server, first, well);
     server.step_with(&mut [&mut ada, &mut bo], 4).unwrap();
     assert_eq!(balance(&mut server, first), 0, "the wish cost the coin");
+    let (owner, other) = if ada_owns_first {
+        (&ada, &bo)
+    } else {
+        (&bo, &ada)
+    };
+    assert_eq!(
+        (
+            told(owner, "Your wish is granted."),
+            told(other, "Your wish is granted.")
+        ),
+        (1, 0),
+        "the one who paid is told, once"
+    );
+    assert_eq!(
+        told(owner, "You need a coin.") + told(other, "You need a coin."),
+        0
+    );
     use_well(&mut server, second, well);
     server.step_with(&mut [&mut ada, &mut bo], 4).unwrap();
     assert_eq!(
         balance(&mut server, second),
         0,
         "none to spend: `.not_enough`"
+    );
+    let (owner, other) = if ada_owns_first {
+        (&ada, &bo)
+    } else {
+        (&bo, &ada)
+    };
+    assert_eq!(
+        (
+            told(other, "You need a coin."),
+            told(owner, "You need a coin.")
+        ),
+        (1, 0),
+        "the `.not_enough` arm told the player with none, once"
+    );
+    assert_eq!(
+        told(other, "Your wish is granted.") + told(other, "Try again in a moment."),
+        0,
+        "and no other arm ran for them"
     );
     assert!(
         problems(&mut server).is_empty(),
@@ -351,9 +379,10 @@ fn the_coin_end_to_end() {
         server.step_with(&mut [&mut ada, &mut bo], 6).unwrap();
     }
     assert_eq!(balance(&mut server, first), 2);
+    // The edit changes what a coin earns: twice its value.
     let edited = purse.replace(
-        "// new coins enter the economy",
-        "// new coins: minted here",
+        "deposit(Coins.mint(amount, reason: from))",
+        "deposit(Coins.mint(amount * 2, reason: from))",
     );
     assert_ne!(edited, purse);
     session
@@ -373,7 +402,11 @@ fn the_coin_end_to_end() {
     server.step_with(&mut [&mut ada, &mut bo], 1).unwrap();
     move_to(&mut server, c, first);
     server.step_with(&mut [&mut ada, &mut bo], 6).unwrap();
-    assert_eq!(balance(&mut server, first), 3, "the new code earns");
+    assert_eq!(
+        balance(&mut server, first),
+        4,
+        "the third coin is worth two: the new code earns"
+    );
     // A coin's `value` set live: worth 5 now.
     let rich = spawn(
         &mut server,
@@ -385,7 +418,11 @@ fn the_coin_end_to_end() {
     server.step_with(&mut [&mut ada, &mut bo], 1).unwrap();
     move_to(&mut server, rich, first);
     server.step_with(&mut [&mut ada, &mut bo], 8).unwrap();
-    assert_eq!(balance(&mut server, first), 8, "the live setting: 5 more");
+    assert_eq!(
+        balance(&mut server, first),
+        14,
+        "the live setting, in the new code: 5 twice"
+    );
 
     // 4. No script problems all along.
     assert!(
@@ -448,19 +485,110 @@ fn a_refused_op_fails_the_run_at_the_call() {
     server.step_with(&mut [&mut ada], 2).unwrap();
     move_to(&mut server, coin, body);
     server.step_with(&mut [&mut ada], 6).unwrap();
-    let problems = problems(&mut server);
-    eprintln!("problems: {problems:?}");
+    let problems = support::problems(&mut server);
+    assert_eq!(problems.len(), 1, "one problem: {problems:#?}");
+    let problem = &problems[0];
+    eprintln!("{}", problem.notice());
+    assert_eq!(problem.module, MOD_ID);
     assert!(
-        problems
-            .iter()
-            .any(|p| p.contains("entity.others") && p.contains("scripts/coin.pta:10")),
-        "the refusal is a problem at its line: {problems:?}"
+        problem.reason.contains("entity.others"),
+        "the engine's reason names the permission: {}",
+        problem.reason
+    );
+    let coin_script = session.file("coin.pta");
+    assert_eq!(
+        problem
+            .primary_position()
+            .map(|p| (p.path.to_string(), p.line)),
+        Some((
+            "scripts/coin.pta".to_string(),
+            support::line_of(&coin_script, "entity.despawn()")
+        )),
+        "at the call that was refused"
     );
     assert!(alive(&mut server, coin), "nothing was despawned");
     assert_eq!(
         balance(&mut server, body),
         0,
         "the failed run kept no coins"
+    );
+    drop(ada);
+    server.shutdown().unwrap();
+}
+
+/// R8: a permission dropped from `mod.toml` between two sessions. The second
+/// session's first build has only the folder to go by: it compares the save with the
+/// shape the folder's component carries, and warns that the change needs a restart.
+/// The engine, which watches `mod.toml`, refuses it, and the running code keeps the
+/// permission it was started with.
+#[test]
+fn a_dropped_permission_needs_a_restart() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join(MOD_ID);
+    copy_sources(MOD_ID, &dir);
+    let content = repo().join("tests/mods/test-patina");
+    Session::open(&dir, std::slice::from_ref(&content))
+        .build()
+        .expect("the coin compiles");
+    let players = tmp.path().join("patina-e2e-player");
+    player_pack(
+        &players,
+        "patina-e2e-player",
+        &["patina-coin:coin_purse", "patina-coin:coin_purse--owner"],
+        false,
+    );
+    let booted = ModTest::at(&dir)
+        .with_dev_mod(&content)
+        .with_dev_mod(&players)
+        .boot()
+        .expect("the mod boots");
+    let mut server = booted
+        .serve_with(ServeOptions::default().development())
+        .expect("a development session");
+    let mut ada = server.join("ada").expect("ada joins");
+    let mut found = Vec::new();
+    for _ in 0..400 {
+        found = bodies(&mut server);
+        if !found.is_empty() {
+            break;
+        }
+        server.step_with(&mut [&mut ada], 1).unwrap();
+    }
+    let (body, at) = found[0];
+    server.step_with(&mut [&mut ada], 5).unwrap();
+
+    // Another session (the first is gone), after `uses` lost its one permission.
+    let toml = std::fs::read_to_string(dir.join("mod.toml")).unwrap();
+    let without = toml.replace("uses = [\"entity.others\"]", "uses = []");
+    assert_ne!(without, toml);
+    std::fs::write(dir.join("mod.toml"), without).unwrap();
+    let saved = Session::open(&dir, std::slice::from_ref(&content))
+        .build()
+        .expect("it compiles");
+    eprintln!("the build: {:#?}", saved.warnings);
+    assert_eq!(
+        saved.warnings,
+        [
+            "scripts/coin.pta:3:11 P0970 this edit needs a restart: the mod's permissions (`[permissions] uses` in mod.toml) changed"
+        ]
+    );
+    reload::refused_with(&mut server, &mut [&mut ada], MOD_ID);
+
+    // The running code still has the permission: a coin touched despawns and pays.
+    let coin = spawn(
+        &mut server,
+        "patina-coin:coin",
+        at + glam::Vec3::new(30.0, 0.0, 0.0),
+    );
+    server.step_with(&mut [&mut ada], 2).unwrap();
+    move_to(&mut server, coin, body);
+    server.step_with(&mut [&mut ada], 6).unwrap();
+    assert!(!alive(&mut server, coin), "the coin despawned");
+    assert_eq!(balance(&mut server, body), 1);
+    assert!(
+        problems(&mut server).is_empty(),
+        "{:?}",
+        problems(&mut server)
     );
     drop(ada);
     server.shutdown().unwrap();
