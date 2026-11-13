@@ -12,7 +12,7 @@
 //! ([`Host::stamp`]).
 
 use std::cell::Cell;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -51,7 +51,12 @@ pub fn package_of_mod_toml(text: &str) -> (Option<String>, Option<String>) {
             continue;
         }
         if let Some((k, v)) = line.split_once('=') {
-            let v = v.trim().trim_matches('"').to_string();
+            // The value is the quoted text: a `#` after it starts a comment.
+            let v = v.trim();
+            let v = match v.strip_prefix('"').and_then(|rest| rest.split_once('"')) {
+                Some((quoted, _)) => quoted.to_string(),
+                None => v.split('#').next().unwrap_or("").trim().to_string(),
+            };
             match k.trim() {
                 "id" => id = Some(v),
                 "wasm" => wasm = Some(v),
@@ -280,14 +285,59 @@ impl Session {
 
     /// The assets the mod can name: its own data's and `assets.txt`'s, and those of
     /// the mods given with `--with`.
-    fn read_assets(&mut self, reads: &Reads<'_>) {
+    ///
+    /// The data files are read in the order of their paths, the same on every file
+    /// system. Returns what there is to say of a file that could not be used.
+    fn read_assets(&mut self, reads: &Reads<'_>) -> Vec<String> {
+        let mut notes = Vec::new();
         let mut assets = patina_sema::Assets::default();
+        // Which file each archetype comes from: its own file if it has one in the
+        // catalog, else the first patch of it.
+        let mut archetypes: BTreeMap<String, (bool, String)> = BTreeMap::new();
         let dirs = std::iter::once(&self.m.dir).chain(&self.with);
-        for dir in dirs {
+        for (k, dir) in dirs.enumerate() {
             for p in reads.walk(&dir.join("data"), ".ron") {
-                if let Ok(Text::Utf8(text)) = reads.text(&p) {
-                    patina_manifold::assets::add_data_file(&mut assets, &rel(dir, &p), &text);
+                let text = match reads.text(&p) {
+                    Ok(Text::Utf8(text)) => text,
+                    Ok(Text::Missing) => continue,
+                    Ok(Text::NotUtf8 { .. }) => {
+                        notes.push(format!(
+                            "patina: warning: {} is not UTF-8 text: the assets it declares are not known to the scripts",
+                            shown(&p)
+                        ));
+                        continue;
+                    }
+                    Err(e) => {
+                        notes.push(format!(
+                            "patina: warning: {}: {e}: the assets it declares are not known to the scripts",
+                            shown(&p)
+                        ));
+                        continue;
+                    }
+                };
+                let in_mod = rel(dir, &p);
+                let mut file = patina_sema::Assets::default();
+                patina_manifold::assets::add_data_file(&mut file, &in_mod, &text);
+                // The mod's own files as its scripts are named; another mod's by
+                // the folder it was given as.
+                let named = if k == 0 { in_mod.clone() } else { shown(&p) };
+                let patch = in_mod.ends_with(".update.ron");
+                for (key, kind) in file.iter() {
+                    let Some((owner, _)) = key.split_once('#') else {
+                        continue;
+                    };
+                    if kind != "archetype_component" {
+                        continue;
+                    }
+                    match archetypes.get(owner) {
+                        Some((false, _)) => {}
+                        Some((true, _)) if patch => {}
+                        _ => {
+                            archetypes.insert(owner.to_string(), (patch, named.clone()));
+                        }
+                    }
                 }
+                assets.extend(&file);
             }
             if let Ok(Text::Utf8(text)) = reads.text(&dir.join("assets.txt")) {
                 patina_manifold::assets::add_listed(&mut assets, &text);
@@ -295,26 +345,42 @@ impl Session {
         }
         patina_manifold::assets::finish(&mut assets);
         self.db.set_assets(assets);
+        self.db.set_archetype_files(
+            archetypes
+                .into_iter()
+                .map(|(key, (_, file))| (key, file))
+                .collect(),
+        );
+        notes
     }
 
-    /// The mod's scripts and screens, as the folder has them now.
-    fn read_sources(&mut self, reads: &Reads<'_>) -> Result<(), String> {
+    /// The mod's scripts and screens, as the folder has them now. Returns an error
+    /// for each that is not UTF-8 text, at its first bad byte, with the diagnostic
+    /// as the command line prints it (the file's text is not the database's).
+    fn read_sources(&mut self, reads: &Reads<'_>) -> Result<Vec<(Diagnostic, String)>, String> {
         let mut files = reads.walk(&self.m.dir.join("scripts"), ".pta");
         files.extend(reads.walk(&self.m.dir.join("assets/ui"), ".ui.ron"));
         let mut now = BTreeSet::new();
+        let mut bad = Vec::new();
         for p in files {
+            let r = rel(&self.m.dir, &p);
             let text = match reads.text(&p).map_err(|e| read_error(&p, e))? {
                 Text::Utf8(t) => t,
                 // It went away between the listing and the read.
                 Text::Missing => continue,
-                Text::NotUtf8 { .. } => {
-                    return Err(format!(
-                        "{}: stream did not contain valid UTF-8",
-                        p.display()
-                    ));
+                Text::NotUtf8 { valid, at } => {
+                    let d = Diagnostic::error(
+                        "P0100",
+                        patina_syntax::TextRange::new(at as u32, at as u32),
+                        format!("`{r}` is not UTF-8 text: the byte here is no part of a character"),
+                    )
+                    .help("save the file as UTF-8")
+                    .in_file(&r);
+                    let rendered = d.render(&LineIndex::new(&valid));
+                    bad.push((d, rendered));
+                    continue;
                 }
             };
-            let r = rel(&self.m.dir, &p);
             if r.ends_with(".pta") {
                 self.db.set_file(&r, text);
             } else {
@@ -327,7 +393,7 @@ impl Session {
             self.db.remove_file(gone);
         }
         self.held = now;
-        Ok(())
+        Ok(bad)
     }
 
     fn render(&self, d: &Diagnostic) -> String {
@@ -421,8 +487,27 @@ impl Session {
             notes.push("patina: the host bundle changed; read again".to_string());
         }
         self.read_mod(reads)?;
-        self.read_assets(reads);
-        self.read_sources(reads)?;
+        notes.extend(self.read_assets(reads));
+        let bad = self.read_sources(reads)?;
+        if !bad.is_empty() {
+            // A script that cannot be read as text: the mod is not all there, so
+            // nothing is built of the rest.
+            let (raw, diagnostics): (Vec<_>, Vec<_>) = bad.into_iter().unzip();
+            return Ok(Outcome {
+                built: false,
+                summary: format!(
+                    "patina: {} has {} error(s); nothing written, so the game keeps the last code that compiled",
+                    self.m.id,
+                    raw.len()
+                ),
+                raw,
+                diagnostics,
+                notes,
+                pir: None,
+                component: None,
+                stats: Stats::default(),
+            });
+        }
         let ledger_path = self.ledger_path();
         // The ledger is the only record of the mod's persist versions: one that
         // cannot be read whole stops the build, and one that is missing where a
