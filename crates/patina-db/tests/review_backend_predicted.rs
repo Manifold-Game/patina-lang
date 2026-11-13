@@ -43,6 +43,7 @@ fn staff_host(server: bool) -> Scripted {
         Ok(vec![Val::I32(1)])
     });
     h.on("manifold:entity/entity#trace", ok);
+    ref_of(&mut h);
     h
 }
 
@@ -165,4 +166,94 @@ fn p10_a_predicted_handler_declares_the_domains_a_system_has() {
         "the handler's domains are a system's"
     );
     assert!(!items(at(system, "domains")).is_empty());
+}
+
+/// The lasting id the scripted server gives body [`PRESSER`].
+const LASTING: u64 = 777;
+
+/// `entity.ref-of`: ok(some({ entity, id })).
+fn ref_of(h: &mut Scripted) {
+    h.on("manifold:entity/entity#ref-of", |cx, args| {
+        let rp = args[1].i32() as u32;
+        cx.u8(rp, 0);
+        cx.u8(rp + 8, 1);
+        cx.u64(rp + 16, args[0].i64() as u64);
+        cx.u64(rp + 24, LASTING);
+        Ok(vec![])
+    });
+}
+
+/// P2: inside a predicted handler the component's lasting id was 0, so `emit` and
+/// `start` in `server { }` acted on entity 0. The server's run now asks for the
+/// body's id; the player's machine, where nothing can use it, does not.
+#[test]
+fn p2_a_server_block_emits_and_starts_on_the_pressers_body() {
+    let Some(backend) = backend() else { return };
+    let linked = linked(build(
+        &backend,
+        &[(
+            "f02.pta",
+            "component F02 {
+    sync var casts = 0
+    sync var heard = 0
+    event fired
+    fn tick() { wait 1s }
+    on fired { heard += 1 }
+    predicted on press(@game:cast) {
+        casts += 1
+        server {
+            emit fired
+            start tick()
+        }
+    }
+}
+",
+        )],
+    ));
+    let host = |server: bool| {
+        let mut h = Scripted::new();
+        h.server = server;
+        h.parts.insert((PRESSER, part("f02")), vec![]);
+        h.parts.insert(
+            (PRESSER, part("f02--public")),
+            Bytes::default().int(0).int(0).done(),
+        );
+        ref_of(&mut h);
+        h.on("manifold:entity/messages#raise", ok);
+        h.on("manifold:core/tasks#start", |cx, args| {
+            let rp = args[2].i32() as u32;
+            cx.u8(rp, 0);
+            cx.u64(rp + 8, 31);
+            Ok(vec![])
+        });
+        h
+    };
+
+    let mut run = Run::new(&linked, host(true));
+    run.predicted("F02.press@game:cast", PRESSER, Trigger::Press)
+        .unwrap();
+    let raised = run.host().asked("manifold:entity/messages#raise");
+    assert_eq!(raised.len(), 1);
+    assert_eq!(raised[0].args[0], Val::I64(LASTING as i64), "the event's entity");
+    let started = run.host().asked("manifold:core/tasks#start")[0].args.clone();
+    let spawn = run
+        .m
+        .mem
+        .read(started[0].i32() as u32, started[1].i32() as u32)
+        .unwrap()
+        .to_vec();
+    // `TaskSpawn` begins with its owner's lasting id.
+    let mut want = Vec::new();
+    varint(LASTING, &mut want);
+    assert_eq!(&spawn[..want.len()], &want[..], "the task's owner");
+    // The id is asked for inside a server block, where the server answers it.
+    let asked = run.host().asked("manifold:entity/entity#ref-of");
+    assert_eq!(asked.len(), 1);
+    assert_eq!(asked[0].depth, 1);
+
+    let mut run = Run::new(&linked, host(false));
+    run.predicted("F02.press@game:cast", PRESSER, Trigger::Press)
+        .unwrap();
+    assert!(run.host().asked("manifold:entity/entity#ref-of").is_empty());
+    assert!(run.host().asked("manifold:entity/messages#raise").is_empty());
 }

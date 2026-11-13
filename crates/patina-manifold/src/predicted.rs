@@ -593,9 +593,50 @@ impl Glue<'_> {
         b.emit(Inst::SetGlobal(pred, l(s)));
         b.emit(Inst::SetGlobal(self.bundle_global, l(bundle)));
 
+        // The body's lasting id, which `emit`, `start` and amounts act on: only the
+        // server knows it, so the server's run asks, in a server block of its own.
+        // On the player's machine it stays 0, where nothing can use it (all three
+        // are the server's, and the checker keeps them inside `server { }`).
+        let entity_if = format!("manifold:entity/entity@{}", self.resolved.version);
+        let (ref_of, ref_sig) = self.import(m, &entity_if, "ref-of")?;
+        let ref_ret = self.types.result_of(&entity_if, "ref-of")?;
+        let (rpo, ref_ok, _) = self.types.result_payload(&ref_ret)?;
+        let (ropo, entity_ref) = self
+            .types
+            .option_payload(&ref_ok.ok_or("ref-of gives nothing")?)?;
+        let (id_off, _) = self.types.field(&entity_ref, "id")?;
+        let no_id = "the server has no lasting id for this body";
+        let (wp, wl) = (m.data(no_id.as_bytes().to_vec()), no_id.len() as i32);
+        let id = b.set(ValTy::I64, Expr::Op(i64c(0)));
+        let rr = Self::alloc(&mut b, self.types.size(&ref_ret).max(16), 8);
+        let ref_args = vec![l(entity), l(rr)];
+        self.checked(&ref_sig, &ref_args, &b)?;
+        let on_server = b.call_fn(SERVER_BEGIN, vec![], &[ValTy::I32])[0];
+        b.if_(l(on_server), |b| {
+            b.emit(Inst::Call {
+                callee: ref_of,
+                args: ref_args,
+                results: vec![],
+            });
+            let failed = b.load(MemTy::U8, l(rr), 0);
+            let some = b.load(MemTy::U8, l(rr), rpo);
+            let none = b.un(UnOp::Eqz, ValTy::I32, l(some));
+            let bad = b.bin32(BinOp::Or, l(failed), l(none));
+            b.if_(l(bad), |b| {
+                b.call_fn(
+                    crate::glue_ext::FAIL_HERE,
+                    vec![Operand::Data(wp), i32c(wl)],
+                    &[],
+                );
+            });
+            let found = b.load(MemTy::I64, l(rr), rpo + ropo + id_off);
+            b.assign(id, Expr::Op(l(found)));
+            b.call_fn(SERVER_END, vec![], &[]);
+        });
+
         let reads = self.read_parts(&mut b, m, frames, &h.reach, l(bundle), entity)?;
         let (ctx, olds) = self.load_frames(&mut b, m, frames, &h.reach, &reads)?;
-        let mut call_args = vec![l(ctx), l(entity), i64c(0)];
+        let mut call_args = vec![l(ctx), l(entity), l(id)];
         // `on entity.motion.ended(why:)`: the reason.
         if h.sig.event == "entity.motion.ended" {
             if h.sig.params.len() == 1 {

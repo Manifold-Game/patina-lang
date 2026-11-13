@@ -728,9 +728,11 @@ impl Backend {
             }
         }
         // `server { }` and `if let … with` reach the host through glue.
-        if m.functions
-            .iter()
-            .any(|f| calls(&f.body, patina_ir::lower::SERVER_BEGIN))
+        // A predicted entry opens a block of its own (the body's lasting id).
+        if !preds.is_empty()
+            || m.functions
+                .iter()
+                .any(|f| calls(&f.body, patina_ir::lower::SERVER_BEGIN))
         {
             for f in glue.server_block_fns(&mut m)? {
                 m.functions.push(f);
