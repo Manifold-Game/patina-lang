@@ -342,6 +342,8 @@ impl Backend {
                 }
             }
         }
+        // Glue asks this before a call only the server answers.
+        m.functions.push(glue.server_side_fn());
         // Every run's frames go through one table (`frames`).
         for f in glue.frame_fns(&mut m, &frames)? {
             m.functions.push(f);
@@ -359,9 +361,6 @@ impl Backend {
                     if m.function(&name).is_none() {
                         let f = glue.asset_key(&mut m, &registry)?;
                         m.functions.push(f);
-                    }
-                    if m.function(predicted::SERVER_SIDE).is_none() {
-                        m.functions.push(glue.server_side_fn());
                     }
                 }
             }

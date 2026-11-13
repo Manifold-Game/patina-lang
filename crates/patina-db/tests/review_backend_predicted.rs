@@ -387,3 +387,78 @@ component F04 {
         Bytes::default().int(5).done()
     );
 }
+
+/// `entity.trace`: ok(some([one hit at (1, 2, 3), 5 m away, on nothing])).
+fn trace_hits(h: &mut Scripted) {
+    h.on("manifold:entity/entity#trace", |cx, args| {
+        let rp = args[args.len() - 1].i32() as u32;
+        let mut hits = vec![1u8];
+        for x in [1.0f64, 2.0, 3.0] {
+            hits.extend_from_slice(&x.to_le_bytes());
+        }
+        for x in [0.0f32, 1.0, 0.0, 5.0] {
+            hits.extend_from_slice(&x.to_le_bytes());
+        }
+        hits.extend_from_slice(&[0, 0, 0]);
+        cx.u8(rp, 0);
+        cx.list_at(rp + 4, 1, 4, &hits);
+        Ok(vec![])
+    });
+}
+
+/// P9: `play_cue` took the player's local cue whenever a predicted run was in
+/// progress, so inside `server { }`, where the engine plays no local cue, a sound
+/// the server decided on played for nobody. Inside a block it is the sound event
+/// an ordinary server handler makes.
+#[test]
+fn p9_a_cue_inside_a_server_block_is_a_sound_event() {
+    let Some(backend) = backend() else { return };
+    let linked = linked(build(
+        &backend,
+        &[(
+            "caster.pta",
+            "component Caster {
+    sync var casts = 0
+    predicted on press(@game:cast) {
+        let hit = entity.aim.trace(within: 20m, hits: .anything) ?? return
+        casts += 1
+        play_cue(@base:frost_cast, at: hit.point)
+        server { play_cue(@base:frost_cast, at: hit.point) }
+    }
+}
+",
+        )],
+    ));
+    let host = |server: bool| {
+        let mut h = Scripted::new();
+        h.server = server;
+        h.parts.insert((PRESSER, part("caster")), vec![]);
+        h.parts
+            .insert((PRESSER, part("caster--public")), Bytes::default().int(0).done());
+        trace_hits(&mut h);
+        ref_of(&mut h);
+        h.on("manifold:render/local-cues#play-sound", |_, _| {
+            Ok(vec![Val::I64(0)])
+        });
+        h.on("manifold:audio/sound-events#emit", ok);
+        h
+    };
+    const LOCAL: &str = "manifold:render/local-cues#play-sound";
+    const EVENT: &str = "manifold:audio/sound-events#emit";
+
+    let mut run = Run::new(&linked, host(true));
+    run.predicted("Caster.press@game:cast", PRESSER, Trigger::Press)
+        .unwrap();
+    let local = run.host().asked(LOCAL);
+    assert_eq!(local.len(), 1, "the predicted cue, kept by the reaction");
+    assert_eq!(local[0].depth, 0);
+    let event = run.host().asked(EVENT);
+    assert_eq!(event.len(), 1, "the server's cue is a sound event");
+    assert_eq!(event[0].depth, 1);
+
+    let mut run = Run::new(&linked, host(false));
+    run.predicted("Caster.press@game:cast", PRESSER, Trigger::Press)
+        .unwrap();
+    assert_eq!(run.host().asked(LOCAL).len(), 1);
+    assert!(run.host().asked(EVENT).is_empty());
+}

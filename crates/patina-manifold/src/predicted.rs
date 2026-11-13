@@ -419,10 +419,10 @@ impl Glue<'_> {
         Ok(b.finish())
     }
 
-    /// `play_cue(handle, id, key, len, x, y, z)`: in a predicted run, a local cue
-    /// the reaction keeps (played at once on the presser's machine, sent to the
-    /// others by the server); anywhere else, a sound event at the point for the
-    /// players in its range.
+    /// `play_cue(handle, id, key, len, x, y, z)`: in a predicted run outside
+    /// `server { }`, a local cue the reaction keeps (played at once on the
+    /// presser's machine, sent to the others by the server); anywhere else, a sound
+    /// event at the point for the players in its range.
     fn play_cue_fn(
         &self,
         m: &mut Module,
@@ -454,7 +454,12 @@ impl Glue<'_> {
         );
         let (key, len) = (b.param(2), b.param(3));
         let (x, y, z) = (b.param(4), b.param(5), b.param(6));
-        let s = b.set(ValTy::I32, Expr::Op(Operand::Global(pred)));
+        // The player's local cue only where predicted code runs on both machines:
+        // in a predicted run, outside `server { }`. Inside a block the engine plays
+        // no local cue, so it is the sound event an ordinary handler makes.
+        let _ = pred;
+        let server_side = b.call_fn(SERVER_SIDE, vec![], &[ValTy::I32])[0];
+        let s = b.un(UnOp::Eqz, ValTy::I32, l(server_side));
         let one = Operand::F32(1f32.to_bits());
         let pargs = vec![l(key), l(len), i32c(1), l(x), l(y), l(z), one.clone(), one];
         self.checked(&play_sig, &pargs, &b)?;
