@@ -13,20 +13,24 @@ use patina_syntax::TextRange;
 use crate::decls::snake;
 
 /// Every bound path in a screen file: its text and its range (inside the quotes).
+/// The file is read as RON ([`crate::ron`]): `Bind("…")`, `binding: "…"` and
+/// `source: "…"` with any spacing, and never inside a comment or a string.
 fn bound_paths(text: &str) -> Vec<(String, TextRange)> {
-    let mut out = Vec::new();
-    for marker in ["Bind(\"", "binding: \"", "source: \""] {
-        let mut from = 0;
-        while let Some(at) = text[from..].find(marker) {
-            let start = from + at + marker.len();
-            let Some(len) = text[start..].find('"') else {
-                break;
-            };
+    let toks = crate::ron::tokens(text);
+    let mut out: Vec<(String, TextRange)> = Vec::new();
+    let mut take = |t: &crate::ron::Token| {
+        if let Some(path) = t.text() {
             out.push((
-                text[start..start + len].to_string(),
-                TextRange::new(start as u32, (start + len) as u32),
+                path.to_string(),
+                TextRange::new(t.start as u32, t.end as u32),
             ));
-            from = start + len;
+        }
+    };
+    for w in toks.windows(3) {
+        let bind = w[0].ident("Bind") && w[1].punct('(');
+        let field = (w[0].ident("binding") || w[0].ident("source")) && w[1].punct(':');
+        if bind || field {
+            take(&w[2]);
         }
     }
     out.sort_by_key(|(_, r)| r.start);
@@ -57,7 +61,10 @@ pub fn check(path: &str, text: &str, mod_id: &str, components: &[ComponentSig]) 
         let mut chain = local.split('.');
         let comp = chain.next().unwrap_or("");
         let var = chain.next();
-        let Some(c) = components.iter().find(|c| snake(&c.name) == comp) else {
+        let Some(c) = components
+            .iter()
+            .find(|c| c.is_component() && snake(&c.name) == comp)
+        else {
             out.push(
                 Diagnostic::error(
                     "P0601",
