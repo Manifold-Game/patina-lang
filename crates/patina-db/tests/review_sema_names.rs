@@ -3,7 +3,7 @@
 //! its own; `extend` may be written more than once. Each case is a reviewer's probe.
 
 mod review_sema_support;
-use review_sema_support::{Out, probe};
+use review_sema_support::{Out, build, probe};
 
 fn seen(o: &Out) -> Vec<(&'static str, u32, String)> {
     o.errors()
@@ -142,5 +142,120 @@ component Phase {
     assert_eq!(
         e[4].message,
         "`Phase` is already a type's name, so a component can't take it"
+    );
+}
+
+#[test]
+fn s11_extend_may_be_written_more_than_once() {
+    // A second `extend Motions` was "declared twice", and its functions unknown.
+    let Some(o) = probe(
+        "extend Motions {
+    pub fn halt() { stop() }
+}
+extend Motions {
+    pub fn halt2() { halt() }
+}
+component B9 {
+    on use(user: Player) { entity.motion.halt2() }
+}
+",
+    ) else {
+        return;
+    };
+    o.clean();
+    assert!(o.pir("Motions.halt2").contains("call Motions.halt"));
+}
+
+#[test]
+fn s11_extend_may_be_written_in_more_than_one_file() {
+    let Some(o) = build(&[
+        (
+            "scripts/a.pta",
+            "extend Motions {
+    pub fn halt() { stop() }
+}
+",
+        ),
+        (
+            "scripts/b.pta",
+            "extend Motions {
+    pub fn halt2() { halt() }
+}
+component B9 {
+    on use(user: Player) { entity.motion.halt2() }
+}
+",
+        ),
+    ]) else {
+        return;
+    };
+    o.clean();
+    assert!(o.pir("Motions.halt2").contains("call Motions.halt"));
+}
+
+#[test]
+fn s11_a_mod_may_extend_its_own_struct() {
+    let Some(o) = probe(
+        "struct Q11 {
+    x: int
+    fn a() -> int { return x }
+}
+extend Q11 {
+    fn b() -> int { return self.x + x + a() }
+}
+component M11 {
+    var n = 0
+    on use(user: Player) { n = Q11(x: 1).b() + Q11(x: 2).a() }
+}
+",
+    ) else {
+        return;
+    };
+    o.clean();
+    assert!(o.pir("Q11.b").contains("call Q11.a"));
+}
+
+#[test]
+fn s11_a_type_s_functions_have_one_name_each_wherever_they_are_added() {
+    let Some(o) = build(&[
+        (
+            "scripts/a.pta",
+            "struct Q {
+    x: int
+    fn a() -> int { return x }
+}
+extend Q {
+    fn a() -> int { return 1 }
+}
+extend Motions {
+    pub fn halt() { stop() }
+    pub fn halt() { stop() }
+}
+component A { var n = 0 }
+",
+        ),
+        (
+            "scripts/b.pta",
+            "extend Motions {
+    pub fn halt() { stop() }
+}
+",
+        ),
+    ]) else {
+        return;
+    };
+    let e = o.errors();
+    let got: Vec<_> = e
+        .iter()
+        .map(|e| (e.file.as_str(), e.code, e.line, e.token.as_str()))
+        .collect();
+    assert_eq!(
+        got,
+        [
+            ("scripts/a.pta", "P0402", 6, "a"),
+            ("scripts/a.pta", "P0402", 10, "halt"),
+            ("scripts/b.pta", "P0402", 2, "halt")
+        ],
+        "{e:#?}"
     );
 }

@@ -379,7 +379,14 @@ impl Db {
                 amount_ranges.push((a.name.clone(), a.name_range, path.clone()));
             }
             for c in &items.components {
-                if let Some(first) = components.iter().find(|x| x.name == c.name) {
+                // A component's name is its own. The functions of a struct or of a
+                // type an `extend` adds to are held under the type's name, by as many
+                // holders as there are places that add some (the struct itself, an
+                // `extend` in each file): those are not declared twice.
+                if let Some(first) = components
+                    .iter()
+                    .find(|x| x.name == c.name && (x.is_component() || c.is_component()))
+                {
                     diagnostics.push(
                         Diagnostic::error(
                             "P0404",
@@ -490,12 +497,13 @@ impl Db {
                     Some(s) => s.members().collect(),
                     None => continue,
                 },
-                patina_sema::Holder::Extend(_) => {
-                    match sf.extends().find(|e| named(e.path().last().copied())) {
-                        Some(e) => e.members().collect(),
-                        None => continue,
-                    }
-                }
+                // Every `extend` block of the type in the file, in order: the checker
+                // holds them as one.
+                patina_sema::Holder::Extend(_) => sf
+                    .extends()
+                    .filter(|e| named(e.path().last().copied()))
+                    .flat_map(|e| e.members())
+                    .collect(),
             };
             let mut todo = Vec::new();
             for (hi, h) in comp.handlers.iter().enumerate() {
