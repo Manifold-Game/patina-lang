@@ -390,9 +390,7 @@ impl Backend {
         }
         if glue.logs_refusals {
             for f in glue.log_refusals(&mut m)? {
-                if m.function(&f.name).is_none() {
-                    m.functions.push(f);
-                }
+                glue::add_once(&mut m, f);
             }
         }
 
@@ -461,9 +459,7 @@ impl Backend {
             .any(|f| calls(&f.body, patina_ir::lower::SPAWN));
         if task_runs || spawns {
             for f in glue.task_runtime(&mut m, state)? {
-                if m.function(&f.name).is_none() {
-                    m.functions.push(f);
-                }
+                glue::add_once(&mut m, f);
             }
         }
         if spawns {
@@ -517,9 +513,7 @@ impl Backend {
                 if f.name == "patina.sys.world" {
                     system_fns.push(f.name.clone());
                 }
-                if m.function(&f.name).is_none() {
-                    m.functions.push(f);
-                }
+                glue::add_once(&mut m, f);
             }
             systems.push(SystemDecl {
                 name: tasks::SYSTEM_WORLD.into(),

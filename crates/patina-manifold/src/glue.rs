@@ -1186,7 +1186,7 @@ impl<'a> Glue<'a> {
         failure?;
         b.ret(vec![]);
         for f in skips.finish()? {
-            m.functions.push(f);
+            add_once(m, f);
         }
         Ok(b.finish())
     }
@@ -1612,6 +1612,15 @@ impl<'a> Glue<'a> {
 
     pub fn find_player_fn(&self, m: &mut Module) -> Result<Function, String> {
         self.find_player(m)
+    }
+}
+
+/// Add a helper several builders ask for (a codec's skip function, a runtime
+/// function): the first one stands. Anything else is pushed as it is, and two of
+/// one name then fail the build in `patina_wasm::assemble`.
+pub(crate) fn add_once(m: &mut Module, f: Function) {
+    if m.function(&f.name).is_none() {
+        m.functions.push(f);
     }
 }
 

@@ -93,8 +93,18 @@ pub fn assemble(module: &Module, producer: &str) -> Result<CoreModule, String> {
     for (i, f) in module.functions.iter().enumerate() {
         let ty = type_of(&f.params, &f.results, &mut types);
         funcs.function(ty);
+        // Calls, exports and the debug section find a function by its name: two
+        // of one name would be one silently standing in for the other.
+        if function_index
+            .insert(f.name.clone(), base + i as u32)
+            .is_some()
+        {
+            return Err(format!(
+                "the module defines `{}` twice (a compiler bug)",
+                f.name
+            ));
+        }
         index.insert(Callee::Func(f.name.clone()), base + i as u32);
-        function_index.insert(f.name.clone(), base + i as u32);
     }
 
     let mut memory = MemorySection::new();
@@ -120,7 +130,14 @@ pub fn assemble(module: &Module, producer: &str) -> Result<CoreModule, String> {
     }
 
     let mut exports = ExportSection::new();
+    let mut exported = std::collections::BTreeSet::new();
     for e in &module.exports {
+        if !exported.insert(e.name.as_str()) {
+            return Err(format!(
+                "the module exports `{}` twice (a compiler bug)",
+                e.name
+            ));
+        }
         let idx = index
             .get(&Callee::Func(e.func.clone()))
             .ok_or_else(|| format!("export {} names no function", e.name))?;
