@@ -53,14 +53,7 @@ fn staff_host(server: bool) -> Scripted {
 #[test]
 fn a_predicted_entry_asks_no_asset_key_outside_a_server_block() {
     let Some(backend) = backend() else { return };
-    let linked = linked(build(
-        &backend,
-        &[
-            ("frost_staff.pta", &staff()),
-            ("cooldown.pta", &cooldown()),
-            ("effects.pta", &effects()),
-        ],
-    ));
+    let linked = staff_mod(&backend);
     for server in [false, true] {
         let mut run = Run::new(&linked, staff_host(server));
         run.predicted("FrostStaff.press@game:cast", PRESSER, Trigger::Press)
@@ -333,4 +326,64 @@ fn p1_a_run_that_changes_nothing_writes_nothing() {
     let mut run = Run::new(&linked, h);
     run.dispatch("Idle", "use", (4, 40), (5, 50)).unwrap();
     assert!(run.host().writes.is_empty(), "{:?}", run.host().writes);
+}
+
+/// P4: predicted code may change synced vars of the components its component
+/// needs on the same body, so the handler's `writes` cover them: the parts the
+/// engine lets the player's machine write outside `server { }`.
+#[test]
+fn p4_a_predicted_handlers_writes_cover_what_it_needs() {
+    let Some(backend) = backend() else { return };
+    let linked = linked(build(
+        &backend,
+        &[(
+            "f04.pta",
+            "component Ammo {
+    sync var rounds = 6
+    var spent = 0
+    let size = 6
+    pub fn take() -> bool {
+        if rounds == 0 { return false }
+        rounds -= 1
+        return true
+    }
+}
+component F04 {
+    needs ammo: Ammo
+    sync var shots = 0
+    predicted on press(@game:cast) {
+        if !ammo.take() { return }
+        shots += 1
+    }
+}
+",
+        )],
+    ));
+    let decls = declared(&backend, &linked);
+    let handler = &items(at(&decls, "script.predicted_handlers"))[0];
+    let writes: Vec<&str> = items(at(handler, "writes")).iter().map(text).collect();
+    // Synced parts only: never a server-only part or settings.
+    assert_eq!(writes, ["f04--public", "ammo--public"]);
+
+    // And the player's machine writes exactly those two.
+    let mut h = Scripted::new();
+    h.server = false;
+    h.parts
+        .insert((PRESSER, part("f04--public")), Bytes::default().int(0).done());
+    h.parts
+        .insert((PRESSER, part("ammo--public")), Bytes::default().int(6).done());
+    h.parts
+        .insert((PRESSER, part("ammo--settings")), Bytes::default().int(6).done());
+    let mut run = Run::new(&linked, h);
+    run.predicted("F04.press@game:cast", PRESSER, Trigger::Press)
+        .unwrap();
+    let mut wrote: Vec<u64> = run.host().writes.iter().map(|w| w.type_id).collect();
+    wrote.sort();
+    let mut want = vec![part("f04--public"), part("ammo--public")];
+    want.sort();
+    assert_eq!(wrote, want);
+    assert_eq!(
+        run.host().parts[&(PRESSER, part("ammo--public"))],
+        Bytes::default().int(5).done()
+    );
 }

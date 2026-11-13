@@ -104,7 +104,10 @@ fn reach(components: &[ComponentSig], c: usize) -> Vec<usize> {
     let mut k = 0;
     while k < out.len() {
         for n in &components[out[k]].needs {
-            if let Some(i) = components.iter().position(|x| x.name == n.component)
+            // A component by its name: a struct's holder may share one.
+            if let Some(i) = components
+                .iter()
+                .position(|x| x.is_component() && x.name == n.component)
                 && !out.contains(&i)
             {
                 out.push(i);
@@ -657,13 +660,28 @@ impl Backend {
                     replicated.push(s);
                 }
             }
+            // What the player's machine may write outside `server { }`: the synced
+            // parts of every component the run reaches on the body, its own first
+            // (the frames it loads; predicted code changes a needed component's
+            // synced vars through its functions) [P3].
+            let synced = |c: &ComponentSig| -> Vec<String> {
+                parts(c)
+                    .iter()
+                    .filter(|x| !x.settings && x.audience != patina_sema::Audience::Server)
+                    .map(|x| x.local_id.clone())
+                    .collect()
+            };
             let ps = parts(p.comp);
-            let writes: Vec<String> = ps
-                .iter()
-                .filter(|x| !x.settings && x.audience != patina_sema::Audience::Server)
-                .map(|x| x.local_id.clone())
-                .collect();
-            let target = writes
+            let mut writes: Vec<String> = Vec::new();
+            for &c in &p.reach {
+                for local in synced(&input.components[c]) {
+                    if !writes.contains(&local) {
+                        writes.push(local);
+                    }
+                }
+            }
+            // The part that says the handler applies is the component's own.
+            let target = synced(p.comp)
                 .first()
                 .cloned()
                 .or_else(|| ps.iter().find(|x| x.settings).map(|x| x.local_id.clone()))
