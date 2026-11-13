@@ -64,3 +64,40 @@ fn bk1_a_function_named_like_a_handled_event_links_nothing() {
     assert_eq!(first_error(&b).0, "P0416");
     assert!(b.linked.is_none());
 }
+
+/// BK2 = P8: two components whose names become one part key were linked with one
+/// decoding the other's bytes. The checker refuses it at the second declaration
+/// (P0415); the backend refuses it too, whatever reaches it.
+#[test]
+fn bk2_two_things_under_one_engine_key_do_not_link() {
+    use patina_manifold::decls::distinct_keys;
+    let t = patina_interp::front::typed(
+        "component CoinPurse {
+    sync var clicks = 0
+    on use(other) { clicks += 1 }
+}
+component Coin_purse {
+    sync var flag = true
+    on use(other) { flag = false }
+}
+",
+        &patina_sema::Assets::default(),
+    );
+    let err = distinct_keys(&t.components, &[], &[]).expect_err("one key, two components");
+    assert!(
+        err.contains("`CoinPurse`") && err.contains("`Coin_purse`") && err.contains("coin_purse"),
+        "{err}"
+    );
+    let amounts = ["Coins".to_string(), "Co_ins".to_string(), "Gems".to_string()];
+    assert!(distinct_keys(&[], &amounts[..1], &[]).is_ok());
+    assert!(distinct_keys(&[], &amounts, &[]).is_ok(), "co_ins is not coins");
+    let clash = ["GoldCoins".to_string(), "Gold_coins".to_string()];
+    assert!(distinct_keys(&[], &clash, &[]).is_err());
+    let motions = ["PullFast".to_string(), "Pull_fast".to_string()];
+    assert!(distinct_keys(&[], &[], &motions).is_err());
+    // And through the whole build: an error, nothing linked.
+    let Some(backend) = backend() else { return };
+    let b = build(&backend, &[("purse.pta", &t.src)]);
+    assert_eq!(first_error(&b).0, "P0415");
+    assert!(b.linked.is_none());
+}

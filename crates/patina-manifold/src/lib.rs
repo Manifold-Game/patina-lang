@@ -228,6 +228,24 @@ impl Backend {
     }
 
     pub fn link(&self, input: &LinkInput<'_>) -> Result<Linked, String> {
+        // No two things under one engine key (the checker says so first, with a
+        // place; this holds whatever reaches the backend).
+        let motions: Vec<String> = input
+            .prelude
+            .traits
+            .iter()
+            .position(|t| t.name == "Motion")
+            .map(|t| {
+                input
+                    .prelude
+                    .structs
+                    .iter()
+                    .filter(|s| s.traits.contains(&(t as u16)))
+                    .map(|s| s.name.clone())
+                    .collect()
+            })
+            .unwrap_or_default();
+        decls::distinct_keys(input.components, input.amounts, &motions)?;
         let mut m = Module::new();
         m.files = input.files.clone();
         m.effects = input.effects.clone();

@@ -110,6 +110,40 @@ pub fn parts(c: &ComponentSig) -> Vec<Part> {
     out
 }
 
+/// Every key the mod gives the engine names one thing: two components whose names
+/// become one part key (`CoinPurse` and `Coin_purse` are both `coin_purse`), two
+/// amounts, or two motions of one key would share a codec, a schema or a step
+/// function. The checker reports this at the second declaration (P0415); this is
+/// the backend's own guard, so no module is ever linked with two things under one
+/// name.
+pub fn distinct_keys(
+    components: &[ComponentSig],
+    amounts: &[String],
+    motions: &[String],
+) -> Result<(), String> {
+    let mut seen: BTreeMap<String, String> = BTreeMap::new();
+    let mut claim = |key: String, what: &str, name: &str| -> Result<(), String> {
+        match seen.insert(key.clone(), name.to_string()) {
+            Some(first) if first != name => Err(format!(
+                "`{first}` and `{name}` are one {what} to the engine: both are `{key}` there"
+            )),
+            _ => Ok(()),
+        }
+    };
+    for c in components.iter().filter(|c| c.is_component()) {
+        for p in parts(c) {
+            claim(format!("part {}", p.local_id), "component", &c.name)?;
+        }
+    }
+    for a in amounts {
+        claim(format!("amount {}", snake(a)), "amount", a)?;
+    }
+    for m in motions {
+        claim(format!("motion {}", snake(m)), "motion", m)?;
+    }
+    Ok(())
+}
+
 /// The registry an asset type's values resolve in, if the host keeps one.
 fn asset_registry<'r>(
     ty: Ty,
