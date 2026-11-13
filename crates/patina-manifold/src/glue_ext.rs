@@ -519,6 +519,12 @@ impl Glue<'_> {
 
     /// `asset_key.<registry>(id) -> (ptr, len)`: an asset setting's dense id back
     /// to its key (`entity.asset-key`); a key this world lacks fails the run.
+    ///
+    /// Only the server answers `asset-key`, so in a predicted run outside
+    /// `server { }` the call is not made (it would fail the run on both machines):
+    /// there the setting keeps its declared default, as it does when a host cannot
+    /// answer. A gap: a tuned asset setting reads as its default in a predicted
+    /// handler, until the engine has an `asset-key` both machines answer alike.
     pub fn asset_key(&self, m: &mut Module, registry: &str) -> Result<Function, String> {
         let entity_if = format!("manifold:entity/entity@{}", self.resolved.version);
         let (callee, sig) = self.import(m, &entity_if, "asset-key")?;
@@ -534,28 +540,37 @@ impl Glue<'_> {
             vec![ValTy::I32],
             vec![ValTy::I32, ValTy::I32],
         );
+        let (ptr, len) = (
+            b.set(ValTy::I32, Expr::Op(i32c(0))),
+            b.set(ValTy::I32, Expr::Op(i32c(0))),
+        );
         let rp = Self::alloc(&mut b, self.types.size(&ret).max(16), 8);
         let args = vec![reg, reg_len, l(b.param(0)), l(rp)];
         self.checked(&sig, &args, &b)?;
-        b.emit(Inst::Call {
-            callee,
-            args,
-            results: vec![],
+        let server_side = b.call_fn(crate::predicted::SERVER_SIDE, vec![], &[ValTy::I32])[0];
+        b.if_(l(server_side), |b| {
+            b.emit(Inst::Call {
+                callee,
+                args,
+                results: vec![],
+            });
+            // A host that can't answer here (a call that declares no entity
+            // access) gives no key: the setting keeps its declared default. A key
+            // the host doesn't have fails the run.
+            let failed = b.load(MemTy::U8, l(rp), 0);
+            let ok = b.un(UnOp::Eqz, ValTy::I32, l(failed));
+            b.if_(l(ok), |b| {
+                let some = b.load(MemTy::U8, l(rp), po);
+                let none = b.un(UnOp::Eqz, ValTy::I32, l(some));
+                b.if_(l(none), |b| {
+                    b.call_fn(FAIL_HERE, vec![why.clone(), wlen.clone()], &[]);
+                });
+                let p = b.load(MemTy::I32, l(rp), po + some_po);
+                let n = b.load(MemTy::I32, l(rp), po + some_po + 4);
+                b.assign(ptr, Expr::Op(l(p)));
+                b.assign(len, Expr::Op(l(n)));
+            });
         });
-        // A host that can't answer here (a player's machine, which has no
-        // entity queries, or a predicted call, which declares no entity access)
-        // gives no key: the setting keeps its declared default (a gap: a tuned
-        // asset setting reads as its default in predicted code). A key the host
-        // doesn't have fails the run.
-        let failed = b.load(MemTy::U8, l(rp), 0);
-        b.if_(l(failed), |b| b.ret(vec![i32c(0), i32c(0)]));
-        let some = b.load(MemTy::U8, l(rp), po);
-        let none = b.un(UnOp::Eqz, ValTy::I32, l(some));
-        b.if_(l(none), |b| {
-            b.call_fn(FAIL_HERE, vec![why.clone(), wlen.clone()], &[]);
-        });
-        let ptr = b.load(MemTy::I32, l(rp), po + some_po);
-        let len = b.load(MemTy::I32, l(rp), po + some_po + 4);
         b.ret(vec![l(ptr), l(len)]);
         Ok(b.finish())
     }

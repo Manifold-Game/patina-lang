@@ -22,6 +22,11 @@
 //! | 0, 8, 16 | the eye, `f64`s |
 //! | 24, 32, 40 | the view direction, `f64`s |
 //! | 48 | whether this is the server's run (`i32`) |
+//! | 52 | how many `server { }` blocks are open (`i32`) |
+//!
+//! Glue that calls a host function only the server answers (an asset setting's key,
+//! a sound event) asks [`SERVER_SIDE`] first: in a predicted run outside a block
+//! such a call fails the run on both machines, so the glue must not make it.
 
 use patina_ir::build::{FnBuilder, i32c, i64c, l};
 use patina_ir::lower::{SERVER_BEGIN, SERVER_END, has_component};
@@ -37,6 +42,12 @@ pub const PLAY_CUE: &str = "patina.host.play_cue";
 pub const COOLDOWN_READY: &str = "patina.host.cooldown_ready";
 pub const START_COOLDOWN: &str = "patina.host.start_cooldown";
 pub const ENTITY_WITHIN: &str = "patina.host.player.entity_within";
+/// `patina.predicted.server_side() -> bool`: whether host functions only the server
+/// answers may be called here: always outside a predicted run, and inside one only
+/// within `server { }`.
+pub const SERVER_SIDE: &str = "patina.predicted.server_side";
+/// Where a predicted run's state block keeps how many `server { }` blocks are open.
+const BLOCK_DEPTH: u32 = 52;
 /// `patina.predicted.key(key, len) -> (key, len)`: a cooldown's key in the mod's
 /// own namespace (`<mod>:<key>`).
 const KEY: &str = "patina.predicted.key";
@@ -70,19 +81,47 @@ impl Glue<'_> {
         format!("manifold:entity/predicted@{}", self.resolved.version)
     }
 
-    /// `server-begin` and `server-end` [P2].
+    /// `server-begin` and `server-end` [P2]. A block the host runs is counted in the
+    /// run's state block, for [`SERVER_SIDE`].
     pub fn server_block_fns(&self, m: &mut Module) -> Result<Vec<Function>, String> {
         let iface = self.pred_iface();
         let (begin, _) = self.import(m, &iface, "server-begin")?;
         let (end, _) = self.import(m, &iface, "server-end")?;
+        let pred = self.pred_global;
+        let step = |b: &mut FnBuilder, by: i32| {
+            let s = b.set(ValTy::I32, Expr::Op(Operand::Global(pred)));
+            b.if_(l(s), |b| {
+                let n = b.load(MemTy::I32, l(s), BLOCK_DEPTH);
+                let next = b.bin32(BinOp::Add, l(n), i32c(by));
+                let under = b.bin32(BinOp::LtS, l(next), i32c(0));
+                b.if_(l(under), |b| b.assign(next, Expr::Op(i32c(0))));
+                b.store(MemTy::I32, l(s), BLOCK_DEPTH, l(next));
+            });
+        };
         let mut b = FnBuilder::new(SERVER_BEGIN, vec![], vec![ValTy::I32]);
         let r = b.call(begin, vec![], &[ValTy::I32]);
+        b.if_(l(r[0]), |b| step(b, 1));
         b.ret(vec![l(r[0])]);
         let begin_fn = b.finish();
         let mut b = FnBuilder::new(SERVER_END, vec![], vec![]);
         b.call(end, vec![], &[]);
+        step(&mut b, -1);
         b.ret(vec![]);
         Ok(vec![begin_fn, b.finish()])
+    }
+
+    /// [`SERVER_SIDE`].
+    pub fn server_side_fn(&self) -> Function {
+        let mut b = FnBuilder::new(SERVER_SIDE, vec![], vec![ValTy::I32]);
+        let s = b.set(ValTy::I32, Expr::Op(Operand::Global(self.pred_global)));
+        let out = b.set(ValTy::I32, Expr::Op(i32c(1)));
+        b.if_(l(s), |b| {
+            let n = b.load(MemTy::I32, l(s), BLOCK_DEPTH);
+            let open = b.bin32(BinOp::GtS, l(n), i32c(0));
+            b.assign(out, Expr::Op(l(open)));
+        });
+        b.ret(vec![l(out)]);
+        b.finish()
     }
 
     /// `patina.has.<C>(handle) -> bool`: whether the entity carries component `c`
@@ -550,6 +589,7 @@ impl Glue<'_> {
             b.store(MemTy::F64, l(s), 24 + 8 * k, l(d));
         }
         b.store(MemTy::I32, l(s), 48, l(server));
+        b.store(MemTy::I32, l(s), BLOCK_DEPTH, i32c(0));
         b.emit(Inst::SetGlobal(pred, l(s)));
         b.emit(Inst::SetGlobal(self.bundle_global, l(bundle)));
 

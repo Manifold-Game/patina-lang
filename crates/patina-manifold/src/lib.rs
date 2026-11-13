@@ -351,6 +351,9 @@ impl Backend {
                         let f = glue.asset_key(&mut m, &registry)?;
                         m.functions.push(f);
                     }
+                    if m.function(predicted::SERVER_SIDE).is_none() {
+                        m.functions.push(glue.server_side_fn());
+                    }
                 }
             }
         }
