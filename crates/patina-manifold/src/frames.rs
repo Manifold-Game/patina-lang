@@ -1,0 +1,422 @@
+//! A run's frames, and the table that says what they are a copy of.
+//!
+//! Code reads and writes a component's vars in its frame. A frame is a copy of the
+//! entity's parts, so every entry (an event's dispatch, a resumed call, a predicted
+//! handler, a call on another entity) works on a **frame table**: the frame of each
+//! component the run reaches, and beside them whose parts they are and, for each
+//! part code may change, what the run started from. The table is what makes one
+//! rule hold in one place instead of in every entry:
+//!
+//! - **A part is written only when it differs from what the run started from.** For
+//!   a part the entity carries that is the bytes the host gave; for one it lacks,
+//!   the encoding of its declared starting values. So a run that changes nothing
+//!   writes nothing, wherever it runs: a predicted run on the player's machine never
+//!   writes the server-only part it does not have.
+//!
+//! The table:
+//!
+//! | Offset | Value |
+//! |---|---|
+//! | `4 * c` | component `c`'s frame, or 0 when the run does not reach it (`ctx_offset`) |
+//! | `H` | the entity's handle (`i64`) |
+//! | `H + 8` | the call's bundle (`i32`) |
+//! | `H + 16 + 12 * g` | part `g`: whether the entity carries it, and the bytes the run started from (pointer, length) |
+//!
+//! `H` is the frame pointers' end, rounded up to eight.
+
+use patina_ir::build::{FnBuilder, i32c, i64c, l};
+use patina_ir::lower::ctx_offset;
+use patina_ir::{BinOp, Expr, Function, Inst, Local, MemTy, Module, Operand, UnOp, ValTy, runtime};
+
+use crate::decls::{Part, type_id};
+use crate::glue::{Frame, Glue, decode_name, encode_name};
+
+/// `patina.frames.new(size) -> ptr`: `size` bytes of the call's heap, zeroed.
+pub const NEW: &str = "patina.frames.new";
+/// `patina.frames.table(entity, bundle) -> ctx`: an empty frame table for the
+/// entity.
+pub const TABLE: &str = "patina.frames.table";
+/// `patina.frames.flush(ctx)`: write each part that differs from what the run
+/// started from.
+pub const FLUSH: &str = "patina.frames.flush";
+/// `patina.frames.reload(ctx)`: read the table's parts again from the bundle.
+pub const RELOAD: &str = "patina.frames.reload";
+
+/// `patina.frames.load.<c>(ctx)`: component `c`'s frame into the table.
+pub fn load_name(c: usize) -> String {
+    format!("patina.frames.load.{c}")
+}
+
+/// `patina.frames.carries.<c>(bundle, entity) -> bool`: whether the entity carries
+/// component `c` (its base part).
+pub fn carries_name(c: usize) -> String {
+    format!("patina.frames.carries.{c}")
+}
+
+/// Where a table keeps what.
+#[derive(Clone, Debug)]
+pub struct Layout {
+    /// `H`.
+    pub header: u32,
+    /// The slot `g` of each part code may change, by component and part index.
+    slots: Vec<Vec<Option<u32>>>,
+    /// How many such parts there are.
+    pub parts: u32,
+    pub size: u32,
+}
+
+/// One part's record in the table.
+const RECORD: u32 = 12;
+
+impl Layout {
+    pub fn of(frames: &[Frame<'_>]) -> Layout {
+        let header = (frames.len() as u32 * 4 + 7) & !7;
+        let mut parts = 0;
+        let slots = frames
+            .iter()
+            .map(|fr| {
+                fr.parts
+                    .iter()
+                    .map(|p| {
+                        (!p.settings && !p.vars.is_empty()).then(|| {
+                            parts += 1;
+                            parts - 1
+                        })
+                    })
+                    .collect()
+            })
+            .collect();
+        Layout {
+            header,
+            slots,
+            parts,
+            size: (header + 16 + RECORD * parts + 7) & !7,
+        }
+    }
+
+    fn entity(&self) -> u32 {
+        self.header
+    }
+    fn bundle(&self) -> u32 {
+        self.header + 8
+    }
+    /// Where part `g`'s record starts.
+    fn record(&self, g: u32) -> u32 {
+        self.header + 16 + RECORD * g
+    }
+    /// The records, as one region: for saving and restoring with the frames.
+    pub fn records(&self) -> (u32, u32) {
+        (self.header + 16, RECORD * self.parts)
+    }
+}
+
+impl Glue<'_> {
+    fn bundle_if(&self) -> String {
+        format!("manifold:ecs/resource-bundle@{}", self.resolved.version)
+    }
+
+    /// Read part `key` of `entity` from `bundle`: whether it is there, and its
+    /// bytes.
+    fn read_part(
+        &self,
+        b: &mut FnBuilder,
+        m: &mut Module,
+        bundle: Operand,
+        entity: Operand,
+        part: &Part,
+    ) -> Result<(Local, Local, Local), String> {
+        const READ: &str = "[method]resource-bundle-handle.read-entity-component";
+        let iface = self.bundle_if();
+        let (read_c, read_sig) = self.import(m, &iface, READ)?;
+        let opt = self.types.result_of(&iface, READ)?;
+        let (po, _) = self.types.option_payload(&opt)?;
+        let r = Self::alloc(b, self.types.size(&opt).max(4), 8);
+        let args = vec![
+            bundle,
+            entity,
+            i64c(type_id(&part.key(self.mod_id)) as i64),
+            l(r),
+        ];
+        self.checked(&read_sig, &args, b)?;
+        b.emit(Inst::Call {
+            callee: read_c,
+            args,
+            results: vec![],
+        });
+        let has = b.load(MemTy::U8, l(r), 0);
+        let ptr = b.load(MemTy::I32, l(r), po);
+        let len = b.load(MemTy::I32, l(r), po + 4);
+        Ok((has, ptr, len))
+    }
+
+    /// The functions every run's frames go through.
+    pub fn frame_fns(
+        &self,
+        m: &mut Module,
+        frames: &[Frame<'_>],
+    ) -> Result<Vec<Function>, String> {
+        let lay = Layout::of(frames);
+        let mut out = vec![new_fn(), table_fn(&lay)];
+        for (c, fr) in frames.iter().enumerate() {
+            if fr.parts.is_empty() {
+                continue;
+            }
+            out.push(self.carries_fn(m, c, fr)?);
+            out.push(self.load_fn(m, &lay, c, fr)?);
+        }
+        out.push(self.flush_fn(m, &lay, frames)?);
+        out.push(self.reload_fn(m, &lay, frames)?);
+        Ok(out)
+    }
+
+    fn carries_fn(&self, m: &mut Module, c: usize, fr: &Frame<'_>) -> Result<Function, String> {
+        let mut b = FnBuilder::new(
+            carries_name(c),
+            vec![ValTy::I32, ValTy::I64],
+            vec![ValTy::I32],
+        );
+        let (bundle, entity) = (b.param(0), b.param(1));
+        let (has, _, _) = self.read_part(&mut b, m, l(bundle), l(entity), &fr.parts[0])?;
+        b.ret(vec![l(has)]);
+        Ok(b.finish())
+    }
+
+    fn load_fn(
+        &self,
+        m: &mut Module,
+        lay: &Layout,
+        c: usize,
+        fr: &Frame<'_>,
+    ) -> Result<Function, String> {
+        let mut b = FnBuilder::new(load_name(c), vec![ValTy::I32], vec![]);
+        let ctx = b.param(0);
+        let frame = b.call_fn(NEW, vec![i32c(fr.layout.size.max(8) as i32)], &[ValTy::I32])[0];
+        // Each frame starts at its declared values, then takes what the entity holds.
+        for (i, var) in fr.component.vars.iter().enumerate() {
+            Self::store_const(&mut b, m, frame, fr.layout.var(i).offset, var.ty, &var.init);
+        }
+        for (i, s) in fr.component.settings.iter().enumerate() {
+            Self::store_const(&mut b, m, frame, fr.layout.setting(i).offset, s.ty, &s.init);
+        }
+        let entity = b.load(MemTy::I64, l(ctx), lay.entity());
+        let bundle = b.load(MemTy::I32, l(ctx), lay.bundle());
+        for (k, part) in fr.parts.iter().enumerate() {
+            if part.vars.is_empty() {
+                continue;
+            }
+            let (has, ptr, len) = self.read_part(&mut b, m, l(bundle), l(entity), part)?;
+            b.if_(l(has), |b| {
+                b.call_fn(
+                    &decode_name(self.mod_id, part),
+                    vec![l(ptr), l(len), l(frame)],
+                    &[],
+                );
+            });
+            // Settings are only read.
+            let Some(g) = lay.slots[c][k] else { continue };
+            // A part the entity lacks starts from its declared values.
+            let absent = b.un(UnOp::Eqz, ValTy::I32, l(has));
+            b.if_(l(absent), |b| {
+                let enc = b.call_fn(
+                    &encode_name(self.mod_id, part),
+                    vec![l(frame)],
+                    &[ValTy::I32, ValTy::I32],
+                );
+                b.assign(ptr, Expr::Op(l(enc[0])));
+                b.assign(len, Expr::Op(l(enc[1])));
+            });
+            let at = lay.record(g);
+            b.store(MemTy::I32, l(ctx), at, l(has));
+            b.store(MemTy::I32, l(ctx), at + 4, l(ptr));
+            b.store(MemTy::I32, l(ctx), at + 8, l(len));
+        }
+        b.store(MemTy::I32, l(ctx), ctx_offset(c as u16), l(frame));
+        b.ret(vec![]);
+        Ok(b.finish())
+    }
+
+    fn flush_fn(
+        &self,
+        m: &mut Module,
+        lay: &Layout,
+        frames: &[Frame<'_>],
+    ) -> Result<Function, String> {
+        const WRITE: &str = "[method]resource-bundle-handle.write-entity-component";
+        let iface = self.bundle_if();
+        let (write_c, write_sig) = self.import(m, &iface, WRITE)?;
+        let mut b = FnBuilder::new(FLUSH, vec![ValTy::I32], vec![]);
+        let ctx = b.param(0);
+        // Code with no frames (a struct's function the engine calls) has no table.
+        let none = b.un(UnOp::Eqz, ValTy::I32, l(ctx));
+        b.if_(l(none), |b| b.ret(vec![]));
+        let entity = b.load(MemTy::I64, l(ctx), lay.entity());
+        let bundle = b.load(MemTy::I32, l(ctx), lay.bundle());
+        let mut failure = Ok(());
+        for (c, fr) in frames.iter().enumerate() {
+            if lay.slots[c].iter().all(Option::is_none) {
+                continue;
+            }
+            let frame = b.load(MemTy::I32, l(ctx), ctx_offset(c as u16));
+            b.if_(l(frame), |b| {
+                for (k, part) in fr.parts.iter().enumerate() {
+                    let Some(g) = lay.slots[c][k] else { continue };
+                    let at = lay.record(g);
+                    let ptr = b.load(MemTy::I32, l(ctx), at + 4);
+                    let len = b.load(MemTy::I32, l(ctx), at + 8);
+                    let enc = b.call_fn(
+                        &encode_name(self.mod_id, part),
+                        vec![l(frame)],
+                        &[ValTy::I32, ValTy::I32],
+                    );
+                    let same = b.call_fn(
+                        runtime::STR_EQ,
+                        vec![l(ptr), l(len), l(enc[0]), l(enc[1])],
+                        &[ValTy::I32],
+                    )[0];
+                    let changed = b.un(UnOp::Eqz, ValTy::I32, l(same));
+                    let args = vec![
+                        l(bundle),
+                        l(entity),
+                        i64c(type_id(&part.key(self.mod_id)) as i64),
+                        l(enc[0]),
+                        l(enc[1]),
+                    ];
+                    if let Err(e) = self.checked(&write_sig, &args, b) {
+                        failure = Err(e);
+                    }
+                    b.if_(l(changed), |b| {
+                        b.emit(Inst::Call {
+                            callee: write_c.clone(),
+                            args: args.clone(),
+                            results: vec![],
+                        });
+                        // What is staged now is what a later flush compares with.
+                        b.store(MemTy::I32, l(ctx), at + 4, l(enc[0]));
+                        b.store(MemTy::I32, l(ctx), at + 8, l(enc[1]));
+                    });
+                }
+            });
+        }
+        failure?;
+        b.ret(vec![]);
+        Ok(b.finish())
+    }
+
+    fn reload_fn(
+        &self,
+        m: &mut Module,
+        lay: &Layout,
+        frames: &[Frame<'_>],
+    ) -> Result<Function, String> {
+        let mut b = FnBuilder::new(RELOAD, vec![ValTy::I32], vec![]);
+        let ctx = b.param(0);
+        let none = b.un(UnOp::Eqz, ValTy::I32, l(ctx));
+        b.if_(l(none), |b| b.ret(vec![]));
+        let entity = b.load(MemTy::I64, l(ctx), lay.entity());
+        let bundle = b.load(MemTy::I32, l(ctx), lay.bundle());
+        let mut failure = Ok(());
+        for (c, fr) in frames.iter().enumerate() {
+            if lay.slots[c].iter().all(Option::is_none) {
+                continue;
+            }
+            let frame = b.load(MemTy::I32, l(ctx), ctx_offset(c as u16));
+            b.if_(l(frame), |b| {
+                for (k, part) in fr.parts.iter().enumerate() {
+                    let Some(g) = lay.slots[c][k] else { continue };
+                    let at = lay.record(g);
+                    let (has, ptr, len) =
+                        match self.read_part(b, m, l(bundle), l(entity), part) {
+                            Ok(x) => x,
+                            Err(e) => {
+                                failure = Err(e);
+                                return;
+                            }
+                        };
+                    // A part still absent was not changed by anyone: the frame
+                    // keeps its values.
+                    b.if_(l(has), |b| {
+                        b.call_fn(
+                            &decode_name(self.mod_id, part),
+                            vec![l(ptr), l(len), l(frame)],
+                            &[],
+                        );
+                        b.store(MemTy::I32, l(ctx), at, i32c(1));
+                        b.store(MemTy::I32, l(ctx), at + 4, l(ptr));
+                        b.store(MemTy::I32, l(ctx), at + 8, l(len));
+                    });
+                }
+            });
+        }
+        failure?;
+        b.ret(vec![]);
+        Ok(b.finish())
+    }
+
+    /// A new frame table for `entity` in `bundle`, holding the frames of the
+    /// components `reach` (each must be carried: [`Self::carries`]).
+    pub(crate) fn open_frames(
+        &self,
+        b: &mut FnBuilder,
+        frames: &[Frame<'_>],
+        reach: &[usize],
+        bundle: Operand,
+        entity: Operand,
+    ) -> Local {
+        let ctx = b.call_fn(TABLE, vec![entity, bundle], &[ValTy::I32])[0];
+        for &c in reach {
+            if !frames[c].parts.is_empty() {
+                b.call_fn(&load_name(c), vec![l(ctx)], &[]);
+            }
+        }
+        ctx
+    }
+
+    /// Whether `entity` carries component `c`.
+    pub(crate) fn carries(
+        &self,
+        b: &mut FnBuilder,
+        frames: &[Frame<'_>],
+        c: usize,
+        bundle: Operand,
+        entity: Operand,
+    ) -> Local {
+        if frames[c].parts.is_empty() {
+            return b.set(ValTy::I32, Expr::Op(i32c(1)));
+        }
+        b.call_fn(&carries_name(c), vec![bundle, entity], &[ValTy::I32])[0]
+    }
+
+    /// Write back what the run changed.
+    pub(crate) fn flush_frames(b: &mut FnBuilder, ctx: Local) {
+        b.call_fn(FLUSH, vec![l(ctx)], &[]);
+    }
+}
+
+/// [`NEW`].
+fn new_fn() -> Function {
+    let mut b = FnBuilder::new(NEW, vec![ValTy::I32], vec![ValTy::I32]);
+    let size = b.bin32(BinOp::Add, l(b.param(0)), i32c(7));
+    let size = b.bin32(BinOp::And, l(size), i32c(!7));
+    let p = b.call_fn(runtime::ALLOC, vec![l(size), i32c(8)], &[ValTy::I32])[0];
+    let i = b.set(ValTy::I32, Expr::Op(i32c(0)));
+    b.loop_(|b| {
+        let done = b.bin32(BinOp::GeS, l(i), l(size));
+        b.emit(Inst::BrIf(l(done), 1));
+        let at = b.bin32(BinOp::Add, l(p), l(i));
+        b.store(MemTy::I64, l(at), 0, i64c(0));
+        b.assign(i, Expr::Bin(BinOp::Add, ValTy::I32, l(i), i32c(8)));
+        b.emit(Inst::Br(0));
+    });
+    b.ret(vec![l(p)]);
+    b.finish()
+}
+
+/// [`TABLE`].
+fn table_fn(lay: &Layout) -> Function {
+    let mut b = FnBuilder::new(TABLE, vec![ValTy::I64, ValTy::I32], vec![ValTy::I32]);
+    let ctx = b.call_fn(NEW, vec![i32c(lay.size as i32)], &[ValTy::I32])[0];
+    b.store(MemTy::I64, l(ctx), lay.entity(), l(b.param(0)));
+    b.store(MemTy::I32, l(ctx), lay.bundle(), l(b.param(1)));
+    b.ret(vec![l(ctx)]);
+    b.finish()
+}

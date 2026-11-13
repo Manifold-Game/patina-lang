@@ -11,6 +11,7 @@ pub mod assets;
 pub mod bindings;
 pub mod codec;
 pub mod decls;
+pub mod frames;
 pub mod glue;
 pub mod glue_ext;
 pub mod motion;
@@ -336,6 +337,10 @@ impl Backend {
                     ));
                 }
             }
+        }
+        // Every run's frames go through one table (`frames`).
+        for f in glue.frame_fns(&mut m, &frames)? {
+            m.functions.push(f);
         }
         glue.logs_refusals = self.uses_entity_ops(&m);
         glue.lower_host(&mut m)?;
@@ -741,7 +746,7 @@ impl Backend {
         for c in 0..frames.len() {
             let name = patina_ir::lower::has_component(&frames[c].component.name);
             if m.function(&name).is_none() && m.functions.iter().any(|f| calls(&f.body, &name)) {
-                let f = glue.has_fn(&mut m, &frames, c)?;
+                let f = glue.has_fn(&frames, c);
                 m.functions.push(f);
             }
         }

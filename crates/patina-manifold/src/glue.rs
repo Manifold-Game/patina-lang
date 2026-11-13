@@ -10,7 +10,6 @@ use patina_host::schema::{Payload, Prim, Ty as STy};
 use patina_host::{HostBundle, Value};
 use patina_ir::build::{FnBuilder, i32c, i64c, l};
 use patina_ir::frame::{FrameLayout, Stored, stored};
-use patina_ir::lower::ctx_offset;
 use patina_ir::{
     BinOp, Callee, Export, Expr, Function, Inst, Local, MemTy, Module, Operand, UnOp, ValTy,
     runtime,
@@ -21,7 +20,7 @@ use wit_parser::Resolve;
 
 use crate::bindings::{Lowering, Resolved};
 use crate::codec::{self, Skips, read_varint, read_varint32};
-use crate::decls::{Part, type_id};
+use crate::decls::Part;
 
 pub const SYSTEM_ENTITY: &str = "entity_events";
 const FIND_PLAYER: &str = "patina.host.find_player";
@@ -57,15 +56,6 @@ pub struct Used {
     pub submit: bool,
     pub fail: bool,
     pub fault: bool,
-}
-
-/// A part a run may change, as read: for [`Glue::write_back`].
-pub struct Old {
-    frame: Local,
-    part: Part,
-    has: Local,
-    ptr: Local,
-    len: Local,
 }
 
 /// Which event a dispatch handles.
@@ -1369,182 +1359,27 @@ impl<'a> Glue<'a> {
         }
     }
 
-    /// Read every part of the components `reach` on entity `target` (the bundle
-    /// `bundle`): one return area per part, for [`Self::load_frames`].
-    pub(crate) fn read_parts(
-        &self,
-        b: &mut FnBuilder,
-        m: &mut Module,
-        frames: &[Frame<'_>],
-        reach: &[usize],
-        bundle: Operand,
-        target: Local,
-    ) -> Result<Vec<Vec<Local>>, String> {
-        let bundle_if = format!("manifold:ecs/resource-bundle@{}", self.resolved.version);
-        let (read_c, read_sig) = self.import(
-            m,
-            &bundle_if,
-            "[method]resource-bundle-handle.read-entity-component",
-        )?;
-        let opt = self.types.result_of(
-            &bundle_if,
-            "[method]resource-bundle-handle.read-entity-component",
-        )?;
-        let opt_size = self.types.size(&opt).max(4);
-        let mut reads = Vec::new();
-        for &c in reach {
-            let mut rs = Vec::new();
-            for part in &frames[c].parts {
-                let r = Self::alloc(b, opt_size, 8);
-                let args = vec![
-                    bundle.clone(),
-                    l(target),
-                    i64c(type_id(&part.key(self.mod_id)) as i64),
-                    l(r),
-                ];
-                self.checked(&read_sig, &args, b)?;
-                b.emit(Inst::Call {
-                    callee: read_c.clone(),
-                    args,
-                    results: vec![],
-                });
-                rs.push(r);
-            }
-            reads.push(rs);
-        }
-        Ok(reads)
-    }
-
-    /// Fill a run's frame table from the parts read: each frame starts at its
-    /// declared values, then takes what the entity holds. Gives the table and, for
-    /// each part code may change, what [`Self::write_back`] needs.
-    pub(crate) fn load_frames(
-        &self,
-        b: &mut FnBuilder,
-        m: &mut Module,
-        frames: &[Frame<'_>],
-        reach: &[usize],
-        reads: &[Vec<Local>],
-    ) -> Result<(Local, Vec<Old>), String> {
-        let bundle_if = format!("manifold:ecs/resource-bundle@{}", self.resolved.version);
-        let opt = self.types.result_of(
-            &bundle_if,
-            "[method]resource-bundle-handle.read-entity-component",
-        )?;
-        let (opt_po, _) = self.types.option_payload(&opt)?;
-        let ncomp = frames.len() as u32;
-        let ctx = Self::alloc(b, (ncomp * 4).max(4), 4);
-        // Components the run does not reach have no frame.
-        for c in 0..frames.len() {
-            b.store(MemTy::I32, l(ctx), ctx_offset(c as u16), i32c(0));
-        }
-        let mut olds = Vec::new();
-        for (k, &c) in reach.iter().enumerate() {
-            let fr = &frames[c];
-            let frame = Self::alloc(b, fr.layout.size.max(8), 8);
-            for (i, var) in fr.component.vars.iter().enumerate() {
-                Self::store_const(b, m, frame, fr.layout.var(i).offset, var.ty, &var.init);
-            }
-            for (i, s) in fr.component.settings.iter().enumerate() {
-                Self::store_const(b, m, frame, fr.layout.setting(i).offset, s.ty, &s.init);
-            }
-            for (part, r) in fr.parts.iter().zip(&reads[k]) {
-                if part.vars.is_empty() {
-                    continue;
-                }
-                let has = b.load(MemTy::U8, l(*r), 0);
-                let ptr = b.load(MemTy::I32, l(*r), opt_po);
-                let len = b.load(MemTy::I32, l(*r), opt_po + 4);
-                b.if_(l(has), |b| {
-                    b.call_fn(
-                        &decode_name(self.mod_id, part),
-                        vec![l(ptr), l(len), l(frame)],
-                        &[],
-                    );
-                });
-                // Settings are only read.
-                if !part.settings {
-                    olds.push(Old {
-                        frame,
-                        part: part.clone(),
-                        has,
-                        ptr,
-                        len,
-                    });
-                }
-            }
-            b.store(MemTy::I32, l(ctx), ctx_offset(c as u16), l(frame));
-        }
-        Ok((ctx, olds))
-    }
-
-    /// Write back each part whose value changed.
-    pub(crate) fn write_back(
-        &self,
-        b: &mut FnBuilder,
-        m: &mut Module,
-        olds: &[Old],
-        bundle: Operand,
-        target: Local,
-    ) -> Result<(), String> {
-        let bundle_if = format!("manifold:ecs/resource-bundle@{}", self.resolved.version);
-        let (write_c, write_sig) = self.import(
-            m,
-            &bundle_if,
-            "[method]resource-bundle-handle.write-entity-component",
-        )?;
-        for o in olds {
-            let enc = b.call_fn(
-                &encode_name(self.mod_id, &o.part),
-                vec![l(o.frame)],
-                &[ValTy::I32, ValTy::I32],
-            );
-            let same = b.call_fn(
-                runtime::STR_EQ,
-                vec![l(o.ptr), l(o.len), l(enc[0]), l(enc[1])],
-                &[ValTy::I32],
-            );
-            let unchanged = b.bin32(BinOp::And, l(o.has), l(same[0]));
-            let changed = b.un(UnOp::Eqz, ValTy::I32, l(unchanged));
-            let args = vec![
-                bundle.clone(),
-                l(target),
-                i64c(type_id(&o.part.key(self.mod_id)) as i64),
-                l(enc[0]),
-                l(enc[1]),
-            ];
-            self.checked(&write_sig, &args, b)?;
-            b.if_(l(changed), |b| {
-                b.emit(Inst::Call {
-                    callee: write_c.clone(),
-                    args,
-                    results: vec![],
-                });
-            });
-        }
-        Ok(())
-    }
-
     /// Whether entity `who` has every component `with` names (their base parts).
     fn has_components(
         &self,
         b: &mut FnBuilder,
-        m: &mut Module,
         frames: &[Frame<'_>],
         with: &[String],
         bundle: Operand,
         who: Local,
-    ) -> Result<Local, String> {
+    ) -> Local {
         let ok = b.set(ValTy::I32, Expr::Op(i32c(1)));
         for name in with {
-            let Some(c) = frames.iter().position(|f| f.component.name == *name) else {
+            let Some(c) = frames
+                .iter()
+                .position(|f| f.component.is_component() && f.component.name == *name)
+            else {
                 continue;
             };
-            let reads = self.read_parts(b, m, frames, &[c], bundle.clone(), who)?;
-            let has = b.load(MemTy::U8, l(reads[0][0]), 0);
+            let has = self.carries(b, frames, c, bundle.clone(), l(who));
             b.assign(ok, Expr::Bin(BinOp::And, ValTy::I32, l(ok), l(has)));
         }
-        Ok(ok)
+        ok
     }
 
     /// `patina.dispatch.<Component>.<event>(bundle, target, target_id, other,
@@ -1574,58 +1409,37 @@ impl<'a> Glue<'a> {
         );
         let (handle, target, target_id, user, user_id) =
             (b.param(0), b.param(1), b.param(2), b.param(3), b.param(4));
-        let reads = self.read_parts(&mut b, m, frames, &d.reach, l(handle), target)?;
         // Not ours, or something it needs is missing: nothing runs.
-        for rs in &reads {
-            let present = b.load(MemTy::U8, l(rs[0]), 0);
+        for &c in &d.reach {
+            let present = self.carries(&mut b, frames, c, l(handle), l(target));
             let absent = b.un(UnOp::Eqz, ValTy::I32, l(present));
             b.if_(l(absent), |b| b.ret(vec![]));
         }
 
-        let mut failure: Result<(), String> = Ok(());
-        let mut run =
-            |b: &mut FnBuilder, m: &mut Module, h: &HandlerSig, label: u32, args: Vec<Operand>| {
-                let with = h.params.first().map(|p| p.with.clone()).unwrap_or_default();
-                let fits = match self.has_components(b, m, frames, &with, l(handle), user) {
-                    Ok(x) => x,
-                    Err(e) => {
-                        failure = Err(e);
-                        return;
-                    }
-                };
-                let mut inner = Ok(());
-                b.if_(l(fits), |b| {
-                    b.call(begin.clone(), vec![], &[ValTy::I32]);
-                    b.emit(Inst::Call {
-                        callee: enter.clone(),
-                        args: vec![i32c(label as i32), i64c(0)],
-                        results: vec![],
-                    });
-                    let (ctx, olds) = match self.load_frames(b, m, frames, &d.reach, &reads) {
-                        Ok(x) => x,
-                        Err(e) => {
-                            inner = Err(e);
-                            return;
-                        }
-                    };
-                    let mut call_args = vec![l(ctx), l(target), l(target_id)];
-                    call_args.extend(args);
-                    b.call_fn(&h.qualified, call_args, &[]);
-                    if let Err(e) = self.write_back(b, m, &olds, l(handle), target) {
-                        inner = Err(e);
-                    }
-                    b.emit(Inst::Call {
-                        callee: leave.clone(),
-                        args: vec![i64c(0)],
-                        results: vec![],
-                    });
-                    b.call(commit.clone(), vec![], &[ValTy::I32]);
-                    b.ret(vec![]);
+        let run = |b: &mut FnBuilder, h: &HandlerSig, label: u32, args: Vec<Operand>| {
+            let with = h.params.first().map(|p| p.with.clone()).unwrap_or_default();
+            let fits = self.has_components(b, frames, &with, l(handle), user);
+            b.if_(l(fits), |b| {
+                b.call(begin.clone(), vec![], &[ValTy::I32]);
+                b.emit(Inst::Call {
+                    callee: enter.clone(),
+                    args: vec![i32c(label as i32), i64c(0)],
+                    results: vec![],
                 });
-                if let Err(e) = inner {
-                    failure = Err(e);
-                }
-            };
+                let ctx = self.open_frames(b, frames, &d.reach, l(handle), l(target));
+                let mut call_args = vec![l(ctx), l(target), l(target_id)];
+                call_args.extend(args);
+                b.call_fn(&h.qualified, call_args, &[]);
+                Self::flush_frames(b, ctx);
+                b.emit(Inst::Call {
+                    callee: leave.clone(),
+                    args: vec![i64c(0)],
+                    results: vec![],
+                });
+                b.call(commit.clone(), vec![], &[ValTy::I32]);
+                b.ret(vec![]);
+            });
+        };
 
         // A player's event goes to the handler for players; anything else's, or a
         // player's when there is none (or it doesn't fit), to the handler for
@@ -1639,7 +1453,6 @@ impl<'a> Glue<'a> {
             b.if_(l(r[0]), |b| {
                 run(
                     b,
-                    m,
                     h,
                     label,
                     vec![l(r[1]), l(r[2]), l(r[3]), l(user), l(user_id)],
@@ -1652,9 +1465,8 @@ impl<'a> Glue<'a> {
             } else {
                 vec![l(user), l(user_id)]
             };
-            run(&mut b, m, h, label, args);
+            run(&mut b, h, label, args);
         }
-        failure?;
         b.ret(vec![]);
         Ok(b.finish())
     }
@@ -1679,11 +1491,10 @@ impl<'a> Glue<'a> {
         let mut b = FnBuilder::new(name, ps, results.to_vec());
         let (target, target_id) = (b.param(0), b.param(1));
         let bundle = l(b.set(ValTy::I32, Expr::Op(Operand::Global(self.bundle_global))));
-        let reads = self.read_parts(&mut b, m, frames, reach, bundle.clone(), target)?;
         let why = format!("the entity has no {}", frames[component].component.name);
         let (wp, wl) = (m.data(why.as_bytes().to_vec()), why.len() as i32);
-        for rs in &reads {
-            let present = b.load(MemTy::U8, l(rs[0]), 0);
+        for &c in reach {
+            let present = self.carries(&mut b, frames, c, bundle.clone(), l(target));
             let absent = b.un(UnOp::Eqz, ValTy::I32, l(present));
             b.if_(l(absent), |b| {
                 b.call_fn(
@@ -1693,7 +1504,7 @@ impl<'a> Glue<'a> {
                 );
             });
         }
-        let (ctx, olds) = self.load_frames(&mut b, m, frames, reach, &reads)?;
+        let ctx = self.open_frames(&mut b, frames, reach, bundle.clone(), l(target));
         let mut args = vec![l(ctx), l(target), l(target_id)];
         args.extend((0..params.len()).map(|i| l(b.param(2 + i))));
         let r = b.call_fn(&f.qualified, args, results);
@@ -1701,13 +1512,7 @@ impl<'a> Glue<'a> {
             Some(_) => b.bin32(BinOp::Eq, l(r[0]), i32c(-1)),
             None => b.set(ValTy::I32, Expr::Op(i32c(1))),
         };
-        let mut failure = Ok(());
-        b.if_(l(ok), |b| {
-            if let Err(e) = self.write_back(b, m, &olds, bundle.clone(), target) {
-                failure = Err(e);
-            }
-        });
-        failure?;
+        b.if_(l(ok), |b| Self::flush_frames(b, ctx));
         b.ret(r.into_iter().map(l).collect());
         Ok(b.finish())
     }

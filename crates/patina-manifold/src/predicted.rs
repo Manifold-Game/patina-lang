@@ -126,12 +126,7 @@ impl Glue<'_> {
 
     /// `patina.has.<C>(handle) -> bool`: whether the entity carries component `c`
     /// (its base part), through the bundle of the call or system running.
-    pub fn has_fn(
-        &self,
-        m: &mut Module,
-        frames: &[Frame<'_>],
-        c: usize,
-    ) -> Result<Function, String> {
+    pub fn has_fn(&self, frames: &[Frame<'_>], c: usize) -> Function {
         let mut b = FnBuilder::new(
             has_component(&frames[c].component.name),
             vec![ValTy::I64],
@@ -139,10 +134,9 @@ impl Glue<'_> {
         );
         let who = b.param(0);
         let bundle = l(b.set(ValTy::I32, Expr::Op(Operand::Global(self.bundle_global))));
-        let reads = self.read_parts(&mut b, m, frames, &[c], bundle, who)?;
-        let has = b.load(MemTy::U8, l(reads[0][0]), 0);
+        let has = self.carries(&mut b, frames, c, bundle, l(who));
         b.ret(vec![l(has)]);
-        Ok(b.finish())
+        b.finish()
     }
 
     /// The functions the prediction lowerings call.
@@ -634,8 +628,7 @@ impl Glue<'_> {
             b.call_fn(SERVER_END, vec![], &[]);
         });
 
-        let reads = self.read_parts(&mut b, m, frames, &h.reach, l(bundle), entity)?;
-        let (ctx, olds) = self.load_frames(&mut b, m, frames, &h.reach, &reads)?;
+        let ctx = self.open_frames(&mut b, frames, &h.reach, l(bundle), l(entity));
         let mut call_args = vec![l(ctx), l(entity), l(id)];
         // `on entity.motion.ended(why:)`: the reason.
         if h.sig.event == "entity.motion.ended" {
@@ -653,7 +646,7 @@ impl Glue<'_> {
             call_args.push(l(secs));
         }
         b.call_fn(&h.sig.qualified, call_args, &[]);
-        self.write_back(&mut b, m, &olds, l(bundle), entity)?;
+        Self::flush_frames(&mut b, ctx);
         b.emit(Inst::SetGlobal(pred, i32c(0)));
         b.ret(vec![]);
         Ok(b.finish())

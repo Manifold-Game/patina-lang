@@ -588,18 +588,10 @@ impl Glue<'_> {
             b.if_(l(live), |b| {
                 for (ri, res) in resumables.iter().enumerate() {
                     let is = b.bin32(BinOp::Eq, l(outer), i32c(res.fid as i32));
-                    let mut inner = Ok(());
                     b.if_(l(is), |b| {
                         let reach = &reaches[ri];
-                        let reads = match self.read_parts(b, m, frames, reach, l(handle), target) {
-                            Ok(x) => x,
-                            Err(e) => {
-                                inner = Err(e);
-                                return;
-                            }
-                        };
                         // The component is gone: the task ends.
-                        let present = b.load(MemTy::U8, l(reads[0][0]), 0);
+                        let present = self.carries(b, frames, reach[0], l(handle), l(target));
                         let absent = b.un(UnOp::Eqz, ValTy::I32, l(present));
                         b.if_(l(absent), |b| b.emit(Inst::Br(1)));
                         b.emit(Inst::Call {
@@ -607,13 +599,7 @@ impl Glue<'_> {
                             args: vec![i32c(res.label as i32), i64c(0)],
                             results: vec![],
                         });
-                        let (ctx, olds) = match self.load_frames(b, m, frames, reach, &reads) {
-                            Ok(x) => x,
-                            Err(e) => {
-                                inner = Err(e);
-                                return;
-                            }
-                        };
+                        let ctx = self.open_frames(b, frames, reach, l(handle), l(target));
                         let mut args = vec![l(ctx), l(target), l(owner)];
                         args.extend(res.params.iter().map(|t| zero_op(*t)));
                         args.push(i32c(1));
@@ -621,18 +607,13 @@ impl Glue<'_> {
                         rs.extend(res.results.iter().copied());
                         let r = b.call_fn(&res.qualified, args, &rs);
                         b.assign(status, Expr::Op(l(r[0])));
-                        if let Err(e) = self.write_back(b, m, &olds, l(handle), target) {
-                            inner = Err(e);
-                        }
+                        Self::flush_frames(b, ctx);
                         b.emit(Inst::Call {
                             callee: leave.clone(),
                             args: vec![i64c(0)],
                             results: vec![],
                         });
                     });
-                    if let Err(e) = inner {
-                        failure = Err(e);
-                    }
                 }
             });
             // Paused again: `TaskPause { stack, wake }`, outermost frame first.
@@ -1022,9 +1003,8 @@ impl Glue<'_> {
         );
         let (handle, target, tid) = (b.param(0), b.param(1), b.param(2));
         let player: Vec<Operand> = (3..8).map(|k| l(b.param(k))).collect();
-        let reads = self.read_parts(&mut b, m, frames, &d.reach, l(handle), target)?;
-        for rs in &reads {
-            let present = b.load(MemTy::U8, l(rs[0]), 0);
+        for &c in &d.reach {
+            let present = self.carries(&mut b, frames, c, l(handle), l(target));
             let absent = b.un(UnOp::Eqz, ValTy::I32, l(present));
             b.if_(l(absent), |b| b.ret(vec![]));
         }
@@ -1034,13 +1014,13 @@ impl Glue<'_> {
             args: vec![i32c(d.label as i32), i64c(0)],
             results: vec![],
         });
-        let (ctx, olds) = self.load_frames(&mut b, m, frames, &d.reach, &reads)?;
+        let ctx = self.open_frames(&mut b, frames, &d.reach, l(handle), l(target));
         let mut args = vec![l(ctx), l(target), l(tid)];
         if !d.handler.params.is_empty() {
             args.extend(player);
         }
         b.call_fn(&d.handler.qualified, args, &[]);
-        self.write_back(&mut b, m, &olds, l(handle), target)?;
+        Self::flush_frames(&mut b, ctx);
         b.emit(Inst::Call {
             callee: leave,
             args: vec![i64c(0)],

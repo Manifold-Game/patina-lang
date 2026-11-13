@@ -257,3 +257,80 @@ fn p2_a_server_block_emits_and_starts_on_the_pressers_body() {
     assert!(run.host().asked("manifold:entity/entity#ref-of").is_empty());
     assert!(run.host().asked("manifold:entity/messages#raise").is_empty());
 }
+
+const F01: &str = "component F01 {
+    var total = 0
+    sync var casts = 0
+    predicted on press(@game:cast) {
+        casts += 1
+        server { total += 1 }
+    }
+}
+";
+
+/// P1: a component with a plain `var` could never predict. The player's machine
+/// does not have the server-only part, and the entry wrote back every part the
+/// entity lacked, which fails a predicted run there. A part is written only when it
+/// differs from what the run started from.
+#[test]
+fn p1_the_pressers_run_writes_only_what_it_changed() {
+    let Some(backend) = backend() else { return };
+    let linked = linked(build(&backend, &[("f01.pta", F01)]));
+
+    // The player's machine: the synced part only.
+    let mut h = Scripted::new();
+    h.server = false;
+    h.parts
+        .insert((PRESSER, part("f01--public")), Bytes::default().int(4).done());
+    let mut run = Run::new(&linked, h);
+    run.predicted("F01.press@game:cast", PRESSER, Trigger::Press)
+        .unwrap();
+    let writes = run.host().writes.clone();
+    assert_eq!(writes.len(), 1, "one write, the synced part's: {writes:?}");
+    assert_eq!(writes[0].type_id, part("f01--public"));
+    assert_eq!(writes[0].bytes, Bytes::default().int(5).done());
+
+    // The server: both parts, both changed.
+    let mut h = Scripted::new();
+    h.parts
+        .insert((PRESSER, part("f01")), Bytes::default().int(10).done());
+    h.parts
+        .insert((PRESSER, part("f01--public")), Bytes::default().int(4).done());
+    ref_of(&mut h);
+    let mut run = Run::new(&linked, h);
+    run.predicted("F01.press@game:cast", PRESSER, Trigger::Press)
+        .unwrap();
+    assert_eq!(
+        run.host().parts[&(PRESSER, part("f01"))],
+        Bytes::default().int(11).done()
+    );
+    assert_eq!(
+        run.host().parts[&(PRESSER, part("f01--public"))],
+        Bytes::default().int(5).done()
+    );
+}
+
+/// A run that changes nothing writes nothing.
+#[test]
+fn p1_a_run_that_changes_nothing_writes_nothing() {
+    let Some(backend) = backend() else { return };
+    let linked = linked(build(
+        &backend,
+        &[(
+            "idle.pta",
+            "component Idle {
+    var seen = 0
+    sync var shown = 0
+    on use(other) { if seen > 5 { shown += 1 } }
+}
+",
+        )],
+    ));
+    let mut h = Scripted::new();
+    h.parts.insert((4, part("idle")), Bytes::default().int(0).done());
+    h.parts
+        .insert((4, part("idle--public")), Bytes::default().int(0).done());
+    let mut run = Run::new(&linked, h);
+    run.dispatch("Idle", "use", (4, 40), (5, 50)).unwrap();
+    assert!(run.host().writes.is_empty(), "{:?}", run.host().writes);
+}
