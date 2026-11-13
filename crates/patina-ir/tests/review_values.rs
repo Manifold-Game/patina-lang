@@ -2,6 +2,7 @@
 //! IR-F9, IR-F8), `round` at its edges (IR-F11, call F) and which handle an
 //! `if let … with` asks about (IR-F12).
 
+use patina_interp::Val;
 use patina_interp::front::compile;
 use patina_interp::world::{PLAYER, World};
 
@@ -123,4 +124,60 @@ component Counter {
     assert_eq!(w.int("Counter", "by_argument"), 105);
     assert_eq!(w.int("Counter", "by_field"), 107);
     assert_eq!(w.int("Counter", "by_var"), 2, "a component var already did");
+}
+
+/// `for x in [a, b]` works every item out once, before the first pass [IR-F8,
+/// call A].
+#[test]
+fn a_loops_items_are_worked_out_before_its_first_pass() {
+    let c = compile(
+        "component Counter {
+    sync var clicks = 0
+    sync var seen = 1
+    var job: Task? = none
+
+    fn bump() -> int {
+        clicks += 1
+        return clicks
+    }
+
+    fn calls() {
+        for n in [bump(), bump()] {
+            clicks = clicks * 10
+        }
+    }
+
+    fn reads() {
+        for n in [clicks, clicks + 1] {
+            clicks += n
+        }
+    }
+
+    fn waits() {
+        for n in [seen, seen + 1, 7] {
+            seen = seen * 10 + n
+            wait 1s
+        }
+    }
+
+    on use(by: Player) {
+        job = start waits()
+    }
+}
+",
+    );
+    let mut w = World::new(&c);
+    w.call("Counter.calls", &[]).unwrap();
+    assert_eq!(
+        w.int("Counter", "clicks"),
+        200,
+        "both calls, then two passes"
+    );
+    w.set_var("Counter", "clicks", &[Val::I64(5)]);
+    w.call("Counter.reads", &[]).unwrap();
+    assert_eq!(w.int("Counter", "clicks"), 16, "5 + 5 + 6");
+    // The items are kept across the waits in the loop's body.
+    w.call("Counter.use", &PLAYER).unwrap();
+    w.run(200).unwrap();
+    assert_eq!(w.int("Counter", "seen"), 1127, "the items were 1, 2 and 7");
 }

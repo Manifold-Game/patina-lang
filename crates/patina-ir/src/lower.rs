@@ -313,6 +313,7 @@ pub fn lower_body(
         res: None,
         defer_flags: BTreeMap::new(),
         for_slots: BTreeMap::new(),
+        for_items: BTreeMap::new(),
         defer_blocks: Vec::new(),
         plain: 0,
         names,
@@ -334,6 +335,10 @@ pub fn lower_body(
     for key in made.fors {
         let place = lw.temp(ValTy::I64);
         lw.for_slots.insert(key, place);
+    }
+    for (key, k, ty) in made.for_items {
+        let slots = flat(ty).into_iter().map(|t| lw.temp(t)).collect();
+        lw.for_items.insert((key, k), (ty, slots));
     }
     for key in made.defers {
         let flag = lw.temp(ValTy::I32);
@@ -411,6 +416,9 @@ struct Lw<'a> {
     defer_flags: BTreeMap<u32, Local>,
     /// Each `for` loop's place (which item is next), by where the loop starts.
     for_slots: BTreeMap<u32, Local>,
+    /// The items of each `for` loop that are worked out before its first pass (all
+    /// but literals), by loop and place in the list: the type and the slots.
+    for_items: BTreeMap<(u32, u32), (Ty, Vec<Local>)>,
     /// Open blocks, innermost last: the `defer`s each has reached (by where each
     /// starts), with their bodies.
     defer_blocks: Vec<Vec<(u32, Vec<Stmt>)>>,
@@ -606,6 +614,7 @@ impl Lw<'_> {
             } => {
                 let i = self.for_slots[&range.start];
                 self.emit(Inst::Set(i, Expr::Op(Operand::I64(0))));
+                self.for_items_first(range.start, items);
                 self.out.push(Vec::new());
                 let done = self.set(
                     ValTy::I32,
@@ -617,7 +626,7 @@ impl Lw<'_> {
                     ),
                 );
                 self.emit(Inst::BrIf(done, 1));
-                self.for_item(*local, items, i);
+                self.for_item(range.start, *local, items, i);
                 let b = self.block(body);
                 for x in b {
                     self.emit(x);
@@ -2231,8 +2240,22 @@ impl Lw<'_> {
         }
     }
 
+    /// Before a `for` loop's first pass: every item is worked out once, in order
+    /// (call A). A literal has no slot; it is read where it is used.
+    fn for_items_first(&mut self, key: u32, items: &[TE]) {
+        for (k, item) in items.iter().enumerate() {
+            let Some((_, slots)) = self.for_items.get(&(key, k as u32)).cloned() else {
+                continue;
+            };
+            let v = self.expr(item);
+            for (l, x) in slots.into_iter().zip(v) {
+                self.emit(Inst::Set(l, Expr::Op(x)));
+            }
+        }
+    }
+
     /// The `for` loop's variable takes item `i`.
-    fn for_item(&mut self, local: LocalId, items: &[TE], i: Local) {
+    fn for_item(&mut self, key: u32, local: LocalId, items: &[TE], i: Local) {
         for (k, item) in items.iter().enumerate() {
             let is = self.set(
                 ValTy::I32,
@@ -2244,7 +2267,10 @@ impl Lw<'_> {
                 ),
             );
             self.out.push(Vec::new());
-            let v = self.expr(item);
+            let v = match self.for_items.get(&(key, k as u32)) {
+                Some((_, slots)) => slots.iter().map(|l| Operand::Local(*l)).collect(),
+                None => self.expr(item),
+            };
             self.bind(local, v);
             let then = self.out.pop().expect("the item");
             self.emit(Inst::If {
@@ -2348,6 +2374,7 @@ impl Lw<'_> {
             for l in &s.live {
                 if let Live::Hidden(h) = l
                     && !hidden.contains_key(h)
+                    && !matches!(h, Hidden::ForItem(..))
                 {
                     let t = match h {
                         Hidden::RaceEvery(_) => ValTy::I32,
@@ -2484,6 +2511,11 @@ impl Lw<'_> {
     fn live_slots(&self, l: Live) -> (Ty, Vec<Local>) {
         match l {
             Live::Local(id) => (self.body.local(id).ty, self.slots[id.0 as usize].clone()),
+            Live::Hidden(Hidden::ForItem(key, k)) => self
+                .for_items
+                .get(&(key, k))
+                .cloned()
+                .unwrap_or((Ty::Unit, Vec::new())),
             Live::Hidden(h) => {
                 let slot = self.res.as_ref().and_then(|r| r.hidden.get(&h).copied());
                 let ty = match h {
@@ -3106,9 +3138,17 @@ impl Lw<'_> {
             } => {
                 let i = self.for_slots[&range.start];
                 let running = self.running();
+                // Reaching the loop: its place, and its items. A resume inside the
+                // loop has both from the frame.
+                self.out.push(Vec::new());
+                self.emit(Inst::Set(i, Expr::Op(Operand::I64(0))));
+                self.plain += 1;
+                self.for_items_first(range.start, items);
+                self.plain -= 1;
+                let reached = self.out.pop().expect("the loop's start");
                 self.emit(Inst::If {
                     cond: running,
-                    then: vec![Inst::Set(i, Expr::Op(Operand::I64(0)))],
+                    then: reached,
                     otherwise: vec![],
                 });
                 self.out.push(Vec::new());
@@ -3125,7 +3165,7 @@ impl Lw<'_> {
                 );
                 self.emit(Inst::BrIf(done, 2));
                 self.plain += 1;
-                self.for_item(*local, items, i);
+                self.for_item(range.start, *local, items, i);
                 self.plain -= 1;
                 let check = self.out.pop().expect("the check");
                 self.emit(Inst::If {

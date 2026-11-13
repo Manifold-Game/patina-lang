@@ -60,6 +60,9 @@ use crate::lower::Names;
 pub enum Hidden {
     /// Which item of the `for` loop is next.
     ForIndex(u32),
+    /// The `for` loop's item `k`, worked out before the first pass: every item
+    /// that is not a literal has one (a literal is the same whenever it is read).
+    ForItem(u32, u32),
     /// Whether the `defer` has been reached (and not yet run).
     Defer(u32),
     /// A `wait first`: the tick its time arm `a` is due.
@@ -75,8 +78,27 @@ pub enum Hidden {
 pub struct Slots {
     /// Each `for` loop, by where its statement starts.
     pub fors: Vec<u32>,
+    /// Each item of a `for` loop that needs a slot ([`Hidden::ForItem`]): the loop,
+    /// the item's place in the list, its type.
+    pub for_items: Vec<(u32, u32, Ty)>,
     /// Each `defer`, by where its statement starts.
     pub defers: Vec<u32>,
+}
+
+/// A value written out, which is the same whenever it is read and does nothing:
+/// a loop need not keep it.
+pub fn is_literal(e: &Expr) -> bool {
+    match &e.kind {
+        ExprKind::Int(_)
+        | ExprKind::Float(_)
+        | ExprKind::Bool(_)
+        | ExprKind::Str(_)
+        | ExprKind::Asset(_)
+        | ExprKind::EnumCase(..)
+        | ExprKind::None => true,
+        ExprKind::Some(x) => is_literal(x),
+        _ => false,
+    }
 }
 
 /// Every `for` and `defer` of a body, wherever it stands: in a block, a `match`
@@ -86,7 +108,14 @@ pub fn slots(stmts: &[Stmt]) -> Slots {
     let mut out = Slots::default();
     patina_sema::thir::walk(stmts, &mut |n| {
         match n {
-            Node::Stmt(Stmt::For { range, .. }) => out.fors.push(range.start),
+            Node::Stmt(Stmt::For { range, items, .. }) => {
+                out.fors.push(range.start);
+                for (k, item) in items.iter().enumerate() {
+                    if !is_literal(item) {
+                        out.for_items.push((range.start, k as u32, item.ty));
+                    }
+                }
+            }
             Node::Stmt(Stmt::Defer { range, .. }) => out.defers.push(range.start),
             _ => {}
         }
@@ -393,6 +422,8 @@ struct Walk<'a> {
     sites: Vec<WalkSite>,
     /// Each `for` loop's variable, for naming its place in a layout.
     for_names: BTreeMap<u32, String>,
+    /// Each kept item's type ([`Hidden::ForItem`]).
+    for_item_tys: BTreeMap<(u32, u32), Ty>,
 }
 
 impl Walk<'_> {
@@ -521,13 +552,22 @@ impl Walk<'_> {
                 let j = range.start;
                 self.for_names
                     .insert(j, self.body.local(*local).name.clone());
-                self.open();
-                self.declare(Live::Hidden(Hidden::ForIndex(j)));
-                self.loop_start();
-                self.read(Live::Hidden(Hidden::ForIndex(j)));
+                // The items are worked out once, before the first pass (call A):
+                // what they read is read here, and what they came to is the loop's
+                // own to keep.
                 for x in items {
                     self.expr(x);
                 }
+                self.open();
+                self.declare(Live::Hidden(Hidden::ForIndex(j)));
+                for (k, x) in items.iter().enumerate() {
+                    if !is_literal(x) {
+                        self.for_item_tys.insert((j, k as u32), x.ty);
+                        self.declare(Live::Hidden(Hidden::ForItem(j, k as u32)));
+                    }
+                }
+                self.loop_start();
+                self.read(Live::Hidden(Hidden::ForIndex(j)));
                 self.open();
                 self.declare(Live::Local(*local));
                 for st in body {
@@ -723,6 +763,7 @@ pub fn analyze(body: &TypedBody, names: &Names) -> Analysis {
         hidden: BTreeMap::new(),
         sites: Vec::new(),
         for_names: BTreeMap::new(),
+        for_item_tys: BTreeMap::new(),
     };
     w.open();
     for p in &body.params {
@@ -787,6 +828,14 @@ pub fn analyze(body: &TypedBody, names: &Names) -> Analysis {
                 Live::Hidden(Hidden::ForIndex(j)) => format!(
                     "for {}:index;",
                     w.for_names.get(j).cloned().unwrap_or_default()
+                ),
+                Live::Hidden(Hidden::ForItem(j, k)) => format!(
+                    "for {}:item {k}:{};",
+                    w.for_names.get(j).cloned().unwrap_or_default(),
+                    w.for_item_tys
+                        .get(&(*j, *k))
+                        .map(|t| type_text(names, *t))
+                        .unwrap_or_default()
                 ),
                 Live::Hidden(Hidden::Defer(_)) => "defer:reached;".to_string(),
                 Live::Hidden(Hidden::RaceDue(_, a)) => format!("race arm {a}:due;"),
