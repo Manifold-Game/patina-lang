@@ -1117,6 +1117,14 @@ impl Lw<'_> {
                 });
                 outs.into_iter().map(Operand::Local).collect()
             }
+            // An int as the float of the same value (`total / among`) [B8].
+            TK::ToFloat(x) => {
+                let v = self.expr(x);
+                vec![self.set(
+                    ValTy::F64,
+                    Expr::Un(UnOp::I64ToF64, ValTy::I64, v[0].clone()),
+                )]
+            }
             TK::ToInt(mode, x) => {
                 let v = self.expr(x)[0].clone();
                 let r = match mode {

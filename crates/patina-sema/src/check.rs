@@ -591,17 +591,7 @@ impl Cx<'_> {
             "+=" => Some(BinOp::Add),
             "-=" => Some(BinOp::Sub),
             "*=" => Some(BinOp::Mul),
-            "/=" => {
-                self.report(diag(|| {
-                    Diagnostic::error(
-                        "P0304",
-                        op_tok.range,
-                        "`/=` divides exactly, which gives a float, and an int can't hold one",
-                    )
-                    .help("for whole-number division, write `x = x div n`")
-                }));
-                return None;
-            }
+            "/=" => Some(BinOp::FDiv),
             _ => return None,
         };
         if let Some(st) = self.foreign_assign(place_expr, a.value(), range) {
@@ -618,10 +608,47 @@ impl Cx<'_> {
                         .help(format!("merge an amount into it: `{place_name}.merge(…)`"))));
             return None;
         }
-        let value = self.expr(a.value()?, Some(place_ty));
+        // `*=` and `/=` scale a float or a quantity by a plain number [C6, B8]; any
+        // other assignment's value is the place's type.
+        let scales = matches!(op, Some(BinOp::Mul | BinOp::FDiv)) && place_ty.is_floating();
+        let value = self.expr(a.value()?, (!scales).then_some(place_ty));
         match op {
             None => {
                 self.expect(&value, place_ty, &format!("`{place_name}`"));
+            }
+            // `/` divides exactly, and only a float or a quantity holds the result.
+            Some(BinOp::FDiv) if !place_ty.is_floating() => {
+                if place_ty == Ty::Int {
+                    self.report(diag(|| {
+                        Diagnostic::error(
+                            "P0304",
+                            op_tok.range,
+                            "`/=` divides exactly, which gives a float, and an int can't hold one",
+                        )
+                        .help("for whole-number division, write `x = x div n`")
+                    }));
+                } else if !place_ty.is_error() {
+                    self.report(diag(|| {
+                        Diagnostic::error(
+                            "P0305",
+                            op_tok.range,
+                            format!(
+                                "`/=` works on floats and quantities, but `{place_name}` is {}",
+                                self.a(place_ty)
+                            ),
+                        )
+                    }));
+                }
+                return None;
+            }
+            Some(_) if scales => {
+                let value = self.scale(Box::new(value), &place_name, op_tok);
+                return Some(Stmt::Assign {
+                    place,
+                    op,
+                    value: *value,
+                    range,
+                });
             }
             Some(_) if place_ty.is_floating() => {
                 let mut value = value;
@@ -898,6 +925,32 @@ impl Cx<'_> {
             )
             .help("a `defer` only cleans up; decide the result before it, in the function's own lines")
         }));
+    }
+
+    /// What `place *= value` or `place /= value` scales a float or a quantity by: a
+    /// plain number, whole or not. Scaled by a quantity it would be another kind of
+    /// thing (`t *= 2s` is not a time).
+    fn scale(&mut self, value: Box<Expr>, place: &str, op: &SyntaxToken) -> Box<Expr> {
+        match value.ty {
+            Ty::Int => to_float(value),
+            Ty::Float | Ty::Error => value,
+            other => {
+                let what = self.a(other);
+                let verb = if op.text == "*=" { "scales" } else { "divides" };
+                self.report(diag(|| {
+                    Diagnostic::error(
+                        "P0311",
+                        value.range,
+                        format!(
+                            "`{}` {verb} `{place}` by a plain number, but this is {what}",
+                            op.text
+                        ),
+                    )
+                    .label(op.range, "the operator")
+                }));
+                value
+            }
+        }
     }
 
     /// `fail .reason`: the case of the body's error enum it names.
@@ -1388,11 +1441,12 @@ impl Cx<'_> {
             if let Some(i) = self.blame_setting(e) {
                 let s = &self.component.settings[i];
                 if s.plain_number {
-                    let unit = if want == Ty::Angle { "deg" } else { "s" };
-                    let noun = if want == Ty::Angle {
-                        "an angle"
-                    } else {
-                        "a time"
+                    let unit = unit_of(want);
+                    let noun = match want {
+                        Ty::Angle => "an angle",
+                        Ty::Distance => "a distance",
+                        Ty::Speed => "a speed",
+                        _ => "a time",
                     };
                     let fixed = format!("{}{unit}", s.init_text);
                     self.report(diag(|| {
@@ -1416,7 +1470,7 @@ impl Cx<'_> {
                 }
             }
             if matches!(e.kind, ExprKind::Int(_) | ExprKind::Float(_)) {
-                let unit = if want == Ty::Angle { "deg" } else { "s" };
+                let unit = unit_of(want);
                 let text = match e.kind {
                     ExprKind::Int(n) => n.to_string(),
                     ExprKind::Float(b) => f64::from_bits(b).to_string(),
@@ -1498,7 +1552,9 @@ impl Cx<'_> {
             AK::Literal(t) => self.literal_expr(t, expected, range),
             AK::Name(t) => self.name(t, range),
             AK::Paren(inner) => self.paren(inner, expected, range, how),
-            AK::Binary { lhs, op, rhs } if op.text != "??" => self.operator(lhs, op, rhs, range),
+            AK::Binary { lhs, op, rhs } if op.text != "??" => {
+                self.operator(lhs, op, rhs, range, expected)
+            }
             AK::Field { base, name } => self.field(base, name, range),
             AK::Call { callee, args } => self.call(callee, &args, range, expected, how),
             _ => self.other_expr(e, expected, range),
@@ -1608,11 +1664,27 @@ impl Cx<'_> {
         };
         match op.text.as_str() {
             "-" => {
+                // The smallest int: its digits alone are one too big for an int, so
+                // it is read with its sign.
+                if let AK::Literal(t) = operand.kind()
+                    && t.kind == SyntaxKind::Int
+                {
+                    let digits: String = t.text.chars().filter(|c| *c != '_').collect();
+                    if digits.parse::<i64>().is_err()
+                        && let Ok(n) = format!("-{digits}").parse::<i64>()
+                    {
+                        return Expr {
+                            kind: ExprKind::Int(n),
+                            ty: Ty::Int,
+                            range,
+                        };
+                    }
+                }
+                // A bare `0` takes the unit wanted; nothing else is wanted of what
+                // is negated (`-(7 / 2)` is -3.5).
                 let x = self.expr(
                     operand,
-                    expected
-                        .filter(|t| t.is_floating() || self.is_vec(*t))
-                        .or(Some(Ty::Int)),
+                    expected.filter(|t| t.is_floating() || self.is_vec(*t)),
                 );
                 let ty = if x.ty.is_floating() || self.is_vec(x.ty) {
                     x.ty
@@ -4181,6 +4253,7 @@ impl Cx<'_> {
         op: &SyntaxToken,
         rhs: Option<ast::Expr<'_>>,
         range: TextRange,
+        expected: Option<Ty>,
     ) -> Expr {
         let (Some(lhs), Some(rhs)) = (lhs, rhs) else {
             return error_expr(range);
@@ -4188,7 +4261,7 @@ impl Cx<'_> {
         let Some(bop) = BinOp::parse(&op.text) else {
             return error_expr(range);
         };
-        self.binary(bop, lhs, rhs, op.range, range)
+        self.binary(bop, lhs, rhs, op.range, range, expected)
     }
 
     /// `a op b`. Only the two sides are checked here, since that is where the checker
@@ -4201,6 +4274,7 @@ impl Cx<'_> {
         rhs: ast::Expr<'_>,
         op_range: TextRange,
         range: TextRange,
+        expected: Option<Ty>,
     ) -> Expr {
         let a = Box::new(self.expr(lhs, left_wants(op)));
         let want = self.right_wants(op, a.ty);
@@ -4208,7 +4282,7 @@ impl Cx<'_> {
         match op {
             BinOp::And | BinOp::Or => self.logic(op, a, b, op_range, range),
             BinOp::Eq | BinOp::Ne => self.equality(op, a, b, op_range, range),
-            _ => self.arithmetic(op, a, b, op_range, range),
+            _ => self.arithmetic(op, a, b, op_range, range, expected),
         }
     }
 
@@ -4218,9 +4292,9 @@ impl Cx<'_> {
         match op {
             BinOp::And | BinOp::Or => Some(Ty::Bool),
             BinOp::Eq | BinOp::Ne => Some(left),
-            // A quantity scales by a plain number, and a rate is two kinds.
-            BinOp::Mul => None,
-            BinOp::FDiv if matches!(left, Ty::Speed | Ty::Distance | Ty::Time) => None,
+            // A quantity scales by a plain number, and a rate is two kinds; `/`
+            // divides whatever numbers it is given.
+            BinOp::Mul | BinOp::FDiv => None,
             _ if self.is_vec(left) => matches!(op, BinOp::Add | BinOp::Sub).then_some(left),
             _ if left.is_floating() => Some(left),
             _ => Some(Ty::Int),
@@ -4316,6 +4390,7 @@ impl Cx<'_> {
         mut b: Box<Expr>,
         op_range: TextRange,
         range: TextRange,
+        expected: Option<Ty>,
     ) -> Expr {
         // Places: added and taken away, scaled by a number or a quantity [P4].
         if self.is_vec(a.ty) || self.is_vec(b.ty) {
@@ -4358,22 +4433,40 @@ impl Cx<'_> {
             };
             return binary_of(op, a, b, ty, range);
         }
-        if a.ty.is_floating() && b.ty == Ty::Int {
-            self.coerce_zero(&mut b, if op == BinOp::Mul { Ty::Float } else { a.ty });
+        // A whole number beside a float or a quantity [B8, call G]. `*` and `/` take
+        // it as the plain number it is (`t * 2`, `8min / 2`, `t * n`); `+`, `-` and
+        // the comparisons take a bare `0` in the other side's unit, and any whole
+        // number literal beside a plain float.
+        let scales = matches!(op, BinOp::Mul | BinOp::FDiv);
+        if op == BinOp::FDiv && a.ty == Ty::Int && b.ty == Ty::Int {
+            // `/` always divides exactly: `7 / 2` is 3.5. A float never quietly
+            // becomes an int, so where an int is wanted of it the mistake is the `/`.
+            if expected == Some(Ty::Int) {
+                self.report(diag(|| {
+                    Diagnostic::error(
+                        "P0304",
+                        op_range,
+                        "`/` divides exactly, which gives a float; on ints use `div`",
+                    )
+                    .help("for whole-number division, use `div` (`7 div 2` is 3)")
+                    .fix("use `div`", op_range, "div")
+                }));
+                return error_expr(range);
+            }
+            a = to_float(a);
+            b = to_float(b);
+        } else if a.ty.is_floating() && b.ty == Ty::Int {
+            if scales {
+                b = to_float(b);
+            } else {
+                self.coerce_zero(&mut b, a.ty);
+            }
         } else if b.ty.is_floating() && a.ty == Ty::Int {
-            self.coerce_zero(&mut a, if op == BinOp::Mul { Ty::Float } else { b.ty });
-        }
-        if op == BinOp::FDiv && !(a.ty.is_floating() && b.ty.is_floating()) {
-            self.report(diag(|| {
-                Diagnostic::error(
-                    "P0304",
-                    op_range,
-                    "`/` divides exactly, which gives a float; on ints use `div`",
-                )
-                .help("for whole-number division, use `div` (`7 div 2` is 3)")
-                .fix("use `div`", op_range, "div")
-            }));
-            return error_expr(range);
+            if scales {
+                a = to_float(a);
+            } else {
+                self.coerce_zero(&mut a, b.ty);
+            }
         }
         let result = match (a.ty, b.ty, op) {
             (Ty::Int, Ty::Int, BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge) => Some(Ty::Bool),
@@ -4822,6 +4915,31 @@ impl Cx<'_> {
     }
 }
 
+/// The unit a plain number is offered where a quantity of type `want` is wanted.
+fn unit_of(want: Ty) -> &'static str {
+    match want {
+        Ty::Angle => "deg",
+        Ty::Distance => "m",
+        Ty::Speed => "m/s",
+        _ => "s",
+    }
+}
+
+/// An int as the float of the same value: a whole number literal as that float,
+/// anything else converted when it runs [B8].
+fn to_float(e: Box<Expr>) -> Box<Expr> {
+    let range = e.range;
+    let kind = match e.kind {
+        ExprKind::Int(n) => ExprKind::Float((n as f64).to_bits()),
+        _ => ExprKind::ToFloat(e),
+    };
+    Box::new(Expr {
+        kind,
+        ty: Ty::Float,
+        range,
+    })
+}
+
 /// The type the left side of `op` is checked against.
 fn left_wants(op: BinOp) -> Option<Ty> {
     matches!(op, BinOp::And | BinOp::Or).then_some(Ty::Bool)
@@ -4983,7 +5101,10 @@ fn upgrade_rules(body: &[Stmt], comp: &ComponentSig, diags: &mut Vec<Diagnostic>
                 expr(a, diags);
                 expr(b, diags);
             }
-            ExprKind::Unary(_, a) | ExprKind::EnumName(a) | ExprKind::ToInt(_, a) => expr(a, diags),
+            ExprKind::Unary(_, a)
+            | ExprKind::EnumName(a)
+            | ExprKind::ToInt(_, a)
+            | ExprKind::ToFloat(a) => expr(a, diags),
             ExprKind::Some(a) => expr(a, diags),
             ExprKind::OptOr { value, default } => {
                 expr(value, diags);

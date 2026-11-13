@@ -146,6 +146,7 @@ fn children<'e>(e: &'e Expr, ex: &mut dyn FnMut(&'e Expr), st: &mut dyn FnMut(&'
         | ExprKind::EnumName(a)
         | ExprKind::Try(a)
         | ExprKind::ToInt(_, a)
+        | ExprKind::ToFloat(a)
         | ExprKind::Some(a) => ex(a),
         ExprKind::HostCall { receiver, args, .. } => {
             ex(receiver);

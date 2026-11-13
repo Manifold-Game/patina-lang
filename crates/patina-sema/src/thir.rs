@@ -224,6 +224,9 @@ pub enum ExprKind {
     OldField(String),
     /// `round(x)`, `floor(x)`, `ceil(x)`: a float made a whole number [B8].
     ToInt(RoundMode, Box<Expr>),
+    /// An int as the float of the same value: `/` divides exactly, and a quantity
+    /// is scaled by a plain number, whole or not (`total / among`, `t * n`) [B8].
+    ToFloat(Box<Expr>),
     /// A value where a `T?` is wanted: it is there [F1].
     Some(Box<Expr>),
     /// `value ?? default` over a `T?`: the value when it is there [F1, F11].
@@ -300,6 +303,7 @@ impl Clone for ExprKind {
             K::Try(x) => K::Try(x.clone()),
             K::OldField(name) => K::OldField(name.clone()),
             K::ToInt(mode, x) => K::ToInt(*mode, x.clone()),
+            K::ToFloat(x) => K::ToFloat(x.clone()),
             K::Some(x) => K::Some(x.clone()),
             K::StructLit { fields, order } => K::StructLit {
                 fields: fields.clone(),
@@ -772,7 +776,9 @@ fn map_expr(e: &mut Expr, f: &dyn Fn(TextRange) -> TextRange) {
             map_expr(count, f);
             map_expr(reason, f);
         }
-        ExprKind::Try(x) | ExprKind::ToInt(_, x) | ExprKind::Some(x) => map_expr(x, f),
+        ExprKind::Try(x) | ExprKind::ToInt(_, x) | ExprKind::ToFloat(x) | ExprKind::Some(x) => {
+            map_expr(x, f)
+        }
         ExprKind::OptOr { value, default } => {
             map_expr(value, f);
             map_expr(default, f);
