@@ -904,7 +904,75 @@ pub fn check_mod(
 ) -> Vec<(String, Diagnostic)> {
     let mut out = check_traits(prelude, components);
     out.extend(key_collisions(prelude, components, amounts));
+    out.extend(carried_fields(prelude));
     out
+}
+
+/// A struct that offers one of the host's traits (a motion) is handed to the host
+/// as its values, written out as bytes: each field must be one those bytes can
+/// carry, or the host's side would read the fields after it from the wrong place.
+/// An error at the field's type.
+fn carried_fields(prelude: &HostPrelude) -> Vec<(String, Diagnostic)> {
+    let mut out = Vec::new();
+    for s in prelude.structs.iter().filter(|s| !s.file.is_empty()) {
+        let Some(tr) = s
+            .traits
+            .iter()
+            .filter_map(|t| prelude.traits.get(*t as usize))
+            .find(|t| t.file.is_empty())
+        else {
+            continue;
+        };
+        for (i, (field, ty)) in s.shape().fields.iter().enumerate() {
+            let Some(odd) = not_carried(*ty) else {
+                continue;
+            };
+            let at = s.field_ranges.get(i).copied().unwrap_or(s.name_range);
+            let what = if odd == *ty {
+                format!("`{field}` is {}", a_type(prelude, *ty))
+            } else {
+                format!(
+                    "`{field}` is {}, which holds {}",
+                    a_type(prelude, *ty),
+                    a_type(prelude, odd)
+                )
+            };
+            out.push((
+                s.file.clone(),
+                Diagnostic::error(
+                    "P0427",
+                    at,
+                    format!(
+                        "{what}, and a `{}` can't carry one: the engine keeps it as plain values",
+                        tr.name
+                    ),
+                )
+                .help(format!(
+                    "a struct offering `{}` holds numbers, quantities, bools, enum cases, places, and structs or `?` of those; keep anything else in the component that starts it",
+                    tr.name
+                )),
+            ));
+        }
+    }
+    out
+}
+
+/// The first type in `ty` (itself, or something it holds) that a value handed to
+/// the host as bytes can't carry: text, an entity, an asset, a task, an amount.
+fn not_carried(ty: Ty) -> Option<Ty> {
+    match ty {
+        Ty::Int | Ty::Bool | Ty::Enum(_) | Ty::Error => None,
+        t if t.is_floating() => None,
+        Ty::Host(h) if h.repr == crate::ty::Repr::Point => None,
+        Ty::Opt(t) => not_carried(*t),
+        Ty::Struct(s) => s.fields.iter().find_map(|(_, t)| not_carried(*t)),
+        Ty::Payload(p) => p
+            .cases
+            .iter()
+            .flat_map(|(_, fields)| fields.iter())
+            .find_map(|(_, t)| not_carried(*t)),
+        other => Some(other),
+    }
 }
 
 /// The engine names a component's parts, a motion kind and an amount kind by the

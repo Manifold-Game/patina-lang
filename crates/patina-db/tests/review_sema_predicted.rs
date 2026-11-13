@@ -233,3 +233,62 @@ component F08 {
         ("P0415", 5, "Pull_fast")
     );
 }
+
+#[test]
+fn p5_a_motion_with_a_field_its_parameters_cannot_carry_does_not_build() {
+    // It built, and the fields were never written: the step read the ones after
+    // them from the wrong bytes.
+    let Some(o) = probe(
+        "pub struct Odd: Motion {
+    label: text
+    who: Entity
+    speed: speed
+    fn step(body: Body, input: StepInput) -> Step {
+        return .keep(body.velocity.normal * speed)
+    }
+}
+component F07b {
+    sync var casts = 0
+    predicted on press(@game:grapple) {
+        casts += 1
+        entity.motion.start(Odd(label: \"x\", who: entity, speed: 3m/s))
+    }
+}
+",
+    ) else {
+        return;
+    };
+    assert_eq!(
+        seen(&o),
+        [
+            ("P0427", 2, "text".to_string()),
+            ("P0427", 3, "Entity".to_string())
+        ]
+    );
+}
+
+#[test]
+fn p5_a_motion_whose_fields_are_plain_values_builds() {
+    let Some(o) = probe(
+        "pub struct Glide: Motion {
+    target: Vec3? = none
+    speed: speed
+    fn step(body: Body, input: StepInput) -> Step {
+        if let t = target { return .keep((t - body.position).normal * speed) }
+        return .end(.arrived)
+    }
+}
+component F07 {
+    sync var casts = 0
+    predicted on press(@game:grapple) {
+        let hit = entity.aim.trace(within: 20m, hits: .blocks) ?? return
+        casts += 1
+        entity.motion.start(Glide(target: hit.point, speed: 3m/s))
+    }
+}
+",
+    ) else {
+        return;
+    };
+    assert!(o.errors().is_empty(), "{:#?}", o.errors());
+}

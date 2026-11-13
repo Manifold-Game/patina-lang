@@ -312,3 +312,56 @@ component Other { var c = 0 }
         "`Pull_fast` and `PullFast` are one struct to the engine: both are `pull_fast` there"
     );
 }
+
+#[test]
+fn p5_a_struct_handed_to_the_host_holds_only_what_its_bytes_can_carry() {
+    let d = mod_checks(
+        "enum Mode { a, b }
+struct Inner { far: distance }
+struct Odd: Motion {
+    label: text
+    who: Entity
+    name: string
+    cue: Sound
+    until: Until
+    maybe: Entity?
+    fn step(n: int) -> int { return n }
+}
+struct Fine: Motion {
+    n: int
+    ok: bool
+    speed: speed
+    mode: Mode
+    at: Vec3
+    target: Vec3? = none
+    inner: Inner
+    fn step(n: int) -> int { return n }
+}
+struct Free {
+    label: text
+    who: Entity
+}
+",
+    );
+    let got: Vec<(u32, &str)> = d.iter().map(|x| (x.0, x.1)).collect();
+    assert_eq!(
+        got,
+        [
+            (4, "P0427"),
+            (5, "P0427"),
+            (6, "P0427"),
+            (7, "P0427"),
+            (8, "P0427"),
+            (9, "P0427")
+        ],
+        "{d:?}"
+    );
+    assert_eq!(
+        d[0].2,
+        "`label` is a text, and a `Motion` can't carry one: the engine keeps it as plain values"
+    );
+    assert_eq!(
+        d[4].2,
+        "`until` is an Until, which holds a Sound, and a `Motion` can't carry one: the engine keeps it as plain values"
+    );
+}
