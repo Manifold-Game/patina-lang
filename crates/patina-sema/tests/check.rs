@@ -124,7 +124,10 @@ fn a_misspelled_function_offers_the_right_one() {
 
 #[test]
 fn exact_division_is_not_whole_number_division() {
-    let (d, all) = check(&COUNTER.replace("clicks % 10", "clicks / 10"));
+    // `/` divides exactly (`7 / 2` is 3.5: decisions B8; review call G), so the
+    // mistake is a `/` whose result must be an int. (Before the review's S9 fix this
+    // test had `clicks / 10 == 0`, which the stopgap refused and B8 allows.)
+    let (d, all) = check(&COUNTER.replace("clicks += 1", "clicks = clicks / 10"));
     assert_eq!(d[0].1, "P0304");
     assert_eq!(all[0].fixes[0].edits[0].insert, "div");
 }
