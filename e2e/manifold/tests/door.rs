@@ -104,8 +104,9 @@ fn part_bytes(server: &mut Server, entity: u64, key: &'static str) -> Vec<u8> {
         .unwrap()
 }
 
-/// The door's part poses, as their debug text (empty when it has none).
-fn part_poses(server: &mut Server, door: u64) -> String {
+/// The door's moving parts: each one's motion, the value it turns from and to, and
+/// over how many ticks (`manifold-anim:part-poses`, what every machine draws).
+fn part_poses(server: &mut Server, door: u64) -> Vec<manifold_anim::part_pose::PartChannel> {
     server
         .with_world(move |world| {
             world
@@ -113,10 +114,17 @@ fn part_poses(server: &mut Server, door: u64) -> String {
                 .get::<&manifold_ecs::Tracked<manifold_anim::part_pose::PartPoses>>(
                     Entity::from_bits(door).unwrap().0,
                 )
-                .map(|p| format!("{:?}", p.get()))
+                .map(|p| p.get().channels.clone())
                 .unwrap_or_default()
         })
         .unwrap()
+}
+
+/// How often `client` has been told `text`, once the server's messages so far have
+/// reached it.
+fn told(server: &mut Server, client: &mut manifold_mod_test::Client, text: &str) -> usize {
+    server.step_with(&mut [client], 3).unwrap();
+    client.messages().iter().filter(|m| m.text == text).count()
 }
 
 /// The hinge's `open`: its base part is that one bool.
@@ -268,6 +276,14 @@ fn the_locked_door_end_to_end() {
         ],
         false,
     );
+    // A creature like test-patina's golem, without its tag.
+    support::write(
+        &players,
+        "data/archetypes/plain.ron",
+        r#"Archetype(id: "patina-e2e-player:plain", persistence: Session,
+    components: { "manifold-sim:position": (), "manifold-sim:yaw": () })
+"#,
+    );
     let booted = ModTest::at(&dir)
         .with_dev_mod(&content)
         .with_dev_mod(&players)
@@ -315,11 +331,27 @@ fn the_locked_door_end_to_end() {
     let creaks = |c: &manifold_mod_test::Client| {
         c.sound_events().iter().filter(|s| s.event == creak).count()
     };
-    // The hinge turned the door's `hinge` part: a part pose on every machine.
-    assert!(
-        part_poses(&mut server, door).contains("Rotate"),
-        "the hinge part turns: {}",
-        part_poses(&mut server, door)
+    // The hinge turned the door's `hinge` part: one part, about the yaw axis, from
+    // shut to 90 degrees, over the hinge's 0.4 s.
+    let poses = part_poses(&mut server, door);
+    assert_eq!(poses.len(), 1, "one moving part: {poses:?}");
+    let turn = poses[0];
+    assert_eq!(
+        turn.motion,
+        manifold_anim::part_pose::PartMotion::Rotate {
+            axis: [0.0, 1.0, 0.0]
+        },
+        "{turn:?}"
+    );
+    assert_eq!(
+        (turn.from, turn.to),
+        (0.0, std::f32::consts::FRAC_PI_2),
+        "from shut to 90 degrees: {turn:?}"
+    );
+    assert_eq!(
+        u32::from(turn.duration) * 10,
+        4 * support::tick_rate(&mut server),
+        "over 0.4 s: {turn:?}"
     );
     assert_eq!(
         creaks(&ada),
@@ -330,6 +362,14 @@ fn the_locked_door_end_to_end() {
     );
     use_door(&mut server, user, door);
     assert!(!open(&mut server, door), "a second use closes it");
+    // It turns back to shut from where the leaf had got to (the opening turn eases
+    // out over 16 ticks; 12 had passed).
+    let back = part_poses(&mut server, door)[0];
+    assert_eq!(back.to, 0.0, "back to shut: {back:?}");
+    assert!(
+        back.from > 1.5 && back.from <= std::f32::consts::FRAC_PI_2,
+        "from nearly open: {back:?}"
+    );
     server.step_with(&mut [&mut ada], 10).unwrap();
     assert_eq!(creaks(&ada), 2);
     assert!(
@@ -348,10 +388,16 @@ fn the_locked_door_end_to_end() {
         asset_id(&mut server, ITEMS, "test:iron_key")
     );
     assert!(open(&mut server, door), "the edit kept the hinge's state");
+    assert_eq!(told(&mut server, &mut ada, "It's locked."), 0);
     use_door(&mut server, user, door);
     assert!(
         open(&mut server, door),
         "the brass key no longer fits: it stays open"
+    );
+    assert_eq!(
+        told(&mut server, &mut ada, "It's locked."),
+        1,
+        "and the player is told so, once"
     );
     set_key(&mut server, door, "test:brass_key");
     use_door(&mut server, user, door);
@@ -370,6 +416,20 @@ fn the_locked_door_end_to_end() {
         took.as_millis()
     );
     assert!(open(&mut server, door), "the reload kept the hinge open");
+    // The edit changed what a player without the key is told: with the iron key
+    // wanted again, a use says the new words, and the old ones no more.
+    set_key(&mut server, door, "test:iron_key");
+    use_door(&mut server, user, door);
+    assert!(open(&mut server, door), "still no key for it");
+    assert_eq!(
+        (
+            told(&mut server, &mut ada, "Locked. Find the brass key."),
+            told(&mut server, &mut ada, "It's locked.")
+        ),
+        (1, 1),
+        "the new code's words, once; the old code's only from before the edit"
+    );
+    set_key(&mut server, door, "test:brass_key");
     use_door(&mut server, user, door);
     assert!(!open(&mut server, door), "the new code toggles it");
 
@@ -403,8 +463,22 @@ fn the_locked_door_end_to_end() {
     use_door(&mut server, user, door);
     assert!(!open(&mut server, door), "it still works");
 
-    // 5. A creature carrying the tag opens it: `on use(other)` and `has_tag`.
+    // 5. A creature carrying the tag opens it: `on use(other)` and `has_tag`. One
+    // without the tag does not (so `has_tag` is not simply true).
     let before = openings(&mut server, door);
+    let plain = support::spawn(
+        &mut server,
+        "patina-e2e-player:plain",
+        at + glam::Vec3::new(2.5, 0.0, 1.0),
+    );
+    server.step(2).unwrap();
+    use_door(&mut server, plain, door);
+    assert!(
+        !open(&mut server, door),
+        "a creature without the tag does not open it"
+    );
+    server.step(2).unwrap();
+    assert_eq!(openings(&mut server, door), before);
     let golem = spawn_golem(&mut server, at + glam::Vec3::new(2.5, 0.0, 0.0));
     server.step(2).unwrap();
     use_door(&mut server, golem, door);
