@@ -1714,13 +1714,30 @@ impl Lw<'_> {
         for a in args {
             flat_args.extend(self.expr(a));
         }
-        self.call_fn(
+        // A frame is this run's copy of its entity's parts, and the callee works on
+        // copies of its own. Across the call the host is the one truth: the run's
+        // frames go back to it first (outside the callee's nested run, so a failed
+        // call undoes only the callee), and are read again once the call, and the
+        // nested run of one that can fail, has ended. A call chain that comes back
+        // to this run's entity then sees its changes and loses none.
+        self.emit(Inst::Call {
+            callee: Callee::Func(crate::FLUSH_FRAMES.into()),
+            args: vec![Operand::Local(CTX)],
+            results: vec![],
+        });
+        let out = self.call_fn(
             Callee::Func(crate::remote_entry(qualified)),
             flat_args,
             e.ty,
             *fails,
             false,
-        )
+        );
+        self.emit(Inst::Call {
+            callee: Callee::Func(crate::RELOAD_FRAMES.into()),
+            args: vec![Operand::Local(CTX)],
+            results: vec![],
+        });
+        out
     }
 
     fn expr_mint(&mut self, e: &TE) -> Vec<Operand> {

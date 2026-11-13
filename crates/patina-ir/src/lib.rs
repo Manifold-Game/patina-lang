@@ -393,6 +393,13 @@ pub enum AmountInst {
 pub const SAVE_FRAMES: &str = "patina.frames.save";
 /// Put the frames [`SAVE_FRAMES`] saved back: a failed call leaves no trace (A2).
 pub const RESTORE_FRAMES: &str = "patina.frames.restore";
+/// Write the run's frames back to the host before a call on another entity, so
+/// what that call reads of this run's entity is what the run has made of it. The
+/// host backend provides it.
+pub const FLUSH_FRAMES: &str = "patina.frames.flush";
+/// Read the run's frames again after a call on another entity: the call may have
+/// come back to this run's entity and changed it, or failed and been undone.
+pub const RELOAD_FRAMES: &str = "patina.frames.reload";
 /// The entry the host backend provides for calling component function `f` of the
 /// mod on another entity: `patina.remote.CoinPurse.earn(handle, id, params…)`.
 pub fn remote_entry(qualified: &str) -> String {

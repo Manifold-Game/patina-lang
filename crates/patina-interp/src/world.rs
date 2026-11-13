@@ -232,6 +232,9 @@ impl Host for Stub {
                 self.event(name.clone(), &args[..5]);
                 vals(vec![Val::I64(id)])
             }
+            // One entity, one set of frames: a call on "another" entity already
+            // works on them.
+            patina_ir::FLUSH_FRAMES | patina_ir::RELOAD_FRAMES => vals(vec![]),
             patina_ir::SAVE_FRAMES => {
                 let snap = self.snapshot(mem)?;
                 self.saved.push(snap);
