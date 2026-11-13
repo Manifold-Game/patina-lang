@@ -500,22 +500,89 @@ pub fn declare_types(
 ) -> Vec<(String, Diagnostic)> {
     use crate::ty::{PayloadTy, StructTy};
     let mut diags: Vec<(String, Diagnostic)> = Vec::new();
+    // A type's name is its own: not one the host already has (until imports exist
+    // [X1], a mod's type that took one was never looked at, without a word), and
+    // declared once in the mod. A declaration under a name already taken is
+    // reported and left out of everything below.
+    let mut taken: Vec<(&str, &str, TextRange)> = Vec::new();
+    let mut left_out: Vec<(&str, TextRange)> = Vec::new();
+    for (file, tree) in files {
+        let Some(sf) = ast::SourceFile::cast(tree) else {
+            continue;
+        };
+        let mut names: Vec<&patina_syntax::SyntaxToken> = sf
+            .enums()
+            .filter_map(|e| e.name())
+            .chain(sf.structs().filter_map(|s| s.name()))
+            .chain(sf.traits().filter_map(|t| t.name()))
+            .collect();
+        names.sort_by_key(|n| n.range.start);
+        for n in names {
+            if prelude.ty(&n.text).is_some() {
+                diags.push((
+                    file.to_string(),
+                    Diagnostic::error(
+                        "P0404",
+                        n.range,
+                        format!(
+                            "`{}` is one of the engine's own types, so a mod's type can't take its name",
+                            n.text
+                        ),
+                    )
+                    .help("give it another name: the engine's names are always there"),
+                ));
+                left_out.push((file, n.range));
+            } else if let Some((_, first_file, first)) =
+                taken.iter().find(|(t, _, _)| *t == n.text.as_str())
+            {
+                let d =
+                    Diagnostic::error("P0404", n.range, format!("`{}` is declared twice", n.text));
+                diags.push((
+                    file.to_string(),
+                    if first_file == file {
+                        d.label(*first, "first declared here")
+                    } else {
+                        d.help(format!("the first is in {first_file}"))
+                    },
+                ));
+                left_out.push((file, n.range));
+            } else {
+                taken.push((n.text.as_str(), file, n.range));
+            }
+        }
+    }
+    let out = |file: &str, n: &patina_syntax::SyntaxToken| {
+        left_out.iter().any(|(f, r)| *f == file && *r == n.range)
+    };
+    // One name, one case or field: the second is an error and is left out.
+    let twice = |n: &patina_syntax::SyntaxToken, owner: &str| {
+        Diagnostic::error(
+            "P0402",
+            n.range,
+            format!("`{}` already belongs to `{owner}`", n.text),
+        )
+    };
     // Plain enums.
-    for (_, tree) in files {
+    for (file, tree) in files {
         let Some(sf) = ast::SourceFile::cast(tree) else {
             continue;
         };
         for e in sf.enums() {
             let Some(name) = e.name() else { continue };
-            if e.cases().any(|c| c.params().next().is_some()) {
+            if out(file, name) || e.cases().any(|c| c.params().next().is_some()) {
                 continue;
+            }
+            let mut cases: Vec<String> = Vec::new();
+            for c in e.cases().filter_map(|c| c.name()) {
+                if cases.contains(&c.text) {
+                    diags.push((file.to_string(), twice(c, &name.text)));
+                } else {
+                    cases.push(c.text.clone());
+                }
             }
             prelude.enums.push(EnumSig {
                 name: name.text.clone(),
-                cases: e
-                    .cases()
-                    .filter_map(|c| c.name().map(|t| t.text.clone()))
-                    .collect(),
+                cases,
             });
         }
     }
@@ -527,6 +594,9 @@ pub fn declare_types(
         };
         for t in sf.traits() {
             let Some(name) = t.name() else { continue };
+            if out(file, name) {
+                continue;
+            }
             prelude.traits.push(TraitSig {
                 name: name.text.clone(),
                 fns: Vec::new(),
@@ -549,12 +619,16 @@ pub fn declare_types(
             continue;
         };
         for e in sf.enums() {
-            if e.cases().any(|c| c.params().next().is_some()) {
+            if e.name().is_some_and(|n| !out(file, n))
+                && e.cases().any(|c| c.params().next().is_some())
+            {
                 pending.push(Pending::Payload(file, e));
             }
         }
         for s in sf.structs() {
-            pending.push(Pending::Struct(file, s));
+            if s.name().is_some_and(|n| !out(file, n)) {
+                pending.push(Pending::Struct(file, s));
+            }
         }
     }
     fn resolve(p: &HostPrelude, t: Option<ast::TypeRef<'_>>) -> Option<Ty> {
@@ -571,10 +645,18 @@ pub fn declare_types(
         let mut left = Vec::new();
         for item in pending {
             match item {
-                Pending::Payload(_, e) => {
-                    let mut cases = Vec::new();
+                Pending::Payload(file, e) => {
+                    let mut cases: Vec<(String, Vec<(String, Ty)>)> = Vec::new();
                     let mut ok = true;
+                    let mut found = Vec::new();
+                    let owner = e.name().map(|n| n.text.clone()).unwrap_or_default();
                     for c in e.cases() {
+                        if let Some(n) = c.name()
+                            && cases.iter().any(|(have, _)| *have == n.text)
+                        {
+                            found.push(twice(n, &owner));
+                            continue;
+                        }
                         let mut fields = Vec::new();
                         for prm in c.params() {
                             let Some(pn) = prm.name() else { continue };
@@ -586,6 +668,9 @@ pub fn declare_types(
                         if let Some(n) = c.name() {
                             cases.push((n.text.clone(), fields));
                         }
+                    }
+                    if ok {
+                        diags.extend(found.into_iter().map(|d| (file.to_string(), d)));
                     }
                     match (ok, e.name()) {
                         (true, Some(n)) => prelude.payloads.push(Ty::payload(PayloadTy {
@@ -605,8 +690,16 @@ pub fn declare_types(
                     // Kept until the struct is declared: it may be read again once
                     // a type it names is known.
                     let mut found = Vec::new();
+                    let owner = s.name().map(|n| n.text.clone()).unwrap_or_default();
                     for f in s.fields() {
                         let Some(fname) = f.name() else { continue };
+                        if fields
+                            .iter()
+                            .any(|(have, _): &(String, Ty)| *have == fname.text)
+                        {
+                            found.push(twice(fname, &owner));
+                            continue;
+                        }
                         match resolve(prelude, f.ty()) {
                             Some(ty) => {
                                 let default = f.default().and_then(|d| {
@@ -687,12 +780,12 @@ pub fn declare_types(
     }
     // Trait signatures.
     let mut k = first_trait;
-    for (_, tree) in files {
+    for (file, tree) in files {
         let Some(sf) = ast::SourceFile::cast(tree) else {
             continue;
         };
         for t in sf.traits() {
-            if t.name().is_none() {
+            if t.name().is_none_or(|n| out(file, n)) {
                 continue;
             }
             let mut fns = Vec::new();
@@ -738,6 +831,9 @@ pub fn declare_types(
         };
         for s in sf.structs() {
             let Some(name) = s.name() else { continue };
+            if out(file, name) {
+                continue;
+            }
             let mut offered = Vec::new();
             for t in s.traits() {
                 match prelude.traits.iter().position(|x| x.name == t.text) {

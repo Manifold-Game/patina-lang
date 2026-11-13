@@ -931,7 +931,13 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
         .structs()
         .filter_map(|s| {
             let name = s.name()?;
-            let ty = cx.prelude.strukt(&name.text)?.ty;
+            // The struct this declaration made: a second declaration of its name,
+            // or one named like a type of the host's, made none (reported there).
+            let declared = cx.prelude.strukt(&name.text)?;
+            if declared.file != file || declared.name_range != name.range {
+                return None;
+            }
+            let ty = declared.ty;
             Some((name, Holder::Struct(ty), s.members().collect::<Vec<_>>()))
         })
         .chain(sf.extends().filter_map(|e| {
@@ -1039,6 +1045,22 @@ pub fn check_mod(
     amounts: &[(String, TextRange, String)],
 ) -> Vec<(String, Diagnostic)> {
     let mut out = check_traits(prelude, components);
+    // A component's name is not a type's: `x.Name` would be two things.
+    for c in components.iter().filter(|c| c.is_component()) {
+        if prelude.ty(&c.name).is_some() {
+            out.push((
+                c.file.clone(),
+                Diagnostic::error(
+                    "P0404",
+                    c.name_range,
+                    format!(
+                        "`{}` is already a type's name, so a component can't take it",
+                        c.name
+                    ),
+                ),
+            ));
+        }
+    }
     out.extend(key_collisions(prelude, components, amounts));
     out.extend(carried_fields(prelude));
     out

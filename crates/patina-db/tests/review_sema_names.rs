@@ -74,3 +74,73 @@ component G8 {
         "values and fields start with a small letter: `X`"
     );
 }
+
+#[test]
+fn s11_a_mod_s_type_does_not_take_a_name_the_engine_has() {
+    // `enum Team { green, yellow }` was never looked at: `Team` stayed the
+    // engine's, and the first sign was "`Team` has no case `green`".
+    let Some(o) = probe(
+        "enum Team { green, yellow }
+struct Vec3 { n: int }
+component C23 {
+    var n = 0
+}
+",
+    ) else {
+        return;
+    };
+    assert_eq!(
+        seen(&o),
+        [
+            ("P0404", 1, "Team".to_string()),
+            ("P0404", 2, "Vec3".to_string())
+        ]
+    );
+    assert_eq!(
+        o.errors()[0].message,
+        "`Team` is one of the engine's own types, so a mod's type can't take its name"
+    );
+}
+
+#[test]
+fn s11_a_type_a_field_and_a_case_are_each_declared_once() {
+    // A second field or case of one name was dropped without a word (the literal
+    // then "needed its `x`"), and a second type of one name was never looked at.
+    let Some(o) = probe(
+        "struct D {
+    x: int
+    x: float
+}
+enum E2 { a, a, b }
+enum Kind { round(r: int), round(d: int), flat }
+enum Twice { one }
+struct Twice { n: int }
+component Phase {
+    var n = 0
+    on use(user: Player) {
+        let d = D(x: 1)
+        n = d.x
+    }
+}
+",
+    ) else {
+        return;
+    };
+    assert_eq!(
+        seen(&o),
+        [
+            ("P0402", 3, "x".to_string()),
+            ("P0402", 5, "a".to_string()),
+            ("P0402", 6, "round".to_string()),
+            ("P0404", 8, "Twice".to_string()),
+            ("P0404", 9, "Phase".to_string())
+        ]
+    );
+    let e = o.errors();
+    assert_eq!(e[0].message, "`x` already belongs to `D`");
+    assert_eq!(e[3].message, "`Twice` is declared twice");
+    assert_eq!(
+        e[4].message,
+        "`Phase` is already a type's name, so a component can't take it"
+    );
+}
