@@ -267,11 +267,13 @@ fn predicted_code_that_only_the_server_may_run_is_refused() {
         (
             "        server {\n",
             "        if let t: Entity with Effects = hit.entity { t.Effects.apply(slow, for: 5s) }\n        server {\n",
+            // Whether the entity it hit has Effects is itself the server's to know,
+            // so the whole `if let` goes in the block (review P12b).
             (
                 15,
-                "t.Effects.apply(slow, for: 5s)",
-                "`Effects.apply` runs on another entity, which only the server may change, so in predicted code it goes in `server { }`",
-                "The player's machine predicts only its own body.",
+                "hit.entity",
+                "whether another entity has Effects is known only on the server, so in predicted code this `if let` goes in `server { }`",
+                "The player's machine has its own body's components; anyone else's are the server's to read.",
                 "Wrap in server { }",
             ),
             true,
