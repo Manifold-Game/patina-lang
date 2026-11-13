@@ -3683,10 +3683,26 @@ impl Cx<'_> {
         }
     }
 
-    /// Whether a wait may stand here: in a function (not a handler), one that can't
-    /// fail, outside `defer` [M2, A2, H5].
+    /// Whether a wait may stand here: in a component's function (not a handler, a
+    /// struct's or an extended type's), one that can't fail, outside `defer` [M2, A2,
+    /// A4, H5].
     fn may_wait(&mut self, at: TextRange, what: &str) {
-        if self.in_defer {
+        if let Holder::Struct(_) | Holder::Extend(_) = self.component.holder {
+            // A paused call belongs to a component on an entity; a struct's or an
+            // extended type's function has none to belong to.
+            let (why, help) = match self.component.holder {
+                Holder::Struct(_) => (
+                    "a struct's function only computes: it can't wait",
+                    "wait in a component's function, and call the struct's from there",
+                ),
+                _ => (
+                    "a function added with `extend` can't wait in this compiler yet",
+                    "wait in a component's function, and call this one from there",
+                ),
+            };
+            self.diags
+                .push(Diagnostic::error("P0815", at, format!("{what}, and {why}")).help(help));
+        } else if self.in_defer {
             self.diags.push(
                 Diagnostic::error("P0805", at, format!("{what}, and a `defer` can't wait"))
                     .help("a `defer` cleans up at once, however its block ends"),

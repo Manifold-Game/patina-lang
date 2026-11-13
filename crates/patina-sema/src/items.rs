@@ -857,6 +857,10 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
                 continue;
             }
             if let Some(mut fs) = fn_sig(&sig, &named, f, member_index, cx, &mut out.diagnostics) {
+                // Only a component's function pauses (the checker refuses a wait
+                // here): nothing downstream meets a holder's function that waits.
+                fs.waits = false;
+                fs.waits_itself = false;
                 fs.params.insert(
                     0,
                     HandlerParam {
