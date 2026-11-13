@@ -433,3 +433,57 @@ fn bk5_a_key_that_is_two_kinds_is_the_one_its_type_says() {
         "`game:coin` is an item and a sound: say which is meant"
     );
 }
+
+#[test]
+fn a_race_is_named_by_what_its_arms_wait_for() {
+    // Every `wait first` was named `wait first`, so a race whose arms were edited
+    // kept its name, and a call paused in it resumed into the wrong arm (W5; call C).
+    use patina_sema::thir::{ExprKind, Stmt};
+    use patina_sema::{BodySyntax, CheckCx, check_body};
+    use patina_syntax::ast;
+    let src = "component Drill {
+    var done = false
+    let patience = 3s
+    fn hold() { wait 1s }
+    fn run() {
+        wait first {
+            hold() => { done = true }
+            patience => {}
+            until done => {}
+            1s  +  2s => {}
+        }
+    }
+}
+";
+    let (mut items, p, d) = items(src);
+    assert!(d.is_empty(), "{d:?}");
+    patina_sema::items::mark_waits(&mut items.components);
+    let parse = parse_file(src);
+    let sf = ast::SourceFile::cast(&parse.tree).unwrap();
+    let comp = sf.components().next().unwrap();
+    let members: Vec<_> = comp.members().collect();
+    let (fi, f) = items.components[0].func("run").unwrap();
+    let ast::Member::Fn(syntax) = members[f.member_index] else {
+        panic!()
+    };
+    let assets = Assets::default();
+    let checked = check_body(
+        CheckCx {
+            components: &items.components,
+            prelude: &p,
+            assets: &assets,
+            amounts: &[],
+        },
+        0,
+        BodySyntax::Fn(fi, syntax),
+    );
+    assert!(checked.diagnostics.is_empty(), "{:?}", checked.diagnostics);
+    let Stmt::Expr(e) = &checked.body.stmts[0] else {
+        panic!()
+    };
+    let ExprKind::Wait(w) = &e.kind else { panic!() };
+    assert_eq!(
+        w.site,
+        "wait first { Drill.hold() | patience | until done | 1s + 2s }"
+    );
+}

@@ -4521,8 +4521,8 @@ impl Cx<'_> {
                 (WaitKind::Until(x), Ty::Unit, Self::site_text(w.syntax()))
             }
             ast::WaitKind::First(arms) => {
-                let (out, ty) = self.wait_first(arms, expected, range);
-                (WaitKind::First(out), ty, "wait first".to_string())
+                let (out, ty, site) = self.wait_first(arms, expected, range);
+                (WaitKind::First(out), ty, site)
             }
         };
         Expr {
@@ -4539,12 +4539,26 @@ impl Cx<'_> {
         arms: Vec<ast::RaceArm<'_>>,
         expected: Option<Ty>,
         range: TextRange,
-    ) -> (Vec<RaceArm>, Ty) {
+    ) -> (Vec<RaceArm>, Ty, String) {
         let mut out = Vec::new();
+        // What each arm waits for, as written: together they name the race, so a
+        // race whose arms change is another wait (call C).
+        let mut waits_for: Vec<String> = Vec::new();
         let mut value_ty: Option<Ty> = expected;
         for arm in arms {
             let Some(t) = arm.trigger() else { continue };
             let trigger = self.race_trigger(t, arm.is_until());
+            waits_for.push(match &trigger {
+                Trigger::Call(Expr {
+                    kind:
+                        ExprKind::Call {
+                            waits: Some(site), ..
+                        },
+                    ..
+                }) => site.clone(),
+                Trigger::Until(_) => format!("until {}", Self::site_text(t.0)),
+                _ => Self::site_text(t.0),
+            });
             let mut stmts = Vec::new();
             let value = self.arm_body(arm.body(), &mut value_ty, &mut stmts);
             out.push(RaceArm {
@@ -4554,7 +4568,11 @@ impl Cx<'_> {
             });
         }
         let ty = self.race_of(&mut out, expected, range);
-        (out, ty)
+        (
+            out,
+            ty,
+            format!("wait first {{ {} }}", waits_for.join(" | ")),
+        )
     }
 
     /// What an arm of `wait first` waits for: a time, `until` a condition, or a call
