@@ -209,18 +209,16 @@ impl Glue<'_> {
         let after = b.bin32(BinOp::Eq, l(until), i32c(2));
         b.if_(l(after), |b| {
             let hz = b.call(rate_c.clone(), vec![], &[ValTy::I32]);
-            let hz64 = b.un(UnOp::ExtendU, ValTy::I32, l(hz[0]));
-            let hzf = b.un(UnOp::I64ToF64, ValTy::I64, l(hz64));
-            let t = b.set(
-                ValTy::F64,
-                Expr::Bin(BinOp::Mul, ValTy::F64, l(secs), l(hzf)),
+            let n = crate::glue::ticks(
+                b,
+                l(secs),
+                l(hz[0]),
+                crate::glue::Round::Up,
+                1,
+                i64::from(i32::MAX),
             );
-            let up = b.un(UnOp::FCeil, ValTy::F64, l(t));
-            let n = b.un(UnOp::F64ToI64, ValTy::F64, l(up));
             let n32 = b.un(UnOp::Wrap, ValTy::I64, l(n));
             b.assign(steps, Expr::Op(l(n32)));
-            let none = b.bin32(BinOp::LtS, l(steps), i32c(1));
-            b.if_(l(none), |b| b.assign(steps, Expr::Op(i32c(1))));
         });
         // Both ways of starting answer alike: nothing, or why not.
         let ret = self.types.result_of(&start.0, &start.1)?;

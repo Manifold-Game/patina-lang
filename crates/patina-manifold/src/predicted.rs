@@ -196,19 +196,18 @@ impl Glue<'_> {
             );
             // The time in input ticks at the session's rate, the nearest whole tick:
             // both machines have the same rate, so both count alike.
+            // Within what the host takes (a `u32`): a time below zero is no
+            // cooldown, never a wrapped count of years.
             let hz = b.call(rate_c, vec![], &[ValTy::I32]);
-            let hz64 = b.un(UnOp::ExtendU, ValTy::I32, l(hz[0]));
-            let hzf = b.un(UnOp::I64ToF64, ValTy::I64, l(hz64));
-            let t = b.set(
-                ValTy::F64,
-                Expr::Bin(BinOp::Mul, ValTy::F64, l(b.param(4)), l(hzf)),
+            let time = l(b.param(4));
+            let ticks = crate::glue::ticks(
+                &mut b,
+                time,
+                l(hz[0]),
+                crate::glue::Round::Nearest,
+                0,
+                i64::from(u32::MAX),
             );
-            let half = b.set(
-                ValTy::F64,
-                Expr::Bin(BinOp::Add, ValTy::F64, l(t), Operand::F64(0.5f64.to_bits())),
-            );
-            let down = b.un(UnOp::FFloor, ValTy::F64, l(half));
-            let ticks = b.un(UnOp::F64ToI64, ValTy::F64, l(down));
             let ticks32 = b.un(UnOp::Wrap, ValTy::I64, l(ticks));
             let args = vec![l(b.param(0)), l(k[0]), l(k[1]), l(ticks32)];
             self.checked(&sig, &args, &b)?;

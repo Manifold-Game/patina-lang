@@ -462,3 +462,49 @@ fn p9_a_cue_inside_a_server_block_is_a_sound_event() {
     assert_eq!(run.host().asked(LOCAL).len(), 1);
     assert!(run.host().asked(EVENT).is_empty());
 }
+
+/// P11: a cooldown's time became ticks through an unclamped narrowing, so a
+/// negative time (-2 s at 40 Hz) was a cooldown of 4,294,967,216 ticks. A time
+/// below zero is no time, and one past the engine's range is its longest.
+#[test]
+fn p11_a_cooldowns_ticks_stay_in_range() {
+    let Some(backend) = backend() else { return };
+    let linked = linked(build(
+        &backend,
+        &[(
+            "quick.pta",
+            "component Quick {
+    sync var casts = 0
+    let length = 1s
+    let bonus = 3s
+    let ages = 1000000000s
+    predicted on press(@game:cast) {
+        casts += 1
+        entity.start_cooldown(\"short\", for: length - bonus)
+        entity.start_cooldown(\"right\", for: length)
+        entity.start_cooldown(\"long\", for: ages * 1000000.0)
+    }
+}
+",
+        )],
+    ));
+    let mut h = Scripted::new();
+    h.server = false;
+    h.parts
+        .insert((PRESSER, part("quick--public")), Bytes::default().int(0).done());
+    h.parts.insert(
+        (PRESSER, part("quick--settings")),
+        Bytes::default().float(1.0).float(3.0).float(1e9).done(),
+    );
+    h.on("manifold:entity/predicted#start-cooldown-of", |_, _| Ok(vec![]));
+    let mut run = Run::new(&linked, h);
+    run.predicted("Quick.press@game:cast", PRESSER, Trigger::Press)
+        .unwrap();
+    let ticks: Vec<Val> = run
+        .host()
+        .asked("manifold:entity/predicted#start-cooldown-of")
+        .iter()
+        .map(|a| a.args[3])
+        .collect();
+    assert_eq!(ticks, [Val::I32(0), Val::I32(40), Val::I32(-1)]);
+}

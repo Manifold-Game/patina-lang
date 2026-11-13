@@ -94,6 +94,49 @@ fn zero(t: ValTy) -> Operand {
     }
 }
 
+/// How a time becomes whole ticks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Round {
+    /// The nearest tick, halves up.
+    Nearest,
+    /// The first tick at or after the time.
+    Up,
+}
+
+/// A time in seconds as ticks at `rate` (ticks a second, an `i32`), rounded and
+/// kept within `min..=max`: the one place a time is made ticks, so every host
+/// call that takes ticks gets a count in the range it takes. A time below `min`
+/// ticks is `min`, one past `max` is `max`, and not-a-number is `min`.
+pub(crate) fn ticks(
+    b: &mut FnBuilder,
+    seconds: Operand,
+    rate: Operand,
+    round: Round,
+    min: i64,
+    max: i64,
+) -> Local {
+    let r64 = b.un(UnOp::ExtendU, ValTy::I32, rate);
+    let rf = b.un(UnOp::I64ToF64, ValTy::I64, l(r64));
+    let x = b.set(ValTy::F64, Expr::Bin(BinOp::Mul, ValTy::F64, seconds, l(rf)));
+    let whole = match round {
+        Round::Nearest => {
+            let half = b.set(
+                ValTy::F64,
+                Expr::Bin(BinOp::Add, ValTy::F64, l(x), Operand::F64(0.5f64.to_bits())),
+            );
+            b.un(UnOp::FFloor, ValTy::F64, l(half))
+        }
+        Round::Up => b.un(UnOp::FCeil, ValTy::F64, l(x)),
+    };
+    // Saturating, and 0 for not-a-number.
+    let t = b.un(UnOp::F64ToI64, ValTy::F64, l(whole));
+    let low = b.bin64(BinOp::LtS, l(t), i64c(min));
+    b.if_(l(low), |b| b.assign(t, Expr::Op(i64c(min))));
+    let high = b.bin64(BinOp::GtS, l(t), i64c(max));
+    b.if_(l(high), |b| b.assign(t, Expr::Op(i64c(max))));
+    t
+}
+
 /// `values` then zeros, to fill the flat slots `slots`.
 pub(crate) fn fill(values: Vec<Operand>, slots: &[ValTy]) -> Vec<Operand> {
     let n = values.len();
@@ -356,28 +399,14 @@ impl<'a> Glue<'a> {
         // The time in ticks at the world's rate, rounded, within a `u16`.
         self.checked(&rate_sig, &[], &b)?;
         let rate = b.call(rate_callee, vec![], &[ValTy::I32])[0];
-        let rate64 = b.un(UnOp::ExtendU, ValTy::I32, l(rate));
-        let ratef = b.un(UnOp::I64ToF64, ValTy::I64, l(rate64));
-        let ticksf = b.set(
-            ValTy::F64,
-            Expr::Bin(BinOp::Mul, ValTy::F64, l(over), l(ratef)),
+        let ticks = ticks(
+            &mut b,
+            l(over),
+            l(rate),
+            Round::Nearest,
+            0,
+            i64::from(u16::MAX),
         );
-        let rounded = b.set(
-            ValTy::F64,
-            Expr::Bin(
-                BinOp::Add,
-                ValTy::F64,
-                l(ticksf),
-                Operand::F64(0.5f64.to_bits()),
-            ),
-        );
-        let ticks = b.un(UnOp::F64ToI64, ValTy::F64, l(rounded));
-        let neg = b.bin64(BinOp::LtS, l(ticks), i64c(0));
-        b.if_(l(neg), |b| b.assign(ticks, Expr::Op(i64c(0))));
-        let big = b.bin64(BinOp::GtS, l(ticks), i64c(i64::from(u16::MAX)));
-        b.if_(l(big), |b| {
-            b.assign(ticks, Expr::Op(i64c(i64::from(u16::MAX))))
-        });
 
         // `[u32 length][postcard EntityOp::TurnPart]`.
         let room = b.bin32(BinOp::Add, l(len), i32c(64));

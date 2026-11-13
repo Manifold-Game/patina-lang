@@ -146,19 +146,15 @@ impl Glue<'_> {
         let mut b = FnBuilder::new(task_rt::TICKS, vec![ValTy::F64], vec![ValTy::I64]);
         let s = st(&mut b, state);
         let rate = b.load(MemTy::I32, l(s), 48);
-        let r64 = b.un(UnOp::ExtendU, ValTy::I32, l(rate));
-        let rf = b.un(UnOp::I64ToF64, ValTy::I64, l(r64));
-        let x = b.set(
-            ValTy::F64,
-            Expr::Bin(BinOp::Mul, ValTy::F64, l(b.param(0)), l(rf)),
+        let time = l(b.param(0));
+        let t = crate::glue::ticks(
+            &mut b,
+            time,
+            l(rate),
+            crate::glue::Round::Nearest,
+            0,
+            i64::MAX,
         );
-        let x = b.set(
-            ValTy::F64,
-            Expr::Bin(BinOp::Add, ValTy::F64, l(x), Operand::F64(0.5f64.to_bits())),
-        );
-        let t = b.un(UnOp::F64ToI64, ValTy::F64, l(x));
-        let neg = b.bin64(BinOp::LtS, l(t), i64c(0));
-        b.if_(l(neg), |b| b.assign(t, Expr::Op(i64c(0))));
         b.ret(vec![l(t)]);
         out.push(b.finish());
 
