@@ -19,6 +19,9 @@ pub struct CoreSig {
     /// as the last parameter; for an export the function returns it.
     pub retptr: bool,
     pub indirect_params: bool,
+    /// The function answers with a `result`: it can refuse, and its caller must
+    /// read whether it did.
+    pub fallible: bool,
 }
 
 impl CoreSig {
@@ -70,7 +73,20 @@ pub fn import_sig(resolve: &Resolve, interface: &str, func: &str) -> Result<Core
         results: sig.results.iter().map(val).collect::<Result<_, _>>()?,
         retptr: sig.retptr,
         indirect_params: sig.indirect_params,
+        fallible: f.result.is_some_and(|ty| is_result(resolve, ty)),
     })
+}
+
+/// Whether `ty` is a `result`, through its aliases.
+fn is_result(resolve: &Resolve, mut ty: Type) -> bool {
+    loop {
+        let Type::Id(id) = ty else { return false };
+        match &resolve.types[id].kind {
+            wit_parser::TypeDefKind::Type(inner) => ty = *inner,
+            wit_parser::TypeDefKind::Result(_) => return true,
+            _ => return false,
+        }
+    }
 }
 
 /// How a guest exports `interface#func`: the core export is named
@@ -85,6 +101,7 @@ pub fn export_sig(resolve: &Resolve, interface: &str, func: &str) -> Result<Core
         results: sig.results.iter().map(val).collect::<Result<_, _>>()?,
         retptr: sig.retptr,
         indirect_params: sig.indirect_params,
+        fallible: false,
     })
 }
 
@@ -231,6 +248,34 @@ impl<'r> Types<'r> {
                 .map(|i| i as u32)
                 .ok_or_else(|| format!("the enum has no case {name}")),
             _ => Err(format!("{ty:?} is not a variant")),
+        }
+    }
+
+    /// A variant's or an enum's cases in order: each name, and what it carries.
+    pub fn cases(&self, ty: &Type) -> Result<Vec<(String, Option<Type>)>, String> {
+        match self.def(ty) {
+            Some(wit_parser::TypeDefKind::Variant(v)) => {
+                Ok(v.cases.iter().map(|c| (c.name.clone(), c.ty)).collect())
+            }
+            Some(wit_parser::TypeDefKind::Enum(e)) => {
+                Ok(e.cases.iter().map(|c| (c.name.clone(), None)).collect())
+            }
+            _ => Err(format!("{ty:?} is not a variant")),
+        }
+    }
+
+    /// Whether `ty` is a string, through its aliases.
+    pub fn is_string(&self, ty: &Type) -> bool {
+        let mut ty = *ty;
+        loop {
+            match ty {
+                Type::String => return true,
+                Type::Id(id) => match &self.resolve.types[id].kind {
+                    wit_parser::TypeDefKind::Type(inner) => ty = *inner,
+                    _ => return false,
+                },
+                _ => return false,
+            }
         }
     }
 

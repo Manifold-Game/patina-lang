@@ -75,6 +75,79 @@ impl Glue<'_> {
         Ok(b.finish())
     }
 
+    /// After a host call that answers with a `result` (`ret`, written at `rp`): an
+    /// error fails the run here, saying what was refused (`what`: "the message")
+    /// and how, by the error's case. A case that carries the host's own words
+    /// (`other(string)`, `refused(string)`) passes them on.
+    ///
+    /// An action the host refuses fails the run at the call (decisions, "Failure").
+    pub(crate) fn refuse_unless_ok(
+        &self,
+        b: &mut FnBuilder,
+        m: &mut Module,
+        ret: &Type,
+        rp: Local,
+        what: &str,
+    ) -> Result<(), String> {
+        let (po, _, err) = self.types.result_payload(ret)?;
+        let cases = match &err {
+            Some(e) => self.types.cases(e).unwrap_or_default(),
+            None => Vec::new(),
+        };
+        let words_at = match &err {
+            Some(e) => po + self.types.variant_payload(e).unwrap_or(4),
+            None => po,
+        };
+        let failed = b.load(MemTy::U8, l(rp), 0);
+        b.if_(l(failed), |b| {
+            let case = b.load(MemTy::U8, l(rp), po);
+            for (i, (name, carries)) in cases.iter().enumerate() {
+                let how = match name.as_str() {
+                    "not-permitted" => "the mod has no permission for it (`[permissions] uses` in mod.toml)".to_string(),
+                    "not-declared" => "the mod's code did not declare that kind of access".to_string(),
+                    "outside-system" => "it was called outside one of the mod's server systems".to_string(),
+                    other => format!("the engine refused it ({other})"),
+                };
+                let is = b.bin32(BinOp::Eq, l(case), i32c(i as i32));
+                if carries.as_ref().is_some_and(|t| self.types.is_string(t)) {
+                    // The host's own words after ours.
+                    let (text, len) = Self::text(m, &format!("{what}: {how}: "));
+                    b.if_(l(is), |b| {
+                        let hp = b.load(MemTy::I32, l(rp), words_at);
+                        let hl = b.load(MemTy::I32, l(rp), words_at + 4);
+                        let total = b.bin32(BinOp::Add, len.clone(), l(hl));
+                        let buf = b.call_fn(
+                            patina_ir::runtime::ALLOC,
+                            vec![l(total), i32c(1)],
+                            &[ValTy::I32],
+                        )[0];
+                        b.emit(Inst::Copy {
+                            dst: l(buf),
+                            src: text.clone(),
+                            len: len.clone(),
+                        });
+                        let rest = b.bin32(BinOp::Add, l(buf), len.clone());
+                        b.emit(Inst::Copy {
+                            dst: l(rest),
+                            src: l(hp),
+                            len: l(hl),
+                        });
+                        b.call_fn(FAIL_HERE, vec![l(buf), l(total)], &[]);
+                    });
+                } else {
+                    let (text, len) = Self::text(m, &format!("{what}: {how}"));
+                    b.if_(l(is), |b| {
+                        b.call_fn(FAIL_HERE, vec![text.clone(), len.clone()], &[]);
+                    });
+                }
+            }
+            // A case this compiler's host description does not have.
+            let (text, len) = Self::text(m, &format!("{what}: the engine refused it"));
+            b.call_fn(FAIL_HERE, vec![text, len], &[]);
+        });
+        Ok(())
+    }
+
     /// `submit_checked(buf, total)`: an entity op batch (`[u32 len][op]` records),
     /// checked against the world now (`entity.check-ops`): a refusal the host can
     /// foresee fails the run at the call, with its reason [A2]; otherwise it is
@@ -101,7 +174,7 @@ impl Glue<'_> {
         let rp = Self::alloc(&mut b, self.types.size(&check_ret).max(16), 8);
         let mut args = fill(vec![i32c(mod_self as i32)], &actor_flat);
         args.extend([l(buf), l(total), l(rp)]);
-        self.checked(&check_sig, &args, &b)?;
+        self.checked_read(&check_sig, &args, &b)?;
         b.emit(Inst::Call {
             callee: check,
             args,
@@ -120,12 +193,14 @@ impl Glue<'_> {
         let sp = Self::alloc(&mut b, self.types.size(&submit_ret).max(16), 8);
         let mut args = fill(vec![i32c(mod_self as i32)], &actor_flat);
         args.extend([i32c(atomic as i32), l(buf), l(total), l(sp)]);
-        self.checked(&submit_sig, &args, &b)?;
+        self.checked_read(&submit_sig, &args, &b)?;
         b.emit(Inst::Call {
             callee: submit,
             args,
             results: vec![],
         });
+        // What the checks could not foresee (a full queue) is a refusal too.
+        self.refuse_unless_ok(&mut b, m, &submit_ret, sp, "the change was not made")?;
         b.ret(vec![]);
         Ok(b.finish())
     }
@@ -210,7 +285,7 @@ impl Glue<'_> {
         });
         let rp = Self::alloc(&mut b, self.types.size(&ret).max(16), 8);
         let args = vec![l(handle), l(out), l(o), l(rp)];
-        self.checked(&sig, &args, &b)?;
+        self.checked_read(&sig, &args, &b)?;
         b.emit(Inst::Call {
             callee,
             args,
@@ -246,7 +321,7 @@ impl Glue<'_> {
             l(b.param(3)),
             l(rp),
         ];
-        self.checked(&sig, &args, &b)?;
+        self.checked_read(&sig, &args, &b)?;
         b.emit(Inst::Call {
             callee,
             args,
@@ -306,7 +381,7 @@ impl Glue<'_> {
         let rp = Self::alloc(b, self.types.size(&ret).max(16), 8);
         let mut args = args;
         args.push(l(rp));
-        self.checked(&sig, &args, b)?;
+        self.checked_read(&sig, &args, b)?;
         b.emit(Inst::Call {
             callee,
             args,
@@ -563,7 +638,7 @@ impl Glue<'_> {
         );
         let rp = Self::alloc(&mut b, self.types.size(&ret).max(16), 8);
         let args = vec![reg, reg_len, l(b.param(0)), l(rp)];
-        self.checked(&sig, &args, &b)?;
+        self.checked_read(&sig, &args, &b)?;
         let server_side = b.call_fn(crate::predicted::SERVER_SIDE, vec![], &[ValTy::I32])[0];
         b.if_(l(server_side), |b| {
             b.emit(Inst::Call {

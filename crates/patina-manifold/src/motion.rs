@@ -222,7 +222,14 @@ impl Glue<'_> {
             let none = b.bin32(BinOp::LtS, l(steps), i32c(1));
             b.if_(l(none), |b| b.assign(steps, Expr::Op(i32c(1))));
         });
-        let rp = Self::alloc(&mut b, 16, 4);
+        // Both ways of starting answer alike: nothing, or why not.
+        let ret = self.types.result_of(&start.0, &start.1)?;
+        let rel_ret = self.types.result_of(&released.0, &released.1)?;
+        let rp = Self::alloc(
+            &mut b,
+            self.types.size(&ret).max(self.types.size(&rel_ret)).max(16),
+            8,
+        );
         let sargs = vec![
             l(handle),
             l(key),
@@ -232,7 +239,7 @@ impl Glue<'_> {
             l(steps),
             l(rp),
         ];
-        self.checked(&start_sig, &sargs, &b)?;
+        self.checked_read(&start_sig, &sargs, &b)?;
         let rargs = vec![
             l(handle),
             l(key),
@@ -244,7 +251,7 @@ impl Glue<'_> {
             l(action_len),
             l(rp),
         ];
-        self.checked(&rel_sig, &rargs, &b)?;
+        self.checked_read(&rel_sig, &rargs, &b)?;
         let released_case = b.bin32(BinOp::Eq, l(until), i32c(1));
         b.if_else(
             l(released_case),
@@ -263,17 +270,23 @@ impl Glue<'_> {
                 })
             },
         );
-        let msg = "the engine refused to start the motion (an unknown kind, or no body)";
-        let md = m.data(msg.as_bytes().to_vec());
-        let err = b.load(MemTy::U8, l(rp), 0);
-        b.if_(l(err), |b| {
-            b.call_fn(
-                crate::glue_ext::FAIL_HERE,
-                vec![Operand::Data(md), i32c(msg.len() as i32)],
-                &[],
-            );
-            b.emit(Inst::Trap);
+        // A refusal says which: an unknown kind, an action the session does not
+        // declare, a body no player controls.
+        let mut refusal = Ok(());
+        b.if_else(
+            l(released_case),
+            |b| {
+                refusal = self.refuse_unless_ok(b, m, &rel_ret, rp, "the motion did not start");
+            },
+            |_| {},
+        );
+        refusal?;
+        let plain = b.un(UnOp::Eqz, ValTy::I32, l(released_case));
+        let mut refusal = Ok(());
+        b.if_(l(plain), |b| {
+            refusal = self.refuse_unless_ok(b, m, &ret, rp, "the motion did not start");
         });
+        refusal?;
         b.ret(vec![]);
         Ok(b.finish())
     }

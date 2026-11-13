@@ -278,7 +278,7 @@ impl Glue<'_> {
         let total = b.bin32(BinOp::Sub, l(p), l(buf));
         let rp = Self::alloc(&mut b, self.types.size(&ret).max(16), 8);
         let args = vec![l(buf), l(total), l(rp)];
-        self.checked(&sig, &args, &b)?;
+        self.checked_read(&sig, &args, &b)?;
         b.emit(Inst::Call {
             callee: start,
             args,
@@ -305,12 +305,13 @@ impl Glue<'_> {
         let mut b = FnBuilder::new(TASK_CANCEL, vec![ValTy::I64], vec![]);
         let rp = Self::alloc(&mut b, self.types.size(&ret).max(16), 8);
         let args = vec![l(b.param(0)), l(rp)];
-        self.checked(&sig, &args, &b)?;
+        self.checked_read(&sig, &args, &b)?;
         b.emit(Inst::Call {
             callee: cancel,
             args,
             results: vec![],
         });
+        self.refuse_unless_ok(&mut b, m, &ret, rp, "the call was not cancelled")?;
         b.ret(vec![]);
         Ok(b.finish())
     }
@@ -339,6 +340,7 @@ impl Glue<'_> {
         let (pause, pause_sig) = self.import(m, &iface, "pause")?;
         let (finish, finish_sig) = self.import(m, &iface, "finish")?;
         let pause_ret = self.types.result_of(&iface, "pause")?;
+        let finish_ret = self.types.result_of(&iface, "finish")?;
         let (begin, _) = self.import(m, &journal, "begin")?;
         let (commit, _) = self.import(m, &journal, "commit")?;
         let (enter, _) = self.import(m, &diag, "enter")?;
@@ -438,7 +440,7 @@ impl Glue<'_> {
                         // The owner's live handle; an owner that is gone hears nothing.
                         let rr = Self::alloc(b, self.types.size(&resolve_ret).max(16), 8);
                         let args = vec![l(owner), l(rr)];
-                        if let Err(e) = self.checked(&resolve_sig, &args, b) {
+                        if let Err(e) = self.checked_read(&resolve_sig, &args, b) {
                             failure = Err(e);
                         }
                         b.emit(Inst::Call {
@@ -570,7 +572,7 @@ impl Glue<'_> {
             // The owner's live handle; a task whose owner is gone ends.
             let rr = Self::alloc(b, self.types.size(&resolve_ret).max(16), 8);
             let args = vec![l(owner), l(rr)];
-            if let Err(e) = self.checked(&resolve_sig, &args, b) {
+            if let Err(e) = self.checked_read(&resolve_sig, &args, b) {
                 failure = Err(e);
             }
             b.emit(Inst::Call {
@@ -618,6 +620,14 @@ impl Glue<'_> {
             });
             // Paused again: `TaskPause { stack, wake }`, outermost frame first.
             let paused = b.bin32(BinOp::Eq, l(status), i32c(1));
+            let rp = Self::alloc(
+                b,
+                self.types
+                    .size(&pause_ret)
+                    .max(self.types.size(&finish_ret))
+                    .max(16),
+                8,
+            );
             let mut inner = Ok(());
             let mut inner2 = Ok(());
             b.if_else(
@@ -691,9 +701,8 @@ impl Glue<'_> {
                     b.store(MemTy::U8, l(q), 0, l(ev));
                     b.assign(q, Expr::Bin(BinOp::Add, ValTy::I32, l(q), i32c(1)));
                     let total = b.bin32(BinOp::Sub, l(q), l(buf));
-                    let rp = Self::alloc(b, self.types.size(&pause_ret).max(16), 8);
                     let args = vec![l(task), l(buf), l(total), l(rp)];
-                    if let Err(e) = self.checked(&pause_sig, &args, b) {
+                    if let Err(e) = self.checked_read(&pause_sig, &args, b) {
                         inner = Err(e);
                     }
                     b.emit(Inst::Call {
@@ -703,9 +712,8 @@ impl Glue<'_> {
                     });
                 },
                 |b| {
-                    let rp = Self::alloc(b, 16, 8);
                     let args = vec![l(task), l(rp)];
-                    if let Err(e) = self.checked(&finish_sig, &args, b) {
+                    if let Err(e) = self.checked_read(&finish_sig, &args, b) {
                         inner2 = Err(e);
                     }
                     b.emit(Inst::Call {
@@ -715,7 +723,31 @@ impl Glue<'_> {
                     });
                 },
             );
-            if let Err(e) = inner.and(inner2) {
+            // A pause or an end the engine refuses fails this task's run, before
+            // its commit: the stretch just resumed is undone with it. (For a
+            // refused pause the engine has already cancelled the task; it comes
+            // back once more, cancelled, to clean up.)
+            let mut refusal = Ok(());
+            b.if_else(
+                l(paused),
+                |b| {
+                    refusal = self.refuse_unless_ok(
+                        b,
+                        m,
+                        &pause_ret,
+                        rp,
+                        "the call could not pause at its wait",
+                    );
+                },
+                |_| {},
+            );
+            let ended = b.un(UnOp::Eqz, ValTy::I32, l(paused));
+            let mut refusal2 = Ok(());
+            b.if_(l(ended), |b| {
+                refusal2 =
+                    self.refuse_unless_ok(b, m, &finish_ret, rp, "the call could not end");
+            });
+            if let Err(e) = inner.and(inner2).and(refusal).and(refusal2) {
                 failure = Err(e);
             }
             b.call(commit.clone(), vec![], &[ValTy::I32]);
@@ -756,7 +788,7 @@ impl Glue<'_> {
         let none = vec![i32c(0), i64c(0), i64c(0), i64c(0), i64c(0)];
         let rp = Self::alloc(&mut b, self.types.size(&ret).max(4), 8);
         let args = vec![l(rp)];
-        self.checked(&sig, &args, &b)?;
+        self.checked_read(&sig, &args, &b)?;
         b.emit(Inst::Call {
             callee,
             args,
@@ -894,7 +926,7 @@ impl Glue<'_> {
                             &scope_flat,
                         );
                         args.push(l(cr));
-                        if let Err(e) = self.checked(&carrier_sig, &args, b) {
+                        if let Err(e) = self.checked_read(&carrier_sig, &args, b) {
                             inner = Err(e);
                         }
                         b.emit(Inst::Call {
@@ -907,7 +939,7 @@ impl Glue<'_> {
                             let target = b.load(MemTy::I64, l(cr), cpo);
                             let rr = Self::alloc(b, self.types.size(&ref_ret).max(16), 8);
                             let args = vec![l(target), l(rr)];
-                            if let Err(e) = self.checked(&ref_sig, &args, b) {
+                            if let Err(e) = self.checked_read(&ref_sig, &args, b) {
                                 inner = Err(e);
                             }
                             b.emit(Inst::Call {
@@ -1124,18 +1156,19 @@ impl Glue<'_> {
             }
         }
         let [hi, lo] = Self::default_space();
-        let rp = Self::alloc(&mut b, self.types.size(&ret).max(4), 8);
+        let rp = Self::alloc(&mut b, self.types.size(&ret).max(16), 8);
         let mut args = fill(vec![i32c(space_case as i32), hi, lo], &to_flat);
         args.extend([l(buf), l(n)]);
         args.extend(fill(vec![l(has), l(kp), l(kl)], &style_flat));
         args.extend(fill(vec![], &lifetime_flat));
         args.push(l(rp));
-        self.checked(&sig, &args, &b)?;
+        self.checked_read(&sig, &args, &b)?;
         b.emit(Inst::Call {
             callee,
             args,
             results: vec![],
         });
+        self.refuse_unless_ok(&mut b, m, &ret, rp, "the message was not sent")?;
         b.ret(vec![]);
         Ok(b.finish())
     }
@@ -1154,7 +1187,7 @@ impl Glue<'_> {
         let rp = Self::alloc(&mut b, self.types.size(&ret).max(4), 8);
         let [hi, lo] = Self::default_space();
         let args = vec![hi, lo, l(rp)];
-        self.checked(&sig, &args, &b)?;
+        self.checked_read(&sig, &args, &b)?;
         b.emit(Inst::Call {
             callee,
             args,
@@ -1214,7 +1247,7 @@ impl Glue<'_> {
         });
         let rr = Self::alloc(&mut b, self.types.size(&resolve_ret).max(16), 8);
         let args = vec![l(zone), l(rr)];
-        self.checked(&resolve_sig, &args, &b)?;
+        self.checked_read(&resolve_sig, &args, &b)?;
         b.emit(Inst::Call {
             callee: resolve,
             args,
@@ -1237,7 +1270,7 @@ impl Glue<'_> {
         let pr = Self::alloc(&mut b, self.types.size(&pret).max(16), 8);
         let [hi, lo] = Self::default_space();
         let args = vec![hi, lo, l(pr)];
-        self.checked(&players_sig, &args, &b)?;
+        self.checked_read(&players_sig, &args, &b)?;
         b.emit(Inst::Call {
             callee: players,
             args,
@@ -1286,7 +1319,7 @@ impl Glue<'_> {
         let hbytes = b.bin32(BinOp::Mul, l(hn), i32c(8));
         // fields: pose (bit 0)
         let args = vec![l(hs), l(hbytes), i32c(1), l(rd)];
-        self.checked(&read_sig, &args, &b)?;
+        self.checked_read(&read_sig, &args, &b)?;
         b.emit(Inst::Call {
             callee: read,
             args,

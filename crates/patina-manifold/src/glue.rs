@@ -146,7 +146,29 @@ impl<'a> Glue<'a> {
 
     /// Check a call's flattened arguments against the host's core signature: a
     /// changed host function is a build error naming it, never a broken module.
+    ///
+    /// For a host function that cannot refuse. One that answers with a `result`
+    /// is a build error here: its caller must read the answer, and says it does by
+    /// checking with [`Self::checked_read`] (then [`Self::refuse_unless_ok`], or a
+    /// reading of its own that says what a refusal means there). So a new binding
+    /// cannot leave a refusal unread without saying so.
     pub(crate) fn checked(
+        &self,
+        sig: &CoreSig,
+        args: &[Operand],
+        b: &FnBuilder,
+    ) -> Result<(), String> {
+        if sig.fallible {
+            return Err(format!(
+                "the host's {}#{} can refuse, and this compiler's glue does not read its answer (a compiler bug)",
+                sig.module, sig.name
+            ));
+        }
+        self.checked_read(sig, args, b)
+    }
+
+    /// [`Self::checked`] for a call whose answer the glue reads.
+    pub(crate) fn checked_read(
         &self,
         sig: &CoreSig,
         args: &[Operand],
@@ -267,7 +289,7 @@ impl<'a> Glue<'a> {
                     l(len),
                     l(cr),
                 ]);
-                if let Err(e) = self.checked(&count_sig, &args, b) {
+                if let Err(e) = self.checked_read(&count_sig, &args, b) {
                     failure = Err(e);
                 }
                 b.emit(Inst::Call {
@@ -444,12 +466,13 @@ impl<'a> Glue<'a> {
         args.push(i32c(normal as i32));
         let rp = Self::alloc(&mut b, self.types.size(&ret).max(16), 8);
         args.push(l(rp));
-        self.checked(&sig, &args, &b)?;
+        self.checked_read(&sig, &args, &b)?;
         b.emit(Inst::Call {
             callee,
             args,
             results: vec![],
         });
+        self.refuse_unless_ok(&mut b, m, &ret, rp, "the sound was not played")?;
         b.ret(vec![]);
         Ok(b.finish())
     }
@@ -879,7 +902,6 @@ impl<'a> Glue<'a> {
         let to = self.types.param_of(iface, func, "to")?;
         let player_case = self.types.case(&to, "player")?;
         let ret = self.types.result_of(iface, func)?;
-        let ret_size = self.types.size(&ret);
 
         let mut b = FnBuilder::new(
             TELL,
@@ -904,7 +926,7 @@ impl<'a> Glue<'a> {
         });
         let end = b.bin32(BinOp::Add, l(p), l(len));
         let n = b.bin32(BinOp::Sub, l(end), l(buf));
-        let rp = Self::alloc(&mut b, ret_size.max(4), 8);
+        let rp = Self::alloc(&mut b, self.types.size(&ret).max(16), 8);
         // to: player(id), text, style: none, lifetime: none, the return area.
         let mut args = vec![i32c(player_case as i32), l(hi), l(lo), l(buf), l(n)];
         let rest = sig.params.len().saturating_sub(args.len() + 1);
@@ -914,12 +936,13 @@ impl<'a> Glue<'a> {
                 .map(|t| zero(*t)),
         );
         args.push(l(rp));
-        self.checked(&sig, &args, &b)?;
+        self.checked_read(&sig, &args, &b)?;
         b.emit(Inst::Call {
             callee,
             args,
             results: vec![],
         });
+        self.refuse_unless_ok(&mut b, m, &ret, rp, "the message was not sent")?;
         b.ret(vec![]);
         Ok(b.finish())
     }
@@ -988,7 +1011,7 @@ impl<'a> Glue<'a> {
         let user = b.param(0);
         let rp = Self::alloc(&mut b, self.types.size(&ret).max(4), 8);
         let args = vec![l(rp)];
-        self.checked(&sig, &args, &b)?;
+        self.checked_read(&sig, &args, &b)?;
         b.emit(Inst::Call {
             callee,
             args,

@@ -244,7 +244,7 @@ impl Glue<'_> {
         let range = b.un(UnOp::F64ToF32, ValTy::F64, l(b.param(1)));
         let rp = Self::alloc(&mut b, self.types.size(&ret).max(32), 8);
         let args = vec![l(b.param(0)), l(range), l(rp)];
-        self.checked(&sig, &args, &b)?;
+        self.checked_read(&sig, &args, &b)?;
         b.emit(Inst::Call {
             callee,
             args,
@@ -363,7 +363,7 @@ impl Glue<'_> {
         args.extend(eye);
         args.extend(to);
         args.extend([l(spec), i32c(6), l(rp)]);
-        self.checked(&sig, &args, &b)?;
+        self.checked_read(&sig, &args, &b)?;
         b.emit(Inst::Call {
             callee,
             args,
@@ -488,7 +488,7 @@ impl Glue<'_> {
         eargs.push(i32c(normal as i32));
         let rp = Self::alloc(&mut b, self.types.size(&ret).max(16), 8);
         eargs.push(l(rp));
-        self.checked(&emit_sig, &eargs, &b)?;
+        self.checked_read(&emit_sig, &eargs, &b)?;
         b.if_else(
             l(s),
             |b| {
@@ -502,6 +502,12 @@ impl Glue<'_> {
                 });
             },
         );
+        let sent = b.un(UnOp::Eqz, ValTy::I32, l(s));
+        let mut refusal = Ok(());
+        b.if_(l(sent), |b| {
+            refusal = self.refuse_unless_ok(b, m, &ret, rp, "the sound was not played");
+        });
+        refusal?;
         b.ret(vec![]);
         Ok(b.finish())
     }
@@ -606,7 +612,7 @@ impl Glue<'_> {
         let id = b.set(ValTy::I64, Expr::Op(i64c(0)));
         let rr = Self::alloc(&mut b, self.types.size(&ref_ret).max(16), 8);
         let ref_args = vec![l(entity), l(rr)];
-        self.checked(&ref_sig, &ref_args, &b)?;
+        self.checked_read(&ref_sig, &ref_args, &b)?;
         let on_server = b.call_fn(SERVER_BEGIN, vec![], &[ValTy::I32])[0];
         b.if_(l(on_server), |b| {
             b.emit(Inst::Call {
