@@ -3114,6 +3114,13 @@ impl Lw<'_> {
                 let v = self.expr(scrutinee);
                 self.plain -= 1;
                 self.emit(Inst::Set(sel, Expr::Op(v[0].clone())));
+                // The success arm's name takes the call's value now; after a
+                // resume inside the arm the frame gives it back.
+                for arm in arms {
+                    if let Pat::Ok(Some(id)) = &arm.pat {
+                        self.bind(*id, v[1..].to_vec());
+                    }
+                }
                 let when_running = self.out.pop().expect("the scrutinee");
                 // Resuming: the arm whose sites hold the one resumed.
                 self.out.push(Vec::new());
@@ -3122,9 +3129,12 @@ impl Lw<'_> {
                     let n = suspend::count_stmts(&arm.stmts)
                         + arm.value.as_ref().map_or(0, suspend::count_expr);
                     let into = self.resuming_in(at, at + n);
+                    // What `sel` would have been for this arm to run: its case, the
+                    // status of a success, or what no case is (`else`).
                     let case = match arm.pat {
                         Pat::Case(c) => i32::from(c),
-                        _ => -2,
+                        Pat::Ok(_) => -1,
+                        Pat::Else => -2,
                     };
                     self.emit(Inst::If {
                         cond: into,
@@ -3159,8 +3169,13 @@ impl Lw<'_> {
                     bodies.push(self.out.pop().expect("the arm"));
                 }
                 for (arm, body) in arms.iter().zip(bodies).rev() {
-                    chain = match arm.pat {
-                        Pat::Case(c) => {
+                    let want = match arm.pat {
+                        Pat::Case(c) => Some(i32::from(c)),
+                        Pat::Ok(_) => Some(-1),
+                        Pat::Else => None,
+                    };
+                    chain = match want {
+                        Some(c) => {
                             let t = self.temp(ValTy::I32);
                             vec![
                                 Inst::Set(
@@ -3169,7 +3184,7 @@ impl Lw<'_> {
                                         BinOp::Eq,
                                         ValTy::I32,
                                         Operand::Local(sel),
-                                        Operand::I32(i32::from(c)),
+                                        Operand::I32(c),
                                     ),
                                 ),
                                 Inst::If {
@@ -3179,7 +3194,7 @@ impl Lw<'_> {
                                 },
                             ]
                         }
-                        _ => body,
+                        None => body,
                     };
                 }
                 for i in chain {

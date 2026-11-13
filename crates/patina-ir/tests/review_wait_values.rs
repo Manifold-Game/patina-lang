@@ -79,3 +79,98 @@ fn a_compound_assignment_from_a_call_that_waits_still_faults_on_overflow() {
         other => panic!("wanted an overflow fault, got {other:?}"),
     }
 }
+
+const MATCH: &str = "enum Oops { big, small }
+
+component Drill {
+    sync var stage = 0
+    sync var presses = 0
+    var running: Task? = none
+
+    fn take(n: int) -> int fails Oops {
+        if n > 20 { fail .small }
+        if n > 2 { fail .big }
+        return n
+    }
+
+    fn handle() {
+        match take(presses) {
+            got: int => {
+                wait 1s
+                stage = got + 40
+            }
+            .big => {
+                wait 2s
+                stage = 100
+            }
+            .small => { stage = 200 }
+        }
+    }
+
+    on use(player: Player) {
+        running = start handle()
+    }
+}
+";
+
+/// A `match` on a call that can fail, with waits in its arms: the arm for what
+/// happened runs, and the success value is bound and kept across the wait
+/// [IR-F1].
+#[test]
+fn a_match_on_a_failing_call_with_waits_runs_the_right_arm() {
+    let c = compile(MATCH);
+    for (presses, ticks, stage) in [(2, 20, 42), (3, 40, 100), (21, 0, 200)] {
+        let mut w = World::new(&c);
+        w.set_var("Drill", "presses", &[patina_interp::Val::I64(presses)]);
+        w.call("Drill.use", &PLAYER).unwrap();
+        let took = w.run(1000).unwrap();
+        assert_eq!(w.int("Drill", "stage"), stage, "presses = {presses}");
+        assert_eq!(took, ticks, "presses = {presses}: how long it waited");
+    }
+}
+
+/// The success arm listed last, and an `else` arm [IR-F1].
+#[test]
+fn a_match_with_waits_and_an_else_arm() {
+    let c = compile(
+        "enum Oops { big, small }
+
+component Drill {
+    sync var stage = 0
+    sync var presses = 0
+    var running: Task? = none
+
+    fn take(n: int) -> int fails Oops {
+        if n > 20 { fail .small }
+        if n > 2 { fail .big }
+        return n
+    }
+
+    fn handle() {
+        match take(presses) {
+            .big => { stage = 100 }
+            got: int => {
+                wait 1s
+                stage = got + 40
+            }
+            else => {
+                wait 1s
+                stage = 300
+            }
+        }
+    }
+
+    on use(player: Player) {
+        running = start handle()
+    }
+}
+",
+    );
+    for (presses, stage) in [(2, 42), (3, 100), (21, 300)] {
+        let mut w = World::new(&c);
+        w.set_var("Drill", "presses", &[patina_interp::Val::I64(presses)]);
+        w.call("Drill.use", &PLAYER).unwrap();
+        w.run(1000).unwrap();
+        assert_eq!(w.int("Drill", "stage"), stage, "presses = {presses}");
+    }
+}
