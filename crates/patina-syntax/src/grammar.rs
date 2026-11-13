@@ -577,6 +577,29 @@ impl Parser {
         }
     }
 
+    /// A name being declared that code will read bare: a local, a member, a function,
+    /// a type. It cannot be a word that never stands as a value ([`is_reserved`]) or
+    /// that is a literal: `let return = 5` would declare something no line can use.
+    /// One error, and the word is still taken as the name, so nothing after it is
+    /// lost.
+    ///
+    /// Not for parameters, fields and enum cases, which [`Self::name`] reads: a
+    /// parameter's name is its label and any word can be a label (`for: time`) [C12];
+    /// a field is the label of its struct's literal; a case is written after a `.`.
+    fn declared_name(&mut self) -> bool {
+        if let Some(t) = self.peek()
+            && t.kind == K::Ident
+            && (is_reserved(&t.text) || matches!(t.text.as_str(), "true" | "false"))
+        {
+            let word = t.text.clone();
+            self.error_here(format!(
+                "`{word}` is a keyword, so it can't be a name: nothing could refer to it"
+            ));
+        }
+        self.name()
+    }
+
+    /// Any word as a name: a label, a field, a case, or a name being referred to.
     fn name(&mut self) -> bool {
         if self.at_kind(K::Ident) {
             self.start(K::Name);
@@ -621,7 +644,7 @@ impl Parser {
                 self.start(K::AmountItem);
                 self.eat("pub");
                 self.bump();
-                self.name();
+                self.declared_name();
                 self.end_of_statement();
                 self.finish();
             } else {
@@ -643,7 +666,7 @@ impl Parser {
         self.eat("pub");
         self.eat("client");
         self.bump();
-        self.name();
+        self.declared_name();
         self.trait_list();
         if self.expect("{") {
             loop {
@@ -679,7 +702,7 @@ impl Parser {
         self.start(K::StructItem);
         self.eat("pub");
         self.bump();
-        self.name();
+        self.declared_name();
         self.trait_list();
         if self.expect("{") {
             loop {
@@ -719,7 +742,7 @@ impl Parser {
         self.start(K::TraitItem);
         self.eat("pub");
         self.bump();
-        self.name();
+        self.declared_name();
         if self.expect("{") {
             loop {
                 self.skip_newlines();
@@ -731,7 +754,7 @@ impl Parser {
                 } else if self.at("event") {
                     self.start(K::EventMember);
                     self.bump();
-                    self.name();
+                    self.declared_name();
                     if self.at("(") {
                         self.param_list();
                     }
@@ -792,7 +815,7 @@ impl Parser {
         } else if self.at("needs") {
             self.start(K::NeedsMember);
             self.bump();
-            self.name();
+            self.declared_name();
             if self.expect(":") {
                 self.type_ref();
             }
@@ -804,7 +827,7 @@ impl Parser {
             self.start(K::EventMember);
             self.eat("pub");
             self.bump();
-            self.name();
+            self.declared_name();
             if self.at("(") {
                 self.param_list();
             }
@@ -826,7 +849,7 @@ impl Parser {
         self.start(K::FnMember);
         self.eat("pub");
         self.bump();
-        self.name();
+        self.declared_name();
         if self.at("(") {
             self.param_list();
         } else {
@@ -868,7 +891,7 @@ impl Parser {
     fn enum_item(&mut self) {
         self.start(K::EnumItem);
         self.bump();
-        self.name();
+        self.declared_name();
         if self.expect("{") {
             loop {
                 self.skip_newlines();
@@ -969,13 +992,18 @@ impl Parser {
             if self.eat("(") {
                 if self.at_kind(K::Ident) {
                     self.bump();
+                } else {
+                    let found = self.found();
+                    self.error_here(format!(
+                        "expected who sees it inside `sync(…)` (`owner`, `viewers` or a component), found {found}"
+                    ));
                 }
                 self.expect(")");
             }
             self.finish();
         }
         self.expect("var");
-        self.name();
+        self.declared_name();
         if self.eat(":") {
             self.type_ref();
         }
@@ -1000,7 +1028,7 @@ impl Parser {
         self.start(K::UpgradeMember);
         self.bump();
         if self.expect("(") {
-            self.name();
+            self.declared_name();
             self.expect(")");
         }
         if self.at("{") {
@@ -1015,7 +1043,7 @@ impl Parser {
     fn setting(&mut self) {
         self.start(K::SettingMember);
         self.bump();
-        self.name();
+        self.declared_name();
         if self.eat(":") {
             self.type_ref();
         }
@@ -1168,7 +1196,7 @@ impl Parser {
         if self.at("let") || self.at("var") {
             self.start(K::LetStmt);
             self.bump();
-            self.name();
+            self.declared_name();
             if self.eat(":") {
                 self.type_ref();
             }
@@ -1205,7 +1233,7 @@ impl Parser {
         } else if self.at("for") {
             self.start(K::ForStmt);
             self.bump();
-            self.name();
+            self.declared_name();
             self.expect("in");
             self.expr();
             self.block_or_error("after the list");
@@ -1291,7 +1319,7 @@ impl Parser {
             // after the name narrows it (`if let t: Entity with Effects = …`) [F2].
             self.start(K::IfLet);
             self.bump();
-            self.name();
+            self.declared_name();
             if self.eat(":") {
                 self.type_ref();
             }
@@ -1708,7 +1736,7 @@ impl Parser {
                 .peek_nth(1)
                 .is_some_and(|t| t.kind == K::Punct && t.text == ":")
         {
-            self.name();
+            self.declared_name();
             self.bump();
             self.type_ref();
         } else if self.at_kind(K::Ident)
