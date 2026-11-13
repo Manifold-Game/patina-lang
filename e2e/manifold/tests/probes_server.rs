@@ -1,0 +1,591 @@
+//! Server rules, one finding of the foundation review a test: the components of
+//! `tests/mods/patina-probes` on posts in a headless server with one player, used as
+//! the interaction system decides a use.
+//!
+//! Each test reads engine state from outside: a part's bytes on the server, what the
+//! player's client was sent, the task table, the script problems, what the player
+//! was told.
+//!
+//! - `an_optional_enum_var_starts_as_none` (BK3)
+//! - `a_component_listed_by_its_base_part_gains_its_other_parts` (BK7, D1, `P0605`)
+//! - `a_call_chain_that_comes_back_loses_nothing` (BK9 = IR-F3)
+//! - `a_refused_pause_ends_its_task` (BK8, the engine's E3)
+//! - `a_call_that_waits_nested_too_deep_fails_at_the_call`
+//! - `each_int_operator_overflows_as_a_fault`
+//! - `a_handler_that_waits_finishes_later`
+
+mod support;
+
+use manifold_engine::dyn_value::DynScalar;
+use manifold_mod_test::{Client, ModTest, ServeOptions, Server};
+use support::{Session, copy_sources, ints, player_pack, repo};
+
+const MOD_ID: &str = "patina-probes";
+
+struct World {
+    server: Server,
+    ada: Client,
+    /// Ada's body.
+    user: u64,
+    at: glam::Vec3,
+    _tmp: tempfile::TempDir,
+}
+
+/// The probes built by the driver and a development session with one player. `pack`
+/// are files (each a path and its text) added to the players' data pack, which the
+/// compiler never reads.
+fn world(pack: &[(&str, &str)]) -> World {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join(MOD_ID);
+    copy_sources(MOD_ID, &dir);
+    Session::open(&dir, &[repo().join("tests/mods/base-standins")])
+        .build()
+        .unwrap_or_else(|e| panic!("the probes compile: {e:#?}"));
+    serve(&dir, tmp, pack)
+}
+
+fn serve(dir: &std::path::Path, tmp: tempfile::TempDir, pack: &[(&str, &str)]) -> World {
+    let players = tmp.path().join("patina-e2e-probe");
+    player_pack(&players, "patina-e2e-probe", &[], false);
+    for (rel, text) in pack {
+        support::write(&players, rel, text);
+    }
+    let booted = ModTest::at(dir)
+        .with_dev_mod(repo().join("tests/mods/base-standins"))
+        .with_dev_mod(&players)
+        .boot()
+        .expect("the mod boots");
+    let mut server = booted
+        .serve_with(ServeOptions::default().development())
+        .expect("a development session");
+    let mut ada = server.join("ada").expect("ada joins");
+    let mut user = None;
+    for _ in 0..400 {
+        user = support::body_of(&mut server, ada.player_id().unwrap());
+        if user.is_some() {
+            break;
+        }
+        server.step_with(&mut [&mut ada], 1).unwrap();
+    }
+    let user = user.expect("ada's body");
+    server.step_with(&mut [&mut ada], 5).unwrap();
+    let at = support::position(&mut server, user);
+    World {
+        server,
+        ada,
+        user,
+        at,
+        _tmp: tmp,
+    }
+}
+
+impl World {
+    /// Spawn `archetype` beside the player.
+    fn post(&mut self, archetype: &str) -> u64 {
+        let post = support::spawn(
+            &mut self.server,
+            archetype,
+            self.at + glam::Vec3::new(1.5, 0.0, 0.0),
+        );
+        self.step(2);
+        post
+    }
+
+    fn step(&mut self, ticks: u32) {
+        self.server.step_with(&mut [&mut self.ada], ticks).unwrap();
+    }
+
+    /// `user` uses `target`, and the handler runs.
+    fn use_by(&mut self, user: u64, target: u64) {
+        support::use_entity(&mut self.server, user, target);
+        self.step(2);
+    }
+
+    /// The player uses `post`.
+    fn use_post(&mut self, post: u64) {
+        self.use_by(self.user, post);
+    }
+
+    /// The ints of part `key` on `entity` on the server.
+    fn held(&mut self, entity: u64, key: &str) -> Vec<i64> {
+        ints(&support::part(&mut self.server, entity, key))
+    }
+
+    fn no_problems(&mut self) {
+        let problems = support::notices(&mut self.server);
+        assert!(problems.is_empty(), "no problem: {problems:#?}");
+    }
+}
+
+fn script(name: &str) -> String {
+    std::fs::read_to_string(repo().join("tests/mods/patina-probes/scripts").join(name)).unwrap()
+}
+
+/// BK3: a var that may be `none` of an enum starts as none and is, to the engine, an
+/// option of that enum. Before the fix it was declared a number and started as the
+/// enum's first case, so the handler below would have counted 1, not 100.
+#[test]
+fn an_optional_enum_var_starts_as_none() {
+    const PUBLIC: &str = "patina-probes:flag--public";
+    let mut w = world(&[]);
+    let post = w.post("patina-probes:flag_post");
+
+    // What an inspector reads of the part: the engine's own decoding by the
+    // declared schema. `holder` is an option, and holds nothing.
+    let read = |w: &mut World| -> Vec<(String, DynScalar)> {
+        let bytes = support::part(&mut w.server, post, PUBLIC);
+        w.server
+            .with_world(move |world| {
+                let registry = world.resource::<manifold_server_state::NovelComponentRegistry>();
+                let schema = registry
+                    .by_key(PUBLIC)
+                    .expect("the part is declared")
+                    .schema
+                    .clone();
+                manifold_engine::dyn_value::decode(&schema, &bytes)
+                    .expect("the bytes are what the schema says")
+                    .fields
+                    .into_iter()
+                    .map(|(name, value)| (name.to_string(), value))
+                    .collect()
+            })
+            .unwrap()
+    };
+    let fresh = read(&mut w);
+    assert_eq!(fresh[0].0, "holder");
+    assert_eq!(
+        fresh[0].1,
+        DynScalar::Option(None),
+        "a fresh `holder` is none, as an option"
+    );
+    assert_eq!(fresh[1], ("seen".to_string(), DynScalar::I64(0)));
+    assert_eq!(
+        support::part(&mut w.server, post, PUBLIC),
+        [0, 0],
+        "the none tag, then `seen`"
+    );
+
+    // The handler reads none: `seen` goes up by 100, and it takes the flag.
+    w.use_post(post);
+    let taken = read(&mut w);
+    assert_eq!(taken[1].1, DynScalar::I64(100), "the handler read none");
+    assert!(
+        matches!(&taken[0].1, DynScalar::Option(Some(inner)) if matches!(**inner, DynScalar::Enum { .. })),
+        "`holder` is now a case of the enum: {:?}",
+        taken[0].1
+    );
+    // Tag, the case (`blue` is the second of `red, blue`), then 100.
+    assert_eq!(support::part(&mut w.server, post, PUBLIC), [1, 1, 200, 1]);
+    // And reads a team: by 1.
+    w.use_post(post);
+    assert_eq!(
+        read(&mut w)[1].1,
+        DynScalar::I64(101),
+        "the handler read a team"
+    );
+
+    // The console's `/entity set` on another field of the part decodes and encodes
+    // the whole part by its schema: the held team comes through it.
+    let player = w.ada.player_id().unwrap();
+    w.server
+        .with_world(move |world| {
+            world
+                .resource_mut::<manifold_server_state::ConnectionPermission>()
+                .set_overrides(player, vec!["entity.edit".to_string()], Vec::new());
+        })
+        .unwrap();
+    w.ada
+        .send_console(&format!("/entity set e:{post} {PUBLIC}.seen 7"));
+    w.step(4);
+    assert_eq!(
+        support::part(&mut w.server, post, PUBLIC),
+        [1, 1, 14],
+        "set from the console, the holder kept"
+    );
+    w.use_post(post);
+    assert_eq!(read(&mut w)[1].1, DynScalar::I64(8));
+    // The client was sent the same bytes.
+    w.step(4);
+    assert_eq!(
+        support::sent(&mut w.server, &w.ada, PUBLIC)
+            .iter()
+            .map(|(_, bytes)| bytes.clone())
+            .collect::<Vec<_>>(),
+        [vec![1, 1, 16]]
+    );
+    w.no_problems();
+    w.server.shutdown().unwrap();
+}
+
+/// A usable post that lists `Tally`'s base part and not its public one.
+const BARE_TALLY: &str = r#"Archetype(id: "patina-e2e-probe:bare_tally", persistence: Saved,
+    components: {
+        "manifold-sim:position": (),
+        "manifold-gameplay:usable": (action: "patina-probes:use",
+            volumes: [(min: (-3.0, -2.0, -3.0), max: (3.0, 3.0, 3.0), reach: 6.0, from_inside: true)]),
+        "patina-probes:tally": (),
+    })
+"#;
+
+/// BK7 and decision D1: an entity that carries a component but lacks one of its
+/// parts reads that part's vars at their starting values, and the part is added when
+/// code first changes one. And the build's own half (`P0605`): an archetype the
+/// compiler can see that lists a component without all its parts is an error.
+#[test]
+fn a_component_listed_by_its_base_part_gains_its_other_parts() {
+    const BASE: &str = "patina-probes:tally";
+    const PUBLIC: &str = "patina-probes:tally--public";
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join(MOD_ID);
+    copy_sources(MOD_ID, &dir);
+
+    // In the mod's own data the build refuses it, and writes nothing.
+    let own = "data/archetypes/bare_tally.ron";
+    support::write(
+        &dir,
+        own,
+        &BARE_TALLY.replace("patina-e2e-probe:bare_tally", "patina-probes:bare_tally"),
+    );
+    let mut session = Session::open(&dir, &[repo().join("tests/mods/base-standins")]);
+    let errors = session
+        .build()
+        .expect_err("an archetype with half a component");
+    assert_eq!(errors.len(), 1, "{errors:#?}");
+    assert!(
+        errors[0].starts_with(&format!("{own}:1:1 P0605 ")) && errors[0].contains("tally--public"),
+        "{errors:#?}"
+    );
+    assert!(!session.component().exists(), "nothing was written");
+
+    // In a data pack the compiler never reads, the engine takes it: so the rule at
+    // run time can be seen.
+    std::fs::remove_file(dir.join(own)).unwrap();
+    session.build().expect("the probes compile");
+    let mut w = serve(&dir, tmp, &[("data/archetypes/bare_tally.ron", BARE_TALLY)]);
+    let post = w.post("patina-e2e-probe:bare_tally");
+    assert_eq!(w.held(post, BASE), [0]);
+    assert_eq!(
+        support::part_or_none(&mut w.server, post, PUBLIC),
+        None,
+        "the post was spawned without the public part"
+    );
+
+    // The handler reads the missing part's `shown` at its starting value and
+    // changes it: the part is added.
+    w.use_post(post);
+    assert_eq!(w.held(post, BASE), [1]);
+    assert_eq!(
+        w.held(post, PUBLIC),
+        [5],
+        "added, at the starting value plus 5"
+    );
+    w.use_post(post);
+    assert_eq!(w.held(post, BASE), [2]);
+    assert_eq!(w.held(post, PUBLIC), [10], "and there on the next use");
+    w.step(6);
+    assert_eq!(
+        support::sent_ints(&mut w.server, &w.ada, PUBLIC),
+        [10],
+        "the client is sent the added part"
+    );
+    w.no_problems();
+    w.server.shutdown().unwrap();
+}
+
+/// BK9 = IR-F3: a call on another entity that comes back to a component the run
+/// already holds. Before the fix the callee's callback ran on a second copy of the
+/// caller's vars and one write-back overwrote the other: the caller ended at 10 or
+/// at 1, and never read the 11.
+#[test]
+fn a_call_chain_that_comes_back_loses_nothing() {
+    const PUBLIC: &str = "patina-probes:duel--public";
+    let mut w = world(&[]);
+    let a = w.post("patina-probes:duel_post");
+    let b = w.post("patina-probes:duel_post");
+    // score, hits
+    assert_eq!(
+        (w.held(a, PUBLIC), w.held(b, PUBLIC)),
+        (vec![0, 0], vec![0, 0])
+    );
+
+    // B uses A: A's handler adds 10, strikes B, and B's `strike` rewards A.
+    w.use_by(b, a);
+    assert_eq!(
+        w.held(a, PUBLIC),
+        [111, 0],
+        "A kept its own 10 and the callback's 1, and read the 11 (so 100 more)"
+    );
+    assert_eq!(w.held(b, PUBLIC), [0, 1], "B was struck once");
+    w.step(6);
+    assert_eq!(
+        support::sent_ints(&mut w.server, &w.ada, PUBLIC),
+        [0, 111],
+        "the client is sent both posts' scores"
+    );
+    w.no_problems();
+    w.server.shutdown().unwrap();
+}
+
+/// One refused run of a waiting call: exactly one more problem than `before`, of this
+/// mod, whose reason holds `reason`, at the line of `script` holding `line`.
+fn one_problem_at(w: &mut World, before: usize, reason: &str, script_name: &str, line: &str) {
+    let problems = support::problems(&mut w.server);
+    assert_eq!(problems.len(), before + 1, "one problem: {problems:#?}");
+    let problem = problems.last().unwrap();
+    eprintln!("{}", problem.notice());
+    assert_eq!(problem.module, MOD_ID);
+    assert!(
+        problem.reason.contains(reason),
+        "the reason: {}",
+        problem.reason
+    );
+    let at = problem
+        .primary_position()
+        .unwrap_or_else(|| panic!("the problem names its line: {problem:#?}"));
+    assert_eq!(
+        (at.path.to_string(), at.line),
+        (
+            format!("scripts/{script_name}"),
+            support::line_of(&script(script_name), line)
+        )
+    );
+}
+
+const HOARD: &str = "patina-probes:hoard--public";
+
+/// A hoard post whose call is paused at its first wait, with `doublings` set: the
+/// text it will keep across its second wait is 16 bytes doubled that many times.
+fn a_hoard_at_its_first_wait(w: &mut World, doublings: i64) -> u64 {
+    let post = w.post("patina-probes:hoard_post");
+    support::set_setting(
+        &mut w.server,
+        post,
+        "patina-probes:hoard--settings",
+        0,
+        DynScalar::I64(doublings),
+    );
+    w.step(2);
+    w.use_post(post);
+    w.step(2);
+    // stage, kept, cleanups
+    assert_eq!(w.held(post, HOARD), [2, 0, 0], "at the first wait");
+    assert_eq!(support::tasks(&mut w.server, MOD_ID).len(), 1);
+    post
+}
+
+/// BK8 and the engine's E3: a `pause` the engine refuses fails the stretch it ends
+/// and ends the task. The engine keeps at most 16 KiB of a paused call's values;
+/// `fill` asks it to keep 32.
+#[test]
+fn a_refused_pause_ends_its_task() {
+    let mut w = world(&[]);
+    let second = support::tick_rate(&mut w.server);
+
+    // The control, 128 bytes: both waits are taken, the text is there after the
+    // second, and the `defer` runs as the call ends.
+    let small = a_hoard_at_its_first_wait(&mut w, 3);
+    w.step(second + 5);
+    assert_eq!(w.held(small, HOARD), [3, 0, 0], "at the second wait");
+    w.step(2 * second + 5);
+    assert_eq!(w.held(small, HOARD), [4, 1, 1], "done");
+    assert!(support::tasks(&mut w.server, MOD_ID).is_empty());
+    w.no_problems();
+
+    // Eleven doublings: the second wait is refused.
+    let big = a_hoard_at_its_first_wait(&mut w, 11);
+    w.step(second + 5);
+    let problems = support::problems(&mut w.server);
+    assert!(!problems.is_empty(), "the refusal is a problem");
+    for problem in &problems {
+        eprintln!("{}", problem.notice());
+        assert_eq!(problem.module, MOD_ID);
+    }
+    assert!(
+        problems[0].reason.contains("pause was refused")
+            && problems[0]
+                .reason
+                .contains("bytes of locals; at most 16384"),
+        "the engine's reason, with its limit: {}",
+        problems[0].reason
+    );
+    assert_eq!(
+        w.held(big, HOARD)[0],
+        2,
+        "the stretch that ended in the refused wait is undone: `stage = 3` never happened"
+    );
+    assert!(
+        support::tasks(&mut w.server, MOD_ID).is_empty(),
+        "the task is ended, not left to be offered again"
+    );
+    // And it stays ended: nothing more happens, and nothing more is reported.
+    let reported = problems.len();
+    w.step(second * 4);
+    assert_eq!(w.held(big, HOARD)[0], 2);
+    assert_eq!(support::problems(&mut w.server).len(), reported);
+    assert_eq!(w.held(small, HOARD), [4, 1, 1]);
+    w.server.shutdown().unwrap();
+}
+
+/// What a refused pause is decided to be (the engine's E3, BK8): the task's one
+/// failed resume. It is cancelled and resumed once more, at the wait it was last
+/// paused at, to clean up, so its `defer` runs; and the failure is one problem, at
+/// the wait that was refused.
+#[test]
+#[ignore = "finding PT-2: a refused pause is two problems and two failed resumes, so the task is dropped without its clean-up resume; neither problem names the wait's line"]
+fn a_refused_pause_is_one_failed_resume_and_the_task_cleans_up() {
+    let mut w = world(&[]);
+    let second = support::tick_rate(&mut w.server);
+    let big = a_hoard_at_its_first_wait(&mut w, 11);
+    w.step(second + 5);
+    w.step(second * 4);
+    assert!(support::tasks(&mut w.server, MOD_ID).is_empty());
+    assert_eq!(
+        w.held(big, HOARD),
+        [2, 0, 1],
+        "undone to the first wait, then cancelled there: the `defer` ran once"
+    );
+    one_problem_at(&mut w, 0, "refused", "hoard.pta", "wait 2s");
+    w.server.shutdown().unwrap();
+}
+
+/// Calls that wait, nested: the engine keeps at most 32 frames of a paused call, and
+/// the generated code refuses the call that would make a 33rd, at that call. `dive`
+/// calls itself `depth` deep and waits at the bottom.
+#[test]
+fn a_call_that_waits_nested_too_deep_fails_at_the_call() {
+    const PUBLIC: &str = "patina-probes:deep--public";
+    const SETTINGS: &str = "patina-probes:deep--settings";
+    let mut w = world(&[]);
+    let second = support::tick_rate(&mut w.server);
+
+    // 31 deep is 32 frames: the wait is taken and the call finishes.
+    let most = w.post("patina-probes:deep_post");
+    support::set_setting(&mut w.server, most, SETTINGS, 0, DynScalar::I64(31));
+    w.step(2);
+    w.use_post(most);
+    w.step(2);
+    assert_eq!(w.held(most, PUBLIC), [2], "at the bottom, waiting");
+    let tasks = support::tasks(&mut w.server, MOD_ID);
+    assert_eq!(tasks.len(), 1);
+    assert_eq!(tasks[0].1.stack.len(), 32, "32 frames paused");
+    w.step(second + 5);
+    assert_eq!(w.held(most, PUBLIC), [3], "after the wait");
+    assert!(support::tasks(&mut w.server, MOD_ID).is_empty());
+    w.no_problems();
+
+    // 32 deep would be 33.
+    let deep = w.post("patina-probes:deep_post");
+    support::set_setting(&mut w.server, deep, SETTINGS, 0, DynScalar::I64(32));
+    w.step(2);
+    w.use_post(deep);
+    w.step(4);
+    one_problem_at(
+        &mut w,
+        0,
+        "nested too deep (at most 32)",
+        "deep.pta",
+        "dive(n - 1)",
+    );
+    assert_eq!(w.held(deep, PUBLIC), [1], "the task's run is undone");
+    assert!(support::tasks(&mut w.server, MOD_ID).is_empty());
+    w.step(second * 3);
+    assert_eq!(w.held(deep, PUBLIC), [1]);
+    assert_eq!(support::problems(&mut w.server).len(), 1);
+    w.server.shutdown().unwrap();
+}
+
+/// An int that overflows fails its run, for every operator: undone, with a problem
+/// at its line. `+` ran as wasm already (`counter.rs`); the others ran only in an
+/// interpreter written in a test.
+#[test]
+fn each_int_operator_overflows_as_a_fault() {
+    const PUBLIC: &str = "patina-probes:overflow--public";
+    const SETTINGS: &str = "patina-probes:overflow--settings";
+    let mut w = world(&[]);
+    let source = script("overflow.pta");
+    let cases = [
+        (1, "kept = small - 1", "`-` overflowed"),
+        (2, "kept = big * 2", "`*` overflowed"),
+        (3, "kept = -small", "`-` overflowed"),
+        (4, "kept = small div -1", "`div` overflowed"),
+    ];
+    // A handler system that fails three runs in a row is switched off until its code
+    // reloads, so a use that fits goes between the failing ones.
+    let good = w.post("patina-probes:overflow_post");
+    support::set_setting(&mut w.server, good, SETTINGS, 0, DynScalar::I64(5));
+    w.step(2);
+    for (op, line, reason) in cases {
+        let post = w.post("patina-probes:overflow_post");
+        support::set_setting(&mut w.server, post, SETTINGS, 0, DynScalar::I64(op));
+        w.step(2);
+        let before = support::problems(&mut w.server).len();
+        w.use_post(post);
+        let problems = support::problems(&mut w.server);
+        assert_eq!(
+            problems.len(),
+            before + 1,
+            "op {op}: one problem: {problems:#?}"
+        );
+        let problem = problems.last().unwrap();
+        assert!(
+            problem.reason.contains(reason),
+            "op {op}: {}",
+            problem.reason
+        );
+        assert_eq!(
+            problem
+                .primary_position()
+                .map(|p| (p.path.to_string(), p.line)),
+            Some((
+                "scripts/overflow.pta".to_string(),
+                support::line_of(&source, line)
+            )),
+            "op {op}: at its line"
+        );
+        assert_eq!(w.held(post, PUBLIC), [0], "op {op}: the run is undone");
+        // The control: a sum that fits is kept, with no problem.
+        w.use_post(good);
+        assert_eq!(w.held(good, PUBLIC), [7]);
+        assert_eq!(support::problems(&mut w.server).len(), before + 1);
+    }
+    assert_eq!(support::problems(&mut w.server).len(), cases.len());
+    w.server.shutdown().unwrap();
+}
+
+/// A handler that waits is a task its event starts: linked before, never run.
+#[test]
+fn a_handler_that_waits_finishes_later() {
+    const PUBLIC: &str = "patina-probes:bell--public";
+    let mut w = world(&[]);
+    let second = support::tick_rate(&mut w.server);
+    let post = w.post("patina-probes:bell_post");
+    let told = |w: &World| {
+        w.ada
+            .messages()
+            .iter()
+            .filter(|m| m.text == "Rung twice")
+            .count()
+    };
+
+    w.use_post(post);
+    w.step(2);
+    assert_eq!(w.held(post, PUBLIC), [1], "rung once, and waiting");
+    let tasks = support::tasks(&mut w.server, MOD_ID);
+    assert_eq!(tasks.len(), 1, "{tasks:#?}");
+    assert_eq!(
+        tasks[0].0,
+        support::durable(&mut w.server, post),
+        "the post owns the paused handler"
+    );
+    assert_eq!(told(&w), 0, "nothing said yet");
+    // Half way through the wait it is still waiting.
+    w.step(second);
+    assert_eq!(w.held(post, PUBLIC), [1]);
+    assert_eq!(told(&w), 0);
+    w.step(second + 8);
+    assert_eq!(w.held(post, PUBLIC), [2], "two seconds later: rung again");
+    assert_eq!(told(&w), 1, "and the player who used it is told, once");
+    assert!(support::tasks(&mut w.server, MOD_ID).is_empty());
+    w.no_problems();
+    w.server.shutdown().unwrap();
+}

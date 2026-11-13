@@ -1,12 +1,17 @@
 // For BK3 (backend.md): a var that may be `none` of an enum was declared a number and
 // started as the enum's first case. `seen` goes up by 100 when the handler read
-// `none`, by 1 when it read a team.
+// `none` (and the flag is then taken), by 1 when it read a team.
 
 component Flag {
     sync var holder: Team? = none
     sync var seen = 0
 
     on use(by: Player) {
-        if let team = holder { seen += 1 } else { seen += 100 }
+        if let team = holder {
+            seen += 1
+        } else {
+            seen += 100
+            holder = .blue
+        }
     }
 }

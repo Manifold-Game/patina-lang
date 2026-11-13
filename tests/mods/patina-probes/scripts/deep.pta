@@ -1,6 +1,7 @@
-// For BK8 (backend.md) and the engine's E3: a `pause` the engine refuses was ignored.
-// `dive` calls itself `depth` deep and waits at the bottom, so at a depth over the
-// engine's limit on a paused call's stack (32 frames) the wait is refused.
+// For the limit on calls that wait inside calls that wait: the
+// engine keeps at most 32 frames of a paused call, and the generated code refuses
+// the call that would go deeper, at the call. `dive` calls itself `depth` deep and
+// waits at the bottom.
 
 component Deep {
     let depth = 3

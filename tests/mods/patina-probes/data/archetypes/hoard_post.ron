@@ -1,0 +1,10 @@
+// A post carrying the script's Hoard (every part of it), to use.
+Archetype(id: "patina-probes:hoard_post", persistence: Saved,
+    components: {
+        "manifold-sim:position": (),
+        "manifold-gameplay:usable": (action: "patina-probes:use",
+            volumes: [(min: (-3.0, -2.0, -3.0), max: (3.0, 3.0, 3.0), reach: 6.0, from_inside: true)]),
+        "patina-probes:hoard": (),
+        "patina-probes:hoard--public": (),
+        "patina-probes:hoard--settings": (),
+    })
