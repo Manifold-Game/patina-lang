@@ -26,6 +26,20 @@ synced var, a `was` rename, a type change with `upgrade(old)`, an edit that also
 what a wait keeps, restarted by `on load`, and an edit the engine refuses), a save and
 restart across field changes, and the cost of a reload that migrates 2,000 entities.
 
+`tests/probes_predicted.rs` and `tests/probes_server.rs` run the small components of
+`tests/mods/patina-probes`, one finding of the foundation review each (a `server { }`
+block's powers on two machines, an optional enum var, a component listed by its base
+part, a call chain that comes back, a refused wait, overflow, a handler that waits).
+`tests/reload_rules.rs` pins what the build says of a save (`P0970`, `P0971`, `P0972`)
+against what the engine then does with it.
+
+`tests/support` is shared by all of them: a test mod's sources copied to a temp folder
+and built there by the real driver (`patina::driver`, with verify mode on), readers of
+engine state (a part's bytes on the server, what a client was sent, the script
+problems), and `support::reload`, which waits for a save on this server's own state and
+never on the process's log. A test marked `#[ignore = "finding …"]` holds a decided
+behaviour the compiler or the engine does not have yet.
+
 It is its own Cargo workspace because it builds the engine, which the compiler's
 workspace never does. The engine is the checkout linked at `engine/`
 (`tools/link-engine.ps1 <checkout>`); it needs the engine's toolchain
@@ -33,7 +47,13 @@ workspace never does. The engine is the checkout linked at `engine/`
 
 ```sh
 cd e2e/manifold
-CARGO_BUILD_JOBS=12 CARGO_TARGET_DIR=<a target folder outside the checkout> cargo test -- --nocapture
+MANIFOLD_HOME=<a fresh temp folder> CARGO_BUILD_JOBS=12 CARGO_TARGET_DIR=<a target folder outside the checkout> cargo test -- --nocapture
 ```
+
+`MANIFOLD_HOME` is required: a server makes its pack's folders in the Manifold home and
+reads `config/` there, so the suite refuses to run without the variable, or with the
+player's real Manifold folder as its value. Compile-check with `cargo test --no-run`,
+not `cargo check`: a check builds a second set of the engine's artifacts in the target
+folder.
 
 The first build compiles a large part of the engine; later ones are incremental.
