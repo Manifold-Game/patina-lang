@@ -940,24 +940,34 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
             let ty = declared.ty;
             Some((name, Holder::Struct(ty), s.members().collect::<Vec<_>>()))
         })
-        .chain(sf.extends().filter_map(|e| {
-            let path = e.path();
-            let name = *path.last()?;
-            match cx.prelude.ty(&name.text) {
-                Some(ty @ (Ty::Host(_) | Ty::Struct(_) | Ty::Entity | Ty::Player)) => {
-                    Some((name, Holder::Extend(ty), e.members().collect::<Vec<_>>()))
-                }
-                Some(_) | None => {
-                    out.diagnostics.push(Diagnostic::error(
-                        "P0424",
-                        name.range,
-                        format!("there is no type `{}` to extend here", name.text),
-                    ));
-                    None
-                }
-            }
-        }))
         .collect::<Vec<_>>();
+    // What `extend` adds to a type: every block of one type in the file is one
+    // holder, its functions in the order written (so `extend Motions` may be
+    // written as often as reads well).
+    let mut holders = holders;
+    for e in sf.extends() {
+        let path = e.path();
+        let Some(name) = path.last().copied() else {
+            continue;
+        };
+        let holder = match cx.prelude.ty(&name.text) {
+            Some(ty @ (Ty::Host(_) | Ty::Struct(_) | Ty::Entity | Ty::Player)) => {
+                Holder::Extend(ty)
+            }
+            Some(_) | None => {
+                out.diagnostics.push(Diagnostic::error(
+                    "P0424",
+                    name.range,
+                    format!("there is no type `{}` to extend here", name.text),
+                ));
+                continue;
+            }
+        };
+        match holders.iter_mut().find(|(_, h, _)| *h == holder) {
+            Some((_, _, members)) => members.extend(e.members()),
+            None => holders.push((name, holder, e.members().collect::<Vec<_>>())),
+        }
+    }
     for (name, holder, members) in holders {
         let mut sig = ComponentSig {
             name: name.text.clone(),
@@ -1063,6 +1073,32 @@ pub fn check_mod(
     }
     out.extend(key_collisions(prelude, components, amounts));
     out.extend(carried_fields(prelude));
+    // A type's functions have one name each, whichever block or file adds them: a
+    // struct's own and those each `extend` of it adds.
+    let holders: Vec<&ComponentSig> = components.iter().filter(|c| !c.is_component()).collect();
+    for (i, later) in holders.iter().enumerate() {
+        for f in &later.fns {
+            let first = holders[..i].iter().find_map(|h| {
+                (h.holder.self_ty() == later.holder.self_ty())
+                    .then(|| h.func(&f.name).map(|(_, g)| (h, g)))
+                    .flatten()
+            });
+            let Some((h, g)) = first else { continue };
+            let d = Diagnostic::error(
+                "P0402",
+                f.name_range,
+                format!("`{}` already belongs to `{}`", f.name, later.name),
+            );
+            out.push((
+                later.file.clone(),
+                if h.file == later.file {
+                    d.label(g.name_range, "declared here first")
+                } else {
+                    d.help(format!("the first is in {}", h.file))
+                },
+            ));
+        }
+    }
     out
 }
 

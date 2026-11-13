@@ -2552,7 +2552,11 @@ impl Cx<'_> {
             if !called && let Some((index, ty)) = s.field(&n.text) {
                 return MemberOf::Field(index, ty);
             }
-            if let Some(ci) = self.holder_of(Holder::Struct(receiver.ty), &n.text) {
+            // Its own function, or one an `extend` adds to it.
+            if let Some(ci) = self
+                .holder_of(Holder::Struct(receiver.ty), &n.text)
+                .or_else(|| self.holder_of(Holder::Extend(receiver.ty), &n.text))
+            {
                 return MemberOf::HolderFn(ci);
             }
             self.no_struct_member(receiver.ty, s, n);
@@ -2770,7 +2774,7 @@ impl Cx<'_> {
     /// The struct whose function this is, if it is one.
     fn self_struct(&self) -> Option<Ty> {
         match self.component.holder {
-            Holder::Struct(t) => Some(t),
+            Holder::Struct(t) | Holder::Extend(t @ Ty::Struct(_)) => Some(t),
             _ => None,
         }
     }
