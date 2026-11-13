@@ -479,8 +479,10 @@ impl Cx<'_> {
     /// A local's name is not a member's, so a bare name is never one of two things
     /// [C7]: the same for `let`, `for`, `if let` and the name a `match` gives a
     /// success. In a struct's function it is not one of the struct's fields either,
-    /// which are read by their bare names.
+    /// which are read by their bare names. And it is a value, so it starts with a
+    /// small letter [C8].
     fn local_name(&mut self, name: &SyntaxToken) {
+        crate::items::lower_name_check(name, &mut self.diags);
         let member =
             self.component
                 .member_range(&name.text)

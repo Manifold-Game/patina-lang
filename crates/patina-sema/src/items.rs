@@ -597,8 +597,46 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
     let Some(sf) = ast::SourceFile::cast(tree) else {
         return out;
     };
+    // Types are Capitalized and values lowercase, everywhere a name is declared
+    // [C8]: the types and what they hold here, a component's members below, a
+    // body's locals in the checker.
+    for e in sf.enums() {
+        if let Some(name) = e.name() {
+            type_name_check("enum", name, &mut out.diagnostics);
+        }
+        for c in e.cases() {
+            if let Some(name) = c.name() {
+                lower_name_check(name, &mut out.diagnostics);
+            }
+            for p in c.params().filter_map(|p| p.name()) {
+                lower_name_check(p, &mut out.diagnostics);
+            }
+        }
+    }
+    for st in sf.structs() {
+        if let Some(name) = st.name() {
+            type_name_check("struct", name, &mut out.diagnostics);
+        }
+        for f in st.fields().filter_map(|f| f.name()) {
+            lower_name_check(f, &mut out.diagnostics);
+        }
+    }
+    for t in sf.traits() {
+        if let Some(name) = t.name() {
+            type_name_check("trait", name, &mut out.diagnostics);
+        }
+        for f in t.fns() {
+            if let Some(name) = f.name() {
+                lower_name_check(name, &mut out.diagnostics);
+            }
+            for p in f.params().filter_map(|p| p.name()) {
+                lower_name_check(p, &mut out.diagnostics);
+            }
+        }
+    }
     for a in sf.amounts() {
         let Some(name) = a.name() else { continue };
+        type_name_check("amount", name, &mut out.diagnostics);
         out.amounts.push(AmountSig {
             name: name.text.clone(),
             name_range: name.range,
@@ -607,18 +645,7 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
     }
     for comp in sf.components() {
         let Some(name) = comp.name() else { continue };
-        if !is_capitalized(&name.text) {
-            let fixed = capitalize(&name.text);
-            out.diagnostics.push(
-                Diagnostic::error(
-                    "P0401",
-                    name.range,
-                    format!("component names are Capitalized: `{}`", name.text),
-                )
-                .help("types and components start with a capital letter; values, fields and functions with a small one")
-                .fix(format!("rename it `{fixed}`"), name.range, fixed),
-            );
-        }
+        type_name_check("component", name, &mut out.diagnostics);
         let mut sig = ComponentSig {
             name: name.text.clone(),
             name_range: name.range,
@@ -681,6 +708,7 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
                 }
                 Member::Needs(n) => {
                     if let (Some(nm), Some(ty)) = (n.name(), n.ty().and_then(|t| t.name())) {
+                        lower_name_check(nm, &mut out.diagnostics);
                         sig.needs.push(NeedSig {
                             name: nm.text.clone(),
                             name_range: nm.range,
@@ -691,6 +719,7 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
                 }
                 Member::Event(e) => {
                     if let Some(nm) = e.name() {
+                        lower_name_check(nm, &mut out.diagnostics);
                         sig.events.push(EventDecl {
                             name: nm.text.clone(),
                             name_range: nm.range,
@@ -1258,7 +1287,27 @@ fn capitalize(s: &str) -> String {
     }
 }
 
-fn lower_name_check(name: &SyntaxToken, diags: &mut Vec<Diagnostic>) {
+/// A type's name starts with a capital letter [C8]: a component, a struct, an enum,
+/// a trait, an amount.
+fn type_name_check(kind: &str, name: &SyntaxToken, diags: &mut Vec<Diagnostic>) {
+    if is_capitalized(&name.text) {
+        return;
+    }
+    let fixed = capitalize(&name.text);
+    diags.push(
+        Diagnostic::error(
+            "P0401",
+            name.range,
+            format!("{kind} names are Capitalized: `{}`", name.text),
+        )
+        .help("types and components start with a capital letter; values, fields and functions with a small one")
+        .fix(format!("rename it `{fixed}`"), name.range, fixed),
+    );
+}
+
+/// A value's name starts with a small letter [C8]: a var, a setting, a function, a
+/// field, an enum's case, a parameter, a local, a `needs` name, an event.
+pub(crate) fn lower_name_check(name: &SyntaxToken, diags: &mut Vec<Diagnostic>) {
     if is_capitalized(&name.text) {
         diags.push(
             Diagnostic::error(
@@ -2153,6 +2202,7 @@ fn fn_sig(
     let mut params = Vec::new();
     for p in f.params() {
         let Some(pname) = p.name() else { continue };
+        lower_name_check(pname, diags);
         param_clash(sig, named, pname, code, diags);
         let ty = match param_type(p.ty(), cx, diags) {
             Some(t) => t,
@@ -2373,6 +2423,7 @@ fn handler_sig(
             ));
             continue;
         };
+        lower_name_check(pname, diags);
         param_clash(sig, members, pname, h.body().map(|b| b.syntax()), diags);
         let base = ep.ty;
         let with: Vec<String> = p
