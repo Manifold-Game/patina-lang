@@ -4,7 +4,7 @@
 //! entity's parts, so every entry (an event's dispatch, a resumed call, a predicted
 //! handler, a call on another entity) works on a **frame table**: the frame of each
 //! component the run reaches, and beside them whose parts they are and, for each
-//! part code may change, what the run started from. The table is what makes two
+//! part code may change, what the run started from. The table is what makes three
 //! rules hold in one place instead of in every entry:
 //!
 //! - **A part is written only when it differs from what the run started from.** For
@@ -15,6 +15,11 @@
 //! - **A part the entity lacks is inserted when code changes it**, so the var
 //!   sticks (the player's machine, which only predicts, writes instead: the engine
 //!   decides there).
+//! - **Across a call on another entity the bundle is the one truth**: lowered code
+//!   flushes the caller's frames to it before the call and reloads them from it
+//!   after, so a call chain that comes back to an entity the run already holds sees
+//!   its changes and loses none, and a call that fails is undone by the engine's
+//!   journal alone. (The host shows a run its own staged writes.)
 //!
 //! The table:
 //!
@@ -41,9 +46,9 @@ pub const NEW: &str = "patina.frames.new";
 pub const TABLE: &str = "patina.frames.table";
 /// `patina.frames.flush(ctx)`: write each part that differs from what the run
 /// started from.
-pub const FLUSH: &str = "patina.frames.flush";
+pub const FLUSH: &str = patina_ir::FLUSH_FRAMES;
 /// `patina.frames.reload(ctx)`: read the table's parts again from the bundle.
-pub const RELOAD: &str = "patina.frames.reload";
+pub const RELOAD: &str = patina_ir::RELOAD_FRAMES;
 
 /// `patina.frames.load.<c>(ctx)`: component `c`'s frame into the table.
 pub fn load_name(c: usize) -> String {

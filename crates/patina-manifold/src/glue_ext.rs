@@ -471,14 +471,17 @@ impl Glue<'_> {
     }
 
     /// `patina.frames.save(ctx) -> saved` and `restore(ctx, saved)`: every frame
-    /// the run's table holds, copied out and back, so a call that fails leaves its
-    /// frames as they were [A2].
+    /// the run's table holds, and the table's record of what each part started
+    /// from, copied out and back, so a call that fails leaves its frames as they
+    /// were [A2]. The records go with the frames: a call that failed may have
+    /// flushed (it called another entity), and the journal has undone that.
     pub fn frame_saves(&self, frames: &[Frame<'_>]) -> [Function; 2] {
         let sizes: Vec<u32> = frames.iter().map(|f| f.layout.size.max(8)).collect();
         let total: u32 = sizes.iter().sum();
+        let (records, records_len) = crate::frames::Layout::of(frames).records();
         let mut b = FnBuilder::new(patina_ir::SAVE_FRAMES, vec![ValTy::I32], vec![ValTy::I32]);
         let ctx = b.param(0);
-        let buf = Self::alloc(&mut b, total.max(8), 8);
+        let buf = Self::alloc(&mut b, (total + records_len).max(8), 8);
         let mut at = 0;
         for (c, size) in sizes.iter().enumerate() {
             let f = b.load(MemTy::I32, l(ctx), patina_ir::lower::ctx_offset(c as u16));
@@ -492,6 +495,13 @@ impl Glue<'_> {
             });
             at += size;
         }
+        let dst = b.bin32(BinOp::Add, l(buf), i32c(total as i32));
+        let src = b.bin32(BinOp::Add, l(ctx), i32c(records as i32));
+        b.emit(Inst::Copy {
+            dst: l(dst),
+            src: l(src),
+            len: i32c(records_len as i32),
+        });
         b.ret(vec![l(buf)]);
         let save = b.finish();
         let mut b = FnBuilder::new(
@@ -513,6 +523,13 @@ impl Glue<'_> {
             });
             at += size;
         }
+        let src = b.bin32(BinOp::Add, l(buf), i32c(total as i32));
+        let dst = b.bin32(BinOp::Add, l(ctx), i32c(records as i32));
+        b.emit(Inst::Copy {
+            dst: l(dst),
+            src: l(src),
+            len: i32c(records_len as i32),
+        });
         b.ret(vec![]);
         [save, b.finish()]
     }
