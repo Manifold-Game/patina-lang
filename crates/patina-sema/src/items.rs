@@ -875,7 +875,7 @@ pub fn check_traits(
             for tf in &tr.fns {
                 let found = holder.and_then(|h| h.func(&tf.name)).map(|(_, f)| f);
                 let want = format!(
-                    "fn {}({}){}",
+                    "fn {}({}){}{}",
                     tf.name,
                     tf.params
                         .iter()
@@ -886,6 +886,10 @@ pub fn check_traits(
                         String::new()
                     } else {
                         format!(" -> {}", type_name(prelude, tf.ret))
+                    },
+                    match tf.fails {
+                        Some(e) => format!(" fails {}", type_name(prelude, e)),
+                        None => String::new(),
                     }
                 );
                 match found {
@@ -905,7 +909,10 @@ pub fn check_traits(
                     Some(f) => {
                         let params: Vec<Ty> = f.params.iter().skip(1).map(|p| p.ty).collect();
                         let wanted: Vec<Ty> = tf.params.iter().map(|(_, t)| *t).collect();
-                        if params != wanted || f.ret != tf.ret {
+                        // Exactly its types, and it fails with exactly what the
+                        // trait says, or not at all [X3]: a caller written against
+                        // the trait takes what the trait's function gives.
+                        if params != wanted || f.ret != tf.ret || f.fails != tf.fails {
                             out.push((
                                 s.file.clone(),
                                 Diagnostic::error(

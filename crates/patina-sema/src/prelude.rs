@@ -128,6 +128,8 @@ pub struct TraitFn {
     pub name: String,
     pub params: Vec<(String, Ty)>,
     pub ret: Ty,
+    /// What it fails with, when the trait says it may [X3].
+    pub fails: Option<Ty>,
     /// It has a default (`=> false`): an offerer may leave it out.
     pub has_default: bool,
 }
@@ -714,6 +716,7 @@ pub fn declare_types(
                     name: name.text.clone(),
                     params,
                     ret,
+                    fails: f.fails().and_then(|t| resolve(prelude, Some(t))),
                     has_default: f.body().is_some() || f.arrow_value().is_some(),
                 });
             }
