@@ -143,40 +143,12 @@ impl Cx<'_> {
         })
     }
 
+    /// A list of instructions. Only the kinds that hold lists are checked here, so
+    /// a level of nesting costs this small frame (call K: generated code nests as
+    /// deep as its source).
     fn list(&mut self, body: &[Inst], depth: u32) -> Result<(), String> {
         for i in body {
             match i {
-                Inst::Set(l, e) => {
-                    let t = self.expr(e)?;
-                    self.want(&Operand::Local(*l), t)?;
-                }
-                Inst::SetGlobal(_, o) => self.want(o, ValTy::I32)?,
-                Inst::Store {
-                    ty, addr, value, ..
-                } => {
-                    self.want(addr, ValTy::I32)?;
-                    self.want(
-                        value,
-                        match ty {
-                            crate::MemTy::I64 => ValTy::I64,
-                            crate::MemTy::F64 => ValTy::F64,
-                            _ => ValTy::I32,
-                        },
-                    )?;
-                }
-                Inst::Copy { dst, src, len } => {
-                    for o in [dst, src, len] {
-                        self.want(o, ValTy::I32)?;
-                    }
-                }
-                Inst::Call { args, results, .. } => {
-                    for a in args {
-                        self.ty(a)?;
-                    }
-                    for r in results {
-                        self.ty(&Operand::Local(*r))?;
-                    }
-                }
                 Inst::Block(b) | Inst::Loop(b) => self.list(b, depth + 1)?,
                 Inst::If {
                     cond,
@@ -187,35 +159,75 @@ impl Cx<'_> {
                     self.list(then, depth + 1)?;
                     self.list(otherwise, depth + 1)?;
                 }
-                Inst::Br(d) => {
-                    if *d >= depth {
-                        return Err(format!("br {d} at depth {depth}"));
-                    }
+                other => self.inst(other, depth)?,
+            }
+        }
+        Ok(())
+    }
+
+    /// One instruction that holds no list.
+    fn inst(&mut self, i: &Inst, depth: u32) -> Result<(), String> {
+        match i {
+            Inst::Block(_) | Inst::Loop(_) | Inst::If { .. } => {}
+            Inst::Set(l, e) => {
+                let t = self.expr(e)?;
+                self.want(&Operand::Local(*l), t)?;
+            }
+            Inst::SetGlobal(_, o) => self.want(o, ValTy::I32)?,
+            Inst::Store {
+                ty, addr, value, ..
+            } => {
+                self.want(addr, ValTy::I32)?;
+                self.want(
+                    value,
+                    match ty {
+                        crate::MemTy::I64 => ValTy::I64,
+                        crate::MemTy::F64 => ValTy::F64,
+                        _ => ValTy::I32,
+                    },
+                )?;
+            }
+            Inst::Copy { dst, src, len } => {
+                for o in [dst, src, len] {
+                    self.want(o, ValTy::I32)?;
                 }
-                Inst::BrIf(c, d) => {
-                    self.want(c, ValTy::I32)?;
-                    if *d >= depth {
-                        return Err(format!("br_if {d} at depth {depth}"));
-                    }
+            }
+            Inst::Call { args, results, .. } => {
+                for a in args {
+                    self.ty(a)?;
                 }
-                Inst::Return(vals) => {
-                    if vals.len() != self.f.results.len() {
-                        return Err(format!("return of {} values", vals.len()));
-                    }
-                    for (v, t) in vals.iter().zip(&self.f.results) {
-                        self.want(v, *t)?;
-                    }
+                for r in results {
+                    self.ty(&Operand::Local(*r))?;
                 }
-                Inst::Trap | Inst::Pos(_) => {}
-                Inst::HostCall { .. }
-                | Inst::Fault { .. }
-                | Inst::Amount { .. }
-                | Inst::Emit { .. }
-                | Inst::RunBegin
-                | Inst::RunEnd { .. } => {
-                    if self.after_host {
-                        return Err(format!("a host instruction is left: {i:?}"));
-                    }
+            }
+            Inst::Br(d) => {
+                if *d >= depth {
+                    return Err(format!("br {d} at depth {depth}"));
+                }
+            }
+            Inst::BrIf(c, d) => {
+                self.want(c, ValTy::I32)?;
+                if *d >= depth {
+                    return Err(format!("br_if {d} at depth {depth}"));
+                }
+            }
+            Inst::Return(vals) => {
+                if vals.len() != self.f.results.len() {
+                    return Err(format!("return of {} values", vals.len()));
+                }
+                for (v, t) in vals.iter().zip(&self.f.results) {
+                    self.want(v, *t)?;
+                }
+            }
+            Inst::Trap | Inst::Pos(_) => {}
+            Inst::HostCall { .. }
+            | Inst::Fault { .. }
+            | Inst::Amount { .. }
+            | Inst::Emit { .. }
+            | Inst::RunBegin
+            | Inst::RunEnd { .. } => {
+                if self.after_host {
+                    return Err(format!("a host instruction is left: {i:?}"));
                 }
             }
         }

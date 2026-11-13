@@ -51,133 +51,152 @@ fn expr(e: &Expr) -> String {
     }
 }
 
+/// A list of instructions. Only the kinds that hold lists are printed here, so a
+/// level of nesting costs this small frame and not the formatting of every kind
+/// (call K: generated code nests as deep as its source).
 fn list(out: &mut String, body: &[Inst], depth: usize) {
-    let pad = "  ".repeat(depth);
     for i in body {
         match i {
-            Inst::Set(l, e) => {
-                let _ = writeln!(out, "{pad}%{} = {}", l.0, expr(e));
-            }
-            Inst::SetGlobal(g, o) => {
-                let _ = writeln!(out, "{pad}$g{} = {}", g.0, op(o));
-            }
-            Inst::Store {
-                ty,
-                addr,
-                offset,
-                value,
-            } => {
-                let _ = writeln!(
-                    out,
-                    "{pad}store.{ty:?} {}+{offset}, {}",
-                    op(addr),
-                    op(value)
-                );
-            }
-            Inst::Copy { dst, src, len } => {
-                let _ = writeln!(out, "{pad}copy {} <- {} ({})", op(dst), op(src), op(len));
-            }
-            Inst::Call {
-                callee,
-                args,
-                results,
-            } => {
-                let name = match callee {
-                    Callee::Func(n) => n.clone(),
-                    Callee::Import { module, name } => format!("{module}#{name}"),
-                };
-                let rs: Vec<String> = results.iter().map(|r| format!("%{}", r.0)).collect();
-                let _ = writeln!(out, "{pad}[{}] = call {name}({})", rs.join(", "), ops(args));
-            }
             Inst::Block(b) => {
-                let _ = writeln!(out, "{pad}block {{");
+                open(out, depth, "block");
                 list(out, b, depth + 1);
-                let _ = writeln!(out, "{pad}}}");
+                close(out, depth);
             }
             Inst::Loop(b) => {
-                let _ = writeln!(out, "{pad}loop {{");
+                open(out, depth, "loop");
                 list(out, b, depth + 1);
-                let _ = writeln!(out, "{pad}}}");
+                close(out, depth);
             }
             Inst::If {
                 cond,
                 then,
                 otherwise,
             } => {
-                let _ = writeln!(out, "{pad}if {} {{", op(cond));
+                open(out, depth, &format!("if {}", op(cond)));
                 list(out, then, depth + 1);
                 if !otherwise.is_empty() {
-                    let _ = writeln!(out, "{pad}}} else {{");
+                    open(out, depth, "} else");
                     list(out, otherwise, depth + 1);
                 }
-                let _ = writeln!(out, "{pad}}}");
+                close(out, depth);
             }
-            Inst::Br(d) => {
-                let _ = writeln!(out, "{pad}br {d}");
-            }
-            Inst::BrIf(c, d) => {
-                let _ = writeln!(out, "{pad}br_if {} {d}", op(c));
-            }
-            Inst::Return(v) => {
-                let _ = writeln!(out, "{pad}return {}", ops(v));
-            }
-            Inst::Trap => {
-                let _ = writeln!(out, "{pad}trap");
-            }
-            Inst::Pos(p) => {
-                let _ = writeln!(out, "{pad}# line {}:{}", p.line, p.col);
-            }
-            Inst::Amount { op, args, results } => {
-                let rs: Vec<String> = results.iter().map(|r| format!("%{}", r.0)).collect();
-                let _ = writeln!(
-                    out,
-                    "{pad}[{}] = amount {op:?}({})",
-                    rs.join(", "),
-                    ops(args)
-                );
-            }
-            Inst::Emit {
-                component,
-                event,
-                public,
-                subject,
-            } => {
-                let _ = writeln!(
-                    out,
-                    "{pad}emit {component}.{event} public={public} on {subject:?}"
-                );
-            }
-            Inst::RunBegin => {
-                let _ = writeln!(out, "{pad}run begin");
-            }
-            Inst::RunEnd { ok } => {
-                let _ = writeln!(out, "{pad}run end ok={ok:?}");
-            }
-            Inst::HostCall {
-                binding,
-                args,
-                results,
-            } => {
-                let rs: Vec<String> = results.iter().map(|r| format!("%{}", r.0)).collect();
-                let _ = writeln!(
-                    out,
-                    "{pad}[{}] = host#{}({})",
-                    rs.join(", "),
-                    binding.0,
-                    ops(args)
-                );
-            }
-            Inst::Fault {
-                site,
-                reason,
-                subject,
-            } => {
-                let _ = writeln!(
-                    out,
-                    "{pad}fault site{site} {reason:?} about {}",
-                    subject.as_ref().map_or("-".into(), op)
-                );
-            }
+            other => line(out, other, depth),
+        }
+    }
+}
+
+fn open(out: &mut String, depth: usize, head: &str) {
+    let _ = writeln!(out, "{}{head} {{", "  ".repeat(depth));
+}
+
+fn close(out: &mut String, depth: usize) {
+    let _ = writeln!(out, "{}}}", "  ".repeat(depth));
+}
+
+/// One instruction that holds no list.
+fn line(out: &mut String, i: &Inst, depth: usize) {
+    let pad = "  ".repeat(depth);
+    match i {
+        Inst::Block(_) | Inst::Loop(_) | Inst::If { .. } => {}
+        Inst::Set(l, e) => {
+            let _ = writeln!(out, "{pad}%{} = {}", l.0, expr(e));
+        }
+        Inst::SetGlobal(g, o) => {
+            let _ = writeln!(out, "{pad}$g{} = {}", g.0, op(o));
+        }
+        Inst::Store {
+            ty,
+            addr,
+            offset,
+            value,
+        } => {
+            let _ = writeln!(
+                out,
+                "{pad}store.{ty:?} {}+{offset}, {}",
+                op(addr),
+                op(value)
+            );
+        }
+        Inst::Copy { dst, src, len } => {
+            let _ = writeln!(out, "{pad}copy {} <- {} ({})", op(dst), op(src), op(len));
+        }
+        Inst::Call {
+            callee,
+            args,
+            results,
+        } => {
+            let name = match callee {
+                Callee::Func(n) => n.clone(),
+                Callee::Import { module, name } => format!("{module}#{name}"),
+            };
+            let rs: Vec<String> = results.iter().map(|r| format!("%{}", r.0)).collect();
+            let _ = writeln!(out, "{pad}[{}] = call {name}({})", rs.join(", "), ops(args));
+        }
+        Inst::Br(d) => {
+            let _ = writeln!(out, "{pad}br {d}");
+        }
+        Inst::BrIf(c, d) => {
+            let _ = writeln!(out, "{pad}br_if {} {d}", op(c));
+        }
+        Inst::Return(v) => {
+            let _ = writeln!(out, "{pad}return {}", ops(v));
+        }
+        Inst::Trap => {
+            let _ = writeln!(out, "{pad}trap");
+        }
+        Inst::Pos(p) => {
+            let _ = writeln!(out, "{pad}# line {}:{}", p.line, p.col);
+        }
+        Inst::Amount { op, args, results } => {
+            let rs: Vec<String> = results.iter().map(|r| format!("%{}", r.0)).collect();
+            let _ = writeln!(
+                out,
+                "{pad}[{}] = amount {op:?}({})",
+                rs.join(", "),
+                ops(args)
+            );
+        }
+        Inst::Emit {
+            component,
+            event,
+            public,
+            subject,
+        } => {
+            let _ = writeln!(
+                out,
+                "{pad}emit {component}.{event} public={public} on {subject:?}"
+            );
+        }
+        Inst::RunBegin => {
+            let _ = writeln!(out, "{pad}run begin");
+        }
+        Inst::RunEnd { ok } => {
+            let _ = writeln!(out, "{pad}run end ok={ok:?}");
+        }
+        Inst::HostCall {
+            binding,
+            args,
+            results,
+        } => {
+            let rs: Vec<String> = results.iter().map(|r| format!("%{}", r.0)).collect();
+            let _ = writeln!(
+                out,
+                "{pad}[{}] = host#{}({})",
+                rs.join(", "),
+                binding.0,
+                ops(args)
+            );
+        }
+        Inst::Fault {
+            site,
+            reason,
+            subject,
+        } => {
+            let _ = writeln!(
+                out,
+                "{pad}fault site{site} {reason:?} about {}",
+                subject.as_ref().map_or("-".into(), op)
+            );
         }
     }
 }

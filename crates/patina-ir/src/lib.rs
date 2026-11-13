@@ -162,7 +162,7 @@ pub struct SrcPos {
     pub col: u32,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Debug, PartialEq, Eq, Hash)]
 pub enum Inst {
     Set(Local, Expr),
     SetGlobal(GlobalId, Operand),
@@ -248,6 +248,118 @@ pub enum Inst {
     RunEnd {
         ok: Operand,
     },
+}
+
+/// `Inst`'s clone, written out: generated code nests as deep as its source (call K:
+/// 256 levels, and a loop or a guarded statement is two instructions deep), and a
+/// derived clone keeps room in its frame for every kind of instruction at each level
+/// (about 2 KiB in a debug build). Here the kinds that hold lists are cloned from a
+/// small frame and the rest from a function of their own.
+impl Clone for Inst {
+    fn clone(&self) -> Self {
+        match self {
+            Inst::Block(b) => Inst::Block(clone_list(b)),
+            Inst::Loop(b) => Inst::Loop(clone_list(b)),
+            Inst::If {
+                cond,
+                then,
+                otherwise,
+            } => Inst::If {
+                cond: cond.clone(),
+                then: clone_list(then),
+                otherwise: clone_list(otherwise),
+            },
+            flat => flat.clone_flat(),
+        }
+    }
+}
+
+/// A list of instructions, cloned: one frame a level here, where the standard
+/// library's slice clone takes three.
+fn clone_list(list: &[Inst]) -> Vec<Inst> {
+    let mut out = Vec::with_capacity(list.len());
+    for i in list {
+        out.push(i.clone());
+    }
+    out
+}
+
+impl Inst {
+    /// The clone of an instruction that holds no list of instructions.
+    fn clone_flat(&self) -> Inst {
+        match self {
+            Inst::Set(l, e) => Inst::Set(*l, e.clone()),
+            Inst::SetGlobal(g, o) => Inst::SetGlobal(*g, o.clone()),
+            Inst::Store {
+                ty,
+                addr,
+                offset,
+                value,
+            } => Inst::Store {
+                ty: *ty,
+                addr: addr.clone(),
+                offset: *offset,
+                value: value.clone(),
+            },
+            Inst::Copy { dst, src, len } => Inst::Copy {
+                dst: dst.clone(),
+                src: src.clone(),
+                len: len.clone(),
+            },
+            Inst::Call {
+                callee,
+                args,
+                results,
+            } => Inst::Call {
+                callee: callee.clone(),
+                args: args.clone(),
+                results: results.clone(),
+            },
+            Inst::Br(d) => Inst::Br(*d),
+            Inst::BrIf(c, d) => Inst::BrIf(c.clone(), *d),
+            Inst::Return(v) => Inst::Return(v.clone()),
+            Inst::Trap => Inst::Trap,
+            Inst::Pos(p) => Inst::Pos(*p),
+            Inst::HostCall {
+                binding,
+                args,
+                results,
+            } => Inst::HostCall {
+                binding: *binding,
+                args: args.clone(),
+                results: results.clone(),
+            },
+            Inst::Fault {
+                site,
+                reason,
+                subject,
+            } => Inst::Fault {
+                site: *site,
+                reason: reason.clone(),
+                subject: subject.clone(),
+            },
+            Inst::Amount { op, args, results } => Inst::Amount {
+                op: op.clone(),
+                args: args.clone(),
+                results: results.clone(),
+            },
+            Inst::Emit {
+                component,
+                event,
+                public,
+                subject,
+            } => Inst::Emit {
+                component: component.clone(),
+                event: event.clone(),
+                public: *public,
+                subject: subject.clone(),
+            },
+            Inst::RunBegin => Inst::RunBegin,
+            Inst::RunEnd { ok } => Inst::RunEnd { ok: ok.clone() },
+            // The kinds that hold lists: `clone` takes them.
+            Inst::Block(_) | Inst::Loop(_) | Inst::If { .. } => self.clone(),
+        }
+    }
 }
 
 /// Which conserved amount op ([`Inst::Amount`]).

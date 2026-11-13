@@ -75,14 +75,15 @@ pub enum Hidden {
 
 /// The compiler-made values every body has, waiting or not.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Slots {
+pub struct Slots<'s> {
     /// Each `for` loop, by where its statement starts.
     pub fors: Vec<u32>,
     /// Each item of a `for` loop that needs a slot ([`Hidden::ForItem`]): the loop,
     /// the item's place in the list, its type.
     pub for_items: Vec<(u32, u32, Ty)>,
-    /// Each `defer`, by where its statement starts.
-    pub defers: Vec<u32>,
+    /// Each `defer`, by where its statement starts, with its body: lowering runs
+    /// the body at each way out of the `defer`'s block, and finds it here.
+    pub defers: Vec<(u32, &'s [Stmt])>,
 }
 
 /// A value written out, which is the same whenever it is read and does nothing:
@@ -103,7 +104,7 @@ pub fn is_literal(e: &Expr) -> bool {
 
 /// Every `for` and `defer` of a body, wherever it stands: in a block, a `match`
 /// arm, a branch of a value `if`, a `return`'s value, another `defer`.
-pub fn slots(stmts: &[Stmt]) -> Slots {
+pub fn slots(stmts: &[Stmt]) -> Slots<'_> {
     use patina_sema::thir::Node;
     let mut out = Slots::default();
     patina_sema::thir::walk(stmts, &mut |n| {
@@ -116,7 +117,7 @@ pub fn slots(stmts: &[Stmt]) -> Slots {
                     }
                 }
             }
-            Node::Stmt(Stmt::Defer { range, .. }) => out.defers.push(range.start),
+            Node::Stmt(Stmt::Defer { range, body }) => out.defers.push((range.start, body)),
             _ => {}
         }
         true
