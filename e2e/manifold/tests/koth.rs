@@ -423,12 +423,11 @@ fn the_round_end_to_end() {
     );
     let told = titles(&ada);
     eprintln!("ada was told: {told:?}");
-    for want in ["Round starting!", "3", "2", "1", "Take the hill!"] {
-        assert!(
-            told.iter().any(|t| t == want),
-            "the title {want:?}: {told:?}"
-        );
-    }
+    assert_eq!(
+        told,
+        ["Round starting!", "3", "2", "1", "Take the hill!"],
+        "the titles, each once, in order"
+    );
     assert_eq!(titles(&bo), told, "both players were told the same");
 
     // One player stands on the hill: their side scores.

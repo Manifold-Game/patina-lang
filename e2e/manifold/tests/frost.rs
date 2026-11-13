@@ -281,6 +281,9 @@ fn a_cast_is_predicted_at_once_and_kept() {
     else {
         return;
     };
+    // The presser compares its predictions with the server's journals from here, so
+    // "nothing diverged" below is said of predictions that were compared.
+    support::watch(&mut server, &mut presser, &mut []);
     assert_eq!(shown_casts(&presser), 0);
     assert!(presser.cooldown_ready(COOLDOWN));
 
@@ -309,11 +312,15 @@ fn a_cast_is_predicted_at_once_and_kept() {
         "the server cast it too"
     );
     assert_eq!(shown_casts(&mut presser), 1);
+    // A kept prediction leaves the presser's books a while after its answer (the
+    // answer itself is back in 8 ticks, as the undone cast below shows): 36 ticks
+    // here, and never before the round trip.
     assert!(
-        steps >= LATENCY,
-        "the answer took a round trip ({steps} ticks, input tick {tick})"
+        (30..=40).contains(&steps),
+        "a kept cast is settled 36 ticks after the press, give or take the input \
+         buffer ({steps} ticks, input tick {tick})"
     );
-    assert!(presser.divergences().is_empty() && presser.local_problems().is_empty());
+    support::quiet(&mut presser);
     eprintln!(
         "a predicted cast showed in {} us on the presser (the press: input sent, the handler run in the client instance); the server's answer kept it {steps} ticks later",
         predict.as_micros()
@@ -339,12 +346,7 @@ fn a_cast_is_predicted_at_once_and_kept() {
         assert!(stopped.is_empty(), "cast {k} undone");
     }
     assert_eq!(server_casts(&mut server, player), 11);
-    assert!(
-        presser.divergences().is_empty() && presser.local_problems().is_empty(),
-        "{:?} {:?}",
-        presser.divergences(),
-        presser.local_problems()
-    );
+    support::quiet(&mut presser);
     assert!(
         script_problems(&mut server).is_empty(),
         "{:?}",
@@ -399,6 +401,15 @@ fn a_cast_the_server_refuses_is_undone() {
     others.sort();
     let typical = others[others.len() / 2];
     assert_eq!(stopped, vec![cue_id], "the cue stopped where it plays");
+    assert_eq!(
+        presser.take_undone().len(),
+        1,
+        "one reaction was taken back"
+    );
+    assert!(
+        (LATENCY + 1..=LATENCY + 4).contains(&steps),
+        "the answer is back a round trip after the press: {steps} ticks"
+    );
     assert_eq!(shown_casts(&presser), 0, "the server's count shows again");
     assert_eq!(server_casts(&mut server, player), 0);
     assert!(
@@ -417,19 +428,21 @@ fn a_cast_the_server_refuses_is_undone() {
     assert_eq!(divergences.len(), 1, "{divergences:?}");
     let d = &divergences[0];
     let src = session.file("frost_staff.pta");
-    let lines = [
-        line_of(&src, "casts += 1"),
-        line_of(&src, "cooldown.start_for(holder)"),
-        line_of(&src, "play_cue("),
-    ];
-    let named = lines
-        .iter()
-        .find(|l| d.reason.contains(&format!("scripts/frost_staff.pta:{l}:")))
-        .unwrap_or_else(|| panic!("no frost_staff.pta line in: {}", d.reason));
+    // The first effect the two runs differ in, as the engine's journal orders
+    // them: the synced write of `casts` (effect 0). The recharge started a line
+    // above it is not what the journal names first.
+    let named = line_of(&src, "casts += 1");
+    assert!(
+        d.reason.contains("at effect 0")
+            && d.reason
+                .contains(&format!("scripts/frost_staff.pta:{named}:9 ")),
+        "the divergence names the write of `casts`, at its line: {}",
+        d.reason
+    );
     assert!(
         d.frames
             .iter()
-            .any(|f| f.at.as_ref().is_some_and(|p| p.line as usize == *named)),
+            .any(|f| f.at.as_ref().is_some_and(|p| p.line as usize == named)),
         "{:?}",
         d.frames
     );
@@ -455,6 +468,7 @@ fn a_live_edit_reaches_the_presser() {
     else {
         return;
     };
+    support::watch(&mut server, &mut presser, &mut []);
     presser.press(CAST).unwrap();
     until_answered(&mut server, &mut presser);
     assert_eq!(shown_casts(&presser), 1);
@@ -487,7 +501,7 @@ fn a_live_edit_reaches_the_presser() {
     assert!(stopped.is_empty(), "the server agreed: nothing undone");
     assert_eq!(server_casts(&mut server, player), 3);
     assert_eq!(shown_casts(&presser), 3);
-    assert!(presser.divergences().is_empty() && presser.local_problems().is_empty());
+    support::quiet(&mut presser);
     server.shutdown().unwrap();
 }
 
