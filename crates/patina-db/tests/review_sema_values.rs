@@ -2,7 +2,33 @@
 //! and a struct's field defaults (S4 = IR-F10d). Each case is a reviewer's probe.
 
 mod review_sema_support;
-use review_sema_support::probe;
+use review_sema_support::{assets, backend, probe, read};
+
+/// Each setting of the first component of `src` with its tooltip, read against the
+/// real host prelude.
+fn tooltips(src: &str) -> Option<Vec<(String, Option<String>)>> {
+    let prelude = backend()?.prelude();
+    let parse = patina_syntax::parse_file(src);
+    assert!(parse.errors.is_empty(), "{:?}", parse.errors);
+    let assets = assets();
+    let items = patina_sema::file_items(
+        "scripts/t.pta",
+        &parse.tree,
+        &patina_sema::ItemCx {
+            prelude: &prelude,
+            assets: &assets,
+            src,
+            amounts: &[],
+        },
+    );
+    Some(
+        items.components[0]
+            .settings
+            .iter()
+            .map(|s| (s.name.clone(), s.tooltip.clone()))
+            .collect(),
+    )
+}
 
 #[test]
 fn s4_a_var_that_starts_negative_exists_and_is_used() {
@@ -120,4 +146,80 @@ component T23 {
     let pir = o.pir("T23.flag");
     // `Flags()` is three values: there, true, true.
     assert_eq!(pir.matches("= 1i32").count(), 3, "{pir}");
+}
+
+#[test]
+fn bk4_a_setting_s_tooltip_is_the_comment_at_the_end_of_its_own_line() {
+    // It was read from the line after: every tooltip was missing or another
+    // member's.
+    let Some(t) = tooltips(
+        "component T {
+    let greeting = \"hi\"   // shown to \"new\" players
+    let url = \"http://example.com/a\"
+    let limit = -5      // the lowest it goes
+    let hill: Zone               // click the hill in the viewport to set it
+    needs score: Other      // not a setting's
+    let pivot = entity.model.part(\"hinge\")   // a dropdown of the model's parts
+    let a = 1; let b = 2 // the second's
+    let quiet = 3
+
+    // A comment on a line of its own is nobody's tooltip.
+    let last = 4m // the last one
+}
+component Other { var n = 0 }
+",
+    ) else {
+        return;
+    };
+    let got: Vec<(&str, Option<&str>)> = t
+        .iter()
+        .map(|(n, tip)| (n.as_str(), tip.as_deref()))
+        .collect();
+    assert_eq!(
+        got,
+        [
+            ("greeting", Some("shown to \"new\" players")),
+            ("url", None),
+            ("limit", Some("the lowest it goes")),
+            ("hill", Some("click the hill in the viewport to set it")),
+            ("pivot", Some("a dropdown of the model's parts")),
+            ("a", None),
+            ("b", Some("the second's")),
+            ("quiet", None),
+            ("last", Some("the last one")),
+        ]
+    );
+}
+
+#[test]
+fn bk4_the_repo_s_own_scripts_get_their_tooltips() {
+    let Some(hinge) = tooltips(&read("tests/mods/patina-door/scripts/hinge.pta")) else {
+        return;
+    };
+    assert_eq!(
+        hinge[0],
+        (
+            "pivot".to_string(),
+            Some("a dropdown of the model's parts".to_string())
+        )
+    );
+    // The component is the file's first; its enum is declared by the build, not
+    // needed for the settings.
+    let koth = tooltips(&read("tests/mods/patina-koth/scripts/king_of_the_hill.pta")).unwrap();
+    assert_eq!(
+        koth[0],
+        (
+            "hill".to_string(),
+            Some("click the hill in the viewport to set it".to_string())
+        )
+    );
+    assert_eq!(koth[1], ("min_players".to_string(), None));
+    let cooldown = tooltips(&read("tests/mods/patina-grapple/scripts/cooldown.pta")).unwrap();
+    assert_eq!(
+        cooldown[0],
+        (
+            "length".to_string(),
+            Some("how long it takes to recharge".to_string())
+        )
+    );
 }

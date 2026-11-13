@@ -1618,13 +1618,36 @@ fn default_of(ty: Ty) -> Const {
     }
 }
 
-/// The end-of-line comment after `range`: a setting's tooltip [E6].
-fn line_comment_after(src: &str, range: TextRange) -> Option<String> {
-    let rest = src.get(range.end as usize..)?;
-    let line = rest.lines().next()?;
-    let at = line.find("//")?;
-    let text = line[at + 2..].trim();
-    (!text.is_empty()).then(|| text.to_string())
+/// A setting's tooltip: the comment at the end of its own line [E6].
+///
+/// The setting's node takes its line end with it, and the comment before that line
+/// end is in the node: the first comment after the setting's last word. (Reading
+/// "the rest of the line after the node" read the next line, so every tooltip was
+/// missing or the next member's.) A setting that ends its file has no line end to
+/// take: there the comment is what follows the node on its line.
+fn tooltip(src: &str, node: &SyntaxNode) -> Option<String> {
+    let said = |comment: &str| {
+        let text = comment.trim_start_matches('/').trim();
+        (!text.is_empty()).then(|| text.to_string())
+    };
+    let tokens = node.descendant_tokens();
+    let last_word = tokens
+        .iter()
+        .rposition(|t| !t.kind.is_trivia() && t.kind != SyntaxKind::Newline && t.text != ";")?;
+    if let Some(c) = tokens[last_word + 1..]
+        .iter()
+        .find(|t| t.kind == SyntaxKind::Comment)
+    {
+        return said(&c.text);
+    }
+    if tokens[last_word + 1..]
+        .iter()
+        .any(|t| t.kind == SyntaxKind::Newline || t.text == ";")
+    {
+        return None;
+    }
+    let rest = src.get(node.range.end as usize..)?.lines().next()?.trim();
+    rest.starts_with("//").then(|| said(rest)).flatten()
 }
 
 fn setting_sig(
@@ -1671,7 +1694,7 @@ fn setting_sig(
             init_range: name.range,
             init_text: String::new(),
             plain_number: false,
-            tooltip: line_comment_after(cx.src, s.range()),
+            tooltip: tooltip(cx.src, s.syntax()),
         });
     }
     let Some(e) = s.init() else {
@@ -1717,7 +1740,7 @@ fn setting_sig(
             .unwrap_or_default()
             .to_string(),
         plain_number: plain,
-        tooltip: line_comment_after(cx.src, s.range()),
+        tooltip: tooltip(cx.src, s.syntax()),
     })
 }
 
