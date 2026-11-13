@@ -1249,10 +1249,25 @@ impl Lw<'_> {
                     }
                 }
             }
-            TK::Local(id) => self.slots[id.0 as usize]
-                .iter()
-                .map(|l| Operand::Local(*l))
-                .collect(),
+            TK::Local(id) => {
+                let slots = self.slots[id.0 as usize].clone();
+                if !self.body.local(*id).mutable {
+                    // A `let`, a parameter or a loop's name never changes while
+                    // its value is in use: its slots are its value.
+                    return slots.into_iter().map(Operand::Local).collect();
+                }
+                // A `var` can be assigned by what is worked out next (a later
+                // operand, a later argument, the statement's own assignment), so
+                // its value is copied now: a value is what it was when it was
+                // worked out (call A).
+                slots
+                    .into_iter()
+                    .map(|l| {
+                        let t = self.f.ty_of(l);
+                        self.set(t, Expr::Op(Operand::Local(l)))
+                    })
+                    .collect()
+            }
             TK::Var(i) => self.load_slot(self.layout.var(*i)),
             TK::Setting(i) => self.load_slot(self.layout.setting(*i)),
             TK::SelfEntity => vec![Operand::Local(SELF_HANDLE), Operand::Local(SELF_ID)],
