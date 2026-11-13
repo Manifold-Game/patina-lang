@@ -19,7 +19,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use patina_db::{Db, Stats};
+use patina_db::{Db, ReloadShape, Stats};
 use patina_host::HostBundle;
 use patina_manifold::Backend;
 use patina_manifold::package::ShapeLedger;
@@ -365,11 +365,14 @@ impl Session {
         if result.is_ok() {
             self.record = reads.into_record();
             if write {
-                // The ledger as this build wrote it is the ledger the next one
-                // reads.
-                let ledger = self.ledger_path();
-                self.record
-                    .insert(ledger.clone(), Mark::File(disk.stamp(&ledger)));
+                // The ledger and the component as this build wrote them are what
+                // the next one would read of them.
+                for written in [self.ledger_path(), self.component_path()] {
+                    if self.record.contains_key(&written) {
+                        let now = Mark::File(disk.stamp(&written));
+                        self.record.insert(written, now);
+                    }
+                }
             }
         }
         result
@@ -442,6 +445,24 @@ impl Session {
                 ShapeLedger::default()
             }
         };
+        // What the game runs: for a session that has built nothing, the build the
+        // folder's component is, by the shape the component itself carries. No
+        // component is no game to compare with; a component from before it carried
+        // its shape leaves the comparison to the ledger.
+        if self.db.running().is_none() {
+            let component = self.component_path();
+            match reads
+                .bytes(&component)
+                .map_err(|e| read_error(&component, e))?
+            {
+                Some(bytes) => {
+                    if let Some(shape) = ReloadShape::from_component(&bytes) {
+                        self.db.set_running(Some(shape));
+                    }
+                }
+                None => self.db.set_running(Some(ReloadShape::default())),
+            }
+        }
         let started = Instant::now();
         // What the game runs until this build is written.
         let running = self.db.running().cloned();

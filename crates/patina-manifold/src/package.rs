@@ -195,6 +195,50 @@ pub fn contract_toml(bundle: &HostBundle, component: &[u8]) -> Result<String, St
     Ok(out)
 }
 
+fn leb128(mut n: u32, out: &mut Vec<u8>) {
+    loop {
+        let byte = (n & 0x7f) as u8;
+        n >>= 7;
+        if n == 0 {
+            out.push(byte);
+            return;
+        }
+        out.push(byte | 0x80);
+    }
+}
+
+/// `component` with a custom section `name` holding `data` after its last section.
+/// A custom section means nothing to a host that does not look for it: the
+/// component validates and loads as before.
+pub fn with_custom_section(mut component: Vec<u8>, name: &str, data: &[u8]) -> Vec<u8> {
+    let mut body = Vec::with_capacity(name.len() + data.len() + 5);
+    leb128(name.len() as u32, &mut body);
+    body.extend_from_slice(name.as_bytes());
+    body.extend_from_slice(data);
+    component.push(0);
+    leb128(body.len() as u32, &mut component);
+    component.extend_from_slice(&body);
+    component
+}
+
+/// The data of the component's own custom section `name` (the last, if it has
+/// several); `None` when it has none or is no component.
+pub fn custom_section(component: &[u8], name: &str) -> Option<Vec<u8>> {
+    let mut found = None;
+    let mut depth = 0usize;
+    for payload in Parser::new(0).parse_all(component) {
+        match payload.ok()? {
+            Payload::ModuleSection { .. } | Payload::ComponentSection { .. } => depth += 1,
+            Payload::End(_) => depth = depth.saturating_sub(1),
+            Payload::CustomSection(section) if depth == 0 && section.name() == name => {
+                found = Some(section.data().to_vec());
+            }
+            _ => {}
+        }
+    }
+    found
+}
+
 /// The temporary file `path` is written through: beside it, and this process's own,
 /// so a `watch` and a `build` of one folder at once never share one.
 pub fn temp_path(path: &Path) -> std::path::PathBuf {
@@ -505,6 +549,65 @@ impl ShapeLedger {
 /// their kinds only when the shapes cannot tell them apart).
 fn same_shape<'r>(a: &'r Row, b: &Row) -> &'r str {
     if a.shape == b.shape { &a.shape } else { "" }
+}
+
+#[cfg(test)]
+mod section_tests {
+    use super::*;
+
+    #[test]
+    fn a_custom_section_is_read_back_and_only_from_the_component_itself() {
+        // An empty component: the magic number, version 13, layer 1.
+        let empty = vec![0x00, 0x61, 0x73, 0x6d, 0x0d, 0x00, 0x01, 0x00];
+        assert_eq!(custom_section(&empty, "patina:x"), None);
+        let long = "y".repeat(300);
+        let one = with_custom_section(empty.clone(), "patina:x", long.as_bytes());
+        assert_eq!(custom_section(&one, "patina:x"), Some(long.into_bytes()));
+        assert_eq!(custom_section(&one, "patina:other"), None);
+        // Written again, the newer one is the one read.
+        let two = with_custom_section(one, "patina:x", b"new");
+        assert_eq!(custom_section(&two, "patina:x"), Some(b"new".to_vec()));
+        wasmparser::Validator::new_with_features(wasmparser::WasmFeatures::all())
+            .validate_all(&two)
+            .expect("still a component");
+        assert_eq!(custom_section(b"not wasm", "patina:x"), None);
+    }
+}
+
+#[cfg(test)]
+mod write_tests {
+    use super::*;
+
+    #[test]
+    fn a_write_that_fails_leaves_no_temporary_file_and_the_target_as_it_was() {
+        let dir = std::env::temp_dir().join(format!("patina-write-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("a.component.wasm");
+        write_atomic(&file, b"one").unwrap();
+        write_atomic(&file, b"two").unwrap();
+        assert_eq!(std::fs::read(&file).unwrap(), b"two");
+        // A folder stands where the file should go: the rename fails.
+        let taken = dir.join("b.component.wasm");
+        std::fs::create_dir_all(taken.join("inside")).unwrap();
+        let e = write_atomic(&taken, b"three").unwrap_err();
+        assert!(e.contains("b.component.wasm"), "{e}");
+        let left: Vec<String> = std::fs::read_dir(&dir)
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .collect();
+        assert!(left.iter().all(|n| !n.ends_with(".patina-tmp")), "{left:?}");
+        assert!(taken.join("inside").is_dir());
+        // The temporary file is this process's own, and still ends as mods ignore it.
+        let tmp = temp_path(&file);
+        let name = tmp.file_name().unwrap().to_string_lossy().into_owned();
+        assert_eq!(
+            name,
+            format!("a.component.wasm.{}.patina-tmp", std::process::id())
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 }
 
 #[cfg(test)]

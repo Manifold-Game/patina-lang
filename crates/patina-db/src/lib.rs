@@ -296,8 +296,10 @@ impl Db {
     }
 
     /// What the game runs, for the next build's reload check: the shape of the last
-    /// build that linked (`patina watch` and the studio keep it), else what the
-    /// ledger last recorded.
+    /// build that linked (`patina watch` and the studio keep it). The driver gives
+    /// the shape the folder's component carries (`ReloadShape::from_component`) to
+    /// a database that has built nothing yet. With none set, a build compares with
+    /// what the ledger last recorded of every part.
     pub fn set_running(&mut self, shape: Option<ReloadShape>) {
         self.last = shape;
     }
@@ -469,6 +471,8 @@ impl Db {
         // typed by the newest of them that had each var.
         let mut ledger = ledger.clone();
         let mut versions = BTreeMap::new();
+        // Each part's declared kinds, a field each, by local id.
+        let mut part_kinds: BTreeMap<String, Vec<String>> = BTreeMap::new();
         let mut olds: Vec<Vec<(String, patina_sema::Ty)>> = Vec::new();
         {
             let names = CheckCx {
@@ -490,13 +494,20 @@ impl Db {
                         .collect();
                     // What the engine is told of the part: the declared kinds, from
                     // the function the declarations are encoded from (call H).
-                    let kinds =
-                        patina_manifold::package::kinds_text(&patina_manifold::decls::part_schema(
-                            c,
-                            &part,
-                            &prelude,
-                            &self.backend.resolved.asset_registries,
-                        ));
+                    let schema = patina_manifold::decls::part_schema(
+                        c,
+                        &part,
+                        &prelude,
+                        &self.backend.resolved.asset_registries,
+                    );
+                    let kinds = patina_manifold::package::kinds_text(&schema);
+                    part_kinds.insert(
+                        part.local_id.clone(),
+                        schema
+                            .iter()
+                            .map(|(_, kind)| patina_manifold::package::kind_text(kind))
+                            .collect(),
+                    );
                     let v = match ledger.version(&part.local_id, &shape.join(","), &kinds) {
                         Ok(v) => v,
                         Err(why) => {
@@ -899,7 +910,7 @@ impl Db {
             effects,
         };
         match self.backend.link(&input) {
-            Ok(linked) => {
+            Ok(mut linked) => {
                 // What the save does to the running game [O5].
                 let names = CheckCx {
                     components: &components,
@@ -907,17 +918,54 @@ impl Db {
                     assets: &self.assets,
                     amounts: &amounts,
                 };
-                let after = ReloadShape::of(&components, &names, &self.uses, &amounts);
+                let after = ReloadShape::of(
+                    &components,
+                    &names,
+                    &self.uses,
+                    &amounts,
+                    &part_kinds,
+                    &linked.replicated_parts,
+                );
                 let before = self
                     .last
                     .clone()
                     .unwrap_or_else(|| ReloadShape::from_ledger(ledger_before));
-                let mut warnings =
-                    reload::check(&before, &after, &components, &names, &amount_ranges);
+                // The vars each component's `upgrade` sets: theirs to carry over.
+                let mut upgraded: BTreeMap<String, std::collections::BTreeSet<String>> =
+                    BTreeMap::new();
+                for (ci, which, body, _) in &bodies {
+                    if !matches!(which, BodyRef::Upgrade) {
+                        continue;
+                    }
+                    let c = &components[*ci];
+                    let set = upgraded.entry(c.name.clone()).or_default();
+                    patina_sema::thir::walk(&body.stmts, &mut |node| {
+                        if let patina_sema::thir::Node::Stmt(patina_sema::thir::Stmt::Assign {
+                            place: patina_sema::thir::Place::Var(i),
+                            ..
+                        }) = node
+                            && let Some(v) = c.vars.get(*i)
+                        {
+                            set.insert(v.name.clone());
+                        }
+                        true
+                    });
+                }
+                let mut warnings = reload::check(
+                    &before,
+                    &after,
+                    &components,
+                    &names,
+                    &amount_ranges,
+                    &upgraded,
+                );
                 warnings.sort_by(|a, b| {
                     (a.file.as_str(), a.range.start).cmp(&(b.file.as_str(), b.range.start))
                 });
                 diagnostics.extend(warnings);
+                // The component carries the shape it is: whoever builds this folder
+                // next reads what the game was given from the component itself.
+                linked.component = after.into_component(std::mem::take(&mut linked.component));
                 self.last = Some(after);
                 Build {
                     diagnostics,

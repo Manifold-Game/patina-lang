@@ -7,28 +7,69 @@
 //! | The edit | The engine | Here |
 //! |---|---|---|
 //! | a new component, or a component's first synced var or first setting (a new part) | refuses: "a component was added", needs a restart | warning `P0970` at the component or member |
+//! | a part that starts or stops being sent to players' machines (predicted code reaches a component's settings, or no longer does) | refuses: its replication changed, needs a restart | warning `P0970` at the component |
 //! | a mod permission added or removed | refuses: needs a restart | warning `P0970` at the component |
 //! | a new amount type | its data file loads at the next start | warning `P0970` at the amount |
 //! | a var moved to another audience (`var` to `sync var`) | resets it on every copy | warning `P0971` at the var |
-//! | a var's type changed in a way that doesn't widen, with no `upgrade` | resets it on every copy | warning `P0971` at the var |
+//! | a var's kind changed to one its values don't convert to, and no `upgrade` sets it | resets it on every copy | warning `P0971` at the var |
+//! | a var's type changed and its kind did not (`time` to `float`), and no `upgrade` sets it | keeps the saved value as it is | warning `P0971` at the var |
 //! | a var removed (no `was` names it) | drops its value from every copy | warning `P0972` at the component |
 //! | a component removed (its script emptied, deleted or renamed away) | takes it off every entity, its values with it | warning `P0972` at the file it was in |
 //!
 //! Everything else applies live: new vars start at their starting value, `was`
 //! names carry values over, safe widenings convert, an `upgrade` runs on each copy.
+//!
+//! **What the game runs** is a [`ReloadShape`]: the shape of the last build that
+//! reached it. `patina watch` keeps it in memory. Every component the compiler
+//! builds carries its own in a custom section ([`SECTION`]), so `patina build` reads
+//! it from the component on the disk before it writes the next one: it is by
+//! construction the shape of the code the engine loads from that folder. The shape
+//! ledger is the fallback for a component built before the section existed; it is
+//! every part the mod ever had, so it can't say what was removed.
+//!
+//! **Kinds, not names.** Whether a changed var keeps its value is decided on the
+//! declared field kinds with the engine's own rule ([`conversion`] mirrors
+//! `manifold-engine/src/persist_migrate.rs`), not on type names.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::Write as _;
 
 use patina_manifold::decls::{parts, snake};
-use patina_manifold::package::ShapeLedger;
+use patina_manifold::package::{self, ShapeLedger};
 use patina_sema::{ComponentSig, Diagnostic, Names};
+
+/// The custom section a component carries its [`ReloadShape`] in.
+pub const SECTION: &str = "patina:reload-shape";
+
+/// The first line of the section's text; the number is the format's version.
+const HEADER: &str = "patina-reload-shape 1";
+
+/// A field of a part.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FieldShape {
+    pub name: String,
+    /// Its type as written: `int`, `time`, `Phase`, `Pair?`.
+    pub ty: String,
+    /// Its declared kind (`patina_manifold::package::kind_text`); `None` when not
+    /// known (a ledger row from before kinds were recorded).
+    pub kind: Option<String>,
+}
+
+/// A part as the engine is told of it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PartShape {
+    pub fields: Vec<FieldShape>,
+    /// Whether it is sent to players' machines; `None` when not known (a shape
+    /// read from the ledger).
+    pub replicated: Option<bool>,
+}
 
 /// The shape of a mod as the engine sees it at a reload: its parts with their
 /// fields, the permissions it uses and its amount types.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ReloadShape {
-    /// Each part, by local id: its fields as (name, type).
-    pub parts: BTreeMap<String, Vec<(String, String)>>,
+    /// Each part, by local id.
+    pub parts: BTreeMap<String, PartShape>,
     /// Each component, by its base part's local id: its name and the file that
     /// declares it. Empty when not known (a shape read from the ledger, which is
     /// every part there ever was, not what a game runs).
@@ -41,12 +82,16 @@ pub struct ReloadShape {
 }
 
 impl ReloadShape {
-    /// The shape of a build's components.
+    /// The shape of a build's components. `kinds` is each part's declared kinds, by
+    /// local id, and `replicated` the parts declared as sent to players' machines:
+    /// both as the build declares them.
     pub fn of(
         components: &[ComponentSig],
         names: &dyn Names,
         uses: &[String],
         amounts: &[String],
+        kinds: &BTreeMap<String, Vec<String>>,
+        replicated: &[String],
     ) -> Self {
         let mut out = ReloadShape {
             uses: Some(uses.to_vec()),
@@ -59,34 +104,63 @@ impl ReloadShape {
                     .insert(snake(&c.name), (c.name.clone(), c.file.clone()));
             }
             for p in parts(c) {
+                let declared = kinds.get(&p.local_id);
                 let fields = p
                     .vars
                     .iter()
-                    .map(|&i| {
+                    .enumerate()
+                    .map(|(k, &i)| {
                         let (n, t, _) = p.member(c, i);
-                        (n.to_string(), t.name(names))
+                        FieldShape {
+                            name: n.to_string(),
+                            ty: t.name(names),
+                            kind: declared.and_then(|d| d.get(k)).cloned(),
+                        }
                     })
                     .collect();
-                out.parts.insert(p.local_id.clone(), fields);
+                out.parts.insert(
+                    p.local_id.clone(),
+                    PartShape {
+                        fields,
+                        replicated: Some(replicated.contains(&p.local_id)),
+                    },
+                );
             }
         }
         out
     }
 
-    /// The shape the shape ledger last recorded: what the last build that wrote
-    /// the package gave the game (parts only).
+    /// The newest shape the ledger has of each part it ever recorded (parts only):
+    /// the fallback when nothing better says what the game runs.
     pub fn from_ledger(ledger: &ShapeLedger) -> Self {
         let mut out = ReloadShape::default();
         for part in ledger.parts() {
-            if let Some((_, shape)) = ledger.rows(&part).last() {
-                let fields = shape
-                    .split(',')
-                    .filter(|f| !f.is_empty())
-                    .filter_map(|f| f.split_once(':'))
-                    .map(|(n, t)| (n.to_string(), t.to_string()))
-                    .collect();
-                out.parts.insert(part, fields);
-            }
+            let Some(row) = ledger.newest(&part) else {
+                continue;
+            };
+            let kinds: Vec<&str> = match &row.kinds {
+                Some(k) if k != "-" => k.split(';').collect(),
+                _ => Vec::new(),
+            };
+            let fields = row
+                .shape
+                .split(',')
+                .filter(|f| !f.is_empty())
+                .filter_map(|f| f.split_once(':'))
+                .enumerate()
+                .map(|(k, (n, t))| FieldShape {
+                    name: n.to_string(),
+                    ty: t.to_string(),
+                    kind: kinds.get(k).map(|k| k.to_string()),
+                })
+                .collect();
+            out.parts.insert(
+                part,
+                PartShape {
+                    fields,
+                    replicated: None,
+                },
+            );
         }
         out
     }
@@ -94,24 +168,204 @@ impl ReloadShape {
     pub fn is_empty(&self) -> bool {
         self.parts.is_empty()
     }
+
+    /// The shape as the text a component carries ([`SECTION`]): a header line, then
+    /// a line each for the permissions (`uses`), the amount types (`amounts`), every
+    /// component (`component <base part> <Name> <file>`), and every part (`part
+    /// <local id> <replicated|server|?>`) followed by its fields (`field <name>
+    /// <type> <kind|?>`). Names, types and kinds hold no spaces; a file may.
+    pub fn to_text(&self) -> String {
+        let mut out = format!("{HEADER}\n");
+        if let Some(uses) = &self.uses {
+            let _ = writeln!(out, "uses {}", uses.join(" "));
+        }
+        if let Some(amounts) = &self.amounts {
+            let _ = writeln!(out, "amounts {}", amounts.join(" "));
+        }
+        for (base, (name, file)) in &self.components {
+            let _ = writeln!(out, "component {base} {name} {file}");
+        }
+        for (id, part) in &self.parts {
+            let sent = match part.replicated {
+                Some(true) => "replicated",
+                Some(false) => "server",
+                None => "?",
+            };
+            let _ = writeln!(out, "part {id} {sent}");
+            for f in &part.fields {
+                let kind = f.kind.as_deref().unwrap_or("?");
+                let _ = writeln!(out, "field {} {} {kind}", f.name, f.ty);
+            }
+        }
+        out
+    }
+
+    /// Read [`ReloadShape::to_text`]'s text; `None` when it is not that (another
+    /// version of the format, or damaged).
+    pub fn from_text(text: &str) -> Option<Self> {
+        let mut lines = text.lines();
+        if lines.next()? != HEADER {
+            return None;
+        }
+        let mut out = ReloadShape::default();
+        let mut part: Option<String> = None;
+        let words = |rest: &str| -> Vec<String> {
+            rest.split(' ')
+                .filter(|w| !w.is_empty())
+                .map(str::to_string)
+                .collect()
+        };
+        for line in lines {
+            let (what, rest) = line.split_once(' ').unwrap_or((line, ""));
+            match what {
+                "uses" => out.uses = Some(words(rest)),
+                "amounts" => out.amounts = Some(words(rest)),
+                "component" => {
+                    let mut it = rest.splitn(3, ' ');
+                    let (base, name) = (it.next()?, it.next()?);
+                    out.components.insert(
+                        base.to_string(),
+                        (name.to_string(), it.next().unwrap_or("").to_string()),
+                    );
+                }
+                "part" => {
+                    let (id, sent) = rest.split_once(' ')?;
+                    let replicated = match sent {
+                        "replicated" => Some(true),
+                        "server" => Some(false),
+                        "?" => None,
+                        _ => return None,
+                    };
+                    out.parts.insert(
+                        id.to_string(),
+                        PartShape {
+                            fields: Vec::new(),
+                            replicated,
+                        },
+                    );
+                    part = Some(id.to_string());
+                }
+                "field" => {
+                    let mut it = rest.splitn(3, ' ');
+                    let (name, ty, kind) = (it.next()?, it.next()?, it.next()?);
+                    out.parts.get_mut(part.as_ref()?)?.fields.push(FieldShape {
+                        name: name.to_string(),
+                        ty: ty.to_string(),
+                        kind: (kind != "?").then(|| kind.to_string()),
+                    });
+                }
+                _ => return None,
+            }
+        }
+        Some(out)
+    }
+
+    /// The shape a component carries, if it carries one: what the engine runs when
+    /// it loads that component.
+    pub fn from_component(component: &[u8]) -> Option<Self> {
+        let data = package::custom_section(component, SECTION)?;
+        ReloadShape::from_text(std::str::from_utf8(&data).ok()?)
+    }
+
+    /// `component` with this shape in its [`SECTION`].
+    pub fn into_component(&self, component: Vec<u8>) -> Vec<u8> {
+        package::with_custom_section(component, SECTION, self.to_text().as_bytes())
+    }
 }
 
-/// Whether a value of type `from` converts to `to` by itself (the engine's safe
-/// widenings): `int` to `float`, `T` to `T?`.
-fn widens(from: &str, to: &str) -> bool {
-    from == to
-        || (from == "int" && to == "float")
-        || to.strip_suffix('?').is_some_and(|inner| inner == from)
+/// How the engine carries a saved value of one kind over to another.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Conversion {
+    /// As it is.
+    Same,
+    /// Converted without loss (an int to a float, a value to an optional one).
+    Widen,
+}
+
+/// Whether and how a value of declared kind `old` converts to kind `new`, by the
+/// engine's rule (`manifold-engine/src/persist_migrate.rs`, `conversion`), on kinds
+/// as the ledger spells them: the same kind, any integer to `F64`, `T` to an option
+/// of what `T` converts to, options element by element; records and enums always
+/// convert (field by field, case by name); anything else does not, and the engine
+/// starts the var again.
+pub fn conversion(old: &str, new: &str) -> Option<Conversion> {
+    let int = |k: &str| matches!(k, "I64" | "U64");
+    let inner = |k: &str, of: &str| -> Option<String> {
+        k.strip_prefix(of)
+            .and_then(|r| r.strip_prefix('('))
+            .and_then(|r| r.strip_suffix(')'))
+            .map(str::to_string)
+    };
+    if int(old) && int(new) {
+        return (old == new).then_some(Conversion::Same);
+    }
+    if int(old) && new == "F64" {
+        return Some(Conversion::Widen);
+    }
+    if matches!(old, "F64" | "Bool" | "String") && old == new {
+        return Some(Conversion::Same);
+    }
+    if let (Some(a), Some(b)) = (inner(old, "AssetRef"), inner(new, "AssetRef")) {
+        return (a == b).then_some(Conversion::Same);
+    }
+    if let (Some(a), Some(b)) = (inner(old, "Option"), inner(new, "Option")) {
+        return conversion(&a, &b);
+    }
+    let is = |k: &str, of: &str| inner(k, of).is_some();
+    if (is(old, "Record") && is(new, "Record")) || (is(old, "Enum") && is(new, "Enum")) {
+        return Some(Conversion::Same);
+    }
+    if let Some(b) = inner(new, "Option") {
+        return conversion(old, &b).map(|_| Conversion::Widen);
+    }
+    None
+}
+
+/// What becomes of a var's saved value when its type or kind changes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Carried {
+    /// Nothing to say: unchanged, widened, or converted by names.
+    Fine,
+    /// The kind is the same and the type is not (`time` to `float`): the saved
+    /// value stays as it is, whatever the new type means by it.
+    Kept,
+    /// No conversion: the engine starts it again.
+    Reset,
+}
+
+fn carried(old: &FieldShape, ty: &str, kind: Option<&str>) -> Carried {
+    let (Some(old_kind), Some(kind)) = (old.kind.as_deref(), kind) else {
+        // Kinds not known on one side: by the types' names, as before kinds were
+        // recorded (`int` to `float`, `T` to `T?`).
+        let widens = old.ty == ty
+            || (old.ty == "int" && ty == "float")
+            || ty.strip_suffix('?').is_some_and(|inner| inner == old.ty);
+        return if widens {
+            Carried::Fine
+        } else {
+            Carried::Reset
+        };
+    };
+    match conversion(old_kind, kind) {
+        None => Carried::Reset,
+        Some(Conversion::Widen) => Carried::Fine,
+        // A plain value read as another type. A record or an enum is carried by
+        // its fields' and cases' names, so another type name changes nothing.
+        Some(Conversion::Same) if old.ty != ty && !old_kind.contains('(') => Carried::Kept,
+        Some(Conversion::Same) => Carried::Fine,
+    }
 }
 
 /// Compare a build with the shape the game runs: one diagnostic per edit that needs
-/// a restart or loses saved values.
+/// a restart or loses saved values. `upgraded` is, for each component by name, the
+/// vars its `upgrade` sets: such a var's value is the upgrade's business.
 pub fn check(
     before: &ReloadShape,
     after: &ReloadShape,
     components: &[ComponentSig],
     names: &dyn Names,
     amount_ranges: &[(String, patina_syntax::TextRange, String)],
+    upgraded: &BTreeMap<String, BTreeSet<String>>,
 ) -> Vec<Diagnostic> {
     let mut out = Vec::new();
     if before.is_empty() {
@@ -138,57 +392,98 @@ pub fn check(
             );
             continue;
         }
-        // Where each var was before: (part, type).
-        let mut was_at: BTreeMap<&str, (&str, &str)> = BTreeMap::new();
-        for (part, fields) in &before.parts {
+        // Where each var was before: its part and itself.
+        let mut was_at: BTreeMap<&str, (&str, &FieldShape)> = BTreeMap::new();
+        for (part, shape) in &before.parts {
             if part != &base && !part.starts_with(&format!("{base}--")) {
                 continue;
             }
-            for (n, t) in fields {
-                was_at.insert(n.as_str(), (part.as_str(), t.as_str()));
+            for f in &shape.fields {
+                was_at.insert(f.name.as_str(), (part.as_str(), f));
             }
         }
         for p in parts(c) {
-            if before.parts.contains_key(&p.local_id) {
+            let Some(old) = before.parts.get(&p.local_id) else {
+                // A part the running code doesn't have: its first member makes it.
+                let Some(&first) = p.vars.first() else {
+                    continue;
+                };
+                let (name, range) = if p.settings {
+                    (c.settings[first].name.clone(), c.settings[first].name_range)
+                } else {
+                    (c.vars[first].name.clone(), c.vars[first].name_range)
+                };
+                let what = if p.settings {
+                    format!("`{name}` is `{}`'s first setting", c.name)
+                } else {
+                    format!("`{name}` is `{}`'s first var for this audience", c.name)
+                };
+                out.push(
+                    restart(
+                        range,
+                        format!(
+                            "{what}, which adds a part (`{}`) to the component",
+                            p.local_id
+                        ),
+                    )
+                    .in_file(file),
+                );
                 continue;
-            }
-            // A part the running code doesn't have: its first member makes it.
-            let Some(&first) = p.vars.first() else {
-                continue;
             };
-            let (name, range) = if p.settings {
-                (c.settings[first].name.clone(), c.settings[first].name_range)
-            } else {
-                (c.vars[first].name.clone(), c.vars[first].name_range)
-            };
-            let what = if p.settings {
-                format!("`{name}` is `{}`'s first setting", c.name)
-            } else {
-                format!("`{name}` is `{}`'s first var for this audience", c.name)
-            };
-            out.push(
-                restart(
-                    range,
-                    format!(
-                        "{what}, which adds a part (`{}`) to the component",
-                        p.local_id
+            // Who the part is sent to: only a settings part's can change, when
+            // predicted code starts or stops reaching the component.
+            let now = after.parts.get(&p.local_id).and_then(|s| s.replicated);
+            if let (Some(was), Some(now)) = (old.replicated, now)
+                && was != now
+            {
+                let what = match (p.settings, now) {
+                    (true, true) => format!(
+                        "`{}`'s settings start being sent to players' machines (predicted code reads them now)",
+                        c.name
                     ),
-                )
-                .in_file(file),
-            );
+                    (true, false) => format!(
+                        "`{}`'s settings stop being sent to players' machines (no predicted code reads them any more)",
+                        c.name
+                    ),
+                    (false, true) => {
+                        format!("`{}` starts being sent to players' machines", p.local_id)
+                    }
+                    (false, false) => {
+                        format!("`{}` stops being sent to players' machines", p.local_id)
+                    }
+                };
+                out.push(
+                    restart(
+                        c.name_range,
+                        format!(
+                            "{what}, and the engine changes who a part is sent to only at a start"
+                        ),
+                    )
+                    .in_file(file),
+                );
+            }
         }
+        let sets = |var: &str| upgraded.get(&c.name).is_some_and(|set| set.contains(var));
         let mut kept: BTreeSet<&str> = BTreeSet::new();
         for p in parts(c).iter().filter(|p| !p.settings) {
-            for &i in &p.vars {
+            let declared = after.parts.get(&p.local_id);
+            for (k, &i) in p.vars.iter().enumerate() {
                 let v = &c.vars[i];
                 let ty = v.ty.name(names);
+                let kind = declared
+                    .and_then(|d| d.fields.get(k))
+                    .and_then(|f| f.kind.as_deref());
                 let from = std::iter::once(v.name.as_str())
                     .chain(v.was.iter().map(String::as_str))
                     .find_map(|n| was_at.get(n).map(|at| (n, *at)));
-                let Some((old_name, (old_part, old_ty))) = from else {
+                let Some((old_name, (old_part, old))) = from else {
                     continue;
                 };
                 kept.insert(old_name);
+                let upgrade_help = format!(
+                    "add `upgrade(old) {{ if let before = old.{old_name} {{ {} = … }} }}`",
+                    v.name
+                );
                 if old_part != p.local_id {
                     out.push(
                         Diagnostic::warning(
@@ -202,24 +497,50 @@ pub fn check(
                         .help("each audience is saved apart (O5): a var that changes who sees it is a new var")
                         .in_file(file),
                     );
-                } else if !widens(old_ty, &ty) && c.upgrade.is_none() {
-                    out.push(
+                    continue;
+                }
+                // What an upgrade sets is the upgrade's to carry.
+                if sets(&v.name) {
+                    continue;
+                }
+                match carried(old, &ty, kind) {
+                    Carried::Fine => {}
+                    Carried::Reset => out.push(
                         Diagnostic::warning(
                             "P0971",
                             v.name_range,
                             format!(
                                 "`{}` was {} and is now {}: every copy starts it again at its starting value",
                                 v.name,
-                                article(old_ty),
+                                article(&old.ty),
                                 article(&ty)
                             ),
                         )
+                        .help(format!("to carry the value over, {upgrade_help}"))
+                        .in_file(file),
+                    ),
+                    Carried::Kept => out.push(
+                        Diagnostic::warning(
+                            "P0971",
+                            v.name_range,
+                            format!(
+                                "`{}` was {} and is now {}: every copy keeps its {}",
+                                v.name,
+                                article(&old.ty),
+                                article(&ty),
+                                match kind {
+                                    Some("String") => "text",
+                                    Some("Bool") => "value",
+                                    _ => "number",
+                                }
+                            ),
+                        )
                         .help(format!(
-                            "to carry the value over, add `upgrade(old) {{ if let before = old.{old_name} {{ {} = … }} }}`",
-                            v.name
+                            "the saved value is read as it is, as {}; to change it, {upgrade_help}",
+                            article(&ty)
                         ))
                         .in_file(file),
-                    );
+                    ),
                 }
             }
         }
@@ -267,7 +588,7 @@ pub fn check(
                 (*part == base || part.starts_with(&format!("{base}--")))
                     && !part.ends_with("--settings")
             })
-            .flat_map(|(_, fields)| fields.iter().map(|(n, _)| format!("`{n}`")))
+            .flat_map(|(_, shape)| shape.fields.iter().map(|f| format!("`{}`", f.name)))
             .collect();
         let with = match vars.is_empty() {
             true => String::new(),
@@ -318,4 +639,91 @@ pub fn check(
 fn article(ty: &str) -> String {
     let vowel = ty.chars().next().is_some_and(|c| "aeiouAEIOU".contains(c));
     format!("{} {ty}", if vowel { "an" } else { "a" })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn kinds_convert_as_the_engine_converts_them() {
+        use Conversion::{Same, Widen};
+        assert_eq!(conversion("I64", "I64"), Some(Same));
+        assert_eq!(conversion("F64", "F64"), Some(Same));
+        assert_eq!(conversion("I64", "F64"), Some(Widen));
+        assert_eq!(conversion("U64", "F64"), Some(Widen));
+        assert_eq!(conversion("F64", "I64"), None);
+        assert_eq!(conversion("I64", "U64"), None);
+        assert_eq!(conversion("I64", "String"), None);
+        assert_eq!(conversion("I64", "Option(I64)"), Some(Widen));
+        assert_eq!(conversion("I64", "Option(F64)"), Some(Widen));
+        assert_eq!(conversion("Option(I64)", "I64"), None);
+        assert_eq!(conversion("Option(I64)", "Option(F64)"), Some(Widen));
+        assert_eq!(conversion("Enum(a|b)", "Enum(b|a|c)"), Some(Same));
+        assert_eq!(conversion("Enum(a|b)", "Option(Enum(a|b))"), Some(Widen));
+        assert_eq!(conversion("Enum(a|b)", "I64"), None);
+        assert_eq!(
+            conversion("Record(x:I64)", "Record(x:I64|y:F64)"),
+            Some(Same)
+        );
+        assert_eq!(conversion("Record(x:I64)", "Enum(x)"), None);
+        assert_eq!(
+            conversion("AssetRef(manifold:item)", "AssetRef(manifold:item)"),
+            Some(Same)
+        );
+        assert_eq!(
+            conversion("AssetRef(manifold:item)", "AssetRef(manifold:tag)"),
+            None
+        );
+    }
+
+    #[test]
+    fn a_shape_reads_back_from_its_text() {
+        let field = |name: &str, ty: &str, kind: Option<&str>| FieldShape {
+            name: name.into(),
+            ty: ty.into(),
+            kind: kind.map(str::to_string),
+        };
+        let mut shape = ReloadShape {
+            uses: Some(vec!["gameplay.presentation".into(), "entity.others".into()]),
+            amounts: Some(vec![]),
+            ..Default::default()
+        };
+        shape.components.insert(
+            "door_log".into(),
+            ("DoorLog".into(), "scripts/my door log.pta".into()),
+        );
+        shape.parts.insert(
+            "door_log".into(),
+            PartShape {
+                fields: vec![],
+                replicated: Some(false),
+            },
+        );
+        shape.parts.insert(
+            "door_log--public".into(),
+            PartShape {
+                fields: vec![
+                    field("openings", "int", Some("I64")),
+                    field("phase", "Phase?", Some("Option(Enum(a|b))")),
+                    field("old", "time", None),
+                ],
+                replicated: Some(true),
+            },
+        );
+        let text = shape.to_text();
+        assert_eq!(
+            text,
+            "patina-reload-shape 1\nuses gameplay.presentation entity.others\namounts \ncomponent door_log DoorLog scripts/my door log.pta\npart door_log server\npart door_log--public replicated\nfield openings int I64\nfield phase Phase? Option(Enum(a|b))\nfield old time ?\n"
+        );
+        assert_eq!(ReloadShape::from_text(&text), Some(shape));
+        // Permissions not known are not "none".
+        let unknown = ReloadShape::default();
+        assert_eq!(ReloadShape::from_text(&unknown.to_text()), Some(unknown));
+        assert_eq!(ReloadShape::from_text("patina-reload-shape 2\n"), None);
+        assert_eq!(
+            ReloadShape::from_text("patina-reload-shape 1\nwhat\n"),
+            None
+        );
+    }
 }

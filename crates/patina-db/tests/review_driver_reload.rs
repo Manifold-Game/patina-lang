@@ -103,3 +103,160 @@ component Bell {
         )]
     );
 }
+
+const KINDS: &str = "enum Mode { a, b }
+
+component Counter {
+    sync var clicks = 0
+    sync var label = 0
+    sync var t = 0s
+    sync var mode = Mode.a
+
+    on use(by: Player) {
+        clicks += 1
+    }
+}
+";
+
+const RESETS: &str =
+    "`label` was an int and is now a string: every copy starts it again at its starting value";
+
+#[test]
+fn r9_an_upgrade_carries_only_the_vars_it_sets() {
+    let Some(backend) = backend() else { return };
+    // Control: no upgrade.
+    let mut s = Session::new(&backend, "patina-counter", Assets::default());
+    assert_eq!(saved(&mut s, &inline(KINDS)), []);
+    let text = KINDS.replace("sync var label = 0", "sync var label = \"\"");
+    assert_eq!(saved(&mut s, &inline(&text)), [("P0971", 5, RESETS.into())]);
+
+    // An upgrade that sets another var says nothing about `label`.
+    let mut s = Session::new(&backend, "patina-counter", Assets::default());
+    assert_eq!(saved(&mut s, &inline(KINDS)), []);
+    let upgrading = KINDS.replace(
+        "    sync var mode = Mode.a\n",
+        "    sync var mode = Mode.a\n    sync var extra = 0\n\n    upgrade(old) {\n        if let c = old.clicks { clicks = c }\n    }\n",
+    );
+    assert_eq!(saved(&mut s, &inline(&upgrading)), []);
+    let text = upgrading.replace("sync var label = 0", "sync var label = \"\"");
+    assert_eq!(saved(&mut s, &inline(&text)), [("P0971", 5, RESETS.into())]);
+
+    // An upgrade that sets `label` carries it.
+    let mut s = Session::new(&backend, "patina-counter", Assets::default());
+    assert_eq!(saved(&mut s, &inline(KINDS)), []);
+    let carrying = KINDS
+        .replace("sync var label = 0", "sync var label = \"\"")
+        .replace(
+            "    sync var mode = Mode.a\n",
+            "    sync var mode = Mode.a\n\n    upgrade(old) {\n        if let n = old.label { label = \"{n}\" }\n    }\n",
+        );
+    assert_eq!(saved(&mut s, &inline(&carrying)), []);
+}
+
+#[test]
+fn r9_what_becomes_of_a_value_is_decided_on_declared_kinds() {
+    let Some(backend) = backend() else { return };
+    let mut s = Session::new(&backend, "patina-counter", Assets::default());
+    assert_eq!(saved(&mut s, &inline(KINDS)), []);
+    // A time and a float are both a number to the engine: it keeps the value.
+    let floated = KINDS.replace("sync var t = 0s", "sync var t = 0.0");
+    assert_eq!(
+        saved(&mut s, &inline(&floated)),
+        [(
+            "P0971",
+            6,
+            "`t` was a time and is now a float: every copy keeps its number".into()
+        )]
+    );
+    // An enum that may now be missing is still that enum.
+    let optional = floated.replace("sync var mode = Mode.a", "sync var mode: Mode? = none");
+    assert_eq!(saved(&mut s, &inline(&optional)), []);
+    // An int widens to a float.
+    let wider = optional
+        .replace("sync var clicks = 0", "sync var clicks = 0.0")
+        .replace("clicks += 1", "clicks += 1.0");
+    assert_eq!(saved(&mut s, &inline(&wider)), []);
+    // A float does not go back to an int, nor an optional to a plain value.
+    let narrower = wider
+        .replace("sync var clicks = 0.0", "sync var clicks = 0")
+        .replace("clicks += 1.0", "clicks += 1")
+        .replace("sync var mode: Mode? = none", "sync var mode = Mode.a");
+    assert_eq!(
+        saved(&mut s, &inline(&narrower)),
+        [
+            (
+                "P0971",
+                4,
+                "`clicks` was a float and is now an int: every copy starts it again at its starting value".into()
+            ),
+            (
+                "P0971",
+                7,
+                "`mode` was a Mode? and is now a Mode: every copy starts it again at its starting value".into()
+            )
+        ]
+    );
+}
+
+#[test]
+fn r9_a_part_that_starts_or_stops_being_sent_to_players_needs_a_restart() {
+    let Some(backend) = backend() else { return };
+    let mut s = Session::new(
+        &backend,
+        "patina-frost",
+        assets(&["patina-frost", "base-standins"]),
+    );
+    let frost = scripts("patina-frost");
+    assert_eq!(saved(&mut s, &frost), []);
+    // The predicted handler no longer uses Cooldown: its settings stay on the server.
+    let mut apart = frost.clone();
+    let staff = apart["scripts/frost_staff.pta"]
+        .replace(
+            "    needs cooldown: Cooldown              // per: player\n",
+            "",
+        )
+        .replace("        if !cooldown.ready_for(holder) { return }\n", "")
+        .replace("        cooldown.start_for(holder)\n", "");
+    assert_ne!(staff, apart["scripts/frost_staff.pta"]);
+    apart.insert("scripts/frost_staff.pta".into(), staff);
+    let w = saved(&mut s, &apart);
+    assert_eq!(
+        w.iter()
+            .map(|(c, _, m)| (*c, m.as_str()))
+            .collect::<Vec<_>>(),
+        [(
+            "P0970",
+            "this edit needs a restart: `Cooldown`'s settings stop being sent to players' machines (no predicted code reads them any more), and the engine changes who a part is sent to only at a start"
+        )]
+    );
+    let w = saved(&mut s, &frost);
+    assert_eq!(
+        w.iter()
+            .map(|(c, _, m)| (*c, m.as_str()))
+            .collect::<Vec<_>>(),
+        [(
+            "P0970",
+            "this edit needs a restart: `Cooldown`'s settings start being sent to players' machines (predicted code reads them now), and the engine changes who a part is sent to only at a start"
+        )]
+    );
+}
+
+#[test]
+fn r8_a_built_component_carries_its_shape_and_is_still_a_component() {
+    let Some(backend) = backend() else { return };
+    let mut s = Session::new(
+        &backend,
+        "patina-frost",
+        assets(&["patina-frost", "base-standins"]),
+    );
+    let b = s.save(&scripts("patina-frost"));
+    let linked = b.linked.expect("it links");
+    let shape = patina_db::ReloadShape::from_component(&linked.component).expect("the section");
+    assert_eq!(Some(&shape), s.db.running());
+    assert_eq!(shape.parts["cooldown--settings"].replicated, Some(true));
+    assert_eq!(shape.parts["frost_staff"].replicated, Some(false));
+    assert!(shape.components.contains_key("frost_staff"));
+    wasmparser::Validator::new_with_features(wasmparser::WasmFeatures::all())
+        .validate_all(&linked.component)
+        .expect("a component with the section validates");
+}
