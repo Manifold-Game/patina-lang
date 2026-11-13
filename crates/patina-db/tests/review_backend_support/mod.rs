@@ -361,3 +361,93 @@ pub fn default_of(decls: &Value, local: &str) -> Vec<u8> {
     }
     panic!("no part `{local}` declared");
 }
+
+// ---- a fresh entity, and the engine's word on each host function ---------------
+
+/// Give `entity` every part the mod declares, at its declared default: a fresh
+/// entity of an archetype that lists them all. On the player's machine
+/// (`replicated_only`) only the parts that reach it.
+pub fn fresh(host: &mut Scripted, decls: &Value, entity: u64, replicated_only: bool) {
+    for manifest in items(at(decls, "server")) {
+        for c in items(at(manifest, "components")) {
+            let server_only =
+                matches!(at(c, "replication"), Value::Variant(n, _) if n == "ServerOnly");
+            if replicated_only && server_only {
+                continue;
+            }
+            let local = text(at(c, "local_id"));
+            host.parts
+                .insert((entity, part(local)), default_of(decls, local));
+        }
+    }
+}
+
+/// What a predicted handler may do with each host function outside `server { }`,
+/// as the engine says: `host.json` where it describes the function, else the
+/// function's interface in `ATTRIBUTES.toml` (which `host.json` is generated
+/// from). Read from the engine checkout, never from a list here.
+pub struct Classes {
+    host: HostBundle,
+    /// Interface to (its class, its per-function classes).
+    attributes: std::collections::BTreeMap<String, (String, Vec<(String, String)>)>,
+}
+
+fn unquote(s: &str) -> String {
+    s.trim().trim_matches('"').to_string()
+}
+
+impl Classes {
+    pub fn read(engine: &std::path::Path) -> Classes {
+        let wit = engine.join("crates/manifold-wasm-abi/wit");
+        let text = std::fs::read_to_string(wit.join("ATTRIBUTES.toml")).expect("ATTRIBUTES.toml");
+        let mut attributes = std::collections::BTreeMap::new();
+        let mut iface = String::new();
+        for line in text.lines() {
+            let line = line.trim();
+            if let Some(name) = line.strip_prefix("[\"").and_then(|r| r.strip_suffix("\"]")) {
+                iface = name.to_string();
+                attributes.insert(iface.clone(), (String::new(), Vec::new()));
+            } else if let Some(v) = line.strip_prefix("predicted = ") {
+                if let Some(e) = attributes.get_mut(&iface) {
+                    e.0 = unquote(v);
+                }
+            } else if let Some(v) = line.strip_prefix("predicteds = ") {
+                let inner = v.trim().trim_start_matches('{').trim_end_matches('}');
+                for pair in inner.split(',') {
+                    if let (Some((k, c)), Some(e)) =
+                        (pair.split_once('='), attributes.get_mut(&iface))
+                    {
+                        e.1.push((unquote(k), unquote(c)));
+                    }
+                }
+            }
+        }
+        Classes {
+            host: HostBundle::read_manifold_checkout(engine).expect("the host bundle"),
+            attributes,
+        }
+    }
+
+    /// The class of import `name` (`manifold:entity/entity#ref-of`): `route`,
+    /// `read`, `server`, or `absent` when the engine says nothing of it.
+    pub fn of(&self, name: &str) -> String {
+        if let Some(c) = self.host.description.predicted_of(name) {
+            return c.to_string();
+        }
+        let (iface, func) = name.split_once('#').unwrap_or((name, ""));
+        match self.attributes.get(iface) {
+            Some((class, each)) => each
+                .iter()
+                .find(|(f, _)| f == func)
+                .map(|(_, c)| c.clone())
+                .unwrap_or_else(|| {
+                    if class.is_empty() {
+                        "absent".into()
+                    } else {
+                        class.clone()
+                    }
+                }),
+            None => "absent".into(),
+        }
+    }
+}

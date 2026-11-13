@@ -545,3 +545,159 @@ fn p6_server_only_reads_are_refused_in_predicted_code_outside_a_block() {
         assert!(errors.is_empty(), "`{line}` inside a block: {errors:?}");
     }
 }
+
+/// Every predicted entry of a linked module: its qualified name and what triggers
+/// it.
+fn entries(linked: &patina_manifold::Linked) -> Vec<(String, Trigger)> {
+    linked
+        .pir
+        .functions
+        .iter()
+        .filter(|f| f.params.len() == 3)
+        .filter_map(|f| f.name.strip_prefix("patina.predicted."))
+        .map(|q| {
+            let trigger = if q.contains(".release@") {
+                Trigger::Release { held: 60 }
+            } else if q.contains("motion.ended") {
+                Trigger::MotionEnded { reason: 1 }
+            } else {
+                Trigger::Press
+            };
+            (q.to_string(), trigger)
+        })
+        .collect()
+}
+
+/// The rule the frost failure broke, for the whole backend: on no path that runs
+/// in a predicted entry outside `server { }` does the generated code call a host
+/// function the engine refuses there (class `server`, or none). Every predicted
+/// handler of the grapple, the frost staff and this file's cases is run on both
+/// machines, and each import made outside a block is looked up in the engine's own
+/// description.
+#[test]
+fn predicted_code_outside_a_block_calls_only_what_both_machines_answer() {
+    let Some(backend) = backend() else { return };
+    let classes = Classes::read(&engine().unwrap());
+    let grapple = [
+        (
+            "grapple.pta",
+            read("examples/scripts/08-grapple/grapple.pta"),
+        ),
+        (
+            "pull.pta",
+            read("tests/mods/patina-grapple/scripts/pull.pta"),
+        ),
+        (
+            "cooldown.pta",
+            read("tests/mods/patina-grapple/scripts/cooldown.pta"),
+        ),
+    ];
+    let staff = [
+        ("frost_staff.pta", staff()),
+        ("cooldown.pta", cooldown()),
+        ("effects.pta", effects()),
+    ];
+    let others = [(
+        "others.pta",
+        format!(
+            "{F01}
+component F02 {{
+    sync var casts = 0
+    sync var heard = 0
+    let chime = @base:frost_cast
+    event fired
+    fn tick() {{ wait 1s }}
+    on fired {{ heard += 1 }}
+    predicted on press(@game:grapple) {{
+        casts += 1
+        server {{
+            emit fired
+            start tick()
+            entity.play_sound(chime)
+        }}
+    }}
+    predicted on release(@game:grapple, held: time) {{
+        if held > 1s {{ casts += 10 }}
+        server {{ if world.players.count > 0 {{ entity.despawn() }} }}
+    }}
+}}
+"
+        ),
+    )];
+    let mods: [&[(&str, String)]; 3] = [&grapple, &staff, &others];
+    let mut seen = std::collections::BTreeMap::new();
+    let mut ran = 0;
+    for files in mods {
+        let files: Vec<(&str, &str)> = files.iter().map(|(a, b)| (*a, b.as_str())).collect();
+        let linked = linked(build(&backend, &files));
+        let decls = declared(&backend, &linked);
+        for (entry, trigger) in entries(&linked) {
+            for server in [false, true] {
+                let mut h = Scripted::new();
+                h.server = server;
+                fresh(&mut h, &decls, PRESSER, !server);
+                ref_of(&mut h);
+                trace_hits(&mut h);
+                h.on("manifold:entity/predicted#cooldown-ready-of", |_, _| {
+                    Ok(vec![Val::I32(1)])
+                });
+                h.on("manifold:entity/predicted#start-cooldown-of", |_, _| {
+                    Ok(vec![])
+                });
+                h.on("manifold:render/local-cues#play-sound", |_, _| {
+                    Ok(vec![Val::I64(0)])
+                });
+                for import in [
+                    "manifold:audio/sound-events#emit",
+                    "manifold:entity/motion#start",
+                    "manifold:entity/motion#start-until-released",
+                    "manifold:entity/messages#raise",
+                    "manifold:entity/entity#check-ops",
+                    "manifold:entity/entity#submit",
+                    "manifold:entity/entity#players-in",
+                    "manifold:entity/entity#asset-key",
+                ] {
+                    h.on(import, ok);
+                }
+                h.on("manifold:entity/motion#stop", |_, _| Ok(vec![]));
+                h.on("manifold:entity/brain#make-noise", |_, _| Ok(vec![]));
+                h.on("manifold:core/tasks#start", |cx, args| {
+                    let rp = args[2].i32() as u32;
+                    cx.u8(rp, 0);
+                    cx.u64(rp + 8, 31);
+                    Ok(vec![])
+                });
+                let mut run = Run::new(&linked, h);
+                run.predicted(&entry, PRESSER, trigger)
+                    .unwrap_or_else(|e| panic!("{entry} (server {server}): {e:?}"));
+                ran += 1;
+                for a in &run.host().log {
+                    let class = classes.of(&a.name);
+                    let outside = a.depth == 0;
+                    seen.entry((a.name.clone(), class.clone()))
+                        .or_insert([false, false])[usize::from(!outside)] = true;
+                    assert!(
+                        !outside || class == "route" || class == "read",
+                        "{entry} (server {server}) calls `{}` outside server {{ }}, which the engine classes `{class}` there",
+                        a.name
+                    );
+                }
+            }
+        }
+    }
+    assert!(ran >= 12, "every entry ran on both machines: {ran}");
+    // The table, for the report (`--nocapture`).
+    for ((name, class), [outside, inside]) in &seen {
+        eprintln!(
+            "{class:7} {}{} {name}",
+            if *outside { "outside " } else { "        " },
+            if *inside { "inside" } else { "      " },
+        );
+    }
+    // What is asked for only inside a block really is the server's.
+    let key = (
+        "manifold:entity/entity#ref-of".to_string(),
+        "server".to_string(),
+    );
+    assert_eq!(seen.get(&key), Some(&[false, true]));
+}
