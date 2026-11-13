@@ -55,6 +55,43 @@ pub struct WaitSite {
     pub line: u32,
 }
 
+/// The mod's and the host's names, by the numbers types carry: what lowering needs
+/// to spell a type out (a wait's layout, [`crate::suspend`]) and to give an enum
+/// case's name. Hashable, so a cache of lowered bodies can key on it.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+pub struct Names {
+    /// Each enum's name and its cases' names, by enum id.
+    pub enums: Vec<(String, Vec<String>)>,
+    /// The host's types, by id.
+    pub host_types: Vec<String>,
+    /// The mod's components (and other holders of functions), by index.
+    pub components: Vec<String>,
+    /// The mod's amount types, by index.
+    pub amounts: Vec<String>,
+    /// Traits, by index.
+    pub traits: Vec<String>,
+}
+
+impl Names {
+    pub fn of(
+        prelude: &patina_sema::HostPrelude,
+        components: &[patina_sema::ComponentSig],
+        amounts: &[String],
+    ) -> Names {
+        Names {
+            enums: prelude
+                .enums
+                .iter()
+                .map(|e| (e.name.clone(), e.cases.clone()))
+                .collect(),
+            host_types: prelude.types.iter().map(|t| t.name.clone()).collect(),
+            components: components.iter().map(|c| c.name.clone()).collect(),
+            amounts: amounts.to_vec(),
+            traits: prelude.traits.iter().map(|t| t.name.clone()).collect(),
+        }
+    }
+}
+
 /// The machine values a language type is flattened into.
 pub fn flat(ty: Ty) -> Vec<ValTy> {
     match ty {
@@ -199,7 +236,7 @@ pub fn lower_handler(
     index: &LineIndex,
     file: u32,
 ) -> Lowered {
-    lower_body(body, layout, index, file, false, &[])
+    lower_body(body, layout, index, file, false, &Names::default())
 }
 
 /// Lower a body; `resumable` for a function that waits (module docs of
@@ -219,7 +256,7 @@ pub fn lower_body(
     index: &LineIndex,
     file: u32,
     resumable: bool,
-    enum_names: &[Vec<String>],
+    names: &Names,
 ) -> Lowered {
     let mut params: Vec<ValTy> = HANDLER_PREFIX.to_vec();
     for p in &body.params {
@@ -278,7 +315,7 @@ pub fn lower_body(
         for_slots: BTreeMap::new(),
         defer_blocks: Vec::new(),
         plain: 0,
-        enum_names,
+        names,
         server_depth: 0,
     };
     lw.emit(Inst::Set(
@@ -379,8 +416,9 @@ struct Lw<'a> {
     defer_blocks: Vec<Vec<(u32, Vec<Stmt>)>>,
     /// Inside a statement with no wait site: no guards are needed.
     plain: u32,
-    /// Every enum's case names, by enum id (for `.name`).
-    enum_names: &'a [Vec<String>],
+    /// The mod's names: an enum's cases (for `.name`), and how a layout spells a
+    /// type.
+    names: &'a Names,
     /// How many `server { }` blocks the code being lowered is in: a `return` ends
     /// each first.
     server_depth: u32,
@@ -1700,9 +1738,10 @@ impl Lw<'_> {
                     return vec![Operand::I32(0), Operand::I32(0)];
                 };
                 let names = self
-                    .enum_names
+                    .names
+                    .enums
                     .get(en as usize)
-                    .cloned()
+                    .map(|(_, cases)| cases.clone())
                     .unwrap_or_default();
                 let (ptr, len) = (self.temp(ValTy::I32), self.temp(ValTy::I32));
                 self.emit(Inst::Set(ptr, Expr::Op(Operand::I32(0))));

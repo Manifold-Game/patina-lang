@@ -693,7 +693,8 @@ impl Db {
             })
             .collect();
         let mut lowered = Vec::new();
-        let enum_names: Vec<Vec<String>> = prelude.enums.iter().map(|e| e.cases.clone()).collect();
+        // The names lowering spells types with: part of what a lowered body is.
+        let names = patina_ir::lower::Names::of(&prelude, &components, &amounts);
         for (ci, which, body, file) in &bodies {
             let file_ix = parsed.iter().position(|(p, ..)| p == file).unwrap_or(0) as u32;
             let (_, text, _) = &parsed[file_ix as usize];
@@ -701,15 +702,7 @@ impl Db {
             let at = index.line_col(body.range.start);
             let layout = frame::layout(&components[*ci]);
             let resumable = matches!(which, BodyRef::Fn(fi) if components[*ci].fns[*fi].waits);
-            let key = hash(&(
-                body,
-                at.line,
-                at.col,
-                file_ix,
-                &layout,
-                resumable,
-                &enum_names,
-            ));
+            let key = hash(&(body, at.line, at.col, file_ix, &layout, resumable, &names));
             let l = match self.lowers.get(&key) {
                 Some(l) => {
                     stats.lowers_reused += 1;
@@ -718,12 +711,7 @@ impl Db {
                 None => {
                     stats.lowered += 1;
                     let l = Arc::new(lower_body(
-                        body,
-                        &layout,
-                        &index,
-                        file_ix,
-                        resumable,
-                        &enum_names,
+                        body, &layout, &index, file_ix, resumable, &names,
                     ));
                     self.lowers.insert(key, Arc::clone(&l));
                     l

@@ -280,7 +280,7 @@ pub fn check_with(src: &str, assets: &Assets) -> Checked {
     }
 
     let index = LineIndex::new(src);
-    let names = names(&components, &prelude, &amounts);
+    let names = patina_ir::lower::Names::of(&prelude, &components, &amounts);
     let layouts: Vec<FrameLayout> = components.iter().map(frame::layout).collect();
     let mut module = Module::new();
     module.functions.extend(
@@ -311,13 +311,4 @@ pub fn check_with(src: &str, assets: &Assets) -> Checked {
             src: src.to_string(),
         }),
     }
-}
-
-/// What lowering is told of the mod's names (`Db::build` makes the same).
-fn names(
-    _components: &[ComponentSig],
-    prelude: &HostPrelude,
-    _amounts: &[String],
-) -> Vec<Vec<String>> {
-    prelude.enums.iter().map(|e| e.cases.clone()).collect()
 }
