@@ -209,6 +209,26 @@ fn line_table(line: u32, line_start: u32, stretch: &str) -> LineIndex {
     LineIndex::new(&text)
 }
 
+/// Two places a paused call of `qualified` can be resumed at that got one id: its
+/// wait sites, its start among them. The engine keeps a paused call by its function
+/// and site ids, so a call paused at one would be resumed at the other. Ids are
+/// hashes of what each wait says, 32 bits wide: a clash is unlikely, and when it
+/// happens it must not link. Returns each clash as a sentence.
+pub fn site_clashes(qualified: &str, sites: &[patina_ir::lower::WaitSite]) -> Vec<String> {
+    let mut out = Vec::new();
+    for (i, a) in sites.iter().enumerate() {
+        for b in &sites[i + 1..] {
+            if a.site == b.site && (a.name.as_str(), a.line) != (b.name.as_str(), b.line) {
+                out.push(format!(
+                    "`{}` on line {} and `{}` on line {} of `{qualified}` got one id",
+                    a.name, a.line, b.name, b.line
+                ));
+            }
+        }
+    }
+    out
+}
+
 /// A lowered body as text: what two lowerings of one body must agree on.
 fn lowered_text(l: &Lowered) -> String {
     format!(
@@ -891,6 +911,18 @@ impl Db {
                     l
                 }
             };
+            // A paused call is found again by its site's id [M4].
+            for clash in site_clashes(&body.qualified, &l.sites_wait) {
+                diagnostics.push(
+                    Diagnostic::error(
+                        "P0817",
+                        body.header,
+                        format!("{clash}, so a paused call could not tell them apart"),
+                    )
+                    .help("word one of the two waits differently (ids are made from what a wait says; two that clash is a rare accident)")
+                    .in_file(file),
+                );
+            }
             lowered.push((*ci, *which, l));
         }
         if diagnostics.iter().any(Diagnostic::is_error) {
@@ -1043,6 +1075,39 @@ mod tests {
         // The first line of a file has no filler lines before it.
         let first = line_table(1, 0, "on use");
         assert_eq!(first.line_col(3), LineIndex::new("on use").line_col(3));
+    }
+
+    #[test]
+    fn wait_sites_that_got_one_id_are_found() {
+        use patina_ir::lower::WaitSite;
+        let site = |site: u32, name: &str, line: u32| WaitSite {
+            function: 7,
+            site,
+            layout: 0,
+            name: name.to_string(),
+            line,
+        };
+        let q = "Round.run";
+        let fine = [site(1, "wait 1s", 4), site(2, "wait 2s", 5)];
+        assert_eq!(site_clashes(q, &fine), Vec::<String>::new());
+        // The same site listed twice is one site.
+        let twice = [site(1, "wait 1s", 4), site(1, "wait 1s", 4)];
+        assert_eq!(site_clashes(q, &twice), Vec::<String>::new());
+        let clash = [
+            site(1, "wait 1s", 4),
+            site(2, "wait 2s", 5),
+            site(1, "wait until done", 9),
+        ];
+        assert_eq!(
+            site_clashes(q, &clash),
+            ["`wait 1s` on line 4 and `wait until done` on line 9 of `Round.run` got one id"]
+        );
+        // The function's start is a site like any other.
+        let start = patina_ir::suspend::start_site_id(q);
+        assert_eq!(
+            site_clashes(q, &[site(start, "start", 3), site(start, "wait 1s", 4)]),
+            ["`start` on line 3 and `wait 1s` on line 4 of `Round.run` got one id"]
+        );
     }
 
     #[test]
