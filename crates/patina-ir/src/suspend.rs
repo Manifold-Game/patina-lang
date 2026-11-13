@@ -22,7 +22,7 @@
 use std::collections::BTreeMap;
 
 use patina_host::{FNV_OFFSET, fnv1a};
-use patina_sema::thir::{Expr, ExprKind, InterpPart, LocalId, Stmt, Trigger, WaitKind};
+use patina_sema::thir::{Expr, ExprKind, LocalId, Stmt, Trigger, WaitKind};
 use patina_sema::{Ty, TypedBody};
 use patina_syntax::TextRange;
 
@@ -268,63 +268,22 @@ pub fn misplaced_site(stmts: &[Stmt]) -> Option<TextRange> {
     None
 }
 
-/// Each direct child expression of `e`, in evaluation order (blocks left out).
+/// Each direct child expression of `e` that is worked out as part of `e` itself, in
+/// order: its operands, arguments and the like. What stands in a block of `e` (a
+/// `match` arm, a branch of a value `if`, a `wait first` arm, the way out of a
+/// `??`) and a wait's own time or condition are left to the caller, which knows
+/// what a block means to it.
+///
+/// Every other kind goes through the typed tree's one exhaustive list
+/// (`thir::children`), so a new kind of expression cannot be missed here: it does
+/// not compile until that list says what it holds.
 fn each_child<'e>(e: &'e Expr, f: &mut dyn FnMut(&'e Expr)) {
     match &e.kind {
-        ExprKind::Binary(_, a, b) => {
-            f(a);
-            f(b);
-        }
-        ExprKind::Unary(_, a)
-        | ExprKind::BodyOf(a)
-        | ExprKind::EnumName(a)
-        | ExprKind::Try(a)
-        | ExprKind::ToInt(_, a)
-        | ExprKind::Some(a) => f(a),
-        ExprKind::OptOr { value, default } => {
-            f(value);
-            f(default);
-        }
-        ExprKind::OptExit { value, .. } => f(value),
-        ExprKind::HostCall { receiver, args, .. } => {
-            f(receiver);
-            args.iter().for_each(&mut *f);
-        }
-        ExprKind::Call { args, .. }
-        | ExprKind::Start { args, .. }
-        | ExprKind::AmountVar { args, .. } => args.iter().for_each(&mut *f),
-        ExprKind::RemoteCall { entity, args, .. }
-        | ExprKind::AmountHeld {
-            target: entity,
-            args,
-            ..
-        } => {
-            f(entity);
-            args.iter().for_each(&mut *f);
-        }
-        ExprKind::Mint { count, reason, .. } => {
-            f(count);
-            f(reason);
-        }
-        ExprKind::OrElse { value, default } => {
-            f(value);
-            f(default);
-        }
-        ExprKind::OrExit { value, .. } => f(value),
         ExprKind::Match { scrutinee, .. } => f(scrutinee),
         ExprKind::If { cond, .. } => f(cond),
-        ExprKind::OptChain { value, then, .. } => {
-            f(value);
-            f(then);
-        }
-        ExprKind::Interp(parts) => {
-            for p in parts {
-                if let InterpPart::Value(x) = p {
-                    f(x);
-                }
-            }
-        }
-        _ => {}
+        ExprKind::OrExit { value, .. } | ExprKind::OptExit { value, .. } => f(value),
+        ExprKind::Wait(_) => {}
+        _ => patina_sema::thir::children(e, f, &mut |_| {}),
     }
 }
 

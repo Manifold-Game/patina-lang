@@ -174,3 +174,38 @@ component Drill {
         assert_eq!(w.int("Drill", "stage"), stage, "presses = {presses}");
     }
 }
+
+/// A local read after a wait only through a field, a length or a struct literal
+/// is kept across it [W1].
+#[test]
+fn a_local_read_only_inside_a_newer_kind_of_expression_is_kept() {
+    let c = compile(
+        "struct Pair {
+    a: int
+    b: int
+}
+component Tester {
+    sync var stage = 0
+    sync var far = 0m
+    sync var kept = 0
+    fn go(v: Vec3) {
+        let p = Pair(a: 4, b: 5)
+        let x = 6
+        wait 1s
+        stage = p.a + p.b
+        far = v.length
+        let q = Pair(a: x, b: 1)
+        kept = q.a + q.b
+    }
+
+}
+",
+    );
+    use patina_interp::Val::F64;
+    let mut w = World::new(&c);
+    w.start("Tester.go", &[F64(3.0), F64(4.0), F64(0.0)]).unwrap();
+    w.run(100).unwrap();
+    assert_eq!(w.int("Tester", "stage"), 9);
+    assert_eq!(w.var("Tester", "far"), vec![F64(5.0)]);
+    assert_eq!(w.int("Tester", "kept"), 7);
+}
