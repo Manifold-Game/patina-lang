@@ -59,7 +59,10 @@ fn a_predicted_entry_asks_no_asset_key_outside_a_server_block() {
         run.predicted("FrostStaff.press@game:cast", PRESSER, Trigger::Press)
             .unwrap_or_else(|e| panic!("server {server}: {e:?}"));
         let asked = run.host().asked("manifold:entity/entity#asset-key").len();
-        assert_eq!(asked, 0, "server {server}: asset-key was asked {asked} times");
+        assert_eq!(
+            asked, 0,
+            "server {server}: asset-key was asked {asked} times"
+        );
         // The handler ran to its trace.
         assert_eq!(run.host().asked("manifold:entity/entity#trace").len(), 1);
     }
@@ -89,8 +92,10 @@ fn a_server_handler_still_asks_an_asset_settings_key() {
     h.parts.insert((4, part("chime")), vec![]);
     h.parts
         .insert((4, part("chime--public")), Bytes::default().int(0).done());
-    h.parts
-        .insert((4, part("chime--settings")), Bytes::default().uint(9).done());
+    h.parts.insert(
+        (4, part("chime--settings")),
+        Bytes::default().uint(9).done(),
+    );
     h.on("manifold:entity/entity#asset-key", |cx, args| {
         assert_eq!(args[2], Val::I32(9), "the setting's dense id");
         let rp = args[3].i32() as u32;
@@ -107,7 +112,10 @@ fn a_server_handler_still_asks_an_asset_settings_key() {
     });
     let mut run = Run::new(&linked, h);
     run.dispatch("Chime", "use", (4, 40), (5, 50)).unwrap();
-    assert_eq!(run.host().asked("manifold:entity/entity#asset-key").len(), 1);
+    assert_eq!(
+        run.host().asked("manifold:entity/entity#asset-key").len(),
+        1
+    );
     assert_eq!(*played.borrow(), "base:tuned_chime");
 }
 
@@ -150,7 +158,11 @@ fn p10_a_predicted_handler_declares_the_domains_a_system_has() {
     assert_eq!(handlers.len(), 1);
     let function = uint(at(&handlers[0], "function"));
     let domains = items(at(&decls, "script.function_domains"));
-    assert_eq!(domains.len(), 1, "one entry a predicted handler: {domains:?}");
+    assert_eq!(
+        domains.len(),
+        1,
+        "one entry a predicted handler: {domains:?}"
+    );
     assert_eq!(uint(at(&domains[0], "function")), function);
     let system = &items(at(&items(at(&decls, "server"))[0], "systems"))[0];
     assert_eq!(
@@ -227,8 +239,14 @@ fn p2_a_server_block_emits_and_starts_on_the_pressers_body() {
         .unwrap();
     let raised = run.host().asked("manifold:entity/messages#raise");
     assert_eq!(raised.len(), 1);
-    assert_eq!(raised[0].args[0], Val::I64(LASTING as i64), "the event's entity");
-    let started = run.host().asked("manifold:core/tasks#start")[0].args.clone();
+    assert_eq!(
+        raised[0].args[0],
+        Val::I64(LASTING as i64),
+        "the event's entity"
+    );
+    let started = run.host().asked("manifold:core/tasks#start")[0]
+        .args
+        .clone();
     let spawn = run
         .m
         .mem
@@ -248,7 +266,11 @@ fn p2_a_server_block_emits_and_starts_on_the_pressers_body() {
     run.predicted("F02.press@game:cast", PRESSER, Trigger::Press)
         .unwrap();
     assert!(run.host().asked("manifold:entity/entity#ref-of").is_empty());
-    assert!(run.host().asked("manifold:entity/messages#raise").is_empty());
+    assert!(
+        run.host()
+            .asked("manifold:entity/messages#raise")
+            .is_empty()
+    );
 }
 
 const F01: &str = "component F01 {
@@ -273,8 +295,10 @@ fn p1_the_pressers_run_writes_only_what_it_changed() {
     // The player's machine: the synced part only.
     let mut h = Scripted::new();
     h.server = false;
-    h.parts
-        .insert((PRESSER, part("f01--public")), Bytes::default().int(4).done());
+    h.parts.insert(
+        (PRESSER, part("f01--public")),
+        Bytes::default().int(4).done(),
+    );
     let mut run = Run::new(&linked, h);
     run.predicted("F01.press@game:cast", PRESSER, Trigger::Press)
         .unwrap();
@@ -287,8 +311,10 @@ fn p1_the_pressers_run_writes_only_what_it_changed() {
     let mut h = Scripted::new();
     h.parts
         .insert((PRESSER, part("f01")), Bytes::default().int(10).done());
-    h.parts
-        .insert((PRESSER, part("f01--public")), Bytes::default().int(4).done());
+    h.parts.insert(
+        (PRESSER, part("f01--public")),
+        Bytes::default().int(4).done(),
+    );
     ref_of(&mut h);
     let mut run = Run::new(&linked, h);
     run.predicted("F01.press@game:cast", PRESSER, Trigger::Press)
@@ -320,7 +346,8 @@ fn p1_a_run_that_changes_nothing_writes_nothing() {
         )],
     ));
     let mut h = Scripted::new();
-    h.parts.insert((4, part("idle")), Bytes::default().int(0).done());
+    h.parts
+        .insert((4, part("idle")), Bytes::default().int(0).done());
     h.parts
         .insert((4, part("idle--public")), Bytes::default().int(0).done());
     let mut run = Run::new(&linked, h);
@@ -368,12 +395,18 @@ component F04 {
     // And the player's machine writes exactly those two.
     let mut h = Scripted::new();
     h.server = false;
-    h.parts
-        .insert((PRESSER, part("f04--public")), Bytes::default().int(0).done());
-    h.parts
-        .insert((PRESSER, part("ammo--public")), Bytes::default().int(6).done());
-    h.parts
-        .insert((PRESSER, part("ammo--settings")), Bytes::default().int(6).done());
+    h.parts.insert(
+        (PRESSER, part("f04--public")),
+        Bytes::default().int(0).done(),
+    );
+    h.parts.insert(
+        (PRESSER, part("ammo--public")),
+        Bytes::default().int(6).done(),
+    );
+    h.parts.insert(
+        (PRESSER, part("ammo--settings")),
+        Bytes::default().int(6).done(),
+    );
     let mut run = Run::new(&linked, h);
     run.predicted("F04.press@game:cast", PRESSER, Trigger::Press)
         .unwrap();
@@ -433,8 +466,10 @@ fn p9_a_cue_inside_a_server_block_is_a_sound_event() {
         let mut h = Scripted::new();
         h.server = server;
         h.parts.insert((PRESSER, part("caster")), vec![]);
-        h.parts
-            .insert((PRESSER, part("caster--public")), Bytes::default().int(0).done());
+        h.parts.insert(
+            (PRESSER, part("caster--public")),
+            Bytes::default().int(0).done(),
+        );
         trace_hits(&mut h);
         ref_of(&mut h);
         h.on("manifold:render/local-cues#play-sound", |_, _| {
@@ -490,13 +525,17 @@ fn p11_a_cooldowns_ticks_stay_in_range() {
     ));
     let mut h = Scripted::new();
     h.server = false;
-    h.parts
-        .insert((PRESSER, part("quick--public")), Bytes::default().int(0).done());
+    h.parts.insert(
+        (PRESSER, part("quick--public")),
+        Bytes::default().int(0).done(),
+    );
     h.parts.insert(
         (PRESSER, part("quick--settings")),
         Bytes::default().float(1.0).float(3.0).float(1e9).done(),
     );
-    h.on("manifold:entity/predicted#start-cooldown-of", |_, _| Ok(vec![]));
+    h.on("manifold:entity/predicted#start-cooldown-of", |_, _| {
+        Ok(vec![])
+    });
     let mut run = Run::new(&linked, h);
     run.predicted("Quick.press@game:cast", PRESSER, Trigger::Press)
         .unwrap();
@@ -539,7 +578,10 @@ fn p6_server_only_reads_are_refused_in_predicted_code_outside_a_block() {
         );
         assert!(b.linked.is_none());
         // Inside a block it is the server's to ask.
-        let inside = with(&format!("casts += 1\n        server {{ {} }}", line.replace("casts += 1", "")));
+        let inside = with(&format!(
+            "casts += 1\n        server {{ {} }}",
+            line.replace("casts += 1", "")
+        ));
         let b = build(&backend, &[("f06.pta", &inside)]);
         let errors: Vec<_> = b.diagnostics.iter().filter(|d| d.is_error()).collect();
         assert!(errors.is_empty(), "`{line}` inside a block: {errors:?}");

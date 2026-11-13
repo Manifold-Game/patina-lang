@@ -103,9 +103,16 @@ impl Glue<'_> {
             let case = b.load(MemTy::U8, l(rp), po);
             for (i, (name, carries)) in cases.iter().enumerate() {
                 let how = match name.as_str() {
-                    "not-permitted" => "the mod has no permission for it (`[permissions] uses` in mod.toml)".to_string(),
-                    "not-declared" => "the mod's code did not declare that kind of access".to_string(),
-                    "outside-system" => "it was called outside one of the mod's server systems".to_string(),
+                    "not-permitted" => {
+                        "the mod has no permission for it (`[permissions] uses` in mod.toml)"
+                            .to_string()
+                    }
+                    "not-declared" => {
+                        "the mod's code did not declare that kind of access".to_string()
+                    }
+                    "outside-system" => {
+                        "it was called outside one of the mod's server systems".to_string()
+                    }
                     other => format!("the engine refused it ({other})"),
                 };
                 let is = b.bin32(BinOp::Eq, l(case), i32c(i as i32));
@@ -442,7 +449,11 @@ impl Glue<'_> {
             // read on as if the call had succeeded.
             let unhandled = b.bin32(BinOp::Eq, l(st), i32c(-1));
             b.if_(l(unhandled), |b| {
-                b.call_fn(FAIL_HERE, vec![other_text.0.clone(), other_text.1.clone()], &[]);
+                b.call_fn(
+                    FAIL_HERE,
+                    vec![other_text.0.clone(), other_text.1.clone()],
+                    &[],
+                );
             });
         });
         let mut out = Vec::new();

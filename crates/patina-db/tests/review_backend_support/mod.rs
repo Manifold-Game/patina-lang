@@ -265,10 +265,7 @@ impl<'m> Run<'m> {
 
 /// An answer that writes an `ok` with nothing in it at the return area, which is
 /// the import's last argument.
-pub fn ok(
-    cx: &mut patina_interp::scripted::Cx<'_>,
-    args: &[Val],
-) -> Result<Vec<Val>, Trap> {
+pub fn ok(cx: &mut patina_interp::scripted::Cx<'_>, args: &[Val]) -> Result<Vec<Val>, Trap> {
     let rp = args[args.len() - 1].i32() as u32;
     for k in 0..4 {
         cx.u64(rp + 8 * k, 0);

@@ -32,7 +32,10 @@ fn bk1_a_linked_module_names_each_function_once() {
     let Some(backend) = backend() else { return };
     // King of the hill has a world system, an entity system and a task system.
     let files = mod_files("patina-koth");
-    let files: Vec<(&str, &str)> = files.iter().map(|(a, b)| (a.as_str(), b.as_str())).collect();
+    let files: Vec<(&str, &str)> = files
+        .iter()
+        .map(|(a, b)| (a.as_str(), b.as_str()))
+        .collect();
     let linked = linked(build(&backend, &files));
     let mut seen: BTreeMap<&str, usize> = BTreeMap::new();
     for f in &linked.pir.functions {
@@ -88,9 +91,16 @@ component Coin_purse {
         err.contains("`CoinPurse`") && err.contains("`Coin_purse`") && err.contains("coin_purse"),
         "{err}"
     );
-    let amounts = ["Coins".to_string(), "Co_ins".to_string(), "Gems".to_string()];
+    let amounts = [
+        "Coins".to_string(),
+        "Co_ins".to_string(),
+        "Gems".to_string(),
+    ];
     assert!(distinct_keys(&[], &amounts[..1], &[]).is_ok());
-    assert!(distinct_keys(&[], &amounts, &[]).is_ok(), "co_ins is not coins");
+    assert!(
+        distinct_keys(&[], &amounts, &[]).is_ok(),
+        "co_ins is not coins"
+    );
     let clash = ["GoldCoins".to_string(), "Gold_coins".to_string()];
     assert!(distinct_keys(&[], &clash, &[]).is_err());
     let motions = ["PullFast".to_string(), "Pull_fast".to_string()];
@@ -135,7 +145,9 @@ fn bk12_every_system_logs_the_ops_the_engine_refused_late() {
     assert!(!has("patina.sys.entity"));
     for system in ["patina.sys.world", "patina.sys.tasks"] {
         let mut h = Scripted::new();
-        h.on("manifold:world/world-time#tick", |_, _| Ok(vec![Val::I64(7)]));
+        h.on("manifold:world/world-time#tick", |_, _| {
+            Ok(vec![Val::I64(7)])
+        });
         // Nothing refused, nothing waiting: each a list with no items.
         for import in [
             "manifold:entity/entity#take-results",
@@ -154,7 +166,9 @@ fn bk12_every_system_logs_the_ops_the_engine_refused_late() {
         let mut run = Run::new(&linked, h);
         run.call(system, &[Val::I32(1)]).unwrap();
         assert_eq!(
-            run.host().asked("manifold:entity/entity#take-results").len(),
+            run.host()
+                .asked("manifold:entity/entity#take-results")
+                .len(),
             1,
             "{system} asks for the refused ops"
         );

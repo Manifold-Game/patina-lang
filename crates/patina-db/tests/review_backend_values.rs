@@ -58,7 +58,8 @@ fn bk3_an_optional_enum_starts_as_none_and_is_declared_as_one() {
     // holder none, next some(playing), unset none, anchor none, rounds none.
     assert_eq!(fresh, [0, 1, 1, 0, 0, 0], "the declared default");
     let mut h = Scripted::new();
-    h.parts.insert((4, part("flag")), default_of(&decls, "flag"));
+    h.parts
+        .insert((4, part("flag")), default_of(&decls, "flag"));
     h.parts.insert((4, part("flag--public")), fresh);
     let mut run = Run::new(&linked, h);
     run.dispatch("Flag", "use", (4, 40), (5, 50)).unwrap();
@@ -140,7 +141,10 @@ fn bk7_a_change_to_a_part_the_entity_lacks_inserts_it() {
     run.dispatch("Tally", "use", (4, 40), (5, 50)).unwrap();
     let public = run.host().written(4, part("tally--public"));
     assert_eq!(public.len(), 1);
-    assert!(public[0].insert, "the missing part is inserted, not written");
+    assert!(
+        public[0].insert,
+        "the missing part is inserted, not written"
+    );
     assert_eq!(public[0].bytes, seen(5));
     // The part the entity has is written as before.
     assert!(!run.host().written(4, part("tally"))[0].insert);

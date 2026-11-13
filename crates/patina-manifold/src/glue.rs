@@ -117,7 +117,10 @@ pub(crate) fn ticks(
 ) -> Local {
     let r64 = b.un(UnOp::ExtendU, ValTy::I32, rate);
     let rf = b.un(UnOp::I64ToF64, ValTy::I64, l(r64));
-    let x = b.set(ValTy::F64, Expr::Bin(BinOp::Mul, ValTy::F64, seconds, l(rf)));
+    let x = b.set(
+        ValTy::F64,
+        Expr::Bin(BinOp::Mul, ValTy::F64, seconds, l(rf)),
+    );
     let whole = match round {
         Round::Nearest => {
             let half = b.set(
@@ -683,9 +686,15 @@ impl<'a> Glue<'a> {
             Block,
             Loop,
             /// An `if`'s first branch: its second is still to do.
-            Then { cond: Operand, otherwise: Vec<Inst> },
+            Then {
+                cond: Operand,
+                otherwise: Vec<Inst>,
+            },
             /// An `if`'s second branch.
-            Else { cond: Operand, then: Vec<Inst> },
+            Else {
+                cond: Operand,
+                then: Vec<Inst>,
+            },
         }
         struct Level {
             rest: std::vec::IntoIter<Inst>,

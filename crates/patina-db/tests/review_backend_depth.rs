@@ -84,7 +84,13 @@ fn linked_pir(backend: &Backend, c: &Compiled) -> patina_ir::Module {
         bodies: c
             .bodies
             .iter()
-            .map(|b| (b.component, body_ref(c, b.component, &b.qualified), &b.lowered))
+            .map(|b| {
+                (
+                    b.component,
+                    body_ref(c, b.component, &b.qualified),
+                    &b.lowered,
+                )
+            })
             .collect(),
         persist: &persist,
         uses: &[],
@@ -104,7 +110,13 @@ fn link(backend: &Backend, c: &Compiled) {
         bodies: c
             .bodies
             .iter()
-            .map(|b| (b.component, body_ref(c, b.component, &b.qualified), &b.lowered))
+            .map(|b| {
+                (
+                    b.component,
+                    body_ref(c, b.component, &b.qualified),
+                    &b.lowered,
+                )
+            })
             .collect(),
         persist: &persist,
         uses: &[],
@@ -175,24 +187,38 @@ fn nested(open: &str, levels: usize, inner: &str) -> String {
     format!(
         "{}{inner}
 {}",
-        format!("{open}
-").repeat(levels),
+        format!(
+            "{open}
+"
+        )
+        .repeat(levels),
         "}
-".repeat(levels)
+"
+        .repeat(levels)
     )
 }
 
 #[test]
 fn nested_ifs() {
-    links("if", component(&nested("if n >= 0 {", DEEP, "n += 1"), false));
+    links(
+        "if",
+        component(&nested("if n >= 0 {", DEEP, "n += 1"), false),
+    );
 }
 
 #[test]
 fn nested_loops() {
     links(
         "while",
-        component(&nested("while n < 3 {
-n += 1", DEEP, "n += 1"), false),
+        component(
+            &nested(
+                "while n < 3 {
+n += 1",
+                DEEP,
+                "n += 1",
+            ),
+            false,
+        ),
     );
 }
 
@@ -207,10 +233,12 @@ fn nested_matches() {
                 "match phase {
 .a => { n += 1 }
 .b => {
-".repeat(DEEP / 2),
+"
+                .repeat(DEEP / 2),
                 "}
 }
-".repeat(DEEP / 2)
+"
+                .repeat(DEEP / 2)
             ),
             false,
         ),
@@ -221,8 +249,15 @@ fn nested_matches() {
 fn nested_ifs_in_a_function_that_waits() {
     links(
         "if, waiting",
-        component(&nested("if n >= 0 {
-wait 1s", DEEP, "n += 1"), true),
+        component(
+            &nested(
+                "if n >= 0 {
+wait 1s",
+                DEEP,
+                "n += 1",
+            ),
+            true,
+        ),
     );
 }
 
@@ -230,8 +265,15 @@ wait 1s", DEEP, "n += 1"), true),
 fn nested_loops_in_a_function_that_waits() {
     links(
         "while, waiting",
-        component(&nested("while n < 3 {
-wait 1s", DEEP, "n += 1"), true),
+        component(
+            &nested(
+                "while n < 3 {
+wait 1s",
+                DEEP,
+                "n += 1",
+            ),
+            true,
+        ),
     );
 }
 

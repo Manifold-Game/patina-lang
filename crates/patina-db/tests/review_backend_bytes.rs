@@ -88,8 +88,10 @@ component Till {
     ));
     let mut h = Scripted::new();
     h.parts.insert((POST.0, part("till")), vec![]);
-    h.parts
-        .insert((POST.0, part("till--owner")), Bytes::default().uint(0).done());
+    h.parts.insert(
+        (POST.0, part("till--owner")),
+        Bytes::default().uint(0).done(),
+    );
     // An error whose case is none this compiler's host description has.
     h.on("manifold:item/amounts#mint", |cx, args| {
         let rp = args[args.len() - 1].i32() as u32;

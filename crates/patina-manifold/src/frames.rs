@@ -158,11 +158,7 @@ impl Glue<'_> {
     }
 
     /// The functions every run's frames go through.
-    pub fn frame_fns(
-        &self,
-        m: &mut Module,
-        frames: &[Frame<'_>],
-    ) -> Result<Vec<Function>, String> {
+    pub fn frame_fns(&self, m: &mut Module, frames: &[Frame<'_>]) -> Result<Vec<Function>, String> {
         let lay = Layout::of(frames);
         let mut out = vec![new_fn(), table_fn(&lay)];
         for (c, fr) in frames.iter().enumerate() {
@@ -364,14 +360,13 @@ impl Glue<'_> {
                 for (k, part) in fr.parts.iter().enumerate() {
                     let Some(g) = lay.slots[c][k] else { continue };
                     let at = lay.record(g);
-                    let (has, ptr, len) =
-                        match self.read_part(b, m, l(bundle), l(entity), part) {
-                            Ok(x) => x,
-                            Err(e) => {
-                                failure = Err(e);
-                                return;
-                            }
-                        };
+                    let (has, ptr, len) = match self.read_part(b, m, l(bundle), l(entity), part) {
+                        Ok(x) => x,
+                        Err(e) => {
+                            failure = Err(e);
+                            return;
+                        }
+                    };
                     // A part still absent was not changed by anyone: the frame
                     // keeps its values.
                     b.if_(l(has), |b| {

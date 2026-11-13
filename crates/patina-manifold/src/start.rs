@@ -108,7 +108,9 @@ pub fn encode(ty: Ty, cells: &[Cell], out: &mut Vec<u8>) -> Result<(), String> {
     }
     match (stored(ty), cells) {
         (Stored::I64, [Cell::I64(n)]) => write_varint(zigzag(*n), out),
-        (Stored::F64, [Cell::F64(bits)]) => out.extend_from_slice(&f64::from_bits(*bits).to_le_bytes()),
+        (Stored::F64, [Cell::F64(bits)]) => {
+            out.extend_from_slice(&f64::from_bits(*bits).to_le_bytes())
+        }
         (Stored::I32, [Cell::I32(n)]) if ty == Ty::Bool => out.push(*n as u8),
         (Stored::I32, [Cell::I32(n)]) => write_varint(u64::from(*n as u32), out),
         (Stored::Bytes, [Cell::Text(s)]) => {

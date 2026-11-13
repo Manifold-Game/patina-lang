@@ -743,8 +743,7 @@ impl Glue<'_> {
             let ended = b.un(UnOp::Eqz, ValTy::I32, l(paused));
             let mut refusal2 = Ok(());
             b.if_(l(ended), |b| {
-                refusal2 =
-                    self.refuse_unless_ok(b, m, &finish_ret, rp, "the call could not end");
+                refusal2 = self.refuse_unless_ok(b, m, &finish_ret, rp, "the call could not end");
             });
             if let Err(e) = inner.and(inner2).and(refusal).and(refusal2) {
                 failure = Err(e);

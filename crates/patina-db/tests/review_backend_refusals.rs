@@ -231,7 +231,9 @@ fn stack_len(bytes: &[u8]) -> usize {
 fn task_host(owner: &[u8], stack: &[u8], woke: &[u8]) -> Scripted {
     let mut h = Scripted::new();
     counter(&mut h, "waiter");
-    h.on("manifold:world/world-time#tick", |_, _| Ok(vec![Val::I64(1000)]));
+    h.on("manifold:world/world-time#tick", |_, _| {
+        Ok(vec![Val::I64(1000)])
+    });
     let mut due = Vec::new();
     varint(1, &mut due);
     varint(31, &mut due);

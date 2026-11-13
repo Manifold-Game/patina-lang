@@ -15,9 +15,9 @@ fn bk1_two_functions_of_one_name_do_not_assemble() {
     let mut m = Module::new();
     m.functions.push(answer("X.use", 1));
     m.functions.push(answer("X.use", 100));
-    let err = patina_wasm::assemble(&m, "test")
-        .err()
-        .expect("two functions of one name are an error");
+    let Err(err) = patina_wasm::assemble(&m, "test") else {
+        panic!("two functions of one name are an error");
+    };
     assert!(err.contains("`X.use`") && err.contains("twice"), "{err}");
 }
 
@@ -32,9 +32,9 @@ fn bk1_two_exports_of_one_name_do_not_assemble() {
             func: func.into(),
         });
     }
-    let err = patina_wasm::assemble(&m, "test")
-        .err()
-        .expect("two exports of one name are an error");
+    let Err(err) = patina_wasm::assemble(&m, "test") else {
+        panic!("two exports of one name are an error");
+    };
     assert!(err.contains("`run`") && err.contains("twice"), "{err}");
 }
 

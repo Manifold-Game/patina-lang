@@ -108,8 +108,9 @@ pub fn tokens(text: &str) -> Vec<Token> {
                 let end = loop {
                     match bytes.get(k) {
                         None => break k,
-                        Some(b'"') if bytes[k + 1..].iter().take(hashes).all(|b| *b == b'#')
-                            && bytes.len() >= k + 1 + hashes =>
+                        Some(b'"')
+                            if bytes[k + 1..].iter().take(hashes).all(|b| *b == b'#')
+                                && bytes.len() >= k + 1 + hashes =>
                         {
                             break k;
                         }

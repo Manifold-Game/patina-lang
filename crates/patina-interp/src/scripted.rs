@@ -113,6 +113,9 @@ impl Cx<'_> {
     }
 }
 
+/// What entities carry: each part's bytes by (entity, type id).
+pub type Parts = BTreeMap<(u64, u64), Vec<u8>>;
+
 type Answer = Box<dyn FnMut(&mut Cx<'_>, &[Val]) -> Result<Vec<Val>, Trap>>;
 
 /// Where the host's own memory starts: far above anything a test's guest heap
@@ -133,13 +136,13 @@ pub struct Scripted {
     pub depth: u32,
     /// What each entity carries, by (entity, type id), with the run's staged
     /// writes over it.
-    pub parts: BTreeMap<(u64, u64), Vec<u8>>,
+    pub parts: Parts,
     /// Every staged write and insert still standing, in order.
     pub writes: Vec<Write>,
     /// The reasons given to `diagnostics#failing`.
     pub failing: Vec<String>,
     /// The journal: what `parts` and `writes` were when each open run began.
-    runs: Vec<(BTreeMap<(u64, u64), Vec<u8>>, usize)>,
+    runs: Vec<(Parts, usize)>,
     /// `begin`, `commit` and `rollback`, in order.
     pub journal: Vec<&'static str>,
     pub tick_rate: i32,

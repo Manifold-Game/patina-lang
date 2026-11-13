@@ -5,10 +5,7 @@
 use patina_manifold::assets::{add_data_file, finish};
 use patina_sema::Assets;
 
-const DESIGNATE: (&str, &str) = (
-    "data/player/designate.ron",
-    "(archetype: \"g:crew\")\n",
-);
+const DESIGNATE: (&str, &str) = ("data/player/designate.ron", "(archetype: \"g:crew\")\n");
 const CREW: (&str, &str) = (
     "data/archetypes/crew.ron",
     "Archetype(id: \"g:crew\", components: {\"game:purse\": (), \"game:purse--public\": ()})\n",
@@ -45,7 +42,10 @@ fn bk5_the_order_files_are_read_in_does_not_matter() {
 #[test]
 fn bk5_one_key_may_be_two_kinds() {
     let a = catalog(&[
-        ("data/items/coin.ron", "ItemKind(id: \"t:coin\", components: {})"),
+        (
+            "data/items/coin.ron",
+            "ItemKind(id: \"t:coin\", components: {})",
+        ),
         (
             "data/sound_events/coin.ron",
             "SoundEvent(id: \"t:coin\", bus: \"t:bus\")",
@@ -72,7 +72,11 @@ fn bk5_data_is_read_as_ron_not_searched_as_text() {
 ]
 ",
     )]);
-    let items: Vec<&str> = a.iter().filter(|(_, k)| *k == "item").map(|(k, _)| k).collect();
+    let items: Vec<&str> = a
+        .iter()
+        .filter(|(_, k)| *k == "item")
+        .map(|(k, _)| k)
+        .collect();
     assert_eq!(items, ["t:coin", "t:crown"]);
 }
 
