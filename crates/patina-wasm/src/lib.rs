@@ -302,8 +302,72 @@ impl Emit<'_> {
         }
     }
 
+    /// A body. Generated code nests about three instructions a source level
+    /// (about 770 deep at the parser's limit), so the walk keeps its place in a
+    /// stack of its own, not the thread's: how deep code nests costs no stack
+    /// here. Everything that does not nest is emitted by [`Self::flat`].
     fn list(&mut self, w: &mut WFunction, body: &[Inst]) -> Result<(), String> {
-        for i in body {
+        /// Where the walk is in one nested body.
+        enum At<'a> {
+            /// Emitting these instructions.
+            Body(std::slice::Iter<'a, Inst>),
+            /// An `if`'s first branch is done: `else`, then this branch.
+            Else(&'a [Inst]),
+            /// The nested body is done: its `end`.
+            End,
+        }
+        let mut stack = vec![At::Body(body.iter())];
+        while let Some(top) = stack.last_mut() {
+            match top {
+                At::Body(rest) => match rest.next() {
+                    None => {
+                        stack.pop();
+                    }
+                    Some(Inst::Block(b)) => {
+                        open(w, Nest::Block);
+                        stack.push(At::End);
+                        stack.push(At::Body(b.iter()));
+                    }
+                    Some(Inst::Loop(b)) => {
+                        open(w, Nest::Loop);
+                        stack.push(At::End);
+                        stack.push(At::Body(b.iter()));
+                    }
+                    Some(Inst::If {
+                        cond,
+                        then,
+                        otherwise,
+                    }) => {
+                        self.op(w, cond);
+                        open(w, Nest::If);
+                        stack.push(if otherwise.is_empty() {
+                            At::End
+                        } else {
+                            At::Else(otherwise)
+                        });
+                        stack.push(At::Body(then.iter()));
+                    }
+                    Some(other) => self.flat(w, other)?,
+                },
+                At::Else(otherwise) => {
+                    let otherwise: &[Inst] = otherwise;
+                    open(w, Nest::Else);
+                    *top = At::End;
+                    stack.push(At::Body(otherwise.iter()));
+                }
+                At::End => {
+                    close(w);
+                    stack.pop();
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// One instruction that holds no others.
+    #[inline(never)]
+    fn flat(&mut self, w: &mut WFunction, i: &Inst) -> Result<(), String> {
+        {
             match i {
                 Inst::Set(l, e) => {
                     self.expr(w, e);
@@ -354,29 +418,8 @@ impl Emit<'_> {
                         w.instruction(&I::LocalSet(r.0));
                     }
                 }
-                Inst::Block(b) => {
-                    w.instruction(&I::Block(BlockType::Empty));
-                    self.list(w, b)?;
-                    w.instruction(&I::End);
-                }
-                Inst::Loop(b) => {
-                    w.instruction(&I::Loop(BlockType::Empty));
-                    self.list(w, b)?;
-                    w.instruction(&I::End);
-                }
-                Inst::If {
-                    cond,
-                    then,
-                    otherwise,
-                } => {
-                    self.op(w, cond);
-                    w.instruction(&I::If(BlockType::Empty));
-                    self.list(w, then)?;
-                    if !otherwise.is_empty() {
-                        w.instruction(&I::Else);
-                        self.list(w, otherwise)?;
-                    }
-                    w.instruction(&I::End);
+                Inst::Block(_) | Inst::Loop(_) | Inst::If { .. } => {
+                    unreachable!("`list` emits what nests")
                 }
                 Inst::Br(d) => {
                     w.instruction(&I::Br(*d));
@@ -417,6 +460,30 @@ impl Emit<'_> {
         }
         Ok(())
     }
+}
+
+/// What opens a nested run of instructions.
+#[derive(Clone, Copy)]
+enum Nest {
+    Block,
+    Loop,
+    If,
+    Else,
+}
+
+#[inline(never)]
+fn open(w: &mut WFunction, nest: Nest) {
+    w.instruction(&match nest {
+        Nest::Block => I::Block(BlockType::Empty),
+        Nest::Loop => I::Loop(BlockType::Empty),
+        Nest::If => I::If(BlockType::Empty),
+        Nest::Else => I::Else,
+    });
+}
+
+#[inline(never)]
+fn close(w: &mut WFunction) {
+    w.instruction(&I::End);
 }
 
 fn bin(op: BinOp, t: ValTy) -> I<'static> {

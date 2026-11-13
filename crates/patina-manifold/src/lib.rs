@@ -120,39 +120,57 @@ fn reach(components: &[ComponentSig], c: usize) -> Vec<usize> {
     out
 }
 
-/// Whether a body calls function `name`.
-fn calls(body: &[patina_ir::Inst], name: &str) -> bool {
-    body.iter().any(|i| match i {
-        patina_ir::Inst::Call {
-            callee: patina_ir::Callee::Func(n),
-            ..
-        } => n == name,
-        patina_ir::Inst::Block(b) | patina_ir::Inst::Loop(b) => calls(b, name),
-        patina_ir::Inst::If {
-            then, otherwise, ..
-        } => calls(then, name) || calls(otherwise, name),
-        _ => false,
-    })
-}
-
-/// Every `patina.remote.` function a body calls.
-fn remote_calls(body: &[patina_ir::Inst], found: &mut dyn FnMut(&str)) {
-    for i in body {
+/// Every instruction of a body, the nested ones too, without recursion: generated
+/// code nests about 770 deep at the parser's limit, and a walk should not cost
+/// stack by how deep code nests.
+fn each_inst<'a>(body: &'a [patina_ir::Inst], visit: &mut dyn FnMut(&'a patina_ir::Inst)) {
+    let mut stack = vec![body.iter()];
+    while let Some(top) = stack.last_mut() {
+        let Some(i) = top.next() else {
+            stack.pop();
+            continue;
+        };
+        visit(i);
         match i {
-            patina_ir::Inst::Call {
-                callee: patina_ir::Callee::Func(name),
-                ..
-            } if name.starts_with("patina.remote.") => found(name),
-            patina_ir::Inst::Block(b) | patina_ir::Inst::Loop(b) => remote_calls(b, found),
+            patina_ir::Inst::Block(b) | patina_ir::Inst::Loop(b) => stack.push(b.iter()),
             patina_ir::Inst::If {
                 then, otherwise, ..
             } => {
-                remote_calls(then, found);
-                remote_calls(otherwise, found);
+                stack.push(otherwise.iter());
+                stack.push(then.iter());
             }
             _ => {}
         }
     }
+}
+
+/// Whether a body calls function `name`.
+fn calls(body: &[patina_ir::Inst], name: &str) -> bool {
+    let mut found = false;
+    each_inst(body, &mut |i| {
+        if let patina_ir::Inst::Call {
+            callee: patina_ir::Callee::Func(n),
+            ..
+        } = i
+        {
+            found |= n == name;
+        }
+    });
+    found
+}
+
+/// Every `patina.remote.` function a body calls.
+fn remote_calls(body: &[patina_ir::Inst], found: &mut dyn FnMut(&str)) {
+    each_inst(body, &mut |i| {
+        if let patina_ir::Inst::Call {
+            callee: patina_ir::Callee::Func(name),
+            ..
+        } = i
+            && name.starts_with("patina.remote.")
+        {
+            found(name)
+        }
+    });
 }
 
 impl Backend {
@@ -172,14 +190,13 @@ impl Backend {
     /// ones the apply pass refused.
     fn uses_entity_ops(&self, m: &Module) -> bool {
         fn any(body: &[patina_ir::Inst], ids: &[patina_host::BindingId]) -> bool {
-            body.iter().any(|i| match i {
-                patina_ir::Inst::HostCall { binding, .. } => ids.contains(binding),
-                patina_ir::Inst::Block(b) | patina_ir::Inst::Loop(b) => any(b, ids),
-                patina_ir::Inst::If {
-                    then, otherwise, ..
-                } => any(then, ids) || any(otherwise, ids),
-                _ => false,
-            })
+            let mut found = false;
+            each_inst(body, &mut |i| {
+                if let patina_ir::Inst::HostCall { binding, .. } = i {
+                    found |= ids.contains(binding);
+                }
+            });
+            found
         }
         let ids: Vec<patina_host::BindingId> = self
             .resolved

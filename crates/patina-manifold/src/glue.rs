@@ -664,6 +664,11 @@ impl<'a> Glue<'a> {
 
     /// Host instructions to calls: bindings to their glue, faults to `failing` then a
     /// trap.
+    ///
+    /// Generated code nests about three instructions a source level (about 770
+    /// deep at the parser's limit), so the walk keeps its place in a stack of its
+    /// own, not the thread's: how deep code nests costs no stack here. Every
+    /// instruction that holds no others is rewritten by [`Self::rewrite_flat`].
     fn rewrite(
         &self,
         body: Vec<Inst>,
@@ -671,8 +676,82 @@ impl<'a> Glue<'a> {
         needed: &mut BTreeSet<patina_host::BindingId>,
         used: &mut Used,
     ) -> Result<Vec<Inst>, String> {
-        let mut out = Vec::with_capacity(body.len());
-        for i in body {
+        /// What the instructions being rewritten become when they are done.
+        enum Wrap {
+            /// The whole body.
+            Root,
+            Block,
+            Loop,
+            /// An `if`'s first branch: its second is still to do.
+            Then { cond: Operand, otherwise: Vec<Inst> },
+            /// An `if`'s second branch.
+            Else { cond: Operand, then: Vec<Inst> },
+        }
+        struct Level {
+            rest: std::vec::IntoIter<Inst>,
+            out: Vec<Inst>,
+            wrap: Wrap,
+        }
+        let level = |body: Vec<Inst>, wrap: Wrap| Level {
+            out: Vec::with_capacity(body.len()),
+            rest: body.into_iter(),
+            wrap,
+        };
+        let mut stack = vec![level(body, Wrap::Root)];
+        loop {
+            let top = stack.last_mut().expect("the root is popped only to return");
+            match top.rest.next() {
+                Some(Inst::Block(b)) => stack.push(level(b, Wrap::Block)),
+                Some(Inst::Loop(b)) => stack.push(level(b, Wrap::Loop)),
+                Some(Inst::If {
+                    cond,
+                    then,
+                    otherwise,
+                }) => stack.push(level(then, Wrap::Then { cond, otherwise })),
+                Some(other) => self.rewrite_flat(other, &mut top.out, m, needed, used)?,
+                None => {
+                    let done = stack.pop().expect("it was the top");
+                    let inst = match done.wrap {
+                        Wrap::Root => return Ok(done.out),
+                        Wrap::Block => Inst::Block(done.out),
+                        Wrap::Loop => Inst::Loop(done.out),
+                        Wrap::Then { cond, otherwise } => {
+                            stack.push(level(
+                                otherwise,
+                                Wrap::Else {
+                                    cond,
+                                    then: done.out,
+                                },
+                            ));
+                            continue;
+                        }
+                        Wrap::Else { cond, then } => Inst::If {
+                            cond,
+                            then,
+                            otherwise: done.out,
+                        },
+                    };
+                    stack
+                        .last_mut()
+                        .expect("only the root has no parent")
+                        .out
+                        .push(inst);
+                }
+            }
+        }
+    }
+
+    /// One instruction that holds no others, rewritten onto `out`.
+    #[inline(never)]
+    fn rewrite_flat(
+        &self,
+        i: Inst,
+        out: &mut Vec<Inst>,
+        m: &mut Module,
+        needed: &mut BTreeSet<patina_host::BindingId>,
+        used: &mut Used,
+    ) -> Result<(), String> {
+        {
             match i {
                 Inst::HostCall {
                     binding,
@@ -702,8 +781,8 @@ impl<'a> Glue<'a> {
                             a.extend_from_slice(&args[5..7]);
                             out.push(call(TELL, a, results));
                         }
-                        Lowering::Inventory => copy(&mut out, &args[3..5], &results),
-                        Lowering::Model | Lowering::Part => copy(&mut out, &args, &results),
+                        Lowering::Inventory => copy(out, &args[3..5], &results),
+                        Lowering::Model | Lowering::Part => copy(out, &args, &results),
                         Lowering::InventoryHas { .. } => {
                             needed.insert(binding);
                             out.push(call(INVENTORY_HAS, args, results));
@@ -760,9 +839,9 @@ impl<'a> Glue<'a> {
                             out.push(call(crate::predicted::TRACE, args, results));
                         }
                         // A hit is its point, its distance and its `Entity?`.
-                        Lowering::HitPoint => copy(&mut out, &args[0..3], &results),
-                        Lowering::HitDistance => copy(&mut out, &args[3..4], &results),
-                        Lowering::HitEntity => copy(&mut out, &args[4..7], &results),
+                        Lowering::HitPoint => copy(out, &args[0..3], &results),
+                        Lowering::HitDistance => copy(out, &args[3..4], &results),
+                        Lowering::HitEntity => copy(out, &args[4..7], &results),
                         Lowering::PlayCue { .. } => {
                             needed.insert(binding);
                             out.push(call(crate::predicted::PLAY_CUE, args, results));
@@ -889,21 +968,10 @@ impl<'a> Glue<'a> {
                     });
                     out.push(Inst::Trap);
                 }
-                Inst::Block(b) => out.push(Inst::Block(self.rewrite(b, m, needed, used)?)),
-                Inst::Loop(b) => out.push(Inst::Loop(self.rewrite(b, m, needed, used)?)),
-                Inst::If {
-                    cond,
-                    then,
-                    otherwise,
-                } => out.push(Inst::If {
-                    cond,
-                    then: self.rewrite(then, m, needed, used)?,
-                    otherwise: self.rewrite(otherwise, m, needed, used)?,
-                }),
                 other => out.push(other),
             }
         }
-        Ok(out)
+        Ok(())
     }
 
     /// `patina.host.player.tell(peer, hi, lo, text, len)`: one chat line for one player.
