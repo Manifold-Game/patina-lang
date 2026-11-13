@@ -181,3 +181,38 @@ fn a_loops_items_are_worked_out_before_its_first_pass() {
     w.run(200).unwrap();
     assert_eq!(w.int("Counter", "seen"), 1127, "the items were 1, 2 and 7");
 }
+
+/// `round` takes halves away from zero for every float, exactly [IR-F11, call F].
+#[test]
+fn round_is_exact_at_its_edges() {
+    let c = compile(
+        "component Counter {
+    fn nearest(x: float) -> int {
+        return round(x)
+    }
+}
+",
+    );
+    let mut w = World::new(&c);
+    let mut round = |x: f64| w.call("Counter.nearest", &[Val::F64(x)]).unwrap()[0].i64();
+    // The largest float below a half: adding 0.5 to it rounds to 1.0.
+    assert_eq!(round(0.499_999_999_999_999_94), 0);
+    assert_eq!(round(-0.499_999_999_999_999_94), 0);
+    assert_eq!((round(0.5), round(-0.5)), (1, -1));
+    assert_eq!((round(1.5), round(-1.5)), (2, -2));
+    assert_eq!((round(2.5), round(-2.5)), (3, -3));
+    assert_eq!(
+        (round(2.4), round(-2.4), round(2.6), round(-2.6)),
+        (2, -2, 3, -3)
+    );
+    assert_eq!(
+        (round(0.0), round(-0.0), round(7.0), round(-7.0)),
+        (0, 0, 7, -7)
+    );
+    // From 2^52 every float is whole: adding 0.5 to an odd one rounds up to the
+    // next even one.
+    assert_eq!(round(4_503_599_627_370_497.0), 4_503_599_627_370_497);
+    assert_eq!(round(-4_503_599_627_370_497.0), -4_503_599_627_370_497);
+    assert_eq!(round(9_007_199_254_740_991.0), 9_007_199_254_740_991);
+    assert_eq!(round(4_503_599_627_370_495.5), 4_503_599_627_370_496);
+}

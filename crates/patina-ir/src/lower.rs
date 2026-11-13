@@ -1156,31 +1156,66 @@ impl Lw<'_> {
                     RoundMode::Floor => self.set(ValTy::F64, Expr::Un(UnOp::FFloor, ValTy::F64, v)),
                     RoundMode::Ceil => self.set(ValTy::F64, Expr::Un(UnOp::FCeil, ValTy::F64, v)),
                     RoundMode::Nearest => {
-                        // Halves away from zero: floor(x + 0.5), or ceil(x - 0.5) below 0.
+                        // Halves away from zero, exactly (call F): the whole part
+                        // towards zero, and one more when what is left is a half
+                        // or over. `x - trunc(x)` is exact for every float (from
+                        // 2^52 it is 0), where `x + 0.5` can round: the largest
+                        // float under a half would come to 1, and an odd whole
+                        // number from 2^52 to the even one above.
+                        let half = Operand::F64(0.5f64.to_bits());
+                        let one = Operand::F64(1f64.to_bits());
                         let neg = self.set(
                             ValTy::I32,
                             Expr::Bin(BinOp::LtS, ValTy::F64, v.clone(), Operand::F64(0)),
                         );
-                        let up = self.set(
+                        let down =
+                            self.set(ValTy::F64, Expr::Un(UnOp::FFloor, ValTy::F64, v.clone()));
+                        let up = self.set(ValTy::F64, Expr::Un(UnOp::FCeil, ValTy::F64, v.clone()));
+                        let whole = self.temp(ValTy::F64);
+                        self.emit(Inst::If {
+                            cond: neg.clone(),
+                            then: vec![Inst::Set(whole, Expr::Op(up))],
+                            otherwise: vec![Inst::Set(whole, Expr::Op(down))],
+                        });
+                        let left = self.set(
                             ValTy::F64,
+                            Expr::Bin(BinOp::Sub, ValTy::F64, v, Operand::Local(whole)),
+                        );
+                        let over = self.set(
+                            ValTy::I32,
+                            Expr::Bin(BinOp::GeS, ValTy::F64, left.clone(), half),
+                        );
+                        let under = self.set(
+                            ValTy::I32,
                             Expr::Bin(
-                                BinOp::Add,
+                                BinOp::LeS,
                                 ValTy::F64,
-                                v.clone(),
-                                Operand::F64(0.5f64.to_bits()),
+                                left,
+                                Operand::F64((-0.5f64).to_bits()),
                             ),
                         );
-                        let up = self.set(ValTy::F64, Expr::Un(UnOp::FFloor, ValTy::F64, up));
-                        let down = self.set(
-                            ValTy::F64,
-                            Expr::Bin(BinOp::Sub, ValTy::F64, v, Operand::F64(0.5f64.to_bits())),
-                        );
-                        let down = self.set(ValTy::F64, Expr::Un(UnOp::FCeil, ValTy::F64, down));
                         let out = self.temp(ValTy::F64);
+                        self.emit(Inst::Set(out, Expr::Op(Operand::Local(whole))));
                         self.emit(Inst::If {
-                            cond: neg,
-                            then: vec![Inst::Set(out, Expr::Op(down))],
-                            otherwise: vec![Inst::Set(out, Expr::Op(up))],
+                            cond: over,
+                            then: vec![Inst::Set(
+                                out,
+                                Expr::Bin(
+                                    BinOp::Add,
+                                    ValTy::F64,
+                                    Operand::Local(whole),
+                                    one.clone(),
+                                ),
+                            )],
+                            otherwise: vec![],
+                        });
+                        self.emit(Inst::If {
+                            cond: under,
+                            then: vec![Inst::Set(
+                                out,
+                                Expr::Bin(BinOp::Sub, ValTy::F64, Operand::Local(whole), one),
+                            )],
+                            otherwise: vec![],
                         });
                         Operand::Local(out)
                     }
