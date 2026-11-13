@@ -355,14 +355,41 @@ impl Session {
         let disk = Rc::clone(&self.disk);
         let reads = Reads::new(&*disk);
         let result = self.build_reading(&reads, write, emit_pir);
-        self.record = reads.into_record();
-        if result.is_ok() && write {
-            // The ledger as this build wrote it is the ledger the next one reads.
-            let ledger = self.ledger_path();
-            self.record
-                .insert(ledger.clone(), Mark::File(disk.stamp(&ledger)));
+        // A build that could not read or write is no answer to the save: what was
+        // read stays what the last finished build read, so the save is still new.
+        if result.is_ok() {
+            self.record = reads.into_record();
+            if write {
+                // The ledger as this build wrote it is the ledger the next one
+                // reads.
+                let ledger = self.ledger_path();
+                self.record
+                    .insert(ledger.clone(), Mark::File(disk.stamp(&ledger)));
+            }
         }
         result
+    }
+
+    /// Write the package of a build that compiled: the shape ledger, the data the
+    /// scripts declare, the contract summary, then the component. In that order a
+    /// write that fails leaves the ledger a version ahead, never a component at a
+    /// version the ledger lacks, and the engine's watch (which follows the
+    /// component) never reads a component whose summary is not there yet.
+    fn write_package(
+        &self,
+        ledger: &ShapeLedger,
+        linked: &patina_manifold::Linked,
+    ) -> Result<(), String> {
+        self.write(&self.ledger_path(), ledger.text().as_bytes())?;
+        // Data the scripts declare (`pub amount Coins` is an amount kind).
+        for (rel, text) in &linked.data_files {
+            self.write(&self.m.dir.join(rel), text.as_bytes())?;
+        }
+        self.write(
+            &self.m.dir.join("contract.toml"),
+            linked.contract_toml.as_bytes(),
+        )?;
+        self.write(&self.component_path(), &linked.component)
     }
 
     fn build_reading(
@@ -394,6 +421,8 @@ impl Session {
             _ => ShapeLedger::default(),
         };
         let started = Instant::now();
+        // What the game runs until this build is written.
+        let running = self.db.running().cloned();
         let build = self.db.build(&self.m.id, &ledger);
         let took = started.elapsed();
         let diagnostics: Vec<String> = build.diagnostics.iter().map(|d| self.render(d)).collect();
@@ -424,19 +453,11 @@ impl Session {
             }
             out.pir = Some(pir);
         }
-        if write {
-            self.write(&ledger_path, build.ledger.text().as_bytes())?;
-            // Data the scripts declare (`pub amount Coins` is an amount kind).
-            for (rel, text) in &linked.data_files {
-                self.write(&self.m.dir.join(rel), text.as_bytes())?;
-            }
-            // The summary first: the engine's watch reads the component and checks it
-            // against the summary.
-            self.write(
-                &self.m.dir.join("contract.toml"),
-                linked.contract_toml.as_bytes(),
-            )?;
-            self.write(&self.component_path(), &linked.component)?;
+        if write && let Err(e) = self.write_package(&build.ledger, linked) {
+            // The game did not get this build: the next save is compared with the
+            // one it has.
+            self.db.set_running(running);
+            return Err(e);
         }
         let s = build.stats;
         out.built = true;
@@ -464,6 +485,9 @@ impl Session {
 /// How often the host bundle's files are looked at: they change when the engine is
 /// rebuilt, not when a script is saved.
 const HOST_LOOK: Duration = Duration::from_secs(1);
+
+/// How long after a build that could not read or write the next try is made.
+pub const RETRY: Duration = Duration::from_secs(1);
 
 /// How long a save in which a script is empty or gone must stay as it is before it
 /// is built. An editor that empties a file before it writes it, or deletes it before
@@ -498,6 +522,8 @@ pub struct Watcher {
     host_looked: Duration,
     /// The change the last poll saw, and when it was first seen.
     seen: Option<(Record, Duration)>,
+    /// A build that could not read or write: what it said, and when to try again.
+    failed: Option<(String, Duration)>,
 }
 
 impl Watcher {
@@ -507,11 +533,33 @@ impl Watcher {
             session,
             host_looked: Duration::ZERO,
             seen: None,
+            failed: None,
+        }
+    }
+
+    /// Build, and keep a build that could not read or write for another try: it is
+    /// said once, then tried again every [`RETRY`] until it works or the save is
+    /// taken back.
+    fn attempt(&mut self, now: Duration) -> Option<Result<Outcome, String>> {
+        if self.failed.as_ref().is_some_and(|(_, at)| now < *at) {
+            return None;
+        }
+        self.seen = None;
+        match self.session.build(true, false) {
+            Ok(out) => {
+                self.failed = None;
+                Some(Ok(out))
+            }
+            Err(e) => {
+                let said = self.failed.as_ref().is_some_and(|(what, _)| *what == e);
+                self.failed = Some((e.clone(), now + RETRY));
+                (!said).then_some(Err(e))
+            }
         }
     }
 
     /// Look at the disk; build if what the last build read has changed and is
-    /// still. `None` when there was nothing to do.
+    /// still. `None` when there was nothing to do, or nothing new to say.
     pub fn poll(&mut self, now: Duration) -> Option<Result<Outcome, String>> {
         let look = self.session.look();
         if look == *self.session.record() {
@@ -520,10 +568,12 @@ impl Watcher {
                 return None;
             }
             self.host_looked = now;
-            return self
-                .session
-                .host_changed()
-                .then(|| self.session.build(true, false));
+            if !self.session.host_changed() {
+                // Nothing to build: a save that failed was taken back.
+                self.failed = None;
+                return None;
+            }
+            return self.attempt(now);
         }
         let since = match &self.seen {
             Some((seen, since)) if *seen == look => *since,
@@ -536,7 +586,6 @@ impl Watcher {
         if half_saved(self.session.record(), &look) && now.saturating_sub(since) < HALF_SAVED_WAIT {
             return None;
         }
-        self.seen = None;
-        Some(self.session.build(true, false))
+        self.attempt(now)
     }
 }

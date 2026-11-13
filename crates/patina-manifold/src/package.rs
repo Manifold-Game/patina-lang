@@ -195,11 +195,28 @@ pub fn contract_toml(bundle: &HostBundle, component: &[u8]) -> Result<String, St
     Ok(out)
 }
 
-/// Write `bytes` to `path` through a temporary file in the same folder.
+/// The temporary file `path` is written through: beside it, and this process's own,
+/// so a `watch` and a `build` of one folder at once never share one.
+pub fn temp_path(path: &Path) -> std::path::PathBuf {
+    let name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    path.with_file_name(format!("{name}.{}.patina-tmp", std::process::id()))
+}
+
+/// Write `bytes` to `path` through a temporary file in the same folder, renamed
+/// into place. When either step fails the temporary file is removed and `path` is
+/// as it was.
 pub fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
-    let tmp = path.with_extension("patina-tmp");
-    std::fs::write(&tmp, bytes).map_err(|e| format!("{}: {e}", tmp.display()))?;
-    std::fs::rename(&tmp, path).map_err(|e| format!("{}: {e}", path.display()))
+    let tmp = temp_path(path);
+    let done = std::fs::write(&tmp, bytes)
+        .map_err(|e| format!("{}: {e}", tmp.display()))
+        .and_then(|()| std::fs::rename(&tmp, path).map_err(|e| format!("{}: {e}", path.display())));
+    if done.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    done
 }
 
 /// A field kind as the shape ledger spells it, from the declared kind itself
@@ -389,6 +406,42 @@ impl ShapeLedger {
             kinds: Some(kinds.to_string()),
         });
         next
+    }
+}
+
+#[cfg(test)]
+mod write_tests {
+    use super::*;
+
+    #[test]
+    fn a_write_that_fails_leaves_no_temporary_file_and_the_target_as_it_was() {
+        let dir = std::env::temp_dir().join(format!("patina-write-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("a.component.wasm");
+        write_atomic(&file, b"one").unwrap();
+        write_atomic(&file, b"two").unwrap();
+        assert_eq!(std::fs::read(&file).unwrap(), b"two");
+        // A folder stands where the file should go: the rename fails.
+        let taken = dir.join("b.component.wasm");
+        std::fs::create_dir_all(taken.join("inside")).unwrap();
+        let e = write_atomic(&taken, b"three").unwrap_err();
+        assert!(e.contains("b.component.wasm"), "{e}");
+        let left: Vec<String> = std::fs::read_dir(&dir)
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .collect();
+        assert!(left.iter().all(|n| !n.ends_with(".patina-tmp")), "{left:?}");
+        assert!(taken.join("inside").is_dir());
+        // The temporary file is this process's own, and still ends as mods ignore it.
+        let tmp = temp_path(&file);
+        let name = tmp.file_name().unwrap().to_string_lossy().into_owned();
+        assert_eq!(
+            name,
+            format!("a.component.wasm.{}.patina-tmp", std::process::id())
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }
 

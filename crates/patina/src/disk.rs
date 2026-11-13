@@ -152,6 +152,11 @@ impl MemDisk {
         true
     }
 
+    /// Refuse nothing any more.
+    pub fn allow(&self) {
+        self.refusals.borrow_mut().clear();
+    }
+
     /// The files written through [`Disk::write`] since the last call, in order.
     pub fn take_written(&self) -> Vec<String> {
         std::mem::take(&mut self.written.borrow_mut())
