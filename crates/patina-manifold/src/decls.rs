@@ -228,6 +228,26 @@ fn field_kind(ty: Ty, prelude: &HostPrelude, registries: &BTreeMap<String, Strin
     }
 }
 
+/// A part's declared schema: each member's name and field kind, in order. The one
+/// definition of it: the declarations are encoded from it, and the shape ledger
+/// records it, so a part's persist version rises exactly when what the engine is
+/// told of the part changes (decisions O5; the engine refuses a changed schema at an
+/// unchanged version).
+pub fn part_schema(
+    c: &ComponentSig,
+    part: &Part,
+    prelude: &HostPrelude,
+    registries: &BTreeMap<String, String>,
+) -> Vec<(String, Value)> {
+    part.vars
+        .iter()
+        .map(|&i| {
+            let (name, ty, _) = part.member(c, i);
+            (name.to_string(), field_kind(ty, prelude, registries))
+        })
+        .collect()
+}
+
 /// The postcard bytes of a part's starting value. An asset setting the host keeps
 /// in a registry holds a dense id, unknown here: 0, with the key in
 /// [`default_data`].
@@ -463,19 +483,9 @@ pub fn encode(bundle: &HostBundle, input: &DeclInput<'_>) -> Result<Vec<u8>, Str
     let mut roles = Vec::new();
     for c in input.components {
         for p in parts(c) {
-            let schema: Vec<Value> = p
-                .vars
-                .iter()
-                .map(|&i| {
-                    let (name, ty, _) = p.member(c, i);
-                    Value::record([
-                        ("name", Value::str(name)),
-                        (
-                            "kind",
-                            field_kind(ty, input.prelude, input.asset_registries),
-                        ),
-                    ])
-                })
+            let schema: Vec<Value> = part_schema(c, &p, input.prelude, input.asset_registries)
+                .into_iter()
+                .map(|(name, kind)| Value::record([("name", Value::str(name)), ("kind", kind)]))
                 .collect();
             // A predicted handler reads its component's settings, and those of what
             // it needs, on the presser's machine too [P3].
