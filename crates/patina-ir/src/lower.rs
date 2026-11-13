@@ -1161,7 +1161,7 @@ impl Lw<'_> {
                 vec![Operand::Data(d), Operand::I32(len)]
             }
             TK::EnumCase(_, case) => vec![Operand::I32(i32::from(*case))],
-            TK::StructLit(fields) => {
+            TK::StructLit { fields, .. } => {
                 let mut v = Vec::new();
                 for f in fields {
                     v.extend(self.expr(f));

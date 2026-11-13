@@ -154,7 +154,7 @@ fn children<'e>(e: &'e Expr, ex: &mut dyn FnMut(&'e Expr), st: &mut dyn FnMut(&'
         ExprKind::Call { args, .. }
         | ExprKind::Start { args, .. }
         | ExprKind::AmountVar { args, .. }
-        | ExprKind::StructLit(args)
+        | ExprKind::StructLit { fields: args, .. }
         | ExprKind::CaseValue { args, .. } => args.iter().for_each(&mut *ex),
         ExprKind::Field { base: a, .. }
         | ExprKind::VecOp(_, a)

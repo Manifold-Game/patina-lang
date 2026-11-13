@@ -236,8 +236,14 @@ pub enum ExprKind {
         value: Box<Expr>,
         exit: Box<Stmt>,
     },
-    /// A struct built from its fields, in their declared order [A4].
-    StructLit(Vec<Expr>),
+    /// A struct built from its fields [A4]: `fields` in their declared order, which
+    /// is the struct's layout, and `order`, the indices of `fields` in the order
+    /// their values are worked out: the given ones as written, then the ones left
+    /// to their defaults (call A: `Pair(b: f(), a: g())` calls `f` first).
+    StructLit {
+        fields: Vec<Expr>,
+        order: Vec<usize>,
+    },
     /// Field `index` of a struct value, or a place's `x`, `y` or `z`.
     Field {
         base: Box<Expr>,
@@ -295,7 +301,10 @@ impl Clone for ExprKind {
             K::OldField(name) => K::OldField(name.clone()),
             K::ToInt(mode, x) => K::ToInt(*mode, x.clone()),
             K::Some(x) => K::Some(x.clone()),
-            K::StructLit(fields) => K::StructLit(fields.clone()),
+            K::StructLit { fields, order } => K::StructLit {
+                fields: fields.clone(),
+                order: order.clone(),
+            },
             K::VecOp(op, x) => K::VecOp(*op, x.clone()),
             K::Error => K::Error,
             K::HostCall { .. }
@@ -719,7 +728,7 @@ fn map_expr(e: &mut Expr, f: &dyn Fn(TextRange) -> TextRange) {
         ExprKind::Call { args, .. }
         | ExprKind::AmountVar { args, .. }
         | ExprKind::Start { args, .. }
-        | ExprKind::StructLit(args)
+        | ExprKind::StructLit { fields: args, .. }
         | ExprKind::CaseValue { args, .. } => args.iter_mut().for_each(|a| map_expr(a, f)),
         ExprKind::Field { base: x, .. }
         | ExprKind::VecOp(_, x)

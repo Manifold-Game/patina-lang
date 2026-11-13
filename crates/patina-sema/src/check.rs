@@ -2807,11 +2807,15 @@ impl Cx<'_> {
     ) -> Expr {
         let mut given: Vec<Option<Expr>> = Vec::new();
         given.resize_with(sig.shape().fields.len(), || None);
+        // The fields in the order their values are written: the order they are
+        // worked out in (call A).
+        let mut written = Vec::new();
         for a in args {
             match self.field_arg(sig, *a, &mut given) {
                 FieldArg::Value(i, want, v) => {
                     let e = self.expr(v, Some(want));
                     self.field_value(sig, i, want, e, &mut given);
+                    written.push(i);
                 }
                 // Not a field's (reported): still checked, for its own mistakes.
                 FieldArg::Alone(v) => {
@@ -2820,7 +2824,7 @@ impl Cx<'_> {
                 FieldArg::Skip => {}
             }
         }
-        self.struct_of(sig, name, given, range)
+        self.struct_of(sig, name, given, written, range)
     }
 
     /// Which field of the struct the argument `a` is.
@@ -2902,9 +2906,16 @@ impl Cx<'_> {
         sig: &crate::prelude::StructSig,
         name: &SyntaxToken,
         given: Vec<Option<Expr>>,
+        mut order: Vec<usize>,
         range: TextRange,
     ) -> Expr {
         let shape = sig.shape();
+        // Then the fields nothing is written for (their defaults are constants).
+        for i in 0..given.len() {
+            if !order.contains(&i) {
+                order.push(i);
+            }
+        }
         let mut fields = Vec::new();
         for (i, slot) in given.into_iter().enumerate() {
             match slot {
@@ -2936,7 +2947,7 @@ impl Cx<'_> {
             }
         }
         Expr {
-            kind: ExprKind::StructLit(fields),
+            kind: ExprKind::StructLit { fields, order },
             ty: sig.ty,
             range,
         }
