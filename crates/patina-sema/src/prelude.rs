@@ -100,6 +100,11 @@ pub struct StructSig {
     pub ty: Ty,
     /// Each field's default, when it has one [Q2].
     pub defaults: Vec<Option<crate::items::Const>>,
+    /// Each field whose default is written but is a mistake (reported at the
+    /// struct): a literal that leaves the field out says nothing more.
+    pub broken: Vec<bool>,
+    /// Where each field's type is written.
+    pub field_ranges: Vec<TextRange>,
     /// The traits it offers, by index in [`HostPrelude::traits`] [X3].
     pub traits: Vec<u16>,
     pub public: bool,
@@ -592,17 +597,29 @@ pub fn declare_types(
                 Pending::Struct(file, s) => {
                     let mut fields = Vec::new();
                     let mut defaults = Vec::new();
+                    let mut broken = Vec::new();
+                    let mut field_ranges = Vec::new();
                     let mut ok = true;
+                    // Kept until the struct is declared: it may be read again once
+                    // a type it names is known.
+                    let mut found = Vec::new();
                     for f in s.fields() {
                         let Some(fname) = f.name() else { continue };
                         match resolve(prelude, f.ty()) {
                             Some(ty) => {
-                                defaults
-                                    .push(f.default().and_then(|d| field_default(d, ty, prelude)));
+                                let default = f.default().and_then(|d| {
+                                    field_default(d, &fname.text, ty, prelude, &mut found)
+                                });
+                                broken.push(f.default().is_some() && default.is_none());
+                                defaults.push(default);
+                                field_ranges.push(f.ty().map_or(fname.range, |t| t.range()));
                                 fields.push((fname.text.clone(), ty));
                             }
                             None => ok = false,
                         }
+                    }
+                    if ok && s.name().is_some() {
+                        diags.extend(found.into_iter().map(|d| (file.to_string(), d)));
                     }
                     match (ok, s.name()) {
                         (true, Some(n)) => {
@@ -614,6 +631,8 @@ pub fn declare_types(
                                 name: n.text.clone(),
                                 ty,
                                 defaults,
+                                broken,
+                                field_ranges,
                                 traits: Vec::new(),
                                 public: s.is_pub(),
                                 file: file.to_string(),
@@ -738,26 +757,56 @@ pub fn declare_types(
     diags
 }
 
-/// A field's default, written out: a literal, a quantity, `none` or an enum case.
-fn field_default(e: ast::Expr<'_>, ty: Ty, p: &HostPrelude) -> Option<crate::items::Const> {
-    use crate::items::Const;
-    match e.kind() {
-        ast::ExprKind::Literal(t) => {
-            let (c, _) = crate::items::literal(t, &mut Vec::new())?;
-            Some(match (ty, c) {
-                (t, Const::Int(n)) if t.is_floating() => Const::float(n as f64),
-                (_, c) => c,
-            })
-        }
-        ast::ExprKind::Name(t) if t.text == "none" => Some(Const::None),
-        ast::ExprKind::DotCase(Some(c)) => match ty {
-            Ty::Enum(id) => p.enums[id as usize]
-                .cases
-                .iter()
-                .position(|x| *x == c.text)
-                .map(|i| Const::Enum(id, i as u16)),
-            _ => None,
+/// A field's default: a value written out, as a var's starting value is (see
+/// [`crate::items::written`]), and of the field's type. A mistake in it is reported
+/// here, where it is written, so a struct built without the field never holds a
+/// value of another type.
+fn field_default(
+    e: ast::Expr<'_>,
+    field: &str,
+    ty: Ty,
+    p: &HostPrelude,
+    diags: &mut Vec<Diagnostic>,
+) -> Option<crate::items::Const> {
+    use crate::items::{Written, a_type, fit, written};
+    match written(e, Some(ty), p, diags) {
+        Written::Value(c, vty, range) => match fit(c, vty, ty) {
+            Some((c, _)) => Some(c),
+            None => {
+                diags.push(Diagnostic::error(
+                    "P0301",
+                    range,
+                    format!(
+                        "`{field}` is {}, but its default is {}",
+                        a_type(p, ty),
+                        a_type(p, vty)
+                    ),
+                ));
+                None
+            }
         },
-        _ => None,
+        Written::Reported => None,
+        Written::BareCase(case, range) => {
+            diags.push(
+                Diagnostic::error(
+                    "P0209",
+                    range,
+                    format!("`.{case}` doesn't say which enum it comes from."),
+                )
+                .help("write the enum's name before it: `Phase.waiting`"),
+            );
+            None
+        }
+        Written::Not => {
+            diags.push(
+                Diagnostic::error(
+                    "P0409",
+                    e.range(),
+                    "a field's default must be a value written out in this compiler",
+                )
+                .help("write the value itself: a number with its unit, `none` or an enum case"),
+            );
+            None
+        }
     }
 }

@@ -2394,7 +2394,18 @@ impl Cx<'_> {
             match slot {
                 Some(e) => fields.push(e),
                 None => match sig.defaults.get(i).cloned().flatten() {
-                    Some(d) => fields.push(const_expr(&d, shape.fields[i].1, range)),
+                    // The default as a value of its own type, then as the field's (a
+                    // default for a `T?` field is there).
+                    Some(d) => {
+                        let want = shape.fields[i].1;
+                        let own = match d {
+                            Const::None => want,
+                            _ => want.inner().unwrap_or(want),
+                        };
+                        fields.push(self.coerce(const_expr(&d, own, range), want));
+                    }
+                    // Its default is a mistake, reported where it is written.
+                    None if sig.broken.get(i) == Some(&true) => fields.push(error_expr(range)),
                     None => {
                         self.diags.push(Diagnostic::error(
                             "P0433",

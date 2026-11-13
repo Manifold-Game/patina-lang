@@ -1082,33 +1082,26 @@ fn var_sig(v: ast::VarMember<'_>, cx: &ItemCx<'_>, diags: &mut Vec<Diagnostic>) 
             was: v.was().iter().map(|t| t.text.clone()).collect(),
         });
     }
-    let init = v.init().and_then(|e| var_init(e, &name.text, cx, diags));
+    let init = v
+        .init()
+        .and_then(|e| var_init(e, &name.text, declared.map(|d| d.0), cx, diags));
     let (ty, init) = match (declared, init) {
-        (Some((ty, _)), Some((value, vty, range))) => {
-            let vty = if vty == Ty::Str && ty == Ty::Text {
-                Ty::Text
-            } else {
-                vty
-            };
-            // A bare `0` takes the var's unit [D18].
-            let (vty, value) = match (ty, &value) {
-                (t, Const::Int(0)) if t.is_floating() => (t, Const::float(0.0)),
-                _ => (vty, value),
-            };
-            if !vty.fits(ty) {
+        (Some((ty, _)), Some((value, vty, range))) => match fit(value, vty, ty) {
+            Some((value, _)) => (ty, value),
+            None => {
                 diags.push(Diagnostic::error(
                     "P0301",
                     range,
                     format!(
                         "`{}` is {}, but its starting value is {}",
                         name.text,
-                        ty.a(),
-                        vty.a()
+                        a_type(cx.prelude, ty),
+                        a_type(cx.prelude, vty)
                     ),
                 ));
+                (ty, default_of(ty))
             }
-            (ty, value)
-        }
+        },
         (Some((ty, _)), None) => (ty, default_of(ty)),
         (None, Some((value, vty, range))) => {
             if vty == Ty::None {
@@ -1204,66 +1197,29 @@ fn record_field_ok(ty: Ty) -> bool {
     }
 }
 
-/// A var's starting value: a literal, `none`, or an enum case named in full. A bare
-/// `.case` can't say which enum the var is [M5].
+/// A var's starting value, written out (see [`written`]). With no type written, a
+/// bare `.case` can't say which enum the var is [M5].
 fn var_init(
     e: ast::Expr<'_>,
     var: &str,
+    want: Option<Ty>,
     cx: &ItemCx<'_>,
     diags: &mut Vec<Diagnostic>,
 ) -> Option<(Const, Ty, TextRange)> {
-    let enum_named = |b: ast::Expr<'_>| -> Option<(u16, String)> {
-        let ExprKind::Name(t) = b.kind() else {
-            return None;
-        };
-        match cx.prelude.ty(&t.text) {
-            Some(Ty::Enum(id)) => Some((id, t.text.clone())),
-            _ => None,
-        }
-    };
-    match e.kind() {
-        ExprKind::Name(t) if t.text == "none" => Some((Const::None, Ty::None, t.range)),
-        ExprKind::Field {
-            base: Some(base),
-            name: Some(case),
-        } if enum_named(base).is_some() => {
-            let (id, en) = enum_named(base)?;
-            let cases = &cx.prelude.enums[id as usize].cases;
-            match cases.iter().position(|c| *c == case.text) {
-                Some(i) => Some((Const::Enum(id, i as u16), Ty::Enum(id), e.range())),
-                None => {
-                    let mut d = Diagnostic::error(
-                        "P0207",
-                        case.range,
-                        format!("`{en}` has no case `{}`", case.text),
-                    );
-                    if let Some(c) = closest(&case.text, cases.iter().map(String::as_str)) {
-                        d = d.help(format!("did you mean `{c}`?")).fix(
-                            format!("change it to `{c}`"),
-                            case.range,
-                            c.to_string(),
-                        );
-                    }
-                    diags.push(d);
-                    None
-                }
-            }
-        }
-        ExprKind::DotCase(Some(case)) => {
+    match written(e, want, cx.prelude, diags) {
+        Written::Value(c, ty, range) => Some((c, ty, range)),
+        Written::Reported => None,
+        Written::BareCase(case, case_range) => {
             // The enum that has the case is the one meant: the help names it.
-            let owner = cx
-                .prelude
-                .enums
-                .iter()
-                .find(|en| en.cases.contains(&case.text));
+            let owner = cx.prelude.enums.iter().find(|en| en.cases.contains(&case));
             let mut d = Diagnostic::error(
                 "P0209",
-                case.range,
-                format!("`.{}` doesn't say which enum it comes from.", case.text),
+                case_range,
+                format!("`.{case}` doesn't say which enum it comes from."),
             );
             if let Some(en) = owner {
-                let full = format!("{}.{}", en.name, case.text);
-                let at = en.cases.iter().position(|c| *c == case.text).unwrap_or(0);
+                let full = format!("{}.{}", en.name, case);
+                let at = en.cases.iter().position(|c| *c == case).unwrap_or(0);
                 let other = en
                     .cases
                     .get(at + 1)
@@ -1281,16 +1237,202 @@ fn var_init(
             diags.push(d);
             None
         }
-        _ => const_value(e, diags),
+        Written::Not => {
+            diags.push(
+                Diagnostic::error(
+                    "P0409",
+                    e.range(),
+                    "a starting value must be a literal in this compiler",
+                )
+                .help("write the value itself, such as `0`, `true` or `\"\"`"),
+            );
+            None
+        }
     }
 }
 
+/// What a value written in a declaration is: a var's start, a setting's or a
+/// field's default.
+pub(crate) enum Written {
+    /// A constant: its value, its own type and where it is written.
+    Value(Const, Ty, TextRange),
+    /// A bare `.case` where no enum is wanted: the case and its range.
+    BareCase(String, TextRange),
+    /// Not a value written out.
+    Not,
+    /// A mistake in it, already reported.
+    Reported,
+}
+
+/// The constant `e` writes out: a literal, a number or quantity with `-` before it,
+/// `none`, an enum case named in full (`Phase.waiting`), or a bare `.case` of the
+/// enum `want` names. Every declaration that takes a written value reads it here,
+/// so they all take the same values; [`fit`] then makes it the declared type's.
+pub(crate) fn written(
+    e: ast::Expr<'_>,
+    want: Option<Ty>,
+    prelude: &HostPrelude,
+    diags: &mut Vec<Diagnostic>,
+) -> Written {
+    let unknown_case = |en: &str, cases: &[String], case: &SyntaxToken| {
+        let mut d = Diagnostic::error(
+            "P0207",
+            case.range,
+            format!("`{en}` has no case `{}`", case.text),
+        );
+        if let Some(c) = closest(&case.text, cases.iter().map(String::as_str)) {
+            d = d.help(format!("did you mean `{c}`?")).fix(
+                format!("change it to `{c}`"),
+                case.range,
+                c.to_string(),
+            );
+        }
+        d
+    };
+    match e.kind() {
+        ExprKind::Paren(Some(inner)) => written(inner, want, prelude, diags),
+        ExprKind::Literal(t) if t.kind == SyntaxKind::Asset => Written::Not,
+        ExprKind::Literal(t) => {
+            let before = diags.len();
+            match literal(t, diags) {
+                Some((c, ty)) => Written::Value(c, ty, e.range()),
+                None if diags.len() > before => Written::Reported,
+                None => Written::Not,
+            }
+        }
+        ExprKind::Prefix {
+            op,
+            operand: Some(inner),
+        } if op.text == "-" => {
+            // A whole number with its sign: the smallest int's digits alone are too
+            // big for an int.
+            if let ExprKind::Literal(t) = inner.kind()
+                && t.kind == SyntaxKind::Int
+            {
+                let digits: String = t.text.chars().filter(|c| *c != '_').collect();
+                return match format!("-{digits}").parse::<i64>() {
+                    Ok(n) => Written::Value(Const::Int(n), Ty::Int, e.range()),
+                    Err(_) => {
+                        diags.push(Diagnostic::error(
+                            "P0302",
+                            e.range(),
+                            format!("`-{}` is too small for an int", t.text),
+                        ));
+                        Written::Reported
+                    }
+                };
+            }
+            match written(inner, want, prelude, diags) {
+                Written::Value(Const::Float(b), ty, _) => {
+                    Written::Value(Const::float(-f64::from_bits(b)), ty, e.range())
+                }
+                Written::Value(Const::Int(n), ty, _) => match n.checked_neg() {
+                    Some(n) => Written::Value(Const::Int(n), ty, e.range()),
+                    None => Written::Not,
+                },
+                Written::Value(..) | Written::BareCase(..) => Written::Not,
+                other => other,
+            }
+        }
+        ExprKind::Name(t) if t.text == "none" => Written::Value(Const::None, Ty::None, t.range),
+        // `Axis.yaw`: a case named in full.
+        ExprKind::Field {
+            base: Some(base),
+            name: Some(case),
+        } => {
+            let ExprKind::Name(en) = base.kind() else {
+                return Written::Not;
+            };
+            match prelude.ty(&en.text) {
+                Some(Ty::Enum(id)) => {
+                    let cases = &prelude.enums[id as usize].cases;
+                    match cases.iter().position(|c| *c == case.text) {
+                        Some(i) => {
+                            Written::Value(Const::Enum(id, i as u16), Ty::Enum(id), e.range())
+                        }
+                        None => {
+                            diags.push(unknown_case(&en.text, cases, case));
+                            Written::Reported
+                        }
+                    }
+                }
+                Some(ty @ Ty::Payload(p)) => match p.case(&case.text) {
+                    Some(i) if p.cases[i].1.is_empty() => {
+                        Written::Value(Const::Case(i as u16), ty, e.range())
+                    }
+                    _ => Written::Not,
+                },
+                _ => Written::Not,
+            }
+        }
+        ExprKind::DotCase(Some(case)) => match want.map(|t| t.inner().unwrap_or(t)) {
+            Some(Ty::Enum(id)) => {
+                let en = &prelude.enums[id as usize];
+                match en.cases.iter().position(|c| *c == case.text) {
+                    Some(i) => Written::Value(Const::Enum(id, i as u16), Ty::Enum(id), e.range()),
+                    None => {
+                        diags.push(unknown_case(&en.name, &en.cases, case));
+                        Written::Reported
+                    }
+                }
+            }
+            Some(ty @ Ty::Payload(p)) => match p.case(&case.text) {
+                Some(i) if p.cases[i].1.is_empty() => {
+                    Written::Value(Const::Case(i as u16), ty, e.range())
+                }
+                _ => Written::Not,
+            },
+            _ => Written::BareCase(case.text.clone(), case.range),
+        },
+        _ => Written::Not,
+    }
+}
+
+/// A written constant `c` of type `ty` as a value of the declared type `want`, when
+/// it is one: itself, a bare `0` for any quantity and a whole number for a float
+/// (as in a body [D18, call G]), a string literal for text, `none` or a value for a
+/// `T?`.
+pub(crate) fn fit(c: Const, ty: Ty, want: Ty) -> Option<(Const, Ty)> {
+    if want.is_error() || ty.is_error() {
+        return Some((c, want));
+    }
+    let inner = want.inner().unwrap_or(want);
+    match (&c, ty) {
+        (Const::None, _) => matches!(want, Ty::Opt(_)).then_some((c, want)),
+        (Const::Int(0), Ty::Int) if inner.is_floating() => Some((Const::float(0.0), want)),
+        (Const::Int(n), Ty::Int) if inner == Ty::Float => Some((Const::float(*n as f64), want)),
+        (Const::Str(_), Ty::Str) if inner == Ty::Text => Some((c, want)),
+        _ if ty == inner => Some((c, want)),
+        _ => None,
+    }
+}
+
+/// A type with its article and the prelude's names, for messages: "an int", "a
+/// Phase".
+pub(crate) fn a_type(prelude: &HostPrelude, ty: Ty) -> String {
+    match ty {
+        Ty::None => "`none`".into(),
+        Ty::Unit => "nothing".into(),
+        _ => {
+            let name = type_name(prelude, ty);
+            let vowel = name
+                .chars()
+                .next()
+                .is_some_and(|c| "aeiouAEIOU".contains(c));
+            format!("{} {name}", if vowel { "an" } else { "a" })
+        }
+    }
+}
+
+/// What a var of type `ty` starts as when no starting value is written.
 fn default_of(ty: Ty) -> Const {
     match ty {
         Ty::Opt(_) => Const::None,
         Ty::Bool => Const::Bool(false),
         Ty::Str | Ty::Text => Const::Str(String::new()),
-        Ty::Float | Ty::Angle | Ty::Time | Ty::Distance => Const::float(0.0),
+        t if t.is_floating() => Const::float(0.0),
+        // An enum's first case.
+        Ty::Enum(id) => Const::Enum(id, 0),
         _ => Const::Int(0),
     }
 }
@@ -1362,27 +1504,25 @@ fn setting_sig(
         );
         return None;
     };
-    let (init, ty, plain) = setting_value(e, cx, diags)?;
-    let ty = match declared {
-        Some(d) if d != ty && !(ty == Ty::Int && d == Ty::Float) => {
-            diags.push(Diagnostic::error(
-                "P0301",
-                e.range(),
-                format!(
-                    "`{}` is {}, but its default is {}",
-                    name.text,
-                    d.a(),
-                    ty.a()
-                ),
-            ));
-            d
-        }
-        Some(d) => d,
-        None => ty,
-    };
-    let init = match (ty, init) {
-        (Ty::Float, Const::Int(n)) => Const::float(n as f64),
-        (_, c) => c,
+    let (init, ty, plain) = setting_value(e, declared, cx, diags)?;
+    let (init, ty) = match declared {
+        None => (init, ty),
+        Some(d) => match fit(init.clone(), ty, d) {
+            Some(fitted) => fitted,
+            None => {
+                diags.push(Diagnostic::error(
+                    "P0301",
+                    e.range(),
+                    format!(
+                        "`{}` is {}, but its default is {}",
+                        name.text,
+                        a_type(cx.prelude, d),
+                        a_type(cx.prelude, ty)
+                    ),
+                ));
+                (init, d)
+            }
+        },
     };
     Some(SettingSig {
         name: name.text.clone(),
@@ -1400,63 +1540,17 @@ fn setting_sig(
     })
 }
 
-/// A setting's default: a literal, a quantity, an asset, an enum case or a model part.
-/// Gives its value, type and whether it is a plain number other than `0`.
+/// A setting's default: a value written out (see [`written`]), an asset or a model
+/// part. Gives its value, type and whether it is a plain number other than `0`.
 fn setting_value(
     e: ast::Expr<'_>,
+    want: Option<Ty>,
     cx: &ItemCx<'_>,
     diags: &mut Vec<Diagnostic>,
 ) -> Option<(Const, Ty, bool)> {
     match e.kind() {
         ExprKind::Literal(t) if t.kind == SyntaxKind::Asset => {
             asset(t, cx, diags).map(|(c, ty)| (c, ty, false))
-        }
-        ExprKind::Literal(t) => {
-            let (c, ty) = literal(t, diags)?;
-            let plain = c == Const::Int(0) || c == Const::float(0.0);
-            Some((c, ty, matches!(ty, Ty::Int | Ty::Float) && !plain))
-        }
-        ExprKind::Prefix {
-            op,
-            operand: Some(inner),
-        } if op.text == "-" => match setting_value(inner, cx, diags)? {
-            (Const::Int(n), ty, p) => Some((Const::Int(-n), ty, p)),
-            (Const::Float(b), ty, p) => Some((Const::float(-f64::from_bits(b)), ty, p)),
-            _ => None,
-        },
-        // `Axis.yaw`
-        ExprKind::Field {
-            base: Some(base),
-            name: Some(case),
-        } if matches!(base.kind(), ExprKind::Name(_)) => {
-            let ExprKind::Name(en) = base.kind() else {
-                unreachable!()
-            };
-            match cx.prelude.ty(&en.text) {
-                Some(Ty::Enum(id)) => {
-                    let cases = &cx.prelude.enums[id as usize].cases;
-                    match cases.iter().position(|c| *c == case.text) {
-                        Some(i) => Some((Const::Enum(id, i as u16), Ty::Enum(id), false)),
-                        None => {
-                            let mut d = Diagnostic::error(
-                                "P0207",
-                                case.range,
-                                format!("`{}` has no case `{}`", en.text, case.text),
-                            );
-                            if let Some(c) = closest(&case.text, cases.iter().map(String::as_str)) {
-                                d = d.help(format!("did you mean `{c}`?")).fix(
-                                    format!("change it to `{c}`"),
-                                    case.range,
-                                    c.to_string(),
-                                );
-                            }
-                            diags.push(d);
-                            None
-                        }
-                    }
-                }
-                _ => not_constant(e, diags),
-            }
         }
         // `entity.model.part("hinge")`: a part of the entity's model, by name.
         ExprKind::Call {
@@ -1492,8 +1586,26 @@ fn setting_value(
                 _ => not_constant(e, diags),
             }
         }
-        ExprKind::Paren(Some(inner)) => setting_value(inner, cx, diags),
-        _ => not_constant(e, diags),
+        ExprKind::Paren(Some(inner)) => setting_value(inner, want, cx, diags),
+        _ => match written(e, want, cx.prelude, diags) {
+            Written::Value(c, ty, _) => {
+                let zero = c == Const::Int(0) || c == Const::float(0.0);
+                Some((c, ty, matches!(ty, Ty::Int | Ty::Float) && !zero))
+            }
+            Written::Reported => None,
+            Written::BareCase(case, range) => {
+                diags.push(
+                    Diagnostic::error(
+                        "P0209",
+                        range,
+                        format!("`.{case}` doesn't say which enum it comes from."),
+                    )
+                    .help("write the enum's name before it: `Phase.waiting`"),
+                );
+                None
+            }
+            Written::Not => not_constant(e, diags),
+        },
     }
 }
 
@@ -1542,31 +1654,6 @@ pub fn asset(t: &SyntaxToken, cx: &ItemCx<'_>, diags: &mut Vec<Diagnostic>) -> O
                 );
             }
             diags.push(d);
-            None
-        }
-    }
-}
-
-/// A starting value: a literal, possibly negated.
-fn const_value(e: ast::Expr<'_>, diags: &mut Vec<Diagnostic>) -> Option<(Const, Ty, TextRange)> {
-    match e.kind() {
-        ExprKind::Literal(t) => literal(t, diags).map(|(c, ty)| (c, ty, t.range)),
-        ExprKind::Prefix {
-            op,
-            operand: Some(inner),
-        } if op.text == "-" => match const_value(inner, diags)? {
-            (Const::Int(n), Ty::Int, _) => Some((Const::Int(-n), Ty::Int, e.range())),
-            _ => None,
-        },
-        _ => {
-            diags.push(
-                Diagnostic::error(
-                    "P0409",
-                    e.range(),
-                    "a starting value must be a literal in this compiler",
-                )
-                .help("write the value itself, such as `0`, `true` or `\"\"`"),
-            );
             None
         }
     }
