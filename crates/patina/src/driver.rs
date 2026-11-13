@@ -3,21 +3,30 @@
 //! says and sleeps between polls; everything else is here.
 //!
 //! A [`Session`] is one mod folder being built, once or again and again: it holds the
-//! incremental database across builds. Every file goes through a [`Disk`].
+//! incremental database across builds. Every file goes through a [`Disk`], and every
+//! build reads all of its inputs through a recorder ([`Reads`]): `mod.toml`, the
+//! scripts and screens, the data and `assets.txt` of the mod and of each `--with`
+//! mod, and the shape ledger. A [`Watcher`] rebuilds when what the last build read
+//! is no longer what the disk holds, so an input cannot be read and not watched.
+//! The host bundle is read by its own crate, so its files are stamped apart
+//! ([`Host::stamp`]).
 
+use std::cell::Cell;
 use std::collections::BTreeSet;
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use patina_db::{Db, Stats};
+use patina_host::HostBundle;
 use patina_manifold::Backend;
 use patina_manifold::package::ShapeLedger;
 use patina_sema::Diagnostic;
 use patina_syntax::LineIndex;
 
-use crate::disk::{Disk, Reads, Text};
+use crate::disk::{Disk, Mark, Reads, Record, Text, look_again};
 
 /// A mod folder, as its `mod.toml` names it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -64,6 +73,93 @@ fn read_error(path: &Path, e: std::io::Error) -> String {
     format!("{}: {e}", path.display())
 }
 
+/// Where the host bundle comes from, and whether it changed.
+pub trait Host {
+    /// A number that changes when the bundle's files do.
+    fn stamp(&self) -> u64;
+    /// Read the bundle and make its backend.
+    fn backend(&self) -> Result<Arc<Backend>, String>;
+}
+
+/// A Manifold checkout: the bundle is its contract's files
+/// (`HostBundle::read_manifold_checkout`).
+pub struct EngineCheckout(pub PathBuf);
+
+impl EngineCheckout {
+    fn stamp_into(dir: &Path, h: &mut DefaultHasher) {
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return;
+        };
+        let mut paths: Vec<PathBuf> = entries.flatten().map(|e| e.path()).collect();
+        paths.sort();
+        for p in paths {
+            if p.is_dir() {
+                Self::stamp_into(&p, h);
+            } else if let Ok(meta) = std::fs::metadata(&p) {
+                p.hash(h);
+                meta.len().hash(h);
+                meta.modified().ok().hash(h);
+            }
+        }
+    }
+}
+
+impl Host for EngineCheckout {
+    fn stamp(&self) -> u64 {
+        let mut h = DefaultHasher::new();
+        Self::stamp_into(&self.0.join("crates/manifold-wasm-abi/wit"), &mut h);
+        let signatures = self.0.join("crates/manifold-contract/signatures.txt");
+        if let Ok(meta) = std::fs::metadata(&signatures) {
+            meta.len().hash(&mut h);
+            meta.modified().ok().hash(&mut h);
+        }
+        h.finish()
+    }
+
+    fn backend(&self) -> Result<Arc<Backend>, String> {
+        let bundle = HostBundle::read_manifold_checkout(&self.0)?;
+        Ok(Arc::new(Backend::new(bundle)?))
+    }
+}
+
+/// A backend already made, for tests: [`FixedHost::touch`] stands for a change of
+/// the bundle's files.
+pub struct FixedHost {
+    backend: Arc<Backend>,
+    version: Cell<u64>,
+    reads: Cell<u32>,
+}
+
+impl FixedHost {
+    pub fn new(backend: Arc<Backend>) -> Self {
+        FixedHost {
+            backend,
+            version: Cell::new(0),
+            reads: Cell::new(0),
+        }
+    }
+
+    pub fn touch(&self) {
+        self.version.set(self.version.get() + 1);
+    }
+
+    /// How often the bundle was read.
+    pub fn reads(&self) -> u32 {
+        self.reads.get()
+    }
+}
+
+impl Host for FixedHost {
+    fn stamp(&self) -> u64 {
+        self.version.get()
+    }
+
+    fn backend(&self) -> Result<Arc<Backend>, String> {
+        self.reads.set(self.reads.get() + 1);
+        Ok(Arc::clone(&self.backend))
+    }
+}
+
 /// What one build did.
 pub struct Outcome {
     /// It compiled, and was written when the build writes.
@@ -78,6 +174,8 @@ pub struct Outcome {
     pub summary: String,
     /// The lowered functions as text, when asked for.
     pub pir: Option<String>,
+    /// The component a build that compiles gives.
+    pub component: Option<Vec<u8>>,
     pub stats: Stats,
 }
 
@@ -94,36 +192,44 @@ impl Outcome {
 /// One mod folder being built.
 pub struct Session {
     disk: Rc<dyn Disk>,
+    host: Rc<dyn Host>,
+    host_stamp: u64,
     with: Vec<PathBuf>,
     pub m: ModFolder,
     pub db: Db,
     /// The scripts and screens the database holds, by path in the mod.
     held: BTreeSet<String>,
+    /// What the last build read.
+    record: Record,
 }
 
 impl Session {
     /// Open the mod folder `dir`; `with` are the mods whose assets it may name.
     pub fn open(
         disk: Rc<dyn Disk>,
-        backend: Arc<Backend>,
+        host: Rc<dyn Host>,
         dir: &Path,
         with: &[PathBuf],
     ) -> Result<Self, String> {
+        let host_stamp = host.stamp();
+        let db = Db::new(host.backend()?);
         let mut s = Session {
             disk,
+            host,
+            host_stamp,
             with: with.to_vec(),
             m: ModFolder {
                 dir: dir.to_path_buf(),
                 id: String::new(),
                 wasm: String::new(),
             },
-            db: Db::new(backend),
+            db,
             held: BTreeSet::new(),
+            record: Record::new(),
         };
+        // A folder that is no mod is said at once, not at the first build.
         let disk = Rc::clone(&s.disk);
-        let reads = Reads::new(&*disk);
-        s.read_mod(&reads)?;
-        s.read_assets(&reads);
+        s.read_mod(&Reads::new(&*disk))?;
         Ok(s)
     }
 
@@ -133,6 +239,16 @@ impl Session {
 
     pub fn component_path(&self) -> PathBuf {
         self.m.dir.join(&self.m.wasm)
+    }
+
+    /// Whether the host bundle's files are not the ones the backend was made from.
+    pub fn host_changed(&self) -> bool {
+        self.host.stamp() != self.host_stamp
+    }
+
+    /// Whether anything the last build read has changed on the disk since.
+    pub fn inputs_changed(&self) -> bool {
+        look_again(&*self.disk, &self.record) != self.record
     }
 
     /// `mod.toml`: the mod's id, its component's name and the permissions it uses.
@@ -213,14 +329,60 @@ impl Session {
         d.render(&LineIndex::new(text))
     }
 
+    /// Write `bytes` to `path` unless the file already holds them: a build that
+    /// changes nothing touches nothing, so neither this watch nor the engine's sees
+    /// a change that is none.
+    fn write(&self, path: &Path, bytes: &[u8]) -> Result<(), String> {
+        if self.disk.read(path).is_ok_and(|have| have == bytes) {
+            return Ok(());
+        }
+        self.disk.write(path, bytes)
+    }
+
     /// Build once. With `write`, a build that compiles writes the package: the shape
     /// ledger, the data the scripts declare, the contract summary, then the
     /// component. A build that does not compile writes nothing, so a running game
     /// keeps the last code that compiled.
+    ///
+    /// Every input is read again, each time: `mod.toml`, the assets, the scripts and
+    /// screens, the ledger, and the host bundle when its files changed.
     pub fn build(&mut self, write: bool, emit_pir: bool) -> Result<Outcome, String> {
         let disk = Rc::clone(&self.disk);
         let reads = Reads::new(&*disk);
-        self.read_sources(&reads)?;
+        let result = self.build_reading(&reads, write, emit_pir);
+        self.record = reads.into_record();
+        if result.is_ok() && write {
+            // The ledger as this build wrote it is the ledger the next one reads.
+            let ledger = self.ledger_path();
+            self.record
+                .insert(ledger.clone(), Mark::File(disk.stamp(&ledger)));
+        }
+        result
+    }
+
+    fn build_reading(
+        &mut self,
+        reads: &Reads<'_>,
+        write: bool,
+        emit_pir: bool,
+    ) -> Result<Outcome, String> {
+        let mut notes = Vec::new();
+        let stamp = self.host.stamp();
+        if stamp != self.host_stamp {
+            // Another host: nothing made against the old one is kept, but what the
+            // game runs is still what it runs.
+            let running = self.db.running().cloned();
+            let verify = self.db.verifies();
+            self.db = Db::new(self.host.backend()?);
+            self.db.set_running(running);
+            self.db.set_verify(verify);
+            self.held.clear();
+            self.host_stamp = stamp;
+            notes.push("patina: the host bundle changed; read again".to_string());
+        }
+        self.read_mod(reads)?;
+        self.read_assets(reads);
+        self.read_sources(reads)?;
         let ledger_path = self.ledger_path();
         let ledger = match reads.text(&ledger_path) {
             Ok(Text::Utf8(t)) => ShapeLedger::read(&t),
@@ -233,9 +395,10 @@ impl Session {
         let mut out = Outcome {
             built: false,
             diagnostics,
-            notes: Vec::new(),
+            notes,
             summary: String::new(),
             pir: None,
+            component: None,
             stats: build.stats,
             raw: build.diagnostics,
         };
@@ -257,21 +420,22 @@ impl Session {
             out.pir = Some(pir);
         }
         if write {
-            disk.write(&ledger_path, build.ledger.text().as_bytes())?;
+            self.write(&ledger_path, build.ledger.text().as_bytes())?;
             // Data the scripts declare (`pub amount Coins` is an amount kind).
             for (rel, text) in &linked.data_files {
-                disk.write(&self.m.dir.join(rel), text.as_bytes())?;
+                self.write(&self.m.dir.join(rel), text.as_bytes())?;
             }
             // The summary first: the engine's watch reads the component and checks it
             // against the summary.
-            disk.write(
+            self.write(
                 &self.m.dir.join("contract.toml"),
                 linked.contract_toml.as_bytes(),
             )?;
-            disk.write(&self.component_path(), &linked.component)?;
+            self.write(&self.component_path(), &linked.component)?;
         }
         let s = build.stats;
         out.built = true;
+        out.component = Some(linked.component.clone());
         out.summary = format!(
             "patina: built {} in {} ms ({} KiB; parsed {}, checked {} reused {}, lowered {} reused {}){}",
             self.m.id,
@@ -289,5 +453,38 @@ impl Session {
             }
         );
         Ok(out)
+    }
+}
+
+/// How often the host bundle's files are looked at: they change when the engine is
+/// rebuilt, not when a script is saved.
+const HOST_LOOK: Duration = Duration::from_secs(1);
+
+/// `patina watch`: a session rebuilt whenever what it read changes. [`Watcher::poll`]
+/// is called with the time since the watch started, by the command line every tenth
+/// of a second and by tests as they please.
+pub struct Watcher {
+    pub session: Session,
+    host_looked: Duration,
+}
+
+impl Watcher {
+    /// Start watching: the first build is the caller's ([`Session::build`]).
+    pub fn new(session: Session) -> Self {
+        Watcher {
+            session,
+            host_looked: Duration::ZERO,
+        }
+    }
+
+    /// Look at the disk; build if what the last build read has changed. `None` when
+    /// there was nothing to do.
+    pub fn poll(&mut self, now: Duration) -> Option<Result<Outcome, String>> {
+        let mut changed = self.session.inputs_changed();
+        if !changed && now.saturating_sub(self.host_looked) >= HOST_LOOK {
+            self.host_looked = now;
+            changed = self.session.host_changed();
+        }
+        changed.then(|| self.session.build(true, false))
     }
 }

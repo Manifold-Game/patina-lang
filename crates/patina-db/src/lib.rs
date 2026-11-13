@@ -291,11 +291,20 @@ impl Db {
         self.verify = on;
     }
 
+    pub fn verifies(&self) -> bool {
+        self.verify
+    }
+
     /// What the game runs, for the next build's reload check: the shape of the last
     /// build that linked (`patina watch` and the studio keep it), else what the
     /// ledger last recorded.
     pub fn set_running(&mut self, shape: Option<ReloadShape>) {
         self.last = shape;
+    }
+
+    /// What the next build's reload check compares with ([`Db::set_running`]).
+    pub fn running(&self) -> Option<&ReloadShape> {
+        self.last.as_ref()
     }
 
     pub fn set_file(&mut self, path: &str, text: String) {

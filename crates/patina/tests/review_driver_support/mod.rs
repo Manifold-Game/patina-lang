@@ -12,7 +12,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use patina::disk::{Disk, MemDisk};
-use patina::driver::Session;
+use patina::driver::{FixedHost, Session};
 use patina_host::HostBundle;
 use patina_manifold::Backend;
 
@@ -81,8 +81,24 @@ pub fn open(backend: &Arc<Backend>, name: &str, with: &[&str]) -> (Rc<MemDisk>, 
 }
 
 pub fn session(disk: &Rc<MemDisk>, backend: &Arc<Backend>, with: &[PathBuf]) -> Session {
+    session_on(disk, &Rc::new(FixedHost::new(Arc::clone(backend))), with)
+}
+
+/// A session whose host the test keeps a hand on.
+pub fn session_on(disk: &Rc<MemDisk>, host: &Rc<FixedHost>, with: &[PathBuf]) -> Session {
     let shared: Rc<dyn Disk> = Rc::clone(disk) as Rc<dyn Disk>;
-    Session::open(shared, Arc::clone(backend), Path::new("mod"), with).expect("the mod opens")
+    let mut s =
+        Session::open(shared, Rc::clone(host) as _, Path::new("mod"), with).expect("the mod opens");
+    // Every reused result is computed again and compared (P0991 when stale).
+    s.db.set_verify(true);
+    s
+}
+
+/// The folders `open` puts the `with` mods in.
+pub fn withs(with: &[&str]) -> Vec<PathBuf> {
+    with.iter()
+        .map(|w| PathBuf::from(format!("with/{w}")))
+        .collect()
 }
 
 /// Every file of the disk with its bytes.

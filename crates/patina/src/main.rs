@@ -23,50 +23,18 @@
 //! What a build does is in the library (`patina::driver`); this file parses the
 //! arguments, prints what a build says and waits between polls.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::rc::Rc;
-use std::sync::Arc;
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Duration, Instant};
 
 use patina::disk::RealDisk;
-use patina::driver::{Outcome, Session};
-use patina_host::HostBundle;
-use patina_manifold::Backend;
+use patina::driver::{EngineCheckout, Outcome, Session, Watcher};
 
 fn usage() -> ! {
     eprintln!(
         "usage: patina build|check|watch <mod folder> [--engine <engine checkout>] [--with <mod folder>]... [--emit pir]"
     );
     std::process::exit(2)
-}
-
-fn walk(dir: &Path, ext: &str, out: &mut Vec<PathBuf>) {
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return;
-    };
-    for e in entries.flatten() {
-        let p = e.path();
-        if p.is_dir() {
-            walk(&p, ext, out);
-        } else if p.to_string_lossy().ends_with(ext) {
-            out.push(p);
-        }
-    }
-}
-
-/// Every source file the build reads, with when it last changed.
-fn sources(dir: &Path) -> Vec<(PathBuf, Option<SystemTime>)> {
-    let mut files = Vec::new();
-    walk(&dir.join("scripts"), ".pta", &mut files);
-    walk(&dir.join("assets/ui"), ".ui.ron", &mut files);
-    files.sort();
-    files
-        .into_iter()
-        .map(|p| {
-            let t = std::fs::metadata(&p).and_then(|m| m.modified()).ok();
-            (p, t)
-        })
-        .collect()
 }
 
 /// Print what a build said. True when it built.
@@ -111,15 +79,14 @@ fn run() -> Result<i32, String> {
     let engine =
         engine.ok_or("name the engine checkout with --engine or PATINA_MANIFOLD_ENGINE")?;
     let started = Instant::now();
-    let bundle = HostBundle::read_manifold_checkout(&engine)?;
-    let backend = Arc::new(Backend::new(bundle)?);
+    let host = Rc::new(EngineCheckout(engine.clone()));
+    let mut session = Session::open(Rc::new(RealDisk), host, &dir, &with)?;
     eprintln!(
         "patina: host bundle from {} (contract {}) read in {} ms",
         engine.display(),
-        backend.resolved.version,
+        session.db.backend.resolved.version,
         started.elapsed().as_millis()
     );
-    let mut session = Session::open(Rc::new(RealDisk), backend, &dir, &with)?;
     match cmd.as_str() {
         "build" => Ok(if report(&session.build(true, emit_pir)?) {
             0
@@ -133,20 +100,17 @@ fn run() -> Result<i32, String> {
         }),
         "watch" => {
             report(&session.build(true, emit_pir)?);
-            let mut seen = sources(&dir);
             println!("patina: watching {} (Ctrl+C to stop)", dir.display());
+            let mut watcher = Watcher::new(session);
+            let started = Instant::now();
             loop {
                 std::thread::sleep(Duration::from_millis(100));
-                let now = sources(&dir);
-                if now == seen {
-                    continue;
-                }
-                seen = now;
-                match session.build(true, false) {
-                    Ok(out) => {
+                match watcher.poll(started.elapsed()) {
+                    Some(Ok(out)) => {
                         report(&out);
                     }
-                    Err(e) => eprintln!("patina: {e}"),
+                    Some(Err(e)) => eprintln!("patina: {e}"),
+                    None => {}
                 }
             }
         }
