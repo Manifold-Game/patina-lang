@@ -82,7 +82,13 @@ struct Summary {
     /// The effects its own code makes: kind, key, field.
     effects: Vec<(u8, String, u32)>,
     /// The functions of the mod it calls (outside `server { }`).
-    calls: Vec<(usize, usize)>,
+    calls: Vec<(usize, usize, Vec<Whose>, TextRange)>,
+    /// The file its body is in.
+    file: String,
+    /// The parameters it asks the press's reaction for something on
+    /// (`user.start_cooldown(…)`, or `start(…)` on the `self` of `extend Motions`):
+    /// fine when what is passed there is the handler's own body.
+    on_params: Vec<usize>,
 }
 
 /// `CoinPurse` to `coin_purse`, as part keys spell a component.
@@ -238,17 +244,31 @@ enum Op {
         key: Option<String>,
     },
     Remote(String),
+    /// A host function the press's reaction answers (motion, cooldowns, tags,
+    /// cues), called on something other than the handler's own body.
+    HostOther(String),
+    /// The same on what the function was given as parameter `0`.
+    OnParam(usize),
+    /// `if let x: Entity with C = …`: whether another entity has components.
+    WithOther(String),
     Emit(String),
     Start,
     Amount,
     Wait,
-    Call(u16, usize),
+    /// A call of the mod's function, and whose body each of its arguments is.
+    Call(u16, usize, Vec<Whose>),
     Aim,
     /// A local declared outside `server { }`, set inside it.
     SetOuter(LocalId),
 }
 
 struct Walk<'w> {
+    /// The parameters of the function being walked (none for a handler).
+    params: &'w [LocalId],
+    /// Inside an `if let x: Entity with C = …` already reported for asking what
+    /// another entity has: what its block does to that entity is the same
+    /// mistake, with the same fix, and is not reported again.
+    under_with: bool,
     in_server: bool,
     /// The top statement being walked: what a fix wraps.
     stmt: TextRange,
@@ -314,15 +334,28 @@ impl Pass<'_> {
             Stmt::IfLet {
                 local,
                 value,
+                with,
                 then,
                 otherwise,
                 ..
             } => {
+                let asks = !with.is_empty() && !w.in_server;
+                if !with.is_empty() {
+                    (w.found)(
+                        Op::WithOther(with.join(", ")),
+                        value.range,
+                        w.in_server,
+                        w.stmt,
+                    );
+                }
                 self.walk_expr(w, value);
                 if w.in_server {
                     w.server_locals.push(*local);
                 }
+                let before = w.under_with;
+                w.under_with = before || asks;
                 self.walk_stmts(w, then, false);
+                w.under_with = before;
                 self.walk_stmts(w, otherwise, false);
             }
             Stmt::Expr(e) => self.walk_expr(w, e),
@@ -389,8 +422,32 @@ impl Pass<'_> {
                     (w.found)(Op::ReadPlain(*i), at, w.in_server, w.stmt);
                 }
             }
-            ExprKind::HostCall { binding, args, .. } => {
+            ExprKind::HostCall {
+                binding,
+                receiver,
+                args,
+                ..
+            } => {
                 if let Some(m) = self.prelude.binding(*binding) {
+                    // The reaction is the presser's: its motions, cooldowns and tags
+                    // are predicted on the handler's own body and on no other.
+                    if m.predicted == Predicted::Route {
+                        match whose(receiver, w.params) {
+                            Whose::Own => {}
+                            Whose::Param(i) => (w.found)(Op::OnParam(i), at, w.in_server, w.stmt),
+                            Whose::Other => {
+                                if !w.under_with {
+                                    (w.found)(
+                                        Op::HostOther(m.name.clone()),
+                                        at,
+                                        w.in_server,
+                                        w.stmt,
+                                    );
+                                }
+                                return;
+                            }
+                        }
+                    }
                     let key = args.first().and_then(|a| match &a.kind {
                         ExprKind::Str(s) | ExprKind::Asset(s) => Some(s.clone()),
                         // A motion's kind is its struct's name in the mod's.
@@ -415,7 +472,7 @@ impl Pass<'_> {
             }
             ExprKind::RemoteCall {
                 component, func, ..
-            } => {
+            } if !w.under_with => {
                 let c = &self.components[*component as usize];
                 (w.found)(
                     Op::Remote(format!("{}.{}", c.name, c.fns[*func].name)),
@@ -430,8 +487,14 @@ impl Pass<'_> {
             }
             ExprKind::Wait(_) => (w.found)(Op::Wait, at, w.in_server, w.stmt),
             ExprKind::Call {
-                component, func, ..
-            } => (w.found)(Op::Call(*component, *func), at, w.in_server, w.stmt),
+                component,
+                func,
+                args,
+                ..
+            } => {
+                let passes = args.iter().map(|a| whose(a, w.params)).collect();
+                (w.found)(Op::Call(*component, *func, passes), at, w.in_server, w.stmt)
+            }
             _ => {}
         }
     }
@@ -446,6 +509,43 @@ impl Pass<'_> {
             "Client.play_fx" => Some((6, key?.to_string(), 0)),
             _ => None,
         }
+    }
+}
+
+/// Whose body a value a host function is called on is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Whose {
+    /// The handler's own (`entity`), or something of it (`entity.motion`,
+    /// `entity.aim`), or no entity at all (`world`).
+    Own,
+    /// What the function was given as its parameter of this index (a struct's or
+    /// an extended type's `self` is the first): whatever its caller passed.
+    Param(usize),
+    /// Anything else: it may be another entity.
+    Other,
+}
+
+fn whose(receiver: &Expr, params: &[LocalId]) -> Whose {
+    match &receiver.kind {
+        ExprKind::SelfEntity => Whose::Own,
+        // A value the host names on its own has no receiver.
+        ExprKind::Error => Whose::Own,
+        ExprKind::Local(id) => match params.iter().position(|p| p == id) {
+            Some(i) => Whose::Param(i),
+            None => Whose::Other,
+        },
+        ExprKind::HostCall { receiver, .. } => whose(receiver, params),
+        ExprKind::BodyOf(x) => whose(x, params),
+        _ => Whose::Other,
+    }
+}
+
+/// The parameters of body `b` a caller passes: a function's (a handler's values
+/// are the event's, never the caller's).
+fn passed<'b>(b: &'b BodyIn<'_>) -> &'b [LocalId] {
+    match b.which {
+        Which::Fn(_) => &b.body.params,
+        _ => &[],
     }
 }
 
@@ -481,7 +581,10 @@ pub fn check(
     for b in bodies {
         let Which::Fn(fi) = b.which else { continue };
         CURRENT.with(|c| c.set(b.component));
-        let mut s = Summary::default();
+        let mut s = Summary {
+            file: b.file.to_string(),
+            ..Summary::default()
+        };
         let comp = &components[b.component];
         {
             let mut found = |op: Op, at: TextRange, in_server: bool, _stmt: TextRange| {
@@ -519,12 +622,20 @@ pub fn check(
                         (*class == Predicted::Server).then(|| format!("calls `{name}`"))
                     }
                     Op::Remote(f) => Some(format!("calls `{f}` on another entity")),
+                    Op::HostOther(f) => Some(format!("calls `{f}` on another entity")),
+                    Op::WithOther(c) => Some(format!("checks whether another entity has {c}")),
                     Op::Emit(e) => Some(format!("emits `{e}`")),
                     Op::Start => Some("starts a task".into()),
                     Op::Amount => Some("moves amounts".into()),
                     Op::Wait => Some("waits".into()),
-                    Op::Call(c, f) => {
-                        s.calls.push((*c as usize, *f));
+                    Op::Call(c, f, passes) => {
+                        s.calls.push((*c as usize, *f, passes.clone(), at));
+                        None
+                    }
+                    Op::OnParam(i) => {
+                        if !s.on_params.contains(i) {
+                            s.on_params.push(*i);
+                        }
                         None
                     }
                     Op::Aim | Op::SetOuter(_) => None,
@@ -540,6 +651,8 @@ pub fn check(
                 }
             };
             let mut w = Walk {
+                params: passed(b),
+                under_with: false,
                 in_server: false,
                 stmt: b.body.range,
                 server_locals: Vec::new(),
@@ -556,7 +669,8 @@ pub fn check(
         let keys: Vec<(usize, usize)> = summaries.keys().copied().collect();
         for k in keys {
             let calls = summaries[&k].calls.clone();
-            for callee in calls {
+            for (cc, cf, passes, call_at) in calls {
+                let callee = (cc, cf);
                 let Some(cs) = summaries.get(&callee).cloned() else {
                     continue;
                 };
@@ -582,6 +696,31 @@ pub fn check(
                         range: u.range,
                     });
                     changed = true;
+                }
+                // What the callee asks of a parameter, it asks of what this function
+                // passes there: its own parameter, the handler's body, or another
+                // entity.
+                for &i in &cs.on_params {
+                    match passes.get(i).copied().unwrap_or(Whose::Other) {
+                        Whose::Own => {}
+                        Whose::Param(j) => {
+                            if !s.on_params.contains(&j) {
+                                s.on_params.push(j);
+                                changed = true;
+                            }
+                        }
+                        Whose::Other => {
+                            if s.unsafe_.is_none() {
+                                let name = &components[callee.0].fns[callee.1].name;
+                                s.unsafe_ = Some(Unsafe {
+                                    what: format!("calls `{name}` on another entity"),
+                                    file: s.file.clone(),
+                                    range: call_at,
+                                });
+                                changed = true;
+                            }
+                        }
+                    }
                 }
                 for e in cs.effects {
                     if !s.effects.contains(&e) {
@@ -757,6 +896,26 @@ pub fn check(
                         )
                         .help("The player's machine predicts only its own body."),
                     )),
+                    Op::HostOther(f) if !in_server => out.push(wrap_fix(
+                        Diagnostic::error(
+                            "P0845",
+                            at,
+                            format!(
+                                "`{f}` is predicted only on the player's own body (`entity`), so on another entity it goes in `server {{ }}`"
+                            ),
+                        )
+                        .help("The player's machine predicts its own body; what happens to anyone else is the server's to say."),
+                    )),
+                    Op::WithOther(c) if !in_server => out.push(wrap_fix(
+                        Diagnostic::error(
+                            "P0845",
+                            at,
+                            format!(
+                                "whether another entity has {c} is known only on the server, so in predicted code this `if let` goes in `server {{ }}`"
+                            ),
+                        )
+                        .help("The player's machine has its own body's components; anyone else's are the server's to read."),
+                    )),
                     Op::Emit(e) if !in_server => out.push(wrap_fix(
                         Diagnostic::error(
                             "P0837",
@@ -775,9 +934,29 @@ pub fn check(
                         "amounts move only on the server, so in predicted code this goes in `server { }`",
                     ))),
                     // A wait in a predicted handler is the checker's (P0838).
-                    Op::Call(c, f) if !in_server => {
+                    Op::Call(c, f, passes) if !in_server => {
                         let callee = &components[c as usize].fns[f];
                         let s = summaries.get(&(c as usize, f));
+                        // A function that asks the reaction for something on one
+                        // of its parameters asks it of what is passed there.
+                        let on_other = s.is_some_and(|s| {
+                            s.on_params
+                                .iter()
+                                .any(|i| passes.get(*i).is_none_or(|w| *w != Whose::Own))
+                        });
+                        if on_other {
+                            out.push(wrap_fix(
+                                Diagnostic::error(
+                                    "P0845",
+                                    at,
+                                    format!(
+                                        "`{}` is predicted only on the player's own body (`entity`), so on another entity it goes in `server {{ }}`",
+                                        callee.name
+                                    ),
+                                )
+                                .help("The player's machine predicts its own body; what happens to anyone else is the server's to say."),
+                            ));
+                        }
                         if let Some(u) = s.and_then(|s| s.unsafe_.as_ref()) {
                             let line = line_of(&u.file, u.range);
                             out.push(wrap_fix(
@@ -806,7 +985,7 @@ pub fn check(
                     // Inside `server { }`: a function that changes a synced var
                     // changes it on the server alone, as a write in the block
                     // itself would.
-                    Op::Call(c, f) => {
+                    Op::Call(c, f, _) => {
                         let callee = &components[c as usize].fns[f];
                         if let Some(u) = summaries
                             .get(&(c as usize, f))
@@ -843,6 +1022,8 @@ pub fn check(
                 }
             };
             let mut w = Walk {
+                params: passed(b),
+                under_with: false,
                 in_server: false,
                 stmt: b.body.range,
                 server_locals: Vec::new(),

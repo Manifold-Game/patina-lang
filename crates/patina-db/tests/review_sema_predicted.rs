@@ -292,3 +292,91 @@ component F07 {
     };
     assert!(o.errors().is_empty(), "{:#?}", o.errors());
 }
+
+#[test]
+fn p12b_a_reaction_on_another_entity_is_the_server_s() {
+    // A cooldown or a motion on the entity the press hit built, and the engine
+    // refused the run on both machines.
+    let Some(o) = probe(
+        "component F11 {
+    sync var casts = 0
+    predicted on press(@game:grapple) {
+        let hit = entity.aim.trace(within: 20m, hits: .entities) ?? return
+        casts += 1
+        entity.start_cooldown(\"recharge\", for: 1s)
+        if let t = hit.entity {
+            t.start_cooldown(\"stun\", for: 2s)
+            t.motion.stop()
+        }
+        server {
+            if let t = hit.entity {
+                t.start_cooldown(\"stun\", for: 2s)
+            }
+        }
+    }
+}
+",
+    ) else {
+        return;
+    };
+    assert_eq!(
+        seen(&o),
+        [
+            (
+                "P0845",
+                8,
+                "t.start_cooldown(\"stun\", for: 2s)".to_string()
+            ),
+            ("P0845", 9, "t.motion.stop()".to_string())
+        ]
+    );
+    let e = o.errors();
+    assert_eq!(
+        e[0].message,
+        "`start_cooldown` is predicted only on the player's own body (`entity`), so on another entity it goes in `server { }`"
+    );
+    assert_eq!(e[0].fix, "Wrap in server { }");
+}
+
+#[test]
+fn p12b_what_another_entity_has_is_asked_on_the_server() {
+    let Some(o) = probe(
+        "component Marked {
+    sync var times = 0
+    pub fn mark() { times += 1 }
+}
+component F11b {
+    sync var casts = 0
+    fn check(hit: Hit) {
+        if let t: Entity with Marked = hit.entity { casts += 1 }
+    }
+    predicted on press(@game:grapple) {
+        let hit = entity.aim.trace(within: 20m, hits: .entities) ?? return
+        if let t: Entity with Marked = hit.entity {
+            casts += 1
+        }
+        check(hit)
+        server {
+            if let t: Entity with Marked = hit.entity { t.Marked.mark() }
+        }
+    }
+}
+",
+    ) else {
+        return;
+    };
+    let e = o.errors();
+    let got: Vec<_> = e
+        .iter()
+        .map(|e| (e.code, e.line, e.token.as_str()))
+        .collect();
+    assert_eq!(
+        got,
+        [("P0845", 12, "hit.entity"), ("P0841", 15, "check(hit)")],
+        "{e:#?}"
+    );
+    assert_eq!(
+        e[0].message,
+        "whether another entity has Marked is known only on the server, so in predicted code this `if let` goes in `server { }`"
+    );
+}
