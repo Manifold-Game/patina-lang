@@ -149,6 +149,18 @@ impl HostDescription {
         Ok(out)
     }
 
+    /// What a predicted handler may do with host function `function`
+    /// (`manifold:entity/entity#players-in`, no version) outside `server { }`:
+    /// `route`, `read` or `server`, as the description says of the member that is
+    /// that function. `None` when no member is.
+    pub fn predicted_of(&self, function: &str) -> Option<&str> {
+        self.kinds
+            .values()
+            .flat_map(|k| k.members.values())
+            .find(|m| m.function == function)
+            .map(|m| m.predicted.as_str())
+    }
+
     pub fn member(&self, kind: &str, name: &str) -> Result<&Member, String> {
         self.kinds
             .get(kind)

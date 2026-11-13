@@ -508,3 +508,40 @@ fn p11_a_cooldowns_ticks_stay_in_range() {
         .collect();
     assert_eq!(ticks, [Val::I32(0), Val::I32(40), Val::I32(-1)]);
 }
+
+/// P6: a read only the server answers was accepted in predicted code outside
+/// `server { }` (it would differ between the two machines, or fail the run). The
+/// class comes from the host's description for a host member, and for what the
+/// compiler makes itself (`world.players.count`) from the host function it calls.
+#[test]
+fn p6_server_only_reads_are_refused_in_predicted_code_outside_a_block() {
+    let Some(backend) = backend() else { return };
+    let with = |line: &str| {
+        format!(
+            "component F06 {{
+    sync var casts = 0
+    predicted on press(@game:cast) {{
+        {line}
+    }}
+}}
+"
+        )
+    };
+    for line in [
+        "if world.players.count >= 2 { casts += 1 }",
+        "if entity.has_tag(@base:tag/opens_doors) { casts += 1 }",
+    ] {
+        let b = build(&backend, &[("f06.pta", &with(line))]);
+        let (code, message) = first_error(&b);
+        assert!(
+            code.starts_with("P08"),
+            "`{line}` should be refused in predicted code, got {code}: {message}"
+        );
+        assert!(b.linked.is_none());
+        // Inside a block it is the server's to ask.
+        let inside = with(&format!("casts += 1\n        server {{ {} }}", line.replace("casts += 1", "")));
+        let b = build(&backend, &[("f06.pta", &inside)]);
+        let errors: Vec<_> = b.diagnostics.iter().filter(|d| d.is_error()).collect();
+        assert!(errors.is_empty(), "`{line}` inside a block: {errors:?}");
+    }
+}

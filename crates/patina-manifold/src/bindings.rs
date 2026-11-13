@@ -263,7 +263,8 @@ pub fn resolve(bundle: &HostBundle, prelude: &HostPrelude) -> Result<Resolved, S
     let mut lowerings = BTreeMap::new();
     for m in prelude.all_members() {
         // What predicted code may do with it [P3]: the host's word for a host
-        // member; for what the guest makes, what it reaches.
+        // member (the engine keeps that word honest: a function only the server
+        // answers is `server`); for what the guest makes, what it reaches.
         let p = match m.target.as_deref() {
             Some(
                 "guest:world"
@@ -277,7 +278,11 @@ pub fn resolve(bundle: &HostBundle, prelude: &HostPrelude) -> Result<Resolved, S
                 | "guest:motion"
                 | "guest:part",
             ) => Predicted::Read,
-            Some("guest:players.count") => Predicted::Read,
+            // What the compiler makes itself is as safe as the host function it
+            // calls: counting the world's players asks the server.
+            Some("guest:players.count") => d
+                .predicted_of("manifold:entity/entity#players-in")
+                .map_or(Predicted::Server, class),
             Some(t) => match t.split_once('.') {
                 Some((kind, name)) if !t.starts_with("guest:") => d
                     .member(kind, name)
