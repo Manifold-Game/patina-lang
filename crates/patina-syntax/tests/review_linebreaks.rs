@@ -229,10 +229,7 @@ fn every_line_break_is_classed_as_the_rules_say() {
             &src.replace('(', "(\n").replace(')', "\n)"),
             &format!("{what} (brackets)"),
         );
-        same_as_the_rules(
-            &src.replace([')', '"'], ""),
-            &format!("{what} (unclosed)"),
-        );
+        same_as_the_rules(&src.replace([')', '"'], ""), &format!("{what} (unclosed)"));
         same_as_the_rules(
             &src.replace("\n", "\"\n\n"),
             &format!("{what} (text left open)"),
