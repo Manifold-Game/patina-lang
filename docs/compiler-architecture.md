@@ -130,20 +130,25 @@ the same as before ("early cutoff"). The inputs are the files' text and the host
 
 | Query | Key | Recomputed when |
 |---|---|---|
-| `parse(file)` | file | its text changes |
-| `item_tree(file)` | file | its items' shapes change (not their bodies) |
-| `def_map(mod)` | mod | any file's item tree changes |
-| `signature(item)` | item | the def map or the item's own declaration changes |
-| `check_body(fn)` | function or handler | its body changes, or a signature it used changes |
-| `lower(fn)` | function | its typed body changes |
-| `codegen(fn)` | function | its PIR changes |
-| `package(mod)` | mod | any codegen, signature or declaration changes |
+| `parse(file)` | the file's text | its text changes |
+| `items(file)` | path, text, the mod's amount types, the types every file sees | any of those change |
+| `check(body)` | the body's text, its place in the mod, and everything the mod declares, positions aside | the body changes, or any declaration in the mod changes |
+| `lower(body)` | the checked body, its first line, the text its lines are counted in, its component's frame, the mod's names | any of those change |
+| link, encode | not cached | every build |
 
-The item tree is the key to fast saves: it holds what a file declares (names, signatures,
-component vars and their audiences, handler headers) and **not** bodies. An edit inside a
-handler changes the file's tree, but its item tree hashes the same, so the def map, every
-signature and every other body's check are reused; only that body is checked, lowered
-and generated again. Linking the module from cached function bodies is a copy.
+The database does not record which signatures a body looked up. It hashes everything the
+mod declares into one value, so an edit inside a body rechecks that body alone, and an
+edit to any declaration rechecks every body. That is coarser than per-body dependencies
+and cheap at the size of a mod. What it must never do is leave something out of a key: so
+the hash is built from full patterns over the signature types (a field added to one stops
+`patina-db` compiling until it is hashed or marked a position), a cached check that kept
+a position outside its own body is reused only while no declaration moved, lowering is
+handed a line table made from its key, and a verify mode (`Db::set_verify(true)`, or
+`PATINA_VERIFY_REUSE=1`) recomputes every reused result and reports a difference as
+`P0991`. Keys are 128-bit hashes; results unused for eight builds are dropped. Only the
+shape ledger persists between runs. (Rewritten after the foundation review, 2026-11-13:
+the first table described finer queries than the code had, and reuse keys that left
+fields out gave stale results.)
 
 **One database, two users.** `patina watch` (and the studio's save) and the language
 server hold the same database. The language server asks `check_body` for the open
@@ -157,7 +162,9 @@ that survive edits. We start with our own, about a few hundred lines, because:
 
 - Patina's dependency structure is shallow by design: one namespace per mod (X1),
   explicit cross-mod interfaces (X6), no macros, so "which bodies does a signature change
-  affect" is answered by recording, per body, the signatures it looked up;
+  affect" is answered today by rechecking every body when any signature changes;
+  recording per body the signatures it looked up is the next step if a mod grows large
+  enough to need it;
 - the compiler must run in a browser worker without threads, and our own tables have no
   synchronisation at all;
 - salsa is pre-1.0 and its API has changed several times; the compiler's core should not
@@ -422,13 +429,35 @@ to the new layout, and the swap happens at a tick boundary. The compiler's part:
    wait-site ids come from source names, never from positions, so an edit to one body
    leaves every other identity alone and the engine classifies the reload as `Code`.
 4. **Persist versions are the compiler's job** (O5). The compiler keeps a shape ledger
-   in the mod folder (`.patina/shapes.toml`: each saved part's field shape per persist
-   version). When a part's saved shape changes, it writes the next version, with `was`
-   aliases from the source; when it does not, the version stays. The engine refuses a
-   changed shape at an unchanged version, so the compiler must never get this wrong.
+   in the mod folder (`.patina/shapes.txt`, committed: one row per saved part and
+   persist version, `part version shape kinds`, where the shape is the fields' names and
+   types as written and the kinds are what the engine is told each field is). When
+   either changes, it writes the next version (the highest so far plus one), with `was`
+   aliases from the source; when neither does, the version stays. The ledger is parsed
+   whole or the build stops with the line. The engine refuses a changed shape at an
+   unchanged version, so the compiler must never get this wrong.
 5. **Explain refusals.** An edit the engine cannot apply live (an added component, a
    changed audience) is reported by the engine's code watch; the compiler predicts the
    common ones from the two declarations and warns at the edit (O5: the studio warns).
+   The two declarations are this build's and the last build's of the session; a session
+   that has built nothing yet reads the earlier one from the folder's component, which
+   carries its shape in a custom section, `patina:reload-shape` (text; appended by
+   `Db::build` after the component's last section; first line `patina-reload-shape 1`,
+   then `uses`, `amounts`, and a `component`, `part` and `field` line for each). A
+   component without the section leaves the comparison to the ledger.
+6. **Build what the folder holds.** Every build reads every input again and records what
+   it read; `patina watch` rebuilds when that record no longer matches the disk, once
+   the files are still for a poll, and writes a file only when its bytes differ. A read
+   or write that fails is said once and retried each second. Changes are seen by
+   modification time and length, which is enough on NTFS and not on a file system with
+   coarse stamps.
+
+**Stack.** Code nests at most 256 levels (`patina_syntax::MAX_NESTING`), which the
+parser guarantees for every tree it returns. The checker and the backend's link fit 256
+levels in 1 MiB of stack in a debug build, and lowering and `patina-ir`'s passes in
+576 KiB, so no later stage has a depth error of its own. The command line runs the
+compiler on a thread whose stack the code names (`BUILD_STACK`, 1 MiB); the browser
+build sets its stack at link time.
 
 ## Error reporting
 

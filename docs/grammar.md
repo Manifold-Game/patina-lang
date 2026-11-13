@@ -20,18 +20,29 @@ unit         = 'ms' | 's' | 'min' | 'h' | 'd' | 't'      (* time [D10, A8] *)
              | 'deg' | 'rad' | 'turn'                    (* angle *)
              | 'm' | 'cm' ;                              (* distance *)
 quantity     = ( int_lit | float_lit ) unit [ '/' unit ] ;   (* glued: 8min, 18m/s, 180deg/s *)
-string_lit   = '"' { char | '{' expr '}' } '"' ;          (* {expr} interpolates [C11] *)
+string_lit   = '"' { char | escape | '{' expr '}' } '"' ;  (* {expr} interpolates [C11] *)
+escape       = '\' ( 'n' | 't' | '"' | '\' | '{' | '}' | 'u' '{' hex { hex } '}' ) ;
 asset        = '@' ident ':' path ;                       (* @base:door_creak, @game:nightbloom [D11] *)
 path         = ident { ( '.' | '/' ) ident } ;
 clock_time   = digit digit ':' digit digit ;              (* 20:00, a point on the clock face [D10] *)
 ```
 
 - **Newlines end statements**, and `;` separates statements written on one line
-  (`{ spread(); return }`). A line continues when it ends with an operator, a comma or an
-  open bracket, when the next line starts with `&&`, `||` or `??`, or when the next line
-  starts with `.` (a method chain: `handle.arc(…)` then `.drag(…)`, E5) **unless that line
-  has a `=>` outside brackets**, which makes it a match arm (`.waiting => …`). The draft
-  parser implements this; **open** until confirmed.
+  (`{ spread(); return }`). A line continues when it ends with an operator (a word such
+  as `div` only where it is used as one), a comma or an open bracket, when the next line
+  starts with `&&`, `||` or `??`, or when the next line starts with `.` or `?.` (a method
+  chain: `handle.arc(…)` then `.drag(…)`, E5) **unless that line has a `=>` outside
+  brackets**, which makes it a match arm (`.waiting => …`). Confirmed by the owner,
+  2026-11-11.
+- **Escapes.** Any escape not in the list is an error at the escape; a backslash never
+  continues a string onto the next line. A `}` with nothing to close is text, and text
+  inside `{…}` is a literal of its own with the same rules. A leading U+FEFF in a file is
+  ignored.
+- **`start`** is the keyword unless the next word is a binary operator, so
+  `start div(2)` is a division.
+- **`sync`** needs its audience when it has brackets.
+- **Nesting.** Code may nest 256 levels (an expression, a block or an `else` branch each
+  count); deeper code is one error where it goes too deep.
 - **Units are glued to number literals** (`8min`, never `8 min`). A bare `0` takes any
   unit [D18]. There is no percent unit; `%` is the remainder [B8].
 - **Text and strings share one literal.** Whether a literal is player-facing `text` or
@@ -222,14 +233,13 @@ The parser only recognises source so far, and is lenient in places (any word can
 value or a label), so "it parses" means "it fits the shape", not "it is right". The
 checker will be stricter.
 
-- **Continuation lines:** the parser treats a line starting with `.` as continuing the
-  previous one unless the line has a top-level `=>` (a match arm). Confirm, or require
-  method chains to end the previous line with the `.` instead.
 - **`??` precedence:** this draft puts it below `||`, so `a ?? b || c` is `a ?? (b || c)`.
   Swift puts it above comparisons. The corpus only uses it at the end of a line.
 - **Number literals:** `_` separators are assumed; hexadecimal, exponents and character
   literals are undecided.
-- **Strings:** escapes, multi-line strings, and whether `{` needs escaping.
+- **Strings:** multi-line strings.
+- **`wait x ?? y`:** how it groups.
+- **A parameter named by a keyword** (`for: time`) cannot be read in its own body.
 - **Doc comments:** whether `///` exists. A setting's end-of-line comment is already its
   tooltip [E6].
 - **Constants:** whether files can declare top-level constants (`const`), or settings

@@ -10,7 +10,26 @@ not listed here is still open.
 
 - Files end in `.pta` [D8].
 - Types and components are Capitalized; values, fields and functions are lowercase. The
-  compiler enforces this [C8].
+  compiler enforces this [C8]. In full: types, enums, structs, traits, amounts and
+  components are Capitalized; cases, fields, functions, parameters, locals, `needs` names
+  and events are lowercase [decided under the owner's delegation, 2026-11-13].
+- A mod's type cannot take the name of one of the engine's types, and a function cannot
+  be named like an event its component handles
+  [decided under the owner's delegation, 2026-11-13].
+- A name that code reads bare (a local, a setting, a var, a function, a `needs` name, an
+  event, a type) cannot be a keyword. A parameter, a field and an enum case can be any
+  word: they are labels, or written after a `.`. A parameter named by a keyword cannot
+  yet be read in its own body; that is open
+  [decided under the owner's delegation, 2026-11-13].
+- Code may nest 256 levels. A level is an expression, a block or an `else` branch around
+  a piece of code, so each operator of a chain counts, and an interpolation counts on
+  from the text it is in. Deeper code is one error at the place it goes too deep
+  [decided under the owner's delegation, 2026-11-11; what a level is, 2026-11-12].
+- A line that starts with `.` or `?.` continues the line above. When `x.case` fails on a
+  line that began with `.`, the error says so and offers `Enum.case`
+  [decided by the owner, 2026-11-11].
+- The compiler reads a mod's data files as RON: a comment or the inside of a string is
+  never data [decided under the owner's delegation, 2026-11-13].
 - Imports use `import`. Rust's `use` would clash with the engine's `use` event.
 - A mod is one namespace across its files. Its dependencies' `pub` names are visible bare
   too (`mod.toml` already lists them); the mod's own names win, so adding a dependency
@@ -34,7 +53,13 @@ not listed here is still open.
 - `needs hinge: Hinge` declares a sibling component. The studio adds it for you, and you
   reach it by the name you gave it.
 - A member is used by its bare name. A local or parameter may not reuse a member's name,
-  so there is never any ambiguity. `self` only passes the whole component.
+  so there is never any ambiguity; neither may a loop's name or an `if let` name
+  [the last two decided under the owner's delegation, 2026-11-13]. `self` only passes the
+  whole component.
+- A component is one thing. An entity that carries it but lacks one of its parts reads
+  that part's vars at their starting values, and the part is added when code first
+  changes one. An archetype that lists a component without all its parts is an error
+  where it is written [decided under the owner's delegation, 2026-11-13].
 - The entity a component sits on is reached through `entity.`: `entity.despawn()`,
   `entity.position`, `entity.model.part("hinge")` [C7].
 - Another entity's component is `thing.ComponentName`: `player.CoinPurse.add(1)`, or
@@ -113,6 +138,17 @@ not listed here is still open.
   `=>` points at a value and reads as "gives": match arms, closures
   (`foe => foe.PathFollower.progress`, with the parameter type taken from the list) and
   one-line functions (`pub fn progress() -> float => mover.progress`) [T2].
+- A one-line `=>` function is a body like any other: it is checked and run, and its
+  value is the result [decided under the owner's delegation, 2026-11-11].
+- Things are worked out left to right as written: operands, arguments, list items and a
+  struct literal's fields. A value is what it was when it was worked out, so a later
+  operand that changes a local does not change an earlier one. In `x op= e`, `e` is
+  worked out first; then `x` is read and the operator applied, so `x` is never held
+  across a call or a wait [decided under the owner's delegation, 2026-11-11].
+- A call on another entity sees what the caller has done to its own entity so far, and
+  the caller sees what the call did, the callee's changes to the caller's entity
+  included. A call that fails leaves both as they were before it
+  [decided under the owner's delegation, 2026-11-13].
 
 ## Types and values
 
@@ -124,9 +160,9 @@ not listed here is still open.
   not a unit (`on dawn`, `world.clock.now > 20:00`).
 - `+=`, `-=`, `*=` and `/=` exist; `++` and `--` don't [C6].
 - `round(x)`, `floor(x)` and `ceil(x)` make a plain float a whole number; `round`
-  takes halves away from zero. A quantity is made plain first (`round(t / 1s)`), and a
-  value past the largest int saturates [decided under the owner's delegation,
-  2026-11-11].
+  takes halves away from zero, exactly, for every float. A quantity is made plain first
+  (`round(t / 1s)`), and a value past the largest int saturates [decided under the
+  owner's delegation, 2026-11-11].
 - `/` always divides exactly: `7 / 2` is 3.5. Whole-number division is `div` (`//` is a
   comment) and the remainder is `%`; both round down, towards minus infinity, so
   `-1 div 16` is -1 and `-1 % 16` is 15 and grid maths works at negative coordinates. A
@@ -134,6 +170,13 @@ not listed here is still open.
   and `x /= 2` on an int is the same error. Units carry through (`8min / 2` is `4min`,
   `10m / 2s` is `5 m/s`, `30s / 10s` is `3.0`). There is no percent unit: fractions are
   plain decimals (`let fee = 0.05`) [B8].
+- Numbers follow B8 as written. An int used where a float is wanted in arithmetic becomes
+  that float. A quantity over or times a plain number keeps its unit (`8min / 2`,
+  `t *= 2`, `t *= 2.0`); `x /= 2.0` on a float is fine; `t *= 2s` is an error. A bare
+  `0` or a whole number is accepted where a float or a quantity's `0` is wanted in a
+  starting value, as it is in a body; negative literals work in every starting value,
+  and the smallest int can be written
+  [decided under the owner's delegation, 2026-11-11].
 - `int` arithmetic that overflows fails the run: `+`, `-`, `*`, `-x` and `div` past
   the largest or smallest int are a run failure (A2) like `div` by zero, reported in
   `/scripts problems` with the source line, undone, and counted as a strike. It is the
@@ -145,6 +188,11 @@ not listed here is still open.
 - Assets are literals: `@base:door_creak`.
 - `text` is for player-facing words: it is collected for translation automatically, and
   `{count}` becomes a variable. `string` is internal and never translated [C11].
+- Text knows the escapes `\n`, `\t`, `\"`, `\\`, `\{`, `\}` and `\u{hex}`; any other is
+  an error at the escape. A backslash never continues text onto the next line, and text
+  that never closes on its line is one error. A `}` with nothing to close is text. Text
+  inside `{…}` is a literal of its own with the same rules
+  [decided under the owner's delegation, 2026-11-11; the last two, 2026-11-12].
 - "Maybe nothing" is `Type?` with `none`, `if let`, `?.` and `??`.
 - Every type has an optional, plain values included (`int?`, `time?`, `Entity?`): a value
   where a `T?` is wanted is there, `if let`, `??` (with a value, `return` or `fail`) and
@@ -152,7 +200,9 @@ not listed here is still open.
   `T` has a value it never takes (a task's id 0, an enum's -1, a placed thing's 0) is
   carried as a `T`; any other carries whether it is there first. A component var may
   still be optional only for tasks and enums, since a saved part has no field for the
-  rest yet [decided under the owner's delegation, 2026-11-11].
+  rest yet [decided under the owner's delegation, 2026-11-11]. A var that may be `none`
+  of an enum is, to the engine, the enum or nothing
+  [decided under the owner's delegation, 2026-11-13].
 - `match` uses `=>`, `none =>` and `else =>`. Matching on a name narrows it in each arm.
   `match` can produce a value. The formatter aligns arrows, and if any arm needs braces,
   every arm gets them. `_` only skips a value.
@@ -162,7 +212,9 @@ not listed here is still open.
   `pub enum` is a compatible change [O1].
 - Function bodies in `{ }` give their result with `return`; ending one with a bare value
   is an error with a quick fix. One-line functions use `=>`. An `if` or `match` used as a
-  value gives each branch's last expression [O2].
+  value gives each branch's last expression [O2]. A function that gives a value ends
+  every path in `return` or `fail`: an `if` with an `else`, an `if let` with one, and a
+  `match` whose arms all leave count [decided under the owner's delegation, 2026-11-13].
 - Value filters are a plain `if`, plus `where` on match arms. `where` is never allowed in
   type aliases.
 - Enum values are lowercase. `.countdown` is enough wherever the type is already known;
@@ -200,6 +252,11 @@ not listed here is still open.
   apply step can see (the target went away in between) is reported in the script log
   as a warning, since the run that asked has already succeeded
   [decided under the owner's delegation, 2026-11-10].
+- Every host call's answer is read: a refusal fails the run at the line, with what was
+  refused and the engine's reason. One answer is not a refusal: a sound the engine drops
+  because the tick's sound budget is spent. The call returns normally, the handler's
+  changes stand, and nothing is logged for the drop, so a dropped sound never undoes
+  gameplay [decided under the owner's delegation, 2026-11-13].
 - Write failing functions check-first. It is reliable, because nothing runs between a check
   and the action (M2) [A2].
 - Undoing is the safety net. A function that fails leaves no trace: its changes, and those
@@ -220,6 +277,9 @@ not listed here is still open.
   `Entity with Effects`. Creators name combinations with type aliases
   (`pub type StoneCritter = Critter with Stone`). Blocks are not entities [F6; the scopes
   added with the script-host-access engine spec, 2026-11-10].
+- A `Player` where an `Entity` is wanted means the player's body, wherever a value
+  flows: a call argument, a `let`, an assignment, a `return`, an `if` or `match` value,
+  `??` [decided under the owner's delegation, 2026-11-11].
 - Until the base library is written in Patina (it needs lists of players and teams),
   the pieces the examples use stand in: the Manifold prelude gives `Team` as two sides
   (`red`, `blue`), the team kind `Side`, and `Zone.only_team` (the 6 m cube around the
@@ -359,18 +419,35 @@ not listed here is still open.
   `until` a condition, a time, or a call to a function that waits. The winning arm gives
   the value (it is an expression, like `match`); the others are cancelled as with
   `cancel()`, so their `defer`s run. Ties go to the first arm listed. It is a wait, with
-  the same limits [O4].
+  the same limits [O4]. An arm that already holds when the wait is reached wins before
+  any call arm starts, in written order among such arms, and costs no ticks
+  [decided under the owner's delegation, 2026-11-13].
 - Paused calls are saved with the world. An edit that leaves a function's waits and
   locals alone continues paused calls in the new code; any other edit lets them finish on
   the old version. A release that changes where a function waits cancels that task and
   runs `on load` [M4].
-- A wait is named by what it says: `wait 7s`, `wait first`, or the call of a function
-  that waits (`KingOfTheHill.count_down()`), with `#2` for a second wait saying the same
-  in one function. Its id hashes the function and that name, and its layout the names
-  and types of the locals it keeps (those still in scope and read after it, or anywhere
-  in a loop around it). Edits to other lines, or adding a wait elsewhere, keep every
-  other wait's id and layout; changing what a wait says (`7s` to `8s`) or what it keeps
-  is an edit to that wait [decided under the owner's delegation, 2026-11-11].
+- A wait is named by what it says: `wait 7s`, a `wait first` by what its arms wait for,
+  or the call of a function that waits (`KingOfTheHill.count_down()`). Waits that say the
+  same thing in one function are a group. A wait's id is made of its function, what it
+  says, its place in its group and the group's size. Its layout names the locals it
+  keeps (those still in scope and read after it, or anywhere in a loop around it) and
+  spells each one's type by name: an enum by its name and its cases' names in order, a
+  struct by its fields. Values the compiler makes are named by what they belong to: a
+  loop's place and items by the loop's name, a `defer`'s flag, a race's due times by
+  arm. Edits to other lines, a wait that says something else added elsewhere, and a
+  newer compiler keep every id and layout. Changing what a wait says (`7s` to `8s`) or
+  what it keeps is an edit to that wait. Adding or removing a wait of a group is an edit
+  to every wait of the group, so calls paused at them finish on the old code and never
+  resume at the wrong one. Reordering or adding an enum's cases changes the layouts that
+  keep one. Two waits of one function that come out with one id stop the build
+  [decided under the owner's delegation, 2026-11-11; groups, names in layouts and
+  `wait first`'s name after the foundation review, 2026-11-13].
+- A resumed call whose saved frame matches none of its function's waits fails the run; it
+  never runs from the function's first line. A task cancelled before its first lines run
+  never runs them [decided under the owner's delegation, 2026-11-11].
+- A reference kept across a wait is saved as the thing's lasting id and found again on
+  resume. Using one that is gone fails the run at that line; what makes sense for an
+  offline player (`tell`) does nothing [decided by the owner, 2026-11-11; not built yet].
 - A paused call whose wait changed finishes on the old version, as above; as soon as
   every function it is paused in matches the new code again (its next wait is in a
   function the edit left alone), it carries on in the new code
@@ -378,7 +455,11 @@ not listed here is still open.
 - A wait stands on a line of its own: a statement, or a `let`, assignment or `return`
   value (`let winner = wait first { … }`), anywhere in blocks; never inside an
   expression. A `defer` can't wait, and a function that can fail can't (above)
-  [decided under the owner's delegation, 2026-11-11].
+  [decided under the owner's delegation, 2026-11-11]. It may also stand at the top of an
+  arm of a `match` or `wait first` that is itself such a statement. It cannot stand in
+  an operand, an argument, a condition, a loop's item, a struct literal's value, a
+  field's base, a branch of an `if` used as a value, or the way out of a `??`
+  [decided under the owner's delegation, 2026-11-13].
 - `wait until c` checks `c` first and doesn't pause when it already holds
   [decided under the owner's delegation, 2026-11-11].
 - `on load` runs on a component whose paused call the engine dropped: a reload or a
@@ -501,6 +582,9 @@ not listed here is still open.
   skips anything that doesn't match.
 - A loop goes over the list as it was when the loop started, so despawning things while
   looping over them is safe.
+- `for x in [a, b]` works every item out once, in order, before the first pass. In a
+  function that waits, the items are kept with the paused call
+  [decided under the owner's delegation, 2026-11-11].
 - The studio warns about a `while` that never waits. Fuel metering stops any loop that
   slips through, and the rest of the world keeps running.
 
@@ -643,6 +727,10 @@ not listed here is still open.
   innermost first. No `wait` inside and it can't fail; if the function fails, the undo
   covers its defers too. The engine releases its own resources; `defer` is for the
   script's state. This settles clean-up when a task is cancelled [H5].
+- A `match` arm and an `if` or `else` branch are blocks: a `defer` in one runs when that
+  arm or branch ends. A `defer` inside a `defer`'s body runs when the outer body ends.
+  `return` and `fail` are errors inside a `defer`
+  [decided under the owner's delegation, 2026-11-11].
 - Scripts talk to a brain through memories: `brain.remember(kind, value, for:)`,
   `brain.recall(kind)` and `brain.forget(kind)`, typed by the kind declared in data
   (lasting as the kind says unless `for:` overrides it). Writing one wakes the creature
@@ -748,7 +836,21 @@ not listed here is still open.
 - One source handler is one function on both machines: the engine calls it on the
   presser's machine and on the server for the same input tick, and `server { }` asks
   the host whether to run (`predicted.server-begin`). A `return` inside `server { }`
-  ends the block first [decided under the owner's delegation, 2026-11-11].
+  ends the block first [decided under the owner's delegation, 2026-11-11]: it runs the
+  block's own defers, ends the block, then runs the defers outside it
+  [decided under the owner's delegation, 2026-11-13].
+- Inside `server { }`, code has the powers of an ordinary server handler: it reaches
+  other entities, it acts on the body's own lasting identity (`emit`, `start`, amounts),
+  and a host call there is the server's. Outside a block, predicted code makes only calls
+  both machines answer, and the engine fails a predicted run that makes a server-only
+  call there [decided by the owner, 2026-11-11; the engine's check, 2026-11-13].
+- Predicted code may change synced vars of components it `needs` on the same body,
+  through their functions: the engine lets the player's machine write exactly the synced
+  parts of the handler's component and of the components it needs on that body. Changes
+  on other entities stay in `server { }` [decided by the owner, 2026-11-11].
+- A setting that names an asset reads as its declared default in a predicted handler,
+  until the engine can answer the asset's key on both machines
+  [decided under the owner's delegation, 2026-11-13].
 - `holder` is whoever carries the component: for a component on a body, that body;
   for one on an item (O6), the player holding it. This compiler puts components on
   bodies only, so a predicted handler's target is its component's part on the
@@ -762,6 +864,9 @@ not listed here is still open.
 - A reaction cooldown's key is in the mod's own names (`"recharge"` is
   `<mod>:recharge`), so two mods never share one, and its time is the nearest whole
   number of input ticks at the session's rate [decided under the owner's delegation, 2026-11-11].
+- A time given to the engine as ticks is rounded and kept within what the engine takes:
+  a time below zero is zero. A cooldown of zero ticks is no cooldown, and a time under
+  half a tick rounds to none [decided under the owner's delegation, 2026-11-13].
 - `play_cue(sound, at:)` in predicted code plays at once on the presser's machine and is
   sent to the others by the server, and stops if the prediction is undone; anywhere
   else it is a sound at the point for the players in range [decided under the owner's delegation, 2026-11-11].
@@ -772,6 +877,12 @@ not listed here is still open.
   trace decides alike wherever the two machines agree on where things stand, and the
   server's answer wins where they don't. (Replaces slice 6's "aim predicted code at
   `.blocks`".) [decided under the owner's delegation, 2026-11-11]
+- A ray does not hit a body box it starts inside, on either machine
+  [decided under the owner's delegation, 2026-11-13].
+- Entity traces are to agree exactly, by rewinding everything: every traceable body
+  keeps a short history of where it stood, the server rewinds body boxes as it does hit
+  volumes, and the player's machine uses the same candidates, normal, hit count and
+  tie-break [decided by the owner, 2026-11-11; engine work, not built yet].
 - Motions [P4]: the host's surface declares `trait Motion { fn step(body: Body, input:
   StepInput) -> Step }`, `Body` (position, velocity, on the ground), `StepInput` (the
   step's length and how many steps ran), `Step`, `MotionEnd` and `Until`; a motion kind
@@ -783,6 +894,11 @@ not listed here is still open.
   engine's own ends [decided under the owner's delegation, 2026-11-11].
 - `on entity.motion.ended` runs only as a predicted handler in this compiler: the end of
   a motion predicted code started, chained to its press on both machines [decided under the owner's delegation, 2026-11-11].
+- Which body an end's handler sees: an end the step decides at a wall or a ledge sees
+  the body after that step; an end decided before the step (the motion's time ran out)
+  sees the body the step began from; an end decided by input (a stop, a replacement)
+  sees the body of its input frame, as a press does
+  [decided under the owner's delegation, 2026-11-13].
 - Places and speeds: `Vec3` (the place type, `hit.point`'s) has `x`, `y`, `z`
   (distances), `length` and `normal`, adds and takes away, and scales by a number or a
   quantity; `18m/s` is a `speed`, a speed for a time is a distance and a distance over a
@@ -874,6 +990,13 @@ not listed here is still open.
   everything. `/mods purge` removes them after confirming, destroying items through a
   "purged" sink. The server reports what's offline on start [X7; paused calls kept, not
   dropped, as agreed with the guest-runtime engine spec, 2026-11-09].
+- Safety is the host's to enforce, never the compiler's. The rule: scope by ownership
+  first, ask consent only to reach beyond, and cap every size and rate a mod controls.
+  Raised messages get size and rate caps like `emit`, and handlers declare the event
+  keys they hear; a `pub` event reaches only mods that list the raiser as a dependency.
+  A declared entity handler hears only about entities carrying its component. Cooldown
+  keys are prefixed with the calling mod's id by the host, with a cap per mod per entity
+  [decided by the owner, 2026-11-11; engine work, not built yet].
 
 ## Editor code
 
@@ -979,6 +1102,17 @@ not listed here is still open.
   exception: a block property whose range narrows clamps (age 9 under `0..7` becomes 7)
   rather than resetting; components reset as above [O5; the clamp exception agreed with
   the save-migrations engine spec, 2026-11-08].
+- A part's persist version rises when the names and types of its fields change, or when
+  what the engine is told each field is changes: an enum's cases, a struct's fields, an
+  optional. The shape ledger (`.patina/shapes.txt`) records both. The ledger is
+  committed with the mod, and a ledger that cannot be read whole stops the build
+  [decided under the owner's delegation, 2026-11-11; the ledger's rules, 2026-11-13].
+- Persist versions are to be per release: the committed ledger holds one row per
+  published release, a development session has the engine carry live state over by
+  field name whenever the shape changes, and `upgrade(old)` is typed against released
+  shapes only [decided by the owner, 2026-11-11; not built yet]. Until then every save
+  in a session that changes a shape is a version, so an `upgrade` breaks at the next
+  such save.
 - In `upgrade(old)`, `old.time_left` has the type the var had in the newest earlier
   version that saved it (the compiler's shape ledger knows every saved shape), and is
   maybe-nothing: it is read only with `if let` (`if let t = old.time_left { … }`) or
@@ -998,6 +1132,17 @@ not listed here is still open.
   var lose values on every copy. It compares with the last build of the session (what
   `patina watch` and the studio hold), else with the shape ledger
   [decided under the owner's delegation, 2026-11-11].
+- A session that has built nothing yet compares a save with the build the folder's
+  component is: a built component carries its own shape. A changed var keeps its value
+  when the engine's own conversion carries it, and the check says so when the type
+  changed and the value did not (`time` to `float`: every copy keeps its number). An
+  `upgrade` answers only for the vars it sets. A removed component, and a change to
+  which parts are sent to players, are warned about the same way
+  [decided under the owner's delegation, 2026-11-13].
+- `patina watch` builds a save once its files are still for a poll. A save in which a
+  script is empty or gone waits a second. A build that could not read or write a file
+  says so once and is tried again each second
+  [decided under the owner's delegation, 2026-11-13].
 
 ## Items
 
