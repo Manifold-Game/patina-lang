@@ -41,6 +41,16 @@ tempfile = "3"
 # against the player's real Manifold folder.
 directories = "5"
 
+# Debug info for this workspace's builds (the tests, and the engine built for them):
+# line tables only. A failing test's panic and backtrace still name file and line;
+# what is left out is the full type and variable info a debugger reads, which made
+# each of the eleven test binaries carry over 2 GB of it and eleven links at once
+# more than this workspace's build machine has memory for. It applies to builds made
+# from this folder only: the compiler's workspace and the engine's own builds have
+# their own profiles.
+[profile.dev]
+debug = "line-tables-only"
+
 # The engine's patched parry3d and hecs: the engine's own [patch] does not reach
 # this workspace (as `cargo mod new` writes them for an outside mod).
 [patch.crates-io]

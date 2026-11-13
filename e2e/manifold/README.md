@@ -56,4 +56,11 @@ player's real Manifold folder as its value. Compile-check with `cargo test --no-
 not `cargo check`: a check builds a second set of the engine's artifacts in the target
 folder.
 
+This workspace builds with line tables as its only debug info (`[profile.dev]` in
+`Cargo.toml`): a failing test's panic and backtrace name file and line, in the tests
+and in the engine, and each of the eleven test binaries carries a `.pdb` of about
+0.77 GB where full debug info made it 2.1 GB, which was more than eleven links at once
+had memory for. To step through the engine in a debugger, build with
+`CARGO_PROFILE_DEV_DEBUG=full` (a full rebuild, in a target folder of its own).
+
 The first build compiles a large part of the engine; later ones are incremental.
