@@ -455,9 +455,9 @@ impl Db {
         // Which functions wait: theirs and their callers' [M3].
         patina_sema::items::mark_waits(&mut components);
 
-        // Persist versions: each part's saved shape (O5), its types by name. An
-        // upgrade reads what earlier versions saved, typed by the newest of them that
-        // had each var.
+        // Persist versions: each part's saved shape (O5), its fields by name and
+        // type and by declared kind. An upgrade reads what earlier versions saved,
+        // typed by the newest of them that had each var.
         let mut ledger = ledger.clone();
         let mut versions = BTreeMap::new();
         let mut olds: Vec<Vec<(String, patina_sema::Ty)>> = Vec::new();
@@ -479,7 +479,16 @@ impl Db {
                             format!("{name}:{}", ty.name(&names))
                         })
                         .collect();
-                    let v = ledger.version(&part.local_id, &shape.join(","));
+                    // What the engine is told of the part: the declared kinds, from
+                    // the function the declarations are encoded from (call H).
+                    let kinds =
+                        patina_manifold::package::kinds_text(&patina_manifold::decls::part_schema(
+                            c,
+                            &part,
+                            &prelude,
+                            &self.backend.resolved.asset_registries,
+                        ));
+                    let v = ledger.version(&part.local_id, &shape.join(","), &kinds);
                     versions.insert(part.local_id.clone(), v);
                     if part.settings {
                         continue;

@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::path::Path;
 
-use patina_host::HostBundle;
+use patina_host::{HostBundle, Value};
 use wasmparser::{
     ComponentAlias, ComponentExternalKind, ComponentOuterAliasKind, ComponentType,
     ComponentTypeRef, InstanceTypeDeclaration, Parser, Payload, TypeBounds,
@@ -202,26 +202,132 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
     std::fs::rename(&tmp, path).map_err(|e| format!("{}: {e}", path.display()))
 }
 
+/// A field kind as the shape ledger spells it, from the declared kind itself
+/// ([`crate::decls::part_schema`]): `I64`, `Option(Enum(a|b))`,
+/// `Record(x:F64|y:F64)`, `AssetRef(manifold:item)`. No spaces and no `;`, so kinds
+/// stand in one column, `;` between fields.
+pub fn kind_text(kind: &Value) -> String {
+    fn go(v: &Value, out: &mut String) {
+        match v {
+            Value::Variant(name, None) => out.push_str(name),
+            Value::Variant(name, Some(payload)) => {
+                out.push_str(name);
+                out.push('(');
+                go(payload, out);
+                out.push(')');
+            }
+            Value::Str(s) => out.push_str(s),
+            Value::List(items) => {
+                for (i, item) in items.iter().enumerate() {
+                    if i > 0 {
+                        out.push('|');
+                    }
+                    go(item, out);
+                }
+            }
+            // A field of a record or of a case (`name:kind`), a case (`name`, with
+            // its fields in brackets when it has some), or any other record.
+            Value::Struct(fields) => match fields.as_slice() {
+                [(n, Value::Str(name)), (k, kind)] if n == "name" && k == "kind" => {
+                    out.push_str(name);
+                    out.push(':');
+                    go(kind, out);
+                }
+                [(n, Value::Str(name)), (f, Value::List(of))] if n == "name" && f == "fields" => {
+                    out.push_str(name);
+                    if !of.is_empty() {
+                        out.push('(');
+                        go(&Value::List(of.clone()), out);
+                        out.push(')');
+                    }
+                }
+                _ => {
+                    out.push('{');
+                    for (i, (name, value)) in fields.iter().enumerate() {
+                        if i > 0 {
+                            out.push('|');
+                        }
+                        out.push_str(name);
+                        out.push('=');
+                        go(value, out);
+                    }
+                    out.push('}');
+                }
+            },
+            other => out.push_str(&format!("{other:?}")),
+        }
+    }
+    let mut out = String::new();
+    go(kind, &mut out);
+    out.replace([' ', ';', '\n', '\t'], "_")
+}
+
+/// A part's declared kinds as one ledger column: each field's [`kind_text`], `;`
+/// between them; `-` for a part with no fields.
+pub fn kinds_text(schema: &[(String, Value)]) -> String {
+    if schema.is_empty() {
+        return "-".into();
+    }
+    schema
+        .iter()
+        .map(|(_, kind)| kind_text(kind))
+        .collect::<Vec<_>>()
+        .join(";")
+}
+
+/// Whether a part with these kinds was declared otherwise by the compiler that wrote
+/// rows without kinds: it declared an optional plain enum (`Mode?`) as `I64`, where
+/// this one declares `Option(Enum(a|b))`. Such a row is not adopted: the part's
+/// schema is not the one its version was given for.
+fn declared_otherwise_before(kinds: &str) -> bool {
+    const OPTIONAL_ENUM: &str = "Option(Enum(";
+    kinds.match_indices(OPTIONAL_ENUM).any(|(i, _)| {
+        // A plain enum's cases have no fields: its list closes before any bracket
+        // opens.
+        let cases = &kinds[i + OPTIONAL_ENUM.len()..];
+        cases.find(')') < cases.find('(').or(Some(usize::MAX))
+    })
+}
+
+/// One row of the shape ledger: a version of a part.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Row {
+    pub version: u16,
+    /// The fields by name and type as written: `clicks:int,phase:Phase`.
+    pub shape: String,
+    /// The fields' declared kinds ([`kinds_text`]); `None` for a row written before
+    /// kinds were recorded.
+    pub kinds: Option<String>,
+}
+
 /// The persist versions of a mod's parts, kept in `.patina/shapes.txt` in the mod's
-/// folder: one line per part and version, `part version shape`. A part whose saved
-/// shape changes gets the next version (O5); the engine refuses a changed shape at an
-/// unchanged version, so the compiler must never get this wrong.
+/// folder: one line per part and version, `part version shape kinds`. A part whose
+/// saved shape changes gets the next version (O5); the engine refuses a changed shape
+/// at an unchanged version, so the compiler must never get this wrong.
+///
+/// `shape` is the fields by name and type, as written (`phase:Phase,time_left:time`);
+/// `kinds` is what the engine is told each field is
+/// (`Enum(waiting|countdown|playing|results);F64`), so adding a case to an enum or a
+/// field to a struct is a change though no name is. The version rises when either
+/// column changes.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ShapeLedger {
-    rows: BTreeMap<String, Vec<(u16, String)>>,
+    rows: BTreeMap<String, Vec<Row>>,
 }
 
 impl ShapeLedger {
     pub fn read(text: &str) -> Self {
-        let mut rows: BTreeMap<String, Vec<(u16, String)>> = BTreeMap::new();
+        let mut rows: BTreeMap<String, Vec<Row>> = BTreeMap::new();
         for line in text.lines() {
-            let mut it = line.splitn(3, ' ');
-            if let (Some(part), Some(v), Some(shape)) = (it.next(), it.next(), it.next())
-                && let Ok(v) = v.parse()
+            let mut it = line.split(' ');
+            if let (Some(part), Some(v)) = (it.next(), it.next())
+                && let Ok(version) = v.parse()
             {
-                rows.entry(part.to_string())
-                    .or_default()
-                    .push((v, shape.to_string()));
+                rows.entry(part.to_string()).or_default().push(Row {
+                    version,
+                    shape: it.next().unwrap_or("").to_string(),
+                    kinds: it.next().map(str::to_string),
+                });
             }
         }
         ShapeLedger { rows }
@@ -230,8 +336,12 @@ impl ShapeLedger {
     pub fn text(&self) -> String {
         let mut out = String::new();
         for (part, versions) in &self.rows {
-            for (v, shape) in versions {
-                let _ = writeln!(out, "{part} {v} {shape}");
+            for row in versions {
+                let _ = write!(out, "{part} {} {}", row.version, row.shape);
+                if let Some(kinds) = &row.kinds {
+                    let _ = write!(out, " {kinds}");
+                }
+                out.push('\n');
             }
         }
         out
@@ -244,25 +354,41 @@ impl ShapeLedger {
 
     /// Every version of `part` with its shape, oldest first.
     pub fn rows(&self, part: &str) -> Vec<(u16, String)> {
-        self.rows.get(part).cloned().unwrap_or_default()
+        self.rows
+            .get(part)
+            .map(|rows| rows.iter().map(|r| (r.version, r.shape.clone())).collect())
+            .unwrap_or_default()
     }
 
-    /// The persist version of `part` with `shape`, recording a new one if the shape
-    /// changed.
-    pub fn version(&mut self, part: &str, shape: &str) -> u16 {
+    /// The newest row of `part`.
+    pub fn newest(&self, part: &str) -> Option<&Row> {
+        self.rows.get(part)?.last()
+    }
+
+    /// The persist version of `part` with `shape` and `kinds`, recording a new one
+    /// if either changed. A row from before kinds were recorded takes these kinds
+    /// and keeps its version when its shape is the same, unless the compiler that
+    /// wrote it declared this part otherwise ([`declared_otherwise_before`]).
+    pub fn version(&mut self, part: &str, shape: &str, kinds: &str) -> u16 {
         let versions = self.rows.entry(part.to_string()).or_default();
-        match versions.last() {
-            Some((v, s)) if s == shape => *v,
-            Some((v, _)) => {
-                let next = v + 1;
-                versions.push((next, shape.to_string()));
-                next
-            }
-            None => {
-                versions.push((1, shape.to_string()));
-                1
-            }
-        }
+        let next = match versions.last_mut() {
+            Some(row) if row.shape == shape => match &row.kinds {
+                Some(k) if k == kinds => return row.version,
+                None if !declared_otherwise_before(kinds) => {
+                    row.kinds = Some(kinds.to_string());
+                    return row.version;
+                }
+                _ => row.version + 1,
+            },
+            Some(row) => row.version + 1,
+            None => 1,
+        };
+        versions.push(Row {
+            version: next,
+            shape: shape.to_string(),
+            kinds: Some(kinds.to_string()),
+        });
+        next
     }
 }
 
@@ -273,11 +399,85 @@ mod tests {
     #[test]
     fn shapes_get_new_versions_only_when_they_change() {
         let mut l = ShapeLedger::default();
-        assert_eq!(l.version("counter--public", "clicks:I64"), 1);
-        assert_eq!(l.version("counter--public", "clicks:I64"), 1);
-        assert_eq!(l.version("counter--public", "clicks:I64,best:I64"), 2);
+        assert_eq!(l.version("counter--public", "clicks:int", "I64"), 1);
+        assert_eq!(l.version("counter--public", "clicks:int", "I64"), 1);
+        assert_eq!(
+            l.version("counter--public", "clicks:int,best:int", "I64;I64"),
+            2
+        );
         let back = ShapeLedger::read(&l.text());
         assert_eq!(back, l);
+    }
+
+    #[test]
+    fn kinds_alone_raise_a_version() {
+        let mut l = ShapeLedger::default();
+        assert_eq!(l.version("k--public", "phase:Phase", "Enum(a|b)"), 1);
+        assert_eq!(l.version("k--public", "phase:Phase", "Enum(a|b|c)"), 2);
+        assert_eq!(l.version("k--public", "phase:Phase", "Enum(a|b|c)"), 2);
+        assert_eq!(
+            l.text(),
+            "k--public 1 phase:Phase Enum(a|b)\nk--public 2 phase:Phase Enum(a|b|c)\n"
+        );
+    }
+
+    #[test]
+    fn a_row_without_kinds_is_adopted_once() {
+        let mut l = ShapeLedger::read("counter 1 \ncounter--public 3 clicks:int\n");
+        assert_eq!(l.version("counter", "", "-"), 1);
+        assert_eq!(l.version("counter--public", "clicks:int", "I64"), 3);
+        assert_eq!(l.text(), "counter 1  -\ncounter--public 3 clicks:int I64\n");
+        assert_eq!(ShapeLedger::read(&l.text()), l);
+        // An optional plain enum was a number to the compiler that wrote such a row.
+        let mut l = ShapeLedger::read("c--public 1 mode:Mode?\n");
+        assert_eq!(l.version("c--public", "mode:Mode?", "Option(Enum(a|b))"), 2);
+        // An optional enum with values was declared as it is now.
+        let mut l = ShapeLedger::read("c--public 1 stop:Stop?\n");
+        let kinds = "Option(Enum(never|after(t:F64)))";
+        assert_eq!(l.version("c--public", "stop:Stop?", kinds), 1);
+    }
+
+    #[test]
+    fn kinds_are_spelled_from_the_declared_value() {
+        let case = |name: &str, fields: Vec<Value>| {
+            Value::record([("name", Value::str(name)), ("fields", Value::List(fields))])
+        };
+        let field =
+            |name: &str, kind: Value| Value::record([("name", Value::str(name)), ("kind", kind)]);
+        let plain = Value::variant(
+            "Enum",
+            Value::List(vec![case("a", vec![]), case("b", vec![])]),
+        );
+        assert_eq!(kind_text(&plain), "Enum(a|b)");
+        let record = Value::variant(
+            "Record",
+            Value::List(vec![
+                field("x", Value::unit("I64")),
+                field("y", Value::unit("F64")),
+            ]),
+        );
+        assert_eq!(
+            kind_text(&Value::variant("Option", record.clone())),
+            "Option(Record(x:I64|y:F64))"
+        );
+        let with_values = Value::variant(
+            "Enum",
+            Value::List(vec![
+                case("never", vec![]),
+                case("after", vec![field("t", Value::unit("F64"))]),
+            ]),
+        );
+        assert_eq!(kind_text(&with_values), "Enum(never|after(t:F64))");
+        assert_eq!(
+            kind_text(&Value::variant("AssetRef", Value::str("manifold:item"))),
+            "AssetRef(manifold:item)"
+        );
+        let schema = vec![
+            ("n".to_string(), Value::unit("I64")),
+            ("p".to_string(), record),
+        ];
+        assert_eq!(kinds_text(&schema), "I64;Record(x:I64|y:F64)");
+        assert_eq!(kinds_text(&[]), "-");
     }
 }
 
