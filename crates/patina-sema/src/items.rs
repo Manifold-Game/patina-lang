@@ -781,6 +781,25 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
                 h.qualified = format!("{}.{}({f})", sig.name, h.event);
             }
         }
+        // A predicted handler runs on the presser's machine when its component is
+        // there, and a component is there by what that machine has of it: a synced
+        // var or a setting [P2]. With neither, the handler could never run there.
+        if !sig.vars.iter().any(|v| v.audience != Audience::Server)
+            && sig.settings.is_empty()
+            && let Some(at) = sig.handlers.iter().find_map(|h| h.predicted)
+        {
+            out.diagnostics.push(
+                Diagnostic::error(
+                    "P0844",
+                    at,
+                    format!(
+                        "`{}` has a predicted handler, but nothing the player's machine has: it would never run there",
+                        sig.name
+                    ),
+                )
+                .help("give the component a `sync` var or a setting: a plain `var` exists only on the server"),
+            );
+        }
         if let Some(first) = out.components.iter().find(|c| c.name == sig.name) {
             out.diagnostics.push(
                 Diagnostic::error(

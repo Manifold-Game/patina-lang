@@ -380,3 +380,54 @@ component F11b {
         "whether another entity has Marked is known only on the server, so in predicted code this `if let` goes in `server { }`"
     );
 }
+
+#[test]
+fn p12c_a_predicted_handler_needs_something_the_player_s_machine_has() {
+    // It was reported as a compiler bug, at line 1 of no file.
+    let Some(o) = probe(
+        "component F13 {
+    var plain = 0
+    predicted on press(@game:grapple) {
+        server { plain += 1 }
+    }
+    predicted on release(@game:grapple) {
+        server { plain += 1 }
+    }
+}
+",
+    ) else {
+        return;
+    };
+    let e = o.only();
+    assert_eq!(
+        (e.code, e.line, e.token.as_str()),
+        ("P0844", 3, "predicted")
+    );
+    assert_eq!(
+        e.message,
+        "`F13` has a predicted handler, but nothing the player's machine has: it would never run there"
+    );
+}
+
+#[test]
+fn p12c_a_setting_or_a_synced_var_is_enough() {
+    for member in [
+        "let reach = 20m",
+        "sync var casts = 0",
+        "sync(owner) var mine = 0",
+    ] {
+        let Some(o) = probe(&format!(
+            "component F13b {{
+    var plain = 0
+    {member}
+    predicted on press(@game:grapple) {{
+        server {{ plain += 1 }}
+    }}
+}}
+"
+        )) else {
+            return;
+        };
+        assert!(o.errors().is_empty(), "{member}: {:#?}", o.errors());
+    }
+}
