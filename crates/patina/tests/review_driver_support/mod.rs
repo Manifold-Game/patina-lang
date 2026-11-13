@@ -1,5 +1,6 @@
-//! Shared by the driver's tests: the test mods copied onto a disk in memory, and the
-//! backend from Manifold's real host bundle.
+//! Shared by the driver's tests: the test mods' sources copied onto a disk in
+//! memory (never what a build left in their folders), and the backend from
+//! Manifold's real host bundle.
 //!
 //! These tests need the engine's files (`PATINA_MANIFOLD_ENGINE`, or the checkout
 //! linked at `engine/`). Without them they fail; `PATINA_SKIP_ENGINE_TESTS=1` is the
@@ -15,6 +16,9 @@ use patina::disk::{Disk, MemDisk};
 use patina::driver::{FixedHost, Session};
 use patina_host::HostBundle;
 use patina_manifold::Backend;
+
+#[path = "../../../patina-db/tests/review_driver_support/sources.rs"]
+pub mod sources;
 
 pub fn root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
@@ -47,23 +51,21 @@ pub fn backend() -> Option<Arc<Backend>> {
     Some(Arc::new(Backend::new(bundle).expect("the backend")))
 }
 
-fn copy_into(disk: &MemDisk, from: &Path, to: &str) {
-    for e in std::fs::read_dir(from).unwrap().flatten() {
-        let p = e.path();
-        let name = e.file_name().to_string_lossy().into_owned();
-        let dest = format!("{to}/{name}");
-        if p.is_dir() {
-            copy_into(disk, &p, &dest);
-        } else if !name.ends_with(".wasm") && name != "contract.toml" && !name.ends_with("-tmp") {
-            disk.put(&dest, std::fs::read(&p).unwrap());
-        }
+/// Copy the sources of the folder `from` to the folder `to` of `disk`: every file
+/// but those a `.gitignore` names, of `top` (a folder `from` is in, or `from`
+/// itself) and below. What a build left in `from` is no source: see `sources`.
+pub fn copy_dir(disk: &MemDisk, top: &Path, from: &Path, to: &str) {
+    for p in sources::sources(top, from) {
+        let dest = format!("{to}/{}", sources::rel(from, &p));
+        disk.put(&dest, std::fs::read(&p).unwrap());
     }
 }
 
-/// Copy `tests/mods/<name>` to the folder `to` of `disk`, without what a build
-/// writes beside it (the component and its summary).
+/// Copy `tests/mods/<name>` to the folder `to` of `disk` as a fresh clone holds it:
+/// without what a build writes there (the component, its summary, the data the
+/// scripts declare), whether or not the checkout holds such files.
 pub fn copy_mod(disk: &MemDisk, name: &str, to: &str) {
-    copy_into(disk, &root().join("tests/mods").join(name), to);
+    copy_dir(disk, &root(), &root().join("tests/mods").join(name), to);
 }
 
 /// A disk with `name` at `mod/` and each of `with` at `with/<name>/`, and a session

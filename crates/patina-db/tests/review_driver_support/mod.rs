@@ -1,4 +1,5 @@
-//! Shared by the `review_driver_*` tests: test mods read from `tests/mods`, built
+//! Shared by the `review_driver_*` tests: test mods' sources read from `tests/mods`
+//! (never what a build left in their folders), built
 //! against Manifold's real host bundle, in sessions that save as `patina watch` does.
 //!
 //! These tests need the engine's files (`PATINA_MANIFOLD_ENGINE`, or the checkout
@@ -7,7 +8,7 @@
 #![allow(dead_code)]
 
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use patina_db::{Build, Db};
@@ -16,6 +17,8 @@ use patina_manifold::Backend;
 use patina_manifold::package::ShapeLedger;
 use patina_sema::{Assets, Diagnostic};
 use patina_syntax::LineIndex;
+
+pub mod sources;
 
 pub fn root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
@@ -52,50 +55,36 @@ pub fn read(rel: &str) -> String {
     std::fs::read_to_string(root().join(rel)).unwrap_or_else(|e| panic!("{rel}: {e}"))
 }
 
-fn walk(dir: &Path, ext: &str, out: &mut Vec<PathBuf>) {
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return;
-    };
-    for e in entries.flatten() {
-        let p = e.path();
-        if p.is_dir() {
-            walk(&p, ext, out);
-        } else if p.to_string_lossy().ends_with(ext) {
-            out.push(p);
-        }
-    }
-    out.sort();
-}
-
-fn rel(root: &Path, p: &Path) -> String {
-    p.strip_prefix(root)
-        .unwrap_or(p)
-        .to_string_lossy()
-        .replace('\\', "/")
+/// The folder of `tests/mods/<name>`, and its sources under `sub/` that end in `ext`:
+/// the files a fresh clone holds, never what a build left there (see `sources`).
+fn files(name: &str, sub: &str, ext: &str) -> (PathBuf, Vec<PathBuf>) {
+    let dir = root().join("tests/mods").join(name);
+    let within = dir.join(sub);
+    let files = sources::sources(&root(), &dir)
+        .into_iter()
+        .filter(|p| p.starts_with(&within) && p.to_string_lossy().ends_with(ext))
+        .collect();
+    (dir, files)
 }
 
 /// The scripts of `tests/mods/<name>`, by path in the mod.
 pub fn scripts(name: &str) -> BTreeMap<String, String> {
-    let dir = root().join("tests/mods").join(name);
-    let mut files = Vec::new();
-    walk(&dir.join("scripts"), ".pta", &mut files);
+    let (dir, files) = files(name, "scripts", ".pta");
     files
         .iter()
-        .map(|p| (rel(&dir, p), std::fs::read_to_string(p).unwrap()))
+        .map(|p| (sources::rel(&dir, p), std::fs::read_to_string(p).unwrap()))
         .collect()
 }
 
 /// The assets the mods `names` (folders of `tests/mods`) give: their data and their
-/// `assets.txt`, as the driver reads them.
+/// `assets.txt`, as the driver reads them in a folder no build has run in.
 pub fn assets(names: &[&str]) -> Assets {
     let mut assets = Assets::default();
     for name in names {
-        let dir = root().join("tests/mods").join(name);
-        let mut files = Vec::new();
-        walk(&dir.join("data"), ".ron", &mut files);
+        let (dir, files) = files(name, "data", ".ron");
         for p in files {
             let text = std::fs::read_to_string(&p).unwrap();
-            patina_manifold::assets::add_data_file(&mut assets, &rel(&dir, &p), &text);
+            patina_manifold::assets::add_data_file(&mut assets, &sources::rel(&dir, &p), &text);
         }
         if let Ok(text) = std::fs::read_to_string(dir.join("assets.txt")) {
             patina_manifold::assets::add_listed(&mut assets, &text);
