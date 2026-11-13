@@ -1,0 +1,277 @@
+//! Shared by the `review_backend_*` tests: a mod built from strings through every
+//! stage against Manifold's real host bundle, and its linked PIR run in the
+//! interpreter against a scripted host (`patina_interp::scripted`), so a test sees
+//! what the generated glue asks of the engine. Skipped when no engine is linked.
+#![allow(dead_code)]
+
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use patina_db::{Build, Db};
+use patina_host::HostBundle;
+use patina_interp::scripted::Scripted;
+use patina_interp::{Machine, Trap, Val};
+use patina_manifold::{Backend, Linked};
+use patina_sema::Assets;
+
+pub fn root() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
+}
+
+pub fn engine() -> Option<PathBuf> {
+    let engine = std::env::var_os("PATINA_MANIFOLD_ENGINE")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| root().join("engine"));
+    if !engine
+        .join("crates/manifold-wasm-abi/wit/host.json")
+        .exists()
+    {
+        eprintln!("no engine linked; skipped");
+        return None;
+    }
+    Some(engine)
+}
+
+pub fn backend() -> Option<Arc<Backend>> {
+    let bundle = HostBundle::read_manifold_checkout(&engine()?).expect("the host bundle");
+    Some(Arc::new(Backend::new(bundle).expect("the backend")))
+}
+
+pub fn read(rel: &str) -> String {
+    std::fs::read_to_string(root().join(rel)).unwrap()
+}
+
+/// The corpus's catalog: the examples' assets, actions and player components.
+pub fn assets() -> Assets {
+    let mut a = Assets::parse(&read("examples/assets.txt"));
+    patina_manifold::assets::finish(&mut a);
+    a
+}
+
+/// The mod id every test mod here has.
+pub const MOD: &str = "game";
+
+/// A mod of `files` (path under `scripts/`, text), built.
+pub fn build(backend: &Arc<Backend>, files: &[(&str, &str)]) -> Build {
+    build_with(backend, files, assets())
+}
+
+pub fn build_with(backend: &Arc<Backend>, files: &[(&str, &str)], assets: Assets) -> Build {
+    let mut db = Db::new(Arc::clone(backend));
+    db.set_assets(assets);
+    for (path, text) in files {
+        db.set_file(&format!("scripts/{path}"), text.to_string());
+    }
+    db.build(MOD, &Default::default())
+}
+
+/// The linked module of a build that must have no error.
+pub fn linked(b: Build) -> Linked {
+    let errors: Vec<_> = b.diagnostics.iter().filter(|d| d.is_error()).collect();
+    assert!(errors.is_empty(), "no error wanted: {errors:#?}");
+    b.linked.expect("it links")
+}
+
+/// The first error's code and message.
+pub fn first_error(b: &Build) -> (&'static str, String) {
+    let d = b
+        .diagnostics
+        .iter()
+        .find(|d| d.is_error())
+        .unwrap_or_else(|| panic!("an error wanted: {:?}", b.diagnostics));
+    (d.code, d.message.clone())
+}
+
+/// The engine's id of part `local` of the test mod (`counter--public`).
+pub fn part(local: &str) -> u64 {
+    patina_manifold::decls::type_id(&format!("{MOD}:{local}"))
+}
+
+// ---- postcard, as the engine writes it -------------------------------------------
+
+pub fn varint(mut v: u64, out: &mut Vec<u8>) {
+    loop {
+        let b = (v & 0x7f) as u8;
+        v >>= 7;
+        if v == 0 {
+            out.push(b);
+            return;
+        }
+        out.push(b | 0x80);
+    }
+}
+
+pub fn zigzag(n: i64) -> u64 {
+    ((n << 1) ^ (n >> 63)) as u64
+}
+
+/// A part's bytes from its fields.
+#[derive(Default)]
+pub struct Bytes(pub Vec<u8>);
+
+impl Bytes {
+    pub fn int(mut self, n: i64) -> Self {
+        varint(zigzag(n), &mut self.0);
+        self
+    }
+    pub fn uint(mut self, n: u64) -> Self {
+        varint(n, &mut self.0);
+        self
+    }
+    pub fn float(mut self, x: f64) -> Self {
+        self.0.extend_from_slice(&x.to_le_bytes());
+        self
+    }
+    pub fn byte(mut self, b: u8) -> Self {
+        self.0.push(b);
+        self
+    }
+    pub fn text(mut self, s: &str) -> Self {
+        varint(s.len() as u64, &mut self.0);
+        self.0.extend_from_slice(s.as_bytes());
+        self
+    }
+    pub fn done(self) -> Vec<u8> {
+        self.0
+    }
+}
+
+/// What triggers a predicted run.
+#[derive(Clone, Copy)]
+pub enum Trigger {
+    Press,
+    Release { held: u32 },
+    MotionEnded { reason: u16 },
+}
+
+/// A postcard `ReactionCallWire` for body `entity`.
+pub fn reaction(server: bool, entity: u64, trigger: Trigger) -> Vec<u8> {
+    let mut out = Vec::new();
+    varint(100, &mut out); // input_tick
+    varint(0, &mut out); // seq
+    out.push(u8::from(server));
+    varint(1, &mut out); // player
+    varint(entity, &mut out);
+    out.push(0); // item: none
+    match trigger {
+        Trigger::Press => varint(0, &mut out),
+        Trigger::Release { held } => {
+            varint(1, &mut out);
+            varint(u64::from(held), &mut out);
+        }
+        Trigger::MotionEnded { reason } => {
+            varint(2, &mut out);
+            varint(u64::from(reason), &mut out);
+        }
+    }
+    varint(9, &mut out); // seed
+    for x in [0.0f64, 64.0, 0.0] {
+        out.extend_from_slice(&x.to_le_bytes());
+    }
+    for x in [0.0f32; 3] {
+        out.extend_from_slice(&x.to_le_bytes());
+    }
+    out.push(1); // on_ground
+    out.extend_from_slice(&0f32.to_le_bytes());
+    out.extend_from_slice(&0f32.to_le_bytes());
+    for x in [0.0f64, 65.6, 0.0] {
+        out.extend_from_slice(&x.to_le_bytes());
+    }
+    for x in [0.0f32, 0.0, 1.0] {
+        out.extend_from_slice(&x.to_le_bytes());
+    }
+    out
+}
+
+/// Where a test puts bytes it hands the guest: above the guest's heap, below the
+/// host's own memory.
+const INPUT: u32 = 3 << 20;
+
+/// A linked module on a scripted host.
+pub struct Run<'m> {
+    pub m: Machine<'m, Scripted>,
+}
+
+impl<'m> Run<'m> {
+    pub fn new(linked: &'m Linked, host: Scripted) -> Self {
+        Run {
+            m: Machine::new(&linked.pir, host),
+        }
+    }
+
+    pub fn host(&mut self) -> &mut Scripted {
+        &mut self.m.host
+    }
+
+    /// Call a function of the module.
+    pub fn call(&mut self, name: &str, args: &[Val]) -> Result<Vec<Val>, Trap> {
+        self.m.call(name, args)
+    }
+
+    /// The engine's call of predicted entry `qualified`
+    /// (`FrostStaff.press@game:cast`), on the machine the host plays.
+    pub fn predicted(
+        &mut self,
+        qualified: &str,
+        entity: u64,
+        trigger: Trigger,
+    ) -> Result<(), Trap> {
+        let server = self.m.host.server;
+        let bytes = reaction(server, entity, trigger);
+        self.m.mem.ensure(INPUT + bytes.len() as u32 + 8);
+        self.m.mem.write(INPUT, &bytes).unwrap();
+        self.m.host.predicted = true;
+        let out = self.m.call(
+            &format!("patina.predicted.{qualified}"),
+            &[
+                Val::I32(1),
+                Val::I32(INPUT as i32),
+                Val::I32(bytes.len() as i32),
+            ],
+        );
+        self.m.host.predicted = false;
+        // What the engine's post-return does: the call's heap is dropped.
+        if out.is_ok() {
+            self.m.call("patina.rt.post", &[Val::I32(0)])?;
+        }
+        out.map(|_| ())
+    }
+
+    /// The handler system's dispatch of one event of `component` (`use`, `touch`)
+    /// on `target`, from `other`.
+    pub fn dispatch(
+        &mut self,
+        component: &str,
+        event: &str,
+        target: (u64, u64),
+        other: (u64, u64),
+    ) -> Result<(), Trap> {
+        let out = self.m.call(
+            &format!("patina.dispatch.{component}.{event}"),
+            &[
+                Val::I32(1),
+                Val::I64(target.0 as i64),
+                Val::I64(target.1 as i64),
+                Val::I64(other.0 as i64),
+                Val::I64(other.1 as i64),
+            ],
+        );
+        if out.is_ok() {
+            self.m.call("patina.rt.post", &[Val::I32(0)])?;
+        }
+        out.map(|_| ())
+    }
+}
+
+/// An answer that writes an `ok` with nothing in it at the return area, which is
+/// the import's last argument.
+pub fn ok(
+    cx: &mut patina_interp::scripted::Cx<'_>,
+    args: &[Val],
+) -> Result<Vec<Val>, Trap> {
+    let rp = args[args.len() - 1].i32() as u32;
+    for k in 0..4 {
+        cx.u64(rp + 8 * k, 0);
+    }
+    Ok(vec![])
+}
