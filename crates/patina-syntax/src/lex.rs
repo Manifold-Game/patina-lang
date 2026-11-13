@@ -251,10 +251,25 @@ fn classify_newlines(toks: &mut [SyntaxToken]) {
     for i in 0..toks.len() {
         let t = &toks[i];
         if t.kind == SyntaxKind::Punct {
+            // Brackets close by kind. A closer with nothing of its kind to close is a
+            // stray and leaves the stack alone: popping whatever was on top let a
+            // stray `)` in a block inside a call take the block's `{` off, and every
+            // later line break of the block was then "inside the call's brackets".
             match t.text.as_str() {
-                "(" | "[" | "{" => depth.push(t.text.chars().next().unwrap_or('(')),
-                ")" | "]" | "}" => {
+                "(" => depth.push('('),
+                "[" => depth.push('['),
+                "{" => depth.push('{'),
+                ")" if depth.last() == Some(&'(') => {
                     depth.pop();
+                }
+                "]" if depth.last() == Some(&'[') => {
+                    depth.pop();
+                }
+                // A `}` ends its block and with it any bracket the block left open.
+                "}" => {
+                    if let Some(open) = depth.iter().rposition(|&c| c == '{') {
+                        depth.truncate(open);
+                    }
                 }
                 _ => {}
             }

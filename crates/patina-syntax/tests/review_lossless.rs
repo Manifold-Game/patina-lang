@@ -211,6 +211,9 @@ fn awkward_inputs_keep_every_byte() {
             &format!("component C {{\n on use() {{\n{src}\n }}\n}}\n"),
             &format!("case {i} in a body"),
         );
-        check(&format!("x = \"{{{src}}}\"\n"), &format!("case {i} in text"));
+        check(
+            &format!("x = \"{{{src}}}\"\n"),
+            &format!("case {i} in text"),
+        );
     }
 }

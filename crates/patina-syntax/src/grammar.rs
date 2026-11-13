@@ -35,6 +35,8 @@ pub fn parse_file(src: &str) -> Parse {
         builder: Builder::new(),
         errors: Vec::new(),
         end: src.len() as u32,
+        parens: 0,
+        brackets: 0,
     };
     p.builder.start(K::SourceFile);
     p.file();
@@ -56,6 +58,8 @@ pub fn parse_expr(src: &str) -> Parse {
         builder: Builder::new(),
         errors: Vec::new(),
         end: src.len() as u32,
+        parens: 0,
+        brackets: 0,
     };
     p.builder.start(K::SourceFile);
     p.expr();
@@ -120,6 +124,17 @@ struct Parser {
     builder: Builder,
     errors: Vec<SyntaxError>,
     end: u32,
+    /// `(` the parser has opened in the block it is in and will close itself; recovery
+    /// stops before a `)` only while this is above zero.
+    parens: u32,
+    /// The same for `[`.
+    brackets: u32,
+}
+
+/// The brackets the parser is waiting to close, set aside while it reads a `{ … }`.
+struct Awaited {
+    parens: u32,
+    brackets: u32,
 }
 
 impl Parser {
@@ -228,6 +243,15 @@ impl Parser {
             Some(t) => t.range,
             None => TextRange::empty(self.end),
         };
+        // A second error at the token the last one named is that mistake again, seen
+        // by the rule one level out: one mistake, one error.
+        if self
+            .errors
+            .last()
+            .is_some_and(|e| e.range.start == range.start)
+        {
+            return;
+        }
         self.errors.push(SyntaxError {
             range,
             message: message.into(),
@@ -240,7 +264,6 @@ impl Parser {
             Some(t) => match t.kind {
                 K::Newline => "the end of the line".into(),
                 K::Str => "a string".into(),
-                K::ErrorToken => format!("`{}`", t.text),
                 _ => format!("`{}`", t.text),
             },
         }
@@ -265,39 +288,113 @@ impl Parser {
     /// recovery stops at, for callers whose loop would otherwise not move.
     fn recover_with(&mut self, message: impl Into<String>, must_progress: bool) {
         self.error_here(message);
-        self.start(K::Error);
-        let mut depth = 0i32;
-        let before = self.pos;
+        self.skip_broken(must_progress);
+    }
+
+    /// Put what cannot be read into an error node. It stops, outside any bracket opened
+    /// in the skipped code, at a line's end, at a `}`, before a word that starts a
+    /// member or statement at the start of a line, and before a `)` or `]` the parser
+    /// itself is waiting for.
+    ///
+    /// Brackets are matched by kind, the way the lexer matches them: a `)` closes only
+    /// a `(` opened in the skipped code and a `}` closes through to its `{`. A closer
+    /// with nothing to close is a stray: it is skipped like any other token and changes
+    /// nothing, so one stray `)` costs its own line and no more.
+    fn skip_broken(&mut self, must_progress: bool) {
+        let mut open: Vec<u8> = Vec::new();
+        let mut node = false;
         while let Some(t) = self.peek() {
-            let (kind, text) = (t.kind, t.text.clone());
-            if depth == 0 && (kind == K::Newline || text == "}") {
-                break;
-            }
-            if depth == 0
-                && kind == K::Ident
-                && ANCHORS.contains(&text.as_str())
-                && self.at_line_start()
-            {
-                break;
-            }
-            if kind == K::Punct {
-                match text.as_str() {
-                    "{" | "(" | "[" => depth += 1,
-                    "}" | ")" | "]" => depth -= 1,
-                    _ => {}
+            let kind = t.kind;
+            let punct = if kind == K::Punct && t.text.len() == 1 {
+                t.text.as_bytes().first().copied()
+            } else {
+                None
+            };
+            let anchor = kind == K::Ident && ANCHORS.contains(&t.text.as_str());
+            if open.is_empty() {
+                if kind == K::Newline || punct == Some(b'}') {
+                    break;
                 }
+                if anchor && self.at_line_start() {
+                    break;
+                }
+                if (punct == Some(b')') && self.parens > 0)
+                    || (punct == Some(b']') && self.brackets > 0)
+                {
+                    break;
+                }
+            }
+            match punct {
+                Some(b @ (b'(' | b'[' | b'{')) => open.push(b),
+                Some(b')') if open.last() == Some(&b'(') => {
+                    open.pop();
+                }
+                Some(b']') if open.last() == Some(&b'[') => {
+                    open.pop();
+                }
+                Some(b'}') => match open.iter().rposition(|&b| b == b'{') {
+                    Some(i) => open.truncate(i),
+                    // The block around the skipped code closes: the brackets opened
+                    // in it never did.
+                    None => break,
+                },
+                _ => {}
+            }
+            if !node {
+                self.start(K::Error);
+                node = true;
             }
             self.bump();
         }
         // Always make progress: a token recovery stops at straight away (an anchor
         // word where it can't start anything) is taken into the error node.
-        if must_progress
-            && self.pos == before
-            && !(self.at_newline() || self.at("}") || self.at_eof())
-        {
+        if must_progress && !node && !(self.at_newline() || self.at("}") || self.at_eof()) {
+            self.start(K::Error);
+            node = true;
             self.bump();
         }
-        self.finish();
+        if node {
+            self.finish();
+        }
+    }
+
+    /// Start reading a `{ … }`: a `)` or `]` inside it cannot close a bracket outside
+    /// it, so the brackets the parser is waiting to close are set aside.
+    fn enter_braces(&mut self) -> Awaited {
+        Awaited {
+            parens: std::mem::take(&mut self.parens),
+            brackets: std::mem::take(&mut self.brackets),
+        }
+    }
+
+    fn leave_braces(&mut self, outer: Awaited) {
+        self.parens = outer.parens;
+        self.brackets = outer.brackets;
+    }
+
+    /// Take a `(` or `[` the parser will close with [`Self::close`].
+    fn open(&mut self) {
+        if self.at("(") {
+            self.parens += 1;
+        } else {
+            self.brackets += 1;
+        }
+        self.bump();
+    }
+
+    /// Close a bracket taken with [`Self::open`]. Whatever stands before the closer is
+    /// one error and is skipped, so the code after the closer is read as written.
+    fn close(&mut self, closer: &str, expected: &str) {
+        if !self.at(closer) {
+            let found = self.found();
+            self.recover_with(format!("expected {expected}, found {found}"), false);
+        }
+        if closer == ")" {
+            self.parens -= 1;
+        } else {
+            self.brackets -= 1;
+        }
+        self.eat(closer);
     }
 
     /// Whether the next token is the first on its line.
@@ -814,7 +911,7 @@ impl Parser {
 
     fn param_list(&mut self) {
         self.start(K::ParamList);
-        self.bump();
+        self.open();
         while !self.at(")") && !self.at_eof() && !self.at_newline() {
             // A handler's argument may be a value: `on press(@game:cast)` [P1].
             if self.at_kind(K::Asset) {
@@ -830,6 +927,14 @@ impl Parser {
             self.name();
             if self.eat(":") {
                 self.type_ref();
+            } else if self.at_kind(K::Ident) {
+                // `by Player`: a name, then what can only be its type. Say what is
+                // missing and read on as if it were there.
+                let found = self.found();
+                self.error_here(format!(
+                    "expected `:` between a parameter's name and its type, found {found}"
+                ));
+                self.type_ref();
             }
             // A default, for a labelled parameter that may be left out.
             if self.eat("=") {
@@ -840,7 +945,7 @@ impl Parser {
                 break;
             }
         }
-        self.expect(")");
+        self.close(")", "`,` or `)`");
         self.finish();
     }
 
@@ -877,6 +982,7 @@ impl Parser {
 
     fn block(&mut self) {
         self.start(K::Block);
+        let outer = self.enter_braces();
         self.bump();
         loop {
             self.skip_newlines();
@@ -886,6 +992,7 @@ impl Parser {
             self.statement();
         }
         self.expect("}");
+        self.leave_braces(outer);
         self.finish();
     }
 
@@ -960,7 +1067,7 @@ impl Parser {
             let cp = self.checkpoint();
             if !self.expr() {
                 // `expr` reported it; skip the rest of the line.
-                self.recover_quiet();
+                self.skip_broken(true);
                 return;
             }
             let op = self.peek().map(|t| t.text.clone()).unwrap_or_default();
@@ -976,43 +1083,6 @@ impl Parser {
                 self.finish();
             }
         }
-    }
-
-    fn recover_quiet(&mut self) {
-        let must_progress = true;
-        self.start(K::Error);
-        let mut depth = 0i32;
-        let before = self.pos;
-        while let Some(t) = self.peek() {
-            let (kind, text) = (t.kind, t.text.clone());
-            if depth == 0 && (kind == K::Newline || text == "}") {
-                break;
-            }
-            if depth == 0
-                && kind == K::Ident
-                && ANCHORS.contains(&text.as_str())
-                && self.at_line_start()
-            {
-                break;
-            }
-            if kind == K::Punct {
-                match text.as_str() {
-                    "{" | "(" | "[" => depth += 1,
-                    "}" | ")" | "]" => depth -= 1,
-                    _ => {}
-                }
-            }
-            self.bump();
-        }
-        // Always make progress: a token recovery stops at straight away (an anchor
-        // word where it can't start anything) is taken into the error node.
-        if must_progress
-            && self.pos == before
-            && !(self.at_newline() || self.at("}") || self.at_eof())
-        {
-            self.bump();
-        }
-        self.finish();
     }
 
     fn block_or_error(&mut self, after: &str) {
@@ -1199,6 +1269,7 @@ impl Parser {
             self.expr();
         } else if self.at("first") && self.peek_nth(1).is_some_and(|t| t.text == "{") {
             self.bump();
+            let outer = self.enter_braces();
             self.bump();
             loop {
                 self.skip_newlines();
@@ -1222,6 +1293,7 @@ impl Parser {
                 }
             }
             self.expect("}");
+            self.leave_braces(outer);
         } else {
             self.expr_bp(1);
         }
@@ -1322,7 +1394,7 @@ impl Parser {
             }
             K::Punct if t.text == "[" => {
                 self.start(K::ListExpr);
-                self.bump();
+                self.open();
                 while !self.at("]") && !self.at_eof() && !self.at_newline() {
                     if !self.expr() {
                         break;
@@ -1331,15 +1403,15 @@ impl Parser {
                         break;
                     }
                 }
-                self.expect("]");
+                self.close("]", "`,` or `]`");
                 self.finish();
                 true
             }
             K::Punct if t.text == "(" => {
                 self.start(K::ParenExpr);
-                self.bump();
+                self.open();
                 self.expr();
-                self.expect(")");
+                self.close(")", "`)`");
                 self.finish();
                 true
             }
@@ -1357,6 +1429,7 @@ impl Parser {
         self.bump();
         self.expr();
         if self.expect("{") {
+            let outer = self.enter_braces();
             loop {
                 self.skip_newlines();
                 if self.at("}") || self.at_eof() {
@@ -1380,6 +1453,7 @@ impl Parser {
                 }
             }
             self.expect("}");
+            self.leave_braces(outer);
         }
         self.finish();
     }
@@ -1419,7 +1493,7 @@ impl Parser {
 
     fn arg_list(&mut self) {
         self.start(K::ArgList);
-        self.bump();
+        self.open();
         while !self.at(")") && !self.at_eof() {
             self.start(K::Arg);
             let labelled = self.peek().is_some_and(|t| t.kind == K::Ident)
@@ -1438,7 +1512,7 @@ impl Parser {
                 break;
             }
         }
-        self.expect(")");
+        self.close(")", "`,` or `)`");
         self.finish();
     }
 }
