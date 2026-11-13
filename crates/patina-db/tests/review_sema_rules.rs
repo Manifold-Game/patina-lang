@@ -659,3 +659,148 @@ fn s12_an_unknown_need_that_is_used_is_still_one_error() {
     };
     assert_eq!(seen(&o), [("P0210", 2, "Nope".to_string())]);
 }
+
+#[test]
+fn s12_if_let_over_a_call_that_can_fail_is_one_error() {
+    // It was "the failure must be handled" and "this is always an int": two
+    // errors, neither saying that decisions A1 allows it and it isn't built.
+    let Some(o) = probe(
+        "component C1 {
+    needs lib: Lib
+    var n = 0
+    on use(user: Player) {
+        if let v = lib.risky(1) { n = v }
+    }
+}
+",
+    ) else {
+        return;
+    };
+    let e = o.only();
+    assert_eq!(
+        (e.code, e.line, e.token.as_str()),
+        ("P0910", 5, "lib.risky(1)")
+    );
+    assert_eq!(
+        e.message,
+        "`if let` over a call that can fail isn't built in this compiler yet"
+    );
+}
+
+#[test]
+fn s12_a_struct_value_that_names_no_field_is_one_error() {
+    // It was "each value says which field it is" and "this `V4` needs its `x`".
+    let Some(o) = probe(
+        "struct V4 {
+    x: int
+    y: int
+}
+component E42 {
+    var n = 0
+    on use(user: Player) {
+        let v = V4(1)
+        n = v.x
+    }
+}
+",
+    ) else {
+        return;
+    };
+    assert_eq!(seen(&o), [("P0430", 8, "1".to_string())]);
+}
+
+#[test]
+fn s12_labels_out_of_order_are_one_error_that_says_so() {
+    // It was two errors saying "`add` has no `c:`" and "has no `b:`": it has both.
+    let Some(o) = probe(
+        "component E30 {
+    var n = 0
+    var on_it = false
+    fn add(a: int, b: int, c: bool) -> int {
+        if c { return a + b }
+        return a
+    }
+    on use(user: Player) {
+        n = add(1, c: on_it, b: 2)
+        n = add(1, d: 2, c: true)
+    }
+}
+",
+    ) else {
+        return;
+    };
+    assert_eq!(
+        seen(&o),
+        [
+            ("P0316", 9, "b".to_string()),
+            ("P0316", 10, "d".to_string())
+        ]
+    );
+    let e = o.errors();
+    assert_eq!(
+        e[0].message,
+        "`b:` goes before `c:`: arguments are written in the order `add` declares them"
+    );
+    assert_eq!(e[1].message, "`add` has no `d:`; this argument is `b:`");
+}
+
+#[test]
+fn s12_reading_a_needed_component_s_var_says_it_is_not_built() {
+    // It said "another component's state is changed only through its functions"
+    // of a read, which changes nothing (C3 lets vars be read).
+    let Some(o) = probe(
+        "component C26 {
+    needs lib: Lib
+    var n = 0
+    on use(user: Player) { n = lib.total }
+}
+",
+    ) else {
+        return;
+    };
+    let e = o.only();
+    assert_eq!((e.code, e.line, e.token.as_str()), ("P0909", 4, "total"));
+    assert_eq!(
+        e.message,
+        "reading another component's var isn't built in this compiler yet"
+    );
+}
+
+#[test]
+fn s12_a_copy_of_a_parameter_keeps_what_its_with_says() {
+    // `let e = other` then `e.Lib.bump()` built, though `other.Lib.bump()` is the
+    // designed "might not have a Lib".
+    let direct = "component B11 {
+    on touch(other: Entity) {
+        other.Lib.bump()
+    }
+}
+";
+    let copied = "component B11 {
+    on touch(other: Entity) {
+        let e = other
+        let f = e
+        f.Lib.bump()
+    }
+}
+";
+    let (Some(d), Some(c)) = (probe(direct), probe(copied)) else {
+        return;
+    };
+    let (d, c) = (d.only(), c.only());
+    assert_eq!((d.code, d.line, d.token.as_str()), ("P0212", 2, "other"));
+    assert_eq!(c, d);
+    // With it said, the copy is as good as the parameter.
+    let Some(o) = probe(
+        "component B11 {
+    on touch(other: Entity with Lib) {
+        let e = other
+        e.Lib.bump()
+    }
+}
+",
+    ) else {
+        return;
+    };
+    o.clean();
+}

@@ -96,6 +96,7 @@ pub fn check_body(cx: CheckCx<'_>, component: usize, body: BodySyntax<'_>) -> Ch
         fails: None,
         kind: BodyKind::Handler,
         withs: Vec::new(),
+        copies: Vec::new(),
         handling: false,
         whole_numbers: None,
         starting: false,
@@ -299,6 +300,9 @@ struct Cx<'a> {
     kind: BodyKind,
     /// Each parameter's `with` components and where a `with` clause would go.
     withs: Vec<(LocalId, Vec<String>, u32)>,
+    /// A `let` that is another local under a second name (`let e = other`), and the
+    /// local it names: what is known of one holds of the other.
+    copies: Vec<(LocalId, LocalId)>,
     /// The next expression checked is handled (`try`, `??`, `match`): if it is a
     /// call that can fail, it may stand there. [`Self::expr`] takes this on entry
     /// and hands it to that call alone, so nothing written inside the call, or
@@ -655,6 +659,9 @@ impl Cx<'_> {
             name.range,
             Some(init.clone()),
         );
+        if let (ExprKind::Local(of), false) = (&init.kind, l.keyword() == "var") {
+            self.copies.push((local, *of));
+        }
         Some(Stmt::Let { local, init, range })
     }
 
@@ -1100,12 +1107,16 @@ impl Cx<'_> {
         let value = Box::new(match value {
             Some(v) => {
                 self.old_ok = self.is_old_field(v);
+                // A call that can fail is this statement's to speak of.
+                self.handling = true;
                 let x = self.expr(v, None);
+                self.handling = false;
                 self.old_ok = false;
                 x
             }
             None => error_expr(range),
         });
+        let value = self.not_failing(value);
         let (local, with) = self.if_let_binding(i, name, &value, range);
         let then = i.then_block().map(|b| self.block(b)).unwrap_or_default();
         self.scopes.pop();
@@ -1118,6 +1129,26 @@ impl Cx<'_> {
             otherwise,
             range,
         }
+    }
+
+    /// The value of an `if let`, which is not yet a call that can fail: decisions A1
+    /// has `if let` take the success and `else` the failure, and that isn't built.
+    fn not_failing(&mut self, value: Box<Expr>) -> Box<Expr> {
+        if self.fails_of(&value).is_none() {
+            return value;
+        }
+        let range = value.range;
+        self.report(diag(|| {
+            Diagnostic::error(
+                "P0910",
+                range,
+                "`if let` over a call that can fail isn't built in this compiler yet",
+            )
+            .help(
+                "`match` it instead: its success is an arm (`v: int => …`), and so is each failure",
+            )
+        }));
+        Box::new(error_expr(range))
     }
 
     /// The name an `if let` binds, in a scope of its own (left open for the block),
@@ -3000,6 +3031,9 @@ impl Cx<'_> {
         // The fields in the order their values are written: the order they are
         // worked out in (call A).
         let mut written = Vec::new();
+        // An argument that is no field's (reported): which fields are missing can't
+        // be told from the rest.
+        let mut stray = false;
         for a in args {
             match self.field_arg(sig, *a, &mut given) {
                 FieldArg::Value(i, want, v) => {
@@ -3007,14 +3041,15 @@ impl Cx<'_> {
                     self.field_value(sig, i, want, e, &mut given);
                     written.push(i);
                 }
-                // Not a field's (reported): still checked, for its own mistakes.
+                // Still checked, for its own mistakes.
                 FieldArg::Alone(v) => {
+                    stray = true;
                     self.expr(v, None);
                 }
                 FieldArg::Skip => {}
             }
         }
-        self.struct_of(sig, name, given, written, range)
+        self.struct_of(sig, name, given, written, stray, range)
     }
 
     /// Which field of the struct the argument `a` is.
@@ -3097,6 +3132,7 @@ impl Cx<'_> {
         name: &SyntaxToken,
         given: Vec<Option<Expr>>,
         mut order: Vec<usize>,
+        stray: bool,
         range: TextRange,
     ) -> Expr {
         let shape = sig.shape();
@@ -3122,7 +3158,9 @@ impl Cx<'_> {
                         fields.push(self.coerce(const_expr(&d, own, range), want));
                     }
                     // Its default is a mistake, reported where it is written.
-                    None if sig.broken.get(i) == Some(&true) => fields.push(error_expr(range)),
+                    None if stray || sig.broken.get(i) == Some(&true) => {
+                        fields.push(error_expr(range))
+                    }
                     None => {
                         self.report(diag(|| {
                             Diagnostic::error(
@@ -3222,9 +3260,14 @@ impl Cx<'_> {
     /// `entity.Component` where the entity may lack it: an error at the parameter
     /// unless its type says `with Component` [C2].
     fn require_with(&mut self, receiver: &Expr, component: &str) {
-        let ExprKind::Local(id) = receiver.kind else {
+        let ExprKind::Local(mut id) = receiver.kind else {
             return;
         };
+        // A copy of a parameter is the parameter: its `with` is what counts, and
+        // the error is at the parameter, where the `with` goes.
+        while let Some((_, of)) = self.copies.iter().find(|(copy, _)| *copy == id) {
+            id = *of;
+        }
         let Some((_, with, at)) = self.withs.iter().find(|(x, _, _)| *x == id).cloned() else {
             return;
         };
@@ -3568,6 +3611,21 @@ impl Cx<'_> {
                 range,
             }));
         }
+        // C3 lets any code read it; only a client component's reads are built.
+        if call.is_none() && comp.var(&n.text).is_some() {
+            self.report(diag(|| {
+                Diagnostic::error(
+                    "P0909",
+                    n.range,
+                    "reading another component's var isn't built in this compiler yet",
+                )
+                .help(format!(
+                    "give `{}` a function that returns `{}`, and call that",
+                    comp.name, n.text
+                ))
+            }));
+            return Lookup::Done(Box::new(error_expr(range)));
+        }
         if call.is_none() {
             self.report(diag(|| Diagnostic::error(
                 "P0213",
@@ -3688,6 +3746,12 @@ impl Cx<'_> {
         args: &[ast::Arg<'_>],
         range: TextRange,
     ) -> Vec<Expr> {
+        // Out of order (reported): each value is checked for itself, since which
+        // parameter it is for is what is unclear.
+        if self.out_of_order(fname, params, args) {
+            self.args_alone(Some(args));
+            return params.iter().map(|_| error_expr(range)).collect();
+        }
         let mut checked = Vec::with_capacity(params.len());
         for (i, (pname, want)) in params.iter().enumerate() {
             self.arg(fname, i, pname, *want, defaults, args, range, &mut checked);
@@ -3696,6 +3760,40 @@ impl Cx<'_> {
             self.extra_args(fname, params.len(), args);
         }
         checked
+    }
+
+    /// Whether the labels of a call name the function's parameters in another order
+    /// than it declares them: one error, at the first label that comes too late.
+    fn out_of_order(
+        &mut self,
+        fname: &str,
+        params: &[(String, Ty)],
+        args: &[ast::Arg<'_>],
+    ) -> bool {
+        let mut last: Option<(usize, &SyntaxToken)> = None;
+        for a in args.iter().skip(1) {
+            let Some(l) = a.label() else { continue };
+            let Some(at) = params.iter().position(|(p, _)| *p == l.text) else {
+                continue;
+            };
+            match last {
+                Some((before, later)) if at < before => {
+                    self.report(diag(|| {
+                        Diagnostic::error(
+                            "P0316",
+                            l.range,
+                            format!(
+                                "`{}:` goes before `{}:`: arguments are written in the order `{fname}` declares them",
+                                l.text, later.text
+                            ),
+                        )
+                    }));
+                    return true;
+                }
+                _ => last = Some((at, l)),
+            }
+        }
+        false
     }
 
     /// The arguments past the last parameter: each is an error.
