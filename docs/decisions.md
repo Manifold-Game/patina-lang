@@ -402,6 +402,9 @@ not listed here is still open.
 - Calling a function that waits makes the caller wait. `start f()` runs it alongside
   instead and returns a `Task` you can keep and `cancel()`. A component's tasks stop when
   it, or its entity, goes away [M3].
+- A call that waits may be nested 32 deep (the engine's limit on a paused call's frames);
+  the call that would make a 33rd frame fails at that call
+  [decided under the owner's delegation, 2026-11-13].
 - The same holds across mods: another mod's `pub fn` may wait, and its caller waits with
   it as one task. Cancelling the task, or removing the component it belongs to, stops
   every part of it; so does removing the component a waiting call is running in, since
@@ -870,6 +873,9 @@ not listed here is still open.
 - `play_cue(sound, at:)` in predicted code plays at once on the presser's machine and is
   sent to the others by the server, and stops if the prediction is undone; anywhere
   else it is a sound at the point for the players in range [decided under the owner's delegation, 2026-11-11].
+  The presser is not sent its own predicted cue again. A cue inside `server { }` is a
+  sound every player in range hears, the presser too
+  [decided under the owner's delegation, 2026-11-13].
 - An entity trace (`hits: .entities` or `.anything`) meets one set of volumes on both
   machines: a character whose model has hit volumes by those volumes (rewound on the
   server to where the player saw it), any other body that moves as a player body by
