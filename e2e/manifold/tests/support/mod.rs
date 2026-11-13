@@ -527,3 +527,40 @@ pub fn line_of(text: &str, needle: &str) -> u32 {
         .unwrap_or_else(|| panic!("no `{needle}`")) as u32
         + 1
 }
+
+/// The bytes of part `key` on the presser's own body, on the presser's machine: what
+/// it shows (the server's value under its pending predictions) for a part its
+/// predicted code may change, else what the server last sent it. `None` when this
+/// machine holds no such part for the body.
+pub fn presser_part(presser: &Presser, key: &str) -> Option<Vec<u8>> {
+    if let Some(shown) = presser.shown(key) {
+        return Some(shown);
+    }
+    let id = patina_manifold::decls::type_id(key);
+    presser
+        .world()
+        .hecs_ref()
+        .query::<(
+            &manifold_client_state::components::PredictionTarget,
+            &manifold_engine::DynComponents,
+        )>()
+        .iter()
+        .find_map(|(_, (_, parts))| parts.get_bytes(id).map(<[u8]>::to_vec))
+}
+
+/// The first `i64` of part `key` on the presser's own body, on its machine.
+pub fn presser_int(presser: &Presser, key: &str) -> i64 {
+    let bytes = presser_part(presser, key)
+        .unwrap_or_else(|| panic!("the presser's machine holds no `{key}` for its body"));
+    int_at(&bytes, &mut 0)
+}
+
+/// The first `i64` of part `key` for every entity `client` was sent it for, sorted.
+pub fn sent_ints(server: &mut Server, client: &Client, key: &str) -> Vec<i64> {
+    let mut all: Vec<i64> = sent(server, client, key)
+        .iter()
+        .map(|(_, bytes)| int_at(bytes, &mut 0))
+        .collect();
+    all.sort();
+    all
+}

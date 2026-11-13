@@ -25,14 +25,17 @@ mod support;
 
 use std::time::{Duration, Instant};
 
-use manifold_mod_test::{ModTest, PlayedCue, Presser, PresserOptions, ServeOptions, Server};
-use support::{Session, copy_sources, player_pack, repo};
+use manifold_mod_test::{
+    Client, ModTest, PlayedCue, Presser, PresserOptions, ServeOptions, Server,
+};
+use support::{Session, copy_sources, player_pack, reload, repo};
 
 const MOD_ID: &str = "patina-frost";
 const CAST: &str = "patina-frost:cast";
 const STAFF_PUBLIC: &str = "patina-frost:frost_staff--public";
 const CUE: &str = "base:frost_cast";
 const COOLDOWN: &str = "patina-frost:cooldown";
+const EFFECTS_PUBLIC: &str = "patina-frost:effects--public";
 /// Latency, in harness steps (ticks), each way a server message waits.
 const LATENCY: u32 = 6;
 /// What the caster's body carries: the staff, the Cooldown it needs and Effects, each
@@ -138,9 +141,23 @@ struct Rig {
 }
 
 fn rig() -> Option<Rig> {
+    Some(rig_of(None))
+}
+
+/// The rig with the test mod's staff, or with `example`: the example's own predicted
+/// staff written over it (cast with this mod's action), which keeps no synced state,
+/// so its body lists no public part and the mod's HUD of the casts goes.
+fn rig_of(example: Option<&str>) -> Rig {
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path().join(MOD_ID);
     copy_sources(MOD_ID, &dir);
+    let mut parts: Vec<&str> = STAFF_PARTS.to_vec();
+    if let Some(staff) = example {
+        std::fs::write(dir.join("scripts/frost_staff.pta"), staff).unwrap();
+        std::fs::remove_file(dir.join("assets/ui/hud/staff.ui.ron")).unwrap();
+        std::fs::remove_file(dir.join("data/declarations/hud_layers.ron")).unwrap();
+        parts.retain(|p| *p != STAFF_PUBLIC);
+    }
     let mut session = Session::open(&dir, &[repo().join("tests/mods/base-standins")]);
     let staff = session.file("frost_staff.pta");
     let built = session
@@ -152,7 +169,7 @@ fn rig() -> Option<Rig> {
         built.size
     );
     let players = tmp.path().join("patina-e2e-caster");
-    player_pack(&players, "patina-e2e-caster", &STAFF_PARTS, true);
+    player_pack(&players, "patina-e2e-caster", &parts, true);
     let booted = ModTest::at(&dir)
         .with_dev_mod(repo().join("tests/mods/base-standins"))
         .with_dev_mod(&players)
@@ -184,13 +201,40 @@ fn rig() -> Option<Rig> {
         .unwrap();
     let player = presser.player_id().expect("joined");
     presser.take_cues();
-    Some(Rig {
+    Rig {
         session,
         server,
         presser,
         player,
         _tmp: tmp,
-    })
+    }
+}
+
+/// The Effects stand-in's count of what `entity` was given, on the server.
+fn applied(server: &mut Server, entity: u64) -> i64 {
+    support::first_int(server, entity, EFFECTS_PUBLIC)
+}
+
+/// Another player, standing 5 m ahead of the caster, who then looks straight at
+/// them: both machines' traces meet that body's box (as the spotter's do in
+/// `grapple.rs`). The presser compares its predictions from here on. Gives the
+/// other player's client and the two bodies, the caster's first.
+fn a_target(server: &mut Server, presser: &mut Presser, player: u64) -> (Client, u64, u64) {
+    let mut target = server.join("Target").expect("another player joins");
+    server
+        .step_with_pressers(&mut [&mut target], &mut [presser], 20)
+        .unwrap();
+    support::watch(server, presser, &mut [&mut target]);
+    let me = support::body_of(server, player).expect("the caster's body");
+    let them = support::body_of(server, target.player_id().unwrap()).expect("the target's body");
+    let at = support::position(server, me);
+    support::place(server, them, at + manifold_player::forward(0.0, 0.0) * 5.0);
+    presser.look(0.0, 0.0);
+    server
+        .step_with_pressers(&mut [&mut target], &mut [presser], 10)
+        .unwrap();
+    presser.take_cues();
+    (target, me, them)
 }
 
 /// Step until the presser has no reaction waiting for its answer; the steps taken
@@ -419,26 +463,10 @@ fn a_live_edit_reaches_the_presser() {
     // own client instance is swapped too.
     let staff = session.file("frost_staff.pta");
     let edited = staff.replace("casts += 1", "casts += 2");
-    let saved = Instant::now();
     session
         .save("frost_staff.pta", &edited)
         .expect("it compiles");
-    let mut swapped = None;
-    for _ in 0..2000 {
-        server
-            .step_with_pressers(&mut [], &mut [&mut presser], 1)
-            .unwrap();
-        if let Some((_, outcome)) = presser.code_reloads().first() {
-            assert!(
-                outcome.is_ok(),
-                "the presser's instance swapped: {outcome:?}"
-            );
-            swapped = Some(saved.elapsed());
-            break;
-        }
-        std::thread::sleep(Duration::from_millis(5));
-    }
-    let swapped = swapped.expect("the presser's code reloaded");
+    let swapped = reload::reloaded_on_presser(&mut server, &mut presser, &mut [], MOD_ID);
     eprintln!(
         "save to the presser's new client instance: {} ms (the watch polls twice a second)",
         swapped.as_millis()
@@ -460,5 +488,194 @@ fn a_live_edit_reaches_the_presser() {
     assert_eq!(server_casts(&mut server, player), 3);
     assert_eq!(shown_casts(&presser), 3);
     assert!(presser.divergences().is_empty() && presser.local_problems().is_empty());
+    server.shutdown().unwrap();
+}
+
+/// The one thing no test showed: a predicted cast slows another entity, on two
+/// machines. The `server { }` block of the staff reaches the body the aim's trace hit
+/// and the caster's own, on the server only; the caster's machine predicts the count,
+/// the cue and the recharge and nothing of the block, and learns of the effects as
+/// every other machine does, by replication.
+#[test]
+fn a_cast_slows_the_one_it_hits_on_both_machines() {
+    let Rig {
+        mut server,
+        mut presser,
+        player,
+        _tmp,
+        ..
+    } = rig_of(None);
+    let (mut target, me, them) = a_target(&mut server, &mut presser, player);
+    assert_eq!(applied(&mut server, me), 0);
+    assert_eq!(applied(&mut server, them), 0);
+    assert_eq!(support::presser_int(&presser, EFFECTS_PUBLIC), 0);
+    assert_eq!(
+        support::sent_ints(&mut server, &target, EFFECTS_PUBLIC),
+        [0, 0],
+        "the target's machine holds both bodies' Effects"
+    );
+
+    // The press. On the caster's machine, in the same call: the count, the cue and
+    // the recharge; nothing of the block. The server has not run it yet.
+    presser.press(CAST).unwrap();
+    assert_eq!(shown_casts(&presser), 1, "the count, at once");
+    assert_eq!(presser.take_cues().keys(), [CUE], "the cue, at once");
+    assert!(!presser.cooldown_ready(COOLDOWN), "the recharge, at once");
+    assert_eq!(
+        support::presser_int(&presser, EFFECTS_PUBLIC),
+        0,
+        "the block is the server's: the caster's machine applied nothing"
+    );
+    assert_eq!(
+        applied(&mut server, them),
+        0,
+        "the server hasn't run it yet"
+    );
+
+    // The server's run: the target slowed, the caster hastened, the cast counted.
+    until_answered(&mut server, &mut presser);
+    assert_eq!(applied(&mut server, them), 1, "the target was slowed");
+    assert_eq!(applied(&mut server, me), 1, "the caster was hastened");
+    assert_eq!(server_casts(&mut server, player), 1);
+    // And every machine is told: the caster's own shows its haste, and both clients
+    // hold 1 for both bodies.
+    server
+        .step_with_pressers(&mut [&mut target], &mut [&mut presser], 2 * LATENCY + 4)
+        .unwrap();
+    assert_eq!(support::presser_int(&presser, EFFECTS_PUBLIC), 1);
+    assert_eq!(
+        support::sent_ints(&mut server, presser.client(), EFFECTS_PUBLIC),
+        [1, 1],
+        "the caster's machine was sent both"
+    );
+    assert_eq!(
+        support::sent_ints(&mut server, &target, EFFECTS_PUBLIC),
+        [1, 1],
+        "the target's machine was sent both"
+    );
+
+    // The control: a cast at the floor meets no entity. It is cast and counted on
+    // both machines, and the block applies nothing.
+    server
+        .step_with_pressers(&mut [&mut target], &mut [&mut presser], RECHARGE)
+        .unwrap();
+    presser.look(0.0, -1.4);
+    server
+        .step_with_pressers(&mut [&mut target], &mut [&mut presser], 2)
+        .unwrap();
+    presser.take_cues();
+    presser.press(CAST).unwrap();
+    assert_eq!(shown_casts(&presser), 2, "the floor cast is predicted");
+    until_answered(&mut server, &mut presser);
+    assert_eq!(
+        server_casts(&mut server, player),
+        2,
+        "and cast by the server"
+    );
+    assert_eq!(
+        (applied(&mut server, them), applied(&mut server, me)),
+        (1, 1),
+        "nothing was hit, so nothing more was applied"
+    );
+
+    // At the target again: one more each.
+    server
+        .step_with_pressers(&mut [&mut target], &mut [&mut presser], RECHARGE)
+        .unwrap();
+    presser.look(0.0, 0.0);
+    server
+        .step_with_pressers(&mut [&mut target], &mut [&mut presser], 2)
+        .unwrap();
+    presser.press(CAST).unwrap();
+    until_answered(&mut server, &mut presser);
+    assert_eq!(
+        (applied(&mut server, them), applied(&mut server, me)),
+        (2, 2)
+    );
+    server
+        .step_with_pressers(&mut [&mut target], &mut [&mut presser], 2 * LATENCY + 4)
+        .unwrap();
+    assert_eq!(server_casts(&mut server, player), 3);
+    assert_eq!(shown_casts(&presser), 3);
+    assert_eq!(support::presser_int(&presser, EFFECTS_PUBLIC), 2);
+    assert_eq!(
+        support::sent_ints(&mut server, &target, EFFECTS_PUBLIC),
+        [2, 2]
+    );
+    support::quiet(&mut presser);
+    let problems = support::notices(&mut server);
+    assert!(problems.is_empty(), "{problems:#?}");
+    server.shutdown().unwrap();
+}
+
+/// The example's own predicted staff, `frost_staff_predicted.pta`, run as written
+/// but for its action: no synced state of its own, and a trace that meets entities
+/// only. The test mod's staff differs from it (a count, a flag, a trace at
+/// anything), so until here the example's shape was compiled and never run.
+#[test]
+fn the_examples_predicted_staff_runs_as_written() {
+    let example = std::fs::read_to_string(
+        repo().join("examples/scripts/12-frost-staff/frost_staff_predicted.pta"),
+    )
+    .unwrap();
+    assert_eq!(example.matches("@game:cast").count(), 1);
+    let staff = example.replace("@game:cast", "@patina-frost:cast");
+    let Rig {
+        mut server,
+        mut presser,
+        player,
+        _tmp,
+        ..
+    } = rig_of(Some(&staff));
+    let (mut target, me, them) = a_target(&mut server, &mut presser, player);
+    assert!(presser.cooldown_ready(COOLDOWN));
+
+    // Aimed at the target: the cue and the recharge at once, the effects the
+    // server's.
+    presser.press(CAST).unwrap();
+    assert_eq!(presser.take_cues().keys(), [CUE], "the cue, at once");
+    assert!(!presser.cooldown_ready(COOLDOWN), "the recharge, at once");
+    assert_eq!(
+        applied(&mut server, them),
+        0,
+        "the server hasn't run it yet"
+    );
+    until_answered(&mut server, &mut presser);
+    assert_eq!(applied(&mut server, them), 1, "the target was slowed");
+    assert_eq!(applied(&mut server, me), 1, "the caster was hastened");
+
+    // Aimed at the floor: a trace at entities meets nothing, so the handler returns
+    // before the recharge and the cue, on both machines.
+    server
+        .step_with_pressers(&mut [&mut target], &mut [&mut presser], RECHARGE)
+        .unwrap();
+    presser.look(0.0, -1.4);
+    server
+        .step_with_pressers(&mut [&mut target], &mut [&mut presser], 2)
+        .unwrap();
+    presser.take_cues();
+    assert!(presser.cooldown_ready(COOLDOWN), "recharged");
+    presser.press(CAST).unwrap();
+    assert!(presser.take_cues().played.is_empty(), "no cue");
+    assert!(presser.cooldown_ready(COOLDOWN), "no recharge");
+    server
+        .step_with_pressers(&mut [&mut target], &mut [&mut presser], 2 * LATENCY + 6)
+        .unwrap();
+    assert!(
+        presser.cooldown_ready(COOLDOWN),
+        "the server started none either"
+    );
+    assert_eq!(
+        (applied(&mut server, them), applied(&mut server, me)),
+        (1, 1),
+        "and applied nothing"
+    );
+    assert_eq!(
+        support::sent_ints(&mut server, &target, EFFECTS_PUBLIC),
+        [1, 1]
+    );
+    support::quiet(&mut presser);
+    let problems = support::notices(&mut server);
+    assert!(problems.is_empty(), "{problems:#?}");
     server.shutdown().unwrap();
 }
