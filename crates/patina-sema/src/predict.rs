@@ -75,6 +75,10 @@ struct Unsafe {
 #[derive(Clone, Debug, Default)]
 struct Summary {
     unsafe_: Option<Unsafe>,
+    /// The first synced var its code changes, itself or through what it calls:
+    /// fine in predicted code, a disagreement inside `server { }` (which only the
+    /// server runs).
+    synced: Option<Unsafe>,
     /// The effects its own code makes: kind, key, field.
     effects: Vec<(u8, String, u32)>,
     /// The functions of the mod it calls (outside `server { }`).
@@ -494,6 +498,13 @@ pub fn check(
                     Op::WriteSynced(i) => {
                         let (key, field) = var_field(mod_id, comp, *i);
                         s.effects.push((0, key, field));
+                        if s.synced.is_none() {
+                            s.synced = Some(Unsafe {
+                                what: format!("changes `{}`, which is synced", comp.vars[*i].name),
+                                file: b.file.to_string(),
+                                range: at,
+                            });
+                        }
                         None
                     }
                     Op::Host {
@@ -555,6 +566,17 @@ pub fn check(
                 {
                     let name = &components[callee.0].fns[callee.1].name;
                     s.unsafe_ = Some(Unsafe {
+                        what: format!("calls `{name}`, which {}", u.what),
+                        file: u.file.clone(),
+                        range: u.range,
+                    });
+                    changed = true;
+                }
+                if s.synced.is_none()
+                    && let Some(u) = &cs.synced
+                {
+                    let name = &components[callee.0].fns[callee.1].name;
+                    s.synced = Some(Unsafe {
                         what: format!("calls `{name}`, which {}", u.what),
                         file: u.file.clone(),
                         range: u.range,
@@ -779,6 +801,29 @@ pub fn check(
                                 file: file.to_string(),
                                 range: at,
                             });
+                        }
+                    }
+                    // Inside `server { }`: a function that changes a synced var
+                    // changes it on the server alone, as a write in the block
+                    // itself would.
+                    Op::Call(c, f) => {
+                        let callee = &components[c as usize].fns[f];
+                        if let Some(u) = summaries
+                            .get(&(c as usize, f))
+                            .and_then(|s| s.synced.as_ref())
+                        {
+                            let line = line_of(&u.file, u.range);
+                            out.push(
+                                Diagnostic::error(
+                                    "P0834",
+                                    at,
+                                    format!(
+                                        "`{}` {}, and the player's machine skips `server {{ }}`, so the two machines would disagree about it ({} line {line})",
+                                        callee.name, u.what, u.file
+                                    ),
+                                )
+                                .help("Call it outside `server { }`, where both machines run the same code."),
+                            );
                         }
                     }
                     Op::SetOuter(id) => {
