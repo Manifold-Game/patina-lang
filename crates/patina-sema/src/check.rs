@@ -928,6 +928,40 @@ impl Cx<'_> {
         }
     }
 
+    /// The one type the arms of a `match` or a `wait first` give, each arm made a
+    /// value of it: the type the context wants, else what the arms agree on as the
+    /// branches of an `if` do (a `Player` beside an `Entity` is an entity, a value
+    /// beside a `T?` or `none` is a `T?`). An arm that is neither is an error at the
+    /// arm.
+    fn join<'e>(&mut self, values: impl Iterator<Item = &'e mut Expr>, expected: Option<Ty>) -> Ty {
+        let mut values: Vec<&mut Expr> = values.collect();
+        let ty = expected.unwrap_or_else(|| {
+            let mut joined: Option<Ty> = None;
+            for v in &values {
+                let t = v.ty;
+                if t.is_error() {
+                    continue;
+                }
+                joined = Some(match joined {
+                    None => t,
+                    Some(cur) if t.fits(cur) => cur,
+                    Some(cur) if cur.fits(t) => t,
+                    Some(Ty::None) => Ty::opt(t),
+                    Some(cur) if t == Ty::None => Ty::opt(cur),
+                    Some(cur) => cur,
+                });
+            }
+            joined.unwrap_or(Ty::Error)
+        });
+        for v in &mut values {
+            self.expect(v, ty, "each arm's value");
+            let range = v.range;
+            let x = std::mem::replace(&mut **v, error_expr(range));
+            **v = self.coerce(x, ty);
+        }
+        ty
+    }
+
     /// The type both branches give, a bare `0` taking the other's unit.
     fn unify(&mut self, a: &mut Expr, b: &mut Expr) -> Ty {
         if a.ty.is_error() || b.ty.is_error() {
@@ -1717,7 +1751,7 @@ impl Cx<'_> {
                 Some(ast::ArmBody::Fail(f)) => (self.stmt(AS::Fail(f)).into_iter().collect(), None),
                 Some(ast::ArmBody::Expr(e)) => {
                     let v = self.expr(e, value_ty);
-                    if value_ty.is_none() && !v.ty.is_error() && v.ty != Ty::Unit {
+                    if value_ty.is_none() && !matches!(v.ty, Ty::Error | Ty::Unit | Ty::None) {
                         value_ty = Some(v.ty);
                     }
                     (Vec::new(), Some(v))
@@ -1751,17 +1785,15 @@ impl Cx<'_> {
         // A value only when every arm gives one.
         let gives = !arms.is_empty() && arms.iter().all(|a| a.value.is_some());
         let ty = if gives {
-            value_ty.unwrap_or(Ty::Unit)
+            self.join(arms.iter_mut().filter_map(|a| a.value.as_mut()), expected)
         } else {
-            Ty::Unit
-        };
-        if !gives {
             for a in &mut arms {
                 if let Some(v) = a.value.take() {
                     a.stmts.push(Stmt::Expr(v));
                 }
             }
-        }
+            Ty::Unit
+        };
         Expr {
             kind: ExprKind::Match {
                 scrutinee: Box::new(x),
@@ -3472,18 +3504,22 @@ impl Cx<'_> {
                 let ok = a.ty.fits(b.ty) || b.ty.fits(a.ty) || {
                     self.coerce_zero(&mut b, a.ty) || self.coerce_zero(&mut a, b.ty)
                 };
-                let comparable = matches!(
-                    a.ty,
-                    Ty::Int
-                        | Ty::Bool
-                        | Ty::Str
-                        | Ty::Float
-                        | Ty::Angle
-                        | Ty::Time
-                        | Ty::Distance
-                        | Ty::Enum(_)
-                        | Ty::Error
-                );
+                // What this compiler compares. Both sides are asked: a value against
+                // one that may be missing (`5 == m`) fits, and is not one of these.
+                let comparable = |t: Ty| {
+                    matches!(
+                        t,
+                        Ty::Int
+                            | Ty::Bool
+                            | Ty::Str
+                            | Ty::Float
+                            | Ty::Angle
+                            | Ty::Time
+                            | Ty::Distance
+                            | Ty::Enum(_)
+                            | Ty::Error
+                    )
+                };
                 if !ok {
                     let (x, y) = (self.a(b.ty), self.a(a.ty));
                     self.diags.push(
@@ -3494,8 +3530,9 @@ impl Cx<'_> {
                         )
                         .label(op_range, "the comparison"),
                     );
-                } else if !comparable {
-                    let what = a.ty.name(&self.cx);
+                } else if !comparable(a.ty) || !comparable(b.ty) {
+                    let odd = if comparable(a.ty) { b.ty } else { a.ty };
+                    let what = odd.name(&self.cx);
                     self.diags.push(Diagnostic::error(
                         "P0903",
                         op_range,
@@ -3764,7 +3801,9 @@ impl Cx<'_> {
                         Some(ast::ArmBody::Block(b)) => (self.block(b), None),
                         Some(ast::ArmBody::Expr(e)) => {
                             let v = self.expr(e, value_ty);
-                            if value_ty.is_none() && !v.ty.is_error() && v.ty != Ty::Unit {
+                            if value_ty.is_none()
+                                && !matches!(v.ty, Ty::Error | Ty::Unit | Ty::None)
+                            {
                                 value_ty = Some(v.ty);
                             }
                             (Vec::new(), Some(v))
@@ -3779,13 +3818,7 @@ impl Cx<'_> {
                 }
                 let gives = !out.is_empty() && out.iter().all(|a| a.value.is_some());
                 let ty = if gives {
-                    let t = value_ty.unwrap_or(Ty::Unit);
-                    for a in &out {
-                        if let Some(v) = &a.value {
-                            self.expect(v, t, "each arm's value");
-                        }
-                    }
-                    t
+                    self.join(out.iter_mut().filter_map(|a| a.value.as_mut()), expected)
                 } else {
                     for a in &mut out {
                         if let Some(v) = a.value.take() {
@@ -3872,7 +3905,7 @@ impl Cx<'_> {
                 }
                 Some(ast::ArmBody::Expr(e)) => {
                     let v = self.expr(e, value_ty);
-                    if value_ty.is_none() && !v.ty.is_error() && v.ty != Ty::Unit {
+                    if value_ty.is_none() && !matches!(v.ty, Ty::Error | Ty::Unit | Ty::None) {
                         value_ty = Some(v.ty);
                     }
                     (Vec::new(), Some(v))
@@ -3902,13 +3935,7 @@ impl Cx<'_> {
         }
         let gives = !arms.is_empty() && arms.iter().all(|a| a.value.is_some());
         let ty = if gives {
-            let t = value_ty.unwrap_or(Ty::Unit);
-            for a in &arms {
-                if let Some(v) = &a.value {
-                    self.expect(v, t, "each arm's value");
-                }
-            }
-            t
+            self.join(arms.iter_mut().filter_map(|a| a.value.as_mut()), expected)
         } else {
             for a in &mut arms {
                 if let Some(v) = a.value.take() {

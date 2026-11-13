@@ -263,3 +263,157 @@ fn s5_a_one_line_function_that_waits_is_a_wait() {
     };
     o.clean().pir("G6.use#wait");
 }
+
+#[test]
+fn s3_the_arms_of_a_match_on_a_failing_call_give_one_type() {
+    // The bools were stored into the enum var.
+    let Some(o) = probe(
+        "component Q1 {
+    needs lib: Lib
+    var phase = Phase.waiting
+    on use(user: Player) {
+        phase = match lib.risky(1) {
+            v: int => Phase.done
+            .bad => true
+            .worse => false
+        }
+    }
+}
+",
+    ) else {
+        return;
+    };
+    let e = o.errors();
+    let got: Vec<_> = e
+        .iter()
+        .map(|e| (e.code, e.line, e.token.as_str()))
+        .collect();
+    assert_eq!(got, [("P0301", 7, "true"), ("P0301", 8, "false")], "{e:#?}");
+    assert_eq!(
+        e[0].message,
+        "each arm's value must be a Phase, but this is a bool"
+    );
+}
+
+#[test]
+fn s3_arms_of_different_types_are_errors_with_no_type_wanted_too() {
+    let Some(o) = probe(
+        "component B5 {
+    needs lib: Lib
+    var n = 0
+    on use(user: Player) {
+        let x = match lib.risky(1) {
+            v: int => v
+            .bad => \"oops\"
+            .worse => true
+        }
+        n = x + 1
+    }
+}
+",
+    ) else {
+        return;
+    };
+    let e = o.errors();
+    let got: Vec<_> = e
+        .iter()
+        .map(|e| (e.code, e.line, e.token.as_str()))
+        .collect();
+    assert_eq!(
+        got,
+        [("P0301", 7, "\"oops\""), ("P0301", 8, "true")],
+        "{e:#?}"
+    );
+}
+
+#[test]
+fn s3_arms_join_as_the_branches_of_an_if_do() {
+    // A player first and an entity after is an entity, as `if` gives; a value first
+    // and one that may be missing after is one that may be missing.
+    let Some(o) = probe(
+        "component K9 {
+    needs lib: Lib
+    var n = 0
+    var phase = Phase.waiting
+    on use(user: Player) {
+        let e = match lib.risky(1) {
+            v: int => user
+            .bad => entity
+            .worse => user
+        }
+        e.despawn()
+        let maybe: int? = 3
+        let m = match phase {
+            .waiting => 5
+            .playing => maybe
+            .done => none
+        }
+        n = m ?? 0
+    }
+}
+",
+    ) else {
+        return;
+    };
+    takes_the_body(&o, "K9.use");
+}
+
+#[test]
+fn s8_a_value_against_one_that_may_be_missing_is_not_compared() {
+    // `m == 5` was refused; `5 == m` compared the 5 with whether `m` is there.
+    let Some(o) = probe(
+        "component B1 {
+    var n = 0
+    fn same_int(m: int?) -> bool { return 5 == m }
+    fn same_bool(m: bool?) -> bool { return true == m }
+    fn same_str(m: string?) -> bool { return \"a\" != m }
+    fn same_case(m: Phase?) -> bool { return Phase.done == m }
+    fn other_way(m: int?) -> bool { return m == 5 }
+    on use(user: Player) { n = 1 }
+}
+",
+    ) else {
+        return;
+    };
+    let e = o.errors();
+    let got: Vec<_> = e
+        .iter()
+        .map(|e| (e.code, e.line, e.token.as_str()))
+        .collect();
+    assert_eq!(
+        got,
+        [
+            ("P0903", 3, "=="),
+            ("P0903", 4, "=="),
+            ("P0903", 5, "!="),
+            ("P0903", 6, "=="),
+            ("P0903", 7, "==")
+        ],
+        "{e:#?}"
+    );
+}
+
+#[test]
+fn s8_an_if_value_with_one_branch_that_may_be_missing_wraps_the_other() {
+    let Some(o) = probe(
+        "component B2 {
+    var n = 0
+    fn pick(c: bool, m: bool?) -> bool? {
+        let r = if c { true } else { m }
+        return r
+    }
+    on use(user: Player) {
+        let a: int? = 5
+        let x = if n > 0 { 7 } else { a }
+        n = x ?? 0
+        if pick(true, m: none) ?? false { n = 2 }
+    }
+}
+",
+    ) else {
+        return;
+    };
+    // `true` in the first branch is there (1) and true (1): two values set.
+    let pir = o.clean().pir("B2.pick");
+    assert!(pir.matches("= 1i32").count() >= 2, "{pir}");
+}
