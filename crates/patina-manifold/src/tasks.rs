@@ -353,6 +353,9 @@ impl Glue<'_> {
         let mut b = FnBuilder::new("patina.sys.tasks", vec![ValTy::I32], vec![]);
         let handle = b.param(0);
         b.emit(Inst::SetGlobal(self.bundle_global, l(handle)));
+        if self.logs_refusals {
+            b.call_fn(crate::glue_ext::LOG_REFUSALS, vec![], &[]);
+        }
         let s = Self::alloc(&mut b, STATE_SIZE as u32, 8);
         b.emit(Inst::SetGlobal(state, l(s)));
         let now = b.call(tick, vec![], &[ValTy::I64])[0];
@@ -867,6 +870,11 @@ impl Glue<'_> {
         let mut b = FnBuilder::new("patina.sys.world", vec![ValTy::I32], vec![]);
         let handle = b.param(0);
         b.emit(Inst::SetGlobal(self.bundle_global, l(handle)));
+        // The entity ops the apply pass refused since a system of the mod last ran
+        // are logged by whichever runs next, not only by the entity-event system.
+        if self.logs_refusals {
+            b.call_fn(crate::glue_ext::LOG_REFUSALS, vec![], &[]);
+        }
         let te = Self::alloc(&mut b, 8, 4);
         let args = vec![l(te)];
         self.checked(&take_sig, &args, &b)?;

@@ -101,3 +101,62 @@ component Coin_purse {
     assert_eq!(first_error(&b).0, "P0415");
     assert!(b.linked.is_none());
 }
+
+/// BK12: the entity ops the engine's apply pass refused (the target went away
+/// first) were logged only by the entity-event system, so a mod whose ops come
+/// from a world event or a resumed call never heard of them. Every system of the
+/// mod asks for them when it runs.
+#[test]
+fn bk12_every_system_logs_the_ops_the_engine_refused_late() {
+    use patina_interp::Val;
+    use patina_interp::scripted::Scripted;
+    let Some(backend) = backend() else { return };
+    // A world system and a task system, and no entity-event system.
+    let linked = linked(build(
+        &backend,
+        &[(
+            "sweeper.pta",
+            "component Sweeper {
+    sync var joined = 0
+    fn later() {
+        wait 1s
+        entity.despawn()
+    }
+    on player_joined(player: Player) {
+        joined += 1
+        start later()
+    }
+}
+",
+        )],
+    ));
+    let has = |name: &str| linked.pir.functions.iter().any(|f| f.name == name);
+    assert!(has("patina.sys.world") && has("patina.sys.tasks"));
+    assert!(!has("patina.sys.entity"));
+    for system in ["patina.sys.world", "patina.sys.tasks"] {
+        let mut h = Scripted::new();
+        h.on("manifold:world/world-time#tick", |_, _| Ok(vec![Val::I64(7)]));
+        // Nothing refused, nothing waiting: each a list with no items.
+        for import in [
+            "manifold:entity/entity#take-results",
+            "manifold:core/host-events#take-events",
+            "manifold:core/tasks#take-due",
+            "manifold:core/tasks#take-lost",
+        ] {
+            h.on(import, |cx, args| {
+                let rp = args[args.len() - 1].i32() as u32;
+                let at = cx.alloc(&[0]);
+                cx.u32(rp, at);
+                cx.u32(rp + 4, 1);
+                Ok(vec![])
+            });
+        }
+        let mut run = Run::new(&linked, h);
+        run.call(system, &[Val::I32(1)]).unwrap();
+        assert_eq!(
+            run.host().asked("manifold:entity/entity#take-results").len(),
+            1,
+            "{system} asks for the refused ops"
+        );
+    }
+}
