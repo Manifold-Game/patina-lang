@@ -22,49 +22,63 @@ pub fn verify_module(m: &Module, after_host: bool) -> Result<(), String> {
     Ok(())
 }
 
+/// Every call of a body names a function or an import of the module, with its
+/// count of arguments and results. The walk keeps its place in a stack of its own:
+/// generated code nests about 770 deep at the parser's limit, and with the checks
+/// and their messages in the recursion this was the deepest stack of the build.
 fn check_calls(m: &Module, body: &[Inst]) -> Result<(), String> {
-    for i in body {
+    let mut stack = vec![body.iter()];
+    while let Some(top) = stack.last_mut() {
+        let Some(i) = top.next() else {
+            stack.pop();
+            continue;
+        };
         match i {
-            Inst::Call {
-                callee,
-                args,
-                results,
-            } => {
-                let (params, res) = match callee {
-                    Callee::Func(name) => {
-                        let f = m
-                            .function(name)
-                            .ok_or_else(|| format!("no function {name}"))?;
-                        (f.params.clone(), f.results.clone())
-                    }
-                    Callee::Import { module, name } => {
-                        let im = m
-                            .imports
-                            .iter()
-                            .find(|x| &x.module == module && &x.name == name)
-                            .ok_or_else(|| format!("no import {module}#{name}"))?;
-                        (im.params.clone(), im.results.clone())
-                    }
-                };
-                if params.len() != args.len() || res.len() != results.len() {
-                    return Err(format!(
-                        "call to {callee:?}: {} args for {} params, {} results for {}",
-                        args.len(),
-                        params.len(),
-                        results.len(),
-                        res.len()
-                    ));
-                }
-            }
-            Inst::Block(b) | Inst::Loop(b) => check_calls(m, b)?,
+            Inst::Call { .. } => check_call(m, i)?,
+            Inst::Block(b) | Inst::Loop(b) => stack.push(b.iter()),
             Inst::If {
                 then, otherwise, ..
             } => {
-                check_calls(m, then)?;
-                check_calls(m, otherwise)?;
+                stack.push(otherwise.iter());
+                stack.push(then.iter());
             }
             _ => {}
         }
+    }
+    Ok(())
+}
+
+fn check_call(m: &Module, i: &Inst) -> Result<(), String> {
+    let Inst::Call {
+        callee,
+        args,
+        results,
+    } = i
+    else {
+        return Ok(());
+    };
+    let (params, res) = match callee {
+        Callee::Func(name) => {
+            let f = m
+                .function(name)
+                .ok_or_else(|| format!("no function {name}"))?;
+            (f.params.len(), f.results.len())
+        }
+        Callee::Import { module, name } => {
+            let im = m
+                .imports
+                .iter()
+                .find(|x| &x.module == module && &x.name == name)
+                .ok_or_else(|| format!("no import {module}#{name}"))?;
+            (im.params.len(), im.results.len())
+        }
+    };
+    if params != args.len() || res != results.len() {
+        return Err(format!(
+            "call to {callee:?}: {} args for {params} params, {} results for {res}",
+            args.len(),
+            results.len(),
+        ));
     }
     Ok(())
 }
