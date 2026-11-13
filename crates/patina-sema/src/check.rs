@@ -101,6 +101,7 @@ pub fn check_body(cx: CheckCx<'_>, component: usize, body: BodySyntax<'_>) -> Ch
         whole_numbers: None,
         starting: false,
         statement: false,
+        depth: 0,
         in_defer: false,
         old: None,
         old_ok: false,
@@ -317,6 +318,11 @@ struct Cx<'a> {
     starting: bool,
     /// The next expression checked is a statement of its own. Taken likewise.
     statement: bool,
+    /// How deep the checker is in the code it is checking: one for each expression,
+    /// block and `else` branch it is inside, which is at most what the parser
+    /// counts for the same place (call K). The inside of a `{…}` in text is parsed
+    /// counting on from here, so 256 levels holds through text.
+    depth: usize,
     /// Inside a `defer`: nothing there may wait [H5].
     in_defer: bool,
     /// In an `upgrade(old)`: the old record's name [O5].
@@ -582,12 +588,14 @@ impl Cx<'_> {
 
     fn block(&mut self, b: ast::Block<'_>) -> Vec<Stmt> {
         self.scopes.push(Vec::new());
+        self.depth += 1;
         let mut out = Vec::new();
         for s in b.stmts() {
             if let Some(st) = self.stmt(s) {
                 out.push(st);
             }
         }
+        self.depth -= 1;
         self.scopes.pop();
         out
     }
@@ -1237,16 +1245,20 @@ impl Cx<'_> {
 
     /// What follows an `if`'s block: an `else` block, or `else if`.
     fn else_stmts(&mut self, branch: Option<Else<'_>>) -> Vec<Stmt> {
-        match branch {
+        self.depth += 1;
+        let out = match branch {
             Some(Else::Block(b)) => self.block(b),
             Some(Else::If(nested)) => vec![self.if_stmt(nested)],
             None => Vec::new(),
-        }
+        };
+        self.depth -= 1;
+        out
     }
 
     /// A branch used as a value: its statements, then its last expression's value.
     fn value_block(&mut self, b: ast::Block<'_>, expected: Option<Ty>) -> (Vec<Stmt>, Expr) {
         self.scopes.push(Vec::new());
+        self.depth += 1;
         let stmts: Vec<AS<'_>> = b.stmts().collect();
         let mut out = Vec::new();
         let mut value = None;
@@ -1262,6 +1274,7 @@ impl Cx<'_> {
                 out.push(st);
             }
         }
+        self.depth -= 1;
         self.scopes.pop();
         let value = value.unwrap_or_else(|| {
             let at = TextRange::empty(b.range().end.saturating_sub(1));
@@ -1660,6 +1673,7 @@ impl Cx<'_> {
             started: std::mem::take(&mut self.starting),
             statement: std::mem::take(&mut self.statement),
         };
+        self.depth += 1;
         // The kinds code nests deepest in are told apart here; the others in a
         // function of their own, so this one's frame stays small (call K).
         let out = match e.kind() {
@@ -1673,6 +1687,7 @@ impl Cx<'_> {
             AK::Call { callee, args } => self.call(callee, &args, range, expected, how),
             _ => self.other_expr(e, expected, range, how),
         };
+        self.depth -= 1;
         match expected {
             Some(want) => self.coerce(out, want),
             None => out,
@@ -1737,10 +1752,18 @@ impl Cx<'_> {
         }
     }
 
+    /// A literal. Text is checked from here a level deeper (its `{…}`), so this only
+    /// tells the kinds apart (call K).
     fn literal_expr(&mut self, t: &SyntaxToken, expected: Option<Ty>, range: TextRange) -> Expr {
-        if t.kind == SyntaxKind::Asset {
-            return self.asset_lit(t, expected, range);
+        match t.kind {
+            SyntaxKind::Asset => self.asset_lit(t, expected, range),
+            SyntaxKind::Str => self.text_lit(t, expected, range),
+            _ => self.plain_lit(t, range),
         }
+    }
+
+    /// A number, a quantity, `true` or `false`.
+    fn plain_lit(&mut self, t: &SyntaxToken, range: TextRange) -> Expr {
         match literal(t, &mut self.diags) {
             Some((Const::Int(n), _)) => Expr {
                 kind: ExprKind::Int(n),
@@ -1755,17 +1778,6 @@ impl Cx<'_> {
             Some((Const::Bool(b), _)) => Expr {
                 kind: ExprKind::Bool(b),
                 ty: Ty::Bool,
-                range,
-            },
-            Some((Const::Str(s), _)) if s.contains('{') => self.interp(t, &s, expected),
-            Some((Const::Str(s), _)) => Expr {
-                kind: ExprKind::Str(s),
-                // Where text is expected, a literal is text [C11].
-                ty: if expected == Some(Ty::Text) {
-                    Ty::Text
-                } else {
-                    Ty::Str
-                },
                 range,
             },
             _ => error_expr(range),
@@ -5011,94 +5023,75 @@ impl Cx<'_> {
         self.diags.push(d);
     }
 
-    /// `"{n} left"`: the literal's pieces, each `{…}` checked as an expression in
-    /// place (its ranges are the file's) [C11].
-    fn interp(&mut self, t: &SyntaxToken, text: &str, expected: Option<Ty>) -> Expr {
-        let range = t.range;
-        let raw = t.text.as_str();
-        let mut parts = Vec::new();
-        let mut lit = String::new();
-        // Walk the token's own text, so positions are the file's.
-        let bytes: Vec<(usize, char)> = raw.char_indices().collect();
-        let mut k = 1usize; // after the opening quote
-        let end = bytes.len().saturating_sub(1);
-        while k < end {
-            let (at, c) = bytes[k];
-            if c == '\\' && k + 1 < end {
-                match bytes[k + 1].1 {
-                    'n' => lit.push('\n'),
-                    't' => lit.push('\t'),
-                    o => lit.push(o),
-                }
-                k += 2;
-                continue;
-            }
-            if c == '{' {
-                let close = (k + 1..end).find(|&j| bytes[j].1 == '}');
-                let Some(close) = close else {
-                    lit.push(c);
-                    k += 1;
-                    continue;
-                };
-                if !lit.is_empty() {
-                    parts.push(InterpPart::Lit(std::mem::take(&mut lit)));
-                }
-                let inner_start = bytes[k + 1].0;
-                let inner_end = bytes[close].0;
-                let offset = range.start as usize + inner_start;
-                let src = format!("{}{}", " ".repeat(offset), &raw[inner_start..inner_end]);
-                let parse = patina_syntax::parse_expr(&src);
-                for e in &parse.errors {
-                    self.diags
-                        .push(Diagnostic::error("P0101", e.range, e.message.clone()));
-                }
-                if let Some(e) = parse.tree.nodes().find_map(ast::Expr::cast) {
-                    let x = self.expr(e, None);
-                    match x.ty {
-                        Ty::Int | Ty::Str | Ty::Text | Ty::Error => {}
-                        Ty::Enum(_) => {}
-                        other => {
-                            let what = self.a(other);
-                            self.report(diag(|| Diagnostic::error(
-                                "P0328",
-                                x.range,
-                                format!(
-                                    "this compiler puts ints and text in text, but this is {what}"
-                                ),
-                            )));
-                        }
-                    }
-                    let x = if let Ty::Enum(_) = x.ty {
-                        let r = x.range;
-                        Expr {
-                            kind: ExprKind::EnumName(Box::new(x)),
-                            ty: Ty::Text,
-                            range: r,
-                        }
-                    } else {
-                        x
-                    };
-                    parts.push(InterpPart::Value(x));
-                }
-                k = close + 1;
-                continue;
-            }
-            let _ = at;
-            lit.push(c);
-            k += 1;
+    /// A text literal: its pieces as the lexer reads them (`ast::string_parts`), so
+    /// the checker cannot disagree with it about an escape or about where a `{…}`
+    /// ends (call L). With no `{…}` it is the text itself [C11].
+    ///
+    /// Only each `{…}` is checked from here, a level deeper; what the pieces make is
+    /// built in functions of their own (call K).
+    fn text_lit(&mut self, t: &SyntaxToken, expected: Option<Ty>, range: TextRange) -> Expr {
+        let pieces = ast::string_parts(t);
+        if !pieces
+            .iter()
+            .any(|p| matches!(p, ast::StrPart::Interp { .. }))
+        {
+            return plain_text(pieces, expected, range);
         }
-        if !lit.is_empty() {
-            parts.push(InterpPart::Lit(lit));
+        let mut parts = Vec::with_capacity(pieces.len());
+        for p in pieces {
+            match p {
+                ast::StrPart::Text(s) => parts.push(InterpPart::Lit(s)),
+                ast::StrPart::Interp { range, src } => self.piece(src, range, &mut parts),
+            }
         }
-        let _ = text;
-        Expr {
-            kind: ExprKind::Interp(parts),
-            ty: if expected == Some(Ty::Str) {
-                Ty::Str
-            } else {
-                Ty::Text
-            },
-            range,
+        text_of(parts, expected, range)
+    }
+
+    /// One `{…}` of a text: parsed where it stands (its ranges are the file's, and
+    /// it nests on from the text it is in) and checked as any expression.
+    fn piece(&mut self, src: &str, at: TextRange, parts: &mut Vec<InterpPart>) {
+        let parse = Box::new(patina_syntax::parse_expr_at(src, at.start, self.depth));
+        self.syntax_errors(&parse.errors);
+        let Some(e) = parse.tree.nodes().find_map(ast::Expr::cast) else {
+            return;
+        };
+        let x = Box::new(self.expr(e, None));
+        let x = self.shown(x);
+        parts.push(InterpPart::Value(x));
+    }
+
+    /// What the parser says of a `{…}`.
+    fn syntax_errors(&mut self, errors: &[patina_syntax::TreeSyntaxError]) {
+        for e in errors {
+            self.diags
+                .push(Diagnostic::error("P0101", e.range, e.message.clone()));
+        }
+    }
+
+    /// A value as it stands in text: an int or text as it is, an enum's case by
+    /// its name.
+    fn shown(&mut self, x: Box<Expr>) -> Expr {
+        match x.ty {
+            Ty::Int | Ty::Str | Ty::Text | Ty::Error => *x,
+            Ty::Enum(_) => {
+                let range = x.range;
+                Expr {
+                    kind: ExprKind::EnumName(x),
+                    ty: Ty::Text,
+                    range,
+                }
+            }
+            other => {
+                let what = self.a(other);
+                self.report(diag(|| {
+                    Diagnostic::error(
+                        "P0328",
+                        x.range,
+                        format!("this compiler puts ints and text in text, but this is {what}"),
+                    )
+                }));
+                *x
+            }
         }
     }
 
@@ -5357,6 +5350,40 @@ fn compute_rules(body: &[Stmt], cx: CheckCx<'_>, diags: &mut Vec<Diagnostic>) {
         // What is written inside it is checked all the same.
         true
     });
+}
+
+/// Text with no `{…}` in it: the text itself.
+fn plain_text(pieces: Vec<ast::StrPart<'_>>, expected: Option<Ty>, range: TextRange) -> Expr {
+    let text = pieces
+        .into_iter()
+        .map(|p| match p {
+            ast::StrPart::Text(s) => s,
+            ast::StrPart::Interp { .. } => String::new(),
+        })
+        .collect();
+    Expr {
+        kind: ExprKind::Str(text),
+        // Where text is expected, a literal is text [C11].
+        ty: if expected == Some(Ty::Text) {
+            Ty::Text
+        } else {
+            Ty::Str
+        },
+        range,
+    }
+}
+
+/// Text made of pieces.
+fn text_of(parts: Vec<InterpPart>, expected: Option<Ty>, range: TextRange) -> Expr {
+    Expr {
+        kind: ExprKind::Interp(parts),
+        ty: if expected == Some(Ty::Str) {
+            Ty::Str
+        } else {
+            Ty::Text
+        },
+        range,
+    }
 }
 
 /// Whether running `stmts` never falls off their end: on every path the last thing

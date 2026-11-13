@@ -30,6 +30,7 @@
 //! | nested `if let` | 832 | 832 |
 //! | nested `if` values | 576 | 576 |
 //! | nested `match` (arms that are values, arms that are blocks) | 832, 768 | 832, 704 |
+//! | text in text (`"{"{"{n}"}"}"`, 240 deep) | 768 | 768 |
 //!
 //! So a level costs the checker between 1.3 and 3.8 KiB. The typed body's `clone` is
 //! written out for the same reason (`thir.rs`): derived, it cost 1.9 KiB a level by
@@ -329,20 +330,49 @@ fn nested_loops() {
     );
 }
 
+/// `n` in text, in text, … `levels` deep: `"{"{"{n}"}"}"`.
+fn text_in_text(levels: usize) -> String {
+    let mut s = String::from("n");
+    for _ in 0..levels {
+        s = format!("\"{{{s}}}\"");
+    }
+    s
+}
+
 #[test]
 fn text_inside_text() {
-    // An interpolation is parsed on its own and counts on from the text it is in.
-    let n = 40;
-    let mut s = String::from("n");
-    for _ in 0..n {
-        s = format!("\"{{{s}}}\".length");
-    }
-    // Whatever the checker says of it, it says it without running out of stack.
-    on_small_stack(move || {
-        let src = component(&format!("user.tell(\"{{{s}}}\")"));
-        let parse = parse_file(&src);
-        if parse.errors.is_empty() {
-            let _ = check(&src);
-        }
+    // The inside of a `{…}` is parsed on its own, counting on from the text it is
+    // in (SY5, SY8): text nested in text is as deep as it looks. The checker parsed
+    // each piece as if nothing were around it, so no limit held through text.
+    deep(
+        "text in text",
+        format!("user.tell({})", text_in_text(MAX_NESTING - 16)),
+    );
+    on_small_stack(|| {
+        let src = component(&format!("user.tell({})", text_in_text(2 * MAX_NESTING)));
+        assert_eq!(check(&src), 1, "one error where it goes too deep");
+    });
+}
+
+/// `inside` in `levels` pairs of parentheses.
+fn in_parens(levels: usize, inside: &str) -> String {
+    format!("{}{inside}{}", "(".repeat(levels), ")".repeat(levels))
+}
+
+/// Parentheses, in text, in parentheses.
+fn parens_in_text_in_parens(levels: usize) -> String {
+    let text = format!("\"{{{}}}\"", in_parens(levels, "n"));
+    format!("user.tell({})", in_parens(levels, &text))
+}
+
+#[test]
+fn deep_code_in_text_in_deep_code() {
+    deep(
+        "parentheses in text in parentheses",
+        parens_in_text_in_parens(MAX_NESTING / 2 - 8),
+    );
+    on_small_stack(|| {
+        let src = component(&parens_in_text_in_parens(MAX_NESTING - 8));
+        assert_eq!(check(&src), 1, "one error where it goes too deep");
     });
 }
