@@ -215,15 +215,38 @@ fn the_baseline_staff_end_to_end() {
         recharging(&mut server, me),
         "the recharge runs on the caster's body"
     );
-    assert!(!caster.sound_events().is_empty(), "the cast sound played");
+    // The cast's sound, `base:frost_cast`, is heard 16 m around the staff: by the
+    // caster and by the target 3 m off, once each.
+    let cast = server
+        .sound_event_id("base:frost_cast")
+        .unwrap()
+        .expect("the cast is a sound event");
+    let casts_heard = |c: &Client| c.sound_events().iter().filter(|s| s.event == cast).count();
+    assert_eq!(
+        (casts_heard(&caster), casts_heard(&target)),
+        (1, 1),
+        "the cast sound played, once for each of them"
+    );
+    assert_eq!(
+        (caster.sound_events().len(), target.sound_events().len()),
+        (1, 1),
+        "and no other sound"
+    );
 
     // At once again: refused, and nothing applied.
     use_staff(&mut server, &mut [&mut caster, &mut target], me, staff);
     assert_eq!(applied(&mut server, them), 1);
-    assert!(
-        told(&caster).contains(&"The staff is still recharging.".to_string()),
-        "{:?}",
-        told(&caster)
+    assert_eq!(applied(&mut server, me), 1);
+    assert_eq!(
+        told(&caster),
+        ["The staff is still recharging."],
+        "the caster is told, and nothing else"
+    );
+    assert!(told(&target).is_empty(), "the target is told nothing");
+    assert_eq!(
+        (casts_heard(&caster), casts_heard(&target)),
+        (1, 1),
+        "a refused cast makes no sound"
     );
 
     // A second and more later (the recharge is a second): it casts again.
@@ -235,6 +258,7 @@ fn the_baseline_staff_end_to_end() {
         "cast again after the recharge"
     );
     assert_eq!(applied(&mut server, me), 2);
+    assert_eq!((casts_heard(&caster), casts_heard(&target)), (2, 2));
 
     // Aimed at nothing (the target stepped away): the staff says so.
     server
@@ -251,11 +275,17 @@ fn the_baseline_staff_end_to_end() {
         .unwrap();
     steps(&mut server, &mut caster, &mut target, 50);
     use_staff(&mut server, &mut [&mut caster, &mut target], me, staff);
-    assert!(
-        told(&caster).contains(&"Nothing in range.".to_string()),
-        "{:?}",
-        told(&caster)
+    assert_eq!(
+        told(&caster),
+        ["The staff is still recharging.", "Nothing in range."],
+        "the caster is told so"
     );
     assert_eq!(applied(&mut server, them), 2);
+    assert_eq!(applied(&mut server, me), 2, "nobody was hastened either");
+    assert_eq!(
+        casts_heard(&caster),
+        2,
+        "and a cast at nothing makes no sound"
+    );
     server.shutdown().unwrap();
 }
