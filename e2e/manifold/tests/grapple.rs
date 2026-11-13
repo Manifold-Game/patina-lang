@@ -31,7 +31,7 @@
 
 mod support;
 
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use manifold_mod_test::{ModTest, Presser, PresserOptions, ServeOptions, Server};
 use support::{Session, copy_sources, player_pack, reload, repo};
@@ -118,9 +118,18 @@ struct Rig {
 }
 
 fn rig() -> Option<Rig> {
+    Some(rig_with(None, &[]))
+}
+
+/// The rig; `script` is one more script (its file name and text) written into the
+/// test's copy of the mod, and `parts` what the body carries for it.
+fn rig_with(script: Option<(&str, &str)>, parts: &[&str]) -> Rig {
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path().join(MOD_ID);
     copy_sources(MOD_ID, &dir);
+    if let Some((name, text)) = script {
+        std::fs::write(dir.join("scripts").join(name), text).unwrap();
+    }
     let mut session = Session::open(&dir, &[repo().join("tests/mods/base-standins")]);
     let grapple = session.file("grapple.pta");
     let built = session
@@ -132,20 +141,17 @@ fn rig() -> Option<Rig> {
         built.size
     );
     let players = tmp.path().join("patina-e2e-hook");
-    player_pack(
-        &players,
-        "patina-e2e-hook",
-        &[
-            "patina-grapple:grapple",
-            "patina-grapple:grapple--public",
-            "patina-grapple:grapple--settings",
-            "patina-grapple:cooldown",
-            "patina-grapple:cooldown--settings",
-            "patina-grapple:spotter",
-            "patina-grapple:spotter--public",
-        ],
-        true,
-    );
+    let mut carried = vec![
+        "patina-grapple:grapple",
+        "patina-grapple:grapple--public",
+        "patina-grapple:grapple--settings",
+        "patina-grapple:cooldown",
+        "patina-grapple:cooldown--settings",
+        "patina-grapple:spotter",
+        "patina-grapple:spotter--public",
+    ];
+    carried.extend(parts);
+    player_pack(&players, "patina-e2e-hook", &carried, true);
     let booted = ModTest::at(&dir)
         .with_dev_mod(repo().join("tests/mods/base-standins"))
         .with_dev_mod(&players)
@@ -171,14 +177,17 @@ fn rig() -> Option<Rig> {
         .step_with_pressers(&mut [], &mut [&mut presser], 60)
         .unwrap();
     let player = presser.player_id().expect("joined");
+    // The presser compares its predictions with the server's journals from here on,
+    // so "nothing diverged" is said of predictions that were compared.
+    support::watch(&mut server, &mut presser, &mut []);
     presser.take_cues();
-    Some(Rig {
+    Rig {
         session,
         server,
         presser,
         player,
         _tmp: tmp,
-    })
+    }
 }
 
 /// Hold the grapple for `ticks` input ticks (the first one presses it); each
@@ -333,18 +342,19 @@ fn a_grapple_is_predicted_pulls_and_ends_in_agreement() {
     assert_eq!(shown_anchor(&presser), None);
     // After the release the body falls or stands as both machines agree.
     let after: Vec<u64> = (release..release + 8).collect();
-    for (t, p, s) in compare(&presser, &after) {
+    let pairs = compare(&presser, &after);
+    assert_eq!(
+        pairs.len(),
+        8,
+        "both machines' positions for each of the eight ticks after the release"
+    );
+    for (t, p, s) in pairs {
         assert!(
             (p - s).length() < 1e-4,
             "after the release, input tick {t}: {p:?} {s:?}"
         );
     }
-    assert!(
-        presser.divergences().is_empty() && presser.local_problems().is_empty(),
-        "{:?} {:?}",
-        presser.divergences(),
-        presser.local_problems()
-    );
+    support::quiet(&mut presser);
     assert!(
         script_problems(&mut server).is_empty(),
         "{:?}",
@@ -352,20 +362,36 @@ fn a_grapple_is_predicted_pulls_and_ends_in_agreement() {
     );
 
     // The server's cost ledger counts the predicted runs (`/scripts cost`).
-    let rows = server
+    let rows: Vec<(String, u64)> = server
         .with_world(|world| {
             world
                 .resource::<manifold_wasm_host_core::diagnostics::ScriptCosts>()
                 .entries(Some(MOD_ID))
                 .iter()
-                .map(|r| format!("{r:?}"))
+                .map(|r| (r.name.to_string(), u64::from(r.stats.calls)))
                 .collect::<Vec<_>>()
         })
         .unwrap();
     eprintln!("the server's cost rows: {rows:?}");
+    let calls = |name: &str| {
+        rows.iter()
+            .find(|(n, _)| n == name)
+            .unwrap_or_else(|| panic!("no cost row `{name}`: {rows:?}"))
+            .1
+    };
+    assert_eq!(rows.len(), 3, "the press, the end and the step: {rows:?}");
+    assert_eq!(
+        calls("patina-grapple::Grapple.press@patina-grapple:grapple (Predicted)"),
+        1
+    );
+    assert_eq!(
+        calls("patina-grapple::Grapple.entity.motion.ended (Predicted)"),
+        1
+    );
+    let steps = calls("patina-grapple::Pull.step (Pure)");
     assert!(
-        rows.iter().any(|r| r.contains("Grapple.press")),
-        "the predicted press is counted: {rows:?}"
+        (38..=42).contains(&steps),
+        "a step for each of the 40 ticks it was held: {steps}"
     );
     // What one step costs: the server's guest motion kind called as the movement
     // code calls it (the guest call through the mod's instance, its decode and
@@ -485,7 +511,21 @@ fn a_spotters_entity_trace_agrees_on_both_machines() {
         spotter_of(&server_part(&mut server, player, SPOTTER_PUBLIC)).0,
         1
     );
-    assert!(presser.divergences().is_empty() && presser.local_problems().is_empty());
+    // Aimed back at them: it counts again, so the press aimed away was a press that
+    // saw nobody, not a press that did nothing.
+    presser.look(0.0, 0.0);
+    server
+        .step_with_pressers(&mut [&mut other], &mut [&mut presser], 4)
+        .unwrap();
+    presser.press(SPOT).unwrap();
+    assert_eq!(spotter_of(&presser.shown(SPOTTER_PUBLIC).unwrap()).0, 2);
+    let (_, stopped) = until_answered(&mut server, &mut presser);
+    assert!(stopped.is_empty());
+    assert_eq!(
+        spotter_of(&server_part(&mut server, player, SPOTTER_PUBLIC)).0,
+        2
+    );
+    support::quiet(&mut presser);
     server.shutdown().unwrap();
 }
 
@@ -501,7 +541,6 @@ fn a_live_edit_to_the_motion_step_reaches_both_machines() {
     else {
         return;
     };
-    server.watch_scripts(&mut presser).unwrap();
     presser.look(0.0, -0.25);
     server
         .step_with_pressers(&mut [], &mut [&mut presser], 10)
@@ -538,21 +577,237 @@ fn a_live_edit_to_the_motion_step_reaches_both_machines() {
         (half.length() - full.length() / 2.0).abs() < 1e-3,
         "the new step's pull, on the presser: {half:?} against {full:?}"
     );
-    for (t, p, s) in compare(&presser, &ticks) {
+    presser.idle();
+    let (_, stopped) = until_answered(&mut server, &mut presser);
+    assert!(stopped.is_empty());
+    server
+        .step_with_pressers(&mut [], &mut [&mut presser], 2 * LATENCY + 4)
+        .unwrap();
+    let pairs = compare(&presser, &ticks);
+    assert_eq!(
+        pairs.len(),
+        ticks.len(),
+        "both machines' positions for every tick of the pull"
+    );
+    for (t, p, s) in pairs {
         assert!(
             (p - s).length() < 1e-4,
             "the new code on both machines, input tick {t}: {p:?} {s:?}"
         );
     }
-    presser.idle();
-    let (_, stopped) = until_answered(&mut server, &mut presser);
-    assert!(stopped.is_empty());
-    assert!(presser.divergences().is_empty() && presser.local_problems().is_empty());
+    // The server's own motion kind runs the new step: its body moves half as far.
+    let on_server = presser.server_at(ticks[3]).unwrap() - presser.server_at(ticks[2]).unwrap();
+    assert!(
+        (on_server.length() - full.length() / 2.0).abs() < 1e-3,
+        "the new step's pull, on the server: {on_server:?} against {full:?}"
+    );
+    support::quiet(&mut presser);
     eprintln!(
         "save to the presser's new motion step: {} ms; a step's pull {} m before, {} m after",
         swapped.as_millis(),
         full.length(),
         half.length()
+    );
+    server.shutdown().unwrap();
+}
+
+/// The motion's end carries its cause: let go, a pull ends `released`, and the
+/// grapple's own predicted end handler is told so on the presser's machine at once
+/// and on the server. (`grapple.pta`'s handler takes no `why`, so nothing showed
+/// which cause it was; here the test's copy takes it and keeps it.)
+#[test]
+fn the_end_handler_is_told_why() {
+    let grapple =
+        std::fs::read_to_string(repo().join("tests/mods/patina-grapple/scripts/grapple.pta"))
+            .unwrap();
+    let kept = grapple
+        .replace(
+            "    sync var anchor: Vec3? = none        // where the hook is stuck: everyone sees the rope\n",
+            "    sync var anchor: Vec3? = none        // where the hook is stuck: everyone sees the rope\n    sync var last: MotionEnd? = none\n",
+        )
+        .replace(
+            "    predicted on entity.motion.ended {\n        anchor = none\n",
+            "    predicted on entity.motion.ended(why: MotionEnd) {\n        anchor = none\n        last = why\n",
+        );
+    assert_eq!(kept.matches("last").count(), 2, "both edits applied");
+    let Rig {
+        mut server,
+        mut presser,
+        player,
+        _tmp,
+        ..
+    } = rig_with(Some(("grapple.pta", &kept)), &[]);
+    presser.look(0.0, -0.3);
+    server
+        .step_with_pressers(&mut [], &mut [&mut presser], 10)
+        .unwrap();
+    presser.predict_from_now().unwrap();
+    server
+        .step_with_pressers(&mut [], &mut [&mut presser], 10)
+        .unwrap();
+    // The part is `anchor` then `last`, each an option: none and none.
+    assert_eq!(presser.shown(GRAPPLE_PUBLIC).unwrap(), [0, 0]);
+
+    hold(&mut server, &mut presser, 20);
+    let held = presser.shown(GRAPPLE_PUBLIC).unwrap();
+    assert_eq!(
+        (held.len(), held[0], held[25]),
+        (1 + 24 + 1, 1, 0),
+        "held: hooked, and the motion has not ended"
+    );
+    presser.idle();
+    server
+        .step_with_pressers(&mut [], &mut [&mut presser], 2)
+        .unwrap();
+    // The anchor cleared, and `last` is some(released): `released` is the second
+    // case of `MotionEnd { arrived, released, … }`.
+    assert_eq!(
+        presser.shown(GRAPPLE_PUBLIC).unwrap(),
+        [0, 1, 1],
+        "the presser's machine is told `released`, before the server's answer"
+    );
+    assert!(presser.ledger_len() >= 1, "before the server's answer");
+    until_answered(&mut server, &mut presser);
+    server
+        .step_with_pressers(&mut [], &mut [&mut presser], 2 * LATENCY + 4)
+        .unwrap();
+    assert_eq!(
+        server_part(&mut server, player, GRAPPLE_PUBLIC),
+        [0, 1, 1],
+        "the server's handler was told `released` too"
+    );
+    assert_eq!(presser.shown(GRAPPLE_PUBLIC).unwrap(), [0, 1, 1]);
+    support::quiet(&mut presser);
+    assert!(
+        script_problems(&mut server).is_empty(),
+        "{:?}",
+        script_problems(&mut server)
+    );
+    server.shutdown().unwrap();
+}
+
+/// A second component on the body that hears the motion's end.
+const END_LOG: &str = "// Test-only: counts the ends of the body's motion.
+component EndLog {
+    sync var ends = 0
+
+    predicted on entity.motion.ended {
+        ends += 1
+    }
+}
+";
+
+/// "The entity's motion ended" (the prelude's words for the event): a second
+/// component on the body, which did not start the motion, hears its end too.
+#[test]
+#[ignore = "question PT-3: `predicted on entity.motion.ended` runs only in the component whose code started the motion; another component's handler on the same body never runs, on either machine, and nothing says so"]
+fn another_component_hears_the_motions_end() {
+    const LOG: &str = "patina-grapple:end_log--public";
+    let Rig {
+        mut server,
+        mut presser,
+        player,
+        _tmp,
+        ..
+    } = rig_with(
+        Some(("end_log.pta", END_LOG)),
+        &["patina-grapple:end_log", LOG],
+    );
+    presser.look(0.0, -0.3);
+    server
+        .step_with_pressers(&mut [], &mut [&mut presser], 10)
+        .unwrap();
+    presser.predict_from_now().unwrap();
+    server
+        .step_with_pressers(&mut [], &mut [&mut presser], 10)
+        .unwrap();
+    hold(&mut server, &mut presser, 20);
+    presser.idle();
+    server
+        .step_with_pressers(&mut [], &mut [&mut presser], 2)
+        .unwrap();
+    assert_eq!(
+        shown_anchor(&presser),
+        None,
+        "the grapple's own end handler ran"
+    );
+    until_answered(&mut server, &mut presser);
+    server
+        .step_with_pressers(&mut [], &mut [&mut presser], 2 * LATENCY + 4)
+        .unwrap();
+    assert!(
+        script_problems(&mut server).is_empty() && presser.local_problems().is_empty(),
+        "nothing failed"
+    );
+    assert_eq!(
+        (server_part(&mut server, player, LOG), presser.shown(LOG)),
+        (vec![2], Some(vec![2])),
+        "the other component's handler ran once on each machine"
+    );
+    server.shutdown().unwrap();
+}
+
+/// `server { make_noise(loudness: 24) }`: the grapple's noise is the server's alone.
+/// After a press the server's world holds one noise for brains to hear, at the
+/// presser's body; the presser's machine made none and failed nothing.
+#[test]
+fn the_grapples_noise_is_the_servers() {
+    let Rig {
+        mut server,
+        mut presser,
+        player,
+        _tmp,
+        ..
+    } = rig_with(None, &[]);
+    presser.look(0.0, -0.3);
+    server
+        .step_with_pressers(&mut [], &mut [&mut presser], 10)
+        .unwrap();
+    // The noises brains read this tick (`CombatEvents`), as (source, loudness).
+    let noises = |server: &mut Server| -> Vec<(u64, f32)> {
+        server
+            .read_world(|world| {
+                world
+                    .resource::<manifold_gameplay::world::CombatEvents>()
+                    .noise
+                    .iter()
+                    .map(|n| (n.source.entity, n.loudness))
+                    .collect()
+            })
+            .unwrap()
+    };
+    let body = support::body_of(&mut server, player).unwrap();
+    let mut heard = Vec::new();
+    for _ in 0..20 {
+        server
+            .step_with_pressers(&mut [], &mut [&mut presser], 1)
+            .unwrap();
+        heard.extend(noises(&mut server));
+    }
+    assert!(heard.is_empty(), "no noise before the press: {heard:?}");
+
+    presser.press(GRAPPLE).unwrap();
+    presser.idle();
+    for _ in 0..(2 * LATENCY + 20) {
+        server
+            .step_with_pressers(&mut [], &mut [&mut presser], 1)
+            .unwrap();
+        heard.extend(noises(&mut server));
+    }
+    assert_eq!(
+        heard,
+        [(body, 24.0)],
+        "one noise, the block's loudness, made by the presser's body"
+    );
+    assert!(
+        presser.local_problems().is_empty(),
+        "the presser's machine skipped the block: {:#?}",
+        presser.local_problems()
+    );
+    assert!(
+        script_problems(&mut server).is_empty(),
+        "{:?}",
+        script_problems(&mut server)
     );
     server.shutdown().unwrap();
 }
