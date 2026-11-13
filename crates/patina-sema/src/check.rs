@@ -476,6 +476,37 @@ impl Cx<'_> {
         id
     }
 
+    /// A local's name is not a member's, so a bare name is never one of two things
+    /// [C7]: the same for `let`, `for`, `if let` and the name a `match` gives a
+    /// success. In a struct's function it is not one of the struct's fields either,
+    /// which are read by their bare names.
+    fn local_name(&mut self, name: &SyntaxToken) {
+        let member =
+            self.component
+                .member_range(&name.text)
+                .or_else(|| match self.component.holder {
+                    Holder::Struct(Ty::Struct(s)) | Holder::Extend(Ty::Struct(s))
+                        if s.field(&name.text).is_some() =>
+                    {
+                        Some(self.component.name_range)
+                    }
+                    _ => None,
+                });
+        let Some(member) = member else { return };
+        self.report(diag(|| {
+            Diagnostic::error(
+                "P0202",
+                name.range,
+                format!(
+                    "`{}` already belongs to `{}`.",
+                    name.text, self.component.name
+                ),
+            )
+            .label(member, "the member")
+            .help("A local can't reuse a member's name, so it's always clear which one you mean: rename the local.")
+        }));
+    }
+
     fn lookup(&self, name: &str) -> Option<LocalId> {
         self.scopes
             .iter()
@@ -564,18 +595,7 @@ impl Cx<'_> {
                 Diagnostic::error("P0303", init.range, "this gives no value to keep")
             }));
         }
-        if let Some(member) = self.component.member_range(&name.text) {
-            self.report(diag(|| Diagnostic::error(
-                            "P0202",
-                            name.range,
-                            format!(
-                                "`{}` already belongs to `{}`.",
-                                name.text, self.component.name
-                            ),
-                        )
-                        .label(member, "the member")
-                        .help("A local can't reuse a member's name, so it's always clear which one you mean: rename the local.")));
-        }
+        self.local_name(name);
         let local = self.declare(
             &name.text,
             ty,
@@ -876,6 +896,7 @@ impl Cx<'_> {
             }));
         }
         self.scopes.push(Vec::new());
+        self.local_name(name);
         let local = self.declare(&name.text, ty, false, name.range, None);
         let body = f.body().map(|b| self.block(b)).unwrap_or_default();
         self.scopes.pop();
@@ -1115,7 +1136,10 @@ impl Cx<'_> {
         }
         self.scopes.push(Vec::new());
         let local = match name {
-            Some(n) => self.declare(&n.text, inner, false, n.range, None),
+            Some(n) => {
+                self.local_name(n);
+                self.declare(&n.text, inner, false, n.range, None)
+            }
             None => self.declare("_", inner, false, range, None),
         };
         if matches!(inner, Ty::Entity | Ty::Player) {
@@ -2158,6 +2182,7 @@ impl Cx<'_> {
                     }));
                 }
                 arms.ok_arm = true;
+                self.local_name(n);
                 let id = self.declare(&n.text, subject, false, n.range, None);
                 Some(Pat::Ok(Some(id)))
             }

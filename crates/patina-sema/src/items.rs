@@ -939,13 +939,18 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
             client: None,
         };
         let me = holder.self_ty().unwrap_or(Ty::Error);
-        let named: Vec<(String, TextRange)> = members
+        let mut named: Vec<(String, TextRange)> = members
             .iter()
             .filter_map(|m| match m {
                 Member::Fn(f) => f.name().map(|n| (n.text.clone(), n.range)),
                 _ => None,
             })
             .collect();
+        // A struct's functions read its fields by their bare names: a parameter
+        // can't take one [C7].
+        if let Some(Ty::Struct(s)) = holder.self_ty() {
+            named.extend(s.fields.iter().map(|(f, _)| (f.clone(), name.range)));
+        }
         for (member_index, member) in members.iter().enumerate() {
             let Member::Fn(f) = *member else { continue };
             if f.body().is_none() && f.arrow_value().is_none() {

@@ -122,6 +122,51 @@ fn s11_a_member_s_name_is_taken_whatever_kind_took_it() {
 }
 
 #[test]
+fn s11_no_local_takes_a_member_s_name() {
+    // Only `let` and a component's parameters were checked (C7).
+    let Some(o) = probe(
+        "struct V3 {
+    x: int
+    fn twice(x: int) -> int {
+        return x * 2
+    }
+    fn more() -> int {
+        let x = 2
+        return x
+    }
+}
+component C15 {
+    needs lib: Lib
+    var clicks = 0
+    on use(user: Player) {
+        for clicks in [1, 2] { user.tell(\"{clicks}\") }
+        let o: int? = 3
+        if let clicks = o { user.tell(\"{clicks}\") }
+        let n = match lib.risky(1) {
+            clicks: int => clicks
+            else => 0
+        }
+        clicks = n + V3(x: 1).twice(5)
+    }
+}
+",
+    ) else {
+        return;
+    };
+    assert_eq!(
+        seen(&o),
+        [
+            ("P0202", 3, "x".to_string()),
+            ("P0202", 7, "x".to_string()),
+            ("P0202", 15, "clicks".to_string()),
+            ("P0202", 17, "clicks".to_string()),
+            ("P0202", 19, "clicks".to_string())
+        ]
+    );
+    assert_eq!(o.errors()[2].message, "`clicks` already belongs to `C15`.");
+}
+
+#[test]
 fn bk1_a_function_is_not_named_like_an_event_its_component_handles() {
     // The handler and the function were one name in the module: the function's body
     // replaced the handler's, without a word.
