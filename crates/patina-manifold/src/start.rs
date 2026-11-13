@@ -1,0 +1,218 @@
+//! A member's starting value: one definition.
+//!
+//! A var or setting starts at the value its declaration gives. Three things need
+//! that value: the frame a run works in (what code reads when the entity has no
+//! bytes for the part yet), the default bytes the mod declares to the engine (what
+//! a fresh entity is given), and the part codec that turns one into the other. They
+//! once each had their own reading of it and disagreed (`none` of an optional enum
+//! was -1 in code, case 0 in the declared default, and not stored in the frame at
+//! all). Here the value is worked out once, as the flat cells code sees
+//! ([`cells`]); the frame stores those cells and the declared bytes are those cells
+//! encoded as the part encoder would encode them ([`encode`]), so they cannot
+//! disagree. A type and constant with no rule is a build error, never a slot left
+//! as it was.
+
+use patina_host::value::{write_varint, zigzag};
+use patina_ir::frame::{Stored, stored};
+use patina_ir::lower::{flat, none_of};
+use patina_ir::{Operand, ValTy};
+use patina_sema::{Const, Repr, Ty};
+
+/// One cell of a value in a frame: eight bytes.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Cell {
+    I32(i32),
+    I64(i64),
+    /// An `f64`, as its bits.
+    F64(u64),
+    /// Text (a string, an asset's key, a part's name): its pointer and length
+    /// share the cell.
+    Text(String),
+}
+
+fn zero(t: ValTy) -> Cell {
+    match t {
+        ValTy::I32 => Cell::I32(0),
+        ValTy::I64 => Cell::I64(0),
+        _ => Cell::F64(0),
+    }
+}
+
+fn of_operand(o: &Operand) -> Cell {
+    match o {
+        Operand::I32(n) => Cell::I32(*n),
+        Operand::I64(n) => Cell::I64(*n),
+        Operand::F64(b) => Cell::F64(*b),
+        _ => Cell::I32(0),
+    }
+}
+
+/// The cells of a value of type `ty` that starts as `c`.
+pub fn cells(ty: Ty, c: &Const) -> Result<Vec<Cell>, String> {
+    Ok(match (ty, c) {
+        // `none`: the value the type never takes, or a tag of 0 and zeros.
+        (Ty::Opt(_), Const::None) => none_of(ty).iter().map(of_operand).collect(),
+        (Ty::Opt(inner), c) if inner.has_niche() => cells(*inner, c)?,
+        (Ty::Opt(inner), c) => {
+            let mut v = vec![Cell::I32(1)];
+            v.extend(cells(*inner, c)?);
+            v
+        }
+        // A case with no values of an enum whose other cases carry some.
+        (Ty::Payload(_), Const::Case(i)) => {
+            let mut v: Vec<Cell> = flat(ty).into_iter().map(zero).collect();
+            v[0] = Cell::I32(i32::from(*i));
+            v
+        }
+        (Ty::Enum(_), Const::Enum(_, case)) => vec![Cell::I32(i32::from(*case))],
+        (Ty::Bool, Const::Bool(x)) => vec![Cell::I32(i32::from(*x))],
+        (t, Const::Float(bits)) if t.is_floating() => vec![Cell::F64(*bits)],
+        (t, Const::Int(n)) if t.is_floating() => vec![Cell::F64((*n as f64).to_bits())],
+        // An int, a conserved amount's mirror, a task's id, a placed thing's id.
+        (t, Const::Int(n)) if stored(t) == Stored::I64 => vec![Cell::I64(*n)],
+        (t, Const::Str(s) | Const::Asset(s) | Const::Part(s)) if stored(t) == Stored::Bytes => {
+            vec![Cell::Text(s.clone())]
+        }
+        _ => {
+            return Err(format!(
+                "no starting value is defined for a {ty:?} written as {c:?} (a compiler bug)"
+            ));
+        }
+    })
+}
+
+/// Whether a member of type `ty` travels in the cell format (`decode_cells` and
+/// `encode_cells`): a place, a struct, an enum whose cases carry values, an
+/// optional that says whether it is there, and an optional enum, which the engine
+/// knows as an `Option` of the enum.
+pub fn in_cells(ty: Ty) -> bool {
+    matches!(stored(ty), Stored::Cells(_)) || matches!(ty, Ty::Opt(t) if matches!(*t, Ty::Enum(_)))
+}
+
+/// The postcard bytes of a member of type `ty` whose cells are `cells`: what the
+/// part's encoder writes for a frame holding them.
+pub fn encode(ty: Ty, cells: &[Cell], out: &mut Vec<u8>) -> Result<(), String> {
+    let bad = || format!("the starting value of a {ty:?} has the wrong cells: {cells:?}");
+    if let Ty::Amount(_) = ty {
+        // A mirror is a `U64`: a plain varint.
+        let [Cell::I64(n)] = cells else {
+            return Err(bad());
+        };
+        write_varint(*n as u64, out);
+        return Ok(());
+    }
+    if in_cells(ty) {
+        let mut k = 0;
+        encode_cells(ty, cells, &mut k, out)?;
+        return if k == cells.len() { Ok(()) } else { Err(bad()) };
+    }
+    match (stored(ty), cells) {
+        (Stored::I64, [Cell::I64(n)]) => write_varint(zigzag(*n), out),
+        (Stored::F64, [Cell::F64(bits)]) => out.extend_from_slice(&f64::from_bits(*bits).to_le_bytes()),
+        (Stored::I32, [Cell::I32(n)]) if ty == Ty::Bool => out.push(*n as u8),
+        (Stored::I32, [Cell::I32(n)]) => write_varint(u64::from(*n as u32), out),
+        (Stored::Bytes, [Cell::Text(s)]) => {
+            write_varint(s.len() as u64, out);
+            out.extend_from_slice(s.as_bytes());
+        }
+        _ => return Err(bad()),
+    }
+    Ok(())
+}
+
+/// `codec::encode_cells`, at compile time: the value of type `ty` in `cells` from
+/// cell `*k`.
+fn encode_cells(ty: Ty, cells: &[Cell], k: &mut usize, out: &mut Vec<u8>) -> Result<(), String> {
+    let short = || format!("the starting value of a {ty:?} ends early: {cells:?}");
+    let width = |t: Ty| flat(t).len();
+    match ty {
+        Ty::Struct(s) => {
+            for (_, t) in &s.fields {
+                encode_cells(*t, cells, k, out)?;
+            }
+        }
+        Ty::Host(h) if h.repr == Repr::Point => {
+            for _ in 0..3 {
+                let Some(Cell::F64(bits)) = cells.get(*k) else {
+                    return Err(short());
+                };
+                out.extend_from_slice(&f64::from_bits(*bits).to_le_bytes());
+                *k += 1;
+            }
+        }
+        Ty::Opt(t) if t.has_niche() => {
+            let none = none_of(ty).first().map(of_operand);
+            let first = cells.get(*k).ok_or_else(short)?;
+            let there = Some(first) != none.as_ref();
+            out.push(u8::from(there));
+            let start = *k;
+            if there {
+                let mut inner = start;
+                encode_cells(*t, cells, &mut inner, out)?;
+            }
+            *k = start + width(*t);
+        }
+        Ty::Opt(t) => {
+            let Some(Cell::I32(tag)) = cells.get(*k) else {
+                return Err(short());
+            };
+            *k += 1;
+            out.push(u8::from(*tag != 0));
+            let start = *k;
+            if *tag != 0 {
+                let mut inner = start;
+                encode_cells(*t, cells, &mut inner, out)?;
+            }
+            *k = start + width(*t);
+        }
+        Ty::Payload(p) => {
+            let Some(Cell::I32(case)) = cells.get(*k) else {
+                return Err(short());
+            };
+            *k += 1;
+            write_varint(u64::from(*case as u32), out);
+            for (ci, (_, fields)) in p.cases.iter().enumerate() {
+                let start = *k;
+                let w: usize = fields.iter().map(|(_, t)| width(*t)).sum();
+                if ci as i32 == *case {
+                    let mut inner = start;
+                    for (_, t) in fields {
+                        encode_cells(*t, cells, &mut inner, out)?;
+                    }
+                }
+                *k = start + w;
+            }
+        }
+        Ty::Int => {
+            let Some(Cell::I64(n)) = cells.get(*k) else {
+                return Err(short());
+            };
+            write_varint(zigzag(*n), out);
+            *k += 1;
+        }
+        Ty::Bool => {
+            let Some(Cell::I32(n)) = cells.get(*k) else {
+                return Err(short());
+            };
+            out.push(*n as u8);
+            *k += 1;
+        }
+        Ty::Enum(_) => {
+            let Some(Cell::I32(n)) = cells.get(*k) else {
+                return Err(short());
+            };
+            write_varint(u64::from(*n as u32), out);
+            *k += 1;
+        }
+        t if t.is_floating() => {
+            let Some(Cell::F64(bits)) = cells.get(*k) else {
+                return Err(short());
+            };
+            out.extend_from_slice(&f64::from_bits(*bits).to_le_bytes());
+            *k += 1;
+        }
+        // Not kept in cells (the checker refuses such fields).
+        other => *k += width(other),
+    }
+    Ok(())
+}

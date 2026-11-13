@@ -9,7 +9,7 @@ use std::collections::BTreeSet;
 use patina_host::schema::{Payload, Prim, Ty as STy};
 use patina_host::{HostBundle, Value};
 use patina_ir::build::{FnBuilder, i32c, i64c, l};
-use patina_ir::frame::{FrameLayout, Stored, stored};
+use patina_ir::frame::FrameLayout;
 use patina_ir::{
     BinOp, Callee, Export, Expr, Function, Inst, Local, MemTy, Module, Operand, UnOp, ValTy,
     runtime,
@@ -1324,7 +1324,37 @@ impl<'a> Glue<'a> {
         Ok(())
     }
 
-    /// Store a constant into a frame slot.
+    /// Store a member's starting value into its frame slot: the cells
+    /// [`crate::start::cells`] gives, one every eight bytes. A value with no rule
+    /// is a build error.
+    pub(crate) fn store_start(
+        b: &mut FnBuilder,
+        m: &mut Module,
+        frame: Local,
+        offset: u32,
+        ty: Ty,
+        c: &Const,
+    ) -> Result<(), String> {
+        use crate::start::Cell;
+        for (k, cell) in crate::start::cells(ty, c)?.into_iter().enumerate() {
+            let at = offset + patina_ir::frame::SLOT * k as u32;
+            match cell {
+                Cell::I32(n) => b.store(MemTy::I32, l(frame), at, i32c(n)),
+                Cell::I64(n) => b.store(MemTy::I64, l(frame), at, i64c(n)),
+                Cell::F64(bits) => b.store(MemTy::F64, l(frame), at, Operand::F64(bits)),
+                Cell::Text(s) => {
+                    let d = m.data(s.as_bytes().to_vec());
+                    b.store(MemTy::I32, l(frame), at, Operand::Data(d));
+                    b.store(MemTy::I32, l(frame), at + 4, i32c(s.len() as i32));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// [`Self::store_start`] for `upgrade.rs`, until it allocates and fills its
+    /// frame as every other entry does (its own commit): a value with no rule is
+    /// left zero.
     pub(crate) fn store_const(
         b: &mut FnBuilder,
         m: &mut Module,
@@ -1333,30 +1363,7 @@ impl<'a> Glue<'a> {
         ty: Ty,
         c: &Const,
     ) {
-        match (stored(ty), c) {
-            (Stored::I64, Const::Int(n)) => b.store(MemTy::I64, l(frame), offset, i64c(*n)),
-            (Stored::F64, Const::Float(bits)) => {
-                b.store(MemTy::F64, l(frame), offset, Operand::F64(*bits))
-            }
-            (Stored::F64, Const::Int(n)) => b.store(
-                MemTy::F64,
-                l(frame),
-                offset,
-                Operand::F64((*n as f64).to_bits()),
-            ),
-            (Stored::I32, Const::Bool(x)) => {
-                b.store(MemTy::I32, l(frame), offset, i32c(i32::from(*x)))
-            }
-            (Stored::I32, Const::Enum(_, case)) => {
-                b.store(MemTy::I32, l(frame), offset, i32c(i32::from(*case)))
-            }
-            (Stored::Bytes, Const::Str(s) | Const::Asset(s) | Const::Part(s)) => {
-                let d = m.data(s.as_bytes().to_vec());
-                b.store(MemTy::I32, l(frame), offset, Operand::Data(d));
-                b.store(MemTy::I32, l(frame), offset + 4, i32c(s.len() as i32));
-            }
-            _ => {}
-        }
+        let _ = Self::store_start(b, m, frame, offset, ty, c);
     }
 
     /// Whether entity `who` has every component `with` names (their base parts).

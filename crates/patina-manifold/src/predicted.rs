@@ -46,6 +46,8 @@ pub const ENTITY_WITHIN: &str = "patina.host.player.entity_within";
 /// answers may be called here: always outside a predicted run, and inside one only
 /// within `server { }`.
 pub const SERVER_SIDE: &str = "patina.predicted.server_side";
+/// Where a predicted run's state block says whether it is the server's run.
+pub(crate) const SERVER_RUN: u32 = 48;
 /// Where a predicted run's state block keeps how many `server { }` blocks are open.
 const BLOCK_DEPTH: u32 = 52;
 /// `patina.predicted.key(key, len) -> (key, len)`: a cooldown's key in the mod's
@@ -582,7 +584,7 @@ impl Glue<'_> {
             let d = b.un(UnOp::F32BitsToF64, ValTy::I32, l(bits));
             b.store(MemTy::F64, l(s), 24 + 8 * k, l(d));
         }
-        b.store(MemTy::I32, l(s), 48, l(server));
+        b.store(MemTy::I32, l(s), SERVER_RUN, l(server));
         b.store(MemTy::I32, l(s), BLOCK_DEPTH, i32c(0));
         b.emit(Inst::SetGlobal(pred, l(s)));
         b.emit(Inst::SetGlobal(self.bundle_global, l(bundle)));

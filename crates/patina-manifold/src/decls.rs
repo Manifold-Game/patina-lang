@@ -171,7 +171,9 @@ fn field_kind(ty: Ty, prelude: &HostPrelude, registries: &BTreeMap<String, Strin
                 ])
             })),
         ),
-        Ty::Opt(t) if !t.has_niche() => {
+        // One that may be missing, when it travels with a tag saying so: an
+        // optional enum too, which the engine then knows as an enum or nothing.
+        Ty::Opt(t) if !t.has_niche() || matches!(*t, Ty::Enum(_)) => {
             Value::variant("Option", field_kind(*t, prelude, registries))
         }
         Ty::Int | Ty::Task | Ty::Opt(_) => Value::unit("I64"),
@@ -192,43 +194,30 @@ fn field_kind(ty: Ty, prelude: &HostPrelude, registries: &BTreeMap<String, Strin
     }
 }
 
-/// Postcard bytes of one member's value.
-pub fn write_const(ty: Ty, value: &Const, out: &mut Vec<u8>) {
-    use patina_host::value::{write_varint, zigzag};
-    match value {
-        Const::Int(n) if ty.is_floating() => out.extend_from_slice(&(*n as f64).to_le_bytes()),
-        Const::Int(n) => write_varint(zigzag(*n), out),
-        Const::Bool(b) => out.push(u8::from(*b)),
-        Const::Float(b) => out.extend_from_slice(&f64::from_bits(*b).to_le_bytes()),
-        Const::Enum(_, case) | Const::Case(case) => write_varint(u64::from(*case), out),
-        // An optional task is its id, 0 for `none`.
-        Const::None => write_varint(0, out),
-        Const::Str(s) | Const::Asset(s) | Const::Part(s) => {
-            write_varint(s.len() as u64, out);
-            out.extend_from_slice(s.as_bytes());
-        }
-    }
-}
-
 /// The postcard bytes of a part's starting value. An asset setting the host keeps
 /// in a registry holds a dense id, unknown here: 0, with the key in
 /// [`default_data`].
+///
+/// Each member's bytes are its starting cells as the part's encoder would write
+/// them ([`crate::start`]): the frame a run starts from and these bytes are one
+/// value.
 pub fn default_bytes(
     c: &ComponentSig,
     part: &Part,
     prelude: &HostPrelude,
     registries: &BTreeMap<String, String>,
-) -> Vec<u8> {
+) -> Result<Vec<u8>, String> {
     let mut out = Vec::new();
     for &i in &part.vars {
-        let (_, ty, init) = part.member(c, i);
+        let (name, ty, init) = part.member(c, i);
         if asset_registry(ty, prelude, registries).is_some() {
             out.push(0);
             continue;
         }
-        write_const(ty, init, &mut out);
+        let cells = crate::start::cells(ty, init).map_err(|e| format!("`{name}`: {e}"))?;
+        crate::start::encode(ty, &cells, &mut out).map_err(|e| format!("`{name}`: {e}"))?;
     }
-    out
+    Ok(out)
 }
 
 /// A part's asset defaults as authored data (`(key: "test:brass_key")`): the host
@@ -498,7 +487,7 @@ pub fn encode(bundle: &HostBundle, input: &DeclInput<'_>) -> Result<Vec<u8>, Str
                         &p,
                         input.prelude,
                         input.asset_registries,
-                    ))),
+                    )?)),
                 ),
                 ("opaque", Value::Bool(false)),
                 ("settings", settings),

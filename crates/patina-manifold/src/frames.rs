@@ -4,14 +4,17 @@
 //! entity's parts, so every entry (an event's dispatch, a resumed call, a predicted
 //! handler, a call on another entity) works on a **frame table**: the frame of each
 //! component the run reaches, and beside them whose parts they are and, for each
-//! part code may change, what the run started from. The table is what makes one
-//! rule hold in one place instead of in every entry:
+//! part code may change, what the run started from. The table is what makes two
+//! rules hold in one place instead of in every entry:
 //!
 //! - **A part is written only when it differs from what the run started from.** For
 //!   a part the entity carries that is the bytes the host gave; for one it lacks,
 //!   the encoding of its declared starting values. So a run that changes nothing
 //!   writes nothing, wherever it runs: a predicted run on the player's machine never
 //!   writes the server-only part it does not have.
+//! - **A part the entity lacks is inserted when code changes it**, so the var
+//!   sticks (the player's machine, which only predicts, writes instead: the engine
+//!   decides there).
 //!
 //! The table:
 //!
@@ -193,10 +196,10 @@ impl Glue<'_> {
         let frame = b.call_fn(NEW, vec![i32c(fr.layout.size.max(8) as i32)], &[ValTy::I32])[0];
         // Each frame starts at its declared values, then takes what the entity holds.
         for (i, var) in fr.component.vars.iter().enumerate() {
-            Self::store_const(&mut b, m, frame, fr.layout.var(i).offset, var.ty, &var.init);
+            Self::store_start(&mut b, m, frame, fr.layout.var(i).offset, var.ty, &var.init)?;
         }
         for (i, s) in fr.component.settings.iter().enumerate() {
-            Self::store_const(&mut b, m, frame, fr.layout.setting(i).offset, s.ty, &s.init);
+            Self::store_start(&mut b, m, frame, fr.layout.setting(i).offset, s.ty, &s.init)?;
         }
         let entity = b.load(MemTy::I64, l(ctx), lay.entity());
         let bundle = b.load(MemTy::I32, l(ctx), lay.bundle());
@@ -242,8 +245,11 @@ impl Glue<'_> {
         frames: &[Frame<'_>],
     ) -> Result<Function, String> {
         const WRITE: &str = "[method]resource-bundle-handle.write-entity-component";
+        const INSERT: &str = "[method]resource-bundle-handle.insert-entity-component";
         let iface = self.bundle_if();
         let (write_c, write_sig) = self.import(m, &iface, WRITE)?;
+        let (insert_c, insert_sig) = self.import(m, &iface, INSERT)?;
+        let pred = self.pred_global;
         let mut b = FnBuilder::new(FLUSH, vec![ValTy::I32], vec![]);
         let ctx = b.param(0);
         // Code with no frames (a struct's function the engine calls) has no table.
@@ -251,6 +257,15 @@ impl Glue<'_> {
         b.if_(l(none), |b| b.ret(vec![]));
         let entity = b.load(MemTy::I64, l(ctx), lay.entity());
         let bundle = b.load(MemTy::I32, l(ctx), lay.bundle());
+        // The player's machine in a predicted run only predicts: it never adds a
+        // part to a body.
+        let s = b.set(ValTy::I32, Expr::Op(Operand::Global(pred)));
+        let predicting = b.set(ValTy::I32, Expr::Op(i32c(0)));
+        b.if_(l(s), |b| {
+            let server = b.load(MemTy::I32, l(s), crate::predicted::SERVER_RUN);
+            let not = b.un(UnOp::Eqz, ValTy::I32, l(server));
+            b.assign(predicting, Expr::Op(l(not)));
+        });
         let mut failure = Ok(());
         for (c, fr) in frames.iter().enumerate() {
             if lay.slots[c].iter().all(Option::is_none) {
@@ -261,6 +276,7 @@ impl Glue<'_> {
                 for (k, part) in fr.parts.iter().enumerate() {
                     let Some(g) = lay.slots[c][k] else { continue };
                     let at = lay.record(g);
+                    let has = b.load(MemTy::I32, l(ctx), at);
                     let ptr = b.load(MemTy::I32, l(ctx), at + 4);
                     let len = b.load(MemTy::I32, l(ctx), at + 8);
                     let enc = b.call_fn(
@@ -281,15 +297,34 @@ impl Glue<'_> {
                         l(enc[0]),
                         l(enc[1]),
                     ];
-                    if let Err(e) = self.checked(&write_sig, &args, b) {
+                    if let Err(e) = self
+                        .checked(&write_sig, &args, b)
+                        .and_then(|()| self.checked(&insert_sig, &args, b))
+                    {
                         failure = Err(e);
                     }
                     b.if_(l(changed), |b| {
-                        b.emit(Inst::Call {
-                            callee: write_c.clone(),
-                            args: args.clone(),
-                            results: vec![],
-                        });
+                        // A part the entity carries is written; one it lacks is
+                        // inserted, so the var sticks.
+                        let write = b.bin32(BinOp::Or, l(has), l(predicting));
+                        b.if_else(
+                            l(write),
+                            |b| {
+                                b.emit(Inst::Call {
+                                    callee: write_c.clone(),
+                                    args: args.clone(),
+                                    results: vec![],
+                                });
+                            },
+                            |b| {
+                                b.emit(Inst::Call {
+                                    callee: insert_c.clone(),
+                                    args: args.clone(),
+                                    results: vec![],
+                                });
+                                b.store(MemTy::I32, l(ctx), at, i32c(1));
+                            },
+                        );
                         // What is staged now is what a later flush compares with.
                         b.store(MemTy::I32, l(ctx), at + 4, l(enc[0]));
                         b.store(MemTy::I32, l(ctx), at + 8, l(enc[1]));

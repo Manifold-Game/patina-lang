@@ -296,11 +296,15 @@ pub fn part_decoder(
             b.store(MemTy::I64, l(f), slot.offset, l(v));
             continue;
         }
+        // A place, a struct, an optional that says whether it is there, an
+        // optional enum: the cell format.
+        if crate::start::in_cells(ty) {
+            let mut k = 0;
+            decode_cells(&mut b, ty, p, f, slot.offset, &mut k);
+            continue;
+        }
         match stored(ty) {
-            Stored::Cells(_) => {
-                let mut k = 0;
-                decode_cells(&mut b, ty, p, f, slot.offset, &mut k);
-            }
+            Stored::Cells(_) => unreachable!("cells travel in the cell format"),
             Stored::I64 => {
                 let u = read_varint(&mut b, p);
                 // zigzag: (u >> 1) ^ -(u & 1)
@@ -349,6 +353,8 @@ pub fn part_encoder(name: &str, c: &ComponentSig, part: &Part, frame: &FrameLayo
         let add = match stored(ty) {
             // A tag or a value per cell, at most ten bytes each.
             Stored::Cells(n) => i32c(11 * n as i32 + 2),
+            // An optional enum: its tag and its case.
+            _ if crate::start::in_cells(ty) => i32c(13),
             Stored::I64 => i32c(10),
             Stored::F64 => i32c(8),
             Stored::I32 => i32c(5),
@@ -373,11 +379,13 @@ pub fn part_encoder(name: &str, c: &ComponentSig, part: &Part, frame: &FrameLayo
             b.assign(p, patina_ir::Expr::Op(l(next)));
             continue;
         }
+        if crate::start::in_cells(ty) {
+            let mut k = 0;
+            encode_cells(&mut b, ty, p, f, slot.offset, &mut k);
+            continue;
+        }
         match stored(ty) {
-            Stored::Cells(_) => {
-                let mut k = 0;
-                encode_cells(&mut b, ty, p, f, slot.offset, &mut k);
-            }
+            Stored::Cells(_) => unreachable!("cells travel in the cell format"),
             Stored::I64 => {
                 let v = b.load(MemTy::I64, l(f), slot.offset);
                 let shl = b.bin64(BinOp::Shl, l(v), i64c(1));

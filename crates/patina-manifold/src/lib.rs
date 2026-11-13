@@ -18,6 +18,7 @@ pub mod motion;
 pub mod package;
 pub mod predicted;
 pub mod screens;
+pub mod start;
 pub mod tasks;
 pub mod upgrade;
 
