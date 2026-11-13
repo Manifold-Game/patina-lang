@@ -69,28 +69,33 @@ fn applied(server: &mut Server, entity: u64) -> i64 {
     ((v >> 1) as i64) ^ -((v & 1) as i64)
 }
 
-/// Whether the caster's body holds the staff's recharge (the engine's reaction
-/// cooldown, keyed in the mod's names).
-fn recharging(server: &mut Server, caster: u64) -> bool {
+/// The staff's recharge as the caster's body holds it (the engine's reaction
+/// cooldown, keyed in the mod's names, which the host keeps under the mod's id): the
+/// input tick it ends at and its length. `None` when the body holds none.
+fn recharge(server: &mut Server, caster: u64) -> Option<manifold_gameplay::reaction::Cooldown> {
     server
         .with_world(move |world| {
             let e = Entity::from_bits(caster).unwrap().0;
-            let key = manifold_gameplay::reaction::CooldownKey::of(COOLDOWN).0;
+            let key = manifold_gameplay::reaction::CooldownKey::of(COOLDOWN);
             world
                 .hecs_ref()
                 .get::<&manifold_ecs::Tracked<manifold_gameplay::reaction::ReactionCooldowns>>(e)
-                .is_ok_and(|c| c.get().entries.iter().any(|(k, _, _)| *k == key))
+                .ok()
+                .and_then(|c| c.get().get(key))
         })
         .unwrap()
 }
 
 /// `n` ticks, the caster sending its input each one (as a game client does: a
-/// player's reaction cooldowns count its input ticks).
-fn steps(server: &mut Server, caster: &mut Client, target: &mut Client, n: u32) {
+/// player's reaction cooldowns count its input ticks). Gives the caster's next input
+/// tick, which is the tick a cooldown is asked about.
+fn steps(server: &mut Server, caster: &mut Client, target: &mut Client, n: u32) -> u64 {
+    let mut sent = 0;
     for _ in 0..n {
-        caster.send_input(manifold_net_protocol::protocol::input::InputFrame::default());
+        sent = caster.send_input(manifold_net_protocol::protocol::input::InputFrame::default());
         server.step_with(&mut [caster, target], 1).unwrap();
     }
+    sent + 1
 }
 
 fn use_staff(server: &mut Server, clients: &mut [&mut Client], user: u64, staff: u64) {
@@ -204,16 +209,26 @@ fn the_baseline_staff_end_to_end() {
                 .to_bits()
         })
         .unwrap();
-    steps(&mut server, &mut caster, &mut target, 10);
-    assert!(!recharging(&mut server, me));
+    let next = steps(&mut server, &mut caster, &mut target, 10);
+    assert_eq!(
+        recharge(&mut server, me),
+        None,
+        "no recharge is held before the first cast"
+    );
 
     // The cast: the target slowed, the caster hastened, the recharge started.
     use_staff(&mut server, &mut [&mut caster, &mut target], me, staff);
     assert_eq!(applied(&mut server, them), 1, "the target was slowed");
     assert_eq!(applied(&mut server, me), 1, "the caster was hastened");
+    let held = recharge(&mut server, me).expect("the caster's body holds the recharge");
     assert!(
-        recharging(&mut server, me),
-        "the recharge runs on the caster's body"
+        held.running(next),
+        "the recharge runs on the caster's body, at its next input tick ({next}): {held:?}"
+    );
+    assert_eq!(
+        held.ticks,
+        support::tick_rate(&mut server),
+        "and is the Cooldown's one second long"
     );
     // The cast's sound, `base:frost_cast`, is heard 16 m around the staff: by the
     // caster and by the target 3 m off, once each.
@@ -249,8 +264,13 @@ fn the_baseline_staff_end_to_end() {
         "a refused cast makes no sound"
     );
 
-    // A second and more later (the recharge is a second): it casts again.
-    steps(&mut server, &mut caster, &mut target, 50);
+    // A second and more later (the recharge is a second): it has run out, and the
+    // staff casts again.
+    let next = steps(&mut server, &mut caster, &mut target, 50);
+    assert!(
+        recharge(&mut server, me).is_none_or(|c| !c.running(next)),
+        "the recharge has run out by input tick {next}"
+    );
     use_staff(&mut server, &mut [&mut caster, &mut target], me, staff);
     assert_eq!(
         applied(&mut server, them),
