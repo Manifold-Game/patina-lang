@@ -904,10 +904,16 @@ impl Cx<'_> {
         if a.ty == b.ty {
             return a.ty;
         }
+        // One side stands for the other's type (a `Player` for an `Entity`, a value
+        // for a `T?`): it becomes that type's value.
         if a.ty.fits(b.ty) {
+            let x = std::mem::replace(a, error_expr(a.range));
+            *a = self.coerce(x, b.ty);
             return b.ty;
         }
         if b.ty.fits(a.ty) {
+            let x = std::mem::replace(b, error_expr(b.range));
+            *b = self.coerce(x, a.ty);
             return a.ty;
         }
         if self.coerce_zero(b, a.ty) {
@@ -1157,21 +1163,28 @@ impl Cx<'_> {
     }
 
     fn expr(&mut self, e: ast::Expr<'_>, expected: Option<Ty>) -> Expr {
-        let mut out = self.expr_inner(e, expected);
-        if let Some(want) = expected
-            && !out.ty.fits(want)
-        {
+        let out = self.expr_inner(e, expected);
+        match expected {
+            Some(want) => self.coerce(out, want),
+            None => out,
+        }
+    }
+
+    /// `out` as the value `want` wants, where one stands for the other: a bare `0`
+    /// takes its unit [D18], `none` takes the optional type, a value where a `T?` is
+    /// wanted is there [F1], and a `Player` where an `Entity` is wanted is its body.
+    /// Every place a value flows to a known type comes through here, so the typed
+    /// tree never holds a value whose shape differs from its type's.
+    fn coerce(&self, mut out: Expr, want: Ty) -> Expr {
+        if !out.ty.fits(want) {
             self.coerce_zero(&mut out, want);
         }
-        // `none` takes the optional type the context wants.
-        if out.ty == Ty::None
-            && let Some(want @ Ty::Opt(_)) = expected
-        {
+        if out.ty == Ty::None && matches!(want, Ty::Opt(_)) {
             out.ty = want;
         }
-        // A value where a `T?` is wanted is there; a `T?` that isn't carried as a
-        // `T` says so [F1].
-        if let Some(want @ Ty::Opt(inner)) = expected
+        // A `T?` whose `T` has a value it never takes is carried as a `T`; any other
+        // says whether it is there first.
+        if let Ty::Opt(inner) = want
             && !inner.has_niche()
             && out.ty != want
             && !out.ty.is_error()
@@ -1180,13 +1193,13 @@ impl Cx<'_> {
             && out.ty.fits(*inner)
         {
             let range = out.range;
-            out = Expr {
+            return Expr {
                 kind: ExprKind::Some(Box::new(body_of(out, *inner))),
                 ty: want,
                 range,
             };
         }
-        out
+        body_of(out, want)
     }
 
     fn expr_inner(&mut self, e: ast::Expr<'_>, expected: Option<Ty>) -> Expr {
