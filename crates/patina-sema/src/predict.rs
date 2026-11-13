@@ -362,6 +362,22 @@ impl Pass<'_> {
     }
 
     fn walk_expr(&self, w: &mut Walk<'_>, e: &Expr) {
+        // What this expression itself does is found in a function of its own, so a
+        // level of nesting costs this walk only its two lists (call K).
+        self.found_in(w, e);
+        let mut exprs: Vec<&Expr> = Vec::new();
+        let mut lists: Vec<&[Stmt]> = Vec::new();
+        children(e, &mut |x| exprs.push(x), &mut |l| lists.push(l));
+        for x in exprs {
+            self.walk_expr(w, x);
+        }
+        for l in lists {
+            self.walk_stmts(w, l, false);
+        }
+    }
+
+    /// Report what `e` itself does (not what is inside it) to the walk.
+    fn found_in(&self, w: &mut Walk<'_>, e: &Expr) {
         let at = e.range;
         match &e.kind {
             ExprKind::Var(i) => {
@@ -413,15 +429,6 @@ impl Pass<'_> {
                 component, func, ..
             } => (w.found)(Op::Call(*component, *func), at, w.in_server, w.stmt),
             _ => {}
-        }
-        let mut exprs: Vec<&Expr> = Vec::new();
-        let mut lists: Vec<&[Stmt]> = Vec::new();
-        children(e, &mut |x| exprs.push(x), &mut |l| lists.push(l));
-        for x in exprs {
-            self.walk_expr(w, x);
-        }
-        for l in lists {
-            self.walk_stmts(w, l, false);
         }
     }
 
