@@ -187,6 +187,21 @@ pub trait Host {
     }
 }
 
+/// A host with nothing: for a module that holds everything it calls.
+pub struct NoHost;
+
+impl Host for NoHost {
+    fn call(
+        &mut self,
+        _mem: &mut Memory,
+        callee: &Callee,
+        _args: &[Val],
+        _results: &[ValTy],
+    ) -> Result<Reply, Trap> {
+        Err(Trap::Host(format!("no host for {callee:?}")))
+    }
+}
+
 enum Flow {
     Normal,
     Br(u32),

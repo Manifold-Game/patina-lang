@@ -1193,7 +1193,7 @@ impl Lw<'_> {
                 let p = self.temp(ValTy::I32);
                 self.emit(Inst::Set(p, Expr::Op(Operand::Local(buf))));
                 let mut k = 0;
-                self.postcard_out(value.ty, &vals, &mut k, p);
+                self.postcard_out(value.ty, &vals, &mut k, p, e.range);
                 let n = self.set(
                     ValTy::I32,
                     Expr::Bin(
@@ -2029,7 +2029,7 @@ impl Lw<'_> {
     }
 }
 
-/// The most bytes [`Cx::postcard_out`] writes for a value of type `ty`.
+/// The most bytes [`Lw::postcard_out`] writes for a value of type `ty`.
 fn postcard_size(ty: Ty) -> u32 {
     match ty {
         Ty::Struct(s) => s
@@ -2043,6 +2043,17 @@ fn postcard_size(ty: Ty) -> u32 {
         Ty::Bool => 1,
         Ty::Enum(_) => 5,
         t if t.is_floating() => 8,
+        // Whether it is there, then the value.
+        Ty::Opt(t) => 1 + postcard_size(*t),
+        // The case, then the widest case's values.
+        Ty::Payload(p) => {
+            5 + p
+                .cases
+                .iter()
+                .map(|(_, fields)| fields.iter().map(|(_, t)| postcard_size(*t)).sum::<u32>())
+                .max()
+                .unwrap_or(0)
+        }
         _ => 0,
     }
 }
@@ -2411,9 +2422,13 @@ impl Lw<'_> {
 
     /// Write flat values `vals` (from `*k`) of a value of type `ty` at `p` as
     /// postcard, advancing `p`: what the host and the value's own decoder in the
-    /// guest read (`patina-manifold`'s cell codec). Plain values, places and
-    /// structs of them; anything else writes nothing (the checker keeps them out).
-    fn postcard_out(&mut self, ty: Ty, vals: &[Operand], k: &mut usize, p: Local) {
+    /// guest read (`patina-manifold`'s cell codec, `decode_cells`, which this
+    /// mirrors kind for kind). Plain values, places, structs of them, a `T?` as
+    /// whether it is there and then its value, an enum with values as its case and
+    /// that case's values. The checker keeps anything else out of a value handed
+    /// over as bytes (P0427); if one arrives all the same, the run fails at `at`
+    /// rather than hand over bytes whose reader would be one field off.
+    fn postcard_out(&mut self, ty: Ty, vals: &[Operand], k: &mut usize, p: Local, at: TextRange) {
         let float = |s: &mut Self, v: Operand| {
             s.emit(Inst::Store {
                 ty: MemTy::F64,
@@ -2426,10 +2441,33 @@ impl Lw<'_> {
                 Expr::Bin(BinOp::Add, ValTy::I32, Operand::Local(p), Operand::I32(8)),
             ));
         };
+        let byte = |s: &mut Self, v: Operand| {
+            s.emit(Inst::Store {
+                ty: MemTy::U8,
+                addr: Operand::Local(p),
+                offset: 0,
+                value: v,
+            });
+            s.emit(Inst::Set(
+                p,
+                Expr::Bin(BinOp::Add, ValTy::I32, Operand::Local(p), Operand::I32(1)),
+            ));
+        };
+        // A case or an enum's number: a plain varint.
+        let number = |s: &mut Self, v: Operand| {
+            let v64 = s.set(ValTy::I64, Expr::Un(UnOp::ExtendU, ValTy::I32, v));
+            let next = s.temp(ValTy::I32);
+            s.emit(Inst::Call {
+                callee: Callee::Func(VARINT_WRITE.into()),
+                args: vec![Operand::Local(p), v64],
+                results: vec![next],
+            });
+            s.emit(Inst::Set(p, Expr::Op(Operand::Local(next))));
+        };
         match ty {
             Ty::Struct(s) => {
                 for (_, t) in &s.fields {
-                    self.postcard_out(*t, vals, k, p);
+                    self.postcard_out(*t, vals, k, p, at);
                 }
             }
             Ty::Host(h) if h.repr == Repr::Point => {
@@ -2443,37 +2481,75 @@ impl Lw<'_> {
                 *k += 1;
             }
             Ty::Bool => {
-                self.emit(Inst::Store {
-                    ty: MemTy::U8,
-                    addr: Operand::Local(p),
-                    offset: 0,
-                    value: vals[*k].clone(),
-                });
-                self.emit(Inst::Set(
-                    p,
-                    Expr::Bin(BinOp::Add, ValTy::I32, Operand::Local(p), Operand::I32(1)),
-                ));
+                byte(self, vals[*k].clone());
                 *k += 1;
             }
             Ty::Enum(_) => {
-                let v64 = self.set(
-                    ValTy::I64,
-                    Expr::Un(UnOp::ExtendU, ValTy::I32, vals[*k].clone()),
-                );
-                let next = self.temp(ValTy::I32);
-                self.emit(Inst::Call {
-                    callee: Callee::Func(VARINT_WRITE.into()),
-                    args: vec![Operand::Local(p), v64],
-                    results: vec![next],
-                });
-                self.emit(Inst::Set(p, Expr::Op(Operand::Local(next))));
+                number(self, vals[*k].clone());
                 *k += 1;
             }
             t if t.is_floating() => {
                 float(self, vals[*k].clone());
                 *k += 1;
             }
-            other => *k += flat(other).len(),
+            Ty::Opt(t) => {
+                let start = if t.has_niche() { *k } else { *k + 1 };
+                let there = if t.has_niche() {
+                    // There unless it holds the value its type never takes.
+                    self.is_some(ty, &vals[*k..])
+                } else {
+                    vals[*k].clone()
+                };
+                byte(self, there.clone());
+                let mut inner = start;
+                self.out.push(Vec::new());
+                self.postcard_out(*t, vals, &mut inner, p, at);
+                let then = self.out.pop().expect("the value");
+                self.emit(Inst::If {
+                    cond: there,
+                    then,
+                    otherwise: vec![],
+                });
+                *k = start + flat(*t).len();
+            }
+            Ty::Payload(pl) => {
+                let case = vals[*k].clone();
+                *k += 1;
+                number(self, case.clone());
+                for (ci, (_, fields)) in pl.cases.iter().enumerate() {
+                    let start = *k;
+                    let width: usize = fields.iter().map(|(_, t)| flat(*t).len()).sum();
+                    if width > 0 {
+                        let is = self.set(
+                            ValTy::I32,
+                            Expr::Bin(BinOp::Eq, ValTy::I32, case.clone(), Operand::I32(ci as i32)),
+                        );
+                        let mut inner = start;
+                        self.out.push(Vec::new());
+                        for (_, t) in fields {
+                            self.postcard_out(*t, vals, &mut inner, p, at);
+                        }
+                        let then = self.out.pop().expect("the case");
+                        self.emit(Inst::If {
+                            cond: is,
+                            then,
+                            otherwise: vec![],
+                        });
+                    }
+                    *k = start + width;
+                }
+            }
+            other => {
+                let n = flat(other).len();
+                if n > 0 {
+                    self.fault_if(
+                        Operand::I32(1),
+                        "this value holds something the engine can't carry as plain values".into(),
+                        at,
+                    );
+                }
+                *k += n;
+            }
         }
     }
 

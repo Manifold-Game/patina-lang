@@ -107,6 +107,7 @@ name = "patina-db"
 version = "0.0.0"
 dependencies = [
  "patina-host",
+ "patina-interp",
  "patina-ir",
  "patina-manifold",
  "patina-sema",
