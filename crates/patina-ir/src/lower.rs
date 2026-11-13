@@ -317,7 +317,7 @@ pub fn lower_body(
         defer_blocks: Vec::new(),
         plain: 0,
         names,
-        server_depth: 0,
+        server_blocks: Vec::new(),
     };
     lw.emit(Inst::Set(
         frame,
@@ -427,9 +427,10 @@ struct Lw<'a> {
     /// The mod's names: an enum's cases (for `.name`), and how a layout spells a
     /// type.
     names: &'a Names,
-    /// How many `server { }` blocks the code being lowered is in: a `return` ends
-    /// each first.
-    server_depth: u32,
+    /// The `server { }` blocks the code being lowered is in, innermost last: for
+    /// each, how many blocks were open when it began. A `return` ends each after
+    /// the defers of the blocks inside it and before those of the blocks around.
+    server_blocks: Vec<usize>,
 }
 
 /// How a resumable function resumes (module docs of [`crate::suspend`]).
@@ -686,9 +687,9 @@ impl Lw<'_> {
                     args: vec![],
                     results: vec![begin],
                 });
-                self.server_depth += 1;
+                self.server_blocks.push(self.defer_blocks.len());
                 let mut b = self.block(body);
-                self.server_depth -= 1;
+                self.server_blocks.pop();
                 b.push(Inst::Call {
                     callee: Callee::Func(SERVER_END.into()),
                     args: vec![],
@@ -738,7 +739,7 @@ impl Lw<'_> {
 
     /// Before leaving the function from inside `server { }` blocks: end each.
     fn end_server_blocks(&mut self) {
-        for _ in 0..self.server_depth {
+        for _ in 0..self.server_blocks.len() {
             self.emit(Inst::Call {
                 callee: Callee::Func(SERVER_END.into()),
                 args: vec![],
@@ -2360,9 +2361,15 @@ impl Lw<'_> {
     }
 
     /// Every reached `defer` of every open block, innermost first: the body is
-    /// leaving early (a `return`, or a cancel at a wait).
+    /// leaving early (a cancel at a wait).
     fn run_all_defers(&mut self) {
-        let blocks = self.defer_blocks.clone();
+        self.run_defers(0, self.defer_blocks.len());
+    }
+
+    /// The reached `defer`s of open blocks `from..to` (outermost is 0), innermost
+    /// first.
+    fn run_defers(&mut self, from: usize, to: usize) {
+        let blocks = self.defer_blocks[from..to].to_vec();
         for b in blocks.iter().rev() {
             for (d, body) in b.iter().rev() {
                 self.run_defer(*d, body);
@@ -2385,8 +2392,21 @@ impl Lw<'_> {
                 other => kept.push(other),
             }
         }
-        self.run_all_defers();
-        self.end_server_blocks();
+        // Leaving through `server { }` blocks: each ends after the defers of the
+        // blocks inside it and before the defers of the blocks around it, which
+        // are predicted code's own and run as such.
+        let mut upto = self.defer_blocks.len();
+        for mark in self.server_blocks.clone().into_iter().rev() {
+            let mark = mark.min(upto);
+            self.run_defers(mark, upto);
+            self.emit(Inst::Call {
+                callee: Callee::Func(SERVER_END.into()),
+                args: vec![],
+                results: vec![],
+            });
+            upto = mark;
+        }
+        self.run_defers(0, upto);
         if self.fails.is_some() {
             kept.insert(0, Operand::I32(-1));
         }
