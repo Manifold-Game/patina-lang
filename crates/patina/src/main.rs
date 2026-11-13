@@ -119,11 +119,21 @@ fn run() -> Result<i32, String> {
 }
 
 fn main() {
-    match run() {
-        Ok(code) => std::process::exit(code),
-        Err(e) => {
+    // The compiler runs on a thread whose stack the code names (call K), so what
+    // fits is the same on every platform.
+    let built = std::thread::Builder::new()
+        .name("patina".into())
+        .stack_size(patina::driver::BUILD_STACK)
+        .spawn(run)
+        .expect("a thread to build on")
+        .join();
+    match built {
+        Ok(Ok(code)) => std::process::exit(code),
+        Ok(Err(e)) => {
             eprintln!("patina: {e}");
             std::process::exit(2);
         }
+        // The thread panicked: its message is already printed.
+        Err(_) => std::process::exit(101),
     }
 }

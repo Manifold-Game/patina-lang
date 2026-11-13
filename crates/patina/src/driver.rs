@@ -28,6 +28,15 @@ use patina_syntax::LineIndex;
 
 use crate::disk::{Disk, Mark, Reads, Record, Text, look_again};
 
+/// The stack the command line runs the compiler on, in bytes (decided call K): code
+/// nested as deep as the language allows (`patina_syntax::MAX_NESTING`) fits in it
+/// in a debug build, through every stage. Each stage's own depth test measures
+/// against the same megabyte; `tests/review_driver_depth.rs` pins the whole.
+///
+/// It is named here, not left to the platform: a main thread has 1 MiB on Windows
+/// and 8 MiB on Linux, and a build must not pass on one and overflow on the other.
+pub const BUILD_STACK: usize = 1024 * 1024;
+
 /// A mod folder, as its `mod.toml` names it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ModFolder {
