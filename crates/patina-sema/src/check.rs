@@ -269,14 +269,17 @@ struct Cx<'a> {
     kind: BodyKind,
     /// Each parameter's `with` components and where a `with` clause would go.
     withs: Vec<(LocalId, Vec<String>, u32)>,
-    /// The expression being checked is handled (`try`, `??`, `match`): a call that
-    /// can fail may stand here.
+    /// The next expression checked is handled (`try`, `??`, `match`): if it is a
+    /// call that can fail, it may stand there. [`Self::expr`] takes this on entry
+    /// and hands it to that call alone, so nothing written inside the call, or
+    /// around it, is handled with it.
     handling: bool,
     /// While checking a call's arguments: why its function takes whole numbers
     /// (`Coins are whole numbers.`), for the "has decimals" message.
     whole_numbers: Option<String>,
-    /// The call being checked is `start`ed: it runs alongside, so it may wait
-    /// wherever it is written [M3].
+    /// The next expression checked is `start`ed: if it is a call, it runs
+    /// alongside, so it may wait wherever it is written [M3]. Taken on entry by
+    /// [`Self::expr`], as `handling` is.
     starting: bool,
     /// Inside a `defer`: nothing there may wait [H5].
     in_defer: bool,
@@ -416,6 +419,15 @@ enum FieldArg<'a> {
     Alone(ast::Expr<'a>),
     /// Nothing to check.
     Skip,
+}
+
+/// What is said of one call by what it is written in (see [`Cx::expr`]).
+#[derive(Clone, Copy, Default)]
+struct How {
+    /// Its failure is handled (`try`, `??`, `match`), so it may be a call that fails.
+    handled: bool,
+    /// It is `start`ed: it runs alongside, so it is no wait of this body's [M3].
+    started: bool,
 }
 
 /// An expression's source text, as written.
@@ -1450,19 +1462,34 @@ impl Cx<'_> {
     /// (call K).
     fn expr(&mut self, e: ast::Expr<'_>, expected: Option<Ty>) -> Expr {
         let range = e.range();
+        // What was said of this expression (it is handled, it is started) is said of
+        // it alone: taken here, so whatever is checked inside starts without it.
+        let how = How {
+            handled: std::mem::take(&mut self.handling),
+            started: std::mem::take(&mut self.starting),
+        };
+        // The kinds code nests deepest in are told apart here; the others in a
+        // function of their own, so this one's frame stays small (call K).
         let out = match e.kind() {
-            AK::Literal(t) if t.kind == SyntaxKind::Asset => self.asset_lit(t, range),
             AK::Literal(t) => self.literal_expr(t, expected, range),
             AK::Name(t) => self.name(t, range),
-            AK::Paren(inner) => match inner {
-                Some(i) => self.expr(i, expected),
-                None => error_expr(range),
-            },
-            AK::If(i) => self.if_expr(i, expected),
-            AK::Prefix { op, operand } => self.prefix(op, operand, expected, range),
+            AK::Paren(inner) => self.paren(inner, expected, range, how),
             AK::Binary { lhs, op, rhs } if op.text != "??" => self.operator(lhs, op, rhs, range),
             AK::Field { base, name } => self.field(base, name, range),
-            AK::Call { callee, args } => self.call(callee, &args, range, expected),
+            AK::Call { callee, args } => self.call(callee, &args, range, expected, how),
+            _ => self.other_expr(e, expected, range),
+        };
+        match expected {
+            Some(want) => self.coerce(out, want),
+            None => out,
+        }
+    }
+
+    /// [`Self::expr`] for the kinds of expression it does not tell apart itself.
+    fn other_expr(&mut self, e: ast::Expr<'_>, expected: Option<Ty>, range: TextRange) -> Expr {
+        match e.kind() {
+            AK::If(i) => self.if_expr(i, expected),
+            AK::Prefix { op, operand } => self.prefix(op, operand, expected, range),
             AK::Try(inner) => self.try_expr(inner, range),
             AK::Binary { lhs, op, rhs } => self.or_else(lhs, op, rhs, range),
             AK::OrExit { lhs, op, exit } => self.or_exit(lhs, op, exit, range),
@@ -1472,12 +1499,25 @@ impl Cx<'_> {
             AK::Start(inner) => self.start(inner, range),
             AK::List(_) => self.list_expr(range),
             AK::OptField { name, .. } => self.opt_field(name, range),
-            AK::Missing => error_expr(range),
-        };
-        match expected {
-            Some(want) => self.coerce(out, want),
-            None => out,
+            _ => error_expr(range),
         }
+    }
+
+    /// `(e)`: what is in the parentheses, and what is said of them is said of it
+    /// (`try (f())`).
+    fn paren(
+        &mut self,
+        inner: Option<ast::Expr<'_>>,
+        expected: Option<Ty>,
+        range: TextRange,
+        how: How,
+    ) -> Expr {
+        let Some(inner) = inner else {
+            return error_expr(range);
+        };
+        self.handling = how.handled;
+        self.starting = how.started;
+        self.expr(inner, expected)
     }
 
     fn asset_lit(&mut self, t: &SyntaxToken, range: TextRange) -> Expr {
@@ -1498,6 +1538,9 @@ impl Cx<'_> {
     }
 
     fn literal_expr(&mut self, t: &SyntaxToken, expected: Option<Ty>, range: TextRange) -> Expr {
+        if t.kind == SyntaxKind::Asset {
+            return self.asset_lit(t, range);
+        }
         match literal(t, &mut self.diags) {
             Some((Const::Int(n), _)) => Expr {
                 kind: ExprKind::Int(n),
@@ -1602,7 +1645,7 @@ impl Cx<'_> {
             return self.case_value(ty, n, None, range);
         }
         let receiver = self.receiver(b);
-        self.member(receiver, n, None, range)
+        self.member(receiver, n, None, range, How::default())
     }
 
     fn try_expr(&mut self, inner: Option<ast::Expr<'_>>, range: TextRange) -> Expr {
@@ -1799,9 +1842,9 @@ impl Cx<'_> {
         let Some(inner) = inner else {
             return error_expr(range);
         };
-        let before = std::mem::replace(&mut self.starting, true);
+        self.starting = true;
         let x = self.expr(inner, None);
-        self.starting = before;
+        self.starting = false;
         match x.kind {
             ExprKind::Call {
                 component,
@@ -1902,10 +1945,9 @@ impl Cx<'_> {
 
     /// Check `e`, where a call that can fail is handled.
     fn handled(&mut self, e: ast::Expr<'_>) -> Expr {
-        let before = self.handling;
         self.handling = true;
         let x = self.expr(e, None);
-        self.handling = before;
+        self.handling = false;
         x
     }
 
@@ -2339,15 +2381,16 @@ impl Cx<'_> {
         n: &SyntaxToken,
         call: Option<&[ast::Arg<'_>]>,
         range: TextRange,
+        how: How,
     ) -> Expr {
         match self.member_of(&receiver, n, call.is_some()) {
-            MemberOf::Component(ci) => self.component_call(ci, n, call, range),
+            MemberOf::Component(ci) => self.component_call(ci, n, call, range, how),
             MemberOf::Field(index, ty) => field_of(receiver, index, ty, range),
-            MemberOf::HolderFn(ci) => self.holder_call(ci, receiver, n, call, range),
+            MemberOf::HolderFn(ci) => self.holder_call(ci, receiver, n, call, range, how),
             MemberOf::Place => self.vec_member(receiver, n, range),
-            MemberOf::Remote(ci) => self.remote_call(receiver, ci, n, call, range),
+            MemberOf::Remote(ci) => self.remote_call(receiver, ci, n, call, range, how),
             MemberOf::EntityComponent(ci) => remote_of(receiver, ci, range),
-            MemberOf::Amount => self.amount_op(receiver, n, call, range),
+            MemberOf::Amount => self.amount_op(receiver, n, call, range, how),
             MemberOf::EnumName => enum_name_of(receiver, range),
             MemberOf::Host(member) => {
                 let Some(args) = call.filter(|_| member.kind == MemberKind::Fn) else {
@@ -2652,6 +2695,7 @@ impl Cx<'_> {
         n: &SyntaxToken,
         call: Option<&[ast::Arg<'_>]>,
         range: TextRange,
+        how: How,
     ) -> Expr {
         let target = match self.holder_target(ci, n, call, range) {
             Lookup::Found(t) => t,
@@ -2661,7 +2705,6 @@ impl Cx<'_> {
                 return error_expr(range);
             }
         };
-        let handling = std::mem::take(&mut self.handling);
         let mut checked = self.args_with(
             &target.fname,
             &target.params,
@@ -2670,7 +2713,7 @@ impl Cx<'_> {
             range,
         );
         put_first(&mut checked, receiver);
-        self.call_of(target, checked, handling, range)
+        self.call_of(target, checked, how, range)
     }
 
     /// The function `n` of holder `ci` a call names, its `self` left out of its
@@ -3025,8 +3068,9 @@ impl Cx<'_> {
         n: &SyntaxToken,
         call: Option<&[ast::Arg<'_>]>,
         range: TextRange,
+        how: How,
     ) -> Expr {
-        let x = self.component_call(ci, n, call, range);
+        let x = self.component_call(ci, n, call, range, how);
         let ExprKind::Call {
             component,
             func,
@@ -3083,8 +3127,8 @@ impl Cx<'_> {
         n: &SyntaxToken,
         call: Option<&[ast::Arg<'_>]>,
         range: TextRange,
+        how: How,
     ) -> Expr {
-        let handling = std::mem::take(&mut self.handling);
         let Ty::Amount(am) = receiver.ty else {
             return error_expr(range);
         };
@@ -3157,7 +3201,7 @@ impl Cx<'_> {
         };
         let e = Expr { kind, ty, range };
         let _ = fails;
-        if !handling {
+        if !how.handled {
             self.unhandled(&e, &n.text);
         }
         e
@@ -3252,6 +3296,7 @@ impl Cx<'_> {
         n: &SyntaxToken,
         call: Option<&[ast::Arg<'_>]>,
         range: TextRange,
+        how: How,
     ) -> Expr {
         let target = match self.call_target(ci, n, call, range) {
             Lookup::Found(t) => t,
@@ -3261,7 +3306,6 @@ impl Cx<'_> {
                 return error_expr(range);
             }
         };
-        let handling = std::mem::take(&mut self.handling);
         let checked = self.args_with(
             &target.fname,
             &target.params,
@@ -3270,7 +3314,7 @@ impl Cx<'_> {
             range,
         );
         self.whole_numbers = None;
-        self.call_of(target, checked, handling, range)
+        self.call_of(target, checked, how, range)
     }
 
     /// The function `n` of component `ci` a call names, or why there is none.
@@ -3355,11 +3399,11 @@ impl Cx<'_> {
         &mut self,
         target: Box<CallTarget>,
         checked: Vec<Expr>,
-        handling: bool,
+        how: How,
         range: TextRange,
     ) -> Expr {
         let t = *target;
-        let site = if t.waits && !self.starting {
+        let site = if t.waits && !how.started {
             self.may_wait(range, &format!("`{}` waits", t.fname));
             Some(format!("{}()", t.qualified))
         } else {
@@ -3377,10 +3421,9 @@ impl Cx<'_> {
             ty: t.ret,
             range,
         };
-        if !handling {
+        if !how.handled {
             self.unhandled(&e, &t.fname);
         }
-        self.handling = handling;
         e
     }
 
@@ -3454,9 +3497,8 @@ impl Cx<'_> {
         range: TextRange,
         out: &mut Vec<Expr>,
     ) {
-        let v = match self.arg_value(fname, i, pname, want, defaults, args, range) {
-            Ok(v) => v,
-            Err(e) => return out.push(*e),
+        let Some(v) = self.arg_value(fname, i, pname, want, defaults, args, range, out) else {
+            return;
         };
         // A trait takes any struct offering it, as itself (the call is made for its
         // type) [X3]: the value is checked with no type wanted of it.
@@ -3468,8 +3510,8 @@ impl Cx<'_> {
         }
     }
 
-    /// What is written for argument `i`, its label checked; or what stands for it
-    /// when nothing is, or when what is written is already known to be a mistake.
+    /// What is written for argument `i`, its label checked. When nothing is, or what
+    /// is written is already known to be a mistake, what stands for it goes to `out`.
     #[allow(clippy::too_many_arguments)]
     fn arg_value<'a>(
         &mut self,
@@ -3480,10 +3522,14 @@ impl Cx<'_> {
         defaults: &[Option<Const>],
         args: &[ast::Arg<'a>],
         range: TextRange,
-    ) -> Result<ast::Expr<'a>, Box<Expr>> {
+        out: &mut Vec<Expr>,
+    ) -> Option<ast::Expr<'a>> {
         let Some(arg) = args.get(i) else {
             if let Some(d) = defaults.get(i).cloned().flatten() {
-                return Err(Box::new(const_expr(&d, want, range)));
+                {
+                    out.push(const_expr(&d, want, range));
+                    return None;
+                }
             }
             self.report(diag(|| {
                 Diagnostic::error(
@@ -3492,7 +3538,10 @@ impl Cx<'_> {
                     format!("`{fname}` needs its `{pname}`"),
                 )
             }));
-            return Err(Box::new(error_expr(range)));
+            {
+                out.push(error_expr(range));
+                return None;
+            }
         };
         match (i, arg.label()) {
             // The first argument may say its parameter's name when that reads
@@ -3530,7 +3579,10 @@ impl Cx<'_> {
             _ => {}
         }
         let Some(v) = arg.value() else {
-            return Err(Box::new(error_expr(arg.range())));
+            {
+                out.push(error_expr(arg.range()));
+                return None;
+            }
         };
         // An enum argument whose case doesn't exist: say what it takes.
         if let (Ty::Enum(en), AK::DotCase(Some(case))) = (want, v.kind())
@@ -3540,9 +3592,12 @@ impl Cx<'_> {
         {
             let def = defaults.get(i).cloned().flatten();
             self.unknown_case_arg(en, case, pname, def);
-            return Err(Box::new(error_expr(v.range())));
+            {
+                out.push(error_expr(v.range()));
+                return None;
+            }
         }
-        Ok(v)
+        Some(v)
     }
 
     /// A struct passed where the trait `t` is wanted.
@@ -3634,6 +3689,7 @@ impl Cx<'_> {
         args: &[ast::Arg<'_>],
         range: TextRange,
         expected: Option<Ty>,
+        how: How,
     ) -> Expr {
         let Some(callee) = callee else {
             return error_expr(range);
@@ -3643,15 +3699,15 @@ impl Cx<'_> {
             Callee::Case(base, n) => self.case_call(base, n, args, range),
             Callee::Method(base, name) => {
                 let receiver = self.receiver(base);
-                self.member(receiver, name, Some(args), range)
+                self.member(receiver, name, Some(args), range, how)
             }
-            Callee::OptMethod(base, name) => self.opt_call(base, name, args, range),
+            Callee::OptMethod(base, name) => self.opt_call(base, name, args, range, how),
             Callee::ToInt(t) => self.to_int(t, args, range),
             Callee::Struct(t) => self.struct_call(t, args, range),
             Callee::DotCase(n) => self.dot_case_call(n, args, expected, range),
-            Callee::HolderOwn(t) => self.holder_own_call(t, args, range),
-            Callee::OwnFn(t) => self.component_call(self.comp_index, t, Some(args), range),
-            Callee::Own(t) => self.own_call(t, args, range),
+            Callee::HolderOwn(t) => self.holder_own_call(t, args, range, how),
+            Callee::OwnFn(t) => self.component_call(self.comp_index, t, Some(args), range, how),
+            Callee::Own(t) => self.own_call(t, args, range, how),
             Callee::Other => {
                 self.report(diag(|| {
                     Diagnostic::error(
@@ -3718,7 +3774,13 @@ impl Cx<'_> {
         }
     }
 
-    fn own_call(&mut self, t: &SyntaxToken, args: &[ast::Arg<'_>], range: TextRange) -> Expr {
+    fn own_call(
+        &mut self,
+        t: &SyntaxToken,
+        args: &[ast::Arg<'_>],
+        range: TextRange,
+        how: How,
+    ) -> Expr {
         // Not the component's own function: a function of its entity
         // (`play_sound(…)` plays from the entity) [decisions: calls default
         // sensibly].
@@ -3728,7 +3790,7 @@ impl Cx<'_> {
                 ty: Ty::Entity,
                 range: t.range,
             });
-            return self.member(receiver, t, Some(args), range);
+            return self.member(receiver, t, Some(args), range, how);
         }
         self.no_function(t);
         self.args_alone(Some(args));
@@ -3765,6 +3827,7 @@ impl Cx<'_> {
         t: &SyntaxToken,
         args: &[ast::Arg<'_>],
         range: TextRange,
+        how: How,
     ) -> Expr {
         // A struct's or extended type's own function, else (for an extended
         // type) one of the type's: `start(…)` in `extend Motions`.
@@ -3776,9 +3839,16 @@ impl Cx<'_> {
             range: t.range,
         });
         if self.component.func(&t.text).is_some() {
-            return self.holder_call(self.comp_index as usize, receiver, t, Some(args), range);
+            return self.holder_call(
+                self.comp_index as usize,
+                receiver,
+                t,
+                Some(args),
+                range,
+                how,
+            );
         }
-        self.member(receiver, t, Some(args), range)
+        self.member(receiver, t, Some(args), range, how)
     }
 
     fn dot_case_call(
@@ -3822,6 +3892,7 @@ impl Cx<'_> {
         name: &SyntaxToken,
         args: &[ast::Arg<'_>],
         range: TextRange,
+        how: How,
     ) -> Expr {
         let value = self.expr(base, None);
         let inner = match value.ty {
@@ -3853,7 +3924,7 @@ impl Cx<'_> {
             ty: inner,
             range: value.range,
         });
-        let then = self.member(receiver, name, Some(args), range);
+        let then = self.member(receiver, name, Some(args), range, how);
         self.scopes.pop();
         if then.ty != Ty::Unit && !then.ty.is_error() {
             self.report(diag(|| {
