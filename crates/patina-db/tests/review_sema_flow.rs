@@ -359,6 +359,53 @@ fn s3_arms_join_as_the_branches_of_an_if_do() {
 }
 
 #[test]
+fn ir_f12_a_struct_literal_s_values_are_worked_out_as_written() {
+    // `a` took the first call's result, though `b: bump()` is written first.
+    let Some(o) = probe(
+        "struct Pair {
+    a: int
+    b: int
+}
+component T29 {
+    sync var clicks = 0
+    fn bump() -> int {
+        clicks += 1
+        return clicks
+    }
+    fn make() -> int {
+        let p = Pair(b: bump(), a: bump())
+        return p.a * 10 + p.b
+    }
+    on use(user: Player) { clicks = make() }
+}
+",
+    ) else {
+        return;
+    };
+    let pir = o.clean().pir("T29.make");
+    // The two calls' results, in the order they are made.
+    let results: Vec<&str> = pir
+        .lines()
+        .filter(|l| l.contains("call T29.bump"))
+        .map(|l| l.trim().split(']').next().unwrap().trim_start_matches('['))
+        .collect();
+    assert_eq!(results.len(), 2, "{pir}");
+    // The struct is `a` then `b`: two copies, after the calls.
+    let after = pir.split("call T29.bump").nth(2).unwrap();
+    let copies: Vec<&str> = after
+        .lines()
+        .filter_map(|l| l.trim().split_once(" = "))
+        .filter(|(_, from)| results.contains(from))
+        .map(|(_, from)| from)
+        .collect();
+    assert_eq!(
+        copies,
+        [results[1], results[0]],
+        "`a` is the second call's and `b` the first's:\n{pir}"
+    );
+}
+
+#[test]
 fn s8_a_value_against_one_that_may_be_missing_is_not_compared() {
     // `m == 5` was refused; `5 == m` compared the 5 with whether `m` is there.
     let Some(o) = probe(

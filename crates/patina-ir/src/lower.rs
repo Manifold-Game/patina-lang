@@ -1161,12 +1161,15 @@ impl Lw<'_> {
                 vec![Operand::Data(d), Operand::I32(len)]
             }
             TK::EnumCase(_, case) => vec![Operand::I32(i32::from(*case))],
-            TK::StructLit { fields, .. } => {
-                let mut v = Vec::new();
-                for f in fields {
-                    v.extend(self.expr(f));
+            TK::StructLit { fields, order } => {
+                // Each field's value is worked out in the order the literal writes
+                // them (the checker's `order`: call A), and the struct is its
+                // fields' values in declared order.
+                let mut vals: Vec<Vec<Operand>> = vec![Vec::new(); fields.len()];
+                for &i in order {
+                    vals[i] = self.expr(&fields[i]);
                 }
-                v
+                vals.into_iter().flatten().collect()
             }
             TK::Field { base, index } => {
                 let v = self.expr(base);
