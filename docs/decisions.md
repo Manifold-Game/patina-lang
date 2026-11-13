@@ -905,6 +905,13 @@ not listed here is still open.
   sees the body the step began from; an end decided by input (a stop, a replacement)
   sees the body of its input frame, as a press does
   [decided under the owner's delegation, 2026-11-13].
+- Every component on the body with a `predicted on entity.motion.ended` handler hears
+  the end of a predicted motion, not only the component whose code started it. Each
+  hearer is its own reaction: predicted, answered and undone by itself, and all of them
+  are undone when the reaction that started the motion is. A hearer cannot yet tell
+  which motion ended, so it hears every predicted motion's end on its body
+  [decided by the owner, 2026-11-13; not built yet: today only the starting component
+  hears it, and another component's handler never runs].
 - Places and speeds: `Vec3` (the place type, `hit.point`'s) has `x`, `y`, `z`
   (distances), `length` and `normal`, adds and takes away, and scales by a number or a
   quantity; `18m/s` is a `speed`, a speed for a time is a distance and a distance over a
