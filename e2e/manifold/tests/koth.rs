@@ -26,11 +26,11 @@ mod support;
 
 use std::path::Path;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use manifold_ecs::{Entity, VoxelWorld};
 use manifold_mod_test::{Client, ModTest, ServeOptions, Server};
-use support::{Session, copy_sources, player_pack, repo};
+use support::{Session, copy_sources, player_pack, reload, repo};
 
 const MOD_ID: &str = "patina-koth";
 const KOTH: &str = "patina-koth:king_of_the_hill";
@@ -62,29 +62,11 @@ fn zigzag(u: u64) -> i64 {
     ((u >> 1) as i64) ^ -((u & 1) as i64)
 }
 
-fn reloads(server: &Server) -> usize {
-    server
-        .log()
-        .iter()
-        .filter(|r| {
-            r.message.contains("reloaded `patina-koth`") && r.message.starts_with("code watch")
-        })
-        .count()
-}
-
-fn wait_for_reload(server: &mut Server, clients: &mut [&mut Client], n: usize) -> Duration {
-    let started = Instant::now();
-    while reloads(server) < n {
-        assert!(
-            started.elapsed() < Duration::from_secs(30),
-            "no reload: {:#?}",
-            server.warnings()
-        );
-        keep(server);
-        server.step_with(clients, 1).unwrap();
-        std::thread::sleep(Duration::from_millis(20));
-    }
-    started.elapsed()
+/// The save just made reloads on this server, in one tick with the body kept on the
+/// hill. How long the engine's watch took to see the save.
+fn reloaded(server: &mut Server, clients: &mut [&mut Client]) -> Duration {
+    keep(server);
+    reload::reloaded_with(server, clients, MOD_ID)
 }
 
 fn problems(server: &mut Server) -> Vec<String> {
@@ -517,7 +499,7 @@ fn the_round_end_to_end() {
     let built = session
         .save("king_of_the_hill.pta", &edited)
         .expect("the edit compiles");
-    let took = wait_for_reload(&mut server, &mut [&mut ada, &mut bo], 1);
+    let took = reloaded(&mut server, &mut [&mut ada, &mut bo]);
     eprintln!(
         "the scoring edit built in {} ms and reloaded {} ms after the save",
         built.took.as_millis(),
@@ -573,7 +555,7 @@ fn the_round_end_to_end() {
     session
         .save("king_of_the_hill.pta", &reshaped)
         .expect("the reshaped round compiles");
-    wait_for_reload(&mut server, &mut [&mut ada, &mut bo], 2);
+    reloaded(&mut server, &mut [&mut ada, &mut bo]);
     step_until_round(
         &mut server,
         &mut [&mut ada, &mut bo],
@@ -612,7 +594,7 @@ fn the_round_end_to_end() {
     session
         .save("king_of_the_hill.pta", &restored)
         .expect("the second reshape compiles");
-    wait_for_reload(&mut server, &mut [&mut ada, &mut bo], 3);
+    reloaded(&mut server, &mut [&mut ada, &mut bo]);
     let b0 = pts_of(score(&mut server, carrier));
     step_until_round(
         &mut server,

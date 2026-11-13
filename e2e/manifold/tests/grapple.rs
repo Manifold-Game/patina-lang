@@ -34,7 +34,7 @@ mod support;
 use std::time::{Duration, Instant};
 
 use manifold_mod_test::{ModTest, Presser, PresserOptions, ServeOptions, Server};
-use support::{Session, copy_sources, player_pack, repo};
+use support::{Session, copy_sources, player_pack, reload, repo};
 
 const MOD_ID: &str = "patina-grapple";
 const GRAPPLE: &str = "patina-grapple:grapple";
@@ -524,24 +524,8 @@ fn a_live_edit_to_the_motion_step_reaches_both_machines() {
         "return .keep(to.normal * speed * 0.5)",
     );
     assert_ne!(pull, edited);
-    let saved = Instant::now();
     session.save("pull.pta", &edited).expect("it compiles");
-    let mut swapped = None;
-    for _ in 0..2000 {
-        server
-            .step_with_pressers(&mut [], &mut [&mut presser], 1)
-            .unwrap();
-        if let Some((_, outcome)) = presser.code_reloads().first() {
-            assert!(
-                outcome.is_ok(),
-                "the presser's instance swapped: {outcome:?}"
-            );
-            swapped = Some(saved.elapsed());
-            break;
-        }
-        std::thread::sleep(Duration::from_millis(5));
-    }
-    let swapped = swapped.expect("the presser's code reloaded");
+    let swapped = reload::reloaded_on_presser(&mut server, &mut presser, &mut [], MOD_ID);
     // The recharge, and turn back toward open floor.
     presser.look(3.0, -0.25);
     server

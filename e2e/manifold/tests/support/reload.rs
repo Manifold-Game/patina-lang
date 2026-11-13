@@ -209,3 +209,35 @@ pub fn reloaded_on_presser(
     );
     started.elapsed()
 }
+
+/// Every reload of this server that changed a component's layout, oldest first: the
+/// mod, its code generation after the reload, and what its clients are sent to move
+/// their copies (`manifold_host_core::code_reload::CodeReloadHistory`).
+pub fn history(server: &mut Server) -> Vec<(String, u32, Vec<u8>)> {
+    use manifold_host_core::code_reload::CodeReloadHistory;
+    server
+        .read_world(|world| {
+            if world.contains_resource::<CodeReloadHistory>() {
+                world.resource::<CodeReloadHistory>().changes.clone()
+            } else {
+                Vec::new()
+            }
+        })
+        .unwrap()
+}
+
+/// The engine's words for refusing a save of `mod_id`, from the log.
+///
+/// The log is the process's: every server of a test binary writes to it, and a record
+/// names no server. So this is for the words only (the outcome is [`refused_with`],
+/// from this server's own state), `mine` must be something only this test's refusal
+/// says (the part it adds), and one test of a binary may cause a given refusal.
+pub fn refusal_words(server: &Server, mod_id: &str, mine: &str) -> String {
+    let named = format!("`{mod_id}` needs a restart");
+    server
+        .log()
+        .into_iter()
+        .map(|r| r.message)
+        .find(|m| m.contains(&named) && m.contains(mine))
+        .unwrap_or_else(|| panic!("no refusal of `{mod_id}` naming `{mine}` in the log"))
+}

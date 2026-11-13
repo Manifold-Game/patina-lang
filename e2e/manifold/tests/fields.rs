@@ -28,12 +28,12 @@ mod support;
 
 use std::path::Path;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use manifold_ecs::{Entity, VoxelWorld};
 use manifold_engine::dyn_value::DynScalar;
 use manifold_mod_test::{Client, ModTest, ServeOptions, Server};
-use support::{Saved, Session, copy_sources, player_pack, repo};
+use support::{Saved, Session, copy_sources, player_pack, reload, repo};
 
 const MOD_ID: &str = "patina-koth";
 const KOTH: &str = "patina-koth:king_of_the_hill";
@@ -102,36 +102,11 @@ fn f64_at(b: &[u8], at: &mut usize) -> f64 {
     v
 }
 
-fn reloads(server: &Server) -> usize {
-    server
-        .log()
-        .iter()
-        .filter(|r| r.message.starts_with("code watch") && r.message.contains("`patina-koth`"))
-        .count()
-}
-
-fn log_has(server: &Server, needle: &str) -> Option<String> {
-    server
-        .log()
-        .into_iter()
-        .map(|r| r.message)
-        .find(|m| m.contains(needle))
-}
-
-/// Step until the code watch has answered `n` saves (a reload or a refusal).
-fn wait_for_watch(server: &mut Server, clients: &mut [&mut Client], n: usize) -> Duration {
-    let started = Instant::now();
-    while reloads(server) < n {
-        assert!(
-            started.elapsed() < Duration::from_secs(30),
-            "the watch never answered: {:#?}",
-            server.warnings()
-        );
-        keep(server);
-        server.step_with(clients, 1).unwrap();
-        std::thread::sleep(Duration::from_millis(20));
-    }
-    started.elapsed()
+/// The save just made reloads on this server, in one tick with the body kept on the
+/// hill. How long the engine's watch took to see the save.
+fn reloaded(server: &mut Server, ada: &mut Client) -> Duration {
+    keep(server);
+    reload::reloaded_with(server, &mut [ada], MOD_ID)
 }
 
 fn problems(server: &mut Server) -> Vec<String> {
@@ -499,16 +474,11 @@ fn a_synced_var_added_mid_round() {
         "applies live: {:?}",
         saved.warnings
     );
-    let took = wait_for_watch(&mut server, &mut [&mut ada], 1);
-    let line = log_has(&server, "code watch: reloaded `patina-koth`").expect("it reloaded");
+    let took = reloaded(&mut server, &mut ada);
     eprintln!(
-        "built in {} ms, reloaded {} ms after the save: {line}",
+        "built in {} ms; the engine's watch saw the save {} ms after it",
         saved.took.as_millis(),
         took.as_millis()
-    );
-    assert!(
-        line.contains("king_of_the_hill--public"),
-        "migrated: {line}"
     );
 
     // The live round has the new var at its starting value, its time kept.
@@ -523,8 +493,8 @@ fn a_synced_var_added_mid_round() {
     assert_eq!(ph, PLAYING);
     assert_eq!(rnd, 0, "the new var starts at its starting value");
     assert!(
-        left > 0.0 && left <= left0 && left0 - left < 3.0,
-        "the time is kept"
+        left > 0.0 && (left == left0 || left == left0 - 1.0),
+        "the time is kept: one tick passed, so it is what it was or a second less ({left0} then {left})"
     );
     let after = tasks(&mut server);
     assert_eq!(
@@ -533,14 +503,15 @@ fn a_synced_var_added_mid_round() {
     );
 
     // The client was told, and is sent the new layout without leaving.
+    let told = reload::frame(&mut server, &mut ada, MOD_ID, 1, keep);
+    assert_eq!(told.generation, 1, "the mod's first reload");
+    assert!(!told.components.is_empty(), "with the changed layout");
+    assert_eq!(
+        reload::history(&mut server),
+        [(MOD_ID.to_string(), 1, told.components.clone())],
+        "one reload changed a layout on this server, and the client was sent that change"
+    );
     step(&mut server, &mut ada, 3);
-    let told: Vec<_> = ada
-        .code_reloads()
-        .iter()
-        .filter(|r| r.mod_id == MOD_ID)
-        .collect();
-    assert_eq!(told.len(), 1, "one code reload: {told:?}");
-    assert!(!told[0].components.is_empty(), "with the changed layout");
     let sent = ada.component_values(handle);
     eprintln!("the client's copy after: {sent:?}");
     let bytes = &sent.first().expect("the client holds the round").1;
@@ -596,15 +567,13 @@ fn a_var_renamed_with_was() {
         "applies live: {:?}",
         saved.warnings
     );
-    wait_for_watch(&mut server, &mut [&mut ada], 1);
-    let line = log_has(&server, "code watch: reloaded `patina-koth`").expect("it reloaded");
-    eprintln!("{line}");
+    reloaded(&mut server, &mut ada);
     let (ph, left) = round(&mut server, carrier);
     eprintln!("time_left {left0} before, seconds_left {left} after");
     assert_eq!(ph, PLAYING);
     assert!(
-        left > 0.0 && left <= left0 && left0 - left < 3.0,
-        "the value carries over under its new name"
+        left > 0.0 && (left == left0 || left == left0 - 1.0),
+        "the value carries over under its new name ({left0} then {left})"
     );
     assert_eq!(tasks(&mut server), before, "the paused round carries on");
     let l1 = round(&mut server, carrier).1;
@@ -659,9 +628,7 @@ fn a_type_changed_with_an_upgrade() {
         "applies live: {:?}",
         saved.warnings
     );
-    wait_for_watch(&mut server, &mut [&mut ada], 1);
-    let line = log_has(&server, "code watch: reloaded `patina-koth`").expect("it reloaded");
-    eprintln!("{line}");
+    reloaded(&mut server, &mut ada);
     let b = bytes_of(&mut server, carrier, KOTH_PUBLIC);
     let mut at = 0;
     let ph = varint(&b, &mut at);
@@ -670,8 +637,8 @@ fn a_type_changed_with_an_upgrade() {
     eprintln!("time_left: {left0} s (a time) before, {left} (an int) after");
     assert_eq!(ph, PLAYING);
     assert!(
-        left > 0 && (left0.round() as i64 - left).abs() <= 2,
-        "the upgrade carried the value over"
+        left > 0 && (left == left0 as i64 || left == left0 as i64 - 1),
+        "the upgrade carried the value over ({left0} then {left})"
     );
     assert_eq!(tasks(&mut server), before, "the paused round carries on");
     step(&mut server, &mut ada, 2 * TPS);
@@ -723,20 +690,12 @@ fn fields_and_a_wait_changed_together() {
         "applies live: {:?}",
         saved.warnings
     );
-    wait_for_watch(&mut server, &mut [&mut ada], 1);
-    eprintln!(
-        "{}",
-        log_has(&server, "code watch: reloaded `patina-koth`").expect("it reloaded")
-    );
+    reloaded(&mut server, &mut ada);
     // The old code ran over the round's old layout, so it is unloaded at once and
     // the paused round is lost; `on load` starts the rounds again.
     step_until(&mut server, &mut ada, 2 * TPS, "the countdown again", |s| {
         phase(s, carrier) == COUNTDOWN
     });
-    eprintln!(
-        "{}",
-        log_has(&server, "was dropped").expect("the round was dropped")
-    );
     let after = tasks(&mut server);
     assert_eq!(after.len(), 1, "one round again: {after:?}");
     assert_ne!(after[0].0, before[0].0, "a new task");
@@ -801,9 +760,9 @@ fn an_edit_the_engine_refuses() {
         "{w}"
     );
     assert!(w.contains("sides--public"), "{w}");
-    wait_for_watch(&mut server, &mut [&mut ada], 1);
-    let refused = log_has(&server, "code watch: `patina-koth` needs a restart")
-        .expect("the engine refuses it");
+    keep(&mut server);
+    reload::refused_with(&mut server, &mut [&mut ada], MOD_ID);
+    let refused = reload::refusal_words(&server, MOD_ID, "sides--public");
     eprintln!("the engine: {refused}");
     assert!(refused.contains("a component was added"), "{refused}");
     // The round carries on in the code it had.
@@ -922,10 +881,6 @@ fn field_changes_across_a_save_and_a_restart() {
     step_until(&mut server, &mut ada, 4 * TPS, "the countdown again", |s| {
         phase(s, carrier) == COUNTDOWN
     });
-    eprintln!(
-        "{}",
-        log_has(&server, "was dropped").expect("the saved round was dropped")
-    );
     let now = tasks(&mut server);
     assert_eq!(now.len(), 1, "{now:?}");
     assert_ne!(now[0].0, before[0].0, "the rounds started again");
@@ -968,26 +923,23 @@ fn the_cost_of_a_field_change() {
     let drills = server.entities_with(DRILL_PUBLIC).unwrap().len();
     assert_eq!(drills, N);
 
-    let reload =
-        |session: &mut Session, server: &mut Server, ada: &mut Client, n: usize, src: String| {
-            server.start_tick_report().unwrap();
-            session.save("drill.pta", &src).unwrap();
-            wait_for_watch(server, &mut [ada], n);
-            step(server, ada, 2);
-            let w = server.take_tick_report(5).unwrap();
-            *w.step_us.iter().max().unwrap()
-        };
+    let reload = |session: &mut Session, server: &mut Server, ada: &mut Client, src: String| {
+        server.start_tick_report().unwrap();
+        session.save("drill.pta", &src).unwrap();
+        reloaded(server, ada);
+        step(server, ada, 2);
+        let w = server.take_tick_report(5).unwrap();
+        *w.step_us.iter().max().unwrap()
+    };
     let drill = session.file("drill.pta");
     // A body edit: no migration.
     let body = drill.replacen("        stage = 1\n", "        stage = 0 + 1\n", 1);
     assert_ne!(body, drill);
-    let t_body = reload(&mut session, &mut server, &mut ada, 1, body.clone());
+    let t_body = reload(&mut session, &mut server, &mut ada, body.clone());
     // A field edit on the same part: every drill migrates.
     let fields = body.replacen("    sync var ", "    sync var added = 0\n    sync var ", 1);
     assert_ne!(fields, body);
-    let t_fields = reload(&mut session, &mut server, &mut ada, 2, fields.clone());
-    let line = log_has(&server, "drill--public").unwrap_or_default();
-    eprintln!("{line}");
+    let t_fields = reload(&mut session, &mut server, &mut ada, fields.clone());
     // Another field, a time, then that field made whole seconds by an upgrade: every
     // drill's copy goes through the guest's upgrade.
     let timed = fields.replacen(
@@ -995,7 +947,7 @@ fn the_cost_of_a_field_change() {
         "    sync var added = 0\n    sync var timer = 2.5s\n",
         1,
     );
-    let t_timed = reload(&mut session, &mut server, &mut ada, 3, timed.clone());
+    let t_timed = reload(&mut session, &mut server, &mut ada, timed.clone());
     let upgraded = timed
         .replacen("    sync var timer = 2.5s\n", "    sync var timer = 0\n", 1)
         .replacen(
@@ -1003,9 +955,7 @@ fn the_cost_of_a_field_change() {
             "    upgrade(old) {\n        if let t = old.timer { timer = round(t / 1s) }\n    }\n\n    on use(player: Player) {",
             1,
         );
-    let t_upgrade = reload(&mut session, &mut server, &mut ada, 4, upgraded);
-    let line = log_has(&server, "timer").unwrap_or_default();
-    eprintln!("{line}");
+    let t_upgrade = reload(&mut session, &mut server, &mut ada, upgraded);
     let some = server.entities_with(DRILL_PUBLIC).unwrap().len();
     assert_eq!(some, N);
     let per = |a: u32, b: u32| (f64::from(a) - f64::from(b)) / N as f64;

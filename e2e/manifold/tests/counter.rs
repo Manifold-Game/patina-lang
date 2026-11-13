@@ -21,11 +21,10 @@ mod support;
 
 use std::path::Path;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
 
 use manifold_ecs::{Entity, VoxelWorld};
 use manifold_mod_test::{ModTest, ServeOptions, Server};
-use support::{Session, copy_sources, player_pack};
+use support::{Session, copy_sources, player_pack, reload};
 
 const MOD_ID: &str = "patina-counter";
 const PUBLIC_PART: &str = "patina-counter:counter--public";
@@ -186,31 +185,6 @@ fn persist_version(server: &mut Server) -> Option<u32> {
         .unwrap()
 }
 
-fn reloads(server: &Server) -> usize {
-    server
-        .log()
-        .iter()
-        .filter(|r| {
-            r.message.contains("reloaded `patina-counter`") && r.message.starts_with("code watch")
-        })
-        .count()
-}
-
-/// Step until the code watch has reloaded the mod `n` times in all.
-fn wait_for_reload(server: &mut Server, n: usize) -> Duration {
-    let started = Instant::now();
-    while reloads(server) < n {
-        assert!(
-            started.elapsed() < Duration::from_secs(20),
-            "no reload: {:#?}",
-            server.warnings()
-        );
-        server.step(1).unwrap();
-        std::thread::sleep(Duration::from_millis(20));
-    }
-    started.elapsed()
-}
-
 #[test]
 fn the_click_counter_end_to_end() {
     let tmp = tempfile::tempdir().unwrap();
@@ -224,7 +198,7 @@ fn the_click_counter_end_to_end() {
     let players = tmp.path().join("patina-e2e-player");
     player_pack(&players, "patina-e2e-player", &[], false);
     let saves = tmp.path().join("saves");
-    let (mut server, ada, user) = serve(&dir, &players, &saves);
+    let (mut server, mut ada, user) = serve(&dir, &players, &saves);
     let post = spawn_post(&mut server);
     server.step(2).unwrap();
     assert_eq!(
@@ -243,7 +217,7 @@ fn the_click_counter_end_to_end() {
     session
         .save("counter.pta", &five)
         .expect("the edit compiles");
-    let took = wait_for_reload(&mut server, 1);
+    let took = reload::reloaded(&mut server, MOD_ID);
     eprintln!("the edit reloaded {} ms after the save", took.as_millis());
     assert_eq!(
         clicks(&mut server, post),
@@ -270,11 +244,8 @@ fn the_click_counter_end_to_end() {
             && errors[0].contains("P0306"),
         "{errors:?}"
     );
-    for _ in 0..40 {
-        server.step(1).unwrap();
-        std::thread::sleep(Duration::from_millis(25));
-    }
-    assert_eq!(reloads(&server), 1, "nothing reloaded");
+    // (That it reloaded nothing shows at the next save, below: its reload is this
+    // server's second, not its third.)
     use_post(&mut server, user, post);
     assert_eq!(
         clicks(&mut server, post),
@@ -291,7 +262,7 @@ fn the_click_counter_end_to_end() {
     session
         .save("counter.pta", &faulty)
         .expect("the fault compiles");
-    wait_for_reload(&mut server, 2);
+    reload::reloaded(&mut server, MOD_ID);
     use_post(&mut server, user, post);
     server.step(2).unwrap();
     assert_eq!(clicks(&mut server, post), 14, "the failed run is undone");
@@ -325,7 +296,7 @@ fn the_click_counter_end_to_end() {
     session
         .save("counter.pta", &original)
         .expect("the original compiles");
-    wait_for_reload(&mut server, 3);
+    reload::reloaded(&mut server, MOD_ID);
     use_post(&mut server, user, post);
     assert_eq!(clicks(&mut server, post), 15);
 
@@ -340,7 +311,7 @@ fn the_click_counter_end_to_end() {
     session
         .save("counter.pta", &third_fails)
         .expect("the failing code compiles");
-    wait_for_reload(&mut server, 4);
+    reload::reloaded(&mut server, MOD_ID);
     let (a, b) = (spawn_post(&mut server), spawn_post(&mut server));
     server.step(2).unwrap();
     use_post(&mut server, user, a);
@@ -367,7 +338,7 @@ fn the_click_counter_end_to_end() {
     session
         .save("counter.pta", &overflows)
         .expect("the overflow compiles");
-    wait_for_reload(&mut server, 5);
+    reload::reloaded(&mut server, MOD_ID);
     use_post(&mut server, user, b);
     let found = problems(&mut server);
     let overflow = found.last().unwrap();
@@ -387,7 +358,7 @@ fn the_click_counter_end_to_end() {
     session
         .save("counter.pta", &original)
         .expect("the original compiles");
-    wait_for_reload(&mut server, 6);
+    reload::reloaded(&mut server, MOD_ID);
     let all = posts(&mut server);
     let mut counts: Vec<i64> = all.iter().map(|p| clicks(&mut server, *p)).collect();
     assert_eq!(counts.len(), 3, "three posts");

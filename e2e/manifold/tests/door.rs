@@ -20,11 +20,10 @@
 mod support;
 
 use std::sync::Arc;
-use std::time::{Duration, Instant};
 
 use manifold_ecs::{Entity, VoxelWorld};
 use manifold_mod_test::{ModTest, ServeOptions, Server};
-use support::{Session, copy_sources, player_pack, repo};
+use support::{Session, copy_sources, player_pack, reload, repo};
 
 const MOD_ID: &str = "patina-door";
 const HINGE: &str = "patina-door:hinge";
@@ -233,30 +232,6 @@ fn spawn_golem(server: &mut Server, at: glam::Vec3) -> u64 {
         .unwrap()
 }
 
-fn reloads(server: &Server) -> usize {
-    server
-        .log()
-        .iter()
-        .filter(|r| {
-            r.message.contains("reloaded `patina-door`") && r.message.starts_with("code watch")
-        })
-        .count()
-}
-
-fn wait_for_reload(server: &mut Server, n: usize) -> Duration {
-    let started = Instant::now();
-    while reloads(server) < n {
-        assert!(
-            started.elapsed() < Duration::from_secs(20),
-            "no reload: {:#?}",
-            server.warnings()
-        );
-        server.step(1).unwrap();
-        std::thread::sleep(Duration::from_millis(20));
-    }
-    started.elapsed()
-}
-
 fn problems(server: &mut Server) -> Vec<String> {
     server
         .with_world(|world| {
@@ -389,7 +364,7 @@ fn the_locked_door_end_to_end() {
     session
         .save("locked_door.pta", &edited)
         .expect("the edit compiles");
-    let took = wait_for_reload(&mut server, 1);
+    let took = reload::reloaded(&mut server, MOD_ID);
     eprintln!(
         "the code edit reloaded {} ms after the save",
         took.as_millis()
@@ -406,7 +381,7 @@ fn the_locked_door_end_to_end() {
     session
         .save("hinge.pta", &wider)
         .expect("the edit compiles");
-    let took = wait_for_reload(&mut server, 2);
+    let took = reload::reloaded(&mut server, MOD_ID);
     eprintln!(
         "the default edit reloaded {} ms after the save",
         took.as_millis()
