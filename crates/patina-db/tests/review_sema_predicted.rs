@@ -179,3 +179,57 @@ component F04b {
         "`steal` can't run in predicted code: it calls `Ammo.take` on another entity (scripts/p.pta line 7)"
     );
 }
+
+#[test]
+fn p8_two_components_with_one_engine_key_do_not_build() {
+    let Some(o) = probe(
+        "component Coin_purse {
+    sync var a = 0
+    predicted on press(@game:grapple) { a += 1 }
+}
+component CoinPurse {
+    sync var b = 0
+    predicted on press(@game:cast) { b += 1 }
+}
+",
+    ) else {
+        return;
+    };
+    let e = o.only();
+    assert_eq!(
+        (e.code, e.line, e.token.as_str()),
+        ("P0415", 5, "CoinPurse")
+    );
+}
+
+#[test]
+fn p8_two_motion_structs_with_one_engine_key_do_not_build() {
+    let Some(o) = probe(
+        "pub struct PullFast: Motion {
+    speed: speed
+    fn step(body: Body, input: StepInput) -> Step { return .keep(body.velocity) }
+}
+pub struct Pull_fast: Motion {
+    height: distance
+    fn step(body: Body, input: StepInput) -> Step { return .end(.arrived) }
+}
+component F08 {
+    sync var casts = 0
+    predicted on press(@game:grapple) {
+        casts += 1
+        entity.motion.start(PullFast(speed: 3m/s))
+    }
+    predicted on release(@game:grapple) {
+        entity.motion.start(Pull_fast(height: 3m))
+    }
+}
+",
+    ) else {
+        return;
+    };
+    let e = o.only();
+    assert_eq!(
+        (e.code, e.line, e.token.as_str()),
+        ("P0415", 5, "Pull_fast")
+    );
+}

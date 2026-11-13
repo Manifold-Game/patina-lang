@@ -396,8 +396,9 @@ impl Db {
             parsed.push((path.clone(), text, parse));
         }
 
-        // Each struct has what its traits promise [X3].
-        for (file, d) in patina_sema::items::check_traits(&prelude, &components) {
+        // What only the whole mod can say: each struct has what its traits promise
+        // [X3], and no two declarations make one engine key.
+        for (file, d) in patina_sema::items::check_mod(&prelude, &components, &amount_ranges) {
             diagnostics.push(d.in_file(&file));
         }
         // Bodies: checked per handler and function, reused when neither the body nor
