@@ -246,9 +246,14 @@ impl Session {
         self.host.stamp() != self.host_stamp
     }
 
-    /// Whether anything the last build read has changed on the disk since.
-    pub fn inputs_changed(&self) -> bool {
-        look_again(&*self.disk, &self.record) != self.record
+    /// What the last build read.
+    pub fn record(&self) -> &Record {
+        &self.record
+    }
+
+    /// What the last build read, as the disk holds it now.
+    pub fn look(&self) -> Record {
+        look_again(&*self.disk, &self.record)
     }
 
     /// `mod.toml`: the mod's id, its component's name and the permissions it uses.
@@ -460,12 +465,39 @@ impl Session {
 /// rebuilt, not when a script is saved.
 const HOST_LOOK: Duration = Duration::from_secs(1);
 
+/// How long a save in which a script is empty or gone must stay as it is before it
+/// is built. An editor that empties a file before it writes it, or deletes it before
+/// it renames the new one into place, looks for a moment like a script deleted, and
+/// built that way the package loses the script's components: the engine then takes
+/// them off every entity, their values with them.
+pub const HALF_SAVED_WAIT: Duration = Duration::from_secs(1);
+
+/// Whether `now` shows a script the last build read as empty or gone.
+fn half_saved(built: &Record, now: &Record) -> bool {
+    now.iter().any(|(path, mark)| {
+        let script = path.extension().is_some_and(|e| e == "pta");
+        let had_text = matches!(built.get(path), Some(Mark::File(Some(s))) if s.len > 0);
+        let empty = match mark {
+            Mark::File(None) => true,
+            Mark::File(Some(s)) => s.len == 0,
+            Mark::Dir(_) => false,
+        };
+        script && had_text && empty
+    })
+}
+
 /// `patina watch`: a session rebuilt whenever what it read changes. [`Watcher::poll`]
 /// is called with the time since the watch started, by the command line every tenth
 /// of a second and by tests as they please.
+///
+/// A save is built once its files are still: when two polls in a row see the same
+/// change. A save of several files, or of one written in pieces, is then built
+/// whole. A save in which a script is empty or gone waits [`HALF_SAVED_WAIT`].
 pub struct Watcher {
     pub session: Session,
     host_looked: Duration,
+    /// The change the last poll saw, and when it was first seen.
+    seen: Option<(Record, Duration)>,
 }
 
 impl Watcher {
@@ -474,17 +506,37 @@ impl Watcher {
         Watcher {
             session,
             host_looked: Duration::ZERO,
+            seen: None,
         }
     }
 
-    /// Look at the disk; build if what the last build read has changed. `None` when
-    /// there was nothing to do.
+    /// Look at the disk; build if what the last build read has changed and is
+    /// still. `None` when there was nothing to do.
     pub fn poll(&mut self, now: Duration) -> Option<Result<Outcome, String>> {
-        let mut changed = self.session.inputs_changed();
-        if !changed && now.saturating_sub(self.host_looked) >= HOST_LOOK {
+        let look = self.session.look();
+        if look == *self.session.record() {
+            self.seen = None;
+            if now.saturating_sub(self.host_looked) < HOST_LOOK {
+                return None;
+            }
             self.host_looked = now;
-            changed = self.session.host_changed();
+            return self
+                .session
+                .host_changed()
+                .then(|| self.session.build(true, false));
         }
-        changed.then(|| self.session.build(true, false))
+        let since = match &self.seen {
+            Some((seen, since)) if *seen == look => *since,
+            _ => {
+                // Changed since the last poll: it may still be changing.
+                self.seen = Some((look, now));
+                return None;
+            }
+        };
+        if half_saved(self.session.record(), &look) && now.saturating_sub(since) < HALF_SAVED_WAIT {
+            return None;
+        }
+        self.seen = None;
+        Some(self.session.build(true, false))
     }
 }

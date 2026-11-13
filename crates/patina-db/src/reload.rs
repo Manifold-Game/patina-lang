@@ -12,6 +12,7 @@
 //! | a var moved to another audience (`var` to `sync var`) | resets it on every copy | warning `P0971` at the var |
 //! | a var's type changed in a way that doesn't widen, with no `upgrade` | resets it on every copy | warning `P0971` at the var |
 //! | a var removed (no `was` names it) | drops its value from every copy | warning `P0972` at the component |
+//! | a component removed (its script emptied, deleted or renamed away) | takes it off every entity, its values with it | warning `P0972` at the file it was in |
 //!
 //! Everything else applies live: new vars start at their starting value, `was`
 //! names carry values over, safe widenings convert, an `upgrade` runs on each copy.
@@ -28,6 +29,10 @@ use patina_sema::{ComponentSig, Diagnostic, Names};
 pub struct ReloadShape {
     /// Each part, by local id: its fields as (name, type).
     pub parts: BTreeMap<String, Vec<(String, String)>>,
+    /// Each component, by its base part's local id: its name and the file that
+    /// declares it. Empty when not known (a shape read from the ledger, which is
+    /// every part there ever was, not what a game runs).
+    pub components: BTreeMap<String, (String, String)>,
     /// The permissions it uses; `None` when not known (a shape read from the
     /// ledger).
     pub uses: Option<Vec<String>>,
@@ -49,6 +54,10 @@ impl ReloadShape {
             ..Default::default()
         };
         for c in components {
+            if c.is_component() {
+                out.components
+                    .insert(snake(&c.name), (c.name.clone(), c.file.clone()));
+            }
             for p in parts(c) {
                 let fields = p
                     .vars
@@ -243,6 +252,38 @@ pub fn check(
                 .in_file(file),
             );
         }
+    }
+    // A component the game runs that no script declares any more. The engine applies
+    // that live: it takes the component off every entity. A script seen half saved
+    // looks the same, so say it before the package is written.
+    for (base, (name, file)) in &before.components {
+        if after.components.contains_key(base) {
+            continue;
+        }
+        let vars: Vec<String> = before
+            .parts
+            .iter()
+            .filter(|(part, _)| {
+                (*part == base || part.starts_with(&format!("{base}--")))
+                    && !part.ends_with("--settings")
+            })
+            .flat_map(|(_, fields)| fields.iter().map(|(n, _)| format!("`{n}`")))
+            .collect();
+        let with = match vars.is_empty() {
+            true => String::new(),
+            false => format!(", and its {} with it", vars.join(", ")),
+        };
+        out.push(
+            Diagnostic::warning(
+                "P0972",
+                patina_syntax::TextRange::default(),
+                format!(
+                    "this save removes the component `{name}`: every entity that has one loses it{with}"
+                ),
+            )
+            .help("if its script is only being saved or moved, save again before the game reloads; a component that comes back later needs a restart")
+            .in_file(file),
+        );
     }
     if let (Some(a), Some(b)) = (&before.uses, &after.uses)
         && a != b
