@@ -1444,7 +1444,13 @@ impl Parser {
             self.finish();
             return ok;
         }
-        if self.at("start") && self.peek_nth(1).is_some_and(|t| t.kind == K::Ident) {
+        // `start f()`. Before a word that is an operator (`start div 2`), `start` is a
+        // name like any other.
+        if self.at("start")
+            && self
+                .peek_nth(1)
+                .is_some_and(|t| t.kind == K::Ident && binary_power(&t.text).is_none())
+        {
             self.start(K::StartExpr);
             self.bump();
             let ok = self.postfix();

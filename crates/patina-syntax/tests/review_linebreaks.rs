@@ -168,7 +168,7 @@ fn by_the_rules(tokens: &[SyntaxToken]) -> Vec<K> {
 const LEADS: &[&str] = &["&&", "||", "??"];
 /// Punctuation that, starting a line, chains onto the line above unless the line is a
 /// match arm.
-const CHAINS: &[&str] = &["."];
+const CHAINS: &[&str] = &[".", "?."];
 
 fn scripts() -> Vec<PathBuf> {
     let here = Path::new(env!("CARGO_MANIFEST_DIR"));

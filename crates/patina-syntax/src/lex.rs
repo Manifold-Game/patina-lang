@@ -4,8 +4,8 @@
 //! break and classes each one: [`SyntaxKind::Newline`] where it ends a statement,
 //! [`SyntaxKind::LineBreak`] (trivia) where the line obviously continues: inside `(` or
 //! `[`, after an operator or comma, before a line starting with `&&`, `||` or `??`, and
-//! before a line starting with `.` (a method chain) unless that line has a top-level `=>`
-//! (a match arm). These are the draft lexer's rules, applied without dropping anything.
+//! before a line starting with `.` or `?.` (a method chain) unless that line has a
+//! top-level `=>` (a match arm). These are the draft lexer's rules, applied without dropping anything.
 //!
 //! "After an operator" means punctuation here. A word such as `div` is an operator only
 //! where the grammar reads it as one, and a name everywhere else (`let step = 2`), which
@@ -35,6 +35,11 @@ const CONTINUES: &[&str] = &[
 
 /// Tokens that, starting a line, continue the previous one.
 const LEADS: &[&str] = &["&&", "||", "??"];
+
+/// Tokens that, starting a line, chain onto the previous one: `x` then `.name` or
+/// `?.name` on the next line. Not when the line is a match arm (`.case => …`), and not
+/// straight after a `{`, where `.case` is a value of its own.
+const CHAINS: &[&str] = &[".", "?."];
 
 /// U+FEFF: what some Windows tools put at the start of a UTF-8 file.
 pub(crate) const BOM: char = '\u{feff}';
@@ -141,7 +146,9 @@ fn raw(src: &str, base: u32) -> Vec<SyntaxToken> {
                 while j < n {
                     let cj = chars[j].1;
                     let next_is_word = ch(j + 1).is_some_and(is_word);
-                    if is_word(cj) || cj == '/' || cj == '-' || (cj == '.' && next_is_word) {
+                    // A `/` or `.` is part of the path only with a name after it:
+                    // `@base:brass_key// the key` ends at the key.
+                    if is_word(cj) || cj == '-' || ((cj == '/' || cj == '.') && next_is_word) {
                         j += 1;
                     } else {
                         break;
@@ -318,7 +325,8 @@ fn classify_newlines(toks: &mut [SyntaxToken]) {
         let next_tok = next.map(|j| &toks[j]);
         let next_leads = next_tok
             .is_some_and(|n| n.kind == SyntaxKind::Punct && LEADS.contains(&n.text.as_str()));
-        let method_chain = next_tok.is_some_and(|n| n.kind == SyntaxKind::Punct && n.text == ".")
+        let method_chain = next_tok
+            .is_some_and(|n| n.kind == SyntaxKind::Punct && CHAINS.contains(&n.text.as_str()))
             && prev_tok.is_none_or(|p| p.text != "{")
             && !{
                 let at = next.unwrap_or(0);
