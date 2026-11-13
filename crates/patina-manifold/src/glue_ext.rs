@@ -404,6 +404,7 @@ impl Glue<'_> {
                 reasons.push((c, Self::text(m, words)));
             }
         }
+        let other_text = Self::text(m, "the amount call failed");
         let busy_text = Self::text(m, "another run this tick holds that amount");
         let short_text = Self::text(m, "there is not enough of it");
         b.if_(l(failed), |b| {
@@ -437,6 +438,12 @@ impl Glue<'_> {
                     b.call_fn(FAIL_HERE, vec![ptr.clone(), len.clone()], &[]);
                 });
             }
+            // An error this compiler has no words for is still an error: never
+            // read on as if the call had succeeded.
+            let unhandled = b.bin32(BinOp::Eq, l(st), i32c(-1));
+            b.if_(l(unhandled), |b| {
+                b.call_fn(FAIL_HERE, vec![other_text.0.clone(), other_text.1.clone()], &[]);
+            });
         });
         let mut out = Vec::new();
         if status {

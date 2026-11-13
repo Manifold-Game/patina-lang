@@ -287,6 +287,13 @@ impl Encoder<'_> {
                             Some(Value::Struct(f)) => f.as_slice(),
                             _ => return Err(format!("{vpath}: expected fields")),
                         };
+                        // As for a struct: a name the variant lacks is a mistake,
+                        // never a field left at its default.
+                        for (fname, _) in given {
+                            if !fields.iter().any(|f| &f.name == fname) {
+                                return Err(format!("{vpath}: no field `{fname}`"));
+                            }
+                        }
                         for f in fields {
                             let fv = given.iter().find(|(n, _)| n == &f.name).map(|(_, v)| v);
                             self.ty(&f.ty, fv, out, &format!("{vpath}.{}", f.name))?;

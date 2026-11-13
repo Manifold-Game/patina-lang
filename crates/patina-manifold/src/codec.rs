@@ -15,6 +15,17 @@ use crate::decls::Part;
 
 pub const VARINT_READ: &str = "patina.pc.varint_read";
 pub const VARINT_WRITE: &str = "patina.pc.varint_write";
+/// `patina.pc.unknown()`: the host sent a kind of value this compiler's host
+/// description does not have; say so, then the run fails.
+pub const UNKNOWN: &str = "patina.pc.unknown";
+
+/// [`UNKNOWN`]: `reason` is the text's data and length.
+pub fn unknown_fn(reason: (Operand, Operand)) -> Function {
+    let mut b = FnBuilder::new(UNKNOWN, vec![], vec![]);
+    b.call_fn(crate::glue_ext::FAIL_HERE, vec![reason.0, reason.1], &[]);
+    b.emit(Inst::Trap);
+    b.finish()
+}
 
 /// `varint_read(p) -> (value, next)`.
 pub fn varint_read() -> Function {
@@ -39,8 +50,13 @@ pub fn varint_read() -> Function {
             shift,
             patina_ir::Expr::Bin(BinOp::Add, ValTy::I64, l(shift), i64c(7)),
         );
-        let more = b.bin32(BinOp::And, l(byte), i32c(0x80));
-        b.emit(Inst::BrIf(l(more), 0));
+        // A `u64` is at most ten bytes: bytes that never end one are not followed
+        // through memory.
+        let high = b.bin32(BinOp::And, l(byte), i32c(0x80));
+        let more = b.bin32(BinOp::Ne, l(high), i32c(0));
+        let room = b.bin64(BinOp::LtS, l(shift), i64c(70));
+        let on = b.bin32(BinOp::And, l(more), l(room));
+        b.emit(Inst::BrIf(l(on), 0));
         b.emit(Inst::Br(1));
     });
     b.ret(vec![l(v), l(p)]);
@@ -243,6 +259,8 @@ impl<'s> Skips<'s> {
                     });
                 }
                 // A variant the schema does not know: the payload cannot be walked.
+                // The run fails, saying so.
+                b.call_fn(UNKNOWN, vec![], &[]);
                 b.emit(Inst::Trap);
             }
         }
@@ -268,16 +286,36 @@ impl<'s> Skips<'s> {
 
 /// `decode.<part>(bytes, len, frame)`: a part's fields into the frame's slots.
 /// An amount's mirror is a `U64`: a plain varint, no zigzag.
+///
+/// The bytes are the engine's, and must hold every declared field: bytes that end
+/// early fail the run with `short` (a text's data and length), where reading on
+/// would take whatever follows in memory for the missing fields. Longer bytes are
+/// fine: what follows the declared fields is not ours to read.
 pub fn part_decoder(
     name: &str,
     c: &ComponentSig,
     part: &Part,
     frame: &FrameLayout,
     asset_glue: &dyn Fn(Ty) -> Option<String>,
+    short: (Operand, Operand),
 ) -> Function {
     let mut b = FnBuilder::new(name, vec![ValTy::I32, ValTy::I32, ValTy::I32], vec![]);
     let (p, f) = (b.param(0), b.param(2));
+    let end = b.bin32(BinOp::Add, l(b.param(0)), l(b.param(1)));
+    // After each field: has the reading run past the end?
+    let within = |b: &mut FnBuilder, p: Local| {
+        let past = b.bin32(BinOp::LtU, l(end), l(p));
+        b.if_(l(past), |b| {
+            b.call_fn(
+                crate::glue_ext::FAIL_HERE,
+                vec![short.0.clone(), short.1.clone()],
+                &[],
+            );
+        });
+    };
     for &i in &part.vars {
+        // The field before this one was all there.
+        within(&mut b, p);
         let slot = frame.slots[part.slot(c, i)];
         let (_, ty, _) = part.member(c, i);
         // An asset setting holds a dense id: its key comes from the host.
@@ -330,12 +368,23 @@ pub fn part_decoder(
             }
             Stored::Bytes => {
                 let n = read_varint32(&mut b, p);
+                // A length that runs past the end is not a text to keep.
+                let room = b.bin32(BinOp::Sub, l(end), l(p));
+                let over = b.bin32(BinOp::LtU, l(room), l(n));
+                b.if_(l(over), |b| {
+                    b.call_fn(
+                        crate::glue_ext::FAIL_HERE,
+                        vec![short.0.clone(), short.1.clone()],
+                        &[],
+                    );
+                });
                 b.store(MemTy::I32, l(f), slot.offset, l(p));
                 b.store(MemTy::I32, l(f), slot.offset + 4, l(n));
                 advance(&mut b, p, l(n));
             }
         }
     }
+    within(&mut b, p);
     b.ret(vec![]);
     b.finish()
 }

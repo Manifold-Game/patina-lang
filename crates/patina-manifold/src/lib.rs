@@ -337,6 +337,14 @@ impl Backend {
                 }
             });
         }
+        // What a codec says of a value it has no rule for. (Glue's texts come after
+        // the scripts' own in the module's data.)
+        let unknown = "the engine sent a kind of value this compiler does not know (build the mod against this engine)";
+        let unknown = (
+            patina_ir::Operand::Data(m.data(unknown.as_bytes().to_vec())),
+            patina_ir::Operand::I32(unknown.len() as i32),
+        );
+        m.functions.push(codec::unknown_fn(unknown));
         // Part codecs for every component: a run may reach any of them (through
         // calls on other entities, too).
         for fr in &frames {
@@ -344,12 +352,21 @@ impl Backend {
                 if part.vars.is_empty() {
                     continue;
                 }
+                let short = format!(
+                    "the engine's bytes for `{}` are shorter than its declared fields",
+                    part.key(input.mod_id)
+                );
+                let short = (
+                    patina_ir::Operand::Data(m.data(short.as_bytes().to_vec())),
+                    patina_ir::Operand::I32(short.len() as i32),
+                );
                 m.functions.push(codec::part_decoder(
                     &glue::decode_name(input.mod_id, part),
                     fr.component,
                     part,
                     &fr.layout,
                     &|ty| self.asset_glue(ty),
+                    short,
                 ));
                 if !part.settings {
                     m.functions.push(codec::part_encoder(
