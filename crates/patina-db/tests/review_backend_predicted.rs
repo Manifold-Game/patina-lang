@@ -116,3 +116,53 @@ fn a_server_handler_still_asks_an_asset_settings_key() {
     assert_eq!(run.host().asked("manifold:entity/entity#asset-key").len(), 1);
     assert_eq!(*played.borrow(), "base:tuned_chime");
 }
+
+fn staff_mod(backend: &std::sync::Arc<patina_manifold::Backend>) -> patina_manifold::Linked {
+    linked(build(
+        backend,
+        &[
+            ("frost_staff.pta", &staff()),
+            ("cooldown.pta", &cooldown()),
+            ("effects.pta", &effects()),
+        ],
+    ))
+}
+
+/// P10: a predicted handler is called with the platform domains its function
+/// declares, none by default, so entity calls were refused even inside
+/// `server { }`. It declares what the mod's systems declare.
+#[test]
+fn p10_a_predicted_handler_declares_the_domains_a_system_has() {
+    let Some(backend) = backend() else { return };
+    // The staff beside a component with an ordinary handler, so the mod has a system.
+    let linked = linked(build(
+        &backend,
+        &[
+            ("frost_staff.pta", &staff()),
+            ("cooldown.pta", &cooldown()),
+            ("effects.pta", &effects()),
+            (
+                "post.pta",
+                "component Post {
+    sync var used = 0
+    on use(other) { used += 1 }
+}
+",
+            ),
+        ],
+    ));
+    let decls = declared(&backend, &linked);
+    let handlers = items(at(&decls, "script.predicted_handlers"));
+    assert_eq!(handlers.len(), 1);
+    let function = uint(at(&handlers[0], "function"));
+    let domains = items(at(&decls, "script.function_domains"));
+    assert_eq!(domains.len(), 1, "one entry a predicted handler: {domains:?}");
+    assert_eq!(uint(at(&domains[0], "function")), function);
+    let system = &items(at(&items(at(&decls, "server"))[0], "systems"))[0];
+    assert_eq!(
+        at(&domains[0], "domains"),
+        at(system, "domains"),
+        "the handler's domains are a system's"
+    );
+    assert!(!items(at(system, "domains")).is_empty());
+}

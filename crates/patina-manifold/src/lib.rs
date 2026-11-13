@@ -599,6 +599,7 @@ impl Backend {
                 reads: vec![],
                 writes: vec![],
                 predicted: false,
+                domains: false,
             })
             .collect();
         // Predicted handlers [P2]: each a function the engine calls through
@@ -643,6 +644,7 @@ impl Backend {
                 reads: all_parts.clone(),
                 writes: all_writes.clone(),
                 predicted: true,
+                domains: true,
             });
             for &c in &p.reach {
                 let s = decls::snake(&input.components[c].name);
@@ -721,6 +723,7 @@ impl Backend {
                     reads: vec![],
                     writes: vec![],
                     predicted: true,
+                    domains: false,
                 });
             }
         }

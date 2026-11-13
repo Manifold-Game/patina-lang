@@ -275,3 +275,89 @@ pub fn ok(
     }
     Ok(vec![])
 }
+
+// ---- the declarations, read back ---------------------------------------------------
+
+use patina_host::Value;
+
+/// The mod's declarations, decoded against the engine's own schema.
+pub fn declared(backend: &Backend, linked: &Linked) -> Value {
+    let def = backend
+        .bundle
+        .schemas
+        .payloads
+        .get("mod-declarations")
+        .expect("the payload");
+    patina_host::value::decode(&backend.bundle.schemas, &def.shape, &linked.declarations)
+        .expect("the declarations decode")
+}
+
+/// `value.a.b.c`.
+pub fn at<'v>(value: &'v Value, path: &str) -> &'v Value {
+    let mut v = value;
+    for name in path.split('.') {
+        // An `Option` is looked through.
+        if let Value::Option(Some(inner)) = v {
+            v = inner;
+        }
+        v = v
+            .field(name)
+            .unwrap_or_else(|| panic!("no `{name}` of `{path}` in {v:?}"));
+    }
+    if let Value::Option(Some(inner)) = v {
+        v = inner;
+    }
+    v
+}
+
+pub fn items(value: &Value) -> &[Value] {
+    match value {
+        Value::List(items) => items,
+        other => panic!("a list wanted: {other:?}"),
+    }
+}
+
+pub fn text(value: &Value) -> &str {
+    match value {
+        Value::Str(s) => s,
+        other => panic!("text wanted: {other:?}"),
+    }
+}
+
+pub fn uint(value: &Value) -> u64 {
+    match value {
+        Value::Uint(n) => *n,
+        other => panic!("a number wanted: {other:?}"),
+    }
+}
+
+/// The schema of part `local` (`counter--public`): each field's name and kind.
+pub fn schema_of(decls: &Value, local: &str) -> Vec<(String, Value)> {
+    for manifest in items(at(decls, "server")) {
+        for c in items(at(manifest, "components")) {
+            if text(at(c, "local_id")) == local {
+                return items(at(c, "schema"))
+                    .iter()
+                    .map(|f| (text(at(f, "name")).to_string(), at(f, "kind").clone()))
+                    .collect();
+            }
+        }
+    }
+    panic!("no part `{local}` declared");
+}
+
+/// The declared default bytes of part `local`.
+pub fn default_of(decls: &Value, local: &str) -> Vec<u8> {
+    for manifest in items(at(decls, "server")) {
+        for c in items(at(manifest, "components")) {
+            if text(at(c, "local_id")) == local {
+                return match at(c, "default") {
+                    Value::Bytes(b) => b.clone(),
+                    Value::List(l) => l.iter().map(|x| uint(x) as u8).collect(),
+                    other => panic!("bytes wanted: {other:?}"),
+                };
+            }
+        }
+    }
+    panic!("no part `{local}` declared");
+}

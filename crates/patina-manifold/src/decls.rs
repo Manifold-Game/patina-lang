@@ -366,6 +366,22 @@ pub struct FunctionDecl {
     pub writes: Vec<u64>,
     /// Safe in predicted code (a predicted handler is).
     pub predicted: bool,
+    /// It runs with the platform domains a system of the mod has ([`domains`]): a
+    /// predicted handler, whose `server { }` blocks have an ordinary handler's
+    /// powers. A function the engine calls compute-only (an upgrade, a motion's
+    /// step) declares none.
+    pub domains: bool,
+}
+
+/// The platform domains the mod's code runs with (`DomainAccess`), for a system and
+/// for a function the engine calls: one definition, so a server block can reach
+/// what an ordinary handler reaches.
+fn domains() -> Value {
+    Value::list([Value::record([
+        ("domain", Value::unit("Entity")),
+        ("read", Value::Bool(true)),
+        ("write", Value::Bool(true)),
+    ])])
 }
 
 /// A predicted handler, as the engine registers it.
@@ -568,14 +584,7 @@ pub fn encode(bundle: &HostBundle, input: &DeclInput<'_>) -> Result<Vec<u8>, Str
                 ("write_set", ids(&s.write_set)),
                 ("read_components", ids(&s.components)),
                 ("write_components", ids(&s.writes)),
-                (
-                    "domains",
-                    Value::list([Value::record([
-                        ("domain", Value::unit("Entity")),
-                        ("read", Value::Bool(true)),
-                        ("write", Value::Bool(true)),
-                    ])]),
-                ),
+                ("domains", domains()),
             ])
         })
         .collect();
@@ -658,6 +667,12 @@ pub fn encode(bundle: &HostBundle, input: &DeclInput<'_>) -> Result<Vec<u8>, Str
                             ("component", Value::str(part.clone())),
                             ("function", Value::Uint(*f)),
                         ])
+                    })),
+                ),
+                (
+                    "function_domains",
+                    Value::list(input.functions.iter().filter(|f| f.domains).map(|f| {
+                        Value::record([("function", Value::Uint(f.id)), ("domains", domains())])
                     })),
                 ),
                 (
