@@ -5,7 +5,61 @@
 //! Only the parser knows whether a word is an operator, so it decides.
 
 use patina_syntax::lex::lex;
-use patina_syntax::{Parse, SyntaxKind as K, parse_file};
+use patina_syntax::{LineCol, LineIndex, Parse, SyntaxKind as K, parse_file};
+
+// SY4: a UTF-8 byte-order mark (Windows PowerShell 5.1's `Out-File -Encoding utf8`
+// writes one) was an unknown character: an error at 1:1 and the first item lost.
+
+const BOM: &str = "\u{feff}";
+
+#[test]
+fn sy4_a_byte_order_mark_is_trivia() {
+    for rest in [
+        "component Counter {\n    sync var clicks = 0\n}\n",
+        "// A counter.\ncomponent Counter {\n    sync var clicks = 0\n}\n",
+        "\r\ncomponent Counter {\r\n}\r\n",
+        "",
+    ] {
+        let src = format!("{BOM}{rest}");
+        let tokens = lex(&src);
+        assert_eq!(tokens[0].text, BOM);
+        assert!(tokens[0].kind.is_trivia(), "{:?}", tokens[0]);
+        let p = parse_file(&src);
+        assert!(p.errors.is_empty(), "{:?}", p.errors);
+        assert_eq!(p.tree.text(), src, "the mark is still in the tree");
+        // The same tree as without it, but for the mark.
+        let plain = parse_file(rest);
+        let kinds = |p: &Parse| -> Vec<K> { p.tree.descendants().iter().map(|n| n.kind).collect() };
+        assert_eq!(kinds(&p), kinds(&plain));
+    }
+}
+
+#[test]
+fn sy4_columns_on_the_first_line_are_the_ones_an_editor_shows() {
+    let src = format!("{BOM}compnent Counter {{\n}}\n");
+    let p = parse_file(&src);
+    assert_eq!(p.errors.len(), 1, "{:?}", p.errors);
+    let index = LineIndex::new(&src);
+    assert_eq!(
+        index.line_col(p.errors[0].range.start),
+        LineCol { line: 1, col: 1 }
+    );
+    assert_eq!(index.line_col(0), LineCol { line: 1, col: 1 });
+    assert_eq!(index.line_col(3 + 9), LineCol { line: 1, col: 10 });
+    assert_eq!(index.line_text(1), "compnent Counter {");
+    assert_eq!(
+        index.line_col(src.len() as u32 - 2),
+        LineCol { line: 2, col: 1 }
+    );
+}
+
+#[test]
+fn sy4_the_mark_anywhere_else_is_still_an_error() {
+    let src = format!("component C {{\n{BOM}}}\n{BOM}");
+    let p = parse_file(&src);
+    assert_eq!(p.tree.text(), src);
+    assert_eq!(p.errors.len(), 2, "{:?}", p.errors);
+}
 
 fn body(stmts: &str) -> String {
     format!("component C {{\n    on use(by: Player) {{\n{stmts}\n    }}\n}}\n")

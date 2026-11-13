@@ -35,6 +35,9 @@ const CONTINUES: &[&str] = &[
 /// Tokens that, starting a line, continue the previous one.
 const LEADS: &[&str] = &["&&", "||", "??"];
 
+/// U+FEFF: what some Windows tools put at the start of a UTF-8 file.
+pub(crate) const BOM: char = '\u{feff}';
+
 fn is_word_start(c: char) -> bool {
     c.is_ascii_alphabetic() || c == '_'
 }
@@ -71,6 +74,12 @@ fn raw(src: &str) -> Vec<SyntaxToken> {
             text: src[s as usize..e as usize].to_string(),
         });
     };
+    // A byte-order mark opening the file is not code: it is kept, as trivia, so the
+    // tree still prints back the file byte for byte.
+    if ch(0) == Some(BOM) {
+        i = 1;
+        push(SyntaxKind::Whitespace, 0, 1, &mut out);
+    }
     while i < n {
         let c = chars[i].1;
         let start = i;

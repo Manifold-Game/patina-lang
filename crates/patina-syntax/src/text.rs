@@ -78,7 +78,7 @@ impl LineIndex {
             Ok(i) => i,
             Err(i) => i - 1,
         };
-        let start = self.starts[line] as usize;
+        let start = self.starts[line] as usize + self.mark(line);
         let end = (offset as usize).min(self.text.len());
         let col = self.text.get(start..end).map_or(0, |s| s.chars().count()) as u32;
         LineCol {
@@ -97,7 +97,18 @@ impl LineIndex {
             .starts
             .get(i + 1)
             .map_or(self.text.len(), |&e| e as usize);
-        self.text[start as usize..end].trim_end_matches(['\n', '\r'])
+        self.text[start as usize + self.mark(i)..end].trim_end_matches(['\n', '\r'])
+    }
+
+    /// The bytes of a byte-order mark opening 0-based `line`: only the first line can
+    /// have one. An editor shows the mark as nothing, so it is no column and no part
+    /// of the line's text.
+    fn mark(&self, line: usize) -> usize {
+        if line == 0 && self.text.starts_with(crate::lex::BOM) {
+            crate::lex::BOM.len_utf8()
+        } else {
+            0
+        }
     }
 
     pub fn line_count(&self) -> u32 {
