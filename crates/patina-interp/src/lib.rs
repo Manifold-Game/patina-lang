@@ -80,8 +80,8 @@ impl Val {
 /// Why a run ended without returning.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Trap {
-    /// A fault the code foresaw (`Inst::Fault`): its reason, and the line of the
-    /// statement it stands in (0 in generated code with no position).
+    /// A fault the code foresaw (`Inst::Fault`): its reason, and the line its site
+    /// names.
     Fault { reason: String, line: u32 },
     /// `Inst::Trap`: code the compiler says is never reached.
     Unreachable { line: u32 },
@@ -267,7 +267,10 @@ impl<'m, H: Host> Machine<'m, H> {
         }
         let mut locals: Vec<Val> = f.locals.iter().map(|t| Val::zero(*t)).collect();
         locals[..args.len()].copy_from_slice(args);
-        let out = match self.run(f, &mut locals, &f.body)? {
+        let line = self.line;
+        let flow = self.run(f, &mut locals, &f.body)?;
+        self.line = line;
+        let out = match flow {
             Flow::Return(v) => v,
             Flow::Normal if f.results.is_empty() => Vec::new(),
             Flow::Normal => {
@@ -455,10 +458,16 @@ impl<'m, H: Host> Machine<'m, H> {
                 }
                 Inst::Trap => return Err(Trap::Unreachable { line: self.line }),
                 Inst::Pos(p) => self.line = p.line,
-                Inst::Fault { reason, .. } => {
+                Inst::Fault { reason, site, .. } => {
+                    // The fault's own place, as the engine reports it.
+                    let line = self
+                        .module
+                        .sites
+                        .get(*site as usize)
+                        .map_or(self.line, |s| s.pos.line);
                     return Err(Trap::Fault {
                         reason: reason.clone(),
-                        line: self.line,
+                        line,
                     });
                 }
                 Inst::HostCall { args, results, .. } | Inst::Amount { args, results, .. } => {

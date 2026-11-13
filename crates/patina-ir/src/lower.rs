@@ -541,27 +541,7 @@ impl Lw<'_> {
                 place, op, value, ..
             } => {
                 let rhs = self.expr(value);
-                let new = match op {
-                    None => rhs,
-                    Some(bop) if value.ty.is_floating() => {
-                        let cur = self.read_place(*place);
-                        let o = match bop {
-                            TB::Sub => BinOp::Sub,
-                            TB::Mul => BinOp::Mul,
-                            // `/=` on a float or a quantity [C6].
-                            TB::FDiv => BinOp::DivS,
-                            _ => BinOp::Add,
-                        };
-                        vec![self.set(
-                            ValTy::F64,
-                            Expr::Bin(o, ValTy::F64, cur[0].clone(), rhs[0].clone()),
-                        )]
-                    }
-                    Some(bop) => {
-                        let cur = self.read_place(*place);
-                        vec![self.int_op(*bop, cur[0].clone(), rhs[0].clone(), value.range)]
-                    }
-                };
+                let new = self.assigned(*place, *op, value, rhs);
                 self.write_place(*place, new);
                 // An upgrade answers with the vars it set [O5].
                 if let (Place::Var(i), BodyKind::Upgrade) = (place, self.body.kind) {
@@ -707,6 +687,39 @@ impl Lw<'_> {
                     then: b,
                     otherwise: vec![],
                 });
+            }
+        }
+    }
+
+    /// What `place op= value` puts in the place, `rhs` being the value's operands:
+    /// the right side is worked out first, then the place is read and the operator
+    /// applied, so the place is never held across a call or a wait (call A).
+    fn assigned(
+        &mut self,
+        place: Place,
+        op: Option<TB>,
+        value: &TE,
+        rhs: Vec<Operand>,
+    ) -> Vec<Operand> {
+        match op {
+            None => rhs,
+            Some(bop) if value.ty.is_floating() => {
+                let cur = self.read_place(place);
+                let o = match bop {
+                    TB::Sub => BinOp::Sub,
+                    TB::Mul => BinOp::Mul,
+                    // `/=` on a float or a quantity [C6].
+                    TB::FDiv => BinOp::DivS,
+                    _ => BinOp::Add,
+                };
+                vec![self.set(
+                    ValTy::F64,
+                    Expr::Bin(o, ValTy::F64, cur[0].clone(), rhs[0].clone()),
+                )]
+            }
+            Some(bop) => {
+                let cur = self.read_place(place);
+                vec![self.int_op(bop, cur[0].clone(), rhs[0].clone(), value.range)]
             }
         }
     }
@@ -2825,11 +2838,9 @@ impl Lw<'_> {
             Stmt::Assign {
                 place, op, value, ..
             } => {
+                // The place is read once the call or wait has come back.
                 let v = self.site_expr(value);
-                let new = match op {
-                    None => v,
-                    Some(_) => v,
-                };
+                let new = self.assigned(*place, *op, value, v);
                 self.write_place(*place, new);
             }
             Stmt::Expr(e) => {

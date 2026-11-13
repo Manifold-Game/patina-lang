@@ -1,0 +1,81 @@
+//! Values across a wait (review findings IR-F2 = W2, IR-F1 = W3, W1): what a function
+//! that waits computes, run by the PIR interpreter with the stub task runtime.
+
+use patina_interp::front::compile;
+use patina_interp::world::{PLAYER, World};
+
+/// `x += f()` where `f` waits adds to `x` as it is when `f` returns [IR-F2].
+#[test]
+fn a_compound_assignment_from_a_call_that_waits_applies_its_operator() {
+    let c = compile(
+        "component Drill {
+    sync var total = 10
+    var local_result = 0
+    var running: Task? = none
+
+    fn slow() -> int {
+        wait 1s
+        return 3
+    }
+
+    fn adds() {
+        total += slow()
+        total -= slow()
+        total *= slow()
+        var n = 100
+        n -= slow()
+        local_result = n
+    }
+
+    on use(player: Player) {
+        running = start adds()
+    }
+}
+",
+    );
+    let mut w = World::new(&c);
+    w.call("Drill.use", &PLAYER).unwrap();
+    // The first `slow()` is waiting: nothing is added yet, and what another
+    // handler does to `total` meanwhile is kept.
+    w.advance(5).unwrap();
+    assert_eq!(w.int("Drill", "total"), 10);
+    w.set_var("Drill", "total", &[patina_interp::Val::I64(20)]);
+    w.advance(15).unwrap();
+    assert_eq!(w.int("Drill", "total"), 23, "20 + 3");
+    w.advance(20).unwrap();
+    assert_eq!(w.int("Drill", "total"), 20, "23 - 3");
+    w.run(100).unwrap();
+    assert_eq!(w.int("Drill", "total"), 60, "20 * 3");
+    assert_eq!(w.int("Drill", "local_result"), 97, "a local too: 100 - 3");
+}
+
+/// The overflow check of the operator is kept [IR-F2].
+#[test]
+fn a_compound_assignment_from_a_call_that_waits_still_faults_on_overflow() {
+    let c = compile(
+        "component Drill {
+    sync var total = 9223372036854775807
+    var running: Task? = none
+    fn slow() -> int {
+        wait 1s
+        return 3
+    }
+    fn adds() {
+        total += slow()
+    }
+    on use(player: Player) {
+        running = start adds()
+    }
+}
+",
+    );
+    let mut w = World::new(&c);
+    w.call("Drill.use", &PLAYER).unwrap();
+    match w.run(100) {
+        Err(patina_interp::Trap::Fault { reason, line }) => {
+            assert!(reason.contains("`+` overflowed"), "{reason}");
+            assert_eq!(line, 9);
+        }
+        other => panic!("wanted an overflow fault, got {other:?}"),
+    }
+}
