@@ -32,8 +32,11 @@ component Mover {
 }
 ";
 
+/// Each motion started: its name and its bytes.
+type Started = Rc<RefCell<Vec<(String, Vec<u8>)>>>;
+
 /// The bytes each `motion.start` handed over, with the motion's name.
-fn started(w: &mut World<'_>) -> Rc<RefCell<Vec<(String, Vec<u8>)>>> {
+fn started(w: &mut World<'_>) -> Started {
     let seen = Rc::new(RefCell::new(Vec::new()));
     let into = Rc::clone(&seen);
     w.m.host.hook = Some(Box::new(move |name, args, mem| {

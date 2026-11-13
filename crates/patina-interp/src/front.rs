@@ -169,6 +169,22 @@ pub fn check(src: &str) -> Checked {
 }
 
 pub fn check_with(src: &str, assets: &Assets) -> Checked {
+    typed(src, assets).lower()
+}
+
+/// A script through the front end only: parsed and checked, not yet lowered.
+pub struct Typed {
+    pub src: String,
+    pub diagnostics: Vec<Diagnostic>,
+    pub components: Vec<ComponentSig>,
+    pub prelude: HostPrelude,
+    pub amounts: Vec<String>,
+    /// Each body: its component, the typed body, whether it waits.
+    pub bodies: Vec<(usize, TypedBody, bool)>,
+}
+
+/// The front end's stages: the parser, the items and the checker.
+pub fn typed(src: &str, assets: &Assets) -> Typed {
     const FILE: &str = "scripts/t.pta";
     let (mut prelude, prelude_diags) = patina_sema::prelude::read(PRELUDE);
     assert!(
@@ -260,25 +276,61 @@ pub fn check_with(src: &str, assets: &Assets) -> Checked {
                 syntax,
             );
             diagnostics.extend(checked.diagnostics);
-            // A wait stands on a line of its own [M2].
-            if let Some(r) = patina_ir::suspend::misplaced_site(&checked.body.stmts) {
+            bodies.push((ci, checked.body, resumable));
+        }
+    }
+    Typed {
+        src: src.to_string(),
+        diagnostics,
+        components,
+        prelude,
+        amounts,
+        bodies,
+    }
+}
+
+impl Typed {
+    /// The stages `patina-ir` has: where a wait may stand (P0811), then, when the
+    /// script has no error, the lowering of every body.
+    pub fn lower(self) -> Checked {
+        let Typed {
+            src,
+            mut diagnostics,
+            components,
+            prelude,
+            amounts,
+            bodies,
+        } = self;
+        let src = src.as_str();
+        // A wait stands on a line of its own [M2].
+        for (_, body, _) in &bodies {
+            if let Some(r) = patina_ir::suspend::misplaced_site(&body.stmts) {
                 diagnostics.push(Diagnostic::error(
                     "P0811",
                     r,
                     "this waits in the middle of an expression",
                 ));
             }
-            bodies.push((ci, checked.body, resumable));
         }
+        diagnostics.sort_by_key(|d| d.range.start);
+        if diagnostics.iter().any(Diagnostic::is_error) {
+            return Checked {
+                diagnostics,
+                compiled: None,
+            };
+        }
+        lower_all(src, diagnostics, components, prelude, amounts, bodies)
     }
-    diagnostics.sort_by_key(|d| d.range.start);
-    if diagnostics.iter().any(Diagnostic::is_error) {
-        return Checked {
-            diagnostics,
-            compiled: None,
-        };
-    }
+}
 
+fn lower_all(
+    src: &str,
+    diagnostics: Vec<Diagnostic>,
+    components: Vec<ComponentSig>,
+    prelude: HostPrelude,
+    amounts: Vec<String>,
+    bodies: Vec<(usize, TypedBody, bool)>,
+) -> Checked {
     let index = LineIndex::new(src);
     let names = patina_ir::lower::Names::of(&prelude, &components, &amounts);
     let layouts: Vec<FrameLayout> = components.iter().map(frame::layout).collect();

@@ -56,6 +56,9 @@ pub struct Task {
 /// arguments and the memory; `None` leaves the default (zeros).
 pub type HostHook = Box<dyn FnMut(&str, &[Val], &mut Memory) -> Option<Vec<Val>>>;
 
+/// Whether the entity with a handle carries a component of the mod, by its name.
+pub type HasHook = Box<dyn FnMut(&str, i64) -> bool>;
+
 /// The host of a [`World`].
 pub struct Stub {
     pub log: Vec<Event>,
@@ -80,7 +83,7 @@ pub struct Stub {
     /// Whether this machine is the server (`server { }` runs).
     pub server: bool,
     /// Whether the entity with this handle carries the component.
-    pub has: Box<dyn FnMut(&str, i64) -> bool>,
+    pub has: HasHook,
     pub hook: Option<HostHook>,
     bindings: HashMap<BindingId, String>,
 }
