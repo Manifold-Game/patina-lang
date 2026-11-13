@@ -21,218 +21,31 @@
 //!
 //! Costs are printed for the report.
 
-use std::path::{Path, PathBuf};
-use std::sync::Arc;
+mod support;
+
 use std::time::{Duration, Instant};
 
 use manifold_mod_test::{ModTest, PlayedCue, Presser, PresserOptions, ServeOptions, Server};
-use patina_db::Db;
-use patina_host::HostBundle;
-use patina_manifold::Backend;
-use patina_manifold::package::{ShapeLedger, write_atomic};
-use patina_syntax::LineIndex;
+use support::{Session, copy_sources, player_pack, repo};
 
 const MOD_ID: &str = "patina-frost";
-const SCRIPTS: [&str; 3] = ["frost_staff.pta", "cooldown.pta", "effects.pta"];
 const CAST: &str = "patina-frost:cast";
 const STAFF_PUBLIC: &str = "patina-frost:frost_staff--public";
 const CUE: &str = "base:frost_cast";
 const COOLDOWN: &str = "patina-frost:cooldown";
 /// Latency, in harness steps (ticks), each way a server message waits.
 const LATENCY: u32 = 6;
-
-fn repo() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
-}
-
-fn copy_dir(from: &Path, to: &Path) {
-    std::fs::create_dir_all(to).unwrap();
-    for e in std::fs::read_dir(from).unwrap().flatten() {
-        let p = e.path();
-        let name = e.file_name();
-        let s = name.to_string_lossy();
-        if s.ends_with(".component.wasm") || s == "contract.toml" || s == ".patina" {
-            continue;
-        }
-        if p.is_dir() {
-            copy_dir(&p, &to.join(&name));
-        } else {
-            std::fs::copy(&p, to.join(&name)).unwrap();
-        }
-    }
-}
-
-fn write(dir: &Path, rel: &str, text: &str) {
-    let p = dir.join(rel);
-    std::fs::create_dir_all(p.parent().unwrap()).unwrap();
-    std::fs::write(p, text).unwrap();
-}
-
-/// A data pack for the test's players: a body carrying the staff, the Cooldown it
-/// needs and Effects (each a base part and the parts its vars and settings make),
-/// and a floor to stand on and aim at.
-fn player_pack(dir: &Path) {
-    write(
-        dir,
-        "mod.toml",
-        "[package]
-id = \"patina-e2e-caster\"
-name = \"patina-e2e-caster\"
-display_name = \"Patina e2e caster\"
-version = \"0.1.0\"
-sdk = \"0.2\"
-side = \"both\"
-kind = \"data-pack\"
-data_format = 1
-
-[assets]
-dir = \"assets\"
-",
-    );
-    write(
-        dir,
-        "data/player/designate.ron",
-        "(archetype: \"patina-e2e-caster:body\")\n",
-    );
-    write(
-        dir,
-        "data/archetypes/body.ron",
-        r#"Archetype(id: "patina-e2e-caster:body", persistence: External,
-    components: {
-        "manifold-sim:position": (), "manifold-sim:velocity": (), "manifold-sim:yaw": (),
-        "manifold-sim:pitch": (), "manifold-sim:motion-mode": (), "manifold-sim:display-name": (),
-        "manifold-sim:camera": (eye_offset: (x: 0.0, y: 1.6, z: 0.0), fov_radians: 1.5707964),
-        "manifold-sim:body-ref": (body: "patina-e2e-caster:frame"),
-        "patina-frost:frost_staff": (),
-        "patina-frost:frost_staff--public": (),
-        "patina-frost:frost_staff--settings": (),
-        "patina-frost:cooldown": (),
-        "patina-frost:cooldown--settings": (),
-        "patina-frost:effects": (),
-        "patina-frost:effects--public": (),
-    })
-"#,
-    );
-    write(
-        dir,
-        "data/player_bodies/frame.ron",
-        r#"PlayerBody(id: "patina-e2e-caster:frame", half_width: 0.3, height: 1.8, step_height: 0.5,
-    jump_velocity: 6.0, terminal_velocity: 30.0, gravity_scale: 1.0, reference_speed: 4.0,
-    sprint_mul: 1.0, sneak_mul: 1.0, fly_speed: 8.0, fly_vertical_speed: 6.0, fly_sprint_mul: 1.0,
-    climb_speed: 0.0, max_drop: 3.0, debug_speed_mul: 1.0, carry_decay_ground: 12.0,
-    carry_decay_air: 0.5, carry_max: 40.0, mass_kg: 75.0, impact: (landing: 10.0, wall: 10.0, struck: 4.0),
-    footstep: (stride: 1.8, land_min_drop: 0.5), sneak_eye_factor: 1.0, sneak_eye_lerp_ms: 150,
-    held_light_height: 1.2,
-    controls: (jump: None, sneak: None, sprint: None, toggle_flight: None, debug_speed: None))
-"#,
-    );
-    write(
-        dir,
-        "assets/blocks/floor.ron",
-        r#"Block(name: "patina-e2e-caster:floor", is_solid: true, render_pass: Opaque,
-    textures: All("patina-e2e-caster:block/floor"))
-"#,
-    );
-    write(
-        dir,
-        "data/declarations/blocks.ron",
-        "[\"blocks/floor.ron\"]\n",
-    );
-}
-
-/// The mod folder and a compiler session over it, as `patina watch` holds one.
-struct Session {
-    dir: PathBuf,
-    db: Db,
-    ledger: ShapeLedger,
-}
-
-impl Session {
-    fn new(dir: PathBuf) -> Self {
-        let bundle =
-            HostBundle::read_manifold_checkout(&repo().join("engine")).expect("the host bundle");
-        let backend = Arc::new(Backend::new(bundle).expect("the backend"));
-        let mut db = Db::new(backend);
-        let mut assets = patina_sema::Assets::default();
-        for root in [dir.clone(), repo().join("tests/mods/base-standins")] {
-            for (rel, text) in data_files(&root) {
-                patina_manifold::assets::add_data_file(&mut assets, &rel, &text);
-            }
-        }
-        patina_manifold::assets::finish(&mut assets);
-        db.set_assets(assets);
-        Session {
-            dir,
-            db,
-            ledger: ShapeLedger::default(),
-        }
-    }
-
-    fn file(&self, name: &str) -> String {
-        std::fs::read_to_string(self.dir.join("scripts").join(name)).unwrap()
-    }
-
-    /// Save `src` as `scripts/<name>` and compile the mod: the package is written only
-    /// when it compiles. Gives the build's time and the component's size.
-    fn save(&mut self, name: &str, src: &str) -> Result<(Duration, usize), Vec<String>> {
-        std::fs::write(self.dir.join("scripts").join(name), src).unwrap();
-        let started = Instant::now();
-        for f in SCRIPTS {
-            let text = std::fs::read_to_string(self.dir.join("scripts").join(f)).unwrap();
-            self.db.set_file(&format!("scripts/{f}"), text);
-        }
-        let build = self.db.build(MOD_ID, &self.ledger);
-        let took = started.elapsed();
-        let Some(linked) = build.linked else {
-            return Err(build
-                .diagnostics
-                .iter()
-                .filter(|d| d.is_error())
-                .map(|d| {
-                    let text = self.db.file(&d.file).unwrap_or_default();
-                    let at = LineIndex::new(text).line_col(d.range.start);
-                    format!("{}:{}:{} {} {}", d.file, at.line, at.col, d.code, d.message)
-                })
-                .collect());
-        };
-        self.ledger = build.ledger;
-        // The summary first, then the component: the engine's watch never reads
-        // half a build.
-        write_atomic(
-            &self.dir.join("contract.toml"),
-            linked.contract_toml.as_bytes(),
-        )
-        .unwrap();
-        write_atomic(
-            &self.dir.join("patina_frost.component.wasm"),
-            &linked.component,
-        )
-        .unwrap();
-        Ok((took, linked.component.len()))
-    }
-}
-
-/// Every `data/` file under a mod folder, by path relative to it.
-fn data_files(root: &Path) -> Vec<(String, String)> {
-    fn walk(dir: &Path, root: &Path, out: &mut Vec<(String, String)>) {
-        for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
-            let p = e.path();
-            if p.is_dir() {
-                walk(&p, root, out);
-            } else if p.extension().is_some_and(|x| x == "ron") {
-                let rel = p
-                    .strip_prefix(root)
-                    .unwrap()
-                    .to_string_lossy()
-                    .replace('\\', "/");
-                out.push((rel, std::fs::read_to_string(&p).unwrap()));
-            }
-        }
-    }
-    let mut out = Vec::new();
-    walk(&root.join("data"), root, &mut out);
-    out
-}
+/// What the caster's body carries: the staff, the Cooldown it needs and Effects, each
+/// a base part and the parts its vars and settings make.
+const STAFF_PARTS: [&str; 7] = [
+    "patina-frost:frost_staff",
+    "patina-frost:frost_staff--public",
+    "patina-frost:frost_staff--settings",
+    "patina-frost:cooldown",
+    "patina-frost:cooldown--settings",
+    "patina-frost:effects",
+    "patina-frost:effects--public",
+];
 
 /// The staff's synced count: the public part's one var, a postcard `i64`.
 fn casts_of(bytes: &[u8]) -> i64 {
@@ -325,24 +138,21 @@ struct Rig {
 }
 
 fn rig() -> Option<Rig> {
-    if !repo().join("engine/crates/manifold-mod-test").exists() {
-        eprintln!("no engine linked at engine/; skipped");
-        return None;
-    }
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path().join(MOD_ID);
-    copy_dir(&repo().join("tests/mods/patina-frost"), &dir);
-    let mut session = Session::new(dir.clone());
+    copy_sources(MOD_ID, &dir);
+    let mut session = Session::open(&dir, &[repo().join("tests/mods/base-standins")]);
     let staff = session.file("frost_staff.pta");
-    let (took, size) = session
+    let built = session
         .save("frost_staff.pta", &staff)
         .expect("the staff compiles");
     eprintln!(
-        "a full build of patina-frost took {} ms; the component is {size} bytes (one module: the server half and the client half are the same code)",
-        took.as_millis()
+        "a full build of patina-frost took {} ms; the component is {} bytes (one module: the server half and the client half are the same code)",
+        built.took.as_millis(),
+        built.size
     );
     let players = tmp.path().join("patina-e2e-caster");
-    player_pack(&players);
+    player_pack(&players, "patina-e2e-caster", &STAFF_PARTS, true);
     let booted = ModTest::at(&dir)
         .with_dev_mod(repo().join("tests/mods/base-standins"))
         .with_dev_mod(&players)

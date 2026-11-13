@@ -5734,6 +5734,18 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "57c0d7b74b563b49d38dae00a0c37d4d6de9b432382b2892f0574ddcae73fd0a"
 
 [[package]]
+name = "patina"
+version = "0.0.0"
+dependencies = [
+ "patina-db",
+ "patina-host",
+ "patina-ir",
+ "patina-manifold",
+ "patina-sema",
+ "patina-syntax",
+]
+
+[[package]]
 name = "patina-db"
 version = "0.0.0"
 dependencies = [
@@ -5778,6 +5790,7 @@ dependencies = [
 name = "patina-manifold-e2e"
 version = "0.0.0"
 dependencies = [
+ "directories",
  "glam 0.29.3",
  "manifold-ai",
  "manifold-anim",
@@ -5785,11 +5798,15 @@ dependencies = [
  "manifold-ecs",
  "manifold-engine",
  "manifold-gameplay",
+ "manifold-host-core",
  "manifold-mod-test",
  "manifold-net-protocol",
+ "manifold-paths",
  "manifold-player",
+ "manifold-server",
  "manifold-server-state",
  "manifold-wasm-host-core",
+ "patina",
  "patina-db",
  "patina-host",
  "patina-manifold",

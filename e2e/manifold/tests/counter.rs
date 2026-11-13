@@ -17,145 +17,18 @@
 //! 6. after a save and a restart, the counts are kept and a use still counts: the
 //!    handler is declared, so nothing has to be subscribed again.
 
-use std::path::{Path, PathBuf};
+mod support;
+
+use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use manifold_ecs::{Entity, VoxelWorld};
 use manifold_mod_test::{ModTest, ServeOptions, Server};
-use patina_db::Db;
-use patina_host::HostBundle;
-use patina_manifold::Backend;
-use patina_manifold::package::{ShapeLedger, write_atomic};
-use patina_syntax::LineIndex;
+use support::{Session, copy_sources, player_pack};
 
 const MOD_ID: &str = "patina-counter";
 const PUBLIC_PART: &str = "patina-counter:counter--public";
-
-fn repo() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
-}
-
-fn copy_dir(from: &Path, to: &Path) {
-    std::fs::create_dir_all(to).unwrap();
-    for e in std::fs::read_dir(from).unwrap().flatten() {
-        let p = e.path();
-        let name = e.file_name();
-        let s = name.to_string_lossy();
-        if s.ends_with(".component.wasm") || s == "contract.toml" || s == ".patina" {
-            continue;
-        }
-        if p.is_dir() {
-            copy_dir(&p, &to.join(&name));
-        } else {
-            std::fs::copy(&p, to.join(&name)).unwrap();
-        }
-    }
-}
-
-/// A data pack whose only job is a body for the test's player: the counter mod
-/// designates none, as a mod on a game would not.
-fn player_pack(dir: &Path) {
-    let write = |rel: &str, text: &str| {
-        let p = dir.join(rel);
-        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
-        std::fs::write(p, text).unwrap();
-    };
-    write(
-        "mod.toml",
-        "[package]
-id = \"patina-e2e-player\"
-name = \"patina-e2e-player\"
-display_name = \"Patina e2e player\"
-version = \"0.1.0\"
-sdk = \"0.2\"
-side = \"both\"
-kind = \"data-pack\"
-data_format = 1
-",
-    );
-    write(
-        "data/player/designate.ron",
-        "(archetype: \"patina-e2e-player:body\")
-",
-    );
-    write(
-        "data/archetypes/body.ron",
-        r#"Archetype(id: "patina-e2e-player:body", persistence: External,
-    components: {
-        "manifold-sim:position": (), "manifold-sim:velocity": (), "manifold-sim:yaw": (),
-        "manifold-sim:pitch": (), "manifold-sim:motion-mode": (), "manifold-sim:display-name": (),
-        "manifold-sim:camera": (eye_offset: (x: 0.0, y: 1.6, z: 0.0), fov_radians: 1.5707964),
-        "manifold-sim:body-ref": (body: "patina-e2e-player:frame"),
-    })
-"#,
-    );
-    write(
-        "data/player_bodies/frame.ron",
-        r#"PlayerBody(id: "patina-e2e-player:frame", half_width: 0.3, height: 1.8, step_height: 0.5,
-    jump_velocity: 6.0, terminal_velocity: 30.0, gravity_scale: 1.0, reference_speed: 4.0,
-    sprint_mul: 1.0, sneak_mul: 1.0, fly_speed: 8.0, fly_vertical_speed: 6.0, fly_sprint_mul: 1.0,
-    climb_speed: 0.0, max_drop: 3.0, debug_speed_mul: 1.0, carry_decay_ground: 12.0,
-    carry_decay_air: 0.5, carry_max: 40.0, mass_kg: 75.0, impact: (landing: 10.0, wall: 10.0, struck: 4.0),
-    footstep: (stride: 1.8, land_min_drop: 0.5), sneak_eye_factor: 1.0, sneak_eye_lerp_ms: 150,
-    held_light_height: 1.2,
-    controls: (jump: None, sneak: None, sprint: None, toggle_flight: None, debug_speed: None))
-"#,
-    );
-}
-
-/// The mod folder and a compiler session over it, as `patina watch` holds one.
-struct Session {
-    dir: PathBuf,
-    db: Db,
-    ledger: ShapeLedger,
-}
-
-impl Session {
-    fn new(dir: PathBuf) -> Self {
-        let bundle =
-            HostBundle::read_manifold_checkout(&repo().join("engine")).expect("the host bundle");
-        let backend = Arc::new(Backend::new(bundle).expect("the backend"));
-        let mut db = Db::new(backend);
-        let hud = "assets/ui/hud/counter.ui.ron";
-        db.set_screen(hud, std::fs::read_to_string(dir.join(hud)).unwrap());
-        Session {
-            dir,
-            db,
-            ledger: ShapeLedger::default(),
-        }
-    }
-
-    /// Save `src` and compile it: the package is written only when it compiles.
-    fn save(&mut self, src: &str) -> Result<(), Vec<String>> {
-        std::fs::write(self.dir.join("scripts/counter.pta"), src).unwrap();
-        self.db.set_file("scripts/counter.pta", src.to_string());
-        let build = self.db.build(MOD_ID, &self.ledger);
-        let Some(linked) = build.linked else {
-            let ix = LineIndex::new(src);
-            return Err(build
-                .diagnostics
-                .iter()
-                .map(|d| {
-                    let at = ix.line_col(d.range.start);
-                    format!("{}:{}:{} {} {}", d.file, at.line, at.col, d.code, d.message)
-                })
-                .collect());
-        };
-        self.ledger = build.ledger;
-        write_atomic(
-            &self.dir.join("contract.toml"),
-            linked.contract_toml.as_bytes(),
-        )
-        .unwrap();
-        write_atomic(
-            &self.dir.join("patina_counter.component.wasm"),
-            &linked.component,
-        )
-        .unwrap();
-        Ok(())
-    }
-}
 
 fn line_of(src: &str, needle: &str) -> u32 {
     src.lines().position(|l| l.contains(needle)).expect(needle) as u32 + 1
@@ -340,20 +213,16 @@ fn wait_for_reload(server: &mut Server, n: usize) -> Duration {
 
 #[test]
 fn the_click_counter_end_to_end() {
-    if !repo().join("engine/crates/manifold-mod-test").exists() {
-        eprintln!("no engine linked at engine/; skipped");
-        return;
-    }
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path().join("patina-counter");
-    copy_dir(&repo().join("tests/mods/patina-counter"), &dir);
-    let original = std::fs::read_to_string(dir.join("scripts/counter.pta")).unwrap();
-    let mut session = Session::new(dir.clone());
-    session.save(&original).expect("the counter compiles");
+    copy_sources(MOD_ID, &dir);
+    let mut session = Session::open(&dir, &[]);
+    let original = session.file("counter.pta");
+    session.build().expect("the counter compiles");
 
     // 1. It loads, and each use counts. A small data pack gives players a body.
     let players = tmp.path().join("patina-e2e-player");
-    player_pack(&players);
+    player_pack(&players, "patina-e2e-player", &[], false);
     let saves = tmp.path().join("saves");
     let (mut server, ada, user) = serve(&dir, &players, &saves);
     let post = spawn_post(&mut server);
@@ -371,7 +240,9 @@ fn the_click_counter_end_to_end() {
 
     // 2. Ten to five: the new code runs on the kept count.
     let five = original.replace("clicks % 10 == 0", "clicks % 5 == 0");
-    session.save(&five).expect("the edit compiles");
+    session
+        .save("counter.pta", &five)
+        .expect("the edit compiles");
     let took = wait_for_reload(&mut server, 1);
     eprintln!("the edit reloaded {} ms after the save", took.as_millis());
     assert_eq!(
@@ -390,7 +261,9 @@ fn the_click_counter_end_to_end() {
     // 3. A type error: the error names its line; nothing is written, so the running
     // code keeps counting.
     let wrong = five.replace("clicks += 1", "clicks += \"a\"");
-    let errors = session.save(&wrong).expect_err("a type error");
+    let errors = session
+        .save("counter.pta", &wrong)
+        .expect_err("a type error");
     let line = line_of(&wrong, "clicks += \"a\"");
     assert!(
         errors[0].starts_with(&format!("scripts/counter.pta:{line}:"))
@@ -415,7 +288,9 @@ fn the_click_counter_end_to_end() {
         "let lap = clicks % 5 == 0",
         "let none = clicks - clicks\n        let lap = clicks % none == 0",
     );
-    session.save(&faulty).expect("the fault compiles");
+    session
+        .save("counter.pta", &faulty)
+        .expect("the fault compiles");
     wait_for_reload(&mut server, 2);
     use_post(&mut server, user, post);
     server.step(2).unwrap();
@@ -447,7 +322,9 @@ fn the_click_counter_end_to_end() {
     assert_eq!(problem.label.as_deref(), Some("Counter.use"));
 
     // The original code back: it counts again from the kept value.
-    session.save(&original).expect("the original compiles");
+    session
+        .save("counter.pta", &original)
+        .expect("the original compiles");
     wait_for_reload(&mut server, 3);
     use_post(&mut server, user, post);
     assert_eq!(clicks(&mut server, post), 15);
@@ -461,7 +338,7 @@ fn the_click_counter_end_to_end() {
         "let left = 3 - clicks\n        let lap = 6 % left == 0",
     );
     session
-        .save(&third_fails)
+        .save("counter.pta", &third_fails)
         .expect("the failing code compiles");
     wait_for_reload(&mut server, 4);
     let (a, b) = (spawn_post(&mut server), spawn_post(&mut server));
@@ -487,7 +364,9 @@ fn the_click_counter_end_to_end() {
     // An int that overflows fails the run as a fault does: undone, a problem with
     // its line (decisions, "Types and values").
     let overflows = original.replace("clicks += 1", "clicks += 9223372036854775807");
-    session.save(&overflows).expect("the overflow compiles");
+    session
+        .save("counter.pta", &overflows)
+        .expect("the overflow compiles");
     wait_for_reload(&mut server, 5);
     use_post(&mut server, user, b);
     let found = problems(&mut server);
@@ -505,7 +384,9 @@ fn the_click_counter_end_to_end() {
 
     // 6. Save and restart: the counts are kept, and the declared handler hears uses
     // again with nothing to subscribe.
-    session.save(&original).expect("the original compiles");
+    session
+        .save("counter.pta", &original)
+        .expect("the original compiles");
     wait_for_reload(&mut server, 6);
     let all = posts(&mut server);
     let mut counts: Vec<i64> = all.iter().map(|p| clicks(&mut server, *p)).collect();

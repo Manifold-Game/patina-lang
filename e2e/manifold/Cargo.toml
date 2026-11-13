@@ -13,6 +13,7 @@ publish = false
 [dependencies]
 
 [dev-dependencies]
+patina = { path = "../../crates/patina" }
 patina-db = { path = "../../crates/patina-db" }
 patina-host = { path = "../../crates/patina-host" }
 patina-manifold = { path = "../../crates/patina-manifold" }
@@ -21,6 +22,11 @@ patina-syntax = { path = "../../crates/patina-syntax" }
 manifold-mod-test = { path = "../../engine/crates/manifold-mod-test" }
 manifold-ecs = { path = "../../engine/crates/manifold-ecs" }
 manifold-engine = { path = "../../engine/crates/manifold-engine", default-features = false }
+# Only to name `code_watch::StagedCodeReloads`; the feature is the one
+# `manifold-mod-test` already builds it with.
+manifold-server = { path = "../../engine/crates/manifold-server", features = ["test-harness"] }
+manifold-host-core = { path = "../../engine/crates/manifold-host-core" }
+manifold-paths = { path = "../../engine/crates/manifold-paths" }
 manifold-server-state = { path = "../../engine/crates/manifold-server-state" }
 manifold-gameplay = { path = "../../engine/crates/manifold-gameplay" }
 manifold-ai = { path = "../../engine/crates/manifold-ai" }
@@ -31,6 +37,9 @@ glam = { version = "0.29", default-features = false, features = ["serde"] }
 manifold-wasm-host-core = { path = "../../engine/crates/manifold-wasm-host-core" }
 manifold-net-protocol = { path = "../../engine/crates/manifold-net-protocol" }
 tempfile = "3"
+# The system's data folder, as `manifold-paths` finds it: the support refuses to run
+# against the player's real Manifold folder.
+directories = "5"
 
 # The engine's patched parry3d and hecs: the engine's own [patch] does not reach
 # this workspace (as `cargo mod new` writes them for an outside mod).

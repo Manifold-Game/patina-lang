@@ -12,177 +12,17 @@
 //!   ("The staff is still recharging."), and a third, a second later, casts again.
 //!   Aimed at nothing, the staff says so.
 
-use std::path::{Path, PathBuf};
+mod support;
+
 use std::sync::Arc;
 
 use manifold_ecs::{Entity, VoxelWorld};
 use manifold_mod_test::{Client, ModTest, ServeOptions, Server};
-use patina_db::Db;
-use patina_host::HostBundle;
-use patina_manifold::Backend;
-use patina_manifold::package::{ShapeLedger, write_atomic};
+use support::{Session, copy_sources, player_pack, repo};
 
 const MOD_ID: &str = "patina-frost";
-const SCRIPTS: [&str; 3] = ["frost_staff.pta", "cooldown.pta", "effects.pta"];
 const EFFECTS_PUBLIC: &str = "patina-frost:effects--public";
 const COOLDOWN: &str = "patina-frost:cooldown";
-
-fn repo() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
-}
-
-fn copy_dir(from: &Path, to: &Path) {
-    std::fs::create_dir_all(to).unwrap();
-    for e in std::fs::read_dir(from).unwrap().flatten() {
-        let p = e.path();
-        let name = e.file_name();
-        let s = name.to_string_lossy();
-        if s.ends_with(".component.wasm") || s == "contract.toml" || s == ".patina" {
-            continue;
-        }
-        if p.is_dir() {
-            copy_dir(&p, &to.join(&name));
-        } else {
-            std::fs::copy(&p, to.join(&name)).unwrap();
-        }
-    }
-}
-
-fn write(dir: &Path, rel: &str, text: &str) {
-    let p = dir.join(rel);
-    std::fs::create_dir_all(p.parent().unwrap()).unwrap();
-    std::fs::write(p, text).unwrap();
-}
-
-/// The test's players (a body carrying Effects) and the staff: an entity carrying
-/// the staff and its Cooldown, which a player uses.
-fn pack(dir: &Path) {
-    write(
-        dir,
-        "mod.toml",
-        "[package]
-id = \"patina-e2e-staff\"
-name = \"patina-e2e-staff\"
-display_name = \"Patina e2e staff\"
-version = \"0.1.0\"
-sdk = \"0.2\"
-side = \"both\"
-kind = \"data-pack\"
-data_format = 1
-
-[assets]
-dir = \"assets\"
-",
-    );
-    write(
-        dir,
-        "data/player/designate.ron",
-        "(archetype: \"patina-e2e-staff:body\")\n",
-    );
-    write(
-        dir,
-        "data/archetypes/body.ron",
-        r#"Archetype(id: "patina-e2e-staff:body", persistence: External,
-    components: {
-        "manifold-sim:position": (), "manifold-sim:velocity": (), "manifold-sim:yaw": (),
-        "manifold-sim:pitch": (), "manifold-sim:motion-mode": (), "manifold-sim:display-name": (),
-        "manifold-sim:camera": (eye_offset: (x: 0.0, y: 1.6, z: 0.0), fov_radians: 1.5707964),
-        "manifold-sim:body-ref": (body: "patina-e2e-staff:frame"),
-        "patina-frost:effects": (),
-        "patina-frost:effects--public": (),
-    })
-"#,
-    );
-    write(
-        dir,
-        "data/archetypes/staff.ron",
-        r#"Archetype(id: "patina-e2e-staff:staff", persistence: External,
-    components: {
-        "manifold-sim:position": (),
-        "patina-frost:frost_staff": (),
-        "patina-frost:frost_staff--settings": (),
-        "patina-frost:cooldown": (),
-        "patina-frost:cooldown--settings": (),
-    })
-"#,
-    );
-    write(
-        dir,
-        "data/player_bodies/frame.ron",
-        r#"PlayerBody(id: "patina-e2e-staff:frame", half_width: 0.3, height: 1.8, step_height: 0.5,
-    jump_velocity: 6.0, terminal_velocity: 30.0, gravity_scale: 1.0, reference_speed: 4.0,
-    sprint_mul: 1.0, sneak_mul: 1.0, fly_speed: 8.0, fly_vertical_speed: 6.0, fly_sprint_mul: 1.0,
-    climb_speed: 0.0, max_drop: 3.0, debug_speed_mul: 1.0, carry_decay_ground: 12.0,
-    carry_decay_air: 0.5, carry_max: 40.0, mass_kg: 75.0, impact: (landing: 10.0, wall: 10.0, struck: 4.0),
-    footstep: (stride: 1.8, land_min_drop: 0.5), sneak_eye_factor: 1.0, sneak_eye_lerp_ms: 150,
-    held_light_height: 1.2,
-    controls: (jump: None, sneak: None, sprint: None, toggle_flight: None, debug_speed: None))
-"#,
-    );
-    write(
-        dir,
-        "assets/blocks/floor.ron",
-        r#"Block(name: "patina-e2e-staff:floor", is_solid: true, render_pass: Opaque,
-    textures: All("patina-e2e-staff:block/floor"))
-"#,
-    );
-    write(
-        dir,
-        "data/declarations/blocks.ron",
-        "[\"blocks/floor.ron\"]\n",
-    );
-}
-
-fn data_files(root: &Path) -> Vec<(String, String)> {
-    fn walk(dir: &Path, root: &Path, out: &mut Vec<(String, String)>) {
-        for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
-            let p = e.path();
-            if p.is_dir() {
-                walk(&p, root, out);
-            } else if p.extension().is_some_and(|x| x == "ron") {
-                let rel = p
-                    .strip_prefix(root)
-                    .unwrap()
-                    .to_string_lossy()
-                    .replace('\\', "/");
-                out.push((rel, std::fs::read_to_string(&p).unwrap()));
-            }
-        }
-    }
-    let mut out = Vec::new();
-    walk(&root.join("data"), root, &mut out);
-    out
-}
-
-/// Compile the mod in `dir` with the example's baseline staff as its staff.
-fn build(dir: &Path, players: &Path) {
-    let bundle =
-        HostBundle::read_manifold_checkout(&repo().join("engine")).expect("the host bundle");
-    let backend = Arc::new(Backend::new(bundle).expect("the backend"));
-    let mut db = Db::new(backend);
-    let mut assets = patina_sema::Assets::default();
-    for root in [
-        dir.to_path_buf(),
-        repo().join("tests/mods/base-standins"),
-        players.to_path_buf(),
-    ] {
-        for (rel, text) in data_files(&root) {
-            patina_manifold::assets::add_data_file(&mut assets, &rel, &text);
-        }
-    }
-    patina_manifold::assets::finish(&mut assets);
-    db.set_assets(assets);
-    for f in SCRIPTS {
-        let text = std::fs::read_to_string(dir.join("scripts").join(f)).unwrap();
-        db.set_file(&format!("scripts/{f}"), text);
-    }
-    let b = db.build(MOD_ID, &ShapeLedger::default());
-    let Some(linked) = b.linked else {
-        panic!("the baseline staff compiles: {:?}", b.diagnostics);
-    };
-    write_atomic(&dir.join("contract.toml"), linked.contract_toml.as_bytes()).unwrap();
-    write_atomic(&dir.join("patina_frost.component.wasm"), &linked.component).unwrap();
-}
 
 fn body_of(server: &mut Server, player: u64) -> (u64, glam::Vec3) {
     server
@@ -276,13 +116,13 @@ fn told(client: &Client) -> Vec<String> {
 
 #[test]
 fn the_baseline_staff_end_to_end() {
-    if !repo().join("engine/crates/manifold-mod-test").exists() {
-        eprintln!("no engine linked at engine/; skipped");
-        return;
-    }
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path().join(MOD_ID);
-    copy_dir(&repo().join("tests/mods/patina-frost"), &dir);
+    copy_sources(MOD_ID, &dir);
+    // The example's staff keeps no count, so the test mod's HUD of its casts goes: the
+    // build checks every binding of a screen against the scripts.
+    std::fs::remove_file(dir.join("assets/ui/hud/staff.ui.ron")).unwrap();
+    std::fs::remove_file(dir.join("data/declarations/hud_layers.ron")).unwrap();
     std::fs::write(
         dir.join("scripts/frost_staff.pta"),
         std::fs::read_to_string(repo().join("examples/scripts/12-frost-staff/frost_staff.pta"))
@@ -290,8 +130,33 @@ fn the_baseline_staff_end_to_end() {
     )
     .unwrap();
     let players = tmp.path().join("patina-e2e-staff");
-    pack(&players);
-    build(&dir, &players);
+    // The test's players (a body carrying Effects) and the staff: an entity carrying
+    // the staff and its Cooldown, which a player uses.
+    player_pack(
+        &players,
+        "patina-e2e-staff",
+        &["patina-frost:effects", "patina-frost:effects--public"],
+        true,
+    );
+    support::write(
+        &players,
+        "data/archetypes/staff.ron",
+        r#"Archetype(id: "patina-e2e-staff:staff", persistence: External,
+    components: {
+        "manifold-sim:position": (),
+        "patina-frost:frost_staff": (),
+        "patina-frost:frost_staff--settings": (),
+        "patina-frost:cooldown": (),
+        "patina-frost:cooldown--settings": (),
+    })
+"#,
+    );
+    Session::open(
+        &dir,
+        &[repo().join("tests/mods/base-standins"), players.clone()],
+    )
+    .build()
+    .unwrap_or_else(|e| panic!("the baseline staff compiles: {e:#?}"));
     let booted = ModTest::at(&dir)
         .with_dev_mod(repo().join("tests/mods/base-standins"))
         .with_dev_mod(&players)

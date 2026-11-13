@@ -24,21 +24,18 @@
 //! - `the_cost_of_a_field_change`: the reload tick with a field change against one
 //!   with a body change, over 2,000 entities with the changed component.
 
-use std::path::{Path, PathBuf};
+mod support;
+
+use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use manifold_ecs::{Entity, VoxelWorld};
 use manifold_engine::dyn_value::DynScalar;
 use manifold_mod_test::{Client, ModTest, ServeOptions, Server};
-use patina_db::Db;
-use patina_host::HostBundle;
-use patina_manifold::Backend;
-use patina_manifold::package::{ShapeLedger, write_atomic};
-use patina_syntax::LineIndex;
+use support::{Saved, Session, copy_sources, player_pack, repo};
 
 const MOD_ID: &str = "patina-koth";
-const SCRIPTS: [&str; 3] = ["king_of_the_hill.pta", "scoreboard.pta", "drill.pta"];
 const KOTH: &str = "patina-koth:king_of_the_hill";
 const KOTH_PUBLIC: &str = "patina-koth:king_of_the_hill--public";
 const KOTH_SETTINGS: &str = "patina-koth:king_of_the_hill--settings";
@@ -59,171 +56,27 @@ const ON_LOAD: &str = "    on load {
 
     on player_left(player: Player) {";
 
-fn repo() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
-}
-
-fn linked() -> bool {
-    let ok = repo().join("engine/crates/manifold-mod-test").exists();
-    if !ok {
-        eprintln!("no engine linked at engine/; skipped");
-    }
-    ok
-}
-
-fn copy_dir(from: &Path, to: &Path) {
-    std::fs::create_dir_all(to).unwrap();
-    for e in std::fs::read_dir(from).unwrap().flatten() {
-        let p = e.path();
-        let name = e.file_name();
-        let s = name.to_string_lossy();
-        if s.ends_with(".component.wasm") || s == "contract.toml" || s == ".patina" {
-            continue;
-        }
-        if p.is_dir() {
-            copy_dir(&p, &to.join(&name));
-        } else {
-            std::fs::copy(&p, to.join(&name)).unwrap();
-        }
-    }
-}
-
-/// A data pack whose only job is a body for the test's players.
-fn player_pack(dir: &Path) {
-    let write = |rel: &str, text: &str| {
-        let p = dir.join(rel);
-        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
-        std::fs::write(p, text).unwrap();
-    };
-    write(
-        "mod.toml",
-        "[package]
-id = \"patina-e2e-player\"
-name = \"patina-e2e-player\"
-display_name = \"Patina e2e player\"
-version = \"0.1.0\"
-sdk = \"0.2\"
-side = \"both\"
-kind = \"data-pack\"
-data_format = 1
-",
+/// Rename a var the round's HUD shows, in the HUD's file: the build checks every
+/// binding against the scripts, so a rename is saved in both.
+fn rename_on_the_hud(session: &Session, from: &str, to: &str) {
+    let hud = session.dir.join("assets/ui/hud/round.ui.ron");
+    let text = std::fs::read_to_string(&hud).unwrap();
+    let (from, to) = (
+        format!("king_of_the_hill.{from}\""),
+        format!("king_of_the_hill.{to}\""),
     );
-    write(
-        "data/player/designate.ron",
-        "(archetype: \"patina-e2e-player:body\")
-",
-    );
-    write(
-        "data/archetypes/body.ron",
-        r#"Archetype(id: "patina-e2e-player:body", persistence: External,
-    components: {
-        "manifold-sim:position": (), "manifold-sim:velocity": (), "manifold-sim:yaw": (),
-        "manifold-sim:pitch": (), "manifold-sim:motion-mode": (), "manifold-sim:display-name": (),
-        "manifold-sim:camera": (eye_offset: (x: 0.0, y: 1.6, z: 0.0), fov_radians: 1.5707964),
-        "manifold-sim:body-ref": (body: "patina-e2e-player:frame"),
-    })
-"#,
-    );
-    write(
-        "data/player_bodies/frame.ron",
-        r#"PlayerBody(id: "patina-e2e-player:frame", half_width: 0.3, height: 1.8, step_height: 0.5,
-    jump_velocity: 6.0, terminal_velocity: 30.0, gravity_scale: 1.0, reference_speed: 4.0,
-    sprint_mul: 1.0, sneak_mul: 1.0, fly_speed: 8.0, fly_vertical_speed: 6.0, fly_sprint_mul: 1.0,
-    climb_speed: 0.0, max_drop: 3.0, debug_speed_mul: 1.0, carry_decay_ground: 12.0,
-    carry_decay_air: 0.5, carry_max: 40.0, mass_kg: 75.0, impact: (landing: 10.0, wall: 10.0, struck: 4.0),
-    footstep: (stride: 1.8, land_min_drop: 0.5), sneak_eye_factor: 1.0, sneak_eye_lerp_ms: 150,
-    held_light_height: 1.2,
-    controls: (jump: None, sneak: None, sprint: None, toggle_flight: None, debug_speed: None))
-"#,
-    );
+    assert!(text.contains(&from), "the HUD shows it");
+    std::fs::write(&hud, text.replace(&from, &to)).unwrap();
 }
 
-/// The mod folder and a compiler session over it, as `patina watch` holds one.
-struct Session {
-    dir: PathBuf,
-    db: Db,
-    ledger: ShapeLedger,
-}
-
-/// A build: its time and its warnings, rendered as `file:line:col code message`.
-struct Saved {
-    took: Duration,
-    warnings: Vec<String>,
-}
-
-impl Session {
-    fn new(dir: PathBuf) -> Self {
-        let bundle =
-            HostBundle::read_manifold_checkout(&repo().join("engine")).expect("the host bundle");
-        let backend = Arc::new(Backend::new(bundle).expect("the backend"));
-        let mut db = Db::new(backend);
-        db.set_uses(patina_manifold::package::uses_of_mod_toml(
-            &std::fs::read_to_string(dir.join("mod.toml")).unwrap(),
-        ));
-        Session {
-            dir,
-            db,
-            ledger: ShapeLedger::default(),
-        }
-    }
-
-    fn file(&self, name: &str) -> String {
-        std::fs::read_to_string(self.dir.join("scripts").join(name)).unwrap()
-    }
-
-    fn render(&self, d: &patina_sema::Diagnostic) -> String {
-        let text = self.db.file(&d.file).unwrap_or_default();
-        let at = LineIndex::new(text).line_col(d.range.start);
-        format!("{}:{}:{} {} {}", d.file, at.line, at.col, d.code, d.message)
-    }
-
-    /// Save `src` as `scripts/<name>` and compile the mod: the package is written only
-    /// when it compiles.
-    fn save(&mut self, name: &str, src: &str) -> Result<Saved, Vec<String>> {
-        std::fs::write(self.dir.join("scripts").join(name), src).unwrap();
-        let started = Instant::now();
-        for f in SCRIPTS {
-            let text = std::fs::read_to_string(self.dir.join("scripts").join(f)).unwrap();
-            self.db.set_file(&format!("scripts/{f}"), text);
-        }
-        let build = self.db.build(MOD_ID, &self.ledger);
-        let took = started.elapsed();
-        let Some(linked) = &build.linked else {
-            return Err(build
-                .diagnostics
-                .iter()
-                .filter(|d| d.is_error())
-                .map(|d| self.render(d))
-                .collect());
-        };
-        let warnings = build
-            .diagnostics
-            .iter()
-            .filter(|d| !d.is_error())
-            .map(|d| self.render(d))
-            .collect();
-        self.ledger = build.ledger.clone();
-        write_atomic(
-            &self.dir.join("contract.toml"),
-            linked.contract_toml.as_bytes(),
-        )
-        .unwrap();
-        write_atomic(
-            &self.dir.join("patina_koth.component.wasm"),
-            &linked.component,
-        )
-        .unwrap();
-        Ok(Saved { took, warnings })
-    }
-
-    /// Edit `scripts/king_of_the_hill.pta` and save it.
-    fn edit(&mut self, f: impl Fn(String) -> String) -> Saved {
-        let before = self.file("king_of_the_hill.pta");
-        let after = f(before.clone());
-        assert_ne!(after, before, "the edit changes the file");
-        self.save("king_of_the_hill.pta", &after)
-            .unwrap_or_else(|e| panic!("the edit compiles: {e:#?}"))
-    }
+/// Edit `scripts/king_of_the_hill.pta` and save it.
+fn edit_koth(session: &mut Session, f: impl Fn(String) -> String) -> Saved {
+    let before = session.file("king_of_the_hill.pta");
+    let after = f(before.clone());
+    assert_ne!(after, before, "the edit changes the file");
+    session
+        .save("king_of_the_hill.pta", &after)
+        .unwrap_or_else(|e| panic!("the edit compiles: {e:#?}"))
 }
 
 fn varint(b: &[u8], at: &mut usize) -> u64 {
@@ -527,7 +380,7 @@ struct Round {
 fn boot_server(dir: &Path, tmp: &Path, saves: Option<&Path>) -> Server {
     let players = tmp.join("patina-e2e-player");
     if !players.exists() {
-        player_pack(&players);
+        player_pack(&players, "patina-e2e-player", &[], false);
     }
     let booted = ModTest::at(dir)
         .with_dev_mod(repo().join("tests/mods/base-standins"))
@@ -566,8 +419,8 @@ fn join(server: &mut Server, name: &str, hill_at: Option<glam::Vec3>) -> (Client
 fn start(tmp: &Path, saves: Option<&Path>, edit: impl Fn(String) -> String) -> Round {
     KEEP.with(|k| k.set(None));
     let dir = tmp.join(MOD_ID);
-    copy_dir(&repo().join("tests/mods/patina-koth"), &dir);
-    let mut session = Session::new(dir.clone());
+    copy_sources(MOD_ID, &dir);
+    let mut session = Session::open(&dir, &[]);
     let koth = edit(session.file("king_of_the_hill.pta"));
     session
         .save("king_of_the_hill.pta", &koth)
@@ -613,9 +466,6 @@ fn start(tmp: &Path, saves: Option<&Path>, edit: impl Fn(String) -> String) -> R
 
 #[test]
 fn a_synced_var_added_mid_round() {
-    if !linked() {
-        return;
-    }
     let tmp = tempfile::tempdir().unwrap();
     let Round {
         mut session,
@@ -634,7 +484,7 @@ fn a_synced_var_added_mid_round() {
     eprintln!("the client's copy before: {sent0:?}");
 
     // Add a synced var mid-round: the round number, counted at each countdown.
-    let saved = session.edit(|s| {
+    let saved = edit_koth(&mut session, |s| {
         s.replace(
             "    sync var time_left = 0s\n",
             "    sync var time_left = 0s\n    sync var round = 0\n",
@@ -722,9 +572,6 @@ fn a_synced_var_added_mid_round() {
 
 #[test]
 fn a_var_renamed_with_was() {
-    if !linked() {
-        return;
-    }
     let tmp = tempfile::tempdir().unwrap();
     let Round {
         mut session,
@@ -734,7 +581,8 @@ fn a_var_renamed_with_was() {
     } = start(tmp.path(), None, |s| s);
     let before = tasks(&mut server);
     let (_, left0) = round(&mut server, carrier);
-    let saved = session.edit(|s| {
+    rename_on_the_hud(&session, "time_left", "seconds_left");
+    let saved = edit_koth(&mut session, |s| {
         s.replace(
             "    sync var time_left = 0s\n",
             "    sync var seconds_left = 0s was time_left\n",
@@ -796,9 +644,6 @@ fn whole_seconds(s: String) -> String {
 
 #[test]
 fn a_type_changed_with_an_upgrade() {
-    if !linked() {
-        return;
-    }
     let tmp = tempfile::tempdir().unwrap();
     let Round {
         mut session,
@@ -808,7 +653,7 @@ fn a_type_changed_with_an_upgrade() {
     } = start(tmp.path(), None, |s| s);
     let before = tasks(&mut server);
     let (_, left0) = round(&mut server, carrier);
-    let saved = session.edit(whole_seconds);
+    let saved = edit_koth(&mut session, whole_seconds);
     assert!(
         saved.warnings.is_empty(),
         "applies live: {:?}",
@@ -846,9 +691,6 @@ fn a_type_changed_with_an_upgrade() {
 
 #[test]
 fn fields_and_a_wait_changed_together() {
-    if !linked() {
-        return;
-    }
     let tmp = tempfile::tempdir().unwrap();
     let Round {
         mut session,
@@ -864,7 +706,7 @@ fn fields_and_a_wait_changed_together() {
         .count();
     // One save: a new synced var (the fields change), a local `wait 1s` keeps (the
     // wait changes), and `on load` to restart what is lost.
-    let saved = session.edit(|s| {
+    let saved = edit_koth(&mut session, |s| {
         s.replace(
             "    sync var time_left = 0s\n",
             "    sync var time_left = 0s\n    sync var round = 0\n",
@@ -934,9 +776,6 @@ fn fields_and_a_wait_changed_together() {
 
 #[test]
 fn an_edit_the_engine_refuses() {
-    if !linked() {
-        return;
-    }
     let tmp = tempfile::tempdir().unwrap();
     let Round {
         mut session,
@@ -978,9 +817,6 @@ fn an_edit_the_engine_refuses() {
 
 #[test]
 fn field_changes_across_a_save_and_a_restart() {
-    if !linked() {
-        return;
-    }
     let tmp = tempfile::tempdir().unwrap();
     let saves = tmp.path().join("saves");
     std::fs::create_dir_all(&saves).unwrap();
@@ -1002,6 +838,7 @@ fn field_changes_across_a_save_and_a_restart() {
 
     // While the game is off: rename `time_left` and make it whole seconds (with an
     // upgrade), and add a synced var.
+    rename_on_the_hud(&session, "time_left", "seconds_left");
     let edited = whole_seconds(session.file("king_of_the_hill.pta"))
         .replace(
             "    sync var time_left = 0\n",
@@ -1113,13 +950,10 @@ fn field_changes_across_a_save_and_a_restart() {
 /// 2,000 drills (each with the drill component's parts).
 #[test]
 fn the_cost_of_a_field_change() {
-    if !linked() {
-        return;
-    }
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path().join(MOD_ID);
-    copy_dir(&repo().join("tests/mods/patina-koth"), &dir);
-    let mut session = Session::new(dir.clone());
+    copy_sources(MOD_ID, &dir);
+    let mut session = Session::open(&dir, &[]);
     let koth = session.file("king_of_the_hill.pta");
     session.save("king_of_the_hill.pta", &koth).unwrap();
     let mut server = boot_server(&dir, tmp.path(), None);

@@ -1,0 +1,529 @@
+//! Shared by every end-to-end test: a test mod's sources copied to a temp folder,
+//! built there by the real driver (`patina::driver`, what `patina build` and `watch`
+//! run), and what a test reads of the engine from outside: a part's bytes on the
+//! server, what a client was sent, the script problems, and whether this server
+//! reloaded a save ([`reload`]).
+//!
+//! The suite never touches the player's own Manifold folder: [`home`] fails the test
+//! unless `MANIFOLD_HOME` names a folder that is not the real one.
+#![allow(dead_code)]
+
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+use std::sync::OnceLock;
+use std::time::{Duration, Instant};
+
+use manifold_ecs::Entity;
+use manifold_mod_test::{Client, Presser, Server};
+use manifold_wasm_host_core::diagnostics::ScriptProblem;
+use patina::disk::RealDisk;
+use patina::driver::EngineCheckout;
+use patina_syntax::LineIndex;
+
+#[path = "../../../../crates/patina-db/tests/review_driver_support/sources.rs"]
+mod sources;
+
+pub mod reload;
+
+pub fn repo() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
+}
+
+/// A path without `.`, `..` or a difference in case or separators, compared as text:
+/// the real home is never opened to compare with it.
+fn plain(p: &Path) -> String {
+    let p = std::path::absolute(p).unwrap_or_else(|_| p.to_path_buf());
+    let mut out: Vec<String> = Vec::new();
+    for part in p.components() {
+        match part {
+            std::path::Component::CurDir => {}
+            std::path::Component::ParentDir => {
+                out.pop();
+            }
+            other => out.push(other.as_os_str().to_string_lossy().to_lowercase()),
+        }
+    }
+    out.join("/").replace('\\', "/")
+}
+
+/// The Manifold home this run uses: `MANIFOLD_HOME`. A server reads its pack's
+/// `config/` there and makes the pack's folders, so the suite must be given a
+/// throwaway one. Unset, or the player's real home (or a folder in it, or one it is
+/// in), fails the test before anything is booted.
+pub fn home() -> PathBuf {
+    static HOME: OnceLock<PathBuf> = OnceLock::new();
+    HOME.get_or_init(|| {
+        let Some(home) = std::env::var_os("MANIFOLD_HOME").filter(|h| !h.is_empty()) else {
+            panic!(
+                "MANIFOLD_HOME is not set: the engine would use the player's real Manifold \
+                 folder. Run the suite with MANIFOLD_HOME=<a fresh temp folder>"
+            );
+        };
+        let home = PathBuf::from(home);
+        // What `manifold_paths` uses when the variable is absent: the system's data
+        // folder and `manifold` (`manifold_paths::default_platform_root`).
+        if let Some(real) = directories::BaseDirs::new().map(|b| b.data_dir().join("manifold")) {
+            let (h, r) = (plain(&home), plain(&real));
+            let within = |a: &str, b: &str| a == b || a.starts_with(&format!("{b}/"));
+            assert!(
+                !within(&h, &r) && !within(&r, &h),
+                "MANIFOLD_HOME is the player's real Manifold folder ({}): give the suite a \
+                 fresh temp folder",
+                home.display()
+            );
+        }
+        // The engine resolves it the same way.
+        assert_eq!(
+            plain(manifold_paths::Paths::from_env().unwrap().platform_root()),
+            plain(&home)
+        );
+        home
+    })
+    .clone()
+}
+
+pub fn write(dir: &Path, rel: &str, text: &str) {
+    let p = dir.join(rel);
+    std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+    std::fs::write(p, text).unwrap();
+}
+
+/// Copy the sources of `tests/mods/<name>` to `to`: what a fresh clone holds (the
+/// committed shape ledger with them), never what a build left in the checkout.
+pub fn copy_sources(name: &str, to: &Path) {
+    let from = repo().join("tests/mods").join(name);
+    let files = sources::sources(&repo(), &from);
+    assert!(!files.is_empty(), "no test mod `{name}`");
+    for p in files {
+        let dest = to.join(sources::rel(&from, &p));
+        std::fs::create_dir_all(dest.parent().unwrap()).unwrap();
+        std::fs::copy(&p, dest).unwrap();
+    }
+}
+
+/// A data pack `id` in `dir` that gives the test's players a body: the engine's own
+/// parts, then `parts` (a bare key for a part at its declared values, or a whole
+/// `"key": (…)` entry as an archetype writes one). With `floor`, a solid block `<id>:floor` to fill the world
+/// with, so a body stands and an aim meets something.
+pub fn player_pack(dir: &Path, id: &str, parts: &[&str], floor: bool) {
+    write(
+        dir,
+        "mod.toml",
+        &format!(
+            "[package]
+id = \"{id}\"
+name = \"{id}\"
+display_name = \"{id}\"
+version = \"0.1.0\"
+sdk = \"0.2\"
+side = \"both\"
+kind = \"data-pack\"
+data_format = 1
+{}",
+            if floor {
+                "\n[assets]\ndir = \"assets\"\n"
+            } else {
+                ""
+            }
+        ),
+    );
+    write(
+        dir,
+        "data/player/designate.ron",
+        &format!("(archetype: \"{id}:body\")\n"),
+    );
+    let mut extra = String::new();
+    for p in parts {
+        if p.starts_with('"') {
+            extra.push_str(&format!("        {p},\n"));
+        } else {
+            extra.push_str(&format!("        \"{p}\": (),\n"));
+        }
+    }
+    write(
+        dir,
+        "data/archetypes/body.ron",
+        &format!(
+            r#"Archetype(id: "{id}:body", persistence: External,
+    components: {{
+        "manifold-sim:position": (), "manifold-sim:velocity": (), "manifold-sim:yaw": (),
+        "manifold-sim:pitch": (), "manifold-sim:motion-mode": (), "manifold-sim:display-name": (),
+        "manifold-sim:camera": (eye_offset: (x: 0.0, y: 1.6, z: 0.0), fov_radians: 1.5707964),
+        "manifold-sim:body-ref": (body: "{id}:frame"),
+{extra}    }})
+"#
+        ),
+    );
+    write(
+        dir,
+        "data/player_bodies/frame.ron",
+        &format!(
+            r#"PlayerBody(id: "{id}:frame", half_width: 0.3, height: 1.8, step_height: 0.5,
+    jump_velocity: 6.0, terminal_velocity: 30.0, gravity_scale: 1.0, reference_speed: 4.0,
+    sprint_mul: 1.0, sneak_mul: 1.0, fly_speed: 8.0, fly_vertical_speed: 6.0, fly_sprint_mul: 1.0,
+    climb_speed: 0.0, max_drop: 3.0, debug_speed_mul: 1.0, carry_decay_ground: 12.0,
+    carry_decay_air: 0.5, carry_max: 40.0, mass_kg: 75.0, impact: (landing: 10.0, wall: 10.0, struck: 4.0),
+    footstep: (stride: 1.8, land_min_drop: 0.5), sneak_eye_factor: 1.0, sneak_eye_lerp_ms: 150,
+    held_light_height: 1.2,
+    controls: (jump: None, sneak: None, sprint: None, toggle_flight: None, debug_speed: None))
+"#
+        ),
+    );
+    if floor {
+        write(
+            dir,
+            "assets/blocks/floor.ron",
+            &format!(
+                r#"Block(name: "{id}:floor", is_solid: true, render_pass: Opaque,
+    textures: All("{id}:block/floor"))
+"#
+            ),
+        );
+        write(
+            dir,
+            "data/declarations/blocks.ron",
+            "[\"blocks/floor.ron\"]\n",
+        );
+    }
+}
+
+/// What one build gave: its time, the component's size, its warnings as
+/// `file:line:col code message`, what the driver itself said, and whether the
+/// component file on disk changed.
+#[derive(Debug)]
+pub struct Saved {
+    pub took: Duration,
+    pub size: usize,
+    pub warnings: Vec<String>,
+    pub notes: Vec<String>,
+    pub wrote: bool,
+}
+
+/// A mod folder and the driver's session over it, as `patina watch` holds one: every
+/// save reads every input again from the disk (`mod.toml`, the scripts and screens,
+/// the data, the shape ledger), writes the package in the driver's order, and
+/// recomputes every reused result (`set_verify`), so a stale one fails the build.
+pub struct Session {
+    pub dir: PathBuf,
+    pub driver: patina::driver::Session,
+}
+
+impl Session {
+    /// Open the mod in `dir`; `with` are the mods whose assets its scripts may name.
+    pub fn open(dir: &Path, with: &[PathBuf]) -> Self {
+        home();
+        let mut driver = patina::driver::Session::open(
+            Rc::new(RealDisk),
+            Rc::new(EngineCheckout(repo().join("engine"))),
+            dir,
+            with,
+        )
+        .expect("the mod folder opens");
+        driver.db.set_verify(true);
+        Session {
+            dir: dir.to_path_buf(),
+            driver,
+        }
+    }
+
+    pub fn file(&self, name: &str) -> String {
+        std::fs::read_to_string(self.dir.join("scripts").join(name)).unwrap()
+    }
+
+    pub fn component(&self) -> PathBuf {
+        self.driver.component_path()
+    }
+
+    fn stamp(&self) -> Option<(std::time::SystemTime, u64)> {
+        let m = std::fs::metadata(self.component()).ok()?;
+        Some((m.modified().ok()?, m.len()))
+    }
+
+    fn render(&self, d: &patina_sema::Diagnostic) -> String {
+        let text = self
+            .driver
+            .db
+            .file(&d.file)
+            .or_else(|| self.driver.db.screen(&d.file))
+            .unwrap_or("");
+        let at = LineIndex::new(text).line_col(d.range.start);
+        format!("{}:{}:{} {} {}", d.file, at.line, at.col, d.code, d.message)
+    }
+
+    /// Build the folder as it is. A build that does not compile writes nothing and
+    /// gives its errors, each `file:line:col code message`.
+    pub fn build(&mut self) -> Result<Saved, Vec<String>> {
+        let before = self.stamp();
+        let started = Instant::now();
+        let out = self
+            .driver
+            .build(true, false)
+            .unwrap_or_else(|e| panic!("the build could not read or write: {e}"));
+        let took = started.elapsed();
+        if !out.built {
+            assert_eq!(
+                self.stamp(),
+                before,
+                "a build with errors left the component alone"
+            );
+            return Err(out
+                .raw
+                .iter()
+                .filter(|d| d.is_error())
+                .map(|d| self.render(d))
+                .collect());
+        }
+        Ok(Saved {
+            took,
+            size: out.component.as_ref().map_or(0, Vec::len),
+            warnings: out
+                .raw
+                .iter()
+                .filter(|d| !d.is_error())
+                .map(|d| self.render(d))
+                .collect(),
+            notes: out.notes,
+            wrote: self.stamp() != before,
+        })
+    }
+
+    /// Save `src` as `scripts/<name>` and build.
+    pub fn save(&mut self, name: &str, src: &str) -> Result<Saved, Vec<String>> {
+        std::fs::write(self.dir.join("scripts").join(name), src).unwrap();
+        self.build()
+    }
+}
+
+pub fn varint(b: &[u8], at: &mut usize) -> u64 {
+    let (mut v, mut shift) = (0u64, 0);
+    loop {
+        let x = b[*at];
+        *at += 1;
+        v |= u64::from(x & 0x7f) << shift;
+        shift += 7;
+        if x & 0x80 == 0 {
+            return v;
+        }
+    }
+}
+
+pub fn zigzag(u: u64) -> i64 {
+    ((u >> 1) as i64) ^ -((u & 1) as i64)
+}
+
+/// A postcard `i64` at `at`.
+pub fn int_at(b: &[u8], at: &mut usize) -> i64 {
+    zigzag(varint(b, at))
+}
+
+pub fn f64_at(b: &[u8], at: &mut usize) -> f64 {
+    let v = f64::from_le_bytes(b[*at..*at + 8].try_into().unwrap());
+    *at += 8;
+    v
+}
+
+/// The bytes of part `key` on `entity` in the server's world, or `None` when the
+/// entity does not carry it (or is gone).
+pub fn part_or_none(server: &mut Server, entity: u64, key: &str) -> Option<Vec<u8>> {
+    let id = patina_manifold::decls::type_id(key);
+    server
+        .with_world(move |world| {
+            let e = Entity::from_bits(entity)?;
+            world
+                .hecs_ref()
+                .get::<&manifold_engine::DynComponents>(e.0)
+                .ok()
+                .and_then(|c| c.get_bytes(id).map(<[u8]>::to_vec))
+        })
+        .unwrap()
+}
+
+/// The bytes of part `key` on `entity` in the server's world. The entity carries it.
+pub fn part(server: &mut Server, entity: u64, key: &str) -> Vec<u8> {
+    part_or_none(server, entity, key)
+        .unwrap_or_else(|| panic!("the entity carries no `{key}` on the server"))
+}
+
+/// The first `i64` of part `key` on `entity`.
+pub fn first_int(server: &mut Server, entity: u64, key: &str) -> i64 {
+    int_at(&part(server, entity, key), &mut 0)
+}
+
+/// The body the server gives `player`.
+pub fn body_of(server: &mut Server, player: u64) -> Option<u64> {
+    server
+        .with_world(move |world| {
+            world
+                .resource::<manifold_server_state::connection_set::ConnectionSet>()
+                .player_entity(player)
+                .filter(|e| world.hecs_ref().contains(*e))
+                .map(|e| Entity(e).to_bits())
+        })
+        .unwrap()
+}
+
+pub fn alive(server: &mut Server, entity: u64) -> bool {
+    server
+        .with_world(move |world| {
+            Entity::from_bits(entity).is_some_and(|e| world.hecs_ref().contains(e.0))
+        })
+        .unwrap()
+}
+
+pub fn position(server: &mut Server, entity: u64) -> glam::Vec3 {
+    server
+        .with_world(move |world| {
+            world
+                .hecs_ref()
+                .get::<&manifold_ecs::Tracked<manifold_player::components::Position>>(
+                    Entity::from_bits(entity).unwrap().0,
+                )
+                .unwrap()
+                .get()
+                .0
+        })
+        .unwrap()
+}
+
+/// Put `entity` at `at`, as a change the server's own systems and the clients see.
+pub fn place(server: &mut Server, entity: u64, at: glam::Vec3) {
+    server
+        .with_world(move |world| {
+            let mut p = world
+                .hecs_ref()
+                .get::<&mut manifold_ecs::Tracked<manifold_player::components::Position>>(
+                    Entity::from_bits(entity).unwrap().0,
+                )
+                .unwrap();
+            let tick = p.changed_tick();
+            *p.get_mut(tick + 1) = manifold_player::components::Position(at);
+        })
+        .unwrap();
+}
+
+/// Spawn `archetype` at `at`.
+pub fn spawn(server: &mut Server, archetype: &str, at: glam::Vec3) -> u64 {
+    let archetype = archetype.to_string();
+    server
+        .with_world(move |world| {
+            let templates = std::sync::Arc::clone(
+                &world.resource::<std::sync::Arc<manifold_engine::archetype::ArchetypeTemplates>>(),
+            );
+            let id = templates
+                .id(&archetype)
+                .unwrap_or_else(|| panic!("no archetype `{archetype}`"));
+            let params = manifold_engine::archetype::SpawnParams {
+                position: at,
+                ..Default::default()
+            };
+            manifold_engine::archetype::spawn_archetype(world, id, params)
+                .expect("it spawns")
+                .to_bits()
+        })
+        .unwrap()
+}
+
+/// `user` uses `target`, as the interaction system decides a use. Not stepped.
+pub fn use_entity(server: &mut Server, user: u64, target: u64) {
+    server
+        .with_world(move |world| {
+            manifold_server_state::interaction::use_entity(
+                world,
+                Entity::from_bits(user).unwrap(),
+                Entity::from_bits(target).unwrap(),
+                0,
+                manifold_ai::api::entity::InteractKind::Used,
+                None,
+                0,
+            );
+        })
+        .unwrap();
+}
+
+/// What `client` was sent of part `key`: each entity's newest bytes, by net id.
+pub fn sent(server: &mut Server, client: &Client, key: &str) -> Vec<(u32, Vec<u8>)> {
+    let handle = server
+        .component_handle(key)
+        .unwrap()
+        .unwrap_or_else(|| panic!("`{key}` is not replicated"));
+    client.component_values(handle)
+}
+
+/// The server's script problems, oldest first.
+pub fn problems(server: &mut Server) -> Vec<ScriptProblem> {
+    server
+        .with_world(|world| {
+            world
+                .resource::<manifold_wasm_host_core::diagnostics::ScriptFeedLog>()
+                .problems()
+                .cloned()
+                .collect()
+        })
+        .unwrap()
+}
+
+/// The server's script problems as the feed words them.
+pub fn notices(server: &mut Server) -> Vec<String> {
+    problems(server).iter().map(|p| p.notice()).collect()
+}
+
+/// The lasting id the engine gives `entity`.
+pub fn durable(server: &mut Server, entity: u64) -> u64 {
+    server
+        .with_world(move |world| {
+            manifold_engine::entity_identity::durable_id(world, Entity::from_bits(entity).unwrap())
+        })
+        .unwrap()
+}
+
+/// The mod's paused calls: each one's owner (its lasting id) and its record.
+pub fn tasks(
+    server: &mut Server,
+    module: &'static str,
+) -> Vec<(u64, manifold_server_state::guest_tasks::TaskRecord)> {
+    server
+        .with_world(move |world| {
+            manifold_server_state::guest_tasks::records(world)
+                .into_iter()
+                .filter(|(_, r)| r.module == module)
+                .collect()
+        })
+        .unwrap()
+}
+
+/// Have `presser` compare its predictions with the server's journals from here on,
+/// so [`quiet`] means something: without it no divergence is ever recorded.
+pub fn watch(server: &mut Server, presser: &mut Presser, others: &mut [&mut Client]) {
+    server.watch_scripts(presser).unwrap();
+    server
+        .step_with_pressers(others, &mut [presser], 20)
+        .unwrap();
+    assert!(
+        presser.compares_predictions(),
+        "the presser compares its predictions with the server's journals"
+    );
+}
+
+/// Nothing predicted was taken back, no prediction differed from the server's run,
+/// and no run failed on the presser's machine, since the last call. Fails if the
+/// presser is not comparing (then "no divergence" would say nothing).
+pub fn quiet(presser: &mut Presser) {
+    assert!(
+        presser.compares_predictions(),
+        "the presser is not comparing its predictions: call `watch` first"
+    );
+    let undone = presser.take_undone();
+    assert!(undone.is_empty(), "nothing undone: {undone:?}");
+    let diverged = presser.divergences();
+    assert!(diverged.is_empty(), "nothing diverged: {diverged:#?}");
+    let local = presser.local_problems();
+    assert!(local.is_empty(), "no problem on the presser: {local:#?}");
+}
+
+/// The line of the first line of `text` holding `needle`.
+pub fn line_of(text: &str, needle: &str) -> u32 {
+    text.lines()
+        .position(|l| l.contains(needle))
+        .unwrap_or_else(|| panic!("no `{needle}`")) as u32
+        + 1
+}

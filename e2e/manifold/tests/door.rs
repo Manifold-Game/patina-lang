@@ -17,17 +17,14 @@
 //!    the key setting is a real asset reference (an `AssetRef` the script turns back
 //!    into its key).
 
-use std::path::{Path, PathBuf};
+mod support;
+
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use manifold_ecs::{Entity, VoxelWorld};
 use manifold_mod_test::{ModTest, ServeOptions, Server};
-use patina_db::Db;
-use patina_host::HostBundle;
-use patina_manifold::Backend;
-use patina_manifold::package::{ShapeLedger, write_atomic};
-use patina_syntax::LineIndex;
+use support::{Session, copy_sources, player_pack, repo};
 
 const MOD_ID: &str = "patina-door";
 const HINGE: &str = "patina-door:hinge";
@@ -35,170 +32,6 @@ const HINGE_SETTINGS: &str = "patina-door:hinge--settings";
 const DOOR_SETTINGS: &str = "patina-door:locked_door--settings";
 const DOOR_LOG: &str = "patina-door:door_log--public";
 const ITEMS: &str = "manifold:item-kind";
-
-fn repo() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
-}
-
-fn copy_dir(from: &Path, to: &Path) {
-    std::fs::create_dir_all(to).unwrap();
-    for e in std::fs::read_dir(from).unwrap().flatten() {
-        let p = e.path();
-        let name = e.file_name();
-        let s = name.to_string_lossy();
-        if s.ends_with(".component.wasm") || s == "contract.toml" || s == ".patina" {
-            continue;
-        }
-        if p.is_dir() {
-            copy_dir(&p, &to.join(&name));
-        } else {
-            std::fs::copy(&p, to.join(&name)).unwrap();
-        }
-    }
-}
-
-/// A data pack whose only job is a body for the test's player, with pockets holding
-/// the brass key (test-patina's).
-fn player_pack(dir: &Path) {
-    let write = |rel: &str, text: &str| {
-        let p = dir.join(rel);
-        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
-        std::fs::write(p, text).unwrap();
-    };
-    write(
-        "mod.toml",
-        "[package]
-id = \"patina-e2e-player\"
-name = \"patina-e2e-player\"
-display_name = \"Patina e2e player\"
-version = \"0.1.0\"
-sdk = \"0.2\"
-side = \"both\"
-kind = \"data-pack\"
-data_format = 1
-",
-    );
-    write(
-        "data/player/designate.ron",
-        "(archetype: \"patina-e2e-player:body\")
-",
-    );
-    write(
-        "data/archetypes/body.ron",
-        r#"Archetype(id: "patina-e2e-player:body", persistence: External,
-    components: {
-        "manifold-sim:position": (), "manifold-sim:velocity": (), "manifold-sim:yaw": (),
-        "manifold-sim:pitch": (), "manifold-sim:motion-mode": (), "manifold-sim:display-name": (),
-        "manifold-sim:camera": (eye_offset: (x: 0.0, y: 1.6, z: 0.0), fov_radians: 1.5707964),
-        "manifold-sim:body-ref": (body: "patina-e2e-player:frame"),
-        "manifold-item:container": (layout: "test:pockets"),
-        "manifold-gameplay:loadout": (
-            slots: [(section: "pockets", index: 0, item: "test:brass_key", count: 1)],
-        ),
-    })
-"#,
-    );
-    write(
-        "data/player_bodies/frame.ron",
-        r#"PlayerBody(id: "patina-e2e-player:frame", half_width: 0.3, height: 1.8, step_height: 0.5,
-    jump_velocity: 6.0, terminal_velocity: 30.0, gravity_scale: 1.0, reference_speed: 4.0,
-    sprint_mul: 1.0, sneak_mul: 1.0, fly_speed: 8.0, fly_vertical_speed: 6.0, fly_sprint_mul: 1.0,
-    climb_speed: 0.0, max_drop: 3.0, debug_speed_mul: 1.0, carry_decay_ground: 12.0,
-    carry_decay_air: 0.5, carry_max: 40.0, mass_kg: 75.0, impact: (landing: 10.0, wall: 10.0, struck: 4.0),
-    footstep: (stride: 1.8, land_min_drop: 0.5), sneak_eye_factor: 1.0, sneak_eye_lerp_ms: 150,
-    held_light_height: 1.2,
-    controls: (jump: None, sneak: None, sprint: None, toggle_flight: None, debug_speed: None))
-"#,
-    );
-}
-
-/// The mod folder and a compiler session over it, as `patina watch` holds one.
-struct Session {
-    dir: PathBuf,
-    db: Db,
-    ledger: ShapeLedger,
-}
-
-impl Session {
-    fn new(dir: PathBuf, with: &[PathBuf]) -> Self {
-        let bundle =
-            HostBundle::read_manifold_checkout(&repo().join("engine")).expect("the host bundle");
-        let backend = Arc::new(Backend::new(bundle).expect("the backend"));
-        let mut db = Db::new(backend);
-        // The assets the scripts name: the mod's and the test content's.
-        let mut assets = patina_sema::Assets::default();
-        for d in std::iter::once(&dir).chain(with) {
-            let mut stack = vec![d.join("data")];
-            while let Some(p) = stack.pop() {
-                for e in std::fs::read_dir(&p).into_iter().flatten().flatten() {
-                    let path = e.path();
-                    if path.is_dir() {
-                        stack.push(path);
-                    } else {
-                        let rel = path
-                            .strip_prefix(d)
-                            .unwrap()
-                            .to_string_lossy()
-                            .replace('\\', "/");
-                        let text = std::fs::read_to_string(&path).unwrap();
-                        patina_manifold::assets::add_data_file(&mut assets, &rel, &text);
-                    }
-                }
-            }
-            if let Ok(text) = std::fs::read_to_string(d.join("assets.txt")) {
-                patina_manifold::assets::add_listed(&mut assets, &text);
-            }
-        }
-        db.set_assets(assets);
-        db.set_uses(patina_manifold::package::uses_of_mod_toml(
-            &std::fs::read_to_string(dir.join("mod.toml")).unwrap(),
-        ));
-        Session {
-            dir,
-            db,
-            ledger: ShapeLedger::default(),
-        }
-    }
-
-    fn file(&self, name: &str) -> String {
-        std::fs::read_to_string(self.dir.join("scripts").join(name)).unwrap()
-    }
-
-    /// Save `src` as `scripts/<name>` and compile the mod: the package is written only
-    /// when it compiles.
-    fn save(&mut self, name: &str, src: &str) -> Result<(), Vec<String>> {
-        std::fs::write(self.dir.join("scripts").join(name), src).unwrap();
-        for f in ["hinge.pta", "locked_door.pta", "door_log.pta"] {
-            let text = std::fs::read_to_string(self.dir.join("scripts").join(f)).unwrap();
-            self.db.set_file(&format!("scripts/{f}"), text);
-        }
-        let build = self.db.build(MOD_ID, &self.ledger);
-        let Some(linked) = build.linked else {
-            return Err(build
-                .diagnostics
-                .iter()
-                .filter(|d| d.is_error())
-                .map(|d| {
-                    let text = self.db.file(&d.file).unwrap_or_default();
-                    let at = LineIndex::new(text).line_col(d.range.start);
-                    format!("{}:{}:{} {} {}", d.file, at.line, at.col, d.code, d.message)
-                })
-                .collect());
-        };
-        self.ledger = build.ledger;
-        write_atomic(
-            &self.dir.join("contract.toml"),
-            linked.contract_toml.as_bytes(),
-        )
-        .unwrap();
-        write_atomic(
-            &self.dir.join("patina_door.component.wasm"),
-            &linked.component,
-        )
-        .unwrap();
-        Ok(())
-    }
-}
 
 /// The first player's body and where it stands.
 fn body(server: &mut Server) -> Option<(u64, glam::Vec3)> {
@@ -438,15 +271,11 @@ fn problems(server: &mut Server) -> Vec<String> {
 
 #[test]
 fn the_locked_door_end_to_end() {
-    if !repo().join("engine/crates/manifold-mod-test").exists() {
-        eprintln!("no engine linked at engine/; skipped");
-        return;
-    }
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path().join(MOD_ID);
-    copy_dir(&repo().join("tests/mods/patina-door"), &dir);
+    copy_sources(MOD_ID, &dir);
     let content = repo().join("tests/mods/test-patina");
-    let mut session = Session::new(dir.clone(), std::slice::from_ref(&content));
+    let mut session = Session::open(&dir, std::slice::from_ref(&content));
     let hinge = session.file("hinge.pta");
     let locked = session.file("locked_door.pta");
     session
@@ -455,7 +284,15 @@ fn the_locked_door_end_to_end() {
 
     // 1. The key opens it; a second use closes it.
     let players = tmp.path().join("patina-e2e-player");
-    player_pack(&players);
+    player_pack(
+        &players,
+        "patina-e2e-player",
+        &[
+            r#""manifold-item:container": (layout: "test:pockets")"#,
+            r#""manifold-gameplay:loadout": (slots: [(section: "pockets", index: 0, item: "test:brass_key", count: 1)])"#,
+        ],
+        false,
+    );
     let booted = ModTest::at(&dir)
         .with_dev_mod(&content)
         .with_dev_mod(&players)
