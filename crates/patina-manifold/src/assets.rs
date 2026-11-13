@@ -138,3 +138,79 @@ pub fn finish(assets: &mut Assets) {
 pub fn add_listed(assets: &mut Assets, text: &str) {
     assets.extend(&Assets::parse(text));
 }
+
+/// An archetype that lists a component's base part without one of its other parts.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MissingPart {
+    /// The archetype's key.
+    pub archetype: String,
+    /// The component's name in the scripts.
+    pub component: String,
+    /// The part it lacks, as data names it (`game:purse--public`).
+    pub part: String,
+    /// Every part of the component, as data names them.
+    pub all: Vec<String>,
+}
+
+impl std::fmt::Display for MissingPart {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "archetype `{}` carries `{}` without its part `{}`: list every part of a component ({})",
+            self.archetype,
+            self.component,
+            self.part,
+            self.all
+                .iter()
+                .map(|p| format!("`{p}`"))
+                .collect::<Vec<_>>()
+                .join(", ")
+        )
+    }
+}
+
+/// The archetypes in the catalog that carry a component of mod `mod_id` (its base
+/// part) but not every part of it, patches included. A script component is one
+/// thing to its author and several engine components in data; an entity made from
+/// such an archetype starts without the missing part's vars (they read their
+/// starting values, and the part is added on the first change). The driver reports
+/// each at the data file.
+pub fn archetypes_missing_parts(
+    assets: &Assets,
+    mod_id: &str,
+    components: &[patina_sema::ComponentSig],
+) -> Vec<MissingPart> {
+    use std::collections::{BTreeMap, BTreeSet};
+    let mut carried: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
+    for (key, kind) in assets.iter() {
+        if kind != "archetype_component" {
+            continue;
+        }
+        if let Some((owner, part)) = key.split_once('#') {
+            carried.entry(owner).or_default().insert(part);
+        }
+    }
+    let mut out = Vec::new();
+    for (archetype, has) in &carried {
+        for c in components.iter().filter(|c| c.is_component()) {
+            let all: Vec<String> = crate::decls::parts(c)
+                .iter()
+                .map(|p| p.key(mod_id))
+                .collect();
+            if !all.first().is_some_and(|base| has.contains(base.as_str())) {
+                continue;
+            }
+            for part in &all {
+                if !has.contains(part.as_str()) {
+                    out.push(MissingPart {
+                        archetype: archetype.to_string(),
+                        component: c.name.clone(),
+                        part: part.clone(),
+                        all: all.clone(),
+                    });
+                }
+            }
+        }
+    }
+    out
+}
