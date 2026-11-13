@@ -168,6 +168,16 @@ fn clicks(server: &mut Server, post: u64) -> i64 {
         .unwrap()
 }
 
+/// How often `ada` has been told "Ten more!", after the server's messages so far
+/// reached her client.
+fn laps_told(server: &mut Server, ada: &mut manifold_mod_test::Client) -> usize {
+    server.step_with(&mut [ada], 3).unwrap();
+    ada.messages()
+        .iter()
+        .filter(|m| m.text == "Ten more!")
+        .count()
+}
+
 fn manifold_mod_types_type_id(key: &str) -> u64 {
     patina_manifold::decls::type_id(key)
 }
@@ -193,6 +203,25 @@ fn the_click_counter_end_to_end() {
     let mut session = Session::open(&dir, &[]);
     let original = session.file("counter.pta");
     session.build().expect("the counter compiles");
+    // The component carries the shape a later session compares a save with
+    // (`patina:reload-shape`, a custom section): the engine loads such a component
+    // from here on, in every test of this suite. If a host comes to refuse a section
+    // it does not know, the boot below is where it shows.
+    let component = std::fs::read(session.component()).unwrap();
+    let shape = patina_db::ReloadShape::from_component(&component)
+        .expect("the component carries its reload shape");
+    assert!(
+        shape
+            .to_text()
+            .contains("component counter Counter scripts/counter.pta"),
+        "{}",
+        shape.to_text()
+    );
+    // A save that changes nothing writes nothing: the engine's watch sees no change.
+    let again = session
+        .save("counter.pta", &original)
+        .expect("the same source compiles");
+    assert!(!again.wrote, "an unchanged save leaves the component alone");
 
     // 1. It loads, and each use counts. A small data pack gives players a body.
     let players = tmp.path().join("patina-e2e-player");
@@ -210,6 +239,11 @@ fn the_click_counter_end_to_end() {
     for n in 1..=12 {
         use_post(&mut server, user, post);
         assert_eq!(clicks(&mut server, post), n, "use {n}");
+        assert_eq!(
+            laps_told(&mut server, &mut ada),
+            usize::from(n >= 10),
+            "use {n}: told at the tenth use, and only then"
+        );
     }
 
     // 2. Ten to five: the new code runs on the kept count.
@@ -229,8 +263,17 @@ fn the_click_counter_end_to_end() {
         Some(1),
         "the counter is still saved"
     );
-    use_post(&mut server, user, post);
-    assert_eq!(clicks(&mut server, post), 13);
+    // Under the old code nothing is said between 10 and 20; the new code says it
+    // at 15. So the message at 15 is the new code running.
+    for n in 13..=15 {
+        use_post(&mut server, user, post);
+        assert_eq!(clicks(&mut server, post), n);
+        assert_eq!(
+            laps_told(&mut server, &mut ada),
+            1 + usize::from(n == 15),
+            "use {n}: the new code says it at 15"
+        );
+    }
 
     // 3. A type error: the error names its line; nothing is written, so the running
     // code keeps counting.
@@ -239,17 +282,20 @@ fn the_click_counter_end_to_end() {
         .save("counter.pta", &wrong)
         .expect_err("a type error");
     let line = line_of(&wrong, "clicks += \"a\"");
-    assert!(
-        errors[0].starts_with(&format!("scripts/counter.pta:{line}:"))
-            && errors[0].contains("P0306"),
-        "{errors:?}"
+    assert_eq!(
+        errors,
+        [format!(
+            "scripts/counter.pta:{line}:19 P0306 `clicks` is an int, so `+=` needs an int, but this is a string"
+        )]
     );
+    // (`Session::build` checks that a build with errors left the component file as
+    // it was.)
     // (That it reloaded nothing shows at the next save, below: its reload is this
     // server's second, not its third.)
     use_post(&mut server, user, post);
     assert_eq!(
         clicks(&mut server, post),
-        14,
+        16,
         "the last code that compiled runs"
     );
 
@@ -265,7 +311,7 @@ fn the_click_counter_end_to_end() {
     reload::reloaded(&mut server, MOD_ID);
     use_post(&mut server, user, post);
     server.step(2).unwrap();
-    assert_eq!(clicks(&mut server, post), 14, "the failed run is undone");
+    assert_eq!(clicks(&mut server, post), 16, "the failed run is undone");
     let found = problems(&mut server);
     let problem = found.last().expect("a script problem");
     eprintln!("{}", problem.notice());
@@ -298,7 +344,12 @@ fn the_click_counter_end_to_end() {
         .expect("the original compiles");
     reload::reloaded(&mut server, MOD_ID);
     use_post(&mut server, user, post);
-    assert_eq!(clicks(&mut server, post), 15);
+    assert_eq!(clicks(&mut server, post), 17);
+    assert_eq!(
+        laps_told(&mut server, &mut ada),
+        2,
+        "nothing more was said since 15"
+    );
 
     // 5. Redelivery. This code fails a use that takes a post to 3. Two posts, at 2
     // and 0, are used before one step, so both uses reach one call of the handler
