@@ -233,6 +233,13 @@ fn unit_at(chars: &[(usize, char)], j: usize) -> Option<usize> {
 }
 
 /// Class each line break: a statement end, or trivia where the line continues.
+///
+/// One pass. What a break needs from behind it is carried along (the last token that
+/// is code, the open brackets, whether a statement end already stands since that
+/// token); what it needs from ahead (the next token that is code, and whether that
+/// token's line is a match arm) is found once for a whole run of breaks, not once per
+/// break. Scanning back and ahead for every break made a run of blank or comment
+/// lines cost the square of its length.
 fn classify_newlines(toks: &mut [SyntaxToken]) {
     let significant = |t: &SyntaxToken| {
         !matches!(
@@ -245,6 +252,14 @@ fn classify_newlines(toks: &mut [SyntaxToken]) {
     };
     let mut depth: Vec<char> = Vec::new();
     let mut prev: Option<usize> = None;
+    // A statement end already stands between the last code and here (or there is no
+    // code yet): another line break ends nothing new.
+    let mut ended = true;
+    // The next token that is code, for every break before `known_until`.
+    let mut next: Option<usize> = None;
+    let mut known_until = 0;
+    // Whether the line of the token at the index is a match arm.
+    let mut arm: Option<(usize, bool)> = None;
     for i in 0..toks.len() {
         let t = &toks[i];
         if t.kind == SyntaxKind::Punct {
@@ -274,7 +289,12 @@ fn classify_newlines(toks: &mut [SyntaxToken]) {
         if t.kind != SyntaxKind::Newline {
             if significant(t) {
                 prev = Some(i);
+                ended = false;
             }
+            continue;
+        }
+        if ended {
+            toks[i].kind = SyntaxKind::LineBreak;
             continue;
         }
         let prev_tok = prev.map(|p| &toks[p]);
@@ -285,28 +305,32 @@ fn classify_newlines(toks: &mut [SyntaxToken]) {
             while matches!(depth.last(), Some('(') | Some('[')) {
                 depth.pop();
             }
+            ended = true;
             continue;
         }
         let in_brackets = matches!(depth.last(), Some('(') | Some('['));
         let after_continuing = prev_tok
             .is_some_and(|p| p.kind == SyntaxKind::Punct && CONTINUES.contains(&p.text.as_str()));
-        let next = (i + 1..toks.len()).find(|&j| significant(&toks[j]));
+        if i >= known_until {
+            next = (i + 1..toks.len()).find(|&j| significant(&toks[j]));
+            known_until = next.unwrap_or(toks.len());
+        }
         let next_tok = next.map(|j| &toks[j]);
         let next_leads = next_tok
             .is_some_and(|n| n.kind == SyntaxKind::Punct && LEADS.contains(&n.text.as_str()));
         let method_chain = next_tok.is_some_and(|n| n.kind == SyntaxKind::Punct && n.text == ".")
-            && !line_has_top_arrow(toks, next.unwrap_or(0))
-            && prev_tok.is_none_or(|p| p.text != "{");
-        // A line break with nothing significant before it on the file's first lines,
-        // or right after another statement end, ends nothing new.
-        let repeated = prev_tok.is_none()
-            || toks[..i]
-                .iter()
-                .rev()
-                .find(|t| t.kind == SyntaxKind::Newline || significant(t))
-                .is_some_and(|t| t.kind == SyntaxKind::Newline);
-        if in_brackets || after_continuing || next_leads || method_chain || repeated {
+            && prev_tok.is_none_or(|p| p.text != "{")
+            && !{
+                let at = next.unwrap_or(0);
+                if arm.is_none_or(|(line, _)| line != at) {
+                    arm = Some((at, line_has_top_arrow(toks, at)));
+                }
+                arm.is_some_and(|(_, is_arm)| is_arm)
+            };
+        if in_brackets || after_continuing || next_leads || method_chain {
             toks[i].kind = SyntaxKind::LineBreak;
+        } else {
+            ended = true;
         }
     }
 }
