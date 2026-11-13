@@ -2,7 +2,7 @@
 //! var starts as in the frame, in the bytes the mod declares, and after the part
 //! codec has carried it must be one value; and a part the entity does not carry yet
 //! starts from its declared values and is added when code changes it. Run against
-//! a scripted host. Skipped when no engine is linked.
+//! a scripted host. Fails without an engine.
 
 mod review_backend_support;
 

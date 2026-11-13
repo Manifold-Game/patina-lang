@@ -1,6 +1,7 @@
 //! Reads Manifold's real host bundle from the engine checkout linked at `engine/`
 //! (or `PATINA_MANIFOLD_ENGINE`), and checks the pieces the compiler relies on.
-//! Skipped when no engine is linked.
+//! Without an engine it fails; `PATINA_SKIP_ENGINE_TESTS=1` is the one way to skip it, and
+//! it says that nothing was checked (the rule of `patina-db`'s tests).
 
 use std::path::PathBuf;
 
@@ -11,17 +12,22 @@ fn engine() -> Option<PathBuf> {
     let path = std::env::var_os("PATINA_MANIFOLD_ENGINE")
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../engine"));
-    path.join("crates/manifold-wasm-abi/wit/host.json")
-        .exists()
-        .then_some(path)
+    if path.join("crates/manifold-wasm-abi/wit/host.json").exists() {
+        return Some(path);
+    }
+    if std::env::var_os("PATINA_SKIP_ENGINE_TESTS").is_some_and(|v| v == "1") {
+        eprintln!("PATINA_SKIP_ENGINE_TESTS=1: skipped, nothing checked");
+        return None;
+    }
+    panic!(
+        "no engine: set PATINA_MANIFOLD_ENGINE to a Manifold checkout (or link one at engine/); \
+         PATINA_SKIP_ENGINE_TESTS=1 skips the tests that need it"
+    );
 }
 
 #[test]
 fn manifold_bundle_reads() {
-    let Some(engine) = engine() else {
-        eprintln!("no engine linked; skipped");
-        return;
-    };
+    let Some(engine) = engine() else { return };
     let bundle = HostBundle::read_manifold_checkout(&engine).expect("the bundle reads");
     // host.json: the use event and tell.
     let interacted = bundle.description.event("Entity", "interacted").unwrap();

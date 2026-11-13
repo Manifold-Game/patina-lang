@@ -1,10 +1,10 @@
 //! Shared by the `review_backend_*` tests: a mod built from strings through every
 //! stage against Manifold's real host bundle, and its linked PIR run in the
 //! interpreter against a scripted host (`patina_interp::scripted`), so a test sees
-//! what the generated glue asks of the engine. Skipped when no engine is linked.
+//! what the generated glue asks of the engine. Without an engine
+//! they fail (`review_driver_support/engine.rs`).
 #![allow(dead_code)]
 
-use std::path::PathBuf;
 use std::sync::Arc;
 
 use patina_db::{Build, Db};
@@ -14,28 +14,10 @@ use patina_interp::{Machine, Trap, Val};
 use patina_manifold::{Backend, Linked};
 use patina_sema::Assets;
 
-pub fn root() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
-}
-
-pub fn engine() -> Option<PathBuf> {
-    let engine = std::env::var_os("PATINA_MANIFOLD_ENGINE")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| root().join("engine"));
-    if !engine
-        .join("crates/manifold-wasm-abi/wit/host.json")
-        .exists()
-    {
-        eprintln!("no engine linked; skipped");
-        return None;
-    }
-    Some(engine)
-}
-
-pub fn backend() -> Option<Arc<Backend>> {
-    let bundle = HostBundle::read_manifold_checkout(&engine()?).expect("the host bundle");
-    Some(Arc::new(Backend::new(bundle).expect("the backend")))
-}
+#[path = "../review_driver_support/engine.rs"]
+mod engine;
+#[allow(unused_imports)]
+pub use engine::{backend, engine, root};
 
 pub fn read(rel: &str) -> String {
     std::fs::read_to_string(root().join(rel)).unwrap()

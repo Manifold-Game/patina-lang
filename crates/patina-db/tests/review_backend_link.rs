@@ -1,5 +1,5 @@
 //! What a linked module holds (review findings BK1, BK2, BK12 and the depth of the
-//! backend's passes). Skipped when no engine is linked.
+//! backend's passes). Fails without an engine.
 
 mod review_backend_support;
 

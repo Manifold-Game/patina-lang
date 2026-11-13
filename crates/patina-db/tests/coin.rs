@@ -3,13 +3,13 @@
 //! link, `??` and `match` compile over a call that can fail, and each deliberate
 //! mistake, put in place of the script it changes, gives its designed diagnostic: the
 //! line, the token, the message and the quick fix (and, where the compiler can know
-//! what the help says, the help). Skipped when no engine is linked.
+//! what the help says, the help). Without an engine it fails
+//! (`review_driver_support/engine.rs`).
 
 use std::path::PathBuf;
 use std::sync::Arc;
 
 use patina_db::Db;
-use patina_host::HostBundle;
 use patina_manifold::Backend;
 use patina_sema::{Assets, Severity};
 use patina_syntax::LineIndex;
@@ -18,20 +18,9 @@ fn root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
-fn backend() -> Option<Arc<Backend>> {
-    let engine = std::env::var_os("PATINA_MANIFOLD_ENGINE")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| root().join("engine"));
-    if !engine
-        .join("crates/manifold-wasm-abi/wit/host.json")
-        .exists()
-    {
-        eprintln!("no engine linked; skipped");
-        return None;
-    }
-    let bundle = HostBundle::read_manifold_checkout(&engine).expect("the host bundle");
-    Some(Arc::new(Backend::new(bundle).expect("the backend")))
-}
+#[path = "review_driver_support/engine.rs"]
+mod engine;
+use engine::backend;
 
 fn coin(file: &str) -> String {
     std::fs::read_to_string(root().join("examples/scripts/02-coin").join(file)).unwrap()

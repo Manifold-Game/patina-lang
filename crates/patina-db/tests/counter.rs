@@ -2,13 +2,14 @@
 //! bundle (the engine checkout linked at `engine/`, or `PATINA_MANIFOLD_ENGINE`):
 //! the component is valid, keeps its core module's function numbers, carries a
 //! debug section whose lines are the source's, declares the parts, and an edit
-//! recompiles only what it touched. Skipped when no engine is linked.
+//! recompiles only what it touched. Without an engine it fails
+//! (`review_driver_support/engine.rs`).
 
 use std::path::PathBuf;
 use std::sync::Arc;
 
 use patina_db::Db;
-use patina_host::{HostBundle, Value};
+use patina_host::Value;
 use patina_manifold::Backend;
 use patina_manifold::package::ShapeLedger;
 use patina_syntax::LineIndex;
@@ -17,20 +18,9 @@ fn root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
-fn backend() -> Option<Arc<Backend>> {
-    let engine = std::env::var_os("PATINA_MANIFOLD_ENGINE")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| root().join("engine"));
-    if !engine
-        .join("crates/manifold-wasm-abi/wit/host.json")
-        .exists()
-    {
-        eprintln!("no engine linked; skipped");
-        return None;
-    }
-    let bundle = HostBundle::read_manifold_checkout(&engine).expect("the host bundle");
-    Some(Arc::new(Backend::new(bundle).expect("the backend")))
-}
+#[path = "review_driver_support/engine.rs"]
+mod engine;
+use engine::backend;
 
 fn source() -> String {
     std::fs::read_to_string(root().join("tests/mods/patina-counter/scripts/counter.pta")).unwrap()

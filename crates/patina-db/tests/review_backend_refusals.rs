@@ -1,7 +1,7 @@
 //! Host refusals (review finding BK8): a host call that answers with an error
 //! fails the run at the line, with the reason; it used to be ignored for `tell`,
 //! sounds, entity ops, and a task's `cancel`, `pause` and `finish`. Each is run
-//! against a scripted host that refuses. Skipped when no engine is linked.
+//! against a scripted host that refuses. Fails without an engine.
 
 mod review_backend_support;
 

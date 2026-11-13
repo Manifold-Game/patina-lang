@@ -1,7 +1,7 @@
 //! Predicted entries, run (review findings P1, P2, P4, P9, P10, P11 and the frost
 //! failure of 2026-11-13): the linked module's predicted entry is called as the
 //! engine calls it, on the player's machine and on the server, against a scripted
-//! host that writes down every import. Skipped when no engine is linked.
+//! host that writes down every import. Fails without an engine.
 
 mod review_backend_support;
 

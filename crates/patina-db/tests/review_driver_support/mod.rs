@@ -12,7 +12,6 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use patina_db::{Build, Db};
-use patina_host::HostBundle;
 use patina_manifold::Backend;
 use patina_manifold::package::ShapeLedger;
 use patina_sema::{Assets, Diagnostic};
@@ -20,36 +19,9 @@ use patina_syntax::LineIndex;
 
 pub mod sources;
 
-pub fn root() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
-}
-
-/// The engine checkout the tests read the host bundle from.
-pub fn engine() -> Option<PathBuf> {
-    let engine = std::env::var_os("PATINA_MANIFOLD_ENGINE")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| root().join("engine"));
-    if engine
-        .join("crates/manifold-wasm-abi/wit/host.json")
-        .exists()
-    {
-        return Some(engine);
-    }
-    if std::env::var_os("PATINA_SKIP_ENGINE_TESTS").is_some_and(|v| v == "1") {
-        eprintln!("PATINA_SKIP_ENGINE_TESTS=1: skipped, nothing checked");
-        return None;
-    }
-    panic!(
-        "no engine: set PATINA_MANIFOLD_ENGINE to a Manifold checkout (or link one at engine/); \
-         PATINA_SKIP_ENGINE_TESTS=1 skips the tests that need it"
-    );
-}
-
-pub fn backend() -> Option<Arc<Backend>> {
-    let engine = engine()?;
-    let bundle = HostBundle::read_manifold_checkout(&engine).expect("the host bundle");
-    Some(Arc::new(Backend::new(bundle).expect("the backend")))
-}
+mod engine;
+#[allow(unused_imports)]
+pub use engine::{backend, engine, root};
 
 pub fn read(rel: &str) -> String {
     std::fs::read_to_string(root().join(rel)).unwrap_or_else(|e| panic!("{rel}: {e}"))

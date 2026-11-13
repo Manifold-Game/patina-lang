@@ -3,14 +3,13 @@
 //! and links beside the base library's stand-ins (`tests/mods/patina-koth`), its
 //! functions that wait become resumable with their wait sites declared, and each
 //! deliberate mistake, put in place of the script, gives its designed diagnostic:
-//! the line, the token, the message, the help and the quick fix. Skipped when no
-//! engine is linked.
+//! the line, the token, the message, the help and the quick fix. Fails without an
+//! engine.
 
 use std::path::PathBuf;
 use std::sync::Arc;
 
 use patina_db::Db;
-use patina_host::HostBundle;
 use patina_manifold::Backend;
 use patina_sema::Severity;
 use patina_syntax::LineIndex;
@@ -19,20 +18,9 @@ fn root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
-fn backend() -> Option<Arc<Backend>> {
-    let engine = std::env::var_os("PATINA_MANIFOLD_ENGINE")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| root().join("engine"));
-    if !engine
-        .join("crates/manifold-wasm-abi/wit/host.json")
-        .exists()
-    {
-        eprintln!("no engine linked; skipped");
-        return None;
-    }
-    let bundle = HostBundle::read_manifold_checkout(&engine).expect("the host bundle");
-    Some(Arc::new(Backend::new(bundle).expect("the backend")))
-}
+#[path = "review_driver_support/engine.rs"]
+mod engine;
+use engine::backend;
 
 fn example(file: &str) -> String {
     std::fs::read_to_string(root().join("examples/scripts/03-minigame").join(file)).unwrap()

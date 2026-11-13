@@ -12,7 +12,7 @@
 //!
 //! `PATINA_DEPTH_STACK_KB=<n>` runs it on another stack, to measure; the numbers
 //! are in the report of the 2026-11-11 review (`specs/pt-backend.report.md`).
-//! Skipped when no engine is linked.
+//! Fails without an engine.
 
 mod review_backend_support;
 

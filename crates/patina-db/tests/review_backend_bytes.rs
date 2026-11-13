@@ -1,7 +1,7 @@
 //! Bytes and answers the generated code does not have a rule for (review finding
 //! BK11): a part shorter than its declared fields, an error case the compiler's
 //! host description lacks, a field name a payload's schema lacks. Each fails with
-//! a reason; none is read as if it were fine. Skipped when no engine is linked.
+//! a reason; none is read as if it were fine. Fails without an engine.
 
 mod review_backend_support;
 

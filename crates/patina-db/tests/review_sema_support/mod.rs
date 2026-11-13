@@ -1,35 +1,16 @@
 //! Shared by the `review_sema_*` tests: a mod built from strings through every stage,
 //! against Manifold's real host bundle (the engine checkout linked at `engine/`, or
-//! `PATINA_MANIFOLD_ENGINE`). Skipped when no engine is linked.
+//! `PATINA_MANIFOLD_ENGINE`). Fails without an engine.
 #![allow(dead_code)]
 
-use std::path::PathBuf;
-use std::sync::Arc;
-
 use patina_db::{Build, Db};
-use patina_host::HostBundle;
-use patina_manifold::Backend;
 use patina_sema::{Assets, Diagnostic};
 use patina_syntax::LineIndex;
 
-pub fn root() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
-}
-
-pub fn backend() -> Option<Arc<Backend>> {
-    let engine = std::env::var_os("PATINA_MANIFOLD_ENGINE")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| root().join("engine"));
-    if !engine
-        .join("crates/manifold-wasm-abi/wit/host.json")
-        .exists()
-    {
-        eprintln!("no engine linked; skipped");
-        return None;
-    }
-    let bundle = HostBundle::read_manifold_checkout(&engine).expect("the host bundle");
-    Some(Arc::new(Backend::new(bundle).expect("the backend")))
-}
+#[path = "../review_driver_support/engine.rs"]
+mod engine;
+#[allow(unused_imports)]
+pub use engine::{backend, root};
 
 pub fn read(rel: &str) -> String {
     std::fs::read_to_string(root().join(rel)).unwrap()

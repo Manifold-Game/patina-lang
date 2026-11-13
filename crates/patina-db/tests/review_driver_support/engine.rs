@@ -1,0 +1,45 @@
+//! The one rule for every test of this crate that needs Manifold's host bundle: the
+//! engine is the checkout `PATINA_MANIFOLD_ENGINE` names, or the one linked at
+//! `engine/`. With neither the test fails; `PATINA_SKIP_ENGINE_TESTS=1` is the one way
+//! to skip it, and it says that nothing was checked. A test never passes empty.
+//!
+//! Included by path from the older test files and from each `review_*_support`, so
+//! there is one definition.
+#![allow(dead_code)]
+
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use patina_host::HostBundle;
+use patina_manifold::Backend;
+
+pub fn root() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
+}
+
+/// The engine checkout the tests read the host bundle from.
+pub fn engine() -> Option<PathBuf> {
+    let engine = std::env::var_os("PATINA_MANIFOLD_ENGINE")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| root().join("engine"));
+    if engine
+        .join("crates/manifold-wasm-abi/wit/host.json")
+        .exists()
+    {
+        return Some(engine);
+    }
+    if std::env::var_os("PATINA_SKIP_ENGINE_TESTS").is_some_and(|v| v == "1") {
+        eprintln!("PATINA_SKIP_ENGINE_TESTS=1: skipped, nothing checked");
+        return None;
+    }
+    panic!(
+        "no engine: set PATINA_MANIFOLD_ENGINE to a Manifold checkout (or link one at engine/); \
+         PATINA_SKIP_ENGINE_TESTS=1 skips the tests that need it"
+    );
+}
+
+pub fn backend() -> Option<Arc<Backend>> {
+    let engine = engine()?;
+    let bundle = HostBundle::read_manifold_checkout(&engine).expect("the host bundle");
+    Some(Arc::new(Backend::new(bundle).expect("the backend")))
+}

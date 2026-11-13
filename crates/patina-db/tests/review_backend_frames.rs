@@ -1,7 +1,7 @@
 //! Calls on other entities and the frames a run holds (review finding BK9 = IR-F3):
 //! a frame is a copy of an entity's parts, and a call chain that comes back to an
 //! entity the run already holds must see its changes and lose none. Run against a
-//! scripted host. Skipped when no engine is linked.
+//! scripted host. Fails without an engine.
 
 mod review_backend_support;
 
