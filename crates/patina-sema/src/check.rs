@@ -18,7 +18,7 @@
 #![allow(clippy::boxed_local)]
 
 use patina_syntax::ast::{self, Else, ElseExpr, ExprKind as AK, Stmt as AS};
-use patina_syntax::{SyntaxKind, SyntaxToken, TextRange};
+use patina_syntax::{SyntaxKind, SyntaxNode, SyntaxToken, TextRange};
 
 use crate::diag::Diagnostic;
 use crate::items::{
@@ -97,6 +97,7 @@ pub fn check_body(cx: CheckCx<'_>, component: usize, body: BodySyntax<'_>) -> Ch
         kind: BodyKind::Handler,
         withs: Vec::new(),
         copies: Vec::new(),
+        continued: Vec::new(),
         handling: false,
         whole_numbers: None,
         starting: false,
@@ -304,6 +305,9 @@ struct Cx<'a> {
     /// A `let` that is another local under a second name (`let e = other`), and the
     /// local it names: what is known of one holds of the other.
     copies: Vec<(LocalId, LocalId)>,
+    /// Where a `.case` on a line of its own was read as a field of the line above
+    /// (reported): the branch it was meant to end says nothing more.
+    continued: Vec<TextRange>,
     /// The next expression checked is handled (`try`, `??`, `match`): if it is a
     /// call that can fail, it may stand there. [`Self::expr`] takes this on entry
     /// and hands it to that call alone, so nothing written inside the call, or
@@ -1278,10 +1282,18 @@ impl Cx<'_> {
         self.scopes.pop();
         let value = value.unwrap_or_else(|| {
             let at = TextRange::empty(b.range().end.saturating_sub(1));
-            self.report(diag(|| {
-                Diagnostic::error("P0320", at, "this branch gives no value")
-                    .help("an `if` used as a value gives each branch's last expression")
-            }));
+            // Its value was written, and read as part of the line above (reported).
+            let within = b.range();
+            let read_on = self
+                .continued
+                .iter()
+                .any(|r| within.start <= r.start && r.end <= within.end);
+            if !read_on {
+                self.report(diag(|| {
+                    Diagnostic::error("P0320", at, "this branch gives no value")
+                        .help("an `if` used as a value gives each branch's last expression")
+                }));
+            }
             error_expr(at)
         });
         (out, value)
@@ -1683,7 +1695,7 @@ impl Cx<'_> {
             AK::Binary { lhs, op, rhs } if op.text != "??" => {
                 self.operator(lhs, op, rhs, range, expected)
             }
-            AK::Field { base, name } => self.field(base, name, range),
+            AK::Field { base, name } => self.field(base, name, e.0, range),
             AK::Call { callee, args } => self.call(callee, &args, range, expected, how),
             _ => self.other_expr(e, expected, range, how),
         };
@@ -1846,6 +1858,7 @@ impl Cx<'_> {
         &mut self,
         base: Option<ast::Expr<'_>>,
         name: Option<&SyntaxToken>,
+        node: &SyntaxNode,
         range: TextRange,
     ) -> Expr {
         let (Some(b), Some(n)) = (base, name) else {
@@ -1873,7 +1886,71 @@ impl Cx<'_> {
             return self.case_value(ty, n, None, range);
         }
         let receiver = self.receiver(b);
-        self.member(receiver, n, None, range, How::default())
+        let said = self.diags.len();
+        let out = self.member(receiver, n, None, range, How::default());
+        if out.ty.is_error() && self.diags.len() == said + 1 {
+            self.continued_case(node, n, said);
+        }
+        out
+    }
+
+    /// `clicks = 0`, and `.playing` on the next line: a line that starts with `.`
+    /// goes on from the line above (the owner kept that rule, SY6), so a case
+    /// written on a line of its own reads as a field of the value above it. When
+    /// that field read fails (its error is the one at `said`) and an enum has the
+    /// case, the error says what happened and offers the line that does start
+    /// anew: the enum's name before the `.`.
+    fn continued_case(&mut self, node: &SyntaxNode, n: &SyntaxToken, said: usize) {
+        let tokens = node.descendant_tokens();
+        let Some(at) = tokens.iter().position(|t| t.range == n.range) else {
+            return;
+        };
+        let Some(dot) = tokens[..at].iter().rposition(|t| !t.kind.is_trivia()) else {
+            return;
+        };
+        let starts_its_line = tokens[dot].text == "."
+            && tokens[..dot]
+                .iter()
+                .rev()
+                .take_while(|t| t.kind.is_trivia())
+                .any(|t| matches!(t.kind, SyntaxKind::LineBreak | SyntaxKind::Newline));
+        if !starts_its_line {
+            return;
+        }
+        let owners: Vec<&str> = self
+            .cx
+            .prelude
+            .enums
+            .iter()
+            .filter(|en| en.cases.contains(&n.text))
+            .map(|en| en.name.as_str())
+            .collect();
+        let Some(owner) = owners.first() else {
+            return;
+        };
+        let whole = TextRange::new(tokens[dot].range.start, n.range.end);
+        let mut d = Diagnostic::error(
+            "P0205",
+            whole,
+            format!(
+                "`.{}` starts its line, so it goes on from the line above and is read as a field of that line's value",
+                n.text
+            ),
+        )
+        .help(format!(
+            "a line that starts with `.` continues the one before it; to start a new one, write `{owner}.{}`",
+            n.text
+        ));
+        if owners.len() == 1 {
+            d = d.fix(
+                format!("Write {owner}.{}", n.text),
+                TextRange::empty(whole.start),
+                owner.to_string(),
+            );
+        }
+        self.diags.truncate(said);
+        self.diags.push(d);
+        self.continued.push(whole);
     }
 
     fn try_expr(&mut self, inner: Option<ast::Expr<'_>>, range: TextRange) -> Expr {

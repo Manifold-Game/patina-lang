@@ -4,7 +4,7 @@
 
 mod review_sema_support;
 
-use review_sema_support::probe;
+use review_sema_support::{alone, probe};
 
 #[test]
 fn sy5_an_escape_in_checked_text_is_the_lexer_s() {
@@ -81,4 +81,77 @@ fn sy8_a_mistake_inside_an_interpolation_is_where_it_is_written() {
         "{e:#?}"
     );
     assert_eq!(e[0].message, "expected an expression, found `}`");
+}
+
+/// SY6. The owner kept the rule that a line starting with `.` continues the line
+/// above. So an `if` value's branch that ends in a bare `.case` after a statement
+/// reads as a field of that statement's value: the error says so, and its fix
+/// writes the line that starts anew.
+#[test]
+fn sy6_a_case_on_a_line_of_its_own_says_it_was_read_with_the_line_above() {
+    let src = "enum Phase { waiting, playing }
+component Counter {
+    sync var clicks = 0
+    sync var phase = Phase.waiting
+
+    on use(by: Player) {
+        phase = if clicks > 3 {
+            clicks = 0
+            .playing
+        } else {
+            .waiting
+        }
+    }
+}
+";
+    let Some(o) = alone(src) else {
+        return;
+    };
+    // It was "an int has no field `playing`" and "this branch gives no value".
+    let e = o.only();
+    assert_eq!((e.code, e.line, e.token.as_str()), ("P0205", 9, ".playing"));
+    assert_eq!(
+        e.message,
+        "`.playing` starts its line, so it goes on from the line above and is read as a field of that line's value"
+    );
+    assert_eq!(e.fix, "Write Phase.playing");
+    let fixed = o.fixed();
+    assert_eq!(fixed, src.replace("    .playing", "    Phase.playing"));
+    let Some(o) = alone(&fixed) else {
+        return;
+    };
+    o.clean();
+}
+
+#[test]
+fn sy6_other_lines_that_start_with_a_dot_are_as_they_were() {
+    let Some(o) = probe(
+        "component Dots {
+    var n = 0
+    on use(user: Player) {
+        entity.motion
+            .stop()
+        n = 1
+            .nope
+        n = n
+            .waiting()
+    }
+}
+",
+    ) else {
+        return;
+    };
+    let e = o.errors();
+    let got: Vec<_> = e
+        .iter()
+        .map(|e| (e.code, e.line, e.message.as_str()))
+        .collect();
+    assert_eq!(
+        got,
+        [
+            ("P0205", 7, "an int has no field `nope`"),
+            ("P0206", 9, "an int has no function `waiting`")
+        ],
+        "{e:#?}"
+    );
 }
