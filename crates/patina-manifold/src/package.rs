@@ -670,7 +670,7 @@ mod tests {
         // A version skipped, and a shape gone back to an older one.
         let mut l = parsed("c--public 1 a:int I64\nc--public 4 a:int,b:int I64;I64\n");
         assert_eq!(l.version("c--public", "a:int", "I64"), Ok(5));
-        let mut l = parsed(&format!("c 65535 a:int I64\n"));
+        let mut l = parsed("c 65535 a:int I64\n");
         assert_eq!(l.version("c", "a:int", "I64"), Ok(65535));
         assert_eq!(
             l.version("c", "b:int", "I64"),

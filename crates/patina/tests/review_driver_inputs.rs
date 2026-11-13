@@ -49,7 +49,7 @@ fn bk5_a_data_file_that_is_not_utf8_is_said_not_skipped_in_silence() {
     let (disk, mut s) = open(&backend, "patina-door", &["test-patina"]);
     disk.put(
         "mod/data/items/odd.ron",
-        b"ItemKind(id: \"patina-door:caf\xe9\")".to_vec(),
+        b"ItemKind(id: \"patina-door:caf\xe9\")",
     );
     let out = s.build(false, false).unwrap();
     assert!(out.built, "{:#?}", out.diagnostics);
