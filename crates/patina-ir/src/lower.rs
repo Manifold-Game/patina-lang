@@ -3383,9 +3383,67 @@ impl Lw<'_> {
         });
     }
 
+    /// Which arm of a race other than its call has happened, the first written one
+    /// winning: a time arm whose tick has come, an `until` arm whose condition
+    /// holds. Sets `win` when none has won yet.
+    fn race_check(
+        &mut self,
+        arms: &[patina_sema::thir::RaceArm],
+        key: u32,
+        win: Local,
+        now: Operand,
+    ) {
+        self.plain += 1;
+        for (i, a) in arms.iter().enumerate() {
+            let free = self.set(
+                ValTy::I32,
+                Expr::Bin(BinOp::LtS, ValTy::I32, Operand::Local(win), Operand::I32(0)),
+            );
+            self.out.push(Vec::new());
+            match &a.trigger {
+                Trigger::Time(_) => {
+                    let due = self
+                        .res
+                        .as_ref()
+                        .and_then(|r| r.hidden.get(&Hidden::RaceDue(key, i as u32)).copied());
+                    if let Some(d) = due {
+                        let due = self.set(
+                            ValTy::I32,
+                            Expr::Bin(BinOp::GeS, ValTy::I64, now.clone(), Operand::Local(d)),
+                        );
+                        self.emit(Inst::If {
+                            cond: due,
+                            then: vec![Inst::Set(win, Expr::Op(Operand::I32(i as i32)))],
+                            otherwise: vec![],
+                        });
+                    }
+                }
+                Trigger::Until(c) => {
+                    let x = self.expr(c);
+                    self.emit(Inst::If {
+                        cond: x[0].clone(),
+                        then: vec![Inst::Set(win, Expr::Op(Operand::I32(i as i32)))],
+                        otherwise: vec![],
+                    });
+                }
+                Trigger::Call(_) => {}
+            }
+            let then = self.out.pop().expect("the arm check");
+            self.emit(Inst::If {
+                cond: free,
+                then,
+                otherwise: vec![],
+            });
+        }
+        self.plain -= 1;
+    }
+
     /// `wait first { … }`: the first arm to happen wins; a losing call is
-    /// cancelled, so its `defer`s run [O4]. Time and `until` arms are checked
-    /// before a call arm, so a call loses a tie to them.
+    /// cancelled, so its `defer`s run [O4]. A call has happened only when it
+    /// returns, so time and `until` arms are checked before the call, at the start
+    /// as at each resume: an arm that already holds when the race starts wins
+    /// before the call's first line runs, and costs no tick. Among arms that have
+    /// happened, the first written wins.
     fn race(&mut self, e: &TE, arms: &[patina_sema::thir::RaceArm]) -> Vec<Operand> {
         let k = self.site_at(e);
         // The race's own values are named by the race, as the analysis names them.
@@ -3563,45 +3621,7 @@ impl Lw<'_> {
             });
         }
         let now = self.now();
-        self.plain += 1;
-        for (i, a) in arms.iter().enumerate() {
-            let free = self.set(
-                ValTy::I32,
-                Expr::Bin(BinOp::LtS, ValTy::I32, Operand::Local(win), Operand::I32(0)),
-            );
-            self.out.push(Vec::new());
-            match &a.trigger {
-                Trigger::Time(_) => {
-                    if let Some(d) = hidden(self, Hidden::RaceDue(key, i as u32)) {
-                        let due = self.set(
-                            ValTy::I32,
-                            Expr::Bin(BinOp::GeS, ValTy::I64, now.clone(), Operand::Local(d)),
-                        );
-                        self.emit(Inst::If {
-                            cond: due,
-                            then: vec![Inst::Set(win, Expr::Op(Operand::I32(i as i32)))],
-                            otherwise: vec![],
-                        });
-                    }
-                }
-                Trigger::Until(c) => {
-                    let x = self.expr(c);
-                    self.emit(Inst::If {
-                        cond: x[0].clone(),
-                        then: vec![Inst::Set(win, Expr::Op(Operand::I32(i as i32)))],
-                        otherwise: vec![],
-                    });
-                }
-                Trigger::Call(_) => {}
-            }
-            let then = self.out.pop().expect("the arm check");
-            self.emit(Inst::If {
-                cond: free,
-                then,
-                otherwise: vec![],
-            });
-        }
-        self.plain -= 1;
+        self.race_check(arms, key, win, now.clone());
         if let (Some(ci), Some(at), Some(every)) = (call_arm, at, every) {
             let free = self.set(
                 ValTy::I32,
@@ -3708,16 +3728,26 @@ impl Lw<'_> {
                 self.emit(Inst::Set(d, Expr::Op(due)));
             }
         }
-        let mut call_args = Vec::new();
-        if let Some(Trigger::Call(c)) = call_arm.map(|i| &arms[i].trigger)
-            && let TK::Call { args, .. } = &c.kind
-        {
-            for a in args {
-                call_args.extend(self.expr(a));
-            }
-        }
         self.plain -= 1;
+        // An arm that holds already wins now; the call is not started.
+        let now = self.now();
+        self.race_check(arms, key, win, now);
         if let Some(ci) = call_arm {
+            let free = self.set(
+                ValTy::I32,
+                Expr::Bin(BinOp::LtS, ValTy::I32, Operand::Local(win), Operand::I32(0)),
+            );
+            self.out.push(Vec::new());
+            self.plain += 1;
+            let mut call_args = Vec::new();
+            if let Some(Trigger::Call(c)) = call_arm.map(|i| &arms[i].trigger)
+                && let TK::Call { args, .. } = &c.kind
+            {
+                for a in args {
+                    call_args.extend(self.expr(a));
+                }
+            }
+            self.plain -= 1;
             call(self, 0, call_args);
             let returned = self.set(
                 ValTy::I32,
@@ -3739,6 +3769,12 @@ impl Lw<'_> {
                     keep
                 },
                 otherwise: rewait,
+            });
+            let started = self.out.pop().expect("the call");
+            self.emit(Inst::If {
+                cond: free,
+                then: started,
+                otherwise: vec![],
             });
         }
         let none_won = self.set(
