@@ -10,7 +10,7 @@
 
 use crate::lex::lex;
 use crate::text::TextRange;
-use crate::tree::{Builder, SyntaxKind as K, SyntaxNode, SyntaxToken};
+use crate::tree::{Builder, MAX_NESTING, SyntaxKind as K, SyntaxNode, SyntaxToken};
 
 /// A syntax error: where, and what was expected.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -37,6 +37,7 @@ pub fn parse_file(src: &str) -> Parse {
         end: src.len() as u32,
         parens: 0,
         brackets: 0,
+        too_deep: false,
     };
     p.builder.start(K::SourceFile);
     p.file();
@@ -60,6 +61,7 @@ pub fn parse_expr(src: &str) -> Parse {
         end: src.len() as u32,
         parens: 0,
         brackets: 0,
+        too_deep: false,
     };
     p.builder.start(K::SourceFile);
     p.expr();
@@ -129,6 +131,9 @@ struct Parser {
     parens: u32,
     /// The same for `[`.
     brackets: u32,
+    /// The code being read is nested too deeply and has been reported: no more
+    /// errors until something fits again ([`Self::fits`]).
+    too_deep: bool,
 }
 
 /// The brackets the parser is waiting to close, set aside while it reads a `{ … }`.
@@ -239,6 +244,9 @@ impl Parser {
     }
 
     fn error_here(&mut self, message: impl Into<String>) {
+        if self.too_deep {
+            return;
+        }
         let range = match self.peek() {
             Some(t) => t.range,
             None => TextRange::empty(self.end),
@@ -348,7 +356,11 @@ impl Parser {
         }
         // Always make progress: a token recovery stops at straight away (an anchor
         // word where it can't start anything) is taken into the error node.
-        if must_progress && !node && !(self.at_newline() || self.at("}") || self.at_eof()) {
+        let awaited = (self.parens > 0 && self.at(")")) || (self.brackets > 0 && self.at("]"));
+        if must_progress
+            && !node
+            && !(awaited || self.at_newline() || self.at("}") || self.at_eof())
+        {
             self.start(K::Error);
             node = true;
             self.bump();
@@ -356,6 +368,32 @@ impl Parser {
         if node {
             self.finish();
         }
+    }
+
+    /// Whether `levels` more levels of nesting fit under [`MAX_NESTING`] where the
+    /// parser stands. When they do not, this is the place the code goes too deep: it
+    /// is reported once and the caller skips it. On the way back out the parser meets
+    /// more code as deep (the `else` of each `if` it is inside, say), so nothing more
+    /// is reported until the member or the body's statement it happened in is over
+    /// ([`Self::skip_newlines`]): one over-deep statement, one error.
+    fn fits(&mut self, levels: usize) -> bool {
+        if self.builder.nesting() + levels <= MAX_NESTING {
+            return true;
+        }
+        if !self.too_deep {
+            let range = match self.peek() {
+                Some(t) => t.range,
+                None => TextRange::empty(self.end),
+            };
+            self.errors.push(SyntaxError {
+                range,
+                message: format!(
+                    "this is nested more than {MAX_NESTING} levels deep: split it up, for example with a `let`"
+                ),
+            });
+            self.too_deep = true;
+        }
+        false
     }
 
     /// Start reading a `{ … }`: a `)` or `]` inside it cannot close a bracket outside
@@ -408,6 +446,11 @@ impl Parser {
     }
 
     fn skip_newlines(&mut self) {
+        // Between members, and between the statements of a body, the parser is out of
+        // whatever was nested too deeply.
+        if self.too_deep && self.builder.nesting() <= 1 {
+            self.too_deep = false;
+        }
         while self.at_newline() || self.at(";") {
             self.bump();
         }
@@ -981,6 +1024,10 @@ impl Parser {
     // ---- statements --------------------------------------------------------------------
 
     fn block(&mut self) {
+        if !self.fits(1) {
+            self.skip_block();
+            return;
+        }
         self.start(K::Block);
         let outer = self.enter_braces();
         self.bump();
@@ -1085,6 +1132,27 @@ impl Parser {
         }
     }
 
+    /// Take a `{ … }` that is nested too deeply as tokens, up to the `}` that closes
+    /// it, without reading it.
+    fn skip_block(&mut self) {
+        self.start(K::Error);
+        let mut open = 0usize;
+        while let Some(t) = self.peek() {
+            if t.kind == K::Punct {
+                match t.text.as_str() {
+                    "{" => open += 1,
+                    "}" => open -= 1,
+                    _ => {}
+                }
+            }
+            self.bump();
+            if open == 0 {
+                break;
+            }
+        }
+        self.finish();
+    }
+
     fn block_or_error(&mut self, after: &str) {
         if self.at("{") {
             self.block();
@@ -1118,7 +1186,9 @@ impl Parser {
             let found = self.found();
             self.error_here(format!("expected `{{` after the condition, found {found}"));
         }
-        if self.at("else") {
+        if self.at("else") && !self.fits(1) {
+            self.skip_broken(true);
+        } else if self.at("else") {
             self.start(K::ElseBranch);
             self.bump();
             if self.at("if") {
@@ -1145,7 +1215,9 @@ impl Parser {
             let found = self.found();
             self.error_here(format!("expected `{{` after the condition, found {found}"));
         }
-        if self.at("else") {
+        if self.at("else") && !self.fits(1) {
+            self.skip_broken(true);
+        } else if self.at("else") {
             self.start(K::ElseBranch);
             self.bump();
             if self.at("if") {
@@ -1183,6 +1255,11 @@ impl Parser {
                 break;
             };
             if power <= min {
+                break;
+            }
+            // The operator wraps what is to its left, one level further down.
+            if !self.fits(1 + self.builder.height_since(cp)) {
+                self.skip_broken(true);
                 break;
             }
             self.builder.start_at(cp, K::BinaryExpr);
@@ -1231,6 +1308,10 @@ impl Parser {
     }
 
     fn prefix(&mut self) -> bool {
+        if !self.fits(1) {
+            self.skip_broken(true);
+            return true;
+        }
         if self.at("try") {
             self.start(K::TryExpr);
             self.bump();
@@ -1309,11 +1390,22 @@ impl Parser {
     }
 
     fn postfix(&mut self) -> bool {
+        if !self.fits(1) {
+            self.skip_broken(true);
+            return true;
+        }
         let cp = self.checkpoint();
         if !self.primary() {
             return false;
         }
         loop {
+            // Each `.x`, `?.x` and `(…)` wraps what is to its left.
+            if (self.at("?.") || self.at(".") || self.at("("))
+                && !self.fits(1 + self.builder.height_since(cp))
+            {
+                self.skip_broken(true);
+                break;
+            }
             if self.at("?.") {
                 self.builder.start_at(cp, K::OptFieldExpr);
                 self.bump();

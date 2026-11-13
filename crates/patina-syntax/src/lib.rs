@@ -20,7 +20,7 @@ pub mod tree;
 pub use grammar::{Parse, SyntaxError as TreeSyntaxError, parse_expr, parse_file};
 pub use parser::Mode;
 pub use text::{LineCol, LineIndex, TextRange};
-pub use tree::{SyntaxElement, SyntaxKind, SyntaxNode, SyntaxToken};
+pub use tree::{MAX_NESTING, MAX_TREE_DEPTH, SyntaxElement, SyntaxKind, SyntaxNode, SyntaxToken};
 
 /// Where and why parsing stopped.
 #[derive(Clone, Debug)]

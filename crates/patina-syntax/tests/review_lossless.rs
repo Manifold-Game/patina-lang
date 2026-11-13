@@ -120,6 +120,14 @@ fn check_tree(tree: &SyntaxNode, src: &str, what: &str) {
         pos = t.range.end;
     }
     assert_eq!(pos as usize, src.len(), "{what}: the tokens stop early");
+    assert!(
+        tree.nesting_depth() <= patina_syntax::MAX_NESTING,
+        "{what}: nested deeper than the limit"
+    );
+    assert!(
+        tree.tree_depth() <= patina_syntax::MAX_TREE_DEPTH,
+        "{what}: a node has too many ancestors"
+    );
 }
 
 fn check(src: &str, what: &str) {

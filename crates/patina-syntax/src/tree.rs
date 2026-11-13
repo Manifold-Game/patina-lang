@@ -7,6 +7,36 @@ use std::fmt;
 
 use crate::text::TextRange;
 
+/// How deep code may nest: 256 levels [review 2026-11-11, call K].
+///
+/// A node's nesting depth is the number of nodes that [`SyntaxKind::nests`] among it
+/// and its ancestors: expression nodes, `Block`s and `else` branches. So one level is
+/// one pair of parentheses, one list, one prefix operator, one operator of a chain
+/// (`a + a + a` puts its first `a` three deep: two operators and the name), one `.x`
+/// or `()` of a chain, one call inside an argument, one nested block, or one `else if`
+/// link. An `if` used as a value inside another costs two: the `if` and its block.
+///
+/// **The guarantee.** Every tree [`crate::parse_file`] and [`crate::parse_expr_at`]
+/// return, for any input at all, valid or broken, has
+/// [`SyntaxNode::nesting_depth`]` <= MAX_NESTING`. Code nested deeper is one syntax
+/// error at the token where it goes too deep, and that code is kept flat, as tokens
+/// in one [`SyntaxKind::Error`] node. A stage that walks a tree by recursing once per
+/// expression, block or `else` branch therefore recurses at most `MAX_NESTING` deep
+/// and needs no depth check or diagnostic of its own.
+///
+/// A piece of text parsed on its own (an interpolation) starts counting at the depth
+/// its caller passes to [`crate::parse_expr_at`], so the bound holds through
+/// `"{…}"` when the caller passes the depth of the string it came from.
+pub const MAX_NESTING: usize = 256;
+
+/// The most ancestors any node of a returned tree has, counting every kind of node:
+/// between two nodes that nest there are at most two that do not (an argument list and
+/// its argument, an `if` and its `let`), and a handful above the first block.
+///
+/// Everything in this crate that walks or drops a tree is a loop, so none of it
+/// depends on this. It is for code elsewhere that recurses over raw children.
+pub const MAX_TREE_DEPTH: usize = 3 * MAX_NESTING + 16;
+
 /// What a token or node is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum SyntaxKind {
@@ -154,6 +184,34 @@ impl SyntaxKind {
             SyntaxKind::Whitespace | SyntaxKind::Comment | SyntaxKind::LineBreak
         )
     }
+
+    /// Whether a node of this kind is an expression (what `ast::Expr` wraps).
+    pub fn is_expr(self) -> bool {
+        matches!(
+            self,
+            SyntaxKind::Literal
+                | SyntaxKind::NameRef
+                | SyntaxKind::ParenExpr
+                | SyntaxKind::PrefixExpr
+                | SyntaxKind::BinaryExpr
+                | SyntaxKind::FieldExpr
+                | SyntaxKind::CallExpr
+                | SyntaxKind::IfExpr
+                | SyntaxKind::TryExpr
+                | SyntaxKind::MatchExpr
+                | SyntaxKind::DotCase
+                | SyntaxKind::WaitExpr
+                | SyntaxKind::StartExpr
+                | SyntaxKind::ListExpr
+                | SyntaxKind::OptFieldExpr
+        )
+    }
+
+    /// Whether a node of this kind is one level of nesting ([`MAX_NESTING`]): an
+    /// expression, a block, or an `else` branch.
+    pub fn nests(self) -> bool {
+        self.is_expr() || matches!(self, SyntaxKind::Block | SyntaxKind::ElseBranch)
+    }
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -169,11 +227,132 @@ impl fmt::Debug for SyntaxToken {
     }
 }
 
-#[derive(Clone, PartialEq, Eq)]
+/// A node of the tree. It owns its children.
+///
+/// Nothing here recurses over the tree: dropping, cloning, comparing, printing and
+/// every walk is a loop with its own stack on the heap, so none of them can overflow
+/// the machine's stack however deep a tree is.
 pub struct SyntaxNode {
     pub kind: SyntaxKind,
     pub range: TextRange,
     pub children: Vec<SyntaxElement>,
+}
+
+impl Drop for SyntaxNode {
+    fn drop(&mut self) {
+        if !self
+            .children
+            .iter()
+            .any(|c| matches!(c, SyntaxElement::Node(_)))
+        {
+            return;
+        }
+        // Take every node below this one apart from the top down: each is emptied
+        // before it is dropped, so its own drop finds no nodes and stops above.
+        let mut work = std::mem::take(&mut self.children);
+        while let Some(element) = work.pop() {
+            if let SyntaxElement::Node(mut node) = element {
+                work.append(&mut node.children);
+            }
+        }
+    }
+}
+
+impl Clone for SyntaxNode {
+    fn clone(&self) -> Self {
+        // One entry per node being copied: the original, how many of its children
+        // are done, and the copies so far.
+        let mut stack: Vec<(&SyntaxNode, usize, Vec<SyntaxElement>)> =
+            vec![(self, 0, Vec::with_capacity(self.children.len()))];
+        loop {
+            let (node, done, copies) = stack.last_mut().expect("a node being copied");
+            let node: &SyntaxNode = node;
+            match node.children.get(*done) {
+                Some(SyntaxElement::Token(t)) => {
+                    *done += 1;
+                    copies.push(SyntaxElement::Token(t.clone()));
+                }
+                Some(SyntaxElement::Node(child)) => {
+                    *done += 1;
+                    stack.push((child, 0, Vec::with_capacity(child.children.len())));
+                }
+                None => {
+                    let (node, _, children) = stack.pop().expect("a node being copied");
+                    let copy = SyntaxNode {
+                        kind: node.kind,
+                        range: node.range,
+                        children,
+                    };
+                    match stack.last_mut() {
+                        Some((_, _, parent)) => parent.push(SyntaxElement::Node(copy)),
+                        None => return copy,
+                    }
+                }
+            }
+        }
+    }
+}
+
+impl PartialEq for SyntaxNode {
+    fn eq(&self, other: &Self) -> bool {
+        let mut pairs = vec![(self, other)];
+        while let Some((a, b)) = pairs.pop() {
+            if a.kind != b.kind || a.range != b.range || a.children.len() != b.children.len() {
+                return false;
+            }
+            for pair in a.children.iter().zip(&b.children) {
+                match pair {
+                    (SyntaxElement::Token(x), SyntaxElement::Token(y)) => {
+                        if x != y {
+                            return false;
+                        }
+                    }
+                    (SyntaxElement::Node(x), SyntaxElement::Node(y)) => pairs.push((x, y)),
+                    _ => return false,
+                }
+            }
+        }
+        true
+    }
+}
+
+impl Eq for SyntaxNode {}
+
+/// One step of a walk over a tree in source order.
+enum Step<'a> {
+    Enter(&'a SyntaxNode),
+    Token(&'a SyntaxToken),
+    Leave(&'a SyntaxNode),
+}
+
+/// A walk over a node and everything below it, in source order, as a loop.
+struct Steps<'a> {
+    root: Option<&'a SyntaxNode>,
+    open: Vec<(&'a SyntaxNode, std::slice::Iter<'a, SyntaxElement>)>,
+}
+
+impl<'a> Iterator for Steps<'a> {
+    type Item = Step<'a>;
+
+    fn next(&mut self) -> Option<Step<'a>> {
+        if let Some(root) = self.root.take() {
+            self.open.push((root, root.children.iter()));
+            return Some(Step::Enter(root));
+        }
+        let (node, rest) = self.open.last_mut()?;
+        Some(match rest.next() {
+            Some(SyntaxElement::Node(child)) => {
+                self.open.push((child, child.children.iter()));
+                Step::Enter(child)
+            }
+            Some(SyntaxElement::Token(t)) => Step::Token(t),
+            None => {
+                let node: &SyntaxNode = node;
+                self.open.pop();
+                Step::Leave(node)
+            }
+        })
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -227,76 +406,136 @@ impl SyntaxNode {
         self.tokens().find(|t| t.kind == kind)
     }
 
+    fn steps(&self) -> Steps<'_> {
+        Steps {
+            root: Some(self),
+            open: Vec::new(),
+        }
+    }
+
     /// The node's text, trivia included.
     pub fn text(&self) -> String {
         let mut out = String::new();
-        self.write_text(&mut out);
-        out
-    }
-
-    fn write_text(&self, out: &mut String) {
-        for c in &self.children {
-            match c {
-                SyntaxElement::Node(n) => n.write_text(out),
-                SyntaxElement::Token(t) => out.push_str(&t.text),
+        for step in self.steps() {
+            if let Step::Token(t) = step {
+                out.push_str(&t.text);
             }
         }
+        out
     }
 
     /// Every token below this one, in source order.
     pub fn descendant_tokens(&self) -> Vec<&SyntaxToken> {
-        let mut out = Vec::new();
-        for c in &self.children {
-            match c {
-                SyntaxElement::Node(n) => out.extend(n.descendant_tokens()),
-                SyntaxElement::Token(t) => out.push(t),
-            }
-        }
-        out
+        self.steps()
+            .filter_map(|step| match step {
+                Step::Token(t) => Some(t),
+                _ => None,
+            })
+            .collect()
     }
 
     /// Every node below this one, depth first, this one included.
     pub fn descendants(&self) -> Vec<&SyntaxNode> {
-        let mut out = vec![self];
-        for n in self.nodes() {
-            out.extend(n.descendants());
-        }
-        out
+        self.steps()
+            .filter_map(|step| match step {
+                Step::Enter(n) => Some(n),
+                _ => None,
+            })
+            .collect()
     }
 
-    fn fmt_indented(&self, f: &mut fmt::Formatter<'_>, depth: usize) -> fmt::Result {
-        writeln!(
-            f,
-            "{:indent$}{:?}@{}",
-            "",
-            self.kind,
-            self.range,
-            indent = depth * 2
-        )?;
-        for c in &self.children {
-            match c {
-                SyntaxElement::Node(n) => n.fmt_indented(f, depth + 1)?,
-                SyntaxElement::Token(t) if !t.kind.is_trivia() => {
-                    writeln!(f, "{:indent$}{:?}", "", t, indent = (depth + 1) * 2)?
+    /// The deepest nesting at or below this node: the most nodes that
+    /// [`SyntaxKind::nests`] on one path down from it, itself included. At most
+    /// [`MAX_NESTING`] for a tree this crate returned.
+    pub fn nesting_depth(&self) -> usize {
+        let (mut depth, mut deepest) = (0usize, 0usize);
+        for step in self.steps() {
+            match step {
+                Step::Enter(n) if n.kind.nests() => {
+                    depth += 1;
+                    deepest = deepest.max(depth);
                 }
-                SyntaxElement::Token(_) => {}
+                Step::Leave(n) if n.kind.nests() => depth -= 1,
+                _ => {}
             }
         }
-        Ok(())
+        deepest
+    }
+
+    /// The most ancestors any node at or below this one has, counting every kind of
+    /// node. At most [`MAX_TREE_DEPTH`] for a tree this crate returned.
+    pub fn tree_depth(&self) -> usize {
+        let (mut depth, mut deepest) = (0usize, 0usize);
+        for step in self.steps() {
+            match step {
+                Step::Enter(_) => {
+                    deepest = deepest.max(depth);
+                    depth += 1;
+                }
+                Step::Leave(_) => depth -= 1,
+                Step::Token(_) => {}
+            }
+        }
+        deepest
     }
 }
 
 impl fmt::Debug for SyntaxNode {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        self.fmt_indented(f, 0)
+        let mut depth = 0usize;
+        for step in self.steps() {
+            match step {
+                Step::Enter(n) => {
+                    writeln!(
+                        f,
+                        "{:indent$}{:?}@{}",
+                        "",
+                        n.kind,
+                        n.range,
+                        indent = depth * 2
+                    )?;
+                    depth += 1;
+                }
+                Step::Token(t) if !t.kind.is_trivia() => {
+                    writeln!(f, "{:indent$}{:?}", "", t, indent = depth * 2)?
+                }
+                Step::Token(_) => {}
+                Step::Leave(_) => depth -= 1,
+            }
+        }
+        Ok(())
     }
 }
-
 /// Builds a tree from start, token and finish events. A checkpoint marks a place in
 /// the open node so a node can be started there later, wrapping what was parsed since
 /// (how a binary expression wraps its already-parsed left side).
+///
+/// It also keeps the count behind [`MAX_NESTING`]: how many open nodes nest, and how
+/// far each finished child nests below itself, so the parser can ask before it opens
+/// or wraps whether the result would still fit.
 pub(crate) struct Builder {
-    stack: Vec<(SyntaxKind, Vec<SyntaxElement>)>,
+    stack: Vec<Open>,
+    /// How many of the open nodes nest.
+    nesting: usize,
+}
+
+/// A node being built.
+struct Open {
+    kind: SyntaxKind,
+    children: Vec<SyntaxElement>,
+    /// For each child node that nests or holds one that does: its index among
+    /// `children` and how many levels it is, itself included.
+    heights: Vec<(usize, usize)>,
+}
+
+impl Open {
+    fn new(kind: SyntaxKind) -> Self {
+        Open {
+            kind,
+            children: Vec::new(),
+            heights: Vec::new(),
+        }
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -304,37 +543,78 @@ pub(crate) struct Checkpoint(usize);
 
 impl Builder {
     pub fn new() -> Self {
-        Builder { stack: Vec::new() }
+        Builder {
+            stack: Vec::new(),
+            nesting: 0,
+        }
     }
 
     pub fn start(&mut self, kind: SyntaxKind) {
-        self.stack.push((kind, Vec::new()));
+        self.nesting += kind.nests() as usize;
+        self.stack.push(Open::new(kind));
     }
 
     pub fn checkpoint(&self) -> Checkpoint {
-        Checkpoint(self.stack.last().map_or(0, |(_, c)| c.len()))
+        Checkpoint(self.stack.last().map_or(0, |open| open.children.len()))
     }
 
     pub fn start_at(&mut self, cp: Checkpoint, kind: SyntaxKind) {
-        let (_, children) = self.stack.last_mut().expect("an open node");
-        let moved = children.split_off(cp.0.min(children.len()));
-        self.stack.push((kind, moved));
+        let parent = self.stack.last_mut().expect("an open node");
+        let from = cp.0.min(parent.children.len());
+        let children = parent.children.split_off(from);
+        let first = parent.heights.partition_point(|&(i, _)| i < from);
+        let heights = parent
+            .heights
+            .split_off(first)
+            .into_iter()
+            .map(|(i, h)| (i - from, h))
+            .collect();
+        self.nesting += kind.nests() as usize;
+        self.stack.push(Open {
+            kind,
+            children,
+            heights,
+        });
+    }
+
+    /// How many of the open nodes nest: the nesting depth of the node being built.
+    pub fn nesting(&self) -> usize {
+        self.nesting
+    }
+
+    /// How many levels the children since `cp` are: what wrapping them in a node
+    /// that nests would push one level deeper.
+    pub fn height_since(&self, cp: Checkpoint) -> usize {
+        self.stack.last().map_or(0, |open| {
+            open.heights
+                .iter()
+                .rev()
+                .take_while(|&&(i, _)| i >= cp.0)
+                .map(|&(_, h)| h)
+                .max()
+                .unwrap_or(0)
+        })
     }
 
     pub fn token(&mut self, token: SyntaxToken) {
-        let (_, children) = self.stack.last_mut().expect("an open node");
-        children.push(SyntaxElement::Token(token));
+        let open = self.stack.last_mut().expect("an open node");
+        open.children.push(SyntaxElement::Token(token));
     }
 
     pub fn finish(&mut self, at: u32) {
-        let (kind, children) = self.stack.pop().expect("an open node");
-        let node = make(kind, children, at);
-        match self.stack.last_mut() {
-            Some((_, parent)) => parent.push(SyntaxElement::Node(node)),
-            None => self
-                .stack
-                .push((SyntaxKind::SourceFile, vec![SyntaxElement::Node(node)])),
+        let open = self.stack.pop().expect("an open node");
+        let nests = open.kind.nests() as usize;
+        self.nesting -= nests;
+        let height = nests + open.heights.iter().map(|&(_, h)| h).max().unwrap_or(0);
+        let node = make(open.kind, open.children, at);
+        if self.stack.is_empty() {
+            self.stack.push(Open::new(SyntaxKind::SourceFile));
         }
+        let parent = self.stack.last_mut().expect("a parent");
+        if height > 0 {
+            parent.heights.push((parent.children.len(), height));
+        }
+        parent.children.push(SyntaxElement::Node(node));
     }
 
     /// Close the root and return it.
@@ -342,8 +622,8 @@ impl Builder {
         while self.stack.len() > 1 {
             self.finish(at);
         }
-        let (kind, children) = self.stack.pop().expect("a root");
-        make(kind, children, at)
+        let open = self.stack.pop().expect("a root");
+        make(open.kind, open.children, at)
     }
 }
 
