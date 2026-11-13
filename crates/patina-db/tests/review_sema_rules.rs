@@ -373,3 +373,180 @@ component C17 {
         ]
     );
 }
+
+#[test]
+fn s12_a_function_gives_its_value_on_every_path_not_only_its_last_line() {
+    // "Must give back an int" asked for a `return` as the last statement (O2).
+    let Some(o) = probe(
+        "component C16 {
+    var n = 0
+    var phase = Phase.waiting
+    fn sign(x: int) -> int {
+        if x > 0 { return 1 } else if x < 0 { return -1 } else { return 0 }
+    }
+    fn stage() -> int {
+        match phase {
+            .waiting => return 1
+            else => return 2
+        }
+    }
+    fn found(m: int?) -> int {
+        if let v = m { return v } else { return 0 }
+    }
+    fn half(x: int) -> int {
+        if x > 0 { return 1 }
+    }
+    on use(user: Player) { n = sign(3) + stage() + found(none) + half(1) }
+}
+",
+    ) else {
+        return;
+    };
+    // Only `half` can fall off its end; the error is at its closing brace.
+    assert_eq!(seen(&o), [("P0319", 18, String::new())]);
+}
+
+#[test]
+fn s12_a_bare_last_value_is_one_error_with_its_fix() {
+    // It was "this value is never used" and "must give back an int": two errors
+    // and no fix (O2 asks for one error with a quick fix).
+    let Some(o) = probe(
+        "component Bare {
+    var n = 0
+    fn one() -> int {
+        n + 1
+    }
+    on use(user: Player) { n = one() }
+}
+",
+    ) else {
+        return;
+    };
+    let e = o.only();
+    assert_eq!((e.code, e.line, e.token.as_str()), ("P0319", 4, "n + 1"));
+    assert_eq!(e.fix, "Add return");
+    assert!(o.fixed().contains("        return n + 1\n"));
+}
+
+#[test]
+fn s12_a_match_used_as_a_statement_does_not_compare_its_arms() {
+    let Some(o) = probe(
+        "component C18 {
+    var phase = Phase.waiting
+    var n = 0
+    fn count_up() -> int {
+        n += 1
+        return n
+    }
+    fn reset() { n = 0 }
+    on use(user: Player) {
+        match phase {
+            .waiting => count_up()
+            .playing => reset()
+            .done => reset()
+        }
+    }
+}
+",
+    ) else {
+        return;
+    };
+    o.clean();
+}
+
+#[test]
+fn s12_an_arm_that_leaves_gives_no_value_and_needs_none() {
+    let Some(o) = probe(
+        "component M21 {
+    var phase = Phase.waiting
+    var n = 0
+    fn a() {
+        let v = match phase {
+            .waiting => 1
+            .playing => 2
+            else => return
+        }
+        n = v
+    }
+    on use(user: Player) { a() }
+}
+",
+    ) else {
+        return;
+    };
+    o.clean();
+}
+
+#[test]
+fn s12_one_mistake_is_one_error() {
+    // A wrong reason for `fail` was also "must give back an int"; `let x = none`
+    // built.
+    let Some(o) = probe(
+        "component E20 {
+    var n = 0
+    fn a() -> int fails Oops {
+        fail Phase.done
+    }
+    on use(user: Player) {
+        let x = none
+        n = a() ?? 0
+    }
+}
+",
+    ) else {
+        return;
+    };
+    assert_eq!(
+        seen(&o),
+        [
+            ("P0705", 4, "Phase.done".to_string()),
+            ("P0412", 7, "none".to_string())
+        ]
+    );
+}
+
+#[test]
+fn s12_an_arm_that_can_never_run_is_an_error() {
+    let Some(o) = probe(
+        "component G5 {
+    needs lib: Lib
+    var phase = Phase.waiting
+    var n = 0
+    on use(user: Player) {
+        match phase {
+            .waiting => { n = 1 }
+            .waiting => { n = 2 }
+            else => { n = 3 }
+            .done => { n = 4 }
+        }
+        n = match lib.risky(1) {
+            v: int => v
+            w: int => w
+            else => 0
+            else => 1
+        }
+    }
+}
+",
+    ) else {
+        return;
+    };
+    assert_eq!(
+        seen(&o),
+        [
+            ("P0713", 8, "waiting".to_string()),
+            ("P0713", 10, "done".to_string()),
+            ("P0713", 14, "w".to_string()),
+            ("P0713", 16, "else".to_string())
+        ]
+    );
+    let e = o.errors();
+    assert_eq!(
+        e[0].message,
+        "this arm can never run: `.waiting` is matched by an arm above"
+    );
+    assert_eq!(
+        e[1].message,
+        "this arm can never run: the `else` above takes everything left"
+    );
+}

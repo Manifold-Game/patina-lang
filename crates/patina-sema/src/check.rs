@@ -99,6 +99,7 @@ pub fn check_body(cx: CheckCx<'_>, component: usize, body: BodySyntax<'_>) -> Ch
         handling: false,
         whole_numbers: None,
         starting: false,
+        statement: false,
         in_defer: false,
         old: None,
         old_ok: false,
@@ -185,17 +186,43 @@ pub fn check_body(cx: CheckCx<'_>, component: usize, body: BodySyntax<'_>) -> Ch
     // Where the body's code is: its block, or a one-line function's value.
     let code = block.map(|b| b.range()).or(arrow.map(|v| v.range()));
     if c.kind == BodyKind::Fn && c.ret != Ty::Unit && !c.ret.is_error() {
-        let ends = matches!(
-            stmts.last(),
-            Some(Stmt::Return { value: Some(_), .. } | Stmt::Fail { .. })
-        );
-        if !ends {
-            let at = block.map_or(syntax_range, |b| TextRange::empty(b.range().end - 1));
+        if !leaves(&stmts) {
             let want = c.ret.a_named(&cx);
-            c.diags.push(
-                Diagnostic::error("P0319", at, format!("this function must give back {want}"))
-                    .help("end it with `return` and the value"),
-            );
+            // A body in `{ }` gives its result with `return`. One that ends with a
+            // bare value says what it means: one error there, with the fix [O2].
+            let bare = match stmts.last() {
+                Some(Stmt::Expr(e)) if !matches!(e.ty, Ty::Unit | Ty::Error) => Some(e.range),
+                _ => None,
+            };
+            match bare {
+                Some(value) => {
+                    c.diags.retain(|d| !(d.code == "P0308" && d.range == value));
+                    c.diags.push(
+                        Diagnostic::error(
+                            "P0319",
+                            value,
+                            format!("this function must give back {want}"),
+                        )
+                        .help("a function's last value is given back with `return`")
+                        .fix(
+                            "Add return",
+                            TextRange::empty(value.start),
+                            "return ",
+                        ),
+                    );
+                }
+                None => {
+                    let at = block.map_or(syntax_range, |b| TextRange::empty(b.range().end - 1));
+                    c.diags.push(
+                        Diagnostic::error(
+                            "P0319",
+                            at,
+                            format!("this function must give back {want}"),
+                        )
+                        .help("end it with `return` and the value"),
+                    );
+                }
+            }
         }
     }
     if c.kind == BodyKind::Handler {
@@ -284,6 +311,8 @@ struct Cx<'a> {
     /// alongside, so it may wait wherever it is written [M3]. Taken on entry by
     /// [`Self::expr`], as `handling` is.
     starting: bool,
+    /// The next expression checked is a statement of its own. Taken likewise.
+    statement: bool,
     /// Inside a `defer`: nothing there may wait [H5].
     in_defer: bool,
     /// In an `upgrade(old)`: the old record's name [O5].
@@ -431,6 +460,9 @@ struct How {
     handled: bool,
     /// It is `start`ed: it runs alongside, so it is no wait of this body's [M3].
     started: bool,
+    /// It is a statement: nothing takes its value, so the arms of a `match` or a
+    /// `wait first` written as one need not agree on one.
+    statement: bool,
 }
 
 /// An expression's source text, as written.
@@ -566,8 +598,9 @@ impl Cx<'_> {
             AS::Emit(e) => self.emit_stmt(e, range),
             AS::Return(r) => self.return_stmt(r, range),
             AS::Expr(e) => self.expr_stmt(e),
+            // A `fail` whose reason is a mistake (reported) still leaves the body.
             AS::Fail(f) => {
-                let case = self.fail_case(f.value(), range)?;
+                let case = self.fail_case(f.value(), range).unwrap_or(0);
                 Some(Stmt::Fail { case, range })
             }
             AS::While(w) => self.while_stmt(w, range),
@@ -597,6 +630,23 @@ impl Cx<'_> {
                 Diagnostic::error("P0303", init.range, "this gives no value to keep")
             }));
         }
+        // `none` alone doesn't say what is missing.
+        let ty = if ty == Ty::None {
+            self.report(diag(|| {
+                Diagnostic::error(
+                    "P0412",
+                    init.range,
+                    format!(
+                        "`{}` starts as `none`, so say what it holds otherwise",
+                        name.text
+                    ),
+                )
+                .help(format!("give it a type: `let {}: int? = none`", name.text))
+            }));
+            Ty::Error
+        } else {
+            ty
+        };
         self.local_name(name);
         let local = self.declare(
             &name.text,
@@ -821,7 +871,10 @@ impl Cx<'_> {
     }
 
     fn expr_stmt(&mut self, e: ast::ExprStmt<'_>) -> Option<Stmt> {
-        let e = self.expr(e.expr()?, None);
+        let written = e.expr()?;
+        self.statement = true;
+        let e = self.expr(written, None);
+        self.statement = false;
         if let Some(id) = self.unspent(&e) {
             let name = self.locals[id.0 as usize].name.clone();
             self.report(diag(|| {
@@ -1574,6 +1627,7 @@ impl Cx<'_> {
         let how = How {
             handled: std::mem::take(&mut self.handling),
             started: std::mem::take(&mut self.starting),
+            statement: std::mem::take(&mut self.statement),
         };
         // The kinds code nests deepest in are told apart here; the others in a
         // function of their own, so this one's frame stays small (call K).
@@ -1586,7 +1640,7 @@ impl Cx<'_> {
             }
             AK::Field { base, name } => self.field(base, name, range),
             AK::Call { callee, args } => self.call(callee, &args, range, expected, how),
-            _ => self.other_expr(e, expected, range),
+            _ => self.other_expr(e, expected, range, how),
         };
         match expected {
             Some(want) => self.coerce(out, want),
@@ -1595,16 +1649,22 @@ impl Cx<'_> {
     }
 
     /// [`Self::expr`] for the kinds of expression it does not tell apart itself.
-    fn other_expr(&mut self, e: ast::Expr<'_>, expected: Option<Ty>, range: TextRange) -> Expr {
+    fn other_expr(
+        &mut self,
+        e: ast::Expr<'_>,
+        expected: Option<Ty>,
+        range: TextRange,
+        how: How,
+    ) -> Expr {
         match e.kind() {
             AK::If(i) => self.if_expr(i, expected),
             AK::Prefix { op, operand } => self.prefix(op, operand, expected, range),
             AK::Try(inner) => self.try_expr(inner, range),
             AK::Binary { lhs, op, rhs } => self.or_else(lhs, op, rhs, range),
             AK::OrExit { lhs, op, exit } => self.or_exit(lhs, op, exit, range),
-            AK::Match(m) => self.match_expr(m, expected, range),
+            AK::Match(m) => self.match_expr(m, expected, range, how.statement),
             AK::DotCase(name) => self.dot_case(name, expected, range),
-            AK::Wait(w) => self.wait(w, expected, range),
+            AK::Wait(w) => self.wait(w, expected, range, how.statement),
             AK::Start(inner) => self.start(inner, range),
             AK::List(_) => self.list_expr(range),
             AK::OptField { name, .. } => self.opt_field(name, range),
@@ -2105,6 +2165,7 @@ impl Cx<'_> {
         m: ast::MatchExpr<'_>,
         expected: Option<Ty>,
         range: TextRange,
+        statement: bool,
     ) -> Expr {
         let Some(s) = m.scrutinee() else {
             return error_expr(range);
@@ -2117,12 +2178,17 @@ impl Cx<'_> {
             self.scopes.push(Vec::new());
             if let Some(pat) = self.arm_pattern(arm, x.ty, &mut arms) {
                 let mut stmts = Vec::new();
+                // As a statement each arm is checked for itself: nothing is wanted
+                // of its value, nor of the next arm's.
+                if statement {
+                    arms.value_ty = None;
+                }
                 let value = self.arm_body(arm.body(), &mut arms.value_ty, &mut stmts);
                 arms.arms.push(Arm { pat, stmts, value });
             }
             self.scopes.pop();
         }
-        self.match_of(x, arms, expected, range)
+        self.match_of(x, arms, expected, range, statement)
     }
 
     /// What a `match` on `x` is over: a failing call's reasons, or an enum's cases.
@@ -2163,6 +2229,9 @@ impl Cx<'_> {
         match arm.pattern().map(|p| p.kind()) {
             Some(ast::PatternKind::Case(n)) => match arms.cases.iter().position(|c| *c == n.text) {
                 Some(i) => {
+                    if arms.has_else || arms.covered[i] {
+                        self.never_runs(n.range, arms.has_else, &format!("`.{}`", n.text));
+                    }
                     arms.covered[i] = true;
                     Some(Pat::Case(i as u16))
                 }
@@ -2183,17 +2252,37 @@ impl Cx<'_> {
                         )
                     }));
                 }
+                if arms.has_else || arms.ok_arm {
+                    self.never_runs(n.range, arms.has_else, "the success");
+                }
                 arms.ok_arm = true;
                 self.local_name(n);
                 let id = self.declare(&n.text, subject, false, n.range, None);
                 Some(Pat::Ok(Some(id)))
             }
             Some(ast::PatternKind::Word(w)) if w.text == "else" || w.text == "_" => {
+                if arms.has_else {
+                    self.never_runs(w.range, true, "`else`");
+                }
                 arms.has_else = true;
                 Some(Pat::Else)
             }
             _ => None,
         }
+    }
+
+    /// An arm no value ever reaches: its case is matched by an arm above, or an
+    /// `else` above takes everything left.
+    fn never_runs(&mut self, at: TextRange, after_else: bool, what: &str) {
+        let why = if after_else {
+            "the `else` above takes everything left".to_string()
+        } else {
+            format!("{what} is matched by an arm above")
+        };
+        self.report(diag(|| {
+            Diagnostic::error("P0713", at, format!("this arm can never run: {why}"))
+                .help("take it out, or move it above the arm that takes its values")
+        }));
     }
 
     /// An arm's body, of a `match` or a `wait first`: its statements (into `stmts`),
@@ -2260,6 +2349,7 @@ impl Cx<'_> {
         arms: Box<Arms>,
         expected: Option<Ty>,
         range: TextRange,
+        statement: bool,
     ) -> Expr {
         let Arms {
             failing,
@@ -2291,8 +2381,13 @@ impl Cx<'_> {
                 }));
             }
         }
-        // A value only when every arm gives one.
-        let gives = !arms.is_empty() && arms.iter().all(|a| a.value.is_some());
+        // A value when it is used as one and every arm gives one; an arm that leaves
+        // the body instead (`=> return`) gives none and needs none.
+        let gives = !statement
+            && arms.iter().any(|a| a.value.is_some())
+            && arms
+                .iter()
+                .all(|a| a.value.is_some() || arm_leaves(&a.stmts));
         let ty = if gives {
             self.join(arms.iter_mut().filter_map(|a| a.value.as_mut()), expected)
         } else {
@@ -4611,7 +4706,13 @@ impl Cx<'_> {
     }
 
     /// `wait 7s`, `wait until c`, `wait first { … }` [M2, T6, O4].
-    fn wait(&mut self, w: ast::WaitExpr<'_>, expected: Option<Ty>, range: TextRange) -> Expr {
+    fn wait(
+        &mut self,
+        w: ast::WaitExpr<'_>,
+        expected: Option<Ty>,
+        range: TextRange,
+        statement: bool,
+    ) -> Expr {
         let at = w.keyword().map_or(range, |k| k.range);
         self.may_wait(at, "`wait` pauses here");
         if let Some(limit) = w.at_most() {
@@ -4648,7 +4749,7 @@ impl Cx<'_> {
                 (WaitKind::Until(x), Ty::Unit, Self::site_text(w.syntax()))
             }
             ast::WaitKind::First(arms) => {
-                let (out, ty, site) = self.wait_first(arms, expected, range);
+                let (out, ty, site) = self.wait_first(arms, expected, range, statement);
                 (WaitKind::First(out), ty, site)
             }
         };
@@ -4666,6 +4767,7 @@ impl Cx<'_> {
         arms: Vec<ast::RaceArm<'_>>,
         expected: Option<Ty>,
         range: TextRange,
+        statement: bool,
     ) -> (Vec<RaceArm>, Ty, String) {
         let mut out = Vec::new();
         // What each arm waits for, as written: together they name the race, so a
@@ -4687,6 +4789,9 @@ impl Cx<'_> {
                 _ => Self::site_text(t.0),
             });
             let mut stmts = Vec::new();
+            if statement {
+                value_ty = None;
+            }
             let value = self.arm_body(arm.body(), &mut value_ty, &mut stmts);
             out.push(RaceArm {
                 trigger,
@@ -4694,7 +4799,7 @@ impl Cx<'_> {
                 value,
             });
         }
-        let ty = self.race_of(&mut out, expected, range);
+        let ty = self.race_of(&mut out, expected, range, statement);
         (
             out,
             ty,
@@ -4727,13 +4832,23 @@ impl Cx<'_> {
     }
 
     /// What a `wait first` with arms `out` gives: a value when every arm does.
-    fn race_of(&mut self, out: &mut [RaceArm], expected: Option<Ty>, range: TextRange) -> Ty {
+    fn race_of(
+        &mut self,
+        out: &mut [RaceArm],
+        expected: Option<Ty>,
+        range: TextRange,
+        statement: bool,
+    ) -> Ty {
         if out.is_empty() {
             self.report(diag(|| {
                 Diagnostic::error("P0810", range, "`wait first` needs at least one arm")
             }));
         }
-        let gives = !out.is_empty() && out.iter().all(|a| a.value.is_some());
+        let gives = !statement
+            && out.iter().any(|a| a.value.is_some())
+            && out
+                .iter()
+                .all(|a| a.value.is_some() || arm_leaves(&a.stmts));
         if gives {
             return self.join(out.iter_mut().filter_map(|a| a.value.as_mut()), expected);
         }
@@ -5155,6 +5270,33 @@ fn compute_rules(body: &[Stmt], cx: CheckCx<'_>, diags: &mut Vec<Diagnostic>) {
         // What is written inside it is checked all the same.
         true
     });
+}
+
+/// Whether running `stmts` never falls off their end: on every path the last thing
+/// done gives back a value or fails [O2]. An `if` with an `else` (or an `if let`)
+/// whose branches both do, and a `match` whose arms all do, count.
+fn leaves(stmts: &[Stmt]) -> bool {
+    match stmts.last() {
+        Some(Stmt::Return { value: Some(_), .. } | Stmt::Fail { .. }) => true,
+        Some(
+            Stmt::If {
+                then, otherwise, ..
+            }
+            | Stmt::IfLet {
+                then, otherwise, ..
+            },
+        ) => leaves(then) && leaves(otherwise),
+        Some(Stmt::Expr(Expr {
+            kind: ExprKind::Match { arms, .. },
+            ..
+        })) => !arms.is_empty() && arms.iter().all(|a| a.value.is_none() && leaves(&a.stmts)),
+        _ => false,
+    }
+}
+
+/// Whether an arm that gives no value leaves the body instead (`=> return`).
+fn arm_leaves(stmts: &[Stmt]) -> bool {
+    matches!(stmts.last(), Some(Stmt::Return { .. } | Stmt::Fail { .. }))
 }
 
 /// What an `upgrade` may do [O5]: compute and set this component's vars. It runs
