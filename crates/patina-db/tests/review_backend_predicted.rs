@@ -701,3 +701,99 @@ component F02 {{
     );
     assert_eq!(seen.get(&key), Some(&[false, true]));
 }
+
+/// P3, the compiler's side: inside `server { }` the frost staff reaches the entity
+/// it hit through the call's bundle, as an ordinary server handler does. The
+/// engine answers such a read from the live world only inside a block (its
+/// P3-A change); outside one, and on the player's machine, another entity's parts
+/// are absent, and the generated code must not ask for them there.
+///
+/// This is the staff's block run against a scripted host, not against the engine:
+/// that a cast slows someone in the game is still to be seen by a two-machine
+/// end-to-end test.
+#[test]
+fn p3_a_server_block_reaches_the_entity_it_hit_through_the_bundle() {
+    let Some(backend) = backend() else { return };
+    let linked = staff_mod(&backend);
+    let decls = declared(&backend, &linked);
+    const TARGET: (u64, u64) = (99, 990);
+    let applied = |n: i64| Bytes::default().int(n).done();
+    let host = |server: bool| {
+        let mut h = staff_host(server);
+        h.presser = Some(PRESSER);
+        fresh(&mut h, &decls, PRESSER, !server);
+        h.parts.insert((TARGET.0, part("effects")), vec![]);
+        h.parts
+            .insert((TARGET.0, part("effects--public")), applied(0));
+        // The trace meets the target.
+        h.on("manifold:entity/entity#trace", |cx, args| {
+            let rp = args[args.len() - 1].i32() as u32;
+            let mut hits = vec![1u8];
+            for x in [1.0f64, 2.0, 3.0] {
+                hits.extend_from_slice(&x.to_le_bytes());
+            }
+            for x in [0.0f32, 1.0, 0.0, 5.0] {
+                hits.extend_from_slice(&x.to_le_bytes());
+            }
+            hits.push(0);
+            hits.push(1);
+            varint(TARGET.0, &mut hits);
+            varint(TARGET.1, &mut hits);
+            hits.push(0);
+            cx.u8(rp, 0);
+            cx.list_at(rp + 4, 1, 4, &hits);
+            Ok(vec![])
+        });
+        h.on("manifold:entity/predicted#start-cooldown-of", |_, _| {
+            Ok(vec![])
+        });
+        h.on("manifold:render/local-cues#play-sound", |_, _| {
+            Ok(vec![Val::I64(0)])
+        });
+        h
+    };
+    const READ: &str =
+        "manifold:ecs/resource-bundle#[method]resource-bundle-handle.read-entity-component";
+
+    // The server: the target's Effects and the holder's are both applied to.
+    let mut run = Run::new(&linked, host(true));
+    run.predicted("FrostStaff.press@game:cast", PRESSER, Trigger::Press)
+        .unwrap();
+    assert_eq!(
+        run.host().parts[&(TARGET.0, part("effects--public"))],
+        applied(1),
+        "the target is slowed"
+    );
+    assert_eq!(
+        run.host().parts[&(PRESSER, part("effects--public"))],
+        applied(1),
+        "the holder is hastened"
+    );
+    let of_target: Vec<u32> = run
+        .host()
+        .asked(READ)
+        .iter()
+        .filter(|a| a.args[1] == Val::I64(TARGET.0 as i64))
+        .map(|a| a.depth)
+        .collect();
+    assert!(!of_target.is_empty());
+    assert!(
+        of_target.iter().all(|d| *d >= 1),
+        "the target is read only inside the block: {of_target:?}"
+    );
+
+    // The player's machine: the block is skipped, and the target is never asked for.
+    let mut run = Run::new(&linked, host(false));
+    run.predicted("FrostStaff.press@game:cast", PRESSER, Trigger::Press)
+        .unwrap();
+    assert!(
+        run.host()
+            .asked(READ)
+            .iter()
+            .all(|a| a.args[1] == Val::I64(PRESSER as i64))
+    );
+    assert_eq!(
+        run.host().parts[&(TARGET.0, part("effects--public"))],
+        applied(0)
+    );
+}

@@ -13,6 +13,9 @@
 //!   by `rollback`;
 //! - `manifold:entity/predicted#server-begin` and `#server-end`: a block runs when
 //!   [`Scripted::server`] is set, and [`Scripted::depth`] counts the blocks open;
+//!   with [`Scripted::presser`] set, a predicted run outside a block reads only
+//!   that body's parts, and any other entity's are absent, as the engine stages a
+//!   predicted call's bundle (inside a block the server's reads reach the world);
 //! - `manifold:core/diagnostics`: `failing` keeps its reason;
 //! - `manifold:world/world-time#tick-rate`.
 //!
@@ -121,8 +124,11 @@ pub struct Scripted {
     pub log: Vec<Asked>,
     /// The server's run: `server-begin` answers true.
     pub server: bool,
-    /// A predicted run is in progress (for [`Asked::predicted`] only).
+    /// A predicted run is in progress.
     pub predicted: bool,
+    /// The body a predicted run is for: outside `server { }` its bundle holds only
+    /// this entity's parts.
+    pub presser: Option<u64>,
     /// The `server { }` blocks open.
     pub depth: u32,
     /// What each entity carries, by (entity, type id), with the run's staged
@@ -147,6 +153,7 @@ impl Default for Scripted {
             log: Vec::new(),
             server: true,
             predicted: false,
+            presser: None,
             depth: 0,
             parts: BTreeMap::new(),
             writes: Vec::new(),
@@ -202,7 +209,11 @@ impl Scripted {
             return Some(match method {
                 "read-entity-component" => {
                     let rp = args[3].i32() as u32;
-                    match self.parts.get(&key(args)) {
+                    let staged = match self.presser {
+                        Some(body) if self.predicted && self.depth == 0 => key(args).0 == body,
+                        _ => true,
+                    };
+                    match self.parts.get(&key(args)).filter(|_| staged) {
                         Some(bytes) => cx.list_at(rp, 1, 4, &bytes.clone()),
                         None => cx.u8(rp, 0),
                     }
