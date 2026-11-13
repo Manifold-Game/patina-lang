@@ -188,3 +188,59 @@ fn w12c_two_handlers_of_one_event_that_both_wait_are_two_functions() {
     assert!(o.pir("Pad.touch(Player)#wait").contains("tell"));
     assert!(!o.pir("Pad.touch#wait").contains("tell"));
 }
+
+#[test]
+fn w12b_a_defer_does_not_return_or_fail() {
+    // A `return` in a defer replaced the function's result and skipped the defers
+    // before it; at a cancelled wait it turned the cancel into a normal return.
+    let Some(o) = probe(
+        "component T13 {
+    needs lib: Lib
+    var clicks = 0
+    fn risky(n: int) -> int fails Oops {
+        defer { clicks = 1 }
+        defer {
+            if n > 5 { fail .bad }
+            if n > 3 { return 99 }
+            let v = try lib.risky(n)
+            clicks = lib.risky(v) ?? return 0
+        }
+        return n
+    }
+    fn slow() {
+        defer { return }
+        wait 2s
+        clicks = 4
+    }
+    fn fine() {
+        defer {
+            clicks = lib.risky(1) ?? 0
+            if clicks > 3 { clicks = 0 }
+        }
+        clicks += 1
+    }
+}
+",
+    ) else {
+        return;
+    };
+    assert_eq!(
+        seen(&o),
+        [
+            ("P0816", 7, "fail".to_string()),
+            ("P0816", 8, "return".to_string()),
+            ("P0816", 9, "try".to_string()),
+            ("P0816", 10, "return".to_string()),
+            ("P0816", 15, "return".to_string())
+        ]
+    );
+    let e = o.errors();
+    assert_eq!(
+        e[0].message,
+        "a `defer` can't fail: it runs as its block ends, when the function's result is already decided"
+    );
+    assert_eq!(
+        e[1].message,
+        "a `defer` can't `return`: it runs as its block ends, when the function's result is already decided"
+    );
+}

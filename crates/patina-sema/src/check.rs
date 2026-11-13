@@ -730,6 +730,10 @@ impl Cx<'_> {
     }
 
     fn return_stmt(&mut self, r: ast::ReturnStmt<'_>, range: TextRange) -> Option<Stmt> {
+        if self.in_defer {
+            self.no_exit_in_defer(range, "return", "`return`");
+            return None;
+        }
         let value = r.value().map(|v| self.expr(v, Some(self.ret)));
         match (&value, self.kind) {
             (Some(e), BodyKind::Handler) => {
@@ -880,8 +884,28 @@ impl Cx<'_> {
         Some(Stmt::Defer { body, range })
     }
 
+    /// A `defer` cleans up as its block ends, however it ends: it has no way out of
+    /// its own [H5, call B]. `range` starts at the word `word` that would be one.
+    fn no_exit_in_defer(&mut self, range: TextRange, word: &str, what: &str) {
+        let at = TextRange::new(range.start, range.start + word.len() as u32);
+        self.report(diag(|| {
+            Diagnostic::error(
+                "P0816",
+                at,
+                format!(
+                    "a `defer` can't {what}: it runs as its block ends, when the function's result is already decided"
+                ),
+            )
+            .help("a `defer` only cleans up; decide the result before it, in the function's own lines")
+        }));
+    }
+
     /// `fail .reason`: the case of the body's error enum it names.
     fn fail_case(&mut self, value: Option<ast::Expr<'_>>, range: TextRange) -> Option<u16> {
+        if self.in_defer {
+            self.no_exit_in_defer(range, "fail", "fail");
+            return None;
+        }
         let Some(Ty::Enum(e)) = self.fails else {
             self.report(diag(|| {
                 Diagnostic::error(
@@ -1653,6 +1677,11 @@ impl Cx<'_> {
             return error_expr(range);
         };
         let x = self.handled(inner);
+        // `try` passes a failure up, and a `defer` can't fail [H5].
+        if self.in_defer {
+            self.no_exit_in_defer(range, "try", "fail");
+            return x;
+        }
         let Some(err) = self.fails_of(&x) else {
             if !x.ty.is_error() {
                 self.report(diag(|| {
