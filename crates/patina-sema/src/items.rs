@@ -781,6 +781,39 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
                 h.qualified = format!("{}.{}({f})", sig.name, h.event);
             }
         }
+        // The function a waiting handler's code became is named after its handler, by
+        // the name the handler ends with: two handlers of one event that both wait
+        // (one for players, one for anything) are two functions [W12c].
+        for i in 0..sig.fns.len() {
+            if let Some(h) = sig.fns[i].of_handler.and_then(|hi| sig.handlers.get(hi)) {
+                let qualified = format!("{}#wait", h.qualified);
+                sig.fns[i].name = qualified
+                    .strip_prefix(&format!("{}.", sig.name))
+                    .unwrap_or(&qualified)
+                    .to_string();
+                sig.fns[i].qualified = qualified;
+            }
+        }
+        // A handler's code is the module's function `<Component>.<event>`, and so is
+        // a function of that name: one name for two bodies, of which the module kept
+        // one [BK1]. Until every handler has a name no function can have, a
+        // function is not named like an event its component handles.
+        for f in sig.fns.iter().filter(|f| f.of_handler.is_none()) {
+            if let Some(h) = sig.handlers.iter().find(|h| h.event == f.name) {
+                out.diagnostics.push(
+                    Diagnostic::error(
+                        "P0416",
+                        f.name_range,
+                        format!(
+                            "`{}` is the event `{}` handles, so it can't also be a function's name",
+                            f.name, sig.name
+                        ),
+                    )
+                    .label(h.event_range, "handled here")
+                    .help("rename the function: the handler's code and the function would be one name to the engine"),
+                );
+            }
+        }
         // A predicted handler runs on the presser's machine when its component is
         // there, and a component is there by what that machine has of it: a synced
         // var or a setting [P2]. With neither, the handler could never run there.

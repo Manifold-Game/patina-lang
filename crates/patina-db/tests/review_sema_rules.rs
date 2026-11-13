@@ -120,3 +120,71 @@ fn s11_a_member_s_name_is_taken_whatever_kind_took_it() {
         ]
     );
 }
+
+#[test]
+fn bk1_a_function_is_not_named_like_an_event_its_component_handles() {
+    // The handler and the function were one name in the module: the function's body
+    // replaced the handler's, without a word.
+    let Some(o) = probe(
+        "component X {
+    sync var n = 0
+    on use(other) {
+        n += 1
+    }
+    fn use(who: Entity) { n += 100 }
+    fn load() { n += 100 }
+    on load { n += 1 }
+    fn touch() { n = 0 }
+}
+",
+    ) else {
+        return;
+    };
+    assert_eq!(
+        seen(&o),
+        [
+            ("P0416", 6, "use".to_string()),
+            ("P0416", 7, "load".to_string())
+        ]
+    );
+    let e = o.errors();
+    assert_eq!(
+        e[0].message,
+        "`use` is the event `X` handles, so it can't also be a function's name"
+    );
+    let d = o
+        .build
+        .diagnostics
+        .iter()
+        .find(|d| d.code == "P0416")
+        .unwrap();
+    let text = o.db.file("scripts/p.pta").unwrap();
+    let (at, label) = &d.labels[0];
+    assert_eq!(&text[at.start as usize..at.end as usize], "use");
+    assert_eq!(label, "handled here");
+}
+
+#[test]
+fn w12c_two_handlers_of_one_event_that_both_wait_are_two_functions() {
+    // Both got the name `Pad.touch#wait`: an internal error at link.
+    let Some(o) = probe(
+        "component Pad {
+    sync var stage = 0
+    on touch(player: Player) {
+        wait 1s
+        stage = 1
+        player.tell(\"a player\")
+    }
+    on touch(thing: Entity) {
+        wait 5s
+        stage = 2
+    }
+}
+",
+    ) else {
+        return;
+    };
+    o.clean();
+    assert!(o.pir("Pad.touch(Player)#wait").contains("tell"));
+    assert!(!o.pir("Pad.touch#wait").contains("tell"));
+}
