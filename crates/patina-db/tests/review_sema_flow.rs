@@ -165,3 +165,101 @@ fn s1_a_player_where_an_entity_may_be_missing_is_its_body() {
     };
     takes_the_body(&o, "K8.use");
 }
+
+#[test]
+fn s5_a_one_line_function_runs_its_value() {
+    let Some(o) = probe(
+        "component G1 {
+    needs lib: Lib
+    fn ping() => lib.bump()
+    on use(user: Player) { ping() }
+}
+",
+    ) else {
+        return;
+    };
+    let pir = o.clean().pir("G1.ping");
+    assert!(pir.contains("call Lib.bump"), "the call is there:\n{pir}");
+}
+
+#[test]
+fn s5_a_one_line_function_is_checked() {
+    let Some(o) = probe(
+        "component E50 {
+    needs lib: Lib
+    var n = 0
+    fn ping() => lib.nonexistent()
+    on use(user: Player) { ping() }
+}
+",
+    ) else {
+        return;
+    };
+    let e = o.only();
+    assert_eq!(
+        (e.code, e.line, e.token.as_str()),
+        ("P0206", 4, "nonexistent")
+    );
+}
+
+#[test]
+fn s5_a_one_line_function_gives_its_value() {
+    let Some(o) = probe(
+        "struct Q {
+    x: int
+    fn dbl() -> int => x * 2
+}
+component C16b {
+    var n = 0
+    fn one() -> int => 1
+    on use(user: Player) { n = one() + Q(x: 2).dbl() }
+}
+",
+    ) else {
+        return;
+    };
+    let pir = o.clean().pir("C16b.one");
+    assert!(pir.contains("return"), "{pir}");
+    assert!(o.pir("Q.dbl").contains("return"));
+}
+
+#[test]
+fn s5_a_one_line_function_s_value_must_fit() {
+    let Some(o) = probe(
+        "component C16c {
+    var n = 0
+    fn one() -> int => \"one\"
+    fn none_given() => 5
+    on use(user: Player) { n = one() }
+}
+",
+    ) else {
+        return;
+    };
+    let e = o.errors();
+    assert_eq!(e.len(), 2, "{e:#?}");
+    assert_eq!(
+        (e[0].code, e[0].line, e[0].token.as_str()),
+        ("P0301", 3, "\"one\"")
+    );
+    assert_eq!(
+        (e[1].code, e[1].line, e[1].token.as_str()),
+        ("P0307", 4, "5")
+    );
+}
+
+#[test]
+fn s5_a_one_line_function_that_waits_is_a_wait() {
+    // A handler that calls it runs as a task, as for any function that waits.
+    let Some(o) = probe(
+        "component G6 {
+    needs lib: Lib
+    fn slowly() => lib.slow()
+    on use(user: Player) { slowly() }
+}
+",
+    ) else {
+        return;
+    };
+    o.clean().pir("G6.use#wait");
+}

@@ -1723,10 +1723,15 @@ fn fn_sig(
 ) -> Option<FnSig> {
     let name = f.name()?;
     lower_name_check(name, diags);
+    // The function's code: its block, or a one-line function's `=>` value [T2].
+    let code: Option<&SyntaxNode> = f
+        .body()
+        .map(|b| b.syntax())
+        .or_else(|| f.arrow_value().map(|v| v.0));
     let mut params = Vec::new();
     for p in f.params() {
         let Some(pname) = p.name() else { continue };
-        param_clash(sig, pname, f.body().map(|b| b.syntax()), diags);
+        param_clash(sig, pname, code, diags);
         let ty = match param_type(p.ty(), cx, diags) {
             Some(t) => t,
             None => {
@@ -1757,7 +1762,7 @@ fn fn_sig(
         .ret()
         .map_or(Some(Ty::Unit), |t| cx.type_ref(t, diags))
         .unwrap_or(Ty::Error);
-    let (waits_itself, calls) = f.body().map(|b| body_calls(b.syntax())).unwrap_or_default();
+    let (waits_itself, calls) = code.map(body_calls).unwrap_or_default();
     let fails = f.fails().and_then(|t| param_type(Some(t), cx, diags));
     if let Some(e) = fails
         && !matches!(e, Ty::Enum(_) | Ty::Error)
@@ -1769,9 +1774,8 @@ fn fn_sig(
         ));
     }
     // The amount its body mints: `Coins.mint(`.
-    let mints = f.body().and_then(|b| {
+    let mints = code.and_then(|b| {
         let toks: Vec<&SyntaxToken> = b
-            .syntax()
             .descendant_tokens()
             .into_iter()
             .filter(|t| !t.kind.is_trivia() && t.kind != SyntaxKind::Newline)

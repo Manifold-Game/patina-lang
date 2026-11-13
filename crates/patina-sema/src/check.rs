@@ -94,6 +94,11 @@ pub fn check_body(cx: CheckCx<'_>, component: usize, body: BodySyntax<'_>) -> Ch
         let_bound: Vec::new(),
         stmt_node: TextRange::default(),
     };
+    // A one-line function's code is its `=>` value [T2, call I].
+    let arrow = match &body {
+        BodySyntax::Fn(_, f) if f.body().is_none() => f.arrow_value(),
+        _ => None,
+    };
     let (params_sig, block, keyword, syntax_range, qualified, event): (
         &[HandlerParam],
         _,
@@ -159,10 +164,13 @@ pub fn check_body(cx: CheckCx<'_>, component: usize, body: BodySyntax<'_>) -> Ch
         params.push(id);
         c.withs.push((id, p.with.clone(), p.with_at));
     }
-    let stmts = match block {
-        Some(b) => c.block(b),
-        None => Vec::new(),
+    let stmts = match (block, arrow) {
+        (Some(b), _) => c.block(b),
+        (None, Some(v)) => c.arrow(v),
+        (None, None) => Vec::new(),
     };
+    // Where the body's code is: its block, or a one-line function's value.
+    let code = block.map(|b| b.range()).or(arrow.map(|v| v.range()));
     if c.kind == BodyKind::Fn && c.ret != Ty::Unit && !c.ret.is_error() {
         let ends = matches!(
             stmts.last(),
@@ -184,7 +192,7 @@ pub fn check_body(cx: CheckCx<'_>, component: usize, body: BodySyntax<'_>) -> Ch
         upgrade_rules(&stmts, comp, &mut c.diags);
     }
     let header_start = keyword.unwrap_or(syntax_range.start);
-    let header_end = block.map_or(syntax_range.end, |b| b.range().start);
+    let header_end = code.map_or(syntax_range.end, |r| r.start);
     Checked {
         body: TypedBody {
             qualified,
@@ -197,7 +205,7 @@ pub fn check_body(cx: CheckCx<'_>, component: usize, body: BodySyntax<'_>) -> Ch
             ret: c.ret,
             fails: c.fails,
             stmts,
-            range: block.map_or(syntax_range, |b| b.range()),
+            range: code.unwrap_or(syntax_range),
             header: TextRange::new(header_start, header_end.max(header_start)),
         },
         diagnostics: c.diags,
@@ -320,6 +328,30 @@ impl Cx<'_> {
 
     fn a(&self, ty: Ty) -> String {
         ty.a_named(&self.cx)
+    }
+
+    /// A one-line function's body, `=> value`: the value is what the function gives
+    /// back, or, for a function that gives nothing, a line that runs [T2, call I].
+    fn arrow(&mut self, v: ast::Expr<'_>) -> Vec<Stmt> {
+        let range = v.range();
+        self.stmt_node = range;
+        if self.ret == Ty::Unit {
+            let e = self.expr(v, None);
+            if e.ty != Ty::Unit && !e.ty.is_error() {
+                self.diags.push(
+                    Diagnostic::error("P0307", e.range, "this function gives nothing back")
+                        .help("say what it gives after its parameters: `-> int`"),
+                );
+            }
+            return vec![Stmt::Expr(e)];
+        }
+        let ret = self.ret;
+        let e = self.expr(v, Some(ret));
+        self.expect(&e, ret, "the value given back");
+        vec![Stmt::Return {
+            value: Some(e),
+            range,
+        }]
     }
 
     fn block(&mut self, b: ast::Block<'_>) -> Vec<Stmt> {
