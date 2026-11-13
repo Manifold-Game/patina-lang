@@ -288,11 +288,11 @@ fn p8_two_names_that_make_one_engine_key_are_an_error_at_the_second() {
 pub amount Gold_coin
 struct PullFast: Motion {
     n: int
-    fn step(n: int) -> int { return n }
+    fn step(by: int) -> int { return by }
 }
 struct Pull_fast: Motion {
     n: int
-    fn step(n: int) -> int { return n }
+    fn step(by: int) -> int { return by }
 }
 struct Plain { n: int }
 struct Pla_in { n: int }
@@ -325,7 +325,7 @@ struct Odd: Motion {
     cue: Sound
     until: Until
     maybe: Entity?
-    fn step(n: int) -> int { return n }
+    fn step(by: int) -> int { return by }
 }
 struct Fine: Motion {
     n: int
@@ -335,7 +335,7 @@ struct Fine: Motion {
     at: Vec3
     target: Vec3? = none
     inner: Inner
-    fn step(n: int) -> int { return n }
+    fn step(by: int) -> int { return by }
 }
 struct Free {
     label: text
