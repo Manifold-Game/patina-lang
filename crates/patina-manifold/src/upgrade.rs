@@ -248,25 +248,31 @@ impl Glue<'_> {
         });
 
         // A frame of starting values (settings read their defaults: an upgrade has
-        // no world), then the body.
-        let ncomp = frames.len() as u32;
-        let ctx = Self::alloc(&mut b, (ncomp * 4).max(4), 4);
-        for k in 0..frames.len() {
-            b.store(MemTy::I32, l(ctx), ctx_offset(k as u16), i32c(0));
-        }
-        let frame = Self::alloc(&mut b, fr.layout.size.max(8), 8);
+        // no world), then the body. The table and the frame come zeroed from where
+        // every run's do (`frames`), and the values from the one definition of a
+        // starting value (`start`).
+        let ctx = b.call_fn(
+            crate::frames::TABLE,
+            vec![i64c(0), i32c(0)],
+            &[ValTy::I32],
+        )[0];
+        let frame = b.call_fn(
+            crate::frames::NEW,
+            vec![i32c(fr.layout.size.max(8) as i32)],
+            &[ValTy::I32],
+        )[0];
         for (i, var) in c.vars.iter().enumerate() {
-            Self::store_const(&mut b, m, frame, fr.layout.var(i).offset, var.ty, &var.init);
+            Self::store_start(&mut b, m, frame, fr.layout.var(i).offset, var.ty, &var.init)?;
         }
         for (i, st) in c.settings.iter().enumerate() {
-            Self::store_const(
+            Self::store_start(
                 &mut b,
                 m,
                 frame,
                 fr.layout.setting(i).offset,
                 st.ty,
                 &st.init,
-            );
+            )?;
         }
         b.store(MemTy::I32, l(ctx), ctx_offset(u.component as u16), l(frame));
         b.call_fn(

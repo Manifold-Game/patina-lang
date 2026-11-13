@@ -179,3 +179,39 @@ fn bk7_the_players_machine_never_inserts() {
     assert_eq!(writes.len(), 1, "{writes:?}");
     assert!(!writes[0].insert);
 }
+
+/// BK7, upgrades: an upgrade's frame was raw heap filled only where a starting
+/// value had a rule, so its `none` vars read whatever was there. It comes zeroed
+/// from where every run's frames do.
+#[test]
+fn bk7_an_upgrades_frame_is_allocated_as_every_frame_is() {
+    let Some(backend) = backend() else { return };
+    let linked = linked(build(
+        &backend,
+        &[(
+            "kept.pta",
+            "enum Phase { waiting, playing }
+
+component Kept {
+    var total = 0
+    var holder: Phase? = none
+    upgrade(old) {
+        total = 1
+    }
+    on use(other) { total += 1 }
+}
+",
+        )],
+    ));
+    let f = linked
+        .pir
+        .functions
+        .iter()
+        .find(|f| f.name == "patina.upgrade.Kept")
+        .expect("the upgrade's entry");
+    let text = patina_ir::print::function(f);
+    assert!(text.contains("patina.frames.table"), "{text}");
+    assert!(text.contains("patina.frames.new"), "{text}");
+    // `holder` starts as none: -1, stored by the one definition.
+    assert!(text.contains("-1i32"), "{text}");
+}

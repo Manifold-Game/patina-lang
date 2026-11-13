@@ -1352,20 +1352,6 @@ impl<'a> Glue<'a> {
         Ok(())
     }
 
-    /// [`Self::store_start`] for `upgrade.rs`, until it allocates and fills its
-    /// frame as every other entry does (its own commit): a value with no rule is
-    /// left zero.
-    pub(crate) fn store_const(
-        b: &mut FnBuilder,
-        m: &mut Module,
-        frame: Local,
-        offset: u32,
-        ty: Ty,
-        c: &Const,
-    ) {
-        let _ = Self::store_start(b, m, frame, offset, ty, c);
-    }
-
     /// Whether entity `who` has every component `with` names (their base parts).
     fn has_components(
         &self,
