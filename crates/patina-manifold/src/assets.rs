@@ -10,6 +10,8 @@
 
 use patina_sema::Assets;
 
+use crate::ron;
+
 /// The asset kind of a data folder (`data/items/` holds items).
 pub fn kind_of_folder(folder: &str) -> Option<&'static str> {
     Some(match folder {
@@ -28,26 +30,28 @@ pub fn kind_of_folder(folder: &str) -> Option<&'static str> {
 }
 
 /// Add the entries of one data file (`path` relative to the mod, `data/items/key.ron`)
-/// to `assets`.
+/// to `assets`. The file is read as RON ([`crate::ron`]): what a comment or a
+/// string says is not data.
 pub fn add_data_file(assets: &mut Assets, path: &str, text: &str) {
+    let toks = ron::tokens(text);
     // Which archetype players join as, and what each archetype (or a patch of one)
     // carries: a component every player's body carries needs no `with` on a
     // `Player` [C2; decided under the owner's delegation, 2026-11-11]. [`finish`]
     // works out which.
     if path.starts_with("data/player/") {
-        if let Some(a) = quoted_after(text, "archetype:") {
+        if let Some(a) = first_field(&toks, "archetype") {
             assets.add("player_archetype", a);
         }
         return;
     }
     if path.starts_with("data/archetypes/") {
         let owner = if path.ends_with(".update.ron") {
-            quoted_after(text, "target:")
+            first_field(&toks, "target")
         } else {
-            quoted_after(text, "id:")
+            entry_ids(&toks).into_iter().next()
         };
         if let Some(owner) = owner {
-            for c in component_keys(text) {
+            for c in component_keys(&toks) {
                 assets.add("archetype_component", format!("{owner}#{c}"));
             }
         }
@@ -57,16 +61,9 @@ pub fn add_data_file(assets: &mut Assets, path: &str, text: &str) {
     }
     // Input actions are declared by key (`data/declarations/actions.ron`): a script
     // names one `@game:cast` [P1].
-    if path.starts_with("data/declarations/") && text.contains("scope:") {
-        let mut rest = text;
-        while let Some(at) = rest.find("key:") {
-            rest = &rest[at + 4..];
-            let Some(s) = rest.trim_start().strip_prefix('"') else {
-                continue;
-            };
-            if let Some(end) = s.find('"') {
-                assets.add("action", &s[..end]);
-            }
+    if path.starts_with("data/declarations/") && toks.iter().any(|t| t.ident("scope")) {
+        for t in ron::field_strings(&toks, "key") {
+            assets.add("action", t.text().unwrap_or_default());
         }
         return;
     }
@@ -77,55 +74,43 @@ pub fn add_data_file(assets: &mut Assets, path: &str, text: &str) {
     let Some(kind) = parts.next().and_then(kind_of_folder) else {
         return;
     };
-    let mut rest = text;
-    while let Some(at) = rest.find("id:") {
-        let word_before = rest[..at]
-            .chars()
-            .next_back()
-            .is_some_and(|c| c.is_alphanumeric() || c == '_');
-        rest = &rest[at + 3..];
-        if word_before {
-            continue;
-        }
-        let trimmed = rest.trim_start();
-        let Some(s) = trimmed.strip_prefix('"') else {
-            continue;
+    for key in entry_ids(&toks) {
+        let key = match (kind, key.split_once(':')) {
+            // `test:opens_doors` is `@test:tag/opens_doors` in a script.
+            ("tag", Some((ns, rest))) => format!("{ns}:tag/{}", rest.replace('.', "/")),
+            _ => key,
         };
-        if let Some(end) = s.find('"') {
-            let key = &s[..end];
-            let key = match (kind, key.split_once(':')) {
-                // `test:opens_doors` is `@test:tag/opens_doors` in a script.
-                ("tag", Some((ns, rest))) => format!("{ns}:tag/{}", rest.replace('.', "/")),
-                _ => key.to_string(),
-            };
-            assets.add(kind, key);
-        }
+        assets.add(kind, key);
     }
 }
 
-/// The first quoted string after `label`.
-fn quoted_after(text: &str, label: &str) -> Option<String> {
-    let at = text.find(label)?;
-    let rest = text[at + label.len()..].trim_start().strip_prefix('"')?;
-    Some(rest[..rest.find('"')?].to_string())
+/// The first string that is the value of field `name`.
+fn first_field(toks: &[ron::Token], name: &str) -> Option<String> {
+    ron::field_strings(toks, name)
+        .first()
+        .and_then(|t| t.text())
+        .map(str::to_string)
 }
 
-/// The keys of the component entries in an archetype's text: each quoted
-/// `"mod:name"` followed by `:` and a value.
-fn component_keys(text: &str) -> Vec<String> {
-    let mut out = Vec::new();
-    let mut rest = text;
-    while let Some(at) = rest.find('"') {
-        let s = &rest[at + 1..];
-        let Some(end) = s.find('"') else { break };
-        let key = &s[..end];
-        let after = s[end + 1..].trim_start();
-        if key.contains(':') && !key.contains(' ') && after.starts_with(':') {
-            out.push(key.to_string());
-        }
-        rest = &s[end + 1..];
-    }
-    out
+/// The `id` of each entry of a data file: an `id: "…"` that stands directly in an
+/// entry, never one of a record nested inside it.
+fn entry_ids(toks: &[ron::Token]) -> Vec<String> {
+    ron::field_strings(toks, "id")
+        .into_iter()
+        .filter(|t| ron::in_entry(t))
+        .filter_map(|t| t.text().map(str::to_string))
+        .collect()
+}
+
+/// The keys of the component entries in an archetype: each string `"mod:name"`
+/// that is a map's key (a colon follows it).
+fn component_keys(toks: &[ron::Token]) -> Vec<String> {
+    toks.windows(2)
+        .filter(|w| w[1].punct(':'))
+        .filter_map(|w| w[0].text())
+        .filter(|key| key.contains(':') && !key.contains(' '))
+        .map(str::to_string)
+        .collect()
 }
 
 /// After every data file is added: the components every player's body carries
