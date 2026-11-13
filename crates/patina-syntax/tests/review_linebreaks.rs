@@ -230,7 +230,7 @@ fn every_line_break_is_classed_as_the_rules_say() {
             &format!("{what} (brackets)"),
         );
         same_as_the_rules(
-            &src.replace(')', "").replace('"', ""),
+            &src.replace([')', '"'], ""),
             &format!("{what} (unclosed)"),
         );
         same_as_the_rules(
