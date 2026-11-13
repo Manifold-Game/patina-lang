@@ -91,3 +91,91 @@ fn p7_a_helper_that_changes_only_plain_vars_is_fine_inside_server() {
     };
     assert!(o.errors().is_empty(), "{:#?}", o.errors());
 }
+
+#[test]
+fn p4_predicted_code_may_change_a_needed_component_s_synced_var_through_its_function() {
+    // The owner's decision: its own component's synced vars, and those of the
+    // components it needs on the same body, through their functions.
+    let Some(o) = probe(
+        "component Ammo {
+    sync var rounds = 6
+    pub fn take() -> bool {
+        if rounds == 0 { return false }
+        rounds -= 1
+        return true
+    }
+}
+component Belt {
+    needs ammo: Ammo
+    sync var worn = 0
+    pub fn draw() -> bool {
+        worn += 1
+        return ammo.take()
+    }
+}
+component F04 {
+    needs belt: Belt
+    sync var shots = 0
+    fn count() { shots += 1 }
+    predicted on press(@game:grapple) {
+        if !belt.draw() { return }
+        count()
+    }
+}
+",
+    ) else {
+        return;
+    };
+    assert!(o.errors().is_empty(), "{:#?}", o.errors());
+}
+
+#[test]
+fn p4_a_component_on_another_entity_is_the_server_s_to_change() {
+    // Refused at the line, in the handler and through a function it calls.
+    let Some(o) = probe(
+        "component Ammo {
+    sync var rounds = 6
+    pub fn take() { rounds -= 1 }
+}
+component F04b {
+    sync var shots = 0
+    fn steal(from: Entity with Ammo) { from.Ammo.take() }
+    predicted on press(@game:grapple) {
+        shots += 1
+        let hit = entity.aim.trace(within: 20m, hits: .entities) ?? return
+        server {
+            if let other: Entity with Ammo = hit.entity {
+                other.Ammo.take()
+                steal(other)
+            }
+        }
+        steal(entity)
+        if let other = hit.entity {
+            other.Ammo.take()
+        }
+    }
+}
+",
+    ) else {
+        return;
+    };
+    let e = o.errors();
+    let got: Vec<_> = e
+        .iter()
+        .map(|e| (e.code, e.line, e.token.as_str()))
+        .collect();
+    // (`other` on line 18 also has no `with Ammo`: P0212, the designed message.)
+    assert_eq!(
+        got,
+        [
+            ("P0841", 17, "steal(entity)"),
+            ("P0212", 18, "other"),
+            ("P0836", 19, "other.Ammo.take()")
+        ],
+        "{e:#?}"
+    );
+    assert_eq!(
+        e[0].message,
+        "`steal` can't run in predicted code: it calls `Ammo.take` on another entity (scripts/p.pta line 7)"
+    );
+}
