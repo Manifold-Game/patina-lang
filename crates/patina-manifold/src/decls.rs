@@ -228,6 +228,17 @@ fn field_kind(ty: Ty, prelude: &HostPrelude, registries: &BTreeMap<String, Strin
     }
 }
 
+/// Whether a part is declared as sent to players' machines: a synced audience's part
+/// is, and so is the settings part of a component a predicted handler reaches
+/// (`replicated_settings`, by snake-case name), which reads its settings on the
+/// presser's machine too [P3]. The one definition of it: the declarations are
+/// encoded from it and the reload check compares it (the engine changes who a part
+/// is sent to only at a start).
+pub fn part_replicates(c: &ComponentSig, part: &Part, replicated_settings: &[String]) -> bool {
+    part.audience != Audience::Server
+        || (part.settings && replicated_settings.contains(&snake(&c.name)))
+}
+
 /// A part's declared schema: each member's name and field kind, in order. The one
 /// definition of it: the declarations are encoded from it, and the shape ledger
 /// records it, so a part's persist version rises exactly when what the engine is
@@ -487,12 +498,9 @@ pub fn encode(bundle: &HostBundle, input: &DeclInput<'_>) -> Result<Vec<u8>, Str
                 .into_iter()
                 .map(|(name, kind)| Value::record([("name", Value::str(name)), ("kind", kind)]))
                 .collect();
-            // A predicted handler reads its component's settings, and those of what
-            // it needs, on the presser's machine too [P3].
-            let replicated = p.settings && input.replicated_settings.contains(&snake(&c.name));
-            let replication = match p.audience {
-                Audience::Server if !replicated => Value::unit("ServerOnly"),
-                _ => Value::variant(
+            let replication = match part_replicates(c, &p, input.replicated_settings) {
+                false => Value::unit("ServerOnly"),
+                true => Value::variant(
                     "Replicated",
                     Value::record([("mode", Value::unit("OnChange"))]),
                 ),

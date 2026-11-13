@@ -97,6 +97,9 @@ pub struct Linked {
     pub data_files: Vec<(String, String)>,
     /// The module as PIR, after host lowering (for `--emit pir` and tests).
     pub pir: Module,
+    /// The parts declared as sent to players' machines, by local id
+    /// ([`decls::part_replicates`]).
+    pub replicated_parts: Vec<String>,
 }
 
 /// The components a run on component `c` reaches: itself, then what it needs, and
@@ -855,7 +858,19 @@ impl Backend {
         };
         let component = patina_wasm::component::componentize(&core.bytes, &self.resolve, world)?;
         let contract_toml = package::contract_toml(&self.bundle, &component)?;
+        let replicated_parts = input
+            .components
+            .iter()
+            .flat_map(|c| {
+                let replicated = &replicated;
+                parts(c)
+                    .into_iter()
+                    .filter(move |p| decls::part_replicates(c, p, replicated))
+                    .map(|p| p.local_id)
+            })
+            .collect();
         Ok(Linked {
+            replicated_parts,
             data_files: decls::amount_kind_files(input.mod_id, input.amounts),
             component,
             core: core.bytes,
