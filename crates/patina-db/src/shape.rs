@@ -1,0 +1,330 @@
+//! What a cached result is keyed by: wide hashes, and the two hashes of what a mod
+//! declares.
+//!
+//! A body's check reads the whole mod's signatures, so its key holds a hash of them.
+//! That hash must leave nothing out, or a save reuses a stale check and writes a
+//! component that does not match the source. So every signature struct is taken apart
+//! here with a **full pattern**, with no `..`: a field added to one of them stops this
+//! file compiling until it is put on one of two sides.
+//!
+//! - **what**: everything but source positions. A change here checks every body again.
+//! - **places**: the source positions. A change here matters only to a cached check
+//!   that kept a position outside its own body's text (a label on a setting, say),
+//!   and only such a check is keyed by it.
+//!
+//! There is no third side: nothing is ignored.
+
+use std::hash::{DefaultHasher, Hash, Hasher};
+
+use patina_sema::HostPrelude;
+use patina_sema::items::{
+    ComponentSig, EventDecl, FnSig, HandlerParam, HandlerSig, NeedSig, SettingSig, UpgradeSig,
+    VarSig,
+};
+use patina_sema::prelude::{EnumSig, StructSig, TraitFn, TraitSig};
+
+/// A cache key: 128 bits, so two different inputs sharing one is not a thing that
+/// happens.
+pub type Key = u128;
+
+/// Two hashers fed the same bytes, the second after a byte of its own.
+#[derive(Clone)]
+pub struct Wide(DefaultHasher, DefaultHasher);
+
+impl Wide {
+    pub fn new() -> Self {
+        let mut second = DefaultHasher::new();
+        second.write_u8(0x9e);
+        Wide(DefaultHasher::new(), second)
+    }
+
+    pub fn key(&self) -> Key {
+        (u128::from(self.0.finish()) << 64) | u128::from(self.1.finish())
+    }
+}
+
+impl Default for Wide {
+    fn default() -> Self {
+        Wide::new()
+    }
+}
+
+impl Hasher for Wide {
+    fn write(&mut self, bytes: &[u8]) {
+        self.0.write(bytes);
+        self.1.write(bytes);
+    }
+
+    fn finish(&self) -> u64 {
+        self.0.finish()
+    }
+}
+
+pub fn key<T: Hash + ?Sized>(t: &T) -> Key {
+    let mut h = Wide::new();
+    t.hash(&mut h);
+    h.key()
+}
+
+/// The two sides of what a mod declares.
+#[derive(Default)]
+pub struct Sides {
+    what: Wide,
+    places: Wide,
+}
+
+impl Sides {
+    fn what(&mut self, t: &impl Hash) {
+        t.hash(&mut self.what);
+    }
+
+    fn place(&mut self, t: &impl Hash) {
+        t.hash(&mut self.places);
+    }
+
+    /// (what, places).
+    pub fn keys(&self) -> (Key, Key) {
+        (self.what.key(), self.places.key())
+    }
+}
+
+fn param(p: &HandlerParam, s: &mut Sides) {
+    let HandlerParam {
+        name,
+        name_range,
+        ty,
+        filter,
+        with,
+        with_at,
+    } = p;
+    s.what(&(name, ty, filter, with));
+    s.place(&(name_range, with_at));
+}
+
+fn var(v: &VarSig, s: &mut Sides) {
+    let VarSig {
+        name,
+        name_range,
+        ty,
+        audience,
+        init,
+        was,
+    } = v;
+    s.what(&(name, ty, audience, init, was));
+    s.place(name_range);
+}
+
+fn setting(x: &SettingSig, s: &mut Sides) {
+    let SettingSig {
+        name,
+        name_range,
+        ty,
+        init,
+        init_range,
+        init_text,
+        plain_number,
+        tooltip,
+    } = x;
+    s.what(&(name, ty, init, init_text, plain_number, tooltip));
+    s.place(&(name_range, init_range));
+}
+
+fn need(n: &NeedSig, s: &mut Sides) {
+    let NeedSig {
+        name,
+        name_range,
+        component,
+        component_range,
+    } = n;
+    s.what(&(name, component));
+    s.place(&(name_range, component_range));
+}
+
+fn event(e: &EventDecl, s: &mut Sides) {
+    let EventDecl {
+        name,
+        name_range,
+        public,
+    } = e;
+    s.what(&(name, public));
+    s.place(name_range);
+}
+
+fn function(f: &FnSig, s: &mut Sides) {
+    let FnSig {
+        name,
+        name_range,
+        public,
+        params,
+        ret,
+        fails,
+        mints,
+        qualified,
+        member_index,
+        waits,
+        waits_itself,
+        calls,
+        of_handler,
+    } = f;
+    s.what(&(name, public, ret, fails, mints, qualified, member_index));
+    s.what(&(waits, waits_itself, calls, of_handler, params.len()));
+    s.place(name_range);
+    for p in params {
+        param(p, s);
+    }
+}
+
+fn handler(h: &HandlerSig, s: &mut Sides) {
+    let HandlerSig {
+        event,
+        event_id,
+        script,
+        event_range,
+        params,
+        qualified,
+        member_index,
+        predicted,
+        action,
+    } = h;
+    s.what(&(event, event_id, script, qualified, member_index));
+    s.what(&(predicted.is_some(), action, params.len()));
+    s.place(&(event_range, predicted));
+    for p in params {
+        param(p, s);
+    }
+}
+
+fn upgrade(u: &UpgradeSig, s: &mut Sides) {
+    let UpgradeSig {
+        old,
+        old_range,
+        keyword_range,
+        member_index,
+        old_fields,
+    } = u;
+    s.what(&(old, member_index, old_fields));
+    s.place(&(old_range, keyword_range));
+}
+
+fn component(c: &ComponentSig, s: &mut Sides) {
+    let ComponentSig {
+        name,
+        name_range,
+        file,
+        vars,
+        settings,
+        needs,
+        events,
+        fns,
+        handlers,
+        upgrade: up,
+        holder,
+        client,
+    } = c;
+    s.what(&(name, file, holder, client.is_some(), up.is_some()));
+    s.what(&(vars.len(), settings.len(), needs.len(), events.len()));
+    s.what(&(fns.len(), handlers.len()));
+    s.place(&(name_range, client));
+    vars.iter().for_each(|v| var(v, s));
+    settings.iter().for_each(|x| setting(x, s));
+    needs.iter().for_each(|n| need(n, s));
+    events.iter().for_each(|e| event(e, s));
+    fns.iter().for_each(|f| function(f, s));
+    handlers.iter().for_each(|h| handler(h, s));
+    if let Some(u) = up {
+        upgrade(u, s);
+    }
+}
+
+fn strukt(x: &StructSig, s: &mut Sides) {
+    let StructSig {
+        name,
+        ty,
+        defaults,
+        broken,
+        field_ranges,
+        traits,
+        public,
+        file,
+        name_range,
+    } = x;
+    s.what(&(name, ty, defaults, broken, traits, public, file));
+    s.place(&(field_ranges, name_range));
+}
+
+fn trait_sig(t: &TraitSig, s: &mut Sides) {
+    let TraitSig {
+        name,
+        fns,
+        events,
+        public,
+        file,
+        name_range,
+    } = t;
+    s.what(&(name, events, public, file, fns.len()));
+    s.place(name_range);
+    for f in fns {
+        let TraitFn {
+            name,
+            params,
+            ret,
+            fails,
+            has_default,
+        } = f;
+        s.what(&(name, params, ret, fails, has_default));
+    }
+}
+
+/// The host's own surface, hashed once for a backend: what a mod's files never add to.
+pub fn host(prelude: &HostPrelude) -> Key {
+    let HostPrelude {
+        types,
+        enums: _,
+        payloads: _,
+        structs: _,
+        traits: _,
+        members,
+        events,
+        globals,
+    } = prelude;
+    // These hold no source positions of the mod, and their `Debug` text names every
+    // field they have.
+    key(&format!("{types:?}{members:?}{events:?}{globals:?}"))
+}
+
+/// The types the mod's files see: the prelude's and the mod's own enums, structs,
+/// traits and enums with values. `host` is [`host`] of the backend's prelude.
+pub fn types(prelude: &HostPrelude, host: Key, s: &mut Sides) {
+    let HostPrelude {
+        types,
+        enums,
+        payloads,
+        structs,
+        traits,
+        members,
+        events,
+        globals,
+    } = prelude;
+    // A mod's files add only enums, structs, traits and enums with values; the rest
+    // is the host's, hashed once. Their lengths say so if that ever changes.
+    s.what(&(
+        host,
+        types.len(),
+        members.len(),
+        events.len(),
+        globals.len(),
+    ));
+    s.what(&(enums.len(), structs.len(), traits.len(), payloads));
+    for e in enums {
+        let EnumSig { name, cases } = e;
+        s.what(&(name, cases));
+    }
+    structs.iter().for_each(|x| strukt(x, s));
+    traits.iter().for_each(|t| trait_sig(t, s));
+}
+
+/// Everything a body's check reads of the mod besides its own text.
+pub fn components(all: &[ComponentSig], s: &mut Sides) {
+    s.what(&all.len());
+    all.iter().for_each(|c| component(c, s));
+}

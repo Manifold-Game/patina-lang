@@ -6,18 +6,30 @@
 //! | Query | Keyed by | So that |
 //! |---|---|---|
 //! | parse | the file's text | an unchanged file is not reparsed |
-//! | items | the file's path and text | |
-//! | check | the body's text and its component's signature shape | an edit to one body checks only that body |
-//! | lower | the checked body and where it starts | an unchanged body is not lowered again |
+//! | items | the file's path and text, and the types the mod's files see | |
+//! | check | the body's text and everything the mod declares, positions aside | an edit to one body checks only that body |
+//! | lower | the checked body, its first line and the text its lines are counted in | an unchanged body is not lowered again |
 //!
 //! A checked body is stored relative to its own start, so text added above a handler
 //! reuses its check. Linking a module from cached functions is cheap; the wasm and
 //! component encoders run on every build.
 //!
+//! **A key leaves nothing out.** A stale result reused is a component that does not
+//! match the source, so each key is built so that it cannot be incomplete, not by
+//! listing what a stage happens to read today:
+//!
+//! - what the mod declares is hashed field by field with full patterns ([`shape`]):
+//!   a new field does not compile until it is hashed;
+//! - a cached check that kept a position outside its own body is also keyed by every
+//!   declared position, and so is reused only while nothing moved;
+//! - lowering is handed a line table made from the key's own values, so it cannot
+//!   read a line the key does not hold;
+//! - with [`Db::set_verify`], every reused result is computed again and compared
+//!   (`P0991` when they differ). The tests run with it on.
+//!
 //! The same database serves `patina watch` and, later, the language server.
 
 use std::collections::{BTreeMap, HashMap};
-use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::Arc;
 
 use patina_ir::lower::{Lowered, lower_body};
@@ -31,58 +43,45 @@ use patina_syntax::{LineIndex, Parse, ast, parse_file};
 
 pub mod reload;
 mod sha;
+mod shape;
 pub use reload::ReloadShape;
 pub use sha::sha256;
+use shape::{Key, Sides, key};
 
-fn hash<T: Hash + ?Sized>(t: &T) -> u64 {
-    let mut h = DefaultHasher::new();
-    t.hash(&mut h);
-    h.finish()
+/// How many builds a cached result outlives its last use.
+const KEPT_BUILDS: u64 = 8;
+
+/// Memoised results by key, each with the build that last used it.
+struct Cache<V> {
+    map: HashMap<Key, (Arc<V>, u64)>,
 }
 
-/// A component's signature without positions: what a body's check depends on.
-fn signature_shape(c: &ComponentSig) -> u64 {
-    let vars: Vec<_> = c
-        .vars
-        .iter()
-        .map(|v| (&v.name, v.ty, v.audience, &v.init))
-        .collect();
-    let settings: Vec<_> = c
-        .settings
-        .iter()
-        .map(|s| (&s.name, s.ty, &s.init, &s.init_text, s.plain_number))
-        .collect();
-    let needs: Vec<_> = c.needs.iter().map(|n| (&n.name, &n.component)).collect();
-    let events: Vec<_> = c.events.iter().map(|e| &e.name).collect();
-    let fns: Vec<_> = c
-        .fns
-        .iter()
-        .map(|f| {
-            (
-                &f.qualified,
-                f.public,
-                f.ret,
-                f.waits,
-                f.params.iter().map(|p| (&p.name, p.ty)).collect::<Vec<_>>(),
-            )
-        })
-        .collect();
-    let handlers: Vec<_> = c
-        .handlers
-        .iter()
-        .map(|h| {
-            (
-                &h.qualified,
-                h.params
-                    .iter()
-                    .map(|p| (&p.name, p.ty, p.filter))
-                    .collect::<Vec<_>>(),
-            )
-        })
-        .collect();
-    // What an upgrade reads from older copies comes from the shape ledger.
-    let olds = c.upgrade.as_ref().map(|u| (&u.old, &u.old_fields));
-    hash(&(&c.name, vars, settings, needs, events, fns, handlers, olds))
+impl<V> Cache<V> {
+    fn new() -> Self {
+        Cache {
+            map: HashMap::new(),
+        }
+    }
+
+    fn get(&mut self, key: Key, build: u64) -> Option<Arc<V>> {
+        let (v, used) = self.map.get_mut(&key)?;
+        *used = build;
+        Some(Arc::clone(v))
+    }
+
+    fn insert(&mut self, key: Key, value: Arc<V>, build: u64) {
+        self.map.insert(key, (value, build));
+    }
+
+    fn clear(&mut self) {
+        self.map.clear();
+    }
+
+    /// Drop what no build has used for [`KEPT_BUILDS`] builds: a long `watch` keeps
+    /// what an undo may want back, not every body ever typed.
+    fn sweep(&mut self, build: u64) {
+        self.map.retain(|_, (_, used)| *used + KEPT_BUILDS > build);
+    }
 }
 
 /// A type as the shape ledger spells it (`int`, `time`), for what an upgrade can
@@ -162,31 +161,6 @@ fn starter(
     }
 }
 
-/// The mod's structs, enums with values and traits, as a hashable shape: what a
-/// file's items and a body's check read of them.
-fn type_shape(prelude: &HostPrelude) -> u64 {
-    let structs: Vec<_> = prelude
-        .structs
-        .iter()
-        .map(|s| (&s.name, s.ty, &s.defaults, &s.traits, s.public))
-        .collect();
-    let traits: Vec<_> = prelude
-        .traits
-        .iter()
-        .map(|t| {
-            (
-                &t.name,
-                t.fns
-                    .iter()
-                    .map(|f| (&f.name, &f.params, f.ret, f.has_default))
-                    .collect::<Vec<_>>(),
-                &t.events,
-            )
-        })
-        .collect();
-    hash(&(structs, traits, &prelude.payloads))
-}
-
 /// How much a build recomputed: what the early cutoff saved.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Stats {
@@ -197,10 +171,54 @@ pub struct Stats {
     pub lowers_reused: usize,
 }
 
+#[derive(PartialEq)]
 struct CheckedBody {
     /// Ranges relative to the handler's start.
     body: TypedBody,
-    diagnostics: Vec<Diagnostic>,
+    /// Each diagnostic, and whether its ranges are relative to the handler's start
+    /// (they move with the body) or the file's own (one that points outside the
+    /// body's text is kept as it was given).
+    diagnostics: Vec<(Diagnostic, bool)>,
+    /// The check kept a position outside its own body's text: every declared
+    /// position and the body's start when it ran. It is reused only while those are
+    /// the same, since moving such a position with the body would be wrong.
+    places: Option<Key>,
+}
+
+/// Whether `d` holds a position that does not move with the body whose text is
+/// `own`: one outside it, or a label, which may point into another file.
+fn points_outside(d: &Diagnostic, own: patina_syntax::TextRange) -> bool {
+    let outside = |r: patina_syntax::TextRange| r.start < own.start || r.end > own.end;
+    outside(d.range)
+        || !d.labels.is_empty()
+        || d.fixes
+            .iter()
+            .any(|f| f.edits.iter().any(|e| outside(e.range)))
+}
+
+/// A line table for the text from the start of line `line` (at byte `line_start`) to
+/// the end of `stretch`: every place in that stretch has the line and column it has
+/// in the file. What comes before is filler with the same number of lines, so
+/// nothing of the file outside the stretch can be read from it.
+fn line_table(line: u32, line_start: u32, stretch: &str) -> LineIndex {
+    let breaks = (line - 1) as usize;
+    let mut text = String::with_capacity(line_start as usize + stretch.len());
+    text.push_str(&" ".repeat(line_start as usize - breaks));
+    text.push_str(&"\n".repeat(breaks));
+    text.push_str(stretch);
+    LineIndex::new(&text)
+}
+
+/// A lowered body as text: what two lowerings of one body must agree on.
+fn lowered_text(l: &Lowered) -> String {
+    format!(
+        "{}{:?}{:?}{:?}{:?}",
+        patina_ir::print::function(&l.function),
+        l.data,
+        l.sites,
+        l.label,
+        l.sites_wait
+    )
 }
 
 /// The result of a build.
@@ -230,29 +248,47 @@ pub struct Db {
     files: BTreeMap<String, String>,
     /// Screen and HUD files by path (`assets/ui/hud/counter.ui.ron`).
     screens: BTreeMap<String, String>,
-    parses: HashMap<u64, Arc<Parse>>,
-    items: HashMap<u64, Arc<FileItems>>,
-    checks: HashMap<u64, Arc<CheckedBody>>,
-    lowers: HashMap<u64, Arc<Lowered>>,
+    parses: Cache<Parse>,
+    items: Cache<FileItems>,
+    checks: Cache<CheckedBody>,
+    lowers: Cache<Lowered>,
+    /// The host's own surface, hashed once ([`shape::host`]).
+    host_shape: Key,
+    /// Builds so far: the clock the caches age by.
+    builds: u64,
     /// The shape of the last build that linked: what a watched game runs.
     last: Option<ReloadShape>,
+    /// Compute every reused result again and compare ([`Db::set_verify`]).
+    verify: bool,
 }
 
 impl Db {
     pub fn new(backend: Arc<Backend>) -> Self {
+        let prelude = backend.prelude();
         Db {
-            prelude: backend.prelude(),
+            host_shape: shape::host(&prelude),
+            prelude,
             assets: Assets::default(),
             uses: Vec::new(),
             backend,
             files: BTreeMap::new(),
             screens: BTreeMap::new(),
-            parses: HashMap::new(),
-            items: HashMap::new(),
-            checks: HashMap::new(),
-            lowers: HashMap::new(),
+            parses: Cache::new(),
+            items: Cache::new(),
+            checks: Cache::new(),
+            lowers: Cache::new(),
+            builds: 0,
             last: None,
+            verify: std::env::var_os("PATINA_VERIFY_REUSE").is_some_and(|v| v == "1"),
         }
+    }
+
+    /// Check the database's own reuse: every result a build takes from a cache is
+    /// computed again and compared, and a difference is error `P0991` (a compiler
+    /// bug: a key that leaves out something its stage reads). Slower, so off unless
+    /// asked for here or with `PATINA_VERIFY_REUSE=1`; the tests run with it on.
+    pub fn set_verify(&mut self, on: bool) {
+        self.verify = on;
     }
 
     /// What the game runs, for the next build's reload check: the shape of the last
@@ -299,13 +335,13 @@ impl Db {
     }
 
     fn parse(&mut self, text: &str, stats: &mut Stats) -> Arc<Parse> {
-        let key = hash(text);
-        if let Some(p) = self.parses.get(&key) {
-            return Arc::clone(p);
+        let key = key(text);
+        if let Some(p) = self.parses.get(key, self.builds) {
+            return p;
         }
         stats.parsed += 1;
         let p = Arc::new(parse_file(text));
-        self.parses.insert(key, Arc::clone(&p));
+        self.parses.insert(key, Arc::clone(&p), self.builds);
         p
     }
 
@@ -316,13 +352,11 @@ impl Db {
         parse: &Parse,
         amounts: &[String],
         prelude: &HostPrelude,
+        types: Key,
     ) -> Arc<FileItems> {
-        let enums: Vec<(&String, &Vec<String>)> =
-            prelude.enums.iter().map(|e| (&e.name, &e.cases)).collect();
-        let types = type_shape(prelude);
-        let key = hash(&(path, text, amounts, enums, types));
-        if let Some(i) = self.items.get(&key) {
-            return Arc::clone(i);
+        let key = key(&(path, text, amounts, types));
+        if let Some(i) = self.items.get(key, self.builds) {
+            return i;
         }
         let i = Arc::new(file_items(
             path,
@@ -334,13 +368,15 @@ impl Db {
                 amounts,
             },
         ));
-        self.items.insert(key, Arc::clone(&i));
+        self.items.insert(key, Arc::clone(&i), self.builds);
         i
     }
 
     /// Check and build the mod `mod_id`. `ledger` holds the persist versions so far.
     pub fn build(&mut self, mod_id: &str, ledger: &ShapeLedger) -> Build {
         let ledger_before = ledger;
+        self.builds += 1;
+        let build_no = self.builds;
         let mut stats = Stats::default();
         let mut diagnostics = Vec::new();
         let paths: Vec<String> = self.files.keys().cloned().collect();
@@ -368,12 +404,18 @@ impl Db {
                 diagnostics.push(d.in_file(&file));
             }
         }
+        // The types every file sees, positions aside: what a file's items read.
+        let types_shape = {
+            let mut sides = Sides::default();
+            shape::types(&prelude, self.host_shape, &mut sides);
+            sides.keys().0
+        };
         for (path, text, parse) in parses {
             for e in &parse.errors {
                 diagnostics
                     .push(Diagnostic::error("P0101", e.range, e.message.clone()).in_file(path));
             }
-            let items = self.file_items(path, &text, &parse, &amounts, &prelude);
+            let items = self.file_items(path, &text, &parse, &amounts, &prelude, types_shape);
             diagnostics.extend(items.diagnostics.iter().cloned().map(|d| d.in_file(path)));
             for a in &items.amounts {
                 amount_ranges.push((a.name.clone(), a.name_range, path.clone()));
@@ -470,15 +512,18 @@ impl Db {
                 u.old_fields = fields;
             }
         }
-        let enum_shape: Vec<(&String, &Vec<String>)> =
-            prelude.enums.iter().map(|e| (&e.name, &e.cases)).collect();
-        let mod_shape = hash(&(
-            components.iter().map(signature_shape).collect::<Vec<_>>(),
-            &amounts,
-            enum_shape,
-            type_shape(&prelude),
-        ));
+        // Everything a body's check reads besides its own text: what the mod
+        // declares, and where (`shape`).
+        let (mod_shape, mod_places) = {
+            let mut sides = Sides::default();
+            shape::types(&prelude, self.host_shape, &mut sides);
+            shape::components(&components, &mut sides);
+            let (what, places) = sides.keys();
+            (key(&(what, &amounts)), places)
+        };
         let mut bodies: Vec<(usize, BodyRef, TypedBody, String)> = Vec::new();
+        // What the database's own check found (`set_verify`).
+        let mut stale: Vec<Diagnostic> = Vec::new();
         for (ci, comp) in components.iter().enumerate() {
             let Some((_, text, parse)) = parsed.iter().find(|(p, ..)| *p == comp.file) else {
                 continue;
@@ -562,61 +607,83 @@ impl Db {
             for (which, syntax, range, qualified) in todo {
                 let start = range.start;
                 let body_text = &text[range.start as usize..range.end as usize];
-                // A diagnostic may point at a setting above the body: its place
-                // relative to the body is part of the key.
-                let settings_at: Vec<i64> = comp
-                    .settings
-                    .iter()
-                    .map(|s| i64::from(start) - i64::from(s.init_range.start))
-                    .collect();
-                let key = hash(&(mod_shape, ci, &qualified, body_text, settings_at));
-                let cached = match self.checks.get(&key) {
+                let key = key(&(mod_shape, ci, &qualified, body_text));
+                // Where everything is declared and where this body starts: what a
+                // check that kept a position outside its own text is good for.
+                let places = shape::key(&(mod_places, start));
+                let check = || {
+                    let mut checked = check_body(
+                        CheckCx {
+                            components: &components,
+                            prelude: &prelude,
+                            assets: &self.assets,
+                            amounts: &amounts,
+                        },
+                        ci,
+                        syntax,
+                    );
+                    // A wait stands on a line of its own [M2].
+                    if let Some(r) = patina_ir::suspend::misplaced_site(&checked.body.stmts) {
+                        checked.diagnostics.push(
+                            Diagnostic::error(
+                                "P0811",
+                                r,
+                                "this waits in the middle of an expression",
+                            )
+                            .help("put the wait on a line of its own, or keep its value with `let x = …`"),
+                        );
+                    }
+                    let diagnostics: Vec<(Diagnostic, bool)> = checked
+                        .diagnostics
+                        .into_iter()
+                        .map(|d| match points_outside(&d, range) {
+                            true => (d, false),
+                            false => (d.shifted(-i64::from(start)), true),
+                        })
+                        .collect();
+                    let outside = diagnostics.iter().any(|(_, moves)| !moves);
+                    CheckedBody {
+                        body: checked.body.shifted(-i64::from(start)),
+                        diagnostics,
+                        places: outside.then_some(places),
+                    }
+                };
+                let reused = self
+                    .checks
+                    .get(key, build_no)
+                    .filter(|c| c.places.is_none_or(|p| p == places));
+                let cached = match reused {
                     Some(c) => {
                         stats.checks_reused += 1;
-                        Arc::clone(c)
+                        if self.verify && check() != *c {
+                            stale.push(
+                                Diagnostic::error(
+                                    "P0991",
+                                    patina_syntax::TextRange::new(start, start),
+                                    format!(
+                                        "the compiler reused a check of `{qualified}` that no longer holds (a compiler bug)"
+                                    ),
+                                )
+                                .in_file(&comp.file),
+                            );
+                        }
+                        c
                     }
                     None => {
                         stats.checked += 1;
-                        let mut checked = check_body(
-                            CheckCx {
-                                components: &components,
-                                prelude: &prelude,
-                                assets: &self.assets,
-                                amounts: &amounts,
-                            },
-                            ci,
-                            syntax,
-                        );
-                        // A wait stands on a line of its own [M2].
-                        if let Some(r) = patina_ir::suspend::misplaced_site(&checked.body.stmts) {
-                            checked.diagnostics.push(
-                                Diagnostic::error(
-                                    "P0811",
-                                    r,
-                                    "this waits in the middle of an expression",
-                                )
-                                .help("put the wait on a line of its own, or keep its value with `let x = …`"),
-                            );
-                        }
-                        let c = Arc::new(CheckedBody {
-                            body: checked.body.shifted(-i64::from(start)),
-                            diagnostics: checked
-                                .diagnostics
-                                .into_iter()
-                                .map(|d| d.shifted(-i64::from(start)))
-                                .collect(),
-                        });
-                        self.checks.insert(key, Arc::clone(&c));
+                        let c = Arc::new(check());
+                        self.checks.insert(key, Arc::clone(&c), build_no);
                         c
                     }
                 };
-                diagnostics.extend(
-                    cached
-                        .diagnostics
-                        .iter()
-                        .cloned()
-                        .map(|d| d.shifted(i64::from(start)).in_file(&comp.file)),
-                );
+                diagnostics.extend(cached.diagnostics.iter().cloned().map(|(d, moves)| {
+                    let d = if moves {
+                        d.shifted(i64::from(start))
+                    } else {
+                        d
+                    };
+                    d.in_file(&comp.file)
+                }));
                 bodies.push((
                     ci,
                     which,
@@ -625,6 +692,7 @@ impl Db {
                 ));
             }
         }
+        diagnostics.append(&mut stale);
         // Predicted code: what it may do outside `server { }`, and where it makes the
         // effects the engine compares [P2, P3].
         let texts: BTreeMap<String, String> = parsed
@@ -695,30 +763,80 @@ impl Db {
         let mut lowered = Vec::new();
         // The names lowering spells types with: part of what a lowered body is.
         let names = patina_ir::lower::Names::of(&prelude, &components, &amounts);
+        // Each file's line starts, found once.
+        let line_starts: Vec<Vec<u32>> = parsed
+            .iter()
+            .map(|(_, text, _)| {
+                std::iter::once(0)
+                    .chain(text.match_indices('\n').map(|(i, _)| i as u32 + 1))
+                    .collect()
+            })
+            .collect();
         for (ci, which, body, file) in &bodies {
             let file_ix = parsed.iter().position(|(p, ..)| p == file).unwrap_or(0) as u32;
             let (_, text, _) = &parsed[file_ix as usize];
-            let index = LineIndex::new(text);
-            let at = index.line_col(body.range.start);
+            // The lines lowering names are those of the body's own text. It is
+            // handed a line table of exactly that stretch (from the start of the
+            // body's first line to its end), and the stretch is in the key: lowering
+            // cannot read a line the key does not hold.
+            let from = body.header.start.min(body.range.start);
+            let to = body.header.end.max(body.range.end).min(text.len() as u32);
+            let starts = &line_starts[file_ix as usize];
+            let line = starts.partition_point(|s| *s <= from) as u32;
+            let line_start = starts[line as usize - 1];
+            let stretch = &text[line_start as usize..to as usize];
             let layout = frame::layout(&components[*ci]);
             let resumable = matches!(which, BodyRef::Fn(fi) if components[*ci].fns[*fi].waits);
-            let key = hash(&(body, at.line, at.col, file_ix, &layout, resumable, &names));
-            let l = match self.lowers.get(&key) {
+            let key = key(&(body, line, stretch, file_ix, &layout, resumable, &names));
+            let lower = || {
+                lower_body(
+                    body,
+                    &layout,
+                    &line_table(line, line_start, stretch),
+                    file_ix,
+                    resumable,
+                    &names,
+                )
+            };
+            let l = match self.lowers.get(key, build_no) {
                 Some(l) => {
                     stats.lowers_reused += 1;
-                    Arc::clone(l)
+                    if self.verify && lowered_text(&lower()) != lowered_text(&l) {
+                        diagnostics.push(
+                            Diagnostic::error(
+                                "P0991",
+                                patina_syntax::TextRange::new(from, from),
+                                format!(
+                                    "the compiler reused code for `{}` that no longer holds (a compiler bug)",
+                                    body.qualified
+                                ),
+                            )
+                            .in_file(file),
+                        );
+                    }
+                    l
                 }
                 None => {
                     stats.lowered += 1;
-                    let l = Arc::new(lower_body(
-                        body, &layout, &index, file_ix, resumable, &names,
-                    ));
-                    self.lowers.insert(key, Arc::clone(&l));
+                    let l = Arc::new(lower());
+                    self.lowers.insert(key, Arc::clone(&l), build_no);
                     l
                 }
             };
             lowered.push((*ci, *which, l));
         }
+        if diagnostics.iter().any(Diagnostic::is_error) {
+            return Build {
+                diagnostics,
+                linked: None,
+                stats,
+                ledger,
+            };
+        }
+        self.parses.sweep(build_no);
+        self.items.sweep(build_no);
+        self.checks.sweep(build_no);
+        self.lowers.sweep(build_no);
 
         let persist = |part: &str| versions.get(part).copied().unwrap_or(1);
         let mut effects = Vec::new();
@@ -796,5 +914,50 @@ impl Db {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_line_table_of_a_stretch_agrees_with_the_files() {
+        let text = "// é first\ncomponent C {\n    on use(by: Player) {\n        let s = \"é\"; n += 1\n    }\n}\n";
+        let whole = LineIndex::new(text);
+        let from = text.find("on use").unwrap() as u32;
+        let to = text.rfind("    }").unwrap() as u32 + 5;
+        let line = whole.line_col(from).line;
+        let line_start = text[..from as usize].rfind('\n').unwrap() as u32 + 1;
+        let table = line_table(line, line_start, &text[line_start as usize..to as usize]);
+        for at in from..=to {
+            if text.is_char_boundary(at as usize) {
+                assert_eq!(table.line_col(at), whole.line_col(at), "at byte {at}");
+            }
+        }
+        // The first line of a file has no filler lines before it.
+        let first = line_table(1, 0, "on use");
+        assert_eq!(first.line_col(3), LineIndex::new("on use").line_col(3));
+    }
+
+    #[test]
+    fn a_cache_drops_what_no_recent_build_used() {
+        let mut c: Cache<u32> = Cache::new();
+        c.insert(1, Arc::new(10), 1);
+        c.insert(2, Arc::new(20), 1);
+        for build in 2..=KEPT_BUILDS + 1 {
+            assert!(c.get(1, build).is_some());
+            c.sweep(build);
+        }
+        assert!(c.get(1, KEPT_BUILDS + 1).is_some(), "used every build");
+        assert!(c.get(2, KEPT_BUILDS + 1).is_none(), "unused for eight");
+    }
+
+    #[test]
+    fn keys_are_wide_and_tell_inputs_apart() {
+        assert_ne!(key("a"), key("b"));
+        assert_ne!(key(&("ab", "c")), key(&("a", "bc")));
+        let k = key("a");
+        assert_ne!((k >> 64) as u64, k as u64, "two halves, not one hash twice");
     }
 }
