@@ -29,7 +29,7 @@
 use std::collections::BTreeMap;
 
 use patina_host::{FNV_OFFSET, fnv1a};
-use patina_sema::thir::{Expr, ExprKind, LocalId, Stmt, Trigger, WaitKind};
+use patina_sema::thir::{self, Expr, ExprKind, LocalId, Stmt, Trigger, WaitKind};
 use patina_sema::{Ty, TypedBody};
 use patina_syntax::TextRange;
 
@@ -148,128 +148,79 @@ pub fn start_layout(params: &[Ty]) -> u64 {
     h
 }
 
-/// How many sites a list of statements holds.
-pub fn count_stmts(stmts: &[Stmt]) -> u32 {
-    stmts.iter().map(count_stmt).sum()
-}
-
-pub fn count_stmt(s: &Stmt) -> u32 {
-    match s {
-        Stmt::Let { init, .. } => count_expr(init),
-        Stmt::Assign { value, .. } => count_expr(value),
-        Stmt::If {
-            cond,
-            then,
-            otherwise,
-            ..
-        } => count_expr(cond) + count_stmts(then) + count_stmts(otherwise),
-        Stmt::Expr(e) => count_expr(e),
-        Stmt::Return { value, .. } => value.as_ref().map_or(0, count_expr),
-        Stmt::Emit { .. } | Stmt::Fail { .. } => 0,
-        Stmt::While { cond, body, .. } => count_expr(cond) + count_stmts(body),
-        Stmt::For { items, body, .. } => {
-            items.iter().map(count_expr).sum::<u32>() + count_stmts(body)
-        }
-        Stmt::Defer { body, .. } | Stmt::Server { body, .. } => count_stmts(body),
-        Stmt::IfLet {
-            value,
-            then,
-            otherwise,
-            ..
-        } => count_expr(value) + count_stmts(then) + count_stmts(otherwise),
-    }
-}
-
-pub fn count_expr(e: &Expr) -> u32 {
+/// The first wait, or call that waits, anywhere inside `e`: in an operand, an
+/// argument, or a block of it at any depth.
+fn first_site(e: &Expr) -> Option<TextRange> {
     match &e.kind {
-        ExprKind::Wait(w) => {
-            1 + match &w.kind {
-                WaitKind::First(arms) => arms
-                    .iter()
-                    .map(|a| count_stmts(&a.stmts) + a.value.as_ref().map_or(0, count_expr))
-                    .sum(),
-                _ => 0,
-            }
+        ExprKind::Wait(_) | ExprKind::Call { waits: Some(_), .. } => Some(e.range),
+        _ => {
+            // One answer for both callbacks (an expression, a block).
+            let found = std::cell::Cell::new(None);
+            thir::children(
+                e,
+                &mut |c| {
+                    if found.get().is_none() {
+                        found.set(first_site(c));
+                    }
+                },
+                &mut |l| {
+                    if found.get().is_none() {
+                        found.set(first_site_in(l));
+                    }
+                },
+            );
+            found.get()
         }
-        ExprKind::Call { waits, args, .. } => {
-            u32::from(waits.is_some()) + args.iter().map(count_expr).sum::<u32>()
-        }
-        ExprKind::Match { scrutinee, arms } => {
-            count_expr(scrutinee)
-                + arms
-                    .iter()
-                    .map(|a| count_stmts(&a.stmts) + a.value.as_ref().map_or(0, count_expr))
-                    .sum::<u32>()
-        }
-        ExprKind::If {
-            cond,
-            then,
-            then_value,
-            otherwise,
-            else_value,
-        } => {
-            count_expr(cond)
-                + count_stmts(then)
-                + count_expr(then_value)
-                + count_stmts(otherwise)
-                + count_expr(else_value)
-        }
-        _ => 0,
     }
+}
+
+/// [`first_site`] for a list of statements.
+fn first_site_in(stmts: &[Stmt]) -> Option<TextRange> {
+    let found = std::cell::Cell::new(None);
+    for s in stmts {
+        thir::stmt_children(
+            s,
+            &mut |c| {
+                if found.get().is_none() {
+                    found.set(first_site(c));
+                }
+            },
+            &mut |l| {
+                if found.get().is_none() {
+                    found.set(first_site_in(l));
+                }
+            },
+        );
+        if found.get().is_some() {
+            break;
+        }
+    }
+    found.get()
 }
 
 /// Where a wait may stand: at the top of a statement (`wait 1s`, `count_down()`,
-/// `let x = wait first {…}`), or in a block. The first place one stands that it
-/// may not, for the checker's error.
+/// `let x = wait first {…}`, `total += slow()`, `return slow()`), in a block, or
+/// at the top of an arm of a `match` or a `wait first` that is itself at the top of
+/// a statement. The first wait that stands anywhere else, for the checker's error
+/// (P0811): lowering makes a function that waits resume by statement, so a wait in
+/// the middle of one (an operand, an argument, a condition, a loop's item, a
+/// struct literal's value, a field's base, a branch of an `if` used as a value, the
+/// way out of a `??`) has nowhere to come back to.
+///
+/// A wait in a `defer` is the checker's own error (P0805) and is not looked for
+/// here.
 pub fn misplaced_site(stmts: &[Stmt]) -> Option<TextRange> {
-    fn inner(e: &Expr) -> Option<TextRange> {
-        // `e` is not at a statement's top: no site may be in it, except in blocks.
-        match &e.kind {
-            ExprKind::Wait(_) => Some(e.range),
-            ExprKind::Call { waits: Some(_), .. } => Some(e.range),
-            _ => sub(e),
-        }
-    }
-    fn sub(e: &Expr) -> Option<TextRange> {
-        let mut found = None;
-        each_child(e, &mut |c| {
-            if found.is_none() {
-                found = inner(c);
-            }
-        });
-        if found.is_some() {
-            return found;
-        }
-        match &e.kind {
-            ExprKind::Match { arms, .. } => arms
-                .iter()
-                .find_map(|a| misplaced_site(&a.stmts).or_else(|| a.value.as_ref().and_then(top))),
-            ExprKind::Wait(w) => match &w.kind {
-                WaitKind::First(arms) => arms.iter().find_map(|a| {
-                    misplaced_site(&a.stmts).or_else(|| a.value.as_ref().and_then(top))
-                }),
-                _ => None,
-            },
-            ExprKind::If {
-                then, otherwise, ..
-            } => {
-                // A value `if` holds no waits in this compiler.
-                let n = count_stmts(then) + count_stmts(otherwise);
-                (n > 0).then_some(e.range)
-            }
-            _ => None,
-        }
-    }
+    // `e` is at a statement's top (or is the value of an arm that is).
     fn top(e: &Expr) -> Option<TextRange> {
         match &e.kind {
             ExprKind::Wait(w) => match &w.kind {
-                WaitKind::Time(x) | WaitKind::Until(x) => inner(x),
+                WaitKind::Time(x) | WaitKind::Until(x) => first_site(x),
                 WaitKind::First(arms) => arms.iter().find_map(|a| {
                     let t = match &a.trigger {
-                        Trigger::Time(x) | Trigger::Until(x) => inner(x),
+                        Trigger::Time(x) | Trigger::Until(x) => first_site(x),
                         Trigger::Call(c) => match &c.kind {
-                            ExprKind::Call { args, .. } => args.iter().find_map(inner),
-                            _ => None,
+                            ExprKind::Call { args, .. } => args.iter().find_map(first_site),
+                            _ => first_site(c),
                         },
                     };
                     t.or_else(|| misplaced_site(&a.stmts))
@@ -280,8 +231,15 @@ pub fn misplaced_site(stmts: &[Stmt]) -> Option<TextRange> {
                 waits: Some(_),
                 args,
                 ..
-            } => args.iter().find_map(inner),
-            _ => sub(e),
+            } => args.iter().find_map(first_site),
+            ExprKind::Match { scrutinee, arms } => first_site(scrutinee).or_else(|| {
+                arms.iter().find_map(|a| {
+                    misplaced_site(&a.stmts).or_else(|| a.value.as_ref().and_then(top))
+                })
+            }),
+            // Anything else holds no wait at all: not in an operand, and not in a
+            // block of its own (a value `if`'s branches, the way out of a `??`).
+            _ => first_site(e),
         }
     }
     for s in stmts {
@@ -295,13 +253,13 @@ pub fn misplaced_site(stmts: &[Stmt]) -> Option<TextRange> {
                 then,
                 otherwise,
                 ..
-            } => inner(cond)
+            } => first_site(cond)
                 .or_else(|| misplaced_site(then))
                 .or_else(|| misplaced_site(otherwise)),
-            Stmt::While { cond, body, .. } => inner(cond).or_else(|| misplaced_site(body)),
+            Stmt::While { cond, body, .. } => first_site(cond).or_else(|| misplaced_site(body)),
             Stmt::For { items, body, .. } => items
                 .iter()
-                .find_map(inner)
+                .find_map(first_site)
                 .or_else(|| misplaced_site(body)),
             Stmt::Defer { .. } => None,
             Stmt::Server { body, .. } => misplaced_site(body),
@@ -310,7 +268,7 @@ pub fn misplaced_site(stmts: &[Stmt]) -> Option<TextRange> {
                 then,
                 otherwise,
                 ..
-            } => inner(value)
+            } => first_site(value)
                 .or_else(|| misplaced_site(then))
                 .or_else(|| misplaced_site(otherwise)),
             Stmt::Emit { .. } | Stmt::Fail { .. } => None,
