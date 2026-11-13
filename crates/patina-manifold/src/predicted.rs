@@ -509,7 +509,15 @@ impl Glue<'_> {
         let sent = b.un(UnOp::Eqz, ValTy::I32, l(s));
         let mut refusal = Ok(());
         b.if_(l(sent), |b| {
-            refusal = self.refuse_unless_ok(b, m, &ret, rp, "the sound was not played");
+            // A sound past the tick's budget is dropped by design: not a refusal.
+            refusal = self.refuse_unless(
+                b,
+                m,
+                &ret,
+                rp,
+                "the sound was not played",
+                &[Self::RATE_LIMITED],
+            );
         });
         refusal?;
         b.ret(vec![]);

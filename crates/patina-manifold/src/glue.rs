@@ -504,7 +504,15 @@ impl<'a> Glue<'a> {
             args,
             results: vec![],
         });
-        self.refuse_unless_ok(&mut b, m, &ret, rp, "the sound was not played")?;
+        // A sound past the tick's budget is dropped by design: not a refusal.
+        self.refuse_unless(
+            &mut b,
+            m,
+            &ret,
+            rp,
+            "the sound was not played",
+            &[Self::RATE_LIMITED],
+        )?;
         b.ret(vec![]);
         Ok(b.finish())
     }

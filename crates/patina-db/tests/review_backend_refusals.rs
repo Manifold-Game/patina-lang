@@ -374,3 +374,139 @@ fn bk8_a_refused_finish_fails_the_run() {
     let out = run_tasks(&mut run);
     refused(out, run.host(), "unavailable");
 }
+
+/// `emit-error::other(code)` at the return area, which is the import's last
+/// argument (`other` is case 8).
+fn sound_refused_as(
+    code: &'static str,
+) -> impl FnMut(&mut Cx<'_>, &[Val]) -> Result<Vec<Val>, Trap> {
+    move |cx, args| {
+        let rp = args[args.len() - 1].i32() as u32;
+        cx.u64(rp, 0);
+        cx.u64(rp + 8, 0);
+        cx.u8(rp, 1);
+        cx.list_at(rp + 4, 8, 4, code.as_bytes());
+        Ok(vec![])
+    }
+}
+
+const BELL: &str = "component Bell {
+    sync var rung = 0
+    on use(other) {
+        rung += 1
+        entity.play_sound(@base:frost_cast)
+    }
+}
+";
+
+/// Decided 2026-11-13: a sound the engine drops because the tick's sound budget is
+/// spent (`other(\"rate-limited\")`) is not a refusal. The budget exists to drop the
+/// excess, and a dropped sound must not undo what the handler did: the call
+/// returns normally and nothing is reported. Any other answer still fails the run.
+#[test]
+fn bk8_a_rate_limited_sound_is_dropped_and_the_run_goes_on() {
+    let Some(backend) = backend() else { return };
+    let linked = linked(build(&backend, &[("bell.pta", BELL)]));
+
+    let mut h = Scripted::new();
+    counter(&mut h, "bell");
+    h.on(
+        "manifold:audio/sound-events#emit",
+        sound_refused_as("rate-limited"),
+    );
+    let mut run = Run::new(&linked, h);
+    run.dispatch("Bell", "use", POST, USER)
+        .expect("a dropped sound does not fail the run");
+    assert_eq!(
+        run.host().parts[&(POST.0, part("bell--public"))],
+        Bytes::default().int(1).done(),
+        "the handler's change stays"
+    );
+    assert!(run.host().failing.is_empty(), "{:?}", run.host().failing);
+    assert_eq!(run.host().journal.last(), Some(&"commit"));
+    assert!(run.host().asked("manifold:core/diagnostics#log").is_empty());
+
+    // Another code under the same case is a refusal like any other.
+    let mut h = Scripted::new();
+    counter(&mut h, "bell");
+    h.on(
+        "manifold:audio/sound-events#emit",
+        sound_refused_as("rate-limited-forever"),
+    );
+    let mut run = Run::new(&linked, h);
+    let out = run.dispatch("Bell", "use", POST, USER);
+    refused(out, run.host(), "rate-limited-forever");
+}
+
+/// The same for a cue the server decides on inside `server { }`, which is the same
+/// sound event.
+#[test]
+fn bk8_a_rate_limited_cue_in_a_server_block_is_dropped_too() {
+    let Some(backend) = backend() else { return };
+    let linked = linked(build(
+        &backend,
+        &[(
+            "caster.pta",
+            "component Caster {
+    sync var casts = 0
+    var heard = 0
+    predicted on press(@game:cast) {
+        let hit = entity.aim.trace(within: 20m, hits: .anything) ?? return
+        casts += 1
+        server {
+            heard += 1
+            play_cue(@base:frost_cast, at: hit.point)
+        }
+    }
+}
+",
+        )],
+    ));
+    let host = |code: &'static str| {
+        let mut h = Scripted::new();
+        h.parts
+            .insert((7, part("caster")), Bytes::default().int(0).done());
+        h.parts
+            .insert((7, part("caster--public")), Bytes::default().int(0).done());
+        // `ref-of`: ok(some({ entity, id })).
+        h.on("manifold:entity/entity#ref-of", |cx, args| {
+            let rp = args[1].i32() as u32;
+            cx.u8(rp, 0);
+            cx.u8(rp + 8, 1);
+            cx.u64(rp + 16, args[0].i64() as u64);
+            cx.u64(rp + 24, 70);
+            Ok(vec![])
+        });
+        // The trace meets something at (1, 2, 3).
+        h.on("manifold:entity/entity#trace", |cx, args| {
+            let rp = args[args.len() - 1].i32() as u32;
+            let mut hits = vec![1u8];
+            for x in [1.0f64, 2.0, 3.0] {
+                hits.extend_from_slice(&x.to_le_bytes());
+            }
+            for x in [0.0f32, 1.0, 0.0, 5.0] {
+                hits.extend_from_slice(&x.to_le_bytes());
+            }
+            hits.extend_from_slice(&[0, 0, 0]);
+            cx.u8(rp, 0);
+            cx.list_at(rp + 4, 1, 4, &hits);
+            Ok(vec![])
+        });
+        h.on("manifold:audio/sound-events#emit", sound_refused_as(code));
+        h
+    };
+    let mut run = Run::new(&linked, host("rate-limited"));
+    run.predicted("Caster.press@game:cast", 7, Trigger::Press)
+        .expect("a dropped cue does not fail the run");
+    assert_eq!(
+        run.host().parts[&(7, part("caster"))],
+        Bytes::default().int(1).done(),
+        "the block's change stays"
+    );
+    assert!(run.host().failing.is_empty());
+
+    let mut run = Run::new(&linked, host("no-such-bus"));
+    let out = run.predicted("Caster.press@game:cast", 7, Trigger::Press);
+    assert!(matches!(out, Err(Trap::Unreachable { .. })), "{out:?}");
+    assert!(run.host().failing[0].contains("no-such-bus"));
+}

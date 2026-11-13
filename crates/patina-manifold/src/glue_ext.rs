@@ -89,6 +89,26 @@ impl Glue<'_> {
         rp: Local,
         what: &str,
     ) -> Result<(), String> {
+        self.refuse_unless(b, m, ret, rp, what, &[])
+    }
+
+    /// The engine's code for a sound it drops because the tick's sound budget is
+    /// spent (`emit-error::other`).
+    pub(crate) const RATE_LIMITED: &'static str = "rate-limited";
+
+    /// [`Self::refuse_unless_ok`], with the answers that are not refusals: an
+    /// `other(code)` whose code is one of `dropped` means the engine let the thing
+    /// go by design (a sound past the tick's budget), so the call returns normally
+    /// and nothing is said. Any other answer is a refusal.
+    pub(crate) fn refuse_unless(
+        &self,
+        b: &mut FnBuilder,
+        m: &mut Module,
+        ret: &Type,
+        rp: Local,
+        what: &str,
+        dropped: &[&str],
+    ) -> Result<(), String> {
         let (po, _, err) = self.types.result_payload(ret)?;
         let cases = match &err {
             Some(e) => self.types.cases(e).unwrap_or_default(),
@@ -98,9 +118,12 @@ impl Glue<'_> {
             Some(e) => po + self.types.variant_payload(e).unwrap_or(4),
             None => po,
         };
+        let dropped: Vec<(Operand, Operand)> = dropped.iter().map(|d| Self::text(m, d)).collect();
         let failed = b.load(MemTy::U8, l(rp), 0);
         b.if_(l(failed), |b| {
             let case = b.load(MemTy::U8, l(rp), po);
+            // Set when the answer is one the engine gives by design.
+            let let_go = b.set(ValTy::I32, Expr::Op(i32c(0)));
             for (i, (name, carries)) in cases.iter().enumerate() {
                 let how = match name.as_str() {
                     "not-permitted" => {
@@ -122,6 +145,18 @@ impl Glue<'_> {
                     b.if_(l(is), |b| {
                         let hp = b.load(MemTy::I32, l(rp), words_at);
                         let hl = b.load(MemTy::I32, l(rp), words_at + 4);
+                        if name == "other" {
+                            for (code, code_len) in &dropped {
+                                let same = b.call_fn(
+                                    patina_ir::runtime::STR_EQ,
+                                    vec![l(hp), l(hl), code.clone(), code_len.clone()],
+                                    &[ValTy::I32],
+                                )[0];
+                                b.if_(l(same), |b| b.assign(let_go, Expr::Op(i32c(1))));
+                            }
+                            // Out of the `if` this case is: nothing more is said.
+                            b.emit(Inst::BrIf(l(let_go), 0));
+                        }
                         let total = b.bin32(BinOp::Add, len.clone(), l(hl));
                         let buf = b.call_fn(
                             patina_ir::runtime::ALLOC,
@@ -150,7 +185,10 @@ impl Glue<'_> {
             }
             // A case this compiler's host description does not have.
             let (text, len) = Self::text(m, &format!("{what}: the engine refused it"));
-            b.call_fn(FAIL_HERE, vec![text, len], &[]);
+            let refused = b.un(UnOp::Eqz, ValTy::I32, l(let_go));
+            b.if_(l(refused), |b| {
+                b.call_fn(FAIL_HERE, vec![text.clone(), len.clone()], &[]);
+            });
         });
         Ok(())
     }
