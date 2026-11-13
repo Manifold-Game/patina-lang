@@ -548,6 +548,8 @@ impl Lw<'_> {
                         let o = match bop {
                             TB::Sub => BinOp::Sub,
                             TB::Mul => BinOp::Mul,
+                            // `/=` on a float or a quantity [C6].
+                            TB::FDiv => BinOp::DivS,
                             _ => BinOp::Add,
                         };
                         vec![self.set(
