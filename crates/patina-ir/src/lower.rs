@@ -755,7 +755,15 @@ impl Lw<'_> {
         if with.is_empty() {
             return (some, inner);
         }
-        // An entity is its handle and durable id; the handle reaches its parts.
+        // An entity is its handle and durable id; the handle reaches its parts. A
+        // player's parts are its body's: the last two of its values, where a call
+        // on it goes too ([`TK::BodyOf`]).
+        let handle = match ty.inner().unwrap_or(ty) {
+            Ty::Player => inner.get(inner.len().saturating_sub(2)),
+            _ => inner.first(),
+        }
+        .cloned()
+        .unwrap_or(Operand::I64(0));
         let ok = self.temp(ValTy::I32);
         self.emit(Inst::Set(ok, Expr::Op(some.clone())));
         let mut checks = Vec::new();
@@ -766,7 +774,7 @@ impl Lw<'_> {
                 then: vec![
                     Inst::Call {
                         callee: Callee::Func(has_component(c)),
-                        args: vec![inner.first().cloned().unwrap_or(Operand::I64(0))],
+                        args: vec![handle.clone()],
                         results: vec![has],
                     },
                     Inst::Set(ok, Expr::Op(Operand::Local(has))),

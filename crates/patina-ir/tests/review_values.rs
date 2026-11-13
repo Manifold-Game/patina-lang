@@ -216,3 +216,48 @@ fn round_is_exact_at_its_edges() {
     assert_eq!(round(9_007_199_254_740_991.0), 9_007_199_254_740_991);
     assert_eq!(round(4_503_599_627_370_495.5), 4_503_599_627_370_496);
 }
+
+/// `if let p: Player with C` asks whether the player's body carries `C`: the
+/// handle it then calls on, not the player's peer [IR-F12].
+#[test]
+fn if_let_with_a_component_asks_about_the_players_body() {
+    let c = compile(
+        "component Counter {
+    sync var clicks = 0
+
+    pub fn bump() {
+        clicks += 1
+    }
+
+    fn who(p: Player) -> Player? {
+        return p
+    }
+
+    on use(by: Player) {
+        if let p: Player with Counter = who(by) {
+            p.Counter.bump()
+        }
+    }
+}
+",
+    );
+    let mut w = World::new(&c);
+    w.call("Counter.use", &PLAYER).unwrap();
+    let body = PLAYER[3];
+    let asked: Vec<_> =
+        w.m.host
+            .log
+            .iter()
+            .filter(|e| e.name == "patina.has.Counter")
+            .collect();
+    assert_eq!(asked.len(), 1);
+    assert_eq!(asked[0].args, vec![body], "the body's handle");
+    let called: Vec<_> =
+        w.m.host
+            .log
+            .iter()
+            .filter(|e| e.name == "patina.remote.Counter.bump")
+            .collect();
+    assert_eq!(called[0].args[0], body, "and the call is on the same");
+    assert_eq!(w.int("Counter", "clicks"), 1);
+}
