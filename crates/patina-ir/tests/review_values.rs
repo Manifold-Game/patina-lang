@@ -51,3 +51,76 @@ component Counter {
     );
     assert_eq!(w.int("Counter", "shifted"), 1);
 }
+
+/// A `var` read on the left of an operator, earlier in a call's arguments, or in an
+/// earlier field of a struct literal is not changed by what a later one does
+/// [IR-F9].
+#[test]
+fn a_later_operand_does_not_change_an_earlier_one() {
+    let c = compile(
+        "struct Pair {
+    a: int
+    b: int
+}
+
+component Counter {
+    sync var by_operator = 0
+    sync var by_argument = 0
+    sync var by_field = 0
+    sync var by_var = 0
+    sync var state = 1
+
+    fn join(x: int, y: int) -> int {
+        return x * 100 + y
+    }
+
+    fn alias(c: bool) -> int {
+        var a = 1
+        let s = a + if c {
+            a = 10
+            1
+        } else { 2 }
+        return s
+    }
+
+    fn argument(c: bool) -> int {
+        var a = 1
+        return join(a, y: if c {
+            a = 10
+            5
+        } else { 6 })
+    }
+
+    fn field(c: bool) -> int {
+        var a = 1
+        let p = Pair(a: a, b: if c {
+            a = 10
+            7
+        } else { 8 })
+        return p.a * 100 + p.b
+    }
+
+    fn component_var(c: bool) -> int {
+        let s = state + if c {
+            state = 10
+            1
+        } else { 2 }
+        return s
+    }
+
+    on use(by: Player) {
+        by_operator = alias(true)
+        by_argument = argument(true)
+        by_field = field(true)
+        by_var = component_var(true)
+    }
+}
+",
+    );
+    let mut w = World::new(&c);
+    w.call("Counter.use", &PLAYER).unwrap();
+    assert_eq!(w.int("Counter", "by_operator"), 2);
+    assert_eq!(w.int("Counter", "by_argument"), 105);
+    assert_eq!(w.int("Counter", "by_field"), 107);
+    assert_eq!(w.int("Counter", "by_var"), 2, "a component var already did");
+}
