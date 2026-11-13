@@ -244,3 +244,87 @@ fn w12b_a_defer_does_not_return_or_fail() {
         "a `defer` can't `return`: it runs as its block ends, when the function's result is already decided"
     );
 }
+
+#[test]
+fn s10_a_struct_s_function_reaches_the_world_through_nothing() {
+    // The host's own members were refused; a function added to `Entity`, a
+    // component on an entity and an amount were not.
+    let Some(o) = probe(
+        "pub amount Gems
+extend Entity {
+    pub fn boom() { despawn() }
+}
+struct Inner {
+    n: int
+    fn twice() -> int { return n * 2 }
+}
+struct S {
+    who: Entity
+    inner: Inner
+    fn f() -> int {
+        who.boom()
+        who.Lib.bump()
+        let g = Gems.mint(1, reason: \"from a struct\")
+        g.burn(reason: \"gone\")
+        return inner.twice() + own()
+    }
+    fn own() -> int { return 1 }
+}
+component B10 {
+    var n = 0
+    on use(user: Player) { n = S(who: entity, inner: Inner(n: 1)).f() }
+}
+",
+    ) else {
+        return;
+    };
+    assert_eq!(
+        seen(&o),
+        [
+            ("P0442", 13, "who.boom()".to_string()),
+            ("P0442", 14, "who.Lib.bump()".to_string()),
+            (
+                "P0442",
+                15,
+                "Gems.mint(1, reason: \"from a struct\")".to_string()
+            ),
+            ("P0442", 16, "g.burn(reason: \"gone\")".to_string())
+        ]
+    );
+    assert_eq!(
+        o.errors()[0].message,
+        "`boom` may change or read the world, and a struct's function computes only from its values"
+    );
+}
+
+#[test]
+fn s10_an_upgrade_does_nothing_but_compute_wherever_it_is_written() {
+    // `calc() ?? 0` hid the call from the upgrade's rules.
+    let Some(o) = probe(
+        "struct Pair {
+    a: int
+    b: int
+}
+component C17 {
+    var total = 0
+    fn calc() -> int fails Oops { return 5 }
+    fn plain() -> int { return 1 }
+    upgrade(old) {
+        total = calc() ?? 0
+        total = Pair(a: plain(), b: 2).a
+        total = calc() ?? return
+    }
+}
+",
+    ) else {
+        return;
+    };
+    assert_eq!(
+        seen(&o),
+        [
+            ("P0966", 10, "calc()".to_string()),
+            ("P0966", 11, "plain()".to_string()),
+            ("P0966", 12, "calc()".to_string())
+        ]
+    );
+}

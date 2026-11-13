@@ -28,7 +28,7 @@ use patina_syntax::{LineIndex, TextRange};
 use crate::diag::Diagnostic;
 use crate::items::{Audience, ComponentSig};
 use crate::prelude::{HostPrelude, Predicted};
-use crate::thir::{Expr, ExprKind, InterpPart, LocalId, Place, Stmt, Trigger, TypedBody, WaitKind};
+use crate::thir::{Expr, ExprKind, LocalId, Place, Stmt, TypedBody, children};
 
 /// Which body of a component.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -132,103 +132,6 @@ struct Pass<'a> {
     components: &'a [ComponentSig],
     prelude: &'a HostPrelude,
     mod_id: &'a str,
-}
-
-/// Visit `f` on each direct child expression and statement list of `e`.
-fn children<'e>(e: &'e Expr, ex: &mut dyn FnMut(&'e Expr), st: &mut dyn FnMut(&'e [Stmt])) {
-    match &e.kind {
-        ExprKind::Binary(_, a, b) => {
-            ex(a);
-            ex(b);
-        }
-        ExprKind::Unary(_, a)
-        | ExprKind::BodyOf(a)
-        | ExprKind::EnumName(a)
-        | ExprKind::Try(a)
-        | ExprKind::ToInt(_, a)
-        | ExprKind::ToFloat(a)
-        | ExprKind::Some(a) => ex(a),
-        ExprKind::HostCall { receiver, args, .. } => {
-            ex(receiver);
-            args.iter().for_each(&mut *ex);
-        }
-        ExprKind::Call { args, .. }
-        | ExprKind::Start { args, .. }
-        | ExprKind::AmountVar { args, .. }
-        | ExprKind::StructLit { fields: args, .. }
-        | ExprKind::CaseValue { args, .. } => args.iter().for_each(&mut *ex),
-        ExprKind::Field { base: a, .. }
-        | ExprKind::VecOp(_, a)
-        | ExprKind::ToTrait { value: a, .. } => ex(a),
-        ExprKind::RemoteCall { entity, args, .. } => {
-            ex(entity);
-            args.iter().for_each(&mut *ex);
-        }
-        ExprKind::AmountHeld { target, args, .. } => {
-            ex(target);
-            args.iter().for_each(&mut *ex);
-        }
-        ExprKind::Mint { count, reason, .. } => {
-            ex(count);
-            ex(reason);
-        }
-        ExprKind::OptChain { value, then, .. } => {
-            ex(value);
-            ex(then);
-        }
-        ExprKind::Interp(parts) => {
-            for p in parts {
-                if let InterpPart::Value(v) = p {
-                    ex(v);
-                }
-            }
-        }
-        ExprKind::OrElse { value, default } | ExprKind::OptOr { value, default } => {
-            ex(value);
-            ex(default);
-        }
-        ExprKind::OrExit { value, exit } | ExprKind::OptExit { value, exit } => {
-            ex(value);
-            st(std::slice::from_ref(exit));
-        }
-        ExprKind::Match { scrutinee, arms } => {
-            ex(scrutinee);
-            for a in arms {
-                st(&a.stmts);
-                if let Some(v) = &a.value {
-                    ex(v);
-                }
-            }
-        }
-        ExprKind::If {
-            cond,
-            then,
-            then_value,
-            otherwise,
-            else_value,
-        } => {
-            ex(cond);
-            st(then);
-            ex(then_value);
-            st(otherwise);
-            ex(else_value);
-        }
-        ExprKind::Wait(w) => match &w.kind {
-            WaitKind::Time(x) | WaitKind::Until(x) => ex(x),
-            WaitKind::First(arms) => {
-                for a in arms {
-                    match &a.trigger {
-                        Trigger::Time(x) | Trigger::Until(x) | Trigger::Call(x) => ex(x),
-                    }
-                    st(&a.stmts);
-                    if let Some(v) = &a.value {
-                        ex(v);
-                    }
-                }
-            }
-        },
-        _ => {}
-    }
 }
 
 /// What one body does, as a predicted handler would see it, reported to `found`

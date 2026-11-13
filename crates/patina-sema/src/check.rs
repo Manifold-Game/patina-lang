@@ -26,7 +26,7 @@ use crate::items::{
 };
 use crate::prelude::{HostPrelude, MemberKind};
 use crate::thir::{
-    AmountOp, Arm, BinOp, BodyKind, Expr, ExprKind, InterpPart, Local, LocalId, Pat, Place,
+    AmountOp, Arm, BinOp, BodyKind, Expr, ExprKind, InterpPart, Local, LocalId, Node, Pat, Place,
     RaceArm, RoundMode, Stmt, Trigger, TypedBody, UnOp, VecOp, Wait, WaitKind,
 };
 use crate::ty::{Names, Ty};
@@ -203,6 +203,9 @@ pub fn check_body(cx: CheckCx<'_>, component: usize, body: BodySyntax<'_>) -> Ch
     }
     if c.kind == BodyKind::Upgrade {
         upgrade_rules(&stmts, comp, &mut c.diags);
+    }
+    if computes_only(comp.holder) {
+        compute_rules(&stmts, cx, &mut c.diags);
     }
     let header_start = keyword.unwrap_or(syntax_range.start);
     let header_end = code.map_or(syntax_range.end, |r| r.start);
@@ -2770,7 +2773,7 @@ impl Cx<'_> {
     /// A struct's code computes only: anything from the host other than its
     /// values is an error there [A4, P4].
     fn computes_only(&mut self, member: &crate::prelude::HostMember, at: TextRange) -> bool {
-        if !matches!(self.component.holder, Holder::Struct(_)) {
+        if !computes_only(self.component.holder) {
             return false;
         }
         self.report(diag(|| {
@@ -5071,6 +5074,58 @@ fn statement_range(node: &patina_syntax::SyntaxNode) -> TextRange {
     }
 }
 
+/// Whether a holder's functions compute only: a struct's, and those an `extend`
+/// adds to a struct [A4].
+fn computes_only(holder: Holder) -> bool {
+    matches!(holder, Holder::Struct(_) | Holder::Extend(Ty::Struct(_)))
+}
+
+/// What a struct's function may not do [A4]: it computes from its values, so it
+/// calls nothing that can act (a component's function, a function an `extend` adds
+/// to an entity or a host type, a function on another entity) and moves no amounts.
+/// The host's own members are refused where they are written (P0440); this covers
+/// what reaches the world through the mod's own code.
+fn compute_rules(body: &[Stmt], cx: CheckCx<'_>, diags: &mut Vec<Diagnostic>) {
+    crate::thir::walk(body, &mut |node| {
+        let Node::Expr(e) = node else { return true };
+        let what = match &e.kind {
+            ExprKind::Call {
+                component, func, ..
+            } => {
+                let callee = &cx.components[*component as usize];
+                if computes_only(callee.holder) {
+                    return true;
+                }
+                format!("`{}` may change or read the world", callee.fns[*func].name)
+            }
+            ExprKind::RemoteCall {
+                component, func, ..
+            } => {
+                let callee = &cx.components[*component as usize];
+                format!(
+                    "`{}.{}` runs on an entity",
+                    callee.name, callee.fns[*func].name
+                )
+            }
+            ExprKind::Mint { .. } | ExprKind::AmountVar { .. } | ExprKind::AmountHeld { .. } => {
+                "an amount is minted, moved and burned by components".to_string()
+            }
+            ExprKind::Start { .. } => "a task belongs to a component".to_string(),
+            _ => return true,
+        };
+        diags.push(
+            Diagnostic::error(
+                "P0442",
+                e.range,
+                format!("{what}, and a struct's function computes only from its values"),
+            )
+            .help("pass what it needs as a parameter, or do this in a component"),
+        );
+        // What is written inside it is checked all the same.
+        true
+    });
+}
+
 /// What an `upgrade` may do [O5]: compute and set this component's vars. It runs
 /// with no world (the engine calls it in `pure` mode), so it can't call functions,
 /// emit, wait, start, fail or touch amounts, and it sets only the vars a saved copy
@@ -5083,112 +5138,40 @@ fn upgrade_rules(body: &[Stmt], comp: &ComponentSig, diags: &mut Vec<Diagnostic>
             ),
         );
     }
-    fn expr(e: &Expr, diags: &mut Vec<Diagnostic>) {
-        match &e.kind {
-            ExprKind::HostCall { .. } | ExprKind::RemoteCall { .. } | ExprKind::OptChain { .. } => {
-                refuse(diags, e.range, "call the host")
-            }
-            ExprKind::Call { .. } => refuse(diags, e.range, "call the component's functions"),
-            ExprKind::Start { .. } => refuse(diags, e.range, "start a task"),
-            ExprKind::Wait(_) => refuse(diags, e.range, "wait"),
-            ExprKind::Mint { .. } | ExprKind::AmountVar { .. } | ExprKind::AmountHeld { .. } => {
-                refuse(diags, e.range, "move amounts")
-            }
-            ExprKind::SelfEntity | ExprKind::Need(_) | ExprKind::BodyOf(_) => {
-                refuse(diags, e.range, "reach the entity")
-            }
-            ExprKind::Binary(_, a, b) => {
-                expr(a, diags);
-                expr(b, diags);
-            }
-            ExprKind::Unary(_, a)
-            | ExprKind::EnumName(a)
-            | ExprKind::ToInt(_, a)
-            | ExprKind::ToFloat(a) => expr(a, diags),
-            ExprKind::Some(a) => expr(a, diags),
-            ExprKind::OptOr { value, default } => {
-                expr(value, diags);
-                expr(default, diags);
-            }
-            ExprKind::OptExit { value, exit } => {
-                expr(value, diags);
-                stmts(std::slice::from_ref(exit), diags);
-            }
-            ExprKind::Interp(parts) => {
-                for p in parts {
-                    if let InterpPart::Value(v) = p {
-                        expr(v, diags);
-                    }
+    // Everything the body does, wherever it stands in it: each thing an upgrade
+    // can't do is refused once, at the outermost place it is written.
+    crate::thir::walk(body, &mut |node| {
+        let (range, what) = match node {
+            Node::Expr(e) => match &e.kind {
+                ExprKind::HostCall { .. }
+                | ExprKind::RemoteCall { .. }
+                | ExprKind::OptChain { .. } => (e.range, "call the host"),
+                ExprKind::Call { .. } => (e.range, "call the component's functions"),
+                ExprKind::Start { .. } => (e.range, "start a task"),
+                ExprKind::Wait(_) => (e.range, "wait"),
+                ExprKind::Mint { .. }
+                | ExprKind::AmountVar { .. }
+                | ExprKind::AmountHeld { .. } => (e.range, "move amounts"),
+                ExprKind::SelfEntity | ExprKind::Need(_) | ExprKind::BodyOf(_) => {
+                    (e.range, "reach the entity")
                 }
-            }
-            ExprKind::If {
-                cond,
-                then,
-                then_value,
-                otherwise,
-                else_value,
-            } => {
-                expr(cond, diags);
-                stmts(then, diags);
-                expr(then_value, diags);
-                stmts(otherwise, diags);
-                expr(else_value, diags);
-            }
-            ExprKind::Match { scrutinee, arms } => {
-                expr(scrutinee, diags);
-                for a in arms {
-                    stmts(&a.stmts, diags);
-                    if let Some(v) = &a.value {
-                        expr(v, diags);
-                    }
-                }
-            }
-            _ => {}
-        }
-    }
-    fn stmts(list: &[Stmt], diags: &mut Vec<Diagnostic>) {
-        for s in list {
-            match s {
-                Stmt::Let { init, .. } => expr(init, diags),
-                Stmt::Assign { value, .. } => expr(value, diags),
-                Stmt::If {
-                    cond,
-                    then,
-                    otherwise,
-                    ..
-                } => {
-                    expr(cond, diags);
-                    stmts(then, diags);
-                    stmts(otherwise, diags);
-                }
-                Stmt::IfLet {
-                    value,
-                    then,
-                    otherwise,
-                    ..
-                } => {
-                    expr(value, diags);
-                    stmts(then, diags);
-                    stmts(otherwise, diags);
-                }
-                Stmt::Expr(e) => expr(e, diags),
-                Stmt::Return { value: None, .. } => {}
-                Stmt::Return { range, .. } => refuse(diags, *range, "give back a value"),
-                Stmt::Emit { range, .. } => refuse(diags, *range, "emit events"),
-                Stmt::Fail { range, .. } => refuse(diags, *range, "fail"),
-                Stmt::Defer { range, .. } => refuse(diags, *range, "defer"),
-                Stmt::Server { range, .. } => refuse(diags, *range, "have a `server { }` block"),
-                Stmt::While { cond, body, .. } => {
-                    expr(cond, diags);
-                    stmts(body, diags);
-                }
-                Stmt::For { items, body, .. } => {
-                    items.iter().for_each(|i| expr(i, diags));
-                    stmts(body, diags);
-                }
-            }
-        }
-    }
+                _ => return true,
+            },
+            Node::Stmt(s) => match s {
+                Stmt::Return {
+                    value: Some(_),
+                    range,
+                } => (*range, "give back a value"),
+                Stmt::Emit { range, .. } => (*range, "emit events"),
+                Stmt::Fail { range, .. } => (*range, "fail"),
+                Stmt::Defer { range, .. } => (*range, "defer"),
+                Stmt::Server { range, .. } => (*range, "have a `server { }` block"),
+                _ => return true,
+            },
+        };
+        refuse(diags, range, what);
+        false
+    });
     // Only vars a saved copy carries as plain values can be set.
     fn sets(list: &[Stmt], comp: &ComponentSig, diags: &mut Vec<Diagnostic>) {
         for s in list {
@@ -5241,6 +5224,5 @@ fn upgrade_rules(body: &[Stmt], comp: &ComponentSig, diags: &mut Vec<Diagnostic>
             }
         }
     }
-    stmts(body, diags);
     sets(body, comp, diags);
 }

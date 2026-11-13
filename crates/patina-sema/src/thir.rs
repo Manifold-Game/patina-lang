@@ -717,6 +717,208 @@ pub struct TypedBody {
     pub header: TextRange,
 }
 
+/// Hand each direct child of `e` to `ex` (an expression) or `st` (a list of
+/// statements), in source order.
+///
+/// Every kind is listed, with no arm for "the rest": a new kind does not compile
+/// until it says here what it holds. Every pass over typed code that asks "what does
+/// this code do anywhere inside it" (the predicted pass, the upgrade rules, the
+/// compute-only rules) goes through here, so none can miss a place code stands, as
+/// the upgrade rules once missed the default of a `??`.
+pub fn children<'e>(e: &'e Expr, ex: &mut dyn FnMut(&'e Expr), st: &mut dyn FnMut(&'e [Stmt])) {
+    match &e.kind {
+        ExprKind::Binary(_, a, b) => {
+            ex(a);
+            ex(b);
+        }
+        ExprKind::Unary(_, a)
+        | ExprKind::BodyOf(a)
+        | ExprKind::EnumName(a)
+        | ExprKind::Try(a)
+        | ExprKind::ToInt(_, a)
+        | ExprKind::ToFloat(a)
+        | ExprKind::Some(a) => ex(a),
+        ExprKind::HostCall { receiver, args, .. } => {
+            ex(receiver);
+            args.iter().for_each(&mut *ex);
+        }
+        ExprKind::Call { args, .. }
+        | ExprKind::Start { args, .. }
+        | ExprKind::AmountVar { args, .. }
+        | ExprKind::StructLit { fields: args, .. }
+        | ExprKind::CaseValue { args, .. } => args.iter().for_each(&mut *ex),
+        ExprKind::Field { base: a, .. }
+        | ExprKind::VecOp(_, a)
+        | ExprKind::ToTrait { value: a, .. } => ex(a),
+        ExprKind::RemoteCall { entity, args, .. } => {
+            ex(entity);
+            args.iter().for_each(&mut *ex);
+        }
+        ExprKind::AmountHeld { target, args, .. } => {
+            ex(target);
+            args.iter().for_each(&mut *ex);
+        }
+        ExprKind::Mint { count, reason, .. } => {
+            ex(count);
+            ex(reason);
+        }
+        ExprKind::OptChain { value, then, .. } => {
+            ex(value);
+            ex(then);
+        }
+        ExprKind::Interp(parts) => {
+            for p in parts {
+                if let InterpPart::Value(v) = p {
+                    ex(v);
+                }
+            }
+        }
+        ExprKind::OrElse { value, default } | ExprKind::OptOr { value, default } => {
+            ex(value);
+            ex(default);
+        }
+        ExprKind::OrExit { value, exit } | ExprKind::OptExit { value, exit } => {
+            ex(value);
+            st(std::slice::from_ref(exit));
+        }
+        ExprKind::Match { scrutinee, arms } => {
+            ex(scrutinee);
+            for a in arms {
+                st(&a.stmts);
+                if let Some(v) = &a.value {
+                    ex(v);
+                }
+            }
+        }
+        ExprKind::If {
+            cond,
+            then,
+            then_value,
+            otherwise,
+            else_value,
+        } => {
+            ex(cond);
+            st(then);
+            ex(then_value);
+            st(otherwise);
+            ex(else_value);
+        }
+        ExprKind::Wait(w) => match &w.kind {
+            WaitKind::Time(x) | WaitKind::Until(x) => ex(x),
+            WaitKind::First(arms) => {
+                for a in arms {
+                    match &a.trigger {
+                        Trigger::Time(x) | Trigger::Until(x) | Trigger::Call(x) => ex(x),
+                    }
+                    st(&a.stmts);
+                    if let Some(v) = &a.value {
+                        ex(v);
+                    }
+                }
+            }
+        },
+        // What holds no code.
+        ExprKind::Int(_)
+        | ExprKind::Float(_)
+        | ExprKind::Bool(_)
+        | ExprKind::Str(_)
+        | ExprKind::Asset(_)
+        | ExprKind::EnumCase(..)
+        | ExprKind::Local(_)
+        | ExprKind::Var(_)
+        | ExprKind::Setting(_)
+        | ExprKind::SelfEntity
+        | ExprKind::Need(_)
+        | ExprKind::NeedVar { .. }
+        | ExprKind::None
+        | ExprKind::OldField(_)
+        | ExprKind::Error => {}
+    }
+}
+
+/// [`children`] for a statement.
+pub fn stmt_children<'s>(
+    s: &'s Stmt,
+    ex: &mut dyn FnMut(&'s Expr),
+    st: &mut dyn FnMut(&'s [Stmt]),
+) {
+    match s {
+        Stmt::Let { init: e, .. } | Stmt::Assign { value: e, .. } | Stmt::Expr(e) => ex(e),
+        Stmt::If {
+            cond,
+            then,
+            otherwise,
+            ..
+        } => {
+            ex(cond);
+            st(then);
+            st(otherwise);
+        }
+        Stmt::IfLet {
+            value,
+            then,
+            otherwise,
+            ..
+        } => {
+            ex(value);
+            st(then);
+            st(otherwise);
+        }
+        Stmt::Return { value, .. } => {
+            if let Some(v) = value {
+                ex(v);
+            }
+        }
+        Stmt::While { cond, body, .. } => {
+            ex(cond);
+            st(body);
+        }
+        Stmt::For { items, body, .. } => {
+            items.iter().for_each(&mut *ex);
+            st(body);
+        }
+        Stmt::Defer { body, .. } | Stmt::Server { body, .. } => st(body),
+        Stmt::Emit { .. } | Stmt::Fail { .. } => {}
+    }
+}
+
+/// A statement or an expression of typed code, as [`walk`] meets it.
+#[derive(Clone, Copy)]
+pub enum Node<'s> {
+    Stmt(&'s Stmt),
+    Expr(&'s Expr),
+}
+
+/// Visit every statement and expression of `stmts`, each before what is inside it.
+/// `visit` says whether to go on inside the one it is given.
+pub fn walk<'s>(stmts: &'s [Stmt], visit: &mut dyn FnMut(Node<'s>) -> bool) {
+    fn inside<'s>(
+        exprs: Vec<&'s Expr>,
+        lists: Vec<&'s [Stmt]>,
+        visit: &mut dyn FnMut(Node<'s>) -> bool,
+    ) {
+        for e in exprs {
+            if !visit(Node::Expr(e)) {
+                continue;
+            }
+            let (mut es, mut ls) = (Vec::new(), Vec::new());
+            children(e, &mut |x| es.push(x), &mut |l| ls.push(l));
+            inside(es, ls, visit);
+        }
+        for l in lists {
+            walk(l, visit);
+        }
+    }
+    for s in stmts {
+        if !visit(Node::Stmt(s)) {
+            continue;
+        }
+        let (mut es, mut ls) = (Vec::new(), Vec::new());
+        stmt_children(s, &mut |x| es.push(x), &mut |l| ls.push(l));
+        inside(es, ls, visit);
+    }
+}
+
 fn map_expr(e: &mut Expr, f: &dyn Fn(TextRange) -> TextRange) {
     e.range = f(e.range);
     match &mut e.kind {
