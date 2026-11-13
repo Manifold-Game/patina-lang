@@ -550,3 +550,112 @@ fn s12_an_arm_that_can_never_run_is_an_error() {
         "this arm can never run: the `else` above takes everything left"
     );
 }
+
+#[test]
+fn s12_a_member_whose_declaration_failed_is_one_error() {
+    // Each use of `x` was "there is no `x` here" after the one real mistake, and
+    // `var a: int? = none` was two errors.
+    let Some(o) = probe(
+        "component D1 {
+    var x: Nope = 0
+    var a: int? = none
+    let s: Nope = 3
+    let t = entity
+    var n = 0
+    on use(user: Player) {
+        x = x + 1
+        n = a ?? 0
+        n = t + s
+        if x > 2 { n = 1 }
+    }
+}
+",
+    ) else {
+        return;
+    };
+    assert_eq!(
+        seen(&o),
+        [
+            ("P0201", 2, "Nope".to_string()),
+            ("P0407", 3, "int".to_string()),
+            ("P0201", 4, "Nope".to_string()),
+            ("P0409", 5, "entity".to_string())
+        ]
+    );
+}
+
+#[test]
+fn s12_what_is_not_built_says_so_where_it_is_written() {
+    // `let x: int? = 5` was taken as an int; `b: int = 2` dropped its default and
+    // the call was told it "needs its `b`".
+    let Some(o) = probe(
+        "component D2 {
+    let x: int? = 5
+    var n = 0
+    fn add(a: int, b: int = 2) -> int { return a + b }
+    on use(user: Player) { n = add(1, b: 2) + x }
+}
+",
+    ) else {
+        return;
+    };
+    assert_eq!(
+        seen(&o),
+        [
+            ("P0414", 2, "int?".to_string()),
+            ("P0911", 4, "2".to_string())
+        ]
+    );
+    let e = o.errors();
+    assert_eq!(
+        e[0].message,
+        "a setting that may be `none` isn't built in this compiler yet"
+    );
+    assert_eq!(
+        e[1].message,
+        "a default for a parameter isn't built in this compiler yet"
+    );
+}
+
+#[test]
+fn s12_a_need_or_an_event_that_does_not_exist_is_an_error_where_it_is_declared() {
+    // Both built: the need was reported only when used, the event never.
+    let Some(o) = probe(
+        "component G2 {
+    needs nothing: Nope
+    needs lib: Lib
+    var n = 0
+    on lib.nope { n = 1 }
+    on use(user: Player) { n = 2 }
+}
+",
+    ) else {
+        return;
+    };
+    assert_eq!(
+        seen(&o),
+        [
+            ("P0210", 2, "Nope".to_string()),
+            ("P0501", 5, "lib.nope".to_string())
+        ]
+    );
+    assert_eq!(o.errors()[1].message, "`Lib` has no event `nope`");
+}
+
+#[test]
+fn s12_an_unknown_need_that_is_used_is_still_one_error() {
+    let Some(o) = probe(
+        "component G2b {
+    needs nothing: Nope
+    var n = 0
+    on use(user: Player) {
+        nothing.bump()
+        n = nothing.reach(1)
+    }
+}
+",
+    ) else {
+        return;
+    };
+    assert_eq!(seen(&o), [("P0210", 2, "Nope".to_string())]);
+}

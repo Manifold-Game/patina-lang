@@ -2485,19 +2485,8 @@ impl Cx<'_> {
                     ty: Ty::Component(ci as u16),
                     range,
                 },
-                None => {
-                    let known = self.cx.components.iter().map(|c| c.name.as_str());
-                    let mut d = Diagnostic::error(
-                        "P0210",
-                        n.component_range,
-                        format!("there is no component `{}`", n.component),
-                    );
-                    if let Some(c) = closest(&n.component, known) {
-                        d = d.help(format!("did you mean `{c}`?"));
-                    }
-                    self.diags.push(d);
-                    error_expr(range)
-                }
+                // No such component: the `needs` line's error (the mod-level check).
+                None => error_expr(range),
             };
         }
         // A struct's function reads its fields by their bare names [A4].

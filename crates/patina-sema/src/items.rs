@@ -696,16 +696,32 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
                 continue;
             }
             match *member {
-                Member::Var(v) => {
-                    if let Some(var) = var_sig(v, cx, &mut out.diagnostics) {
-                        sig.vars.push(var);
-                    }
-                }
-                Member::Setting(s) => {
-                    if let Some(set) = setting_sig(s, cx, &mut out.diagnostics) {
-                        sig.settings.push(set);
-                    }
-                }
+                // A member whose declaration is a mistake (reported) stays declared,
+                // of no type, so that each use of it is not one more error.
+                Member::Var(v) => match var_sig(v, cx, &mut out.diagnostics) {
+                    Some(var) => sig.vars.push(var),
+                    None => sig.vars.extend(v.name().map(|n| VarSig {
+                        name: n.text.clone(),
+                        name_range: n.range,
+                        ty: Ty::Error,
+                        audience: Audience::Server,
+                        init: Const::Int(0),
+                        was: Vec::new(),
+                    })),
+                },
+                Member::Setting(s) => match setting_sig(s, cx, &mut out.diagnostics) {
+                    Some(set) => sig.settings.push(set),
+                    None => sig.settings.extend(s.name().map(|n| SettingSig {
+                        name: n.text.clone(),
+                        name_range: n.range,
+                        ty: Ty::Error,
+                        init: Const::Int(0),
+                        init_range: n.range,
+                        init_text: String::new(),
+                        plain_number: false,
+                        tooltip: None,
+                    })),
+                },
                 Member::Needs(n) => {
                     if let (Some(nm), Some(ty)) = (n.name(), n.ty().and_then(|t| t.name())) {
                         lower_name_check(nm, &mut out.diagnostics);
@@ -1073,6 +1089,7 @@ pub fn check_mod(
     }
     out.extend(key_collisions(prelude, components, amounts));
     out.extend(carried_fields(prelude));
+    out.extend(needs_and_events(components));
     // A type's functions have one name each, whichever block or file adds them: a
     // struct's own and those each `extend` of it adds.
     let holders: Vec<&ComponentSig> = components.iter().filter(|c| !c.is_component()).collect();
@@ -1234,6 +1251,63 @@ fn key_collisions(
                 ));
             }
             out.push((file.to_string(), d));
+        }
+    }
+    out
+}
+
+/// What a component needs and hears exists: the component a `needs` names, and the
+/// event of `on hinge.opened` among those `Hinge` declares. Said where each is
+/// declared, used or not.
+fn needs_and_events(components: &[ComponentSig]) -> Vec<(String, Diagnostic)> {
+    let mut out = Vec::new();
+    let real = |name: &str| {
+        components
+            .iter()
+            .find(|c| c.is_component() && c.name == name)
+    };
+    for c in components {
+        for n in &c.needs {
+            if real(&n.component).is_some() {
+                continue;
+            }
+            let known = components
+                .iter()
+                .filter(|c| c.is_component())
+                .map(|c| c.name.as_str());
+            let mut d = Diagnostic::error(
+                "P0210",
+                n.component_range,
+                format!("there is no component `{}`", n.component),
+            );
+            if let Some(close) = closest(&n.component, known) {
+                d = d.help(format!("did you mean `{close}`?"));
+            }
+            out.push((c.file.clone(), d));
+        }
+        for h in &c.handlers {
+            let Some((owner, event)) = &h.script else {
+                continue;
+            };
+            // An unknown component is the `needs` line's error.
+            let Some(of) = real(owner) else { continue };
+            if of.events.iter().any(|e| e.name == *event) {
+                continue;
+            }
+            let known: Vec<&str> = of.events.iter().map(|e| e.name.as_str()).collect();
+            let mut d = Diagnostic::error(
+                "P0501",
+                h.event_range,
+                format!("`{owner}` has no event `{event}`"),
+            );
+            d = match closest(event, known.iter().copied()) {
+                Some(close) => d.help(format!("did you mean `{close}`?")),
+                None if known.is_empty() => {
+                    d.help(format!("`{owner}` declares no events: `event {event}`"))
+                }
+                None => d.help(format!("events of `{owner}`: {}", known.join(", "))),
+            };
+            out.push((c.file.clone(), d));
         }
     }
     out
@@ -1421,6 +1495,10 @@ fn var_sig(v: ast::VarMember<'_>, cx: &ItemCx<'_>, diags: &mut Vec<Diagnostic>) 
             None => None,
         }
     });
+    // A type that was written and refused is the one mistake here.
+    if v.ty().is_some() && declared.is_none() {
+        return None;
+    }
     // `Coins.zero`: an amount var starts with none [O7].
     if let Some((Ty::Amount(a), _)) = declared {
         let zero = v.init().is_none_or(|e| match e.kind() {
@@ -1854,6 +1932,20 @@ fn setting_sig(
     lower_name_check(name, diags);
     let declared = s.ty().and_then(|t| {
         let tn = t.name()?;
+        // `let shared_by: TeamKind? = Party`: taken as its type without the `?`.
+        if t.optional() {
+            diags.push(
+                Diagnostic::error(
+                    "P0414",
+                    t.range(),
+                    "a setting that may be `none` isn't built in this compiler yet",
+                )
+                .help(format!(
+                    "leave out the `?`: `{}` then always has a value",
+                    name.text
+                )),
+            );
+        }
         match cx.prelude.ty(&tn.text) {
             Some(ty) => Some(ty),
             None => {
@@ -2262,6 +2354,19 @@ fn fn_sig(
         let Some(pname) = p.name() else { continue };
         lower_name_check(pname, diags);
         param_clash(sig, named, pname, code, diags);
+        if let Some(d) = p.default() {
+            diags.push(
+                Diagnostic::error(
+                    "P0911",
+                    d.range(),
+                    "a default for a parameter isn't built in this compiler yet",
+                )
+                .help(format!(
+                    "leave it out, and pass `{}` at each call",
+                    pname.text
+                )),
+            );
+        }
         let ty = match param_type(p.ty(), cx, diags) {
             Some(t) => t,
             None => {

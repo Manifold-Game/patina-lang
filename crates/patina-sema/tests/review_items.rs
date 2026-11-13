@@ -422,7 +422,9 @@ fn bk5_a_key_that_is_two_kinds_is_the_one_its_type_says() {
         [
             ("stock", p.ty("Item").unwrap()),
             ("chime", p.ty("Sound").unwrap()),
-            ("key", p.ty("Item").unwrap())
+            ("key", p.ty("Item").unwrap()),
+            // Refused (below), and still declared so its uses say nothing more.
+            ("which", Ty::Error)
         ]
     );
     let d = &items.diagnostics;
