@@ -1100,27 +1100,40 @@ impl Parser {
         self.finish();
     }
 
+    /// `Type`, `Type?`, `Type with A, B`, `Type with A, B?`: the `?` is the last thing
+    /// in a type [grammar, Types].
     fn type_ref(&mut self) {
         self.start(K::TypeRef);
         if self.at_kind(K::Ident) {
             self.bump();
-            self.eat("?");
+            // `Entity? with Counter`: the `?` is one place too early. Say where it
+            // goes and read the type it meant.
+            let early = self.at("?") && self.peek_nth(1).is_some_and(|t| t.text == "with");
+            if early {
+                self.error_here("the `?` goes after the `with` list, as in `Entity with Counter?`");
+                self.bump();
+            }
             if self.at("with") {
                 self.start(K::WithClause);
                 self.bump();
                 loop {
                     self.name();
-                    // `a: T with A, b: U`: a parameter after the comma ends it.
-                    if !self.at(",")
-                        || self
+                    // Another component follows a comma. `a: T with A, b: U` (the next
+                    // parameter) and `a: T with A,)` (a trailing comma) end the list.
+                    let more = self.at(",")
+                        && self.peek_nth(1).is_some_and(|t| t.kind == K::Ident)
+                        && !self
                             .peek_nth(2)
-                            .is_some_and(|t| t.kind == K::Punct && t.text == ":")
-                    {
+                            .is_some_and(|t| t.kind == K::Punct && t.text == ":");
+                    if !more {
                         break;
                     }
                     self.bump();
                 }
                 self.finish();
+            }
+            if !early {
+                self.eat("?");
             }
         } else {
             let found = self.found();
