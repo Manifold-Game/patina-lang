@@ -68,3 +68,55 @@ component K6b { var n = 0 }
         "`go` must be exactly as `Risky` says: `fn go(n: int) -> int fails Oops`"
     );
 }
+
+#[test]
+fn s8_two_functions_of_one_name_are_an_error_at_the_second() {
+    // Both bodies were emitted under one name, and the call took whichever the
+    // module kept.
+    let Some(o) = probe(
+        "component Q4 {
+    var n = 0
+    fn bump() { n += 1 }
+    fn bump() { n += 100 }
+    fn bump(by: int) { n += by }
+    on use(user: Player) { bump() }
+}
+",
+    ) else {
+        return;
+    };
+    assert_eq!(
+        seen(&o),
+        [
+            ("P0402", 4, "bump".to_string()),
+            ("P0402", 5, "bump".to_string())
+        ]
+    );
+    assert_eq!(o.errors()[0].message, "`bump` already belongs to `Q4`");
+}
+
+#[test]
+fn s11_a_member_s_name_is_taken_whatever_kind_took_it() {
+    // A var after a function of its name, and a parameter named like a function
+    // declared later, were accepted.
+    let Some(o) = probe(
+        "component G4 {
+    var n = 0
+    fn foo() { n = 1 }
+    var foo = 0
+    fn a(later: int) { n = later }
+    fn later() { n = 2 }
+    on use(user: Player) { foo() }
+}
+",
+    ) else {
+        return;
+    };
+    assert_eq!(
+        seen(&o),
+        [
+            ("P0402", 4, "foo".to_string()),
+            ("P0202", 5, "later".to_string())
+        ]
+    );
+}

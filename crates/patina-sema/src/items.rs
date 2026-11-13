@@ -584,65 +584,89 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
             client: comp.client().map(|t| t.range),
         };
         let members: Vec<Member<'_>> = comp.members().collect();
-        // Members first, so a parameter checked below sees every member's name
-        // whichever comes first in the file.
-        for member in &members {
-            let declared = match *member {
-                Member::Var(v) => var_sig(v, cx, &mut out.diagnostics).map(|var| {
-                    let (n, r) = (var.name.clone(), var.name_range);
-                    sig.vars.push(var);
-                    (n, r)
-                }),
-                Member::Setting(s) => setting_sig(s, cx, &mut out.diagnostics).map(|set| {
-                    let (n, r) = (set.name.clone(), set.name_range);
-                    sig.settings.push(set);
-                    (n, r)
-                }),
-                Member::Needs(n) => match (n.name(), n.ty().and_then(|t| t.name())) {
-                    (Some(nm), Some(ty)) => {
+        // Every member's name first, of every kind: a name belongs to one member, and
+        // a parameter checked below sees them all, whichever comes first in the file.
+        let mut named: Vec<(String, TextRange)> = Vec::new();
+        // The members declared under a name already taken (reported, and left out).
+        let mut twice: Vec<usize> = Vec::new();
+        for (member_index, member) in members.iter().enumerate() {
+            let name = match *member {
+                Member::Var(v) => v.name(),
+                Member::Setting(s) => s.name(),
+                Member::Needs(n) => n.name(),
+                Member::Event(e) => e.name(),
+                Member::Fn(f) => f.name(),
+                Member::Handler(_) | Member::Upgrade(_) => None,
+            };
+            let Some(name) = name else { continue };
+            match named.iter().find(|(n, _)| *n == name.text) {
+                Some((_, first)) => {
+                    out.diagnostics.push(
+                        Diagnostic::error(
+                            "P0402",
+                            name.range,
+                            format!("`{}` already belongs to `{}`", name.text, sig.name),
+                        )
+                        .label(*first, "declared here first"),
+                    );
+                    twice.push(member_index);
+                }
+                None => named.push((name.text.clone(), name.range)),
+            }
+        }
+        for (member_index, member) in members.iter().enumerate() {
+            if twice.contains(&member_index) {
+                continue;
+            }
+            match *member {
+                Member::Var(v) => {
+                    if let Some(var) = var_sig(v, cx, &mut out.diagnostics) {
+                        sig.vars.push(var);
+                    }
+                }
+                Member::Setting(s) => {
+                    if let Some(set) = setting_sig(s, cx, &mut out.diagnostics) {
+                        sig.settings.push(set);
+                    }
+                }
+                Member::Needs(n) => {
+                    if let (Some(nm), Some(ty)) = (n.name(), n.ty().and_then(|t| t.name())) {
                         sig.needs.push(NeedSig {
                             name: nm.text.clone(),
                             name_range: nm.range,
                             component: ty.text.clone(),
                             component_range: ty.range,
                         });
-                        Some((nm.text.clone(), nm.range))
                     }
-                    _ => None,
-                },
-                Member::Event(e) => e.name().map(|nm| {
-                    sig.events.push(EventDecl {
-                        name: nm.text.clone(),
-                        name_range: nm.range,
-                        public: e.is_pub(),
-                    });
-                    (nm.text.clone(), nm.range)
-                }),
-                Member::Fn(f) => f.name().map(|nm| (nm.text.clone(), nm.range)),
-                Member::Handler(_) | Member::Upgrade(_) => None,
-            };
-            let Some((n, r)) = declared else { continue };
-            let earlier = members_before(&sig, &n, r);
-            if let Some(first) = earlier {
-                out.diagnostics.push(
-                    Diagnostic::error(
-                        "P0402",
-                        r,
-                        format!("`{n}` already belongs to `{}`", sig.name),
-                    )
-                    .label(first, "declared here first"),
-                );
+                }
+                Member::Event(e) => {
+                    if let Some(nm) = e.name() {
+                        sig.events.push(EventDecl {
+                            name: nm.text.clone(),
+                            name_range: nm.range,
+                            public: e.is_pub(),
+                        });
+                    }
+                }
+                Member::Fn(_) | Member::Handler(_) | Member::Upgrade(_) => {}
             }
         }
         for (member_index, member) in members.iter().enumerate() {
+            if twice.contains(&member_index) {
+                continue;
+            }
             match *member {
                 Member::Fn(f) => {
-                    if let Some(fs) = fn_sig(&sig, f, member_index, cx, &mut out.diagnostics) {
+                    if let Some(fs) =
+                        fn_sig(&sig, &named, f, member_index, cx, &mut out.diagnostics)
+                    {
                         sig.fns.push(fs);
                     }
                 }
                 Member::Handler(h) => {
-                    if let Some(hs) = handler_sig(&sig, h, member_index, cx, &mut out.diagnostics) {
+                    if let Some(hs) =
+                        handler_sig(&sig, &named, h, member_index, cx, &mut out.diagnostics)
+                    {
                         if let Some(first) = sig.handlers.iter().find(|x| {
                             x.event == hs.event
                                 && x.filter() == hs.filter()
@@ -813,6 +837,13 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
             client: None,
         };
         let me = holder.self_ty().unwrap_or(Ty::Error);
+        let named: Vec<(String, TextRange)> = members
+            .iter()
+            .filter_map(|m| match m {
+                Member::Fn(f) => f.name().map(|n| (n.text.clone(), n.range)),
+                _ => None,
+            })
+            .collect();
         for (member_index, member) in members.iter().enumerate() {
             let Member::Fn(f) = *member else { continue };
             if f.body().is_none() && f.arrow_value().is_none() {
@@ -825,7 +856,7 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
                 }
                 continue;
             }
-            if let Some(mut fs) = fn_sig(&sig, f, member_index, cx, &mut out.diagnostics) {
+            if let Some(mut fs) = fn_sig(&sig, &named, f, member_index, cx, &mut out.diagnostics) {
                 fs.params.insert(
                     0,
                     HandlerParam {
@@ -954,38 +985,6 @@ fn type_name(prelude: &HostPrelude, ty: Ty) -> String {
         }
     }
     ty.name(&N(prelude))
-}
-
-/// The earlier declaration of member `name` (other than at `at`), if any.
-fn members_before(sig: &ComponentSig, name: &str, at: TextRange) -> Option<TextRange> {
-    let mut all: Vec<TextRange> = Vec::new();
-    all.extend(
-        sig.vars
-            .iter()
-            .filter(|v| v.name == name)
-            .map(|v| v.name_range),
-    );
-    all.extend(
-        sig.settings
-            .iter()
-            .filter(|s| s.name == name)
-            .map(|s| s.name_range),
-    );
-    all.extend(
-        sig.needs
-            .iter()
-            .filter(|n| n.name == name)
-            .map(|n| n.name_range),
-    );
-    all.extend(
-        sig.events
-            .iter()
-            .filter(|e| e.name == name)
-            .map(|e| e.name_range),
-    );
-    all.into_iter()
-        .filter(|r| r.start < at.start)
-        .min_by_key(|r| r.start)
 }
 
 fn capitalize(s: &str) -> String {
@@ -1779,11 +1778,13 @@ fn names_in(node: &SyntaxNode, out: &mut Vec<String>) {
 /// `opening`); otherwise `new_<name>`.
 fn param_clash(
     sig: &ComponentSig,
+    named: &[(String, TextRange)],
     pname: &SyntaxToken,
     body: Option<&SyntaxNode>,
     diags: &mut Vec<Diagnostic>,
 ) {
-    let Some(member) = sig.member_range(&pname.text) else {
+    let taken = |name: &str| named.iter().find(|(n, _)| n == name).map(|(_, r)| *r);
+    let Some(member) = taken(&pname.text) else {
         return;
     };
     let mut used = Vec::new();
@@ -1792,7 +1793,7 @@ fn param_clash(
     }
     let better = used
         .into_iter()
-        .find(|n| n.starts_with(&pname.text) && *n != pname.text && sig.member_range(n).is_none())
+        .find(|n| n.starts_with(&pname.text) && *n != pname.text && taken(n).is_none())
         .unwrap_or_else(|| format!("new_{}", pname.text));
     diags.push(
         Diagnostic::error(
@@ -1810,6 +1811,7 @@ fn param_clash(
 
 fn fn_sig(
     sig: &ComponentSig,
+    named: &[(String, TextRange)],
     f: ast::FnMember<'_>,
     member_index: usize,
     cx: &ItemCx<'_>,
@@ -1825,7 +1827,7 @@ fn fn_sig(
     let mut params = Vec::new();
     for p in f.params() {
         let Some(pname) = p.name() else { continue };
-        param_clash(sig, pname, code, diags);
+        param_clash(sig, named, pname, code, diags);
         let ty = match param_type(p.ty(), cx, diags) {
             Some(t) => t,
             None => {
@@ -1898,6 +1900,7 @@ fn fn_sig(
 
 fn handler_sig(
     sig: &ComponentSig,
+    members: &[(String, TextRange)],
     h: ast::Handler<'_>,
     member_index: usize,
     cx: &ItemCx<'_>,
@@ -2044,7 +2047,7 @@ fn handler_sig(
             ));
             continue;
         };
-        param_clash(sig, pname, h.body().map(|b| b.syntax()), diags);
+        param_clash(sig, members, pname, h.body().map(|b| b.syntax()), diags);
         let base = ep.ty;
         let with: Vec<String> = p
             .ty()
