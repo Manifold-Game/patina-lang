@@ -893,6 +893,90 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
     out
 }
 
+/// What only the whole mod can say of its declarations: each struct has what its
+/// traits promise ([`check_traits`]), and no two declarations make one engine key
+/// ([`key_collisions`]). `amounts` are the mod's amount types: name, where it is
+/// declared, and its file. Each diagnostic comes with the path of its file.
+pub fn check_mod(
+    prelude: &HostPrelude,
+    components: &[ComponentSig],
+    amounts: &[(String, TextRange, String)],
+) -> Vec<(String, Diagnostic)> {
+    let mut out = check_traits(prelude, components);
+    out.extend(key_collisions(prelude, components, amounts));
+    out
+}
+
+/// The engine names a component's parts, a motion kind and an amount kind by the
+/// declaration's name in snake case ([`crate::predict::snake`]), so two names that
+/// spell alike there (`CoinPurse` and `Coin_purse`) would share one key, and one
+/// would be read with the other's codec. An error at the second of the two.
+fn key_collisions(
+    prelude: &HostPrelude,
+    components: &[ComponentSig],
+    amounts: &[(String, TextRange, String)],
+) -> Vec<(String, Diagnostic)> {
+    // What makes a key: (what it is, its name, where, its file).
+    let mut kinds: Vec<(&str, Vec<(&str, TextRange, &str)>)> = Vec::new();
+    kinds.push((
+        "component",
+        components
+            .iter()
+            .filter(|c| c.is_component())
+            .map(|c| (c.name.as_str(), c.name_range, c.file.as_str()))
+            .collect(),
+    ));
+    // A struct handed to the host as a trait is a kind of its own there (a motion).
+    kinds.push((
+        "struct",
+        prelude
+            .structs
+            .iter()
+            .filter(|s| !s.file.is_empty() && !s.traits.is_empty())
+            .map(|s| (s.name.as_str(), s.name_range, s.file.as_str()))
+            .collect(),
+    ));
+    kinds.push((
+        "amount",
+        amounts
+            .iter()
+            .map(|(n, r, f)| (n.as_str(), *r, f.as_str()))
+            .collect(),
+    ));
+    let mut out = Vec::new();
+    for (what, mut named) in kinds {
+        named.sort_by_key(|(_, r, f)| (*f, r.start));
+        for (i, (name, range, file)) in named.iter().enumerate() {
+            let key = crate::predict::snake(name);
+            let Some((first, first_range, first_file)) = named[..i]
+                .iter()
+                .find(|(n, _, _)| n != name && crate::predict::snake(n) == key)
+            else {
+                continue;
+            };
+            let mut d = Diagnostic::error(
+                "P0415",
+                *range,
+                format!(
+                    "`{name}` and `{first}` are one {what} to the engine: both are `{key}` there"
+                ),
+            )
+            .help(format!(
+                "the engine names a {what} by its name in small letters with `_` between the words: rename one of them"
+            ));
+            if first_file == file {
+                d = d.label(*first_range, format!("`{first}` is declared here"));
+            } else {
+                d = d.help(format!(
+                    "the engine names a {what} by its name in small letters with `_` between the words: rename one of them (`{first}` is in {first_file})"
+                ));
+            }
+            out.push((file.to_string(), d));
+        }
+    }
+    out
+}
+
 /// Each struct of the mod offers its traits: every function a trait promises, with
 /// exactly its types, unless the trait gives a default [X3]. `structs` are the
 /// mod's (not the prelude's) and `holders` the holders of their functions.

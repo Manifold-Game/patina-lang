@@ -240,3 +240,75 @@ component N { var n = 0 }
         ]
     );
 }
+
+/// The mod-level checks of `src`, as `(line, code, message)`, against a prelude with
+/// a trait the host takes structs as.
+fn mod_checks(src: &str) -> Vec<(u32, &'static str, String)> {
+    let (mut p, diags) = patina_sema::prelude::read(
+        "host event use(user: Entity) = \"Entity.interacted\"\n\
+         host type Vec3: point\n\
+         host type Sound: asset(sound)\n\
+         enum Until { itself, released(sound: Sound), after(time: time) }\n\
+         trait Motion { fn step(n: int) -> int }\n",
+    );
+    assert!(diags.is_empty(), "{diags:?}");
+    let parse = parse_file(src);
+    assert!(parse.errors.is_empty(), "{:?}", parse.errors);
+    let declared = patina_sema::prelude::declare_types(&mut p, &[("scripts/t.pta", &parse.tree)]);
+    assert!(declared.is_empty(), "{declared:?}");
+    let amounts = patina_sema::items::amounts_of(&parse.tree);
+    let assets = Assets::default();
+    let items = file_items(
+        "scripts/t.pta",
+        &parse.tree,
+        &ItemCx {
+            prelude: &p,
+            assets: &assets,
+            src,
+            amounts: &amounts,
+        },
+    );
+    assert!(items.diagnostics.is_empty(), "{:?}", items.diagnostics);
+    let amount_ranges: Vec<_> = items
+        .amounts
+        .iter()
+        .map(|a| (a.name.clone(), a.name_range, "scripts/t.pta".to_string()))
+        .collect();
+    let ix = LineIndex::new(src);
+    patina_sema::items::check_mod(&p, &items.components, &amount_ranges)
+        .into_iter()
+        .map(|(_, d)| (ix.line_col(d.range.start).line, d.code, d.message))
+        .collect()
+}
+
+#[test]
+fn p8_two_names_that_make_one_engine_key_are_an_error_at_the_second() {
+    let d = mod_checks(
+        "pub amount GoldCoin
+pub amount Gold_coin
+struct PullFast: Motion {
+    n: int
+    fn step(n: int) -> int { return n }
+}
+struct Pull_fast: Motion {
+    n: int
+    fn step(n: int) -> int { return n }
+}
+struct Plain { n: int }
+struct Pla_in { n: int }
+component Coin_purse { var a = 0 }
+component CoinPurse { var b = 0 }
+component Other { var c = 0 }
+",
+    );
+    let got: Vec<(u32, &str)> = d.iter().map(|x| (x.0, x.1)).collect();
+    assert_eq!(got, [(14, "P0415"), (7, "P0415"), (2, "P0415")], "{d:?}");
+    assert_eq!(
+        d[0].2,
+        "`CoinPurse` and `Coin_purse` are one component to the engine: both are `coin_purse` there"
+    );
+    assert_eq!(
+        d[1].2,
+        "`Pull_fast` and `PullFast` are one struct to the engine: both are `pull_fast` there"
+    );
+}
