@@ -20,21 +20,21 @@
 //!
 //! | Shape | Everything | Checker alone |
 //! |---|---|---|
-//! | a sum, a condition, parentheses | 704, 384, 320 | 512, 320, 320 |
-//! | nested calls of the component's own function | 832 | 832 |
-//! | nested calls on a value (a host function) | 896 | 896 |
-//! | nested calls on a struct | 1024 | 1024 |
-//! | nested struct literals | 832 | 704 |
-//! | `!` repeated | 704 | 640 |
+//! | a sum, a condition, parentheses | 512, 320, 320 | 512, 320, 320 |
+//! | nested calls of the component's own function | 768 | 768 |
+//! | nested calls on a value (a host function) | 832 | 832 |
+//! | nested calls on a struct | 960 | 960 |
+//! | nested struct literals | 640 | 640 |
+//! | `!` repeated | 704 | 704 |
 //! | `else if` chain, nested `if`, nested `while` | 832 | 384, 640, 640 |
 //! | nested `if let` | 832 | 832 |
 //! | nested `if` values | 576 | 576 |
-//! | nested `match` (arms that are values, arms that are blocks) | 1024, 896 | 768, 640 |
+//! | nested `match` (arms that are values, arms that are blocks) | 832, 768 | 832, 704 |
 //!
-//! So a level costs the checker between 1.3 and 4 KiB, and the typed body's derived
-//! `Clone` about 3.5 KiB a level of `match`. The two shapes at 1024 have little room:
-//! what tips them over is a larger frame in `member`, `holder_call`, `args_with` or
-//! `arg`, or a larger `ExprKind`.
+//! So a level costs the checker between 1.3 and 3.8 KiB. The typed body's `clone` is
+//! written out for the same reason (`thir.rs`): derived, it cost 1.9 KiB a level by
+//! itself. The shape with the least room is calls on a struct (`member`,
+//! `holder_call`, `args_with`, `arg` and `expr` a level): 64 KiB to spare.
 
 use std::collections::BTreeMap;
 use std::hash::{DefaultHasher, Hash, Hasher};

@@ -91,7 +91,7 @@ pub struct Expr {
     pub range: TextRange,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Debug, PartialEq, Eq, Hash)]
 pub enum ExprKind {
     Int(i64),
     /// A float or a quantity in its canonical unit, as its bits.
@@ -258,6 +258,217 @@ pub enum ExprKind {
     },
     /// Already reported.
     Error,
+}
+
+// Written out, not derived: a derived `clone` is one function holding the temporaries
+// of every variant (about 1.9 KiB a level in a debug build), and a typed body is
+// cloned as deep as code nests (call K; `tests/review_depth.rs`). Here the variants
+// with several owned fields are cloned in functions of their own, so a level costs
+// the one variant it is.
+impl Clone for ExprKind {
+    fn clone(&self) -> Self {
+        use ExprKind as K;
+        match self {
+            K::Int(n) => K::Int(*n),
+            K::Float(b) => K::Float(*b),
+            K::Bool(b) => K::Bool(*b),
+            K::Str(s) => K::Str(s.clone()),
+            K::Asset(s) => K::Asset(s.clone()),
+            K::EnumCase(e, c) => K::EnumCase(*e, *c),
+            K::Local(id) => K::Local(*id),
+            K::Var(i) => K::Var(*i),
+            K::Setting(i) => K::Setting(*i),
+            K::SelfEntity => K::SelfEntity,
+            K::Need(c) => K::Need(*c),
+            K::NeedVar { component, var } => K::NeedVar {
+                component: *component,
+                var: *var,
+            },
+            K::BodyOf(x) => K::BodyOf(x.clone()),
+            K::Binary(op, a, b) => K::Binary(*op, a.clone(), b.clone()),
+            K::Unary(op, x) => K::Unary(*op, x.clone()),
+            K::None => K::None,
+            K::EnumName(x) => K::EnumName(x.clone()),
+            K::Interp(parts) => K::Interp(parts.clone()),
+            K::Wait(w) => K::Wait(w.clone()),
+            K::Try(x) => K::Try(x.clone()),
+            K::OldField(name) => K::OldField(name.clone()),
+            K::ToInt(mode, x) => K::ToInt(*mode, x.clone()),
+            K::Some(x) => K::Some(x.clone()),
+            K::StructLit(fields) => K::StructLit(fields.clone()),
+            K::VecOp(op, x) => K::VecOp(*op, x.clone()),
+            K::Error => K::Error,
+            K::HostCall { .. }
+            | K::Call { .. }
+            | K::Start { .. }
+            | K::RemoteCall { .. }
+            | K::AmountVar { .. }
+            | K::AmountHeld { .. } => clone_call(self),
+            K::OptChain { .. }
+            | K::Mint { .. }
+            | K::OrElse { .. }
+            | K::OrExit { .. }
+            | K::OptOr { .. }
+            | K::OptExit { .. }
+            | K::Field { .. }
+            | K::CaseValue { .. }
+            | K::ToTrait { .. } => clone_pair(self),
+            K::Match { .. } | K::If { .. } => clone_branches(self),
+        }
+    }
+}
+
+/// [`ExprKind::clone`] for the calls.
+fn clone_call(k: &ExprKind) -> ExprKind {
+    use ExprKind as K;
+    match k {
+        K::HostCall {
+            binding,
+            receiver,
+            args,
+            missing,
+        } => K::HostCall {
+            binding: *binding,
+            receiver: receiver.clone(),
+            args: args.clone(),
+            missing: missing.clone(),
+        },
+        K::Call {
+            component,
+            func,
+            qualified,
+            args,
+            fails,
+            waits,
+        } => K::Call {
+            component: *component,
+            func: *func,
+            qualified: qualified.clone(),
+            args: args.clone(),
+            fails: *fails,
+            waits: waits.clone(),
+        },
+        K::Start {
+            component,
+            func,
+            qualified,
+            args,
+            params,
+        } => K::Start {
+            component: *component,
+            func: *func,
+            qualified: qualified.clone(),
+            args: args.clone(),
+            params: params.clone(),
+        },
+        K::RemoteCall {
+            entity,
+            component,
+            func,
+            qualified,
+            args,
+            fails,
+        } => K::RemoteCall {
+            entity: entity.clone(),
+            component: *component,
+            func: *func,
+            qualified: qualified.clone(),
+            args: args.clone(),
+            fails: *fails,
+        },
+        K::AmountVar {
+            op,
+            var,
+            name,
+            args,
+        } => K::AmountVar {
+            op: *op,
+            var: *var,
+            name: name.clone(),
+            args: args.clone(),
+        },
+        K::AmountHeld { op, target, args } => K::AmountHeld {
+            op: *op,
+            target: target.clone(),
+            args: args.clone(),
+        },
+        _ => unreachable!("not a call"),
+    }
+}
+
+/// [`ExprKind::clone`] for the kinds made of two or three parts.
+fn clone_pair(k: &ExprKind) -> ExprKind {
+    use ExprKind as K;
+    match k {
+        K::OptChain { value, local, then } => K::OptChain {
+            value: value.clone(),
+            local: *local,
+            then: then.clone(),
+        },
+        K::Mint {
+            amount,
+            count,
+            reason,
+        } => K::Mint {
+            amount: *amount,
+            count: count.clone(),
+            reason: reason.clone(),
+        },
+        K::OrElse { value, default } => K::OrElse {
+            value: value.clone(),
+            default: default.clone(),
+        },
+        K::OrExit { value, exit } => K::OrExit {
+            value: value.clone(),
+            exit: exit.clone(),
+        },
+        K::OptOr { value, default } => K::OptOr {
+            value: value.clone(),
+            default: default.clone(),
+        },
+        K::OptExit { value, exit } => K::OptExit {
+            value: value.clone(),
+            exit: exit.clone(),
+        },
+        K::Field { base, index } => K::Field {
+            base: base.clone(),
+            index: *index,
+        },
+        K::CaseValue { case, args } => K::CaseValue {
+            case: *case,
+            args: args.clone(),
+        },
+        K::ToTrait { value, name } => K::ToTrait {
+            value: value.clone(),
+            name: name.clone(),
+        },
+        _ => unreachable!("not one of these"),
+    }
+}
+
+/// [`ExprKind::clone`] for `match` and `if`.
+fn clone_branches(k: &ExprKind) -> ExprKind {
+    use ExprKind as K;
+    match k {
+        K::Match { scrutinee, arms } => K::Match {
+            scrutinee: scrutinee.clone(),
+            arms: arms.clone(),
+        },
+        K::If {
+            cond,
+            then,
+            then_value,
+            otherwise,
+            else_value,
+        } => K::If {
+            cond: cond.clone(),
+            then: then.clone(),
+            then_value: then_value.clone(),
+            otherwise: otherwise.clone(),
+            else_value: else_value.clone(),
+        },
+        _ => unreachable!("not a `match` or an `if`"),
+    }
 }
 
 /// What is computed from a place (`Vec3`).
