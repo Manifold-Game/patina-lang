@@ -9,3 +9,6 @@ publish.workspace = true
 patina-host = { path = "../patina-host" }
 patina-sema = { path = "../patina-sema" }
 patina-syntax = { path = "../patina-syntax" }
+
+[dev-dependencies]
+patina-interp = { path = "../patina-interp" }

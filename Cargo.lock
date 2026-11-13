@@ -125,10 +125,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "patina-interp"
+version = "0.0.0"
+dependencies = [
+ "patina-host",
+ "patina-ir",
+ "patina-sema",
+ "patina-syntax",
+]
+
+[[package]]
 name = "patina-ir"
 version = "0.0.0"
 dependencies = [
  "patina-host",
+ "patina-interp",
  "patina-sema",
  "patina-syntax",
 ]

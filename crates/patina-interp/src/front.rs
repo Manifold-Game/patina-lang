@@ -1,0 +1,317 @@
+//! Source text to lowered functions, with no backend and no engine: the real parser,
+//! item pass, checker, wait-placement rule and lowering, in the order the database
+//! runs them (`patina-db`'s `Db::build`), against the Manifold prelude's text.
+//!
+//! What it leaves out is what only a backend knows: the predicted pass (which reads
+//! the host's description of each binding), persist versions and `upgrade` bodies.
+
+use patina_ir::frame::{self, FrameLayout};
+use patina_ir::lower::{Lowered, lower_body};
+use patina_ir::{Module, runtime};
+use patina_sema::thir::{BodyKind, Expr, ExprKind, Local, LocalId, Stmt};
+use patina_sema::{
+    Assets, BodySyntax, CheckCx, ComponentSig, Diagnostic, HostPrelude, ItemCx, Ty, TypedBody,
+    check_body, file_items,
+};
+use patina_syntax::{LineIndex, TextRange, ast, parse_file};
+
+/// The Manifold host's prelude, as the backend reads it.
+pub const PRELUDE: &str = include_str!("../../patina-manifold/prelude/manifold.pta");
+
+/// The assets a test's script may name: one `kind key` a line.
+pub const ASSETS: &str = "action test:act\nitem test:key\nsound test:thud\ntag test:tag/marked\n";
+
+/// A body as it was checked and lowered.
+pub struct Body {
+    pub qualified: String,
+    /// The component's (or holder's) index.
+    pub component: usize,
+    pub typed: TypedBody,
+    pub lowered: Lowered,
+    /// It waits: it takes a mode last and gives a status first.
+    pub resumable: bool,
+}
+
+/// A mod, checked and lowered.
+pub struct Compiled {
+    /// Every lowered body, with the runtime's own functions that need no host
+    /// (`str_eq`, `int_to_str`). `patina.rt.alloc` is left to the host, so a test's
+    /// host owns the heap.
+    pub module: Module,
+    pub components: Vec<ComponentSig>,
+    pub layouts: Vec<FrameLayout>,
+    pub bodies: Vec<Body>,
+    pub prelude: HostPrelude,
+    pub src: String,
+}
+
+impl Compiled {
+    pub fn body(&self, qualified: &str) -> &Body {
+        self.bodies
+            .iter()
+            .find(|b| b.qualified == qualified)
+            .unwrap_or_else(|| {
+                panic!(
+                    "no body `{qualified}`; there are {:?}",
+                    self.bodies.iter().map(|b| &b.qualified).collect::<Vec<_>>()
+                )
+            })
+    }
+
+    /// The PIR of one body, printed.
+    pub fn pir(&self, qualified: &str) -> String {
+        patina_ir::print::function(&self.body(qualified).lowered.function)
+    }
+
+    pub fn component(&self, name: &str) -> usize {
+        self.components
+            .iter()
+            .position(|c| c.name == name && c.is_component())
+            .unwrap_or_else(|| panic!("no component `{name}`"))
+    }
+}
+
+/// What the checker and the wait-placement rule said, and the bodies when nothing
+/// was an error.
+pub struct Checked {
+    pub diagnostics: Vec<Diagnostic>,
+    pub compiled: Option<Compiled>,
+}
+
+/// Check and lower one script. Panics with the diagnostics if any is an error.
+pub fn compile(src: &str) -> Compiled {
+    let c = check(src);
+    match c.compiled {
+        Some(m) => m,
+        None => panic!("the script has errors:\n{}", render(src, &c.diagnostics)),
+    }
+}
+
+/// The diagnostics of one script (errors and warnings), in source order.
+pub fn diagnostics(src: &str) -> Vec<Diagnostic> {
+    check(src).diagnostics
+}
+
+/// Each diagnostic as `line:col code message`.
+pub fn render(src: &str, diags: &[Diagnostic]) -> String {
+    let index = LineIndex::new(src);
+    diags
+        .iter()
+        .map(|d| {
+            let at = index.line_col(d.range.start);
+            format!("{}:{} {} {}\n", at.line, at.col, d.code, d.message)
+        })
+        .collect()
+}
+
+/// The body of a handler whose code waits: it starts the function its code became
+/// (`patina-db`'s `starter`).
+fn starter(ci: usize, comp: &ComponentSig, hi: usize, fi: usize, hs: ast::Handler<'_>) -> TypedBody {
+    let h = &comp.handlers[hi];
+    let f = &comp.fns[fi];
+    let range = hs.body().map_or(hs.range(), |b| b.range());
+    let start = hs.keyword().map_or(hs.range().start, |k| k.range.start);
+    let locals: Vec<Local> = h
+        .params
+        .iter()
+        .map(|p| Local {
+            name: p.name.clone(),
+            ty: p.ty,
+            mutable: false,
+            range: p.name_range,
+        })
+        .collect();
+    let params: Vec<LocalId> = (0..locals.len() as u32).map(LocalId).collect();
+    let args = params
+        .iter()
+        .zip(&h.params)
+        .map(|(id, p)| Expr {
+            kind: ExprKind::Local(*id),
+            ty: p.ty,
+            range: p.name_range,
+        })
+        .collect();
+    TypedBody {
+        qualified: h.qualified.clone(),
+        component: comp.name.clone(),
+        component_index: ci as u16,
+        kind: BodyKind::Handler,
+        event: h.event.clone(),
+        locals,
+        params,
+        ret: Ty::Unit,
+        fails: None,
+        stmts: vec![Stmt::Expr(Expr {
+            kind: ExprKind::Start {
+                component: ci as u16,
+                func: fi,
+                qualified: f.qualified.clone(),
+                args,
+                params: h.params.iter().map(|p| p.ty).collect(),
+            },
+            ty: Ty::Task,
+            range,
+        })],
+        range,
+        header: TextRange::new(start, range.start.max(start)),
+    }
+}
+
+/// Check one script and, when it has no error, lower every body.
+pub fn check(src: &str) -> Checked {
+    check_with(src, &Assets::parse(ASSETS))
+}
+
+pub fn check_with(src: &str, assets: &Assets) -> Checked {
+    const FILE: &str = "scripts/t.pta";
+    let (mut prelude, prelude_diags) = patina_sema::prelude::read(PRELUDE);
+    assert!(
+        prelude_diags.iter().all(|d| !d.is_error()),
+        "the prelude: {prelude_diags:?}"
+    );
+    let parse = parse_file(src);
+    let mut diagnostics: Vec<Diagnostic> = parse
+        .errors
+        .iter()
+        .map(|e| Diagnostic::error("P0101", e.range, e.message.clone()))
+        .collect();
+    let amounts = patina_sema::items::amounts_of(&parse.tree);
+    for (_, d) in patina_sema::prelude::declare_types(&mut prelude, &[(FILE, &parse.tree)]) {
+        diagnostics.push(d);
+    }
+    let items = file_items(
+        FILE,
+        &parse.tree,
+        &ItemCx {
+            prelude: &prelude,
+            assets,
+            src,
+            amounts: &amounts,
+        },
+    );
+    diagnostics.extend(items.diagnostics.iter().cloned());
+    let amount_ranges: Vec<(String, TextRange, String)> = items
+        .amounts
+        .iter()
+        .map(|a| (a.name.clone(), a.name_range, FILE.to_string()))
+        .collect();
+    let mut components: Vec<ComponentSig> = items.components.clone();
+    for (_, d) in patina_sema::items::check_mod(&prelude, &components, &amount_ranges) {
+        diagnostics.push(d);
+    }
+    patina_sema::items::mark_waits(&mut components);
+
+    let mut bodies: Vec<(usize, TypedBody, bool)> = Vec::new();
+    let sf = ast::SourceFile::cast(&parse.tree).expect("a source file");
+    for (ci, comp) in components.iter().enumerate() {
+        let named = |n: Option<&patina_syntax::SyntaxToken>| n.is_some_and(|n| n.text == comp.name);
+        let members: Vec<_> = match comp.holder {
+            patina_sema::Holder::Component => match sf.components().find(|c| named(c.name())) {
+                Some(c) => c.members().collect(),
+                None => continue,
+            },
+            patina_sema::Holder::Struct(_) => match sf.structs().find(|s| named(s.name())) {
+                Some(s) => s.members().collect(),
+                None => continue,
+            },
+            patina_sema::Holder::Extend(_) => sf
+                .extends()
+                .filter(|e| named(e.path().last().copied()))
+                .flat_map(|e| e.members())
+                .collect(),
+        };
+        let mut todo: Vec<(BodySyntax<'_>, bool)> = Vec::new();
+        for (hi, h) in comp.handlers.iter().enumerate() {
+            let Some(ast::Member::Handler(hs)) = members.get(h.member_index).copied() else {
+                continue;
+            };
+            let waits = comp
+                .fns
+                .iter()
+                .position(|f| f.of_handler == Some(hi) && f.waits);
+            match waits {
+                Some(fi) => {
+                    todo.push((BodySyntax::HandlerFn(fi, hs), true));
+                    bodies.push((ci, starter(ci, comp, hi, fi, hs), false));
+                }
+                None => todo.push((BodySyntax::Handler(hi, hs), false)),
+            }
+        }
+        for (fi, f) in comp.fns.iter().enumerate() {
+            if let Some(ast::Member::Fn(fs)) = members.get(f.member_index).copied() {
+                todo.push((BodySyntax::Fn(fi, fs), f.waits));
+            }
+        }
+        for (syntax, resumable) in todo {
+            let checked = check_body(
+                CheckCx {
+                    components: &components,
+                    prelude: &prelude,
+                    assets,
+                    amounts: &amounts,
+                },
+                ci,
+                syntax,
+            );
+            diagnostics.extend(checked.diagnostics);
+            // A wait stands on a line of its own [M2].
+            if let Some(r) = patina_ir::suspend::misplaced_site(&checked.body.stmts) {
+                diagnostics.push(Diagnostic::error(
+                    "P0811",
+                    r,
+                    "this waits in the middle of an expression",
+                ));
+            }
+            bodies.push((ci, checked.body, resumable));
+        }
+    }
+    diagnostics.sort_by_key(|d| d.range.start);
+    if diagnostics.iter().any(Diagnostic::is_error) {
+        return Checked {
+            diagnostics,
+            compiled: None,
+        };
+    }
+
+    let index = LineIndex::new(src);
+    let names = names(&components, &prelude, &amounts);
+    let layouts: Vec<FrameLayout> = components.iter().map(frame::layout).collect();
+    let mut module = Module::new();
+    module
+        .functions
+        .extend(runtime::functions().into_iter().filter(|f| {
+            f.name == runtime::STR_EQ || f.name == runtime::INT_TO_STR
+        }));
+    let mut out = Vec::new();
+    for (ci, typed, resumable) in bodies {
+        let lowered = lower_body(&typed, &layouts[ci], &index, 0, resumable, &names);
+        module.add_lowered(&lowered);
+        out.push(Body {
+            qualified: typed.qualified.clone(),
+            component: ci,
+            typed,
+            lowered,
+            resumable,
+        });
+    }
+    Checked {
+        diagnostics,
+        compiled: Some(Compiled {
+            module,
+            components,
+            layouts,
+            bodies: out,
+            prelude,
+            src: src.to_string(),
+        }),
+    }
+}
+
+/// What lowering is told of the mod's names (`Db::build` makes the same).
+fn names(
+    _components: &[ComponentSig],
+    prelude: &HostPrelude,
+    _amounts: &[String],
+) -> Vec<Vec<String>> {
+    prelude.enums.iter().map(|e| e.cases.clone()).collect()
+}

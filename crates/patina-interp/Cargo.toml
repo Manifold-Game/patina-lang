@@ -1,0 +1,12 @@
+[package]
+name = "patina-interp"
+description = "A PIR interpreter with wasm's semantics and a stub task runtime: tests run what the compiler generated, with no engine. A dev-dependency only."
+edition.workspace = true
+version.workspace = true
+publish.workspace = true
+
+[dependencies]
+patina-host = { path = "../patina-host" }
+patina-ir = { path = "../patina-ir" }
+patina-sema = { path = "../patina-sema" }
+patina-syntax = { path = "../patina-syntax" }

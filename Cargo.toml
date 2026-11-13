@@ -5,6 +5,7 @@ members = [
     "crates/patina-host",
     "crates/patina-sema",
     "crates/patina-ir",
+    "crates/patina-interp",
     "crates/patina-wasm",
     "crates/patina-manifold",
     "crates/patina-db",

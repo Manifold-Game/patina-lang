@@ -1,0 +1,696 @@
+//! A world for lowered Patina code with no backend: one entity carrying every
+//! component of the mod, the task runtime a function that waits calls
+//! (`patina.task.*`), and a task system that resumes paused calls the way
+//! `patina-manifold`'s does (`tasks.rs`): a task's frames are handed over outermost
+//! first, the function is called in mode 1 with zeroed arguments, the frames it pushes
+//! (innermost first) become the task's new stack, and status 1 means it paused again.
+//!
+//! Everything code asks of the outside is written to [`Stub::log`] in order, so a
+//! test can assert what ran and when.
+
+use std::collections::HashMap;
+
+use patina_host::BindingId;
+use patina_ir::frame::{SLOT, Stored, stored};
+use patina_ir::lower::{self, flat, none_of, task_rt};
+use patina_ir::suspend;
+use patina_ir::{Callee, Inst, MemTy, Operand, ValTy};
+use patina_sema::{Const, Ty};
+
+use crate::front::Compiled;
+use crate::{Host, Machine, Memory, Reply, Trap, Val};
+
+/// One frame of a paused call.
+#[derive(Clone, Debug, PartialEq)]
+pub struct FrameRec {
+    pub function: u32,
+    pub site: u32,
+    pub layout: u64,
+    pub bytes: Vec<u8>,
+}
+
+/// Something code asked of the outside.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Event {
+    /// `host:Player.tell`, `emit:Door.opened`, `patina.predicted.server_end`,
+    /// `patina.has.Counter`, `patina.remote.Counter.bump`, `run_begin`, `run_end`.
+    pub name: String,
+    pub args: Vec<Val>,
+}
+
+/// A started task.
+#[derive(Clone, Debug)]
+pub struct Task {
+    pub id: i64,
+    /// Outermost first.
+    pub stack: Vec<FrameRec>,
+    /// The tick it is due, or -1.
+    pub wake_at: i64,
+    pub every: bool,
+    pub cancelled: bool,
+    /// It has not run since it was started.
+    pub fresh: bool,
+}
+
+/// A host function a test scripts: the binding's name (`Player.tell`), its
+/// arguments and the memory; `None` leaves the default (zeros).
+pub type HostHook = Box<dyn FnMut(&str, &[Val], &mut Memory) -> Option<Vec<Val>>>;
+
+/// The host of a [`World`].
+pub struct Stub {
+    pub log: Vec<Event>,
+    /// The world's tick and its rate.
+    pub now: i64,
+    pub rate: i64,
+    /// The next free byte of the heap (a bump allocator; nothing is freed).
+    pub heap: u32,
+    /// The frame table and each component's frame (address, size).
+    pub ctx: u32,
+    pub frames: Vec<(u32, u32)>,
+    saved: Vec<Vec<Vec<u8>>>,
+    // The task being resumed.
+    frames_in: Vec<FrameRec>,
+    cursor: usize,
+    frames_out: Vec<FrameRec>,
+    pub cancelling: bool,
+    wake: (i64, i32),
+    /// Tasks `start` made that the world has not taken yet.
+    pub spawned: Vec<Task>,
+    next_task: i64,
+    /// Whether this machine is the server (`server { }` runs).
+    pub server: bool,
+    /// Whether the entity with this handle carries the component.
+    pub has: Box<dyn FnMut(&str, i64) -> bool>,
+    pub hook: Option<HostHook>,
+    bindings: HashMap<BindingId, String>,
+}
+
+fn alloc(heap: &mut u32, mem: &mut Memory, size: u32, align: u32) -> u32 {
+    let a = align.max(1);
+    let p = (*heap + a - 1) & !(a - 1);
+    *heap = p + size;
+    mem.ensure(*heap + 8);
+    p
+}
+
+impl Stub {
+    fn event(&mut self, name: impl Into<String>, args: &[Val]) {
+        self.log.push(Event {
+            name: name.into(),
+            args: args.to_vec(),
+        });
+    }
+
+    fn snapshot(&self, mem: &Memory) -> Result<Vec<Vec<u8>>, Trap> {
+        self.frames
+            .iter()
+            .map(|(at, size)| mem.read(*at, *size).map(<[u8]>::to_vec))
+            .collect()
+    }
+}
+
+fn zeros(results: &[ValTy]) -> Vec<Val> {
+    results.iter().map(|t| Val::zero(*t)).collect()
+}
+
+impl Host for Stub {
+    fn call(
+        &mut self,
+        mem: &mut Memory,
+        callee: &Callee,
+        args: &[Val],
+        _results: &[ValTy],
+    ) -> Result<Reply, Trap> {
+        let Callee::Func(name) = callee else {
+            return Err(Trap::Host(format!("no stub for {callee:?}")));
+        };
+        let vals = |v: Vec<Val>| Ok(Reply::Values(v));
+        match name.as_str() {
+            patina_ir::runtime::ALLOC => {
+                let p = alloc(
+                    &mut self.heap,
+                    mem,
+                    args[0].i32() as u32,
+                    args[1].i32() as u32,
+                );
+                vals(vec![Val::I32(p as i32)])
+            }
+            "patina.pc.varint_write" => {
+                let mut p = args[0].i32() as u32;
+                let mut v = args[1].i64() as u64;
+                loop {
+                    let byte = (v & 0x7f) as u8;
+                    v >>= 7;
+                    mem.write(p, &[if v == 0 { byte } else { byte | 0x80 }])?;
+                    p += 1;
+                    if v == 0 {
+                        break;
+                    }
+                }
+                vals(vec![Val::I32(p as i32)])
+            }
+            "patina.pc.varint_read" => {
+                let mut p = args[0].i32() as u32;
+                let (mut v, mut shift) = (0u64, 0u32);
+                loop {
+                    let byte = mem.read(p, 1)?[0];
+                    p += 1;
+                    v |= u64::from(byte & 0x7f) << shift;
+                    shift += 7;
+                    if byte & 0x80 == 0 || shift >= 64 {
+                        break;
+                    }
+                }
+                vals(vec![Val::I64(v as i64), Val::I32(p as i32)])
+            }
+            task_rt::NEXT_FRAME => {
+                let Some(f) = self.frames_in.get(self.cursor).cloned() else {
+                    return vals(vec![Val::I32(0), Val::I32(0)]);
+                };
+                self.cursor += 1;
+                let p = alloc(&mut self.heap, mem, f.bytes.len() as u32 + 8, 8);
+                mem.write(p, &f.bytes)?;
+                vals(vec![Val::I32(f.site as i32), Val::I32(p as i32)])
+            }
+            task_rt::PUSH_FRAME => {
+                let bytes = mem
+                    .read(args[3].i32() as u32, args[4].i32() as u32)?
+                    .to_vec();
+                self.frames_out.push(FrameRec {
+                    function: args[0].i32() as u32,
+                    site: args[1].i32() as u32,
+                    layout: args[2].i64() as u64,
+                    bytes,
+                });
+                vals(vec![])
+            }
+            task_rt::CANCELLING => vals(vec![Val::I32(i32::from(self.cancelling))]),
+            task_rt::SET_CANCELLING => {
+                self.cancelling = args[0].i32() != 0;
+                vals(vec![])
+            }
+            task_rt::NOW => vals(vec![Val::I64(self.now)]),
+            task_rt::TICKS => {
+                // Rounded at the world's rate, at least 0 (`tasks.rs`).
+                let t = (args[0].f64() * self.rate as f64 + 0.5) as i64;
+                vals(vec![Val::I64(t.max(0))])
+            }
+            task_rt::WAKE_GET => vals(vec![Val::I64(self.wake.0), Val::I32(self.wake.1)]),
+            task_rt::WAKE_SET => {
+                self.wake = (args[0].i64(), args[1].i32());
+                vals(vec![])
+            }
+            task_rt::KEEP_INNER => {
+                for i in (self.cursor..self.frames_in.len()).rev() {
+                    let f = self.frames_in[i].clone();
+                    self.frames_out.push(f);
+                }
+                vals(vec![])
+            }
+            lower::SPAWN => {
+                let bytes = mem
+                    .read(args[5].i32() as u32, args[6].i32() as u32)?
+                    .to_vec();
+                self.next_task += 1;
+                let id = self.next_task;
+                self.spawned.push(Task {
+                    id,
+                    stack: vec![FrameRec {
+                        function: args[2].i32() as u32,
+                        site: args[3].i32() as u32,
+                        layout: args[4].i64() as u64,
+                        bytes,
+                    }],
+                    wake_at: -1,
+                    every: false,
+                    cancelled: false,
+                    fresh: true,
+                });
+                self.event(name.clone(), &args[..5]);
+                vals(vec![Val::I64(id)])
+            }
+            patina_ir::SAVE_FRAMES => {
+                let snap = self.snapshot(mem)?;
+                self.saved.push(snap);
+                vals(vec![Val::I32(self.saved.len() as i32 - 1)])
+            }
+            patina_ir::RESTORE_FRAMES => {
+                let snap = self.saved[args[1].i32() as usize].clone();
+                for ((at, _), bytes) in self.frames.clone().into_iter().zip(snap) {
+                    mem.write(at, &bytes)?;
+                }
+                vals(vec![])
+            }
+            lower::SERVER_BEGIN => {
+                self.event(name.clone(), args);
+                vals(vec![Val::I32(i32::from(self.server))])
+            }
+            lower::SERVER_END | lower::UPGRADE_MARK => {
+                self.event(name.clone(), args);
+                vals(vec![])
+            }
+            n if n.starts_with("patina.has.") => {
+                self.event(n, args);
+                let yes = (self.has)(&n["patina.has.".len()..], args[0].i64());
+                vals(vec![Val::I32(i32::from(yes))])
+            }
+            n if n.starts_with("patina.remote.") => {
+                // One entity carries everything here: the call runs on it.
+                self.event(n, args);
+                let mut a = vec![Val::I32(self.ctx as i32)];
+                a.extend_from_slice(args);
+                Ok(Reply::Call(n["patina.remote.".len()..].to_string(), a))
+            }
+            other => Err(Trap::Host(format!("no stub for `{other}`"))),
+        }
+    }
+
+    fn inst(
+        &mut self,
+        mem: &mut Memory,
+        inst: &Inst,
+        args: &[Val],
+        results: &[ValTy],
+    ) -> Result<Vec<Val>, Trap> {
+        match inst {
+            Inst::HostCall { binding, .. } => {
+                let name = self
+                    .bindings
+                    .get(binding)
+                    .cloned()
+                    .unwrap_or_else(|| format!("{binding:?}"));
+                self.event(format!("host:{name}"), args);
+                let scripted = self.hook.as_mut().and_then(|h| h(&name, args, mem));
+                Ok(scripted.unwrap_or_else(|| zeros(results)))
+            }
+            Inst::Emit {
+                component, event, ..
+            } => {
+                self.event(format!("emit:{component}.{event}"), args);
+                Ok(vec![])
+            }
+            Inst::RunBegin => {
+                self.event("run_begin", args);
+                Ok(vec![])
+            }
+            Inst::RunEnd { .. } => {
+                self.event("run_end", args);
+                Ok(vec![])
+            }
+            other => Err(Trap::Host(format!("no stub for {other:?}"))),
+        }
+    }
+}
+
+/// The entity every run in a [`World`] is about.
+pub const HANDLE: i64 = 77;
+pub const ENTITY_ID: i64 = 4242;
+
+/// A player, as a handler's `Player` parameter is passed: its peer, its durable id
+/// (high, low), and its body's handle and durable id.
+pub const PLAYER: [Val; 5] = [
+    Val::I64(9),
+    Val::I64(0),
+    Val::I64(31),
+    Val::I64(88),
+    Val::I64(5151),
+];
+
+/// How a resumed task's call ended.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Resumed {
+    /// It returned (status 0) and the task is gone.
+    Finished,
+    /// It paused again.
+    Paused,
+    /// It was cancelled and unwound (status 2); the task is gone.
+    Cancelled,
+}
+
+pub struct World<'m> {
+    pub m: Machine<'m, Stub>,
+    pub mod_: &'m Compiled,
+    pub tasks: Vec<Task>,
+}
+
+impl<'m> World<'m> {
+    /// A world with one entity carrying every component, each var and setting at
+    /// its starting value. Ticks are 20 a second.
+    pub fn new(c: &'m Compiled) -> World<'m> {
+        let mut bindings = HashMap::new();
+        for m in c.prelude.all_members() {
+            let receiver = c.prelude_type_name(m.receiver);
+            bindings.insert(m.id, format!("{receiver}.{}", m.name));
+        }
+        let stub = Stub {
+            log: Vec::new(),
+            now: 0,
+            rate: 20,
+            heap: 0,
+            ctx: 0,
+            frames: Vec::new(),
+            saved: Vec::new(),
+            frames_in: Vec::new(),
+            cursor: 0,
+            frames_out: Vec::new(),
+            cancelling: false,
+            wake: (-1, 0),
+            spawned: Vec::new(),
+            next_task: 0,
+            server: true,
+            has: Box::new(|_, _| true),
+            hook: None,
+            bindings,
+        };
+        let mut m = Machine::new(&c.module, stub);
+        m.host.heap = m.heap_base();
+        let ctx = alloc(
+            &mut m.host.heap,
+            &mut m.mem,
+            (c.components.len() as u32 * 4).max(4),
+            8,
+        );
+        m.host.ctx = ctx;
+        let mut w = World {
+            m,
+            mod_: c,
+            tasks: Vec::new(),
+        };
+        for (ci, comp) in c.components.iter().enumerate() {
+            let layout = &c.layouts[ci];
+            let size = layout.size.max(8);
+            let at = alloc(&mut w.m.host.heap, &mut w.m.mem, size, 8);
+            w.m.host.frames.push((at, size));
+            w.m.mem
+                .store(MemTy::I32, ctx + lower::ctx_offset(ci as u16), Val::I32(at as i32))
+                .expect("the frame table");
+            let inits = comp
+                .vars
+                .iter()
+                .map(|v| (v.ty, &v.init))
+                .chain(comp.settings.iter().map(|s| (s.ty, &s.init)));
+            for (slot, (ty, init)) in layout.slots.iter().zip(inits) {
+                let vals = w.const_vals(ty, init);
+                w.store_slot(at + slot.offset, ty, &vals);
+            }
+        }
+        w
+    }
+
+    fn const_vals(&mut self, ty: Ty, c: &Const) -> Vec<Val> {
+        let op = |o: &Operand| match o {
+            Operand::I32(n) => Val::I32(*n),
+            Operand::I64(n) => Val::I64(*n),
+            Operand::F64(b) => Val::F64(f64::from_bits(*b)),
+            other => panic!("a constant operand {other:?}"),
+        };
+        let inner = ty.inner().unwrap_or(ty);
+        let mut vals = match c {
+            Const::None => return none_of(ty).iter().map(op).collect(),
+            Const::Int(n) => vec![Val::I64(*n)],
+            Const::Bool(b) => vec![Val::I32(i32::from(*b))],
+            Const::Float(b) => vec![Val::F64(f64::from_bits(*b))],
+            Const::Enum(_, case) => vec![Val::I32(i32::from(*case))],
+            Const::Case(case) => {
+                let mut v: Vec<Val> = flat(inner).into_iter().map(Val::zero).collect();
+                v[0] = Val::I32(i32::from(*case));
+                v
+            }
+            Const::Str(s) | Const::Asset(s) | Const::Part(s) => {
+                let p = alloc(&mut self.m.host.heap, &mut self.m.mem, s.len() as u32 + 1, 1);
+                self.m.mem.write(p, s.as_bytes()).expect("a string");
+                vec![Val::I32(p as i32), Val::I32(s.len() as i32)]
+            }
+        };
+        // A `T?` with no value it never takes says it is there first.
+        if ty.inner().is_some() && !inner.has_niche() {
+            vals.insert(0, Val::I32(1));
+        }
+        // Fewer values than the type is wide (a struct's zero start): pad.
+        let want = flat(ty);
+        while vals.len() < want.len() {
+            vals.push(Val::zero(want[vals.len()]));
+        }
+        vals
+    }
+
+    fn store_slot(&mut self, at: u32, ty: Ty, vals: &[Val]) {
+        let mem = &mut self.m.mem;
+        let mt = |v: &Val| match v {
+            Val::I32(_) => MemTy::I32,
+            Val::I64(_) => MemTy::I64,
+            _ => MemTy::F64,
+        };
+        match stored(ty) {
+            Stored::Bytes => {
+                for (k, v) in vals.iter().enumerate() {
+                    mem.store(MemTy::I32, at + 4 * k as u32, *v).expect("a slot");
+                }
+            }
+            Stored::Cells(_) => {
+                for (k, v) in vals.iter().enumerate() {
+                    mem.store(mt(v), at + SLOT * k as u32, *v).expect("a cell");
+                }
+            }
+            _ => {
+                if let Some(v) = vals.first() {
+                    mem.store(mt(v), at, *v).expect("a slot");
+                }
+            }
+        }
+    }
+
+    fn slot(&self, component: &str, name: &str) -> (u32, Ty) {
+        let ci = self.mod_.component(component);
+        let comp = &self.mod_.components[ci];
+        let layout = &self.mod_.layouts[ci];
+        let i = comp
+            .vars
+            .iter()
+            .position(|v| v.name == name)
+            .or_else(|| {
+                comp.settings
+                    .iter()
+                    .position(|s| s.name == name)
+                    .map(|j| layout.vars + j)
+            })
+            .unwrap_or_else(|| panic!("`{component}` has no `{name}`"));
+        let s = layout.slots[i];
+        (self.m.host.frames[ci].0 + s.offset, s.ty)
+    }
+
+    /// A var's or setting's flat values.
+    pub fn var(&self, component: &str, name: &str) -> Vec<Val> {
+        let (at, ty) = self.slot(component, name);
+        let mem = &self.m.mem;
+        let cell = |t: ValTy, at: u32| {
+            let mt = match t {
+                ValTy::I32 => MemTy::I32,
+                ValTy::I64 => MemTy::I64,
+                _ => MemTy::F64,
+            };
+            mem.load(mt, at).expect("a slot")
+        };
+        let tys = flat(ty);
+        match stored(ty) {
+            Stored::Bytes => (0..2).map(|k| cell(ValTy::I32, at + 4 * k)).collect(),
+            Stored::Cells(_) => tys
+                .iter()
+                .enumerate()
+                .map(|(k, t)| cell(*t, at + SLOT * k as u32))
+                .collect(),
+            _ => vec![cell(tys[0], at)],
+        }
+    }
+
+    /// An int var.
+    pub fn int(&self, component: &str, name: &str) -> i64 {
+        self.var(component, name)[0].i64()
+    }
+
+    pub fn set_var(&mut self, component: &str, name: &str, vals: &[Val]) {
+        let (at, ty) = self.slot(component, name);
+        self.store_slot(at, ty, vals);
+    }
+
+    /// Call a handler or a function on the entity with its own arguments (flat). A
+    /// function that waits is called fresh (mode 0) and gives its status first.
+    pub fn call(&mut self, qualified: &str, args: &[Val]) -> Result<Vec<Val>, Trap> {
+        let body = self.mod_.body(qualified);
+        let mut a = vec![
+            Val::I32(self.m.host.ctx as i32),
+            Val::I64(HANDLE),
+            Val::I64(ENTITY_ID),
+        ];
+        a.extend_from_slice(args);
+        if body.resumable {
+            a.push(Val::I32(0));
+        }
+        let out = self.m.call(qualified, &a);
+        let spawned: Vec<Task> = self.m.host.spawned.drain(..).collect();
+        self.tasks.extend(spawned);
+        out
+    }
+
+    /// Call a function that waits fresh, as a caller in a task would: when it pauses
+    /// (status 1) the frames it pushed become a task, whose id this gives.
+    pub fn start(&mut self, qualified: &str, args: &[Val]) -> Result<Option<i64>, Trap> {
+        let h = &mut self.m.host;
+        h.frames_in.clear();
+        h.cursor = 0;
+        h.frames_out.clear();
+        h.cancelling = false;
+        h.wake = (-1, 0);
+        let out = self.call(qualified, args)?;
+        if out.first() != Some(&Val::I32(1)) {
+            return Ok(None);
+        }
+        let h = &mut self.m.host;
+        h.next_task += 1;
+        let id = h.next_task;
+        self.tasks.push(Task {
+            id,
+            stack: h.frames_out.drain(..).rev().collect(),
+            wake_at: h.wake.0,
+            every: h.wake.1 != 0,
+            cancelled: false,
+            fresh: false,
+        });
+        Ok(Some(id))
+    }
+
+    /// Resume task `id` now, as the task system does.
+    pub fn resume(&mut self, id: i64) -> Result<Resumed, Trap> {
+        let at = self
+            .tasks
+            .iter()
+            .position(|t| t.id == id)
+            .unwrap_or_else(|| panic!("no task {id}"));
+        let task = self.tasks[at].clone();
+        let outer = task.stack.first().expect("a frame").function;
+        let body = self
+            .mod_
+            .bodies
+            .iter()
+            .find(|b| b.resumable && suspend::function_id(&b.qualified) == outer)
+            .unwrap_or_else(|| panic!("no function that waits has id {outer}"));
+        let f = &body.lowered.function;
+        let h = &mut self.m.host;
+        h.frames_in = task.stack.clone();
+        h.cursor = 0;
+        h.frames_out.clear();
+        h.cancelling = task.cancelled;
+        h.wake = (-1, 0);
+        let mut args = vec![Val::I32(h.ctx as i32), Val::I64(HANDLE), Val::I64(ENTITY_ID)];
+        args.extend(f.params[3..f.params.len() - 1].iter().map(|t| Val::zero(*t)));
+        args.push(Val::I32(1));
+        let out = self.m.call(&body.qualified, &args)?;
+        let spawned: Vec<Task> = self.m.host.spawned.drain(..).collect();
+        let status = out[0].i32();
+        let h = &mut self.m.host;
+        let result = match status {
+            1 => {
+                let t = &mut self.tasks[at];
+                t.stack = h.frames_out.drain(..).rev().collect();
+                t.wake_at = h.wake.0;
+                t.every = h.wake.1 != 0;
+                t.fresh = false;
+                Resumed::Paused
+            }
+            2 => {
+                self.tasks.remove(at);
+                Resumed::Cancelled
+            }
+            _ => {
+                self.tasks.remove(at);
+                Resumed::Finished
+            }
+        };
+        self.tasks.extend(spawned);
+        Ok(result)
+    }
+
+    /// Resume every task that is due at this tick, oldest first: one just started,
+    /// one cancelled, one whose time has come, one that wakes every tick.
+    pub fn run_due(&mut self) -> Result<(), Trap> {
+        let now = self.m.host.now;
+        let due: Vec<i64> = self
+            .tasks
+            .iter()
+            .filter(|t| t.fresh || t.cancelled || t.every || (t.wake_at >= 0 && now >= t.wake_at))
+            .map(|t| t.id)
+            .collect();
+        for id in due {
+            if self.tasks.iter().any(|t| t.id == id) {
+                self.resume(id)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Move the clock on `ticks` ticks, running what is due at each (and at the
+    /// tick it starts on).
+    pub fn advance(&mut self, ticks: i64) -> Result<(), Trap> {
+        self.run_due()?;
+        for _ in 0..ticks {
+            self.m.host.now += 1;
+            self.run_due()?;
+        }
+        Ok(())
+    }
+
+    /// Run until no task is left, at most `limit` ticks: how many ticks it took.
+    pub fn run(&mut self, limit: i64) -> Result<i64, Trap> {
+        let start = self.m.host.now;
+        self.run_due()?;
+        while !self.tasks.is_empty() {
+            if self.m.host.now - start >= limit {
+                return Err(Trap::Host(format!(
+                    "tasks still waiting after {limit} ticks"
+                )));
+            }
+            self.m.host.now += 1;
+            self.run_due()?;
+        }
+        Ok(self.m.host.now - start)
+    }
+
+    /// Cancel task `id`: it is resumed as cancelled at the next [`World::run_due`].
+    pub fn cancel(&mut self, id: i64) {
+        if let Some(t) = self.tasks.iter_mut().find(|t| t.id == id) {
+            t.cancelled = true;
+        }
+    }
+
+    /// The log's entries whose name starts with `prefix`, as names.
+    pub fn logged(&self, prefix: &str) -> Vec<String> {
+        self.m
+            .host
+            .log
+            .iter()
+            .filter(|e| e.name.starts_with(prefix))
+            .map(|e| e.name.clone())
+            .collect()
+    }
+
+    /// A string in memory.
+    pub fn text(&self, ptr: Val, len: Val) -> String {
+        let bytes = self
+            .m
+            .mem
+            .read(ptr.i32() as u32, len.i32() as u32)
+            .expect("a string");
+        String::from_utf8_lossy(bytes).into_owned()
+    }
+}
+
+impl Compiled {
+    /// A host member's receiver, as written in the prelude (`Player`, `Entity`).
+    fn prelude_type_name(&self, ty: Ty) -> String {
+        match ty {
+            Ty::Host(h) => self.prelude.type_name(h.id),
+            Ty::Unit => "world".into(),
+            other => other.to_string(),
+        }
+    }
+}
