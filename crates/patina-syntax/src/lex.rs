@@ -6,6 +6,11 @@
 //! `[`, after an operator or comma, before a line starting with `&&`, `||` or `??`, and
 //! before a line starting with `.` (a method chain) unless that line has a top-level `=>`
 //! (a match arm). These are the draft lexer's rules, applied without dropping anything.
+//!
+//! "After an operator" means punctuation here. A word such as `div` is an operator only
+//! where the grammar reads it as one, and a name everywhere else (`let step = 2`), which
+//! the lexer cannot tell apart: the parser re-classes the break after a word it has
+//! taken as an operator (`grammar.rs`, `continue_line`).
 
 use crate::text::TextRange;
 use crate::tree::{SyntaxKind, SyntaxToken};
@@ -21,10 +26,10 @@ const UNITS: &[&str] = &[
     "turn", "min", "deg", "rad", "ms", "cm", "s", "t", "m", "h", "d",
 ];
 
-/// Tokens after which a line break does not end the statement.
+/// Punctuation after which a line break does not end the statement.
 const CONTINUES: &[&str] = &[
     "+", "-", "*", "/", "%", "==", "!=", "<", "<=", ">", ">=", "&&", "||", "??", "..", "=", "+=",
-    "-=", "*=", "/=", "=>", "->", ",", ".", "?.", "div", "until", "down_to", "step",
+    "-=", "*=", "/=", "=>", "->", ",", ".", "?.",
 ];
 
 /// Tokens that, starting a line, continue the previous one.
@@ -282,10 +287,8 @@ fn classify_newlines(toks: &mut [SyntaxToken]) {
         }
         let in_brackets = matches!(depth.last(), Some('(') | Some('['));
         let prev_tok = prev.map(|p| &toks[p]);
-        let after_continuing = prev_tok.is_some_and(|p| {
-            matches!(p.kind, SyntaxKind::Punct | SyntaxKind::Ident)
-                && CONTINUES.contains(&p.text.as_str())
-        });
+        let after_continuing = prev_tok
+            .is_some_and(|p| p.kind == SyntaxKind::Punct && CONTINUES.contains(&p.text.as_str()));
         let next = (i + 1..toks.len()).find(|&j| significant(&toks[j]));
         let next_tok = next.map(|j| &toks[j]);
         let next_leads = next_tok

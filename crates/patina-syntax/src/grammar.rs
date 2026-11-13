@@ -217,6 +217,19 @@ impl Parser {
         }
     }
 
+    /// A line continues when it ends with an operator. For punctuation the lexer has
+    /// already made the break after it trivia; for a word (`div`) only the parser
+    /// knows it was an operator and not a name, so it does the same here, having just
+    /// taken the word as one.
+    fn continue_line(&mut self) {
+        self.skip_trivia();
+        if let Some(t) = self.tokens.get_mut(self.pos)
+            && t.kind == K::Newline
+        {
+            t.kind = K::LineBreak;
+        }
+    }
+
     fn eat(&mut self, text: &str) -> bool {
         if self.at(text) {
             self.bump();
@@ -1251,6 +1264,7 @@ impl Parser {
                 break;
             }
             let text = t.text.clone();
+            let word = t.kind == K::Ident;
             let Some(power) = binary_power(&text) else {
                 break;
             };
@@ -1265,6 +1279,9 @@ impl Parser {
             self.builder.start_at(cp, K::BinaryExpr);
             let or_else = text == "??";
             self.bump();
+            if word {
+                self.continue_line();
+            }
             // `?? return` and `?? fail .reason` stand where a value would [A1].
             if or_else && (self.at("return") || self.at("fail")) {
                 self.exit_expr();
