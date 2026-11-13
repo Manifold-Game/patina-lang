@@ -1,7 +1,15 @@
 //! Runs the parser over the example corpus and writes docs/gap-report.md; with
 //! `--ladder`, runs the compiler's conformance ladder and writes docs/ladder.md.
 //!
-//!   cargo run -p patina-corpus            (from the repository root)
+//!   cargo run -p patina-corpus                        (from the repository root)
+//!   cargo run -p patina-corpus -- --ladder            writes docs/ladder.md
+//!   cargo run -p patina-corpus -- --ladder --check    writes nothing; exit 1 when a
+//!                                                     rung is lower than docs/ladder.md
+//!
+//! The ladder needs the host bundle of an engine checkout: `PATINA_MANIFOLD_ENGINE`,
+//! or the checkout linked at `engine/`. Without one it stops (exit 2). `--no-engine`
+//! asks for rung 1 alone: it prints the rung, compares it when `--check` is given,
+//! and never writes docs/ladder.md, which would lose the other rungs.
 //!
 //! Scripts must parse. Decided fragments should parse; the ones that don't show grammar
 //! that is missing or ambiguous. Rejected fragments the parser accepts are worth a look.
@@ -27,7 +35,67 @@ struct Tally {
     failed: Vec<Failure>,
 }
 
-mod ladder;
+use patina_corpus::ladder;
+
+/// Run the ladder as the arguments ask; the process's exit code.
+fn climb(root: &Path, files: &[PathBuf], check: bool, no_engine: bool) -> i32 {
+    let engine = std::env::var_os("PATINA_MANIFOLD_ENGINE")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| root.join("engine"));
+    let backend = if no_engine {
+        None
+    } else {
+        if !engine
+            .join("crates/manifold-wasm-abi/wit/host.json")
+            .exists()
+        {
+            eprintln!(
+                "ladder: no engine at {}: rungs 2 to 4 need its host bundle. Set \
+                 PATINA_MANIFOLD_ENGINE to a Manifold checkout (or link one at engine/), or \
+                 pass --no-engine for rung 1 alone",
+                engine.display()
+            );
+            return 2;
+        }
+        match ladder::backend(&engine) {
+            Ok(b) => Some(b),
+            Err(e) => {
+                eprintln!("ladder: {e}");
+                return 2;
+            }
+        }
+    };
+    let climbed = ladder::run(root, files, backend.as_ref());
+    let report = climbed.report();
+    let path = root.join("docs").join("ladder.md");
+    if check {
+        let committed = match fs::read_to_string(&path) {
+            Ok(t) => t,
+            Err(e) => {
+                eprintln!("ladder: {}: {e}", path.display());
+                return 2;
+            }
+        };
+        let lower = ladder::compare(&committed, &report);
+        for l in &lower {
+            eprintln!("ladder: {l}");
+        }
+        if !lower.is_empty() {
+            eprintln!("ladder: lower than docs/ladder.md; nothing written");
+            return 1;
+        }
+        println!("ladder: holds ({})", climbed.counts());
+        return 0;
+    }
+    if no_engine {
+        // Rung 1 alone is no ladder to keep: writing it would lose the others.
+        print!("{report}");
+        return 0;
+    }
+    fs::write(&path, report).expect("write the ladder");
+    println!("wrote docs/ladder.md ({})", climbed.counts());
+    0
+}
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -42,10 +110,9 @@ fn main() {
     walk(&examples, &mut files);
     files.sort();
     if ladder_mode {
-        let report = ladder::run(&root, &files);
-        fs::write(root.join("docs").join("ladder.md"), report).expect("write the ladder");
-        println!("wrote docs/ladder.md");
-        return;
+        let check = args.iter().any(|a| a == "--check");
+        let no_engine = args.iter().any(|a| a == "--no-engine");
+        std::process::exit(climb(&root, &files, check, no_engine));
     }
 
     let mut scripts = Tally::default();
