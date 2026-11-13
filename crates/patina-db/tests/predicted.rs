@@ -96,6 +96,9 @@ fn the_predicted_staff_links_into_one_module_for_both_machines() {
         b.diagnostics
     );
     let linked = b.linked.expect("it links");
+    wasmparser::Validator::new_with_features(wasmparser::WasmFeatures::all())
+        .validate_all(&linked.component)
+        .expect("the component validates");
     let pir = &linked.pir;
     let has = |name: &str| pir.functions.iter().any(|f| f.name == name);
     // One handler, two machines: the entry the engine calls with the press, the
@@ -163,14 +166,21 @@ fn the_frost_staffs_mistakes_give_their_diagnostics() {
     let mut d1 = db(&backend, &f1);
     let b = d1.build("game", &Default::default());
     let e = first_error(&b);
+    // Line, token, message and fix are the designed ones, read from the mistake's
+    // `.expect.json`; the help is the compiler's own, for the reason above.
+    let want = expected("f1");
+    assert_eq!(
+        want.3, "Add `: Entity with Effects` so this only runs for things that can be affected.",
+        "the designed help (the base library's words)"
+    );
     assert_eq!(
         seen(&d1, e),
         (
-            16,
-            "target".into(),
-            "`target` might be a dropped item or an arrow, which can't take effects.".into(),
+            want.0,
+            want.1,
+            want.2,
             "Add `: Entity with Effects` so this only runs for things that have Effects.".into(),
-            "Add : Entity with Effects".into(),
+            want.4,
         )
     );
     // Its fix gives the staff as it should be.
@@ -183,19 +193,27 @@ fn the_frost_staffs_mistakes_give_their_diagnostics() {
     let mut d2 = db(&backend, &f2);
     let b = d2.build("game", &Default::default());
     let e = first_error(&b);
-    assert_eq!(
-        seen(&d2, e),
-        (
-            17,
-            "5s".into(),
-            "This argument needs its label.".into(),
-            "Only the first argument goes without a label. Write `for: 5s`.".into(),
-            "Add for:".into(),
-        )
-    );
+    assert_eq!(seen(&d2, e), expected("f2"), "f2, word for word");
     let mut d = db(&backend, &fixed(&f2, e));
     let b = d.build("game", &Default::default());
     assert!(b.linked.is_some(), "{:?}", b.diagnostics);
+}
+
+/// A designed mistake's expected first error, from its `.expect.json`: line, token,
+/// message, help and fix.
+fn expected(name: &str) -> (u32, String, String, String, String) {
+    let text = read(&format!(
+        "examples/scripts/12-frost-staff/mistakes/{name}.expect.json"
+    ));
+    let v: serde_json::Value = serde_json::from_str(&text).unwrap();
+    let s = |k: &str| v[k].as_str().unwrap_or_default().to_string();
+    (
+        v["line"].as_u64().unwrap() as u32,
+        s("token"),
+        s("message"),
+        s("help"),
+        s("fix"),
+    )
 }
 
 /// The staff with `from` replaced by `to` (once).
@@ -245,7 +263,7 @@ fn predicted_code_that_only_the_server_may_run_is_refused() {
             "    let range = 20m\n",
             "    let range = 20m\n    var charge = 3\n",
             (
-                12,
+                13,
                 "charge",
                 "`charge` is a plain `var`, which only the server has, so predicted code can't read it",
                 "Make it `sync var` so the player's machine has it too, or read it inside `server { }`.",
@@ -271,7 +289,7 @@ fn predicted_code_that_only_the_server_may_run_is_refused() {
             "                holder.Effects.apply(haste, for: 3s)\n",
             "                holder.Effects.apply(haste, for: 3s)\n                casts += 1\n",
             (
-                19,
+                20,
                 "casts",
                 "`casts` is synced, and the player's machine skips `server { }`, so the two machines would disagree about it",
                 "Change it outside `server { }`, where both machines run the same code.",
@@ -292,6 +310,7 @@ fn predicted_code_that_only_the_server_may_run_is_refused() {
             false,
         ),
     ];
+    let mut codes = Vec::new();
     for (from, to, want, fix_builds) in cases {
         let mut text = staff_with(from, to);
         // The plain-var cases need the var used.
@@ -319,20 +338,27 @@ fn predicted_code_that_only_the_server_may_run_is_refused() {
         let got = seen(&d, e);
         assert_eq!(
             (
+                got.0,
                 got.1.as_str(),
                 got.2.as_str(),
                 got.3.as_str(),
                 got.4.as_str()
             ),
-            (want.1, want.2, want.3, want.4),
-            "{text}"
+            want,
+            "at the line, word for word:\n{text}"
         );
+        codes.push(e.code);
         if fix_builds {
             let mut d = db(&backend, &fixed(&text, e));
             let b = d.build("game", &Default::default());
             assert!(b.linked.is_some(), "the fix builds: {:?}", b.diagnostics);
         }
     }
+    // Each case's code, in the table's order.
+    assert_eq!(
+        codes,
+        ["P0835", "P0833", "P0832", "P0845", "P0834", "P0838"]
+    );
 }
 
 /// A function predicted code calls is checked the same way: the call is refused,

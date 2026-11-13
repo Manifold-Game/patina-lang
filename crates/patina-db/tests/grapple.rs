@@ -111,6 +111,9 @@ fn the_grapple_links_with_its_motion() {
         b.diagnostics
     );
     let linked = b.linked.expect("it links");
+    wasmparser::Validator::new_with_features(wasmparser::WasmFeatures::all())
+        .validate_all(&linked.component)
+        .expect("the component validates");
     let pir = &linked.pir;
     let has = |name: &str| pir.functions.iter().any(|f| f.name == name);
     // The motion: the struct's step (a plain function over the struct's fields,

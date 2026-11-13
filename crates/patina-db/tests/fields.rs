@@ -59,8 +59,13 @@ impl Watch {
         self.db
             .set_file("scripts/king_of_the_hill.pta", koth.to_string());
         let b = self.db.build("patina-koth", &self.ledger);
-        if b.linked.is_some() {
+        if let Some(linked) = &b.linked {
             self.ledger = b.ledger.clone();
+            // Every component these tests build is a valid one, the ones with an
+            // `upgrade` among them.
+            wasmparser::Validator::new_with_features(wasmparser::WasmFeatures::all())
+                .validate_all(&linked.component)
+                .expect("the component validates");
         }
         b
     }

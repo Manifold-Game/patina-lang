@@ -104,30 +104,6 @@ fn the_minigame_checks_and_links_with_its_waits() {
 fn wait_sites_keep_their_ids_across_edits_elsewhere() {
     let Some(backend) = backend() else { return };
     let src = example("king_of_the_hill.pta");
-    let sites = |text: &str| -> Vec<(String, u32, u64)> {
-        let mut db = db(&backend, text);
-        let build = db.build("koth", &Default::default());
-        assert!(build.linked.is_some(), "{:#?}", build.diagnostics);
-        let mut out = Vec::new();
-        // Each lowered resumable body's sites, by name.
-        let decls = build.linked.unwrap().declarations;
-        let text = String::from_utf8_lossy(&decls).to_string();
-        for name in [
-            "wait 7s",
-            "wait 1s",
-            "wait 1s#2",
-            "wait 10s",
-            "start",
-            "KingOfTheHill.count_down()",
-        ] {
-            if text.contains(name) {
-                out.push((name.to_string(), 0, 0));
-            }
-        }
-        out
-    };
-    let before = sites(&src);
-    assert!(before.iter().any(|(n, ..)| n == "wait 7s"), "{before:?}");
     // The functions' sites in full, through the PIR's lowered bodies.
     let lowered = |text: &str| {
         let mut db = db(&backend, text);
@@ -135,13 +111,35 @@ fn wait_sites_keep_their_ids_across_edits_elsewhere() {
         build.linked.expect("it links").pir
     };
     let a = lowered(&src);
-    let edited = src.replace("Take the hill!", "Hold the hill!");
+    // An edit elsewhere that moves every later line (a comment line above the
+    // component, and a line added inside a function): sites numbered by where they
+    // stand would all change; sites named by what they say keep their ids.
+    let edited = src
+        .replace(
+            "component KingOfTheHill {",
+            "// moved down a line
+component KingOfTheHill {",
+        )
+        .replace(
+            "        world.tell(\"Take the hill!\", as: .title)
+",
+            "        world.tell(\"Take the hill!\", as: .title)
+        world.tell(\"Hold it.\")
+",
+        );
+    assert_eq!(edited.lines().count(), src.lines().count() + 2);
     let b = lowered(&edited);
     let fid = |m: &patina_ir::Module, f: &str| {
         let body = patina_ir::print::function(m.function(f).unwrap());
         body.lines()
             .filter(|l| l.contains("push_frame"))
-            .map(str::to_string)
+            // A frame's function, site and layout: its first three arguments (the
+            // rest are where this build keeps the values, which any edit to the
+            // function may move).
+            .map(|l| {
+                let args = l.split("push_frame(").nth(1).expect("its arguments");
+                args.split(", ").take(3).collect::<Vec<_>>().join(", ")
+            })
             .collect::<Vec<_>>()
     };
     for f in [
@@ -155,6 +153,35 @@ fn wait_sites_keep_their_ids_across_edits_elsewhere() {
             fid(&b, f),
             "{f}: an edit elsewhere keeps its frames"
         );
+    }
+    // A wait that says something new, added above `wait 7s`: `count_down` gains a
+    // site, and every site it had keeps its frame line (slice 4's decision 1).
+    let longer = src.replace(
+        "        wait 7s
+",
+        "        wait 2s
+        wait 7s
+",
+    );
+    assert_ne!(longer, src);
+    let d = lowered(&longer);
+    let (had, has) = (
+        fid(&a, "KingOfTheHill.count_down"),
+        fid(&d, "KingOfTheHill.count_down"),
+    );
+    assert_eq!(has.len(), had.len() + 1, "one more site: {has:#?}");
+    for frame in &had {
+        assert!(
+            has.contains(frame),
+            "a new wait keeps the others' sites: {frame} is not in {has:#?}"
+        );
+    }
+    for f in [
+        "KingOfTheHill.play_round",
+        "KingOfTheHill.show_results",
+        "KingOfTheHill.run_rounds",
+    ] {
+        assert_eq!(fid(&a, f), fid(&d, f), "{f} is untouched");
     }
     // A local live across `wait 1s` changes play_round's layout there, nothing else.
     let reshaped = src

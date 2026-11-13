@@ -210,19 +210,26 @@ fn each_mistake_gives_its_designed_diagnostic() {
         assert_eq!(token, field(&expect, "token"), "{name}: token");
         assert_eq!(d.message, field(&expect, "message"), "{name}: message");
         assert_eq!(fix, Some(field(&expect, "fix").as_str()), "{name}: fix");
-        // c3's help is all the compiler's to say; c1's names the experience's player
-        // components and c2's the reason the original line gave, which a compiler
-        // reading only the mistake cannot know: their first sentence is checked.
+        // c3's help is all the compiler's to say, so it is the designed one. c1's
+        // designed help goes on to name the experience's player components, and
+        // c2's the reason the original line gave, which a compiler reading only the
+        // mistake cannot know: for those the compiler's own help is pinned whole
+        // (the ladder's notes say where it differs from the designed one).
         let help = d.help.clone().unwrap_or_default();
-        let want = field(&expect, "help");
-        if name.starts_with("c3") {
-            assert_eq!(help, want, "{name}: help");
-        } else {
-            let first = |s: &str| s.split(['.', ':']).next().unwrap_or("").to_string();
-            assert_eq!(
-                first(&help),
-                first(&want).replace("coin pickup", "…"),
-                "{name}: help"
+        let want = match name.as_str() {
+            "c1.pta" => "Add `with CoinPurse` so this only runs for players carrying one.".to_string(),
+            "c2.pta" => "Call `player.CoinPurse.earn(value, from: \"…\")`: it mints the coins with a reason for the economy report.".to_string(),
+            _ => field(&expect, "help"),
+        };
+        assert_eq!(help, want, "{name}: help");
+        if name != "c3.pta" {
+            // And it is the designed help's beginning, up to what only the
+            // experience knows.
+            let designed = field(&expect, "help");
+            let shared = help.split("…").next().unwrap().trim_end_matches('.');
+            assert!(
+                designed.starts_with(shared),
+                "{name}: the designed help starts as the compiler's does: {designed}"
             );
         }
     }

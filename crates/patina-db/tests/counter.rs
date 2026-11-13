@@ -63,13 +63,30 @@ fn the_counter_compiles_to_a_component_with_its_lines() {
         ours, embedded,
         "the debug section survives componentization"
     );
-    let count = |m: &[u8]| {
-        wasmparser::Parser::new(0)
-            .parse_all(m)
-            .filter(|p| matches!(p, Ok(wasmparser::Payload::FunctionSection(_))))
-            .count()
+    // The embedded module has the functions ours has, numbered as ours: the same
+    // imports (a function's number counts them), the same number of functions, and
+    // the same bodies, byte for byte, in the same order.
+    let numbering = |m: &[u8]| {
+        let (mut imports, mut functions, mut bodies) = (0u32, 0u32, Vec::new());
+        for payload in wasmparser::Parser::new(0).parse_all(m) {
+            match payload.expect("a wasm module") {
+                wasmparser::Payload::ImportSection(s) => imports += s.count(),
+                wasmparser::Payload::FunctionSection(s) => functions += s.count(),
+                wasmparser::Payload::CodeSectionEntry(body) => {
+                    bodies.push(m[body.range()].to_vec());
+                }
+                _ => {}
+            }
+        }
+        (imports, functions, bodies)
     };
-    assert_eq!(count(&linked.core), count(&cores[0]));
+    let (ours_numbered, embedded_numbered) = (numbering(&linked.core), numbering(&cores[0]));
+    assert!(ours_numbered.0 > 0 && ours_numbered.1 > 0);
+    assert_eq!(ours_numbered.1 as usize, ours_numbered.2.len());
+    assert_eq!(
+        ours_numbered, embedded_numbered,
+        "function numbers survive componentization"
+    );
 
     // The debug section names the handler where it is, and its statements' lines.
     let debug = patina_wasm::debug::parse(&ours).unwrap();
