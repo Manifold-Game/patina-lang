@@ -12,6 +12,7 @@
 //! the lexer cannot tell apart: the parser re-classes the break after a word it has
 //! taken as an operator (`grammar.rs`, `continue_line`).
 
+use crate::strings::{OnlyTheEnd, scan};
 use crate::text::TextRange;
 use crate::tree::{SyntaxKind, SyntaxToken};
 
@@ -48,12 +49,18 @@ fn is_word(c: char) -> bool {
 
 /// Tokens covering all of `src`, in order.
 pub fn lex(src: &str) -> Vec<SyntaxToken> {
-    let mut toks = raw(src);
+    lex_at(src, 0)
+}
+
+/// [`lex`] for a piece of a file that starts at byte `base` of it (the inside of a
+/// `{…}` in text): the tokens' ranges are the file's.
+pub(crate) fn lex_at(src: &str, base: u32) -> Vec<SyntaxToken> {
+    let mut toks = raw(src, base);
     classify_newlines(&mut toks);
     toks
 }
 
-fn raw(src: &str) -> Vec<SyntaxToken> {
+fn raw(src: &str, base: u32) -> Vec<SyntaxToken> {
     let chars: Vec<(usize, char)> = src.char_indices().collect();
     let n = chars.len();
     let at = |i: usize| -> u32 {
@@ -70,13 +77,13 @@ fn raw(src: &str) -> Vec<SyntaxToken> {
         let (s, e) = (at(from), at(to));
         out.push(SyntaxToken {
             kind,
-            range: TextRange::new(s, e),
+            range: TextRange::new(base + s, base + e),
             text: src[s as usize..e as usize].to_string(),
         });
     };
     // A byte-order mark opening the file is not code: it is kept, as trivia, so the
     // tree still prints back the file byte for byte.
-    if ch(0) == Some(BOM) {
+    if base == 0 && ch(0) == Some(BOM) {
         i = 1;
         push(SyntaxKind::Whitespace, 0, 1, &mut out);
     }
@@ -111,41 +118,17 @@ fn raw(src: &str) -> Vec<SyntaxToken> {
             continue;
         }
         if c == '"' {
-            i += 1;
-            let mut braces = 0i32;
-            let mut closed = false;
-            while i < n {
-                match chars[i].1 {
-                    '\n' => break,
-                    '\\' => i += 2,
-                    '{' => {
-                        braces += 1;
-                        i += 1
-                    }
-                    '}' => {
-                        braces -= 1;
-                        i += 1
-                    }
-                    '"' if braces <= 0 => {
-                        i += 1;
-                        closed = true;
-                        break;
-                    }
-                    _ => i += 1,
-                }
-            }
-            let i2 = i.min(n);
-            i = i2;
-            push(
-                if closed {
-                    SyntaxKind::Str
-                } else {
-                    SyntaxKind::ErrorToken
-                },
-                start,
-                i,
-                &mut out,
-            );
+            // Where the literal ends is `strings.rs`'s to say, for the lexer as for
+            // everything else that reads one.
+            let from = chars[i].0;
+            let end = scan(&src[from..], &mut OnlyTheEnd);
+            let to = from + end.len;
+            i += chars[i..].partition_point(|&(byte, _)| byte < to);
+            let kind = match end.unclosed {
+                None => SyntaxKind::Str,
+                Some(_) => SyntaxKind::ErrorToken,
+            };
+            push(kind, start, i, &mut out);
             continue;
         }
         if c == '@' {
@@ -294,8 +277,17 @@ fn classify_newlines(toks: &mut [SyntaxToken]) {
             }
             continue;
         }
-        let in_brackets = matches!(depth.last(), Some('(') | Some('['));
         let prev_tok = prev.map(|p| &toks[p]);
+        // Text that never closed took the rest of its line with it, a `)` or `]`
+        // included. The line is over: its brackets are dropped and this break ends
+        // the statement, so the mistake costs this line and not the next ones.
+        if prev_tok.is_some_and(SyntaxToken::is_unclosed_text) {
+            while matches!(depth.last(), Some('(') | Some('[')) {
+                depth.pop();
+            }
+            continue;
+        }
+        let in_brackets = matches!(depth.last(), Some('(') | Some('['));
         let after_continuing = prev_tok
             .is_some_and(|p| p.kind == SyntaxKind::Punct && CONTINUES.contains(&p.text.as_str()));
         let next = (i + 1..toks.len()).find(|&j| significant(&toks[j]));

@@ -8,7 +8,8 @@
 //! by rung; the recogniser in `parser.rs` checks the rest of the grammar against the
 //! corpus until this parser covers it.
 
-use crate::lex::lex;
+use crate::lex::lex_at;
+use crate::strings::{BadEscape, Sink, Unclosed, scan};
 use crate::text::TextRange;
 use crate::tree::{Builder, MAX_NESTING, SyntaxKind as K, SyntaxNode, SyntaxToken};
 
@@ -27,18 +28,7 @@ pub struct Parse {
 }
 
 pub fn parse_file(src: &str) -> Parse {
-    let tokens = lex(src);
-    let mut p = Parser {
-        tokens,
-        pos: 0,
-        emitted: 0,
-        builder: Builder::new(),
-        errors: Vec::new(),
-        end: src.len() as u32,
-        parens: 0,
-        brackets: 0,
-        too_deep: false,
-    };
+    let mut p = Parser::new(src, 0, 0, false);
     p.builder.start(K::SourceFile);
     p.file();
     p.flush_all();
@@ -49,20 +39,25 @@ pub fn parse_file(src: &str) -> Parse {
     }
 }
 
-/// Parse one expression (the inside of a `{…}` in text): a tree whose root holds it.
+/// [`parse_expr_at`] for text that stands alone: offset 0, no nesting around it.
 pub fn parse_expr(src: &str) -> Parse {
-    let tokens = lex(src);
-    let mut p = Parser {
-        tokens,
-        pos: 0,
-        emitted: 0,
-        builder: Builder::new(),
-        errors: Vec::new(),
-        end: src.len() as u32,
-        parens: 0,
-        brackets: 0,
-        too_deep: false,
-    };
+    parse_expr_at(src, 0, 0)
+}
+
+/// Parse one expression: the inside of a `{…}` in text, as
+/// [`ast::string_parts`](crate::ast::string_parts) hands it out. The tree's root holds
+/// the expression.
+///
+/// - `offset` is where `src` starts in its file, so every range in the tree and in the
+///   errors is the file's.
+/// - `depth` is the nesting depth of the text literal the piece came from: the piece's
+///   own nodes count from there, so [`MAX_NESTING`] holds through `"{…}"` and through
+///   text nested in text. A caller that recurses once per expression passes how deep it
+///   is in that recursion.
+///
+/// The end of the piece is the `}` that closes it, and errors say so.
+pub fn parse_expr_at(src: &str, offset: u32, depth: usize) -> Parse {
+    let mut p = Parser::new(src, offset, depth, true);
     p.builder.start(K::SourceFile);
     p.expr();
     if !p.at_eof() {
@@ -134,6 +129,13 @@ struct Parser {
     /// The code being read is nested too deeply and has been reported: no more
     /// errors until something fits again ([`Self::fits`]).
     too_deep: bool,
+    /// Text on this line never closed and has been reported. It took the rest of the
+    /// line with it, so whatever else seems missing here is that same mistake: no
+    /// more errors until the line ends.
+    quiet_line: bool,
+    /// What stands after the last token: the end of the file, or the `}` that closes
+    /// the interpolation being read.
+    piece: bool,
 }
 
 /// The brackets the parser is waiting to close, set aside while it reads a `{ … }`.
@@ -143,6 +145,24 @@ struct Awaited {
 }
 
 impl Parser {
+    /// A parser over `src`, which starts at byte `base` of its file, with `depth`
+    /// levels of nesting already around it.
+    fn new(src: &str, base: u32, depth: usize, piece: bool) -> Self {
+        Parser {
+            tokens: lex_at(src, base),
+            pos: 0,
+            emitted: 0,
+            builder: Builder::nested(depth),
+            errors: Vec::new(),
+            end: base + src.len() as u32,
+            parens: 0,
+            brackets: 0,
+            too_deep: false,
+            quiet_line: false,
+            piece,
+        }
+    }
+
     // ---- tokens ------------------------------------------------------------------------
 
     fn skip_trivia(&mut self) {
@@ -201,6 +221,7 @@ impl Parser {
 
     fn flush_all(&mut self) {
         while self.emitted < self.tokens.len() {
+            self.check_text(self.emitted);
             let t = self.tokens[self.emitted].clone();
             self.builder.token(t);
             self.emitted += 1;
@@ -210,11 +231,82 @@ impl Parser {
     fn bump(&mut self) {
         self.flush_trivia();
         if self.pos < self.tokens.len() {
+            self.check_text(self.pos);
+            if self.tokens[self.pos].kind == K::Newline {
+                self.quiet_line = false;
+            }
             let t = self.tokens[self.pos].clone();
             self.builder.token(t);
             self.pos += 1;
             self.emitted = self.pos;
         }
+    }
+
+    /// Report what is wrong inside the text literal at token `i`, if it is one: each
+    /// wrong escape at the escape, and why the literal never closed, at the quote, the
+    /// brace or the backslash that is to blame. Every token passes here once on its
+    /// way into the tree, so a literal is checked wherever it stands.
+    fn check_text(&mut self, i: usize) {
+        let t = &self.tokens[i];
+        if !(t.kind == K::Str || t.is_unclosed_text()) || self.too_deep || self.quiet_line {
+            return;
+        }
+        struct Wrong(Vec<(usize, usize, BadEscape)>);
+        impl Sink for Wrong {
+            fn bad_escape(&mut self, start: usize, end: usize, why: BadEscape) {
+                self.0.push((start, end, why));
+            }
+        }
+        let mut wrong = Wrong(Vec::new());
+        let end = scan(&t.text, &mut wrong);
+        let at = |from: usize, to: usize| {
+            TextRange::new(t.range.start + from as u32, t.range.start + to as u32)
+        };
+        let mut found: Vec<SyntaxError> = wrong
+            .0
+            .iter()
+            .map(|&(from, to, why)| {
+                let written = &t.text[from..to];
+                let message = match why {
+                    BadEscape::Unknown(_) => format!(
+                        "`{written}` is not an escape: text knows `\\n`, `\\t`, `\\\"`, `\\\\`, `\\{{`, `\\}}` and `\\u{{…}}`"
+                    ),
+                    BadEscape::UnicodeShape => format!(
+                        "`{written}` is not an escape: `\\u` takes a character's number in braces, 1 to 6 hex digits, as in `\\u{{e9}}`"
+                    ),
+                    BadEscape::NotACharacter => {
+                        format!("`{written}` is not an escape: no character has that number")
+                    }
+                };
+                SyntaxError {
+                    range: at(from, to),
+                    message,
+                }
+            })
+            .collect();
+        let unclosed = end.unclosed.map(|(why, from)| SyntaxError {
+            range: at(from, from + 1),
+            message: match why {
+                Unclosed::Quote => "this text never ends: add the closing `\"`".to_string(),
+                Unclosed::Brace => "this `{` starts a value that never ends: close it with `}`, or write `\\{` for a plain brace".to_string(),
+                Unclosed::Backslash => "a `\\` can't be the last thing on a line: text does not continue on the next line".to_string(),
+            },
+        });
+        if let Some(e) = unclosed {
+            // An error already at the opening quote ("expected …, found this") is
+            // this mistake seen from outside: the reason replaces it.
+            if self
+                .errors
+                .last()
+                .is_some_and(|last| last.range.start == e.range.start)
+            {
+                self.errors.pop();
+            }
+            found.push(e);
+            found.sort_by_key(|e| e.range.start);
+            self.quiet_line = true;
+        }
+        self.errors.extend(found);
     }
 
     /// A line continues when it ends with an operator. For punctuation the lexer has
@@ -257,7 +349,7 @@ impl Parser {
     }
 
     fn error_here(&mut self, message: impl Into<String>) {
-        if self.too_deep {
+        if self.too_deep || self.quiet_line {
             return;
         }
         let range = match self.peek() {
@@ -280,11 +372,14 @@ impl Parser {
     }
 
     fn found(&mut self) -> String {
+        let piece = self.piece;
         match self.peek() {
+            None if piece => "`}`".into(),
             None => "the end of the file".into(),
             Some(t) => match t.kind {
                 K::Newline => "the end of the line".into(),
                 K::Str => "a string".into(),
+                K::ErrorToken if t.is_unclosed_text() => "text that never ends".into(),
                 _ => format!("`{}`", t.text),
             },
         }
@@ -1458,10 +1553,20 @@ impl Parser {
 
     fn primary(&mut self) -> bool {
         let Some(t) = self.peek() else {
-            self.error_here("expected an expression, found the end of the file");
+            let found = self.found();
+            self.error_here(format!("expected an expression, found {found}"));
             return false;
         };
         match t.kind {
+            // Text that never closed: it stands where a value does, and taking it
+            // reports why it never closed. It is not a literal for anyone after the
+            // parser, so it sits in an error node.
+            K::ErrorToken if t.is_unclosed_text() => {
+                self.start(K::Error);
+                self.bump();
+                self.finish();
+                true
+            }
             K::Int | K::Float | K::Str | K::Quantity | K::Asset => {
                 self.start(K::Literal);
                 self.bump();

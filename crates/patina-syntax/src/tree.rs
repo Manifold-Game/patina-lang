@@ -221,6 +221,16 @@ pub struct SyntaxToken {
     pub text: String,
 }
 
+impl SyntaxToken {
+    /// Whether this is text that never closed on its line (no closing quote, a `{`
+    /// never closed, or a `\` last on the line). The lexer makes it an
+    /// [`SyntaxKind::ErrorToken`], never a [`SyntaxKind::Str`]; the parser reports it
+    /// once and keeps it in an [`SyntaxKind::Error`] node.
+    pub fn is_unclosed_text(&self) -> bool {
+        self.kind == SyntaxKind::ErrorToken && self.text.starts_with('"')
+    }
+}
+
 impl fmt::Debug for SyntaxToken {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{:?}@{} {:?}", self.kind, self.range, self.text)
@@ -542,10 +552,12 @@ impl Open {
 pub(crate) struct Checkpoint(usize);
 
 impl Builder {
-    pub fn new() -> Self {
+    /// A builder for a piece of code that already has `depth` levels of nesting
+    /// around it (an interpolation inside text that is itself that deep).
+    pub fn nested(depth: usize) -> Self {
         Builder {
             stack: Vec::new(),
-            nesting: 0,
+            nesting: depth,
         }
     }
 

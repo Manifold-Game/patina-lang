@@ -2,6 +2,7 @@
 //! by kind, so the checker reads `handler.params()` rather than walking children. They
 //! hold no data of their own: the tree is the truth.
 
+use crate::strings::{Sink, scan};
 use crate::text::TextRange;
 use crate::tree::{SyntaxKind as K, SyntaxNode, SyntaxToken};
 
@@ -914,27 +915,87 @@ impl<'a> Arg<'a> {
     }
 }
 
-/// The value of a string literal token: quotes removed, escapes applied. `{expr}`
-/// interpolation is not in the first slice; braces are kept as written.
+/// The value of a string literal token: quotes removed, escapes applied
+/// (`\n`, `\t`, `\"`, `\\`, `\{`, `\}`, `\u{…}`). An interpolation is kept as written,
+/// braces included: this is for text that cannot interpolate (a host target, a
+/// constant). Text that can goes through [`string_parts`].
+///
+/// A wrong escape is the parser's error; here it is the character after the `\`.
 pub fn string_value(token: &SyntaxToken) -> String {
-    let t = token.text.as_str();
-    let inner = t.strip_prefix('"').unwrap_or(t);
-    let inner = inner.strip_suffix('"').unwrap_or(inner);
-    let mut out = String::new();
-    let mut chars = inner.chars();
-    while let Some(c) = chars.next() {
-        if c == '\\' {
-            match chars.next() {
-                Some('n') => out.push('\n'),
-                Some('t') => out.push('\t'),
-                Some(other) => out.push(other),
-                None => {}
-            }
-        } else {
-            out.push(c);
+    struct Value<'a> {
+        literal: &'a str,
+        out: String,
+    }
+    impl Sink for Value<'_> {
+        fn text(&mut self, ch: char) {
+            self.out.push(ch);
+        }
+        fn interpolation(&mut self, open: usize, close: usize) {
+            self.out.push_str(&self.literal[open..=close]);
         }
     }
-    out
+    let mut value = Value {
+        literal: &token.text,
+        out: String::new(),
+    };
+    if token.text.starts_with('"') {
+        scan(&token.text, &mut value);
+    }
+    value.out
+}
+
+/// One piece of a text literal.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum StrPart<'a> {
+    /// Text as it will be shown: escapes applied.
+    Text(String),
+    /// The inside of a `{…}`: its source and where that is in the file. Parse it with
+    /// [`parse_expr_at`](crate::parse_expr_at)`(src, range.start, depth)`.
+    Interp { range: TextRange, src: &'a str },
+}
+
+/// The pieces of a text literal, in order: the lexer's own reading of it, so the
+/// checker and the lexer cannot disagree about escapes or about where a `{…}` ends.
+///
+/// An interpolation ends at the `}` that balances its `{`; braces and quotes inside a
+/// literal nested in it do not count. `{}` gives an `Interp` with an empty `src`. A `}`
+/// with no `{` before it is text.
+pub fn string_parts(token: &SyntaxToken) -> Vec<StrPart<'_>> {
+    struct Parts<'a> {
+        token: &'a SyntaxToken,
+        text: String,
+        out: Vec<StrPart<'a>>,
+    }
+    impl Parts<'_> {
+        fn flush(&mut self) {
+            if !self.text.is_empty() {
+                self.out.push(StrPart::Text(std::mem::take(&mut self.text)));
+            }
+        }
+    }
+    impl Sink for Parts<'_> {
+        fn text(&mut self, ch: char) {
+            self.text.push(ch);
+        }
+        fn interpolation(&mut self, open: usize, close: usize) {
+            self.flush();
+            let start = self.token.range.start;
+            self.out.push(StrPart::Interp {
+                range: TextRange::new(start + open as u32 + 1, start + close as u32),
+                src: &self.token.text[open + 1..close],
+            });
+        }
+    }
+    let mut parts = Parts {
+        token,
+        text: String::new(),
+        out: Vec::new(),
+    };
+    if token.text.starts_with('"') {
+        scan(&token.text, &mut parts);
+    }
+    parts.flush();
+    parts.out
 }
 
 impl<'a> WhileStmt<'a> {
