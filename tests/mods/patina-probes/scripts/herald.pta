@@ -1,0 +1,25 @@
+// For P2 (predicted.md F2): inside a predicted handler the body's lasting id was 0,
+// so `emit` and `start` in `server { }` acted on entity 0, not on the presser's body.
+
+component Herald {
+    sync var casts = 0
+    sync var heard = 0            // each `fired` this body's own handler heard
+    sync var ticked = 0           // each `tick()` that ran to its end on this body
+
+    event fired
+
+    fn tick() {
+        wait 1s
+        ticked += 1
+    }
+
+    on fired { heard += 1 }
+
+    predicted on press(@patina-probes:herald) {
+        casts += 1
+        server {
+            emit fired
+            start tick()
+        }
+    }
+}

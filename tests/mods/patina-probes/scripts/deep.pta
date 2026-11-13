@@ -1,0 +1,24 @@
+// For BK8 (backend.md) and the engine's E3: a `pause` the engine refuses was ignored.
+// `dive` calls itself `depth` deep and waits at the bottom, so at a depth over the
+// engine's limit on a paused call's stack (32 frames) the wait is refused.
+
+component Deep {
+    let depth = 3
+    sync var stage = 0            // 1 used, 2 at the bottom, 3 after the wait
+    var running: Task? = none
+
+    on use(by: Player) {
+        stage = 1
+        running = start dive(depth)
+    }
+
+    fn dive(n: int) {
+        if n > 0 {
+            dive(n - 1)
+            return
+        }
+        stage = 2
+        wait 1s
+        stage = 3
+    }
+}

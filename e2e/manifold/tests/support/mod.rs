@@ -564,3 +564,75 @@ pub fn sent_ints(server: &mut Server, client: &Client, key: &str) -> Vec<i64> {
     all.sort();
     all
 }
+
+/// Every postcard `i64` of `bytes`, to its end: a part whose vars are all ints.
+pub fn ints(bytes: &[u8]) -> Vec<i64> {
+    let (mut at, mut out) = (0, Vec::new());
+    while at < bytes.len() {
+        out.push(int_at(bytes, &mut at));
+    }
+    out
+}
+
+/// Step until `presser` has no reaction waiting for its answer; the steps it took.
+/// `others` are the plain clients stepped with it.
+pub fn until_answered(
+    server: &mut Server,
+    presser: &mut Presser,
+    others: &mut [&mut Client],
+) -> u32 {
+    for n in 1..400 {
+        server
+            .step_with_pressers(others, &mut [presser], 1)
+            .unwrap();
+        if presser.ledger_len() == 0 {
+            return n;
+        }
+    }
+    panic!("no answer from the server: {:#?}", notices(server));
+}
+
+/// The world's ticks a second.
+pub fn tick_rate(server: &mut Server) -> u32 {
+    server
+        .read_world(|world| manifold_engine::TickRate::of(world).hz)
+        .unwrap()
+}
+
+/// Set field `field` of the settings part `component` on `entity`, as an editor
+/// does. The engine applies it.
+pub fn set_setting(
+    server: &mut Server,
+    entity: u64,
+    component: &str,
+    field: u16,
+    value: manifold_engine::dyn_value::DynScalar,
+) {
+    let component = component.to_string();
+    let result = server
+        .with_world(move |world| {
+            let id = manifold_engine::entity_identity::durable_id(
+                world,
+                Entity::from_bits(entity).unwrap(),
+            );
+            let batch = manifold_server_state::settings::SettingsBatch {
+                editor: manifold_server_state::settings::Editor::Host,
+                edits: vec![manifold_server_state::settings::SettingEdit {
+                    entity: id,
+                    component,
+                    field,
+                    change: manifold_server_state::settings::SettingChange::Set(value),
+                    expect: None,
+                }],
+            };
+            format!(
+                "{:?}",
+                manifold_server_state::settings::apply(world, &batch)
+            )
+        })
+        .unwrap();
+    assert!(
+        result.starts_with("Applied"),
+        "the setting is applied: {result}"
+    );
+}

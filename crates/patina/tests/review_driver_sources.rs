@@ -50,6 +50,7 @@ fn a_folder_a_build_ran_in_copies_as_it_did_before_the_build() {
         ("patina-koth", vec!["base-standins"]),
         ("patina-frost", vec!["base-standins"]),
         ("patina-grapple", vec!["base-standins"]),
+        ("patina-probes", vec!["base-standins"]),
     ] {
         let (disk, mut s) = open(&backend, name, &with);
         let before = the_mod(&disk);

@@ -1,0 +1,16 @@
+// For the asset-setting gap (TRIAGE, 2026-11-13; second engine wave): a setting that
+// names an asset reads as its declared default in a predicted handler, the whole
+// handler, because the engine cannot yet answer the asset's key on both machines.
+// The cue is the setting, played outside the block and inside it.
+
+component Tuned {
+    let thud = @base:frost_cast
+    sync var casts = 0
+
+    predicted on press(@patina-probes:tuned) {
+        let hit = entity.aim.trace(within: 20m, hits: .anything) ?? return
+        casts += 1
+        play_cue(thud, at: hit.point)
+        server { play_cue(thud, at: hit.point) }
+    }
+}

@@ -1,0 +1,16 @@
+// For R9b (reload.md): what a live value does when its var's type changes. A use
+// moves every var off its starting value, so a kept value and a reset one differ.
+
+enum Mode { calm, wild }
+
+component Shifty {
+    sync var span = 2.5s
+    sync var mode = Mode.wild
+    sync var count = 7
+
+    on use(by: Player) {
+        span += 1s
+        mode = .calm
+        count += 1
+    }
+}

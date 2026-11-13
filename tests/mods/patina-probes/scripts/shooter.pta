@@ -1,0 +1,24 @@
+// For P4 (predicted.md F4, decided by the owner): predicted code may change the
+// synced vars of a component it `needs` on the same body, through that component's
+// functions. Before, the handler's `writes` left that part out and the presser's run
+// failed on every press.
+
+component Ammo {
+    sync var rounds = 6
+
+    pub fn take() -> bool {
+        if rounds == 0 { return false }
+        rounds -= 1
+        return true
+    }
+}
+
+component Shooter {
+    needs ammo: Ammo
+    sync var shots = 0
+
+    predicted on press(@patina-probes:shoot) {
+        if !ammo.take() { return }
+        shots += 1
+    }
+}

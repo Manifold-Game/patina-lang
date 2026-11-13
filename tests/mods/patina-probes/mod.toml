@@ -1,0 +1,24 @@
+# Test-only: one small component per finding of the foundation review (2026-11-11)
+# that needs a script of its own to be seen end to end (e2e/manifold/tests/
+# probes_predicted.rs, probes_server.rs, reload_rules.rs). Each script says at its
+# top which finding it is for. A test's player pack or a spawned post decides which
+# component an entity carries; nothing here is an example of how to write a mod.
+[package]
+id = "patina-probes"
+name = "patina-probes"
+display_name = "Patina Probes"
+version = "0.1.0"
+sdk = "0.2"
+side = "both"
+kind = "game-module"
+wasm = "patina_probes.component.wasm"
+data_format = 1
+
+# `vanisher.pta` removes an entity that is not this mod's.
+[permissions]
+uses = ["entity.others"]
+
+# Patina modules keep nothing in their own memory between calls (and a mod with
+# predicted handlers must not).
+[runtime]
+memory = "scratch"

@@ -1,0 +1,18 @@
+// For the review's evidence table (rung 1): an int that overflows fails its run for
+// every operator, but only `+` had run as wasm. `op` picks the operator; 5 is a sum
+// that fits.
+
+component Overflow {
+    let op = 0
+    sync var kept = 0
+
+    on use(by: Player) {
+        let big = 9223372036854775807
+        let small = -9223372036854775807 - 1
+        if op == 1 { kept = small - 1 }
+        if op == 2 { kept = big * 2 }
+        if op == 3 { kept = -small }
+        if op == 4 { kept = small div -1 }
+        if op == 5 { kept = big - big + 7 }
+    }
+}

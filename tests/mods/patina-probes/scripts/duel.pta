@@ -1,0 +1,24 @@
+// For BK9 = IR-F3 (backend.md, ir.md): a call on another entity that comes back to a
+// component the run already holds got a second frame, and one write-back overwrote
+// the other. Here the used post calls its user, which calls back.
+
+component Duel {
+    sync var score = 0
+    sync var hits = 0
+
+    pub fn reward() {
+        score += 1
+    }
+
+    pub fn strike(by: Entity with Duel) {
+        hits += 1
+        by.Duel.reward()
+    }
+
+    on use(other: Entity with Duel) {
+        score += 10
+        other.Duel.strike(entity)
+        // What the call back added is there to read.
+        if score == 11 { score += 100 }
+    }
+}

@@ -1,0 +1,13 @@
+// For P1 (predicted.md F1): a component with a plain `var` could never predict,
+// because the player's machine, which has no server-only part, was made to write
+// one back on every press.
+
+component Total {
+    var total = 0                 // the server's alone
+    sync var casts = 0
+
+    predicted on press(@patina-probes:total) {
+        casts += 1
+        server { total += 1 }
+    }
+}

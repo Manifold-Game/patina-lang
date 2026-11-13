@@ -1,0 +1,13 @@
+// For P9 (predicted.md F9): `play_cue` inside `server { }` played for nobody. Two
+// sounds, so a test can tell the presser's own cue from the one the server sends.
+
+component Crier {
+    sync var casts = 0
+
+    predicted on press(@patina-probes:cry) {
+        let hit = entity.aim.trace(within: 20m, hits: .anything) ?? return
+        casts += 1
+        play_cue(@base:frost_cast, at: hit.point)
+        server { play_cue(@base:hook_thunk, at: hit.point) }
+    }
+}

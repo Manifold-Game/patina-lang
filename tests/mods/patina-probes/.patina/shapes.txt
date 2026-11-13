@@ -1,0 +1,35 @@
+# Patina's persist versions for this mod, one line per part and version: part version shape kinds.
+# Commit this file with the scripts. Do not edit or delete it: saved worlds are read by these versions.
+ammo 1  -
+ammo--public 1 rounds:int I64
+bell 1  -
+bell--public 1 rings:int I64
+crier 1  -
+crier--public 1 casts:int I64
+deep 1 running:Task? I64
+deep--public 1 stage:int I64
+deep--settings 1 depth:int I64
+duel 1  -
+duel--public 1 score:int,hits:int I64;I64
+flag 1  -
+flag--public 1 holder:Team?,seen:int Option(Enum(red|blue));I64
+herald 1  -
+herald--public 1 casts:int,heard:int,ticked:int I64;I64;I64
+overflow 1  -
+overflow--public 1 kept:int I64
+overflow--settings 1 op:int I64
+releaser 1  -
+releaser--public 1 releases:int,last_held:time I64;F64
+shifty 1  -
+shifty--public 1 span:time,mode:Mode,count:int F64;Enum(calm|wild);I64
+shooter 1  -
+shooter--public 1 shots:int I64
+tally 1 uses:int I64
+tally--public 1 shown:int I64
+total 1 total:int I64
+total--public 1 casts:int I64
+tuned 1  -
+tuned--public 1 casts:int I64
+tuned--settings 1 thud:Sound AssetRef(manifold-audio:sound-event)
+vanisher 1  -
+vanisher--public 1 casts:int I64
