@@ -106,7 +106,13 @@ pub fn render(src: &str, diags: &[Diagnostic]) -> String {
 
 /// The body of a handler whose code waits: it starts the function its code became
 /// (`patina-db`'s `starter`).
-fn starter(ci: usize, comp: &ComponentSig, hi: usize, fi: usize, hs: ast::Handler<'_>) -> TypedBody {
+fn starter(
+    ci: usize,
+    comp: &ComponentSig,
+    hi: usize,
+    fi: usize,
+    hs: ast::Handler<'_>,
+) -> TypedBody {
     let h = &comp.handlers[hi];
     let f = &comp.fns[fi];
     let range = hs.body().map_or(hs.range(), |b| b.range());
@@ -277,11 +283,11 @@ pub fn check_with(src: &str, assets: &Assets) -> Checked {
     let names = names(&components, &prelude, &amounts);
     let layouts: Vec<FrameLayout> = components.iter().map(frame::layout).collect();
     let mut module = Module::new();
-    module
-        .functions
-        .extend(runtime::functions().into_iter().filter(|f| {
-            f.name == runtime::STR_EQ || f.name == runtime::INT_TO_STR
-        }));
+    module.functions.extend(
+        runtime::functions()
+            .into_iter()
+            .filter(|f| f.name == runtime::STR_EQ || f.name == runtime::INT_TO_STR),
+    );
     let mut out = Vec::new();
     for (ci, typed, resumable) in bodies {
         let lowered = lower_body(&typed, &layouts[ci], &index, 0, resumable, &names);

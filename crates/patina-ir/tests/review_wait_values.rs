@@ -203,7 +203,8 @@ component Tester {
     );
     use patina_interp::Val::F64;
     let mut w = World::new(&c);
-    w.start("Tester.go", &[F64(3.0), F64(4.0), F64(0.0)]).unwrap();
+    w.start("Tester.go", &[F64(3.0), F64(4.0), F64(0.0)])
+        .unwrap();
     w.run(100).unwrap();
     assert_eq!(w.int("Tester", "stage"), 9);
     assert_eq!(w.var("Tester", "far"), vec![F64(5.0)]);

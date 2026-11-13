@@ -274,10 +274,9 @@ pub fn lower_body(
         fails: body.fails,
         body,
         res: None,
-        defer_flags: Vec::new(),
+        defer_flags: BTreeMap::new(),
+        for_slots: BTreeMap::new(),
         defer_blocks: Vec::new(),
-        next_defer: 0,
-        next_for: 0,
         plain: 0,
         enum_names,
         server_depth: 0,
@@ -290,14 +289,19 @@ pub fn lower_body(
             offset: ctx_offset(body.component_index),
         },
     ));
-    // `defer` flags, cleared: a fresh call has reached none.
-    let ndefers = analysis
-        .as_ref()
-        .map_or_else(|| count_defers(&body.stmts), |a| a.defers);
-    for _ in 0..ndefers {
+    // Every `for` and `defer` of the body has its slot from the start, found by its
+    // statement: a `defer`'s body is lowered once for each way out of its block,
+    // and each time its loops and its own `defer`s are the same ones. The flags are
+    // cleared: a fresh call has reached no `defer`.
+    let made = suspend::slots(&body.stmts);
+    for key in made.fors {
+        let place = lw.temp(ValTy::I64);
+        lw.for_slots.insert(key, place);
+    }
+    for key in made.defers {
         let flag = lw.temp(ValTy::I32);
         lw.emit(Inst::Set(flag, Expr::Op(Operand::I32(0))));
-        lw.defer_flags.push(flag);
+        lw.defer_flags.insert(key, flag);
     }
     let mut wait_sites = Vec::new();
     if let (Some(analysis), Some(mode)) = (analysis, mode) {
@@ -347,42 +351,6 @@ pub fn lower_body(
     }
 }
 
-/// How many `defer`s a body has (a body that doesn't wait has no analysis).
-fn count_defers(stmts: &[Stmt]) -> u32 {
-    fn expr(e: &TE) -> u32 {
-        match &e.kind {
-            TK::Match { arms, .. } => arms
-                .iter()
-                .map(|a| count_defers(&a.stmts) + a.value.as_ref().map_or(0, expr))
-                .sum(),
-            TK::If {
-                then, otherwise, ..
-            } => count_defers(then) + count_defers(otherwise),
-            TK::Wait(w) => match &w.kind {
-                WaitKind::First(arms) => arms.iter().map(|a| count_defers(&a.stmts)).sum(),
-                _ => 0,
-            },
-            _ => 0,
-        }
-    }
-    stmts
-        .iter()
-        .map(|s| match s {
-            Stmt::Defer { body, .. } => 1 + count_defers(body),
-            Stmt::Server { body, .. } => count_defers(body),
-            Stmt::If {
-                then, otherwise, ..
-            }
-            | Stmt::IfLet {
-                then, otherwise, ..
-            } => count_defers(then) + count_defers(otherwise),
-            Stmt::While { body, .. } | Stmt::For { body, .. } => count_defers(body),
-            Stmt::Expr(e) | Stmt::Let { init: e, .. } | Stmt::Assign { value: e, .. } => expr(e),
-            _ => 0,
-        })
-        .sum()
-}
-
 struct Lw<'a> {
     f: Function,
     layout: &'a FrameLayout,
@@ -402,13 +370,13 @@ struct Lw<'a> {
     body: &'a TypedBody,
     /// A function that waits: how it resumes.
     res: Option<Res>,
-    /// Each `defer`'s flag: reached and not yet run.
-    defer_flags: Vec<Local>,
-    /// Open blocks, innermost last: the `defer`s each has reached, by index, with
-    /// their bodies.
+    /// Each `defer`'s flag (reached and not yet run), by where the `defer` starts.
+    defer_flags: BTreeMap<u32, Local>,
+    /// Each `for` loop's place (which item is next), by where the loop starts.
+    for_slots: BTreeMap<u32, Local>,
+    /// Open blocks, innermost last: the `defer`s each has reached (by where each
+    /// starts), with their bodies.
     defer_blocks: Vec<Vec<(u32, Vec<Stmt>)>>,
-    next_defer: u32,
-    next_for: u32,
     /// Inside a statement with no wait site: no guards are needed.
     plain: u32,
     /// Every enum's case names, by enum id (for `.name`).
@@ -424,12 +392,8 @@ struct Res {
     /// The site being resumed, or 0 when running.
     rs: Local,
     fid: u32,
-    /// The next site's number.
-    next_site: u32,
     /// Compiler-made values' slots.
     hidden: BTreeMap<Hidden, Local>,
-    /// Each `for` loop's index slot, by loop.
-    for_index: Vec<Local>,
 }
 
 const CTX: Local = Local(0);
@@ -499,8 +463,8 @@ impl Lw<'_> {
         if self.res.is_none() || self.plain > 0 {
             return self.stmt_plain(s);
         }
-        let n = suspend::count_stmt(s);
-        if n == 0 {
+        let (a, b) = self.sites_in(s.range());
+        if a == b {
             let running = self.running();
             self.out.push(Vec::new());
             self.plain += 1;
@@ -515,9 +479,8 @@ impl Lw<'_> {
             return;
         }
         // Run it when running, or when the site resumed is in it.
-        let a = self.next_site();
         let running = self.running();
-        let into = self.resuming_in(a, a + n);
+        let into = self.resuming_in(a, b);
         let go = self.set(ValTy::I32, Expr::Bin(BinOp::Or, ValTy::I32, running, into));
         self.out.push(Vec::new());
         self.stmt_sites(s);
@@ -598,9 +561,12 @@ impl Lw<'_> {
                 self.emit(Inst::Block(vec![Inst::Loop(l)]));
             }
             Stmt::For {
-                local, items, body, ..
+                local,
+                items,
+                body,
+                range,
             } => {
-                let i = self.for_index();
+                let i = self.for_slots[&range.start];
                 self.emit(Inst::Set(i, Expr::Op(Operand::I64(0))));
                 self.out.push(Vec::new());
                 let done = self.set(
@@ -626,10 +592,9 @@ impl Lw<'_> {
                 let l = self.out.pop().expect("the loop");
                 self.emit(Inst::Block(vec![Inst::Loop(l)]));
             }
-            Stmt::Defer { body, .. } => {
-                let d = self.next_defer;
-                self.next_defer += 1;
-                let flag = self.defer_flags[d as usize];
+            Stmt::Defer { body, range } => {
+                let d = range.start;
+                let flag = self.defer_flags[&d];
                 self.emit(Inst::Set(flag, Expr::Op(Operand::I32(1))));
                 if let Some(b) = self.defer_blocks.last_mut() {
                     b.push((d, body.clone()));
@@ -1605,7 +1570,10 @@ impl Lw<'_> {
                 // Arms in order, each an `if` around the ones after it.
                 let mut chain: Vec<Inst> = Vec::new();
                 for arm in arms.iter().rev() {
+                    // An arm is a block: a `defer` in it runs when the arm ends,
+                    // after the arm's value is worked out (call B).
                     self.out.push(Vec::new());
+                    self.open_block();
                     if let Pat::Ok(Some(id)) = &arm.pat {
                         self.bind(*id, rest.clone());
                     }
@@ -1618,6 +1586,7 @@ impl Lw<'_> {
                             self.emit(Inst::Set(*o, Expr::Op(x)));
                         }
                     }
+                    self.close_block();
                     let body = self.out.pop().expect("the arm");
                     let cond = match &arm.pat {
                         Pat::Ok(_) => Some(Expr::Bin(
@@ -1663,7 +1632,10 @@ impl Lw<'_> {
             } => {
                 let c = self.expr(cond);
                 let outs: Vec<Local> = flat(e.ty).into_iter().map(|t| self.temp(t)).collect();
+                // Each branch is a block: a `defer` in it runs when the branch
+                // ends, after the branch's value is worked out (call B).
                 self.out.push(Vec::new());
+                self.open_block();
                 for s in then {
                     self.stmt(s);
                 }
@@ -1671,8 +1643,10 @@ impl Lw<'_> {
                 for (o, x) in outs.iter().zip(v) {
                     self.emit(Inst::Set(*o, Expr::Op(x)));
                 }
+                self.close_block();
                 let then_code = self.out.pop().expect("the branch");
                 self.out.push(Vec::new());
+                self.open_block();
                 for s in otherwise {
                     self.stmt(s);
                 }
@@ -1680,6 +1654,7 @@ impl Lw<'_> {
                 for (o, x) in outs.iter().zip(v) {
                     self.emit(Inst::Set(*o, Expr::Op(x)));
                 }
+                self.close_block();
                 let else_code = self.out.pop().expect("the branch");
                 self.emit(Inst::If {
                     cond: c[0].clone(),
@@ -2129,8 +2104,37 @@ impl Lw<'_> {
         self.set(ValTy::I32, Expr::Bin(BinOp::And, ValTy::I32, lo, hi))
     }
 
-    fn next_site(&self) -> u32 {
-        self.res.as_ref().map_or(1, |r| r.next_site)
+    /// The sites that stand in `range`, as numbers `a..b` (empty when none do).
+    fn sites_in(&self, range: TextRange) -> (u32, u32) {
+        self.res
+            .as_ref()
+            .map_or((0, 0), |r| r.analysis.sites_in(range))
+    }
+
+    /// The sites in a block's statements and its value, as numbers `a..b`.
+    fn sites_in_block(&self, stmts: &[Stmt], value: Option<&TE>) -> (u32, u32) {
+        let mut out = (0, 0);
+        let ranges = stmts.iter().map(Stmt::range).chain(value.map(|v| v.range));
+        for r in ranges {
+            let (a, b) = self.sites_in(r);
+            if a == b {
+                continue;
+            }
+            out = if out.0 == out.1 {
+                (a, b)
+            } else {
+                (out.0.min(a), out.1.max(b))
+            };
+        }
+        out
+    }
+
+    /// The number of the site expression `e` is.
+    fn site_at(&self, e: &TE) -> u32 {
+        self.res
+            .as_ref()
+            .and_then(|r| r.analysis.site_at(e.range))
+            .expect("a site lowering meets is one the analysis numbered")
     }
 
     /// Put values into a local's slots.
@@ -2160,17 +2164,6 @@ impl Lw<'_> {
             ),
             _ => Operand::I32(1),
         }
-    }
-
-    fn for_index(&mut self) -> Local {
-        let j = self.next_for;
-        self.next_for += 1;
-        if let Some(r) = &self.res
-            && let Some(l) = r.for_index.get(j as usize)
-        {
-            return *l;
-        }
-        self.temp(ValTy::I64)
     }
 
     /// The `for` loop's variable takes item `i`.
@@ -2210,14 +2203,18 @@ impl Lw<'_> {
     }
 
     fn run_defer(&mut self, d: u32, body: &[Stmt]) {
-        let flag = self.defer_flags[d as usize];
+        let flag = self.defer_flags[&d];
         self.out.push(Vec::new());
         self.emit(Inst::Set(flag, Expr::Op(Operand::I32(0))));
         self.plain += 1;
+        // The body is a block of its own: a `defer` in it runs when it ends, and
+        // nothing in it reaches the blocks around.
         let saved = std::mem::take(&mut self.defer_blocks);
+        self.open_block();
         for s in body {
             self.stmt_plain(s);
         }
+        self.close_block();
         self.defer_blocks = saved;
         self.plain -= 1;
         let then = self.out.pop().expect("the defer");
@@ -2276,14 +2273,11 @@ impl Lw<'_> {
         let rs = self.temp(ValTy::I32);
         self.emit(Inst::Set(rs, Expr::Op(Operand::I32(0))));
         let mut hidden = BTreeMap::new();
-        let mut for_index = Vec::new();
-        for j in 0..analysis.fors {
-            let l = self.temp(ValTy::I64);
-            hidden.insert(Hidden::ForIndex(j), l);
-            for_index.push(l);
+        for (key, place) in &self.for_slots {
+            hidden.insert(Hidden::ForIndex(*key), *place);
         }
-        for (d, flag) in self.defer_flags.iter().enumerate() {
-            hidden.insert(Hidden::Defer(d as u32), *flag);
+        for (key, flag) in &self.defer_flags {
+            hidden.insert(Hidden::Defer(*key), *flag);
         }
         for s in &analysis.sites {
             for l in &s.live {
@@ -2303,9 +2297,7 @@ impl Lw<'_> {
             analysis,
             rs,
             fid,
-            next_site: 1,
             hidden,
-            for_index,
         });
         // Resuming: read this call's frame, put its values back, and go to its site.
         self.out.push(Vec::new());
@@ -2763,13 +2755,6 @@ impl Lw<'_> {
         });
     }
 
-    fn take_site(&mut self) -> u32 {
-        let r = self.res.as_mut().expect("resumable");
-        let k = r.next_site;
-        r.next_site += 1;
-        k
-    }
-
     fn rs_is(&mut self, k: u32) -> Operand {
         let rs = self.res.as_ref().expect("resumable").rs;
         self.set(
@@ -2859,8 +2844,7 @@ impl Lw<'_> {
                 otherwise,
                 ..
             } => {
-                let a = self.next_site();
-                let nt = suspend::count_stmts(then);
+                let (a, b) = self.sites_in_block(then, None);
                 let c = self.temp(ValTy::I32);
                 let running = self.running();
                 self.out.push(Vec::new());
@@ -2870,7 +2854,7 @@ impl Lw<'_> {
                 self.emit(Inst::Set(c, Expr::Op(x[0].clone())));
                 let when_running = self.out.pop().expect("the condition");
                 self.out.push(Vec::new());
-                let into = self.resuming_in(a, a + nt);
+                let into = self.resuming_in(a, b);
                 self.emit(Inst::Set(c, Expr::Op(into)));
                 let when_resuming = self.out.pop().expect("the resume");
                 self.emit(Inst::If {
@@ -2894,8 +2878,7 @@ impl Lw<'_> {
                 otherwise,
                 ..
             } => {
-                let a = self.next_site();
-                let nt = suspend::count_stmts(then);
+                let (a, b) = self.sites_in_block(then, None);
                 let c = self.temp(ValTy::I32);
                 let running = self.running();
                 self.out.push(Vec::new());
@@ -2907,7 +2890,7 @@ impl Lw<'_> {
                 self.plain -= 1;
                 let when_running = self.out.pop().expect("the value");
                 self.out.push(Vec::new());
-                let into = self.resuming_in(a, a + nt);
+                let into = self.resuming_in(a, b);
                 self.emit(Inst::Set(c, Expr::Op(into)));
                 let when_resuming = self.out.pop().expect("the resume");
                 self.emit(Inst::If {
@@ -2948,9 +2931,12 @@ impl Lw<'_> {
                 self.emit(Inst::Block(vec![Inst::Loop(l)]));
             }
             Stmt::For {
-                local, items, body, ..
+                local,
+                items,
+                body,
+                range,
             } => {
-                let i = self.for_index();
+                let i = self.for_slots[&range.start];
                 let running = self.running();
                 self.emit(Inst::If {
                     cond: running,
@@ -3001,7 +2987,7 @@ impl Lw<'_> {
         match &e.kind {
             TK::Wait(w) => match &w.kind {
                 WaitKind::Time(x) => {
-                    let k = self.take_site();
+                    let k = self.site_at(e);
                     let is = self.rs_is(k);
                     self.out.push(Vec::new());
                     self.clear_rs();
@@ -3023,7 +3009,7 @@ impl Lw<'_> {
                     vec![]
                 }
                 WaitKind::Until(x) => {
-                    let k = self.take_site();
+                    let k = self.site_at(e);
                     // block { loop { if rs == k { rs = 0; cancel? } else { if c leave; pause } again } }
                     self.out.push(Vec::new());
                     let is = self.rs_is(k);
@@ -3057,7 +3043,7 @@ impl Lw<'_> {
                 waits: Some(_),
                 ..
             } => {
-                let k = self.take_site();
+                let k = self.site_at(e);
                 let mut flat_args = vec![
                     Operand::Local(CTX),
                     Operand::Local(SELF_HANDLE),
@@ -3124,11 +3110,9 @@ impl Lw<'_> {
                 let when_running = self.out.pop().expect("the scrutinee");
                 // Resuming: the arm whose sites hold the one resumed.
                 self.out.push(Vec::new());
-                let mut at = self.next_site();
                 for arm in arms {
-                    let n = suspend::count_stmts(&arm.stmts)
-                        + arm.value.as_ref().map_or(0, suspend::count_expr);
-                    let into = self.resuming_in(at, at + n);
+                    let (a, b) = self.sites_in_block(&arm.stmts, arm.value.as_ref());
+                    let into = self.resuming_in(a, b);
                     // What `sel` would have been for this arm to run: its case, the
                     // status of a success, or what no case is (`else`).
                     let case = match arm.pat {
@@ -3141,7 +3125,6 @@ impl Lw<'_> {
                         then: vec![Inst::Set(sel, Expr::Op(Operand::I32(case)))],
                         otherwise: vec![],
                     });
-                    at += n;
                 }
                 let when_resuming = self.out.pop().expect("the resume");
                 self.emit(Inst::If {
@@ -3207,7 +3190,8 @@ impl Lw<'_> {
     }
 
     fn site_or_plain(&mut self, e: &TE) -> Vec<Operand> {
-        if suspend::count_expr(e) > 0 {
+        let (a, b) = self.sites_in(e.range);
+        if a != b {
             self.site_expr(e)
         } else {
             let running = self.running();
@@ -3273,25 +3257,35 @@ impl Lw<'_> {
     /// cancelled, so its `defer`s run [O4]. Time and `until` arms are checked
     /// before a call arm, so a call loses a tie to them.
     fn race(&mut self, e: &TE, arms: &[patina_sema::thir::RaceArm]) -> Vec<Operand> {
-        let k = self.take_site();
+        let k = self.site_at(e);
+        // The race's own values are named by the race, as the analysis names them.
+        let key = e.range.start;
         let outs: Vec<Local> = flat(e.ty).into_iter().map(|t| self.temp(t)).collect();
         let win = self.temp(ValTy::I32);
         self.emit(Inst::Set(win, Expr::Op(Operand::I32(-1))));
-        let first_body = self.next_site();
-        let body_counts: Vec<u32> = arms
+        // The sites in each arm's body, and in all of them.
+        let arm_sites: Vec<(u32, u32)> = arms
             .iter()
-            .map(|a| {
-                suspend::count_stmts(&a.stmts) + a.value.as_ref().map_or(0, suspend::count_expr)
-            })
+            .map(|a| self.sites_in_block(&a.stmts, a.value.as_ref()))
             .collect();
-        let end = first_body + body_counts.iter().sum::<u32>();
+        let bodies_sites =
+            arm_sites
+                .iter()
+                .filter(|(a, b)| a != b)
+                .fold((0, 0), |all: (u32, u32), (a, b)| {
+                    if all.0 == all.1 {
+                        (*a, *b)
+                    } else {
+                        (all.0.min(*a), all.1.max(*b))
+                    }
+                });
         let hidden = |s: &Self, h: Hidden| s.res.as_ref().and_then(|r| r.hidden.get(&h).copied());
         let call_arm = arms
             .iter()
             .position(|a| matches!(a.trigger, Trigger::Call(_)));
         let (at, every) = (
-            hidden(self, Hidden::RaceAt(k)),
-            hidden(self, Hidden::RaceEvery(k)),
+            hidden(self, Hidden::RaceAt(key)),
+            hidden(self, Hidden::RaceEvery(key)),
         );
         let call_results: Vec<Local> = match call_arm.map(|i| &arms[i].trigger) {
             Some(Trigger::Call(c)) => {
@@ -3353,7 +3347,7 @@ impl Lw<'_> {
             let mut candidates = Vec::new();
             for (i, a) in arms.iter().enumerate() {
                 if let Trigger::Time(_) = a.trigger
-                    && let Some(d) = hidden(s, Hidden::RaceDue(k, i as u32))
+                    && let Some(d) = hidden(s, Hidden::RaceDue(key, i as u32))
                 {
                     candidates.push(d);
                 }
@@ -3397,18 +3391,16 @@ impl Lw<'_> {
             s.wake_set(Operand::Local(w), Operand::Local(ev));
         };
 
-        let in_body = self.resuming_in(first_body, end);
+        let in_body = self.resuming_in(bodies_sites.0, bodies_sites.1);
         // Resuming inside an arm's body: that arm won earlier.
         self.out.push(Vec::new());
-        let mut at_site = first_body;
-        for (i, n) in body_counts.iter().enumerate() {
-            let into = self.resuming_in(at_site, at_site + n);
+        for (i, (a, b)) in arm_sites.iter().enumerate() {
+            let into = self.resuming_in(*a, *b);
             self.emit(Inst::If {
                 cond: into,
                 then: vec![Inst::Set(win, Expr::Op(Operand::I32(i as i32)))],
                 otherwise: vec![],
             });
-            at_site += n;
         }
         let pick = self.out.pop().expect("the pick");
 
@@ -3450,7 +3442,7 @@ impl Lw<'_> {
             self.out.push(Vec::new());
             match &a.trigger {
                 Trigger::Time(_) => {
-                    if let Some(d) = hidden(self, Hidden::RaceDue(k, i as u32)) {
+                    if let Some(d) = hidden(self, Hidden::RaceDue(key, i as u32)) {
                         let due = self.set(
                             ValTy::I32,
                             Expr::Bin(BinOp::GeS, ValTy::I64, now.clone(), Operand::Local(d)),
@@ -3579,7 +3571,7 @@ impl Lw<'_> {
         self.plain += 1;
         for (i, a) in arms.iter().enumerate() {
             if let Trigger::Time(x) = &a.trigger
-                && let Some(d) = hidden(self, Hidden::RaceDue(k, i as u32))
+                && let Some(d) = hidden(self, Hidden::RaceDue(key, i as u32))
             {
                 let secs = self.expr(x);
                 let due = self.due_in(secs[0].clone());

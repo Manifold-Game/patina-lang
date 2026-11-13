@@ -382,7 +382,11 @@ impl<'m> World<'m> {
             let at = alloc(&mut w.m.host.heap, &mut w.m.mem, size, 8);
             w.m.host.frames.push((at, size));
             w.m.mem
-                .store(MemTy::I32, ctx + lower::ctx_offset(ci as u16), Val::I32(at as i32))
+                .store(
+                    MemTy::I32,
+                    ctx + lower::ctx_offset(ci as u16),
+                    Val::I32(at as i32),
+                )
                 .expect("the frame table");
             let inits = comp
                 .vars
@@ -417,7 +421,12 @@ impl<'m> World<'m> {
                 v
             }
             Const::Str(s) | Const::Asset(s) | Const::Part(s) => {
-                let p = alloc(&mut self.m.host.heap, &mut self.m.mem, s.len() as u32 + 1, 1);
+                let p = alloc(
+                    &mut self.m.host.heap,
+                    &mut self.m.mem,
+                    s.len() as u32 + 1,
+                    1,
+                );
                 self.m.mem.write(p, s.as_bytes()).expect("a string");
                 vec![Val::I32(p as i32), Val::I32(s.len() as i32)]
             }
@@ -444,7 +453,8 @@ impl<'m> World<'m> {
         match stored(ty) {
             Stored::Bytes => {
                 for (k, v) in vals.iter().enumerate() {
-                    mem.store(MemTy::I32, at + 4 * k as u32, *v).expect("a slot");
+                    mem.store(MemTy::I32, at + 4 * k as u32, *v)
+                        .expect("a slot");
                 }
             }
             Stored::Cells(_) => {
@@ -581,8 +591,16 @@ impl<'m> World<'m> {
         h.frames_out.clear();
         h.cancelling = task.cancelled;
         h.wake = (-1, 0);
-        let mut args = vec![Val::I32(h.ctx as i32), Val::I64(HANDLE), Val::I64(ENTITY_ID)];
-        args.extend(f.params[3..f.params.len() - 1].iter().map(|t| Val::zero(*t)));
+        let mut args = vec![
+            Val::I32(h.ctx as i32),
+            Val::I64(HANDLE),
+            Val::I64(ENTITY_ID),
+        ];
+        args.extend(
+            f.params[3..f.params.len() - 1]
+                .iter()
+                .map(|t| Val::zero(*t)),
+        );
         args.push(Val::I32(1));
         let out = self.m.call(&body.qualified, &args)?;
         let spawned: Vec<Task> = self.m.host.spawned.drain(..).collect();

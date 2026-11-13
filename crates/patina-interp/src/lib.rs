@@ -274,7 +274,9 @@ impl<'m, H: Host> Machine<'m, H> {
             Flow::Return(v) => v,
             Flow::Normal if f.results.is_empty() => Vec::new(),
             Flow::Normal => {
-                return Err(Trap::Wasm(format!("`{name}` fell off its end with no result")));
+                return Err(Trap::Wasm(format!(
+                    "`{name}` fell off its end with no result"
+                )));
             }
             Flow::Br(_) => return Err(Trap::Wasm(format!("`{name}`: a branch out of the body"))),
         };
@@ -357,7 +359,12 @@ impl<'m, H: Host> Machine<'m, H> {
         Ok(())
     }
 
-    fn run(&mut self, f: &'m Function, locals: &mut Vec<Val>, body: &'m [Inst]) -> Result<Flow, Trap> {
+    fn run(
+        &mut self,
+        f: &'m Function,
+        locals: &mut Vec<Val>,
+        body: &'m [Inst],
+    ) -> Result<Flow, Trap> {
         for i in body {
             if self.fuel == 0 {
                 return Err(Trap::OutOfFuel);

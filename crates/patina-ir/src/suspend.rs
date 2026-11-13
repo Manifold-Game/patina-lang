@@ -6,11 +6,18 @@
 //! `mode` after its parameters (0: a fresh call, 1: resume from the task's frames)
 //! and gives a status before its results (0: it returned, 1: it paused and pushed
 //! its frame, 2: it was cancelled and ran its `defer`s). Each wait, and each call of
-//! a function that waits, is a **site**. Sites are numbered `1..` in the order the
-//! lowering meets them, which is the order [`analyze`] walks; a statement holds a
-//! contiguous range of them, which is how a resumed call skips to its site: every
-//! statement runs only when the call is not resuming (`rs == 0`) or its range holds
-//! the site being resumed (`rs`).
+//! a function that waits, is a **site**. Sites are numbered `1..` in source order by
+//! [`analyze`]; a statement holds a contiguous range of them, which is how a resumed
+//! call skips to its site: every statement runs only when the call is not resuming
+//! (`rs == 0`) or its range holds the site being resumed (`rs`).
+//!
+//! Nothing here or in lowering is found by counting as it goes. A site is found by
+//! the expression it is ([`Analysis::site_at`]), a statement's sites by the text the
+//! statement covers ([`Analysis::sites_in`]), and a compiler-made value (a loop's
+//! place, a `defer`'s flag, a race's due times) by the statement it belongs to
+//! ([`Hidden`], [`slots`]). Lowering meets a `defer`'s body once per way out of its
+//! block, and the liveness walk meets it once, where it stands: counters replayed in
+//! those two orders would not agree, and once did not.
 //!
 //! What a frame keeps at a site is the locals **live** across it: declared before it,
 //! still in scope, and read after it (or anywhere in a loop around it, which may go
@@ -26,19 +33,48 @@ use patina_sema::thir::{Expr, ExprKind, LocalId, Stmt, Trigger, WaitKind};
 use patina_sema::{Ty, TypedBody};
 use patina_syntax::TextRange;
 
-/// A value a frame keeps that the source doesn't name: compiler-made locals.
+/// A value a frame keeps that the source doesn't name: compiler-made locals. Each
+/// belongs to a statement (or a `wait first`), named here by where that starts in
+/// the file: two statements of one kind never start at the same place. The place is
+/// only a name inside one build; a frame's layout names these values by what they
+/// belong to instead ([`analyze`]), so an edit elsewhere keeps it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Hidden {
-    /// Which item of `for` loop `j` is next.
+    /// Which item of the `for` loop is next.
     ForIndex(u32),
-    /// Whether `defer` `d` has been reached (and not yet run).
+    /// Whether the `defer` has been reached (and not yet run).
     Defer(u32),
-    /// A `wait first` at site `k`: the tick its time arm `a` is due.
+    /// A `wait first`: the tick its time arm `a` is due.
     RaceDue(u32, u32),
-    /// A `wait first` at site `k` racing a call: the tick the call's wait is due
-    /// (-1 for none) and whether it waits every tick.
+    /// A `wait first` racing a call: the tick the call's wait is due (-1 for none)
+    /// and whether it waits every tick.
     RaceAt(u32),
     RaceEvery(u32),
+}
+
+/// The compiler-made values every body has, waiting or not.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Slots {
+    /// Each `for` loop, by where its statement starts.
+    pub fors: Vec<u32>,
+    /// Each `defer`, by where its statement starts.
+    pub defers: Vec<u32>,
+}
+
+/// Every `for` and `defer` of a body, wherever it stands: in a block, a `match`
+/// arm, a branch of a value `if`, a `return`'s value, another `defer`.
+pub fn slots(stmts: &[Stmt]) -> Slots {
+    use patina_sema::thir::Node;
+    let mut out = Slots::default();
+    patina_sema::thir::walk(stmts, &mut |n| {
+        match n {
+            Node::Stmt(Stmt::For { range, .. }) => out.fors.push(range.start),
+            Node::Stmt(Stmt::Defer { range, .. }) => out.defers.push(range.start),
+            _ => {}
+        }
+        true
+    });
+    out
 }
 
 /// One live value of a site.
@@ -63,13 +99,31 @@ pub struct SiteInfo {
 /// What lowering needs to know of a resumable body.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub struct Analysis {
-    /// Site `k` is `sites[k - 1]`.
+    /// Site `k` is `sites[k - 1]`, in source order.
     pub sites: Vec<SiteInfo>,
-    /// How many `for` loops and `defer`s the body has.
-    pub fors: u32,
-    pub defers: u32,
-    /// The `for` loops' variables, by index (for naming their hidden index).
-    pub for_names: Vec<String>,
+}
+
+impl Analysis {
+    /// The number of the site the expression at `range` is.
+    pub fn site_at(&self, range: TextRange) -> Option<u32> {
+        self.sites
+            .iter()
+            .position(|s| s.range == range)
+            .map(|i| i as u32 + 1)
+    }
+
+    /// The sites that stand in `range`, as numbers `a..b` (empty when it holds
+    /// none): sites are numbered in source order, so they are one run.
+    pub fn sites_in(&self, range: TextRange) -> (u32, u32) {
+        let inside = |s: &SiteInfo| range.start <= s.range.start && s.range.start < range.end;
+        match self.sites.iter().position(inside) {
+            Some(first) => {
+                let n = self.sites[first..].iter().take_while(|s| inside(s)).count();
+                (first as u32 + 1, (first + n) as u32 + 1)
+            }
+            None => (0, 0),
+        }
+    }
 }
 
 /// The engine's number for a function: a hash of its qualified name.
@@ -308,9 +362,8 @@ struct Walk<'a> {
     /// Hidden values: declared when, in scope until.
     hidden: BTreeMap<Hidden, (u32, u32)>,
     sites: Vec<WalkSite>,
-    fors: u32,
-    defers: u32,
-    for_names: Vec<String>,
+    /// Each `for` loop's variable, for naming its place in a layout.
+    for_names: BTreeMap<u32, String>,
 }
 
 impl Walk<'_> {
@@ -431,11 +484,14 @@ impl Walk<'_> {
                 self.loop_end();
             }
             Stmt::For {
-                local, items, body, ..
+                local,
+                items,
+                body,
+                range,
             } => {
-                let j = self.fors;
-                self.fors += 1;
-                self.for_names.push(self.body.local(*local).name.clone());
+                let j = range.start;
+                self.for_names
+                    .insert(j, self.body.local(*local).name.clone());
                 self.open();
                 self.declare(Live::Hidden(Hidden::ForIndex(j)));
                 self.loop_start();
@@ -453,9 +509,8 @@ impl Walk<'_> {
                 self.loop_end();
                 self.close();
             }
-            Stmt::Defer { body, .. } => {
-                let d = self.defers;
-                self.defers += 1;
+            Stmt::Defer { body, range } => {
+                let d = range.start;
                 self.declare(Live::Hidden(Hidden::Defer(d)));
                 // The body's reads happen when the block ends.
                 let mut reads = Vec::new();
@@ -505,7 +560,7 @@ impl Walk<'_> {
                     self.loop_end();
                 }
                 WaitKind::First(arms) => {
-                    let k = self.sites.len() as u32 + 1;
+                    let k = e.range.start;
                     let mut extra = Vec::new();
                     for (a, arm) in arms.iter().enumerate() {
                         match &arm.trigger {
@@ -638,9 +693,7 @@ pub fn analyze(body: &TypedBody) -> Analysis {
         loops: Vec::new(),
         hidden: BTreeMap::new(),
         sites: Vec::new(),
-        fors: 0,
-        defers: 0,
-        for_names: Vec::new(),
+        for_names: BTreeMap::new(),
     };
     w.open();
     for p in &body.params {
@@ -694,11 +747,16 @@ pub fn analyze(body: &TypedBody) -> Analysis {
                     let local = body.local(*id);
                     format!("{}:{:?};", local.name, local.ty)
                 }
+                // A compiler-made value by what it belongs to, never by where
+                // that stands: its place among the kept ones is its order here.
                 Live::Hidden(Hidden::ForIndex(j)) => format!(
                     "for {}:index;",
-                    w.for_names.get(*j as usize).cloned().unwrap_or_default()
+                    w.for_names.get(j).cloned().unwrap_or_default()
                 ),
-                Live::Hidden(x) => format!("{x:?};"),
+                Live::Hidden(Hidden::Defer(_)) => "defer:reached;".to_string(),
+                Live::Hidden(Hidden::RaceDue(_, a)) => format!("race arm {a}:due;"),
+                Live::Hidden(Hidden::RaceAt(_)) => "race call:due;".to_string(),
+                Live::Hidden(Hidden::RaceEvery(_)) => "race call:every tick;".to_string(),
             };
             h = fnv1a(text.as_bytes(), h);
         }
@@ -710,10 +768,11 @@ pub fn analyze(body: &TypedBody) -> Analysis {
             range: *range,
         });
     }
-    Analysis {
-        sites,
-        fors: w.fors,
-        defers: w.defers,
-        for_names: w.for_names,
-    }
+    debug_assert!(
+        sites
+            .windows(2)
+            .all(|p| p[0].range.start < p[1].range.start),
+        "sites are numbered in source order"
+    );
+    Analysis { sites }
 }
