@@ -365,3 +365,71 @@ struct Free {
         "`until` is an Until, which holds a Sound, and a `Motion` can't carry one: the engine keeps it as plain values"
     );
 }
+
+#[test]
+fn bk5_the_catalog_holds_every_kind_a_key_is() {
+    // One kind per key: the last one read won, whichever order that was.
+    let mut a = Assets::parse("item game:coin\nsound game:coin\nprefab game:crew\n");
+    a.add("player_archetype", "game:crew");
+    let mut b = Assets::default();
+    b.add("player_archetype", "game:crew");
+    b.extend(&Assets::parse(
+        "sound game:coin\nprefab game:crew\nitem game:coin\n",
+    ));
+    assert_eq!(a, b, "the order things are read in changes nothing");
+    assert_eq!(
+        a.kinds_of("game:coin").collect::<Vec<_>>(),
+        ["item", "sound"]
+    );
+    assert!(a.has("game:crew", "prefab") && a.has("game:crew", "player_archetype"));
+    assert!(!a.has("game:coin", "tag"));
+    assert_eq!(a.kinds_of("game:nope").count(), 0);
+    assert_eq!(a.keys().collect::<Vec<_>>(), ["game:coin", "game:crew"]);
+}
+
+#[test]
+fn bk5_a_key_that_is_two_kinds_is_the_one_its_type_says() {
+    let (p, diags) = patina_sema::prelude::read(
+        "host type Item: asset(item)\nhost type Sound: asset(sound)\n\
+         host event use(user: Entity) = \"Entity.interacted\"\n",
+    );
+    assert!(diags.is_empty(), "{diags:?}");
+    let src = "component Shop {
+    let stock: Item = @game:coin
+    let chime: Sound = @game:coin
+    let key = @game:brass_key
+    let which = @game:coin
+}
+";
+    let parse = parse_file(src);
+    let mut assets = Assets::parse("item game:coin\nsound game:coin\nitem game:brass_key\n");
+    // The build's own notes about a key never stand in for what the key is.
+    assets.add("player_archetype", "game:brass_key");
+    let items = file_items(
+        "scripts/t.pta",
+        &parse.tree,
+        &ItemCx {
+            prelude: &p,
+            assets: &assets,
+            src,
+            amounts: &[],
+        },
+    );
+    let s = &items.components[0].settings;
+    let got: Vec<(&str, Ty)> = s.iter().map(|s| (s.name.as_str(), s.ty)).collect();
+    assert_eq!(
+        got,
+        [
+            ("stock", p.ty("Item").unwrap()),
+            ("chime", p.ty("Sound").unwrap()),
+            ("key", p.ty("Item").unwrap())
+        ]
+    );
+    let d = &items.diagnostics;
+    assert_eq!(d.len(), 1, "{d:?}");
+    assert_eq!(d[0].code, "P0604");
+    assert_eq!(
+        d[0].message,
+        "`game:coin` is an item and a sound: say which is meant"
+    );
+}

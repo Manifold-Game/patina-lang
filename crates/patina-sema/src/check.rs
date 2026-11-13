@@ -1520,14 +1520,14 @@ impl Cx<'_> {
         self.expr(inner, expected)
     }
 
-    fn asset_lit(&mut self, t: &SyntaxToken, range: TextRange) -> Expr {
+    fn asset_lit(&mut self, t: &SyntaxToken, expected: Option<Ty>, range: TextRange) -> Expr {
         let icx = ItemCx {
             prelude: self.cx.prelude,
             assets: self.cx.assets,
             src: "",
             amounts: self.cx.amounts,
         };
-        match asset(t, &icx, &mut self.diags) {
+        match asset(t, expected, &icx, &mut self.diags) {
             Some((Const::Asset(key), ty)) => Expr {
                 kind: ExprKind::Asset(key),
                 ty,
@@ -1539,7 +1539,7 @@ impl Cx<'_> {
 
     fn literal_expr(&mut self, t: &SyntaxToken, expected: Option<Ty>, range: TextRange) -> Expr {
         if t.kind == SyntaxKind::Asset {
-            return self.asset_lit(t, range);
+            return self.asset_lit(t, expected, range);
         }
         match literal(t, &mut self.diags) {
             Some((Const::Int(n), _)) => Expr {

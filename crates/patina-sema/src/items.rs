@@ -68,36 +68,86 @@ impl Const {
     }
 }
 
-/// The assets a mod can name: its own and its dependencies', by key, with their kind
-/// (`item`, `sound`, `tag`).
+/// The assets a mod can name: its own and its dependencies', by key, each with the
+/// kinds it is (`item`, `sound`, `tag`).
+///
+/// One key may be several kinds: the host keeps a registry per kind, so an item and
+/// a sound may both be `game:coin`, and the build's own bookkeeping (which archetype
+/// players join as, what each archetype carries) is kept under kinds of its own
+/// beside the real ones. Holding one kind per key made the last entry read win, so
+/// a build's outcome followed the order its data files were read in.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub struct Assets {
-    pub keys: BTreeMap<String, String>,
+    kinds: BTreeMap<String, std::collections::BTreeSet<String>>,
 }
 
 impl Assets {
+    /// `key` is (also) a `kind`.
+    pub fn add(&mut self, kind: &str, key: impl Into<String>) {
+        self.kinds
+            .entry(key.into())
+            .or_default()
+            .insert(kind.to_string());
+    }
+
+    /// Everything `other` holds, too.
+    pub fn extend(&mut self, other: &Assets) {
+        for (key, kind) in other.iter() {
+            self.add(kind, key);
+        }
+    }
+
+    /// The kinds `key` is, in name order; none when there is no such key.
+    pub fn kinds_of(&self, key: &str) -> impl Iterator<Item = &str> {
+        self.kinds
+            .get(key)
+            .into_iter()
+            .flat_map(|kinds| kinds.iter().map(String::as_str))
+    }
+
+    /// Whether `key` is a `kind`.
+    pub fn has(&self, key: &str, kind: &str) -> bool {
+        self.kinds.get(key).is_some_and(|k| k.contains(kind))
+    }
+
+    /// Every key, once.
+    pub fn keys(&self) -> impl Iterator<Item = &str> {
+        self.kinds.keys().map(String::as_str)
+    }
+
+    /// Every `(key, kind)`, in key order then kind order.
+    pub fn iter(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.kinds
+            .iter()
+            .flat_map(|(key, kinds)| kinds.iter().map(move |kind| (key.as_str(), kind.as_str())))
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.kinds.is_empty()
+    }
+
     /// Whether every player's body carries the mod's component `component`
     /// (`player_component` entries, from the archetype players join as) [C2].
     pub fn players_carry(&self, component: &str) -> bool {
         let snake = crate::predict::snake(component);
-        self.keys.iter().any(|(key, kind)| {
+        self.iter().any(|(key, kind)| {
             kind == "player_component" && key.split_once(':').is_some_and(|(_, c)| c == snake)
         })
     }
 
     /// Read a catalog: one `kind key` per line, `#` comments.
     pub fn parse(text: &str) -> Assets {
-        let mut keys = BTreeMap::new();
+        let mut assets = Assets::default();
         for line in text.lines() {
             let line = line.trim();
             if line.is_empty() || line.starts_with('#') {
                 continue;
             }
             if let Some((kind, key)) = line.split_once(char::is_whitespace) {
-                keys.insert(key.trim().to_string(), kind.to_string());
+                assets.add(kind, key.trim());
             }
         }
-        Assets { keys }
+        assets
     }
 }
 
@@ -1787,7 +1837,7 @@ fn setting_value(
 ) -> Option<(Const, Ty, bool)> {
     match e.kind() {
         ExprKind::Literal(t) if t.kind == SyntaxKind::Asset => {
-            asset(t, cx, diags).map(|(c, ty)| (c, ty, false))
+            asset(t, want, cx, diags).map(|(c, ty)| (c, ty, false))
         }
         // `entity.model.part("hinge")`: a part of the entity's model, by name.
         ExprKind::Call {
@@ -1858,39 +1908,79 @@ fn not_constant<T>(e: ast::Expr<'_>, diags: &mut Vec<Diagnostic>) -> Option<T> {
     None
 }
 
-/// An asset literal: its key, and its type from the catalog's kind.
-pub fn asset(t: &SyntaxToken, cx: &ItemCx<'_>, diags: &mut Vec<Diagnostic>) -> Option<(Const, Ty)> {
+/// An asset literal: its key, and its type from the kind the catalog gives the key.
+/// A key that is several kinds scripts can name (an item and a sound) is the one
+/// `want` says, and must be told which when nothing says.
+pub fn asset(
+    t: &SyntaxToken,
+    want: Option<Ty>,
+    cx: &ItemCx<'_>,
+    diags: &mut Vec<Diagnostic>,
+) -> Option<(Const, Ty)> {
     let key = t.text.trim_start_matches('@').to_string();
-    match cx.assets.keys.get(&key) {
-        Some(kind) => match cx.prelude.asset_type(kind) {
-            Some(ty) => Some((Const::Asset(key), ty)),
-            None => {
-                diags.push(Diagnostic::error(
-                    "P0602",
-                    t.range,
-                    format!("`{key}` is a {kind}, which scripts can't use on this host yet"),
-                ));
-                None
-            }
-        },
-        None => {
-            let close = closest(&key, cx.assets.keys.keys().map(String::as_str));
-            let kind = close
-                .and_then(|c| cx.assets.keys.get(c))
-                .map_or("asset", String::as_str);
-            let mut d = Diagnostic::error(
-                "P0601",
+    // The kind a message names a key by: one scripts can name, if it is any.
+    let kind_of = |key: &str| -> Option<&str> {
+        cx.assets
+            .kinds_of(key)
+            .find(|k| cx.prelude.asset_type(k).is_some())
+            .or_else(|| cx.assets.kinds_of(key).next())
+    };
+    let Some(first) = kind_of(&key) else {
+        let close = closest(&key, cx.assets.keys());
+        let kind = close.and_then(kind_of).unwrap_or("asset");
+        let mut d = Diagnostic::error(
+            "P0601",
+            t.range,
+            format!("There is no {kind} named `{key}`."),
+        );
+        if let Some(c) = close {
+            d = d.help(format!("Did you mean `@{c}`?")).fix(
+                format!("Use @{c}"),
                 t.range,
-                format!("There is no {kind} named `{key}`."),
+                format!("@{c}"),
             );
-            if let Some(c) = close {
-                d = d.help(format!("Did you mean `@{c}`?")).fix(
-                    format!("Use @{c}"),
-                    t.range,
-                    format!("@{c}"),
-                );
+        }
+        diags.push(d);
+        return None;
+    };
+    let typed: Vec<(&str, Ty)> = cx
+        .assets
+        .kinds_of(&key)
+        .filter_map(|k| cx.prelude.asset_type(k).map(|ty| (k, ty)))
+        .collect();
+    match typed.as_slice() {
+        [] => {
+            diags.push(Diagnostic::error(
+                "P0602",
+                t.range,
+                format!("`{key}` is a {first}, which scripts can't use on this host yet"),
+            ));
+            None
+        }
+        [(_, ty)] => Some((Const::Asset(key), *ty)),
+        several => {
+            let wanted = want.map(|w| w.inner().unwrap_or(w));
+            if let Some((_, ty)) = several.iter().find(|(_, ty)| Some(*ty) == wanted) {
+                return Some((Const::Asset(key), *ty));
             }
-            diags.push(d);
+            let kinds: Vec<String> = several
+                .iter()
+                .map(|(k, _)| {
+                    let an = k.starts_with(['a', 'e', 'i', 'o', 'u']);
+                    format!("{} {k}", if an { "an" } else { "a" })
+                })
+                .collect();
+            let example = type_name(cx.prelude, several[0].1);
+            diags.push(
+                Diagnostic::error(
+                    "P0604",
+                    t.range,
+                    format!("`{key}` is {}: say which is meant", kinds.join(" and ")),
+                )
+                .help(format!(
+                    "give what it is kept in a type, such as `let found: {example} = @{key}`"
+                )),
+            );
             None
         }
     }
@@ -2223,7 +2313,7 @@ fn handler_sig(
         });
         match (wants_action, tok) {
             (true, Some(t)) => {
-                if let Some((Const::Asset(key), ty)) = asset(t, cx, diags) {
+                if let Some((Const::Asset(key), ty)) = asset(t, action_ty, cx, diags) {
                     if Some(ty) == action_ty {
                         action = Some(key);
                     } else {

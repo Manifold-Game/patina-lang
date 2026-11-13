@@ -36,7 +36,7 @@ pub fn add_data_file(assets: &mut Assets, path: &str, text: &str) {
     // works out which.
     if path.starts_with("data/player/") {
         if let Some(a) = quoted_after(text, "archetype:") {
-            assets.keys.insert(a, "player_archetype".into());
+            assets.add("player_archetype", a);
         }
         return;
     }
@@ -48,9 +48,7 @@ pub fn add_data_file(assets: &mut Assets, path: &str, text: &str) {
         };
         if let Some(owner) = owner {
             for c in component_keys(text) {
-                assets
-                    .keys
-                    .insert(format!("{owner}#{c}"), "archetype_component".into());
+                assets.add("archetype_component", format!("{owner}#{c}"));
             }
         }
         if path.ends_with(".update.ron") {
@@ -67,9 +65,7 @@ pub fn add_data_file(assets: &mut Assets, path: &str, text: &str) {
                 continue;
             };
             if let Some(end) = s.find('"') {
-                assets
-                    .keys
-                    .insert(s[..end].to_string(), "action".to_string());
+                assets.add("action", &s[..end]);
             }
         }
         return;
@@ -102,7 +98,7 @@ pub fn add_data_file(assets: &mut Assets, path: &str, text: &str) {
                 ("tag", Some((ns, rest))) => format!("{ns}:tag/{}", rest.replace('.', "/")),
                 _ => key.to_string(),
             };
-            assets.keys.insert(key, kind.to_string());
+            assets.add(kind, key);
         }
     }
 }
@@ -136,13 +132,11 @@ fn component_keys(text: &str) -> Vec<String> {
 /// (`player_component`), from the archetype players join as.
 pub fn finish(assets: &mut Assets) {
     let players: Vec<String> = assets
-        .keys
         .iter()
         .filter(|(_, k)| *k == "player_archetype")
-        .map(|(a, _)| a.clone())
+        .map(|(a, _)| a.to_string())
         .collect();
     let carried: Vec<String> = assets
-        .keys
         .iter()
         .filter(|(_, k)| *k == "archetype_component")
         .filter_map(|(key, _)| {
@@ -151,11 +145,11 @@ pub fn finish(assets: &mut Assets) {
         })
         .collect();
     for c in carried {
-        assets.keys.insert(c, "player_component".into());
+        assets.add("player_component", c);
     }
 }
 
 /// Add a mod's `assets.txt`.
 pub fn add_listed(assets: &mut Assets, text: &str) {
-    assets.keys.extend(Assets::parse(text).keys);
+    assets.extend(&Assets::parse(text));
 }
