@@ -295,7 +295,7 @@ pub fn lower_body(
     }
     // The component's own frame, from the run's table.
     let frame = f.local(ValTy::I32);
-    let analysis = resumable.then(|| suspend::analyze(body));
+    let analysis = resumable.then(|| suspend::analyze(body, names));
     let mut lw = Lw {
         f,
         layout,
@@ -356,8 +356,8 @@ pub fn lower_body(
         let param_tys: Vec<Ty> = body.params.iter().map(|p| body.local(*p).ty).collect();
         wait_sites.push(WaitSite {
             function: fid,
-            site: suspend::site_id(&body.qualified, suspend::START_SITE),
-            layout: suspend::start_layout(&param_tys),
+            site: suspend::start_site_id(&body.qualified),
+            layout: suspend::start_layout(&param_tys, names),
             name: suspend::START_SITE.into(),
             line: pos(body.header).line,
         });
@@ -1844,8 +1844,8 @@ impl Lw<'_> {
                         Operand::I32(i32::from(*component)),
                         Operand::Local(SELF_ID),
                         Operand::I32(suspend::function_id(qualified) as i32),
-                        Operand::I32(suspend::site_id(qualified, suspend::START_SITE) as i32),
-                        Operand::I64(suspend::start_layout(params) as i64),
+                        Operand::I32(suspend::start_site_id(qualified) as i32),
+                        Operand::I64(suspend::start_layout(params, self.names) as i64),
                         Operand::Local(buf),
                         len,
                     ],
@@ -2375,8 +2375,11 @@ impl Lw<'_> {
         });
         let p = self.temp(ValTy::I32);
         self.emit(Inst::Set(p, Expr::Op(Operand::Local(ptr))));
+        // Whether the frame is one of this function's: its start, or a site.
+        let known = self.temp(ValTy::I32);
+        self.emit(Inst::Set(known, Expr::Op(Operand::I32(0))));
         // The start: the arguments.
-        let start = suspend::site_id(&self.body.qualified, suspend::START_SITE);
+        let start = suspend::start_site_id(&self.body.qualified);
         let is = self.set(
             ValTy::I32,
             Expr::Bin(
@@ -2387,6 +2390,25 @@ impl Lw<'_> {
             ),
         );
         self.out.push(Vec::new());
+        self.emit(Inst::Set(known, Expr::Op(Operand::I32(1))));
+        {
+            // A task cancelled before its first lines run never runs them (call
+            // E): it has reached no `defer`, so there is nothing to unwind.
+            let c = self.temp(ValTy::I32);
+            self.emit(Inst::Call {
+                callee: Callee::Func(task_rt::CANCELLING.into()),
+                args: vec![],
+                results: vec![c],
+            });
+            self.out.push(Vec::new());
+            self.leave(2);
+            let then = self.out.pop().expect("the cancel");
+            self.emit(Inst::If {
+                cond: Operand::Local(c),
+                then,
+                otherwise: vec![],
+            });
+        }
         let params: Vec<(Ty, Vec<Local>)> = self
             .body
             .params
@@ -2418,6 +2440,7 @@ impl Lw<'_> {
                 ),
             );
             self.out.push(Vec::new());
+            self.emit(Inst::Set(known, Expr::Op(Operand::I32(1))));
             for l in &site.live {
                 let (ty, ls) = self.live_slots(*l);
                 self.decode(ty, &ls, p);
@@ -2430,6 +2453,21 @@ impl Lw<'_> {
                 otherwise: vec![],
             });
         }
+        // A frame that is none of them: the engine handed over a place this code
+        // never declared. The run fails; it never runs from the first line (call
+        // C).
+        let unknown = self.set(
+            ValTy::I32,
+            Expr::Un(UnOp::Eqz, ValTy::I32, Operand::Local(known)),
+        );
+        self.fault_if(
+            unknown,
+            format!(
+                "a paused call of `{}` was resumed at a wait this code does not have",
+                self.body.qualified
+            ),
+            self.body.header,
+        );
         let resume = self.out.pop().expect("the resume");
         let m = self.set(
             ValTy::I32,

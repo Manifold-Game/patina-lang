@@ -21,10 +21,26 @@
 //!
 //! What a frame keeps at a site is the locals **live** across it: declared before it,
 //! still in scope, and read after it (or anywhere in a loop around it, which may go
-//! round again). Their names and types are the site's `layout`; a site is named by
-//! its source text (`wait 1s`, `Kh.count_down()`), with `#2` for a second site of the
-//! same text, so an edit to other lines keeps the function's site ids and layouts
-//! (decisions, M4) [decided under the owner's delegation, 2026-11-11].
+//! round again).
+//!
+//! A site's **id** and **layout** are made of names only, so an edit to other lines,
+//! or a newer compiler, keeps them (decisions M4; calls C and D of the 2026-11-11
+//! review):
+//!
+//! - A site is named by what it says: `wait 1s`, `Kh.count_down()`,
+//!   `wait first { Kh.hold() | patience }`. Sites of one function that say the same
+//!   are a **group**; the id hashes the function, the name, and the site's place in
+//!   its group **with the group's size** ([`site_id`]). Adding or removing a wait
+//!   of some text therefore changes the id of every wait of that text, and the
+//!   engine finishes calls paused at them on the old code rather than resume one
+//!   at a neighbour that now carries its old number.
+//! - The layout hashes what the frame keeps, in order: each local's name and its
+//!   type spelled out by name ([`type_text`]: an enum is its name and its cases'
+//!   names), and each compiler-made value by what it belongs to (`for n:index`,
+//!   `defer:reached`). No index the compiler made up and no place in the file is in
+//!   it.
+//! - A resumed call whose frame is none of its function's sites fails the run. It
+//!   never runs from the function's first line.
 
 use std::collections::BTreeMap;
 
@@ -32,6 +48,8 @@ use patina_host::{FNV_OFFSET, fnv1a};
 use patina_sema::thir::{self, Expr, ExprKind, LocalId, Stmt, Trigger, WaitKind};
 use patina_sema::{Ty, TypedBody};
 use patina_syntax::TextRange;
+
+use crate::lower::Names;
 
 /// A value a frame keeps that the source doesn't name: compiler-made locals. Each
 /// belongs to a statement (or a `wait first`), named here by where that starts in
@@ -131,21 +149,74 @@ pub fn function_id(qualified: &str) -> u32 {
     fnv1a(qualified.as_bytes(), FNV_OFFSET) as u32
 }
 
-/// The engine's number for a site of function `qualified`.
-pub fn site_id(qualified: &str, name: &str) -> u32 {
-    fnv1a(format!("{qualified}/{name}").as_bytes(), FNV_OFFSET) as u32
+/// The engine's number for a site of function `qualified`: the site named `name`
+/// (what it says), the `nth` of the `of` sites of that name in the function (from
+/// 1). The group's size is part of every member's id (call C).
+pub fn site_id(qualified: &str, name: &str, nth: u32, of: u32) -> u32 {
+    fnv1a(
+        format!("{qualified}/{name}#{nth}/{of}").as_bytes(),
+        FNV_OFFSET,
+    ) as u32
 }
 
 /// The start of a started function: its frame holds the arguments.
 pub const START_SITE: &str = "start";
 
+/// The engine's number for the start of function `qualified`.
+pub fn start_site_id(qualified: &str) -> u32 {
+    fnv1a(format!("{qualified}/{START_SITE}").as_bytes(), FNV_OFFSET) as u32
+}
+
 /// The layout of a function's start: its parameters' types.
-pub fn start_layout(params: &[Ty]) -> u64 {
+pub fn start_layout(params: &[Ty], names: &Names) -> u64 {
     let mut h = FNV_OFFSET;
     for t in params {
-        h = fnv1a(format!("{t:?};").as_bytes(), h);
+        h = fnv1a(format!("{};", type_text(names, *t)).as_bytes(), h);
     }
     h
+}
+
+/// A type spelled out by name, for a layout: what a frame's bytes mean depends on
+/// exactly this text. An enum is its name and its cases' names in order (a case
+/// is kept as its place among them); a struct its fields; nothing is a number the
+/// compiler made up (call D).
+pub fn type_text(names: &Names, ty: Ty) -> String {
+    let named = |list: &[String], i: u16, what: &str| match list.get(i as usize) {
+        Some(n) => format!("{what} {n}"),
+        None => format!("{what} #{i}"),
+    };
+    let fields = |fields: &[(String, Ty)]| {
+        fields
+            .iter()
+            .map(|(n, t)| format!("{n}:{}", type_text(names, *t)))
+            .collect::<Vec<_>>()
+            .join(",")
+    };
+    match ty {
+        Ty::Enum(e) => match names.enums.get(e as usize) {
+            Some((n, cases)) => format!("enum {n}{{{}}}", cases.join(",")),
+            None => format!("enum #{e}"),
+        },
+        Ty::Struct(st) => format!("struct {}{{{}}}", st.name, fields(&st.fields)),
+        Ty::Payload(p) => format!(
+            "enum {}{{{}}}",
+            p.name,
+            p.cases
+                .iter()
+                .map(|(c, f)| format!("{c}({})", fields(f)))
+                .collect::<Vec<_>>()
+                .join(",")
+        ),
+        // How a host type is carried is part of what its bytes mean.
+        Ty::Host(h) => format!("{} as {:?}", named(&names.host_types, h.id, "host"), h.repr),
+        Ty::Component(c) => named(&names.components, c, "component"),
+        Ty::Remote(c) => named(&names.components, c, "component on an entity"),
+        Ty::Amount(a) => named(&names.amounts, a, "amount"),
+        Ty::Trait(t) => named(&names.traits, t, "trait"),
+        Ty::Opt(t) => format!("{}?", type_text(names, *t)),
+        // The built-in types say their own names.
+        other => other.to_string(),
+    }
 }
 
 /// The first wait, or call that waits, anywhere inside `e`: in an operand, an
@@ -640,7 +711,7 @@ impl Walk<'_> {
 }
 
 /// The sites of a resumable body, with what each keeps.
-pub fn analyze(body: &TypedBody) -> Analysis {
+pub fn analyze(body: &TypedBody, names: &Names) -> Analysis {
     let mut w = Walk {
         body,
         pos: 0,
@@ -662,6 +733,11 @@ pub fn analyze(body: &TypedBody) -> Analysis {
     }
     w.close();
 
+    // How many sites say each thing: a group's size is part of its members' ids.
+    let mut group: BTreeMap<&str, u32> = BTreeMap::new();
+    for (name, ..) in &w.sites {
+        *group.entry(name.as_str()).or_insert(0) += 1;
+    }
     let mut seen: BTreeMap<String, u32> = BTreeMap::new();
     let mut sites = Vec::new();
     for (name, range, at, loops, extra) in &w.sites {
@@ -672,6 +748,7 @@ pub fn analyze(body: &TypedBody) -> Analysis {
         } else {
             format!("{name}#{n}")
         };
+        let id = site_id(&body.qualified, name, *n, group[name.as_str()]);
         let in_loop = |p: u32| {
             loops
                 .iter()
@@ -703,7 +780,7 @@ pub fn analyze(body: &TypedBody) -> Analysis {
             let text = match l {
                 Live::Local(id) => {
                     let local = body.local(*id);
-                    format!("{}:{:?};", local.name, local.ty)
+                    format!("{}:{};", local.name, type_text(names, local.ty))
                 }
                 // A compiler-made value by what it belongs to, never by where
                 // that stands: its place among the kept ones is its order here.
@@ -719,7 +796,7 @@ pub fn analyze(body: &TypedBody) -> Analysis {
             h = fnv1a(text.as_bytes(), h);
         }
         sites.push(SiteInfo {
-            id: site_id(&body.qualified, &unique),
+            id,
             name: unique,
             layout: h,
             live,
