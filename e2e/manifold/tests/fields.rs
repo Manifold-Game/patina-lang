@@ -552,23 +552,19 @@ fn a_var_renamed_with_was() {
     } = start(tmp.path(), None, |s| s);
     let before = tasks(&mut server);
     let (_, left0) = round(&mut server, carrier);
+    assert!(left0 > 0.0, "a round is running: {left0}");
     rename_on_the_hud(&session, "time_left", "seconds_left");
-    let saved = edit_koth(&mut session, |s| {
-        s.replace(
-            "    sync var time_left = 0s\n",
-            "    sync var seconds_left = 0s was time_left\n",
-        )
-        .replace("time_left = round_length", "seconds_left = round_length")
-        .replace("while time_left > 0", "while seconds_left > 0")
-        .replace("time_left -= 1s", "seconds_left -= 1s")
-    });
+    let saved = edit_koth(&mut session, |s| renamed(s, " was time_left"));
     assert!(
         saved.warnings.is_empty(),
         "applies live: {:?}",
         saved.warnings
     );
     reloaded(&mut server, &mut ada);
-    let (ph, left) = round(&mut server, carrier);
+    // The renamed var is declared above `phase` now, so the part's bytes are in a
+    // new order: read where the new code keeps it, the value is the old one. (Read
+    // as the old layout, these bytes are no phase and no time.)
+    let (left, ph) = renamed_round(&mut server, carrier);
     eprintln!("time_left {left0} before, seconds_left {left} after");
     assert_eq!(ph, PLAYING);
     assert!(
@@ -576,13 +572,159 @@ fn a_var_renamed_with_was() {
         "the value carries over under its new name ({left0} then {left})"
     );
     assert_eq!(tasks(&mut server), before, "the paused round carries on");
-    let l1 = round(&mut server, carrier).1;
+    let l1 = renamed_round(&mut server, carrier).0;
     step(&mut server, &mut ada, 2 * TPS);
-    let l2 = round(&mut server, carrier).1;
+    let l2 = renamed_round(&mut server, carrier).0;
     assert!(
         l1 - l2 >= 1.0,
         "the new code counts it down: {l1} then {l2}"
     );
+    assert!(
+        problems(&mut server).is_empty(),
+        "{:?}",
+        problems(&mut server)
+    );
+}
+
+/// `time_left` renamed `seconds_left` and declared above `phase` (so the part's bytes
+/// change order); `was` is ` was time_left`, or nothing for a rename that says
+/// nothing of the old name.
+fn renamed(s: String, was: &str) -> String {
+    s.replace("    sync var time_left = 0s\n", "")
+        .replace(
+            "    sync var phase = Phase.waiting\n",
+            &format!("    sync var seconds_left = 0s{was}\n    sync var phase = Phase.waiting\n"),
+        )
+        .replace("time_left = round_length", "seconds_left = round_length")
+        .replace("while time_left > 0", "while seconds_left > 0")
+        .replace("time_left -= 1s", "seconds_left -= 1s")
+}
+
+/// The round after [`renamed`]: `seconds_left`, then the phase.
+fn renamed_round(server: &mut Server, carrier: u64) -> (f64, u64) {
+    let b = bytes_of(server, carrier, KOTH_PUBLIC);
+    assert_eq!(b.len(), 8 + 1, "a time, then the phase: {b:?}");
+    let mut at = 0;
+    let left = f64_at(&b, &mut at);
+    (left, varint(&b, &mut at))
+}
+
+/// The control for `a_var_renamed_with_was`: the same edit without `was`. The build
+/// says the old var's value is lost, and the live copy starts again at 0.
+#[test]
+fn a_var_renamed_without_was_starts_again() {
+    let tmp = tempfile::tempdir().unwrap();
+    let Round {
+        mut session,
+        mut server,
+        mut ada,
+        carrier,
+    } = start(tmp.path(), None, |s| s);
+    let (_, left0) = round(&mut server, carrier);
+    assert!(left0 > 1.0, "a round is running: {left0}");
+    rename_on_the_hud(&session, "time_left", "seconds_left");
+    let saved = edit_koth(&mut session, |s| renamed(s, ""));
+    eprintln!("the build: {:#?}", saved.warnings);
+    assert_eq!(
+        saved.warnings,
+        [
+            "scripts/king_of_the_hill.pta:6:11 P0972 every copy of `KingOfTheHill` loses `time_left`: no var has its name any more"
+        ],
+        "the build says `time_left`'s value goes"
+    );
+    reloaded(&mut server, &mut ada);
+    let (left, _) = renamed_round(&mut server, carrier);
+    assert!(
+        left <= 0.0,
+        "without `was` the new var starts again: {left0} s were left, now {left}"
+    );
+}
+
+/// R1: an enum gains a case mid-round. The part's persist version rises with its
+/// declared kinds (the ledger on disk says so), the engine takes the save, and the
+/// world saved under the new version opens again. Before the fix the version stayed
+/// and the engine refused both.
+#[test]
+fn an_enum_case_added_mid_round_and_across_a_restart() {
+    let tmp = tempfile::tempdir().unwrap();
+    let saves = tmp.path().join("saves");
+    std::fs::create_dir_all(&saves).unwrap();
+    let Round {
+        mut session,
+        mut server,
+        mut ada,
+        carrier,
+    } = start(tmp.path(), Some(&saves), |s| s);
+    let before = tasks(&mut server);
+    let (_, left0) = round(&mut server, carrier);
+    let ledger = |session: &Session| {
+        std::fs::read_to_string(session.dir.join(".patina/shapes.txt"))
+            .unwrap()
+            .lines()
+            .filter(|l| l.starts_with("king_of_the_hill--public "))
+            .map(str::to_string)
+            .collect::<Vec<_>>()
+    };
+    let rows = ledger(&session);
+    assert_eq!(rows.len(), 1, "{rows:#?}");
+    assert!(
+        rows[0].starts_with("king_of_the_hill--public 1 "),
+        "{rows:#?}"
+    );
+
+    let saved = edit_koth(&mut session, |s| {
+        s.replace(
+            "enum Phase { waiting, countdown, playing, results }",
+            "enum Phase { waiting, countdown, playing, results, overtime }",
+        )
+        .replace(
+            "            .results   => player.tell(\"The next round starts soon.\")
+",
+            "            .results   => player.tell(\"The next round starts soon.\")
+            .overtime  => player.tell(\"Overtime.\")
+",
+        )
+    });
+    assert!(
+        saved.warnings.is_empty(),
+        "applies live: {:?}",
+        saved.warnings
+    );
+    let rows = ledger(&session);
+    assert_eq!(rows.len(), 2, "a second version: {rows:#?}");
+    assert!(
+        rows[1].starts_with("king_of_the_hill--public 2 ")
+            && rows[1].contains("Enum(waiting|countdown|playing|results|overtime)"),
+        "version 2 holds the five cases: {rows:#?}"
+    );
+    reloaded(&mut server, &mut ada);
+    let (ph, left) = round(&mut server, carrier);
+    assert_eq!(ph, PLAYING, "the round plays on");
+    assert!(left == left0 || left == left0 - 1.0, "{left0} then {left}");
+    assert_eq!(tasks(&mut server), before, "the paused round carries on");
+    assert!(
+        problems(&mut server).is_empty(),
+        "{:?}",
+        problems(&mut server)
+    );
+    let red = score(&mut server, carrier);
+    ada.leave();
+    server.shutdown().expect("a clean shutdown saves the world");
+
+    // The world saved under version 2 opens, and the round carries on.
+    let mut server = boot_server(&session.dir, tmp.path(), Some(&saves));
+    server.step(2).unwrap();
+    let carrier = carrying(&mut server, KOTH).expect("the saved world's carrier");
+    let (ph, left1) = round(&mut server, carrier);
+    assert_eq!(ph, PLAYING, "the saved round");
+    assert!(left1 > 0.0 && left1 <= left, "{left} saved, {left1} loaded");
+    assert_eq!(score(&mut server, carrier), red, "the scoreboard as saved");
+    assert_eq!(tasks(&mut server), before, "the paused round was saved");
+    let (mut ada, _) = join(&mut server, "ada", KEEP.with(|k| k.get()).map(|(_, at)| at));
+    step(&mut server, &mut ada, 2 * TPS);
+    let (ph, left2) = round(&mut server, carrier);
+    assert_eq!(ph, PLAYING);
+    assert!(left1 - left2 >= 1.0, "it counts down: {left1} then {left2}");
     assert!(
         problems(&mut server).is_empty(),
         "{:?}",
