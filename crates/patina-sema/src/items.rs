@@ -1186,6 +1186,9 @@ fn not_carried(ty: Ty) -> Option<Ty> {
     }
 }
 
+/// Declarations of one kind that each make a key: name, where it is, its file.
+type Keyed<'a> = Vec<(&'a str, TextRange, &'a str)>;
+
 /// The engine names a component's parts, a motion kind and an amount kind by the
 /// declaration's name in snake case ([`crate::predict::snake`]), so two names that
 /// spell alike there (`CoinPurse` and `Coin_purse`) would share one key, and one
@@ -1195,33 +1198,35 @@ fn key_collisions(
     components: &[ComponentSig],
     amounts: &[(String, TextRange, String)],
 ) -> Vec<(String, Diagnostic)> {
-    // What makes a key: (what it is, its name, where, its file).
-    let mut kinds: Vec<(&str, Vec<(&str, TextRange, &str)>)> = Vec::new();
-    kinds.push((
-        "component",
-        components
-            .iter()
-            .filter(|c| c.is_component())
-            .map(|c| (c.name.as_str(), c.name_range, c.file.as_str()))
-            .collect(),
-    ));
-    // A struct handed to the host as a trait is a kind of its own there (a motion).
-    kinds.push((
-        "struct",
-        prelude
-            .structs
-            .iter()
-            .filter(|s| !s.file.is_empty() && !s.traits.is_empty())
-            .map(|s| (s.name.as_str(), s.name_range, s.file.as_str()))
-            .collect(),
-    ));
-    kinds.push((
-        "amount",
-        amounts
-            .iter()
-            .map(|(n, r, f)| (n.as_str(), *r, f.as_str()))
-            .collect(),
-    ));
+    // What makes a key: what it is, and each one's name, place and file.
+    let kinds: [(&str, Keyed<'_>); 3] = [
+        (
+            "component",
+            components
+                .iter()
+                .filter(|c| c.is_component())
+                .map(|c| (c.name.as_str(), c.name_range, c.file.as_str()))
+                .collect(),
+        ),
+        // A struct handed to the host as a trait is a kind of its own there (a
+        // motion).
+        (
+            "struct",
+            prelude
+                .structs
+                .iter()
+                .filter(|s| !s.file.is_empty() && !s.traits.is_empty())
+                .map(|s| (s.name.as_str(), s.name_range, s.file.as_str()))
+                .collect(),
+        ),
+        (
+            "amount",
+            amounts
+                .iter()
+                .map(|(n, r, f)| (n.as_str(), *r, f.as_str()))
+                .collect(),
+        ),
+    ];
     let mut out = Vec::new();
     for (what, mut named) in kinds {
         named.sort_by_key(|(_, r, f)| (*f, r.start));

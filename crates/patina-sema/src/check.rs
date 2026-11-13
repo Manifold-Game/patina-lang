@@ -188,43 +188,37 @@ pub fn check_body(cx: CheckCx<'_>, component: usize, body: BodySyntax<'_>) -> Ch
     };
     // Where the body's code is: its block, or a one-line function's value.
     let code = block.map(|b| b.range()).or(arrow.map(|v| v.range()));
-    if c.kind == BodyKind::Fn && c.ret != Ty::Unit && !c.ret.is_error() {
-        if !leaves(&stmts) {
-            let want = c.ret.a_named(&cx);
-            // A body in `{ }` gives its result with `return`. One that ends with a
-            // bare value says what it means: one error there, with the fix [O2].
-            let bare = match stmts.last() {
-                Some(Stmt::Expr(e)) if !matches!(e.ty, Ty::Unit | Ty::Error) => Some(e.range),
-                _ => None,
-            };
-            match bare {
-                Some(value) => {
-                    c.diags.retain(|d| !(d.code == "P0308" && d.range == value));
-                    c.diags.push(
-                        Diagnostic::error(
-                            "P0319",
-                            value,
-                            format!("this function must give back {want}"),
-                        )
-                        .help("a function's last value is given back with `return`")
-                        .fix(
-                            "Add return",
-                            TextRange::empty(value.start),
-                            "return ",
-                        ),
-                    );
-                }
-                None => {
-                    let at = block.map_or(syntax_range, |b| TextRange::empty(b.range().end - 1));
-                    c.diags.push(
-                        Diagnostic::error(
-                            "P0319",
-                            at,
-                            format!("this function must give back {want}"),
-                        )
+    if c.kind == BodyKind::Fn && c.ret != Ty::Unit && !c.ret.is_error() && !leaves(&stmts) {
+        let want = c.ret.a_named(&cx);
+        // A body in `{ }` gives its result with `return`. One that ends with a
+        // bare value says what it means: one error there, with the fix [O2].
+        let bare = match stmts.last() {
+            Some(Stmt::Expr(e)) if !matches!(e.ty, Ty::Unit | Ty::Error) => Some(e.range),
+            _ => None,
+        };
+        match bare {
+            Some(value) => {
+                c.diags.retain(|d| !(d.code == "P0308" && d.range == value));
+                c.diags.push(
+                    Diagnostic::error(
+                        "P0319",
+                        value,
+                        format!("this function must give back {want}"),
+                    )
+                    .help("a function's last value is given back with `return`")
+                    .fix(
+                        "Add return",
+                        TextRange::empty(value.start),
+                        "return ",
+                    ),
+                );
+            }
+            None => {
+                let at = block.map_or(syntax_range, |b| TextRange::empty(b.range().end - 1));
+                c.diags.push(
+                    Diagnostic::error("P0319", at, format!("this function must give back {want}"))
                         .help("end it with `return` and the value"),
-                    );
-                }
+                );
             }
         }
     }
