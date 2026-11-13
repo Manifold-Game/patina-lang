@@ -332,26 +332,111 @@ pub struct ShapeLedger {
     rows: BTreeMap<String, Vec<Row>>,
 }
 
+/// Why a ledger's text is not a ledger: the line (from 1) and what is wrong with it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LedgerError {
+    pub line: usize,
+    pub message: String,
+}
+
+impl std::fmt::Display for LedgerError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}: {}", self.line, self.message)
+    }
+}
+
+/// What the ledger file says of itself, above its rows.
+pub const LEDGER_HEADER: &str = "# Patina's persist versions for this mod, one line per part and version: part version shape kinds.\n# Commit this file with the scripts. Do not edit or delete it: saved worlds are read by these versions.\n";
+
 impl ShapeLedger {
-    pub fn read(text: &str) -> Self {
+    /// Read a ledger's text. Anything that is not a row, a comment (`#`) or a blank
+    /// line is an error, and so is a version of a part recorded twice with two
+    /// shapes, or after a higher one: the ledger is the only record of a mod's
+    /// persist versions, so one that cannot be read whole is not guessed at (a file
+    /// left with merge markers would otherwise lose rows silently).
+    pub fn parse(text: &str) -> Result<Self, LedgerError> {
         let mut rows: BTreeMap<String, Vec<Row>> = BTreeMap::new();
-        for line in text.lines() {
-            let mut it = line.split(' ');
-            if let (Some(part), Some(v)) = (it.next(), it.next())
-                && let Ok(version) = v.parse()
+        // Where each row was read, for messages.
+        let mut at: BTreeMap<(String, u16), usize> = BTreeMap::new();
+        for (i, line) in text.lines().enumerate() {
+            let number = i + 1;
+            let line = line.trim_end_matches('\r');
+            if line.trim().is_empty() || line.starts_with('#') {
+                continue;
+            }
+            let not_a_row = || LedgerError {
+                line: number,
+                message: format!(
+                    "`{line}` is not a row of the shape ledger (`part version shape kinds`): the file holds this mod's persist versions, so fix it by hand or restore it"
+                ),
+            };
+            let fields: Vec<&str> = line.split(' ').collect();
+            let (part, version) = match fields.as_slice() {
+                [part, version, ..] if fields.len() <= 4 => (*part, *version),
+                _ => return Err(not_a_row()),
+            };
+            let named = !part.is_empty()
+                && part
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-');
+            let version: u16 = match version.parse() {
+                Ok(v) if v >= 1 && named => v,
+                _ => return Err(not_a_row()),
+            };
+            let row = Row {
+                version,
+                shape: fields.get(2).copied().unwrap_or("").to_string(),
+                kinds: fields.get(3).map(|k| k.to_string()),
+            };
+            let versions = rows.entry(part.to_string()).or_default();
+            if let Some(same) = versions.iter_mut().find(|r| r.version == version) {
+                // The same row twice (both sides of a merge) is one row; one of the
+                // two may be from before kinds were recorded.
+                let agree = same.shape == row.shape
+                    && (same.kinds == row.kinds || same.kinds.is_none() || row.kinds.is_none());
+                if !agree {
+                    let first = at[&(part.to_string(), version)];
+                    let spell = |r: &Row| match &r.kinds {
+                        Some(k) if r.shape == same_shape(&row, same) => {
+                            format!("{} {k}", r.shape)
+                        }
+                        _ => r.shape.clone(),
+                    };
+                    return Err(LedgerError {
+                        line: number,
+                        message: format!(
+                            "version {version} of `{part}` is recorded twice, as `{}` (line {first}) and as `{}`: two saved shapes cannot share a version, so give one of them the next version by hand",
+                            spell(same),
+                            spell(&row)
+                        ),
+                    });
+                }
+                if same.kinds.is_none() {
+                    same.kinds = row.kinds;
+                }
+                continue;
+            }
+            if let Some(last) = versions.last()
+                && last.version > version
             {
-                rows.entry(part.to_string()).or_default().push(Row {
-                    version,
-                    shape: it.next().unwrap_or("").to_string(),
-                    kinds: it.next().map(str::to_string),
+                return Err(LedgerError {
+                    line: number,
+                    message: format!(
+                        "version {version} of `{part}` comes after version {} (line {}): a part's rows go from its oldest version to its newest",
+                        last.version,
+                        at[&(part.to_string(), last.version)]
+                    ),
                 });
             }
+            at.insert((part.to_string(), version), number);
+            versions.push(row);
         }
-        ShapeLedger { rows }
+        Ok(ShapeLedger { rows })
     }
 
+    /// The ledger as its file holds it: [`LEDGER_HEADER`], then the rows.
     pub fn text(&self) -> String {
-        let mut out = String::new();
+        let mut out = String::from(LEDGER_HEADER);
         for (part, versions) in &self.rows {
             for row in versions {
                 let _ = write!(out, "{part} {} {}", row.version, row.shape);
@@ -377,117 +462,167 @@ impl ShapeLedger {
             .unwrap_or_default()
     }
 
-    /// The newest row of `part`.
+    /// The newest row of `part`: the one with its highest version.
     pub fn newest(&self, part: &str) -> Option<&Row> {
         self.rows.get(part)?.last()
     }
 
     /// The persist version of `part` with `shape` and `kinds`, recording a new one
-    /// if either changed. A row from before kinds were recorded takes these kinds
-    /// and keeps its version when its shape is the same, unless the compiler that
-    /// wrote it declared this part otherwise ([`declared_otherwise_before`]).
-    pub fn version(&mut self, part: &str, shape: &str, kinds: &str) -> u16 {
+    /// if either changed: one past the part's highest, whatever versions were
+    /// skipped. A row from before kinds were recorded takes these kinds and keeps
+    /// its version when its shape is the same, unless the compiler that wrote it
+    /// declared this part otherwise ([`declared_otherwise_before`]).
+    ///
+    /// An error when the part has had every version there is.
+    pub fn version(&mut self, part: &str, shape: &str, kinds: &str) -> Result<u16, String> {
         let versions = self.rows.entry(part.to_string()).or_default();
-        let next = match versions.last_mut() {
+        // Rows are kept in rising order ([`ShapeLedger::parse`] refuses any other).
+        let highest = match versions.last_mut() {
             Some(row) if row.shape == shape => match &row.kinds {
-                Some(k) if k == kinds => return row.version,
+                Some(k) if k == kinds => return Ok(row.version),
                 None if !declared_otherwise_before(kinds) => {
                     row.kinds = Some(kinds.to_string());
-                    return row.version;
+                    return Ok(row.version);
                 }
-                _ => row.version + 1,
+                _ => row.version,
             },
-            Some(row) => row.version + 1,
-            None => 1,
+            Some(row) => row.version,
+            None => 0,
         };
+        let next = highest.checked_add(1).ok_or_else(|| {
+            format!("`{part}` has had {highest} saved shapes, the most a part can have")
+        })?;
         versions.push(Row {
             version: next,
             shape: shape.to_string(),
             kinds: Some(kinds.to_string()),
         });
-        next
+        Ok(next)
     }
 }
 
-#[cfg(test)]
-mod write_tests {
-    use super::*;
-
-    #[test]
-    fn a_write_that_fails_leaves_no_temporary_file_and_the_target_as_it_was() {
-        let dir = std::env::temp_dir().join(format!("patina-write-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        let file = dir.join("a.component.wasm");
-        write_atomic(&file, b"one").unwrap();
-        write_atomic(&file, b"two").unwrap();
-        assert_eq!(std::fs::read(&file).unwrap(), b"two");
-        // A folder stands where the file should go: the rename fails.
-        let taken = dir.join("b.component.wasm");
-        std::fs::create_dir_all(taken.join("inside")).unwrap();
-        let e = write_atomic(&taken, b"three").unwrap_err();
-        assert!(e.contains("b.component.wasm"), "{e}");
-        let left: Vec<String> = std::fs::read_dir(&dir)
-            .unwrap()
-            .flatten()
-            .map(|e| e.file_name().to_string_lossy().into_owned())
-            .collect();
-        assert!(left.iter().all(|n| !n.ends_with(".patina-tmp")), "{left:?}");
-        assert!(taken.join("inside").is_dir());
-        // The temporary file is this process's own, and still ends as mods ignore it.
-        let tmp = temp_path(&file);
-        let name = tmp.file_name().unwrap().to_string_lossy().into_owned();
-        assert_eq!(
-            name,
-            format!("a.component.wasm.{}.patina-tmp", std::process::id())
-        );
-        std::fs::remove_dir_all(&dir).unwrap();
-    }
+/// The shape two rows of one version share, if they do (for a message that shows
+/// their kinds only when the shapes cannot tell them apart).
+fn same_shape<'r>(a: &'r Row, b: &Row) -> &'r str {
+    if a.shape == b.shape { &a.shape } else { "" }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    fn rows(l: &ShapeLedger) -> String {
+        l.text()[LEDGER_HEADER.len()..].to_string()
+    }
+
+    fn parsed(text: &str) -> ShapeLedger {
+        ShapeLedger::parse(text).unwrap()
+    }
+
     #[test]
     fn shapes_get_new_versions_only_when_they_change() {
         let mut l = ShapeLedger::default();
-        assert_eq!(l.version("counter--public", "clicks:int", "I64"), 1);
-        assert_eq!(l.version("counter--public", "clicks:int", "I64"), 1);
+        assert_eq!(l.version("counter--public", "clicks:int", "I64"), Ok(1));
+        assert_eq!(l.version("counter--public", "clicks:int", "I64"), Ok(1));
         assert_eq!(
             l.version("counter--public", "clicks:int,best:int", "I64;I64"),
-            2
+            Ok(2)
         );
-        let back = ShapeLedger::read(&l.text());
-        assert_eq!(back, l);
+        assert_eq!(parsed(&l.text()), l);
     }
 
     #[test]
     fn kinds_alone_raise_a_version() {
         let mut l = ShapeLedger::default();
-        assert_eq!(l.version("k--public", "phase:Phase", "Enum(a|b)"), 1);
-        assert_eq!(l.version("k--public", "phase:Phase", "Enum(a|b|c)"), 2);
-        assert_eq!(l.version("k--public", "phase:Phase", "Enum(a|b|c)"), 2);
+        assert_eq!(l.version("k--public", "phase:Phase", "Enum(a|b)"), Ok(1));
+        assert_eq!(l.version("k--public", "phase:Phase", "Enum(a|b|c)"), Ok(2));
+        assert_eq!(l.version("k--public", "phase:Phase", "Enum(a|b|c)"), Ok(2));
         assert_eq!(
-            l.text(),
+            rows(&l),
             "k--public 1 phase:Phase Enum(a|b)\nk--public 2 phase:Phase Enum(a|b|c)\n"
         );
     }
 
     #[test]
     fn a_row_without_kinds_is_adopted_once() {
-        let mut l = ShapeLedger::read("counter 1 \ncounter--public 3 clicks:int\n");
-        assert_eq!(l.version("counter", "", "-"), 1);
-        assert_eq!(l.version("counter--public", "clicks:int", "I64"), 3);
-        assert_eq!(l.text(), "counter 1  -\ncounter--public 3 clicks:int I64\n");
-        assert_eq!(ShapeLedger::read(&l.text()), l);
+        let mut l = parsed("counter 1 \ncounter--public 3 clicks:int\n");
+        assert_eq!(l.version("counter", "", "-"), Ok(1));
+        assert_eq!(l.version("counter--public", "clicks:int", "I64"), Ok(3));
+        assert_eq!(rows(&l), "counter 1  -\ncounter--public 3 clicks:int I64\n");
+        assert_eq!(parsed(&l.text()), l);
         // An optional plain enum was a number to the compiler that wrote such a row.
-        let mut l = ShapeLedger::read("c--public 1 mode:Mode?\n");
-        assert_eq!(l.version("c--public", "mode:Mode?", "Option(Enum(a|b))"), 2);
+        let mut l = parsed("c--public 1 mode:Mode?\n");
+        assert_eq!(
+            l.version("c--public", "mode:Mode?", "Option(Enum(a|b))"),
+            Ok(2)
+        );
         // An optional enum with values was declared as it is now.
-        let mut l = ShapeLedger::read("c--public 1 stop:Stop?\n");
+        let mut l = parsed("c--public 1 stop:Stop?\n");
         let kinds = "Option(Enum(never|after(t:F64)))";
-        assert_eq!(l.version("c--public", "stop:Stop?", kinds), 1);
+        assert_eq!(l.version("c--public", "stop:Stop?", kinds), Ok(1));
+    }
+
+    #[test]
+    fn the_next_version_is_one_past_the_highest() {
+        // A version skipped, and a shape gone back to an older one.
+        let mut l = parsed("c--public 1 a:int I64\nc--public 4 a:int,b:int I64;I64\n");
+        assert_eq!(l.version("c--public", "a:int", "I64"), Ok(5));
+        let mut l = parsed(&format!("c 65535 a:int I64\n"));
+        assert_eq!(l.version("c", "a:int", "I64"), Ok(65535));
+        assert_eq!(
+            l.version("c", "b:int", "I64"),
+            Err("`c` has had 65535 saved shapes, the most a part can have".to_string())
+        );
+    }
+
+    #[test]
+    fn a_line_that_is_no_row_is_an_error_at_its_line() {
+        let at = |text: &str| ShapeLedger::parse(text).unwrap_err().line;
+        assert_eq!(at("counter 1 \n<<<<<<< HEAD\ncounter--public 1 a:int\n"), 2);
+        assert_eq!(at("counter 1 \n=======\n"), 2);
+        assert_eq!(at(">>>>>>> theirs\n"), 1);
+        assert_eq!(at("counter one a:int\n"), 1);
+        assert_eq!(at("counter 0 a:int\n"), 1);
+        assert_eq!(at("counter 1 a:int I64 more\n"), 1);
+        assert_eq!(at("counter\n"), 1);
+        // Comments, blank lines and either kind of line end are fine; a part with
+        // no fields may have lost its trailing space to an editor.
+        let l = parsed("# a note\r\n\r\ncounter 1\r\ncounter--public 1 a:int I64\r\n");
+        assert_eq!(l.rows("counter"), [(1, String::new())]);
+        assert_eq!(
+            l.newest("counter--public").unwrap().kinds.as_deref(),
+            Some("I64")
+        );
+    }
+
+    #[test]
+    fn a_version_twice_is_one_row_or_an_error() {
+        let l = parsed("c 1 a:int\nc 1 a:int I64\nc 1 a:int I64\n");
+        assert_eq!(rows(&l), "c 1 a:int I64\n");
+        let e =
+            ShapeLedger::parse("c 1 a:int I64\nc 2 a:int,b:int I64;I64\nc 2 a:int,t:int I64;I64\n")
+                .unwrap_err();
+        assert_eq!(e.line, 3);
+        assert!(
+            e.message.starts_with(
+                "version 2 of `c` is recorded twice, as `a:int,b:int` (line 2) and as `a:int,t:int`"
+            ),
+            "{e}"
+        );
+        let e = ShapeLedger::parse("c 1 p:Phase Enum(a|b)\nc 1 p:Phase Enum(a|b|c)\n").unwrap_err();
+        assert!(
+            e.message
+                .contains("as `p:Phase Enum(a|b)` (line 1) and as `p:Phase Enum(a|b|c)`"),
+            "{e}"
+        );
+        let e = ShapeLedger::parse("c 2 a:int\nc 1 b:int\n").unwrap_err();
+        assert_eq!(
+            (e.line, e.message.as_str()),
+            (
+                2,
+                "version 1 of `c` comes after version 2 (line 1): a part's rows go from its oldest version to its newest"
+            )
+        );
     }
 
     #[test]

@@ -73,6 +73,11 @@ fn read_error(path: &Path, e: std::io::Error) -> String {
     format!("{}: {e}", path.display())
 }
 
+/// A path as a message names it: with `/`, on every system.
+fn shown(path: &Path) -> String {
+    path.to_string_lossy().replace('\\', "/")
+}
+
 /// Where the host bundle comes from, and whether it changed.
 pub trait Host {
     /// A number that changes when the bundle's files do.
@@ -416,9 +421,26 @@ impl Session {
         self.read_assets(reads);
         self.read_sources(reads)?;
         let ledger_path = self.ledger_path();
-        let ledger = match reads.text(&ledger_path) {
-            Ok(Text::Utf8(t)) => ShapeLedger::read(&t),
-            _ => ShapeLedger::default(),
+        // The ledger is the only record of the mod's persist versions: one that
+        // cannot be read whole stops the build, and one that is missing where a
+        // component was built is said.
+        let unreadable = |why: &dyn std::fmt::Display| format!("{}: {why}", shown(&ledger_path));
+        let ledger = match reads.text(&ledger_path).map_err(|e| unreadable(&e))? {
+            Text::Utf8(t) => {
+                ShapeLedger::parse(&t).map_err(|e| format!("{}:{e}", shown(&ledger_path)))?
+            }
+            Text::NotUtf8 { .. } => return Err(unreadable(&"not UTF-8 text")),
+            Text::Missing => {
+                let component = self.component_path();
+                if self.disk.stamp(&component).is_some() {
+                    notes.push(format!(
+                        "patina: warning: {} is missing, but {} was built before: persist versions start again at 1, and a game or a saved world that has the earlier build's will refuse this one. Restore the file if you can (it belongs in version control)",
+                        shown(&ledger_path),
+                        shown(&component)
+                    ));
+                }
+                ShapeLedger::default()
+            }
         };
         let started = Instant::now();
         // What the game runs until this build is written.

@@ -497,7 +497,15 @@ impl Db {
                             &prelude,
                             &self.backend.resolved.asset_registries,
                         ));
-                    let v = ledger.version(&part.local_id, &shape.join(","), &kinds);
+                    let v = match ledger.version(&part.local_id, &shape.join(","), &kinds) {
+                        Ok(v) => v,
+                        Err(why) => {
+                            diagnostics.push(
+                                Diagnostic::error("P0973", c.name_range, why).in_file(&c.file),
+                            );
+                            u16::MAX
+                        }
+                    };
                     versions.insert(part.local_id.clone(), v);
                     if part.settings {
                         continue;

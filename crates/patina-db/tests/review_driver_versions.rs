@@ -18,6 +18,7 @@ fn newest(ledger: &ShapeLedger, part: &str) -> (u16, String) {
     ledger
         .text()
         .lines()
+        .filter(|l| !l.starts_with('#'))
         .filter_map(|l| {
             let mut it = l.splitn(3, ' ');
             (it.next()? == part).then_some(())?;
@@ -177,7 +178,7 @@ fn an_edit_that_changes_no_field_keeps_every_version() {
 fn a_row_from_before_kinds_were_recorded_is_adopted_without_a_new_version() {
     let Some(backend) = backend() else { return };
     let mut s = Session::new(&backend, "patina-counter", Assets::default());
-    s.ledger = ShapeLedger::read("counter 1 \ncounter--public 1 clicks:int,pair:Pair?\n");
+    s.ledger = ShapeLedger::parse("counter 1 \ncounter--public 1 clicks:int,pair:Pair?\n").unwrap();
     linked(&mut s, &inline(PAIR));
     assert_eq!(
         newest(&s.ledger, "counter--public"),
@@ -203,7 +204,7 @@ fn a_row_from_when_an_optional_enum_was_declared_as_a_number_is_not_adopted() {
     // so a part with one has another schema than the row's compiler gave it.
     let Some(backend) = backend() else { return };
     let mut s = Session::new(&backend, "patina-counter", Assets::default());
-    s.ledger = ShapeLedger::read("counter 1 \ncounter--public 1 clicks:int,mode:Mode?\n");
+    s.ledger = ShapeLedger::parse("counter 1 \ncounter--public 1 clicks:int,mode:Mode?\n").unwrap();
     linked(&mut s, &inline(MODE));
     assert_eq!(
         newest(&s.ledger, "counter--public").0,
