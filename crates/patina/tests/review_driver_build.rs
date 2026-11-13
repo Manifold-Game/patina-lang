@@ -11,7 +11,11 @@ use review_driver_support::{backend, edit, open, snapshot, versions};
 #[test]
 fn a_build_writes_the_package_ledger_first_and_component_last() {
     let Some(backend) = backend() else { return };
+    // A mod's first build: no ledger yet, so every file of the package is written.
+    // (A build writes a file only when its bytes differ, and the ledger the mod
+    // carries may already be the one this build gives.)
     let (disk, mut s) = open(&backend, "patina-counter", &[]);
+    disk.remove("mod/.patina/shapes.txt");
     let out = s.build(true, false).unwrap();
     assert!(out.built, "{:#?}", out.diagnostics);
     assert_eq!(
@@ -27,6 +31,7 @@ fn a_build_writes_the_package_ledger_first_and_component_last() {
 
     // Data the scripts declare goes between the ledger and the summary.
     let (disk, mut s) = open(&backend, "patina-coin", &["test-patina"]);
+    disk.remove("mod/.patina/shapes.txt");
     let out = s.build(true, false).unwrap();
     assert!(out.built, "{:#?}", out.diagnostics);
     assert_eq!(
