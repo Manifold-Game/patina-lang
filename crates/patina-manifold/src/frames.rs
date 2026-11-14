@@ -80,6 +80,12 @@ pub fn load_name(c: usize) -> String {
     format!("patina.frames.load.{c}")
 }
 
+/// `patina.frames.flush.<c>(ctx)`: write back what changed of component `c`
+/// alone.
+pub fn flush_one_name(c: usize) -> String {
+    format!("patina.frames.flush.{c}")
+}
+
 /// `patina.frames.load.<c>.<loads>.<writes>(ctx)`: the same for a run that
 /// touches only some of the component's parts ([`Touch`]): `loads` are the parts
 /// read from the entity and `writes` those of them the run may change, a bit each
@@ -283,10 +289,35 @@ impl Glue<'_> {
             out.push(self.carries_fn(m, c, fr)?);
             out.push(self.load_fn(m, &lay, c, fr, None)?);
         }
-        out.push(self.flush_fn(m, &lay, frames, FLUSH, false)?);
+        if self.part_states {
+            // A mod with runs that say what they touch: each component's
+            // write-back is a function of its own, which such a run calls for the
+            // components it may change, and the write-back of every frame calls
+            // for each frame there is. (One function for all looked at every
+            // component the mod has, which made a call onto another entity cost
+            // more in a larger mod.)
+            let mut all = FnBuilder::new(FLUSH, vec![ValTy::I32], vec![]);
+            let ctx = all.param(0);
+            let none = all.un(UnOp::Eqz, ValTy::I32, l(ctx));
+            all.if_(l(none), |b| b.ret(vec![]));
+            for (c, _) in frames.iter().enumerate() {
+                if lay.slots[c].iter().all(Option::is_none) {
+                    continue;
+                }
+                out.push(self.flush_fn(m, &lay, frames, &flush_one_name(c), false, Some(c))?);
+                let frame = all.load(MemTy::I32, l(ctx), ctx_offset(c as u16));
+                all.if_(l(frame), |b| {
+                    b.call_fn(&flush_one_name(c), vec![l(ctx)], &[]);
+                });
+            }
+            all.ret(vec![]);
+            out.push(all.finish());
+        } else {
+            out.push(self.flush_fn(m, &lay, frames, FLUSH, false, None)?);
+        }
         out.push(self.reload_fn(m, &lay, frames)?);
         out.push(self.block_open_fn(m, &lay, frames, late_settings)?);
-        out.push(self.flush_fn(m, &lay, frames, BLOCK_CLOSE, true)?);
+        out.push(self.flush_fn(m, &lay, frames, BLOCK_CLOSE, true, None)?);
         Ok(out)
     }
 
@@ -436,10 +467,27 @@ impl Glue<'_> {
     ) -> Result<Vec<Function>, String> {
         let lay = Layout::of(frames);
         let asked: Vec<(usize, u32, u32)> = self.some_loads.borrow().iter().copied().collect();
-        asked
-            .into_iter()
-            .map(|(c, loads, writes)| self.load_fn(m, &lay, c, &frames[c], Some((loads, writes))))
-            .collect()
+        let mut out = Vec::new();
+        for (c, loads, writes) in asked {
+            out.push(self.load_fn(m, &lay, c, &frames[c], Some((loads, writes)))?);
+        }
+        Ok(out)
+    }
+
+    /// Write back what a run that says what it touches may have changed: each
+    /// component it may change, by that component's own write-back.
+    pub(crate) fn flush_touched(
+        &self,
+        b: &mut FnBuilder,
+        reach: &[usize],
+        touch: &Touch,
+        ctx: Local,
+    ) {
+        for &c in reach {
+            if touch.writes[c] != 0 {
+                b.call_fn(&flush_one_name(c), vec![l(ctx)], &[]);
+            }
+        }
     }
 
     /// `then`, inside `if cond` when there is one.
@@ -458,6 +506,7 @@ impl Glue<'_> {
         frames: &[Frame<'_>],
         name: &str,
         own: bool,
+        only: Option<usize>,
     ) -> Result<Function, String> {
         const WRITE: &str = "[method]resource-bundle-handle.write-entity-component";
         const INSERT: &str = "[method]resource-bundle-handle.insert-entity-component";
@@ -483,7 +532,7 @@ impl Glue<'_> {
         });
         let mut failure = Ok(());
         for (c, fr) in frames.iter().enumerate() {
-            if lay.slots[c].iter().all(Option::is_none) {
+            if lay.slots[c].iter().all(Option::is_none) || only.is_some_and(|o| o != c) {
                 continue;
             }
             let frame = b.load(MemTy::I32, l(ctx), ctx_offset(c as u16));

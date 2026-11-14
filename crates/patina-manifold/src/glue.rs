@@ -1675,7 +1675,7 @@ impl<'a> Glue<'a> {
                 Some(_) => b.bin32(BinOp::Eq, l(r[0]), i32c(-1)),
                 None => b.set(ValTy::I32, Expr::Op(i32c(1))),
             };
-            b.if_(l(ok), |b| Self::flush_frames(b, ctx));
+            b.if_(l(ok), |b| self.flush_touched(b, reach, &touch, ctx));
         }
         b.ret(r.into_iter().map(l).collect());
         Ok(b.finish())

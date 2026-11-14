@@ -263,7 +263,7 @@ impl Glue<'_> {
         let r = b.call_fn(&o.func.qualified, call_args, &results);
         // A function that changes nothing has nothing to write back.
         if touch.writes_any(&o.reach) {
-            Self::flush_frames(&mut b, ctx);
+            self.flush_touched(&mut b, &o.reach, &touch, ctx);
         }
         // What it gives back, as bytes; nothing, for a function that gives nothing.
         if results.is_empty() {
