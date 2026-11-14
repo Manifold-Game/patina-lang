@@ -872,6 +872,27 @@ impl Db {
             .iter()
             .map(|(p, t, _)| (p.clone(), t.clone()))
             .collect();
+        // What each body touches: the backend loads and writes back by it, and the
+        // declarations say it.
+        let access: BTreeMap<(usize, BodyRef), patina_sema::access::Access> = {
+            let ins: Vec<patina_sema::access::BodyIn<'_>> = bodies
+                .iter()
+                .map(|(ci, which, body, _)| patina_sema::access::BodyIn {
+                    component: *ci,
+                    func: match which {
+                        BodyRef::Fn(f) => Some(*f),
+                        _ => None,
+                    },
+                    body,
+                })
+                .collect();
+            let all = patina_sema::access::summaries(&ins);
+            bodies
+                .iter()
+                .zip(all)
+                .map(|((ci, which, ..), a)| ((*ci, *which), a))
+                .collect()
+        };
         let (predicted_diags, handler_effects) = {
             let ins: Vec<patina_sema::predict::BodyIn<'_>> = bodies
                 .iter()
@@ -1058,6 +1079,7 @@ impl Db {
             amounts: &amounts,
             prelude: &prelude,
             effects,
+            access,
         };
         match self.backend.link(&input) {
             Ok(mut linked) => {

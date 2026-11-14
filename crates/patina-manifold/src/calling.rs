@@ -646,6 +646,60 @@ impl Glue<'_> {
     }
 }
 
+/// Whether any function of the module calls `name`.
+pub fn calls(m: &Module, name: &str) -> bool {
+    let mut found = false;
+    for f in &m.functions {
+        crate::each_inst(&f.body, &mut |i| {
+            if let Inst::Call {
+                callee: patina_ir::Callee::Func(n),
+                ..
+            } = i
+                && n == name
+            {
+                found = true;
+            }
+        });
+    }
+    found
+}
+
+/// A remote entry's guard (`patina_ir::remote_guard`): `(own handle, target's
+/// handle) -> bool`. A callee that `stays` on its own entity needs the caller's
+/// frames in the host only when it is called on the caller's own entity.
+pub fn remote_guard_fn(name: &str, stays: bool) -> Function {
+    let mut b = FnBuilder::new(name, vec![ValTy::I64, ValTy::I64], vec![ValTy::I32]);
+    let needed = if stays {
+        b.bin64(BinOp::Eq, l(b.param(0)), l(b.param(1)))
+    } else {
+        b.set(ValTy::I32, Expr::Op(i32c(1)))
+    };
+    b.ret(vec![l(needed)]);
+    b.finish()
+}
+
+/// A trait function's guard (`patina_ir::trait_guard`): `(own handle, thing's
+/// handle, thing's component) -> bool`. `stays` are the mod's own offering
+/// components whose function stays on its entity; a thing of any other component
+/// (another mod's among them) may come back to the caller.
+pub fn trait_guard_fn(name: &str, stays: &[u64]) -> Function {
+    let mut b = FnBuilder::new(
+        name,
+        vec![ValTy::I64, ValTy::I64, ValTy::I64],
+        vec![ValTy::I32],
+    );
+    let (own, handle, component) = (b.param(0), b.param(1), b.param(2));
+    for id in stays {
+        let is = b.bin64(BinOp::Eq, l(component), i64c(*id as i64));
+        b.if_(l(is), |b| {
+            let same = b.bin64(BinOp::Eq, l(own), l(handle));
+            b.ret(vec![l(same)]);
+        });
+    }
+    b.ret(vec![i32c(1)]);
+    b.finish()
+}
+
 /// Every function of the module's bodies named `<prefix><rest>`: each `rest`, once.
 pub fn called_with_prefix(m: &Module, prefix: &str) -> Vec<String> {
     let mut found: Vec<String> = Vec::new();

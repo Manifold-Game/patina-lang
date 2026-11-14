@@ -2,6 +2,7 @@
 //! body, giving typed bodies for lowering (docs/compiler-architecture.md,
 //! "Resolution and checking").
 
+pub mod access;
 pub mod check;
 pub mod diag;
 pub mod interface;

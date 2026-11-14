@@ -233,7 +233,13 @@ impl Glue<'_> {
         frames: &[Frame<'_>],
         o: &Offered<'_>,
         prelude: &HostPrelude,
+        access: Option<&patina_sema::access::Access>,
     ) -> Result<Function, String> {
+        // What the function touches: the parts read, and the ones written back.
+        let touch = match access {
+            Some(a) => crate::frames::Touch::of(frames, a),
+            None => crate::frames::Touch::all(frames),
+        };
         let tf = &prelude.traits[o.trait_id as usize].fns[o.method];
         let mut b = FnBuilder::new(
             entry_name(&o.func.qualified),
@@ -260,7 +266,7 @@ impl Glue<'_> {
             });
         }
         let id = self.lasting_id(m, &mut b, l(entity))?;
-        let ctx = self.open_frames(&mut b, frames, &o.reach, l(bundle), l(entity));
+        let ctx = self.open_frames_touching(&mut b, frames, &o.reach, &touch, l(bundle), l(entity));
         // The arguments, read from the call's bytes.
         let p = b.set(ValTy::I32, Expr::Op(l(args)));
         let mut call_args = vec![l(ctx), l(entity), l(id)];
@@ -272,7 +278,10 @@ impl Glue<'_> {
         }
         let results = flat(tf.ret);
         let r = b.call_fn(&o.func.qualified, call_args, &results);
-        Self::flush_frames(&mut b, ctx);
+        // A function that changes nothing has nothing to write back.
+        if touch.writes_any(&o.reach) {
+            Self::flush_frames(&mut b, ctx);
+        }
         // What it gives back, as bytes.
         let mut texts = Vec::new();
         let fixed = wire::room(tf.ret, &r, &mut 0, &mut texts);

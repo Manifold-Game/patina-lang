@@ -1628,7 +1628,13 @@ impl<'a> Glue<'a> {
         reach: &[usize],
         params: &[ValTy],
         results: &[ValTy],
+        access: Option<&patina_sema::access::Access>,
     ) -> Result<Function, String> {
+        // What the function touches: the parts read, and the ones written back.
+        let touch = match access {
+            Some(a) => crate::frames::Touch::of(frames, a),
+            None => crate::frames::Touch::all(frames),
+        };
         let name = patina_ir::remote_entry(&f.qualified);
         let mut ps = vec![ValTy::I64, ValTy::I64];
         ps.extend_from_slice(params);
@@ -1648,15 +1654,19 @@ impl<'a> Glue<'a> {
                 );
             });
         }
-        let ctx = self.open_frames(&mut b, frames, reach, bundle.clone(), l(target));
+        let ctx =
+            self.open_frames_touching(&mut b, frames, reach, &touch, bundle.clone(), l(target));
         let mut args = vec![l(ctx), l(target), l(target_id)];
         args.extend((0..params.len()).map(|i| l(b.param(2 + i))));
         let r = b.call_fn(&f.qualified, args, results);
-        let ok = match f.fails {
-            Some(_) => b.bin32(BinOp::Eq, l(r[0]), i32c(-1)),
-            None => b.set(ValTy::I32, Expr::Op(i32c(1))),
-        };
-        b.if_(l(ok), |b| Self::flush_frames(b, ctx));
+        // A function that changes nothing has nothing to write back.
+        if touch.writes_any(reach) {
+            let ok = match f.fails {
+                Some(_) => b.bin32(BinOp::Eq, l(r[0]), i32c(-1)),
+                None => b.set(ValTy::I32, Expr::Op(i32c(1))),
+            };
+            b.if_(l(ok), |b| Self::flush_frames(b, ctx));
+        }
         b.ret(r.into_iter().map(l).collect());
         Ok(b.finish())
     }

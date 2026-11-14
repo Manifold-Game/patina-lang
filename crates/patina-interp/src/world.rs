@@ -235,6 +235,8 @@ impl Host for Stub {
             // One entity, one set of frames: a call on "another" entity already
             // works on them.
             patina_ir::FLUSH_FRAMES | patina_ir::RELOAD_FRAMES => vals(vec![]),
+            // A call's guard: this world keeps the old rule, the frames always go.
+            n if n.starts_with("patina.guard.") => vals(vec![Val::I32(1)]),
             patina_ir::SAVE_FRAMES => {
                 let snap = self.snapshot(mem)?;
                 self.saved.push(snap);

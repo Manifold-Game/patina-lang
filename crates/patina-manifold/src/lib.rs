@@ -87,6 +87,9 @@ pub struct LinkInput<'a> {
     /// Where predicted handlers' code makes the effects the engine compares (the
     /// debug section's effect records).
     pub effects: Vec<patina_ir::EffectRecord>,
+    /// What each body touches (`patina_sema::access`), by component index and
+    /// which body. A body with no entry is taken to touch everything.
+    pub access: std::collections::BTreeMap<(usize, BodyRef), patina_sema::access::Access>,
 }
 
 /// A linked module: the component and what goes with it.
@@ -543,6 +546,7 @@ impl Backend {
                 params.extend(patina_ir::lower::flat(p.ty));
             }
             let results = patina_ir::lower::flat_result(f.ret, f.fails);
+            let access = input.access.get(&(ci, BodyRef::Fn(fi)));
             let e = glue.remote_entry(
                 &mut m,
                 &frames,
@@ -551,8 +555,19 @@ impl Backend {
                 &reach(input.components, ci),
                 &params,
                 &results,
+                access,
             )?;
             m.functions.push(e);
+            // Its guard: whether a caller's frames must go to the host around the
+            // call. Not when the callee's code stays on its own entity and that
+            // is not the caller's.
+            let guard = patina_ir::remote_guard(&f.qualified);
+            if calling::calls(&m, &guard) {
+                m.functions.push(calling::remote_guard_fn(
+                    &guard,
+                    access.is_some_and(|a| !a.reaches),
+                ));
+            }
         }
         if glue.logs_refusals {
             for f in glue.log_refusals(&mut m)? {
@@ -571,6 +586,31 @@ impl Backend {
         for th in &thunks {
             let f = glue.trait_thunk(&mut m, input.prelude, th.t, th.method, &th.own, th.id);
             m.functions.push(f);
+            // Its guard: a thing of the mod's own whose function stays on its
+            // entity needs nothing of the caller's frames, unless it is the
+            // caller's entity; anything else may come back.
+            let tr = &input.prelude.traits[th.t as usize];
+            let name = format!("{}.{}", tr.name, tr.fns[th.method].name);
+            let stays: Vec<u64> = th
+                .own
+                .iter()
+                .filter(|(_, entry)| {
+                    input.components.iter().enumerate().any(|(ci, c)| {
+                        c.fns.iter().enumerate().any(|(fi, f)| {
+                            patina_ir::remote_entry(&f.qualified) == *entry
+                                && input
+                                    .access
+                                    .get(&(ci, BodyRef::Fn(fi)))
+                                    .is_some_and(|a| !a.reaches)
+                        })
+                    })
+                })
+                .map(|(id, _)| *id)
+                .collect();
+            m.functions.push(calling::trait_guard_fn(
+                &patina_ir::trait_guard(&name),
+                &stays,
+            ));
         }
         // Queries [T1]: by a trait (the host says which component types offer it;
         // for a trait only this mod can name, they are its own) or by a component.
@@ -1139,7 +1179,12 @@ impl Backend {
         for o in &offered {
             let tr = &input.prelude.traits[o.trait_id as usize];
             let tf = &tr.fns[o.method];
-            let f = glue.offer_entry(&mut m, &frames, o, input.prelude)?;
+            let fi = input.components[o.component]
+                .fns
+                .iter()
+                .position(|f| std::ptr::eq(f, o.func));
+            let access = fi.and_then(|fi| input.access.get(&(o.component, BodyRef::Fn(fi))));
+            let f = glue.offer_entry(&mut m, &frames, o, input.prelude, access)?;
             let id = offers::function_id(input.mod_id, &o.func.qualified);
             offer_entries.push((id, f.name.clone()));
             m.functions.push(f);

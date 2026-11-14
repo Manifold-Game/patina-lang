@@ -1407,11 +1407,14 @@ impl Lw<'_> {
         for a in args {
             flat_args.extend(self.expr(a));
         }
-        self.emit(Inst::Call {
-            callee: Callee::Func(crate::FLUSH_FRAMES.into()),
-            args: vec![Operand::Local(CTX)],
-            results: vec![],
-        });
+        let guarded = self.frames_guard(
+            crate::trait_guard(name),
+            vec![
+                Operand::Local(SELF_HANDLE),
+                flat_args[0].clone(),
+                flat_args[2].clone(),
+            ],
+        );
         let out = self.call_fn(
             Callee::Func(crate::trait_entry(name)),
             flat_args,
@@ -1419,11 +1422,7 @@ impl Lw<'_> {
             None,
             false,
         );
-        self.emit(Inst::Call {
-            callee: Callee::Func(crate::RELOAD_FRAMES.into()),
-            args: vec![Operand::Local(CTX)],
-            results: vec![],
-        });
+        self.frames_unguard(guarded);
         out
     }
 
@@ -1926,12 +1925,13 @@ impl Lw<'_> {
         // frames go back to it first (outside the callee's nested run, so a failed
         // call undoes only the callee), and are read again once the call, and the
         // nested run of one that can fail, has ended. A call chain that comes back
-        // to this run's entity then sees its changes and loses none.
-        self.emit(Inst::Call {
-            callee: Callee::Func(crate::FLUSH_FRAMES.into()),
-            args: vec![Operand::Local(CTX)],
-            results: vec![],
-        });
+        // to this run's entity then sees its changes and loses none. A callee that
+        // cannot come back (its code stays on its own entity, and that is another
+        // one) needs neither: its guard says which.
+        let guarded = self.frames_guard(
+            crate::remote_guard(qualified),
+            vec![Operand::Local(SELF_HANDLE), flat_args[0].clone()],
+        );
         let out = self.call_fn(
             Callee::Func(crate::remote_entry(qualified)),
             flat_args,
@@ -1939,12 +1939,42 @@ impl Lw<'_> {
             *fails,
             false,
         );
-        self.emit(Inst::Call {
-            callee: Callee::Func(crate::RELOAD_FRAMES.into()),
-            args: vec![Operand::Local(CTX)],
-            results: vec![],
-        });
+        self.frames_unguard(guarded);
         out
+    }
+
+    /// Ask `guard` whether the call that follows needs the run's frames written
+    /// back before it and read again after; write them back if so. The answer, for
+    /// [`Self::frames_unguard`] after the call.
+    fn frames_guard(&mut self, guard: String, args: Vec<Operand>) -> Local {
+        let needed = self.temp(ValTy::I32);
+        self.emit(Inst::Call {
+            callee: Callee::Func(guard),
+            args,
+            results: vec![needed],
+        });
+        self.emit_if(
+            Operand::Local(needed),
+            vec![Inst::Call {
+                callee: Callee::Func(crate::FLUSH_FRAMES.into()),
+                args: vec![Operand::Local(CTX)],
+                results: vec![],
+            }],
+            vec![],
+        );
+        needed
+    }
+
+    fn frames_unguard(&mut self, needed: Local) {
+        self.emit_if(
+            Operand::Local(needed),
+            vec![Inst::Call {
+                callee: Callee::Func(crate::RELOAD_FRAMES.into()),
+                args: vec![Operand::Local(CTX)],
+                results: vec![],
+            }],
+            vec![],
+        );
     }
 
     fn expr_mint(&mut self, e: &TE) -> Vec<Operand> {

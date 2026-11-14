@@ -414,6 +414,20 @@ pub const RELOAD_FRAMES: &str = "patina.frames.reload";
 pub fn remote_entry(qualified: &str) -> String {
     format!("patina.remote.{qualified}")
 }
+/// Whether a call of [`remote_entry`] from a run on one entity onto another needs
+/// the run's frames written back before it and read again after:
+/// `patina.guard.remote.CoinPurse.earn(own handle, target's handle) -> bool`. The
+/// host backend provides it, since the answer is the callee's: code that cannot
+/// reach beyond its own entity cannot see or change the caller's, unless the two
+/// are one entity.
+pub fn remote_guard(qualified: &str) -> String {
+    format!("patina.guard.remote.{qualified}")
+}
+/// The same for a call through a trait:
+/// `patina.guard.trait.Freezable.freeze(own handle, thing's handle, thing's component) -> bool`.
+pub fn trait_guard(name: &str) -> String {
+    format!("patina.guard.trait.{name}")
+}
 
 /// The entry the host backend provides for a function a trait promises, called on
 /// a thing that offers it, whichever mod's component that is [X3]:
