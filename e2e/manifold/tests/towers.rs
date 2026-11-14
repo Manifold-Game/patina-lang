@@ -337,7 +337,7 @@ fn what_idle_paused_calls_cost_a_tick() {
     assert_eq!(support::tasks(&mut server, MOD).len(), 0);
     // Each figure is the least of five runs of 200 ticks: what the tick costs when
     // nothing else on the machine is in its way.
-    let mut measure = |server: &mut Server| {
+    let measure = |server: &mut Server| {
         (0..5)
             .map(|_| tick_us(server, 200))
             .fold(f64::INFINITY, f64::min)
