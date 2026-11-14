@@ -291,9 +291,10 @@ fn run_tasks(run: &mut Run<'_>) -> Result<(), Trap> {
 }
 
 /// A refused `pause` used to be ignored: the resumed stretch was committed, the
-/// engine kept the old frames, and the stretch ran again every tick. The run that
-/// resumed the task now fails, so the stretch is undone (the engine cancels the
-/// task: E3).
+/// engine kept the old frames, and the stretch ran again every tick. The stretch
+/// is undone (the engine cancels the task: E3). Since the second engine wave the
+/// engine reports the refusal itself, at the refused wait, so the compiled code
+/// rolls the stretch back and says nothing more: the run no longer fails (PT-2).
 #[test]
 fn bk8_a_refused_pause_undoes_the_stretch_it_follows() {
     let Some(backend) = backend() else { return };
@@ -327,13 +328,14 @@ fn bk8_a_refused_pause_undoes_the_stretch_it_follows() {
         Ok(vec![])
     });
     let mut run = Run::new(&linked, h);
-    let out = run_tasks(&mut run);
-    refused(out, run.host(), "pause");
-    assert!(
-        run.host().failing[0].contains("the stack is over its limit"),
-        "{:?}",
-        run.host().failing
+    run_tasks(&mut run).expect("the engine reports a refused pause, the run goes on");
+    assert_eq!(run.host().journal, ["begin", "rollback"]);
+    assert_eq!(
+        run.host().parts[&(POST.0, part("waiter--public"))],
+        Bytes::default().int(0).done(),
+        "the stretch is undone"
     );
+    assert!(run.host().failing.is_empty(), "{:?}", run.host().failing);
 }
 
 #[test]
