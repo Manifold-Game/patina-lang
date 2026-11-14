@@ -3,6 +3,7 @@
 //!
 //! - Rates (`2/s`) and what they do with times [T5].
 //! - `on every`: a timer, how often it runs (`t1`), and what its code may not do.
+//! - Ranges after `for … in` [T4], and a `while` that can never end (`t4`).
 
 mod review_sema_support;
 use review_sema_support::{Out, probe, read};
@@ -160,4 +161,164 @@ fn a_timers_code_cannot_wait() {
         o.errors()[0].message,
         "`wait` pauses here, and a timer's code can't wait in this compiler yet"
     );
+}
+
+/// `for i in a..b` counts every whole number from `a` to `b`, `b` included. The ends
+/// are ints; a range is written only there.
+#[test]
+fn a_range_counts_whole_numbers() {
+    let Some(o) = probe(
+        "component Waves {
+    let wave_count = 20
+    var total = 0
+    on use(by: Player) {
+        for number in 1..wave_count {
+            for i in 1..(5 + number * 2) {
+                total += i
+            }
+        }
+    }
+}
+",
+    ) else {
+        return;
+    };
+    o.clean();
+    let Some(o) = probe(
+        "component Waves {
+    var total = 0
+    on use(by: Player) {
+        for t in 1s..3s { total += 1 }
+        let r = 1..3
+        for i in 1..3 { i = 2 }
+    }
+}
+",
+    ) else {
+        return;
+    };
+    let e = o.errors();
+    assert_eq!(
+        seen(&o)[..3],
+        [
+            ("P0301", 4, "1s".to_string()),
+            ("P0301", 4, "3s".to_string()),
+            ("P0915", 5, "..".to_string()),
+        ]
+    );
+    assert_eq!(
+        e[0].message,
+        "a range's start must be an int, but this is a time"
+    );
+    // The loop's own name cannot be assigned: it is a `let` of each pass.
+    assert_eq!(e[3].line, 6);
+}
+
+/// `t4`, in the example's words: a `while` that nothing can end inside the run.
+#[test]
+fn t4_a_loop_that_never_waits() {
+    let Some(o) = probe(
+        "component Waves {
+    needs lib: Lib
+    var lives = 3
+    fn run() {
+        while world.all(Lib).count > 0 && lives > 0 { }
+    }
+}
+",
+    ) else {
+        return;
+    };
+    let e = o.only();
+    assert_eq!((e.code, e.line, e.token.as_str()), ("P0821", 5, "while"));
+    assert_eq!(
+        e.message,
+        "This loop never waits, so it would run forever in one tick."
+    );
+    assert_eq!(
+        e.help,
+        "Use `wait until world.all(Lib).count == 0 || lives <= 0`. It pauses until then, and the rest of the world carries on meanwhile."
+    );
+    assert_eq!(e.fix, "Use wait until");
+    assert!(
+        o.fixed().contains(
+            "        wait until world.all(Lib).count == 0 || lives <= 0
+"
+        ),
+        "{}",
+        o.fixed()
+    );
+}
+
+/// The rule fires only where it is sure. Each of these loops can end, or might:
+/// the code writes what the condition reads, leaves, waits, or calls something that
+/// could change a var the condition reads.
+#[test]
+fn a_loop_that_can_end_is_left_alone() {
+    let Some(o) = probe(
+        "component Waves {
+    needs lib: Lib
+    var lives = 3
+    var n = 0
+    fn counts() {
+        var i = 0
+        while i < 10 { i += 1 }
+        while lives > 0 { lives -= 1 }
+        while lives > 0 { lib.bump() }
+        while lives > 0 { n = lib.risky(n) ?? return }
+    }
+    fn leaves() {
+        while n >= 0 { return }
+    }
+    fn pauses() {
+        while lives > 0 { wait 1s }
+        while lives > 0 { lib.slow() }
+    }
+}
+",
+    ) else {
+        return;
+    };
+    assert_eq!(seen(&o), []);
+}
+
+/// And these cannot: nothing the condition reads is written, and nothing leaves.
+/// What the world holds does not change inside a run, whatever the run asks for.
+#[test]
+fn a_loop_that_cannot_end_is_an_error() {
+    let Some(o) = probe(
+        "component Waves {
+    needs lib: Lib
+    var lives = 3
+    var n = 0
+    fn a() {
+        while true { n += 1 }
+    }
+    fn b() {
+        while lives > 0 { n += 1 }
+    }
+    fn c() {
+        while world.all(Lib).count > 0 { lib.bump() }
+    }
+    fn d() {
+        for thing in world.all(Lib) {
+            while n < 3 { thing.despawn() }
+        }
+    }
+}
+",
+    ) else {
+        return;
+    };
+    assert_eq!(
+        seen(&o),
+        [
+            ("P0821", 6, "while".to_string()),
+            ("P0821", 9, "while".to_string()),
+            ("P0821", 12, "while".to_string()),
+            ("P0821", 16, "while".to_string()),
+        ]
+    );
+    // A loop with code in it has no one-line fix.
+    assert_eq!(o.errors()[1].fix, "");
 }

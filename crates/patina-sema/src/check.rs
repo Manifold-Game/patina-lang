@@ -112,6 +112,7 @@ pub fn check_body(cx: CheckCx<'_>, component: usize, body: BodySyntax<'_>) -> Ch
         stmt_node: TextRange::default(),
         list_loops: Vec::new(),
         timer: false,
+        pending: Vec::new(),
     };
     // An `on every` timer's code [T5]: checked as the function it is, then put
     // inside the loop that runs it again.
@@ -355,6 +356,9 @@ struct Cx<'a> {
     list_loops: Vec<TextRange>,
     /// The body is an `on every` timer's code [T5]: it can't wait.
     timer: bool,
+    /// Statements the one being checked needs before it (a range's ends, worked out
+    /// once before its loop): the block puts them first.
+    pending: Vec<Stmt>,
 }
 
 /// A diagnostic, built out of line: the steps of building one are temporaries, and in
@@ -637,9 +641,9 @@ impl Cx<'_> {
         self.depth += 1;
         let mut out = Vec::new();
         for s in b.stmts() {
-            if let Some(st) = self.stmt(s) {
-                out.push(st);
-            }
+            let st = self.stmt(s);
+            out.append(&mut self.pending);
+            out.extend(st);
         }
         self.depth -= 1;
         self.scopes.pop();
@@ -975,13 +979,129 @@ impl Cx<'_> {
         };
         self.expect(&cond, Ty::Bool, "the condition");
         let body = w.body().map(|b| self.block(b)).unwrap_or_default();
+        if !cond.ty.is_error() && self.never_ends(&cond, &body) {
+            // Designed (examples/scripts/04-tower-defense/mistakes/t4).
+            let at = TextRange::new(range.start, range.start + "while".len() as u32);
+            let until = w.cond().map(|c| not_text(c).0);
+            let empty = w.body().is_some_and(|b| b.stmts().next().is_none());
+            self.report(diag(|| {
+                let mut d = Diagnostic::error(
+                    "P0821",
+                    at,
+                    "This loop never waits, so it would run forever in one tick.",
+                );
+                if let Some(until) = &until {
+                    d = d.help(format!(
+                        "Use `wait until {until}`. It pauses until then, and the rest of the world carries on meanwhile."
+                    ));
+                    if empty {
+                        d = d.fix("Use wait until", range, format!("wait until {until}"));
+                    }
+                }
+                d
+            }));
+        }
         Some(Stmt::While { cond, body, range })
+    }
+
+    /// Whether a `while` can never end inside the run that reaches it: nothing in
+    /// its code leaves it or waits, and nothing its condition reads can change.
+    ///
+    /// It answers yes only when it is sure. The condition may read locals, the
+    /// component's own vars and settings, and what the world holds (a run sees the
+    /// world as it was when it began: its own spawns and despawns apply after it);
+    /// anything else it reads might change, and the answer is no. The code may not
+    /// write one of those locals or vars, and when the condition reads a var it may
+    /// not call a function of the mod at all, which might write it.
+    fn never_ends(&self, cond: &Expr, body: &[Stmt]) -> bool {
+        let mut locals: Vec<LocalId> = Vec::new();
+        let mut vars: Vec<usize> = Vec::new();
+        let mut fixed = true;
+        let mut read = |e: &Expr| -> bool {
+            match &e.kind {
+                ExprKind::Local(id) => locals.push(*id),
+                ExprKind::Var(i) => vars.push(*i),
+                ExprKind::Int(_)
+                | ExprKind::Float(_)
+                | ExprKind::Bool(_)
+                | ExprKind::Str(_)
+                | ExprKind::EnumCase(..)
+                | ExprKind::Setting(_)
+                | ExprKind::SelfEntity
+                | ExprKind::Binary(..)
+                | ExprKind::Unary(..)
+                | ExprKind::Query { .. }
+                | ExprKind::Count(_) => {}
+                ExprKind::HostCall { binding, .. } => {
+                    let target = self
+                        .cx
+                        .prelude
+                        .binding(*binding)
+                        .and_then(|m| m.target.as_deref());
+                    if !matches!(
+                        target,
+                        Some("guest:world" | "guest:world.players" | "guest:players.count")
+                    ) {
+                        fixed = false;
+                    }
+                }
+                _ => fixed = false,
+            }
+            true
+        };
+        // The condition, as a statement of its own for the walk.
+        let as_stmt = [Stmt::Expr(cond.clone())];
+        crate::thir::walk(&as_stmt, &mut |n| match n {
+            Node::Expr(e) => read(e),
+            Node::Stmt(_) => true,
+        });
+        if !fixed {
+            return false;
+        }
+        let mut ends = false;
+        crate::thir::walk(body, &mut |n| {
+            match n {
+                Node::Stmt(Stmt::Return { .. } | Stmt::Fail { .. }) => ends = true,
+                Node::Stmt(Stmt::Assign { place, .. }) => match place {
+                    Place::Local(id) if locals.contains(id) => ends = true,
+                    Place::Var(i) if vars.contains(i) => ends = true,
+                    _ => {}
+                },
+                Node::Stmt(_) => {}
+                Node::Expr(e) => match &e.kind {
+                    ExprKind::Wait(_) | ExprKind::OrExit { .. } | ExprKind::OptExit { .. } => {
+                        ends = true
+                    }
+                    ExprKind::Call { fails, waits, .. } => {
+                        if fails.is_some() || waits.is_some() || !vars.is_empty() {
+                            ends = true;
+                        }
+                    }
+                    ExprKind::RemoteCall { fails, .. } => {
+                        if fails.is_some() || !vars.is_empty() {
+                            ends = true;
+                        }
+                    }
+                    ExprKind::TraitCall { .. } | ExprKind::Start { .. } => {
+                        if !vars.is_empty() {
+                            ends = true;
+                        }
+                    }
+                    _ => {}
+                },
+            }
+            !ends
+        });
+        !ends
     }
 
     fn for_stmt(&mut self, f: ast::ForStmt<'_>, range: TextRange) -> Option<Stmt> {
         let name = f.name()?;
         let mut items = Vec::new();
         match f.list().map(|l| (l, l.kind())) {
+            Some((_, AK::Binary { lhs, op, rhs })) if op.text == ".." => {
+                return self.for_range(name, lhs, rhs, f, range);
+            }
             Some((_, AK::List(xs))) => {
                 let mut want = None;
                 for x in xs {
@@ -1056,6 +1176,108 @@ impl Cx<'_> {
         Some(Stmt::For {
             local,
             items,
+            body,
+            range,
+        })
+    }
+
+    /// `for i in a..b`: every whole number from `a` to `b`, `b` included [T4]. Both
+    /// ends are worked out once, before the first pass; an end below the start is
+    /// no passes.
+    ///
+    /// It is a `while` over three locals no source can name: where the count is
+    /// (`i#`), where it ends (`i#end`) and whether there is a pass to make
+    /// (`i#more`). So a `wait` inside keeps them as it keeps any local, named by the
+    /// loop, and nothing overflows at either end of the ints.
+    fn for_range(
+        &mut self,
+        name: &SyntaxToken,
+        from: Option<ast::Expr<'_>>,
+        to: Option<ast::Expr<'_>>,
+        f: ast::ForStmt<'_>,
+        range: TextRange,
+    ) -> Option<Stmt> {
+        let end_of = |me: &mut Self, e: Option<ast::Expr<'_>>, what: &str| {
+            let x = match e {
+                Some(e) => me.expr(e, Some(Ty::Int)),
+                None => error_expr(range),
+            };
+            me.expect(&x, Ty::Int, what);
+            x
+        };
+        let from = end_of(self, from, "a range's start");
+        let to = end_of(self, to, "a range's end");
+        let at = name.range;
+        let int = |kind: ExprKind| Expr {
+            kind,
+            ty: Ty::Int,
+            range: at,
+        };
+        let cmp = |op: BinOp, a: LocalId, b: LocalId| Expr {
+            kind: ExprKind::Binary(
+                op,
+                Box::new(int(ExprKind::Local(a))),
+                Box::new(int(ExprKind::Local(b))),
+            ),
+            ty: Ty::Bool,
+            range: at,
+        };
+        let count = self.declare(&format!("{}#", name.text), Ty::Int, true, at, None);
+        let end = self.declare(&format!("{}#end", name.text), Ty::Int, false, at, None);
+        let more = self.declare(&format!("{}#more", name.text), Ty::Bool, true, at, None);
+        let flag = || Expr {
+            kind: ExprKind::Local(more),
+            ty: Ty::Bool,
+            range: at,
+        };
+        self.pending.push(Stmt::Let {
+            local: count,
+            init: from,
+            range: at,
+        });
+        self.pending.push(Stmt::Let {
+            local: end,
+            init: to,
+            range: at,
+        });
+        self.pending.push(Stmt::Let {
+            local: more,
+            init: cmp(BinOp::Le, count, end),
+            range: at,
+        });
+        self.scopes.push(Vec::new());
+        self.local_name(name);
+        let local = self.declare(&name.text, Ty::Int, false, at, None);
+        let mut body = vec![Stmt::Let {
+            local,
+            init: int(ExprKind::Local(count)),
+            range: at,
+        }];
+        // The statements a nested range needs come out of the block that holds it;
+        // none is left over from this loop's own ends.
+        let before = std::mem::take(&mut self.pending);
+        body.extend(f.body().map(|b| self.block(b)).unwrap_or_default());
+        self.pending = before;
+        self.scopes.pop();
+        body.push(Stmt::Assign {
+            place: Place::Local(more),
+            op: None,
+            value: cmp(BinOp::Lt, count, end),
+            range: at,
+        });
+        body.push(Stmt::If {
+            cond: flag(),
+            then: vec![Stmt::Assign {
+                place: Place::Local(count),
+                op: Some(BinOp::Add),
+                value: int(ExprKind::Int(1)),
+                range: at,
+            }],
+            otherwise: Vec::new(),
+            range: at,
+        });
+        Some(Stmt::While {
+            cond: flag(),
             body,
             range,
         })
@@ -1353,9 +1575,9 @@ impl Cx<'_> {
                 value = Some(self.expr(x, expected));
                 continue;
             }
-            if let Some(st) = self.stmt(*s) {
-                out.push(st);
-            }
+            let st = self.stmt(*s);
+            out.append(&mut self.pending);
+            out.extend(st);
         }
         self.depth -= 1;
         self.scopes.pop();
@@ -5163,6 +5385,16 @@ impl Cx<'_> {
             return error_expr(range);
         };
         let Some(bop) = BinOp::parse(&op.text) else {
+            if op.text == ".." {
+                self.report(diag(|| {
+                    Diagnostic::error(
+                        "P0915",
+                        op.range,
+                        "a range can only be written after `for … in`, in this compiler",
+                    )
+                    .help("`for n in 1..20 { … }` counts from 1 to 20")
+                }));
+            }
             return error_expr(range);
         };
         self.binary(bop, lhs, rhs, op.range, range, expected)
@@ -6012,6 +6244,72 @@ impl Cx<'_> {
                     ": Player".to_string(),
                 )));
         }
+    }
+}
+
+/// A condition turned round, as source: what is true exactly when `e` is not. With
+/// how tightly the result binds (3 `||`, 4 `&&`, 5 a comparison, 9 anything that
+/// stands alone), so a part is put in brackets only where it must be.
+///
+/// A count is never below zero, so "more than none" turns into "none":
+/// `world.count(Enemy) > 0` is `world.count(Enemy) == 0`.
+fn not_text(e: ast::Expr<'_>) -> (String, u8) {
+    let words = |x: ast::Expr<'_>| x.0.text().trim().to_string();
+    let within = |(text, power): (String, u8), needs: u8| {
+        if power < needs {
+            format!("({text})")
+        } else {
+            text
+        }
+    };
+    match e.kind() {
+        AK::Paren(Some(inner)) => not_text(inner),
+        AK::Prefix {
+            op,
+            operand: Some(x),
+        } if op.text == "!" => (words(x), 9),
+        AK::Binary {
+            lhs: Some(a),
+            op,
+            rhs: Some(b),
+        } => {
+            let turned = match op.text.as_str() {
+                "&&" => {
+                    return (
+                        format!("{} || {}", within(not_text(a), 3), within(not_text(b), 3)),
+                        3,
+                    );
+                }
+                "||" => {
+                    return (
+                        format!("{} && {}", within(not_text(a), 4), within(not_text(b), 4)),
+                        4,
+                    );
+                }
+                ">" if words(b) == "0" && is_count(a) => "==",
+                ">" => "<=",
+                "<" => ">=",
+                ">=" => "<",
+                "<=" => ">",
+                "==" => "!=",
+                "!=" => "==",
+                _ => return (format!("!({})", words(e)), 9),
+            };
+            (format!("{} {turned} {}", words(a), words(b)), 5)
+        }
+        AK::Name(_) | AK::Field { .. } | AK::Call { .. } => (format!("!{}", words(e)), 9),
+        _ => (format!("!({})", words(e)), 9),
+    }
+}
+
+/// Whether `e` is written as a count: `world.count(X)`, or something's `.count`.
+fn is_count(e: ast::Expr<'_>) -> bool {
+    match e.kind() {
+        AK::Field { name: Some(n), .. } => n.text == "count",
+        AK::Call {
+            callee: Some(c), ..
+        } => matches!(c.kind(), AK::Field { name: Some(n), .. } if n.text == "count"),
+        _ => false,
     }
 }
 
