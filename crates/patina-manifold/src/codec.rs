@@ -287,8 +287,32 @@ impl<'s> Skips<'s> {
 /// `decode.<part>(bytes, len, frame)`: a part's fields into the frame's slots.
 /// An amount's mirror is a `U64`: a plain varint, no zigzag.
 ///
+/// `patina.codec.short(key, len)`: fail the run saying the engine's bytes for the
+/// part `key` are shorter than its declared fields. One sentence for the module,
+/// with the part's key put in when a run fails.
+pub const SHORT: &str = "patina.codec.short";
+
+/// [`SHORT`], with the sentence's two halves (each a text's data and length).
+pub fn short_fn(before: (Operand, Operand), after: (Operand, Operand)) -> Function {
+    let mut b = FnBuilder::new(SHORT, vec![ValTy::I32, ValTy::I32], vec![]);
+    b.call_fn(
+        crate::glue_ext::FAIL_JOINED,
+        vec![
+            before.0,
+            before.1,
+            l(b.param(0)),
+            l(b.param(1)),
+            after.0,
+            after.1,
+        ],
+        &[],
+    );
+    b.ret(vec![]);
+    b.finish()
+}
+
 /// The bytes are the engine's, and must hold every declared field: bytes that end
-/// early fail the run with `short` (a text's data and length), where reading on
+/// early fail the run naming the part `short` (its key's data and length), where reading on
 /// would take whatever follows in memory for the missing fields. Longer bytes are
 /// fine: what follows the declared fields is not ours to read.
 pub fn part_decoder(
@@ -306,11 +330,7 @@ pub fn part_decoder(
     let within = |b: &mut FnBuilder, p: Local| {
         let past = b.bin32(BinOp::LtU, l(end), l(p));
         b.if_(l(past), |b| {
-            b.call_fn(
-                crate::glue_ext::FAIL_HERE,
-                vec![short.0.clone(), short.1.clone()],
-                &[],
-            );
+            b.call_fn(SHORT, vec![short.0.clone(), short.1.clone()], &[]);
         });
     };
     for &i in &part.vars {
@@ -372,11 +392,7 @@ pub fn part_decoder(
                 let room = b.bin32(BinOp::Sub, l(end), l(p));
                 let over = b.bin32(BinOp::LtU, l(room), l(n));
                 b.if_(l(over), |b| {
-                    b.call_fn(
-                        crate::glue_ext::FAIL_HERE,
-                        vec![short.0.clone(), short.1.clone()],
-                        &[],
-                    );
+                    b.call_fn(SHORT, vec![short.0.clone(), short.1.clone()], &[]);
                 });
                 b.store(MemTy::I32, l(f), slot.offset, l(p));
                 b.store(MemTy::I32, l(f), slot.offset + 4, l(n));

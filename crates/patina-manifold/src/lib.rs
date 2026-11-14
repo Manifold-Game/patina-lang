@@ -471,15 +471,26 @@ impl Backend {
         m.functions.push(codec::unknown_fn(unknown));
         // Part codecs for every component: a run may reach any of them (through
         // calls on other entities, too).
+        let text = |m: &mut Module, s: &str| {
+            (
+                patina_ir::Operand::Data(m.data(s.as_bytes().to_vec())),
+                patina_ir::Operand::I32(s.len() as i32),
+            )
+        };
+        if frames
+            .iter()
+            .any(|fr| fr.parts.iter().any(|p| !p.vars.is_empty()))
+        {
+            let before = text(&mut m, "the engine's bytes for `");
+            let after = text(&mut m, "` are shorter than its declared fields");
+            m.functions.push(codec::short_fn(before, after));
+        }
         for fr in &frames {
             for part in &fr.parts {
                 if part.vars.is_empty() {
                     continue;
                 }
-                let short = format!(
-                    "the engine's bytes for `{}` are shorter than its declared fields",
-                    part.key(input.mod_id)
-                );
+                let short = part.key(input.mod_id);
                 let short = (
                     patina_ir::Operand::Data(m.data(short.as_bytes().to_vec())),
                     patina_ir::Operand::I32(short.len() as i32),
@@ -1254,6 +1265,10 @@ impl Backend {
             || !offer_entries.is_empty();
         if engine_calls {
             glue.calls_export(&mut m, &ups, &pred_entries, &motion_entries, &offer_entries)?;
+        }
+        // A failure said in pieces joins them here.
+        if calling::calls(&m, glue_ext::FAIL_JOINED) {
+            glue::add_once(&mut m, glue_ext::fail_joined_fn());
         }
         // Glue added after the host instructions were lowered may fail the run.
         if m.function(glue_ext::FAIL_HERE).is_none() {

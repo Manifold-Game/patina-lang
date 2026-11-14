@@ -12,6 +12,52 @@ use crate::codec::{self, Skips, read_varint, read_varint32};
 use crate::glue::{Frame, Glue, fill};
 
 pub const FAIL_HERE: &str = "patina.host.fail_here";
+/// `fail_joined(a, a_len, b, b_len, c, c_len)`: [`FAIL_HERE`] with the three texts
+/// one after another as the reason. What was refused, how, and the host's own
+/// words are each kept once in the module and joined only when a run fails: one
+/// sentence for every host function and every way it can refuse was most of a
+/// mod's text.
+pub const FAIL_JOINED: &str = "patina.host.fail_joined";
+
+/// [`FAIL_JOINED`].
+pub fn fail_joined_fn() -> Function {
+    let mut b = FnBuilder::new(FAIL_JOINED, vec![ValTy::I32; 6], vec![]);
+    let (a, al, bp, bl, c, cl) = (
+        b.param(0),
+        b.param(1),
+        b.param(2),
+        b.param(3),
+        b.param(4),
+        b.param(5),
+    );
+    let ab = b.bin32(BinOp::Add, l(al), l(bl));
+    let total = b.bin32(BinOp::Add, l(ab), l(cl));
+    let buf = b.call_fn(
+        patina_ir::runtime::ALLOC,
+        vec![l(total), i32c(1)],
+        &[ValTy::I32],
+    )[0];
+    b.emit(Inst::Copy {
+        dst: l(buf),
+        src: l(a),
+        len: l(al),
+    });
+    let at = b.bin32(BinOp::Add, l(buf), l(al));
+    b.emit(Inst::Copy {
+        dst: l(at),
+        src: l(bp),
+        len: l(bl),
+    });
+    let at = b.bin32(BinOp::Add, l(buf), l(ab));
+    b.emit(Inst::Copy {
+        dst: l(at),
+        src: l(c),
+        len: l(cl),
+    });
+    b.call_fn(FAIL_HERE, vec![l(buf), l(total)], &[]);
+    b.ret(vec![]);
+    b.finish()
+}
 pub const SUBMIT_CHECKED: &str = "patina.host.submit_checked";
 pub const HAS_TAG: &str = "patina.host.entity.has_tag";
 pub const DESPAWN: &str = "patina.host.entity.despawn";
@@ -136,6 +182,9 @@ impl Glue<'_> {
             None => po,
         };
         let dropped: Vec<(Operand, Operand)> = dropped.iter().map(|d| Self::text(m, d)).collect();
+        // What was refused is one text for this call; how is one text a reason,
+        // shared by every call of the mod.
+        let (what, what_len) = Self::text(m, &format!("{what}: "));
         let failed = b.load(MemTy::U8, l(rp), 0);
         b.if_(l(failed), |b| {
             let case = b.load(MemTy::U8, l(rp), po);
@@ -160,7 +209,7 @@ impl Glue<'_> {
                 let is = b.bin32(BinOp::Eq, l(case), i32c(i as i32));
                 if carries.as_ref().is_some_and(|t| self.types.is_string(t)) {
                     // The host's own words after ours.
-                    let (text, len) = Self::text(m, &format!("{what}: {how}: "));
+                    let (how, how_len) = Self::text(m, &format!("{how}: "));
                     b.if_(l(is), |b| {
                         let hp = b.load(MemTy::I32, l(rp), words_at);
                         let hl = b.load(MemTy::I32, l(rp), words_at + 4);
@@ -176,37 +225,53 @@ impl Glue<'_> {
                             // Out of the `if` this case is: nothing more is said.
                             b.emit(Inst::BrIf(l(let_go), 0));
                         }
-                        let total = b.bin32(BinOp::Add, len.clone(), l(hl));
-                        let buf = b.call_fn(
-                            patina_ir::runtime::ALLOC,
-                            vec![l(total), i32c(1)],
-                            &[ValTy::I32],
-                        )[0];
-                        b.emit(Inst::Copy {
-                            dst: l(buf),
-                            src: text.clone(),
-                            len: len.clone(),
-                        });
-                        let rest = b.bin32(BinOp::Add, l(buf), len.clone());
-                        b.emit(Inst::Copy {
-                            dst: l(rest),
-                            src: l(hp),
-                            len: l(hl),
-                        });
-                        b.call_fn(FAIL_HERE, vec![l(buf), l(total)], &[]);
+                        b.call_fn(
+                            FAIL_JOINED,
+                            vec![
+                                what.clone(),
+                                what_len.clone(),
+                                how.clone(),
+                                how_len.clone(),
+                                l(hp),
+                                l(hl),
+                            ],
+                            &[],
+                        );
                     });
                 } else {
-                    let (text, len) = Self::text(m, &format!("{what}: {how}"));
+                    let (how, how_len) = Self::text(m, &how);
                     b.if_(l(is), |b| {
-                        b.call_fn(FAIL_HERE, vec![text.clone(), len.clone()], &[]);
+                        b.call_fn(
+                            FAIL_JOINED,
+                            vec![
+                                what.clone(),
+                                what_len.clone(),
+                                how.clone(),
+                                how_len.clone(),
+                                i32c(0),
+                                i32c(0),
+                            ],
+                            &[],
+                        );
                     });
                 }
             }
             // A case this compiler's host description does not have.
-            let (text, len) = Self::text(m, &format!("{what}: the engine refused it"));
+            let (how, how_len) = Self::text(m, "the engine refused it");
             let refused = b.un(UnOp::Eqz, ValTy::I32, l(let_go));
             b.if_(l(refused), |b| {
-                b.call_fn(FAIL_HERE, vec![text.clone(), len.clone()], &[]);
+                b.call_fn(
+                    FAIL_JOINED,
+                    vec![
+                        what.clone(),
+                        what_len.clone(),
+                        how.clone(),
+                        how_len.clone(),
+                        i32c(0),
+                        i32c(0),
+                    ],
+                    &[],
+                );
             });
         });
         Ok(())
