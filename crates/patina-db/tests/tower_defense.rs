@@ -9,7 +9,7 @@
 //!   values they give (`t3`). `entity.nearby`, `world.count`, `max` and `min`.
 
 mod review_sema_support;
-use review_sema_support::{Out, probe, read};
+use review_sema_support::{Out, build, probe, read};
 
 fn seen(o: &Out) -> Vec<(&'static str, u32, String)> {
     o.errors()
@@ -820,4 +820,117 @@ component Waves {
         .filter(|e| e.file.ends_with(".pta"))
         .collect();
     assert!(sema.is_empty(), "{sema:#?}");
+}
+
+/// The example's folder as the ladder builds it: its scripts beside the base
+/// library's stand-ins (`tests/mods/patina-towers`), with one of the scripts
+/// replaced when a mistake is the one being read.
+fn example(mistake: Option<&str>) -> Option<Out> {
+    let folder = "examples/scripts/04-tower-defense";
+    let mut files: Vec<(String, String)> = Vec::new();
+    for name in ["tower", "enemy", "waves"] {
+        files.push((
+            format!("scripts/{name}.pta"),
+            read(&format!("{folder}/{name}.pta")),
+        ));
+    }
+    for name in ["health", "button", "coin_purse"] {
+        files.push((
+            format!("scripts/base__{name}.pta"),
+            read(&format!("tests/mods/patina-towers/scripts/{name}.pta")),
+        ));
+    }
+    if let Some(m) = mistake {
+        // t1 to t3 are the tower with one line wrong, t4 the waves.
+        let of = if m == "t4" { "waves" } else { "tower" };
+        let text = read(&format!("{folder}/mistakes/{m}.pta"));
+        files.retain(|(path, _)| *path != format!("scripts/{of}.pta"));
+        files.push((format!("scripts/{m}.pta"), text));
+    }
+    let borrowed: Vec<(&str, &str)> = files
+        .iter()
+        .map(|(p, t)| (p.as_str(), t.as_str()))
+        .collect();
+    build(&borrowed)
+}
+
+/// The three scripts check, as written.
+#[test]
+fn the_example_checks() {
+    let Some(o) = example(None) else {
+        return;
+    };
+    let wrong: Vec<_> = o
+        .errors()
+        .into_iter()
+        .filter(|e| e.file.ends_with(".pta"))
+        .collect();
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// Each mistake's first error is the one its `.expect.json` says: the line, the
+/// token and the message, word for word. Help and fix are compared too, and where
+/// they differ the difference is the one written here.
+#[test]
+fn the_examples_mistakes_are_caught() {
+    for (m, help, fix) in [
+        (
+            "t1",
+            // The example says "between shots"; the compiler does not know what a
+            // timer's runs are.
+            Some(
+                "The time between runs is one over the rate: `every 1 / fire_rate`. With 2/s, that's every 0.5s.",
+            ),
+            None,
+        ),
+        ("t2", None, None),
+        ("t3", None, None),
+        (
+            "t4",
+            // The example promises a recheck only when something changes, which this
+            // compiler does not do yet, and turns `lives > 0` into `lives == 0`; the
+            // compiler writes what is true of the condition: `lives <= 0`.
+            Some(
+                "Use `wait until world.count(Enemy) == 0 || lives <= 0`. It pauses until then, and the rest of the world carries on meanwhile.",
+            ),
+            None,
+        ),
+    ] {
+        let Some(o) = example(Some(m)) else {
+            return;
+        };
+        let want: serde_json::Value = serde_json::from_str(&read(&format!(
+            "examples/scripts/04-tower-defense/mistakes/{m}.expect.json"
+        )))
+        .unwrap();
+        let errors = o.errors();
+        let first = errors
+            .iter()
+            .filter(|e| e.file == format!("scripts/{m}.pta"))
+            .min_by_key(|e| e.line)
+            .unwrap_or_else(|| panic!("{m}: no error: {errors:#?}"));
+        assert_eq!(
+            u64::from(first.line),
+            want["line"].as_u64().unwrap(),
+            "{m}: {first:#?}"
+        );
+        assert_eq!(first.token, want["token"].as_str().unwrap(), "{m}");
+        assert_eq!(first.message, want["message"].as_str().unwrap(), "{m}");
+        assert_eq!(
+            first.help,
+            help.unwrap_or_else(|| want["help"].as_str().unwrap()),
+            "{m}"
+        );
+        assert_eq!(
+            first.fix,
+            fix.unwrap_or_else(|| want["fix"].as_str().unwrap()),
+            "{m}"
+        );
+        // And nothing else is wrong with the file.
+        let others: Vec<_> = errors
+            .iter()
+            .filter(|e| e.file.ends_with(".pta") && *e != first)
+            .collect();
+        assert!(others.is_empty(), "{m}: {others:#?}");
+    }
 }

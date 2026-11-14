@@ -6818,19 +6818,22 @@ impl Cx<'_> {
                 else_value: Box::new(interval.clone()),
             })),
         });
-        let wait = |how_long: Expr, site: String| {
+        // Where each wait stands, for what is said of it: the first at the word
+        // `every`, the one after each run at how often (waits are numbered in the
+        // order they stand in, and the code between the two holds none).
+        let wait = |how_long: Expr, site: String, at: TextRange| {
             Stmt::Expr(Expr {
                 kind: ExprKind::Wait(Box::new(Wait {
                     kind: WaitKind::Time(how_long),
                     site,
                 })),
                 ty: Ty::Unit,
-                range,
+                range: at,
             })
         };
-        body.push(wait(interval, format!("every {text}")));
+        body.push(wait(interval, format!("every {text}"), range));
         vec![
-            wait(first, format!("every {text} first")),
+            wait(first, format!("every {text} first"), h.event_range()),
             Stmt::While {
                 cond: Expr {
                     kind: ExprKind::Bool(true),

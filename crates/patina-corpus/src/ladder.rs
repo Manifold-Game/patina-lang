@@ -164,6 +164,9 @@ struct Standins {
     frost: Vec<(String, String)>,
     /// The Pull motion and `Motions.pull` shortcut.
     pull: Option<String>,
+    /// Health, Button and a CoinPurse that can be added to: each by the name of
+    /// its component, its file and its text.
+    towers: Vec<(&'static str, String, String)>,
 }
 
 const SCOREBOARD: &str = "tests/mods/patina-koth/scripts/scoreboard.pta";
@@ -171,6 +174,17 @@ const PULL: &str = "tests/mods/patina-grapple/scripts/pull.pta";
 
 fn frost_standin(name: &str) -> String {
     format!("tests/mods/patina-frost/scripts/{name}.pta")
+}
+
+/// The tower defense's stand-ins: a component's name, and its file's.
+const TOWERS: &[(&str, &str)] = &[
+    ("Health", "health"),
+    ("Button", "button"),
+    ("CoinPurse", "coin_purse"),
+];
+
+fn towers_standin(name: &str) -> String {
+    format!("tests/mods/patina-towers/scripts/{name}.pta")
 }
 
 impl Standins {
@@ -183,6 +197,12 @@ impl Standins {
                 .filter_map(|n| read(&frost_standin(n)).map(|t| (n.to_string(), t)))
                 .collect(),
             pull: read(PULL),
+            towers: TOWERS
+                .iter()
+                .filter_map(|(component, file)| {
+                    read(&towers_standin(file)).map(|t| (*component, file.to_string(), t))
+                })
+                .collect(),
         }
     }
 }
@@ -225,6 +245,25 @@ fn build_mod(
         if !declares && scripts.iter().any(|(_, t)| t.contains(component)) {
             db.set_file(&format!("scripts/base__{name}.pta"), text.clone());
             used.insert(frost_standin(name));
+        }
+    }
+    // The tower defense's: each when the scripts name its component and none of
+    // them declares it. The purse is the one that can be added to, so it stands in
+    // only where a script adds to one.
+    for (component, file, text) in &standins.towers {
+        let declares = scripts
+            .iter()
+            .any(|(_, t)| t.contains(&format!("component {component}")));
+        let wants = scripts.iter().any(|(_, t)| {
+            if *component == "CoinPurse" {
+                t.contains("CoinPurse?.add(") || t.contains("CoinPurse.add(")
+            } else {
+                t.contains(component)
+            }
+        });
+        if !declares && wants {
+            db.set_file(&format!("scripts/base__{file}.pta"), text.clone());
+            used.insert(towers_standin(file));
         }
     }
     let wants_pull = scripts
