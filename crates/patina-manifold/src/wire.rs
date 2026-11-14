@@ -1,0 +1,284 @@
+//! Values across a call between mods: the arguments and the result of a function a
+//! trait promises [X3, X4].
+//!
+//! The host carries them as bytes it never reads; caller and callee agree on what
+//! they are by the trait's shape ([`crate::offers::shape`]). The bytes are postcard,
+//! so a mod written against the engine's SDK reads and writes them with its own
+//! types: a whole number is a zigzag varint, a float or a quantity eight bytes, a
+//! bool one byte, an enum's case a varint (followed, for a case with values, by
+//! that case's values and no other's), text its length and bytes, a struct its
+//! fields in order, a place three floats, and an entity its handle and its lasting
+//! id as two varints.
+//!
+//! Only what a `pub` trait's functions may take and give is here
+//! (`HostPrelude::crosses`); the checker refuses the rest where it is written.
+
+use patina_ir::build::{FnBuilder, i32c, i64c, l};
+use patina_ir::lower::flat;
+use patina_ir::{BinOp, Expr, Inst, Local, MemTy, UnOp, ValTy};
+use patina_sema::{Repr, Ty};
+
+use crate::codec::{VARINT_WRITE, read_varint};
+
+fn advance(b: &mut FnBuilder, p: Local, by: i32) {
+    b.assign(p, Expr::Bin(BinOp::Add, ValTy::I32, l(p), i32c(by)));
+}
+
+fn put_varint(b: &mut FnBuilder, p: Local, v: patina_ir::Operand) {
+    let next = b.call_fn(VARINT_WRITE, vec![l(p), v], &[ValTy::I32])[0];
+    b.assign(p, Expr::Op(l(next)));
+}
+
+/// The most bytes the fixed part of a value of `ty` takes: everything but the
+/// bytes of its text, whose lengths are the locals pushed to `texts` (from `vals`,
+/// the value's flat locals starting at `*k`).
+pub fn room(ty: Ty, vals: &[Local], k: &mut usize, texts: &mut Vec<Local>) -> i32 {
+    match ty {
+        Ty::Int => {
+            *k += 1;
+            10
+        }
+        Ty::Float | Ty::Angle | Ty::Time | Ty::Distance | Ty::Speed => {
+            *k += 1;
+            8
+        }
+        Ty::Bool => {
+            *k += 1;
+            1
+        }
+        Ty::Enum(_) => {
+            *k += 1;
+            5
+        }
+        Ty::Str => {
+            texts.push(vals[*k + 1]);
+            *k += 2;
+            10
+        }
+        Ty::Entity => {
+            *k += 2;
+            20
+        }
+        Ty::Struct(s) => s.fields.iter().map(|(_, t)| room(*t, vals, k, texts)).sum(),
+        Ty::Payload(p) => {
+            *k += 1;
+            5 + p
+                .cases
+                .iter()
+                .map(|(_, fields)| {
+                    fields
+                        .iter()
+                        .map(|(_, t)| room(*t, vals, k, texts))
+                        .sum::<i32>()
+                })
+                .sum::<i32>()
+        }
+        Ty::Host(h) if h.repr == Repr::Point => {
+            *k += 3;
+            24
+        }
+        other => {
+            *k += flat(other).len();
+            0
+        }
+    }
+}
+
+/// Write a value of `ty` at `p` (advancing it): its flat locals are `vals`
+/// starting at `*k`.
+pub fn encode(b: &mut FnBuilder, ty: Ty, vals: &[Local], k: &mut usize, p: Local) {
+    match ty {
+        Ty::Int => {
+            let v = vals[*k];
+            let dbl = b.bin64(BinOp::Shl, l(v), i64c(1));
+            let sign = b.bin64(BinOp::ShrS, l(v), i64c(63));
+            let zz = b.bin64(BinOp::Xor, l(dbl), l(sign));
+            put_varint(b, p, l(zz));
+            *k += 1;
+        }
+        Ty::Float | Ty::Angle | Ty::Time | Ty::Distance | Ty::Speed => {
+            b.store(MemTy::F64, l(p), 0, l(vals[*k]));
+            advance(b, p, 8);
+            *k += 1;
+        }
+        Ty::Bool => {
+            let nz = b.bin32(BinOp::Ne, l(vals[*k]), i32c(0));
+            b.store(MemTy::U8, l(p), 0, l(nz));
+            advance(b, p, 1);
+            *k += 1;
+        }
+        Ty::Enum(_) => {
+            let case = b.un(UnOp::ExtendU, ValTy::I32, l(vals[*k]));
+            put_varint(b, p, l(case));
+            *k += 1;
+        }
+        Ty::Str => {
+            let (at, n) = (vals[*k], vals[*k + 1]);
+            let n64 = b.un(UnOp::ExtendU, ValTy::I32, l(n));
+            put_varint(b, p, l(n64));
+            b.emit(Inst::Copy {
+                dst: l(p),
+                src: l(at),
+                len: l(n),
+            });
+            b.assign(p, Expr::Bin(BinOp::Add, ValTy::I32, l(p), l(n)));
+            *k += 2;
+        }
+        Ty::Entity => {
+            put_varint(b, p, l(vals[*k]));
+            put_varint(b, p, l(vals[*k + 1]));
+            *k += 2;
+        }
+        Ty::Struct(s) => {
+            for (_, t) in &s.fields {
+                encode(b, *t, vals, k, p);
+            }
+        }
+        Ty::Payload(pl) => {
+            let case = vals[*k];
+            *k += 1;
+            let case64 = b.un(UnOp::ExtendU, ValTy::I32, l(case));
+            put_varint(b, p, l(case64));
+            // Only the case it is carries its values.
+            for (ci, (_, fields)) in pl.cases.iter().enumerate() {
+                let start = *k;
+                let width: usize = fields.iter().map(|(_, t)| flat(*t).len()).sum();
+                if width > 0 {
+                    let is = b.bin32(BinOp::Eq, l(case), i32c(ci as i32));
+                    b.if_(l(is), |b| {
+                        let mut inner = start;
+                        for (_, t) in fields {
+                            encode(b, *t, vals, &mut inner, p);
+                        }
+                    });
+                }
+                *k = start + width;
+            }
+        }
+        Ty::Host(h) if h.repr == Repr::Point => {
+            for i in 0..3 {
+                b.store(MemTy::F64, l(p), 8 * i, l(vals[*k + i as usize]));
+            }
+            advance(b, p, 24);
+            *k += 3;
+        }
+        // Nothing else crosses (the checker's rule); nothing is written for it.
+        other => *k += flat(other).len(),
+    }
+}
+
+/// Read a value of `ty` at `p` (advancing it) into its flat locals: `outs` starting
+/// at `*k`. Text is read in place: its bytes are the caller's, which outlive the
+/// call.
+pub fn decode(b: &mut FnBuilder, ty: Ty, outs: &[Local], k: &mut usize, p: Local) {
+    match ty {
+        Ty::Int => {
+            let u = read_varint(b, p);
+            let half = b.bin64(BinOp::ShrU, l(u), i64c(1));
+            let low = b.bin64(BinOp::And, l(u), i64c(1));
+            let mask = b.bin64(BinOp::Sub, i64c(0), l(low));
+            b.assign(
+                outs[*k],
+                Expr::Bin(BinOp::Xor, ValTy::I64, l(half), l(mask)),
+            );
+            *k += 1;
+        }
+        Ty::Float | Ty::Angle | Ty::Time | Ty::Distance | Ty::Speed => {
+            let v = b.load(MemTy::F64, l(p), 0);
+            b.assign(outs[*k], Expr::Op(l(v)));
+            advance(b, p, 8);
+            *k += 1;
+        }
+        Ty::Bool => {
+            let v = b.load(MemTy::U8, l(p), 0);
+            b.assign(outs[*k], Expr::Bin(BinOp::Ne, ValTy::I32, l(v), i32c(0)));
+            advance(b, p, 1);
+            *k += 1;
+        }
+        Ty::Enum(_) => {
+            let v = read_varint(b, p);
+            b.assign(outs[*k], Expr::Un(UnOp::Wrap, ValTy::I64, l(v)));
+            *k += 1;
+        }
+        Ty::Str => {
+            let n = read_varint(b, p);
+            b.assign(outs[*k], Expr::Op(l(p)));
+            b.assign(outs[*k + 1], Expr::Un(UnOp::Wrap, ValTy::I64, l(n)));
+            b.assign(p, Expr::Bin(BinOp::Add, ValTy::I32, l(p), l(outs[*k + 1])));
+            *k += 2;
+        }
+        Ty::Entity => {
+            let handle = read_varint(b, p);
+            b.assign(outs[*k], Expr::Op(l(handle)));
+            let id = read_varint(b, p);
+            b.assign(outs[*k + 1], Expr::Op(l(id)));
+            *k += 2;
+        }
+        Ty::Struct(s) => {
+            for (_, t) in &s.fields {
+                decode(b, *t, outs, k, p);
+            }
+        }
+        Ty::Payload(pl) => {
+            let v = read_varint(b, p);
+            let case = outs[*k];
+            b.assign(case, Expr::Un(UnOp::Wrap, ValTy::I64, l(v)));
+            *k += 1;
+            for (ci, (_, fields)) in pl.cases.iter().enumerate() {
+                let start = *k;
+                let width: usize = fields.iter().map(|(_, t)| flat(*t).len()).sum();
+                if width > 0 {
+                    let is = b.bin32(BinOp::Eq, l(case), i32c(ci as i32));
+                    b.if_(l(is), |b| {
+                        let mut inner = start;
+                        for (_, t) in fields {
+                            decode(b, *t, outs, &mut inner, p);
+                        }
+                    });
+                }
+                *k = start + width;
+            }
+        }
+        Ty::Host(h) if h.repr == Repr::Point => {
+            for i in 0..3 {
+                let v = b.load(MemTy::F64, l(p), 8 * i);
+                b.assign(outs[*k + i as usize], Expr::Op(l(v)));
+            }
+            advance(b, p, 24);
+            *k += 3;
+        }
+        other => *k += flat(other).len(),
+    }
+}
+
+/// How a type is spelled in a trait's shape: its structure all the way down, so
+/// two mods agree on the bytes exactly when they agree on this. A struct is its
+/// fields and an enum its cases with their values, each by name and in order:
+/// adding a case to an enum a function takes changes the shape.
+pub fn spell(ty: Ty, prelude: &patina_sema::HostPrelude) -> String {
+    let fields = |fields: &[(String, Ty)]| {
+        fields
+            .iter()
+            .map(|(n, t)| format!("{n}:{}", spell(*t, prelude)))
+            .collect::<Vec<_>>()
+            .join(",")
+    };
+    match ty {
+        Ty::Struct(s) => format!("struct {}{{{}}}", s.name, fields(&s.fields)),
+        Ty::Payload(p) => format!(
+            "enum {}{{{}}}",
+            p.name,
+            p.cases
+                .iter()
+                .map(|(c, values)| format!("{c}({})", fields(values)))
+                .collect::<Vec<_>>()
+                .join(",")
+        ),
+        Ty::Enum(e) => match prelude.enums.get(e as usize) {
+            Some(sig) => format!("enum {}{{{}}}", sig.name, sig.cases.join(",")),
+            None => "enum ?".into(),
+        },
+        Ty::Host(h) => prelude.type_name(h.id),
+        other => other.to_string(),
+    }
+}

@@ -376,13 +376,16 @@ impl Glue<'_> {
     }
 
     /// `manifold:ecs/plugin-calls#call`: the engine's call of a declared function:
-    /// an upgrade [O5] or a predicted handler [P2].
+    /// an upgrade [O5], a predicted handler [P2], a motion's step [P4], or a
+    /// function one of the mod's components offers for a trait, which the host
+    /// runs for another mod's call [X3].
     pub fn calls_export(
         &self,
         m: &mut Module,
         ups: &[Upgrade<'_>],
         predicted: &[(u64, String)],
         answering: &[(u64, String)],
+        offered: &[(u64, String)],
     ) -> Result<(), String> {
         let v = &self.resolved.version;
         let iface = format!("manifold:ecs/plugin-calls@{v}");
@@ -421,6 +424,22 @@ impl Glue<'_> {
             let is = b.bin64(BinOp::Eq, l(function), i64c(*id as i64));
             b.if_(l(is), |b| {
                 let r = b.call_fn(entry, vec![l(args), l(len)], &[ValTy::I32, ValTy::I32]);
+                b.assign(out, Expr::Op(l(r[0])));
+                b.assign(out_len, Expr::Op(l(r[1])));
+                b.assign(found, Expr::Op(i32c(1)));
+            });
+        }
+        // An offered function is called on an entity's component: the target's
+        // entity is the call's (its component is the one the offer names).
+        let entity = b.param(5);
+        for (id, entry) in offered {
+            let is = b.bin64(BinOp::Eq, l(function), i64c(*id as i64));
+            b.if_(l(is), |b| {
+                let r = b.call_fn(
+                    entry,
+                    vec![l(handle), l(entity), l(args), l(len)],
+                    &[ValTy::I32, ValTy::I32],
+                );
                 b.assign(out, Expr::Op(l(r[0])));
                 b.assign(out_len, Expr::Op(l(r[1])));
                 b.assign(found, Expr::Op(i32c(1)));

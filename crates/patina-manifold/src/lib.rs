@@ -15,6 +15,7 @@ pub mod frames;
 pub mod glue;
 pub mod glue_ext;
 pub mod motion;
+pub mod offers;
 pub mod package;
 pub mod predicted;
 pub mod ron;
@@ -22,6 +23,7 @@ pub mod screens;
 pub mod start;
 pub mod tasks;
 pub mod upgrade;
+pub mod wire;
 
 use patina_host::HostBundle;
 use patina_ir::lower::Lowered;
@@ -704,6 +706,7 @@ impl Backend {
             .map(|u| decls::FunctionDecl {
                 id: upgrade::function_id(input.mod_id, &u.sig.name),
                 name: upgrade::function_name(input.mod_id, &u.sig.name),
+                signature: 0,
                 reads: vec![],
                 writes: vec![],
                 predicted: false,
@@ -749,6 +752,7 @@ impl Backend {
             functions.push(decls::FunctionDecl {
                 id,
                 name: predicted::function_name(input.mod_id, p.sig),
+                signature: 0,
                 reads: all_parts.clone(),
                 writes: all_writes.clone(),
                 predicted: true,
@@ -843,6 +847,7 @@ impl Backend {
                 functions.push(decls::FunctionDecl {
                     id,
                     name: kind.function_name(input.mod_id),
+                    signature: 0,
                     reads: vec![],
                     writes: vec![],
                     predicted: true,
@@ -868,8 +873,95 @@ impl Backend {
                 m.functions.push(f);
             }
         }
-        if !ups.is_empty() || !preds.is_empty() || !motion_entries.is_empty() {
-            glue.calls_export(&mut m, &ups, &pred_entries, &motion_entries)?;
+        // What the mod's components offer to other mods [X3]: each function a
+        // `pub` trait promises is one the host runs for another mod's call, by the
+        // trait function's id; `#is` says the component offers this shape of the
+        // trait, and `#any` that it offers some shape of it.
+        let offered = offers::offered(input.prelude, input.components, &|c| {
+            reach(input.components, c)
+        });
+        let mut offer_entries: Vec<(u64, String)> = Vec::new();
+        let mut offer_decls: Vec<decls::OfferDecl> = Vec::new();
+        // A function the host never needs staged data for: it reads nothing.
+        let plain = |id: u64, name: String| decls::FunctionDecl {
+            id,
+            name,
+            signature: 0,
+            reads: vec![],
+            writes: vec![],
+            predicted: false,
+            domains: false,
+        };
+        let part_id =
+            |c: &ComponentSig| type_id(&format!("{}:{}", input.mod_id, decls::snake(&c.name)));
+        // Once for each component and trait: `#is` and `#any`.
+        for c in input.components.iter().filter(|c| c.is_component()) {
+            for &(t, _) in &c.offers {
+                if !offers::crosses(input.prelude, t) {
+                    continue;
+                }
+                let tr = &input.prelude.traits[t as usize];
+                let is_fn = type_id(&offers::is_function_name(input.mod_id));
+                if m.function(offers::IS_ENTRY).is_none() {
+                    m.functions.push(Glue::offer_is_entry());
+                    offer_entries.push((is_fn, offers::IS_ENTRY.to_string()));
+                    functions.push(plain(is_fn, offers::is_function_name(input.mod_id)));
+                }
+                offer_decls.push(decls::OfferDecl {
+                    component: part_id(c),
+                    method: offers::is_id(input.prelude, t),
+                    function: is_fn,
+                });
+                let key_name = offers::key_function_name(input.mod_id, &c.name, &tr.name);
+                let said = format!(
+                    "{}:{}\n{}",
+                    input.mod_id,
+                    decls::snake(&c.name),
+                    offers::shape(input.prelude, t)
+                );
+                let f = Glue::offer_key_entry(&mut m, &c.name, &tr.name, &said);
+                offer_entries.push((type_id(&key_name), f.name.clone()));
+                m.functions.push(f);
+                functions.push(plain(type_id(&key_name), key_name.clone()));
+                offer_decls.push(decls::OfferDecl {
+                    component: part_id(c),
+                    method: offers::any_id(input.prelude, t),
+                    function: type_id(&key_name),
+                });
+            }
+        }
+        for o in &offered {
+            let tr = &input.prelude.traits[o.trait_id as usize];
+            let tf = &tr.fns[o.method];
+            let f = glue.offer_entry(&mut m, &frames, o, input.prelude)?;
+            let id = offers::function_id(input.mod_id, &o.func.qualified);
+            offer_entries.push((id, f.name.clone()));
+            m.functions.push(f);
+            functions.push(decls::FunctionDecl {
+                id,
+                name: offers::function_name(input.mod_id, &o.func.qualified),
+                signature: offers::signature(input.prelude, tf),
+                reads: all_parts.clone(),
+                writes: all_writes.clone(),
+                predicted: false,
+                domains: true,
+            });
+            offer_decls.push(decls::OfferDecl {
+                component: part_id(o.comp),
+                method: offers::method_id(
+                    offers::owner(input.prelude, o.trait_id),
+                    &tr.name,
+                    &tf.name,
+                ),
+                function: id,
+            });
+        }
+        let engine_calls = !ups.is_empty()
+            || !preds.is_empty()
+            || !motion_entries.is_empty()
+            || !offer_entries.is_empty();
+        if engine_calls {
+            glue.calls_export(&mut m, &ups, &pred_entries, &motion_entries, &offer_entries)?;
         }
         // Glue added after the host instructions were lowered may fail the run.
         if m.function(glue_ext::FAIL_HERE).is_none() {
@@ -892,6 +984,7 @@ impl Backend {
                 asset_registries: &self.resolved.asset_registries,
                 upgrades: &upgrade_decls,
                 functions: &functions,
+                offers: &offer_decls,
                 predicted: &pred_decls,
                 replicated_settings: &replicated,
                 motion_kinds: &motion_kinds,
@@ -901,10 +994,10 @@ impl Backend {
         glue.exports(&mut m, declarations.clone(), &names)?;
 
         let core = patina_wasm::assemble(&m, PRODUCER)?;
-        let world = if ups.is_empty() && preds.is_empty() && motion_entries.is_empty() {
-            self.world
-        } else {
+        let world = if engine_calls {
             self.world_calls
+        } else {
+            self.world
         };
         let component = patina_wasm::component::componentize(&core.bytes, &self.resolve, world)?;
         let contract_toml = package::contract_toml(&self.bundle, &component)?;

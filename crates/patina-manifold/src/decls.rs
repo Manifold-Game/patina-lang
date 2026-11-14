@@ -416,6 +416,8 @@ pub struct DeclInput<'a> {
     /// The functions the engine may call (`CallDecls.functions`): its upgrades and
     /// predicted handlers.
     pub functions: &'a [FunctionDecl],
+    /// What the mod's components offer for traits (`CallDecls.offers`) [X3].
+    pub offers: &'a [OfferDecl],
     /// The predicted handlers (`ScriptDecls.predicted_handlers`) [P2].
     pub predicted: &'a [PredictedDecl],
     /// The components (snake case) whose settings part reaches the players'
@@ -426,11 +428,24 @@ pub struct DeclInput<'a> {
     pub motion_kinds: &'a [(String, u64)],
 }
 
+/// A trait function a component offers (`CallDecls.offers`): calls of `method` on
+/// an entity's `component` run `function`, one of the mod's declared functions.
+pub struct OfferDecl {
+    /// The offering component's type id (its base part's).
+    pub component: u64,
+    /// The trait function's id, the same in every mod.
+    pub method: u64,
+    pub function: u64,
+}
+
 /// A function the engine may call.
 pub struct FunctionDecl {
     pub id: u64,
     /// `<mod>::<name>`.
     pub name: String,
+    /// A hash of what it takes and gives, for a function another mod's call
+    /// reaches; 0 for one only the engine calls.
+    pub signature: u64,
     /// The components it reads and writes.
     pub reads: Vec<u64>,
     pub writes: Vec<u64>,
@@ -818,25 +833,37 @@ pub fn encode(bundle: &HostBundle, input: &DeclInput<'_>) -> Result<Vec<u8>, Str
             if input.functions.is_empty() {
                 Value::Option(None)
             } else {
-                Value::some(Value::record([(
-                    "functions",
-                    Value::list(input.functions.iter().map(|f| {
-                        let ids = |v: &[u64]| Value::list(v.iter().map(|x| Value::Uint(*x)));
-                        Value::record([
-                            ("id", Value::Uint(f.id)),
-                            ("name", Value::str(f.name.clone())),
-                            ("signature", Value::Uint(0)),
-                            (
-                                "access",
-                                Value::record([
-                                    ("read_components", ids(&f.reads)),
-                                    ("write_components", ids(&f.writes)),
-                                ]),
-                            ),
-                            ("predicted", Value::Bool(f.predicted)),
-                        ])
-                    })),
-                )]))
+                Value::some(Value::record([
+                    (
+                        "functions",
+                        Value::list(input.functions.iter().map(|f| {
+                            let ids = |v: &[u64]| Value::list(v.iter().map(|x| Value::Uint(*x)));
+                            Value::record([
+                                ("id", Value::Uint(f.id)),
+                                ("name", Value::str(f.name.clone())),
+                                ("signature", Value::Uint(f.signature)),
+                                (
+                                    "access",
+                                    Value::record([
+                                        ("read_components", ids(&f.reads)),
+                                        ("write_components", ids(&f.writes)),
+                                    ]),
+                                ),
+                                ("predicted", Value::Bool(f.predicted)),
+                            ])
+                        })),
+                    ),
+                    (
+                        "offers",
+                        Value::list(input.offers.iter().map(|o| {
+                            Value::record([
+                                ("component", Value::Uint(o.component)),
+                                ("method", Value::Uint(o.method)),
+                                ("function", Value::Uint(o.function)),
+                            ])
+                        })),
+                    ),
+                ]))
             },
         ),
     ]);
