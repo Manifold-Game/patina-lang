@@ -406,6 +406,9 @@ pub struct HandlerScope {
 pub const ENTITY_KINDS_SHIFT: u32 = 32;
 
 pub struct DeclInput<'a> {
+    /// The mod's code calls the engine's brain interface (`follow-path`): its
+    /// systems and functions run with the `Ai` domain too.
+    pub brains: bool,
     pub mod_id: &'a str,
     pub components: &'a [ComponentSig],
     pub prelude: &'a HostPrelude,
@@ -499,12 +502,23 @@ pub struct FunctionDecl {
 /// The platform domains the mod's code runs with (`DomainAccess`), for a system and
 /// for a function the engine calls: one definition, so a server block can reach
 /// what an ordinary handler reaches.
-fn domains() -> Value {
-    Value::list([Value::record([
-        ("domain", Value::unit("Entity")),
-        ("read", Value::Bool(true)),
-        ("write", Value::Bool(true)),
-    ])])
+///
+/// `brains`: the mod's code tells an entity's brain something (the path
+/// follower), which is the engine's `Ai` domain; a mod that does not declares the
+/// one domain it always did.
+fn domains(brains: bool) -> Value {
+    let domain = |name: &str| {
+        Value::record([
+            ("domain", Value::unit(name)),
+            ("read", Value::Bool(true)),
+            ("write", Value::Bool(true)),
+        ])
+    };
+    let mut all = vec![domain("Entity")];
+    if brains {
+        all.push(domain("Ai"));
+    }
+    Value::list(all)
 }
 
 /// A predicted handler, as the engine registers it.
@@ -705,7 +719,7 @@ pub fn encode(bundle: &HostBundle, input: &DeclInput<'_>) -> Result<Vec<u8>, Str
                 ("write_set", ids(&s.write_set)),
                 ("read_components", ids(&s.components)),
                 ("write_components", ids(&s.writes)),
-                ("domains", domains()),
+                ("domains", domains(input.brains)),
             ])
         })
         .collect();
@@ -822,7 +836,10 @@ pub fn encode(bundle: &HostBundle, input: &DeclInput<'_>) -> Result<Vec<u8>, Str
                     (
                         "function_domains",
                         Value::list(input.functions.iter().filter(|f| f.domains).map(|f| {
-                            Value::record([("function", Value::Uint(f.id)), ("domains", domains())])
+                            Value::record([
+                                ("function", Value::Uint(f.id)),
+                                ("domains", domains(input.brains)),
+                            ])
                         })),
                     ),
                     (

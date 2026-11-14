@@ -1,0 +1,15 @@
+// Brute: an enemy that walks. The engine's parts an agent has, the
+// engine's path follower at its own speed, and the scripts' Enemy and Health.
+Archetype(id: "patina-towers:brute", persistence: Session,
+    spatial_layers: ["patina-towers:creature"],
+    components: {
+        "manifold-sim:position": (), "manifold-sim:velocity": (), "manifold-sim:yaw": (),
+        "manifold-sim:pitch": (), "manifold-sim:motion-mode": (),
+        "manifold-nav:locomotion": (profile: "patina-towers:walker"),
+        "manifold-nav:path-follower": (speed: 1.5),
+        "patina-towers:enemy": (),
+        "patina-towers:enemy--settings": (bounty: 20, leak: 5),
+        "patina-towers:health": (),
+        "patina-towers:health--public": (current: 30),
+        "patina-towers:health--settings": (max: 30),
+    })

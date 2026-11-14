@@ -1,0 +1,8 @@
+// The lever by the gate: something to use, carrying the Button stand-in.
+Archetype(id: "patina-towers:lever", persistence: Saved,
+    components: {
+        "manifold-sim:position": (),
+        "manifold-gameplay:usable": (action: "patina-towers:use",
+            volumes: [(min: (-3.0, -2.0, -3.0), max: (3.0, 3.0, 3.0), reach: 6.0, from_inside: true)]),
+        "patina-towers:button": (),
+    })

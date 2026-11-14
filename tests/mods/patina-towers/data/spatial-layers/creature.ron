@@ -1,0 +1,2 @@
+// The layer an enemy occupies.
+SpatialLayer(id: "patina-towers:creature")

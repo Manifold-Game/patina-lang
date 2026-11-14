@@ -1,0 +1,15 @@
+// Goblin: an enemy that walks. The engine's parts an agent has, the
+// engine's path follower at its own speed, and the scripts' Enemy and Health.
+Archetype(id: "patina-towers:goblin", persistence: Session,
+    spatial_layers: ["patina-towers:creature"],
+    components: {
+        "manifold-sim:position": (), "manifold-sim:velocity": (), "manifold-sim:yaw": (),
+        "manifold-sim:pitch": (), "manifold-sim:motion-mode": (),
+        "manifold-nav:locomotion": (profile: "patina-towers:walker"),
+        "manifold-nav:path-follower": (speed: 3.0),
+        "patina-towers:enemy": (),
+        "patina-towers:enemy--settings": (),
+        "patina-towers:health": (),
+        "patina-towers:health--public": (),
+        "patina-towers:health--settings": (),
+    })

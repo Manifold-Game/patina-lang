@@ -1,6 +1,10 @@
 # Rung 9's mod (docs/slice-9-report.md): the tower defense of
-# examples/scripts/04-tower-defense, and what its tests need beside it. Fixture
-# content in its own namespace.
+# examples/scripts/04-tower-defense, as written but for its keys (the towers' sound
+# is test-patina's creak; the goblin and the brute are this mod's own prefabs). The
+# base library's Health, Button and CoinPurse stand in as Patina (health.pta,
+# button.pta, coin_purse.pta); its PathFollower is the engine's own follower. The
+# waves are a world component: `data/scope_components/` puts them on every world.
+# sleeper.pta is test-only: what idle paused calls cost a tick.
 [package]
 id = "patina-towers"
 name = "patina-towers"
@@ -11,6 +15,16 @@ side = "both"
 kind = "game-module"
 wasm = "patina_towers.component.wasm"
 data_format = 1
+
+# The towers' sound is test-patina's: a mod names its own assets and its
+# dependencies'.
+[deps]
+test-patina = "^0.1"
+
+# The waves spawn enemies and tell the world what wave it is; an enemy that dies
+# or arrives removes itself, whoever placed it.
+[permissions]
+uses = ["entity.spawn", "entity.others", "message.send"]
 
 # Patina modules keep nothing in their own memory between calls.
 [runtime]

@@ -1,0 +1,5 @@
+// A placed marker: what a `Marker` setting points at, for where it is.
+Archetype(id: "patina-towers:marker", persistence: Saved,
+    components: {
+        "manifold-sim:position": (),
+    })

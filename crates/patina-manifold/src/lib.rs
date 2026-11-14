@@ -1351,6 +1351,10 @@ impl Backend {
         let declarations = decls::encode(
             &self.bundle,
             &DeclInput {
+                brains: m
+                    .imports
+                    .iter()
+                    .any(|i| i.module.starts_with("manifold:entity/brain@")),
                 mod_id: input.mod_id,
                 components: input.components,
                 prelude: input.prelude,

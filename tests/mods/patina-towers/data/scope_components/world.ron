@@ -1,0 +1,7 @@
+// The experience's world components: the waves, one per world
+// (Studio › Experience › World components) [M1].
+ScopeComponents(
+    id: "patina-towers:world",
+    scope: World,
+    components: ["patina-towers:waves"],
+)
