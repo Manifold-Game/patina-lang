@@ -65,8 +65,11 @@ fn rig(extra: &[(String, String)]) -> Rig {
     for (rel, text) in extra {
         support::write(&pack, rel, text);
     }
+    // The base library's `base:title` style stands in, for what the waves tell
+    // the world.
     let booted = ModTest::at(&dir)
         .with_dev_mod(&content)
+        .with_dev_mod(repo().join("tests/mods/base-standins"))
         .with_dev_mod(&pack)
         .boot()
         .expect("the mods boot");
