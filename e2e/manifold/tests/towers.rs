@@ -15,6 +15,11 @@
 //! - `a_tower_shoots_what_is_in_range`: a tower and goblins. On its timer the tower
 //!   finds what is near, picks one, and hurts it; a goblin with nothing left says
 //!   who ended it, and is removed; one out of range is never touched.
+//! - `a_wave_runs`: the lever starts the waves. Each wave's goblins are spawned
+//!   0.6 s apart at the marker and told to follow the road (a call held until each
+//!   exists); they walk it by the engine's follower, and each that arrives costs a
+//!   life and is removed. The next wave waits for an empty field, then ten seconds;
+//!   after the last, the waves are over.
 
 mod support;
 
@@ -139,10 +144,24 @@ fn progress(server: &mut Server, agent: u64) -> Option<f32> {
 
 #[test]
 fn the_engines_follower_walks_a_placed_path() {
-    let mut r = rig(&[]);
+    // A walker of the test's own: the mod's goblin without its scripts.
+    let mut r = rig(&[(
+        "data/archetypes/walker.ron".to_string(),
+        format!(
+            r#"Archetype(id: "{PACK}:walker", persistence: Session,
+    spatial_layers: ["{MOD}:creature"],
+    components: {{
+        "manifold-sim:position": (), "manifold-sim:velocity": (), "manifold-sim:yaw": (),
+        "manifold-sim:pitch": (), "manifold-sim:motion-mode": (),
+        "manifold-nav:locomotion": (profile: "{MOD}:walker"),
+        "manifold-nav:path-follower": (speed: 3.0),
+    }})
+"#
+        ),
+    )]);
     let from = r.at + glam::Vec3::new(2.0, 0.0, 2.0);
     let road = r.put("road", 2.0, 2.0);
-    let goblin = r.put("goblin", 2.0, 2.0);
+    let goblin = support::spawn(&mut r.server, &format!("{PACK}:walker"), from);
     r.server.step(2).unwrap();
     assert_eq!(
         progress(&mut r.server, goblin),
@@ -323,23 +342,165 @@ fn a_tower_shoots_what_is_in_range() {
     assert_eq!(
         healths,
         [
-            // The nearer one, twice; then it is gone, and the next takes two.
+            // The nearer one, twice: with nothing left it says who ended it, and
+            // the tick after it is gone. Then the next, the same.
             (Some(5), Some(10)),
+            (Some(0), Some(10)),
             (None, Some(10)),
             (None, Some(5)),
+            (None, Some(0)),
             (None, None),
         ],
         "{shots:?}"
     );
     // The first shot inside the first interval (with the ticks it takes the timer
     // to start), and one interval between shots after it.
-    assert!(shots[0].0 <= interval + 4, "{shots:?}");
-    for pair in shots.windows(2) {
-        assert_eq!(pair[1].0 - pair[0].0, interval, "{shots:?}");
+    let hits: Vec<u32> = [0, 1, 3, 4].iter().map(|i| shots[*i].0).collect();
+    assert!(hits[0] <= interval + 4, "{shots:?}");
+    for pair in hits.windows(2) {
+        assert_eq!(pair[1] - pair[0], interval, "{shots:?}");
     }
+    // Each is gone the tick after its last hit.
+    assert_eq!(shots[2].0, shots[1].0 + 1, "{shots:?}");
+    assert_eq!(shots[5].0, shots[4].0 + 1, "{shots:?}");
     assert!(!support::alive(&mut r.server, near));
     assert!(!support::alive(&mut r.server, further));
     assert_eq!(r.health(far), Some(10), "out of range, never touched");
     assert!(support::alive(&mut r.server, far));
+    r.server.shutdown().unwrap();
+}
+
+const WAVES: &str = "patina-towers:waves--public";
+const WAVES_SETTINGS: &str = "patina-towers:waves--settings";
+
+/// The entity carrying part `key` (the world's carrier, for a world component).
+fn carrying(server: &mut Server, key: &'static str) -> Option<u64> {
+    server
+        .with_world(move |world| {
+            let id = patina_manifold::decls::type_id(key);
+            let mut found = None;
+            for (e, c) in world
+                .hecs_ref()
+                .query::<&manifold_engine::DynComponents>()
+                .iter()
+            {
+                if c.get_bytes(id).is_some() {
+                    found = Some(Entity(e).to_bits());
+                }
+            }
+            found
+        })
+        .unwrap()
+}
+
+/// How many live entities carry part `key`.
+fn count(server: &mut Server, key: &'static str) -> usize {
+    server
+        .with_world(move |world| {
+            let id = patina_manifold::decls::type_id(key);
+            world
+                .hecs_ref()
+                .query::<&manifold_engine::DynComponents>()
+                .iter()
+                .filter(|(_, c)| c.get_bytes(id).is_some())
+                .count()
+        })
+        .unwrap()
+}
+
+/// The waves' synced state: playing, the wave, the lives left.
+fn waves(server: &mut Server, carrier: u64) -> (bool, i64, i64) {
+    let b = support::part(server, carrier, WAVES);
+    let mut at = 1;
+    let wave = support::int_at(&b, &mut at);
+    let lives = support::int_at(&b, &mut at);
+    (b[0] != 0, wave, lives)
+}
+
+#[test]
+fn a_wave_runs() {
+    use manifold_engine::dyn_value::DynScalar;
+    let mut r = rig(&[]);
+    let carrier = carrying(&mut r.server, "patina-towers:waves").expect("the world's carrier");
+    // The cave mouth, the road from it, and the lever.
+    let marker = r.put("marker", 2.0, 2.0);
+    let road = r.put("road", 2.0, 2.0);
+    let lever = r.put("lever", -2.0, 0.0);
+    r.server.step(2).unwrap();
+    // The waves' settings, as an editor sets them: the three placed things, and
+    // two waves, to keep the test short. (The fields are in the order the script
+    // declares them.)
+    for (field, thing) in [(0u16, marker), (1, road), (2, lever)] {
+        let id = support::durable(&mut r.server, thing);
+        support::set_setting(
+            &mut r.server,
+            carrier,
+            WAVES_SETTINGS,
+            field,
+            DynScalar::I64(id as i64),
+        );
+    }
+    support::set_setting(&mut r.server, carrier, WAVES_SETTINGS, 5, DynScalar::I64(2));
+    r.server.step(2).unwrap();
+    assert_eq!(waves(&mut r.server, carrier), (false, 0, 0));
+
+    // The lever. Its press is heard a tick later, and the run is a task that starts
+    // the tick after that.
+    support::use_entity(&mut r.server, r.body, lever);
+    r.server.step(4).unwrap();
+    r.no_problems();
+    assert_eq!(waves(&mut r.server, carrier), (true, 1, 20), "wave 1 began");
+
+    // Wave 1: 5 + 2 goblins, one every 0.6 s (24 ticks). Each walks the ten metres
+    // of the road at 3 m/s and costs a life when it arrives.
+    let rate = support::tick_rate(&mut r.server);
+    let mut most = 0;
+    let mut seen: Vec<(u32, usize, (bool, i64, i64))> = Vec::new();
+    let mut last = (usize::MAX, (false, 0, 0));
+    let mut second_wave_at = None;
+    let mut over_at = None;
+    for tick in 1..=(rate * 60) {
+        r.server.step(1).unwrap();
+        let now = (
+            count(&mut r.server, "patina-towers:enemy"),
+            waves(&mut r.server, carrier),
+        );
+        most = most.max(now.0);
+        if now != last {
+            seen.push((tick, now.0, now.1));
+            last = now;
+        }
+        if now.1.1 == 2 && second_wave_at.is_none() {
+            second_wave_at = Some(tick);
+        }
+        if !now.1.0 {
+            over_at = Some(tick);
+            break;
+        }
+    }
+    eprintln!("each change of (enemies alive, (playing, wave, lives)), by tick:");
+    for s in &seen {
+        eprintln!("  {s:?}");
+    }
+    r.no_problems();
+    let over_at = over_at.expect("the waves end");
+    let second_wave_at = second_wave_at.expect("a second wave");
+    // Seven lives went in wave 1 and nine in wave 2.
+    assert_eq!(waves(&mut r.server, carrier), (false, 2, 20 - 7 - 9));
+    assert_eq!(count(&mut r.server, "patina-towers:enemy"), 0);
+    assert!(most >= 3, "several were on the road at once: {most}");
+    // The second wave began ten seconds after the first one's last goblin was gone.
+    let cleared = seen
+        .iter()
+        .rev()
+        .find(|s| s.0 < second_wave_at && s.1 == 0)
+        .map(|s| s.0)
+        .expect("the field was empty before wave 2");
+    let waited = second_wave_at - cleared;
+    assert!(
+        (rate * 10..=rate * 10 + 3).contains(&waited),
+        "wave 2 began {waited} ticks after the field was empty"
+    );
+    eprintln!("wave 2 began at tick {second_wave_at}; it was over at tick {over_at}");
     r.server.shutdown().unwrap();
 }
