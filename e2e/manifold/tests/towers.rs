@@ -623,8 +623,34 @@ fn an_entity_kept_is_found_again() {
         })
         .unwrap();
     eprintln!("everything with Health (handle, lasting id): {all:?}; the dummy is {dummy}");
+    let records = |server: &mut Server| {
+        server
+            .with_world(|world| {
+                world
+                    .hecs_ref()
+                    .query::<&manifold_server_state::guest_tasks::GuestTasks>()
+                    .iter()
+                    .map(|(e, t)| {
+                        format!(
+                            "{}: {:?}",
+                            Entity(e).to_bits(),
+                            t.tasks
+                                .iter()
+                                .map(|r| (r.id, r.component, r.stack[0].function, r.stack[0].site, r.state, r.wake.at_tick))
+                                .collect::<Vec<_>>()
+                        )
+                    })
+                    .collect::<Vec<String>>()
+            })
+            .unwrap()
+    };
+    eprintln!("keeper {keeper} carrier {carrier}; before the keeper's use: {:?}", records(&mut r.server));
     support::use_entity(&mut r.server, r.body, keeper);
-    r.server.step(10).unwrap();
+    for step in 1..=6 {
+        r.server.step(1).unwrap();
+        eprintln!("step {step}: {:?} {:?}", records(&mut r.server), support::notices(&mut r.server));
+    }
+    r.server.step(4).unwrap();
     r.no_problems();
     assert_eq!(r.health(dummy), Some(10));
     assert_eq!(
