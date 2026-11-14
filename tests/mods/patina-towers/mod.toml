@@ -1,0 +1,17 @@
+# Rung 9's mod (docs/slice-9-report.md): the tower defense of
+# examples/scripts/04-tower-defense, and what its tests need beside it. Fixture
+# content in its own namespace.
+[package]
+id = "patina-towers"
+name = "patina-towers"
+display_name = "Patina Towers"
+version = "0.1.0"
+sdk = "0.2"
+side = "both"
+kind = "game-module"
+wasm = "patina_towers.component.wasm"
+data_format = 1
+
+# Patina modules keep nothing in their own memory between calls.
+[runtime]
+memory = "scratch"

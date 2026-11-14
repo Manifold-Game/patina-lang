@@ -1,0 +1,15 @@
+// Something that falls asleep when it is used: a paused call that waits an hour.
+// The load test counts what a world full of them costs a tick while none is due.
+component Sleeper {
+    var naps = 0
+    var asleep: Task?
+
+    on use(by: Player) {
+        asleep = start nap()
+    }
+
+    fn nap() {
+        wait 1h
+        naps += 1
+    }
+}

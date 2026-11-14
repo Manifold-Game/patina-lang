@@ -6,6 +6,11 @@
 //!   walks a placed path (`manifold-nav:path`) when it is told to, its progress
 //!   goes from 0 to 1, and it stops at the end. `PathFollower` in the example is
 //!   this component.
+//! - `what_idle_paused_calls_cost_a_tick`: a timer is a paused call for each
+//!   component that has one, so a world of towers is a world of paused calls. What
+//!   a tick costs with 100 and with 1,000 of them waiting and none due, against the
+//!   same world with none. Printed for the report; the host's side only, since the
+//!   mod is not called on such a tick.
 
 mod support;
 
@@ -244,5 +249,128 @@ fn the_engines_follower_walks_a_placed_path() {
         (end.x - to.x).abs() < 1.0 && (end.z - to.z).abs() < 1.0,
         "it stands at the path's end: {end:?} against {to:?}"
     );
+    server.shutdown().unwrap();
+}
+
+/// The server's ticks, timed: the mean of `ticks` of them, in microseconds.
+fn tick_us(server: &mut Server, ticks: u32) -> f64 {
+    let started = std::time::Instant::now();
+    server.step(ticks).unwrap();
+    started.elapsed().as_secs_f64() * 1e6 / f64::from(ticks)
+}
+
+#[test]
+fn what_idle_paused_calls_cost_a_tick() {
+    const MOD: &str = "patina-towers";
+    const ALL: usize = 1_000;
+    let profile = if cfg!(debug_assertions) {
+        "dev"
+    } else {
+        "release"
+    };
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join(MOD);
+    copy_sources(MOD, &dir);
+    Session::open(&dir, &[])
+        .build()
+        .unwrap_or_else(|e| panic!("the towers compile: {e:#?}"));
+    let pack = tmp.path().join(PACK);
+    player_pack(&pack, PACK, &[], true);
+    support::write(
+        &pack,
+        "data/archetypes/sleeper.ron",
+        &format!(
+            "Archetype(id: \"{PACK}:sleeper\", persistence: Saved,
+    components: {{
+        \"manifold-sim:position\": (),
+        \"{MOD}:sleeper\": (),
+    }})
+"
+        ),
+    );
+    let booted = ModTest::at(&dir)
+        .with_dev_mod(&pack)
+        .boot()
+        .expect("the mods boot");
+    let mut server = booted
+        .serve_with(
+            ServeOptions::default()
+                .development()
+                .fill_block(&format!("{PACK}:floor")),
+        )
+        .expect("a development session");
+    let mut ada = server.join("ada").expect("ada joins");
+    let mut body = None;
+    for _ in 0..400 {
+        body = server
+            .with_world(|world| {
+                let found = world
+                    .hecs_ref()
+                    .query::<&manifold_server_state::ControlledBy>()
+                    .iter()
+                    .map(|(e, _)| Entity(e).to_bits())
+                    .next();
+                found
+            })
+            .unwrap();
+        if body.is_some() {
+            break;
+        }
+        server.step_with(&mut [&mut ada], 1).unwrap();
+    }
+    let body = body.expect("ada's body");
+    server.step(40).unwrap();
+    let at = support::position(&mut server, body);
+
+    // A thousand sleepers, awake: the world the others are measured against.
+    let sleepers: Vec<u64> = (0..ALL)
+        .map(|i| {
+            let (x, z) = ((i % 40) as f32 * 0.5, (i / 40) as f32 * 0.5);
+            support::spawn(
+                &mut server,
+                &format!("{PACK}:sleeper"),
+                at + glam::Vec3::new(2.0 + x, 0.0, 2.0 + z),
+            )
+        })
+        .collect();
+    server.step(40).unwrap();
+    assert_eq!(support::tasks(&mut server, MOD).len(), 0);
+    // Each figure is the least of five runs of 200 ticks: what the tick costs when
+    // nothing else on the machine is in its way.
+    let mut measure = |server: &mut Server| {
+        (0..5)
+            .map(|_| tick_us(server, 200))
+            .fold(f64::INFINITY, f64::min)
+    };
+    let none = measure(&mut server);
+
+    let mut asleep = 0;
+    let mut figures = Vec::new();
+    for upto in [100, ALL] {
+        // Twenty-five a tick, so no inbox fills.
+        while asleep < upto {
+            for s in &sleepers[asleep..(asleep + 25).min(upto)] {
+                support::use_entity(&mut server, body, *s);
+            }
+            asleep = (asleep + 25).min(upto);
+            server.step(1).unwrap();
+        }
+        server.step(10).unwrap();
+        assert_eq!(support::tasks(&mut server, MOD).len(), upto);
+        figures.push((upto, measure(&mut server)));
+    }
+    assert!(
+        support::problems(&mut server).is_empty(),
+        "{:#?}",
+        support::notices(&mut server)
+    );
+    eprintln!("[{profile}] a tick with {ALL} entities of the mod and no paused call: {none:.1} us");
+    for (n, us) in figures {
+        eprintln!(
+            "[{profile}] a tick with {n} paused calls waiting and none due: {us:.1} us, {:.1} us more, {:.0} ns for each",
+            us - none,
+            (us - none) * 1000.0 / n as f64
+        );
+    }
     server.shutdown().unwrap();
 }
