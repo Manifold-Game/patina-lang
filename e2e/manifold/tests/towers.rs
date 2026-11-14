@@ -672,3 +672,61 @@ fn an_entity_kept_is_found_again() {
     );
     r.server.shutdown().unwrap();
 }
+
+/// TODAY (engine `5936417bc`): a tower's timer does not survive a save and a
+/// restart. A timer is a paused call its tower owns, and this engine's save loses
+/// the paused calls of an entity spawned from an archetype (see
+/// `an_entity_kept_is_found_again`). The tower's own state is saved, with the name
+/// of the call that is gone, so nothing starts the timer again. When the engine
+/// saves those calls, the two marked lines below change: the tower still has its
+/// call, and it goes on shooting.
+#[test]
+fn a_towers_timer_after_a_restart() {
+    // Something to shoot that is saved with the world and takes a long time to
+    // end: the mod's goblin, with more health.
+    let mut r = rig(&[(
+        "data/archetypes/target.ron".to_string(),
+        format!(
+            r#"Archetype(id: "{PACK}:target", persistence: Saved,
+    spatial_layers: ["{MOD}:creature"],
+    components: {{
+        "manifold-sim:position": (), "manifold-sim:velocity": (), "manifold-sim:yaw": (),
+        "manifold-sim:pitch": (), "manifold-sim:motion-mode": (),
+        "manifold-nav:locomotion": (profile: "{MOD}:walker"),
+        "manifold-nav:path-follower": (speed: 3.0),
+        "{MOD}:enemy": (),
+        "{MOD}:enemy--settings": (),
+        "{MOD}:health": (),
+        "{MOD}:health--public": (current: 1000),
+        "{MOD}:health--settings": (max: 1000),
+    }})
+"#
+        ),
+    )]);
+    let tower = r.put("tower", 0.0, 3.0);
+    let at = r.at + glam::Vec3::new(2.0, 0.0, 3.0);
+    let target = support::spawn(&mut r.server, &format!("{PACK}:target"), at);
+    r.server.step(2).unwrap();
+    let (tower_id, target_id) = (
+        support::durable(&mut r.server, tower),
+        support::durable(&mut r.server, target),
+    );
+    let rate = support::tick_rate(&mut r.server);
+    r.server.step(rate * 3).unwrap();
+    r.no_problems();
+    let before = r.health(target).expect("the target");
+    assert!(before < 1000, "the tower shot it: {before}");
+    assert_eq!(paused_calls(&mut r.server, tower), 1, "the tower's timer");
+
+    let mut r = r.restart();
+    let tower = by_id(&mut r.server, tower_id).expect("the tower was saved");
+    let target = by_id(&mut r.server, target_id).expect("the target was saved");
+    let loaded = r.health(target).expect("the target");
+    assert!(loaded <= before, "{loaded} after {before}");
+    r.server.step(rate * 3).unwrap();
+    r.no_problems();
+    // TODAY: no paused call, and no shot in three seconds.
+    assert_eq!(paused_calls(&mut r.server, tower), 0);
+    assert_eq!(r.health(target), Some(loaded));
+    r.server.shutdown().unwrap();
+}
