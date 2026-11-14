@@ -586,6 +586,14 @@ impl<'a> Glue<'a> {
                     self.zone_only_team(m)?
                 }
                 Lowering::TimerFirst => crate::tasks::timer_first(),
+                Lowering::PlacedPosition
+                | Lowering::Spawn
+                | Lowering::Owner
+                | Lowering::WorldCarrier
+                | Lowering::PathFollow
+                | Lowering::PathProgress => self.world_fn(m, &self.resolved.lowerings[&binding])?,
+                // Whether an entity's handle is still to come: read in place.
+                Lowering::Pending => continue,
                 Lowering::EntityWithin { func } => self.entity_within_fn(m, func)?,
                 Lowering::Trace { func } => {
                     for f in
@@ -869,6 +877,30 @@ impl<'a> Glue<'a> {
                         Lowering::TimerFirst => {
                             needed.insert(binding);
                             out.push(call(crate::tasks::TIMER_FIRST, args, results));
+                        }
+                        // An entity spawned in this run has its lasting id and no
+                        // handle yet.
+                        Lowering::Pending => {
+                            if let (Some(r), Some(handle)) = (results.first(), args.first()) {
+                                out.push(Inst::Set(
+                                    *r,
+                                    Expr::Bin(
+                                        patina_ir::BinOp::Eq,
+                                        patina_ir::ValTy::I64,
+                                        handle.clone(),
+                                        Operand::I64(0),
+                                    ),
+                                ));
+                            }
+                        }
+                        Lowering::PlacedPosition
+                        | Lowering::Spawn
+                        | Lowering::Owner
+                        | Lowering::WorldCarrier
+                        | Lowering::PathFollow
+                        | Lowering::PathProgress => {
+                            needed.insert(binding);
+                            out.push(call(crate::world::name_of(lowering), args, results));
                         }
                         // The press's aim is the predicted run's: nothing to carry.
                         Lowering::Aim => {}

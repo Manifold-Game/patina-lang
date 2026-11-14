@@ -499,6 +499,8 @@ enum MemberOf {
     Count,
     /// What a list is asked: `.first`, `.max_by(…)` [T3].
     ListFn(ListFn),
+    /// A component of the world itself: `world.Waves` [M1].
+    WorldComponent(u16),
     /// `entity.nearby(…)` [T1].
     Nearby,
     /// `world.count(…)` [T1].
@@ -956,6 +958,29 @@ impl Cx<'_> {
 
     fn expr_stmt(&mut self, e: ast::ExprStmt<'_>) -> Option<Stmt> {
         let written = e.expr()?;
+        // `owner?.CoinPurse?.add(bounty)`: through a component the entity may not
+        // carry [C2].
+        if let AK::Call {
+            callee: Some(callee),
+            args,
+        } = written.kind()
+            && let AK::OptField {
+                base: Some(through),
+                name: Some(f),
+            } = callee.kind()
+            && let AK::OptField {
+                base: Some(source),
+                name: Some(component),
+            } = through.kind()
+            && let Some(ci) = self
+                .cx
+                .components
+                .iter()
+                .position(|c| c.name == component.text && c.is_component())
+        {
+            let range = statement_range(e.syntax());
+            return Some(self.opt_component_call(source, component, ci as u16, f, &args, range));
+        }
         self.statement = true;
         let e = self.expr(written, None);
         self.statement = false;
@@ -3179,8 +3204,27 @@ impl Cx<'_> {
                     ty: Ty::Component(ci as u16),
                     range,
                 },
-                // No such component: the `needs` line's error (the mod-level check).
-                None => error_expr(range),
+                // Something of the host's the entity has: its own (`mover` is
+                // `entity.PathFollower`).
+                None => match self.cx.prelude.member(Ty::Entity, &n.component).cloned() {
+                    Some(m) if crate::items::host_part(self.cx.prelude, &n.component) => Expr {
+                        kind: ExprKind::HostCall {
+                            binding: m.id,
+                            receiver: Box::new(Expr {
+                                kind: ExprKind::SelfEntity,
+                                ty: Ty::Entity,
+                                range,
+                            }),
+                            args: Vec::new(),
+                            missing: None,
+                        },
+                        ty: m.result,
+                        range,
+                    },
+                    // No such component: the `needs` line's error (the mod-level
+                    // check).
+                    _ => error_expr(range),
+                },
             };
         }
         // A struct's function reads its fields by their bare names [A4].
@@ -3323,6 +3367,7 @@ impl Cx<'_> {
             ),
             MemberOf::Count => count_of(receiver, range),
             MemberOf::ListFn(kind) => self.list_fn(receiver, kind, n, call, range),
+            MemberOf::WorldComponent(ci) => self.world_component(receiver, ci, range),
             MemberOf::Nearby => self.nearby(receiver, n, call.unwrap_or(&[]), range),
             MemberOf::WorldCount => self.world_count(n, call, range),
             MemberOf::Unknown => {
@@ -3702,6 +3747,11 @@ impl Cx<'_> {
             } => vec![self.cx.components[*c as usize].name.clone()],
             ExprKind::ListFn { list, .. } => self.carried(list),
             ExprKind::Some(x) => self.carried(x),
+            // What was spawned carries what its prefab says its things do.
+            ExprKind::HostCall { binding, args, .. } if self.is_spawn(*binding) => args
+                .first()
+                .map(|p| self.prefab_carries(p))
+                .unwrap_or_default(),
             ExprKind::Local(id) => {
                 if let Some((_, with, _)) = self.withs.iter().find(|(x, _, _)| x == id) {
                     return with.clone();
@@ -3733,6 +3783,138 @@ impl Cx<'_> {
                 all.unwrap_or_default()
             }
             _ => Vec::new(),
+        }
+    }
+
+    /// Whether a host binding is `world.spawn`.
+    fn is_spawn(&self, binding: patina_host::BindingId) -> bool {
+        self.cx
+            .prelude
+            .binding(binding)
+            .is_some_and(|m| m.target.as_deref() == Some("guest:spawn"))
+    }
+
+    /// What the things of a prefab carry: the `with` of the setting it came from
+    /// (`let goblin: Prefab with Enemy`), through the locals and `if`s between.
+    fn prefab_carries(&self, e: &Expr) -> Vec<String> {
+        match &e.kind {
+            ExprKind::Setting(i) => self.component.settings[*i]
+                .with
+                .iter()
+                .map(|w| w.0.clone())
+                .collect(),
+            ExprKind::Local(id) => match self.inits.get(id.0 as usize) {
+                Some(Some(init)) => self.prefab_carries(init),
+                _ => Vec::new(),
+            },
+            ExprKind::If {
+                then_value,
+                else_value,
+                ..
+            } => {
+                let a = self.prefab_carries(then_value);
+                let b = self.prefab_carries(else_value);
+                a.into_iter().filter(|c| b.contains(c)).collect()
+            }
+            _ => Vec::new(),
+        }
+    }
+
+    /// `world.Waves`: the component on the entity the world's own components are
+    /// on, reached as any component on another entity is [M1].
+    fn world_component(&mut self, world: Box<Expr>, ci: u16, range: TextRange) -> Expr {
+        let Some(carrier) = self.cx.prelude.member(world.ty, "carrier").cloned() else {
+            self.report(diag(|| {
+                Diagnostic::error(
+                    "P0909",
+                    range,
+                    "a world's components can't be reached on this host yet",
+                )
+            }));
+            return error_expr(range);
+        };
+        let on = Expr {
+            kind: ExprKind::HostCall {
+                binding: carrier.id,
+                receiver: world,
+                args: Vec::new(),
+                missing: None,
+            },
+            ty: Ty::Entity,
+            range,
+        };
+        remote_of(Box::new(on), ci, range)
+    }
+
+    /// `owner?.CoinPurse?.add(bounty)` as a statement: when the value is there and
+    /// carries the component, the call; else nothing [F1, C2]. It is the `if let`
+    /// that says the same: `if let p: Player with CoinPurse = owner { … }`.
+    fn opt_component_call(
+        &mut self,
+        source: ast::Expr<'_>,
+        component: &SyntaxToken,
+        ci: u16,
+        f: &SyntaxToken,
+        args: &[ast::Arg<'_>],
+        range: TextRange,
+    ) -> Stmt {
+        let value = self.expr(source, None);
+        let inner = match value.ty {
+            Ty::Opt(t) if matches!(*t, Ty::Entity | Ty::Player) => *t,
+            Ty::Error => Ty::Error,
+            other => {
+                let what = self.a(other);
+                self.report(diag(|| {
+                    Diagnostic::error(
+                        "P0327",
+                        component.range,
+                        format!("`?.` is for an entity that might be `none`, but this is {what}"),
+                    )
+                }));
+                Ty::Error
+            }
+        };
+        self.scopes.push(Vec::new());
+        let local = self.declare("?", inner, false, value.range, None);
+        self.withs
+            .push((local, vec![component.text.clone()], component.range.end));
+        let receiver = remote_of(
+            Box::new(Expr {
+                kind: ExprKind::Local(local),
+                ty: inner,
+                range: value.range,
+            }),
+            ci,
+            range,
+        );
+        let how = How {
+            handled: false,
+            started: false,
+            statement: true,
+        };
+        let then = if inner.is_error() {
+            self.args_alone(Some(args));
+            error_expr(range)
+        } else {
+            self.member(Box::new(receiver), f, Some(args), range, how)
+        };
+        self.scopes.pop();
+        if then.ty != Ty::Unit && !then.ty.is_error() {
+            self.report(diag(|| {
+                Diagnostic::error(
+                    "P0908",
+                    f.range,
+                    "this compiler takes `?.` only to call a function that gives nothing",
+                )
+            }));
+        }
+        Stmt::IfLet {
+            local,
+            value,
+            with: vec![component.text.clone()],
+            then: vec![Stmt::Expr(then)],
+            otherwise: Vec::new(),
+            range,
         }
     }
 
@@ -4116,6 +4298,21 @@ impl Cx<'_> {
         }
         if let Ty::List(_) = receiver.ty {
             return self.list_member(n, called);
+        }
+        // A component of the world itself: `world.Waves` [M1].
+        if !called
+            && self
+                .cx
+                .prelude
+                .global("world")
+                .is_some_and(|w| w.result == receiver.ty)
+            && let Some(ci) = self
+                .cx
+                .components
+                .iter()
+                .position(|c| c.name == n.text && c.is_component())
+        {
+            return MemberOf::WorldComponent(ci as u16);
         }
         // What is near an entity: `entity.nearby(Enemy, within: 12m)` [T1].
         if called && n.text == "nearby" && matches!(receiver.ty, Ty::Entity | Ty::Player) {

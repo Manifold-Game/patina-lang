@@ -282,6 +282,41 @@ host type Path: placed
 // whose things carry `Enemy`.
 host type Prefab: asset(prefab)
 
+// Where a placed thing is: its feet, in its world.
+host let Marker.position: Vec3 = "guest:placed.position"
+
+// Make one of `prefab` at a place, when the run succeeds; a failed run makes
+// nothing. The entity is given at once, to keep or pass on, and exists from the
+// next tick: until then it is `pending`. A refusal the host can foresee (the mod
+// may not spawn, or has too many) fails the run at the call.
+host fn World.spawn(prefab: Prefab, at: Vec3) -> Entity = "guest:spawn"
+
+// Whether the entity was spawned in this run and is not in the world yet. A call
+// that gives nothing, made on it in the function that spawned it, is made when it
+// exists; anything else asked of it fails the run.
+host let Entity.pending: bool = "guest:entity.pending"
+
+// The player an entity belongs to, if one does: who placed or summoned it.
+host let Entity.owner: Player? = "guest:owner"
+
+// The entity a world's own components are on (`world.Waves`) [M1].
+host let World.carrier: Entity = "guest:world.carrier"
+
 // The team every player standing in the zone is on, when there is at least one and
 // they all share one.
 host fn Zone.only_team(kind: TeamKind) -> Team? = "guest:zone.only_team"
+
+// The base library's PathFollower, standing in over the engine's own follower
+// (`manifold-nav:path-follower`): an entity that walks a placed path, moved by the
+// engine. Its speed is its prefab's.
+host type PathFollower: entity
+host let Entity.PathFollower: PathFollower = "guest:path.follower"
+
+// Walk the path, from where the entity stands on it, when the run succeeds.
+host fn PathFollower.follow(path: Path) = "guest:path.follow"
+
+// How far along its path it is, from 0 to 1; 0 when it has none.
+host let PathFollower.progress: float = "guest:path.progress"
+
+// It reached the end of its path.
+host event PathFollower.arrived() = "guest:path.arrived"

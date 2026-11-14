@@ -647,3 +647,60 @@ fn another_entitys_var_is_read() {
     };
     assert_eq!(o.codes(), ["P0213"]);
 }
+
+/// What `enemy.pta` and `waves.pta` reach beyond their own entity: a spawned thing
+/// (which carries what its prefab says), the world's own component, the owner of
+/// what killed it, a component the owner may not carry, and the path follower the
+/// base library gives, which the engine moves.
+#[test]
+fn the_world_is_reached() {
+    let Some(o) = probe(
+        "component CoinPurse {
+    var coins = 0
+    pub fn add(amount: int) { coins += amount }
+}
+component Waves {
+    let spawn_point: Marker
+    let road: Path
+    let goblin: Prefab with Enemy = @game:goblin
+    let brute: Prefab with Enemy = @game:brute
+    sync var lives = 20
+    on use(by: Player) {
+        let kind = if lives > 10 { brute } else { goblin }
+        let foe = world.spawn(kind, at: spawn_point.position)
+        if !foe.pending { foe.PathFollower.follow(road) }
+        if let it = by.entity_within(5m) {
+            it.owner?.CoinPurse?.add(1)
+        }
+    }
+    pub fn lose_lives(amount: int) {
+        lives = max(lives - amount, 0)
+    }
+}
+component Enemy {
+    needs mover: PathFollower
+    let leak = 1
+    var far = 0.0
+    on mover.arrived {
+        far = mover.progress
+        world.Waves.lose_lives(leak)
+        entity.despawn()
+    }
+    on use(by: Player) {
+        by.owner?.CoinPurse?.add(5)
+        mover.follow(entity.Enemy.leak)
+    }
+}
+",
+    ) else {
+        return;
+    };
+    let said: Vec<(u32, String, String)> = o
+        .errors()
+        .into_iter()
+        .map(|e| (e.line, e.token, e.message))
+        .collect();
+    // One mistake, on purpose: a path is wanted, and `leak` is an int.
+    assert_eq!(said.len(), 1, "{said:#?}");
+    assert_eq!(said[0].0, 34);
+}

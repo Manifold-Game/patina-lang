@@ -1596,7 +1596,7 @@ fn needs_and_events(
             }
         }
         for n in &c.needs {
-            if real(&n.component).is_some() {
+            if real(&n.component).is_some() || host_part(prelude, &n.component) {
                 continue;
             }
             let known = components
@@ -3148,6 +3148,14 @@ fn fn_sig(
     })
 }
 
+/// Whether `name` is something of the host's that an entity has and a component may
+/// need: a host type carried as its entity (`PathFollower`), which entities reach
+/// by its name (`foe.PathFollower`).
+pub fn host_part(prelude: &HostPrelude, name: &str) -> bool {
+    matches!(prelude.host_ty(name), Some(Ty::Host(h)) if h.repr == crate::ty::Repr::Entity)
+        && prelude.member(Ty::Entity, name).is_some()
+}
+
 /// Code as its words, spaces collapsed and comments left out: `1 / fire_rate`.
 pub fn site_words(node: &SyntaxNode) -> String {
     node.descendant_tokens()
@@ -3172,6 +3180,19 @@ fn handler_sig(
     let event_name: Vec<&str> = words.iter().map(|t| t.text.as_str()).collect();
     let event_name = event_name.join(".");
     let range = h.event_range();
+    // An event of something of the host's the component needs (`on mover.arrived`,
+    // with `needs mover: PathFollower`) is the host's event of that name.
+    let (words, event_name) = match words.as_slice() {
+        [need, ev] => match sig
+            .needs
+            .iter()
+            .find(|n| n.name == need.text && host_part(prelude, &n.component))
+        {
+            Some(n) => (vec![*ev], format!("{}.{}", n.component, ev.text)),
+            None => (words, event_name),
+        },
+        _ => (words, event_name),
+    };
     // A timer: `on every 0.5s` [T5]. How often is checked with its code.
     if let ([_], Some(how_often)) = (words.as_slice(), h.interval())
         && event_name == "every"
@@ -3220,7 +3241,7 @@ fn handler_sig(
             .iter()
             .find(|n| n.name == need.text)
             .map(|n| (n.component.clone(), ev.text.clone())),
-        [ev] if prelude.event(&ev.text).is_none() => sig
+        [ev] if prelude.event(&ev.text).is_none() && prelude.event(&event_name).is_none() => sig
             .events
             .iter()
             .any(|e| e.name == ev.text)

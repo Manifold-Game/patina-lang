@@ -90,6 +90,20 @@ pub enum Lowering {
     /// `entity.first_run(interval, timer)`: where in its interval an entity's timer
     /// first runs [T5]. Worked out in the mod, from the entity and the timer.
     TimerFirst,
+    /// `marker.position`: where a placed thing a setting points at is [M1].
+    PlacedPosition,
+    /// `world.spawn(prefab, at:)`: a reserved lasting id and a spawn op [T1].
+    Spawn,
+    /// `entity.pending`: spawned in this run, with no handle yet.
+    Pending,
+    /// `entity.owner`: the player an entity belongs to, from its row.
+    Owner,
+    /// `world.carrier`: the entity a world's components are on.
+    WorldCarrier,
+    /// `follower.follow(path)`: the engine's `brain.follow-path`.
+    PathFollow,
+    /// `follower.progress`: the engine's `brain.path-progress`.
+    PathProgress,
     /// `entity.aim`: the press's aim, which the predicted entry keeps [P5].
     Aim,
     /// `player.entity_within(range)`: `entity.aim-of`'s entity, if it hit one.
@@ -368,6 +382,15 @@ pub fn resolve(bundle: &HostBundle, prelude: &HostPrelude) -> Result<Resolved, S
             },
             Some("guest:zone.only_team") => Lowering::ZoneOnlyTeam,
             Some("guest:timer.first") => Lowering::TimerFirst,
+            Some("guest:placed.position") => Lowering::PlacedPosition,
+            Some("guest:spawn") => Lowering::Spawn,
+            Some("guest:entity.pending") => Lowering::Pending,
+            Some("guest:owner") => Lowering::Owner,
+            Some("guest:world.carrier") => Lowering::WorldCarrier,
+            // A follower is the entity that has it.
+            Some("guest:path.follower") => Lowering::Model,
+            Some("guest:path.follow") => Lowering::PathFollow,
+            Some("guest:path.progress") => Lowering::PathProgress,
             Some("Player.tell") => {
                 let (iface, func) = member_fn("Player", "tell")?;
                 Lowering::Tell { iface, func }

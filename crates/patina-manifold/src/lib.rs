@@ -26,6 +26,7 @@ pub mod start;
 pub mod tasks;
 pub mod upgrade;
 pub mod wire;
+pub mod world;
 
 use patina_host::HostBundle;
 use patina_ir::lower::Lowered;
