@@ -236,12 +236,21 @@ not listed here is still open.
   `.item(@base:iron_sword, count: 3)`. A match gives the values in order, under names you
   choose: `.too_poor(need) =>`. `_` skips a value. Cases without values compare with `==`.
   In the inspector, an enum setting is a dropdown with fields for the chosen case [A3].
+- `match` takes a case's values apart by position (`.go(steps, fast) => …`, `_` for one
+  not wanted, a label where one is written), and matches an entity by what it is
+  (`Player =>`, `who: Player =>`, with `else` required). Not built: `where` on an arm,
+  patterns inside a case's values, literals as patterns, `Entity with X` as an arm
+  [decided under the owner's delegation, 2026-11-14].
 
 ## Finding things
 
 - Queries name what they want by component, and the engine answers from its indexes:
   `entity.nearby(Enemy, within: 12m)` returns the closest first, plus `world.all(Enemy)` and
   `world.count(Enemy)`. Results are already typed (`[Entity with Enemy]`) [T1].
+- Built so far: `world.all(X)` and `world.all(X, within: distance, of: place)`, where `X`
+  is a trait or a component of the mod: nearest first when a place is given, in id order
+  when not. For a trait the result is a list of things, found in every loaded mod that
+  offers it, with or without a dependency between the two [decided under the owner's delegation, 2026-11-14].
 
 ## Failure
 
@@ -572,6 +581,9 @@ not listed here is still open.
 - Closures compute a value and nothing else. They can't `wait` or assign to variables
   outside themselves (they may call functions). There is no `each`: to do something to
   every item, use `for`.
+- In this compiler a list comes only from a query (or is written out after
+  `for … in`), and is only looped over or counted; a loop over a list holds no `wait`.
+  Building, indexing, changing or keeping one is refused with words [decided under the owner's delegation, 2026-11-14].
 
 ## Maps
 
@@ -893,8 +905,15 @@ not listed here is still open.
   say the handler applies there, a `sync` var or a setting; its settings, and those of
   the components it needs, reach every player's machine, since predicted code reads
   them [decided under the owner's delegation, 2026-11-11].
-- `on press` and `on release` run only as predicted handlers in this compiler: the
-  engine delivers a press to scripts through them [decided under the owner's delegation, 2026-11-11].
+- `on press` and `on release` without `predicted` are plain server handlers: they run
+  once, on the server, for the body of the player who pressed, and may reach other
+  entities and other mods, `emit`, `start` and `wait`. Nothing of them runs on the
+  player's machine and nothing is undone. The engine gives a mod a press only as a
+  predicted reaction, so the compiler relays it through a hidden predicted handler and
+  the handler runs one tick after the press; none of that shows in the language, and a
+  direct delivery later changes only the tick. A server `on release` is given no `held`
+  value yet. This replaces "`on press` and `on release` run only as predicted
+  handlers" (2026-11-11) [decided under the owner's delegation, 2026-11-14].
 - A reaction cooldown's key is in the mod's own names (`"recharge"` is
   `<mod>:recharge`), so two mods never share one, and its time is the nearest whole
   number of input ticks at the session's rate [decided under the owner's delegation, 2026-11-11].
@@ -1055,6 +1074,54 @@ not listed here is still open.
   mod built before the wave hears its own events, and entity events about entities
   carrying any of its components. Not built yet: the check that a mod plays only its
   own sounds or a dependency's.
+- A value whose type is a trait is a thing: one component of one entity that offers the
+  trait. It holds the entity and the offering component's type, never a pointer or a
+  position, so a reload of either mod leaves it meaningful. What can be done with one:
+  call what the trait promises, `.entity`, `.position`. An entity that carries two
+  components offering the trait is two things. A function that takes a thing is one
+  body, whatever offers [decided under the owner's delegation, 2026-11-14].
+- Things and lists of them live inside one run in this compiler: not in a `var`, not
+  across a `wait`, not handed to a task ("find it again after the wait"). The rule for
+  when they can be kept, with entity vars, in a later rung: a kept thing is saved as the
+  entity's lasting id and the offering component's key; found again on load or resume it
+  is the same thing; if the entity is gone or nothing loaded offers the trait for that
+  component, a `var` of `Freezable?` reads `none` and a local used after a `wait` fails
+  the run at that line; putting the mod back restores it (X7) [decided under the owner's delegation, 2026-11-14].
+- A trait call is dispatched by a compiled switch inside a mod (a direct call, no table)
+  and by the host's offer table across mods (one host call per thing). A trait that is
+  not `pub` never reaches the host: only a `pub` trait's offers can be called from
+  another mod. An offered function that crashes undoes the caller's whole run and the
+  problem is the offerer's; a call the host refuses fails the run at the caller's line
+  [decided under the owner's delegation, 2026-11-14].
+- What two mods must agree on comes from the trait's source, never from a position: a
+  function's id is the hash of `<trait's mod>::<Trait>::<fn>`, and every offerer also
+  offers a hidden `#is` whose id covers the trait's whole shape, the structure of every
+  type in its signatures included (adding a case to a `pub` enum a function takes changes
+  it). A mod built against another shape of the trait is not found, and is never called
+  with bytes it cannot read. Telling the creator about such a mismatch at run time is
+  not built (the offerer's side, a hidden `#any`, is). The derivation is written out in
+  `docs/slice-8-report.md`, section 3, so a mod written against the engine's SDK can
+  offer or call a Patina trait [decided under the owner's delegation, 2026-11-14].
+- Values cross mods as postcard, in parameter order. Allowed in a `pub` trait's
+  signature in this compiler: plain values and quantities, `bool`, `string`, places,
+  `Entity`, and `pub` enums and structs of those [decided under the owner's delegation, 2026-11-14].
+- A trait's default function is compiled into each offerer that leaves it out, as that
+  component's own function, and is checked once, in the trait, against the trait alone.
+  A trait's events are the offerer's own, heard inside the offerer's mod; hearing one
+  through the trait from another mod is not built. A trait's function that `fails` is
+  not built [decided under the owner's delegation, 2026-11-14].
+- A mod is built against the `pub` surface of each mod it lists under `[deps]` and
+  nothing else of it. The surface is one value (the mod's `pub` enums, structs' fields
+  and traits, defaults included), made today from the dependency's scripts and meant to
+  be read from a built package later. `[deps]` decides what exists: a mod not listed
+  gives nothing, and naming its type is "frostcraft doesn't depend on beltworks."
+  `mod.Type` names a dependency's type. A mod's own names win over a dependency's; a
+  name two dependencies share is an error where it is used. A match on another mod's
+  enum needs `else`, since its mod may add a case. A data pack may hold a script that
+  only declares (a trait), read for its surface [decided under the owner's delegation, 2026-11-14].
+- Predicted code may not ask the world (`world.all` goes in `server { }`) or call
+  through a trait, a call the mod's own switch would settle included, in this compiler
+  [decided under the owner's delegation, 2026-11-14].
 
 ## Editor code
 
