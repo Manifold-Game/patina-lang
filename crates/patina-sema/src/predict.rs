@@ -122,10 +122,19 @@ pub fn var_field(mod_id: &str, c: &ComponentSig, var: usize) -> (String, u32) {
     (key, field)
 }
 
-/// The cooldown key a mod's code names `key` by: the mod's own namespace, so two
-/// mods' "recharge" never share a cooldown.
+/// The cooldown key the host keeps for the `key` a mod's code names: the mod's own
+/// namespace, so two mods' "recharge" never share a cooldown. A key the code
+/// already wrote in its mod's names is that key (`"game:recharge"` in mod `game`
+/// is `"recharge"`).
+///
+/// This is the host's rule (the engine's `scoped_cooldown_key`), which the host
+/// applies to every key it is handed; an effect record carries its result, the
+/// string the host uses. Applying it twice changes nothing.
 pub fn cooldown_key(mod_id: &str, key: &str) -> String {
-    format!("{mod_id}:{key}")
+    match key.strip_prefix(mod_id) {
+        Some(rest) if rest.starts_with(':') => key.to_string(),
+        _ => format!("{mod_id}:{key}"),
+    }
 }
 
 struct Pass<'a> {

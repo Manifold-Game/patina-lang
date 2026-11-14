@@ -50,9 +50,6 @@ pub const SERVER_SIDE: &str = "patina.predicted.server_side";
 pub(crate) const SERVER_RUN: u32 = 48;
 /// Where a predicted run's state block keeps how many `server { }` blocks are open.
 const BLOCK_DEPTH: u32 = 52;
-/// `patina.predicted.key(key, len) -> (key, len)`: a cooldown's key in the mod's
-/// own namespace (`<mod>:<key>`).
-const KEY: &str = "patina.predicted.key";
 
 /// A predicted handler, ready to link.
 pub struct Handler<'a> {
@@ -158,9 +155,6 @@ impl Glue<'_> {
         if let Some((local, emit)) = cue {
             out.push(self.play_cue_fn(m, pred, local, emit)?);
         }
-        if ready.is_some() || start.is_some() {
-            out.push(self.key_fn(m));
-        }
         if let Some(func) = ready {
             let (callee, sig) = self.import(m, &func.0, &func.1)?;
             let mut b = FnBuilder::new(
@@ -168,14 +162,12 @@ impl Glue<'_> {
                 vec![ValTy::I64, ValTy::I64, ValTy::I32, ValTy::I32],
                 vec![ValTy::I32],
             );
-            let k = b.call_fn(
-                KEY,
-                vec![l(b.param(2)), l(b.param(3))],
-                &[ValTy::I32, ValTy::I32],
-            );
+            // The key goes as the script wrote it: the host keeps every key under
+            // the calling mod's id (`"recharge"` is `<mod>:recharge`), the one
+            // definition of that rule.
             // The entity's own: the presser's in predicted code, any body in
             // server code.
-            let args = vec![l(b.param(0)), l(k[0]), l(k[1])];
+            let args = vec![l(b.param(0)), l(b.param(2)), l(b.param(3))];
             self.checked(&sig, &args, &b)?;
             let r = b.call(callee, args, &[ValTy::I32]);
             b.ret(vec![l(r[0])]);
@@ -188,11 +180,6 @@ impl Glue<'_> {
                 START_COOLDOWN,
                 vec![ValTy::I64, ValTy::I64, ValTy::I32, ValTy::I32, ValTy::F64],
                 vec![],
-            );
-            let k = b.call_fn(
-                KEY,
-                vec![l(b.param(2)), l(b.param(3))],
-                &[ValTy::I32, ValTy::I32],
             );
             // The time in input ticks at the session's rate, the nearest whole tick:
             // both machines have the same rate, so both count alike.
@@ -209,7 +196,7 @@ impl Glue<'_> {
                 i64::from(u32::MAX),
             );
             let ticks32 = b.un(UnOp::Wrap, ValTy::I64, l(ticks));
-            let args = vec![l(b.param(0)), l(k[0]), l(k[1]), l(ticks32)];
+            let args = vec![l(b.param(0)), l(b.param(2)), l(b.param(3)), l(ticks32)];
             self.checked(&sig, &args, &b)?;
             b.call(callee, args, &[]);
             b.ret(vec![]);
@@ -263,38 +250,6 @@ impl Glue<'_> {
         let id = b.load(MemTy::I64, l(rp), at + tpo + 8);
         b.ret(vec![i32c(1), l(handle), l(id)]);
         Ok(b.finish())
-    }
-
-    /// `key(k, len) -> (p, len)`: `<mod>:<k>`.
-    fn key_fn(&self, m: &mut Module) -> Function {
-        let prefix = format!("{}:", self.mod_id);
-        let d = m.data(prefix.as_bytes().to_vec());
-        let n = prefix.len() as i32;
-        let mut b = FnBuilder::new(
-            KEY,
-            vec![ValTy::I32, ValTy::I32],
-            vec![ValTy::I32, ValTy::I32],
-        );
-        let (k, len) = (b.param(0), b.param(1));
-        let total = b.bin32(BinOp::Add, l(len), i32c(n));
-        let buf = b.call_fn(
-            patina_ir::runtime::ALLOC,
-            vec![l(total), i32c(1)],
-            &[ValTy::I32],
-        )[0];
-        b.emit(Inst::Copy {
-            dst: l(buf),
-            src: Operand::Data(d),
-            len: i32c(n),
-        });
-        let rest = b.bin32(BinOp::Add, l(buf), i32c(n));
-        b.emit(Inst::Copy {
-            dst: l(rest),
-            src: l(k),
-            len: l(len),
-        });
-        b.ret(vec![l(buf), l(total)]);
-        b.finish()
     }
 
     /// `trace(within, hits) -> Hit?` from the press's eye along its view, through

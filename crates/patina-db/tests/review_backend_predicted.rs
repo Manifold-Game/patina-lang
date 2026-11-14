@@ -839,3 +839,76 @@ fn p3_a_server_block_reaches_the_entity_it_hit_through_the_bundle() {
         applied(0)
     );
 }
+
+/// The host's rule for a cooldown key a mod names (the engine's
+/// `manifold_mod_types::script::scoped_cooldown_key`): a key already in the mod's
+/// own names is that key, any other gets the mod's id before it.
+fn host_scoped(mod_id: &str, key: &str) -> String {
+    match key.strip_prefix(mod_id) {
+        Some(rest) if rest.starts_with(':') => key.to_string(),
+        _ => format!("{mod_id}:{key}"),
+    }
+}
+
+/// Second engine wave: the host keeps every cooldown key under the calling mod's
+/// id, so the compiled code hands over the key as the script wrote it (it used to
+/// put `<mod>:` before it itself), and the effect record carries the string the
+/// host ends up with. `"game:recharge"` and `"recharge"` are one cooldown.
+#[test]
+fn a_cooldown_key_goes_to_the_host_as_written_and_its_record_is_the_hosts_key() {
+    let Some(backend) = backend() else { return };
+    let src = "component Quick {
+    sync var casts = 0
+    let length = 1s
+    predicted on press(@game:cast) {
+        casts += 1
+        entity.start_cooldown(\"recharge\", for: length)
+        entity.start_cooldown(\"game:recharge\", for: length)
+        entity.start_cooldown(\"other:recharge\", for: length)
+        entity.start_cooldown(\"gamer:recharge\", for: length)
+    }
+}
+";
+    let linked = linked(build(&backend, &[("quick.pta", src)]));
+    let got: std::rc::Rc<std::cell::RefCell<Vec<String>>> = Default::default();
+    let into = std::rc::Rc::clone(&got);
+    let mut h = Scripted::new();
+    h.server = false;
+    h.parts.insert(
+        (PRESSER, part("quick--public")),
+        Bytes::default().int(0).done(),
+    );
+    h.parts.insert(
+        (PRESSER, part("quick--settings")),
+        Bytes::default().float(1.0).done(),
+    );
+    h.on("manifold:entity/predicted#start-cooldown-of", move |cx, args| {
+        into.borrow_mut().push(cx.text(args[1], args[2]));
+        Ok(vec![])
+    });
+    let mut run = Run::new(&linked, h);
+    run.predicted("Quick.press@game:cast", PRESSER, Trigger::Press)
+        .unwrap();
+    let written = ["recharge", "game:recharge", "other:recharge", "gamer:recharge"];
+    assert_eq!(*got.borrow(), written, "the keys as the script wrote them");
+    let mut records: Vec<(u32, &str)> = linked
+        .pir
+        .effects
+        .iter()
+        .filter(|e| e.kind == 1)
+        .map(|e| (e.pos.line, e.key.as_str()))
+        .collect();
+    records.sort();
+    let records: Vec<&str> = records.into_iter().map(|(_, k)| k).collect();
+    let hosts: Vec<String> = written.iter().map(|k| host_scoped(MOD, k)).collect();
+    assert_eq!(records, hosts);
+    assert_eq!(
+        records,
+        [
+            "game:recharge",
+            "game:recharge",
+            "game:other:recharge",
+            "game:gamer:recharge"
+        ]
+    );
+}
