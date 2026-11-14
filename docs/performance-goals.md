@@ -34,9 +34,13 @@ nothing is boxed or looked up at runtime.
 - How lists and text are managed in memory (reference counting or garbage collection).
 - The cost of crossing the sandbox, roughly tens of nanoseconds per engine call. Host
   APIs should offer batched queries rather than one call per entity.
-- Calls into another mod run in that mod's own sandbox, about 0.1–0.3 µs each natively
-  and 0.5–2 µs in the browser. A few per event is nothing; a tight loop over another
-  mod's small maths helper is the risk. Copying such compute-only functions into the
+- A call into another mod runs in that mod's own sandbox: about 1.1 µs natively plus
+  what the function does (measured 2026-11-14; a Patina mod calling another Patina mod's
+  function that stores one var is 2.35 µs, `docs/slice-8-costs.md`). The browser's 0.5–2
+  µs is a projection, not measured. A few per event is nothing; a tight loop over
+  another mod's small maths helper is the risk. Calling one function on a list of things
+  is one crossing each: one crossing for each kind of thing in the list is designed (the
+  engine's `call-each`) and not built. Copying such compute-only functions into the
   caller is not planned for the first version; it can come later if measurements show
   the need.
 
