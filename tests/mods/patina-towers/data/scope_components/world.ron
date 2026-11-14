@@ -1,7 +1,8 @@
 // The experience's world components: the waves, one per world
-// (Studio › Experience › World components) [M1].
+// (Studio › Experience › World components) [M1]; and the test-only Watch
+// (keeper.pta).
 ScopeComponents(
     id: "patina-towers:world",
     scope: World,
-    components: ["patina-towers:waves"],
+    components: ["patina-towers:waves", "patina-towers:watch"],
 )

@@ -1,7 +1,9 @@
 // Test-only: what a paused call and a var keep of an entity, across a save, a restart
-// and a load. The first use finds the nearest thing with Health, keeps it in a var,
-// and starts a call that hurts it three seconds on. A use after that hurts what the
-// var holds.
+// and a load.
+//
+// The Keeper is on a placed thing. The first use finds the nearest thing with
+// Health, keeps it in a var, and starts a call that hurts it three seconds on. A use
+// after that hurts what the var holds.
 component Keeper {
     var kept: Entity? = none
     var running: Task? = none
@@ -22,6 +24,26 @@ component Keeper {
                 kept = foe
                 running = start later(foe)
             }
+        }
+    }
+}
+
+// The Watch is a world component: the same paused call, owned by the world's
+// carrier. Its lever starts it.
+component Watch {
+    let lever: Button
+    var running: Task? = none
+    sync var hits = 0
+
+    fn later(foe: Entity with Health) {
+        wait 3s
+        foe.Health.hurt(1, by: entity)
+        hits += 1
+    }
+
+    on lever.pressed {
+        if let foe = world.all(Health).first {
+            running = start later(foe)
         }
     }
 }
