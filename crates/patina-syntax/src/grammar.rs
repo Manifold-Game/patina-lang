@@ -634,7 +634,7 @@ impl Parser {
                 self.trait_item();
             } else if self.at("extend") {
                 self.extend_item();
-            } else if self.at("enum") {
+            } else if modified(self, "enum") {
                 self.enum_item();
             } else if self.at("host") {
                 self.host_item();
@@ -890,6 +890,7 @@ impl Parser {
 
     fn enum_item(&mut self) {
         self.start(K::EnumItem);
+        self.eat("pub");
         self.bump();
         self.declared_name();
         if self.expect("{") {

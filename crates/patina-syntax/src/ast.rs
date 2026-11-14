@@ -282,6 +282,10 @@ impl<'a> EnumItem<'a> {
     pub fn name(self) -> Option<&'a SyntaxToken> {
         name_token(self.0)
     }
+    /// `pub enum`: other mods see it too [X4].
+    pub fn is_pub(self) -> bool {
+        self.0.tokens().next().is_some_and(|t| t.text == "pub")
+    }
     pub fn cases(self) -> impl Iterator<Item = EnumCase<'a>> {
         self.0.nodes().filter_map(EnumCase::cast)
     }

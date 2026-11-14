@@ -244,3 +244,23 @@ fn a_type_alone_is_still_a_pattern() {
         .collect();
     assert_eq!(kinds, ["word", "typed", "word"]);
 }
+
+#[test]
+fn an_enum_may_be_pub() {
+    let p = clean(
+        "pub enum Reason { melted, broken(by: Entity) }
+enum Quiet { a, b }
+",
+    );
+    let pubs: Vec<(String, bool)> = p
+        .tree
+        .descendants()
+        .into_iter()
+        .filter_map(ast::EnumItem::cast)
+        .map(|e| (e.name().unwrap().text.clone(), e.is_pub()))
+        .collect();
+    assert_eq!(
+        pubs,
+        [("Reason".to_string(), true), ("Quiet".to_string(), false)]
+    );
+}
