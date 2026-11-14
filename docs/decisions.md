@@ -1094,14 +1094,37 @@ not listed here is still open.
   problem is the offerer's; a call the host refuses fails the run at the caller's line
   [decided under the owner's delegation, 2026-11-14].
 - What two mods must agree on comes from the trait's source, never from a position: a
-  function's id is the hash of `<trait's mod>::<Trait>::<fn>`, and every offerer also
-  offers a hidden `#is` whose id covers the trait's whole shape, the structure of every
-  type in its signatures included (adding a case to a `pub` enum a function takes changes
-  it). A mod built against another shape of the trait is not found, and is never called
-  with bytes it cannot read. Telling the creator about such a mismatch at run time is
-  not built (the offerer's side, a hidden `#any`, is). The derivation is written out in
-  `docs/slice-8-report.md`, section 3, so a mod written against the engine's SDK can
-  offer or call a Patina trait [decided under the owner's delegation, 2026-11-14].
+  function's id is the hash of `<trait's mod>::<Trait>::<fn>`, a trait's key is
+  `<trait's mod>::<Trait>`, and its shape is the id of its functions and events as
+  written, the structure of every type in its signatures included (adding a case to a
+  `pub` enum a function takes changes it). Each mod declares, for every trait other mods
+  can name, that it declares, offers (with which component) or uses it, with the shape
+  it was built against; that declaration is what "offers this trait in this shape"
+  means, and nothing hidden is offered (rung 8's `#is` and `#any` are gone). A mod built
+  against another shape is not found and is never called with bytes it cannot read, and
+  the engine tells the creator once, by name, when the mods load: "`beltworks:conveyor`
+  offers another version of `base` `Freezable`, so `frostcraft` won't find it. Rebuild
+  `beltworks` against the `base` it is installed with." The derivations are written out
+  in `docs/slice-8-report.md`, section 3, and `docs/slice-8-costs.md`, section 3, so a
+  mod written against the engine's SDK can offer or call a Patina trait [decided under the owner's delegation, 2026-11-14].
+- Finding things by a trait is one question to the engine (`entity.offering`), by the
+  trait's key and shape, or by the mod's own component types for a trait only it can
+  name: one region query a cast, whatever the number of offering types [decided under the owner's delegation, 2026-11-14].
+- A function is summarised by what it touches (the vars it reads and writes, the
+  settings it reads, whether its code can reach beyond its own entity), closed over what
+  it calls; anything not modelled exactly is "everything". A call onto another entity's
+  component reads and writes back only those parts, an offered function declares only
+  those parts to the engine, and the caller's own frames are left alone when the callee
+  cannot see them. The costs are held by gates in the cost tests (`docs/slice-8-costs.md`,
+  section 4), each with a tenth of slack [decided under the owner's delegation, 2026-11-14].
+- `patina build --ship` writes a component without its two names sections (a fifth of a
+  mod); `build` and `watch` keep them. A shipped build's problems still have their file
+  and line. A refusal's words are joined from shared pieces when a run fails [decided under the owner's delegation, 2026-11-14].
+- One call for a whole list of things (the engine's `call-each`, designed in the
+  engine's `specs/trait-calls.md`) is not built: a call into another mod is about 1.1 µs
+  plus what the function does at release (2.35 µs measured, Patina to Patina, storing a
+  var), and whether a batch is worth its contract is decided on the tower defense's
+  numbers [decided by the owner, 2026-11-14].
 - Values cross mods as postcard, in parameter order. Allowed in a `pub` trait's
   signature in this compiler: plain values and quantities, `bool`, `string`, places,
   `Entity`, and `pub` enums and structs of those [decided under the owner's delegation, 2026-11-14].
