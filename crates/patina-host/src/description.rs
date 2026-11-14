@@ -80,6 +80,11 @@ pub struct HostDescription {
     /// Each asset type a script names, and the registry an asset reference of
     /// that type resolves in (`sound` → `manifold-audio:sound-event`).
     pub assets: BTreeMap<String, String>,
+    /// For each asset kind, whether the player's machine knows its registry too,
+    /// so predicted code resolves an asset of that kind alike on both machines
+    /// (`assets_predicted`). `None` when the description has no such table: an
+    /// engine from before it, where only the server resolves any.
+    pub assets_predicted: Option<BTreeMap<String, bool>>,
 }
 
 impl HostDescription {
@@ -140,6 +145,14 @@ impl HostDescription {
                 }
             }
         }
+        if let Some(table) = j["assets_predicted"].as_object() {
+            out.assets_predicted = Some(
+                table
+                    .iter()
+                    .map(|(kind, on)| (kind.clone(), on.as_bool().unwrap_or(false)))
+                    .collect(),
+            );
+        }
         if let Some(features) = j["features"].as_object() {
             for (name, on) in features {
                 out.features
@@ -147,6 +160,17 @@ impl HostDescription {
             }
         }
         Ok(out)
+    }
+
+    /// Whether predicted code can resolve an asset of `kind` outside `server { }`:
+    /// both machines know the kind's registry. A kind the table does not name, and
+    /// every kind when there is no table, is the server's alone.
+    pub fn asset_predicted(&self, kind: &str) -> bool {
+        self.assets_predicted
+            .as_ref()
+            .and_then(|t| t.get(kind))
+            .copied()
+            .unwrap_or(false)
     }
 
     /// What a predicted handler may do with host function `function`
@@ -173,5 +197,31 @@ impl HostDescription {
             .get(kind)
             .and_then(|k| k.events.get(name))
             .ok_or_else(|| format!("the host describes no event `{kind}.{name}`"))
+    }
+}
+
+#[cfg(test)]
+mod assets_predicted_tests {
+    use super::*;
+
+    /// Second engine wave: the description says which asset kinds the player's
+    /// machine knows. A kind it does not name is the server's alone, and so is
+    /// every kind of a description with no table (an engine before it).
+    #[test]
+    fn the_description_says_which_asset_kinds_both_machines_know() {
+        let with = HostDescription::parse(
+            r#"{"kinds": {}, "assets": {"sound": "a:sound", "loot_table": "a:loot", "tag": "a:tag"},
+                "assets_predicted": {"sound": true, "loot_table": false}}"#,
+        )
+        .unwrap();
+        assert!(with.asset_predicted("sound"));
+        assert!(!with.asset_predicted("loot_table"));
+        assert!(!with.asset_predicted("tag"), "not named: the server's");
+        assert!(with.assets_predicted.is_some());
+
+        let without =
+            HostDescription::parse(r#"{"kinds": {}, "assets": {"sound": "a:sound"}}"#).unwrap();
+        assert!(without.assets_predicted.is_none());
+        assert!(!without.asset_predicted("sound"));
     }
 }

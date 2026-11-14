@@ -71,3 +71,22 @@ fn manifold_bundle_reads() {
     );
     let _ = Ty::Prim(patina_host::schema::Prim::U8);
 }
+
+/// Manifold's own table (second engine wave): the seven kinds a player's machine
+/// knows, and the three only the server does. Every kind with a registry is named.
+#[test]
+fn manifold_says_which_asset_kinds_predicted_code_resolves() {
+    let Some(engine) = engine() else { return };
+    let bundle = HostBundle::read_manifold_checkout(&engine).expect("the bundle reads");
+    let d = &bundle.description;
+    let table = d.assets_predicted.as_ref().expect("the table");
+    for kind in d.assets.keys() {
+        assert!(table.contains_key(kind), "`{kind}` is in the table");
+    }
+    for kind in ["block", "damage_type", "effect", "item", "prefab", "sound", "tag"] {
+        assert!(d.asset_predicted(kind), "{kind}");
+    }
+    for kind in ["amount", "loot_table", "team_kind"] {
+        assert!(!d.asset_predicted(kind), "{kind}");
+    }
+}
