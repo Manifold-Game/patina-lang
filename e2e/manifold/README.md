@@ -28,7 +28,10 @@ nova's server press freezes whatever near it offers the trait, in either mod: th
 recharge, the conveyor's thaw and its event, the trait's default, a live edit to an
 offerer that reloads its mod alone, a session without the offerer's mod, an offerer
 that fails (the cast is undone and the problem is the offerer's), a shipped build
-(`--ship`, no names) whose trap and whose run out of fuel still name their lines, and
+(`--ship`, no names) whose trap and whose run out of fuel still name their lines, two
+mods built against different versions of the trait (the engine's notice, by name, on
+the server and on the player's machine; neither finds the other; the offerer rebuilt and
+reloaded is found, and nothing is said twice), and
 what a call costs by its kind, read from the server's cost ledger and held to the
 budgets of `docs/slice-8-costs.md` (the test's own profile says which engine it
 measured: run it with `--release` for the times that gate).

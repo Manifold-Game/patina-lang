@@ -23,6 +23,11 @@
 //! - `a_nova_with_no_offerer_loaded_finds_nothing`: the session without the belt.
 //! - `an_offerer_that_crashes_undoes_the_cast`: the caster's run is undone and the
 //!   problem is the offerer's.
+//! - `mods_built_against_different_versions_of_a_trait_are_told`: the belt built
+//!   against another shape of the trait than the nova: the engine says so once, by
+//!   name; the nova finds none of the belt's things and still its own; rebuilt
+//!   against the same shape and reloaded, the belt is found and nothing is said
+//!   again.
 //! - `a_shipped_build_fails_with_its_lines`: both mods built with `--ship` (no
 //!   names): a trap and a run out of fuel are each a problem with file and line.
 //! - `the_cost_of_a_call_across_mods`: fuel and times by the kind of call, held to
@@ -79,12 +84,18 @@ struct With<'a> {
     actions: Option<&'a str>,
     /// Build both mods as they are shipped (`patina build --ship`).
     ship: bool,
+    /// Build the belt against this text of the base stand-ins' `freezable.pta`,
+    /// not the one the nova is built against and the session loads.
+    belt_trait: Option<&'a str>,
 }
 
 struct Rig {
     #[allow(dead_code)]
     nova: Session,
     belt: Option<Session>,
+    /// The copy of the base stand-ins the belt was built against, when it is not
+    /// the session's own ([`With::belt_trait`]).
+    belt_standins: Option<std::path::PathBuf>,
     server: Server,
     presser: Presser,
     /// The presser's body, and where it stands.
@@ -136,6 +147,7 @@ fn rig(with: With<'_>) -> Rig {
         archetypes.push(archetype(name, parts));
     }
     let belt_dir = tmp.path().join(BELT_MOD);
+    let mut belt_standins = None;
     let belt = if with.no_belt {
         None
     } else {
@@ -157,7 +169,18 @@ fn rig(with: With<'_>) -> Rig {
             std::fs::write(belt_dir.join("scripts").join(file), text).unwrap();
             archetypes.push(archetype(name, parts));
         }
-        let mut belt = Session::open(&belt_dir, std::slice::from_ref(&standins));
+        // The belt's own copy of the base stand-ins, when it is built against
+        // another text of the trait than the one the session loads.
+        if let Some(text) = with.belt_trait {
+            let own = tmp.path().join("base-standins-as-the-belt-has-it");
+            copy_sources("base-standins", &own);
+            std::fs::write(own.join("scripts/freezable.pta"), text).unwrap();
+            belt_standins = Some(own);
+        }
+        let mut belt = Session::open(
+            &belt_dir,
+            std::slice::from_ref(belt_standins.as_ref().unwrap_or(&standins)),
+        );
         belt.driver.ship = with.ship;
         let built = belt
             .build()
@@ -205,6 +228,7 @@ fn rig(with: With<'_>) -> Rig {
     Rig {
         nova,
         belt,
+        belt_standins,
         server,
         presser,
         body,
@@ -496,6 +520,129 @@ fn an_offerer_that_crashes_undoes_the_cast() {
     r.step(4);
     r.press(NOVA);
     assert_eq!(r.puddle(puddle), (1, true));
+    r.server.shutdown().unwrap();
+}
+
+/// Two mods built against different shapes of one trait do not find each other,
+/// and the engine tells the creator once, by name. The belt is built against a
+/// `Freezable` with one more function than the nova's (the base library moved on
+/// under one of them); the trait's own mod is a data pack and declares nothing, so
+/// the engine compares who offers with who asks.
+///
+/// - At load: one problem for each of the belt's offering components, on the
+///   belt, in the engine's words.
+/// - A cast finds none of the belt's things and still the nova's own puddle, and
+///   is no problem itself: a thing built against another shape is not found, never
+///   called with the wrong bytes.
+/// - The belt rebuilt against the nova's shape and reloaded: nothing is said
+///   again, and the next cast finds its things.
+#[test]
+fn mods_built_against_different_versions_of_a_trait_are_told() {
+    let trait_text =
+        std::fs::read_to_string(repo().join("tests/mods/base-standins/scripts/freezable.pta"))
+            .unwrap();
+    let newer = trait_text.replace(
+        "    event thawed()",
+        "    fn warmth() -> int => 0          // one more function: another shape\n    event thawed()",
+    );
+    assert_ne!(newer, trait_text);
+    let mut r = rig(With {
+        belt_trait: Some(&newer),
+        ..Default::default()
+    });
+    let puddle = r.put("puddle", 1.0, 0.0);
+    let conveyor = r.put("conveyor", 0.0, 2.0);
+    let crate_ = r.put("crate", -3.0, 0.0);
+
+    // Told at load, before anything is cast: who offers, who will not find it, and
+    // what to do.
+    let told = |server: &mut Server| -> Vec<(String, String)> {
+        let mut all: Vec<(String, String)> = support::problems(server)
+            .iter()
+            .map(|p| (p.module.to_string(), p.reason.clone()))
+            .collect();
+        all.sort();
+        all
+    };
+    let at_load = told(&mut r.server);
+    for (module, reason) in &at_load {
+        eprintln!("{module}: {reason}");
+    }
+    let said = |component: &str| {
+        (
+            BELT_MOD.to_string(),
+            format!(
+                "`patina-belt:{component}` and `patina-nova` were built against different versions of `base-standins` `Freezable`, so `patina-nova` won't find it. Rebuild both against the same `base-standins`."
+            ),
+        )
+    };
+    assert_eq!(at_load, [said("conveyor"), said("crate")]);
+
+    // The cast: the nova's own puddle, and nothing of the belt's.
+    r.press(NOVA);
+    assert_eq!(r.puddle(puddle), (1, true), "its own mod's puddle is found");
+    assert_eq!(
+        r.byte(conveyor, CONVEYOR_PUBLIC),
+        0,
+        "the conveyor is not found"
+    );
+    assert_eq!(r.ints(crate_, CRATE_PUBLIC), [0], "nor the crate");
+    assert_eq!(
+        told(&mut r.server),
+        at_load,
+        "the cast is no problem itself"
+    );
+    // The player's machine loads the same two mods and is told the same, once
+    // for each component; nothing it predicted was taken back or differed.
+    let on_presser = |presser: &mut Presser| -> Vec<(String, String)> {
+        assert!(presser.take_undone().is_empty() && presser.divergences().is_empty());
+        let mut all: Vec<(String, String)> = presser
+            .local_problems()
+            .iter()
+            .map(|p| (p.module.to_string(), p.reason.clone()))
+            .collect();
+        all.sort();
+        all
+    };
+    assert_eq!(on_presser(&mut r.presser), at_load);
+
+    // The belt rebuilt against the shape the nova was built against, and reloaded.
+    std::fs::write(
+        r.belt_standins
+            .as_ref()
+            .unwrap()
+            .join("scripts/freezable.pta"),
+        &trait_text,
+    )
+    .unwrap();
+    r.belt.as_mut().unwrap().build().expect("it compiles");
+    let presser = &mut r.presser;
+    let (answer, _) = reload::answer(&mut r.server, BELT_MOD, |s| {
+        s.step_with_pressers(&mut [], &mut [presser], 1).unwrap();
+    });
+    assert_eq!(answer, reload::Answer::Reloaded);
+    assert_eq!(
+        told(&mut r.server),
+        at_load,
+        "nothing is said again, and nothing new"
+    );
+    // The recharge, then the next cast finds the belt's things.
+    let rate = support::tick_rate(&mut r.server);
+    r.step(rate + 10);
+    r.press(NOVA);
+    assert_eq!(r.puddle(puddle), (2, true));
+    assert_eq!(
+        r.byte(conveyor, CONVEYOR_PUBLIC),
+        1,
+        "the conveyor is found"
+    );
+    assert_eq!(r.ints(crate_, CRATE_PUBLIC), [1], "and the crate");
+    assert_eq!(told(&mut r.server), at_load);
+    assert_eq!(
+        on_presser(&mut r.presser),
+        at_load,
+        "nor on the player's machine"
+    );
     r.server.shutdown().unwrap();
 }
 
