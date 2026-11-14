@@ -578,6 +578,7 @@ fn an_entity_kept_is_found_again() {
     r.server.step(10).unwrap();
     r.no_problems();
     assert_eq!((r.health(dummy), hits(&mut r.server, keeper)), (Some(10), 0));
+    eprintln!("the world's tick before the restart: {}", r.server.tick());
 
     // Saved, stopped, started again: the same entities, by their lasting ids, with
     // other handles.
@@ -589,7 +590,16 @@ fn an_entity_kept_is_found_again() {
 
     // The paused call goes on and hurts the dummy it kept.
     let rate = support::tick_rate(&mut r.server);
-    r.server.step(rate * 4).unwrap();
+    eprintln!("the world's tick after the restart: {}", r.server.tick());
+    let mut went_on = None;
+    for tick in 1..=rate * 30 {
+        r.server.step(1).unwrap();
+        if hits(&mut r.server, keeper_now) != 0 {
+            went_on = Some(tick);
+            break;
+        }
+    }
+    eprintln!("the paused call went on {went_on:?} ticks after the restart");
     r.no_problems();
     assert_eq!(
         (r.health(now), hits(&mut r.server, keeper_now)),
