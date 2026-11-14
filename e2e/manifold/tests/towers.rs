@@ -603,8 +603,27 @@ fn an_entity_kept_is_found_again() {
     // The keeper's first use: the dummy is kept in its var, and a call that will
     // hurt the dummy three seconds on is paused with it. The lever: the same call,
     // paused on the world's carrier.
-    support::use_entity(&mut r.server, r.body, keeper);
     support::use_entity(&mut r.server, r.body, lever);
+    r.server.step(10).unwrap();
+    eprintln!("after the lever: {:?}", support::notices(&mut r.server));
+    let all = r
+        .server
+        .with_world(|world| {
+            let id = patina_manifold::decls::type_id("patina-towers:health");
+            world
+                .hecs_ref()
+                .query::<&manifold_engine::DynComponents>()
+                .iter()
+                .filter(|(_, c)| c.get_bytes(id).is_some())
+                .map(|(e, _)| {
+                    let e = Entity(e);
+                    (e.to_bits(), manifold_engine::entity_identity::durable_id(world, e))
+                })
+                .collect::<Vec<_>>()
+        })
+        .unwrap();
+    eprintln!("everything with Health (handle, lasting id): {all:?}; the dummy is {dummy}");
+    support::use_entity(&mut r.server, r.body, keeper);
     r.server.step(10).unwrap();
     r.no_problems();
     assert_eq!(r.health(dummy), Some(10));
