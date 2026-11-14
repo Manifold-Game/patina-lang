@@ -183,6 +183,11 @@ silently).
 
 ## 3. Ids, and the bytes across a call
 
+*Since this rung:* the `#is` and `#any` offers below are gone. "Offers this trait in this
+shape" is now declared (`traits`), and a search names the trait by its key's id and its
+shape's: [slice-8-costs.md](slice-8-costs.md), section 3. A method's id, a component's
+type id, a type's spelling and the bytes of a call are as written here.
+
 Everything two mods must agree on comes from the trait's source, never from a position.
 `id(s)` below is the engine's type id of a string: 64-bit FNV-1a over its UTF-8 bytes
 (`manifold_mod_types::type_id_hash`; `patina_manifold::decls::type_id`).
@@ -308,6 +313,9 @@ rung, and `/scripts cost` for a cast in the game is not measured.
 
 ## 6. Costs
 
+*Since this rung:* these are the numbers the rung ended with. What they became, and the
+budgets now asserted, are in [slice-8-costs.md](slice-8-costs.md).
+
 Bytes are from the compiler's own tests (`freeze_backend.rs`, printed with
 `--nocapture`); fuel and times from the end-to-end cost test, read from the server's
 cost ledger, with the engine at its `dev` profile (guest code is compiled by Cranelift
@@ -326,7 +334,7 @@ either way; the host side is unoptimised, so the times are upper bounds).
 | One call, on a function of the handler's own component | 7 fuel; no time measurable (5 steps in the interpreter) | |
 | One call onto another entity's component in the mod | 1,834 fuel, 15.0 µs (243 steps) | |
 | One call through the trait to a thing of the mod's own | 1,846 fuel, 12.8 µs (247 steps): 1.01 times the call above | at most 2 times: **held** |
-| One call through the trait to another mod's thing | the caller's side 2,008 fuel, the offerer's side 1,186 fuel; 33.0 µs in all, of which 20.6 µs is the offerer's function (in the interpreter: 61 steps for the caller, 397 for the offerer's entry) | 50 µs at `dev`: **held**; 10 µs in the game: not run |
+| One call through the trait to another mod's thing | 2,008 fuel in all, of which the offerer's side is 1,186 (corrected: the engine adds the offerer's fuel to its caller's, and this row first read as if the two were apart); 33.0 µs in all, of which 20.6 µs is the offerer's function (in the interpreter: 61 steps for the caller, 397 for the offerer's entry) | 50 µs at `dev`: **held**; 10 µs in the game: not run |
 | One nova with N things across K offering types | 1 question, K searches, N calls: 1 + K + N host calls. 461 steps with nothing offered, +129 a thing, +137 a type; 9,325 at K = 8, N = 32; 85,805 at K = 64, N = 64 | |
 | Region queries a cast | K, one per offering type. One cast a tick meets the engine's 64 at K = 64 (a 65th type's search fails the run); two casts in one tick at K = 32 | |
 | A full build of `patina-nova` (46,247 bytes) and of `patina-belt` (32,825 bytes) | 26 to 50 ms and 22 to 35 ms; an edit to an offered body 24 ms | rung 7's 27 to 43 ms and 26 ms, plus half: **held** |
