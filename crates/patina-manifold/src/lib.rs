@@ -1199,12 +1199,36 @@ impl Backend {
             let id = offers::function_id(input.mod_id, &o.func.qualified);
             offer_entries.push((id, f.name.clone()));
             m.functions.push(f);
+            // What it declares it reads and writes: the parts its entry loads and
+            // writes back, when its code stays on its own entity; every part of
+            // the mod when it can reach further (the host stages for the run what
+            // its declaration says, and a read outside it fails).
+            let (reads, writes) = match access {
+                Some(a) if !a.reaches && !a.everything => {
+                    let touch = frames::Touch::of(&frames, a);
+                    let (mut reads, mut writes) = (Vec::new(), Vec::new());
+                    for &c in &o.reach {
+                        for (k, part) in frames[c].parts.iter().enumerate() {
+                            let id = type_id(&part.key(input.mod_id));
+                            // The base part says the entity carries the component.
+                            if k == 0 || touch.loads[c] & (1 << k) != 0 {
+                                reads.push(id);
+                            }
+                            if touch.writes[c] & (1 << k) != 0 {
+                                writes.push(id);
+                            }
+                        }
+                    }
+                    (reads, writes)
+                }
+                _ => (all_parts.clone(), all_writes.clone()),
+            };
             functions.push(decls::FunctionDecl {
                 id,
                 name: offers::function_name(input.mod_id, &o.func.qualified),
                 signature: offers::signature(input.prelude, tf),
-                reads: all_parts.clone(),
-                writes: all_writes.clone(),
+                reads,
+                writes,
                 predicted: false,
                 domains: true,
             });
