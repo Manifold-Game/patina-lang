@@ -219,8 +219,13 @@ pub struct SettingSig {
     /// `let goblin: Prefab with Enemy`, and `Button` of `let lever: Button` (a placed
     /// thing that carries the mod's `Button`) [M1, C2].
     pub with: Vec<(String, TextRange)>,
-    /// Its written type is a component's name (`let lever: Button`): a placed thing
-    /// carrying it, whose events a handler may hear (`on lever.pressed`) [T7].
+    /// The type as it is written, when the setting points at a placed thing
+    /// (`Marker`, `Button`): the name may be one of the mod's components, which only
+    /// the whole mod can say ([`placed_things`]).
+    pub named: Option<(String, TextRange)>,
+    /// The written type is one of the mod's components (`let lever: Button`): a
+    /// placed thing carrying it, whose events a handler may hear
+    /// (`on lever.pressed`) [T7]. Set by [`placed_things`].
     pub carries: bool,
 }
 
@@ -571,6 +576,23 @@ pub fn enums_of(tree: &SyntaxNode) -> Vec<crate::prelude::EnumSig> {
         .unwrap_or_default()
 }
 
+/// Which settings point at a placed thing that carries one of the mod's components
+/// (`let lever: Button`): only the whole mod knows its components' names. In the
+/// mod's code a component's name wins over one of the engine's types [X1], so
+/// `let m: Marker` beside the mod's own `component Marker` is one of those too.
+pub fn placed_things(components: &mut [ComponentSig]) {
+    let names: Vec<String> = components
+        .iter()
+        .filter(|c| c.is_component())
+        .map(|c| c.name.clone())
+        .collect();
+    for c in components {
+        for s in &mut c.settings {
+            s.carries = s.named.as_ref().is_some_and(|n| names.contains(&n.0));
+        }
+    }
+}
+
 /// Which functions of the mod wait: those with a `wait`, and their callers [M3].
 pub fn mark_waits(components: &mut [ComponentSig]) {
     for c in components.iter_mut() {
@@ -806,6 +828,7 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
                         plain_number: false,
                         tooltip: None,
                         with: Vec::new(),
+                        named: None,
                         carries: false,
                     })),
                 },
@@ -1236,9 +1259,13 @@ pub fn check_mod(
     amounts: &[(String, TextRange, String)],
 ) -> Vec<(String, Diagnostic)> {
     let mut out = check_traits(prelude, components);
-    // A component's name is not a type's: `x.Name` would be two things.
+    // A component's name is not a type's: `x.Name` would be two things. One of
+    // the engine's types or plain enums may share it, as a mod's own type may
+    // [X1]: in the mod's code the name is the component.
     for c in components.iter().filter(|c| c.is_component()) {
-        if prelude.ty(&c.name).is_some() {
+        if prelude.ty(&c.name).is_some()
+            && !(Ty::builtin(&c.name).is_none() && prelude.host_ty(&c.name) == prelude.ty(&c.name))
+        {
             out.push((
                 c.file.clone(),
                 Diagnostic::error(
@@ -1254,7 +1281,7 @@ pub fn check_mod(
     }
     out.extend(key_collisions(prelude, components, amounts));
     out.extend(carried_fields(prelude));
-    out.extend(needs_and_events(components));
+    out.extend(needs_and_events(prelude, components));
     // A type's functions have one name each, whichever block or file adds them: a
     // struct's own and those each `extend` of it adds.
     let holders: Vec<&ComponentSig> = components.iter().filter(|c| !c.is_component()).collect();
@@ -1437,7 +1464,10 @@ fn key_collisions(
 /// Today a `needs` names only the mod's own components, so no such handler can be
 /// written. There is no central list of codes: `P0606` (an asset of a mod that is
 /// no dependency) is the code before it.
-fn needs_and_events(components: &[ComponentSig]) -> Vec<(String, Diagnostic)> {
+fn needs_and_events(
+    prelude: &HostPrelude,
+    components: &[ComponentSig],
+) -> Vec<(String, Diagnostic)> {
     let mut out = Vec::new();
     let real = |name: &str| {
         components
@@ -1445,22 +1475,34 @@ fn needs_and_events(components: &[ComponentSig]) -> Vec<(String, Diagnostic)> {
             .find(|c| c.is_component() && c.name == name)
     };
     for c in components {
-        // What a setting's thing must carry is a component of the mod.
+        // What a setting's thing must carry is a component of the mod; so is the
+        // type of a setting that points at a placed thing, unless it is one of the
+        // engine's (`Marker`).
         for s in &c.settings {
+            let known = || {
+                components
+                    .iter()
+                    .filter(|c| c.is_component())
+                    .map(|c| c.name.as_str())
+            };
             for (name, range) in &s.with {
                 if real(name).is_some() {
                     continue;
                 }
-                let known = components
-                    .iter()
-                    .filter(|c| c.is_component())
-                    .map(|c| c.name.as_str());
-                let mut d = if s.carries {
-                    Diagnostic::error("P0201", *range, format!("there is no type `{name}`"))
-                } else {
-                    Diagnostic::error("P0210", *range, format!("there is no component `{name}`"))
-                };
-                if let Some(close) = closest(name, known) {
+                let mut d =
+                    Diagnostic::error("P0210", *range, format!("there is no component `{name}`"));
+                if let Some(close) = closest(name, known()) {
+                    d = d.help(format!("did you mean `{close}`?"));
+                }
+                out.push((c.file.clone(), d));
+            }
+            if let Some((name, range)) = &s.named
+                && real(name).is_none()
+                && prelude.host_ty(name).is_none()
+            {
+                let mut d =
+                    Diagnostic::error("P0201", *range, format!("there is no type `{name}`"));
+                if let Some(close) = closest(name, known()) {
                     d = d.help(format!("did you mean `{close}`?"));
                 }
                 out.push((c.file.clone(), d));
@@ -1488,6 +1530,26 @@ fn needs_and_events(components: &[ComponentSig]) -> Vec<(String, Diagnostic)> {
             let Some((owner, event)) = &h.script else {
                 continue;
             };
+            // A placed thing that carries none of the mod's components has no
+            // events to hear.
+            if let Some(i) = h.source
+                && real(owner).is_none()
+            {
+                let mut d = Diagnostic::error(
+                    "P0501",
+                    h.event_range,
+                    format!("there is no event `{}`", h.event),
+                );
+                if prelude.host_ty(owner).is_some() {
+                    d = d.help(format!(
+                        "`{}` is {owner}, which has no events: a setting whose type is one of the mod's components hears that component's",
+                        c.settings[i].name,
+                        owner = a_type(prelude, prelude.host_ty(owner).unwrap_or(Ty::Error)),
+                    ));
+                }
+                out.push((c.file.clone(), d));
+                continue;
+            }
             // An unknown component is the `needs` line's error.
             let Some(of) = real(owner) else { continue };
             if of.events.iter().any(|e| e.name == *event) {
@@ -2328,7 +2390,7 @@ fn setting_sig(
 ) -> Option<SettingSig> {
     let name = s.name()?;
     lower_name_check(name, diags);
-    let mut carries: Option<(String, TextRange)> = None;
+    let mut named: Option<(String, TextRange)> = None;
     let declared = s.ty().and_then(|t| {
         let tn = t.name()?;
         // `let shared_by: TeamKind? = Party`: taken as its type without the `?`.
@@ -2346,12 +2408,17 @@ fn setting_sig(
             );
         }
         match cx.prelude.ty(&tn.text) {
-            Some(ty) => Some(ty),
+            Some(ty) => {
+                if matches!(ty, Ty::Host(h) if h.repr == crate::ty::Repr::Placed) {
+                    named = Some((tn.text.clone(), tn.range));
+                }
+                Some(ty)
+            }
             // A name that is no type may be one of the mod's components: a placed
             // thing that carries it (`let lever: Button`) [M1]. Whether there is
             // such a component is checked with the whole mod in view.
             None if s.init().is_none() && cx.prelude.host_ty("Marker").is_some() => {
-                carries = Some((tn.text.clone(), tn.range));
+                named = Some((tn.text.clone(), tn.range));
                 cx.prelude.host_ty("Marker")
             }
             None => {
@@ -2364,12 +2431,10 @@ fn setting_sig(
             }
         }
     });
-    let mut with: Vec<(String, TextRange)> = s
+    let with: Vec<(String, TextRange)> = s
         .ty()
         .map(|t| t.with().iter().map(|w| (w.text.clone(), w.range)).collect())
         .unwrap_or_default();
-    let carried = carries.is_some();
-    with.extend(carries);
     // A setting that points at a placed thing starts unset: the creator picks it in
     // the viewport (`let hill: Zone`) [M1].
     if let Some(ty) = declared
@@ -2395,7 +2460,8 @@ fn setting_sig(
             plain_number: false,
             tooltip: tooltip(cx.src, s.syntax()),
             with,
-            carries: carried,
+            named,
+            carries: false,
         });
     }
     let Some(e) = s.init() else {
@@ -2443,6 +2509,7 @@ fn setting_sig(
         plain_number: plain,
         tooltip: tooltip(cx.src, s.syntax()),
         with,
+        named: None,
         carries: false,
     })
 }
@@ -3037,16 +3104,16 @@ fn handler_sig(
         [of, _] => sig
             .settings
             .iter()
-            .position(|s| s.carries && s.name == of.text),
+            .position(|s| s.named.is_some() && s.name == of.text),
         _ => None,
     };
     let script = match words.as_slice() {
         [_, ev] if source.is_some() => source.map(|i| {
             (
                 sig.settings[i]
-                    .with
-                    .last()
-                    .map_or(String::new(), |w| w.0.clone()),
+                    .named
+                    .as_ref()
+                    .map_or(String::new(), |n| n.0.clone()),
                 ev.text.clone(),
             )
         }),

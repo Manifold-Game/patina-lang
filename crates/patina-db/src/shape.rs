@@ -125,12 +125,20 @@ fn setting(x: &SettingSig, s: &mut Sides) {
         plain_number,
         tooltip,
         with,
+        named,
         carries,
     } = x;
     s.what(&(name, ty, init, init_text, plain_number, tooltip));
-    s.what(&(with.iter().map(|w| &w.0).collect::<Vec<_>>(), carries));
+    s.what(&(
+        with.iter().map(|w| &w.0).collect::<Vec<_>>(),
+        named.as_ref().map(|n| &n.0),
+        carries,
+    ));
     s.place(&(name_range, init_range));
-    s.place(&with.iter().map(|w| w.1).collect::<Vec<_>>());
+    s.place(&(
+        with.iter().map(|w| w.1).collect::<Vec<_>>(),
+        named.as_ref().map(|n| n.1),
+    ));
 }
 
 fn need(n: &NeedSig, s: &mut Sides) {
@@ -309,6 +317,7 @@ pub fn host(prelude: &HostPrelude) -> Key {
         publics: _,
         clashes: _,
         shadowed: _,
+        host_enums: _,
     } = prelude;
     // These hold no source positions of the mod, and their `Debug` text names every
     // field they have.
@@ -336,6 +345,7 @@ pub fn types(prelude: &HostPrelude, host: Key, s: &mut Sides) {
         publics,
         clashes,
         shadowed,
+        host_enums: _,
     } = prelude;
     // Whose the mod is, what it depends on, and whose each type is: a body's check
     // names them and resolves by them.

@@ -128,7 +128,7 @@ fn s9_a_quantity_is_not_scaled_by_a_quantity() {
         d *= 3m
         t /= 2s
         ratio *= 2s
-        let wrong = 2 / 8min
+        let wrong = 2m / 8rad
     }
 }
 ",
@@ -142,7 +142,7 @@ fn s9_a_quantity_is_not_scaled_by_a_quantity() {
             ("P0311", 7, "3m".to_string()),
             ("P0311", 8, "2s".to_string()),
             ("P0311", 9, "2s".to_string()),
-            ("P0311", 10, "8min".to_string())
+            ("P0311", 10, "8rad".to_string())
         ]
     );
     assert_eq!(

@@ -615,6 +615,9 @@ impl Db {
         // the mod's signatures changed.
         // Which functions wait: theirs and their callers' [M3].
         patina_sema::items::mark_waits(&mut components);
+        // Which settings point at a placed thing carrying one of the mod's
+        // components [M1].
+        patina_sema::items::placed_things(&mut components);
         // A trait's function can't [X3].
         for (file, d) in patina_sema::items::trait_waits(&prelude, &components) {
             diagnostics.push(d.in_file(&file));

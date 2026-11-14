@@ -184,6 +184,9 @@ pub struct HostPrelude {
     /// (`entity.aim` is still the engine's `Aim`). A name the prelude gains later
     /// never breaks a mod that already had it.
     pub shadowed: std::collections::BTreeSet<String>,
+    /// How many of [`Self::enums`] are the host's own: the mod's and its
+    /// dependencies' come after them. None until a mod's types are declared.
+    pub host_enums: Option<usize>,
 }
 
 impl HostPrelude {
@@ -260,7 +263,8 @@ impl HostPrelude {
                 repr: self.types[i].repr,
             }));
         }
-        self.enums
+        let own = self.host_enums.unwrap_or(self.enums.len());
+        self.enums[..own]
             .iter()
             .position(|e| e.name == name)
             .map(|i| Ty::Enum(i as u16))
@@ -272,17 +276,10 @@ impl HostPrelude {
             return Some(t);
         }
         if self.shadowed.contains(name) {
-            // The mod's own, declared after the host's: the last of that name.
-            if let Some(i) = self.enums.iter().rposition(|e| e.name == name)
-                && self.enums.iter().position(|e| e.name == name) != Some(i)
-            {
-                return Some(Ty::Enum(i as u16));
-            }
-            if let Some(i) = self.enums.iter().position(|e| e.name == name)
-                && !self.types.iter().any(|t| t.name == name)
-            {
-                // The host has no enum of the name (it has a type): this is the mod's.
-                return Some(Ty::Enum(i as u16));
+            // The mod's own, declared after the host's.
+            let own = self.host_enums.unwrap_or(self.enums.len());
+            if let Some(i) = self.enums[own..].iter().position(|e| e.name == name) {
+                return Some(Ty::Enum((own + i) as u16));
             }
             if let Some(p) = self
                 .payloads
@@ -430,9 +427,9 @@ impl HostPrelude {
         self.enums.get(id as usize).map_or_else(
             || "?".into(),
             |e| {
-                // The host's enum, when the mod has one of the same name after it.
+                // The host's enum, when the mod has a type of the same name.
                 if self.shadowed.contains(&e.name)
-                    && self.enums.iter().rposition(|x| x.name == e.name) != Some(id as usize)
+                    && (id as usize) < self.host_enums.unwrap_or(self.enums.len())
                 {
                     crate::diag::engines(&e.name)
                 } else {
@@ -632,6 +629,8 @@ pub fn read(src: &str) -> (HostPrelude, Vec<Diagnostic>) {
             predicted: Predicted::Server,
         });
     }
+    // Everything declared so far is the host's own: a mod's types come after.
+    p.host_enums = Some(p.enums.len());
     (p, diags)
 }
 

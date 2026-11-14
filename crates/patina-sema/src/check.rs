@@ -1072,20 +1072,16 @@ impl Cx<'_> {
                     ExprKind::Wait(_) | ExprKind::OrExit { .. } | ExprKind::OptExit { .. } => {
                         ends = true
                     }
-                    ExprKind::Call { fails, waits, .. } => {
-                        if fails.is_some() || waits.is_some() || !vars.is_empty() {
-                            ends = true;
-                        }
+                    ExprKind::Call { fails, waits, .. }
+                        if fails.is_some() || waits.is_some() || !vars.is_empty() =>
+                    {
+                        ends = true
                     }
-                    ExprKind::RemoteCall { fails, .. } => {
-                        if fails.is_some() || !vars.is_empty() {
-                            ends = true;
-                        }
+                    ExprKind::RemoteCall { fails, .. } if fails.is_some() || !vars.is_empty() => {
+                        ends = true
                     }
-                    ExprKind::TraitCall { .. } | ExprKind::Start { .. } => {
-                        if !vars.is_empty() {
-                            ends = true;
-                        }
+                    ExprKind::TraitCall { .. } | ExprKind::Start { .. } if !vars.is_empty() => {
+                        ends = true
                     }
                     _ => {}
                 },
