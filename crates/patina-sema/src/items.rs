@@ -3064,19 +3064,23 @@ fn handler_sig(
             ),
         );
     }
-    if predicted.is_none() && action.is_some() {
+    // A press or a release without `predicted` is server code, as code is by
+    // default [P2]: it runs once, on the server, for the body of the player who
+    // pressed. What a release's handler is given (how long the key was held) the
+    // engine hands to the predicted reaction alone.
+    if let (None, Some(_), Some(p)) = (predicted, &action, params.first()) {
         diags.push(
             Diagnostic::error(
-                "P0839",
-                h.keyword().map_or(range, |k| k.range),
-                format!("this compiler runs `on {event_name}` only as a predicted handler"),
+                "P0506",
+                p.name_range,
+                format!(
+                    "`{}` isn't given to a server `on {event_name}` in this compiler yet.",
+                    p.name
+                ),
             )
-            .help("presses reach scripts through `predicted on`: it runs on the player's machine at once and on the server")
-            .fix(
-                "Add predicted",
-                TextRange::empty(h.keyword().map_or(range.start, |k| k.range.start)),
-                "predicted ".to_string(),
-            ),
+            .help(format!(
+                "leave it out, or make the handler `predicted on {event_name}`, which is given it"
+            )),
         );
     }
     // Client code hears the frame; the frame is client code's [P6].

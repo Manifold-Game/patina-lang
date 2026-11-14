@@ -561,6 +561,10 @@ impl<'a> Glue<'a> {
                     self.despawn(*op, *target_entity)
                 }
                 Lowering::PlayersCount { func } => self.players_count(m, &func.0, &func.1)?,
+                Lowering::Position => {
+                    used.fail = true;
+                    self.position_fn(m)?
+                }
                 Lowering::WorldTell {
                     iface,
                     func,
@@ -824,6 +828,15 @@ impl<'a> Glue<'a> {
                             out.push(call(crate::glue_ext::DESPAWN, args, results));
                         }
                         Lowering::Unit => {}
+                        // An entity is its handle and its lasting id.
+                        Lowering::Position => {
+                            needed.insert(binding);
+                            out.push(call(
+                                crate::calling::POSITION,
+                                vec![args[0].clone()],
+                                results,
+                            ));
+                        }
                         Lowering::PlayersCount { .. } => {
                             needed.insert(binding);
                             out.push(call(crate::tasks::PLAYERS_COUNT, vec![], results));

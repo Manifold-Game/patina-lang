@@ -397,13 +397,20 @@ fn predicted_and_server_belong_together() {
     // `server { }` outside predicted code.
     let mut d = db(&backend, &staff.replace("predicted on press", "on press"));
     let b = d.build("game", &Default::default());
-    let e = first_error(&b);
-    let got = seen(&d, e);
-    assert_eq!(
-        got.2,
-        "this compiler runs `on press` only as a predicted handler"
+    // A press without `predicted` is server code (rung 8), where a `server { }`
+    // block says nothing, and so each of the staff's is said.
+    let said: Vec<&str> = b
+        .diagnostics
+        .iter()
+        .filter(|d| d.is_error())
+        .map(|d| d.message.as_str())
+        .collect();
+    assert!(
+        said.contains(
+            &"`server { }` belongs in a predicted handler: everything else already runs only on the server"
+        ),
+        "{said:?}"
     );
-    assert_eq!(got.4, "Add predicted");
     // `predicted` on an event the player's machine can't predict.
     let mut d = db(
         &backend,

@@ -418,6 +418,10 @@ pub struct DeclInput<'a> {
     pub functions: &'a [FunctionDecl],
     /// What the mod's components offer for traits (`CallDecls.offers`) [X3].
     pub offers: &'a [OfferDecl],
+    /// The trait functions the mod's code calls on things other mods may offer,
+    /// by id (`CallRef::Method`): every system and every offered function of the
+    /// mod may reach them, so the host stages what their offerers read [X3].
+    pub method_calls: &'a [u64],
     /// The predicted handlers (`ScriptDecls.predicted_handlers`) [P2].
     pub predicted: &'a [PredictedDecl],
     /// The components (snake case) whose settings part reaches the players'
@@ -830,9 +834,17 @@ pub fn encode(bundle: &HostBundle, input: &DeclInput<'_>) -> Result<Vec<u8>, Str
         ),
         (
             "calls",
-            if input.functions.is_empty() {
+            if input.functions.is_empty() && input.method_calls.is_empty() {
                 Value::Option(None)
             } else {
+                let methods = || {
+                    Value::list(
+                        input
+                            .method_calls
+                            .iter()
+                            .map(|id| Value::variant("Method", Value::Uint(*id))),
+                    )
+                };
                 Value::some(Value::record([
                     (
                         "functions",
@@ -849,9 +861,34 @@ pub fn encode(bundle: &HostBundle, input: &DeclInput<'_>) -> Result<Vec<u8>, Str
                                         ("write_components", ids(&f.writes)),
                                     ]),
                                 ),
+                                // A function that runs the mod's own code may call
+                                // what that code calls.
+                                (
+                                    "calls",
+                                    if f.domains {
+                                        methods()
+                                    } else {
+                                        Value::List(vec![])
+                                    },
+                                ),
                                 ("predicted", Value::Bool(f.predicted)),
                             ])
                         })),
+                    ),
+                    (
+                        "systems",
+                        Value::list(
+                            input
+                                .systems
+                                .iter()
+                                .filter(|_| !input.method_calls.is_empty())
+                                .map(|s| {
+                                    Value::record([
+                                        ("system", Value::str(s.name.clone())),
+                                        ("calls", methods()),
+                                    ])
+                                }),
+                        ),
                     ),
                     (
                         "offers",

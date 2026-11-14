@@ -70,6 +70,8 @@ pub enum Lowering {
     },
     /// Something carried as nothing: the world, a query of it, a team kind.
     Unit,
+    /// `entity.position`: the entity's row, read for its pose.
+    Position,
     /// `world.players.count`: `entity.players-in` for the world.
     PlayersCount {
         func: (String, String),
@@ -291,6 +293,11 @@ pub fn resolve(bundle: &HostBundle, prelude: &HostPrelude) -> Result<Resolved, S
             Some("guest:players.count") => d
                 .predicted_of("manifold:entity/entity#players-in")
                 .map_or(Predicted::Server, class),
+            // Where an entity is, is the server's to say unless the host says its
+            // rows are the same on the player's machine.
+            Some("guest:position") => d
+                .predicted_of("manifold:entity/entity#read-entities")
+                .map_or(Predicted::Server, class),
             Some(t) => match t.split_once('.') {
                 Some((kind, name)) if !t.starts_with("guest:") => d
                     .member(kind, name)
@@ -321,6 +328,7 @@ pub fn resolve(bundle: &HostBundle, prelude: &HostPrelude) -> Result<Resolved, S
                     styles,
                 }
             }
+            Some("guest:position") => Lowering::Position,
             Some("guest:task.cancel") => Lowering::TaskCancel,
             Some("guest:aim") => Lowering::Aim,
             Some("Player.aim") => Lowering::EntityWithin {

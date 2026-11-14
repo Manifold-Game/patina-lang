@@ -73,6 +73,9 @@ host fn Entity.play_sound(sound: Sound) = "Entity.play_sound"
 // Whether the entity carries the gameplay tag, or one of its descendants.
 host fn Entity.has_tag(tag: Tag) -> bool = "Entity.has_tag"
 
+// Where the entity is: its feet, in its world.
+host let Entity.position: Vec3 = "guest:position"
+
 // Remove the entity from the world, when the run succeeds; a failed run removes
 // nothing. A refusal the host can foresee (the mod lacks a permission) fails the run
 // at the call.

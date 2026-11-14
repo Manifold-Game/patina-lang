@@ -986,3 +986,107 @@ fn predicted_code_and_the_world() {
         ]
     );
 }
+
+// ---- the example itself ---------------------------------------------------------------
+
+/// Frostcraft, the example's mod: a nova script beside the Cooldown stand-in,
+/// against the base library's surface.
+fn frostcraft(backend: &Arc<Backend>, nova: &str) -> Db {
+    a_mod(
+        backend,
+        &[
+            ("scripts/frost_nova.pta", nova),
+            (
+                "scripts/cooldown.pta",
+                &read("tests/mods/patina-frost/scripts/cooldown.pta"),
+            ),
+        ],
+        &[base(backend)],
+    )
+}
+
+/// The freeze spell, each mod built as its own: the base library's trait, the
+/// nova as written, and the conveyor as the component it stands in as. Frostcraft
+/// has never heard of Beltworks: neither build sees the other.
+#[test]
+fn the_freeze_spell_builds_mod_by_mod() {
+    let Some(backend) = backend() else { return };
+    let mut base_mod = a_mod(&backend, &[("scripts/freezable.pta", &freezable())], &[]);
+    clean(&base_mod.build("base", &Default::default()));
+    let surface = base_mod.interface("base");
+    let mut nova = frostcraft(&backend, &read(&format!("{FOLDER}/frost_nova.pta")));
+    clean(&nova.build("frostcraft", &Default::default()));
+    let mut belt = a_mod(
+        &backend,
+        &[("scripts/conveyor.pta", &conveyor())],
+        &[surface],
+    );
+    clean(&belt.build("beltworks", &Default::default()));
+    // What Frostcraft shows of itself to others: nothing.
+    assert_eq!(nova.interface("frostcraft").text, "");
+}
+
+/// r1: the nova asks for another mod's own type. The line, the token and the
+/// message are the example's, word for word. The help and the fix are the
+/// compiler's own: the example's name `Freezable`, which the compiler cannot know
+/// is what the unknown mod's type offers (as q3's fix was the example's own).
+#[test]
+fn r1_a_type_of_a_mod_that_is_no_dependency() {
+    let Some(backend) = backend() else { return };
+    let text = read(&format!("{FOLDER}/mistakes/r1.pta"));
+    let mut nova = frostcraft(&backend, &text);
+    let b = nova.build("frostcraft", &Default::default());
+    let e = first_error(&b);
+    assert_eq!(e.code, "P0608");
+    let (line, token, message, help, fix) = seen(&nova, e);
+    let want = expected("r1");
+    assert_eq!((line, token, message), (want.0, want.1, want.2));
+    assert_eq!(
+        help,
+        "A mod you don't depend on is unknown here. Use a trait from a mod both depend on, or add `beltworks` under `[deps]` in mod.toml."
+    );
+    assert_ne!(help, want.3);
+    assert_eq!(fix, "");
+    assert_eq!(want.4, "Use Freezable");
+    assert_eq!(errors(&b).len(), 1, "one mistake, one error");
+    // What the example's fix says, done by hand, builds.
+    let fixed = text.replace("beltworks.Conveyor", "Freezable");
+    let mut nova = frostcraft(&backend, &fixed);
+    clean(&nova.build("frostcraft", &Default::default()));
+}
+
+/// A press without `predicted` is plain server code: it may do what any handler
+/// does, wait included, and a `held:` it cannot be given is said so.
+#[test]
+fn a_server_press_is_an_ordinary_handler() {
+    let Some(backend) = backend() else { return };
+    let src = "component Bell {
+    var rings = 0
+    on press(@frostcraft:nova) {
+        rings += 1
+        wait 1s
+        rings += 1
+    }
+    on release(@frostcraft:nova) {
+        rings = 0
+    }
+}
+";
+    let mut db = a_mod(&backend, &[("scripts/bell.pta", src)], &[]);
+    clean(&db.build("frostcraft", &Default::default()));
+    let held = src.replace(
+        "on release(@frostcraft:nova)",
+        "on release(@frostcraft:nova, held: time)",
+    );
+    let mut db = a_mod(&backend, &[("scripts/bell.pta", &held)], &[]);
+    let b = db.build("frostcraft", &Default::default());
+    assert_eq!(
+        only(&db, &b),
+        (
+            "P0506",
+            8,
+            "held".to_string(),
+            "`held` isn't given to a server `on release` in this compiler yet.".to_string()
+        )
+    );
+}

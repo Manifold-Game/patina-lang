@@ -585,3 +585,543 @@ pub trait Probe {
         Bytes::default().text("ioio").done()
     );
 }
+
+// ---- the calling side ---------------------------------------------------------------
+
+const FOLDER: &str = "examples/scripts/09-freeze-spell";
+
+/// The example's frost nova as its own mod, `frostcraft`: the script as written,
+/// the Cooldown stand-in, and the base library's surface.
+fn nova(backend: &Arc<Backend>) -> Linked {
+    let base = base(backend, &read(&format!("{FOLDER}/base__freezable.pta")));
+    let mut db = a_mod(
+        backend,
+        &[
+            ("frost_nova.pta", &read(&format!("{FOLDER}/frost_nova.pta"))),
+            (
+                "cooldown.pta",
+                &read("tests/mods/patina-frost/scripts/cooldown.pta"),
+            ),
+        ],
+        &[base],
+    );
+    link(&mut db, "frostcraft")
+}
+
+const CASTER: (u64, u64) = (7, 700);
+const NOVA_EVENT: &str = "frostcraft:frost_nova.press.frostcraft.nova";
+
+/// The frost nova builds, as written. It declares its press as a relay (a
+/// predicted reaction that only raises an event) and the handler that hears it;
+/// every system may call `Freezable.freeze` on whatever offers it.
+#[test]
+fn the_nova_builds_and_declares_its_press_and_its_calls() {
+    let Some(backend) = backend() else { return };
+    let linked = nova(&backend);
+    let decls = declared(&backend, &linked);
+    let script = at(&decls, "script");
+    // The relay: a reaction to the press, on the component's settings part.
+    let relays = items(at(script, "predicted_handlers"));
+    assert_eq!(relays.len(), 1);
+    assert_eq!(
+        uint(at(&relays[0], "function")),
+        type_id("frostcraft::FrostNova.press@frostcraft:nova#relay")
+    );
+    assert_eq!(
+        at(&relays[0], "trigger"),
+        &Value::variant("Press", Value::str("frostcraft:nova"))
+    );
+    assert_eq!(
+        at(&relays[0], "target"),
+        &Value::variant("Component", Value::str("frost_nova--settings"))
+    );
+    assert!(items(at(&relays[0], "writes")).is_empty());
+    assert_eq!(
+        text(at(&relays[0], "name")),
+        "FrostNova.on press(@frostcraft:nova)"
+    );
+    // The handler: the entity system hears the relay's event.
+    let scopes = items(at(script, "handler_scopes"));
+    let heard: Vec<&str> = scopes
+        .iter()
+        .flat_map(|s| items(at(s, "script_events")))
+        .map(text)
+        .collect();
+    assert_eq!(heard, [NOVA_EVENT]);
+    // What its systems may call: the trait's function, by the id every mod gives it.
+    let calls = at(&decls, "calls");
+    let systems = items(at(calls, "systems"));
+    assert!(!systems.is_empty());
+    for s in systems {
+        assert_eq!(
+            items(at(s, "calls")),
+            [Value::variant(
+                "Method",
+                Value::Uint(method("base", "freeze"))
+            )],
+            "{}",
+            text(at(s, "system"))
+        );
+    }
+    // It offers nothing itself.
+    assert!(items(at(calls, "offers")).is_empty());
+    // One function for the trait's function, whoever offers.
+    let thunks: Vec<&str> = linked
+        .pir
+        .functions
+        .iter()
+        .map(|f| f.name.as_str())
+        .filter(|n| n.starts_with("patina.trait."))
+        .collect();
+    assert_eq!(
+        thunks,
+        ["patina.trait.host_call", "patina.trait.Freezable.freeze"]
+    );
+}
+
+/// The relay on each machine: on the server it raises the handler's event on the
+/// presser's body, by its lasting id; on the presser's machine it does nothing.
+#[test]
+fn a_server_press_is_relayed_as_an_event() {
+    let Some(backend) = backend() else { return };
+    let linked = nova(&backend);
+    let host = |server: bool| {
+        let mut h = Scripted::new();
+        h.server = server;
+        h.on("manifold:entity/entity#ref-of", |cx, args| {
+            let rp = args[1].i32() as u32;
+            cx.u8(rp, 0);
+            cx.u8(rp + 8, 1);
+            cx.u64(rp + 16, args[0].i64() as u64);
+            cx.u64(rp + 24, CASTER.1);
+            Ok(vec![])
+        });
+        h.on("manifold:entity/messages#raise", ok);
+        h
+    };
+    let relay = "FrostNova.press@frostcraft:nova#relay";
+    let mut run = Run::new(&linked, host(true));
+    run.predicted(relay, CASTER.0, Trigger::Press).unwrap();
+    let raised = run.host().asked("manifold:entity/messages#raise");
+    assert_eq!(raised.len(), 1);
+    assert_eq!(
+        raised[0].args[0],
+        Val::I64(CASTER.1 as i64),
+        "the lasting id"
+    );
+    assert_eq!(raised[0].depth, 1, "inside a server block");
+
+    let mut run = Run::new(&linked, host(false));
+    run.predicted(relay, CASTER.0, Trigger::Press).unwrap();
+    assert!(
+        run.host()
+            .asked("manifold:entity/messages#raise")
+            .is_empty()
+    );
+    assert!(run.host().asked("manifold:entity/entity#ref-of").is_empty());
+}
+
+/// The engine's packed rows for `rows`: each (handle, lasting id, place).
+fn rows(rows: &[(u64, u64, [f64; 3])]) -> Vec<u8> {
+    let mut out = Vec::new();
+    out.extend_from_slice(&(rows.len() as u32).to_le_bytes());
+    // One space, which every pose is in.
+    out.extend_from_slice(&1u32.to_le_bytes());
+    out.extend_from_slice(&[0u8; 16]);
+    for (handle, id, at) in rows {
+        out.extend_from_slice(&handle.to_le_bytes());
+        out.extend_from_slice(&id.to_le_bytes());
+        // present: pose.
+        out.extend_from_slice(&1u32.to_le_bytes());
+        out.extend_from_slice(&0u32.to_le_bytes());
+        out.extend_from_slice(&0u64.to_le_bytes());
+        for c in at {
+            out.extend_from_slice(&c.to_le_bytes());
+        }
+        out.extend_from_slice(&0f32.to_le_bytes());
+        out.extend_from_slice(&0f32.to_le_bytes());
+    }
+    out
+}
+
+/// A call the nova made through the host: (entity, component, function, bytes).
+type Called = (u64, u64, u64, Vec<u8>);
+/// What a world holds: for each component type that offers, its entities, each
+/// with its handle, its lasting id and where it is.
+type Offering = Vec<(u64, Vec<(u64, u64, [f64; 3])>)>;
+
+/// A host for the nova's handler: the caster stands at the origin, the recharge is
+/// ready, and the world holds what `offering` says: for each component type that
+/// offers, its entities with where they are.
+fn nova_host(offering: Offering, called: std::rc::Rc<std::cell::RefCell<Vec<Called>>>) -> Scripted {
+    let mut h = Scripted::new();
+    h.server = true;
+    for local in ["frost_nova", "cooldown"] {
+        h.parts
+            .insert((CASTER.0, type_id(&format!("frostcraft:{local}"))), vec![]);
+    }
+    // radius 6 m, duration 5 s; the recharge's length.
+    h.parts.insert(
+        (CASTER.0, type_id("frostcraft:frost_nova--settings")),
+        Bytes::default().float(6.0).float(5.0).done(),
+    );
+    h.parts.insert(
+        (CASTER.0, type_id("frostcraft:cooldown--settings")),
+        Bytes::default().float(1.0).done(),
+    );
+    h.on("manifold:entity/predicted#cooldown-ready-of", |_, _| {
+        Ok(vec![Val::I32(1)])
+    });
+    h.on("manifold:entity/predicted#start-cooldown-of", ok);
+    h.on("manifold:audio/sound-events#emit", ok);
+    h.on("manifold:world/world-time#tick-rate", |_, _| {
+        Ok(vec![Val::I32(40)])
+    });
+    // The caster's own row, for `entity.position`.
+    h.on("manifold:entity/entity#read-entities", |cx, args| {
+        let rp = args[3].i32() as u32;
+        cx.list_at(rp, 0, 4, &rows(&[(CASTER.0, CASTER.1, [0.0, 64.0, 0.0])]));
+        Ok(vec![])
+    });
+    let types: Vec<u64> = offering.iter().map(|(t, _)| *t).collect();
+    h.on("manifold:interop/calls#offers", move |cx, args| {
+        assert_eq!(args[0].i64() as u64, {
+            // The trait's `#is`: its mod, its name and its whole shape.
+            type_id(
+                "base::Freezable::#is(fn freeze(time)->nothing;fn is_frozen()->bool;event thawed;)",
+            )
+        });
+        let rp = args[1].i32() as u32;
+        let bytes: Vec<u8> = types.iter().flat_map(|t| t.to_le_bytes()).collect();
+        let at = cx.alloc(&bytes);
+        cx.u32(rp, at);
+        cx.u32(rp + 4, types.len() as u32);
+        Ok(vec![])
+    });
+    h.on("manifold:entity/entity#query-in", move |cx, args| {
+        // The arguments are in memory: the filter's `with` names one component.
+        let (at, rp) = (args[0].i32() as u32, args[1].i32() as u32);
+        let word = |cx: &patina_interp::scripted::Cx<'_>, a: u32| {
+            u32::from_le_bytes(cx.mem.read(a, 4).unwrap().try_into().unwrap())
+        };
+        // Find the `with` list: the only (pointer, 1) pair whose target is one of
+        // the offering types.
+        let mut component = None;
+        for off in (0..160).step_by(4) {
+            let (p, n) = (word(cx, at + off), word(cx, at + off + 4));
+            if n == 1
+                && let Ok(b) = cx.mem.read(p, 8)
+            {
+                let id = u64::from_le_bytes(b.try_into().unwrap());
+                if offering.iter().any(|(t, _)| *t == id) {
+                    component = Some(id);
+                    break;
+                }
+            }
+        }
+        let component = component.expect("a component to look for");
+        let found = &offering.iter().find(|(t, _)| *t == component).unwrap().1;
+        cx.list_at(rp, 0, 4, &rows(found));
+        Ok(vec![])
+    });
+    h.on("manifold:interop/calls#call", move |cx, args| {
+        // target: offer(entity, component); the function; the arguments.
+        assert_eq!(args[0], Val::I32(2), "an offer target");
+        called.borrow_mut().push((
+            args[1].i64() as u64,
+            args[2].i64() as u64,
+            args[3].i64() as u64,
+            cx.bytes(args[4], args[5]),
+        ));
+        let rp = args[6].i32() as u32;
+        cx.list_at(rp, 0, 4, &[]);
+        Ok(vec![])
+    });
+    h
+}
+
+/// The nova's handler, heard a tick after the press: the recharge, the cue at the
+/// caster, then every thing in range that offers `Freezable`, whichever mod's,
+/// nearest first across what offers, each asked to freeze for the duration.
+#[test]
+fn the_nova_freezes_what_any_mod_offers_nearest_first() {
+    let Some(backend) = backend() else { return };
+    let linked = nova(&backend);
+    let (belt, lamp) = (type_id("beltworks:conveyor"), type_id("lights:lamp"));
+    let called: std::rc::Rc<std::cell::RefCell<Vec<Called>>> = Default::default();
+    let h = nova_host(
+        vec![
+            // Each type's rows come nearest first, as the engine gives them.
+            (
+                belt,
+                vec![(31, 3100, [2.0, 64.0, 0.0]), (32, 3200, [0.0, 64.0, 5.0])],
+            ),
+            (
+                lamp,
+                vec![(41, 4100, [1.0, 64.0, 0.0]), (42, 4200, [3.0, 64.0, 0.0])],
+            ),
+        ],
+        std::rc::Rc::clone(&called),
+    );
+    let mut run = Run::new(&linked, h);
+    run.dispatch("FrostNova", &format!("on.{NOVA_EVENT}"), CASTER, (0, 0))
+        .unwrap();
+    let freeze = method("base", "freeze");
+    let five = Bytes::default().float(5.0).done();
+    assert_eq!(
+        *called.borrow(),
+        [
+            (41, lamp, freeze, five.clone()),
+            (31, belt, freeze, five.clone()),
+            (42, lamp, freeze, five.clone()),
+            (32, belt, freeze, five),
+        ],
+        "nearest first, whoever offers"
+    );
+    // One question of who offers, one search for each type that does.
+    assert_eq!(run.host().asked("manifold:interop/calls#offers").len(), 1);
+    assert_eq!(run.host().asked("manifold:entity/entity#query-in").len(), 2);
+    assert_eq!(
+        run.host()
+            .asked("manifold:entity/predicted#start-cooldown-of")
+            .len(),
+        1
+    );
+    assert_eq!(
+        run.host().asked("manifold:audio/sound-events#emit").len(),
+        1
+    );
+}
+
+/// With nothing that offers, the nova finds nothing and nothing fails; what the
+/// host refuses of a call fails the run at the call, with its reason.
+#[test]
+fn nothing_offered_is_nothing_found_and_a_refused_call_fails_the_run() {
+    let Some(backend) = backend() else { return };
+    let linked = nova(&backend);
+    let called: std::rc::Rc<std::cell::RefCell<Vec<Called>>> = Default::default();
+    let mut run = Run::new(&linked, nova_host(vec![], std::rc::Rc::clone(&called)));
+    run.dispatch("FrostNova", &format!("on.{NOVA_EVENT}"), CASTER, (0, 0))
+        .unwrap();
+    assert!(called.borrow().is_empty());
+    assert!(
+        run.host()
+            .asked("manifold:entity/entity#query-in")
+            .is_empty()
+    );
+
+    let belt = type_id("beltworks:conveyor");
+    let mut h = nova_host(
+        vec![(belt, vec![(31, 3100, [2.0, 64.0, 0.0])])],
+        std::rc::Rc::clone(&called),
+    );
+    // call-error::unavailable(text).
+    h.on("manifold:interop/calls#call", |cx, args| {
+        let rp = args[6].i32() as u32;
+        cx.u8(rp, 1);
+        cx.list_at(rp + 4, 2, 4, b"`beltworks::Conveyor.freeze` is disabled");
+        Ok(vec![])
+    });
+    let mut run = Run::new(&linked, h);
+    assert!(
+        run.dispatch("FrostNova", &format!("on.{NOVA_EVENT}"), CASTER, (0, 0))
+            .is_err()
+    );
+    assert_eq!(
+        run.host().failing,
+        ["a call through a trait: it can't be called: `beltworks::Conveyor.freeze` is disabled"]
+    );
+}
+
+/// A thing of the mod's own goes straight to its component's function; only
+/// another mod's goes through the host. A trait that is not `pub` never asks the
+/// host anything: its offerers are the mod's own, known when it is built.
+#[test]
+fn the_mods_own_things_are_called_directly() {
+    let Some(backend) = backend() else { return };
+    let own = "component Puddle: Freezable {
+    sync var iced = false
+    pub fn freeze(duration: time) { iced = true }
+}
+component Caster {
+    sync var found = 0
+    on use(by: Entity) {
+        let all = world.all(Freezable)
+        found = all.count
+        for thing in all {
+            thing.freeze(2s)
+        }
+    }
+}
+";
+    // `pub`, a dependency's: the host says who offers, the mod's own among them.
+    let base = base(&backend, FREEZABLE);
+    let linked = link(
+        &mut a_mod(&backend, &[("p.pta", own)], &[base]),
+        "frostcraft",
+    );
+    let (puddle, belt) = (type_id("frostcraft:puddle"), type_id("beltworks:conveyor"));
+    let called: std::rc::Rc<std::cell::RefCell<Vec<Called>>> = Default::default();
+    let host = |called: &std::rc::Rc<std::cell::RefCell<Vec<Called>>>, types: Vec<u64>| {
+        let mut h = Scripted::new();
+        h.server = true;
+        for local in ["caster", "caster--public"] {
+            h.parts.insert(
+                (CASTER.0, type_id(&format!("frostcraft:{local}"))),
+                Bytes::default().int(0).done(),
+            );
+        }
+        h.parts
+            .insert((CASTER.0, type_id("frostcraft:caster")), vec![]);
+        // The puddle is entity 51.
+        h.parts.insert((51, puddle), vec![]);
+        h.parts.insert(
+            (51, type_id("frostcraft:puddle--public")),
+            Bytes::default().byte(0).done(),
+        );
+        h.on("manifold:interop/calls#offers", move |cx, args| {
+            let rp = args[1].i32() as u32;
+            let bytes: Vec<u8> = types.iter().flat_map(|t| t.to_le_bytes()).collect();
+            let at = cx.alloc(&bytes);
+            cx.u32(rp, at);
+            cx.u32(rp + 4, types.len() as u32);
+            Ok(vec![])
+        });
+        // Every entity carrying a component: its handles, then their rows.
+        h.on("manifold:entity/entity#all", |cx, args| {
+            let wanted = u64::from_le_bytes(
+                cx.mem
+                    .read(args[3].i32() as u32, 8)
+                    .unwrap()
+                    .try_into()
+                    .unwrap(),
+            );
+            let handle: u64 = if wanted == type_id("frostcraft:puddle") {
+                51
+            } else {
+                31
+            };
+            cx.list_at(args[6].i32() as u32, 0, 4, &handle.to_le_bytes());
+            Ok(vec![])
+        });
+        h.on("manifold:entity/entity#read-entities", |cx, args| {
+            let handle = u64::from_le_bytes(
+                cx.mem
+                    .read(args[0].i32() as u32, 8)
+                    .unwrap()
+                    .try_into()
+                    .unwrap(),
+            );
+            // No pose asked for: a row is its header.
+            let mut out = Vec::new();
+            out.extend_from_slice(&1u32.to_le_bytes());
+            out.extend_from_slice(&0u32.to_le_bytes());
+            out.extend_from_slice(&handle.to_le_bytes());
+            out.extend_from_slice(&(handle * 100).to_le_bytes());
+            out.extend_from_slice(&0u64.to_le_bytes());
+            cx.list_at(args[3].i32() as u32, 0, 4, &out);
+            Ok(vec![])
+        });
+        let into = std::rc::Rc::clone(called);
+        h.on("manifold:interop/calls#call", move |cx, args| {
+            into.borrow_mut().push((
+                args[1].i64() as u64,
+                args[2].i64() as u64,
+                args[3].i64() as u64,
+                cx.bytes(args[4], args[5]),
+            ));
+            cx.list_at(args[6].i32() as u32, 0, 4, &[]);
+            Ok(vec![])
+        });
+        h
+    };
+    // The types go in the order of their ids, each type's entities by theirs.
+    let mut types = vec![puddle, belt];
+    types.sort_unstable();
+    let mut run = Run::new(&linked, host(&called, types));
+    run.dispatch("Caster", "use", CASTER, (5, 50)).unwrap();
+    assert_eq!(
+        *called.borrow(),
+        [(
+            31,
+            belt,
+            method("base", "freeze"),
+            Bytes::default().float(2.0).done()
+        )],
+        "only the other mod's thing goes through the host"
+    );
+    assert_eq!(
+        run.host()
+            .written(51, type_id("frostcraft:puddle--public"))
+            .last()
+            .unwrap()
+            .bytes,
+        Bytes::default().byte(1).done(),
+        "the puddle's own function ran on its frames"
+    );
+    assert_eq!(
+        run.host()
+            .written(CASTER.0, type_id("frostcraft:caster--public"))
+            .last()
+            .unwrap()
+            .bytes,
+        Bytes::default().int(2).done(),
+        "two things found"
+    );
+
+    // The same with a trait only this mod can name: no question to the host, no
+    // call through it, and the puddle is found and frozen all the same.
+    let private = format!("{}{own}", FREEZABLE.replace("pub trait", "trait"));
+    let linked = link(
+        &mut a_mod(&backend, &[("p.pta", &private)], &[]),
+        "frostcraft",
+    );
+    assert!(
+        linked
+            .pir
+            .imports
+            .iter()
+            .all(|i| !i.module.contains("interop/calls")),
+        "nothing asked of the host about a trait only this mod can name"
+    );
+    called.borrow_mut().clear();
+    let mut run = Run::new(&linked, host(&called, vec![]));
+    run.dispatch("Caster", "use", CASTER, (5, 50)).unwrap();
+    assert!(called.borrow().is_empty());
+    assert!(run.host().asked("manifold:interop/calls#offers").is_empty());
+    assert_eq!(
+        run.host()
+            .written(51, type_id("frostcraft:puddle--public"))
+            .last()
+            .unwrap()
+            .bytes,
+        Bytes::default().byte(1).done()
+    );
+}
+
+/// `match.pta` of the frost staff builds: a match on what an entity is asks the
+/// host's players whether it is one's body.
+#[test]
+fn a_match_on_an_entity_builds_and_asks_who_the_players_are() {
+    let Some(backend) = backend() else { return };
+    let mut db = a_mod(
+        &backend,
+        &[
+            (
+                "match.pta",
+                &read("examples/scripts/12-frost-staff/match.pta"),
+            ),
+            (
+                "cooldown.pta",
+                &read("tests/mods/patina-frost/scripts/cooldown.pta"),
+            ),
+            (
+                "effects.pta",
+                &read("tests/mods/patina-frost/scripts/effects.pta"),
+            ),
+        ],
+        &[],
+    );
+    let linked = link(&mut db, "game");
+    assert!(linked.pir.function("patina.host.find_player").is_some());
+}

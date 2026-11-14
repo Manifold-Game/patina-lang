@@ -9,6 +9,7 @@
 
 pub mod assets;
 pub mod bindings;
+pub mod calling;
 pub mod codec;
 pub mod decls;
 pub mod frames;
@@ -128,7 +129,10 @@ fn reach(components: &[ComponentSig], c: usize) -> Vec<usize> {
 /// Every instruction of a body, the nested ones too, without recursion: generated
 /// code nests about 770 deep at the parser's limit, and a walk should not cost
 /// stack by how deep code nests.
-fn each_inst<'a>(body: &'a [patina_ir::Inst], visit: &mut dyn FnMut(&'a patina_ir::Inst)) {
+pub(crate) fn each_inst<'a>(
+    body: &'a [patina_ir::Inst],
+    visit: &mut dyn FnMut(&'a patina_ir::Inst),
+) {
     let mut stack = vec![body.iter()];
     while let Some(top) = stack.last_mut() {
         let Some(i) = top.next() else {
@@ -178,7 +182,32 @@ fn remote_calls(body: &[patina_ir::Inst], found: &mut dyn FnMut(&str)) {
     });
 }
 
+/// The event a server press's relay raises and its handler hears, as the
+/// component's own: `frost_nova.press.frostcraft.nova` (an event's name holds no
+/// `:`, which separates the mod from it).
+fn relay_event(c: &ComponentSig, h: &patina_sema::items::HandlerSig) -> String {
+    format!(
+        "{}.{}.{}",
+        decls::snake(&c.name),
+        h.event,
+        h.action
+            .as_deref()
+            .unwrap_or_default()
+            .replace([':', '/'], ".")
+    )
+}
+
 impl Backend {
+    /// Whether `h` is a press or a release that is plain server code: one with
+    /// no `predicted`.
+    fn server_press(&self, h: &patina_sema::items::HandlerSig) -> bool {
+        h.predicted.is_none()
+            && h.action.is_some()
+            && h.script.is_none()
+            && (Some(h.event_id) == self.resolved.press_event
+                || Some(h.event_id) == self.resolved.release_event)
+    }
+
     /// The glue that turns an asset setting of type `ty` back into its key, when
     /// the host keeps that asset type in a registry.
     fn asset_glue(&self, ty: Ty) -> Option<String> {
@@ -337,6 +366,11 @@ impl Backend {
                     None if self.resolved.touch_event.map(|t| t.0) == Some(h.event_id) => {
                         DispatchEvent::Touch
                     }
+                    // A press without `predicted` is server code: its handler
+                    // hears the event its relay raises (below).
+                    None if self.server_press(h) => {
+                        DispatchEvent::Script(format!("{}:{}", input.mod_id, relay_event(c, h)))
+                    }
                     None => continue,
                 };
                 let Some(label) = labels.get(&(ci, BodyRef::Handler(hi))) else {
@@ -379,6 +413,49 @@ impl Backend {
                     }
                 }
             });
+        }
+        // Calls through a trait [X3]: one function for each function of a trait the
+        // bodies call. A thing whose component is one of the mod's own goes
+        // straight to that component's function (an entry of the kind above);
+        // any other goes to the host, when the trait is one other mods can offer.
+        struct Thunk {
+            t: u16,
+            method: usize,
+            own: Vec<(u64, String)>,
+            id: Option<u64>,
+        }
+        let part_id =
+            |c: &ComponentSig| type_id(&format!("{}:{}", input.mod_id, decls::snake(&c.name)));
+        let mut thunks: Vec<Thunk> = Vec::new();
+        for name in calling::called_with_prefix(&m, "patina.trait.") {
+            let found = name.split_once('.').and_then(|(tname, fname)| {
+                let t = input.prelude.traits.iter().position(|x| x.name == tname)?;
+                let method = input.prelude.traits[t]
+                    .fns
+                    .iter()
+                    .position(|f| f.name == fname)?;
+                Some((t as u16, method, tname, fname))
+            });
+            let Some((t, method, tname, fname)) = found else {
+                return Err(format!(
+                    "a body calls `{name}`, which is no trait's function"
+                ));
+            };
+            let mut own = Vec::new();
+            for (ci, c) in input.components.iter().enumerate() {
+                if !c.is_component() || !c.offers.iter().any(|(o, _)| *o == t) {
+                    continue;
+                }
+                if let Some((fi, f)) = c.func(fname) {
+                    if !remote.contains(&(ci, fi)) {
+                        remote.push((ci, fi));
+                    }
+                    own.push((part_id(c), patina_ir::remote_entry(&f.qualified)));
+                }
+            }
+            let id = offers::crosses(input.prelude, t)
+                .then(|| offers::method_id(offers::owner(input.prelude, t), tname, fname));
+            thunks.push(Thunk { t, method, own, id });
         }
         // What a codec says of a value it has no rule for. (Glue's texts come after
         // the scripts' own in the module's data.)
@@ -481,6 +558,57 @@ impl Backend {
             for f in glue.log_refusals(&mut m)? {
                 glue::add_once(&mut m, f);
             }
+        }
+        // The trait functions called on things other mods may offer, by id: what
+        // every system of the mod declares it may call.
+        let mut method_calls: Vec<u64> = thunks.iter().filter_map(|t| t.id).collect();
+        method_calls.sort_unstable();
+        method_calls.dedup();
+        if !method_calls.is_empty() {
+            let f = glue.trait_host_call_fn(&mut m)?;
+            m.functions.push(f);
+        }
+        for th in &thunks {
+            let f = glue.trait_thunk(&mut m, input.prelude, th.t, th.method, &th.own, th.id);
+            m.functions.push(f);
+        }
+        // Queries [T1]: by a trait (the host says which component types offer it;
+        // for a trait only this mod can name, they are its own) or by a component.
+        let trait_queries = calling::called_with_prefix(&m, "patina.query.trait.");
+        let component_queries = calling::called_with_prefix(&m, "patina.query.component.");
+        if !trait_queries.is_empty() || !component_queries.is_empty() {
+            let near = glue.query_near_fn(&mut m)?;
+            m.functions.push(near);
+            let every = glue.query_every_fn(&mut m)?;
+            m.functions.push(every);
+            m.functions.push(Glue::query_run_fn());
+        }
+        for name in &trait_queries {
+            let Some(t) = input.prelude.traits.iter().position(|x| x.name == *name) else {
+                return Err(format!("a body asks for `{name}`, which is no trait"));
+            };
+            let f = if offers::crosses(input.prelude, t as u16) {
+                glue.query_trait_fn(&mut m, name, offers::is_id(input.prelude, t as u16))?
+            } else {
+                let own: Vec<u64> = input
+                    .components
+                    .iter()
+                    .filter(|c| c.is_component() && c.offers.iter().any(|(o, _)| *o as usize == t))
+                    .map(part_id)
+                    .collect();
+                Glue::query_own_trait_fn(name, &own)
+            };
+            m.functions.push(f);
+        }
+        for name in &component_queries {
+            let Some(c) = input
+                .components
+                .iter()
+                .find(|c| c.is_component() && c.name == *name)
+            else {
+                return Err(format!("a body asks for `{name}`, which is no component"));
+            };
+            m.functions.push(Glue::query_component_fn(name, part_id(c)));
         }
 
         let mut systems = Vec::new();
@@ -678,6 +806,15 @@ impl Backend {
                 scope: Some(scope),
             });
         }
+        // A match on what an entity is asks whether it is a player's body.
+        if m.function(patina_ir::PLAYER_OF).is_none()
+            && m.functions
+                .iter()
+                .any(|f| calls(&f.body, patina_ir::PLAYER_OF))
+        {
+            let fp = glue.find_player_fn(&mut m)?;
+            m.functions.push(fp);
+        }
         // Upgrades: one function per component with `upgrade(old)`, which the
         // engine calls through `plugin-calls` [O5].
         let ups: Vec<upgrade::Upgrade<'_>> = input
@@ -716,7 +853,71 @@ impl Backend {
         // Predicted handlers [P2]: each a function the engine calls through
         // `plugin-calls`, on the presser's machine and on the server, for the same
         // input tick.
+        // A server press [P2]: the engine delivers a press to a mod only as a
+        // predicted reaction, so each `on press` without `predicted` gets a relay,
+        // a reaction whose whole code is `server { raise the event its handler
+        // hears }`. The handler then runs as any event's does, a tick later, in
+        // the handler system; on the presser's machine the relay does nothing.
+        let mut relays: Vec<(usize, usize, patina_sema::items::HandlerSig)> = Vec::new();
+        for (ci, c) in input.components.iter().enumerate() {
+            for (hi, h) in c.handlers.iter().enumerate() {
+                if !self.server_press(h) || !labels.contains_key(&(ci, BodyRef::Handler(hi))) {
+                    continue;
+                }
+                let mut sig = h.clone();
+                sig.qualified = format!("{}#relay", h.qualified);
+                sig.predicted = Some(h.event_range);
+                sig.params.clear();
+                let event = relay_event(c, h);
+                let data = m.data(event.as_bytes().to_vec());
+                let mut b = patina_ir::build::FnBuilder::new(
+                    sig.qualified.clone(),
+                    vec![
+                        patina_ir::ValTy::I32,
+                        patina_ir::ValTy::I64,
+                        patina_ir::ValTy::I64,
+                    ],
+                    vec![],
+                );
+                let id = b.param(2);
+                let on = b.call_fn(
+                    patina_ir::lower::SERVER_BEGIN,
+                    vec![],
+                    &[patina_ir::ValTy::I32],
+                )[0];
+                b.if_(patina_ir::Operand::Local(on), |b| {
+                    b.call_fn(
+                        glue_ext::EMIT,
+                        vec![
+                            patina_ir::Operand::Local(id),
+                            patina_ir::Operand::Data(data),
+                            patina_ir::Operand::I32(event.len() as i32),
+                            patina_ir::Operand::I32(0),
+                        ],
+                        &[],
+                    );
+                    b.call_fn(patina_ir::lower::SERVER_END, vec![], &[]);
+                });
+                b.ret(vec![]);
+                m.functions.push(b.finish());
+                relays.push((ci, hi, sig));
+            }
+        }
+        if !relays.is_empty() && m.function(glue_ext::EMIT).is_none() {
+            let f = glue.emit(&mut m)?;
+            m.functions.push(f);
+        }
         let mut preds: Vec<predicted::Handler<'_>> = Vec::new();
+        for (ci, hi, sig) in &relays {
+            preds.push(predicted::Handler {
+                component: *ci,
+                index: *hi,
+                comp: &input.components[*ci],
+                sig,
+                // It reads and changes nothing of the body's.
+                reach: Vec::new(),
+            });
+        }
         for (ci, c) in input.components.iter().enumerate() {
             for (hi, h) in c.handlers.iter().enumerate() {
                 let input_event = Some(h.event_id) == self.resolved.press_event
@@ -785,10 +986,15 @@ impl Backend {
                 }
             }
             // The part that says the handler applies is the component's own.
+            // A relay's component may have nothing the player's machine has: its
+            // base part then says the handler applies, on the server, where it
+            // does all it does.
+            let relay = p.sig.qualified.ends_with("#relay");
             let target = synced(p.comp)
                 .first()
                 .cloned()
                 .or_else(|| ps.iter().find(|x| x.settings).map(|x| x.local_id.clone()))
+                .or_else(|| relay.then(|| decls::snake(&p.comp.name)))
                 .ok_or_else(|| {
                     format!(
                         "`{}` has a predicted handler but nothing the player's machine has: give it a `sync` var or a setting",
@@ -985,6 +1191,7 @@ impl Backend {
                 upgrades: &upgrade_decls,
                 functions: &functions,
                 offers: &offer_decls,
+                method_calls: &method_calls,
                 predicted: &pred_decls,
                 replicated_settings: &replicated,
                 motion_kinds: &motion_kinds,

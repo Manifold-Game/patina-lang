@@ -109,6 +109,23 @@ impl Glue<'_> {
         what: &str,
         dropped: &[&str],
     ) -> Result<(), String> {
+        self.refuse_saying(b, m, ret, rp, what, dropped, &[])
+    }
+
+    /// [`Self::refuse_unless`], with this call's own words for some of the error's
+    /// cases (`words`: the case, and how it is said): what `missing` means of a
+    /// call through a trait is not what it means of a task.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn refuse_saying(
+        &self,
+        b: &mut FnBuilder,
+        m: &mut Module,
+        ret: &Type,
+        rp: Local,
+        what: &str,
+        dropped: &[&str],
+        words: &[(&str, &str)],
+    ) -> Result<(), String> {
         let (po, _, err) = self.types.result_payload(ret)?;
         let cases = match &err {
             Some(e) => self.types.cases(e).unwrap_or_default(),
@@ -125,7 +142,9 @@ impl Glue<'_> {
             // Set when the answer is one the engine gives by design.
             let let_go = b.set(ValTy::I32, Expr::Op(i32c(0)));
             for (i, (name, carries)) in cases.iter().enumerate() {
+                let own = words.iter().find(|(case, _)| case == name);
                 let how = match name.as_str() {
+                    _ if own.is_some() => own.map(|(_, how)| how.to_string()).unwrap_or_default(),
                     "not-permitted" => {
                         "the mod has no permission for it (`[permissions] uses` in mod.toml)"
                             .to_string()
