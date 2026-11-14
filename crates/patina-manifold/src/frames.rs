@@ -231,7 +231,7 @@ impl Glue<'_> {
         // part, since each answer is taken out before anything else is asked. (A
         // place from the call's heap cost each read an allocation.)
         let size = self.types.size(&opt).max(4) as usize;
-        let mut area = b"patina: a read part's answer goes here".to_vec();
+        let mut area = b"\0a part's answer".to_vec();
         area.resize(area.len().max(size), 0);
         let r = Operand::Data(m.data(area));
         let args = vec![

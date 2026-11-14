@@ -932,7 +932,12 @@ impl Backend {
                 sig.predicted = Some(h.event_range);
                 sig.params.clear();
                 let event = relay_event(c, h);
-                let data = m.data(event.as_bytes().to_vec());
+                // The event's name is the end of the name its handler listens
+                // for (`<mod>:<event>`), which the module holds already: one
+                // text for both.
+                let listened = format!("{}:{event}", input.mod_id);
+                let data = m.data(listened.as_bytes().to_vec());
+                let skip = (listened.len() - event.len()) as i32;
                 let mut b = patina_ir::build::FnBuilder::new(
                     sig.qualified.clone(),
                     vec![
@@ -949,11 +954,16 @@ impl Backend {
                     &[patina_ir::ValTy::I32],
                 )[0];
                 b.if_(patina_ir::Operand::Local(on), |b| {
+                    let name = b.bin32(
+                        patina_ir::BinOp::Add,
+                        patina_ir::Operand::Data(data),
+                        patina_ir::Operand::I32(skip),
+                    );
                     b.call_fn(
                         glue_ext::EMIT,
                         vec![
                             patina_ir::Operand::Local(id),
-                            patina_ir::Operand::Data(data),
+                            patina_ir::Operand::Local(name),
                             patina_ir::Operand::I32(event.len() as i32),
                             patina_ir::Operand::I32(0),
                         ],
@@ -1267,6 +1277,10 @@ impl Backend {
             glue.calls_export(&mut m, &ups, &pred_entries, &motion_entries, &offer_entries)?;
         }
         // A failure said in pieces joins them here.
+        if calling::calls(&m, glue_ext::FAIL_REFUSED) {
+            let f = glue_ext::fail_refused_fn(&mut m);
+            glue::add_once(&mut m, f);
+        }
         if calling::calls(&m, glue_ext::FAIL_JOINED) {
             glue::add_once(&mut m, glue_ext::fail_joined_fn());
         }
