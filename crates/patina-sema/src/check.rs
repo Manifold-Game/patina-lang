@@ -996,6 +996,11 @@ impl Cx<'_> {
                     .help("an amount can't vanish: merge it, put it somewhere or burn it")
             }));
         }
+        // A call that gives nothing, on what this body has just spawned: held until
+        // the entity exists, when it is still to come [T1].
+        if let Some(held) = self.held_call(&e) {
+            return Some(held);
+        }
         if !matches!(
             e.kind,
             ExprKind::HostCall { .. }
@@ -3789,6 +3794,105 @@ impl Cx<'_> {
             }
             _ => Vec::new(),
         }
+    }
+
+    /// For a call made as a statement on a local that holds what `world.spawn` gave:
+    /// `if foe.pending { start <the held function>(foe, …) } else { the call }`. The
+    /// held function is one [`crate::items::held_calls`] made for this component and
+    /// this callee; with none, the call is made as it stands, and fails if the
+    /// entity is still to come.
+    fn held_call(&self, e: &Expr) -> Option<Stmt> {
+        use crate::items::Held;
+        // The entity the call is on, what of it, and the call's own values.
+        let (on, held, args): (&Expr, Held, &[Expr]) = match &e.kind {
+            ExprKind::RemoteCall {
+                entity,
+                component,
+                func,
+                args,
+                ..
+            } => {
+                let c = &self.cx.components[*component as usize];
+                (
+                    entity,
+                    Held::Component {
+                        component: c.name.clone(),
+                        func: c.fns[*func].name.clone(),
+                    },
+                    args,
+                )
+            }
+            ExprKind::HostCall {
+                binding,
+                receiver,
+                args,
+                missing: None,
+            } => {
+                let func = self.cx.prelude.binding(*binding)?.name.clone();
+                match &receiver.kind {
+                    ExprKind::HostCall {
+                        binding: part,
+                        receiver: on,
+                        args: none,
+                        ..
+                    } if none.is_empty() => (
+                        on,
+                        Held::Host {
+                            part: Some(self.cx.prelude.binding(*part)?.name.clone()),
+                            func,
+                        },
+                        args,
+                    ),
+                    _ => (receiver, Held::Host { part: None, func }, args),
+                }
+            }
+            _ => return None,
+        };
+        let ExprKind::Local(id) = on.kind else {
+            return None;
+        };
+        let spawned = matches!(
+            self.inits.get(id.0 as usize),
+            Some(Some(Expr { kind: ExprKind::HostCall { binding, .. }, .. })) if self.is_spawn(*binding)
+        );
+        if !spawned {
+            return None;
+        }
+        let (fi, f) = self.component.func(&held.name())?;
+        let pending = self.cx.prelude.member(Ty::Entity, "pending")?;
+        let range = e.range;
+        let entity = Expr {
+            kind: ExprKind::Local(id),
+            ty: Ty::Entity,
+            range,
+        };
+        let mut handed = vec![entity.clone()];
+        handed.extend(args.iter().cloned());
+        Some(Stmt::If {
+            cond: Expr {
+                kind: ExprKind::HostCall {
+                    binding: pending.id,
+                    receiver: Box::new(entity),
+                    args: Vec::new(),
+                    missing: None,
+                },
+                ty: Ty::Bool,
+                range,
+            },
+            then: vec![Stmt::Expr(Expr {
+                kind: ExprKind::Start {
+                    component: self.comp_index,
+                    func: fi,
+                    qualified: f.qualified.clone(),
+                    args: handed,
+                    params: f.params.iter().map(|p| p.ty).collect(),
+                },
+                ty: Ty::Task,
+                range,
+            })],
+            otherwise: vec![Stmt::Expr(e.clone())],
+            range,
+        })
     }
 
     /// Whether a host binding is `world.spawn`.

@@ -359,6 +359,34 @@ pub struct FnSig {
     /// else: how another entity's is read (`foe.Health.current`). Made for each one
     /// the mod's code reads that way ([`remote_reads`]); no source names it.
     pub getter: Option<Got>,
+    /// It makes one call on an entity, and is started to make it when that entity
+    /// exists: a call that gives nothing, made on what the run has just spawned
+    /// ([`held_calls`]). Its first parameter is the entity, the rest the call's own.
+    pub held: Option<Held>,
+}
+
+/// The call a held function makes ([`FnSig::held`]), on the entity it is given.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum Held {
+    /// A function of one of the mod's components on it: `foe.Enemy.mark()`.
+    Component { component: String, func: String },
+    /// A function the host gives it, through something it has (`PathFollower` of
+    /// `foe.PathFollower.follow(road)`) or on itself (`foe.despawn()`).
+    Host { part: Option<String>, func: String },
+}
+
+impl Held {
+    /// The held function's name: `held#PathFollower.follow`.
+    pub fn name(&self) -> String {
+        match self {
+            Held::Component { component, func } => format!("held#{component}.{func}"),
+            Held::Host {
+                part: Some(part),
+                func,
+            } => format!("held#{part}.{func}"),
+            Held::Host { part: None, func } => format!("held#{func}"),
+        }
+    }
 }
 
 /// What a getter gives ([`FnSig::getter`]): a var or a setting of its component, by
@@ -591,6 +619,178 @@ pub fn enums_of(tree: &SyntaxNode) -> Vec<crate::prelude::EnumSig> {
         .unwrap_or_default()
 }
 
+/// A function for each call that a body makes, as a statement, on an entity it has
+/// just spawned (`let foe = world.spawn(…)`, then `foe.PathFollower.follow(road)`):
+/// the entity exists from the next tick, so the call is held and made then, by this
+/// function started as a task. Found by how the code is written; the callee must
+/// give nothing back, wait for nothing and not be able to fail, or there is no such
+/// function and the call fails where it is made.
+pub fn held_calls(
+    files: &[(&str, &SyntaxNode)],
+    prelude: &HostPrelude,
+    components: &mut [ComponentSig],
+) {
+    // What each component calls that way.
+    let mut found: Vec<(String, Held)> = Vec::new();
+    for (path, tree) in files {
+        let Some(sf) = ast::SourceFile::cast(tree) else {
+            continue;
+        };
+        for c in sf.components() {
+            let Some(owner) = c.name() else { continue };
+            if !components
+                .iter()
+                .any(|x| x.name == owner.text && x.file == *path)
+            {
+                continue;
+            }
+            for member in c.members() {
+                let body = match member {
+                    Member::Fn(f) => f.body().map(|b| b.syntax()),
+                    Member::Handler(h) => h.body().map(|b| b.syntax()),
+                    _ => None,
+                };
+                let Some(body) = body else { continue };
+                // The names bound to what `world.spawn` gave.
+                let mut spawned: Vec<&str> = Vec::new();
+                for node in body.descendants() {
+                    let Some(l) = ast::LetStmt::cast(node) else {
+                        continue;
+                    };
+                    let is_spawn = l.init().is_some_and(|e| {
+                        matches!(e.kind(), ExprKind::Call { callee: Some(c), .. }
+                            if matches!(c.kind(), ExprKind::Field { base: Some(b), name: Some(n) }
+                                if n.text == "spawn"
+                                    && matches!(b.kind(), ExprKind::Name(w) if w.text == "world")))
+                    });
+                    if let (true, Some(name)) = (is_spawn, l.name()) {
+                        spawned.push(name.text.as_str());
+                    }
+                }
+                if spawned.is_empty() {
+                    continue;
+                }
+                for node in body.descendants() {
+                    let Some(st) = ast::ExprStmt::cast(node) else {
+                        continue;
+                    };
+                    let Some(ExprKind::Call {
+                        callee: Some(callee),
+                        ..
+                    }) = st.expr().map(|e| e.kind())
+                    else {
+                        continue;
+                    };
+                    let ExprKind::Field {
+                        base: Some(base),
+                        name: Some(func),
+                    } = callee.kind()
+                    else {
+                        continue;
+                    };
+                    let on = |e: ast::Expr<'_>| matches!(e.kind(), ExprKind::Name(x) if spawned.contains(&x.text.as_str()));
+                    let held = match base.kind() {
+                        _ if on(base) => Held::Host {
+                            part: None,
+                            func: func.text.clone(),
+                        },
+                        ExprKind::Field {
+                            base: Some(root),
+                            name: Some(part),
+                        } if on(root) => {
+                            if components
+                                .iter()
+                                .any(|x| x.is_component() && x.name == part.text)
+                            {
+                                Held::Component {
+                                    component: part.text.clone(),
+                                    func: func.text.clone(),
+                                }
+                            } else {
+                                Held::Host {
+                                    part: Some(part.text.clone()),
+                                    func: func.text.clone(),
+                                }
+                            }
+                        }
+                        _ => continue,
+                    };
+                    let pair = (owner.text.clone(), held);
+                    if !found.contains(&pair) {
+                        found.push(pair);
+                    }
+                }
+            }
+        }
+    }
+    for (owner, held) in found {
+        // What the call takes, if it is one that can be held.
+        let params: Option<Vec<(String, Ty)>> = match &held {
+            Held::Component { component, func } => components
+                .iter()
+                .find(|c| c.is_component() && c.name == *component)
+                .and_then(|c| c.func(func))
+                .filter(|(_, f)| f.public && f.ret == Ty::Unit && f.fails.is_none())
+                .map(|(_, f)| f.params.iter().map(|p| (p.name.clone(), p.ty)).collect()),
+            Held::Host { part, func } => {
+                let receiver = match part {
+                    Some(part) => prelude
+                        .member(Ty::Entity, part)
+                        .filter(|_| host_part(prelude, part))
+                        .map(|m| m.result),
+                    None => Some(Ty::Entity),
+                };
+                receiver
+                    .and_then(|r| prelude.member(r, func))
+                    .filter(|m| m.kind == crate::prelude::MemberKind::Fn && m.result == Ty::Unit)
+                    .map(|m| m.params.iter().map(|p| (p.name.clone(), p.ty)).collect())
+            }
+        };
+        let Some(params) = params else { continue };
+        let Some(c) = components.iter_mut().find(|c| c.name == owner) else {
+            continue;
+        };
+        let name = held.name();
+        if c.func(&name).is_some() {
+            continue;
+        }
+        let at = c.name_range;
+        let param = |name: String, ty: Ty| HandlerParam {
+            name,
+            name_range: at,
+            ty,
+            filter: None,
+            with: Vec::new(),
+            with_at: at.end,
+        };
+        let mut all = vec![param("on#".to_string(), Ty::Entity)];
+        all.extend(params.into_iter().map(|(n, ty)| param(n, ty)));
+        let qualified = format!("{}.{name}", c.name);
+        c.fns.push(FnSig {
+            name,
+            name_range: at,
+            public: false,
+            params: all,
+            ret: Ty::Unit,
+            fails: None,
+            mints: None,
+            qualified,
+            member_index: usize::MAX,
+            // Started as a task, so it is one of the functions that can be.
+            waits: true,
+            waits_itself: true,
+            calls: Vec::new(),
+            of_handler: None,
+            ret_range: at,
+            wait_at: None,
+            default_of: None,
+            timer: None,
+            getter: None,
+            held: Some(held),
+        });
+    }
+}
+
 /// The name of the function that reads var `var` for another entity's code.
 pub fn getter_name(var: &str) -> String {
     format!("{var}#get")
@@ -659,6 +859,7 @@ pub fn remote_reads(files: &[&SyntaxNode], components: &mut [ComponentSig]) {
                 default_of: None,
                 timer: None,
                 getter: Some(got),
+                held: None,
             });
         }
     }
@@ -1146,6 +1347,7 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
                                 default_of: None,
                                 timer: Some(var),
                                 getter: None,
+                                held: None,
                             });
                             sig.handlers.push(hs);
                             continue;
@@ -1193,6 +1395,7 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
                                     default_of: None,
                                     timer: None,
                                     getter: None,
+                                    held: None,
                                 });
                             }
                         }
@@ -1994,6 +2197,7 @@ pub fn offered_defaults(prelude: &HostPrelude, components: &mut [ComponentSig]) 
                     }),
                     timer: None,
                     getter: None,
+                    held: None,
                 });
             }
         }
@@ -3264,6 +3468,7 @@ fn fn_sig(
         default_of: None,
         timer: None,
         getter: None,
+        held: None,
     })
 }
 

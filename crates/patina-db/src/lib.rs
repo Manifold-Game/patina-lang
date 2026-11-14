@@ -101,6 +101,104 @@ fn ledger_type(name: &str) -> Option<patina_sema::Ty> {
     })
 }
 
+/// The body of a held call's function ([`patina_sema::FnSig::held`]): the call, on
+/// the entity it is given, with the values it is given.
+fn held(
+    ci: usize,
+    comp: &ComponentSig,
+    fi: usize,
+    call: &patina_sema::Held,
+    components: &[ComponentSig],
+    prelude: &patina_sema::HostPrelude,
+) -> Option<TypedBody> {
+    use patina_sema::thir::{BodyKind, Expr, ExprKind, Local, LocalId, Stmt};
+    use patina_sema::{Held, Ty};
+    let f = &comp.fns[fi];
+    let range = patina_syntax::TextRange::empty(f.name_range.start);
+    let locals: Vec<Local> = f
+        .params
+        .iter()
+        .map(|p| Local {
+            name: p.name.clone(),
+            ty: p.ty,
+            mutable: false,
+            range,
+        })
+        .collect();
+    let params: Vec<LocalId> = (0..locals.len() as u32).map(LocalId).collect();
+    let local = |i: usize| Expr {
+        kind: ExprKind::Local(LocalId(i as u32)),
+        ty: f.params[i].ty,
+        range,
+    };
+    let args: Vec<Expr> = (1..f.params.len()).map(local).collect();
+    let made = match call {
+        Held::Component { component, func } => {
+            let (target, c) = components
+                .iter()
+                .enumerate()
+                .find(|(_, c)| c.is_component() && c.name == *component)?;
+            let (func, sig) = c.func(func)?;
+            Expr {
+                kind: ExprKind::RemoteCall {
+                    entity: Box::new(local(0)),
+                    component: target as u16,
+                    func,
+                    qualified: sig.qualified.clone(),
+                    args,
+                    fails: None,
+                },
+                ty: Ty::Unit,
+                range,
+            }
+        }
+        Held::Host { part, func } => {
+            let mut on = local(0);
+            if let Some(part) = part {
+                let m = prelude.member(Ty::Entity, part)?;
+                on = Expr {
+                    kind: ExprKind::HostCall {
+                        binding: m.id,
+                        receiver: Box::new(on),
+                        args: Vec::new(),
+                        missing: None,
+                    },
+                    ty: m.result,
+                    range,
+                };
+            }
+            let m = prelude.member(on.ty, func)?;
+            Expr {
+                kind: ExprKind::HostCall {
+                    binding: m.id,
+                    receiver: Box::new(on),
+                    args,
+                    missing: m
+                        .target
+                        .is_none()
+                        .then(|| format!("this host has no `{func}`")),
+                },
+                ty: Ty::Unit,
+                range,
+            }
+        }
+    };
+    Some(TypedBody {
+        qualified: f.qualified.clone(),
+        component: comp.name.clone(),
+        component_index: ci as u16,
+        kind: BodyKind::Fn,
+        event: String::new(),
+        locals,
+        params,
+        ret: Ty::Unit,
+        fails: None,
+        stmts: vec![Stmt::Expr(made)],
+        range,
+        header: range,
+    })
+}
+
 /// The body of the function that reads a var for another entity's code
 /// ([`patina_sema::FnSig::getter`]): it gives the var back.
 fn getter(ci: usize, comp: &ComponentSig, fi: usize, got: patina_sema::Got) -> TypedBody {
@@ -647,6 +745,16 @@ impl Db {
                 .collect::<Vec<_>>(),
             &mut components,
         );
+        // A call made on what a run has just spawned is a function of its own,
+        // started to make it when the entity exists [T1].
+        patina_sema::items::held_calls(
+            &parsed[..own_files]
+                .iter()
+                .map(|(path, _, parse)| (path.as_str(), &parse.tree))
+                .collect::<Vec<_>>(),
+            &prelude,
+            &mut components,
+        );
         // What only the whole mod can say: each struct and component has what its
         // traits promise [X3], and no two declarations make one engine key.
         for (file, d) in patina_sema::items::check_mod(&prelude, &components, &amount_ranges) {
@@ -837,6 +945,12 @@ impl Db {
                 }
             }
             for (fi, f) in comp.fns.iter().enumerate() {
+                if let Some(call) = &f.held {
+                    if let Some(body) = held(ci, comp, fi, call, &components, &prelude) {
+                        bodies.push((ci, BodyRef::Fn(fi), body, comp.file.clone()));
+                    }
+                    continue;
+                }
                 if let Some(got) = f.getter {
                     bodies.push((
                         ci,

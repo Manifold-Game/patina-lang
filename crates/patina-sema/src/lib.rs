@@ -16,7 +16,7 @@ pub use check::{BodySyntax, CheckCx, Checked, check_body, check_handler};
 pub use diag::{Diagnostic, Edit, Fix, Severity};
 pub use interface::Interface;
 pub use items::{
-    Assets, Audience, ComponentSig, Const, FileItems, FnSig, Got, HandlerSig, Holder, ItemCx,
+    Assets, Audience, ComponentSig, Const, FileItems, FnSig, Got, HandlerSig, Held, Holder, ItemCx,
     SettingSig, TIMER_AGAIN, TIMER_FRESH, TIMER_VAR, UpgradeSig, VarSig, file_items,
 };
 pub use prelude::HostPrelude;

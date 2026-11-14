@@ -783,3 +783,41 @@ component Enemy {{
     };
     assert_eq!(o.only().line, 14);
 }
+
+/// A call that gives nothing, made on what the function has just spawned, is held
+/// and made when the entity exists: the checker makes a function for it, and starts
+/// that when the entity is still to come. One function for each callee a component
+/// calls that way; none for a call that gives something back.
+#[test]
+fn a_call_on_what_was_just_spawned_is_held() {
+    let Some(o) = probe(
+        "component Enemy {
+    var marks = 0
+    pub fn mark(times: int) { marks += times }
+    pub fn count() -> int { return marks }
+}
+component Waves {
+    let spawn_point: Marker
+    let road: Path
+    let goblin: Prefab with Enemy = @game:goblin
+    var made = 0
+    on use(by: Player) {
+        let foe = world.spawn(goblin, at: spawn_point.position)
+        foe.PathFollower.follow(road)
+        foe.Enemy.mark(2)
+        foe.Enemy.mark(3)
+        made = foe.Enemy.count()
+        foe.despawn()
+    }
+}
+",
+    ) else {
+        return;
+    };
+    let sema: Vec<_> = o
+        .errors()
+        .into_iter()
+        .filter(|e| e.file.ends_with(".pta"))
+        .collect();
+    assert!(sema.is_empty(), "{sema:#?}");
+}
