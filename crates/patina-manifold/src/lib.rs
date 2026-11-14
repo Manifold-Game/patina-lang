@@ -159,7 +159,7 @@ pub(crate) fn each_inst<'a>(
 }
 
 /// Whether a body calls function `name`.
-fn calls(body: &[patina_ir::Inst], name: &str) -> bool {
+pub(crate) fn calls(body: &[patina_ir::Inst], name: &str) -> bool {
     let mut found = false;
     each_inst(body, &mut |i| {
         if let patina_ir::Inst::Call {

@@ -572,11 +572,19 @@ fn an_entity_kept_is_found_again() {
     use manifold_engine::dyn_value::DynScalar;
     const KEEPER_HITS: &str = "patina-towers:keeper--public";
     const WATCH_HITS: &str = "patina-towers:watch--public";
-    let mut r = rig(&[]);
     // Things that are not saved come first, so the dummy's handle in this session
     // is not the one it gets when the world is loaded without them.
+    let mut r = rig(&[(
+        "data/archetypes/ghost.ron".to_string(),
+        format!(
+            r#"Archetype(id: "{PACK}:ghost", persistence: Session,
+    components: {{ "manifold-sim:position": () }})
+"#
+        ),
+    )]);
     for i in 0..5 {
-        r.put("goblin", 12.0 + i as f32, 12.0);
+        let at = r.at + glam::Vec3::new(12.0 + i as f32, 0.0, 12.0);
+        support::spawn(&mut r.server, &format!("{PACK}:ghost"), at);
     }
     let dummy = r.put("dummy", 3.0, 0.0);
     let keeper = r.put("keeper", 0.0, 2.0);
@@ -603,54 +611,9 @@ fn an_entity_kept_is_found_again() {
     // The keeper's first use: the dummy is kept in its var, and a call that will
     // hurt the dummy three seconds on is paused with it. The lever: the same call,
     // paused on the world's carrier.
+    support::use_entity(&mut r.server, r.body, keeper);
     support::use_entity(&mut r.server, r.body, lever);
     r.server.step(10).unwrap();
-    eprintln!("after the lever: {:?}", support::notices(&mut r.server));
-    let all = r
-        .server
-        .with_world(|world| {
-            let id = patina_manifold::decls::type_id("patina-towers:health");
-            world
-                .hecs_ref()
-                .query::<&manifold_engine::DynComponents>()
-                .iter()
-                .filter(|(_, c)| c.get_bytes(id).is_some())
-                .map(|(e, _)| {
-                    let e = Entity(e);
-                    (e.to_bits(), manifold_engine::entity_identity::durable_id(world, e))
-                })
-                .collect::<Vec<_>>()
-        })
-        .unwrap();
-    eprintln!("everything with Health (handle, lasting id): {all:?}; the dummy is {dummy}");
-    let records = |server: &mut Server| {
-        server
-            .with_world(|world| {
-                world
-                    .hecs_ref()
-                    .query::<&manifold_server_state::guest_tasks::GuestTasks>()
-                    .iter()
-                    .map(|(e, t)| {
-                        format!(
-                            "{}: {:?}",
-                            Entity(e).to_bits(),
-                            t.tasks
-                                .iter()
-                                .map(|r| (r.id, r.component, r.stack[0].function, r.stack[0].site, r.state, r.wake.at_tick))
-                                .collect::<Vec<_>>()
-                        )
-                    })
-                    .collect::<Vec<String>>()
-            })
-            .unwrap()
-    };
-    eprintln!("keeper {keeper} carrier {carrier}; before the keeper's use: {:?}", records(&mut r.server));
-    support::use_entity(&mut r.server, r.body, keeper);
-    for step in 1..=6 {
-        r.server.step(1).unwrap();
-        eprintln!("step {step}: {:?} {:?}", records(&mut r.server), support::notices(&mut r.server));
-    }
-    r.server.step(4).unwrap();
     r.no_problems();
     assert_eq!(r.health(dummy), Some(10));
     assert_eq!(

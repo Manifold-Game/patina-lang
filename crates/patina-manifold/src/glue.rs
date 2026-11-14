@@ -2085,10 +2085,29 @@ impl<'a> Glue<'a> {
         let bundle = l(b.set(ValTy::I32, Expr::Op(Operand::Global(self.bundle_global))));
         let why = format!("the entity has no {}", frames[component].component.name);
         let (wp, wl) = (m.data(why.as_bytes().to_vec()), why.len() as i32);
+        // An entity a paused call kept, which left the world while the call waited
+        // (`task_rt::GONE`): said as that, where the call first asks for it. Only
+        // a mod that keeps an entity across a wait can meet one.
+        let keeps = m
+            .functions
+            .iter()
+            .any(|f| crate::calls(&f.body, patina_ir::lower::task_rt::AGAIN));
+        let gone = "the entity is gone: it left the world while this call waited";
+        let gone = keeps.then(|| (m.data(gone.as_bytes().to_vec()), gone.len() as i32));
         for &c in reach {
             let present = self.carries(&mut b, frames, c, bundle.clone(), l(target));
             let absent = b.un(UnOp::Eqz, ValTy::I32, l(present));
             b.if_(l(absent), |b| {
+                if let Some((gp, gl)) = gone {
+                    let left = b.bin64(BinOp::Eq, l(target), i64c(patina_ir::lower::task_rt::GONE));
+                    b.if_(l(left), |b| {
+                        b.call_fn(
+                            crate::glue_ext::FAIL_HERE,
+                            vec![Operand::Data(gp), i32c(gl)],
+                            &[],
+                        );
+                    });
+                }
                 b.call_fn(
                     crate::glue_ext::FAIL_HERE,
                     vec![Operand::Data(wp), i32c(wl)],
