@@ -173,6 +173,11 @@ pub enum SyntaxKind {
     ExtendItem,
     /// `: Motion, Freezable` after a struct's or component's name [X3].
     TraitList,
+    /// `beltworks.` before a type's name: the mod it belongs to [X1].
+    ModQualifier,
+    /// One value of a case in a pattern: `need`, `_` or `count: _` in
+    /// `.item(kind, count: _)` [A3].
+    CaseValue,
     /// Something the parser could not read; its tokens are kept.
     Error,
 }

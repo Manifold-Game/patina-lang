@@ -1129,10 +1129,39 @@ impl Parser {
     }
 
     /// `Type`, `Type?`, `Type with A, B`, `Type with A, B?`: the `?` is the last thing
-    /// in a type [grammar, Types].
+    /// in a type [grammar, Types]. Also `[Type]`, a list of them [T3], and
+    /// `mod.Type`, a dependency's type by its mod [X1].
     fn type_ref(&mut self) {
+        self.type_ref_within(0);
+    }
+
+    /// A type that is `lists` lists deep already: `[[[int]]]` is three.
+    fn type_ref_within(&mut self, lists: usize) {
         self.start(K::TypeRef);
-        if self.at_kind(K::Ident) {
+        if self.at("[") {
+            if lists >= MAX_LIST_TYPE_DEPTH {
+                self.error_here(format!(
+                    "a list type can nest {MAX_LIST_TYPE_DEPTH} lists deep, and this is one more"
+                ));
+                self.finish();
+                return;
+            }
+            self.open();
+            self.type_ref_within(lists + 1);
+            self.close("]", "`]`");
+            self.eat("?");
+        } else if self.at_kind(K::Ident) {
+            // `beltworks.Conveyor`: the mod, then the type.
+            let qualified = self
+                .peek_nth(1)
+                .is_some_and(|t| t.kind == K::Punct && t.text == ".")
+                && self.peek_nth(2).is_some_and(|t| t.kind == K::Ident);
+            if qualified {
+                self.start(K::ModQualifier);
+                self.bump();
+                self.bump();
+                self.finish();
+            }
             self.bump();
             // `Entity? with Counter`: the `?` is one place too early. Say where it
             // goes and read the type it meant.
@@ -1719,7 +1748,43 @@ impl Parser {
         self.finish();
     }
 
-    /// A pattern: `.case`, `none`, `else`, `_`, `name: Type`, or a literal.
+    /// The values of a case in a pattern, in order, each under the arm's own name:
+    /// `(need)`, `(kind, count: _)`. `_` skips one; a label may say which it is [A3].
+    fn case_values(&mut self) {
+        self.open();
+        while !self.at(")") && !self.at_eof() && !self.at_newline() {
+            self.start(K::CaseValue);
+            let labelled = self.at_kind(K::Ident)
+                && self
+                    .peek_nth(1)
+                    .is_some_and(|t| t.kind == K::Punct && t.text == ":");
+            if labelled {
+                self.start(K::Label);
+                self.bump();
+                self.bump();
+                self.finish();
+            }
+            let named = if self.at("_") {
+                self.name()
+            } else if self.at_kind(K::Ident) {
+                self.declared_name()
+            } else {
+                let found = self.found();
+                self.error_here(format!(
+                    "expected a name for this value, or `_` to skip it, found {found}"
+                ));
+                false
+            };
+            self.finish();
+            if !named || !self.eat(",") {
+                break;
+            }
+        }
+        self.close(")", "`,` or `)`");
+    }
+
+    /// A pattern: `.case`, `.case(value, _, label: value)`, `none`, `else`, `_`,
+    /// `name: Type`, a type alone, or a literal.
     fn pattern(&mut self) {
         self.start(K::Pattern);
         if self.at(".") {
@@ -1728,6 +1793,9 @@ impl Parser {
                 self.start(K::Name);
                 self.bump();
                 self.finish();
+                if self.at("(") {
+                    self.case_values();
+                }
             } else {
                 self.error_here("expected a case name after `.`");
             }
@@ -1777,6 +1845,10 @@ impl Parser {
         self.finish();
     }
 }
+
+/// How deep a list type may nest: `[[[[int]]]]` is four. The parser reads a type by
+/// calling itself, so there must be a bound; nothing in the corpus nests two.
+const MAX_LIST_TYPE_DEPTH: usize = 4;
 
 /// Words that never stand alone as a value.
 fn is_reserved(word: &str) -> bool {

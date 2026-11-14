@@ -226,7 +226,38 @@ pub enum PatternKind<'a> {
     Missing,
 }
 
+/// One value of a case in a pattern: `count: found` is the value labelled `count`,
+/// named `found` in the arm; `_` skips it.
+#[derive(Clone, Copy, Debug)]
+pub struct CaseValue<'a> {
+    pub label: Option<&'a SyntaxToken>,
+    pub name: &'a SyntaxToken,
+}
+
+impl CaseValue<'_> {
+    pub fn skipped(self) -> bool {
+        self.name.text == "_"
+    }
+}
+
 impl<'a> Pattern<'a> {
+    /// The values a case pattern names, when it has brackets: `.end(why)`. None for
+    /// `.end` alone, which names none of them.
+    pub fn case_values(self) -> Option<Vec<CaseValue<'a>>> {
+        self.0.token_text("(")?;
+        Some(
+            self.0
+                .nodes()
+                .filter(|n| n.kind == K::CaseValue)
+                .filter_map(|n| {
+                    let name = n.node(K::Name).and_then(|m| m.token_kind(K::Ident))?;
+                    let label = n.node(K::Label).and_then(|l| l.token_kind(K::Ident));
+                    Some(CaseValue { label, name })
+                })
+                .collect(),
+        )
+    }
+
     pub fn kind(self) -> PatternKind<'a> {
         if let Some(n) = self.0.node(K::Name).and_then(|n| n.token_kind(K::Ident)) {
             if self.0.token_text(".").is_some() {
@@ -583,8 +614,22 @@ impl<'a> Param<'a> {
 }
 
 impl<'a> TypeRef<'a> {
+    /// The type's own name: `Conveyor` of `beltworks.Conveyor`; none for a list.
     pub fn name(self) -> Option<&'a SyntaxToken> {
         self.0.token_kind(K::Ident)
+    }
+    /// The mod a qualified type names first: `beltworks` of `beltworks.Conveyor` [X1].
+    pub fn qualifier(self) -> Option<&'a SyntaxToken> {
+        self.0.node(K::ModQualifier)?.token_kind(K::Ident)
+    }
+    /// What a list type holds: the `Item` of `[Item]` [T3].
+    pub fn item(self) -> Option<TypeRef<'a>> {
+        self.0.token_text("[")?;
+        self.0.nodes().find_map(TypeRef::cast)
+    }
+    /// Whether this is a list type, even one whose item could not be read.
+    pub fn is_list(self) -> bool {
+        self.0.token_text("[").is_some()
     }
     pub fn optional(self) -> bool {
         self.0.token_text("?").is_some()
