@@ -1,0 +1,712 @@
+//! Rung 8, the freeze spell (`examples/scripts/09-freeze-spell`), against Manifold's
+//! real host bundle: a trait in one mod, offered by components of a second, called
+//! by a third that has never heard of the second.
+//!
+//! This file is the first that builds more than one mod. Each mod is a database of
+//! its own; a mod sees of its dependencies only their `pub` surface
+//! (`Db::interface`, `Db::set_interfaces`). The example's conveyor is a `block`
+//! script, which this compiler does not read yet, so the second mod's part is
+//! played by the same script as a component (`conveyor()`), line for line.
+//! Without an engine it fails (`review_driver_support/engine.rs`).
+
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use patina_db::{Build, Db};
+use patina_manifold::Backend;
+use patina_sema::{Assets, Diagnostic, Interface};
+use patina_syntax::LineIndex;
+
+fn root() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
+}
+
+#[path = "review_driver_support/engine.rs"]
+mod engine;
+use engine::backend;
+
+fn read(rel: &str) -> String {
+    std::fs::read_to_string(root().join(rel)).unwrap()
+}
+
+fn assets() -> Assets {
+    let mut a = Assets::parse(&read("examples/assets.txt"));
+    patina_manifold::assets::finish(&mut a);
+    a
+}
+
+const FOLDER: &str = "examples/scripts/09-freeze-spell";
+
+/// A mod of its own: its scripts, and the surfaces of what it depends on.
+fn a_mod(backend: &Arc<Backend>, files: &[(&str, &str)], deps: &[Interface]) -> Db {
+    let mut db = Db::new(Arc::clone(backend));
+    db.set_verify(true);
+    db.set_assets(assets());
+    for (path, text) in files {
+        db.set_file(path, text.to_string());
+    }
+    db.set_interfaces(deps.to_vec());
+    db
+}
+
+/// The base library's part of the example: `Freezable`, as written.
+fn freezable() -> String {
+    read(&format!("{FOLDER}/base__freezable.pta"))
+}
+
+/// The surface of the mod `base` holding the example's trait.
+fn base(backend: &Arc<Backend>) -> Interface {
+    a_mod(backend, &[("scripts/freezable.pta", &freezable())], &[]).interface("base")
+}
+
+/// A `block` script of the example as the component it stands in as: the same
+/// lines, with the block's `frozen` property as a synced var on the line the
+/// example gives to a comment. Line numbers hold.
+fn as_component(text: &str) -> String {
+    let out = text
+        .replace(
+            "block Conveyor: Freezable {",
+            "component Conveyor: Freezable {",
+        )
+        .replace(
+            "    // conveyor.block.ron: the engine moves things on top unless frozen",
+            "    sync var frozen = false",
+        )
+        .replace("block.frozen", "frozen");
+    assert_eq!(out.lines().count(), text.lines().count());
+    assert!(out.contains("sync var frozen") && !out.contains("block"));
+    out
+}
+
+fn conveyor() -> String {
+    as_component(&read(&format!("{FOLDER}/beltworks__conveyor.pta")))
+}
+
+/// A diagnostic as (line, token, message, help, fix).
+fn seen(db: &Db, d: &Diagnostic) -> (u32, String, String, String, String) {
+    let text = db.file(&d.file).unwrap_or("");
+    let at = LineIndex::new(text).line_col(d.range.start);
+    (
+        at.line,
+        text.get(d.range.start as usize..d.range.end as usize)
+            .unwrap_or("")
+            .to_string(),
+        d.message.clone(),
+        d.help.clone().unwrap_or_default(),
+        d.fixes.first().map(|f| f.title.clone()).unwrap_or_default(),
+    )
+}
+
+fn errors(b: &Build) -> Vec<&Diagnostic> {
+    b.diagnostics.iter().filter(|d| d.is_error()).collect()
+}
+
+fn first_error(b: &Build) -> &Diagnostic {
+    errors(b)
+        .first()
+        .copied()
+        .unwrap_or_else(|| panic!("no error: {:?}", b.diagnostics))
+}
+
+/// The one error of a build, as (code, line, token, message).
+fn only(db: &Db, b: &Build) -> (&'static str, u32, String, String) {
+    let e = errors(b);
+    assert_eq!(e.len(), 1, "one error wanted: {e:#?}");
+    let (line, token, message, ..) = seen(db, e[0]);
+    (e[0].code, line, token, message)
+}
+
+fn clean(b: &Build) {
+    assert!(errors(b).is_empty(), "no error wanted: {:#?}", errors(b));
+    assert!(b.linked.is_some(), "it links");
+}
+
+fn fixed(text: &str, d: &Diagnostic) -> String {
+    let mut out = text.to_string();
+    for e in d.fixes[0].edits.iter().rev() {
+        out.replace_range(e.range.start as usize..e.range.end as usize, &e.insert);
+    }
+    out
+}
+
+/// The mistake's expected first error, from its `.expect.json`.
+fn expected(name: &str) -> (u32, String, String, String, String) {
+    let text = read(&format!("{FOLDER}/mistakes/{name}.expect.json"));
+    let v: serde_json::Value = serde_json::from_str(&text).unwrap();
+    let s = |k: &str| v[k].as_str().unwrap_or_default().to_string();
+    (
+        v["line"].as_u64().unwrap() as u32,
+        s("token"),
+        s("message"),
+        s("help"),
+        s("fix"),
+    )
+}
+
+// ---- a mod's `pub` surface ----------------------------------------------------------
+
+/// The surface is the `pub` declarations and nothing else: no private type, no
+/// component, no function's code but a trait's default.
+#[test]
+fn a_mods_surface_is_what_it_declares_pub() {
+    let Some(backend) = backend() else { return };
+    let src = "pub enum Reason { melted, broken }
+enum Quiet { a, b }
+pub struct Chill {
+    depth: distance
+    how: Reason = .melted
+    fn deeper() -> distance => depth * 2
+}
+struct Hidden { x: int }
+pub trait Freezable {
+    fn freeze(duration: time)
+    fn is_frozen() -> bool => false
+    event thawed()
+}
+trait Private { fn go() }
+component Keeper {
+    var n = 0
+    pub fn count() -> int { return n }
+}
+";
+    let mut db = a_mod(&backend, &[("scripts/base.pta", src)], &[]);
+    clean(&db.build("base", &Default::default()));
+    let surface = db.interface("base");
+    assert_eq!(surface.module, "base");
+    assert_eq!(
+        surface.text,
+        "pub enum Reason { melted, broken }
+
+pub struct Chill {
+    depth: distance
+    how: Reason = .melted
+}
+
+pub trait Freezable {
+    fn freeze(duration: time)
+    fn is_frozen() -> bool => false
+    event thawed()
+}
+
+"
+    );
+    // An edit to a body, a private item or a comment gives the same surface.
+    let edited = src
+        .replace("return n", "return n + 1")
+        .replace("enum Quiet { a, b }", "// quiet\nenum Quiet { a, b, c }");
+    let mut again = a_mod(&backend, &[("scripts/base.pta", &edited)], &[]);
+    assert_eq!(again.interface("base"), surface);
+}
+
+/// A component of another mod offers the base library's trait, by its bare name,
+/// and builds against the surface alone.
+#[test]
+fn a_component_offers_a_dependencys_trait() {
+    let Some(backend) = backend() else { return };
+    let base = base(&backend);
+    assert!(
+        base.text.starts_with("pub trait Freezable {"),
+        "{}",
+        base.text
+    );
+    let mut belt = a_mod(&backend, &[("scripts/conveyor.pta", &conveyor())], &[base]);
+    clean(&belt.build("beltworks", &Default::default()));
+}
+
+/// Without the dependency there is no such trait: a mod that is not listed is
+/// unknown to the build.
+#[test]
+fn a_trait_of_a_mod_that_is_no_dependency_does_not_exist() {
+    let Some(backend) = backend() else { return };
+    let mut belt = a_mod(&backend, &[("scripts/conveyor.pta", &conveyor())], &[]);
+    let b = belt.build("beltworks", &Default::default());
+    let e = first_error(&b);
+    assert_eq!(
+        (
+            e.code,
+            seen(&belt, e).0,
+            seen(&belt, e).1,
+            e.message.as_str()
+        ),
+        (
+            "P0421",
+            4,
+            "Freezable".to_string(),
+            "there is no trait `Freezable`"
+        )
+    );
+}
+
+/// The surface is part of what a build is: the same scripts against another
+/// surface are checked again, never reused (verify mode would say P0991).
+#[test]
+fn a_changed_surface_is_a_changed_build() {
+    let Some(backend) = backend() else { return };
+    let mut belt = a_mod(
+        &backend,
+        &[("scripts/conveyor.pta", &conveyor())],
+        &[base(&backend)],
+    );
+    clean(&belt.build("beltworks", &Default::default()));
+    // The trait now wants a distance too.
+    let wider = freezable().replace(
+        "fn freeze(duration: time)",
+        "fn freeze(duration: time, reach: distance)",
+    );
+    let wider = a_mod(&backend, &[("scripts/freezable.pta", &wider)], &[]).interface("base");
+    belt.set_interfaces(vec![wider]);
+    let b = belt.build("beltworks", &Default::default());
+    assert_eq!(
+        only(&belt, &b),
+        (
+            "P0426",
+            6,
+            "freeze".to_string(),
+            "`freeze` must be exactly as `Freezable` says: `fn freeze(duration: time, reach: distance)`"
+                .to_string()
+        )
+    );
+    // And back: it builds as it did.
+    belt.set_interfaces(vec![base(&backend)]);
+    clean(&belt.build("beltworks", &Default::default()));
+}
+
+// ---- offering a trait ---------------------------------------------------------------
+
+/// r2, on the component the conveyor stands in as: the same line, token, message,
+/// help and fix as the example's `.expect.json`.
+#[test]
+fn r2_a_result_that_is_not_the_traits() {
+    let Some(backend) = backend() else { return };
+    let text = as_component(&read(&format!("{FOLDER}/mistakes/r2.pta")));
+    let mut belt = a_mod(
+        &backend,
+        &[("scripts/conveyor.pta", &text)],
+        &[base(&backend)],
+    );
+    let b = belt.build("beltworks", &Default::default());
+    let e = first_error(&b);
+    assert_eq!(e.code, "P0428");
+    assert_eq!(seen(&belt, e), expected("r2"));
+    // The fix writes the trait's type; what the function gives is then the next
+    // thing to put right (`=> 0` is no bool), at its own place.
+    let after = fixed(&text, e);
+    assert!(after.contains("fn is_frozen() -> bool => 0"), "{after}");
+    let mut belt = a_mod(
+        &backend,
+        &[("scripts/conveyor.pta", &after)],
+        &[base(&backend)],
+    );
+    let b = belt.build("beltworks", &Default::default());
+    assert_eq!(seen(&belt, first_error(&b)).0, 11);
+    assert_ne!(first_error(&b).code, "P0428");
+}
+
+/// A function the trait promises and the component lacks is asked for by its
+/// signature; one the trait gives a default for may be left out, and is then the
+/// component's own function with the trait's code.
+#[test]
+fn a_missing_function_is_asked_for_and_a_default_is_given() {
+    let Some(backend) = backend() else { return };
+    let base = base(&backend);
+    let missing = "component Crate: Freezable {\n    var cold = false\n}\n";
+    let mut db = a_mod(
+        &backend,
+        &[("scripts/crate.pta", missing)],
+        std::slice::from_ref(&base),
+    );
+    let b = db.build("beltworks", &Default::default());
+    let e = first_error(&b);
+    assert_eq!(
+        (e.code, seen(&db, e).0, seen(&db, e).1, e.message.as_str()),
+        (
+            "P0425",
+            1,
+            "Crate".to_string(),
+            "`Crate` offers `Freezable`, so it needs `freeze`"
+        )
+    );
+    assert_eq!(
+        e.help.as_deref(),
+        Some("add `fn freeze(duration: time) { … }` to `Crate`")
+    );
+
+    let with = "component Crate: Freezable {\n    var cold = false\n    fn freeze(duration: time) { cold = true }\n}\n";
+    let mut db = a_mod(&backend, &[("scripts/crate.pta", with)], &[base]);
+    let b = db.build("beltworks", &Default::default());
+    clean(&b);
+    let linked = b.linked.as_ref().unwrap();
+    let names: Vec<&str> = linked
+        .pir
+        .functions
+        .iter()
+        .map(|f| f.name.as_str())
+        .collect();
+    assert!(names.contains(&"Crate.freeze"), "{names:?}");
+    // The default it left out, compiled into this mod as its own.
+    assert!(names.contains(&"Crate.is_frozen"), "{names:?}");
+    let pir = patina_ir::print::function(
+        linked
+            .pir
+            .functions
+            .iter()
+            .find(|f| f.name == "Crate.is_frozen")
+            .unwrap(),
+    );
+    assert!(pir.contains("return 0i32"), "{pir}");
+}
+
+/// A default may call the trait's other functions: in an offerer it calls that
+/// offerer's own.
+#[test]
+fn a_default_calls_the_offerers_own_functions() {
+    let Some(backend) = backend() else { return };
+    let src = "pub trait Lamp {
+    fn lit() -> bool
+    fn dark() -> bool => !lit()
+}
+";
+    let lamps = a_mod(&backend, &[("scripts/lamp.pta", src)], &[]).interface("base");
+    let user = "component Torch: Lamp {
+    var burning = true
+    fn lit() -> bool => burning
+}
+";
+    let mut db = a_mod(&backend, &[("scripts/torch.pta", user)], &[lamps]);
+    let b = db.build("camp", &Default::default());
+    clean(&b);
+    let linked = b.linked.as_ref().unwrap();
+    let dark = linked
+        .pir
+        .functions
+        .iter()
+        .find(|f| f.name == "Torch.dark")
+        .expect("the default is the torch's own");
+    assert!(
+        patina_ir::print::function(dark).contains("Torch.lit"),
+        "{}",
+        patina_ir::print::function(dark)
+    );
+}
+
+/// A default uses only what its trait itself promises: its parameters and the
+/// trait's other functions [X3]. The error is in the trait's mod, at the name.
+#[test]
+fn a_default_uses_only_what_its_trait_promises() {
+    let Some(backend) = backend() else { return };
+    let src = "pub trait Freezable {
+    fn freeze(duration: time)
+    fn is_frozen() -> bool => frozen
+    fn colder(than: time) -> bool => than > 1s && is_frozen()
+    fn where_it_is() -> bool => entity.is_frozen()
+}
+";
+    let mut db = a_mod(&backend, &[("scripts/freezable.pta", src)], &[]);
+    let b = db.build("base", &Default::default());
+    let got: Vec<_> = errors(&b)
+        .iter()
+        .map(|e| (e.code, seen(&db, e).0, seen(&db, e).1, e.message.clone()))
+        .collect();
+    assert_eq!(
+        got,
+        [
+            (
+                "P0435",
+                3,
+                "frozen".to_string(),
+                "A default can use only what `Freezable` itself promises, and `frozen` isn't one of its functions."
+                    .to_string()
+            ),
+            (
+                "P0435",
+                5,
+                "entity".to_string(),
+                "A default can use only what `Freezable` itself promises, and `entity` isn't one of its functions."
+                    .to_string()
+            ),
+        ]
+    );
+}
+
+/// A trait's function can't wait: the error is at the `wait`, and `start` is the
+/// way (the conveyor's own `freeze` does exactly that).
+#[test]
+fn a_traits_function_cannot_wait() {
+    let Some(backend) = backend() else { return };
+    let base = base(&backend);
+    let waits = conveyor().replace("        start thaw_in(duration)", "        wait duration");
+    let mut db = a_mod(
+        &backend,
+        &[("scripts/conveyor.pta", &waits)],
+        std::slice::from_ref(&base),
+    );
+    let b = db.build("beltworks", &Default::default());
+    let e = first_error(&b);
+    assert_eq!(
+        (e.code, seen(&db, e).0, seen(&db, e).1, e.message.as_str()),
+        (
+            "P0818",
+            8,
+            "wait".to_string(),
+            "`freeze` is one of `Freezable`'s functions, and a trait's function can't `wait`."
+        )
+    );
+    assert_eq!(
+        e.help.as_deref(),
+        Some("Put the waiting part in its own function and `start` it.")
+    );
+    // Calling a function that waits is waiting too.
+    let calls = conveyor().replace(
+        "        start thaw_in(duration)",
+        "        thaw_in(duration)",
+    );
+    let mut db = a_mod(&backend, &[("scripts/conveyor.pta", &calls)], &[base]);
+    let b = db.build("beltworks", &Default::default());
+    let e = first_error(&b);
+    assert_eq!(
+        (e.code, seen(&db, e).0, seen(&db, e).1),
+        ("P0818", 6, "freeze".to_string())
+    );
+}
+
+/// A trait's events are the offerer's own: it raises them, and a component of its
+/// mod that needs it hears them.
+#[test]
+fn a_traits_event_is_the_offerers_to_raise() {
+    let Some(backend) = backend() else { return };
+    let log = "component BeltLog {
+    needs belt: Conveyor
+    var thaws = 0
+    on belt.thawed { thaws += 1 }
+}
+";
+    let mut db = a_mod(
+        &backend,
+        &[
+            ("scripts/conveyor.pta", &conveyor()),
+            ("scripts/log.pta", log),
+        ],
+        &[base(&backend)],
+    );
+    clean(&db.build("beltworks", &Default::default()));
+    // Without the trait there is no such event to raise.
+    let alone = conveyor().replace("component Conveyor: Freezable {", "component Conveyor {");
+    let mut db = a_mod(
+        &backend,
+        &[("scripts/conveyor.pta", &alone)],
+        &[base(&backend)],
+    );
+    let b = db.build("beltworks", &Default::default());
+    assert_eq!(first_error(&b).code, "P0504");
+}
+
+/// What this compiler does not build of offering, said at the trait's name.
+#[test]
+fn what_offering_does_not_build_yet() {
+    let Some(backend) = backend() else { return };
+    let src = "enum Oops { bad }
+trait Risky { fn go(n: int) -> int fails Oops }
+component Brave: Risky {
+    var n = 0
+    fn go(n2: int) -> int fails Oops { return n2 }
+}
+component Twice: Calm, Calm { var n = 0 }
+trait Calm { }
+";
+    let mut db = a_mod(&backend, &[("scripts/p.pta", src)], &[]);
+    let b = db.build("game", &Default::default());
+    let got: Vec<_> = errors(&b)
+        .iter()
+        .map(|e| (e.code, seen(&db, e).0, seen(&db, e).1, e.message.clone()))
+        .collect();
+    assert_eq!(
+        got,
+        [
+            (
+                "P0439",
+                3,
+                "Risky".to_string(),
+                "A trait's function that can fail isn't built in this compiler yet.".to_string()
+            ),
+            (
+                "P0402",
+                7,
+                "Calm".to_string(),
+                "`Twice` already offers `Calm`".to_string()
+            ),
+        ]
+    );
+}
+
+// ---- names across mods --------------------------------------------------------------
+
+/// A type named by a mod this one does not depend on: one error at the mod's name,
+/// in r1's words. (r1 itself names it in a query: `the_freeze_spell`, below.)
+#[test]
+fn a_mod_that_is_no_dependency_is_unknown_wherever_a_type_is_written() {
+    let Some(backend) = backend() else { return };
+    let src = "component Nova {
+    needs belt: beltworks.Conveyor
+    fn f(x: beltworks.Speed) -> int { return 1 }
+    on use() { let y: beltworks.Conveyor? = none }
+}
+";
+    let mut db = a_mod(&backend, &[("scripts/nova.pta", src)], &[base(&backend)]);
+    let b = db.build("frostcraft", &Default::default());
+    let got: Vec<_> = errors(&b)
+        .iter()
+        .map(|e| (e.code, seen(&db, e).0, seen(&db, e).1, e.message.clone()))
+        .collect();
+    let want = |line| {
+        (
+            "P0608",
+            line,
+            "beltworks".to_string(),
+            "frostcraft doesn't depend on beltworks.".to_string(),
+        )
+    };
+    assert_eq!(got, [want(2), want(3), want(4)]);
+    assert_eq!(
+        errors(&b)[0].help.as_deref(),
+        Some(
+            "A mod you don't depend on is unknown here. Use a trait from a mod both depend on, or add `beltworks` under `[deps]` in mod.toml."
+        )
+    );
+}
+
+/// A dependency's type may be named by its mod; a type the mod does not have is
+/// said so.
+#[test]
+fn a_dependencys_type_may_be_named_by_its_mod() {
+    let Some(backend) = backend() else { return };
+    let kinds = "pub enum Reason { melted, broken }\n";
+    let base = a_mod(&backend, &[("scripts/k.pta", kinds)], &[]).interface("base");
+    let src = "component C {
+    fn why(r: base.Reason) -> bool { return r == .melted }
+    fn how(r: base.Method) -> bool { return true }
+}
+";
+    let mut db = a_mod(&backend, &[("scripts/c.pta", src)], &[base]);
+    let b = db.build("frostcraft", &Default::default());
+    assert_eq!(
+        only(&db, &b),
+        (
+            "P0201",
+            3,
+            "Method".to_string(),
+            "there is no type `Method`".to_string()
+        )
+    );
+}
+
+/// The mod's own names win over a dependency's, so adding a dependency never
+/// changes existing code; a name two dependencies share is neither's, and using it
+/// says so [X1].
+#[test]
+fn own_names_win_and_a_name_two_dependencies_share_is_an_error_where_used() {
+    let Some(backend) = backend() else { return };
+    let one = a_mod(
+        &backend,
+        &[(
+            "scripts/a.pta",
+            "pub enum Mood { calm, cross }\npub enum Tone { low, high }\n",
+        )],
+        &[],
+    )
+    .interface("one");
+    let two = a_mod(
+        &backend,
+        &[("scripts/b.pta", "pub enum Mood { glad, sad, mad }\n")],
+        &[],
+    )
+    .interface("two");
+    // Its own `Tone` has a case the dependency's lacks: it is the one in scope.
+    let own = "enum Tone { flat }
+component C {
+    fn f() -> Tone { return .flat }
+}
+";
+    let mut db = a_mod(
+        &backend,
+        &[("scripts/c.pta", own)],
+        &[one.clone(), two.clone()],
+    );
+    clean(&db.build("three", &Default::default()));
+
+    let uses = "component C {\n    fn g(m: Mood) -> int { return 1 }\n}\n";
+    let mut db = a_mod(&backend, &[("scripts/c.pta", uses)], &[one.clone(), two]);
+    let b = db.build("three", &Default::default());
+    assert_eq!(
+        only(&db, &b),
+        (
+            "P0609",
+            2,
+            "Mood".to_string(),
+            "`Mood` is a type of both `one` and `two`, so this can't say which.".to_string()
+        )
+    );
+    // With one of them alone it is that one's.
+    let mut db = a_mod(&backend, &[("scripts/c.pta", uses)], &[one]);
+    clean(&db.build("three", &Default::default()));
+}
+
+/// What is `pub` is `pub` all the way down, and a `pub` trait's functions take and
+/// give only what can be handed to another mod.
+#[test]
+fn a_pub_signature_is_pub_all_the_way_down_and_crosses() {
+    let Some(backend) = backend() else { return };
+    let src = "enum Reason { melted, broken }
+pub struct Chill { why: Reason }
+pub trait Freezable {
+    fn freeze(why: Reason)
+    fn say(words: text)
+    fn who() -> Player
+    fn maybe(n: int?)
+}
+trait Inside {
+    fn say(words: text, why: Reason)
+}
+";
+    let mut db = a_mod(&backend, &[("scripts/p.pta", src)], &[]);
+    let b = db.build("base", &Default::default());
+    let got: Vec<_> = errors(&b)
+        .iter()
+        .map(|e| (e.code, seen(&db, e).0, seen(&db, e).1, e.message.clone()))
+        .collect();
+    assert_eq!(
+        got,
+        [
+            (
+                "P0417",
+                2,
+                "Reason".to_string(),
+                "`Chill` is `pub`, and `Reason` isn't: another mod couldn't say what it holds".to_string()
+            ),
+            (
+                "P0417",
+                4,
+                "Reason".to_string(),
+                "`Freezable` is `pub`, and `Reason` isn't: another mod couldn't say what `freeze` takes and gives"
+                    .to_string()
+            ),
+            (
+                "P0443",
+                5,
+                "text".to_string(),
+                "`text` can't cross between mods in this compiler yet.".to_string()
+            ),
+            (
+                "P0443",
+                6,
+                "Player".to_string(),
+                "`Player` can't cross between mods in this compiler yet.".to_string()
+            ),
+            (
+                "P0443",
+                7,
+                "int?".to_string(),
+                "`int?` can't cross between mods in this compiler yet.".to_string()
+            ),
+        ]
+    );
+}

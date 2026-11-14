@@ -133,6 +133,7 @@ mod tests {
             upgrade: None,
             holder: Default::default(),
             client: None,
+            offers: vec![],
         }
     }
 

@@ -4,6 +4,7 @@
 
 pub mod check;
 pub mod diag;
+pub mod interface;
 pub mod items;
 pub mod predict;
 pub mod prelude;
@@ -12,6 +13,7 @@ pub mod ty;
 
 pub use check::{BodySyntax, CheckCx, Checked, check_body, check_handler};
 pub use diag::{Diagnostic, Edit, Fix, Severity};
+pub use interface::Interface;
 pub use items::{
     Assets, Audience, ComponentSig, Const, FileItems, FnSig, HandlerSig, Holder, ItemCx,
     SettingSig, UpgradeSig, VarSig, file_items,

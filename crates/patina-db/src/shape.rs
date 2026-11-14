@@ -165,10 +165,14 @@ fn function(f: &FnSig, s: &mut Sides) {
         waits_itself,
         calls,
         of_handler,
+        ret_range,
+        wait_at,
+        default_of,
     } = f;
     s.what(&(name, public, ret, fails, mints, qualified, member_index));
     s.what(&(waits, waits_itself, calls, of_handler, params.len()));
-    s.place(name_range);
+    s.what(default_of);
+    s.place(&(name_range, ret_range, wait_at));
     for p in params {
         param(p, s);
     }
@@ -220,8 +224,11 @@ fn component(c: &ComponentSig, s: &mut Sides) {
         upgrade: up,
         holder,
         client,
+        offers,
     } = c;
     s.what(&(name, file, holder, client.is_some(), up.is_some()));
+    s.what(&offers.iter().map(|(t, _)| *t).collect::<Vec<_>>());
+    s.place(&offers.iter().map(|(_, at)| *at).collect::<Vec<_>>());
     s.what(&(vars.len(), settings.len(), needs.len(), events.len()));
     s.what(&(fns.len(), handlers.len()));
     s.place(&(name_range, client));
@@ -287,6 +294,12 @@ pub fn host(prelude: &HostPrelude) -> Key {
         events,
         globals,
         server_assets,
+        // What a mod's build adds: none of the host's own.
+        module: _,
+        deps: _,
+        origins: _,
+        publics: _,
+        clashes: _,
     } = prelude;
     // These hold no source positions of the mod, and their `Debug` text names every
     // field they have.
@@ -308,7 +321,15 @@ pub fn types(prelude: &HostPrelude, host: Key, s: &mut Sides) {
         events,
         globals,
         server_assets: _,
+        module,
+        deps,
+        origins,
+        publics,
+        clashes,
     } = prelude;
+    // Whose the mod is, what it depends on, and whose each type is: a body's check
+    // names them and resolves by them.
+    s.what(&(module, deps, origins, publics, clashes));
     // A mod's files add only enums, structs, traits and enums with values; the rest
     // is the host's, hashed once. Their lengths say so if that ever changes.
     s.what(&(
@@ -320,8 +341,12 @@ pub fn types(prelude: &HostPrelude, host: Key, s: &mut Sides) {
     ));
     s.what(&(enums.len(), structs.len(), traits.len(), payloads));
     for e in enums {
-        let EnumSig { name, cases } = e;
-        s.what(&(name, cases));
+        let EnumSig {
+            name,
+            cases,
+            public,
+        } = e;
+        s.what(&(name, cases, public));
     }
     structs.iter().for_each(|x| strukt(x, s));
     traits.iter().for_each(|t| trait_sig(t, s));

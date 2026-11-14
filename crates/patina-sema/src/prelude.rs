@@ -30,6 +30,8 @@ pub struct HostTypeSig {
 pub struct EnumSig {
     pub name: String,
     pub cases: Vec<String>,
+    /// `pub enum`: the mod's dependents see it [X4].
+    pub public: bool,
 }
 
 /// What predicted code may do with a host binding (P3; the host description's
@@ -163,6 +165,20 @@ pub struct HostPrelude {
     /// predicted code reads a setting of such a kind inside `server { }` only.
     /// The host says which (its `assets_predicted`); empty when it says nothing.
     pub server_assets: std::collections::BTreeSet<String>,
+    /// The mod being built, by its id (`frostcraft`); empty for a host's prelude
+    /// alone. Messages name it, and a trait's functions are numbered under it.
+    pub module: String,
+    /// The mods it lists as dependencies, by id [X1]. A mod not among them is
+    /// unknown here.
+    pub deps: Vec<String>,
+    /// Where each type of a dependency comes from: the type's name, and its mod
+    /// [X1]. A type of the host's or of the mod being built has no entry.
+    pub origins: std::collections::BTreeMap<String, String>,
+    /// The mod's own types that are `pub`: its dependents see them [X4].
+    pub publics: std::collections::BTreeSet<String>,
+    /// A name two dependencies both declare, with the two mods: neither is in
+    /// scope, and using the name is an error where it is used [X1].
+    pub clashes: Vec<(String, String, String)>,
 }
 
 impl HostPrelude {
@@ -285,6 +301,54 @@ impl HostPrelude {
         self.traits
             .get(id as usize)
             .map_or_else(|| "?".into(), |t| t.name.clone())
+    }
+
+    /// The mod a type named `name` belongs to: a dependency's id, or the mod
+    /// being built for one of its own (and for the host's, which are everyone's).
+    pub fn mod_of(&self, name: &str) -> &str {
+        self.origins
+            .get(name)
+            .map_or(self.module.as_str(), String::as_str)
+    }
+
+    /// Whether the type named `name` came from a dependency.
+    pub fn is_foreign(&self, name: &str) -> bool {
+        self.origins.contains_key(name)
+    }
+
+    /// Why no type is called `name`, when two dependencies both have one [X1].
+    pub fn clash(&self, name: &str) -> Option<(&str, &str)> {
+        self.clashes
+            .iter()
+            .find(|(n, _, _)| n == name)
+            .map(|(_, a, b)| (a.as_str(), b.as_str()))
+    }
+
+    /// Whether a value of `ty` can be handed to another mod in this compiler:
+    /// plain values and quantities, places, entities, enums, and structs and
+    /// cases made of those [X4].
+    pub fn crosses(&self, ty: Ty) -> bool {
+        match ty {
+            Ty::Int
+            | Ty::Float
+            | Ty::Bool
+            | Ty::Str
+            | Ty::Angle
+            | Ty::Time
+            | Ty::Distance
+            | Ty::Speed
+            | Ty::Entity
+            | Ty::Enum(_)
+            | Ty::Unit
+            | Ty::Error => true,
+            Ty::Struct(s) => s.fields.iter().all(|(_, t)| self.crosses(*t)),
+            Ty::Payload(p) => p
+                .cases
+                .iter()
+                .all(|(_, fields)| fields.iter().all(|(_, t)| self.crosses(*t))),
+            Ty::Host(h) => h.repr == Repr::Point,
+            _ => false,
+        }
     }
 
     /// The asset type of asset kind `kind` (`item` to `Item`).
@@ -513,8 +577,58 @@ pub fn declare_types(
     prelude: &mut HostPrelude,
     files: &[(&str, &patina_syntax::SyntaxNode)],
 ) -> Vec<(String, Diagnostic)> {
+    let files: Vec<TypeFile<'_>> = files
+        .iter()
+        .map(|(path, tree)| TypeFile {
+            path,
+            tree,
+            origin: None,
+        })
+        .collect();
+    declare_types_from(prelude, &files)
+}
+
+/// A file whose types are declared: one of the mod's own, or the `pub` surface of
+/// a dependency ([`crate::interface::Interface`]), which says whose it is.
+#[derive(Clone, Copy)]
+pub struct TypeFile<'a> {
+    pub path: &'a str,
+    pub tree: &'a patina_syntax::SyntaxNode,
+    /// The dependency this is the surface of; none for the mod's own files.
+    pub origin: Option<&'a str>,
+}
+
+/// [`declare_types`], with the surfaces of the mod's dependencies among the files
+/// [X1]. A dependency's types are in scope by their bare names. The mod's own
+/// names win, so adding a dependency never changes existing code; a name two
+/// dependencies both declare is in scope from neither ([`HostPrelude::clashes`]).
+/// A dependency's own mistakes are its build's to report: nothing is said of them
+/// here.
+pub fn declare_types_from(
+    prelude: &mut HostPrelude,
+    all: &[TypeFile<'_>],
+) -> Vec<(String, Diagnostic)> {
     use crate::ty::{PayloadTy, StructTy};
     let mut diags: Vec<(String, Diagnostic)> = Vec::new();
+    let files: Vec<(&str, &patina_syntax::SyntaxNode)> =
+        all.iter().map(|f| (f.path, f.tree)).collect();
+    let files = &files[..];
+    let origin_of = |file: &str| all.iter().find(|f| f.path == file).and_then(|f| f.origin);
+    // The names the mod's own files declare: a dependency's type of the same name
+    // is left out, without a word.
+    let own_names: Vec<String> = all
+        .iter()
+        .filter(|f| f.origin.is_none())
+        .filter_map(|f| ast::SourceFile::cast(f.tree))
+        .flat_map(|sf| {
+            sf.enums()
+                .filter_map(|e| e.name())
+                .chain(sf.structs().filter_map(|s| s.name()))
+                .chain(sf.traits().filter_map(|t| t.name()))
+                .map(|n| n.text.clone())
+                .collect::<Vec<_>>()
+        })
+        .collect();
     // A type's name is its own: not one the host already has (until imports exist
     // [X1], a mod's type that took one was never looked at, without a word), and
     // declared once in the mod. A declaration under a name already taken is
@@ -532,6 +646,33 @@ pub fn declare_types(
             .chain(sf.traits().filter_map(|t| t.name()))
             .collect();
         names.sort_by_key(|n| n.range.start);
+        if let Some(origin) = origin_of(file) {
+            for n in names {
+                let earlier = taken
+                    .iter()
+                    .find(|(t, _, _)| *t == n.text.as_str())
+                    .map(|(_, f, r)| (*f, *r));
+                if own_names.contains(&n.text) || prelude.ty(&n.text).is_some() {
+                    left_out.push((file, n.range));
+                } else if let Some((first_file, first)) = earlier {
+                    left_out.push((file, n.range));
+                    // Two dependencies with one name: neither is in scope.
+                    if let Some(other) = origin_of(first_file).filter(|o| *o != origin) {
+                        left_out.push((first_file, first));
+                        if prelude.clash(&n.text).is_none() {
+                            prelude.clashes.push((
+                                n.text.clone(),
+                                other.to_string(),
+                                origin.to_string(),
+                            ));
+                        }
+                    }
+                } else {
+                    taken.push((n.text.as_str(), file, n.range));
+                }
+            }
+            continue;
+        }
         for n in names {
             if prelude.ty(&n.text).is_some() {
                 diags.push((
@@ -598,6 +739,7 @@ pub fn declare_types(
             prelude.enums.push(EnumSig {
                 name: name.text.clone(),
                 cases,
+                public: e.is_pub(),
             });
         }
     }
@@ -832,6 +974,11 @@ pub fn declare_types(
                 .events()
                 .filter_map(|e| e.name().map(|n| n.text.clone()))
                 .collect();
+            if let Some(tname) = t.name() {
+                for f in t.fns() {
+                    default_uses(t, f, &tname.text, file, &mut diags);
+                }
+            }
             if let Some(sig) = prelude.traits.get_mut(k) {
                 sig.fns = fns;
                 sig.events = events;
@@ -868,7 +1015,225 @@ pub fn declare_types(
             }
         }
     }
+    // Whose each dependency's type is, and which of the mod's own are `pub`.
+    for (file, tree) in files {
+        let Some(sf) = ast::SourceFile::cast(tree) else {
+            continue;
+        };
+        let origin = origin_of(file);
+        let named = sf
+            .enums()
+            .filter_map(|e| Some((e.name()?, e.is_pub())))
+            .chain(sf.structs().filter_map(|s| Some((s.name()?, s.is_pub()))))
+            .chain(sf.traits().filter_map(|t| Some((t.name()?, t.is_pub()))));
+        for (n, public) in named {
+            if out(file, n) {
+                continue;
+            }
+            match origin {
+                Some(o) => {
+                    prelude.origins.insert(n.text.clone(), o.to_string());
+                }
+                None if public && !file.is_empty() => {
+                    prelude.publics.insert(n.text.clone());
+                }
+                None => {}
+            }
+        }
+    }
+    // What is `pub` is `pub` all the way down [X4], and a `pub` trait's functions
+    // take and give only what this compiler can hand to another mod.
+    for (file, tree) in files {
+        if file.is_empty() || origin_of(file).is_some() {
+            continue;
+        }
+        let Some(sf) = ast::SourceFile::cast(tree) else {
+            continue;
+        };
+        let mut private = |owner: &str, what: &str, types: Vec<Option<ast::TypeRef<'_>>>| {
+            let mut names = Vec::new();
+            for t in types {
+                type_names(t, &mut names);
+            }
+            for n in names {
+                if own_names.contains(&n.text) && !prelude.publics.contains(&n.text) {
+                    diags.push((
+                        file.to_string(),
+                        Diagnostic::error(
+                            "P0417",
+                            n.range,
+                            format!(
+                                "`{owner}` is `pub`, and `{}` isn't: another mod couldn't say what {what}",
+                                n.text
+                            ),
+                        )
+                        .help(format!(
+                            "make `{}` `pub` too: what is public is public all the way down",
+                            n.text
+                        )),
+                    ));
+                }
+            }
+        };
+        for s in sf.structs().filter(|s| s.is_pub()) {
+            let Some(name) = s.name().filter(|n| !out(file, n)) else {
+                continue;
+            };
+            private(&name.text, "it holds", s.fields().map(|f| f.ty()).collect());
+        }
+        for e in sf.enums().filter(|e| e.is_pub()) {
+            let Some(name) = e.name().filter(|n| !out(file, n)) else {
+                continue;
+            };
+            private(
+                &name.text,
+                "its cases carry",
+                e.cases()
+                    .flat_map(|c| c.params().map(|p| p.ty()).collect::<Vec<_>>())
+                    .collect(),
+            );
+        }
+        for t in sf.traits().filter(|t| t.is_pub()) {
+            let Some(name) = t.name().filter(|n| !out(file, n)) else {
+                continue;
+            };
+            for f in t.fns() {
+                let fname = f.name().map(|n| n.text.clone()).unwrap_or_default();
+                let mut types: Vec<Option<ast::TypeRef<'_>>> = f.params().map(|p| p.ty()).collect();
+                types.push(f.ret());
+                private(&name.text, &format!("`{fname}` takes and gives"), types);
+            }
+        }
+        for t in sf.traits().filter(|t| t.is_pub()) {
+            if t.name().is_none_or(|n| out(file, n)) {
+                continue;
+            }
+            for f in t.fns() {
+                let written = f.params().filter_map(|p| p.ty()).chain(f.ret());
+                for ty in written {
+                    let crosses = match ty.name().and_then(|n| prelude.ty(&n.text)) {
+                        // A name that is no type is an error of its own.
+                        None if !ty.is_list() => true,
+                        None | Some(Ty::Trait(_)) => false,
+                        Some(found) => !ty.optional() && prelude.crosses(found),
+                    };
+                    if !crosses {
+                        diags.push((
+                            file.to_string(),
+                            Diagnostic::error(
+                                "P0443",
+                                ty.range(),
+                                format!(
+                                    "`{}` can't cross between mods in this compiler yet.",
+                                    ty.syntax().text().trim()
+                                ),
+                            )
+                            .help("A `pub` trait's functions take and give plain values, places, entities, enums, and structs of those."),
+                        ));
+                    }
+                }
+            }
+        }
+    }
+    diags.retain(|(file, _)| origin_of(file).is_none());
     diags
+}
+
+/// The type names a written type holds: its own, or its item's for a list.
+fn type_names<'a>(t: Option<ast::TypeRef<'a>>, out: &mut Vec<&'a patina_syntax::SyntaxToken>) {
+    let Some(t) = t else { return };
+    if let Some(item) = t.item() {
+        type_names(Some(item), out);
+    } else if t.qualifier().is_none()
+        && let Some(n) = t.name()
+    {
+        out.push(n);
+    }
+}
+
+/// A default uses only what its trait itself promises [X3]: the function's own
+/// parameters, what its code declares, and the trait's other functions. Anything
+/// else belongs to one offerer or another, and the default is every offerer's.
+fn default_uses(
+    t: ast::TraitItem<'_>,
+    f: ast::FnMember<'_>,
+    trait_name: &str,
+    file: &str,
+    diags: &mut Vec<(String, Diagnostic)>,
+) {
+    use patina_syntax::{SyntaxElement, SyntaxKind as K, SyntaxNode};
+    let code: &SyntaxNode = match (f.body(), f.arrow_value()) {
+        (Some(b), _) => b.syntax(),
+        (None, Some(v)) => v.0,
+        (None, None) => return,
+    };
+    let promised: Vec<String> = t
+        .fns()
+        .filter_map(|f| f.name().map(|n| n.text.clone()))
+        .collect();
+    // The names its own code may use: its parameters, and whatever it declares.
+    let mut own: Vec<String> = f
+        .params()
+        .filter_map(|p| p.name().map(|n| n.text.clone()))
+        .collect();
+    own.extend(
+        code.descendants()
+            .into_iter()
+            .filter(|n| n.kind == K::Name)
+            .filter_map(|n| n.token_kind(K::Ident))
+            .map(|n| n.text.clone()),
+    );
+    fn walk(
+        node: &SyntaxNode,
+        called: bool,
+        own: &[String],
+        promised: &[String],
+        found: &mut Vec<(patina_syntax::TextRange, String)>,
+    ) {
+        if node.kind == K::NameRef {
+            if let Some(n) = node.token_kind(K::Ident) {
+                let fine = matches!(n.text.as_str(), "true" | "false" | "none")
+                    || own.contains(&n.text)
+                    || (called && promised.contains(&n.text));
+                if !fine {
+                    found.push((n.range, n.text.clone()));
+                }
+            }
+            return;
+        }
+        // A member's name (`x.name`) is whatever its value has: only the value
+        // before the dot is a name of the default's own.
+        let member = matches!(node.kind, K::FieldExpr | K::OptFieldExpr);
+        let mut first = true;
+        for c in &node.children {
+            if let SyntaxElement::Node(n) = c {
+                if member && !first {
+                    break;
+                }
+                // The function a call names is its first part.
+                walk(n, node.kind == K::CallExpr && first, own, promised, found);
+                first = false;
+            }
+        }
+    }
+    let mut found = Vec::new();
+    walk(code, false, &own, &promised, &mut found);
+    for (range, name) in found {
+        diags.push((
+            file.to_string(),
+            Diagnostic::error(
+                "P0435",
+                range,
+                format!(
+                    "A default can use only what `{trait_name}` itself promises, and `{name}` isn't one of its functions."
+                ),
+            )
+            .help(format!(
+                "A default is every offerer's, so it can't read what one of them has. `{trait_name}` promises: {}.",
+                promised.join(", ")
+            )),
+        ));
+    }
 }
 
 /// A field's default: a value written out, as a var's starting value is (see

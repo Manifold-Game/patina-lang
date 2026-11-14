@@ -1430,6 +1430,13 @@ impl Cx<'_> {
     }
 
     fn type_ref(&mut self, t: ast::TypeRef<'_>) -> Option<Ty> {
+        let mut said = Vec::new();
+        if !crate::items::written_ok(self.cx.prelude, t, &mut said) {
+            for d in said {
+                self.report(Box::new(d));
+            }
+            return Some(Ty::Error);
+        }
         let n = t.name()?;
         let amount = self
             .cx
@@ -1441,9 +1448,7 @@ impl Cx<'_> {
             Some(ty) if t.optional() => Some(Ty::opt(ty)),
             Some(ty) => Some(ty),
             None => {
-                self.report(diag(|| {
-                    Diagnostic::error("P0201", n.range, format!("there is no type `{}`", n.text))
-                }));
+                self.report(diag(|| crate::items::no_type(self.cx.prelude, n)));
                 Some(Ty::Error)
             }
         }

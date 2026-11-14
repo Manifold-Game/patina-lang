@@ -36,8 +36,8 @@ use patina_ir::lower::{Lowered, lower_body};
 use patina_ir::{SourceFile, frame};
 use patina_manifold::{Backend, BodyRef, LinkInput, Linked, package::ShapeLedger, screens};
 use patina_sema::{
-    Assets, BodySyntax, CheckCx, ComponentSig, Diagnostic, FileItems, HostPrelude, ItemCx,
-    TypedBody, check_body, file_items,
+    Assets, BodySyntax, CheckCx, ComponentSig, Diagnostic, FileItems, HostPrelude, Interface,
+    ItemCx, TypedBody, check_body, file_items,
 };
 use patina_syntax::{LineIndex, Parse, ast, parse_file};
 
@@ -280,6 +280,9 @@ pub struct Db {
     last: Option<ReloadShape>,
     /// Compute every reused result again and compare ([`Db::set_verify`]).
     verify: bool,
+    /// The `pub` surface of each mod this one depends on, by the mod's id [X1,
+    /// X6]: what the build sees of them, and all it sees.
+    interfaces: BTreeMap<String, Interface>,
 }
 
 impl Db {
@@ -300,7 +303,40 @@ impl Db {
             builds: 0,
             last: None,
             verify: std::env::var_os("PATINA_VERIFY_REUSE").is_some_and(|v| v == "1"),
+            interfaces: BTreeMap::new(),
         }
+    }
+
+    /// The mods this one depends on, each by its `pub` surface: the whole list,
+    /// replacing the one before. A dependency that declares nothing `pub` is
+    /// still listed ([`Interface::empty`]): a mod that is not here is unknown to
+    /// the build [X1].
+    pub fn set_interfaces(&mut self, interfaces: Vec<Interface>) {
+        self.interfaces = interfaces
+            .into_iter()
+            .map(|i| (i.module.clone(), i))
+            .collect();
+    }
+
+    /// The `pub` surface of the mod this database holds, as `mod_id`: what a mod
+    /// that depends on it is given ([`Db::set_interfaces`]). It reads the files'
+    /// declarations and nothing of their bodies.
+    pub fn interface(&mut self, mod_id: &str) -> Interface {
+        let mut stats = Stats::default();
+        let paths: Vec<String> = self.files.keys().cloned().collect();
+        let parsed: Vec<(String, String, Arc<Parse>)> = paths
+            .into_iter()
+            .map(|path| {
+                let text = self.files[&path].clone();
+                let parse = self.parse(&text, &mut stats);
+                (path, text, parse)
+            })
+            .collect();
+        let files: Vec<(&str, &str, &patina_syntax::SyntaxNode)> = parsed
+            .iter()
+            .map(|(path, text, parse)| (path.as_str(), text.as_str(), &parse.tree))
+            .collect();
+        Interface::of(mod_id, &files)
     }
 
     /// Check the database's own reuse: every result a build takes from a cache is
@@ -420,18 +456,44 @@ impl Db {
         // The mod's enums, structs and traits join the prelude's: every file sees
         // them.
         let mut prelude = self.prelude.clone();
+        prelude.module = mod_id.to_string();
+        prelude.deps = self.interfaces.keys().cloned().collect();
         for path in &paths {
             let text = self.files[path].clone();
             let parse = self.parse(&text, &mut stats);
             amounts.extend(patina_sema::items::amounts_of(&parse.tree));
             parses.push((path, text, parse));
         }
+        // What each dependency says of itself: its surface, read as a file of
+        // declarations, and nothing else of it [X1, X6].
+        let surfaces: Vec<(String, String, String, Arc<Parse>)> = self
+            .interfaces
+            .values()
+            .filter(|i| !i.text.is_empty())
+            .cloned()
+            .collect::<Vec<_>>()
+            .into_iter()
+            .map(|i| {
+                let parse = self.parse(&i.text, &mut stats);
+                (i.path(), i.module, i.text, parse)
+            })
+            .collect();
         {
-            let trees: Vec<(&str, &patina_syntax::SyntaxNode)> = parses
+            use patina_sema::prelude::TypeFile;
+            let trees: Vec<TypeFile<'_>> = surfaces
                 .iter()
-                .map(|(p, _, parse)| (p.as_str(), &parse.tree))
+                .map(|(path, module, _, parse)| TypeFile {
+                    path,
+                    tree: &parse.tree,
+                    origin: Some(module),
+                })
+                .chain(parses.iter().map(|(p, _, parse)| TypeFile {
+                    path: p.as_str(),
+                    tree: &parse.tree,
+                    origin: None,
+                }))
                 .collect();
-            for (file, d) in patina_sema::prelude::declare_types(&mut prelude, &trees) {
+            for (file, d) in patina_sema::prelude::declare_types_from(&mut prelude, &trees) {
                 diagnostics.push(d.in_file(&file));
             }
         }
@@ -475,9 +537,18 @@ impl Db {
             }
             parsed.push((path.clone(), text, parse));
         }
+        // The dependencies' surfaces come after the mod's own files: a default's
+        // code is in one, and its lines are that file's.
+        let own_files = parsed.len();
+        for (path, _, text, parse) in surfaces {
+            parsed.push((path, text, parse));
+        }
 
-        // What only the whole mod can say: each struct has what its traits promise
-        // [X3], and no two declarations make one engine key.
+        // What each component leaves to its traits' defaults is its own function,
+        // with the trait's code [X3].
+        patina_sema::items::offered_defaults(&prelude, &mut components);
+        // What only the whole mod can say: each struct and component has what its
+        // traits promise [X3], and no two declarations make one engine key.
         for (file, d) in patina_sema::items::check_mod(&prelude, &components, &amount_ranges) {
             diagnostics.push(d.in_file(&file));
         }
@@ -485,6 +556,10 @@ impl Db {
         // the mod's signatures changed.
         // Which functions wait: theirs and their callers' [M3].
         patina_sema::items::mark_waits(&mut components);
+        // A trait's function can't [X3].
+        for (file, d) in patina_sema::items::trait_waits(&prelude, &components) {
+            diagnostics.push(d.in_file(&file));
+        }
 
         // Persist versions: each part's saved shape (O5), its fields by name and
         // type and by declared kind. An upgrade reads what earlier versions saved,
@@ -607,7 +682,16 @@ impl Db {
                     .flat_map(|e| e.members())
                     .collect(),
             };
-            let mut todo = Vec::new();
+            // Each body with the file its code is in: the component's own, but for
+            // a trait's default, whose code is where the trait is declared.
+            let mut todo: Vec<(
+                BodyRef,
+                BodySyntax<'_>,
+                patina_syntax::TextRange,
+                String,
+                &str,
+                &str,
+            )> = Vec::new();
             for (hi, h) in comp.handlers.iter().enumerate() {
                 // A handler whose code waits: its body is checked as the function it
                 // starts, and the handler only starts it [M2].
@@ -623,6 +707,8 @@ impl Db {
                         BodySyntax::HandlerFn(fi, hs),
                         hs.range(),
                         comp.fns[fi].qualified.clone(),
+                        comp.file.as_str(),
+                        text.as_str(),
                     ));
                     bodies.push((
                         ci,
@@ -638,16 +724,44 @@ impl Db {
                         BodySyntax::Handler(hi, hs),
                         hs.range(),
                         h.qualified.clone(),
+                        comp.file.as_str(),
+                        text.as_str(),
                     ));
                 }
             }
             for (fi, f) in comp.fns.iter().enumerate() {
+                if let Some(d) = &f.default_of {
+                    // The trait's own function, in the file that declares it.
+                    let found = parsed.iter().find(|(p, ..)| *p == d.file).and_then(
+                        |(path, text, parse)| {
+                            let fs = ast::SourceFile::cast(&parse.tree)?
+                                .traits()
+                                .find(|t| t.name().is_some_and(|n| n.text == d.trait_name))?
+                                .fns()
+                                .find(|x| x.name().is_some_and(|n| n.text == f.name))?;
+                            Some((fs, path.as_str(), text.as_str()))
+                        },
+                    );
+                    if let Some((fs, path, text)) = found {
+                        todo.push((
+                            BodyRef::Fn(fi),
+                            BodySyntax::Fn(fi, fs),
+                            fs.range(),
+                            f.qualified.clone(),
+                            path,
+                            text,
+                        ));
+                    }
+                    continue;
+                }
                 if let Some(ast::Member::Fn(fs)) = members.get(f.member_index).copied() {
                     todo.push((
                         BodyRef::Fn(fi),
                         BodySyntax::Fn(fi, fs),
                         fs.range(),
                         f.qualified.clone(),
+                        comp.file.as_str(),
+                        text.as_str(),
                     ));
                 }
             }
@@ -659,12 +773,14 @@ impl Db {
                     BodySyntax::Upgrade(us),
                     us.range(),
                     format!("{}.upgrade", comp.name),
+                    comp.file.as_str(),
+                    text.as_str(),
                 ));
             }
-            for (which, syntax, range, qualified) in todo {
+            for (which, syntax, range, qualified, file, text) in todo {
                 let start = range.start;
                 let body_text = &text[range.start as usize..range.end as usize];
-                let key = key(&(mod_shape, ci, &qualified, body_text));
+                let key = key(&(mod_shape, ci, &qualified, body_text, file));
                 // Where everything is declared and where this body starts: what a
                 // check that kept a position outside its own text is good for.
                 let places = shape::key(&(mod_places, start));
@@ -721,7 +837,7 @@ impl Db {
                                         "the compiler reused a check of `{qualified}` that no longer holds (a compiler bug)"
                                     ),
                                 )
-                                .in_file(&comp.file),
+                                .in_file(file),
                             );
                         }
                         c
@@ -739,13 +855,13 @@ impl Db {
                     } else {
                         d
                     };
-                    d.in_file(&comp.file)
+                    d.in_file(file)
                 }));
                 bodies.push((
                     ci,
                     which,
                     cached.body.shifted(i64::from(start)),
-                    comp.file.clone(),
+                    file.to_string(),
                 ));
             }
         }
@@ -811,10 +927,12 @@ impl Db {
         // Lowering, per body, reused when the body and its place are the same.
         let files: Vec<SourceFile> = parsed
             .iter()
-            .map(|(path, text, _)| SourceFile {
+            .enumerate()
+            .map(|(i, (path, text, _))| SourceFile {
                 path: path.clone(),
                 sha256: sha256(text.as_bytes()),
-                library: false,
+                // A dependency's surface is not the mod's own code.
+                library: i >= own_files,
             })
             .collect();
         let mut lowered = Vec::new();

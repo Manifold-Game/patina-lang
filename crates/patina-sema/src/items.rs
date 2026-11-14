@@ -319,6 +319,21 @@ pub struct FnSig {
     /// The body of handler `i` of the component, when that handler's code may wait:
     /// the handler starts this function, which runs as a task [M2].
     pub of_handler: Option<usize>,
+    /// Where its result's type is written (its name, when it gives nothing back).
+    pub ret_range: TextRange,
+    /// Its first `wait`, when its own code has one.
+    pub wait_at: Option<TextRange>,
+    /// A trait's default, which this component did not write itself [X3]: the
+    /// trait whose function `name` gives the code.
+    pub default_of: Option<DefaultOf>,
+}
+
+/// Where a default's code is: the file that declares its trait (a dependency's
+/// surface, for a dependency's trait) and the trait's name.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct DefaultOf {
+    pub file: String,
+    pub trait_name: String,
 }
 
 /// What holds a set of functions: a component (the engine runs it on entities), or
@@ -362,6 +377,9 @@ pub struct ComponentSig {
     pub holder: Holder,
     /// `client component`: the `client` word, if written [P6].
     pub client: Option<TextRange>,
+    /// The traits it says it offers (`component Conveyor: Freezable`), each by its
+    /// index in the prelude's traits, with where it is named [X3].
+    pub offers: Vec<(u16, TextRange)>,
 }
 
 impl ComponentSig {
@@ -475,16 +493,15 @@ pub struct ItemCx<'a> {
 impl ItemCx<'_> {
     /// A written type, `T?` included: `None` (reported) when it names nothing.
     pub fn type_ref(&self, t: ast::TypeRef<'_>, diags: &mut Vec<Diagnostic>) -> Option<Ty> {
+        if !written_ok(self.prelude, t, diags) {
+            return None;
+        }
         let tn = t.name()?;
         match self.ty(&tn.text) {
             Some(ty) if t.optional() => Some(Ty::opt(ty)),
             Some(ty) => Some(ty),
             None => {
-                diags.push(Diagnostic::error(
-                    "P0201",
-                    tn.range,
-                    format!("there is no type `{}`", tn.text),
-                ));
+                diags.push(no_type(self.prelude, tn));
                 None
             }
         }
@@ -526,6 +543,7 @@ pub fn enums_of(tree: &SyntaxNode) -> Vec<crate::prelude::EnumSig> {
                             .cases()
                             .filter_map(|c| c.name().map(|t| t.text.clone()))
                             .collect(),
+                        public: e.is_pub(),
                     })
                 })
                 .collect()
@@ -681,7 +699,32 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
             upgrade: None,
             holder: Holder::Component,
             client: comp.client().map(|t| t.range),
+            offers: Vec::new(),
         };
+        // What it says it offers [X3]. A trait's events are the offerer's own.
+        for t in comp.traits() {
+            match cx.prelude.traits.iter().position(|x| x.name == t.text) {
+                Some(i) if sig.offers.iter().any(|(have, _)| *have == i as u16) => {
+                    out.diagnostics.push(Diagnostic::error(
+                        "P0402",
+                        t.range,
+                        format!("`{}` already offers `{}`", sig.name, t.text),
+                    ));
+                }
+                Some(i) => sig.offers.push((i as u16, t.range)),
+                None => out.diagnostics.push(Diagnostic::error(
+                    "P0421",
+                    t.range,
+                    match cx.prelude.clash(&t.text) {
+                        Some((a, b)) => format!(
+                            "`{}` is a type of both `{a}` and `{b}`, so this can't say which",
+                            t.text
+                        ),
+                        None => format!("there is no trait `{}`", t.text),
+                    },
+                )),
+            }
+        }
         let members: Vec<Member<'_>> = comp.members().collect();
         // Every member's name first, of every kind: a name belongs to one member, and
         // a parameter checked below sees them all, whichever comes first in the file.
@@ -745,6 +788,11 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
                     })),
                 },
                 Member::Needs(n) => {
+                    if let Some(t) = n.ty()
+                        && !mod_known(cx.prelude, t, &mut out.diagnostics)
+                    {
+                        continue;
+                    }
                     if let (Some(nm), Some(ty)) = (n.name(), n.ty().and_then(|t| t.name())) {
                         lower_name_check(nm, &mut out.diagnostics);
                         sig.needs.push(NeedSig {
@@ -766,6 +814,20 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
                     }
                 }
                 Member::Fn(_) | Member::Handler(_) | Member::Upgrade(_) => {}
+            }
+        }
+        // The events its traits promise are its own to raise [X3]. One the
+        // component declares itself is that event.
+        for &(t, at) in &sig.offers {
+            let tr = &cx.prelude.traits[t as usize];
+            for ev in &tr.events {
+                if sig.events.iter().all(|e| e.name != *ev) {
+                    sig.events.push(EventDecl {
+                        name: ev.clone(),
+                        name_range: at,
+                        public: tr.public || cx.prelude.is_foreign(&tr.name),
+                    });
+                }
             }
         }
         for (member_index, member) in members.iter().enumerate() {
@@ -822,6 +884,9 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
                                     waits_itself,
                                     calls,
                                     of_handler: Some(sig.handlers.len()),
+                                    ret_range: hs.event_range,
+                                    wait_at: first_wait(body.syntax()),
+                                    default_of: None,
                                 });
                             }
                         }
@@ -1020,6 +1085,7 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
             upgrade: None,
             holder,
             client: None,
+            offers: Vec::new(),
         };
         let me = holder.self_ty().unwrap_or(Ty::Error);
         let mut named: Vec<(String, TextRange)> = members
@@ -1348,22 +1414,58 @@ fn needs_and_events(components: &[ComponentSig]) -> Vec<(String, Diagnostic)> {
     out
 }
 
-/// Each struct of the mod offers its traits: every function a trait promises, with
-/// exactly its types, unless the trait gives a default [X3]. `structs` are the
-/// mod's (not the prelude's) and `holders` the holders of their functions.
+/// Each struct and component of the mod offers its traits: every function a trait
+/// promises, with exactly its types, unless the trait gives a default [X3].
 pub fn check_traits(
     prelude: &HostPrelude,
     components: &[ComponentSig],
 ) -> Vec<(String, Diagnostic)> {
     let mut out = Vec::new();
+    // Who offers what: each struct (its functions take `self` first) and each
+    // component that names a trait.
+    struct Offerer<'a> {
+        name: &'a str,
+        file: &'a str,
+        at: TextRange,
+        holder: Option<&'a ComponentSig>,
+        skip: usize,
+        traits: Vec<u16>,
+    }
+    let mut offerers: Vec<Offerer<'_>> = Vec::new();
     for s in prelude.structs.iter().filter(|s| !s.file.is_empty()) {
-        let holder = components.iter().find(|c| c.holder == Holder::Struct(s.ty));
+        if prelude.is_foreign(&s.name) {
+            continue;
+        }
+        offerers.push(Offerer {
+            name: &s.name,
+            file: &s.file,
+            at: s.name_range,
+            holder: components.iter().find(|c| c.holder == Holder::Struct(s.ty)),
+            skip: 1,
+            traits: s.traits.clone(),
+        });
+    }
+    for c in components.iter().filter(|c| c.is_component()) {
+        offerers.push(Offerer {
+            name: &c.name,
+            file: &c.file,
+            at: c.name_range,
+            holder: Some(c),
+            skip: 0,
+            traits: c.offers.iter().map(|(t, _)| *t).collect(),
+        });
+    }
+    for s in offerers {
+        let holder = s.holder;
         for &t in &s.traits {
             let Some(tr) = prelude.traits.get(t as usize) else {
                 continue;
             };
             for tf in &tr.fns {
-                let found = holder.and_then(|h| h.func(&tf.name)).map(|(_, f)| f);
+                let found = holder
+                    .and_then(|h| h.func(&tf.name))
+                    .map(|(_, f)| f)
+                    .filter(|f| f.default_of.is_none());
                 let want = format!(
                     "fn {}({}){}{}",
                     tf.name,
@@ -1385,10 +1487,10 @@ pub fn check_traits(
                 match found {
                     None if tf.has_default => {}
                     None => out.push((
-                        s.file.clone(),
+                        s.file.to_string(),
                         Diagnostic::error(
                             "P0425",
-                            s.name_range,
+                            s.at,
                             format!(
                                 "`{}` offers `{}`, so it needs `{}`",
                                 s.name, tr.name, tf.name
@@ -1397,14 +1499,14 @@ pub fn check_traits(
                         .help(format!("add `{want} {{ … }}` to `{}`", s.name)),
                     )),
                     Some(f) => {
-                        let params: Vec<Ty> = f.params.iter().skip(1).map(|p| p.ty).collect();
+                        let params: Vec<Ty> = f.params.iter().skip(s.skip).map(|p| p.ty).collect();
                         let wanted: Vec<Ty> = tf.params.iter().map(|(_, t)| *t).collect();
                         // Exactly its types, and it fails with exactly what the
                         // trait says, or not at all [X3]: a caller written against
                         // the trait takes what the trait's function gives.
-                        if params != wanted || f.ret != tf.ret || f.fails != tf.fails {
+                        if params != wanted || f.fails != tf.fails {
                             out.push((
-                                s.file.clone(),
+                                s.file.to_string(),
                                 Diagnostic::error(
                                     "P0426",
                                     f.name_range,
@@ -1414,9 +1516,162 @@ pub fn check_traits(
                                     ),
                                 ),
                             ));
+                        } else if f.ret != tf.ret && !f.ret.is_error() && !tf.ret.is_error() {
+                            // Only what it gives back differs: say that, where the
+                            // result's type is written.
+                            let gives = type_name(prelude, tf.ret);
+                            let d = Diagnostic::error(
+                                "P0428",
+                                f.ret_range,
+                                if tf.ret == Ty::Unit {
+                                    format!(
+                                        "`{}` must return nothing, as `{}` says.",
+                                        f.name, tr.name
+                                    )
+                                } else {
+                                    format!(
+                                        "`{}` must return `{gives}`, as `{}` says.",
+                                        f.name, tr.name
+                                    )
+                                },
+                            )
+                            .help(format!(
+                                "A trait's functions are a promise: every type that says it is {} has them, with exactly these types.",
+                                tr.name
+                            ));
+                            // Where a result's type is written, the fix writes the
+                            // trait's there.
+                            let d = if f.ret != Ty::Unit && tf.ret != Ty::Unit {
+                                d.fix(format!("Return {gives}"), f.ret_range, gives.clone())
+                            } else {
+                                d
+                            };
+                            out.push((s.file.to_string(), d));
                         }
                     }
                 }
+            }
+        }
+    }
+    // What this compiler does not build of a trait a component offers.
+    for c in components.iter().filter(|c| c.is_component()) {
+        for &(t, at) in &c.offers {
+            let Some(tr) = prelude.traits.get(t as usize) else {
+                continue;
+            };
+            if tr.fns.iter().any(|f| f.fails.is_some()) {
+                out.push((
+                    c.file.clone(),
+                    Diagnostic::error(
+                        "P0439",
+                        at,
+                        "A trait's function that can fail isn't built in this compiler yet.",
+                    )
+                    .help(format!(
+                        "`{}` has a function that `fails`, so a component can't offer it yet; a struct can.",
+                        tr.name
+                    )),
+                ));
+            }
+        }
+    }
+    out
+}
+
+/// The functions a component leaves to its traits' defaults, added to it as its own
+/// [X3]: the trait's code, compiled into each offerer that did not write the
+/// function. Run once every file's items are known and before anything reads the
+/// components' functions.
+pub fn offered_defaults(prelude: &HostPrelude, components: &mut [ComponentSig]) {
+    for c in components.iter_mut().filter(|c| c.is_component()) {
+        for &(t, at) in &c.offers.clone() {
+            let Some(tr) = prelude.traits.get(t as usize) else {
+                continue;
+            };
+            for tf in tr.fns.iter().filter(|f| f.has_default) {
+                // A member of that name is the component's own answer (or its own
+                // mistake, said where it is declared).
+                if c.member_range(&tf.name).is_some() {
+                    continue;
+                }
+                let qualified = format!("{}.{}", c.name, tf.name);
+                c.fns.push(FnSig {
+                    name: tf.name.clone(),
+                    name_range: at,
+                    public: false,
+                    params: tf
+                        .params
+                        .iter()
+                        .map(|(n, ty)| HandlerParam {
+                            name: n.clone(),
+                            name_range: at,
+                            ty: *ty,
+                            filter: None,
+                            with: Vec::new(),
+                            with_at: at.end,
+                        })
+                        .collect(),
+                    ret: tf.ret,
+                    fails: tf.fails,
+                    mints: None,
+                    qualified,
+                    member_index: usize::MAX,
+                    waits: false,
+                    waits_itself: false,
+                    calls: Vec::new(),
+                    of_handler: None,
+                    ret_range: at,
+                    wait_at: None,
+                    default_of: Some(DefaultOf {
+                        file: tr.file.clone(),
+                        trait_name: tr.name.clone(),
+                    }),
+                });
+            }
+        }
+    }
+}
+
+/// A trait's function can't `wait` [X3]: whoever calls it through the trait is in
+/// the middle of its own run. Run after [`mark_waits`].
+pub fn trait_waits(
+    prelude: &HostPrelude,
+    components: &[ComponentSig],
+) -> Vec<(String, Diagnostic)> {
+    let mut out = Vec::new();
+    for c in components.iter().filter(|c| c.is_component()) {
+        for &(t, _) in &c.offers {
+            let Some(tr) = prelude.traits.get(t as usize) else {
+                continue;
+            };
+            for tf in &tr.fns {
+                let Some((_, f)) = c.func(&tf.name) else {
+                    continue;
+                };
+                if !f.waits {
+                    continue;
+                }
+                let (at, message) = match f.wait_at {
+                    Some(at) => (
+                        at,
+                        format!(
+                            "`{}` is one of `{}`'s functions, and a trait's function can't `wait`.",
+                            f.name, tr.name
+                        ),
+                    ),
+                    None => (
+                        f.name_range,
+                        format!(
+                            "`{}` is one of `{}`'s functions, and a trait's function can't `wait`: it calls a function that does.",
+                            f.name, tr.name
+                        ),
+                    ),
+                };
+                out.push((
+                    c.file.clone(),
+                    Diagnostic::error("P0818", at, message)
+                        .help("Put the waiting part in its own function and `start` it."),
+                ));
             }
         }
     }
@@ -2326,19 +2581,109 @@ fn param_type(
     diags: &mut Vec<Diagnostic>,
 ) -> Option<Ty> {
     let t = t?;
+    if !written_ok(cx.prelude, t, diags) {
+        return Some(Ty::Error);
+    }
     let tn = t.name()?;
     match cx.ty(&tn.text) {
         Some(ty) if t.optional() => Some(Ty::opt(ty)),
         Some(ty) => Some(ty),
         None => {
-            diags.push(Diagnostic::error(
-                "P0201",
-                tn.range,
-                format!("there is no type `{}`", tn.text),
-            ));
+            diags.push(no_type(cx.prelude, tn));
             Some(Ty::Error)
         }
     }
+}
+
+/// "There is no type" for a name that names none; when two dependencies both
+/// declare it, that is why [X1].
+pub fn no_type(prelude: &HostPrelude, name: &SyntaxToken) -> Diagnostic {
+    match prelude.clash(&name.text) {
+        Some((a, b)) => Diagnostic::error(
+            "P0609",
+            name.range,
+            format!(
+                "`{}` is a type of both `{a}` and `{b}`, so this can't say which.",
+                name.text
+            ),
+        )
+        .help("Two of this mod's dependencies use the name. Saying which one is meant isn't built in this compiler yet."),
+        None => Diagnostic::error(
+            "P0201",
+            name.range,
+            format!("there is no type `{}`", name.text),
+        ),
+    }
+}
+
+/// The mod a written type names first (`beltworks.Conveyor`) is one this mod
+/// depends on, and has the type [X1]. A mod it does not depend on is unknown here:
+/// one error at the mod's name, and the type is read no further.
+pub fn mod_known(prelude: &HostPrelude, t: ast::TypeRef<'_>, diags: &mut Vec<Diagnostic>) -> bool {
+    let Some(q) = t.qualifier() else { return true };
+    if !prelude.deps.contains(&q.text) && q.text != prelude.module {
+        diags.push(no_dependency(prelude, q));
+        return false;
+    }
+    if let Some(n) = t.name()
+        && prelude.ty(&n.text).is_some()
+        && prelude.mod_of(&n.text) != q.text
+    {
+        diags.push(Diagnostic::error(
+            "P0201",
+            n.range,
+            format!("`{}` has no type `{}`", q.text, n.text),
+        ));
+        return false;
+    }
+    true
+}
+
+/// "frostcraft doesn't depend on beltworks.", at the mod's name [X1].
+pub fn no_dependency(prelude: &HostPrelude, q: &SyntaxToken) -> Diagnostic {
+    let me = if prelude.module.is_empty() {
+        "This mod"
+    } else {
+        prelude.module.as_str()
+    };
+    Diagnostic::error(
+        "P0608",
+        q.range,
+        format!("{me} doesn't depend on {}.", q.text),
+    )
+    .help(format!(
+        "A mod you don't depend on is unknown here. Use a trait from a mod both depend on, or add `{}` under `[deps]` in mod.toml.",
+        q.text
+    ))
+}
+
+/// Whether a written type can be read on as a name: its mod is known
+/// ([`mod_known`]), and it is not a list, which this compiler takes only from a
+/// query. Says why when it is not.
+pub fn written_ok(prelude: &HostPrelude, t: ast::TypeRef<'_>, diags: &mut Vec<Diagnostic>) -> bool {
+    if t.is_list() {
+        diags.push(
+            Diagnostic::error(
+                "P0906",
+                t.range(),
+                "this compiler takes a list only from a query, or written out after `for … in`",
+            )
+            .help("loop over the query itself: `for thing in world.all(Freezable) { … }`"),
+        );
+        return false;
+    }
+    mod_known(prelude, t, diags)
+}
+
+/// The first `wait` of a body's own code: the word itself.
+fn first_wait(body: &SyntaxNode) -> Option<TextRange> {
+    if body.kind == SyntaxKind::StartExpr {
+        return None;
+    }
+    if body.kind == SyntaxKind::WaitExpr {
+        return Some(body.tokens().next().map_or(body.range, |t| t.range));
+    }
+    body.nodes().find_map(first_wait)
 }
 
 /// Every name a body refers to (for suggesting a parameter's new name).
@@ -2491,6 +2836,9 @@ fn fn_sig(
         waits_itself,
         calls,
         of_handler: None,
+        ret_range: f.ret().map_or(name.range, |t| t.range()),
+        wait_at: code.and_then(first_wait),
+        default_of: None,
     })
 }
 

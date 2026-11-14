@@ -20,9 +20,9 @@ use patina_sema::Ty;
 
 /// A motion holding every kind of value a motion may: numbers, quantities, bools,
 /// enum cases, places, and structs, `?` and enums-with-values of those.
-const SRC: &str = "enum Gait { walk, run, fly }
-enum Stop { never, after(t: time), at(p: Vec3, n: int) }
-struct Leg {
+const SRC: &str = "pub enum Gait { walk, run, fly }
+pub enum Stop { never, after(t: time), at(p: Vec3, n: int) }
+pub struct Leg {
     reach: distance
     bent: bool
 }
