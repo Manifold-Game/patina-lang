@@ -635,23 +635,33 @@ impl Backend {
                 &stays,
             ));
         }
-        // Queries [T1]: by a trait (the host says which component types offer it;
-        // for a trait only this mod can name, they are its own) or by a component.
+        // Queries [T1]: by a trait other mods can name (the host finds what the
+        // mods' declarations say offers it, in the shape this mod was built
+        // against), by a trait only this mod can name (its own offering
+        // components), or by a component. One host function finds each.
         let trait_queries = calling::called_with_prefix(&m, "patina.query.trait.");
         let component_queries = calling::called_with_prefix(&m, "patina.query.component.");
         if !trait_queries.is_empty() || !component_queries.is_empty() {
-            let near = glue.query_near_fn(&mut m)?;
-            m.functions.push(near);
-            let every = glue.query_every_fn(&mut m)?;
-            m.functions.push(every);
-            m.functions.push(Glue::query_run_fn());
+            let find = glue.query_find_fn(&mut m)?;
+            m.functions.push(find);
         }
+        // The traits other mods can name that this mod asks for or calls through.
+        let mut traits_used: Vec<u16> = thunks
+            .iter()
+            .filter(|th| th.id.is_some())
+            .map(|th| th.t)
+            .collect();
         for name in &trait_queries {
             let Some(t) = input.prelude.traits.iter().position(|x| x.name == *name) else {
                 return Err(format!("a body asks for `{name}`, which is no trait"));
             };
             let f = if offers::crosses(input.prelude, t as u16) {
-                glue.query_trait_fn(&mut m, name, offers::is_id(input.prelude, t as u16))?
+                traits_used.push(t as u16);
+                Glue::query_trait_fn(
+                    name,
+                    offers::trait_id(input.prelude, t as u16),
+                    offers::shape_id(input.prelude, t as u16),
+                )
             } else {
                 let own: Vec<u64> = input
                     .components
@@ -659,7 +669,13 @@ impl Backend {
                     .filter(|c| c.is_component() && c.offers.iter().any(|(o, _)| *o as usize == t))
                     .map(part_id)
                     .collect();
-                Glue::query_own_trait_fn(name, &own)
+                if own.len() > 64 {
+                    return Err(format!(
+                        "`{name}` is offered by {} of the mod's components, and the engine searches for at most 64 kinds at once",
+                        own.len()
+                    ));
+                }
+                Glue::query_own_trait_fn(&mut m, name, &own)
             };
             m.functions.push(f);
         }
@@ -671,8 +687,11 @@ impl Backend {
             else {
                 return Err(format!("a body asks for `{name}`, which is no component"));
             };
-            m.functions.push(Glue::query_component_fn(name, part_id(c)));
+            let f = Glue::query_component_fn(&mut m, name, part_id(c));
+            m.functions.push(f);
         }
+        traits_used.sort_unstable();
+        traits_used.dedup();
 
         let mut systems = Vec::new();
         let mut handlers = Vec::new();
@@ -1154,60 +1173,47 @@ impl Backend {
         }
         // What the mod's components offer to other mods [X3]: each function a
         // `pub` trait promises is one the host runs for another mod's call, by the
-        // trait function's id; `#is` says the component offers this shape of the
-        // trait, and `#any` that it offers some shape of it.
+        // trait function's id.
         let offered = offers::offered(input.prelude, input.components, &|c| {
             reach(input.components, c)
         });
         let mut offer_entries: Vec<(u64, String)> = Vec::new();
         let mut offer_decls: Vec<decls::OfferDecl> = Vec::new();
-        // A function the host never needs staged data for: it reads nothing.
-        let plain = |id: u64, name: String| decls::FunctionDecl {
-            id,
-            name,
-            signature: 0,
-            reads: vec![],
-            writes: vec![],
-            predicted: false,
-            domains: false,
-        };
         let part_id =
             |c: &ComponentSig| type_id(&format!("{}:{}", input.mod_id, decls::snake(&c.name)));
-        // Once for each component and trait: `#is` and `#any`.
-        for c in input.components.iter().filter(|c| c.is_component()) {
-            for &(t, _) in &c.offers {
-                if !offers::crosses(input.prelude, t) {
-                    continue;
-                }
-                let tr = &input.prelude.traits[t as usize];
-                let is_fn = type_id(&offers::is_function_name(input.mod_id));
-                if m.function(offers::IS_ENTRY).is_none() {
-                    m.functions.push(Glue::offer_is_entry());
-                    offer_entries.push((is_fn, offers::IS_ENTRY.to_string()));
-                    functions.push(plain(is_fn, offers::is_function_name(input.mod_id)));
-                }
-                offer_decls.push(decls::OfferDecl {
-                    component: part_id(c),
-                    method: offers::is_id(input.prelude, t),
-                    function: is_fn,
-                });
-                let key_name = offers::key_function_name(input.mod_id, &c.name, &tr.name);
-                let said = format!(
-                    "{}:{}\n{}",
-                    input.mod_id,
-                    decls::snake(&c.name),
-                    offers::shape(input.prelude, t)
-                );
-                let f = Glue::offer_key_entry(&mut m, &c.name, &tr.name, &said);
-                offer_entries.push((type_id(&key_name), f.name.clone()));
-                m.functions.push(f);
-                functions.push(plain(type_id(&key_name), key_name.clone()));
-                offer_decls.push(decls::OfferDecl {
-                    component: part_id(c),
-                    method: offers::any_id(input.prelude, t),
-                    function: type_id(&key_name),
+        // What the mod has to do with each trait other mods can name, with the
+        // shape of the trait it was built against: the traits it declares, the
+        // components that offer one, the traits it asks for or calls through. A
+        // search for what offers a trait goes by these, and the host tells a
+        // creator when two mods were built against different shapes of one.
+        let mut trait_decls: Vec<decls::TraitDecl> = Vec::new();
+        for (t, tr) in input.prelude.traits.iter().enumerate() {
+            let t = t as u16;
+            if input.prelude.publics.contains(&tr.name) && !input.prelude.is_foreign(&tr.name) {
+                trait_decls.push(decls::TraitDecl {
+                    key: offers::trait_key(input.prelude, t),
+                    shape: offers::shape_id(input.prelude, t),
+                    role: decls::TraitRole::Declares,
                 });
             }
+        }
+        for c in input.components.iter().filter(|c| c.is_component()) {
+            for &(t, _) in &c.offers {
+                if offers::crosses(input.prelude, t) {
+                    trait_decls.push(decls::TraitDecl {
+                        key: offers::trait_key(input.prelude, t),
+                        shape: offers::shape_id(input.prelude, t),
+                        role: decls::TraitRole::Offers(part_id(c)),
+                    });
+                }
+            }
+        }
+        for &t in &traits_used {
+            trait_decls.push(decls::TraitDecl {
+                key: offers::trait_key(input.prelude, t),
+                shape: offers::shape_id(input.prelude, t),
+                role: decls::TraitRole::Uses,
+            });
         }
         for o in &offered {
             let tr = &input.prelude.traits[o.trait_id as usize];
@@ -1306,6 +1312,7 @@ impl Backend {
                 upgrades: &upgrade_decls,
                 functions: &functions,
                 offers: &offer_decls,
+                traits: &trait_decls,
                 method_calls: &method_calls,
                 predicted: &pred_decls,
                 replicated_settings: &replicated,

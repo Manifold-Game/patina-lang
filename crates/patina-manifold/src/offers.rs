@@ -85,21 +85,21 @@ pub fn signature(prelude: &HostPrelude, f: &patina_sema::prelude::TraitFn) -> u6
     type_id(&signature_text(prelude, f))
 }
 
-/// The id every offerer of the trait offers when it was built against this shape
-/// of it.
-pub fn is_id(prelude: &HostPrelude, t: u16) -> u64 {
-    let name = &prelude.traits[t as usize].name;
-    type_id(&format!(
-        "{}::{name}::#is({})",
-        owner(prelude, t),
-        shape(prelude, t)
-    ))
+/// A trait's key in the mods' declarations: `<trait's mod>::<Trait>`, as
+/// `base::Freezable`.
+pub fn trait_key(prelude: &HostPrelude, t: u16) -> String {
+    format!("{}::{}", owner(prelude, t), prelude.traits[t as usize].name)
 }
 
-/// The id every offerer of the trait offers, whatever shape it was built against.
-pub fn any_id(prelude: &HostPrelude, t: u16) -> u64 {
-    let name = &prelude.traits[t as usize].name;
-    type_id(&format!("{}::{name}::#any", owner(prelude, t)))
+/// A trait's id where a search names it: the type id of its key.
+pub fn trait_id(prelude: &HostPrelude, t: u16) -> u64 {
+    type_id(&trait_key(prelude, t))
+}
+
+/// The id of a trait's shape: what two mods must agree on to mean the same trait.
+/// The host compares it and never reads it.
+pub fn shape_id(prelude: &HostPrelude, t: u16) -> u64 {
+    type_id(&shape(prelude, t))
 }
 
 /// An offered function's name as the engine knows it: `<mod>::<Component>.<fn>`.
@@ -113,23 +113,6 @@ pub fn function_id(mod_id: &str, qualified: &str) -> u64 {
 
 pub fn entry_name(qualified: &str) -> String {
     format!("patina.offer.{qualified}")
-}
-
-/// The function every `#is` offer of the mod names: it is never called.
-pub const IS_ENTRY: &str = "patina.offer.is";
-
-pub fn is_function_name(mod_id: &str) -> String {
-    format!("{mod_id}::#offers")
-}
-
-/// The function a component's `#any` offer of a trait names: it answers who the
-/// offerer is.
-pub fn key_entry(component: &str, trait_name: &str) -> String {
-    format!("patina.offer.key.{component}.{trait_name}")
-}
-
-pub fn key_function_name(mod_id: &str, component: &str, trait_name: &str) -> String {
-    format!("{mod_id}::{component}.#offers {trait_name}")
 }
 
 /// One function a component offers for a trait.
@@ -299,34 +282,5 @@ impl Glue<'_> {
         let len = b.bin32(BinOp::Sub, l(q), l(buf));
         b.ret(vec![l(buf), l(len)]);
         Ok(b.finish())
-    }
-
-    /// [`IS_ENTRY`]: answers nothing.
-    pub fn offer_is_entry() -> Function {
-        let mut b = FnBuilder::new(
-            IS_ENTRY,
-            vec![ValTy::I32, ValTy::I64, ValTy::I32, ValTy::I32],
-            vec![ValTy::I32, ValTy::I32],
-        );
-        b.ret(vec![i32c(0), i32c(0)]);
-        b.finish()
-    }
-
-    /// [`key_entry`]: answers `said`, the component's key and the shape of the
-    /// trait it was built against, as text.
-    pub fn offer_key_entry(
-        m: &mut Module,
-        component: &str,
-        trait_name: &str,
-        said: &str,
-    ) -> Function {
-        let mut b = FnBuilder::new(
-            key_entry(component, trait_name),
-            vec![ValTy::I32, ValTy::I64, ValTy::I32, ValTy::I32],
-            vec![ValTy::I32, ValTy::I32],
-        );
-        let data = m.data(said.as_bytes().to_vec());
-        b.ret(vec![Operand::Data(data), i32c(said.len() as i32)]);
-        b.finish()
     }
 }

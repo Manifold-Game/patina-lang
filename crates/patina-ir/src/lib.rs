@@ -453,8 +453,11 @@ pub const PLAYER_OF: &str = "patina.host.find_player";
 /// A thing in a list: its entity's handle and lasting id, and the type id of the
 /// component on it that offers the trait, eight bytes each.
 pub const THING_BYTES: u32 = 24;
-/// An entity in a list: its handle and its lasting id.
-pub const ENTITY_BYTES: u32 = 16;
+/// An entity in a list: its handle and its lasting id, in a row as wide as a
+/// thing's. A list is the host's answer as it gave it (`entity.offering`'s rows),
+/// and a row there also holds the component it was found by, which a list of
+/// entities does not read.
+pub const ENTITY_BYTES: u32 = THING_BYTES;
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Function {

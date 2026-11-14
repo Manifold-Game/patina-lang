@@ -641,6 +641,13 @@ impl Lw<'_> {
         let v = self.expr(list);
         let item = list.ty.item().unwrap_or(Ty::Error);
         let width = flat(item).len() as u32;
+        // From one item to the next: a thing's three values, or an entity's two in
+        // a row of the same width (`ENTITY_BYTES`).
+        let stride = if width == 2 {
+            crate::ENTITY_BYTES
+        } else {
+            8 * width
+        };
         let (at, n, i) = (
             self.temp(ValTy::I32),
             self.temp(ValTy::I32),
@@ -678,7 +685,7 @@ impl Lw<'_> {
                 BinOp::Add,
                 ValTy::I32,
                 Operand::Local(at),
-                Operand::I32(8 * width as i32),
+                Operand::I32(stride as i32),
             ),
         ));
         self.emit(Inst::Set(

@@ -376,7 +376,7 @@ component Nova {{
         "{pir}"
     );
     assert!(
-        pir.contains("16i32") && pir.contains("call patina.remote.Ice.freeze("),
+        pir.contains("24i32") && pir.contains("call patina.remote.Ice.freeze("),
         "{pir}"
     );
 }

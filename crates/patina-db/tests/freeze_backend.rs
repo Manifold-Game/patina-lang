@@ -87,10 +87,36 @@ fn method(owner: &str, name: &str) -> u64 {
     type_id(&format!("{owner}::Freezable::{name}"))
 }
 
+/// What a mod has to do with each trait other mods can name, as its declarations
+/// say it: the trait's key, the id of the shape it was built against, and
+/// `Declares`, `Uses` or `Offers <the component's type id>`.
+fn traits_declared(backend: &Backend, linked: &Linked) -> Vec<(String, u64, String)> {
+    let decls = declared(backend, linked);
+    items(at(&decls, "traits"))
+        .iter()
+        .map(|t| {
+            let role = match at(t, "role") {
+                Value::Variant(name, Some(payload)) => {
+                    format!("{name} {:#x}", uint(at(payload, "component")))
+                }
+                Value::Variant(name, None) => name.clone(),
+                other => panic!("a role: {other:?}"),
+            };
+            (text(at(t, "key")).to_string(), uint(at(t, "shape")), role)
+        })
+        .collect()
+}
+
+/// The id of the example's trait's shape.
+fn freezable_shape() -> u64 {
+    type_id("fn freeze(time)->nothing;fn is_frozen()->bool;event thawed;")
+}
+
 /// An offerer declares, for each component and trait: every function the trait
-/// promises under the trait function's own id (the default it left out too), and
-/// the two hidden offers. Each offer names a function the mod declares, with what
-/// it reads and writes and a signature.
+/// promises under the trait function's own id (the default it left out too), each
+/// naming a function the mod declares, with what it reads and writes and a
+/// signature; and that the component offers the trait, in the shape the mod was
+/// built against. Nothing hidden is offered beside them.
 #[test]
 fn an_offerer_declares_what_it_offers() {
     let Some(backend) = backend() else { return };
@@ -111,20 +137,10 @@ fn an_offerer_declares_what_it_offers() {
         names.sort();
         names
     };
-    assert_eq!(
-        of(krate),
-        [
-            "belt::#offers",
-            "belt::Crate.#offers Freezable",
-            "belt::Crate.freeze",
-            "belt::Crate.is_frozen",
-        ]
-    );
+    assert_eq!(of(krate), ["belt::Crate.freeze", "belt::Crate.is_frozen"]);
     assert_eq!(
         of(shelf),
         [
-            "belt::#offers",
-            "belt::Shelf.#offers Freezable",
             "belt::Shelf.freeze",
             // The default, compiled into the offerer as its own.
             "belt::Shelf.is_frozen",
@@ -144,10 +160,23 @@ fn an_offerer_declares_what_it_offers() {
         id_of(shelf, "belt::Shelf.is_frozen"),
         method("base", "is_frozen")
     );
-    // The hidden ones are the same for both components, and neither is a
-    // function's id.
-    assert_eq!(id_of(krate, "belt::#offers"), id_of(shelf, "belt::#offers"));
-    assert_ne!(id_of(krate, "belt::#offers"), method("base", "freeze"));
+    // That each component offers the trait is a declaration of its own: the
+    // trait by its mod and name, and the shape this mod was built against.
+    assert_eq!(
+        traits_declared(&backend, &linked),
+        [
+            (
+                "base::Freezable".to_string(),
+                freezable_shape(),
+                format!("Offers {krate:#x}")
+            ),
+            (
+                "base::Freezable".to_string(),
+                freezable_shape(),
+                format!("Offers {shelf:#x}")
+            ),
+        ]
+    );
 
     // What the functions declare.
     let decls = declared(&backend, &linked);
@@ -213,27 +242,11 @@ fn a_trait_that_is_not_pub_is_never_offered_to_the_host() {
     assert!(linked.pir.function("patina.export.call").is_some());
 }
 
-/// The `#is` id of each offering component, by the component's type id.
-fn is_ids(backend: &Backend, linked: &Linked, mod_id: &str) -> Vec<(u64, u64)> {
-    offers(backend, linked)
-        .into_iter()
-        .filter(|(_, _, name)| *name == format!("{mod_id}::#offers"))
-        .map(|(c, m, _)| (c, m))
-        .collect()
-}
-
-fn any_ids(backend: &Backend, linked: &Linked) -> Vec<u64> {
-    offers(backend, linked)
-        .into_iter()
-        .filter(|(_, _, name)| name.contains(".#offers "))
-        .map(|(_, m, _)| m)
-        .collect()
-}
-
 /// A trait's shape is part of what "offers it" means: the structure of every type
 /// its functions take and give, all the way down. A case added to an enum, a
-/// field added to a struct, a changed type: each is another `#is`, so a mod built
-/// against the old shape is not found by one built against the new. What does not
+/// field added to a struct, a changed type: each is another shape in the offerer's
+/// declaration, so a mod built against the old shape is not found by one built
+/// against the new. What does not
 /// change the bytes does not change it: a parameter's name, a default's code.
 #[test]
 fn a_traits_shape_is_the_structure_of_what_its_functions_take() {
@@ -257,10 +270,10 @@ pub trait Probe {
     let is_of = |contract: &str, offerer: &str| {
         let base = base(&backend, contract);
         let linked = link(&mut a_mod(&backend, &[("d.pta", offerer)], &[base]), "belt");
-        (
-            is_ids(&backend, &linked, "belt")[0].1,
-            any_ids(&backend, &linked)[0],
-        )
+        let declared = traits_declared(&backend, &linked);
+        let (key, shape, role) = &declared[0];
+        assert!(role.starts_with("Offers "), "{declared:?}");
+        (*shape, key.clone())
     };
     let (is, any) = is_of(contract, offerer);
     let changed = [
@@ -404,12 +417,6 @@ fn the_host_runs_an_offered_function_on_the_entitys_frames() {
         [0u8; 0]
     );
     assert_eq!(offered(&mut run, "Shelf.is_frozen", &[]), [0]);
-    // Who the offerer is, for telling a creator of a mismatch by name.
-    let said = String::from_utf8(offered(&mut run, "key.Crate.Freezable", &[])).unwrap();
-    assert_eq!(
-        said,
-        "belt:crate\nfn freeze(time)->nothing;fn is_frozen()->bool;event thawed;"
-    );
 }
 
 /// The engine's entry: `plugin-calls#call` with the function's id and the entity
@@ -750,10 +757,65 @@ type Called = (u64, u64, u64, Vec<u8>);
 /// with its handle, its lasting id and where it is.
 type Offering = Vec<(u64, Vec<(u64, u64, [f64; 3])>)>;
 
+/// What the host was asked to find by: a trait and its shape, or these
+/// component types.
+#[derive(Clone, Debug, PartialEq)]
+enum FoundBy {
+    Trait(u64, u64),
+    Components(Vec<u64>),
+}
+
+/// Each search the host was asked for, with whether it named a region.
+type Asked = std::rc::Rc<std::cell::RefCell<Vec<(FoundBy, bool)>>>;
+
+/// Answer the host's one search (`entity.offering`) with `things`, each its
+/// entity's handle and lasting id and the component it is found by, in the order
+/// the host would give them. By a trait: the things whose component is one of
+/// `offering` (what the mods' declarations say offers it). By component types:
+/// the things found by one of them.
+fn finds(h: &mut Scripted, things: Vec<(u64, u64, u64)>, offering: Vec<u64>, asked: Asked) {
+    h.on("manifold:entity/entity#offering", move |cx, args| {
+        let (at, rp) = (args[0].i32() as u32, args[1].i32() as u32);
+        let word = |cx: &patina_interp::scripted::Cx<'_>, a: u32| {
+            u64::from_le_bytes(cx.mem.read(a, 8).unwrap().try_into().unwrap())
+        };
+        // `which`: its case, then at eight bytes its values.
+        let by = match cx.mem.read(at, 1).unwrap()[0] {
+            0 => FoundBy::Trait(word(cx, at + 8), word(cx, at + 16)),
+            2 => {
+                let list = word(cx, at + 8);
+                let (ptr, n) = (list as u32, (list >> 32) as u32);
+                FoundBy::Components((0..n).map(|i| word(cx, ptr + 8 * i)).collect())
+            }
+            other => panic!("a search by case {other}"),
+        };
+        // `space` follows: some when the search is of a region.
+        let region = cx.mem.read(at + 24, 1).unwrap()[0] == 1;
+        let found: Vec<u8> = things
+            .iter()
+            .filter(|(_, _, c)| match &by {
+                FoundBy::Trait(..) => offering.contains(c),
+                FoundBy::Components(types) => types.contains(c),
+            })
+            .flat_map(|(handle, id, c)| [*handle, *id, *c])
+            .flat_map(u64::to_le_bytes)
+            .collect();
+        asked.borrow_mut().push((by, region));
+        // ok(list): where the rows are, and how many.
+        cx.list_at(rp, 0, 4, &found);
+        cx.u32(rp + 8, found.len() as u32 / 24);
+        Ok(vec![])
+    });
+}
+
 /// A host for the nova's handler: the caster stands at the origin, the recharge is
 /// ready, and the world holds what `offering` says: for each component type that
 /// offers, its entities with where they are.
-fn nova_host(offering: Offering, called: std::rc::Rc<std::cell::RefCell<Vec<Called>>>) -> Scripted {
+fn nova_host(
+    offering: Offering,
+    called: std::rc::Rc<std::cell::RefCell<Vec<Called>>>,
+    asked: Asked,
+) -> Scripted {
     let mut h = Scripted::new();
     h.server = true;
     for local in ["frost_nova", "cooldown"] {
@@ -783,47 +845,24 @@ fn nova_host(offering: Offering, called: std::rc::Rc<std::cell::RefCell<Vec<Call
         cx.list_at(rp, 0, 4, &rows(&[(CASTER.0, CASTER.1, [0.0, 64.0, 0.0])]));
         Ok(vec![])
     });
+    // What the host's search gives: every thing, nearest the caster first.
+    let mut things: Vec<(u64, u64, u64, f64)> = offering
+        .iter()
+        .flat_map(|(t, at)| {
+            at.iter().map(|(handle, id, p)| {
+                let away = (p[0].powi(2) + (p[1] - 64.0).powi(2) + p[2].powi(2)).sqrt();
+                (*handle, *id, *t, away)
+            })
+        })
+        .collect();
+    things.sort_by(|a, b| a.3.total_cmp(&b.3));
     let types: Vec<u64> = offering.iter().map(|(t, _)| *t).collect();
-    h.on("manifold:interop/calls#offers", move |cx, args| {
-        assert_eq!(args[0].i64() as u64, {
-            // The trait's `#is`: its mod, its name and its whole shape.
-            type_id(
-                "base::Freezable::#is(fn freeze(time)->nothing;fn is_frozen()->bool;event thawed;)",
-            )
-        });
-        let rp = args[1].i32() as u32;
-        let bytes: Vec<u8> = types.iter().flat_map(|t| t.to_le_bytes()).collect();
-        let at = cx.alloc(&bytes);
-        cx.u32(rp, at);
-        cx.u32(rp + 4, types.len() as u32);
-        Ok(vec![])
-    });
-    h.on("manifold:entity/entity#query-in", move |cx, args| {
-        // The arguments are in memory: the filter's `with` names one component.
-        let (at, rp) = (args[0].i32() as u32, args[1].i32() as u32);
-        let word = |cx: &patina_interp::scripted::Cx<'_>, a: u32| {
-            u32::from_le_bytes(cx.mem.read(a, 4).unwrap().try_into().unwrap())
-        };
-        // Find the `with` list: the only (pointer, 1) pair whose target is one of
-        // the offering types.
-        let mut component = None;
-        for off in (0..160).step_by(4) {
-            let (p, n) = (word(cx, at + off), word(cx, at + off + 4));
-            if n == 1
-                && let Ok(b) = cx.mem.read(p, 8)
-            {
-                let id = u64::from_le_bytes(b.try_into().unwrap());
-                if offering.iter().any(|(t, _)| *t == id) {
-                    component = Some(id);
-                    break;
-                }
-            }
-        }
-        let component = component.expect("a component to look for");
-        let found = &offering.iter().find(|(t, _)| *t == component).unwrap().1;
-        cx.list_at(rp, 0, 4, &rows(found));
-        Ok(vec![])
-    });
+    finds(
+        &mut h,
+        things.iter().map(|t| (t.0, t.1, t.2)).collect(),
+        types,
+        asked,
+    );
     h.on("manifold:interop/calls#call", move |cx, args| {
         // target: offer(entity, component); the function; the arguments.
         assert_eq!(args[0], Val::I32(2), "an offer target");
@@ -849,6 +888,7 @@ fn the_nova_freezes_what_any_mod_offers_nearest_first() {
     let linked = nova(&backend);
     let (belt, lamp) = (type_id("beltworks:conveyor"), type_id("lights:lamp"));
     let called: std::rc::Rc<std::cell::RefCell<Vec<Called>>> = Default::default();
+    let asked: Asked = Default::default();
     let h = nova_host(
         vec![
             // Each type's rows come nearest first, as the engine gives them.
@@ -862,6 +902,7 @@ fn the_nova_freezes_what_any_mod_offers_nearest_first() {
             ),
         ],
         std::rc::Rc::clone(&called),
+        std::rc::Rc::clone(&asked),
     );
     let mut run = Run::new(&linked, h);
     run.dispatch("FrostNova", &format!("on.{NOVA_EVENT}"), CASTER, (0, 0))
@@ -878,9 +919,15 @@ fn the_nova_freezes_what_any_mod_offers_nearest_first() {
         ],
         "nearest first, whoever offers"
     );
-    // One question of who offers, one search for each type that does.
-    assert_eq!(run.host().asked("manifold:interop/calls#offers").len(), 1);
-    assert_eq!(run.host().asked("manifold:entity/entity#query-in").len(), 2);
+    // One search, whatever the number of types that offer: by the trait (its mod
+    // and name) and the shape the nova was built against, around the caster.
+    assert_eq!(
+        *asked.borrow(),
+        [(
+            FoundBy::Trait(type_id("base::Freezable"), freezable_shape()),
+            true
+        )]
+    );
     assert_eq!(
         run.host()
             .asked("manifold:entity/predicted#start-cooldown-of")
@@ -905,6 +952,7 @@ fn an_entity_with_two_offering_components_is_two_things() {
     let h = nova_host(
         vec![(belt, both.clone()), (lamp, both)],
         std::rc::Rc::clone(&called),
+        Default::default(),
     );
     let mut run = Run::new(&linked, h);
     run.dispatch("FrostNova", &format!("on.{NOVA_EVENT}"), CASTER, (0, 0))
@@ -923,20 +971,25 @@ fn nothing_offered_is_nothing_found_and_a_refused_call_fails_the_run() {
     let Some(backend) = backend() else { return };
     let linked = nova(&backend);
     let called: std::rc::Rc<std::cell::RefCell<Vec<Called>>> = Default::default();
-    let mut run = Run::new(&linked, nova_host(vec![], std::rc::Rc::clone(&called)));
+    let asked: Asked = Default::default();
+    let mut run = Run::new(
+        &linked,
+        nova_host(
+            vec![],
+            std::rc::Rc::clone(&called),
+            std::rc::Rc::clone(&asked),
+        ),
+    );
     run.dispatch("FrostNova", &format!("on.{NOVA_EVENT}"), CASTER, (0, 0))
         .unwrap();
     assert!(called.borrow().is_empty());
-    assert!(
-        run.host()
-            .asked("manifold:entity/entity#query-in")
-            .is_empty()
-    );
+    assert_eq!(asked.borrow().len(), 1, "one search, which finds nothing");
 
     let belt = type_id("beltworks:conveyor");
     let mut h = nova_host(
         vec![(belt, vec![(31, 3100, [2.0, 64.0, 0.0])])],
         std::rc::Rc::clone(&called),
+        Default::default(),
     );
     // call-error::unavailable(text).
     h.on("manifold:interop/calls#call", |cx, args| {
@@ -985,6 +1038,7 @@ component Caster {
     );
     let (puddle, belt) = (type_id("frostcraft:puddle"), type_id("beltworks:conveyor"));
     let called: std::rc::Rc<std::cell::RefCell<Vec<Called>>> = Default::default();
+    let asked: Asked = Default::default();
     let host = |called: &std::rc::Rc<std::cell::RefCell<Vec<Called>>>, types: Vec<u64>| {
         let mut h = Scripted::new();
         h.server = true;
@@ -1002,49 +1056,19 @@ component Caster {
             (51, type_id("frostcraft:puddle--public")),
             Bytes::default().byte(0).done(),
         );
-        h.on("manifold:interop/calls#offers", move |cx, args| {
-            let rp = args[1].i32() as u32;
-            let bytes: Vec<u8> = types.iter().flat_map(|t| t.to_le_bytes()).collect();
-            let at = cx.alloc(&bytes);
-            cx.u32(rp, at);
-            cx.u32(rp + 4, types.len() as u32);
-            Ok(vec![])
-        });
-        // Every entity carrying a component: its handles, then their rows.
-        h.on("manifold:entity/entity#all", |cx, args| {
-            let wanted = u64::from_le_bytes(
-                cx.mem
-                    .read(args[3].i32() as u32, 8)
-                    .unwrap()
-                    .try_into()
-                    .unwrap(),
-            );
-            let handle: u64 = if wanted == type_id("frostcraft:puddle") {
-                51
-            } else {
-                31
-            };
-            cx.list_at(args[6].i32() as u32, 0, 4, &handle.to_le_bytes());
-            Ok(vec![])
-        });
-        h.on("manifold:entity/entity#read-entities", |cx, args| {
-            let handle = u64::from_le_bytes(
-                cx.mem
-                    .read(args[0].i32() as u32, 8)
-                    .unwrap()
-                    .try_into()
-                    .unwrap(),
-            );
-            // No pose asked for: a row is its header.
-            let mut out = Vec::new();
-            out.extend_from_slice(&1u32.to_le_bytes());
-            out.extend_from_slice(&0u32.to_le_bytes());
-            out.extend_from_slice(&handle.to_le_bytes());
-            out.extend_from_slice(&(handle * 100).to_le_bytes());
-            out.extend_from_slice(&0u64.to_le_bytes());
-            cx.list_at(args[3].i32() as u32, 0, 4, &out);
-            Ok(vec![])
-        });
+        // The puddle is entity 51, the other mod's conveyor entity 31; the host
+        // gives them in the order of their components' ids.
+        let things = types
+            .iter()
+            .map(|t| {
+                if *t == puddle {
+                    (51, 5100, *t)
+                } else {
+                    (31, 3100, *t)
+                }
+            })
+            .collect();
+        finds(&mut h, things, types, std::rc::Rc::clone(&asked));
         let into = std::rc::Rc::clone(called);
         h.on("manifold:interop/calls#call", move |cx, args| {
             into.borrow_mut().push((
@@ -1108,10 +1132,14 @@ component Caster {
         "nothing asked of the host about a trait only this mod can name"
     );
     called.borrow_mut().clear();
-    let mut run = Run::new(&linked, host(&called, vec![]));
+    let mut run = Run::new(&linked, host(&called, vec![puddle]));
     run.dispatch("Caster", "use", CASTER, (5, 50)).unwrap();
     assert!(called.borrow().is_empty());
-    assert!(run.host().asked("manifold:interop/calls#offers").is_empty());
+    assert_eq!(
+        asked.borrow().last(),
+        Some(&(FoundBy::Components(vec![puddle]), false)),
+        "the search is by the mod's own offering components"
+    );
     assert_eq!(
         run.host()
             .written(51, type_id("frostcraft:puddle--public"))
@@ -1424,11 +1452,11 @@ fn the_cost_of_a_trait_in_code_for_the_offerer() {
     eprintln!(
         "the offerer, against the budget: the first offering component {first} B (512 + 2 x 350), a second {second} B (2 x 350)"
     );
-    // Offered to the host: each function of each component, and what says which
-    // components offer.
+    // Offered to the host: each function of the trait, and nothing hidden beside
+    // them (that the component offers the trait is a declaration, not a function).
     assert_eq!(
         functions(&offering, "patina.offer.").len(),
-        4,
+        2,
         "{:?}",
         functions(&offering, "patina.offer.")
     );
@@ -1462,8 +1490,8 @@ fn a_function_that_takes_a_thing_is_one_body() {
 }
 
 /// What one nova asks of the host, by how many component types offer (K) and how
-/// many things are in range (N): one question of who offers, one search per type,
-/// one call per thing; and the steps it runs.
+/// many things are in range (N): one search, whatever K is, and one call per thing;
+/// and the steps it runs.
 #[test]
 fn what_one_nova_asks_of_the_host() {
     let Some(backend) = backend() else { return };
@@ -1491,32 +1519,34 @@ fn what_one_nova_asks_of_the_host() {
             })
             .collect();
         let called: std::rc::Rc<std::cell::RefCell<Vec<Called>>> = Default::default();
-        let mut run = Run::new(&linked, nova_host(offering, std::rc::Rc::clone(&called)));
+        let mut run = Run::new(
+            &linked,
+            nova_host(offering, std::rc::Rc::clone(&called), Default::default()),
+        );
         let before = run.m.fuel;
         run.dispatch("FrostNova", &format!("on.{NOVA_EVENT}"), CASTER, (0, 0))
             .unwrap();
         let fuel = before - run.m.fuel;
         let asked = (
-            run.host().asked("manifold:interop/calls#offers").len(),
-            run.host().asked("manifold:entity/entity#query-in").len(),
+            run.host().asked("manifold:entity/entity#offering").len(),
             run.host().asked("manifold:interop/calls#call").len(),
         );
-        assert_eq!(asked, (1, k, k * each), "K = {k}, N = {}", k * each);
+        assert_eq!(asked, (1, k * each), "K = {k}, N = {}", k * each);
         eprintln!(
-            "K = {k} offering types, N = {} things: 1 question, {k} searches, {} calls ({} host calls for the things); {fuel} steps",
+            "K = {k} offering types, N = {} things: 1 search, {} calls ({} host calls for the things); {fuel} steps",
             k * each,
             k * each,
-            1 + k + k * each,
+            1 + k * each,
         );
         steps.push(((k, k * each), fuel));
     }
     // A search is one of the engine's region queries, of which a mod has 64 a tick.
     eprintln!(
-        "region queries a cast: K, one per offering type. One cast a tick meets the engine's 64 at K = 64 (the 65th type's search fails the run); two casts in one tick at K = 32."
+        "region queries a cast: 1, whatever the number of offering types (it was one for each). 64 casts in one tick meet the engine's 64."
     );
     let at = |k: usize, n: usize| steps.iter().find(|(key, _)| *key == (k, n)).unwrap().1 as i64;
     eprintln!(
-        "steps: nothing offered {}; a thing more of one type {:+}; a type more with one thing {:+}",
+        "steps: nothing offered {}; a thing more of one type {:+}; a type more with as many things {:+}",
         at(0, 0),
         at(1, 2) - at(1, 1),
         at(2, 2) - at(1, 2),
@@ -1835,43 +1865,14 @@ component Side {
         // The caster carries every component; entity 51 is a puddle.
         fresh_as(&mut h, &decls, "frostcraft", CASTER.0);
         fresh_as(&mut h, &decls, "frostcraft", 51);
-        h.on("manifold:interop/calls#offers", move |cx, args| {
-            let rp = args[1].i32() as u32;
-            let bytes: Vec<u8> = types.iter().flat_map(|t| t.to_le_bytes()).collect();
-            let at = cx.alloc(&bytes);
-            cx.u32(rp, at);
-            cx.u32(rp + 4, types.len() as u32);
-            Ok(vec![])
-        });
-        h.on("manifold:entity/entity#all", move |cx, args| {
-            let wanted = u64::from_le_bytes(
-                cx.mem
-                    .read(args[3].i32() as u32, 8)
-                    .unwrap()
-                    .try_into()
-                    .unwrap(),
-            );
-            let handle: u64 = if wanted == puddle { 51 } else { 31 };
-            cx.list_at(args[6].i32() as u32, 0, 4, &handle.to_le_bytes());
-            Ok(vec![])
-        });
-        h.on("manifold:entity/entity#read-entities", |cx, args| {
-            let handle = u64::from_le_bytes(
-                cx.mem
-                    .read(args[0].i32() as u32, 8)
-                    .unwrap()
-                    .try_into()
-                    .unwrap(),
-            );
-            let mut out = Vec::new();
-            out.extend_from_slice(&1u32.to_le_bytes());
-            out.extend_from_slice(&0u32.to_le_bytes());
-            out.extend_from_slice(&handle.to_le_bytes());
-            out.extend_from_slice(&(handle * 100).to_le_bytes());
-            out.extend_from_slice(&0u64.to_le_bytes());
-            cx.list_at(args[3].i32() as u32, 0, 4, &out);
-            Ok(vec![])
-        });
+        // Entity 51 is the mod's own puddle; entity 31 another mod's conveyor.
+        // `types` are the component types the declarations say offer the trait.
+        finds(
+            &mut h,
+            vec![(51, 5100, puddle), (31, 3100, belt)],
+            types,
+            Default::default(),
+        );
         h.on("manifold:interop/calls#call", move |cx, args| {
             // `is_frozen` answers a bool; `freeze` answers nothing.
             let answer: &[u8] = if args[3].i64() as u64 == is_frozen {

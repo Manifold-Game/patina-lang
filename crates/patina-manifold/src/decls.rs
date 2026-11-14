@@ -418,6 +418,8 @@ pub struct DeclInput<'a> {
     pub functions: &'a [FunctionDecl],
     /// What the mod's components offer for traits (`CallDecls.offers`) [X3].
     pub offers: &'a [OfferDecl],
+    /// What the mod has to do with each trait other mods can name.
+    pub traits: &'a [TraitDecl],
     /// The trait functions the mod's code calls on things other mods may offer,
     /// by id (`CallRef::Method`): every system and every offered function of the
     /// mod may reach them, so the host stages what their offerers read [X3].
@@ -430,6 +432,26 @@ pub struct DeclInput<'a> {
     /// The mod's motion kinds (`ScriptDecls.motion_kinds`): each name and its
     /// step function's id [P4].
     pub motion_kinds: &'a [(String, u64)],
+}
+
+/// What a mod has to do with a trait other mods can name (`TraitDecl` in the
+/// declarations): its key (`<trait's mod>::<Trait>`), the id of the shape of the
+/// trait the mod was built against, and the mod's part in it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TraitDecl {
+    pub key: String,
+    pub shape: u64,
+    pub role: TraitRole,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum TraitRole {
+    /// The mod declares the trait.
+    Declares,
+    /// This component of the mod (by its type id) offers it.
+    Offers(u64),
+    /// The mod asks for what offers it, or calls through it.
+    Uses,
 }
 
 /// A trait function a component offers (`CallDecls.offers`): calls of `method` on
@@ -831,6 +853,26 @@ pub fn encode(bundle: &HostBundle, input: &DeclInput<'_>) -> Result<Vec<u8>, Str
                 ],
                 scopes,
             ))),
+        ),
+        (
+            "traits",
+            Value::list(input.traits.iter().map(|t| {
+                Value::record([
+                    ("key", Value::str(t.key.clone())),
+                    ("shape", Value::Uint(t.shape)),
+                    (
+                        "role",
+                        match t.role {
+                            TraitRole::Declares => Value::unit("Declares"),
+                            TraitRole::Offers(component) => Value::variant(
+                                "Offers",
+                                Value::record([("component", Value::Uint(component))]),
+                            ),
+                            TraitRole::Uses => Value::unit("Uses"),
+                        },
+                    ),
+                ])
+            })),
         ),
         (
             "calls",
