@@ -1074,7 +1074,7 @@ impl Parser {
         self.eat("predicted");
         self.bump();
         // `on every 0.5s`, `on every 1 / fire_rate`: a timer, and how often [T5].
-        if self.at("every") && !self.peek_nth(1).is_some_and(|t| t.text == ".") {
+        if self.at("every") && self.peek_nth(1).is_none_or(|t| t.text != ".") {
             self.start(K::EventRef);
             self.bump();
             self.finish();
