@@ -710,3 +710,279 @@ trait Inside {
         ]
     );
 }
+
+// ---- things, queries and what a match is over ---------------------------------------
+
+/// A build's errors as (code, line, token, message).
+type Said = Vec<(&'static str, u32, String, String)>;
+
+/// The errors of a mod `frostcraft` built from `src` against the base library's
+/// surface.
+fn frostcraft_says(src: &str) -> Option<Said> {
+    let backend = backend()?;
+    let mut db = a_mod(&backend, &[("scripts/nova.pta", src)], &[base(&backend)]);
+    let b = db.build("frostcraft", &Default::default());
+    Some(
+        errors(&b)
+            .iter()
+            .map(|e| (e.code, seen(&db, e).0, seen(&db, e).1, e.message.clone()))
+            .collect(),
+    )
+}
+
+/// On a thing, only what its trait promises can be called, plus `.entity` and
+/// `.position` [X3]; a struct is no thing.
+#[test]
+fn a_thing_has_what_its_trait_promises() {
+    let Some(got) = frostcraft_says(
+        "struct Chill { depth: int }
+component Nova {
+    fn f(thing: Freezable) -> Entity {
+        thing.melt()
+        let x = thing.frozen
+        thing.freeze
+        return thing.entity
+    }
+    fn g() {
+        f(Chill(depth: 1))
+    }
+}
+",
+    ) else {
+        return;
+    };
+    assert_eq!(
+        got,
+        [
+            (
+                "P0438",
+                4,
+                "melt".to_string(),
+                "A `Freezable` has no `melt`.".to_string()
+            ),
+            (
+                "P0438",
+                5,
+                "frozen".to_string(),
+                "A `Freezable` has no `frozen`.".to_string()
+            ),
+            (
+                "P0212",
+                6,
+                "freeze".to_string(),
+                "`freeze` is a function: call it with `( )`".to_string()
+            ),
+            (
+                "P0437",
+                10,
+                "Chill(depth: 1)".to_string(),
+                "A struct can't be held as a `Freezable` in this compiler yet: only a thing found in the world can."
+                    .to_string()
+            ),
+        ]
+    );
+}
+
+/// The help of a call the trait doesn't promise names what it does.
+#[test]
+fn a_things_help_names_what_can_be_called() {
+    let Some(backend) = backend() else { return };
+    let src = "component Nova {\n    fn f(thing: Freezable) { thing.melt() }\n}\n";
+    let mut db = a_mod(&backend, &[("scripts/nova.pta", src)], &[base(&backend)]);
+    let b = db.build("frostcraft", &Default::default());
+    assert_eq!(
+        first_error(&b).help.as_deref(),
+        Some(
+            "You can only call what `Freezable` promises: `freeze`, `is_frozen`. `.entity` and `.position` work too."
+        )
+    );
+}
+
+/// What a query takes: a trait or a component, then `within:` and `of:` together.
+/// A type of a mod that is no dependency is r1's error, at the mod's name.
+#[test]
+fn what_a_query_takes() {
+    let Some(got) = frostcraft_says(
+        "enum Phase { waiting, playing }
+component Nova {
+    let radius = 6m
+    fn f(at: Vec3) {
+        for a in world.all(beltworks.Conveyor, within: radius, of: at) { }
+        for b in world.all(Phase) { }
+        for c in world.all(Belt) { }
+        for d in world.all(Freezable, within: radius) { }
+        for e in world.all(Freezable, of: at) { }
+        for g in world.all(Freezable, near: at) { }
+        for i in world.all() { }
+        for j in radius { }
+    }
+}
+",
+    ) else {
+        return;
+    };
+    let want: Said = vec![
+        (
+            "P0608",
+            5,
+            "beltworks".to_string(),
+            "frostcraft doesn't depend on beltworks.".to_string(),
+        ),
+        (
+            "P0912",
+            6,
+            "Phase".to_string(),
+            "`world.all` finds things by a component or a trait, and `Phase` is neither."
+                .to_string(),
+        ),
+        (
+            "P0912",
+            7,
+            "Belt".to_string(),
+            "there is no component or trait `Belt`".to_string(),
+        ),
+        (
+            "P0913",
+            8,
+            "all".to_string(),
+            "`within:` needs `of:`, the place to measure from.".to_string(),
+        ),
+        (
+            "P0913",
+            9,
+            "all".to_string(),
+            "`of:` needs `within:`, how far to look.".to_string(),
+        ),
+        (
+            "P0913",
+            10,
+            "near".to_string(),
+            "`world.all` takes what to find, then `within:` and `of:`".to_string(),
+        ),
+        (
+            "P0912",
+            11,
+            "all".to_string(),
+            "`world.all` needs what to find: a component or a trait".to_string(),
+        ),
+        (
+            "P0906",
+            12,
+            "radius".to_string(),
+            "`for` loops over a list: one from a query, or one written out (`for n in [3, 2, 1]`)"
+                .to_string(),
+        ),
+    ];
+    assert_eq!(got, want);
+}
+
+/// A match on another mod's enum needs `else`: that mod may add a case [O1].
+#[test]
+fn a_match_on_another_mods_enum_needs_else() {
+    let Some(backend) = backend() else { return };
+    let kinds = "pub enum Reason { melted, broken }\npub enum Loss { none_left, some(n: int) }\n";
+    let base = a_mod(&backend, &[("scripts/k.pta", kinds)], &[]).interface("base");
+    let src = "component C {
+    fn a(r: Reason) -> int {
+        return match r {
+            .melted => 1
+            .broken => 2
+        }
+    }
+    fn b(l: Loss) -> int {
+        return match l {
+            .none_left => 0
+            .some(n) => n
+        }
+    }
+    fn c(r: Reason) -> int {
+        return match r {
+            .melted => 1
+            else => 2
+        }
+    }
+}
+";
+    let mut db = a_mod(&backend, &[("scripts/c.pta", src)], &[base]);
+    let b = db.build("frostcraft", &Default::default());
+    let got: Vec<_> = errors(&b)
+        .iter()
+        .map(|e| (e.code, seen(&db, e).0, e.message.clone()))
+        .collect();
+    assert_eq!(
+        got,
+        [
+            (
+                "P0715",
+                3,
+                "`Reason` belongs to `base`, which may add a case later: this match needs `else`."
+                    .to_string()
+            ),
+            (
+                "P0715",
+                9,
+                "`Loss` belongs to `base`, which may add a case later: this match needs `else`."
+                    .to_string()
+            ),
+        ]
+    );
+    // In its own mod the same matches are whole.
+    let own = format!("{kinds}{src}");
+    let mut db = a_mod(&backend, &[("scripts/c.pta", &own)], &[]);
+    assert!(errors(&db.build("base", &Default::default())).is_empty());
+}
+
+/// What a predicted handler may do with what the world holds: nothing outside
+/// `server { }`, and no call through a trait in either half [P3].
+#[test]
+fn predicted_code_and_the_world() {
+    let Some(got) = frostcraft_says(
+        "component Nova {
+    sync var casts = 0
+    fn chill(thing: Freezable) { thing.freeze(1s) }
+    fn count() -> int { return world.all(Freezable).count }
+    predicted on press(@frostcraft:nova) {
+        casts += 1
+        let n = world.all(Freezable).count
+        let m = count()
+        server {
+            for thing in world.all(Freezable) {
+                thing.freeze(5s)
+                chill(thing)
+            }
+        }
+    }
+}
+",
+    ) else {
+        return;
+    };
+    let got: Vec<_> = got.into_iter().map(|(c, l, _, m)| (c, l, m)).collect();
+    assert_eq!(
+        got,
+        [
+            (
+                "P0848",
+                7,
+                "`world.all` asks the server's world, so in predicted code it goes in `server { }`".to_string()
+            ),
+            (
+                "P0841",
+                8,
+                "`count` can't run in predicted code: it asks `world.all` (scripts/nova.pta line 4)".to_string()
+            ),
+            (
+                "P0849",
+                11,
+                "`Freezable.freeze` is called through a trait, which isn't built in a `predicted` handler in this compiler yet."
+                    .to_string()
+            ),
+            (
+                "P0849",
+                12,
+                "`chill` calls `Freezable.freeze` through a trait (scripts/nova.pta line 3), which isn't built in a `predicted` handler in this compiler yet."
+                    .to_string()
+            ),
+        ]
+    );
+}

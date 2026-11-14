@@ -362,6 +362,7 @@ pub fn misplaced_site(stmts: &[Stmt]) -> Option<TextRange> {
                 .iter()
                 .find_map(first_site)
                 .or_else(|| misplaced_site(body)),
+            Stmt::ForIn { list, body, .. } => first_site(list).or_else(|| misplaced_site(body)),
             Stmt::Defer { .. } => None,
             Stmt::Server { body, .. } => misplaced_site(body),
             Stmt::IfLet {
@@ -579,6 +580,21 @@ impl Walk<'_> {
                 self.loop_end();
                 self.close();
             }
+            // A loop over a list holds no wait (the checker refuses one inside it:
+            // the list is this run's alone), so nothing of the loop itself is kept.
+            Stmt::ForIn {
+                local, list, body, ..
+            } => {
+                self.expr(list);
+                self.loop_start();
+                self.open();
+                self.declare(Live::Local(*local));
+                for st in body {
+                    self.stmt(st);
+                }
+                self.close();
+                self.loop_end();
+            }
             Stmt::Defer { body, range } => {
                 let d = range.start;
                 self.declare(Live::Hidden(Hidden::Defer(d)));
@@ -684,8 +700,18 @@ impl Walk<'_> {
                 self.expr(scrutinee);
                 for a in arms {
                     self.open();
-                    if let patina_sema::thir::Pat::Ok(Some(id)) = a.pat {
-                        self.declare(Live::Local(id));
+                    // The names the arm's pattern gives values to.
+                    match &a.pat {
+                        patina_sema::thir::Pat::Ok(Some(id))
+                        | patina_sema::thir::Pat::Player(Some(id)) => {
+                            self.declare(Live::Local(*id))
+                        }
+                        patina_sema::thir::Pat::CaseOf { binds, .. } => {
+                            for id in binds.iter().flatten() {
+                                self.declare(Live::Local(*id));
+                            }
+                        }
+                        _ => {}
                     }
                     for st in &a.stmts {
                         self.stmt(st);

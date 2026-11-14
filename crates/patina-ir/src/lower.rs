@@ -20,7 +20,7 @@ use std::collections::BTreeMap;
 
 use patina_sema::thir::{
     AmountOp, BinOp as TB, BodyKind, Expr as TE, ExprKind as TK, InterpPart, LocalId, Pat, Place,
-    RoundMode, Stmt, Trigger, UnOp as TU, WaitKind,
+    QueryOf, RoundMode, Stmt, Trigger, UnOp as TU, WaitKind,
 };
 use patina_sema::{Repr, Ty, TypedBody};
 use patina_syntax::{LineIndex, TextRange};
@@ -147,6 +147,11 @@ pub fn flat(ty: Ty) -> Vec<ValTy> {
         }
         // A value passed where a trait is wanted: its type's name, then its bytes.
         Ty::Trait(_) => vec![ValTy::I32; 4],
+        // A thing: its entity (handle and lasting id) and the type id of the
+        // component on it that offers the trait [X3].
+        Ty::Thing(_) => vec![ValTy::I64; 3],
+        // A list: where its items are in this run's memory, and how many.
+        Ty::List(_) => vec![ValTy::I32, ValTy::I32],
         Ty::Component(_) | Ty::Unit | Ty::Error | Ty::None => vec![],
     }
 }
@@ -616,11 +621,71 @@ impl Lw<'_> {
             Stmt::Return { .. } => self.stmt_return(s),
             Stmt::While { .. } => self.stmt_while(s),
             Stmt::For { .. } => self.stmt_for(s),
+            Stmt::ForIn { .. } => self.stmt_for_in(s),
             Stmt::Defer { .. } => self.stmt_defer(s),
             Stmt::IfLet { .. } => self.stmt_if_let(s),
             Stmt::Fail { .. } => self.stmt_fail(s),
             Stmt::Server { .. } => self.stmt_server(s),
         }
+    }
+
+    /// `for thing in list`: each item in turn, read from where the list is. The
+    /// list is as it was when the loop started [M8]: nothing changes it.
+    fn stmt_for_in(&mut self, s: &Stmt) {
+        let Stmt::ForIn {
+            local, list, body, ..
+        } = s
+        else {
+            unreachable!("`stmt_for_in` lowers its own kind")
+        };
+        let v = self.expr(list);
+        let item = list.ty.item().unwrap_or(Ty::Error);
+        let width = flat(item).len() as u32;
+        let (at, n, i) = (
+            self.temp(ValTy::I32),
+            self.temp(ValTy::I32),
+            self.temp(ValTy::I32),
+        );
+        self.emit(Inst::Set(at, Expr::Op(v[0].clone())));
+        self.emit(Inst::Set(n, Expr::Op(v[1].clone())));
+        self.emit(Inst::Set(i, Expr::Op(Operand::I32(0))));
+        // block { loop { if i >= n { leave } item; body; next; again } }
+        self.out.push(Vec::new());
+        let done = self.set(
+            ValTy::I32,
+            Expr::Bin(BinOp::GeS, ValTy::I32, Operand::Local(i), Operand::Local(n)),
+        );
+        self.emit(Inst::BrIf(done, 1));
+        // An item is its values side by side, eight bytes each (a thing's three,
+        // an entity's two).
+        let vals = (0..width)
+            .map(|k| {
+                self.set(
+                    ValTy::I64,
+                    Expr::Load {
+                        ty: MemTy::I64,
+                        addr: Operand::Local(at),
+                        offset: 8 * k,
+                    },
+                )
+            })
+            .collect();
+        self.bind(*local, vals);
+        self.block_here(body);
+        self.emit(Inst::Set(
+            at,
+            Expr::Bin(
+                BinOp::Add,
+                ValTy::I32,
+                Operand::Local(at),
+                Operand::I32(8 * width as i32),
+            ),
+        ));
+        self.emit(Inst::Set(
+            i,
+            Expr::Bin(BinOp::Add, ValTy::I32, Operand::Local(i), Operand::I32(1)),
+        ));
+        self.loop_end();
     }
 
     fn stmt_let(&mut self, s: &Stmt) {
@@ -1268,7 +1333,149 @@ impl Lw<'_> {
             TK::Interp(parts) => self.interp(parts),
             TK::Start { .. } => self.expr_start(e),
             TK::Wait(..) => self.expr_wait(e),
+            TK::Query { .. } => self.expr_query(e),
+            TK::TraitCall { .. } => self.expr_trait_call(e),
+            // A thing is its entity, then the component that offers.
+            TK::ThingEntity(thing) => {
+                let v = self.expr(thing);
+                v[..2].to_vec()
+            }
+            // A list is where it is and how many it holds.
+            TK::Count(list) => {
+                let v = self.expr(list);
+                vec![self.set(
+                    ValTy::I64,
+                    Expr::Un(UnOp::ExtendU, ValTy::I32, v[1].clone()),
+                )]
+            }
             TK::Error => vec![],
+        }
+    }
+
+    /// `world.all(…)`: the host backend's entry for what is looked for, with the
+    /// region when there is one. It gives where the list is and how many it holds.
+    fn expr_query(&mut self, e: &TE) -> Vec<Operand> {
+        let TK::Query { of, region } = &e.kind else {
+            unreachable!("`expr_query` lowers its own kind")
+        };
+        let callee = match of {
+            QueryOf::Trait(t) => crate::query_trait_entry(&self.names.traits[*t as usize]),
+            QueryOf::Component(c) => {
+                crate::query_component_entry(&self.names.components[*c as usize])
+            }
+        };
+        let args = match region {
+            Some((within, of)) => {
+                let mut args = vec![Operand::I32(1)];
+                args.extend(self.expr(within));
+                args.extend(self.expr(of));
+                args
+            }
+            None => {
+                let zero = Operand::F64(0f64.to_bits());
+                vec![
+                    Operand::I32(0),
+                    zero.clone(),
+                    zero.clone(),
+                    zero.clone(),
+                    zero,
+                ]
+            }
+        };
+        let (at, n) = (self.temp(ValTy::I32), self.temp(ValTy::I32));
+        self.emit(Inst::Call {
+            callee: Callee::Func(callee),
+            args,
+            results: vec![at, n],
+        });
+        vec![Operand::Local(at), Operand::Local(n)]
+    }
+
+    /// A function a trait promises, on a thing that offers it: the host backend's
+    /// entry for the function, which finds whose code runs. The thing may be on
+    /// this run's own entity, or its code may come back to it: as for any call on
+    /// another entity, the run's frames go to the host first and are read again
+    /// after ([`Self::expr_remote_call`]).
+    fn expr_trait_call(&mut self, e: &TE) -> Vec<Operand> {
+        let TK::TraitCall {
+            thing, name, args, ..
+        } = &e.kind
+        else {
+            unreachable!("`expr_trait_call` lowers its own kind")
+        };
+        let mut flat_args = self.expr(thing);
+        for a in args {
+            flat_args.extend(self.expr(a));
+        }
+        self.emit(Inst::Call {
+            callee: Callee::Func(crate::FLUSH_FRAMES.into()),
+            args: vec![Operand::Local(CTX)],
+            results: vec![],
+        });
+        let out = self.call_fn(
+            Callee::Func(crate::trait_entry(name)),
+            flat_args,
+            e.ty,
+            None,
+            false,
+        );
+        self.emit(Inst::Call {
+            callee: Callee::Func(crate::RELOAD_FRAMES.into()),
+            args: vec![Operand::Local(CTX)],
+            results: vec![],
+        });
+        out
+    }
+
+    /// What a `match` chooses its arm by, and the values its arms may take, from
+    /// the value matched on: a call that can fail (its status, then its success),
+    /// an enum (its case, then its cases' values), or an entity (0 when it is a
+    /// player's body, then that player).
+    fn match_subject(&mut self, ty: Ty, v: Vec<Operand>) -> (Operand, Vec<Operand>) {
+        if ty != Ty::Entity {
+            return (v[0].clone(), v[1..].to_vec());
+        }
+        let found = self.temp(ValTy::I32);
+        let player = [
+            self.temp(ValTy::I64),
+            self.temp(ValTy::I64),
+            self.temp(ValTy::I64),
+        ];
+        self.emit(Inst::Call {
+            callee: Callee::Func(crate::PLAYER_OF.into()),
+            args: vec![v[0].clone()],
+            results: vec![found, player[0], player[1], player[2]],
+        });
+        let sel = self.set(
+            ValTy::I32,
+            Expr::Un(UnOp::Eqz, ValTy::I32, Operand::Local(found)),
+        );
+        // A player is its peer and id, then its body: the entity itself.
+        let mut rest: Vec<Operand> = player.iter().map(|l| Operand::Local(*l)).collect();
+        rest.extend(v);
+        (sel, rest)
+    }
+
+    /// The names an arm's pattern gives values to, set from the values the match's
+    /// arms may take ([`Self::match_subject`]).
+    fn match_binds(&mut self, pat: &Pat, subject: Ty, rest: &[Operand]) {
+        match pat {
+            Pat::Ok(Some(id)) | Pat::Player(Some(id)) => self.bind(*id, rest.to_vec()),
+            Pat::CaseOf { case, binds } => {
+                let Ty::Payload(p) = subject else { return };
+                // `rest` starts after the case's number, where `case_span` counts
+                // from before it.
+                let (start, _) = case_span(subject, usize::from(*case));
+                let mut at = start - 1;
+                for (bind, (_, ty)) in binds.iter().zip(&p.cases[usize::from(*case)].1) {
+                    let n = flat(*ty).len();
+                    if let Some(id) = bind {
+                        self.bind(*id, rest[at..at + n].to_vec());
+                    }
+                    at += n;
+                }
+            }
+            Pat::Ok(None) | Pat::Player(None) | Pat::Case(_) | Pat::Else => {}
         }
     }
 
@@ -1940,12 +2147,13 @@ impl Lw<'_> {
             unreachable!("`expr_match` lowers its own kind")
         };
         let v = self.expr(scrutinee);
+        let (sel, rest) = self.match_subject(scrutinee.ty, v);
         let outs: Vec<Local> = flat(e.ty).into_iter().map(|t| self.temp(t)).collect();
         // Arms in order, each an `if` around the ones after it.
         let mut chain: Vec<Inst> = Vec::new();
         for arm in arms.iter().rev() {
-            let body = self.match_arm(arm, &v[1..], &outs);
-            chain = self.match_chain(&arm.pat, &v[0], body, chain);
+            let body = self.match_arm(arm, scrutinee.ty, &rest, &outs);
+            chain = self.match_chain(&arm.pat, &sel, body, chain);
         }
         self.emit_all(chain);
         outs.into_iter().map(Operand::Local).collect()
@@ -1957,14 +2165,13 @@ impl Lw<'_> {
     fn match_arm(
         &mut self,
         arm: &patina_sema::thir::Arm,
+        subject: Ty,
         rest: &[Operand],
         outs: &[Local],
     ) -> Vec<Inst> {
         self.out.push(Vec::new());
         self.open_block();
-        if let Pat::Ok(Some(id)) = &arm.pat {
-            self.bind(*id, rest.to_vec());
-        }
+        self.match_binds(&arm.pat, subject, rest);
         for s in &arm.stmts {
             self.stmt(s);
         }
@@ -1987,7 +2194,8 @@ impl Lw<'_> {
     ) -> Vec<Inst> {
         let want = match pat {
             Pat::Ok(_) => -1,
-            Pat::Case(c) => i32::from(*c),
+            Pat::Case(c) | Pat::CaseOf { case: c, .. } => i32::from(*c),
+            Pat::Player(_) => 0,
             Pat::Else => return body,
         };
         let t = self.temp(ValTy::I32);
@@ -3350,7 +3558,10 @@ impl Lw<'_> {
             Stmt::IfLet { .. } => self.sites_if_let(s),
             Stmt::While { .. } => self.sites_while(s),
             Stmt::For { .. } => self.sites_for(s),
-            Stmt::Defer { .. } | Stmt::Emit { .. } | Stmt::Fail { .. } => self.stmt_plain(s),
+            // A loop over a list holds no site: the checker refuses a wait in it.
+            Stmt::ForIn { .. } | Stmt::Defer { .. } | Stmt::Emit { .. } | Stmt::Fail { .. } => {
+                self.stmt_plain(s)
+            }
         }
     }
 
@@ -3659,13 +3870,12 @@ impl Lw<'_> {
         self.plain += 1;
         let v = self.expr(scrutinee);
         self.plain -= 1;
-        self.emit(Inst::Set(sel, Expr::Op(v[0].clone())));
-        // The success arm's name takes the call's value now; after a
-        // resume inside the arm the frame gives it back.
+        let (chosen, rest) = self.match_subject(scrutinee.ty, v);
+        self.emit(Inst::Set(sel, Expr::Op(chosen)));
+        // The names the arms give values to take them now; after a resume
+        // inside an arm the frame gives them back.
         for arm in arms {
-            if let Pat::Ok(Some(id)) = &arm.pat {
-                self.bind(*id, v[1..].to_vec());
-            }
+            self.match_binds(&arm.pat, scrutinee.ty, &rest);
         }
         let when_running = self.out.pop().expect("the scrutinee");
         // Resuming: the arm whose sites hold the one resumed.
@@ -3676,8 +3886,9 @@ impl Lw<'_> {
             // What `sel` would have been for this arm to run: its case, the
             // status of a success, or what no case is (`else`).
             let case = match arm.pat {
-                Pat::Case(c) => i32::from(c),
+                Pat::Case(c) | Pat::CaseOf { case: c, .. } => i32::from(c),
                 Pat::Ok(_) => -1,
+                Pat::Player(_) => 0,
                 Pat::Else => -2,
             };
             self.emit_if(
@@ -3709,8 +3920,9 @@ impl Lw<'_> {
         }
         for (arm, body) in arms.iter().zip(bodies).rev() {
             let want = match arm.pat {
-                Pat::Case(c) => Some(i32::from(c)),
+                Pat::Case(c) | Pat::CaseOf { case: c, .. } => Some(i32::from(c)),
                 Pat::Ok(_) => Some(-1),
+                Pat::Player(_) => Some(0),
                 Pat::Else => None,
             };
             chain = match want {

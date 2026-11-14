@@ -406,6 +406,33 @@ pub fn remote_entry(qualified: &str) -> String {
     format!("patina.remote.{qualified}")
 }
 
+/// The entry the host backend provides for a function a trait promises, called on
+/// a thing that offers it, whichever mod's component that is [X3]:
+/// `patina.trait.Freezable.freeze(handle, id, component, params…)`. One per
+/// function of a trait the mod calls, never one per offerer.
+pub fn trait_entry(name: &str) -> String {
+    format!("patina.trait.{name}")
+}
+/// The entry the host backend provides for finding everything that offers a
+/// trait: `patina.query.trait.Freezable(has_region, within, x, y, z) -> (ptr, len)`,
+/// a list of things ([`THING_BYTES`] each), nearest first when there is a region.
+pub fn query_trait_entry(name: &str) -> String {
+    format!("patina.query.trait.{name}")
+}
+/// The same for every entity carrying a component of the mod: a list of entities
+/// ([`ENTITY_BYTES`] each).
+pub fn query_component_entry(name: &str) -> String {
+    format!("patina.query.component.{name}")
+}
+/// `(found, peer, id high, id low)` of the connected player whose body an entity
+/// (by its handle) is. The host backend provides it.
+pub const PLAYER_OF: &str = "patina.host.find_player";
+/// A thing in a list: its entity's handle and lasting id, and the type id of the
+/// component on it that offers the trait, eight bytes each.
+pub const THING_BYTES: u32 = 24;
+/// An entity in a list: its handle and its lasting id.
+pub const ENTITY_BYTES: u32 = 16;
+
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Function {
     /// Its qualified name: `Counter.use`, or `patina.rt.alloc` for runtime code.

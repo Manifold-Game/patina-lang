@@ -75,6 +75,9 @@ struct Unsafe {
 #[derive(Clone, Debug, Default)]
 struct Summary {
     unsafe_: Option<Unsafe>,
+    /// The first call it makes through a trait, itself or through what it calls:
+    /// not built in a predicted handler, inside `server { }` or out.
+    through_trait: Option<Unsafe>,
     /// The first synced var its code changes, itself or through what it calls:
     /// fine in predicted code, a disagreement inside `server { }` (which only the
     /// server runs).
@@ -176,6 +179,10 @@ enum Op {
     WithOther(String),
     Emit(String),
     Start,
+    /// `world.all(…)`: a question of the server's world.
+    Query,
+    /// A call through a trait, by its name (`Freezable.freeze`).
+    Trait(String),
     Amount,
     Wait,
     /// A call of the mod's function, and whose body each of its arguments is.
@@ -312,6 +319,15 @@ impl Pass<'_> {
                 local, items, body, ..
             } => {
                 items.iter().for_each(|x| self.walk_expr(w, x));
+                if w.in_server {
+                    w.server_locals.push(*local);
+                }
+                self.walk_stmts(w, body, false);
+            }
+            Stmt::ForIn {
+                local, list, body, ..
+            } => {
+                self.walk_expr(w, list);
                 if w.in_server {
                     w.server_locals.push(*local);
                 }
@@ -468,6 +484,10 @@ impl Pass<'_> {
                 );
             }
             ExprKind::Start { .. } => (w.found)(Op::Start, at, w.in_server, w.stmt),
+            ExprKind::Query { .. } => (w.found)(Op::Query, at, w.in_server, w.stmt),
+            ExprKind::TraitCall { name, .. } => {
+                (w.found)(Op::Trait(name.clone()), at, w.in_server, w.stmt)
+            }
             ExprKind::Mint { .. } | ExprKind::AmountVar { .. } | ExprKind::AmountHeld { .. } => {
                 (w.found)(Op::Amount, at, w.in_server, w.stmt)
             }
@@ -617,6 +637,18 @@ pub fn check(
                     Op::WithOther(c) => Some(format!("checks whether another entity has {c}")),
                     Op::Emit(e) => Some(format!("emits `{e}`")),
                     Op::Start => Some("starts a task".into()),
+                    Op::Query => Some("asks `world.all`".into()),
+                    Op::Trait(f) => {
+                        let what = format!("calls `{f}` through a trait");
+                        if s.through_trait.is_none() {
+                            s.through_trait = Some(Unsafe {
+                                what: what.clone(),
+                                file: b.file.to_string(),
+                                range: at,
+                            });
+                        }
+                        Some(what)
+                    }
                     Op::Amount => Some("moves amounts".into()),
                     Op::Wait => Some("waits".into()),
                     Op::Call(c, f, passes) => {
@@ -683,6 +715,17 @@ pub fn check(
                 {
                     let name = &components[callee.0].fns[callee.1].name;
                     s.synced = Some(Unsafe {
+                        what: format!("calls `{name}`, which {}", u.what),
+                        file: u.file.clone(),
+                        range: u.range,
+                    });
+                    changed = true;
+                }
+                if s.through_trait.is_none()
+                    && let Some(u) = &cs.through_trait
+                {
+                    let name = &components[callee.0].fns[callee.1].name;
+                    s.through_trait = Some(Unsafe {
                         what: format!("calls `{name}`, which {}", u.what),
                         file: u.file.clone(),
                         range: u.range,
@@ -946,6 +989,28 @@ pub fn check(
                         at,
                         "a task runs on the server, so in predicted code `start` goes in `server { }`",
                     ))),
+                    // The player's machine has what it can see, not the world.
+                    Op::Query if !in_server => out.push(wrap_fix(
+                        Diagnostic::error(
+                            "P0848",
+                            at,
+                            "`world.all` asks the server's world, so in predicted code it goes in `server { }`",
+                        )
+                        .help("The player's machine has only what it can see."),
+                    )),
+                    // A thing may be another mod's, and the engine gives a predicted
+                    // run only the presser's own components: not built in either
+                    // half of a predicted handler in this compiler.
+                    Op::Trait(f) => out.push(
+                        Diagnostic::error(
+                            "P0849",
+                            at,
+                            format!(
+                                "`{f}` is called through a trait, which isn't built in a `predicted` handler in this compiler yet."
+                            ),
+                        )
+                        .help("Make the call from a handler that isn't predicted: `emit` an event in `server { }` and call from its handler."),
+                    ),
                     Op::Amount if !in_server => out.push(wrap_fix(Diagnostic::error(
                         "P0837",
                         at,
@@ -1005,6 +1070,24 @@ pub fn check(
                     // itself would.
                     Op::Call(c, f, _) => {
                         let callee = &components[c as usize].fns[f];
+                        // A call through a trait is not built in either half.
+                        if let Some(u) = summaries
+                            .get(&(c as usize, f))
+                            .and_then(|s| s.through_trait.as_ref())
+                        {
+                            let line = line_of(&u.file, u.range);
+                            out.push(
+                                Diagnostic::error(
+                                    "P0849",
+                                    at,
+                                    format!(
+                                        "`{}` {} ({} line {line}), which isn't built in a `predicted` handler in this compiler yet.",
+                                        callee.name, u.what, u.file
+                                    ),
+                                )
+                                .help("Make the call from a handler that isn't predicted: `emit` an event in `server { }` and call from its handler."),
+                            );
+                        }
                         if let Some(u) = summaries
                             .get(&(c as usize, f))
                             .and_then(|s| s.synced.as_ref())

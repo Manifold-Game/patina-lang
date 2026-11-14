@@ -493,18 +493,7 @@ pub struct ItemCx<'a> {
 impl ItemCx<'_> {
     /// A written type, `T?` included: `None` (reported) when it names nothing.
     pub fn type_ref(&self, t: ast::TypeRef<'_>, diags: &mut Vec<Diagnostic>) -> Option<Ty> {
-        if !written_ok(self.prelude, t, diags) {
-            return None;
-        }
-        let tn = t.name()?;
-        match self.ty(&tn.text) {
-            Some(ty) if t.optional() => Some(Ty::opt(ty)),
-            Some(ty) => Some(ty),
-            None => {
-                diags.push(no_type(self.prelude, tn));
-                None
-            }
-        }
+        written_type(self.prelude, self.amounts, t, diags).filter(|ty| !ty.is_error())
     }
 
     /// A type named in source: a built-in, the prelude's, or one of the mod's amounts.
@@ -1771,14 +1760,21 @@ fn var_sig(v: ast::VarMember<'_>, cx: &ItemCx<'_>, diags: &mut Vec<Diagnostic>) 
         },
     };
     let declared = v.ty().and_then(|t| {
-        let tn = t.name()?;
+        // A list has no name of its own: the whole of it is where it is written.
+        let at = t.name().map_or(t.range(), |n| n.range);
         match cx.type_ref(t, diags) {
-            Some(ty) if var_type_ok(ty) => Some((ty, tn.range)),
+            Some(ty) if var_type_ok(ty) => Some((ty, at)),
             Some(ty) => {
+                // What was found in the world is named by what it offers.
+                let what = if ty.holds_a_thing() {
+                    a_type(cx.prelude, ty)
+                } else {
+                    ty.a()
+                };
                 diags.push(Diagnostic::error(
                     "P0407",
-                    tn.range,
-                    format!("a component var can't be {} in this compiler yet", ty.a()),
+                    at,
+                    format!("a component var can't be {what} in this compiler yet"),
                 ));
                 None
             }
@@ -2580,19 +2576,43 @@ fn param_type(
     cx: &ItemCx<'_>,
     diags: &mut Vec<Diagnostic>,
 ) -> Option<Ty> {
-    let t = t?;
-    if !written_ok(cx.prelude, t, diags) {
+    written_type(cx.prelude, cx.amounts, t?, diags)
+}
+
+/// What a type written in a mod's own code is: a built-in, one of the prelude's,
+/// the mod's or a dependency's (by its bare name, or its mod's first [X1]), an
+/// amount of the mod, a list of one of those, each maybe missing (`T?`). A trait's
+/// name is a thing that offers it [X3]. `Ty::Error` for one that names nothing
+/// (reported here); `None` for one the parser could not read.
+pub fn written_type(
+    prelude: &HostPrelude,
+    amounts: &[String],
+    t: ast::TypeRef<'_>,
+    diags: &mut Vec<Diagnostic>,
+) -> Option<Ty> {
+    let optional = |ty: Ty| if t.optional() { Ty::opt(ty) } else { ty };
+    if t.is_list() {
+        let item = written_type(prelude, amounts, t.item()?, diags)?;
+        return Some(optional(Ty::list(item)));
+    }
+    if !mod_known(prelude, t, diags) {
         return Some(Ty::Error);
     }
     let tn = t.name()?;
-    match cx.ty(&tn.text) {
-        Some(ty) if t.optional() => Some(Ty::opt(ty)),
-        Some(ty) => Some(ty),
+    let found = prelude.ty(&tn.text).or_else(|| {
+        amounts
+            .iter()
+            .position(|a| *a == tn.text)
+            .map(|i| Ty::Amount(i as u16))
+    });
+    Some(match found {
+        Some(Ty::Trait(i)) => optional(Ty::Thing(i)),
+        Some(ty) => optional(ty),
         None => {
-            diags.push(no_type(cx.prelude, tn));
-            Some(Ty::Error)
+            diags.push(no_type(prelude, tn));
+            Ty::Error
         }
-    }
+    })
 }
 
 /// "There is no type" for a name that names none; when two dependencies both
@@ -2655,24 +2675,6 @@ pub fn no_dependency(prelude: &HostPrelude, q: &SyntaxToken) -> Diagnostic {
         "A mod you don't depend on is unknown here. Use a trait from a mod both depend on, or add `{}` under `[deps]` in mod.toml.",
         q.text
     ))
-}
-
-/// Whether a written type can be read on as a name: its mod is known
-/// ([`mod_known`]), and it is not a list, which this compiler takes only from a
-/// query. Says why when it is not.
-pub fn written_ok(prelude: &HostPrelude, t: ast::TypeRef<'_>, diags: &mut Vec<Diagnostic>) -> bool {
-    if t.is_list() {
-        diags.push(
-            Diagnostic::error(
-                "P0906",
-                t.range(),
-                "this compiler takes a list only from a query, or written out after `for … in`",
-            )
-            .help("loop over the query itself: `for thing in world.all(Freezable) { … }`"),
-        );
-        return false;
-    }
-    mod_known(prelude, t, diags)
 }
 
 /// The first `wait` of a body's own code: the word itself.

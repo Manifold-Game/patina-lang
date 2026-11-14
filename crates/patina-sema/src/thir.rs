@@ -265,8 +265,38 @@ pub enum ExprKind {
         value: Box<Expr>,
         name: String,
     },
+    /// `world.all(Freezable, within: 6m, of: place)`: everything that offers a
+    /// trait or carries a component, nearest first when a place is given, in the
+    /// order of their ids when not [T1, X3].
+    Query {
+        of: QueryOf,
+        /// `within:` and `of:`, together or not at all.
+        region: Option<(Box<Expr>, Box<Expr>)>,
+    },
+    /// A function a trait promises, called on a thing that offers it: whichever
+    /// mod's component that is [X3]. `name` is `Freezable.freeze`.
+    TraitCall {
+        thing: Box<Expr>,
+        trait_id: u16,
+        method: usize,
+        name: String,
+        args: Vec<Expr>,
+    },
+    /// The entity a thing is on: `thing.entity` [X3].
+    ThingEntity(Box<Expr>),
+    /// How many a list holds: `things.count`.
+    Count(Box<Expr>),
     /// Already reported.
     Error,
+}
+
+/// What a query finds things by.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum QueryOf {
+    /// A trait, by its index in the prelude's traits: things of any mod.
+    Trait(u16),
+    /// A component of the mod, by its index.
+    Component(u16),
 }
 
 // Written out, not derived: a derived `clone` is one function holding the temporaries
@@ -310,6 +340,12 @@ impl Clone for ExprKind {
                 order: order.clone(),
             },
             K::VecOp(op, x) => K::VecOp(*op, x.clone()),
+            K::ThingEntity(x) => K::ThingEntity(x.clone()),
+            K::Count(x) => K::Count(x.clone()),
+            K::Query { of, region } => K::Query {
+                of: *of,
+                region: region.clone(),
+            },
             K::Error => K::Error,
             K::HostCall { .. }
             | K::Call { .. }
@@ -325,6 +361,7 @@ impl Clone for ExprKind {
             | K::OptExit { .. }
             | K::Field { .. }
             | K::CaseValue { .. }
+            | K::TraitCall { .. }
             | K::ToTrait { .. } => clone_pair(self),
             K::Match { .. } | K::If { .. } => clone_branches(self),
         }
@@ -455,6 +492,19 @@ fn clone_pair(k: &ExprKind) -> ExprKind {
             value: value.clone(),
             name: name.clone(),
         },
+        K::TraitCall {
+            thing,
+            trait_id,
+            method,
+            name,
+            args,
+        } => K::TraitCall {
+            thing: thing.clone(),
+            trait_id: *trait_id,
+            method: *method,
+            name: name.clone(),
+            args: args.clone(),
+        },
         _ => unreachable!("not one of these"),
     }
 }
@@ -569,6 +619,15 @@ pub enum Pat {
     Ok(Option<LocalId>),
     /// `.not_enough =>`: a failure's case.
     Case(u16),
+    /// `.end(why) =>`: a case of an enum whose cases carry values, with a local
+    /// for each value the arm names (none for one it skips with `_`) [A3].
+    CaseOf {
+        case: u16,
+        binds: Vec<Option<LocalId>>,
+    },
+    /// `Player =>`, `who: Player =>`: the entity is a player's body; the local is
+    /// that player, when the arm names it [F2].
+    Player(Option<LocalId>),
     /// `else =>`.
     Else,
 }
@@ -638,6 +697,14 @@ pub enum Stmt {
         body: Vec<Stmt>,
         range: TextRange,
     },
+    /// `for thing in world.all(Freezable)`: over a list, as it was when the loop
+    /// started [M8].
+    ForIn {
+        local: LocalId,
+        list: Expr,
+        body: Vec<Stmt>,
+        range: TextRange,
+    },
     /// `defer { … }` [H5].
     Defer {
         body: Vec<Stmt>,
@@ -671,6 +738,7 @@ impl Stmt {
             | Stmt::Fail { range, .. }
             | Stmt::While { range, .. }
             | Stmt::For { range, .. }
+            | Stmt::ForIn { range, .. }
             | Stmt::Defer { range, .. }
             | Stmt::IfLet { range, .. }
             | Stmt::Server { range, .. }
@@ -737,7 +805,21 @@ pub fn children<'e>(e: &'e Expr, ex: &mut dyn FnMut(&'e Expr), st: &mut dyn FnMu
         | ExprKind::Try(a)
         | ExprKind::ToInt(_, a)
         | ExprKind::ToFloat(a)
+        | ExprKind::ThingEntity(a)
+        | ExprKind::Count(a)
         | ExprKind::Some(a) => ex(a),
+        ExprKind::Query {
+            region: Some((within, of)),
+            ..
+        } => {
+            ex(within);
+            ex(of);
+        }
+        ExprKind::Query { region: None, .. } => {}
+        ExprKind::TraitCall { thing, args, .. } => {
+            ex(thing);
+            args.iter().for_each(&mut *ex);
+        }
         ExprKind::HostCall { receiver, args, .. } => {
             ex(receiver);
             args.iter().for_each(&mut *ex);
@@ -877,6 +959,10 @@ pub fn stmt_children<'s>(
             items.iter().for_each(&mut *ex);
             st(body);
         }
+        Stmt::ForIn { list, body, .. } => {
+            ex(list);
+            st(body);
+        }
         Stmt::Defer { body, .. } | Stmt::Server { body, .. } => st(body),
         Stmt::Emit { .. } | Stmt::Fail { .. } => {}
     }
@@ -926,8 +1012,23 @@ fn map_expr(e: &mut Expr, f: &dyn Fn(TextRange) -> TextRange) {
             map_expr(a, f);
             map_expr(b, f);
         }
-        ExprKind::Unary(_, a) | ExprKind::BodyOf(a) => map_expr(a, f),
-        ExprKind::HostCall { receiver, args, .. } => {
+        ExprKind::Unary(_, a)
+        | ExprKind::BodyOf(a)
+        | ExprKind::ThingEntity(a)
+        | ExprKind::Count(a) => map_expr(a, f),
+        ExprKind::Query {
+            region: Some((within, of)),
+            ..
+        } => {
+            map_expr(within, f);
+            map_expr(of, f);
+        }
+        ExprKind::HostCall { receiver, args, .. }
+        | ExprKind::TraitCall {
+            thing: receiver,
+            args,
+            ..
+        } => {
             map_expr(receiver, f);
             args.iter_mut().for_each(|a| map_expr(a, f));
         }
@@ -1056,6 +1157,13 @@ fn map_stmts(v: &mut [Stmt], f: &dyn Fn(TextRange) -> TextRange) {
                 items, body, range, ..
             } => {
                 items.iter_mut().for_each(|x| map_expr(x, f));
+                map_stmts(body, f);
+                *range = f(*range);
+            }
+            Stmt::ForIn {
+                list, body, range, ..
+            } => {
+                map_expr(list, f);
                 map_stmts(body, f);
                 *range = f(*range);
             }

@@ -102,6 +102,13 @@ pub enum Ty {
     /// A trait, as a parameter's type: any struct offering it, the function
     /// instantiated for each [X3]. By its index in the prelude's traits.
     Trait(u16),
+    /// A thing that offers a trait, whatever mod it is from (`thing: Freezable`):
+    /// an entity and the component on it that offers the trait, by reference [X3].
+    /// Only what the trait promises can be called on it. By the trait's index in
+    /// the prelude's traits.
+    Thing(u16),
+    /// A list of them (`[Freezable]`): what a query gives [T3].
+    List(&'static Ty),
     Entity,
     Player,
     /// Another type of the host's prelude.
@@ -172,6 +179,35 @@ impl Ty {
         let t: &'static Ty = Box::leak(Box::new(inner));
         v.push(t);
         Ty::Opt(t)
+    }
+
+    /// `[T]`. List types are interned, so a type stays `Copy`.
+    pub fn list(item: Ty) -> Ty {
+        static TYPES: std::sync::OnceLock<std::sync::Mutex<Vec<&'static Ty>>> =
+            std::sync::OnceLock::new();
+        if item.is_error() {
+            return item;
+        }
+        Ty::List(intern(&TYPES, item))
+    }
+
+    /// What a list holds.
+    pub fn item(self) -> Option<Ty> {
+        match self {
+            Ty::List(t) => Some(*t),
+            _ => None,
+        }
+    }
+
+    /// Whether a value of this type is, or holds, a thing found in the world or a
+    /// list of them: it lives inside one run, and nowhere else in this compiler.
+    pub fn holds_a_thing(self) -> bool {
+        match self {
+            Ty::Thing(_) | Ty::List(_) => true,
+            Ty::Opt(t) => t.holds_a_thing(),
+            Ty::Struct(s) => s.fields.iter().any(|(_, t)| t.holds_a_thing()),
+            _ => false,
+        }
     }
 
     /// A struct type, interned.
@@ -251,7 +287,8 @@ impl Ty {
             Ty::Enum(e) => n.enum_name(e),
             Ty::Component(c) | Ty::Remote(c) => n.component_name(c),
             Ty::Amount(a) => n.amount_name(a),
-            Ty::Trait(t) => n.trait_name(t),
+            Ty::Trait(t) | Ty::Thing(t) => n.trait_name(t),
+            Ty::List(t) => format!("[{}]", t.name(n)),
             Ty::Opt(t) => format!("{}?", t.name(n)),
             other => other.to_string(),
         }
@@ -298,7 +335,8 @@ impl fmt::Display for Ty {
             Ty::Speed => "speed",
             Ty::Struct(s) => return f.write_str(&s.name),
             Ty::Payload(p) => return f.write_str(&p.name),
-            Ty::Trait(_) => "{trait}",
+            Ty::Trait(_) | Ty::Thing(_) => "{trait}",
+            Ty::List(t) => return write!(f, "[{t}]"),
             Ty::Entity => "Entity",
             Ty::Player => "Player",
             Ty::Host(_) => "{host type}",
