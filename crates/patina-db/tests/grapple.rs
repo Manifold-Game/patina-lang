@@ -375,6 +375,14 @@ fn the_cost_of_a_motion_in_code() {
     let mut d = db(&backend, &grapple());
     let b = d.build("game", &Default::default());
     let one = b.linked.expect("it links");
+    // No trait, no cost: a mod that neither offers nor calls a trait is no larger
+    // than it was before traits were built (27,988 bytes, its core 16,075).
+    assert!(
+        one.component.len() <= 27_988 && one.core.len() <= 16_075,
+        "the grapple is {} bytes, its core {}",
+        one.component.len(),
+        one.core.len()
+    );
     let s1 = sizes(&one.core);
     let get = |s: &[(String, usize)], n: &str| s.iter().find(|(x, _)| x == n).map(|(_, b)| *b);
     eprintln!(

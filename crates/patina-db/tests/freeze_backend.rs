@@ -1396,8 +1396,16 @@ fn the_cost_of_a_trait_in_code_for_the_caller() {
         size_of(&own2, "patina.trait.Freezable.is_frozen"),
     );
     eprintln!(
-        "the caller, against the budget: once and the first function {shared} B (1,024 + 150), a function more {method} B (150), an own offerer more {offerer} B for two switches (60 each)"
+        "the caller: once and the first function {shared} B, a function more {method} B, an own offerer more {offerer} B in all"
     );
+    for f in ["freeze", "is_frozen"] {
+        let name = format!("patina.trait.Freezable.{f}");
+        gate(
+            &format!("an offerer of the mod's own in the switch of `{f}`"),
+            size_of(&own2, &name).unwrap() as i64 - size_of(&own1, &name).unwrap() as i64,
+            40,
+        );
+    }
 }
 
 /// What offering a trait costs the offerer in code: the shared part (the calls
@@ -1450,7 +1458,7 @@ fn the_cost_of_a_trait_in_code_for_the_offerer() {
         &both,
     );
     eprintln!(
-        "the offerer, against the budget: the first offering component {first} B (512 + 2 x 350), a second {second} B (2 x 350)"
+        "the offerer: the first offering component {first} B of core module, a second {second} B"
     );
     // Offered to the host: each function of the trait, and nothing hidden beside
     // them (that the component offers the trait is a declaration, not a function).
@@ -1764,6 +1772,50 @@ fn what_a_mods_bytes_are() {
     let both = built(&(conveyor(": Freezable") + &crate_of(": Freezable")));
     print_grown("a first offering component", &plain, &offering);
     print_grown("a second offering component", &beside, &both);
+
+    // The budgets: each in bytes of a shipped component (one without its names).
+    let part = |l: &Linked, what: &str| {
+        listing(l)
+            .iter()
+            .find(|(k, _)| *k == what)
+            .map(|(_, n)| *n as i64)
+            .unwrap()
+    };
+    let shipped = |l: &Linked| part(l, "all without names");
+    gate("patina-nova, shipped", shipped(&nova), 33_500);
+    gate("patina-belt, shipped", shipped(&belt), 24_500);
+    gate("patina-nova's words", part(&nova, "words"), 1_400);
+    gate(
+        "the caller's first trait call",
+        shipped(&one) - shipped(&none),
+        2_300,
+    );
+    gate(
+        "a second trait function called",
+        shipped(&two) - shipped(&one),
+        250,
+    );
+    gate(
+        "a first offering component",
+        shipped(&offering) - shipped(&plain),
+        2_300,
+    );
+    gate(
+        "a second offering component",
+        shipped(&both) - shipped(&beside),
+        600,
+    );
+}
+
+/// A budget set for the follow-up to rung 8 (the orchestrator's, from the
+/// measurements of its stage 0, `docs/slice-8-costs.md`), held with a tenth of
+/// slack.
+fn gate(what: &str, measured: i64, budget: i64) {
+    eprintln!("gate: {what}: {measured} (budget {budget})");
+    assert!(
+        measured * 10 <= budget * 11,
+        "{what}: {measured} is over its budget of {budget} by more than a tenth"
+    );
 }
 
 /// One more call of a kind, as (the name of the pair of components that make it
