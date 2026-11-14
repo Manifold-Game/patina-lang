@@ -371,6 +371,22 @@ pub struct HandlerDecl {
     pub entity_kinds: u32,
     /// Host-event kinds, as `HostEvent` variant bits (the mod's script events).
     pub host_kinds: u32,
+    /// What the system hears beyond its kinds (`ScriptDecls.handler_scopes`,
+    /// declarations v15). Without one the engine scopes by ownership: every script
+    /// event of the mod, and entity events about entities carrying any of its
+    /// components.
+    pub scope: Option<HandlerScope>,
+}
+
+/// One system's `HandlerScopeDecl`: exactly what it hears.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct HandlerScope {
+    /// Script events, by full key (`<mod>:<component>.<event>`).
+    pub script_events: Vec<String>,
+    /// Entity-event kinds, each for the entities carrying one component: the
+    /// component's logical name and the kinds' bits. Every kind the system
+    /// declares must be in one of these, or the engine never delivers it.
+    pub entity: Vec<(String, u32)>,
 }
 
 /// Where entity-event kinds start in a `HandlerDecl.kinds` mask: host-event kinds
@@ -470,6 +486,17 @@ pub fn amount_kind_files(mod_id: &str, amounts: &[String]) -> Vec<(String, Strin
             )
         })
         .collect()
+}
+
+/// `ScriptDecls`' fields, with the handler scopes when the engine has them.
+fn script_fields(
+    mut fields: Vec<(&'static str, Value)>,
+    scopes: Option<Value>,
+) -> Vec<(&'static str, Value)> {
+    if let Some(scopes) = scopes {
+        fields.push(("handler_scopes", scopes));
+    }
+    fields
 }
 
 /// The mod's `ModDeclarations`, encoded at the host's envelope version.
@@ -645,6 +672,34 @@ pub fn encode(bundle: &HostBundle, input: &DeclInput<'_>) -> Result<Vec<u8>, Str
             ])
         })
         .collect();
+    // What each handler system hears (declarations v15), when this engine's
+    // declarations have the field: an engine before it scopes by ownership alone.
+    let scopes: Option<Value> = bundle
+        .schemas
+        .fields("ScriptDecls")
+        .ok()
+        .filter(|fields| fields.iter().any(|f| f.name == "handler_scopes"))
+        .map(|_| {
+            Value::list(input.handlers.iter().filter_map(|h| {
+                let scope = h.scope.as_ref()?;
+                Some(Value::record([
+                    ("system", Value::str(h.system.clone())),
+                    (
+                        "script_events",
+                        Value::list(scope.script_events.iter().map(|k| Value::str(k.clone()))),
+                    ),
+                    (
+                        "entity",
+                        Value::list(scope.entity.iter().map(|(component, kinds)| {
+                            Value::record([
+                                ("component", Value::str(component.clone())),
+                                ("kinds", Value::Uint(u64::from(*kinds))),
+                            ])
+                        })),
+                    ),
+                ]))
+            }))
+        });
     let manifest = |systems: Vec<Value>| {
         Value::record([
             ("plugin_id", Value::str(input.mod_id)),
@@ -697,7 +752,7 @@ pub fn encode(bundle: &HostBundle, input: &DeclInput<'_>) -> Result<Vec<u8>, Str
         ),
         (
             "script",
-            Value::some(Value::record([
+            Value::some(Value::record(script_fields(vec![
                 ("handlers", Value::List(handlers)),
                 ("parts", Value::List(part_decls)),
                 ("field_roles", Value::List(roles)),
@@ -753,7 +808,7 @@ pub fn encode(bundle: &HostBundle, input: &DeclInput<'_>) -> Result<Vec<u8>, Str
                         ])
                     })),
                 ),
-            ])),
+            ], scopes))),
         ),
         (
             "calls",

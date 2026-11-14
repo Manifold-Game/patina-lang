@@ -577,10 +577,12 @@ impl Backend {
                 components: all_parts.clone(),
                 writes: all_writes.clone(),
             });
+            // It hears world events only, which no scope narrows.
             handlers.push(HandlerDecl {
                 system: tasks::SYSTEM_WORLD.into(),
                 entity_kinds: 0,
                 host_kinds: world_bits,
+                scope: None,
             });
         }
         if !dispatches.is_empty() {
@@ -601,29 +603,45 @@ impl Backend {
                 writes: all_writes.clone(),
             });
             // The engine fills the system's inbox with the events it handles.
+            // And it says exactly what it hears (declarations v15): its script
+            // events by key, and each entity-event kind for the entities carrying
+            // the component that handles it. The rows are built beside the kinds,
+            // so a kind the system declares is always in a row.
             let mut entity_kinds = 0u32;
             let mut host_kinds = 0u32;
+            let mut scope = decls::HandlerScope::default();
             for d in &dispatches {
-                match &d.event {
-                    DispatchEvent::Use => entity_kinds |= 1 << self.resolved.interacted_bit,
-                    DispatchEvent::Touch => {
-                        if let Some(t) = self.resolved.touch_event {
-                            entity_kinds |= 1 << t.1;
-                        }
-                    }
-                    DispatchEvent::Script(_) => {
+                let kind = match &d.event {
+                    DispatchEvent::Use => 1 << self.resolved.interacted_bit,
+                    DispatchEvent::Touch => match self.resolved.touch_event {
+                        Some(t) => 1 << t.1,
+                        None => 0,
+                    },
+                    DispatchEvent::Script(key) => {
                         let bit = self
                             .resolved
                             .script_event
                             .ok_or("this engine delivers no script events to handlers")?;
                         host_kinds |= 1 << bit;
+                        if !scope.script_events.contains(key) {
+                            scope.script_events.push(key.clone());
+                        }
+                        continue;
                     }
+                };
+                entity_kinds |= kind;
+                let logical = decls::snake(&input.components[d.component].name);
+                match scope.entity.iter_mut().find(|(c, _)| *c == logical) {
+                    Some((_, kinds)) => *kinds |= kind,
+                    None => scope.entity.push((logical, kind)),
                 }
             }
+            scope.entity.sort();
             handlers.push(HandlerDecl {
                 system: SYSTEM_ENTITY.into(),
                 entity_kinds,
                 host_kinds,
+                scope: Some(scope),
             });
         }
         // Upgrades: one function per component with `upgrade(old)`, which the

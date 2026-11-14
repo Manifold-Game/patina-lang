@@ -174,3 +174,76 @@ fn bk12_every_system_logs_the_ops_the_engine_refused_late() {
         );
     }
 }
+
+/// Declarations format 15 (second engine wave): the entity-events system says
+/// what it hears. Its script events by full key, and each entity-event kind for
+/// the entities carrying the component that handles it, so a `touch` about a thing
+/// that only hears `use` wakes nothing. Every kind the system declares is covered
+/// by a row: the engine does not deliver a kind no row names.
+#[test]
+fn the_entity_system_declares_what_it_hears() {
+    let Some(backend) = backend() else { return };
+    let linked = linked(build(
+        &backend,
+        &[(
+            "scopes.pta",
+            "component Lever {
+    sync var pulled = 0
+    event fired
+    on use(other) {
+        pulled += 1
+        emit fired
+    }
+}
+
+component Plate {
+    sync var stepped = 0
+    on touch(other) { stepped += 1 }
+}
+
+component Bell {
+    needs lever: Lever
+    sync var rung = 0
+    on lever.fired { rung += 1 }
+}
+",
+        )],
+    ));
+    let decls = declared(&backend, &linked);
+    let handlers = items(at(&decls, "script.handlers"));
+    let scopes = items(at(&decls, "script.handler_scopes"));
+    assert_eq!(scopes.len(), 1, "one row, the entity system's: {scopes:?}");
+    let row = &scopes[0];
+    let system = text(at(row, "system"));
+    let handler = handlers
+        .iter()
+        .find(|h| text(at(h, "system")) == system)
+        .expect("the row is a handler system's");
+    let keys: Vec<&str> = items(at(row, "script_events")).iter().map(text).collect();
+    assert_eq!(keys, ["game:lever.fired"]);
+    let entity: BTreeMap<&str, u64> = items(at(row, "entity"))
+        .iter()
+        .map(|e| (text(at(e, "component")), uint(at(e, "kinds"))))
+        .collect();
+    assert_eq!(
+        entity.keys().copied().collect::<Vec<_>>(),
+        ["lever", "plate"],
+        "a row for each component that hears `use` or `touch`, by its logical name"
+    );
+    assert_eq!(entity["lever"].count_ones(), 1);
+    assert_eq!(entity["plate"].count_ones(), 1);
+    assert_ne!(entity["lever"], entity["plate"]);
+    assert_eq!(
+        entity.values().fold(0, |a, b| a | b),
+        uint(at(handler, "kinds")) >> 32,
+        "every entity-event kind the system declares is covered by a row"
+    );
+    // The logical names are the ones the parts declare.
+    let logical: Vec<&str> = items(at(&decls, "script.parts"))
+        .iter()
+        .map(|p| text(at(p, "logical")))
+        .collect();
+    for name in entity.keys() {
+        assert!(logical.contains(name), "{name} in {logical:?}");
+    }
+}
