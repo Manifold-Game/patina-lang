@@ -460,10 +460,14 @@ impl Glue<'_> {
         let bundle = b.load(MemTy::I32, l(ctx), lay.bundle());
         let mut failure = Ok(());
         for (c, fr) in frames.iter().enumerate() {
-            let wanted = |k: usize, part: &Part| {
-                lay.slots[c][k].filter(|_| !own || servers_own(part))
-            };
-            if !fr.parts.iter().enumerate().any(|(k, p)| wanted(k, p).is_some()) {
+            let wanted =
+                |k: usize, part: &Part| lay.slots[c][k].filter(|_| !own || servers_own(part));
+            if !fr
+                .parts
+                .iter()
+                .enumerate()
+                .any(|(k, p)| wanted(k, p).is_some())
+            {
                 continue;
             }
             let frame = b.load(MemTy::I32, l(ctx), ctx_offset(c as u16));

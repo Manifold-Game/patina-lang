@@ -221,7 +221,7 @@ impl Pass<'_> {
                 if w.in_server {
                     w.server_locals.push(*local);
                 }
-                if self.from_hit(w, init) {
+                if self.is_the_hit(w, init) {
                     w.hit_locals.push(*local);
                 }
             }
@@ -248,7 +248,7 @@ impl Pass<'_> {
                         if w.in_server && !w.server_locals.contains(id) {
                             (w.found)(Op::SetOuter(*id), *range, true, w.stmt);
                         }
-                        if self.from_hit(w, value) && !w.hit_locals.contains(id) {
+                        if self.is_the_hit(w, value) && !w.hit_locals.contains(id) {
                             w.hit_locals.push(*id);
                         }
                     }
@@ -285,7 +285,7 @@ impl Pass<'_> {
                 if w.in_server {
                     w.server_locals.push(*local);
                 }
-                if self.from_hit(w, value) {
+                if self.is_the_hit(w, value) {
                     w.hit_locals.push(*local);
                 }
                 let before = w.under_with;
@@ -355,18 +355,18 @@ impl Pass<'_> {
     /// On the player's machine that entity's handle is the machine's own and its
     /// lasting id is 0, so outside `server { }` it may be tested for and nothing
     /// else: a value made from it would differ between the two machines.
-    fn from_hit(&self, w: &Walk<'_>, e: &Expr) -> bool {
+    fn is_the_hit(&self, w: &Walk<'_>, e: &Expr) -> bool {
         match &e.kind {
             ExprKind::Local(id) => w.hit_locals.contains(id),
             ExprKind::HostCall { binding, .. } => self
                 .prelude
                 .binding(*binding)
                 .is_some_and(|m| m.target.as_deref() == Some("guest:hit.entity")),
-            ExprKind::Some(x) | ExprKind::BodyOf(x) | ExprKind::Try(x) => self.from_hit(w, x),
+            ExprKind::Some(x) | ExprKind::BodyOf(x) | ExprKind::Try(x) => self.is_the_hit(w, x),
             ExprKind::OptOr { value, default } => {
-                self.from_hit(w, value) || self.from_hit(w, default)
+                self.is_the_hit(w, value) || self.is_the_hit(w, default)
             }
-            ExprKind::OptExit { value, .. } => self.from_hit(w, value),
+            ExprKind::OptExit { value, .. } => self.is_the_hit(w, value),
             _ => false,
         }
     }
@@ -387,7 +387,7 @@ impl Pass<'_> {
             _ => &[],
         };
         for x in handed {
-            if self.from_hit(w, x) {
+            if self.is_the_hit(w, x) {
                 (w.found)(Op::PassesHit, x.range, w.in_server, w.stmt);
             }
         }

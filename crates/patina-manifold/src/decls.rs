@@ -752,63 +752,66 @@ pub fn encode(bundle: &HostBundle, input: &DeclInput<'_>) -> Result<Vec<u8>, Str
         ),
         (
             "script",
-            Value::some(Value::record(script_fields(vec![
-                ("handlers", Value::List(handlers)),
-                ("parts", Value::List(part_decls)),
-                ("field_roles", Value::List(roles)),
-                (
-                    "upgrades",
-                    Value::list(input.upgrades.iter().map(|(part, f)| {
-                        Value::record([
-                            ("component", Value::str(part.clone())),
-                            ("function", Value::Uint(*f)),
-                        ])
-                    })),
-                ),
-                (
-                    "function_domains",
-                    Value::list(input.functions.iter().filter(|f| f.domains).map(|f| {
-                        Value::record([("function", Value::Uint(f.id)), ("domains", domains())])
-                    })),
-                ),
-                (
-                    "motion_kinds",
-                    Value::list(input.motion_kinds.iter().map(|(name, f)| {
-                        Value::record([
-                            ("name", Value::str(name.clone())),
-                            ("function", Value::Uint(*f)),
-                        ])
-                    })),
-                ),
-                (
-                    "predicted_handlers",
-                    Value::list(input.predicted.iter().map(|p| {
-                        Value::record([
-                            ("function", Value::Uint(p.function)),
-                            (
-                                "target",
-                                Value::variant("Component", Value::str(p.target.clone())),
-                            ),
-                            (
-                                "trigger",
-                                if p.motion_ended {
-                                    Value::unit("MotionEnded")
-                                } else {
-                                    Value::variant(
-                                        if p.release { "Release" } else { "Press" },
-                                        Value::str(p.action.clone()),
-                                    )
-                                },
-                            ),
-                            (
-                                "writes",
-                                Value::list(p.writes.iter().map(|w| Value::str(w.clone()))),
-                            ),
-                            ("name", Value::str(p.name.clone())),
-                        ])
-                    })),
-                ),
-            ], scopes))),
+            Value::some(Value::record(script_fields(
+                vec![
+                    ("handlers", Value::List(handlers)),
+                    ("parts", Value::List(part_decls)),
+                    ("field_roles", Value::List(roles)),
+                    (
+                        "upgrades",
+                        Value::list(input.upgrades.iter().map(|(part, f)| {
+                            Value::record([
+                                ("component", Value::str(part.clone())),
+                                ("function", Value::Uint(*f)),
+                            ])
+                        })),
+                    ),
+                    (
+                        "function_domains",
+                        Value::list(input.functions.iter().filter(|f| f.domains).map(|f| {
+                            Value::record([("function", Value::Uint(f.id)), ("domains", domains())])
+                        })),
+                    ),
+                    (
+                        "motion_kinds",
+                        Value::list(input.motion_kinds.iter().map(|(name, f)| {
+                            Value::record([
+                                ("name", Value::str(name.clone())),
+                                ("function", Value::Uint(*f)),
+                            ])
+                        })),
+                    ),
+                    (
+                        "predicted_handlers",
+                        Value::list(input.predicted.iter().map(|p| {
+                            Value::record([
+                                ("function", Value::Uint(p.function)),
+                                (
+                                    "target",
+                                    Value::variant("Component", Value::str(p.target.clone())),
+                                ),
+                                (
+                                    "trigger",
+                                    if p.motion_ended {
+                                        Value::unit("MotionEnded")
+                                    } else {
+                                        Value::variant(
+                                            if p.release { "Release" } else { "Press" },
+                                            Value::str(p.action.clone()),
+                                        )
+                                    },
+                                ),
+                                (
+                                    "writes",
+                                    Value::list(p.writes.iter().map(|w| Value::str(w.clone()))),
+                                ),
+                                ("name", Value::str(p.name.clone())),
+                            ])
+                        })),
+                    ),
+                ],
+                scopes,
+            ))),
         ),
         (
             "calls",

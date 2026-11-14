@@ -569,7 +569,11 @@ fn a_refused_tell_names_the_engines_reason() {
         h.on("manifold:entity/messages#tell", message_refused_as(code));
         let mut run = Run::new(&linked, h);
         let out = run.dispatch("Greeter", "use", POST, USER);
-        assert_eq!(failed_at(&out), line_of(GREETER, "player.tell", 0), "{code}");
+        assert_eq!(
+            failed_at(&out),
+            line_of(GREETER, "player.tell", 0),
+            "{code}"
+        );
         refused(out, run.host(), code);
     }
 }
@@ -624,7 +628,11 @@ fn a_raise_past_the_ticks_rate_fails_at_the_raise_that_went_over() {
     let mut over = message_refused_as("rate-limited");
     h.on("manifold:entity/messages#raise", move |cx, args| {
         taken += 1;
-        if taken == 1 { ok(cx, args) } else { over(cx, args) }
+        if taken == 1 {
+            ok(cx, args)
+        } else {
+            over(cx, args)
+        }
     });
     let mut run = Run::new(&linked, h);
     let out = run.dispatch("Crier", "use", POST, USER);

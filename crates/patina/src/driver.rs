@@ -101,10 +101,11 @@ pub fn deps_of_mod_toml(text: &str) -> Vec<(String, bool)> {
             if let Some((id, value)) = line.split_once('=') {
                 out.push((unquoted(id), says_optional(value)));
             }
-        } else if section.starts_with("deps.") && says_optional(line) {
-            if let Some(last) = out.last_mut() {
-                last.1 = true;
-            }
+        } else if section.starts_with("deps.")
+            && says_optional(line)
+            && let Some(last) = out.last_mut()
+        {
+            last.1 = true;
         }
     }
     out
@@ -404,7 +405,11 @@ impl Session {
             if let Ok(Text::Utf8(text)) = reads.text(&dir.join("assets.txt")) {
                 let mut listed = patina_sema::Assets::default();
                 patina_manifold::assets::add_listed(&mut listed, &text);
-                known.extend(listed.iter().map(|(k, kind)| (k.to_string(), kind.to_string())));
+                known.extend(
+                    listed
+                        .iter()
+                        .map(|(k, kind)| (k.to_string(), kind.to_string())),
+                );
                 assets.extend(&listed);
             }
         }

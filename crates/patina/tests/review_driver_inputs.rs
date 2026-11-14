@@ -81,7 +81,11 @@ fn an_archetype_that_names_a_component_without_listing_its_parts_builds() {
     );
     let out = s.build(true, false).unwrap();
     assert!(out.built, "{:#?}", out.diagnostics);
-    assert!(out.raw.is_empty(), "nothing is said: {:#?}", out.diagnostics);
+    assert!(
+        out.raw.is_empty(),
+        "nothing is said: {:#?}",
+        out.diagnostics
+    );
 
     // In a `--with` mod's patch: one part of several dropped.
     let (disk, mut s) = open(
@@ -103,7 +107,11 @@ fn an_archetype_that_names_a_component_without_listing_its_parts_builds() {
     );
     let out = s.build(false, false).unwrap();
     assert!(out.built, "{:#?}", out.diagnostics);
-    assert!(out.raw.is_empty(), "nothing is said: {:#?}", out.diagnostics);
+    assert!(
+        out.raw.is_empty(),
+        "nothing is said: {:#?}",
+        out.diagnostics
+    );
 }
 
 #[test]

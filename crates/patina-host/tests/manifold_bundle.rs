@@ -83,7 +83,15 @@ fn manifold_says_which_asset_kinds_predicted_code_resolves() {
     for kind in d.assets.keys() {
         assert!(table.contains_key(kind), "`{kind}` is in the table");
     }
-    for kind in ["block", "damage_type", "effect", "item", "prefab", "sound", "tag"] {
+    for kind in [
+        "block",
+        "damage_type",
+        "effect",
+        "item",
+        "prefab",
+        "sound",
+        "tag",
+    ] {
         assert!(d.asset_predicted(kind), "{kind}");
     }
     for kind in ["amount", "loot_table", "team_kind"] {

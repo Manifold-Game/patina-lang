@@ -897,14 +897,22 @@ fn a_cooldown_key_goes_to_the_host_as_written_and_its_record_is_the_hosts_key() 
         (PRESSER, part("quick--settings")),
         Bytes::default().float(1.0).done(),
     );
-    h.on("manifold:entity/predicted#start-cooldown-of", move |cx, args| {
-        into.borrow_mut().push(cx.text(args[1], args[2]));
-        Ok(vec![])
-    });
+    h.on(
+        "manifold:entity/predicted#start-cooldown-of",
+        move |cx, args| {
+            into.borrow_mut().push(cx.text(args[1], args[2]));
+            Ok(vec![])
+        },
+    );
     let mut run = Run::new(&linked, h);
     run.predicted("Quick.press@game:cast", PRESSER, Trigger::Press)
         .unwrap();
-    let written = ["recharge", "game:recharge", "other:recharge", "gamer:recharge"];
+    let written = [
+        "recharge",
+        "game:recharge",
+        "other:recharge",
+        "gamer:recharge",
+    ];
     assert_eq!(*got.borrow(), written, "the keys as the script wrote them");
     let mut records: Vec<(u32, &str)> = linked
         .pir
@@ -1050,7 +1058,11 @@ fn a_tuned_asset_setting_is_resolved_on_both_machines() {
         run.predicted("Tuned.press@game:cast", PRESSER, Trigger::Press)
             .unwrap_or_else(|e| panic!("server {server}: {e:?}"));
         let asked = run.host().asked(ASSET_KEY);
-        assert_eq!(asked.len(), 1, "server {server}: once, when the frames open");
+        assert_eq!(
+            asked.len(),
+            1,
+            "server {server}: once, when the frames open"
+        );
         assert_eq!(asked[0].depth, 0, "outside any block");
         assert_eq!(*local.borrow(), ["base:hook_thunk"], "server {server}");
         let sent: &[&str] = if server { &["base:hook_thunk"] } else { &[] };

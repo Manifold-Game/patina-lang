@@ -269,10 +269,18 @@ fn a_component_named_once_in_an_archetype_is_all_of_it() {
         // The handler reads `shown` and changes it, in the part the post has.
         w.use_post(post);
         assert_eq!(w.held(post, BASE), [1], "{archetype}");
-        assert_eq!(w.held(post, PUBLIC), [5], "{archetype}: the starting value plus 5");
+        assert_eq!(
+            w.held(post, PUBLIC),
+            [5],
+            "{archetype}: the starting value plus 5"
+        );
         w.use_post(post);
         assert_eq!(w.held(post, BASE), [2], "{archetype}");
-        assert_eq!(w.held(post, PUBLIC), [10], "{archetype}: and 5 more on the next use");
+        assert_eq!(
+            w.held(post, PUBLIC),
+            [10],
+            "{archetype}: and 5 more on the next use"
+        );
     }
     w.step(6);
     assert_eq!(
@@ -391,7 +399,11 @@ fn a_refused_pause_ends_its_task() {
         eprintln!("{}", problem.notice());
         assert_eq!(problem.module, MOD_ID);
     }
-    assert_eq!(problems.len(), 1, "the refusal is one problem: {problems:#?}");
+    assert_eq!(
+        problems.len(),
+        1,
+        "the refusal is one problem: {problems:#?}"
+    );
     assert!(
         problems[0].reason.contains("pause was refused")
             && problems[0]

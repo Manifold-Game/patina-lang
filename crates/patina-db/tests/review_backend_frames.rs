@@ -186,8 +186,10 @@ fn vault_host(unsent: bool) -> Scripted {
     h.server = true;
     h.parts
         .insert((BODY, part("vault")), Bytes::default().int(7).done());
-    h.parts
-        .insert((BODY, part("vault--public")), Bytes::default().int(0).done());
+    h.parts.insert(
+        (BODY, part("vault--public")),
+        Bytes::default().int(0).done(),
+    );
     if unsent {
         h.unsent.insert(part("vault"));
     }
@@ -231,7 +233,8 @@ fn a_server_block_takes_the_plain_vars_when_it_opens_and_writes_them_when_it_clo
         let log = &run.host().log;
         // The part is never added: the entity carries it.
         assert!(
-            !log.iter().any(|a| a.name == INSERT_PART && a.args[2] == vault),
+            !log.iter()
+                .any(|a| a.name == INSERT_PART && a.args[2] == vault),
             "unsent {unsent}: the plain vars' part was inserted"
         );
         // Each block wrote its change, inside the block.

@@ -76,10 +76,7 @@ fn the_hit_entity_is_not_passed_on_outside_a_block() {
     );
     // Straight from the hit.
     assert_eq!(
-        errors(
-            &backend,
-            "        casts += note(hit.entity ?? entity)"
-        ),
+        errors(&backend, "        casts += note(hit.entity ?? entity)"),
         [("P0847", "hit.entity ?? entity".to_string())]
     );
     let src = marker("        if let other = hit.entity { casts += note(other) }");
