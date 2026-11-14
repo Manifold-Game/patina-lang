@@ -164,10 +164,10 @@ pub fn assemble(module: &Module, producer: &str) -> Result<CoreModule, String> {
             data_addr: &data_addr,
             rows: Vec::new(),
             once: used_once(f),
-            held: std::cell::RefCell::new(None),
+            held: Default::default(),
         };
         cx.list(&mut w, &f.body)?;
-        if let Some((l, _)) = cx.held.borrow().as_ref() {
+        if let Some((l, _)) = cx.held.borrow().first() {
             return Err(format!(
                 "`{}`: the value of %{l} was held for an instruction that did not take it (a compiler bug)",
                 f.name
@@ -234,9 +234,11 @@ struct Emit<'a> {
     rows: Vec<LineRow>,
     /// The locals set once and read once ([`used_once`]).
     once: Vec<bool>,
-    /// A value worked out for the next instruction and left on the stack for it:
-    /// the local it would have gone through, and what it is.
-    held: std::cell::RefCell<Option<(u32, Expr)>>,
+    /// The values worked out for the next instruction and left for it: the local
+    /// each would have gone through, and what it is. More than one when the next
+    /// instruction is itself a value held for the one after it: each is taken
+    /// where its local is read.
+    held: std::cell::RefCell<Vec<(u32, Expr)>>,
 }
 
 /// For each local of `f`, whether it is set exactly once (by a `Set`) and read
@@ -342,8 +344,13 @@ impl Emit<'_> {
         // The value the instruction before left for this one: worked out here,
         // where it is wanted, and never put in its local.
         if let Operand::Local(l) = o {
-            let held = self.held.borrow_mut().take_if(|(h, _)| *h == l.0);
-            if let Some((_, e)) = held {
+            let held = {
+                let mut all = self.held.borrow_mut();
+                all.iter()
+                    .position(|(h, _)| *h == l.0)
+                    .map(|i| all.swap_remove(i).1)
+            };
+            if let Some(e) = held {
                 self.expr(w, &e);
                 return;
             }
@@ -478,7 +485,7 @@ impl Emit<'_> {
                                 reads == 1
                             }) =>
                     {
-                        *self.held.borrow_mut() = Some((l.0, e.clone()));
+                        self.held.borrow_mut().push((l.0, e.clone()));
                     }
                     Some(other) => self.flat(w, other)?,
                 },
