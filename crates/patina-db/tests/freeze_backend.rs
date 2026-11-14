@@ -1125,3 +1125,527 @@ fn a_match_on_an_entity_builds_and_asks_who_the_players_are() {
     let linked = link(&mut db, "game");
     assert!(linked.pir.function("patina.host.find_player").is_some());
 }
+
+// ---- what it costs ------------------------------------------------------------------
+//
+// Printed for the report (`--nocapture`); what is asserted is the structure the
+// numbers rest on: one function per trait function called, whoever offers; one
+// question and one search per offering type; nothing at all in a mod with no trait.
+
+/// Each function's body in the core module, by name (as the grapple's cost test
+/// reads them).
+fn sizes(core: &[u8]) -> Vec<(String, usize)> {
+    use wasmparser::{Name, Parser, Payload};
+    let mut imported = 0u32;
+    let mut bodies = Vec::new();
+    let mut names = std::collections::BTreeMap::new();
+    for p in Parser::new(0).parse_all(core) {
+        match p.unwrap() {
+            Payload::ImportSection(r) => {
+                for i in r.into_imports() {
+                    if matches!(i.unwrap().ty, wasmparser::TypeRef::Func(_)) {
+                        imported += 1;
+                    }
+                }
+            }
+            Payload::CodeSectionEntry(b) => bodies.push(b.range().len()),
+            Payload::CustomSection(c) if c.name() == "name" => {
+                if let wasmparser::KnownCustom::Name(r) = c.as_known() {
+                    for n in r {
+                        if let Ok(Name::Function(m)) = n {
+                            for x in m {
+                                let x = x.unwrap();
+                                names.insert(x.index, x.name.to_string());
+                            }
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    bodies
+        .into_iter()
+        .enumerate()
+        .map(|(i, n)| {
+            let name = names
+                .get(&(i as u32 + imported))
+                .cloned()
+                .unwrap_or_default();
+            (name, n)
+        })
+        .collect()
+}
+
+fn size_of(linked: &Linked, name: &str) -> Option<usize> {
+    sizes(&linked.core)
+        .iter()
+        .find(|(n, _)| n == name)
+        .map(|(_, b)| *b)
+}
+
+/// What `b` has that `a` has not, printed: the modules' sizes, and each function
+/// that is new or of another size. The core module's growth.
+fn grown(label: &str, a: &Linked, b: &Linked) -> i64 {
+    let (sa, sb) = (sizes(&a.core), sizes(&b.core));
+    let by = |x: usize, y: usize| y as i64 - x as i64;
+    eprintln!(
+        "{label}: core {} -> {} bytes ({:+}), component {} -> {} ({:+})",
+        a.core.len(),
+        b.core.len(),
+        by(a.core.len(), b.core.len()),
+        a.component.len(),
+        b.component.len(),
+        by(a.component.len(), b.component.len()),
+    );
+    let mut bodies = 0i64;
+    for (name, n) in &sb {
+        match sa.iter().find(|(x, _)| x == name) {
+            Some((_, was)) if was == n => {}
+            Some((_, was)) => {
+                bodies += by(*was, *n);
+                eprintln!("    {name}: {was} -> {n} B");
+            }
+            None => {
+                bodies += *n as i64;
+                eprintln!("    {name}: {n} B (new)");
+            }
+        }
+    }
+    for (name, n) in &sa {
+        if !sb.iter().any(|(x, _)| x == name) {
+            bodies -= *n as i64;
+            eprintln!("    {name}: {n} B (gone)");
+        }
+    }
+    eprintln!(
+        "    bodies {bodies:+} B; the rest (types, tables, names, data) {:+} B",
+        by(a.core.len(), b.core.len()) - bodies
+    );
+    by(a.core.len(), b.core.len())
+}
+
+fn functions<'l>(linked: &'l Linked, prefix: &str) -> Vec<&'l str> {
+    linked
+        .pir
+        .functions
+        .iter()
+        .map(|f| f.name.as_str())
+        .filter(|n| n.starts_with(prefix))
+        .collect()
+}
+
+fn asks_the_host_about_calls(linked: &Linked) -> bool {
+    linked
+        .pir
+        .imports
+        .iter()
+        .any(|i| i.module.contains("interop/calls"))
+}
+
+const PUDDLE: &str = "component Puddle: Freezable {
+    sync var iced = false
+    pub fn freeze(duration: time) { iced = true }
+}
+";
+
+const POND: &str = "component Pond: Freezable {
+    sync var iced = false
+    pub fn freeze(duration: time) { iced = true }
+}
+";
+
+/// A component whose `on use` is `body`.
+fn caster(name: &str, body: &str) -> String {
+    format!(
+        "component {name} {{\n    sync var found = 0\n    on use(by: Entity) {{\n{body}\n    }}\n}}\n"
+    )
+}
+
+/// What calling through a trait costs the caller in code: the shared part (who
+/// offers, the search, the merge, the call through the host), each trait function
+/// called (one switch, whoever offers), and each offerer of the mod's own in a
+/// switch.
+#[test]
+fn the_cost_of_a_trait_in_code_for_the_caller() {
+    let Some(backend) = backend() else { return };
+    let base = base(&backend, FREEZABLE);
+    let built = |text: &str| {
+        link(
+            &mut a_mod(&backend, &[("c.pta", text)], std::slice::from_ref(&base)),
+            "frostcraft",
+        )
+    };
+    let none = built(&caster("Caster", "        found += 1"));
+    assert!(functions(&none, "patina.trait.").is_empty());
+    assert!(functions(&none, "patina.query.").is_empty());
+    assert!(!asks_the_host_about_calls(&none), "no trait, no cost");
+
+    let one = built(&caster(
+        "Caster",
+        "        found += 1\n        for thing in world.all(Freezable) {\n            thing.freeze(2s)\n        }",
+    ));
+    let two = built(&caster(
+        "Caster",
+        "        found += 1\n        for thing in world.all(Freezable) {\n            thing.freeze(2s)\n            if thing.is_frozen() {\n                found += 1\n            }\n        }",
+    ));
+    let near = built(&caster(
+        "Caster",
+        "        found += 1\n        for thing in world.all(Freezable, within: 6m, of: entity.position) {\n            thing.freeze(2s)\n        }",
+    ));
+    assert_eq!(
+        functions(&one, "patina.trait.Freezable."),
+        ["patina.trait.Freezable.freeze"]
+    );
+    assert_eq!(
+        functions(&two, "patina.trait.Freezable."),
+        [
+            "patina.trait.Freezable.freeze",
+            "patina.trait.Freezable.is_frozen"
+        ]
+    );
+    eprintln!("== the caller ==");
+    let shared = grown(
+        "a caster that asks the world for what offers a trait and calls one function on each (against the same caster doing neither)",
+        &none,
+        &one,
+    );
+    let method = grown("a second trait function called", &one, &two);
+    grown(
+        "the same one call, the search within a distance of a place instead of everywhere",
+        &one,
+        &near,
+    );
+
+    // The mod's own offerers in the switch: a trait only this mod can name, so
+    // nothing here is the offering side's.
+    let private = FREEZABLE.replace("pub trait", "trait");
+    let call_both = "        found += 1\n        for thing in world.all(Freezable) {\n            thing.freeze(2s)\n            if thing.is_frozen() {\n                found += 1\n            }\n        }";
+    let alone = |text: &str| link(&mut a_mod(&backend, &[("c.pta", text)], &[]), "frostcraft");
+    let plain_pond = POND.replace("Pond: Freezable", "Pond");
+    let own1 = alone(&format!(
+        "{private}{}{PUDDLE}{plain_pond}",
+        caster("Caster", call_both)
+    ));
+    let own2 = alone(&format!(
+        "{private}{}{PUDDLE}{POND}",
+        caster("Caster", call_both)
+    ));
+    assert!(!asks_the_host_about_calls(&own2));
+    let offerer = grown(
+        "a second offerer of the mod's own (a trait that is not `pub`; against the same component not offering)",
+        &own1,
+        &own2,
+    );
+    eprintln!(
+        "the switch `patina.trait.Freezable.freeze`: {:?} B with one offerer of the mod's own, {:?} B with two; `is_frozen`: {:?} and {:?}",
+        size_of(&own1, "patina.trait.Freezable.freeze"),
+        size_of(&own2, "patina.trait.Freezable.freeze"),
+        size_of(&own1, "patina.trait.Freezable.is_frozen"),
+        size_of(&own2, "patina.trait.Freezable.is_frozen"),
+    );
+    eprintln!(
+        "the caller, against the budget: once and the first function {shared} B (1,024 + 150), a function more {method} B (150), an own offerer more {offerer} B for two switches (60 each)"
+    );
+}
+
+/// What offering a trait costs the offerer in code: the shared part (the calls
+/// export's arms, the `#is` and key functions), each offered function's entry, and
+/// a default copied in.
+#[test]
+fn the_cost_of_a_trait_in_code_for_the_offerer() {
+    let Some(backend) = backend() else { return };
+    let base = base(&backend, FREEZABLE);
+    let built = |text: &str| {
+        link(
+            &mut a_mod(&backend, &[("b.pta", text)], std::slice::from_ref(&base)),
+            "beltworks",
+        )
+    };
+    let conveyor = |head: &str, own: &str| {
+        format!(
+            "component Conveyor{head} {{\n    sync var frozen = false\n    pub fn freeze(duration: time) {{ frozen = true }}\n{own}}}\n"
+        )
+    };
+    let crate_of = |head: &str| {
+        format!(
+            "component Crate{head} {{\n    var n = 0\n    pub fn freeze(duration: time) {{ n += 1 }}\n}}\n"
+        )
+    };
+    let plain = built(&conveyor("", ""));
+    assert!(functions(&plain, "patina.offer.").is_empty());
+    assert!(!asks_the_host_about_calls(&plain), "no trait, no cost");
+    let offering = built(&conveyor(": Freezable", ""));
+    let own = built(&conveyor(
+        ": Freezable",
+        "    pub fn is_frozen() -> bool => frozen\n",
+    ));
+    let beside = built(&(conveyor(": Freezable", "") + &crate_of("")));
+    let both = built(&(conveyor(": Freezable", "") + &crate_of(": Freezable")));
+    eprintln!("== the offerer ==");
+    let first = grown(
+        "a component that offers a trait of two functions, one left to the default (against the same component not offering)",
+        &plain,
+        &offering,
+    );
+    grown(
+        "its own `is_frozen` in place of the default",
+        &offering,
+        &own,
+    );
+    let second = grown(
+        "a second offering component (against the same component beside it, not offering)",
+        &beside,
+        &both,
+    );
+    eprintln!(
+        "the offerer, against the budget: the first offering component {first} B (512 + 2 x 350), a second {second} B (2 x 350)"
+    );
+    // Offered to the host: each function of each component, and what says which
+    // components offer.
+    assert_eq!(
+        functions(&offering, "patina.offer.").len(),
+        4,
+        "{:?}",
+        functions(&offering, "patina.offer.")
+    );
+}
+
+/// A function that takes a thing is one body, whatever offers: the thing carries
+/// who it is, and the call inside goes through the trait's switch.
+#[test]
+fn a_function_that_takes_a_thing_is_one_body() {
+    let Some(backend) = backend() else { return };
+    let base = base(&backend, FREEZABLE);
+    let text = format!(
+        "component Caster {{\n    sync var found = 0\n    fn chill(thing: Freezable) {{\n        thing.freeze(1s)\n    }}\n    on use(by: Entity) {{\n        for thing in world.all(Freezable) {{\n            chill(thing)\n        }}\n    }}\n}}\n{PUDDLE}{POND}"
+    );
+    let linked = link(
+        &mut a_mod(&backend, &[("c.pta", &text)], &[base]),
+        "frostcraft",
+    );
+    let bodies: Vec<&str> = linked
+        .pir
+        .functions
+        .iter()
+        .map(|f| f.name.as_str())
+        .filter(|n| n.contains("chill"))
+        .collect();
+    assert_eq!(bodies, ["Caster.chill"]);
+    eprintln!(
+        "a function taking a `Freezable`, two offerers in the mod and any number outside: one body, {:?} B",
+        size_of(&linked, "Caster.chill")
+    );
+}
+
+/// What one nova asks of the host, by how many component types offer (K) and how
+/// many things are in range (N): one question of who offers, one search per type,
+/// one call per thing; and the steps it runs.
+#[test]
+fn what_one_nova_asks_of_the_host() {
+    let Some(backend) = backend() else { return };
+    let linked = nova(&backend);
+    eprintln!("== one nova ==");
+    let mut steps = Vec::new();
+    for (k, each) in [
+        (0usize, 0usize),
+        (1, 1),
+        (1, 2),
+        (2, 1),
+        (2, 2),
+        (8, 4),
+        (64, 1),
+    ] {
+        let offering: Offering = (0..k)
+            .map(|t| {
+                let things = (0..each)
+                    .map(|i| {
+                        let n = (t * each + i) as u64;
+                        (100 + n, 10_000 + n, [0.05 * (n as f64 + 1.0), 64.0, 0.0])
+                    })
+                    .collect();
+                (type_id(&format!("mod{t}:thing")), things)
+            })
+            .collect();
+        let called: std::rc::Rc<std::cell::RefCell<Vec<Called>>> = Default::default();
+        let mut run = Run::new(&linked, nova_host(offering, std::rc::Rc::clone(&called)));
+        let before = run.m.fuel;
+        run.dispatch("FrostNova", &format!("on.{NOVA_EVENT}"), CASTER, (0, 0))
+            .unwrap();
+        let fuel = before - run.m.fuel;
+        let asked = (
+            run.host().asked("manifold:interop/calls#offers").len(),
+            run.host().asked("manifold:entity/entity#query-in").len(),
+            run.host().asked("manifold:interop/calls#call").len(),
+        );
+        assert_eq!(asked, (1, k, k * each), "K = {k}, N = {}", k * each);
+        eprintln!(
+            "K = {k} offering types, N = {} things: 1 question, {k} searches, {} calls ({} host calls for the things); {fuel} steps",
+            k * each,
+            k * each,
+            1 + k + k * each,
+        );
+        steps.push(((k, k * each), fuel));
+    }
+    // A search is one of the engine's region queries, of which a mod has 64 a tick.
+    eprintln!(
+        "region queries a cast: K, one per offering type. One cast a tick meets the engine's 64 at K = 64 (the 65th type's search fails the run); two casts in one tick at K = 32."
+    );
+    let at = |k: usize, n: usize| steps.iter().find(|(key, _)| *key == (k, n)).unwrap().1 as i64;
+    eprintln!(
+        "steps: nothing offered {}; a thing more of one type {:+}; a type more with one thing {:+}",
+        at(0, 0),
+        at(1, 2) - at(1, 1),
+        at(2, 2) - at(1, 2),
+    );
+}
+
+/// Every part the mod `id` declares, fresh, on `entity`.
+fn fresh_as(host: &mut Scripted, decls: &Value, id: &str, entity: u64) {
+    for manifest in items(at(decls, "server")) {
+        for c in items(at(manifest, "components")) {
+            let local = text(at(c, "local_id"));
+            host.parts.insert(
+                (entity, type_id(&format!("{id}:{local}"))),
+                default_of(decls, local),
+            );
+        }
+    }
+}
+
+/// The steps one call takes, by its kind: the difference between a handler that
+/// makes it twice and one that makes it once.
+#[test]
+fn the_steps_of_a_call_by_its_kind() {
+    let Some(backend) = backend() else { return };
+    let base = base(&backend, FREEZABLE);
+    let once_twice = |name: &str, needs: &str, open: &str, call: &str, close: &str| {
+        let one = format!("{open}            {call}\n{close}");
+        let two = format!("{open}            {call}\n            {call}\n{close}");
+        let component = |n: &str, body: &str| {
+            format!("component {n} {{\n{needs}    on use(by: Entity) {{\n{body}    }}\n}}\n")
+        };
+        component(&format!("{name}1"), &one) + &component(&format!("{name}2"), &two)
+    };
+    let script = format!(
+        "{PUDDLE}{}{}{}",
+        once_twice(
+            "Static",
+            "    needs puddle: Puddle\n",
+            "        if true {\n",
+            "puddle.freeze(2s)",
+            "        }\n"
+        ),
+        once_twice(
+            "Remote",
+            "",
+            "        for p in world.all(Puddle) {\n",
+            "p.Puddle.freeze(2s)",
+            "        }\n"
+        ),
+        once_twice(
+            "Trait",
+            "",
+            "        for thing in world.all(Freezable) {\n",
+            "thing.freeze(2s)",
+            "        }\n"
+        ),
+    );
+    let linked = link(
+        &mut a_mod(&backend, &[("f.pta", &script)], &[base]),
+        "frostcraft",
+    );
+    let decls = declared(&backend, &linked);
+    let (puddle, belt) = (type_id("frostcraft:puddle"), type_id("beltworks:conveyor"));
+    let host = |types: Vec<u64>| {
+        let mut h = Scripted::new();
+        h.server = true;
+        // The caster carries every component; entity 51 is a puddle.
+        fresh_as(&mut h, &decls, "frostcraft", CASTER.0);
+        fresh_as(&mut h, &decls, "frostcraft", 51);
+        h.on("manifold:interop/calls#offers", move |cx, args| {
+            let rp = args[1].i32() as u32;
+            let bytes: Vec<u8> = types.iter().flat_map(|t| t.to_le_bytes()).collect();
+            let at = cx.alloc(&bytes);
+            cx.u32(rp, at);
+            cx.u32(rp + 4, types.len() as u32);
+            Ok(vec![])
+        });
+        h.on("manifold:entity/entity#all", move |cx, args| {
+            let wanted = u64::from_le_bytes(
+                cx.mem
+                    .read(args[3].i32() as u32, 8)
+                    .unwrap()
+                    .try_into()
+                    .unwrap(),
+            );
+            let handle: u64 = if wanted == puddle { 51 } else { 31 };
+            cx.list_at(args[6].i32() as u32, 0, 4, &handle.to_le_bytes());
+            Ok(vec![])
+        });
+        h.on("manifold:entity/entity#read-entities", |cx, args| {
+            let handle = u64::from_le_bytes(
+                cx.mem
+                    .read(args[0].i32() as u32, 8)
+                    .unwrap()
+                    .try_into()
+                    .unwrap(),
+            );
+            let mut out = Vec::new();
+            out.extend_from_slice(&1u32.to_le_bytes());
+            out.extend_from_slice(&0u32.to_le_bytes());
+            out.extend_from_slice(&handle.to_le_bytes());
+            out.extend_from_slice(&(handle * 100).to_le_bytes());
+            out.extend_from_slice(&0u64.to_le_bytes());
+            cx.list_at(args[3].i32() as u32, 0, 4, &out);
+            Ok(vec![])
+        });
+        h.on("manifold:interop/calls#call", |cx, args| {
+            cx.list_at(args[6].i32() as u32, 0, 4, &[]);
+            Ok(vec![])
+        });
+        h
+    };
+    let steps = |component: &str, types: Vec<u64>| -> (u64, usize) {
+        let mut run = Run::new(&linked, host(types));
+        let before = run.m.fuel;
+        run.dispatch(component, "use", CASTER, (5, 50))
+            .unwrap_or_else(|e| panic!("{component}: {e:?}"));
+        let through_host = run.host().asked("manifold:interop/calls#call").len();
+        (before - run.m.fuel, through_host)
+    };
+    let one_more = |name: &str, types: Vec<u64>, through_host: usize| -> u64 {
+        let (once, a) = steps(&format!("{name}1"), types.clone());
+        let (twice, b) = steps(&format!("{name}2"), types);
+        assert_eq!((a, b), (through_host, 2 * through_host), "{name}");
+        twice - once
+    };
+    let fixed = one_more("Static", vec![], 0);
+    let remote = one_more("Remote", vec![], 0);
+    let switch = one_more("Trait", vec![puddle], 0);
+    let across = one_more("Trait", vec![belt], 1);
+
+    // The offerer's side of a call across mods: the host's call of the entry.
+    let belt_mod = link(
+        &mut a_mod(
+            &backend,
+            &[("crate.pta", CRATE)],
+            &[self::base(&backend, FREEZABLE)],
+        ),
+        "belt",
+    );
+    let mut run = Run::new(&belt_mod, host_with_thing(&backend, &belt_mod));
+    let before = run.m.fuel;
+    offered(
+        &mut run,
+        "Crate.freeze",
+        &Bytes::default().float(5.0).done(),
+    );
+    let entry = before - run.m.fuel;
+    eprintln!("== one call ==");
+    eprintln!(
+        "steps of one more call: on a needed component (a plain call) {fixed}; onto another entity's component {remote}; through a trait to a thing of the mod's own {switch} ({:.2} times the call onto another entity's component; the budget is 2); through a trait to another mod's thing, the caller's side {across}, and the offerer's side (`patina.offer.Crate.freeze`: the frames, the argument's bytes, the body, the vars written back) {entry}",
+        switch as f64 / remote as f64,
+    );
+    assert!(fixed < remote && remote <= switch);
+}
