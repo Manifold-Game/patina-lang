@@ -585,6 +585,7 @@ impl<'a> Glue<'a> {
                     used.fail = true;
                     self.zone_only_team(m)?
                 }
+                Lowering::TimerFirst => crate::tasks::timer_first(),
                 Lowering::EntityWithin { func } => self.entity_within_fn(m, func)?,
                 Lowering::Trace { func } => {
                     for f in
@@ -862,6 +863,12 @@ impl<'a> Glue<'a> {
                         Lowering::ZoneOnlyTeam => {
                             needed.insert(binding);
                             out.push(call(crate::tasks::ZONE_ONLY_TEAM, args, results));
+                        }
+                        // The entity (its handle and lasting id), the interval, and
+                        // which of its timers.
+                        Lowering::TimerFirst => {
+                            needed.insert(binding);
+                            out.push(call(crate::tasks::TIMER_FIRST, args, results));
                         }
                         // The press's aim is the predicted run's: nothing to carry.
                         Lowering::Aim => {}

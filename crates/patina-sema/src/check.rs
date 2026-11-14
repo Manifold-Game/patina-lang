@@ -111,7 +111,15 @@ pub fn check_body(cx: CheckCx<'_>, component: usize, body: BodySyntax<'_>) -> Ch
         let_bound: Vec::new(),
         stmt_node: TextRange::default(),
         list_loops: Vec::new(),
+        timer: false,
     };
+    // An `on every` timer's code [T5]: checked as the function it is, then put
+    // inside the loop that runs it again.
+    let timer = match &body {
+        BodySyntax::HandlerFn(i, h) if comp.fns[*i].timer.is_some() => Some(*h),
+        _ => None,
+    };
+    c.timer = timer.is_some();
     // A one-line function's code is its `=>` value [T2, call I].
     let arrow = match &body {
         BodySyntax::Fn(_, f) if f.body().is_none() => f.arrow_value(),
@@ -186,6 +194,10 @@ pub fn check_body(cx: CheckCx<'_>, component: usize, body: BodySyntax<'_>) -> Ch
         (Some(b), _) => c.block(b),
         (None, Some(v)) => c.arrow(v),
         (None, None) => Vec::new(),
+    };
+    let stmts = match (timer, params.first()) {
+        (Some(h), Some(after)) => c.timer_loop(h, *after, stmts, &qualified),
+        _ => stmts,
     };
     // Where the body's code is: its block, or a one-line function's value.
     let code = block.map(|b| b.range()).or(arrow.map(|v| v.range()));
@@ -341,6 +353,8 @@ struct Cx<'a> {
     /// inside: where each starts. A list is this run's alone, so nothing waits
     /// inside one.
     list_loops: Vec<TextRange>,
+    /// The body is an `on every` timer's code [T5]: it can't wait.
+    timer: bool,
 }
 
 /// A diagnostic, built out of line: the steps of building one are temporaries, and in
@@ -1652,6 +1666,7 @@ impl Cx<'_> {
                         Ty::Angle => "an angle",
                         Ty::Distance => "a distance",
                         Ty::Speed => "a speed",
+                        Ty::Rate => "a rate",
                         _ => "a time",
                     };
                     let fixed = format!("{}{unit}", s.init_text);
@@ -5374,6 +5389,11 @@ impl Cx<'_> {
             }
             (Ty::Distance, Ty::Time, BinOp::FDiv) => Some(Ty::Speed),
             (Ty::Distance, Ty::Speed, BinOp::FDiv) => Some(Ty::Time),
+            // How often [T5]: one over a rate is the time between, a number over a
+            // time is a rate, and a rate for a time is how many.
+            (Ty::Float, Ty::Rate, BinOp::FDiv) => Some(Ty::Time),
+            (Ty::Float, Ty::Time, BinOp::FDiv) => Some(Ty::Rate),
+            (Ty::Rate, Ty::Time, BinOp::Mul) | (Ty::Time, Ty::Rate, BinOp::Mul) => Some(Ty::Float),
             _ => None,
         };
         let Some(ty) = result else {
@@ -5460,6 +5480,15 @@ impl Cx<'_> {
             self.report(diag(|| Diagnostic::error("P0838", at, "`predicted` code can't `wait`.")
                     .help("If the server disagrees, the player's machine must undo it at once. For something over time, use an engine motion or a timer.")
                     .fix("Remove the wait", self.stmt_node, String::new())));
+        } else if self.timer {
+            self.report(diag(|| {
+                Diagnostic::error(
+                    "P0806",
+                    at,
+                    format!("{what}, and a timer's code can't wait in this compiler yet"),
+                )
+                .help("put the waiting part in a function and `start` it, so it runs alongside")
+            }));
         } else if self.kind == BodyKind::Handler {
             self.report(diag(|| {
                 Diagnostic::error(
@@ -5481,6 +5510,158 @@ impl Cx<'_> {
                 )
             }));
         }
+    }
+
+    /// An `on every` timer's function [T5], around the handler's code `body`: wait
+    /// for the first run, then run the code and wait again, for as long as the
+    /// component exists. How often is read here, with the component's settings and
+    /// vars in reach, and again after each run.
+    ///
+    /// `after` is the function's one parameter, which says how it starts: for the
+    /// first time ([`crate::items::TIMER_FRESH`]: the first run lands at a seeded
+    /// point in the interval), again after a run that failed
+    /// ([`crate::items::TIMER_AGAIN`]: a whole interval, read now), or after a time
+    /// the caller gives.
+    fn timer_loop(
+        &mut self,
+        h: ast::Handler<'_>,
+        after: LocalId,
+        mut body: Vec<Stmt>,
+        qualified: &str,
+    ) -> Vec<Stmt> {
+        let Some(written) = h.interval() else {
+            return body;
+        };
+        let range = written.range();
+        let text = crate::items::site_words(written.0);
+        let x = self.expr(written, None);
+        let interval = if x.ty == Ty::Time || x.ty.is_error() {
+            x
+        } else if x.ty == Ty::Rate {
+            // Designed (examples/scripts/04-tower-defense/mistakes/t1): a rate is how
+            // often, and `every` takes how long between.
+            let fixed = match written.kind() {
+                AK::Name(_) | AK::Field { .. } | AK::Literal(_) | AK::Paren(_) => {
+                    format!("1 / {text}")
+                }
+                _ => format!("1 / ({text})"),
+            };
+            // With a setting's own default, what that comes to.
+            let example = self.blame_setting(&x).and_then(|i| {
+                let s = &self.component.settings[i];
+                match s.init {
+                    Const::Float(bits) if f64::from_bits(bits) > 0.0 => Some(format!(
+                        " With {}, that's every {}s.",
+                        s.init_text,
+                        seconds(1.0 / f64::from_bits(bits))
+                    )),
+                    _ => None,
+                }
+            });
+            self.report(diag(|| {
+                Diagnostic::error(
+                    "P0510",
+                    range,
+                    format!("`every` takes a time, but `{text}` is a rate (per second)."),
+                )
+                .help(format!(
+                    "The time between runs is one over the rate: `every {fixed}`.{}",
+                    example.unwrap_or_default()
+                ))
+                .fix(format!("Use {fixed}"), range, fixed.clone())
+            }));
+            error_expr(range)
+        } else {
+            let what = self.a(x.ty);
+            self.report(diag(|| {
+                Diagnostic::error(
+                    "P0510",
+                    range,
+                    format!("`every` takes a time, but this is {what}."),
+                )
+                .help("say how long between runs: `on every 0.5s`")
+            }));
+            error_expr(range)
+        };
+        let time = |kind: ExprKind| Expr {
+            kind,
+            ty: Ty::Time,
+            range,
+        };
+        let seconds_of = |s: f64| time(ExprKind::Float(s.to_bits()));
+        let at_least = |limit: f64| Expr {
+            kind: ExprKind::Binary(
+                BinOp::Ge,
+                Box::new(time(ExprKind::Local(after))),
+                Box::new(seconds_of(limit)),
+            ),
+            ty: Ty::Bool,
+            range,
+        };
+        // The point in the interval this entity's timer starts at: the host's
+        // answer for the entity and the timer's name.
+        let seeded = match self.cx.prelude.member(Ty::Entity, "first_run") {
+            Some(m) => time(ExprKind::HostCall {
+                binding: m.id,
+                receiver: Box::new(Expr {
+                    kind: ExprKind::SelfEntity,
+                    ty: Ty::Entity,
+                    range,
+                }),
+                args: vec![
+                    interval.clone(),
+                    Expr {
+                        kind: ExprKind::Int(name_number(qualified)),
+                        ty: Ty::Int,
+                        range,
+                    },
+                ],
+                missing: m
+                    .target
+                    .is_none()
+                    .then(|| "this host has no timers".to_string()),
+            }),
+            // A host with no such binding: every timer starts a whole interval in.
+            None => interval.clone(),
+        };
+        let first = time(ExprKind::If {
+            cond: Box::new(at_least(0.0)),
+            then: Vec::new(),
+            then_value: Box::new(time(ExprKind::Local(after))),
+            otherwise: Vec::new(),
+            else_value: Box::new(time(ExprKind::If {
+                cond: Box::new(at_least(
+                    (crate::items::TIMER_FRESH + crate::items::TIMER_AGAIN) / 2.0,
+                )),
+                then: Vec::new(),
+                then_value: Box::new(seeded),
+                otherwise: Vec::new(),
+                else_value: Box::new(interval.clone()),
+            })),
+        });
+        let wait = |how_long: Expr, site: String| {
+            Stmt::Expr(Expr {
+                kind: ExprKind::Wait(Box::new(Wait {
+                    kind: WaitKind::Time(how_long),
+                    site,
+                })),
+                ty: Ty::Unit,
+                range,
+            })
+        };
+        body.push(wait(interval, format!("every {text}")));
+        vec![
+            wait(first, format!("every {text} first")),
+            Stmt::While {
+                cond: Expr {
+                    kind: ExprKind::Bool(true),
+                    ty: Ty::Bool,
+                    range,
+                },
+                body,
+                range: h.range(),
+            },
+        ]
     }
 
     /// A wait site's source text, spaces collapsed and comments left out: what
@@ -5834,12 +6015,35 @@ impl Cx<'_> {
     }
 }
 
+/// A number of seconds as a message writes it: `0.5`, `2`, `0.333`.
+fn seconds(s: f64) -> String {
+    let text = format!("{s:.3}");
+    let text = text.trim_end_matches('0').trim_end_matches('.');
+    if text.is_empty() {
+        "0".into()
+    } else {
+        text.into()
+    }
+}
+
+/// A name as a number that is the same in every build (FNV-1a, 31 bits): which of
+/// an entity's timers one is.
+fn name_number(name: &str) -> i64 {
+    let mut h: u32 = 0x811c_9dc5;
+    for b in name.bytes() {
+        h ^= u32::from(b);
+        h = h.wrapping_mul(0x0100_0193);
+    }
+    i64::from(h >> 1)
+}
+
 /// The unit a plain number is offered where a quantity of type `want` is wanted.
 fn unit_of(want: Ty) -> &'static str {
     match want {
         Ty::Angle => "deg",
         Ty::Distance => "m",
         Ty::Speed => "m/s",
+        Ty::Rate => "/s",
         _ => "s",
     }
 }

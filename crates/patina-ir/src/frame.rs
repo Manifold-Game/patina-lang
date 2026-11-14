@@ -60,7 +60,7 @@ pub fn stored(ty: Ty) -> Stored {
             Stored::Cells(crate::lower::flat(ty).len() as u32)
         }
         Ty::Opt(t) => stored(*t),
-        Ty::Float | Ty::Angle | Ty::Time | Ty::Distance | Ty::Speed => Stored::F64,
+        Ty::Float | Ty::Angle | Ty::Time | Ty::Distance | Ty::Speed | Ty::Rate => Stored::F64,
         Ty::Bool | Ty::Enum(_) => Stored::I32,
 
         _ => Stored::Bytes,

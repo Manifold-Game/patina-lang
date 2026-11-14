@@ -214,7 +214,9 @@ fn field_kind(ty: Ty, prelude: &HostPrelude, registries: &BTreeMap<String, Strin
         // A placed thing, by its durable id: 0 until it is picked.
         Ty::Host(h) if h.repr == Repr::Placed => Value::unit("I64"),
         Ty::Bool => Value::unit("Bool"),
-        Ty::Float | Ty::Angle | Ty::Time | Ty::Distance | Ty::Speed => Value::unit("F64"),
+        Ty::Float | Ty::Angle | Ty::Time | Ty::Distance | Ty::Speed | Ty::Rate => {
+            Value::unit("F64")
+        }
         Ty::Enum(e) => Value::variant(
             "Enum",
             Value::list(prelude.enums[e as usize].cases.iter().map(|c| {
@@ -317,6 +319,16 @@ fn setting_meta(
         t if asset_registry(t, prelude, registries).is_some() => {
             Value::variant("Asset", Value::record([("with", Value::List(vec![]))]))
         }
+        // How often, a second [T5]: the engine's `Rate(Plain)`.
+        Ty::Rate => Value::variant(
+            "Number",
+            Value::record([
+                ("range", Value::Option(None)),
+                ("step", Value::Option(None)),
+                ("quantity", Value::variant("Rate", Value::unit("Plain"))),
+                ("display", Value::Option(Some(Box::new(Value::str("/s"))))),
+            ]),
+        ),
         Ty::Int | Ty::Float | Ty::Angle | Ty::Time | Ty::Distance => {
             let (quantity, display) = match s.ty {
                 Ty::Angle => ("Angle", Some("deg")),

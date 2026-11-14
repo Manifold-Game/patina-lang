@@ -386,6 +386,7 @@ impl HostPrelude {
             | Ty::Time
             | Ty::Distance
             | Ty::Speed
+            | Ty::Rate
             | Ty::Entity
             | Ty::Enum(_)
             | Ty::Unit

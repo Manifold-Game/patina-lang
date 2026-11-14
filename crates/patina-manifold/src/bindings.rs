@@ -87,6 +87,9 @@ pub enum Lowering {
     TaskCancel,
     /// The base library stand-in `zone.only_team(kind)`.
     ZoneOnlyTeam,
+    /// `entity.first_run(interval, timer)`: where in its interval an entity's timer
+    /// first runs [T5]. Worked out in the mod, from the entity and the timer.
+    TimerFirst,
     /// `entity.aim`: the press's aim, which the predicted entry keeps [P5].
     Aim,
     /// `player.entity_within(range)`: `entity.aim-of`'s entity, if it hit one.
@@ -364,6 +367,7 @@ pub fn resolve(bundle: &HostBundle, prelude: &HostPrelude) -> Result<Resolved, S
                 func: member_fn("Entity", "make_noise")?,
             },
             Some("guest:zone.only_team") => Lowering::ZoneOnlyTeam,
+            Some("guest:timer.first") => Lowering::TimerFirst,
             Some("Player.tell") => {
                 let (iface, func) = member_fn("Player", "tell")?;
                 Lowering::Tell { iface, func }

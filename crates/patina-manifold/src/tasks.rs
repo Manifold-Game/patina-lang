@@ -38,6 +38,67 @@ pub const TASK_CANCEL: &str = "patina.host.task.cancel";
 pub const WORLD_TELL: &str = "patina.host.world.tell";
 pub const PLAYERS_COUNT: &str = "patina.host.players.count";
 pub const ZONE_ONLY_TEAM: &str = "patina.host.zone.only_team";
+/// `(entity handle, lasting id, interval, timer) -> seconds`: where in its interval
+/// an entity's timer first runs [T5].
+pub const TIMER_FIRST: &str = "patina.timer.first";
+
+/// How many places an interval has for a timer's first run: the entity and the
+/// timer pick one, and the run lands that many of these parts into the interval.
+pub const TIMER_PLACES: i64 = 1024;
+
+/// [`TIMER_FIRST`]: a point in `interval` that is the entity's own, so timers made
+/// together do not all run on one tick. It is `interval * (k + 1) / 1024`, with `k`
+/// the top ten bits of the entity's handle, its lasting id and the timer's number
+/// mixed: never zero, at most the whole interval, the same every time it is asked.
+pub fn timer_first() -> Function {
+    let mut b = FnBuilder::new(
+        TIMER_FIRST,
+        vec![ValTy::I64, ValTy::I64, ValTy::F64, ValTy::I64],
+        vec![ValTy::F64],
+    );
+    let (handle, id, interval, timer) = (b.param(0), b.param(1), b.param(2), b.param(3));
+    let a = b.bin64(
+        BinOp::Mul,
+        l(handle),
+        Operand::I64(0x9E37_79B9_7F4A_7C15_u64 as i64),
+    );
+    let c = b.bin64(
+        BinOp::Mul,
+        l(id),
+        Operand::I64(0xC2B2_AE3D_27D4_EB4F_u64 as i64),
+    );
+    let d = b.bin64(
+        BinOp::Mul,
+        l(timer),
+        Operand::I64(0x1656_67B1_9E37_79F9_u64 as i64),
+    );
+    let x = b.bin64(BinOp::Xor, l(a), l(c));
+    let x = b.bin64(BinOp::Xor, l(x), l(d));
+    // Mixed once more, so entities whose handles differ in their low bits spread.
+    let x = b.bin64(
+        BinOp::Mul,
+        l(x),
+        Operand::I64(0x9E37_79B9_7F4A_7C15_u64 as i64),
+    );
+    let k = b.bin64(BinOp::ShrU, l(x), Operand::I64(54));
+    let k = b.bin64(BinOp::Add, l(k), Operand::I64(1));
+    let k = b.un(UnOp::I64ToF64, ValTy::F64, l(k));
+    let part = b.set(
+        ValTy::F64,
+        Expr::Bin(
+            BinOp::Mul,
+            ValTy::F64,
+            l(k),
+            Operand::F64((1.0 / TIMER_PLACES as f64).to_bits()),
+        ),
+    );
+    let at = b.set(
+        ValTy::F64,
+        Expr::Bin(BinOp::Mul, ValTy::F64, l(part), l(interval)),
+    );
+    b.ret(vec![l(at)]);
+    b.finish()
+}
 const FIND_BODY: &str = "patina.host.find_body";
 const STATE_SIZE: i32 = 56;
 const FRAME: i32 = 24;

@@ -168,10 +168,11 @@ fn function(f: &FnSig, s: &mut Sides) {
         ret_range,
         wait_at,
         default_of,
+        timer,
     } = f;
     s.what(&(name, public, ret, fails, mints, qualified, member_index));
     s.what(&(waits, waits_itself, calls, of_handler, params.len()));
-    s.what(default_of);
+    s.what(&(default_of, timer));
     s.place(&(name_range, ret_range, wait_at));
     for p in params {
         param(p, s);
@@ -189,8 +190,9 @@ fn handler(h: &HandlerSig, s: &mut Sides) {
         member_index,
         predicted,
         action,
+        every,
     } = h;
-    s.what(&(event, event_id, script, qualified, member_index));
+    s.what(&(event, event_id, script, qualified, member_index, every));
     s.what(&(predicted.is_some(), action, params.len()));
     s.place(&(event_range, predicted));
     for p in params {

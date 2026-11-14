@@ -96,7 +96,7 @@ impl Names {
 pub fn flat(ty: Ty) -> Vec<ValTy> {
     match ty {
         Ty::Int => vec![ValTy::I64],
-        Ty::Float | Ty::Angle | Ty::Time | Ty::Distance | Ty::Speed => vec![ValTy::F64],
+        Ty::Float | Ty::Angle | Ty::Time | Ty::Distance | Ty::Speed | Ty::Rate => vec![ValTy::F64],
         Ty::Bool | Ty::Enum(_) => vec![ValTy::I32],
         // A struct is its fields in order [A4].
         Ty::Struct(s) => s.fields.iter().flat_map(|(_, t)| flat(*t)).collect(),
@@ -3298,7 +3298,9 @@ impl Lw<'_> {
                 v
             }
             Ty::Bool | Ty::Enum(_) | Ty::Amount(_) => vec![Piece::Int],
-            Ty::Float | Ty::Angle | Ty::Time | Ty::Distance | Ty::Speed => vec![Piece::Float],
+            Ty::Float | Ty::Angle | Ty::Time | Ty::Distance | Ty::Speed | Ty::Rate => {
+                vec![Piece::Float]
+            }
             Ty::Struct(s) => s.fields.iter().flat_map(|(_, t)| Self::shape(*t)).collect(),
             Ty::Payload(p) => {
                 let mut v = vec![Piece::Int];

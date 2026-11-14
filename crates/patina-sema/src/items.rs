@@ -276,6 +276,10 @@ pub struct HandlerSig {
     pub predicted: Option<TextRange>,
     /// The input action it hears (`on press(@game:cast)`), by key [P1].
     pub action: Option<String>,
+    /// `on every 0.5s`: a timer, and how often as it is written [T5]. Its code is a
+    /// function of the component that waits and runs again ([`FnSig::timer`]), which
+    /// this handler starts once for each entity; nothing else runs it.
+    pub every: Option<String>,
 }
 
 impl HandlerSig {
@@ -326,7 +330,23 @@ pub struct FnSig {
     /// A trait's default, which this component did not write itself [X3]: the
     /// trait whose function `name` gives the code.
     pub default_of: Option<DefaultOf>,
+    /// The code of an `on every` timer [T5]: it waits for the timer's first run,
+    /// then runs the handler's code and waits again, for as long as the component
+    /// exists. The index is of the hidden var that holds its paused call, so it is
+    /// started once ([`TIMER_VAR`]). Its one parameter says how it starts
+    /// ([`TIMER_FRESH`], [`TIMER_AGAIN`], or a time to wait first).
+    pub timer: Option<usize>,
 }
+
+/// The start of the name of the hidden var a timer's paused call is kept in: no
+/// name a creator writes has two underscores before a number.
+pub const TIMER_VAR: &str = "every__";
+/// A timer's parameter when it starts for the first time: its first run lands at
+/// a seeded point in its interval [T5].
+pub const TIMER_FRESH: f64 = -1.0;
+/// A timer's parameter when it starts again after a run that failed: it waits its
+/// interval, read now.
+pub const TIMER_AGAIN: f64 = -2.0;
 
 /// Where a default's code is: the file that declares its trait (a dependency's
 /// surface, for a dependency's trait) and the trait's name.
@@ -832,9 +852,63 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
                     }
                 }
                 Member::Handler(h) => {
-                    if let Some(hs) =
+                    if let Some(mut hs) =
                         handler_sig(&sig, &named, h, member_index, cx, &mut out.diagnostics)
                     {
+                        // A timer [T5]: its code is a function that waits, and the
+                        // paused call is kept in a var no source can name.
+                        if let Some(text) = hs.every.clone() {
+                            let alike = sig
+                                .handlers
+                                .iter()
+                                .filter(|x| x.every.as_deref() == Some(text.as_str()))
+                                .count();
+                            if alike > 0 {
+                                hs.qualified = format!("{}#{}", hs.qualified, alike + 1);
+                            }
+                            let timers = sig.fns.iter().filter(|f| f.timer.is_some()).count();
+                            let var = sig.vars.len();
+                            sig.vars.push(VarSig {
+                                name: format!("{TIMER_VAR}{}", timers + 1),
+                                name_range: hs.event_range,
+                                ty: Ty::opt(Ty::Task),
+                                audience: Audience::Server,
+                                init: Const::None,
+                                was: Vec::new(),
+                            });
+                            let calls = h
+                                .body()
+                                .map(|b| body_calls(b.syntax()).1)
+                                .unwrap_or_default();
+                            sig.fns.push(FnSig {
+                                name: format!("{}#wait", hs.event),
+                                name_range: hs.event_range,
+                                public: false,
+                                params: vec![HandlerParam {
+                                    name: "after#".to_string(),
+                                    name_range: hs.event_range,
+                                    ty: Ty::Time,
+                                    filter: None,
+                                    with: Vec::new(),
+                                    with_at: hs.event_range.end,
+                                }],
+                                ret: Ty::Unit,
+                                fails: None,
+                                mints: None,
+                                qualified: format!("{}#wait", hs.qualified),
+                                member_index,
+                                waits: true,
+                                waits_itself: true,
+                                calls,
+                                of_handler: Some(sig.handlers.len()),
+                                ret_range: hs.event_range,
+                                wait_at: Some(hs.event_range),
+                                default_of: None,
+                                timer: Some(var),
+                            });
+                            sig.handlers.push(hs);
+                            continue;
+                        }
                         if let Some(first) = sig.handlers.iter().find(|x| {
                             x.event == hs.event
                                 && x.filter() == hs.filter()
@@ -876,6 +950,7 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
                                     ret_range: hs.event_range,
                                     wait_at: first_wait(body.syntax()),
                                     default_of: None,
+                                    timer: None,
                                 });
                             }
                         }
@@ -1615,6 +1690,7 @@ pub fn offered_defaults(prelude: &HostPrelude, components: &mut [ComponentSig]) 
                         file: tr.file.clone(),
                         trait_name: tr.name.clone(),
                     }),
+                    timer: None,
                 });
             }
         }
@@ -1906,6 +1982,7 @@ fn var_type_ok(ty: Ty) -> bool {
         | Ty::Time
         | Ty::Distance
         | Ty::Speed
+        | Ty::Rate
         | Ty::Task => true,
         // A place, or a struct of plain values, that may be missing: saved and
         // synced as an optional record [A4, F1].
@@ -1930,7 +2007,8 @@ fn record_field_ok(ty: Ty) -> bool {
         | Ty::Angle
         | Ty::Time
         | Ty::Distance
-        | Ty::Speed => true,
+        | Ty::Speed
+        | Ty::Rate => true,
         Ty::Host(h) => h.repr == crate::ty::Repr::Point,
         Ty::Struct(s) => s.fields.iter().all(|(_, f)| record_field_ok(*f)),
         _ => false,
@@ -2501,6 +2579,14 @@ pub fn asset(
 /// A quantity token's value in its canonical unit, and its type: `90deg` is
 /// `(π/2, angle)`.
 pub fn quantity(text: &str) -> Option<(f64, Ty)> {
+    // `2/s`: so many a second [T5].
+    if let Some(num) = text.strip_suffix("/s")
+        && num
+            .chars()
+            .all(|c| c.is_ascii_digit() || c == '_' || c == '.')
+    {
+        return Some((num.replace('_', "").parse().ok()?, Ty::Rate));
+    }
     let split = text
         .find(|c: char| c.is_ascii_alphabetic())
         .unwrap_or(text.len());
@@ -2841,7 +2927,18 @@ fn fn_sig(
         ret_range: f.ret().map_or(name.range, |t| t.range()),
         wait_at: code.and_then(first_wait),
         default_of: None,
+        timer: None,
     })
+}
+
+/// Code as its words, spaces collapsed and comments left out: `1 / fire_rate`.
+pub fn site_words(node: &SyntaxNode) -> String {
+    node.descendant_tokens()
+        .iter()
+        .filter(|t| !t.kind.is_trivia() && t.kind != SyntaxKind::Newline)
+        .map(|t| t.text.as_str())
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 fn handler_sig(
@@ -2858,6 +2955,27 @@ fn handler_sig(
     let event_name: Vec<&str> = words.iter().map(|t| t.text.as_str()).collect();
     let event_name = event_name.join(".");
     let range = h.event_range();
+    // A timer: `on every 0.5s` [T5]. How often is checked with its code.
+    if let ([_], Some(how_often)) = (words.as_slice(), h.interval())
+        && event_name == "every"
+    {
+        if let Some(p) = h.predicted() {
+            diags.push(predicted_on_wrong_event(p.range, &event_name));
+        }
+        let text = site_words(how_often.0);
+        return Some(HandlerSig {
+            event: event_name,
+            event_id: BindingId(0),
+            script: None,
+            event_range: range,
+            params: Vec::new(),
+            qualified: format!("{component}.every {text}"),
+            member_index,
+            predicted: None,
+            action: None,
+            every: Some(text),
+        });
+    }
     // A script event: of a component this one needs (`on hinge.opened`), or its own
     // (`on changed`) [T7].
     let script = match words.as_slice() {
@@ -2894,6 +3012,7 @@ fn handler_sig(
             member_index,
             predicted: None,
             action: None,
+            every: None,
         });
     }
     let Some(event) = prelude.event(&event_name) else {
@@ -3115,6 +3234,7 @@ fn handler_sig(
         member_index,
         predicted,
         action,
+        every: None,
     })
 }
 

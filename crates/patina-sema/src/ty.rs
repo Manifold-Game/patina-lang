@@ -95,6 +95,8 @@ pub enum Ty {
     Distance,
     /// A rate of distance (`18m/s`), in metres per second.
     Speed,
+    /// How often (`2/s`), a second [T5]. One over a rate is a time.
+    Rate,
     /// A struct value [A4].
     Struct(&'static StructTy),
     /// A value of an enum whose cases carry values [A3].
@@ -149,6 +151,7 @@ impl Ty {
             "time" => Ty::Time,
             "distance" => Ty::Distance,
             "speed" => Ty::Speed,
+            "rate" => Ty::Rate,
             "Entity" => Ty::Entity,
             "Player" => Ty::Player,
             "Task" => Ty::Task,
@@ -234,14 +237,17 @@ impl Ty {
 
     /// A number with a unit.
     pub fn is_quantity(self) -> bool {
-        matches!(self, Ty::Angle | Ty::Time | Ty::Distance | Ty::Speed)
+        matches!(
+            self,
+            Ty::Angle | Ty::Time | Ty::Distance | Ty::Speed | Ty::Rate
+        )
     }
 
     /// A float underneath: plain floats and quantities.
     pub fn is_floating(self) -> bool {
         matches!(
             self,
-            Ty::Float | Ty::Angle | Ty::Time | Ty::Distance | Ty::Speed
+            Ty::Float | Ty::Angle | Ty::Time | Ty::Distance | Ty::Speed | Ty::Rate
         )
     }
 
@@ -338,6 +344,7 @@ impl fmt::Display for Ty {
             Ty::Time => "time",
             Ty::Distance => "distance",
             Ty::Speed => "speed",
+            Ty::Rate => "rate",
             Ty::Struct(s) => return f.write_str(&s.name),
             Ty::Payload(p) => return f.write_str(&p.name),
             Ty::Trait(_) | Ty::Thing(_) => "{trait}",
