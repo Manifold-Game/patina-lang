@@ -618,6 +618,10 @@ fn an_entity_kept_is_found_again() {
         })
         .unwrap();
     eprintln!("paused calls before the restart: {before:#?}");
+    eprintln!(
+        "the keeper's own part before the restart: {:?}",
+        support::part(&mut r.server, keeper, "patina-towers:keeper")
+    );
 
     // Saved, stopped, started again: the same entities, by their lasting ids, with
     // other handles.
@@ -645,6 +649,22 @@ fn an_entity_kept_is_found_again() {
             .unwrap()
     };
     eprintln!("paused calls after the restart: {}", dump(&mut r.server));
+    eprintln!(
+        "the keeper's own part after the restart: {:?}",
+        support::part(&mut r.server, keeper_now, "patina-towers:keeper")
+    );
+    let kinds = r
+        .server
+        .with_world(move |world| {
+            let e = Entity::from_bits(keeper_now).unwrap();
+            world
+                .hecs_ref()
+                .entity(e.0)
+                .map(|r| r.component_types().map(|t| format!("{t:?}")).collect::<Vec<_>>())
+                .unwrap_or_default()
+        })
+        .unwrap();
+    eprintln!("the keeper's native components after the restart: {kinds:#?}");
     let mut went_on = None;
     for tick in 1..=rate * 30 {
         r.server.step(1).unwrap();
