@@ -1,0 +1,10 @@
+// Test-only: a key heard on the server by a component with no setting and no
+// synced var, so its press hangs on nothing a player's machine holds.
+
+component Bare {
+    var presses = 0
+
+    on press(@patina-nova:bare) {
+        presses += 1
+    }
+}

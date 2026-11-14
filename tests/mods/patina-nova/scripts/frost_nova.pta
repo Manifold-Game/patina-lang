@@ -1,0 +1,18 @@
+// The frost nova of examples/scripts/09-freeze-spell/frost_nova.pta, with this
+// mod's own action and the base stand-ins' sound: it freezes everything around the
+// caster that says it can be frozen, whichever mod it is from.
+
+component FrostNova {
+    needs recharge: Cooldown
+    let radius = 6m
+    let duration = 5s
+
+    on press(@patina-nova:nova) {
+        if !recharge.ready_for(entity) { return }
+        recharge.start_for(entity)
+        play_cue(@base:frost_cast, at: entity.position)
+        for thing in world.all(Freezable, within: radius, of: entity.position) {
+            thing.freeze(duration)        // creatures, blocks, other mods' machines
+        }
+    }
+}

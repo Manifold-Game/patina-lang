@@ -1,0 +1,21 @@
+// Beltworks' conveyor of examples/scripts/09-freeze-spell/beltworks__conveyor.pta.
+// It has never heard of the nova: it just says it can be frozen, and what that
+// means for a belt. The example's is a block; here it is a component, and the
+// block's `frozen` property a synced var.
+
+component Conveyor: Freezable {
+    sync var frozen = false
+
+    fn freeze(duration: time) {
+        frozen = true
+        start thaw_in(duration)
+    }
+
+    fn is_frozen() -> bool => frozen
+
+    fn thaw_in(duration: time) {
+        wait duration
+        frozen = false
+        emit thawed()
+    }
+}

@@ -42,7 +42,7 @@ const BACKSTOP: Duration = Duration::from_secs(120);
 /// address of the declarations its running instance was loaded with, which a
 /// committed reload replaces (`manifold_host_core::code_reload`, `set_registry`) and
 /// a refused one leaves.
-fn code_of(server: &mut Server, mod_id: &str) -> usize {
+pub fn code_of(server: &mut Server, mod_id: &str) -> usize {
     let mod_id = mod_id.to_string();
     server
         .read_world(move |world| {

@@ -1,0 +1,10 @@
+// A crate on the belt: it can be frozen too, and leaves `is_frozen` to the
+// trait's default (false).
+
+component Crate: Freezable {
+    sync var chills = 0
+
+    fn freeze(duration: time) {
+        chills += 1
+    }
+}

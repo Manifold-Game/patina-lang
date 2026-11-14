@@ -13,6 +13,7 @@
 //! - `a_call_that_waits_nested_too_deep_fails_at_the_call`
 //! - `each_int_operator_overflows_as_a_fault`
 //! - `a_handler_that_waits_finishes_later`
+//! - `a_match_takes_a_cases_values_apart` (rung 8)
 
 mod support;
 
@@ -651,4 +652,32 @@ fn a_reader_that_panics_in_the_world_fails_with_its_words_and_nothing_hangs() {
         started.elapsed()
     );
     let _ = w.server.shutdown();
+}
+
+/// Rung 8: `match` on an enum whose cases carry values. Each arm is taken for its
+/// own case, and its names hold that case's values, in order or by label, with `_`
+/// for one not wanted.
+#[test]
+fn a_match_takes_a_cases_values_apart() {
+    const PUBLIC: &str = "patina-probes:orders--public";
+    let mut w = world(&[]);
+    let post = w.post("patina-probes:orders_post");
+    // turn, total
+    assert_eq!(w.held(post, PUBLIC), [0, 0]);
+    w.use_post(post);
+    assert_eq!(w.held(post, PUBLIC), [1, 1], "`.rest`");
+    w.use_post(post);
+    assert_eq!(
+        w.held(post, PUBLIC),
+        [2, 71],
+        "`.go(steps, fast)`: 7 steps, fast"
+    );
+    w.use_post(post);
+    assert_eq!(
+        w.held(post, PUBLIC),
+        [3, 3071],
+        "`.say(_, times)`: three times"
+    );
+    w.no_problems();
+    w.server.shutdown().unwrap();
 }

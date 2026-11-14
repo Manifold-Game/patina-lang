@@ -1,0 +1,36 @@
+// For rung 8 (docs/slice-8-report.md): `match` takes a case's values apart. Each
+// use obeys the next of three orders, and `total` gathers what the cases carried:
+// a value bound to the wrong name, or an arm taken for the wrong case, shows in
+// the sum (1, then 70 more, then 3000 more).
+
+enum Order { rest, go(steps: int, fast: bool), say(words: string, times: int) }
+
+component Orders {
+    sync var turn = 0
+    sync var total = 0
+
+    fn next() -> Order {
+        if turn == 0 { return .rest }
+        if turn == 1 { return .go(7, fast: true) }
+        return .say("hey", times: 3)
+    }
+
+    on use(by: Player) {
+        match next() {
+            .rest => {
+                total += 1
+            }
+            .go(steps, fast) => {
+                if fast {
+                    total += steps * 10
+                } else {
+                    total += steps
+                }
+            }
+            .say(_, times) => {
+                total += times * 1000
+            }
+        }
+        turn += 1
+    }
+}
