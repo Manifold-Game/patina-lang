@@ -215,6 +215,13 @@ pub struct SettingSig {
     pub plain_number: bool,
     /// The comment at the end of the line: its tooltip [E6].
     pub tooltip: Option<String>,
+    /// The components what it points at must carry, as written: `Enemy` of
+    /// `let goblin: Prefab with Enemy`, and `Button` of `let lever: Button` (a placed
+    /// thing that carries the mod's `Button`) [M1, C2].
+    pub with: Vec<(String, TextRange)>,
+    /// Its written type is a component's name (`let lever: Button`): a placed thing
+    /// carrying it, whose events a handler may hear (`on lever.pressed`) [T7].
+    pub carries: bool,
 }
 
 /// `needs hinge: Hinge`.
@@ -276,6 +283,10 @@ pub struct HandlerSig {
     pub predicted: Option<TextRange>,
     /// The input action it hears (`on press(@game:cast)`), by key [P1].
     pub action: Option<String>,
+    /// The setting whose placed thing raises the event it hears
+    /// (`on start_button.pressed`), by its index: the handler runs for that thing's
+    /// event alone [T7].
+    pub source: Option<usize>,
     /// `on every 0.5s`: a timer, and how often as it is written [T5]. Its code is a
     /// function of the component that waits and runs again ([`FnSig::timer`]), which
     /// this handler starts once for each entity; nothing else runs it.
@@ -794,6 +805,8 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
                         init_text: String::new(),
                         plain_number: false,
                         tooltip: None,
+                        with: Vec::new(),
+                        carries: false,
                     })),
                 },
                 Member::Needs(n) => {
@@ -1432,6 +1445,27 @@ fn needs_and_events(components: &[ComponentSig]) -> Vec<(String, Diagnostic)> {
             .find(|c| c.is_component() && c.name == name)
     };
     for c in components {
+        // What a setting's thing must carry is a component of the mod.
+        for s in &c.settings {
+            for (name, range) in &s.with {
+                if real(name).is_some() {
+                    continue;
+                }
+                let known = components
+                    .iter()
+                    .filter(|c| c.is_component())
+                    .map(|c| c.name.as_str());
+                let mut d = if s.carries {
+                    Diagnostic::error("P0201", *range, format!("there is no type `{name}`"))
+                } else {
+                    Diagnostic::error("P0210", *range, format!("there is no component `{name}`"))
+                };
+                if let Some(close) = closest(name, known) {
+                    d = d.help(format!("did you mean `{close}`?"));
+                }
+                out.push((c.file.clone(), d));
+            }
+        }
         for n in &c.needs {
             if real(&n.component).is_some() {
                 continue;
@@ -2294,6 +2328,7 @@ fn setting_sig(
 ) -> Option<SettingSig> {
     let name = s.name()?;
     lower_name_check(name, diags);
+    let mut carries: Option<(String, TextRange)> = None;
     let declared = s.ty().and_then(|t| {
         let tn = t.name()?;
         // `let shared_by: TeamKind? = Party`: taken as its type without the `?`.
@@ -2312,6 +2347,13 @@ fn setting_sig(
         }
         match cx.prelude.ty(&tn.text) {
             Some(ty) => Some(ty),
+            // A name that is no type may be one of the mod's components: a placed
+            // thing that carries it (`let lever: Button`) [M1]. Whether there is
+            // such a component is checked with the whole mod in view.
+            None if s.init().is_none() && cx.prelude.host_ty("Marker").is_some() => {
+                carries = Some((tn.text.clone(), tn.range));
+                cx.prelude.host_ty("Marker")
+            }
             None => {
                 diags.push(Diagnostic::error(
                     "P0201",
@@ -2322,6 +2364,12 @@ fn setting_sig(
             }
         }
     });
+    let mut with: Vec<(String, TextRange)> = s
+        .ty()
+        .map(|t| t.with().iter().map(|w| (w.text.clone(), w.range)).collect())
+        .unwrap_or_default();
+    let carried = carries.is_some();
+    with.extend(carries);
     // A setting that points at a placed thing starts unset: the creator picks it in
     // the viewport (`let hill: Zone`) [M1].
     if let Some(ty) = declared
@@ -2346,6 +2394,8 @@ fn setting_sig(
             init_text: String::new(),
             plain_number: false,
             tooltip: tooltip(cx.src, s.syntax()),
+            with,
+            carries: carried,
         });
     }
     let Some(e) = s.init() else {
@@ -2392,6 +2442,8 @@ fn setting_sig(
             .to_string(),
         plain_number: plain,
         tooltip: tooltip(cx.src, s.syntax()),
+        with,
+        carries: false,
     })
 }
 
@@ -2973,12 +3025,31 @@ fn handler_sig(
             member_index,
             predicted: None,
             action: None,
+            source: None,
             every: Some(text),
         });
     }
     // A script event: of a component this one needs (`on hinge.opened`), or its own
     // (`on changed`) [T7].
+    // A placed thing a setting points at that carries one of the mod's components
+    // raises that component's events: `on start_button.pressed` [T7].
+    let source = match words.as_slice() {
+        [of, _] => sig
+            .settings
+            .iter()
+            .position(|s| s.carries && s.name == of.text),
+        _ => None,
+    };
     let script = match words.as_slice() {
+        [_, ev] if source.is_some() => source.map(|i| {
+            (
+                sig.settings[i]
+                    .with
+                    .last()
+                    .map_or(String::new(), |w| w.0.clone()),
+                ev.text.clone(),
+            )
+        }),
         [need, ev] => sig
             .needs
             .iter()
@@ -3012,6 +3083,7 @@ fn handler_sig(
             member_index,
             predicted: None,
             action: None,
+            source,
             every: None,
         });
     }
@@ -3234,6 +3306,7 @@ fn handler_sig(
         member_index,
         predicted,
         action,
+        source: None,
         every: None,
     })
 }

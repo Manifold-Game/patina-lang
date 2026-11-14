@@ -268,6 +268,20 @@ host let Side: TeamKind = "guest:side"
 // A placed thing a setting points at, as an area of the world [M1].
 host type Zone: placed
 
+// ---- Placed things and prefabs [M1, T1] --------------------------------------------
+
+// A placed thing a setting points at, for where it is: `let spawn_point: Marker`.
+// A setting whose type is one of the mod's components (`let lever: Button`) is a
+// placed thing that carries it.
+host type Marker: placed
+
+// A placed path a setting points at: `let road: Path`.
+host type Path: placed
+
+// A kind of thing to spawn, by key: `@game:goblin`. `Prefab with Enemy` is one
+// whose things carry `Enemy`.
+host type Prefab: asset(prefab)
+
 // The team every player standing in the zone is on, when there is at least one and
 // they all share one.
 host fn Zone.only_team(kind: TeamKind) -> Team? = "guest:zone.only_team"

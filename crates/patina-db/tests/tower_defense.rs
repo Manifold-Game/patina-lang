@@ -322,3 +322,75 @@ fn a_loop_that_cannot_end_is_an_error() {
     // A loop with code in it has no one-line fix.
     assert_eq!(o.errors()[1].fix, "");
 }
+
+/// A setting may point at a placed thing: a `Marker`, a `Path`, or a thing that
+/// carries one of the mod's components (`let lever: Button`), whose events the
+/// component hears (`on lever.pressed`). A prefab may say what its things carry.
+/// None of the placed ones has a default: it is picked in the viewport.
+#[test]
+fn settings_point_at_placed_things_and_prefabs() {
+    let Some(o) = probe(
+        "component Button {
+    pub event pressed()
+    on use(by: Player) { emit pressed() }
+}
+component Enemy {
+    var hurt = 0
+}
+component Waves {
+    let spawn_point: Marker
+    let road: Path
+    let start_button: Button
+    let goblin: Prefab with Enemy = @game:goblin
+    var presses = 0
+    on start_button.pressed {
+        presses += 1
+    }
+}
+",
+    ) else {
+        return;
+    };
+    assert_eq!(seen(&o), []);
+    let Some(o) = probe(
+        "component Enemy {
+    var hurt = 0
+}
+component Waves {
+    let lever: Buton
+    let other: Marker = 3
+    let goblin: Prefab with Enemi = @game:goblin
+    let sound: Prefab = @game:arrow_shot
+    let spot: Marker
+    var presses = 0
+    on spot.pressed { presses += 1 }
+}
+",
+    ) else {
+        return;
+    };
+    let e = o.errors();
+    let said: Vec<(u32, &str, &str)> = e
+        .iter()
+        .map(|e| (e.line, e.token.as_str(), e.message.as_str()))
+        .collect();
+    assert_eq!(
+        said,
+        [
+            (5, "Buton", "there is no type `Buton`"),
+            (
+                6,
+                "3",
+                "`other` points at a placed thing, which is picked in the viewport, not written"
+            ),
+            (7, "Enemi", "there is no component `Enemi`"),
+            (
+                8,
+                "@game:arrow_shot",
+                "`sound` is a Prefab, but its default is a Sound"
+            ),
+            (11, "spot.pressed", "there is no event `spot.pressed`"),
+        ],
+        "{e:#?}"
+    );
+}

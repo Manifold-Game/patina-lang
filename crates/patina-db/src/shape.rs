@@ -124,9 +124,13 @@ fn setting(x: &SettingSig, s: &mut Sides) {
         init_text,
         plain_number,
         tooltip,
+        with,
+        carries,
     } = x;
     s.what(&(name, ty, init, init_text, plain_number, tooltip));
+    s.what(&(with.iter().map(|w| &w.0).collect::<Vec<_>>(), carries));
     s.place(&(name_range, init_range));
+    s.place(&with.iter().map(|w| w.1).collect::<Vec<_>>());
 }
 
 fn need(n: &NeedSig, s: &mut Sides) {
@@ -190,9 +194,11 @@ fn handler(h: &HandlerSig, s: &mut Sides) {
         member_index,
         predicted,
         action,
+        source,
         every,
     } = h;
     s.what(&(event, event_id, script, qualified, member_index, every));
+    s.what(source);
     s.what(&(predicted.is_some(), action, params.len()));
     s.place(&(event_range, predicted));
     for p in params {
