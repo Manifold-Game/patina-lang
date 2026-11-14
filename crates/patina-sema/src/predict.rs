@@ -183,6 +183,8 @@ enum Op {
     Aim,
     /// A local declared outside `server { }`, set inside it.
     SetOuter(LocalId),
+    /// The entity a trace hit, passed to a function or put into a value.
+    PassesHit,
 }
 
 struct Walk<'w> {
@@ -197,6 +199,8 @@ struct Walk<'w> {
     stmt: TextRange,
     /// Locals declared inside the current `server { }` blocks.
     server_locals: Vec<LocalId>,
+    /// Locals that hold the entity a trace hit (`if let other = hit.entity`).
+    hit_locals: Vec<LocalId>,
     found: &'w mut dyn FnMut(Op, TextRange, bool, TextRange),
 }
 
@@ -216,6 +220,9 @@ impl Pass<'_> {
                 self.walk_expr(w, init);
                 if w.in_server {
                     w.server_locals.push(*local);
+                }
+                if self.from_hit(w, init) {
+                    w.hit_locals.push(*local);
                 }
             }
             Stmt::Assign {
@@ -240,6 +247,9 @@ impl Pass<'_> {
                     Place::Local(id) => {
                         if w.in_server && !w.server_locals.contains(id) {
                             (w.found)(Op::SetOuter(*id), *range, true, w.stmt);
+                        }
+                        if self.from_hit(w, value) && !w.hit_locals.contains(id) {
+                            w.hit_locals.push(*id);
                         }
                     }
                 }
@@ -274,6 +284,9 @@ impl Pass<'_> {
                 self.walk_expr(w, value);
                 if w.in_server {
                     w.server_locals.push(*local);
+                }
+                if self.from_hit(w, value) {
+                    w.hit_locals.push(*local);
                 }
                 let before = w.under_with;
                 w.under_with = before || asks;
@@ -336,9 +349,48 @@ impl Pass<'_> {
         }
     }
 
+    /// Whether `e` is the entity a trace hit: `hit.entity` itself, a local that
+    /// holds it, or either seen through `??` and an optional.
+    ///
+    /// On the player's machine that entity's handle is the machine's own and its
+    /// lasting id is 0, so outside `server { }` it may be tested for and nothing
+    /// else: a value made from it would differ between the two machines.
+    fn from_hit(&self, w: &Walk<'_>, e: &Expr) -> bool {
+        match &e.kind {
+            ExprKind::Local(id) => w.hit_locals.contains(id),
+            ExprKind::HostCall { binding, .. } => self
+                .prelude
+                .binding(*binding)
+                .is_some_and(|m| m.target.as_deref() == Some("guest:hit.entity")),
+            ExprKind::Some(x) | ExprKind::BodyOf(x) | ExprKind::Try(x) => self.from_hit(w, x),
+            ExprKind::OptOr { value, default } => {
+                self.from_hit(w, value) || self.from_hit(w, default)
+            }
+            ExprKind::OptExit { value, .. } => self.from_hit(w, value),
+            _ => false,
+        }
+    }
+
     /// Report what `e` itself does (not what is inside it) to the walk.
     fn found_in(&self, w: &mut Walk<'_>, e: &Expr) {
         let at = e.range;
+        // The hit's entity handed on: an argument of a call, a field of a struct,
+        // a value of an enum's case. (A component var cannot hold an entity in this
+        // compiler; when one can, assigning the hit to a synced var belongs here.)
+        let handed: &[Expr] = match &e.kind {
+            ExprKind::HostCall { args, .. }
+            | ExprKind::Call { args, .. }
+            | ExprKind::Start { args, .. }
+            | ExprKind::RemoteCall { args, .. }
+            | ExprKind::CaseValue { args, .. } => args,
+            ExprKind::StructLit { fields, .. } => fields,
+            _ => &[],
+        };
+        for x in handed {
+            if self.from_hit(w, x) {
+                (w.found)(Op::PassesHit, x.range, w.in_server, w.stmt);
+            }
+        }
         match &e.kind {
             ExprKind::Var(i) => {
                 if self.var_audience(w, *i) == Audience::Server {
@@ -577,7 +629,7 @@ pub fn check(
                         }
                         None
                     }
-                    Op::Aim | Op::SetOuter(_) => None,
+                    Op::Aim | Op::SetOuter(_) | Op::PassesHit => None,
                 };
                 if let Some(what) = what
                     && s.unsafe_.is_none()
@@ -595,6 +647,7 @@ pub fn check(
                 in_server: false,
                 stmt: b.body.range,
                 server_locals: Vec::new(),
+                hit_locals: Vec::new(),
                 found: &mut found,
             };
             pass.walk_stmts(&mut w, &b.body.stmts, true);
@@ -753,6 +806,16 @@ pub fn check(
                             )
                             .label(v.name_range, "the var")
                             .help("Make it `sync var` so the player's machine has it too, or read it inside `server { }`."),
+                        );
+                    }
+                    Op::PassesHit if !in_server => {
+                        out.push(
+                            Diagnostic::error(
+                                "P0847",
+                                at,
+                                "the entity the aim hit is a different number on each machine, so predicted code can only test for it here",
+                            )
+                            .help("Use it inside `server { }`, where it is the server's own."),
                         );
                     }
                     Op::ReadServerSetting(i, kind) if !in_server => {
@@ -982,6 +1045,7 @@ pub fn check(
                 in_server: false,
                 stmt: b.body.range,
                 server_locals: Vec::new(),
+                hit_locals: Vec::new(),
                 found: &mut found,
             };
             pass.walk_stmts(&mut w, &b.body.stmts, true);
