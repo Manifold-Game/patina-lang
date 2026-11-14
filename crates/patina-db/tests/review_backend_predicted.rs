@@ -44,25 +44,40 @@ fn staff_host(server: bool) -> Scripted {
     });
     h.on("manifold:entity/entity#trace", ok);
     ref_of(&mut h);
+    asset_keys(&mut h);
     h
 }
 
-/// The frost failure: decoding the staff's frames must not ask the server-only
-/// `entity.asset-key` in a predicted run outside `server { }`, on either machine;
-/// the settings keep their declared defaults there.
+/// `entity.asset-key`: ok(some(key)), a key made from the dense id.
+fn asset_keys(h: &mut Scripted) {
+    h.on("manifold:entity/entity#asset-key", |cx, args| {
+        let rp = args[3].i32() as u32;
+        let key = format!("base:asset_{}", args[2].i32());
+        cx.u8(rp, 0);
+        cx.list_at(rp + 4, 1, 4, key.as_bytes());
+        Ok(vec![])
+    });
+}
+
+/// The frost staff's two asset settings (a sound and an effect) are resolved when
+/// its frames open, on either machine. (Until the second engine wave only the
+/// server answered `entity.asset-key`, and this test pinned that a predicted run
+/// never asked outside `server { }`: the frost failure of 2026-11-13.)
 #[test]
-fn a_predicted_entry_asks_no_asset_key_outside_a_server_block() {
+fn a_predicted_entry_resolves_its_asset_settings_on_both_machines() {
     let Some(backend) = backend() else { return };
     let linked = staff_mod(&backend);
     for server in [false, true] {
         let mut run = Run::new(&linked, staff_host(server));
         run.predicted("FrostStaff.press@game:cast", PRESSER, Trigger::Press)
             .unwrap_or_else(|e| panic!("server {server}: {e:?}"));
-        let asked = run.host().asked("manifold:entity/entity#asset-key").len();
+        let asked = run.host().asked("manifold:entity/entity#asset-key");
         assert_eq!(
-            asked, 0,
-            "server {server}: asset-key was asked {asked} times"
+            asked.iter().map(|a| a.args[2]).collect::<Vec<_>>(),
+            [Val::I32(3), Val::I32(5)],
+            "server {server}: each asset setting's id, once"
         );
+        assert!(asked.iter().all(|a| a.depth == 0), "outside any block");
         // The handler ran to its trace.
         assert_eq!(run.host().asked("manifold:entity/entity#trace").len(), 1);
     }
@@ -697,10 +712,10 @@ component F02 {{
                     "manifold:entity/entity#check-ops",
                     "manifold:entity/entity#submit",
                     "manifold:entity/entity#players-in",
-                    "manifold:entity/entity#asset-key",
                 ] {
                     h.on(import, ok);
                 }
+                asset_keys(&mut h);
                 h.on("manifold:entity/motion#stop", |_, _| Ok(vec![]));
                 h.on("manifold:entity/brain#make-noise", |_, _| Ok(vec![]));
                 h.on("manifold:core/tasks#start", |cx, args| {
