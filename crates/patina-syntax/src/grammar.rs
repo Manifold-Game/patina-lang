@@ -79,8 +79,10 @@ fn binary_power(text: &str) -> Option<u8> {
         "||" => 2,
         "&&" => 3,
         "==" | "!=" | "<" | "<=" | ">" | ">=" => 4,
-        "+" | "-" => 5,
-        "*" | "/" | "%" | "div" => 6,
+        // `1..20`: looser than arithmetic, so `1..5 + n * 2` counts to `5 + n * 2` [T4].
+        ".." => 5,
+        "+" | "-" => 6,
+        "*" | "/" | "%" | "div" => 7,
         _ => return None,
     })
 }
@@ -136,6 +138,9 @@ struct Parser {
     /// What stands after the last token: the end of the file, or the `}` that closes
     /// the interpolation being read.
     piece: bool,
+    /// The head of a `wait first` arm is being read: `name =>` there is the arm, not a
+    /// closure.
+    arm_head: bool,
 }
 
 /// The brackets the parser is waiting to close, set aside while it reads a `{ … }`.
@@ -160,6 +165,7 @@ impl Parser {
             too_deep: false,
             quiet_line: false,
             piece,
+            arm_head: false,
         }
     }
 
@@ -203,6 +209,13 @@ impl Parser {
 
     fn at_eof(&mut self) -> bool {
         self.peek().is_none()
+    }
+
+    /// Whether the next token touches the one before it: nothing between them, not
+    /// even a space.
+    fn glued(&mut self) -> bool {
+        self.skip_trivia();
+        self.pos > 0 && !self.tokens[self.pos - 1].kind.is_trivia()
     }
 
     fn at_newline(&mut self) -> bool {
@@ -1060,6 +1073,25 @@ impl Parser {
         // `predicted on press(@game:cast)` [P2].
         self.eat("predicted");
         self.bump();
+        // `on every 0.5s`, `on every 1 / fire_rate`: a timer, and how often [T5].
+        if self.at("every") && !self.peek_nth(1).is_some_and(|t| t.text == ".") {
+            self.start(K::EventRef);
+            self.bump();
+            self.finish();
+            if self.at("{") {
+                self.error_here("expected how often after `every`, such as `0.5s`");
+            } else {
+                self.expr();
+            }
+            if self.at("{") {
+                self.block();
+            } else {
+                let found = self.found();
+                self.recover(format!("expected `{{` to start the handler, found {found}"));
+            }
+            self.finish();
+            return;
+        }
         self.start(K::EventRef);
         if self.at_kind(K::Ident) {
             self.bump();
@@ -1266,6 +1298,19 @@ impl Parser {
             self.declared_name();
             self.expect("in");
             self.expr();
+            // The other ways to count [T4], which this compiler does not build yet.
+            for (word, instead) in [
+                ("until", "`0..n - 1` counts the same"),
+                ("down_to", "count up, and take the number away from the end"),
+                ("step", "count every number, and multiply"),
+            ] {
+                if self.at(word) {
+                    self.recover(format!(
+                        "`{word}` isn't built in this compiler yet: {instead}"
+                    ));
+                    break;
+                }
+            }
             self.block_or_error("after the list");
             self.end_of_statement();
             self.finish();
@@ -1416,7 +1461,70 @@ impl Parser {
 
     /// Parse an expression; false (with an error) when none starts here.
     fn expr(&mut self) -> bool {
-        self.expr_bp(0)
+        if !self.arm_head && self.at_closure() {
+            return self.closure();
+        }
+        // Whatever is nested in this expression is not an arm's head any more.
+        let arm_head = std::mem::replace(&mut self.arm_head, false);
+        let ok = self.expr_bp(0);
+        self.arm_head = arm_head;
+        ok
+    }
+
+    /// Whether a closure starts here: `name =>`, or `(a, b) =>` [T2].
+    fn at_closure(&mut self) -> bool {
+        let Some(t) = self.peek() else {
+            return false;
+        };
+        if t.kind == K::Ident && !is_reserved(&t.text) {
+            return self.peek_nth(1).is_some_and(|t| t.text == "=>");
+        }
+        if t.text != "(" {
+            return false;
+        }
+        // `(`, names with commas between, `)`, then `=>`.
+        let mut n = 1;
+        loop {
+            if !self
+                .peek_nth(n)
+                .is_some_and(|t| t.kind == K::Ident && !is_reserved(&t.text))
+            {
+                return false;
+            }
+            match self.peek_nth(n + 1).map(|t| t.text.clone()).as_deref() {
+                Some(",") => n += 2,
+                Some(")") => return self.peek_nth(n + 2).is_some_and(|t| t.text == "=>"),
+                _ => return false,
+            }
+        }
+    }
+
+    /// `foe => foe.Health.current`, `(a, b) => a + b`: the parameters, then what it
+    /// gives. It binds loosest of all, so its value runs to the end of the argument.
+    fn closure(&mut self) -> bool {
+        if !self.fits(1) {
+            self.skip_broken(true);
+            return true;
+        }
+        self.start(K::ClosureExpr);
+        if self.at("(") {
+            self.bump();
+            while !self.at(")") {
+                self.start(K::Param);
+                self.bump();
+                self.finish();
+                self.eat(",");
+            }
+            self.bump();
+        } else {
+            self.start(K::Param);
+            self.bump();
+            self.finish();
+        }
+        self.bump();
+        let ok = self.expr();
+        self.finish();
+        ok
     }
 
     fn expr_bp(&mut self, min: u8) -> bool {
@@ -1547,7 +1655,9 @@ impl Parser {
                 }
                 self.start(K::RaceArm);
                 self.eat("until");
+                self.arm_head = true;
                 self.expr();
+                self.arm_head = false;
                 if self.expect("=>") {
                     if self.at("{") {
                         self.block();
@@ -1620,6 +1730,14 @@ impl Parser {
                 self.builder.start_at(cp, K::CallExpr);
                 self.arg_list();
                 self.finish();
+            } else if self.at("[") && self.glued() {
+                // `foes[2]` [T3]: not built yet. A `[` after a space or on a new line
+                // starts a list of its own.
+                self.error_here(
+                    "indexing a list isn't built in this compiler yet: `first` and `last` are",
+                );
+                self.skip_broken(true);
+                break;
             } else {
                 break;
             }

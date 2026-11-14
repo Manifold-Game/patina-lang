@@ -163,6 +163,8 @@ pub enum SyntaxKind {
     ListExpr,
     /// `x?.name`: the member when `x` isn't `none` [F1].
     OptFieldExpr,
+    /// `foe => foe.Health.current`, `(a, b) => a + b`: a closure [T2, T3].
+    ClosureExpr,
     /// `struct Pull: Motion { toward: Vec3 … fn step(…) … }`: plain data [A4].
     StructItem,
     /// `toward: Vec3` or `count: int = 1` in a struct [A4, Q2].
@@ -209,6 +211,7 @@ impl SyntaxKind {
                 | SyntaxKind::StartExpr
                 | SyntaxKind::ListExpr
                 | SyntaxKind::OptFieldExpr
+                | SyntaxKind::ClosureExpr
         )
     }
 

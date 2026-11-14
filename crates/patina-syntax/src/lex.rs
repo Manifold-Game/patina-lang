@@ -203,6 +203,16 @@ fn raw(src: &str, base: u32) -> Vec<SyntaxToken> {
                     kind = SyntaxKind::ErrorToken;
                 }
             }
+            // `2/s`: a rate, so many a second [T5]. Only a number with no unit of its
+            // own, glued to `/s`: `2 / s` divides by something called `s`.
+            if matches!(kind, SyntaxKind::Int | SyntaxKind::Float)
+                && ch(j) == Some('/')
+                && ch(j + 1) == Some('s')
+                && !ch(j + 2).is_some_and(is_word)
+            {
+                j += 2;
+                kind = SyntaxKind::Quantity;
+            }
             i = j;
             push(kind, start, i, &mut out);
             continue;

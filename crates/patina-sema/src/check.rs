@@ -1794,6 +1794,19 @@ impl Cx<'_> {
             AK::Start(inner) => self.start(inner, range),
             AK::List(_) => self.list_expr(range),
             AK::OptField { name, .. } => self.opt_field(name, range),
+            AK::Closure { .. } => {
+                // A closure is not a value in this compiler: the list functions read
+                // theirs where it is written, before it gets here.
+                self.report(diag(|| {
+                    Diagnostic::error(
+                        "P0914",
+                        range,
+                        "a closure can only be written where a list function takes one, in this compiler",
+                    )
+                    .help("`max_by`, `min_by`, `any` and `filter` take one: `foes.max_by(foe => foe.Health.current)`")
+                }));
+                error_expr(range)
+            }
             _ => error_expr(range),
         }
     }

@@ -585,6 +585,10 @@ impl<'a> Handler<'a> {
     pub fn body(self) -> Option<Block<'a>> {
         self.0.nodes().find_map(Block::cast)
     }
+    /// How often an `on every` handler runs: the expression after `every` [T5].
+    pub fn interval(self) -> Option<Expr<'a>> {
+        self.0.nodes().find_map(Expr::cast)
+    }
     /// The first keyword (`predicted` or `on`): where a handler's header starts.
     pub fn keyword(self) -> Option<&'a SyntaxToken> {
         self.0
@@ -834,6 +838,11 @@ pub enum ExprKind<'a> {
         base: Option<Expr<'a>>,
         name: Option<&'a SyntaxToken>,
     },
+    /// `foe => foe.Health.current`: the parameters' names and what it gives [T2].
+    Closure {
+        params: Vec<&'a SyntaxToken>,
+        body: Option<Expr<'a>>,
+    },
     /// Broken beyond reading (already reported).
     Missing,
 }
@@ -857,6 +866,7 @@ impl<'a> Expr<'a> {
                 | K::StartExpr
                 | K::ListExpr
                 | K::OptFieldExpr
+                | K::ClosureExpr
         )
         .then_some(Expr(node))
     }
@@ -950,6 +960,14 @@ impl<'a> Expr<'a> {
                     name,
                 }
             }
+            K::ClosureExpr => ExprKind::Closure {
+                params: n
+                    .nodes()
+                    .filter(|x| x.kind == K::Param)
+                    .filter_map(|x| x.tokens().find(|t| t.kind == K::Ident))
+                    .collect(),
+                body: sub().next(),
+            },
             _ => ExprKind::Missing,
         }
     }
