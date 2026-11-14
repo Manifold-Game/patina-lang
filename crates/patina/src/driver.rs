@@ -423,6 +423,49 @@ impl Session {
         notes
     }
 
+    /// What the mod sees of the mods it depends on: each one's `pub` surface [X1,
+    /// X6], and nothing else of it. A dependency whose folder was given with
+    /// `--with` has the surface its scripts declare (the same value its own build
+    /// would give a dependent, [`patina_sema::Interface::of`]); one that was not
+    /// given, or has no scripts, declares nothing, but is still a mod this one
+    /// knows. A `--with` folder that is not under `[deps]` gives nothing: a mod
+    /// you don't depend on is unknown to the build.
+    ///
+    /// The scripts are read through `reads`, so a save of a dependency's script
+    /// is a change to this mod's build, as a save of its own is.
+    fn read_interfaces(&mut self, reads: &Reads<'_>) {
+        let mut surfaces: BTreeMap<String, patina_sema::Interface> = self
+            .deps
+            .iter()
+            .map(|id| (id.clone(), patina_sema::Interface::empty(id)))
+            .collect();
+        for dir in &self.with {
+            let Ok(Text::Utf8(toml)) = reads.text(&dir.join("mod.toml")) else {
+                continue;
+            };
+            let Some(id) = package_of_mod_toml(&toml).0 else {
+                continue;
+            };
+            if id == self.m.id || !self.deps.contains(&id) {
+                continue;
+            }
+            // In the order of their paths, the same on every file system.
+            let mut scripts: Vec<(String, String, patina_syntax::Parse)> = Vec::new();
+            for p in reads.walk(&dir.join("scripts"), ".pta") {
+                if let Ok(Text::Utf8(text)) = reads.text(&p) {
+                    let parse = patina_syntax::parse_file(&text);
+                    scripts.push((rel(dir, &p), text, parse));
+                }
+            }
+            let files: Vec<(&str, &str, &patina_syntax::SyntaxNode)> = scripts
+                .iter()
+                .map(|(path, text, parse)| (path.as_str(), text.as_str(), &parse.tree))
+                .collect();
+            surfaces.insert(id.clone(), patina_sema::Interface::of(&id, &files));
+        }
+        self.db.set_interfaces(surfaces.into_values().collect());
+    }
+
     /// The mod's scripts and screens, as the folder has them now. Returns an error
     /// for each that is not UTF-8 text, at its first bad byte, with the diagnostic
     /// as the command line prints it (the file's text is not the database's).
@@ -557,6 +600,7 @@ impl Session {
         }
         self.read_mod(reads)?;
         notes.extend(self.read_assets(reads));
+        self.read_interfaces(reads);
         let bad = self.read_sources(reads)?;
         if !bad.is_empty() {
             // A script that cannot be read as text: the mod is not all there, so

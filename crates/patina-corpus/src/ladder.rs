@@ -5,7 +5,11 @@
 //!
 //! Each example folder is one mod: its scripts are compiled together, against the
 //! host prelude and the assets the corpus assumes (`examples/assets.txt`), through the
-//! same database a build uses.
+//! same database a build uses. A folder whose `mod.toml` names more than one mod
+//! (the sketchbook writes them one after another, each a `[mod]` with its `id` and
+//! its `[dependencies]`) is that many mods: a script named `<mod>__<name>.pta`
+//! belongs to `<mod>`, the others to the first, and each mod is built on its own,
+//! against the `pub` surface of the mods it lists and nothing else of them.
 //!
 //! 1. **parses**: a script has no syntax errors in the tree parser;
 //! 2. **checks**: it has no errors in resolution and checking, in its folder's mod;
@@ -13,7 +17,9 @@
 //!    script declaring the same components, gives its first error exactly as its
 //!    `.expect.json` says: the line, the token and the message. A help or a fix that
 //!    differs is noted beside the pass, not counted;
-//! 4. **compiles**: a script whose folder's mod checks also links into a component.
+//! 4. **compiles**: a script whose mod checks also links into a component. Every
+//!    script of its mod must parse: in a folder of several mods, one mod's script
+//!    that does not parse yet does not hold back another mod's.
 //!
 //! Rungs 2 to 4 need the host bundle: an engine checkout. Without one the ladder
 //! does not run, unless it is asked for rung 1 alone ([`run`] with no engine).
@@ -35,7 +41,7 @@ use std::sync::Arc;
 
 use patina_db::{Build, Db};
 use patina_manifold::Backend;
-use patina_sema::{Assets, Diagnostic};
+use patina_sema::{Assets, Diagnostic, Interface};
 use patina_syntax::{LineIndex, ast, parse_file};
 
 /// One rung: the entries that pass (with a note, if there is one to make) and the
@@ -58,6 +64,8 @@ pub struct Ladder {
     pub parses: Rung,
     pub checks: Rung,
     pub mistakes: Rung,
+    /// The folders read as several mods: each mod's id and what it depends on.
+    pub mods: BTreeMap<String, Vec<(String, Vec<String>)>>,
     pub compiles: Rung,
     /// Rungs 2 to 4 ran: there was an engine.
     pub engine: bool,
@@ -179,17 +187,22 @@ impl Standins {
     }
 }
 
-/// Build a mod of `scripts` (path in the mod, text), with the base library's
-/// stand-ins when they name what the stand-ins give. Also the stand-ins used.
-fn build(
+/// Build the mod `id` of `scripts` (path in the mod, text) against the surfaces
+/// of the mods it depends on, with the base library's stand-ins when the scripts
+/// name what the stand-ins give. Also the stand-ins used, and the mod's own
+/// surface, for the mods that depend on it.
+fn build_mod(
     backend: &Arc<Backend>,
     assets: &Assets,
     standins: &Standins,
     scripts: &[(String, String)],
-) -> (Build, BTreeSet<String>) {
+    id: &str,
+    deps: &[Interface],
+) -> (Build, BTreeSet<String>, Interface) {
     let mut db = Db::new(Arc::clone(backend));
     let mut used = BTreeSet::new();
     db.set_assets(assets.clone());
+    db.set_interfaces(deps.to_vec());
     for (path, text) in scripts {
         db.set_file(path, text.clone());
     }
@@ -221,7 +234,70 @@ fn build(
         db.set_file("scripts/base__pull.pta", text.clone());
         used.insert(PULL.to_string());
     }
-    (db.build("ladder", &Default::default()), used)
+    let built = db.build(id, &Default::default());
+    (built, used, db.interface(id))
+}
+
+/// The mods a folder's `mod.toml` names, as the sketchbook writes them: each
+/// `[mod]` with its `id`, and the keys of the `[dependencies]` after it.
+fn sketched_mods(toml: &str) -> Vec<(String, Vec<String>)> {
+    let mut out: Vec<(String, Vec<String>)> = Vec::new();
+    let mut section = String::new();
+    for line in toml.lines() {
+        let line = line.split('#').next().unwrap_or("").trim();
+        if line.starts_with('[') {
+            section = line.trim_matches(['[', ']']).trim().to_string();
+            if section == "mod" {
+                out.push((String::new(), Vec::new()));
+            }
+            continue;
+        }
+        let (Some((key, value)), Some(last)) = (line.split_once('='), out.last_mut()) else {
+            continue;
+        };
+        match section.as_str() {
+            "mod" if key.trim() == "id" => last.0 = value.trim().trim_matches('"').to_string(),
+            "dependencies" => last.1.push(key.trim().trim_matches('"').to_string()),
+            _ => {}
+        }
+    }
+    out.retain(|(id, _)| !id.is_empty());
+    out
+}
+
+/// A folder's mods, each with what it depends on and the scripts it holds (by
+/// their place among `names`, the folder's script file names). With no `mod.toml`
+/// that names mods, the folder is one mod, `ladder`, of every script.
+fn mods_of(toml: Option<&str>, names: &[String]) -> Vec<(String, Vec<String>, Vec<usize>)> {
+    let sketched = toml.map(sketched_mods).unwrap_or_default();
+    let Some((first, _)) = sketched.first().cloned() else {
+        return vec![("ladder".to_string(), Vec::new(), (0..names.len()).collect())];
+    };
+    let mut out: Vec<(String, Vec<String>, Vec<usize>)> = sketched
+        .into_iter()
+        .map(|(id, deps)| (id, deps, Vec::new()))
+        .collect();
+    for (i, name) in names.iter().enumerate() {
+        // `<mod>__<name>.pta` is `<mod>`'s; a mod the `mod.toml` does not sketch
+        // (the base library) depends on nothing.
+        let owner = name
+            .split_once("__")
+            .map_or(first.as_str(), |(owner, _)| owner);
+        match out.iter_mut().find(|(id, _, _)| id == owner) {
+            Some(m) => m.2.push(i),
+            None => out.push((owner.to_string(), Vec::new(), vec![i])),
+        }
+    }
+    // A mod after the mods it depends on, so their surfaces are there for it.
+    let mut ordered: Vec<(String, Vec<String>, Vec<usize>)> = Vec::new();
+    while !out.is_empty() {
+        let ready = out
+            .iter()
+            .position(|(_, deps, _)| deps.iter().all(|d| !out.iter().any(|(id, _, _)| id == d)))
+            .unwrap_or(0);
+        ordered.push(out.remove(ready));
+    }
+    ordered
 }
 
 /// The scripts of `texts` a mod built for script `i` holds: it and the ones that
@@ -307,13 +383,11 @@ pub fn run(root: &Path, files: &[PathBuf], backend: Option<&Arc<Backend>>) -> La
             })
             .collect();
         // Rung 1, per script.
-        let mut parsed_all = true;
         for (path, (_, src)) in scripts.iter().zip(&texts) {
             let name = rel(path);
             let parse = parse_file(src);
             match parse.errors.first() {
                 Some(e) => {
-                    parsed_all = false;
                     let at = LineIndex::new(src).line_col(e.range.start);
                     ladder
                         .parses
@@ -327,54 +401,92 @@ pub fn run(root: &Path, files: &[PathBuf], backend: Option<&Arc<Backend>>) -> La
             continue;
         };
         let mut used: BTreeSet<String> = BTreeSet::new();
-        // Rungs 2 and 4: the folder as one mod, or, where scripts are alternatives,
-        // each in a mod of its own.
-        let (whole, with) = build(backend, &assets, &standins, &texts);
-        used.extend(with);
-        for (i, (path, (mod_path, src))) in scripts.iter().zip(&texts).enumerate() {
-            let name = rel(path);
-            let alone = mod_for(&texts, i);
-            let built = if alone.len() == texts.len() {
-                None
-            } else {
-                let (built, with) = build(backend, &assets, &standins, &alone);
-                used.extend(with);
-                Some(built)
-            };
-            let built = built.as_ref().unwrap_or(&whole);
-            if !parse_file(src).errors.is_empty() {
-                ladder.checks.fail.push((name, "does not parse yet".into()));
-                continue;
-            }
-            match first_error_in(&built.diagnostics, mod_path) {
-                Some(d) => {
-                    let at = LineIndex::new(src).line_col(d.range.start);
-                    ladder.checks.fail.push((
-                        name.clone(),
-                        format!("{}:{} {}", at.line, at.col, d.message),
-                    ));
+        let names: Vec<String> = scripts
+            .iter()
+            .map(|p| p.file_name().unwrap().to_string_lossy().to_string())
+            .collect();
+        let toml = std::fs::read_to_string(folder.join("mod.toml")).ok();
+        let mods = mods_of(toml.as_deref(), &names);
+        if mods.len() > 1 {
+            ladder.mods.insert(
+                rel(folder),
+                mods.iter()
+                    .map(|(id, deps, _)| (id.clone(), deps.clone()))
+                    .collect(),
+            );
+        }
+        // Each mod's surface, once it is built: what the mods that list it see.
+        let mut surfaces: BTreeMap<String, Interface> = BTreeMap::new();
+        let seen_by = |surfaces: &BTreeMap<String, Interface>, deps: &[String]| -> Vec<Interface> {
+            deps.iter()
+                .map(|d| {
+                    surfaces
+                        .get(d)
+                        .cloned()
+                        .unwrap_or_else(|| Interface::empty(d))
+                })
+                .collect()
+        };
+        for (id, deps, held) in &mods {
+            let texts: Vec<(String, String)> = held.iter().map(|&i| texts[i].clone()).collect();
+            let scripts: Vec<&PathBuf> = held.iter().map(|&i| &scripts[i]).collect();
+            let parsed_all = texts
+                .iter()
+                .all(|(_, src)| parse_file(src).errors.is_empty());
+            let seen = seen_by(&surfaces, deps);
+            // Rungs 2 and 4: the mod whole, or, where scripts are alternatives,
+            // each in a mod of its own.
+            let (whole, with, surface) = build_mod(backend, &assets, &standins, &texts, id, &seen);
+            surfaces.insert(id.clone(), surface);
+            used.extend(with);
+            for (i, (path, (mod_path, src))) in scripts.iter().zip(&texts).enumerate() {
+                let name = rel(path);
+                let alone = mod_for(&texts, i);
+                let built = if alone.len() == texts.len() {
+                    None
+                } else {
+                    let (built, with, _) =
+                        build_mod(backend, &assets, &standins, &alone, id, &seen);
+                    used.extend(with);
+                    Some(built)
+                };
+                let built = built.as_ref().unwrap_or(&whole);
+                if !parse_file(src).errors.is_empty() {
+                    ladder.checks.fail.push((name, "does not parse yet".into()));
                     continue;
                 }
-                None => ladder.checks.pass.push((name.clone(), None)),
-            }
-            if !parsed_all {
-                continue;
-            }
-            if built.linked.is_some() {
-                ladder.compiles.pass.push((name, None));
-            } else {
-                ladder.compiles.fail.push((
-                    name,
-                    built
-                        .diagnostics
-                        .iter()
-                        .find(|d| d.is_error())
-                        .map(|d| format!("{}: {}", d.file, d.message))
-                        .unwrap_or_default(),
-                ));
+                match first_error_in(&built.diagnostics, mod_path) {
+                    Some(d) => {
+                        let at = LineIndex::new(src).line_col(d.range.start);
+                        ladder.checks.fail.push((
+                            name.clone(),
+                            format!("{}:{} {}", at.line, at.col, d.message),
+                        ));
+                        continue;
+                    }
+                    None => ladder.checks.pass.push((name.clone(), None)),
+                }
+                if !parsed_all {
+                    continue;
+                }
+                if built.linked.is_some() {
+                    ladder.compiles.pass.push((name, None));
+                } else {
+                    ladder.compiles.fail.push((
+                        name,
+                        built
+                            .diagnostics
+                            .iter()
+                            .find(|d| d.is_error())
+                            .map(|d| format!("{}: {}", d.file, d.message))
+                            .unwrap_or_default(),
+                    ));
+                }
             }
         }
-        // Rung 3: each mistake in its folder's mod, in place of its script.
+        // Rung 3: each mistake in its mod, in place of its script. Its mod is the
+        // one whose script declares its components (the folder's first when none
+        // does, as for a script the parser cannot read yet).
         for m in mistake_files {
             let name = rel(m);
             let src = std::fs::read_to_string(m).unwrap_or_default();
@@ -382,17 +494,28 @@ pub fn run(root: &Path, files: &[PathBuf], backend: Option<&Arc<Backend>>) -> La
                 &std::fs::read_to_string(m.with_extension("expect.json")).unwrap_or_default(),
             );
             let declares = components_of(&src);
-            let mut mod_texts: Vec<(String, String)> = texts
+            let shares = |t: &str| components_of(t).iter().any(|c| declares.contains(c));
+            let (id, deps, held) = mods
                 .iter()
-                .filter(|(_, t)| {
-                    let other = components_of(t);
-                    other.is_empty() || !other.iter().any(|c| declares.contains(c))
+                .find(|(_, _, held)| held.iter().any(|&i| shares(&texts[i].1)))
+                .or_else(|| {
+                    mods.iter().find(|(id, _, _)| {
+                        toml.as_deref()
+                            .map(sketched_mods)
+                            .is_some_and(|s| s.first().is_some_and(|(first, _)| first == id))
+                    })
                 })
+                .unwrap_or(&mods[0]);
+            let mut mod_texts: Vec<(String, String)> = held
+                .iter()
+                .map(|&i| &texts[i])
+                .filter(|(_, t)| !shares(t))
                 .cloned()
                 .collect();
             let path = "scripts/mistake.pta".to_string();
             mod_texts.push((path.clone(), src.clone()));
-            let (built, with) = build(backend, &assets, &standins, &mod_texts);
+            let seen = seen_by(&surfaces, deps);
+            let (built, with, _) = build_mod(backend, &assets, &standins, &mod_texts, id, &seen);
             used.extend(with);
             let Some(d) = first_error_in(&built.diagnostics, &path) else {
                 ladder.mistakes.fail.push((
@@ -461,8 +584,8 @@ impl Ladder {
             out,
             "Generated by `cargo run -p patina-corpus -- --ladder`; do not edit. How far the compiler \
              gets through `examples/scripts`, rung by rung (docs/compiler-architecture.md, \"Test \
-             strategy\"). Each example folder is compiled as one mod, against the assets in \
-             `examples/assets.txt`. A rung's count only goes up: `cargo run -p patina-corpus -- \
+             strategy\"). Each example folder is compiled as one mod (or as the mods listed under \
+             \"mods\" below), against the assets in `examples/assets.txt`. A rung's count only goes up: `cargo run -p patina-corpus -- \
              --ladder --check` (and `cargo test -p patina-corpus`) fails when a count is lower \
              than this file's, or when an entry that passes here no longer does. A mistake passes \
              when its first error has the line, the token and the message its `.expect.json` \
@@ -502,6 +625,27 @@ impl Ladder {
             }
             for (f, why) in &rung.fail {
                 let _ = writeln!(out, "- `{f}`: {why}");
+            }
+        }
+        if !self.mods.is_empty() {
+            let _ = writeln!(out, "\n## mods\n");
+            let _ = writeln!(
+                out,
+                "These folders hold more than one mod: their `mod.toml` says which, and a script \
+                 named `<mod>__<name>.pta` belongs to `<mod>` (the others to the first mod). Each \
+                 mod is built on its own, against the `pub` surface of the mods it lists as \
+                 dependencies and nothing else of them, and a script counts as compiling when its \
+                 own mod links, whatever the folder's other mods do:\n"
+            );
+            for (folder, mods) in &self.mods {
+                let list: Vec<String> = mods
+                    .iter()
+                    .map(|(id, deps)| match deps.as_slice() {
+                        [] => format!("`{id}`"),
+                        deps => format!("`{id}` (depends on `{}`)", deps.join("`, `")),
+                    })
+                    .collect();
+                let _ = writeln!(out, "- `{folder}`: {}", list.join(", "));
             }
         }
         if !self.standins.is_empty() {
@@ -582,4 +726,77 @@ pub fn compare(committed: &str, now: &str) -> Vec<String> {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{mods_of, sketched_mods};
+
+    /// The sketchbook's `mod.toml` for a folder of several mods: one after another.
+    const SKETCH: &str = "# frostcraft/mod.toml
+[mod]
+id = \"frostcraft\"
+version = \"1.4.0\"
+
+[dependencies]
+base = \"0.3\"              # Freezable lives here
+# no beltworks: Frostcraft has never heard of it
+
+# beltworks/mod.toml
+[mod]
+id = \"beltworks\"
+version = \"2.1.0\"
+
+[dependencies]
+base = \"0.3\"
+";
+
+    fn names(names: &[&str]) -> Vec<String> {
+        names.iter().map(|n| n.to_string()).collect()
+    }
+
+    #[test]
+    fn a_mod_toml_names_its_mods_and_what_each_depends_on() {
+        assert_eq!(
+            sketched_mods(SKETCH),
+            [
+                ("frostcraft".to_string(), vec!["base".to_string()]),
+                ("beltworks".to_string(), vec!["base".to_string()]),
+            ]
+        );
+        // A manifest of the build's own kind names no `[mod]`: one mod, as before.
+        assert_eq!(sketched_mods("[package]\nid = \"door\"\n"), []);
+    }
+
+    #[test]
+    fn a_script_belongs_to_the_mod_its_name_says_or_to_the_first() {
+        let scripts = names(&[
+            "base__freezable.pta",
+            "beltworks__conveyor.pta",
+            "frost_nova.pta",
+        ]);
+        // The base library is in no `[mod]`: it depends on nothing, and is built
+        // before the mods that list it.
+        assert_eq!(
+            mods_of(Some(SKETCH), &scripts),
+            [
+                ("base".to_string(), vec![], vec![0]),
+                ("frostcraft".to_string(), vec!["base".to_string()], vec![2]),
+                ("beltworks".to_string(), vec!["base".to_string()], vec![1]),
+            ]
+        );
+        // No `mod.toml`, or one that sketches no mod: the folder is one mod.
+        for toml in [None, Some("[package]\nid = \"door\"\n")] {
+            assert_eq!(
+                mods_of(toml, &scripts),
+                [("ladder".to_string(), vec![], vec![0, 1, 2])]
+            );
+        }
+        // Mods that list each other are still each built, once.
+        let ring = "[mod]\nid = \"a\"\n[dependencies]\nb = \"1\"\n[mod]\nid = \"b\"\n[dependencies]\na = \"1\"\n";
+        let built = mods_of(Some(ring), &names(&["a.pta", "b__x.pta"]));
+        assert_eq!(built.len(), 2);
+        assert_eq!(built[0].2, [0]);
+        assert_eq!(built[1].2, [1]);
+    }
 }

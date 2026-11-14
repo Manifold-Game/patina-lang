@@ -1068,6 +1068,21 @@ impl Db {
                     assets: &self.assets,
                     amounts: &amounts,
                 };
+                // What its components offer to other mods: a trait that is `pub`,
+                // its own or a dependency's.
+                let offered: Vec<String> = components
+                    .iter()
+                    .filter(|c| c.is_component())
+                    .flat_map(|c| {
+                        let prelude = &prelude;
+                        c.offers.iter().filter_map(move |(t, _)| {
+                            let name = &prelude.traits.get(*t as usize)?.name;
+                            (prelude.is_foreign(name) || prelude.publics.contains(name)).then(
+                                || format!("{}:{name}", patina_manifold::decls::snake(&c.name)),
+                            )
+                        })
+                    })
+                    .collect();
                 let after = ReloadShape::of(
                     &components,
                     &names,
@@ -1075,6 +1090,7 @@ impl Db {
                     &amounts,
                     &part_kinds,
                     &linked.replicated_parts,
+                    &offered,
                 );
                 let before = self
                     .last

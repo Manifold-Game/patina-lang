@@ -79,6 +79,12 @@ pub struct ReloadShape {
     pub uses: Option<Vec<String>>,
     /// Its amount types; `None` when not known.
     pub amounts: Option<Vec<String>>,
+    /// What its components offer to other mods: each component (by its base
+    /// part's local id) and trait, as `conveyor:Freezable`. Empty when nothing is
+    /// offered, and when it is not known (a shape read from the ledger, or from a
+    /// component built before this compiler wrote the line): either way there is
+    /// nothing a later save could be said to take away.
+    pub offers: Vec<String>,
 }
 
 impl ReloadShape {
@@ -92,10 +98,12 @@ impl ReloadShape {
         amounts: &[String],
         kinds: &BTreeMap<String, Vec<String>>,
         replicated: &[String],
+        offers: &[String],
     ) -> Self {
         let mut out = ReloadShape {
             uses: Some(uses.to_vec()),
             amounts: Some(amounts.to_vec()),
+            offers: offers.to_vec(),
             ..Default::default()
         };
         for c in components {
@@ -182,6 +190,11 @@ impl ReloadShape {
         if let Some(amounts) = &self.amounts {
             let _ = writeln!(out, "amounts {}", amounts.join(" "));
         }
+        // Written only when something is offered: a component that offers nothing
+        // carries the shape it always did.
+        if !self.offers.is_empty() {
+            let _ = writeln!(out, "offers {}", self.offers.join(" "));
+        }
         for (base, (name, file)) in &self.components {
             let _ = writeln!(out, "component {base} {name} {file}");
         }
@@ -220,6 +233,7 @@ impl ReloadShape {
             match what {
                 "uses" => out.uses = Some(words(rest)),
                 "amounts" => out.amounts = Some(words(rest)),
+                "offers" => out.offers = words(rest),
                 "component" => {
                     let mut it = rest.splitn(3, ' ');
                     let (base, name) = (it.next()?, it.next()?);
@@ -618,6 +632,32 @@ pub fn check(
             .in_file(&c.file),
         );
     }
+    // A component that offered a trait to other mods and no longer does: their
+    // queries stop finding it at the reload [X3]. (A component that is gone
+    // altogether is said above.)
+    for gone in before.offers.iter().filter(|o| !after.offers.contains(o)) {
+        let Some((base, tr)) = gone.split_once(':') else {
+            continue;
+        };
+        let Some(c) = components
+            .iter()
+            .find(|c| c.is_component() && snake(&c.name) == base)
+        else {
+            continue;
+        };
+        out.push(
+            Diagnostic::warning(
+                "P0974",
+                c.name_range,
+                format!(
+                    "`{}` no longer offers `{tr}`: other mods will stop finding it.",
+                    c.name
+                ),
+            )
+            .help("a mod that asks for what offers the trait finds this component no more, from the reload on; offer it again and it is found again")
+            .in_file(&c.file),
+        );
+    }
     if let (Some(a), Some(b)) = (&before.amounts, &after.amounts) {
         for (name, range, file) in amount_ranges {
             if b.contains(name) && !a.contains(name) {
@@ -687,6 +727,7 @@ mod tests {
         let mut shape = ReloadShape {
             uses: Some(vec!["gameplay.presentation".into(), "entity.others".into()]),
             amounts: Some(vec![]),
+            offers: vec![],
             ..Default::default()
         };
         shape.components.insert(

@@ -104,6 +104,54 @@ component Bell {
     );
 }
 
+const BELT: &str = "pub trait Freezable {
+    fn freeze(duration: time)
+}
+
+trait Quiet {
+    fn hush()
+}
+
+component Conveyor: Freezable, Quiet {
+    sync var frozen = false
+    fn freeze(duration: time) {
+        frozen = true
+    }
+    fn hush() { }
+}
+";
+
+/// Rung 8: a component that stops offering a trait other mods can ask for is
+/// said at the save, once; a trait the mod keeps to itself is nobody else's.
+#[test]
+fn a_component_that_stops_offering_a_trait_is_said() {
+    let Some(backend) = backend() else { return };
+    let mut s = Session::new(&backend, "belt", Assets::default());
+    assert_eq!(saved(&mut s, &inline(BELT)), []);
+    // The private trait dropped: no other mod could find the conveyor by it.
+    let quiet = BELT
+        .replace(": Freezable, Quiet", ": Freezable")
+        .replace("    fn hush() { }\n", "");
+    assert_eq!(saved(&mut s, &inline(&quiet)), []);
+    // The public one dropped.
+    let plain = quiet.replace("Conveyor: Freezable", "Conveyor");
+    assert_eq!(
+        saved(&mut s, &inline(&plain)),
+        [(
+            "P0974",
+            9,
+            "`Conveyor` no longer offers `Freezable`: other mods will stop finding it.".into()
+        )]
+    );
+    assert_eq!(saved(&mut s, &inline(&plain)), []);
+    // Offered again, and the trait no longer `pub`: the same loss to other mods.
+    assert_eq!(saved(&mut s, &inline(&quiet)), []);
+    let kept = quiet.replace("pub trait", "trait");
+    let w = saved(&mut s, &inline(&kept));
+    assert_eq!(w.len(), 1, "{w:?}");
+    assert_eq!(w[0].0, "P0974");
+}
+
 const KINDS: &str = "enum Mode { a, b }
 
 component Counter {

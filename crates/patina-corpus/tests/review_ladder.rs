@@ -236,6 +236,29 @@ fn the_ladder_holds() {
             && report.contains("tests/mods/patina-koth/scripts/scoreboard.pta"),
         "{report}"
     );
+    // The freeze spell's folder is its three mods (rung 8), and the page says so:
+    // the nova is built without the belt mod, which it does not depend on.
+    assert!(
+        report.contains(
+            "## mods\n"
+        ) && report.contains(
+            "- `examples/scripts/09-freeze-spell`: `base`, `frostcraft` (depends on `base`), `beltworks` (depends on `base`)"
+        ),
+        "{report}"
+    );
+    let passes = |rung: &ladder::Rung, name: &str| rung.pass.iter().any(|(n, _)| n == name);
+    assert!(passes(
+        &climbed.compiles,
+        "examples/scripts/09-freeze-spell/frost_nova.pta"
+    ));
+    assert!(passes(
+        &climbed.compiles,
+        "examples/scripts/09-freeze-spell/base__freezable.pta"
+    ));
+    assert!(passes(
+        &climbed.mistakes,
+        "examples/scripts/09-freeze-spell/mistakes/r1.pta"
+    ));
 }
 
 /// `patina-corpus <args> <root>` with no engine to be found.
