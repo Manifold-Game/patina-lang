@@ -4,7 +4,8 @@
 //! and hands the tick thread the ones that changed; the tick thread reloads them
 //! between two ticks. A test that waits for that by reading the process's log reads a
 //! log every server of the test binary writes to, and a test that ticks while it
-//! waits lets an unknown stretch of game time pass. So:
+//! waits lets an unknown stretch of game time pass. So (and a refusal's words come
+//! from the test's own client, [`refusal_words`]):
 //!
 //! 1. [`staged`] waits, **without a tick**, until the tick thread holds the saved
 //!    folder (`manifold_server::code_watch::StagedCodeReloads`, which the engine
@@ -226,18 +227,24 @@ pub fn history(server: &mut Server) -> Vec<(String, u32, Vec<u8>)> {
         .unwrap()
 }
 
-/// The engine's words for refusing a save of `mod_id`, from the log.
+/// The engine's words for refusing a save, as this server told `client`: the
+/// reason of the last console line `engine.code_watch.refused` the client holds.
 ///
-/// The log is the process's: every server of a test binary writes to it, and a record
-/// names no server. So this is for the words only (the outcome is [`refused_with`],
-/// from this server's own state), `mine` must be something only this test's refusal
-/// says (the part it adds), and one test of a binary may cause a given refusal.
-pub fn refusal_words(server: &Server, mod_id: &str, mine: &str) -> String {
-    let named = format!("`{mod_id}` needs a restart");
-    server
-        .log()
-        .into_iter()
-        .map(|r| r.message)
-        .find(|m| m.contains(&named) && m.contains(mine))
-        .unwrap_or_else(|| panic!("no refusal of `{mod_id}` naming `{mine}` in the log"))
+/// A client hears only its own server, so this reads no log (the process's log is
+/// every server's of the test binary, and names none). The line is sent in the
+/// step that refused the save ([`refused_with`], which steps with the client).
+pub fn refusal_words(client: &Client) -> String {
+    client
+        .console()
+        .iter()
+        .rev()
+        .find(|line| line.key == "engine.code_watch.refused")
+        .and_then(|line| line.arg("reason"))
+        .unwrap_or_else(|| {
+            panic!(
+                "no refused save among the client's console lines: {:#?}",
+                client.console()
+            )
+        })
+        .to_string()
 }

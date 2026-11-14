@@ -904,7 +904,8 @@ fn an_edit_the_engine_refuses() {
     assert!(w.contains("sides--public"), "{w}");
     keep(&mut server);
     reload::refused_with(&mut server, &mut [&mut ada], MOD_ID);
-    let refused = reload::refusal_words(&server, MOD_ID, "sides--public");
+    let refused = reload::refusal_words(&ada);
+    assert!(refused.contains("sides--public"), "{refused}");
     eprintln!("the engine: {refused}");
     assert!(refused.contains("a component was added"), "{refused}");
     // The round carries on in the code it had.

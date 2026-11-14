@@ -220,7 +220,8 @@ fn dropping_the_cooldown_is_refused_for_replication() {
          engine changes who a part is sent to only at a start"
     );
     reload::refused_with(&mut w.server, &mut [&mut w.ada], MOD_ID);
-    let words = reload::refusal_words(&w.server, MOD_ID, "cooldown--settings");
+    let words = reload::refusal_words(&w.ada);
+    assert!(words.contains("cooldown--settings"), "{words}");
     eprintln!("the engine: {words}");
     assert!(words.contains("replication changed"), "{words}");
     // The staff restored, the engine takes the save: what it refused was the edit.
@@ -313,7 +314,8 @@ fn a_script_deleted_and_restored_under_a_live_game() {
         saved.warnings
     );
     reload::refused_with(&mut w.server, &mut [&mut w.ada], MOD_ID);
-    let words = reload::refusal_words(&w.server, MOD_ID, "door_log");
+    let words = reload::refusal_words(&w.ada);
+    assert!(words.contains("door_log"), "{words}");
     eprintln!("the engine: {words}");
     assert!(words.contains("a component was added"), "{words}");
     assert_eq!(

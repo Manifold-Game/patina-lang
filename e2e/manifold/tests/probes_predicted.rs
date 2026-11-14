@@ -387,7 +387,6 @@ fn a_server_block_may_despawn_what_the_aim_hit() {
 /// refused and the engine's reason" (decisions, "Failure"; BK8). Here the block's
 /// `despawn` is aimed at another player's body, which the engine protects.
 #[test]
-#[ignore = "finding PT-1: a predicted run that fails on the server is reported as a bare guest trap, with no line and no reason"]
 fn a_refusal_in_a_server_block_names_its_line_and_reason() {
     const PUBLIC: &str = "patina-probes:vanisher--public";
     let Rig {

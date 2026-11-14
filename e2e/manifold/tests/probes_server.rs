@@ -395,11 +395,11 @@ fn a_refused_pause_ends_its_task() {
     let big = a_hoard_at_its_first_wait(&mut w, 11);
     w.step(second + 5);
     let problems = support::problems(&mut w.server);
-    assert!(!problems.is_empty(), "the refusal is a problem");
     for problem in &problems {
         eprintln!("{}", problem.notice());
         assert_eq!(problem.module, MOD_ID);
     }
+    assert_eq!(problems.len(), 1, "the refusal is one problem: {problems:#?}");
     assert!(
         problems[0].reason.contains("pause was refused")
             && problems[0]
@@ -429,9 +429,9 @@ fn a_refused_pause_ends_its_task() {
 /// What a refused pause is decided to be (the engine's E3, BK8): the task's one
 /// failed resume. It is cancelled and resumed once more, at the wait it was last
 /// paused at, to clean up, so its `defer` runs; and the failure is one problem, at
-/// the wait that was refused.
+/// the wait that was refused. The engine counts and reports it (its half of PT-2);
+/// the compiled code undoes the stretch and returns, so nothing is said twice.
 #[test]
-#[ignore = "finding PT-2: a refused pause is two problems and two failed resumes, so the task is dropped without its clean-up resume; neither problem names the wait's line"]
 fn a_refused_pause_is_one_failed_resume_and_the_task_cleans_up() {
     let mut w = world(&[]);
     let second = support::tick_rate(&mut w.server);
@@ -444,7 +444,28 @@ fn a_refused_pause_is_one_failed_resume_and_the_task_cleans_up() {
         [2, 0, 1],
         "undone to the first wait, then cancelled there: the `defer` ran once"
     );
-    one_problem_at(&mut w, 0, "refused", "hoard.pta", "wait 2s");
+    // One problem, the engine's own: the pause was refused, at the refused wait.
+    // The engine names a paused call's place by the wait the code declared, which
+    // is a line and no file, so the place is in the problem's entry.
+    let problems = support::problems(&mut w.server);
+    assert_eq!(problems.len(), 1, "one problem: {problems:#?}");
+    let problem = &problems[0];
+    eprintln!("{}", problem.notice());
+    assert_eq!(problem.module, MOD_ID);
+    assert!(
+        problem.reason.contains("pause was refused"),
+        "the reason: {}",
+        problem.reason
+    );
+    let line = match &problem.entry {
+        manifold_wasm_host_core::diagnostics::EntryLabel::TaskResume { line, .. } => *line,
+        other => panic!("the problem is a resumed task's: {other:?}"),
+    };
+    assert_eq!(
+        line,
+        support::line_of(&script("hoard.pta"), "wait 2s"),
+        "at the wait that was refused"
+    );
     w.server.shutdown().unwrap();
 }
 
@@ -588,4 +609,42 @@ fn a_handler_that_waits_finishes_later() {
     assert!(support::tasks(&mut w.server, MOD_ID).is_empty());
     w.no_problems();
     w.server.shutdown().unwrap();
+}
+
+/// The suite's own readers run closures on the server's tick thread
+/// (`Server::with_world`), and several of them panic when what they were asked
+/// about is not there (`support::position` of an entity that is gone). Such a
+/// panic used to take the tick thread down holding the world: the helper said
+/// only that the thread had exited, and the test's next step waited until the
+/// runner's limit (nine minutes, once). It now fails the helper's call with the
+/// panic's own words, and every later call fails at once.
+#[test]
+fn a_reader_that_panics_in_the_world_fails_with_its_words_and_nothing_hangs() {
+    let mut w = world(&[]);
+    w.step(2);
+    let started = std::time::Instant::now();
+    // No entity has these bits.
+    let out = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        support::position(&mut w.server, 0)
+    }));
+    let panic = out.expect_err("the reader fails");
+    let words = panic
+        .downcast_ref::<String>()
+        .cloned()
+        .or_else(|| panic.downcast_ref::<&str>().map(|s| s.to_string()))
+        .unwrap_or_default();
+    eprintln!("the reader's failure: {words}");
+    assert!(
+        words.contains("unwrap"),
+        "the closure's own panic is in the failure: {words}"
+    );
+    // The server stopped there: the next step fails at once, it does not wait.
+    let next = w.server.step_with(&mut [&mut w.ada], 1);
+    assert!(next.is_err(), "a step after the panic fails");
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(60),
+        "and nothing waited: {:?}",
+        started.elapsed()
+    );
+    let _ = w.server.shutdown();
 }
