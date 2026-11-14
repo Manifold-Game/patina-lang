@@ -579,6 +579,18 @@ fn an_entity_kept_is_found_again() {
     r.no_problems();
     assert_eq!((r.health(dummy), hits(&mut r.server, keeper)), (Some(10), 0));
     eprintln!("the world's tick before the restart: {}", r.server.tick());
+    let before = r
+        .server
+        .with_world(|world| {
+            world
+                .hecs_ref()
+                .query::<&manifold_server_state::guest_tasks::GuestTasks>()
+                .iter()
+                .map(|(e, t)| format!("{:?}: {:?}", Entity(e).to_bits(), t.tasks))
+                .collect::<Vec<String>>()
+        })
+        .unwrap();
+    eprintln!("paused calls before the restart: {before:#?}");
 
     // Saved, stopped, started again: the same entities, by their lasting ids, with
     // other handles.
@@ -591,6 +603,21 @@ fn an_entity_kept_is_found_again() {
     // The paused call goes on and hurts the dummy it kept.
     let rate = support::tick_rate(&mut r.server);
     eprintln!("the world's tick after the restart: {}", r.server.tick());
+    let dump = |server: &mut Server| {
+        server
+            .with_world(|world| {
+                let stats = manifold_server_state::guest_tasks::stats(world);
+                let records: Vec<String> = world
+                    .hecs_ref()
+                    .query::<&manifold_server_state::guest_tasks::GuestTasks>()
+                    .iter()
+                    .map(|(e, t)| format!("{:?}: {:?}", Entity(e).to_bits(), t.tasks))
+                    .collect();
+                format!("{stats:?} {records:#?}")
+            })
+            .unwrap()
+    };
+    eprintln!("paused calls after the restart: {}", dump(&mut r.server));
     let mut went_on = None;
     for tick in 1..=rate * 30 {
         r.server.step(1).unwrap();
