@@ -100,8 +100,35 @@ fn serve(tmp: &std::path::Path) -> (Server, Client, u64, glam::Vec3) {
                 .fill_block(&format!("{PACK}:floor")),
         )
         .expect("a development session");
+    let dump = |server: &mut Server, when: &str| {
+        let d = server
+            .with_world(|world| {
+                let stats = manifold_server_state::guest_tasks::stats(world);
+                let records: Vec<String> = world
+                    .hecs_ref()
+                    .query::<&manifold_server_state::guest_tasks::GuestTasks>()
+                    .iter()
+                    .map(|(e, t)| {
+                        let parts = world
+                            .hecs_ref()
+                            .get::<&manifold_engine::DynComponents>(e)
+                            .map(|c| t.tasks.iter().map(|r| c.contains(r.component)).collect::<Vec<_>>());
+                        format!("{:?}: owns {:?} {:?}", Entity(e).to_bits(), parts.ok(), t.tasks)
+                    })
+                    .collect();
+                format!("{stats:?} {records:#?}")
+            })
+            .unwrap();
+        eprintln!("DUMP {when} (tick {}): {d}", server.tick());
+    };
+    dump(&mut server, "as served");
     // A player, so the ground around them is loaded.
     let mut ada = server.join("ada").expect("ada joins");
+    dump(&mut server, "after the join");
+    server.step(1).unwrap();
+    dump(&mut server, "after one step");
+    server.step(1).unwrap();
+    dump(&mut server, "after two steps");
     let mut body = None;
     for _ in 0..400 {
         body = server
