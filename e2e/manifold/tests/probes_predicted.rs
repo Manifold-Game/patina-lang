@@ -535,12 +535,12 @@ fn a_cue_in_a_server_block_is_heard_by_another_player() {
     server.shutdown().unwrap();
 }
 
-/// A known gap, pinned so that closing it is done on purpose (TRIAGE, 2026-11-13,
-/// second engine wave): a setting that names an asset reads as its declared default
-/// in a predicted handler, outside `server { }` and inside it, because the engine
-/// cannot yet answer an asset's key on both machines.
+/// A setting that names an asset the player's machine knows (a sound here) reads as
+/// tuned in a predicted handler, on both machines, outside `server { }` and inside
+/// it: the engine answers an asset's key alike on both since its second wave.
+/// (Until then this test pinned the gap: the setting read as its declared default.)
 #[test]
-fn a_tuned_asset_setting_reads_as_its_default_in_predicted_code() {
+fn a_tuned_asset_setting_reads_as_tuned_in_predicted_code() {
     const PUBLIC: &str = "patina-probes:tuned--public";
     const SETTINGS: &str = "patina-probes:tuned--settings";
     let Rig {
@@ -576,9 +576,8 @@ fn a_tuned_asset_setting_reads_as_its_default_in_predicted_code() {
     assert_eq!(shown(&presser, PUBLIC), [1]);
     assert_eq!(
         presser.take_cues().keys(),
-        ["base:frost_cast"],
-        "THE GAP: the presser plays the declared default, not the tuned thunk. When the \
-         engine answers an asset's key on both machines this becomes `base:hook_thunk`"
+        ["base:hook_thunk"],
+        "the presser plays the tuned thunk, not the declared default"
     );
     support::until_answered(&mut server, &mut presser, &mut [&mut other]);
     server
@@ -589,10 +588,9 @@ fn a_tuned_asset_setting_reads_as_its_default_in_predicted_code() {
             heard(&mut server, &other, "base:frost_cast"),
             heard(&mut server, &other, "base:hook_thunk")
         ),
-        (2, 0),
-        "THE GAP: the other player hears the declared default twice, the server's copy \
-         of the presser's cue and the block's own (the handler's settings are read \
-         once, before the block). Closed, this is (0, 2)"
+        (0, 2),
+        "the other player hears the tuned thunk twice: the server's copy of the \
+         presser's cue, and the block's own"
     );
     support::quiet(&mut presser);
     no_problems(&mut server);
