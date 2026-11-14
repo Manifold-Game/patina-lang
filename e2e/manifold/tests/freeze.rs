@@ -23,7 +23,10 @@
 //! - `a_nova_with_no_offerer_loaded_finds_nothing`: the session without the belt.
 //! - `an_offerer_that_crashes_undoes_the_cast`: the caster's run is undone and the
 //!   problem is the offerer's.
-//! - `the_cost_of_a_call_across_mods`: fuel and times, printed for the report.
+//! - `a_shipped_build_fails_with_its_lines`: both mods built with `--ship` (no
+//!   names): a trap and a run out of fuel are each a problem with file and line.
+//! - `the_cost_of_a_call_across_mods`: fuel and times by the kind of call, held to
+//!   the budgets set for them.
 
 mod support;
 
@@ -74,6 +77,8 @@ struct With<'a> {
     nova_archetype: Option<(&'a str, &'a [&'a str])>,
     /// Text put in place of the nova mod's `actions.ron`.
     actions: Option<&'a str>,
+    /// Build both mods as they are shipped (`patina build --ship`).
+    ship: bool,
 }
 
 struct Rig {
@@ -111,6 +116,7 @@ fn rig(with: With<'_>) -> Rig {
         std::fs::write(nova_dir.join("data/declarations/actions.ron"), actions).unwrap();
     }
     let mut nova = Session::open(&nova_dir, std::slice::from_ref(&standins));
+    nova.driver.ship = with.ship;
     let built = nova
         .build()
         .unwrap_or_else(|e| panic!("the nova compiles: {e:#?}"));
@@ -152,6 +158,7 @@ fn rig(with: With<'_>) -> Rig {
             archetypes.push(archetype(name, parts));
         }
         let mut belt = Session::open(&belt_dir, std::slice::from_ref(&standins));
+        belt.driver.ship = with.ship;
         let built = belt
             .build()
             .unwrap_or_else(|e| panic!("the belt compiles: {e:#?}"));
@@ -492,6 +499,115 @@ fn an_offerer_that_crashes_undoes_the_cast() {
     r.server.shutdown().unwrap();
 }
 
+/// Two offerers that fail, in one script: one divides by zero, one never ends.
+const FAILING: &str = "// Test-only: offerers whose `freeze` fails.
+component Brittle: Freezable {
+    sync var cracks = 0
+
+    fn freeze(duration: time) {
+        let none = cracks - cracks
+        cracks = 1 % none
+    }
+}
+
+component Glutton: Freezable {
+    sync var spins = 0
+
+    fn freeze(duration: time) {
+        while true {
+            spins += 1
+        }
+    }
+}
+";
+
+/// The question a shipped build leaves open: with no `name` section and no
+/// `component-name`, does a failure still say where it was? Both mods are built
+/// as `patina build --ship` writes them and run on the native host: a trap in an
+/// offerer and a run that never ends are each a script problem of the offerer's,
+/// at the file and line of the statement, and the cast is undone both times.
+#[test]
+fn a_shipped_build_fails_with_its_lines() {
+    let mut r = rig(With {
+        belt_script: Some((
+            "failing.pta",
+            FAILING,
+            "brittle",
+            &["patina-belt:brittle", "patina-belt:brittle--public"],
+        )),
+        nova_archetype: Some((
+            "glutton",
+            &["patina-belt:glutton", "patina-belt:glutton--public"],
+        )),
+        ship: true,
+        ..Default::default()
+    });
+    for (path, mod_id) in [
+        (r.nova.component(), NOVA_MOD),
+        (r.belt.as_ref().unwrap().component(), BELT_MOD),
+    ] {
+        let bytes = std::fs::read(path).unwrap();
+        let named = |needle: &[u8]| bytes.windows(needle.len()).any(|w| w == needle);
+        assert!(
+            !named(b"component-name") && named(b"manifold.debug"),
+            "`{mod_id}` is a shipped build"
+        );
+    }
+    let puddle = r.put("puddle", 1.0, 0.0);
+    let brittle = r.put("brittle", 0.0, 2.0);
+    r.press(NOVA);
+    assert_eq!(r.puddle(puddle), (0, false), "undone with the cast");
+    let problems = support::problems(&mut r.server);
+    assert_eq!(problems.len(), 1, "{problems:#?}");
+    assert_eq!(problems[0].module, BELT_MOD);
+    assert!(
+        problems[0].reason.contains("by zero"),
+        "{}",
+        problems[0].reason
+    );
+    let at = problems[0].primary_position().expect("a source position");
+    assert_eq!(
+        (at.path.as_str(), at.line),
+        (
+            "scripts/failing.pta",
+            support::line_of(FAILING, "cracks = 1 % none")
+        )
+    );
+    eprintln!("a shipped build's trap: {}", problems[0].notice());
+
+    // The brittle thing out of the way; one that never ends in its place.
+    support::place(
+        &mut r.server,
+        brittle,
+        r.at + glam::Vec3::new(0.0, 0.0, 40.0),
+    );
+    r.put("glutton", 0.0, 2.0);
+    r.press(NOVA);
+    assert_eq!(r.puddle(puddle), (0, false), "undone again");
+    let problems = support::problems(&mut r.server);
+    for p in &problems {
+        eprintln!("a shipped build's problem: {}", p.notice());
+    }
+    let spent: Vec<_> = problems
+        .iter()
+        .filter(|p| p.reason.contains("fuel"))
+        .collect();
+    assert_eq!(spent.len(), 1, "one run out of fuel: {problems:#?}");
+    assert_eq!(spent[0].module, BELT_MOD);
+    let at = spent[0].primary_position().expect("a source position");
+    assert_eq!(at.path.as_str(), "scripts/failing.pta");
+    let (from, to) = (
+        support::line_of(FAILING, "while true"),
+        support::line_of(FAILING, "spins += 1") + 1,
+    );
+    assert!(
+        (from..=to).contains(&at.line),
+        "in the loop (lines {from} to {to}): line {}",
+        at.line
+    );
+    r.server.shutdown().unwrap();
+}
+
 /// A handler of the cost test: its component, what the component declares, what
 /// the loop goes over, and what a turn of the loop does.
 struct Bench {
@@ -637,6 +753,16 @@ component Side {
 /// How many things each loop of the cost test meets.
 const CALLS: usize = 2000;
 
+/// A budget set for the follow-up to rung 8 (the orchestrator's, from the
+/// measurements of its stage 0), held with a tenth of slack.
+fn gate(what: &str, measured: f64, budget: f64) {
+    eprintln!("gate: {what}: {measured:.0} (budget {budget:.0})");
+    assert!(
+        measured <= budget * 1.1,
+        "{what}: {measured:.0} is over its budget of {budget:.0} by more than a tenth"
+    );
+}
+
 /// A mod's rows of the server's cost ledger (`/scripts cost`): each entry's name,
 /// calls, fuel, own fuel and wall time in microseconds.
 fn costs(server: &mut Server, module: &'static str) -> Vec<(String, u64, u64, u64, u64)> {
@@ -711,7 +837,17 @@ fn the_cost_of_a_call_across_mods() {
             })
     };
     let n = CALLS as f64;
-    for thing in ["pool", "crate"] {
+    // The fuel of a call that stores, onto another entity's component, in the
+    // mod as it is: what the same call in a larger mod is held to.
+    let mut store_fuel = 0.0;
+    // Pools, crates, then pools again in a mod with eighteen more components.
+    for (thing, more) in [("pool", 0), ("crate", 0), ("pool", 18)] {
+        let mut script = script.clone();
+        for i in 0..more {
+            script.push_str(&format!(
+                "\ncomponent Pad{i} {{\n    sync var a = 0\n    var b = 0\n}}\n"
+            ));
+        }
         let mut r = rig(With {
             nova_script: Some(("bench.pta", &script, &parts)),
             nova_archetype: Some(("pool", &["patina-nova:pool", "patina-nova:pool--public"])),
@@ -764,8 +900,25 @@ fn the_cost_of_a_call_across_mods() {
                 (a[1] as f64 - b[1] as f64) / n,
             )
         };
-        if thing == "pool" {
+        if more > 0 {
+            // A call's cost is its own, whatever else the mod holds.
+            let (fuel, _) = per("BenchRemote", "BenchLoop");
+            eprintln!(
+                "[{profile}] one call onto another entity's component, in a mod with {more} more components: {fuel:.0} fuel ({store_fuel:.0} without them)"
+            );
+            assert!(
+                (fuel - store_fuel).abs() <= store_fuel * 0.05,
+                "a call's fuel does not depend on the size of the mod: {fuel:.0} against {store_fuel:.0}"
+            );
+        } else if thing == "pool" {
             assert_eq!(r.ints(last, "patina-nova:pool--public"), [3]);
+            // The caller's own var, stored between two thousand calls onto other
+            // entities: every one of its changes is there.
+            assert_eq!(
+                r.ints(r.body, "patina-nova:bench_remote"),
+                [CALLS as i64],
+                "the caller's count"
+            );
             for (what, with, without) in [
                 (
                     "a function of the handler's own component",
@@ -803,6 +956,47 @@ fn the_cost_of_a_call_across_mods() {
                 let (fuel, us) = per(with, without);
                 eprintln!("[{profile}] one call, {what}: {fuel:.0} fuel, {us:.2} us");
             }
+            store_fuel = per("BenchRemote", "BenchLoop").0;
+            gate(
+                "a call on the handler's own component",
+                per("BenchStatic", "BenchLoop").0,
+                35.0,
+            );
+            gate(
+                "a call onto another entity's component that stores",
+                store_fuel,
+                900.0,
+            );
+            gate(
+                "the same, the callee only reads",
+                per("BenchRead", "BenchLoop").0,
+                750.0,
+            );
+            gate(
+                "the same, an empty function",
+                per("BenchEmpty", "BenchLoop").0,
+                750.0,
+            );
+            gate(
+                "the same store from a caller with three writable parts",
+                per("BenchWide", "BenchLoop").0,
+                900.0,
+            );
+            gate(
+                "a callee that calls back onto the caller's entity",
+                per("BenchBack", "BenchLoop").0,
+                4753.0,
+            );
+            gate(
+                "through the trait to the mod's own thing, stores",
+                per("BenchTrait", "BenchTraitLoop").0,
+                920.0,
+            );
+            gate(
+                "through the trait to the mod's own thing, reads",
+                per("BenchTraitRead", "BenchTraitLoop").0,
+                770.0,
+            );
             let (loop_fuel, loop_us) =
                 (of("BenchLoop")[0] as f64 / n, of("BenchLoop")[1] as f64 / n);
             let (things_fuel, things_us) = (
@@ -818,8 +1012,25 @@ fn the_cost_of_a_call_across_mods() {
                 let (fuel, us) = per(with, "BenchTraitLoop");
                 let theirs = of(with);
                 assert_eq!(theirs[2] as usize, CALLS, "{with}: one call a crate");
+                if what == "stores" {
+                    // The engine adds the offerer's fuel to its caller's.
+                    let offerers = theirs[3] as f64 / n;
+                    gate("a call across mods, the offerer's side", offerers, 700.0);
+                    gate(
+                        "a call across mods, the caller's own side",
+                        fuel - offerers,
+                        800.0,
+                    );
+                    gate("a call across mods, in all", fuel, 1500.0);
+                    if profile == "release" {
+                        assert!(
+                            us <= 3.0,
+                            "a call across mods at release: {us:.2} us is over 3"
+                        );
+                    }
+                }
                 eprintln!(
-                    "[{profile}] one call across mods, {what}: the caller's side {fuel:.0} fuel, the offerer's side {:.0} fuel; {us:.2} us in all, of which {:.2} us in the offerer's function",
+                    "[{profile}] one call across mods, {what}: {fuel:.0} fuel in all, of which the offerer's side {:.0}; {us:.2} us in all, of which {:.2} us in the offerer's function",
                     theirs[3] as f64 / n,
                     theirs[4] as f64 / n,
                 );
