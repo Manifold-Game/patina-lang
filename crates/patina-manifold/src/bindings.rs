@@ -163,6 +163,14 @@ pub struct Resolved {
     pub script_event: Option<u32>,
     /// Each asset type's registry (`sound` → `manifold-audio:sound-event`).
     pub asset_registries: BTreeMap<String, String>,
+    /// The asset kinds only the server can resolve: predicted code outside
+    /// `server { }` must not ask the host for the key of one. Every kind with a
+    /// registry that the host's `assets_predicted` does not mark as known to the
+    /// player's machine too, so all of them for a host without the table.
+    pub server_assets: std::collections::BTreeSet<String>,
+    /// Whether the host said which kinds are which (`assets_predicted`): only then
+    /// does the checker refuse reading a server-only kind's setting outside a block.
+    pub assets_told: bool,
     /// The world events the prelude names (`player_joined`): each binding's
     /// `HostEvent` variant index and kind bit.
     pub world_events: BTreeMap<BindingId, (u32, u32)>,
@@ -462,6 +470,13 @@ pub fn resolve(bundle: &HostBundle, prelude: &HostPrelude) -> Result<Resolved, S
         touch_event,
         script_event,
         asset_registries: d.assets.clone(),
+        server_assets: d
+            .assets
+            .keys()
+            .filter(|kind| !d.asset_predicted(kind))
+            .cloned()
+            .collect(),
+        assets_told: d.assets_predicted.is_some(),
         world_events,
         load_event: prelude
             .events

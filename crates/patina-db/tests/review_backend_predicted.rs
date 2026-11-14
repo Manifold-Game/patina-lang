@@ -912,3 +912,247 @@ fn a_cooldown_key_goes_to_the_host_as_written_and_its_record_is_the_hosts_key() 
         ]
     );
 }
+
+// ---- asset settings in predicted code (second engine wave) -------------------------
+
+/// The real backend, with the host's table saying of asset kind `kind` that the
+/// player's machine knows it (`Some(true)`), that only the server does
+/// (`Some(false)`), or with no table at all (`None`, an engine from before it).
+/// The glue goes by the table, never by a kind's name, so a kind the prelude has
+/// (`sound`) stands for the ones it has not yet (a loot table, a team kind).
+fn backend_saying(
+    kind: &str,
+    predicted: Option<bool>,
+) -> Option<std::sync::Arc<patina_manifold::Backend>> {
+    let engine = engine()?;
+    let mut bundle = patina_host::HostBundle::read_manifold_checkout(&engine).unwrap();
+    match predicted {
+        Some(on) => {
+            let table = bundle
+                .description
+                .assets_predicted
+                .as_mut()
+                .expect("the table");
+            table.insert(kind.to_string(), on);
+        }
+        None => bundle.description.assets_predicted = None,
+    }
+    Some(std::sync::Arc::new(
+        patina_manifold::Backend::new(bundle).expect("the backend"),
+    ))
+}
+
+const TUNED: &str = "component Tuned {
+    let thud = @base:frost_cast
+    sync var casts = 0
+    var heard = 0
+
+    predicted on press(@game:cast) {
+        let hit = entity.aim.trace(within: 20m, hits: .anything) ?? return
+        casts += 1
+        play_cue(thud, at: hit.point)
+        server {
+            heard += 1
+            play_cue(thud, at: hit.point)
+        }
+    }
+}
+";
+
+/// The same handler with its only read of the setting inside the block.
+const TUNED_IN_BLOCK: &str = "component Tuned {
+    let thud = @base:frost_cast
+    sync var casts = 0
+    var heard = 0
+
+    predicted on press(@game:cast) {
+        let hit = entity.aim.trace(within: 20m, hits: .anything) ?? return
+        casts += 1
+        server {
+            heard += 1
+            play_cue(thud, at: hit.point)
+        }
+    }
+}
+";
+
+const LOCAL_CUE: &str = "manifold:render/local-cues#play-sound";
+const SOUND_EVENT: &str = "manifold:audio/sound-events#emit";
+const ASSET_KEY: &str = "manifold:entity/entity#asset-key";
+
+type Heard = std::rc::Rc<std::cell::RefCell<Vec<String>>>;
+
+/// A host for [`TUNED`] on body [`PRESSER`], its `thud` tuned to dense id 9, which
+/// the host's registry names `base:hook_thunk`. Returns the keys of the cues the
+/// machine played itself and of the sound events it sent.
+fn tuned_host(server: bool) -> (Scripted, Heard, Heard) {
+    let mut h = Scripted::new();
+    h.server = server;
+    h.parts
+        .insert((PRESSER, part("tuned")), Bytes::default().int(0).done());
+    h.parts.insert(
+        (PRESSER, part("tuned--public")),
+        Bytes::default().int(0).done(),
+    );
+    h.parts.insert(
+        (PRESSER, part("tuned--settings")),
+        Bytes::default().uint(9).done(),
+    );
+    trace_hits(&mut h);
+    ref_of(&mut h);
+    h.on(ASSET_KEY, |cx, args| {
+        assert_eq!(args[2], Val::I32(9), "the setting's dense id");
+        let rp = args[3].i32() as u32;
+        cx.u8(rp, 0);
+        cx.list_at(rp + 4, 1, 4, b"base:hook_thunk");
+        Ok(vec![])
+    });
+    let (local, events): (Heard, Heard) = Default::default();
+    let into = std::rc::Rc::clone(&local);
+    h.on(LOCAL_CUE, move |cx, args| {
+        into.borrow_mut().push(cx.text(args[0], args[1]));
+        Ok(vec![Val::I64(0)])
+    });
+    let into = std::rc::Rc::clone(&events);
+    h.on(SOUND_EVENT, move |cx, args| {
+        into.borrow_mut().push(cx.text(args[0], args[1]));
+        ok(cx, args)
+    });
+    (h, local, events)
+}
+
+/// A setting that names an asset the player's machine knows reads as tuned in a
+/// predicted handler, on both machines, outside `server { }` and inside it: the
+/// engine answers `asset-key` alike on both (it used to answer only on the server,
+/// so the setting read as its declared default).
+#[test]
+fn a_tuned_asset_setting_is_resolved_on_both_machines() {
+    let Some(backend) = backend() else { return };
+    let linked = linked(build(&backend, &[("tuned.pta", TUNED)]));
+    for server in [false, true] {
+        let (h, local, events) = tuned_host(server);
+        let mut run = Run::new(&linked, h);
+        run.predicted("Tuned.press@game:cast", PRESSER, Trigger::Press)
+            .unwrap_or_else(|e| panic!("server {server}: {e:?}"));
+        let asked = run.host().asked(ASSET_KEY);
+        assert_eq!(asked.len(), 1, "server {server}: once, when the frames open");
+        assert_eq!(asked[0].depth, 0, "outside any block");
+        assert_eq!(*local.borrow(), ["base:hook_thunk"], "server {server}");
+        let sent: &[&str] = if server { &["base:hook_thunk"] } else { &[] };
+        assert_eq!(*events.borrow(), sent, "server {server}");
+    }
+}
+
+/// An asset kind only the server knows (a loot table, a team kind, an amount; here
+/// the host's table says so of sounds): `asset-key` outside a block would fail the
+/// run on both machines, so the frames' decode does not ask. The server asks when
+/// the block opens, so the block reads the setting as tuned.
+#[test]
+fn a_server_only_asset_setting_is_resolved_when_a_block_opens() {
+    for table in [Some(false), None] {
+        let Some(backend) = backend_saying("sound", table) else {
+            return;
+        };
+        let linked = linked(build(&backend, &[("tuned.pta", TUNED_IN_BLOCK)]));
+
+        // The player's machine never asks.
+        let (h, local, events) = tuned_host(false);
+        let mut run = Run::new(&linked, h);
+        run.predicted("Tuned.press@game:cast", PRESSER, Trigger::Press)
+            .unwrap();
+        assert!(run.host().asked(ASSET_KEY).is_empty(), "{table:?}");
+        assert!(local.borrow().is_empty() && events.borrow().is_empty());
+
+        // The server asks inside the block, and nowhere else.
+        let (h, _, events) = tuned_host(true);
+        let mut run = Run::new(&linked, h);
+        run.predicted("Tuned.press@game:cast", PRESSER, Trigger::Press)
+            .unwrap();
+        let asked = run.host().asked(ASSET_KEY);
+        assert_eq!(asked.len(), 1, "{table:?}: once, when the block opens");
+        assert_eq!(asked[0].depth, 1, "{table:?}: inside the block");
+        assert_eq!(*events.borrow(), ["base:hook_thunk"], "{table:?}");
+        // The block's own change is kept through the reload.
+        assert_eq!(
+            run.host().parts[&(PRESSER, part("tuned"))],
+            Bytes::default().int(1).done()
+        );
+    }
+}
+
+/// Reading such a setting outside a block is refused at the build (`P0846`), at
+/// the read, and so is calling a function that reads it. With no table the host
+/// says nothing of kinds, and the build says nothing either.
+#[test]
+fn reading_a_server_only_asset_setting_outside_a_block_is_refused() {
+    let Some(backend) = backend_saying("sound", Some(false)) else {
+        return;
+    };
+    let b = build(&backend, &[("tuned.pta", TUNED)]);
+    let errors: Vec<_> = b.diagnostics.iter().filter(|d| d.is_error()).collect();
+    assert_eq!(errors.len(), 1, "{errors:#?}");
+    let d = errors[0];
+    assert_eq!(d.code, "P0846");
+    assert!(d.message.contains("`thud`"), "{}", d.message);
+    assert!(d.message.contains("a sound"), "{}", d.message);
+    let at = TUNED.find("play_cue(thud").unwrap() + "play_cue(".len();
+    assert_eq!(
+        d.range.start as usize, at,
+        "at the read, the one outside the block"
+    );
+
+    // Inside the block alone it builds.
+    linked(build(&backend, &[("tuned.pta", TUNED_IN_BLOCK)]));
+
+    // A function that reads it, called outside a block, is refused at the call.
+    let through = TUNED.replace(
+        "    predicted on press",
+        "    fn ring(at: Vec3) { play_cue(thud, at: at) }\n\n    predicted on press",
+    );
+    let through = through.replacen("play_cue(thud, at: hit.point)", "ring(hit.point)", 1);
+    let b = build(&backend, &[("tuned.pta", &through)]);
+    let codes: Vec<_> = b
+        .diagnostics
+        .iter()
+        .filter(|d| d.is_error())
+        .map(|d| d.code)
+        .collect();
+    assert_eq!(codes, ["P0841"], "{:#?}", b.diagnostics);
+
+    // No table: no rule.
+    let Some(backend) = backend_saying("sound", None) else {
+        return;
+    };
+    linked(build(&backend, &[("tuned.pta", TUNED)]));
+}
+
+/// An `asset-key` the engine cannot answer fails the run with its reason. It used
+/// to leave the setting at its declared default and say nothing (the engine wanted
+/// entity access for it, which not every call declares; it no longer does).
+#[test]
+fn an_asset_key_the_engine_refuses_fails_the_run() {
+    let Some(backend) = backend() else { return };
+    let linked = linked(build(&backend, &[("tuned.pta", TUNED)]));
+    let (mut h, _, _) = tuned_host(true);
+    // An error, whichever case is first.
+    h.on(ASSET_KEY, |cx, args| {
+        let rp = args[3].i32() as u32;
+        cx.u64(rp, 0);
+        cx.u64(rp + 8, 0);
+        cx.u8(rp, 1);
+        Ok(vec![])
+    });
+    let mut run = Run::new(&linked, h);
+    let out = run.predicted("Tuned.press@game:cast", PRESSER, Trigger::Press);
+    assert!(
+        matches!(out, Err(patina_interp::Trap::Unreachable { .. })),
+        "{out:?}"
+    );
+    let why = run
+        .host()
+        .failing
+        .last()
+        .expect("a reason was given")
+        .clone();
+    assert!(why.contains("asset"), "{why}");
+}

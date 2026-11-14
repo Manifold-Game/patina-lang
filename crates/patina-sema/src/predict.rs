@@ -122,6 +122,13 @@ pub fn var_field(mod_id: &str, c: &ComponentSig, var: usize) -> (String, u32) {
     (key, field)
 }
 
+/// An asset kind as a sentence names one: `loot_table` is "a loot table".
+fn a_kind(kind: &str) -> String {
+    let words = kind.replace('_', " ");
+    let an = words.starts_with(['a', 'e', 'i', 'o', 'u']);
+    format!("{} {words}", if an { "an" } else { "a" })
+}
+
 /// The cooldown key the host keeps for the `key` a mod's code names: the mod's own
 /// namespace, so two mods' "recharge" never share a cooldown. A key the code
 /// already wrote in its mod's names is that key (`"game:recharge"` in mod `game`
@@ -148,6 +155,9 @@ struct Pass<'a> {
 #[derive(Clone, Debug)]
 enum Op {
     ReadPlain(usize),
+    /// A read of a setting that names an asset only the server can resolve: the
+    /// setting's index and the asset's kind.
+    ReadServerSetting(usize, String),
     WritePlain(usize),
     WriteSynced(usize),
     Host {
@@ -335,6 +345,17 @@ impl Pass<'_> {
                     (w.found)(Op::ReadPlain(*i), at, w.in_server, w.stmt);
                 }
             }
+            ExprKind::Setting(i) => {
+                let ty = CURRENT.with(|c| self.components[c.get()].settings[*i].ty);
+                if let Some(kind) = self.prelude.server_asset(ty) {
+                    (w.found)(
+                        Op::ReadServerSetting(*i, kind.to_string()),
+                        at,
+                        w.in_server,
+                        w.stmt,
+                    );
+                }
+            }
             ExprKind::HostCall {
                 binding,
                 receiver,
@@ -508,6 +529,11 @@ pub fn check(
                     Op::ReadPlain(i) => {
                         Some(format!("reads `{}`, a plain var", comp.vars[*i].name))
                     }
+                    Op::ReadServerSetting(i, kind) => Some(format!(
+                        "reads `{}`, which names {}, known only to the server",
+                        comp.settings[*i].name,
+                        a_kind(kind)
+                    )),
                     Op::WritePlain(i) => {
                         Some(format!("changes `{}`, a plain var", comp.vars[*i].name))
                     }
@@ -727,6 +753,22 @@ pub fn check(
                             )
                             .label(v.name_range, "the var")
                             .help("Make it `sync var` so the player's machine has it too, or read it inside `server { }`."),
+                        );
+                    }
+                    Op::ReadServerSetting(i, kind) if !in_server => {
+                        let s = &comp.settings[i];
+                        out.push(
+                            Diagnostic::error(
+                                "P0846",
+                                at,
+                                format!(
+                                    "`{}` names {}, which only the server knows, so predicted code can't read it here",
+                                    s.name,
+                                    a_kind(&kind)
+                                ),
+                            )
+                            .label(s.name_range, "the setting")
+                            .help("Read it inside `server { }`."),
                         );
                     }
                     Op::WritePlain(i) if !in_server => {

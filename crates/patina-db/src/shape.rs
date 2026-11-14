@@ -286,10 +286,13 @@ pub fn host(prelude: &HostPrelude) -> Key {
         members,
         events,
         globals,
+        server_assets,
     } = prelude;
     // These hold no source positions of the mod, and their `Debug` text names every
     // field they have.
-    key(&format!("{types:?}{members:?}{events:?}{globals:?}"))
+    key(&format!(
+        "{types:?}{members:?}{events:?}{globals:?}{server_assets:?}"
+    ))
 }
 
 /// The types the mod's files see: the prelude's and the mod's own enums, structs,
@@ -304,6 +307,7 @@ pub fn types(prelude: &HostPrelude, host: Key, s: &mut Sides) {
         members,
         events,
         globals,
+        server_assets: _,
     } = prelude;
     // A mod's files add only enums, structs, traits and enums with values; the rest
     // is the host's, hashed once. Their lengths say so if that ever changes.

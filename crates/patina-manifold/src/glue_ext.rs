@@ -664,14 +664,22 @@ impl Glue<'_> {
     }
 
     /// `asset_key.<registry>(id) -> (ptr, len)`: an asset setting's dense id back
-    /// to its key (`entity.asset-key`); a key this world lacks fails the run.
+    /// to its key (`entity.asset-key`); a key this world lacks fails the run, and
+    /// so does an answer the engine refuses, with its reason.
     ///
-    /// Only the server answers `asset-key`, so in a predicted run outside
-    /// `server { }` the call is not made (it would fail the run on both machines):
-    /// there the setting keeps its declared default, as it does when a host cannot
-    /// answer. A gap: a tuned asset setting reads as its default in a predicted
-    /// handler, until the engine has an `asset-key` both machines answer alike.
-    pub fn asset_key(&self, m: &mut Module, registry: &str) -> Result<Function, String> {
+    /// The engine answers `asset-key` alike on both machines for the kinds a
+    /// player's machine knows, so for those the call is made wherever the frames
+    /// open. A kind only the server knows (`server_only`) would fail a predicted
+    /// run asked outside `server { }`, on both machines: there the call is not
+    /// made and the setting keeps its declared default, which no code can read
+    /// (the checker refuses it); the frames' settings are decoded again when the
+    /// block opens (`frames::BLOCK_OPEN`).
+    pub fn asset_key(
+        &self,
+        m: &mut Module,
+        registry: &str,
+        server_only: bool,
+    ) -> Result<Function, String> {
         let entity_if = format!("manifold:entity/entity@{}", self.resolved.version);
         let (callee, sig) = self.import(m, &entity_if, "asset-key")?;
         let ret = self.types.result_of(&entity_if, "asset-key")?;
@@ -693,30 +701,31 @@ impl Glue<'_> {
         let rp = Self::alloc(&mut b, self.types.size(&ret).max(16), 8);
         let args = vec![reg, reg_len, l(b.param(0)), l(rp)];
         self.checked_read(&sig, &args, &b)?;
-        let server_side = b.call_fn(crate::predicted::SERVER_SIDE, vec![], &[ValTy::I32])[0];
-        b.if_(l(server_side), |b| {
+        let ask = if server_only {
+            b.call_fn(crate::predicted::SERVER_SIDE, vec![], &[ValTy::I32])[0]
+        } else {
+            b.set(ValTy::I32, Expr::Op(i32c(1)))
+        };
+        let mut refusal = Ok(());
+        b.if_(l(ask), |b| {
             b.emit(Inst::Call {
                 callee,
                 args,
                 results: vec![],
             });
-            // A host that can't answer here (a call that declares no entity
-            // access) gives no key: the setting keeps its declared default. A key
-            // the host doesn't have fails the run.
-            let failed = b.load(MemTy::U8, l(rp), 0);
-            let ok = b.un(UnOp::Eqz, ValTy::I32, l(failed));
-            b.if_(l(ok), |b| {
-                let some = b.load(MemTy::U8, l(rp), po);
-                let none = b.un(UnOp::Eqz, ValTy::I32, l(some));
-                b.if_(l(none), |b| {
-                    b.call_fn(FAIL_HERE, vec![why.clone(), wlen.clone()], &[]);
-                });
-                let p = b.load(MemTy::I32, l(rp), po + some_po);
-                let n = b.load(MemTy::I32, l(rp), po + some_po + 4);
-                b.assign(ptr, Expr::Op(l(p)));
-                b.assign(len, Expr::Op(l(n)));
+            refusal = self.refuse_unless_ok(b, m, &ret, rp, "an asset setting's key was not read");
+            // A key the host doesn't have fails the run.
+            let some = b.load(MemTy::U8, l(rp), po);
+            let none = b.un(UnOp::Eqz, ValTy::I32, l(some));
+            b.if_(l(none), |b| {
+                b.call_fn(FAIL_HERE, vec![why.clone(), wlen.clone()], &[]);
             });
+            let p = b.load(MemTy::I32, l(rp), po + some_po);
+            let n = b.load(MemTy::I32, l(rp), po + some_po + 4);
+            b.assign(ptr, Expr::Op(l(p)));
+            b.assign(len, Expr::Op(l(n)));
         });
+        refusal?;
         b.ret(vec![l(ptr), l(len)]);
         Ok(b.finish())
     }

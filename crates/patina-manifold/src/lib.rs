@@ -189,6 +189,22 @@ impl Backend {
         Some(glue_ext::asset_key_name(registry))
     }
 
+    /// Whether `ty` is an asset type whose key only the server can resolve.
+    fn server_asset(&self, ty: Ty) -> bool {
+        let Ty::Host(h) = ty else { return false };
+        if h.repr != patina_sema::Repr::Asset {
+            return false;
+        }
+        self.prelude
+            .types
+            .get(h.id as usize)
+            .and_then(|t| t.asset_kind.as_ref())
+            .is_some_and(|kind| {
+                self.resolved.asset_registries.contains_key(kind)
+                    && self.resolved.server_assets.contains(kind)
+            })
+    }
+
     /// Whether the module submits entity ops: then its handler system logs the
     /// ones the apply pass refused.
     fn uses_entity_ops(&self, m: &Module) -> bool {
@@ -222,6 +238,11 @@ impl Backend {
         // What predicted code may do with each binding [P3].
         for (id, p) in &resolved.predicted {
             prelude.set_predicted(*id, *p);
+        }
+        // And which asset settings it may read outside `server { }`, when the host
+        // says: a host that says nothing gets no new rule.
+        if resolved.assets_told {
+            prelude.server_assets = resolved.server_assets.clone();
         }
         let mut resolve = bundle.wit.resolve()?;
         let pkg = resolve
@@ -401,7 +422,18 @@ impl Backend {
         // Glue asks this before a call only the server answers.
         m.functions.push(glue.server_side_fn());
         // Every run's frames go through one table (`frames`).
-        for f in glue.frame_fns(&mut m, &frames)? {
+        // The components with a setting only the server can resolve: their settings
+        // are read again when a predicted run's `server { }` opens.
+        let late_settings: Vec<bool> = frames
+            .iter()
+            .map(|fr| {
+                fr.component
+                    .settings
+                    .iter()
+                    .any(|s| self.server_asset(s.ty))
+            })
+            .collect();
+        for f in glue.frame_fns(&mut m, &frames, &late_settings)? {
             m.functions.push(f);
         }
         glue.logs_refusals = self.uses_entity_ops(&m);
@@ -415,7 +447,7 @@ impl Backend {
                         .unwrap_or_default()
                         .to_string();
                     if m.function(&name).is_none() {
-                        let f = glue.asset_key(&mut m, &registry)?;
+                        let f = glue.asset_key(&mut m, &registry, self.server_asset(s.ty))?;
                         m.functions.push(f);
                     }
                 }

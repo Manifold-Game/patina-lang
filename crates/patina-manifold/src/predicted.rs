@@ -23,6 +23,7 @@
 //! | 24, 32, 40 | the view direction, `f64`s |
 //! | 48 | whether this is the server's run (`i32`) |
 //! | 52 | how many `server { }` blocks are open (`i32`) |
+//! | 56 | the run's frame table, or 0 before the frames open (`i32`) |
 //!
 //! Glue that calls a host function only the server answers (an asset setting's key,
 //! a sound event) asks [`SERVER_SIDE`] first: in a predicted run outside a block
@@ -50,6 +51,9 @@ pub const SERVER_SIDE: &str = "patina.predicted.server_side";
 pub(crate) const SERVER_RUN: u32 = 48;
 /// Where a predicted run's state block keeps how many `server { }` blocks are open.
 const BLOCK_DEPTH: u32 = 52;
+/// Where a predicted run's state block keeps its frame table, once the frames are
+/// open: what the outermost `server { }` block's opening works on.
+const FRAMES: u32 = 56;
 
 /// A predicted handler, ready to link.
 pub struct Handler<'a> {
@@ -99,7 +103,20 @@ impl Glue<'_> {
         };
         let mut b = FnBuilder::new(SERVER_BEGIN, vec![], vec![ValTy::I32]);
         let r = b.call(begin, vec![], &[ValTy::I32]);
-        b.if_(l(r[0]), |b| step(b, 1));
+        b.if_(l(r[0]), |b| {
+            step(b, 1);
+            // The outermost block of a predicted run, on the server: the run's
+            // frames take what only the server's side has.
+            let s = b.set(ValTy::I32, Expr::Op(Operand::Global(pred)));
+            b.if_(l(s), |b| {
+                let n = b.load(MemTy::I32, l(s), BLOCK_DEPTH);
+                let outermost = b.bin32(BinOp::Eq, l(n), i32c(1));
+                b.if_(l(outermost), |b| {
+                    let ctx = b.load(MemTy::I32, l(s), FRAMES);
+                    b.call_fn(crate::frames::BLOCK_OPEN, vec![l(ctx)], &[]);
+                });
+            });
+        });
         b.ret(vec![l(r[0])]);
         let begin_fn = b.finish();
         let mut b = FnBuilder::new(SERVER_END, vec![], vec![]);
@@ -559,6 +576,7 @@ impl Glue<'_> {
         }
         b.store(MemTy::I32, l(s), SERVER_RUN, l(server));
         b.store(MemTy::I32, l(s), BLOCK_DEPTH, i32c(0));
+        b.store(MemTy::I32, l(s), FRAMES, i32c(0));
         b.emit(Inst::SetGlobal(pred, l(s)));
         b.emit(Inst::SetGlobal(self.bundle_global, l(bundle)));
 
@@ -604,6 +622,7 @@ impl Glue<'_> {
         });
 
         let ctx = self.open_frames(&mut b, frames, &h.reach, l(bundle), l(entity));
+        b.store(MemTy::I32, l(s), FRAMES, l(ctx));
         let mut call_args = vec![l(ctx), l(entity), l(id)];
         // `on entity.motion.ended(why:)`: the reason.
         if h.sig.event == "entity.motion.ended" {

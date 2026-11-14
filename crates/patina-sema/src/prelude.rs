@@ -159,9 +159,24 @@ pub struct HostPrelude {
     pub events: Vec<HostEventSig>,
     /// Values named on their own: `world`, `Side` (their receiver is `Unit`).
     pub globals: Vec<HostMember>,
+    /// The asset kinds only the server can resolve (a loot table, a team kind):
+    /// predicted code reads a setting of such a kind inside `server { }` only.
+    /// The host says which (its `assets_predicted`); empty when it says nothing.
+    pub server_assets: std::collections::BTreeSet<String>,
 }
 
 impl HostPrelude {
+    /// For a type that names an asset only the server can resolve, the asset's
+    /// kind (`loot_table`).
+    pub fn server_asset(&self, ty: Ty) -> Option<&str> {
+        let Ty::Host(h) = ty else { return None };
+        if h.repr != Repr::Asset {
+            return None;
+        }
+        let kind = self.types.get(h.id as usize)?.asset_kind.as_deref()?;
+        self.server_assets.contains(kind).then_some(kind)
+    }
+
     pub fn event(&self, name: &str) -> Option<&HostEventSig> {
         self.events.iter().find(|e| e.name == name)
     }

@@ -50,6 +50,11 @@ pub const FLUSH: &str = patina_ir::FLUSH_FRAMES;
 /// `patina.frames.reload(ctx)`: read the table's parts again from the bundle.
 pub const RELOAD: &str = patina_ir::RELOAD_FRAMES;
 
+/// `patina.frames.block_open(ctx)`: what a predicted run's frames can only take
+/// from the server's side of things, taken when its outermost `server { }` opens
+/// on the server: the settings that name an asset only the server can resolve.
+pub const BLOCK_OPEN: &str = "patina.frames.block_open";
+
 /// `patina.frames.load.<c>(ctx)`: component `c`'s frame into the table.
 pub fn load_name(c: usize) -> String {
     format!("patina.frames.load.{c}")
@@ -158,7 +163,15 @@ impl Glue<'_> {
     }
 
     /// The functions every run's frames go through.
-    pub fn frame_fns(&self, m: &mut Module, frames: &[Frame<'_>]) -> Result<Vec<Function>, String> {
+    ///
+    /// `late_settings` says, for each component, whether its settings are decoded
+    /// again when a block opens ([`BLOCK_OPEN`]).
+    pub fn frame_fns(
+        &self,
+        m: &mut Module,
+        frames: &[Frame<'_>],
+        late_settings: &[bool],
+    ) -> Result<Vec<Function>, String> {
         let lay = Layout::of(frames);
         let mut out = vec![new_fn(), table_fn(&lay)];
         for (c, fr) in frames.iter().enumerate() {
@@ -170,7 +183,56 @@ impl Glue<'_> {
         }
         out.push(self.flush_fn(m, &lay, frames)?);
         out.push(self.reload_fn(m, &lay, frames)?);
+        out.push(self.block_open_fn(m, &lay, frames, late_settings)?);
         Ok(out)
+    }
+
+    /// [`BLOCK_OPEN`].
+    fn block_open_fn(
+        &self,
+        m: &mut Module,
+        lay: &Layout,
+        frames: &[Frame<'_>],
+        late_settings: &[bool],
+    ) -> Result<Function, String> {
+        let mut b = FnBuilder::new(BLOCK_OPEN, vec![ValTy::I32], vec![]);
+        let ctx = b.param(0);
+        // A block that opens before the run's frames do (the entry's own) has
+        // nothing to take.
+        let none = b.un(UnOp::Eqz, ValTy::I32, l(ctx));
+        b.if_(l(none), |b| b.ret(vec![]));
+        let entity = b.load(MemTy::I64, l(ctx), lay.entity());
+        let bundle = b.load(MemTy::I32, l(ctx), lay.bundle());
+        let mut failure = Ok(());
+        for (c, fr) in frames.iter().enumerate() {
+            if !late_settings.get(c).copied().unwrap_or(false) {
+                continue;
+            }
+            let Some(part) = fr.parts.iter().find(|p| p.settings) else {
+                continue;
+            };
+            let frame = b.load(MemTy::I32, l(ctx), ctx_offset(c as u16));
+            b.if_(l(frame), |b| {
+                let (has, ptr, len) = match self.read_part(b, m, l(bundle), l(entity), part) {
+                    Ok(x) => x,
+                    Err(e) => {
+                        failure = Err(e);
+                        return;
+                    }
+                };
+                // Decoded again inside the block, where the key glue asks.
+                b.if_(l(has), |b| {
+                    b.call_fn(
+                        &decode_name(self.mod_id, part),
+                        vec![l(ptr), l(len), l(frame)],
+                        &[],
+                    );
+                });
+            });
+        }
+        failure?;
+        b.ret(vec![]);
+        Ok(b.finish())
     }
 
     fn carries_fn(&self, m: &mut Module, c: usize, fr: &Frame<'_>) -> Result<Function, String> {
