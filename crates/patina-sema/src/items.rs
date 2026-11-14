@@ -352,6 +352,18 @@ pub struct FnSig {
     /// started once ([`TIMER_VAR`]). Its one parameter says how it starts
     /// ([`TIMER_FRESH`], [`TIMER_AGAIN`], or a time to wait first).
     pub timer: Option<usize>,
+    /// It gives the value of a var or a setting of its component and does nothing
+    /// else: how another entity's is read (`foe.Health.current`). Made for each one
+    /// the mod's code reads that way ([`remote_reads`]); no source names it.
+    pub getter: Option<Got>,
+}
+
+/// What a getter gives ([`FnSig::getter`]): a var or a setting of its component, by
+/// its index.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Got {
+    Var(usize),
+    Setting(usize),
 }
 
 /// The start of the name of the hidden var a timer's paused call is kept in: no
@@ -574,6 +586,79 @@ pub fn enums_of(tree: &SyntaxNode) -> Vec<crate::prelude::EnumSig> {
                 .collect()
         })
         .unwrap_or_default()
+}
+
+/// The name of the function that reads var `var` for another entity's code.
+pub fn getter_name(var: &str) -> String {
+    format!("{var}#get")
+}
+
+/// A function for each var and setting of a component that code reads on another
+/// entity (`foe.Health.current`): the read is a call of it, as any call onto
+/// another entity's component is [C3]. Found by how the mod's code is written (a name, a
+/// component's name, one of its vars), in every file: a read no body turns out to
+/// make costs one small function nobody calls.
+pub fn remote_reads(files: &[&SyntaxNode], components: &mut [ComponentSig]) {
+    let mut read: Vec<(String, String)> = Vec::new();
+    for tree in files {
+        for node in tree.descendants() {
+            let Some(e) = ast::Expr::cast(node) else {
+                continue;
+            };
+            let ExprKind::Field {
+                base: Some(base),
+                name: Some(var),
+            } = e.kind()
+            else {
+                continue;
+            };
+            let ExprKind::Field {
+                name: Some(component),
+                ..
+            } = base.kind()
+            else {
+                continue;
+            };
+            let pair = (component.text.clone(), var.text.clone());
+            if !read.contains(&pair) {
+                read.push(pair);
+            }
+        }
+    }
+    for c in components.iter_mut().filter(|c| c.is_component()) {
+        for (_, var) in read.iter().filter(|(component, _)| *component == c.name) {
+            let name = getter_name(var);
+            let (got, ty, at) = match (c.var(var), c.setting(var)) {
+                (Some((i, v)), _) => (Got::Var(i), v.ty, v.name_range),
+                (None, Some((i, s))) => (Got::Setting(i), s.ty, s.name_range),
+                (None, None) => continue,
+            };
+            if c.func(&name).is_some() || c.func(var).is_some() || ty.is_error() {
+                continue;
+            }
+            let qualified = format!("{}.{name}", c.name);
+            c.fns.push(FnSig {
+                name,
+                name_range: at,
+                public: true,
+                params: Vec::new(),
+                ret: ty,
+                fails: None,
+                mints: None,
+                qualified,
+                member_index: usize::MAX,
+                waits: false,
+                waits_itself: false,
+                calls: Vec::new(),
+                of_handler: None,
+                ret_range: at,
+                wait_at: None,
+                default_of: None,
+                timer: None,
+                getter: Some(got),
+            });
+        }
+    }
 }
 
 /// Which settings point at a placed thing that carries one of the mod's components
@@ -941,6 +1026,7 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
                                 wait_at: Some(hs.event_range),
                                 default_of: None,
                                 timer: Some(var),
+                                getter: None,
                             });
                             sig.handlers.push(hs);
                             continue;
@@ -987,6 +1073,7 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
                                     wait_at: first_wait(body.syntax()),
                                     default_of: None,
                                     timer: None,
+                                    getter: None,
                                 });
                             }
                         }
@@ -1787,6 +1874,7 @@ pub fn offered_defaults(prelude: &HostPrelude, components: &mut [ComponentSig]) 
                         trait_name: tr.name.clone(),
                     }),
                     timer: None,
+                    getter: None,
                 });
             }
         }
@@ -3056,6 +3144,7 @@ fn fn_sig(
         wait_at: code.and_then(first_wait),
         default_of: None,
         timer: None,
+        getter: None,
     })
 }
 

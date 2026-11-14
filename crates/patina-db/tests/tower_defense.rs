@@ -594,3 +594,56 @@ fn a_closure_is_only_what_a_list_function_takes() {
         "`slow_n` waits, and a closure computes a value and nothing else: it can't `wait`."
     );
 }
+
+/// A var of a component on another entity is read by its name, as the example
+/// reads `foe.Health.current`: the read is a call of a function made for it, so it
+/// costs what a call that only reads costs, and a var nobody reads that way has no
+/// such function.
+#[test]
+fn another_entitys_var_is_read() {
+    let Some(o) = probe(&format!(
+        "{FOES}component Tower {{
+    var best = 0
+    on use(by: Player) {{
+        let foes = entity.nearby(Enemy, within: 12m)
+        if let foe = foes.max_by(foe => foe.Health.current) {{
+            best = foe.Health.current + foe.Health.max
+        }}
+    }}
+}}
+"
+    )) else {
+        return;
+    };
+    o.clean();
+    let linked = o.build.linked.as_ref().unwrap();
+    let names: Vec<&str> = linked
+        .pir
+        .functions
+        .iter()
+        .map(|f| f.name.as_str())
+        .filter(|n| n.contains("#get"))
+        .collect();
+    assert_eq!(
+        names
+            .iter()
+            .filter(|n| n.starts_with("Health.current#get"))
+            .count(),
+        1,
+        "{names:?}"
+    );
+    // `marks` is read by nobody outside `Enemy`.
+    assert!(!names.iter().any(|n| n.contains("marks")), "{names:?}");
+    // Changing it is still its own component's to do.
+    let Some(o) = probe(&format!(
+        "{FOES}component Tower {{
+    on use(by: Player) {{
+        for foe in world.all(Enemy) {{ foe.Health.current = 0 }}
+    }}
+}}
+"
+    )) else {
+        return;
+    };
+    assert_eq!(o.codes(), ["P0213"]);
+}

@@ -181,10 +181,11 @@ fn function(f: &FnSig, s: &mut Sides) {
         wait_at,
         default_of,
         timer,
+        getter,
     } = f;
     s.what(&(name, public, ret, fails, mints, qualified, member_index));
     s.what(&(waits, waits_itself, calls, of_handler, params.len()));
-    s.what(&(default_of, timer));
+    s.what(&(default_of, timer, getter));
     s.place(&(name_range, ret_range, wait_at));
     for p in params {
         param(p, s);

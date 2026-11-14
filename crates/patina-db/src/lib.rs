@@ -101,6 +101,38 @@ fn ledger_type(name: &str) -> Option<patina_sema::Ty> {
     })
 }
 
+/// The body of the function that reads a var for another entity's code
+/// ([`patina_sema::FnSig::getter`]): it gives the var back.
+fn getter(ci: usize, comp: &ComponentSig, fi: usize, got: patina_sema::Got) -> TypedBody {
+    use patina_sema::thir::{BodyKind, Expr, ExprKind, Stmt};
+    let f = &comp.fns[fi];
+    let range = patina_syntax::TextRange::empty(f.name_range.start);
+    TypedBody {
+        qualified: f.qualified.clone(),
+        component: comp.name.clone(),
+        component_index: ci as u16,
+        kind: BodyKind::Fn,
+        event: String::new(),
+        locals: Vec::new(),
+        params: Vec::new(),
+        ret: f.ret,
+        fails: None,
+        stmts: vec![Stmt::Return {
+            value: Some(Expr {
+                kind: match got {
+                    patina_sema::Got::Var(i) => ExprKind::Var(i),
+                    patina_sema::Got::Setting(i) => ExprKind::Setting(i),
+                },
+                ty: f.ret,
+                range,
+            }),
+            range,
+        }],
+        range,
+        header: range,
+    }
+}
+
 /// The body of a handler whose code waits: it starts the function its code became,
 /// handing on its values [M2].
 fn starter(
@@ -606,6 +638,15 @@ impl Db {
         // What each component leaves to its traits' defaults is its own function,
         // with the trait's code [X3].
         patina_sema::items::offered_defaults(&prelude, &mut components);
+        // What another entity's code reads of a component's vars is a function of
+        // that component [C3].
+        patina_sema::items::remote_reads(
+            &parsed[..own_files]
+                .iter()
+                .map(|(_, _, parse)| &parse.tree)
+                .collect::<Vec<_>>(),
+            &mut components,
+        );
         // What only the whole mod can say: each struct and component has what its
         // traits promise [X3], and no two declarations make one engine key.
         for (file, d) in patina_sema::items::check_mod(&prelude, &components, &amount_ranges) {
@@ -792,6 +833,15 @@ impl Db {
                 }
             }
             for (fi, f) in comp.fns.iter().enumerate() {
+                if let Some(got) = f.getter {
+                    bodies.push((
+                        ci,
+                        BodyRef::Fn(fi),
+                        getter(ci, comp, fi, got),
+                        comp.file.clone(),
+                    ));
+                    continue;
+                }
                 if let Some(d) = &f.default_of {
                     // The trait's own function, in the file that declares it.
                     let found = parsed.iter().find(|(p, ..)| *p == d.file).and_then(

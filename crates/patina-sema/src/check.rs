@@ -4852,6 +4852,28 @@ impl Cx<'_> {
         range: TextRange,
         how: How,
     ) -> Expr {
+        // A var of the component, read: a call of the function made to read it
+        // ([`crate::items::remote_reads`]) [C3].
+        if call.is_none() {
+            let comp = &self.cx.components[ci as usize];
+            if let Some((fi, f)) = comp
+                .func(&crate::items::getter_name(&n.text))
+                .filter(|(_, f)| f.getter.is_some())
+            {
+                return Expr {
+                    kind: ExprKind::RemoteCall {
+                        entity: receiver,
+                        component: ci,
+                        func: fi,
+                        qualified: f.qualified.clone(),
+                        args: Vec::new(),
+                        fails: None,
+                    },
+                    ty: f.ret,
+                    range,
+                };
+            }
+        }
         let x = self.component_call(ci, n, call, range, how);
         let ExprKind::Call {
             component,
