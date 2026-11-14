@@ -157,8 +157,9 @@ fn event(e: &EventDecl, s: &mut Sides) {
         name,
         name_range,
         public,
+        params,
     } = e;
-    s.what(&(name, public));
+    s.what(&(name, public, params));
     s.place(name_range);
 }
 

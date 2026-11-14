@@ -996,7 +996,13 @@ impl<'a> Glue<'a> {
                     event,
                     public,
                     subject,
+                    args,
                 } => {
+                    if !args.is_empty() {
+                        return Err(format!(
+                            "`{component}.{event}` carries values, which this backend does not send yet"
+                        ));
+                    }
                     used.emit = true;
                     let key = format!("{}.{event}", crate::decls::snake(&component));
                     let d = m.data(key.as_bytes().to_vec());

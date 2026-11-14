@@ -164,10 +164,16 @@ fn line(out: &mut String, i: &Inst, depth: usize) {
             event,
             public,
             subject,
+            args,
         } => {
+            let with = if args.is_empty() {
+                String::new()
+            } else {
+                format!(" with {}", ops(args))
+            };
             let _ = writeln!(
                 out,
-                "{pad}emit {component}.{event} public={public} on {subject:?}"
+                "{pad}emit {component}.{event} public={public} on {subject:?}{with}"
             );
         }
         Inst::RunBegin => {

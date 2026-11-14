@@ -886,12 +886,17 @@ impl Cx<'_> {
     fn emit_stmt(&mut self, e: ast::EmitStmt<'_>, range: TextRange) -> Option<Stmt> {
         let name = e.name()?;
         match self.component.event(&name.text) {
-            Some((i, ev)) => Some(Stmt::Emit {
-                event: i,
-                name: ev.name.clone(),
-                public: ev.public,
-                range,
-            }),
+            Some((i, ev)) => {
+                let (ev_name, public, params) = (ev.name.clone(), ev.public, ev.params.clone());
+                let args = self.args(&ev_name, &params, &e.args(), range);
+                Some(Stmt::Emit {
+                    event: i,
+                    name: ev_name,
+                    public,
+                    args,
+                    range,
+                })
+            }
             None => {
                 let known = self.component.events.iter().map(|e| e.name.as_str());
                 let mut d = Diagnostic::error(

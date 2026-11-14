@@ -244,6 +244,9 @@ pub struct EventDecl {
     pub name: String,
     pub name_range: TextRange,
     pub public: bool,
+    /// The values it carries, in order: `by: Entity` of `event died(by: Entity)`.
+    /// They travel as a trait call's arguments do.
+    pub params: Vec<(String, Ty)>,
 }
 
 /// `pub amount Coins`: a conserved amount type of the mod [O7].
@@ -661,6 +664,88 @@ pub fn remote_reads(files: &[&SyntaxNode], components: &mut [ComponentSig]) {
     }
 }
 
+/// What each handler of one of the mod's events is given [T7]: the event says what
+/// its values are, and the handler names as many of them as it wants, from the
+/// first. A type the handler wrote must be the event's. Only the whole mod knows
+/// the event (another component's, in another file), so the handlers' parameters
+/// get their types here, and so do the functions the waiting ones became.
+pub fn event_values(components: &mut [ComponentSig]) -> Vec<(String, Diagnostic)> {
+    let mut out = Vec::new();
+    // Each event: whose it is, its name, and the values it carries.
+    type Declared = (String, String, Vec<(String, Ty)>);
+    let declared: Vec<Declared> = components
+        .iter()
+        .flat_map(|c| {
+            c.events
+                .iter()
+                .map(|e| (c.name.clone(), e.name.clone(), e.params.clone()))
+        })
+        .collect();
+    for c in components.iter_mut() {
+        let file = c.file.clone();
+        for hi in 0..c.handlers.len() {
+            let h = &mut c.handlers[hi];
+            let Some((owner, event)) = h.script.clone() else {
+                continue;
+            };
+            let gives = declared
+                .iter()
+                .find(|(o, e, _)| *o == owner && *e == event)
+                .map(|(_, _, p)| p.clone());
+            let Some(gives) = gives else {
+                // No such event: said where the handler is, by the mod's check.
+                for p in &mut h.params {
+                    p.ty = Ty::Error;
+                }
+                continue;
+            };
+            let event_name = h.event.clone();
+            for (i, p) in h.params.iter_mut().enumerate() {
+                let Some((value, ty)) = gives.get(i) else {
+                    out.push((
+                        file.clone(),
+                        Diagnostic::error(
+                            "P0502",
+                            p.name_range,
+                            format!(
+                                "`{event_name}` gives {} value(s); there is nothing for `{}`",
+                                gives.len(),
+                                p.name
+                            ),
+                        ),
+                    ));
+                    p.ty = Ty::Error;
+                    continue;
+                };
+                if p.ty != Ty::None && p.ty != *ty && !p.ty.is_error() && !ty.is_error() {
+                    out.push((
+                        file.clone(),
+                        Diagnostic::error(
+                            "P0503",
+                            p.name_range,
+                            format!(
+                                "`{event_name}`'s {value} is {}, so it can't be {}",
+                                ty.a(),
+                                p.ty.a()
+                            ),
+                        ),
+                    ));
+                    p.ty = Ty::Error;
+                    continue;
+                }
+                p.ty = *ty;
+            }
+            let params = h.params.clone();
+            for f in c.fns.iter_mut().filter(|f| f.of_handler == Some(hi)) {
+                if f.timer.is_none() {
+                    f.params = params.clone();
+                }
+            }
+        }
+    }
+    out
+}
+
 /// Which settings point at a placed thing that carries one of the mod's components
 /// (`let lever: Button`): only the whole mod knows its components' names. In the
 /// mod's code a component's name wins over one of the engine's types [X1], so
@@ -936,10 +1021,43 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
                 Member::Event(e) => {
                     if let Some(nm) = e.name() {
                         lower_name_check(nm, &mut out.diagnostics);
+                        let mut params = Vec::new();
+                        for p in e.params() {
+                            let Some(pn) = p.name() else { continue };
+                            lower_name_check(pn, &mut out.diagnostics);
+                            let ty = match p.ty() {
+                                Some(t) => cx.type_ref(t, &mut out.diagnostics),
+                                None => {
+                                    out.diagnostics.push(
+                                        Diagnostic::error(
+                                            "P0411",
+                                            pn.range,
+                                            format!("`{}` needs a type", pn.text),
+                                        )
+                                        .help("an event says what each value it carries is: `by: Entity`"),
+                                    );
+                                    None
+                                }
+                            };
+                            let ty = ty.unwrap_or(Ty::Error);
+                            // What an event carries is sent as a call's values are.
+                            if !cx.prelude.crosses(ty) || ty == Ty::Unit {
+                                out.diagnostics.push(Diagnostic::error(
+                                    "P0511",
+                                    p.ty().map_or(pn.range, |t| t.range()),
+                                    format!(
+                                        "an event can't carry {} in this compiler yet",
+                                        a_type(cx.prelude, ty)
+                                    ),
+                                ));
+                            }
+                            params.push((pn.text.clone(), ty));
+                        }
                         sig.events.push(EventDecl {
                             name: nm.text.clone(),
                             name_range: nm.range,
                             public: e.is_pub(),
+                            params,
                         });
                     }
                 }
@@ -956,6 +1074,7 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
                         name: ev.clone(),
                         name_range: at,
                         public: tr.public || cx.prelude.is_foreign(&tr.name),
+                        params: Vec::new(),
                     });
                 }
             }
@@ -3249,12 +3368,25 @@ fn handler_sig(
         _ => None,
     };
     if let Some(script) = script {
-        if h.params().next().is_some() {
-            diags.push(Diagnostic::error(
-                "P0506",
-                range,
-                format!("`{event_name}` gives no values in this compiler yet"),
-            ));
+        // The names it gives the event's values, each with the type it wrote, if it
+        // wrote one: the event says what they are ([`event_values`]).
+        let mut params = Vec::new();
+        for p in h.params() {
+            let Some(pn) = p.name() else { continue };
+            lower_name_check(pn, diags);
+            param_clash(sig, members, pn, h.body().map(|b| b.syntax()), diags);
+            let written = p.ty().and_then(|t| cx.type_ref(t, diags));
+            params.push(HandlerParam {
+                name: pn.text.clone(),
+                name_range: pn.range,
+                ty: written.unwrap_or(Ty::None),
+                filter: None,
+                with: p
+                    .ty()
+                    .map(|t| t.with().iter().map(|w| w.text.clone()).collect())
+                    .unwrap_or_default(),
+                with_at: p.ty().map_or(pn.range.end, |t| t.range().end),
+            });
         }
         if let Some(p) = h.predicted() {
             diags.push(predicted_on_wrong_event(p.range, &event_name));
@@ -3264,7 +3396,7 @@ fn handler_sig(
             event_id: BindingId(0),
             script: Some(script),
             event_range: range,
-            params: Vec::new(),
+            params,
             qualified: format!("{component}.{event_name}"),
             member_index,
             predicted: None,

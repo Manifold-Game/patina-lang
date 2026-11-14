@@ -245,6 +245,8 @@ pub enum Inst {
         event: String,
         public: bool,
         subject: Operand,
+        /// The values the event carries, flat, in its order.
+        args: Vec<Operand>,
     },
     /// Open a nested run: what follows until its [`Inst::RunEnd`] is undone
     /// together (A2).
@@ -357,11 +359,13 @@ impl Inst {
                 event,
                 public,
                 subject,
+                args,
             } => Inst::Emit {
                 component: component.clone(),
                 event: event.clone(),
                 public: *public,
                 subject: subject.clone(),
+                args: args.clone(),
             },
             Inst::RunBegin => Inst::RunBegin,
             Inst::RunEnd { ok } => Inst::RunEnd { ok: ok.clone() },

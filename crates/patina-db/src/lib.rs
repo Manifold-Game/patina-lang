@@ -659,6 +659,10 @@ impl Db {
         // Which settings point at a placed thing carrying one of the mod's
         // components [M1].
         patina_sema::items::placed_things(&mut components);
+        // What each handler of one of the mod's events is given [T7].
+        for (file, d) in patina_sema::items::event_values(&mut components) {
+            diagnostics.push(d.in_file(&file));
+        }
         // A trait's function can't [X3].
         for (file, d) in patina_sema::items::trait_waits(&prelude, &components) {
             diagnostics.push(d.in_file(&file));

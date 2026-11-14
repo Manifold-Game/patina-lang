@@ -704,3 +704,82 @@ component Enemy {
     assert_eq!(said.len(), 1, "{said:#?}");
     assert_eq!(said[0].0, 34);
 }
+
+/// An event may carry values [T7]: declared with their types, sent in order, and
+/// named by whoever hears it, as many as it wants from the first.
+#[test]
+fn an_event_carries_values() {
+    let script = |enemy: &str| {
+        format!(
+            "component Health {{
+    let max = 10
+    sync var current = 10
+    pub event died(by: Entity, at: int)
+    pub fn hurt(amount: int, by: Entity) {{
+        current = max(current - amount, 0)
+        if current == 0 {{ emit died(by, at: amount) }}
+    }}
+}}
+component Enemy {{
+    needs health: Health
+    var killed_by: int = 0
+{enemy}
+}}
+"
+        )
+    };
+    // Heard with both values, with one, with none, and with the type written.
+    let Some(o) = probe(&script(
+        "    on health.died(by: Entity, at) {
+        killed_by = at
+        if by.pending { killed_by = 0 }
+    }",
+    )) else {
+        return;
+    };
+    let sema: Vec<_> = o
+        .errors()
+        .into_iter()
+        .filter(|e| e.file.ends_with(".pta"))
+        .collect();
+    assert!(sema.is_empty(), "{sema:#?}");
+    // What is wrong where it is declared, sent and heard.
+    let Some(o) = probe(&script(
+        "    event marked(note: text, n)
+    on health.died(by: int, at, more) {
+        killed_by = at
+    }
+    fn mark() {
+        emit marked()
+    }",
+    )) else {
+        return;
+    };
+    let said: Vec<(&str, u32, String)> = seen(&o);
+    assert_eq!(
+        said,
+        [
+            ("P0511", 13, "text".to_string()),
+            ("P0411", 13, "n".to_string()),
+            ("P0503", 14, "by".to_string()),
+            ("P0502", 14, "more".to_string()),
+            // Sent with neither of its values.
+            ("P0313", 18, String::new()),
+            ("P0313", 18, String::new()),
+        ],
+        "{:#?}",
+        o.errors()
+    );
+    assert_eq!(
+        o.errors()[2].message,
+        "`health.died`'s by is an Entity, so it can't be an int"
+    );
+    let Some(o) = probe(&script(
+        "    fn test() {
+        health.hurt(1)
+    }",
+    )) else {
+        return;
+    };
+    assert_eq!(o.only().line, 14);
+}

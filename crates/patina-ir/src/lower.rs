@@ -747,14 +747,22 @@ impl Lw<'_> {
     }
 
     fn stmt_emit(&mut self, s: &Stmt) {
-        let Stmt::Emit { name, public, .. } = s else {
+        let Stmt::Emit {
+            name, public, args, ..
+        } = s
+        else {
             unreachable!("`stmt_emit` lowers its own kind")
         };
+        let mut values = Vec::new();
+        for a in args {
+            values.extend(self.expr(a));
+        }
         self.emit(Inst::Emit {
             component: self.component.to_string(),
             event: name.clone(),
             public: *public,
             subject: Operand::Local(SELF_ID),
+            args: values,
         })
     }
 
@@ -4954,7 +4962,10 @@ fn renumber_flat(i: &mut Inst, data: &[DataId], sites: &[u32]) {
         | Inst::HostCall { args, .. }
         | Inst::Amount { args, .. }
         | Inst::Return(args) => args.iter_mut().for_each(fix),
-        Inst::Emit { subject, .. } => fix(subject),
+        Inst::Emit { subject, args, .. } => {
+            fix(subject);
+            args.iter_mut().for_each(fix);
+        }
         Inst::RunEnd { ok } => fix(ok),
         Inst::Fault { site, subject, .. } => {
             *site = sites[*site as usize];

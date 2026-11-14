@@ -744,6 +744,8 @@ pub enum Stmt {
         name: String,
         /// A `pub event`: other mods hear it too.
         public: bool,
+        /// The values it carries, in the event's order.
+        args: Vec<Expr>,
         range: TextRange,
     },
     Return {
@@ -1040,7 +1042,8 @@ pub fn stmt_children<'s>(
             st(body);
         }
         Stmt::Defer { body, .. } | Stmt::Server { body, .. } => st(body),
-        Stmt::Emit { .. } | Stmt::Fail { .. } => {}
+        Stmt::Emit { args, .. } => args.iter().for_each(ex),
+        Stmt::Fail { .. } => {}
     }
 }
 
@@ -1229,7 +1232,13 @@ fn map_stmts(v: &mut [Stmt], f: &dyn Fn(TextRange) -> TextRange) {
                 *range = f(*range);
             }
             Stmt::Expr(e) => map_expr(e, f),
-            Stmt::Emit { range, .. } | Stmt::Fail { range, .. } => *range = f(*range),
+            Stmt::Emit { range, args, .. } => {
+                *range = f(*range);
+                for a in args {
+                    map_expr(a, f);
+                }
+            }
+            Stmt::Fail { range, .. } => *range = f(*range),
             Stmt::While { cond, body, range } => {
                 map_expr(cond, f);
                 map_stmts(body, f);

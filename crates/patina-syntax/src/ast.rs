@@ -402,6 +402,13 @@ impl<'a> EventMember<'a> {
     pub fn name(self) -> Option<&'a SyntaxToken> {
         name_token(self.0)
     }
+    /// The values it carries: `by: Entity` of `event died(by: Entity)`.
+    pub fn params(self) -> impl Iterator<Item = Param<'a>> {
+        self.0
+            .node(K::ParamList)
+            .into_iter()
+            .flat_map(|l| l.nodes().filter_map(Param::cast))
+    }
     pub fn is_pub(self) -> bool {
         self.0.tokens().next().is_some_and(|t| t.text == "pub")
     }
@@ -446,6 +453,13 @@ impl<'a> FnMember<'a> {
 impl<'a> EmitStmt<'a> {
     pub fn name(self) -> Option<&'a SyntaxToken> {
         name_token(self.0)
+    }
+    /// The values it sends: `by` of `emit died(by)`.
+    pub fn args(self) -> Vec<Arg<'a>> {
+        self.0
+            .node(K::ArgList)
+            .map(|l| l.nodes().filter_map(Arg::cast).collect())
+            .unwrap_or_default()
     }
 }
 
