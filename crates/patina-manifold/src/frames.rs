@@ -74,12 +74,18 @@ fn servers_own(part: &Part) -> bool {
     !part.settings && part.audience == Audience::Server
 }
 
-/// `patina.frames.load.<c>(ctx, loads, writes)`: component `c`'s frame into the
-/// table. `loads` and `writes` are sets of the component's parts, a bit each by
-/// the part's place in it: the parts read from the entity, and those of them the
-/// run may change ([`Touch`]).
+/// `patina.frames.load.<c>(ctx)`: component `c`'s frame into the table, every
+/// part of it.
 pub fn load_name(c: usize) -> String {
     format!("patina.frames.load.{c}")
+}
+
+/// `patina.frames.load.<c>.<loads>.<writes>(ctx)`: the same for a run that
+/// touches only some of the component's parts ([`Touch`]): `loads` are the parts
+/// read from the entity and `writes` those of them the run may change, a bit each
+/// by the part's place in the component.
+pub fn load_some_name(c: usize, loads: u32, writes: u32) -> String {
+    format!("patina.frames.load.{c}.{loads}.{writes}")
 }
 
 /// A part's record says the entity lacks it (0) or carries it (1), and the bytes
@@ -257,7 +263,7 @@ impl Glue<'_> {
                 continue;
             }
             out.push(self.carries_fn(m, c, fr)?);
-            out.push(self.load_fn(m, &lay, c, fr)?);
+            out.push(self.load_fn(m, &lay, c, fr, None)?);
         }
         out.push(self.flush_fn(m, &lay, frames, FLUSH, false)?);
         out.push(self.reload_fn(m, &lay, frames)?);
@@ -329,19 +335,22 @@ impl Glue<'_> {
         Ok(b.finish())
     }
 
+    /// Component `c`'s load: every part of it, or with `touch` (the parts read,
+    /// the parts the run may change) only those.
     fn load_fn(
         &self,
         m: &mut Module,
         lay: &Layout,
         c: usize,
         fr: &Frame<'_>,
+        touch: Option<(u32, u32)>,
     ) -> Result<Function, String> {
-        let mut b = FnBuilder::new(
-            load_name(c),
-            vec![ValTy::I32, ValTy::I32, ValTy::I32],
-            vec![],
-        );
-        let (ctx, loads, writes) = (b.param(0), b.param(1), b.param(2));
+        let name = match touch {
+            Some((loads, writes)) => load_some_name(c, loads, writes),
+            None => load_name(c),
+        };
+        let mut b = FnBuilder::new(name, vec![ValTy::I32], vec![]);
+        let ctx = b.param(0);
         let frame = b.call_fn(NEW, vec![i32c(fr.layout.size.max(8) as i32)], &[ValTy::I32])[0];
         // Each frame starts at its declared values, then takes what the entity holds.
         for (i, var) in fr.component.vars.iter().enumerate() {
@@ -352,71 +361,75 @@ impl Glue<'_> {
         }
         let entity = b.load(MemTy::I64, l(ctx), lay.entity());
         let bundle = b.load(MemTy::I32, l(ctx), lay.bundle());
-        let mut failure = Ok(());
         for (k, part) in fr.parts.iter().enumerate() {
             if part.vars.is_empty() {
                 continue;
             }
-            let bit = i32c(1 << k);
-            let wanted = b.bin32(BinOp::And, l(loads), bit.clone());
-            let has = b.set(ValTy::I32, Expr::Op(i32c(0)));
-            let ptr = b.set(ValTy::I32, Expr::Op(i32c(0)));
-            let len = b.set(ValTy::I32, Expr::Op(i32c(0)));
-            b.if_(l(wanted), |b| {
-                let (h, p, n) = match self.read_part(b, m, l(bundle), l(entity), part) {
-                    Ok(x) => x,
-                    Err(e) => {
-                        failure = Err(e);
-                        return;
-                    }
-                };
-                b.assign(has, Expr::Op(l(h)));
-                b.assign(ptr, Expr::Op(l(p)));
-                b.assign(len, Expr::Op(l(n)));
-                b.if_(l(h), |b| {
-                    b.call_fn(
-                        &decode_name(self.mod_id, part),
-                        vec![l(p), l(n), l(frame)],
-                        &[],
-                    );
-                });
+            let read = touch.is_none_or(|(loads, _)| loads & (1 << k) != 0);
+            let written = touch.is_none_or(|(_, writes)| writes & (1 << k) != 0);
+            if !read {
+                // Not read at all: the run leaves it alone.
+                if let Some(g) = lay.slots[c][k] {
+                    b.store(MemTy::I32, l(ctx), lay.record(g), i32c(UNREAD));
+                }
+                continue;
+            }
+            let (has, ptr, len) = self.read_part(&mut b, m, l(bundle), l(entity), part)?;
+            b.if_(l(has), |b| {
+                b.call_fn(
+                    &decode_name(self.mod_id, part),
+                    vec![l(ptr), l(len), l(frame)],
+                    &[],
+                );
             });
             // Settings are only read.
             let Some(g) = lay.slots[c][k] else { continue };
             let at = lay.record(g);
-            let written = b.bin32(BinOp::And, l(writes), bit);
-            b.if_else(
-                l(written),
-                |b| {
-                    // A part the entity lacks starts from its declared values.
-                    let absent = b.un(UnOp::Eqz, ValTy::I32, l(has));
-                    b.if_(l(absent), |b| {
-                        let enc = b.call_fn(
-                            &encode_name(self.mod_id, part),
-                            vec![l(frame)],
-                            &[ValTy::I32, ValTy::I32],
-                        );
-                        b.assign(ptr, Expr::Op(l(enc[0])));
-                        b.assign(len, Expr::Op(l(enc[1])));
-                    });
-                    b.store(MemTy::I32, l(ctx), at, l(has));
-                    b.store(MemTy::I32, l(ctx), at + 4, l(ptr));
-                    b.store(MemTy::I32, l(ctx), at + 8, l(len));
-                },
-                |b| {
-                    // Not written back: read only, or not read at all.
-                    b.if_else(
-                        l(wanted),
-                        |b| b.store(MemTy::I32, l(ctx), at, i32c(READ_ONLY)),
-                        |b| b.store(MemTy::I32, l(ctx), at, i32c(UNREAD)),
-                    );
-                },
-            );
+            if !written {
+                b.store(MemTy::I32, l(ctx), at, i32c(READ_ONLY));
+                continue;
+            }
+            // A part the entity lacks starts from its declared values.
+            let absent = b.un(UnOp::Eqz, ValTy::I32, l(has));
+            b.if_(l(absent), |b| {
+                let enc = b.call_fn(
+                    &encode_name(self.mod_id, part),
+                    vec![l(frame)],
+                    &[ValTy::I32, ValTy::I32],
+                );
+                b.assign(ptr, Expr::Op(l(enc[0])));
+                b.assign(len, Expr::Op(l(enc[1])));
+            });
+            b.store(MemTy::I32, l(ctx), at, l(has));
+            b.store(MemTy::I32, l(ctx), at + 4, l(ptr));
+            b.store(MemTy::I32, l(ctx), at + 8, l(len));
         }
-        failure?;
         b.store(MemTy::I32, l(ctx), ctx_offset(c as u16), l(frame));
         b.ret(vec![]);
         Ok(b.finish())
+    }
+
+    /// The loads the entries asked for that are not a component's whole
+    /// ([`Self::open_frames_touching`]), each once.
+    pub fn loads_asked_for(
+        &self,
+        m: &mut Module,
+        frames: &[Frame<'_>],
+    ) -> Result<Vec<Function>, String> {
+        let lay = Layout::of(frames);
+        let asked: Vec<(usize, u32, u32)> = self.some_loads.borrow().iter().copied().collect();
+        asked
+            .into_iter()
+            .map(|(c, loads, writes)| self.load_fn(m, &lay, c, &frames[c], Some((loads, writes))))
+            .collect()
+    }
+
+    /// `then`, inside `if cond` when there is one.
+    fn when(b: &mut FnBuilder, cond: Option<Local>, then: impl FnOnce(&mut FnBuilder)) {
+        match cond {
+            Some(c) => b.if_(l(c), then),
+            None => then(b),
+        }
     }
 
     /// [`FLUSH`], or with `own` [`BLOCK_CLOSE`]: only the server's own parts.
@@ -466,10 +479,12 @@ impl Glue<'_> {
                     let has = b.load(MemTy::I32, l(ctx), at);
                     // A part the run only read, or did not read, is not its to
                     // write back.
-                    let kept = b.bin32(BinOp::GeU, l(has), i32c(UNREAD));
-                    let tracked = b.un(UnOp::Eqz, ValTy::I32, l(kept));
+                    let tracked = self.part_states.then(|| {
+                        let kept = b.bin32(BinOp::GeU, l(has), i32c(UNREAD));
+                        b.un(UnOp::Eqz, ValTy::I32, l(kept))
+                    });
                     let mut inner = Ok(());
-                    b.if_(l(tracked), |b| {
+                    Self::when(b, tracked, |b| {
                         let ptr = b.load(MemTy::I32, l(ctx), at + 4);
                         let len = b.load(MemTy::I32, l(ctx), at + 8);
                         let enc = b.call_fn(
@@ -581,10 +596,10 @@ impl Glue<'_> {
                     let Some(g) = wanted(k, part) else { continue };
                     let at = lay.record(g);
                     // A part the run never read has nothing to read again.
-                    let state = b.load(MemTy::I32, l(ctx), at);
-                    let read = b.bin32(BinOp::Ne, l(state), i32c(UNREAD));
+                    let state = self.part_states.then(|| b.load(MemTy::I32, l(ctx), at));
+                    let read = state.map(|s| b.bin32(BinOp::Ne, l(s), i32c(UNREAD)));
                     let mut inner = Ok(());
-                    b.if_(l(read), |b| {
+                    Self::when(b, read, |b| {
                         let (has, ptr, len) = match self.read_part(b, m, l(bundle), l(entity), part)
                         {
                             Ok(x) => x,
@@ -602,8 +617,8 @@ impl Glue<'_> {
                                 &[],
                             );
                             // What a part the run writes back now starts from.
-                            let written = b.bin32(BinOp::Ne, l(state), i32c(READ_ONLY));
-                            b.if_(l(written), |b| {
+                            let written = state.map(|s| b.bin32(BinOp::Ne, l(s), i32c(READ_ONLY)));
+                            Self::when(b, written, |b| {
                                 b.store(MemTy::I32, l(ctx), at, i32c(1));
                                 b.store(MemTy::I32, l(ctx), at + 4, l(ptr));
                                 b.store(MemTy::I32, l(ctx), at + 8, l(len));
@@ -647,17 +662,30 @@ impl Glue<'_> {
     ) -> Local {
         let ctx = b.call_fn(TABLE, vec![entity, bundle], &[ValTy::I32])[0];
         for &c in reach {
-            if !frames[c].parts.is_empty() {
-                b.call_fn(
-                    &load_name(c),
-                    vec![
-                        l(ctx),
-                        i32c(touch.loads[c] as i32),
-                        i32c(touch.writes[c] as i32),
-                    ],
-                    &[],
-                );
+            let parts = &frames[c].parts;
+            if parts.is_empty() {
+                continue;
             }
+            // The component's parts that hold anything, and those of them a run
+            // can change (settings are only read).
+            let (mut every, mut writable) = (0u32, 0u32);
+            for (k, p) in parts.iter().enumerate() {
+                if !p.vars.is_empty() {
+                    every |= 1 << k;
+                    if !p.settings {
+                        writable |= 1 << k;
+                    }
+                }
+            }
+            let (loads, writes) = (touch.loads[c] & every, touch.writes[c] & writable);
+            if (loads, writes) == (every, writable) {
+                b.call_fn(&load_name(c), vec![l(ctx)], &[]);
+            } else if loads != 0 {
+                self.some_loads.borrow_mut().insert((c, loads, writes));
+                b.call_fn(&load_some_name(c, loads, writes), vec![l(ctx)], &[]);
+            }
+            // A component the run touches nothing of has no frame: its slot in
+            // the table stays empty, and nothing of it is written back.
         }
         ctx
     }

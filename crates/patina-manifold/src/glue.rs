@@ -45,6 +45,14 @@ pub struct Glue<'a> {
     pub logs_refusals: bool,
     /// The global holding a predicted run's state block (0 outside one).
     pub pred_global: patina_ir::GlobalId,
+    /// Whether any run of the mod reads only some of a component's parts
+    /// (`frames::Touch`): a part's record may then say the run does not own it,
+    /// and the write-back and the re-read look. A mod with no such run has the
+    /// code it always had.
+    pub part_states: bool,
+    /// The loads of some of a component's parts that entries asked for: the
+    /// component, the parts read, the parts written back.
+    pub some_loads: std::cell::RefCell<std::collections::BTreeSet<(usize, u32, u32)>>,
 }
 
 /// What [`Glue::lower_host`] found the module uses.
@@ -166,6 +174,8 @@ impl<'a> Glue<'a> {
             amounts,
             logs_refusals: false,
             pred_global: bundle_global,
+            part_states: false,
+            some_loads: Default::default(),
         }
     }
 

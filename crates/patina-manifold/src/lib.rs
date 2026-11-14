@@ -515,6 +515,17 @@ impl Backend {
                     .any(|s| self.server_asset(s.ty))
             })
             .collect();
+        // Entered from outside its own run (a call onto another entity, another
+        // mod's call of an offered function), a component is loaded by what the
+        // function touches: only a mod with such an entry pays for the records
+        // that say so.
+        glue.part_states = !remote.is_empty()
+            || input.components.iter().any(|c| {
+                c.is_component()
+                    && c.offers
+                        .iter()
+                        .any(|(t, _)| offers::crosses(input.prelude, *t))
+            });
         for f in glue.frame_fns(&mut m, &frames, &late_settings)? {
             m.functions.push(f);
         }
@@ -1206,6 +1217,11 @@ impl Backend {
                 ),
                 function: id,
             });
+        }
+        // The loads of some of a component's parts that the entries above asked
+        // for.
+        for f in glue.loads_asked_for(&mut m, &frames)? {
+            m.functions.push(f);
         }
         let engine_calls = !ups.is_empty()
             || !preds.is_empty()
