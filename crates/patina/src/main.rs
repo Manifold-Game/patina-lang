@@ -32,7 +32,7 @@ use patina::driver::{EngineCheckout, Outcome, Session, Watcher};
 
 fn usage() -> ! {
     eprintln!(
-        "usage: patina build|check|watch <mod folder> [--engine <engine checkout>] [--with <mod folder>]... [--emit pir]"
+        "usage: patina build|check|watch <mod folder> [--engine <engine checkout>] [--with <mod folder>]... [--emit pir] [--ship]"
     );
     std::process::exit(2)
 }
@@ -64,6 +64,7 @@ fn run() -> Result<i32, String> {
     let mut dir = None;
     let mut engine = std::env::var_os("PATINA_MANIFOLD_ENGINE").map(PathBuf::from);
     let mut emit_pir = false;
+    let mut ship = false;
     let mut with: Vec<PathBuf> = Vec::new();
     let mut it = args.iter().skip(1);
     while let Some(a) = it.next() {
@@ -71,6 +72,9 @@ fn run() -> Result<i32, String> {
             "--engine" => engine = it.next().map(PathBuf::from),
             "--emit" => emit_pir = it.next().is_some_and(|x| x == "pir"),
             "--with" => with.extend(it.next().map(PathBuf::from)),
+            // The component as it is shipped: without its names. A build's alone:
+            // a watched mod keeps them, for the traps in its log.
+            "--ship" if cmd == "build" => ship = true,
             other if dir.is_none() => dir = Some(PathBuf::from(other)),
             _ => usage(),
         }
@@ -81,6 +85,7 @@ fn run() -> Result<i32, String> {
     let started = Instant::now();
     let host = Rc::new(EngineCheckout(engine.clone()));
     let mut session = Session::open(Rc::new(RealDisk), host, &dir, &with)?;
+    session.ship = ship;
     eprintln!(
         "patina: host bundle from {} (contract {}) read in {} ms",
         engine.display(),

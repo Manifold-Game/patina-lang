@@ -13,6 +13,7 @@ pub mod calling;
 pub mod codec;
 pub mod decls;
 pub mod frames;
+pub use patina_wasm::ship;
 pub mod glue;
 pub mod glue_ext;
 pub mod motion;

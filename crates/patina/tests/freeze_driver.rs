@@ -184,3 +184,65 @@ fn a_save_of_a_dependencys_script_is_a_change_to_the_build() {
     assert!(out.built, "{:#?}", out.diagnostics);
     assert_ne!(disk.get("mod/belt.component.wasm").unwrap(), component);
 }
+
+/// `patina build --ship`: the component without its names. A fifth smaller, still
+/// a component, and still carrying what gives a problem its line
+/// (`manifold.debug`) and what a later build compares itself with
+/// (`patina:reload-shape`).
+#[test]
+fn a_shipped_build_has_no_names() {
+    let Some(backend) = backend() else { return };
+    let sections = |bytes: &[u8]| -> Vec<String> {
+        wasmparser::Parser::new(0)
+            .parse_all(bytes)
+            .filter_map(|p| match p.expect("a valid component") {
+                wasmparser::Payload::CustomSection(c) => Some(c.name().to_string()),
+                _ => None,
+            })
+            .collect()
+    };
+    let disk = disk("[deps]\nbase = \"^0.1\"\n");
+    let mut s = session(&disk, &backend, &withs());
+    assert!(s.build(true, false).unwrap().built);
+    let named = disk.get("mod/belt.component.wasm").unwrap();
+    assert!(sections(&named).iter().any(|n| n == "name"));
+    assert!(sections(&named).iter().any(|n| n == "component-name"));
+
+    let disk = self::disk("[deps]\nbase = \"^0.1\"\n");
+    let mut s = session(&disk, &backend, &withs());
+    s.ship = true;
+    let out = s.build(true, false).unwrap();
+    assert!(out.built, "{:#?}", out.diagnostics);
+    let shipped = disk.get("mod/belt.component.wasm").unwrap();
+    assert_eq!(out.component.as_deref(), Some(&shipped[..]));
+    let kept = sections(&shipped);
+    assert!(
+        !kept.iter().any(|n| n == "name" || n == "component-name"),
+        "{kept:?}"
+    );
+    for section in ["manifold.debug", "patina:reload-shape"] {
+        assert!(kept.iter().any(|n| n == section), "{section}: {kept:?}");
+    }
+    wasmparser::Validator::new_with_features(wasmparser::WasmFeatures::all())
+        .validate_all(&shipped)
+        .expect("a shipped component is a valid component");
+    assert!(
+        shipped.len() * 10 < named.len() * 9,
+        "{} of {} bytes",
+        shipped.len(),
+        named.len()
+    );
+    // A build over a shipped component still knows what the game runs: a save
+    // that removes the component is said.
+    disk.put(
+        "mod/scripts/conveyor.pta",
+        "component Belt {\n    var n = 0\n}\n",
+    );
+    let out = s.build(true, false).unwrap();
+    assert!(
+        out.codes().contains(&"P0972"),
+        "{:?}: {:#?}",
+        out.codes(),
+        out.diagnostics
+    );
+}

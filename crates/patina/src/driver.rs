@@ -258,6 +258,9 @@ pub struct Session {
     held: BTreeSet<String>,
     /// What the last build read.
     record: Record,
+    /// Write the component as it is shipped, without its names
+    /// (`patina build --ship`).
+    pub ship: bool,
 }
 
 impl Session {
@@ -284,6 +287,7 @@ impl Session {
             db,
             held: BTreeSet::new(),
             record: Record::new(),
+            ship: false,
         };
         // A folder that is no mod is said at once, not at the first build.
         let disk = Rc::clone(&s.disk);
@@ -575,7 +579,18 @@ impl Session {
             &self.m.dir.join("contract.toml"),
             linked.contract_toml.as_bytes(),
         )?;
-        self.write(&self.component_path(), &linked.component)
+        self.write(&self.component_path(), &self.packaged(linked)?)
+    }
+
+    /// The component as this session writes it: as built, or without its names
+    /// when it is to be shipped.
+    fn packaged(&self, linked: &patina_manifold::Linked) -> Result<Vec<u8>, String> {
+        if self.ship {
+            patina_manifold::ship::without_names(&linked.component)
+                .map_err(|e| format!("the built component could not be read back: {e}"))
+        } else {
+            Ok(linked.component.clone())
+        }
     }
 
     fn build_reading(
@@ -702,12 +717,15 @@ impl Session {
         }
         let s = build.stats;
         out.built = true;
-        out.component = Some(linked.component.clone());
+        let component = self.packaged(linked)?;
+        let size = component.len();
+        out.component = Some(component);
         out.summary = format!(
-            "patina: built {} in {} ms ({} KiB; parsed {}, checked {} reused {}, lowered {} reused {}){}",
+            "patina: built {} in {} ms ({} KiB{}; parsed {}, checked {} reused {}, lowered {} reused {}){}",
             self.m.id,
             took.as_millis(),
-            linked.component.len().div_ceil(1024),
+            size.div_ceil(1024),
+            if self.ship { ", to ship" } else { "" },
             s.parsed,
             s.checked,
             s.checks_reused,

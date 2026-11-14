@@ -89,6 +89,7 @@ dependencies = [
  "patina-manifold",
  "patina-sema",
  "patina-syntax",
+ "wasmparser",
 ]
 
 [[package]]
