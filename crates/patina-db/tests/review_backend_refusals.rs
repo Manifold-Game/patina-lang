@@ -630,3 +630,75 @@ fn a_raise_past_the_ticks_rate_fails_at_the_raise_that_went_over() {
     assert_eq!(failed_at(&out), line_of(CRIER, "emit fired", 1));
     refused(out, run.host(), "rate-limited");
 }
+
+/// PT-2, the compiled code's half (second engine wave): a pause the engine refuses
+/// is the engine's to report. It cancels the task and names the refused wait, so
+/// the compiled code undoes the stretch it just resumed and goes on: the run does
+/// not fail, nothing more is said, and the other due tasks of the call get their
+/// turn. Here two tasks of one waiter are due and the engine refuses the first's
+/// pause.
+#[test]
+fn a_refused_pause_undoes_its_stretch_and_the_run_goes_on() {
+    let Some(backend) = backend() else { return };
+    let linked = linked(build(&backend, &[("waiter.pta", WAITER)]));
+    let (owner, stack) = started(&linked);
+
+    let mut h = Scripted::new();
+    counter(&mut h, "waiter");
+    h.on("manifold:world/world-time#tick", |_, _| {
+        Ok(vec![Val::I64(1000)])
+    });
+    // Two due tasks, 31 then 32, both at their start.
+    let mut due = Vec::new();
+    varint(2, &mut due);
+    for task in [31, 32] {
+        varint(task, &mut due);
+        due.extend_from_slice(&owner);
+        due.extend_from_slice(&stack);
+        due.push(0);
+    }
+    h.on("manifold:core/tasks#take-due", move |cx, args| {
+        let rp = args[args.len() - 1].i32() as u32;
+        let at = cx.alloc(&due);
+        cx.u32(rp, at);
+        cx.u32(rp + 4, due.len() as u32);
+        Ok(vec![])
+    });
+    h.on("manifold:entity/entity#resolve-id", |cx, args| {
+        let rp = args[1].i32() as u32;
+        cx.u8(rp, 0);
+        cx.u8(rp + 8, 1);
+        cx.u64(rp + 16, POST.0);
+        Ok(vec![])
+    });
+    // `task-error::refused(string)` is case 3: for task 31 only.
+    h.on("manifold:core/tasks#pause", |cx, args| {
+        if args[0].i64() == 31 {
+            let rp = args[3].i32() as u32;
+            cx.u8(rp, 1);
+            cx.u8(rp + 4, 3);
+            cx.list_at(rp + 4, 3, 4, b"the stack is over its limit");
+            Ok(vec![])
+        } else {
+            ok(cx, args)
+        }
+    });
+    let mut run = Run::new(&linked, h);
+    run_tasks(&mut run).expect("a refused pause does not fail the run");
+    assert_eq!(
+        run.host().journal,
+        ["begin", "rollback", "begin", "commit"],
+        "the refused task's stretch is undone, the other's is kept"
+    );
+    assert_eq!(
+        run.host().parts[&(POST.0, part("waiter--public"))],
+        Bytes::default().int(1).done(),
+        "one step: the second task's"
+    );
+    assert_eq!(run.host().asked("manifold:core/tasks#pause").len(), 2);
+    assert!(
+        run.host().failing.is_empty(),
+        "the engine reports the refusal, the compiled code says nothing: {:?}",
+        run.host().failing
+    );
+}

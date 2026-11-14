@@ -339,6 +339,7 @@ impl Glue<'_> {
         let finish_ret = self.types.result_of(&iface, "finish")?;
         let (begin, _) = self.import(m, &journal, "begin")?;
         let (commit, _) = self.import(m, &journal, "commit")?;
+        let (rollback, _) = self.import(m, &journal, "rollback")?;
         let (enter, _) = self.import(m, &diag, "enter")?;
         let (leave, _) = self.import(m, &diag, "leave")?;
         let (tick, _) = self.import(m, &time, "tick")?;
@@ -722,33 +723,34 @@ impl Glue<'_> {
                     });
                 },
             );
-            // A pause or an end the engine refuses fails this task's run, before
-            // its commit: the stretch just resumed is undone with it. (For a
-            // refused pause the engine has already cancelled the task; it comes
-            // back once more, cancelled, to clean up.)
+            // A pause the engine refuses is the engine's to report: it has
+            // cancelled the task and named the refused wait (the task comes back
+            // once more, cancelled, to clean up). The stretch just resumed is
+            // undone here and the loop goes on to the next due task: the run does
+            // not fail, so one refusal is one problem and the other tasks of this
+            // call keep their turn. An end the engine refuses is reported by
+            // nobody else, so it fails the run, before its commit.
+            let failed = b.load(MemTy::U8, l(rp), 0);
+            let failed = b.bin32(BinOp::Ne, l(failed), i32c(0));
+            let refused_pause = b.bin32(BinOp::And, l(paused), l(failed));
             let mut refusal = Ok(());
             b.if_else(
-                l(paused),
+                l(refused_pause),
                 |b| {
-                    refusal = self.refuse_unless_ok(
-                        b,
-                        m,
-                        &pause_ret,
-                        rp,
-                        "the call could not pause at its wait",
-                    );
+                    b.call(rollback.clone(), vec![], &[ValTy::I32]);
                 },
-                |_| {},
+                |b| {
+                    let ended = b.un(UnOp::Eqz, ValTy::I32, l(paused));
+                    b.if_(l(ended), |b| {
+                        refusal =
+                            self.refuse_unless_ok(b, m, &finish_ret, rp, "the call could not end");
+                    });
+                    b.call(commit.clone(), vec![], &[ValTy::I32]);
+                },
             );
-            let ended = b.un(UnOp::Eqz, ValTy::I32, l(paused));
-            let mut refusal2 = Ok(());
-            b.if_(l(ended), |b| {
-                refusal2 = self.refuse_unless_ok(b, m, &finish_ret, rp, "the call could not end");
-            });
-            if let Err(e) = inner.and(inner2).and(refusal).and(refusal2) {
+            if let Err(e) = inner.and(inner2).and(refusal) {
                 failure = Err(e);
             }
-            b.call(commit.clone(), vec![], &[ValTy::I32]);
             b.emit(Inst::Br(0));
         });
         failure?;
