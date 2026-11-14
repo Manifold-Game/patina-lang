@@ -227,12 +227,18 @@ impl Glue<'_> {
         let (read_c, read_sig) = self.import(m, &iface, READ)?;
         let opt = self.types.result_of(&iface, READ)?;
         let (po, _) = self.types.option_payload(&opt)?;
-        let r = Self::alloc(b, self.types.size(&opt).max(4), 8);
+        // Where the host writes its answer: one fixed place for every read of a
+        // part, since each answer is taken out before anything else is asked. (A
+        // place from the call's heap cost each read an allocation.)
+        let size = self.types.size(&opt).max(4) as usize;
+        let mut area = b"patina: a read part's answer goes here".to_vec();
+        area.resize(area.len().max(size), 0);
+        let r = Operand::Data(m.data(area));
         let args = vec![
             bundle,
             entity,
             i64c(type_id(&part.key(self.mod_id)) as i64),
-            l(r),
+            r.clone(),
         ];
         self.checked(&read_sig, &args, b)?;
         b.emit(Inst::Call {
@@ -240,9 +246,9 @@ impl Glue<'_> {
             args,
             results: vec![],
         });
-        let has = b.load(MemTy::U8, l(r), 0);
-        let ptr = b.load(MemTy::I32, l(r), po);
-        let len = b.load(MemTy::I32, l(r), po + 4);
+        let has = b.load(MemTy::U8, r.clone(), 0);
+        let ptr = b.load(MemTy::I32, r.clone(), po);
+        let len = b.load(MemTy::I32, r, po + 4);
         Ok((has, ptr, len))
     }
 
