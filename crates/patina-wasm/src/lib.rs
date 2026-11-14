@@ -149,17 +149,30 @@ pub fn assemble(module: &Module, producer: &str) -> Result<CoreModule, String> {
     let mut code = CodeSection::new();
     let mut lines: Vec<(u32, Vec<LineRow>)> = Vec::new();
     for (i, f) in module.functions.iter().enumerate() {
-        let extra: Vec<(u32, ValType)> = f.locals[f.params.len()..]
-            .iter()
-            .map(|t| (1, vt(*t)))
-            .collect();
+        // Locals of one type that follow each other are declared as one run.
+        let mut extra: Vec<(u32, ValType)> = Vec::new();
+        for t in &f.locals[f.params.len()..] {
+            let ty = vt(*t);
+            match extra.last_mut() {
+                Some((n, last)) if *last == ty => *n += 1,
+                _ => extra.push((1, ty)),
+            }
+        }
         let mut w = WFunction::new(extra);
         let mut cx = Emit {
             index: &index,
             data_addr: &data_addr,
             rows: Vec::new(),
+            once: used_once(f),
+            held: std::cell::RefCell::new(None),
         };
         cx.list(&mut w, &f.body)?;
+        if let Some((l, _)) = cx.held.borrow().as_ref() {
+            return Err(format!(
+                "`{}`: the value of %{l} was held for an instruction that did not take it (a compiler bug)",
+                f.name
+            ));
+        }
         // Falling off the end returns nothing; a function with results must return.
         if !f.results.is_empty() {
             w.instruction(&I::Unreachable);
@@ -219,6 +232,97 @@ struct Emit<'a> {
     index: &'a BTreeMap<Callee, u32>,
     data_addr: &'a [u32],
     rows: Vec<LineRow>,
+    /// The locals set once and read once ([`used_once`]).
+    once: Vec<bool>,
+    /// A value worked out for the next instruction and left on the stack for it:
+    /// the local it would have gone through, and what it is.
+    held: std::cell::RefCell<Option<(u32, Expr)>>,
+}
+
+/// For each local of `f`, whether it is set exactly once (by a `Set`) and read
+/// exactly once. Such a local, when it is read by the instruction right after the
+/// one that sets it, need not exist: the value stays on the stack.
+fn used_once(f: &patina_ir::Function) -> Vec<bool> {
+    let mut sets = vec![0u32; f.locals.len()];
+    let mut reads = vec![0u32; f.locals.len()];
+    // A parameter arrives set.
+    for s in sets.iter_mut().take(f.params.len()) {
+        *s = 1;
+    }
+    let mut todo: Vec<&[Inst]> = vec![&f.body];
+    while let Some(body) = todo.pop() {
+        for i in body {
+            match i {
+                Inst::Set(l, _) => sets[l.0 as usize] += 1,
+                Inst::Call { results, .. } => {
+                    for r in results {
+                        // Not a `Set`: its value comes off the stack another way.
+                        sets[r.0 as usize] += 2;
+                    }
+                }
+                Inst::Block(b) | Inst::Loop(b) => todo.push(b),
+                Inst::If {
+                    then, otherwise, ..
+                } => {
+                    todo.push(then);
+                    todo.push(otherwise);
+                }
+                _ => {}
+            }
+            operands(i, &mut |o| {
+                if let Operand::Local(l) = o {
+                    reads[l.0 as usize] += 1;
+                }
+            });
+        }
+    }
+    sets.iter()
+        .zip(&reads)
+        .enumerate()
+        .map(|(i, (s, r))| i >= f.params.len() && *s == 1 && *r == 1)
+        .collect()
+}
+
+/// Each operand an instruction reads itself (not those of instructions inside
+/// it), in the order they are emitted.
+fn operands<'i>(i: &'i Inst, each: &mut dyn FnMut(&'i Operand)) {
+    match i {
+        Inst::Set(_, e) => match e {
+            Expr::Op(a) | Expr::Un(_, _, a) | Expr::MemoryGrow(a) => each(a),
+            Expr::Bin(_, _, a, b) => {
+                each(a);
+                each(b);
+            }
+            Expr::Load { addr, .. } => each(addr),
+            Expr::MemorySize => {}
+        },
+        Inst::SetGlobal(_, o) | Inst::BrIf(o, _) => each(o),
+        Inst::Store { addr, value, .. } => {
+            each(addr);
+            each(value);
+        }
+        Inst::Copy { dst, src, len } => {
+            each(dst);
+            each(src);
+            each(len);
+        }
+        Inst::Zero { dst, len } => {
+            each(dst);
+            each(len);
+        }
+        Inst::Call { args, .. } => args.iter().for_each(each),
+        Inst::If { cond, .. } => each(cond),
+        Inst::Return(vals) => vals.iter().for_each(each),
+        Inst::Block(_) | Inst::Loop(_) | Inst::Br(_) | Inst::Trap | Inst::Pos(_) => {}
+        // Host instructions are rewritten before the module reaches this backend;
+        // counted as reading nothing, they stop no local being kept.
+        Inst::HostCall { .. }
+        | Inst::Fault { .. }
+        | Inst::Amount { .. }
+        | Inst::Emit { .. }
+        | Inst::RunBegin
+        | Inst::RunEnd { .. } => {}
+    }
 }
 
 fn memarg(ty: MemTy, offset: u32) -> MemArg {
@@ -235,6 +339,15 @@ fn memarg(ty: MemTy, offset: u32) -> MemArg {
 
 impl Emit<'_> {
     fn op(&self, w: &mut WFunction, o: &Operand) {
+        // The value the instruction before left for this one: worked out here,
+        // where it is wanted, and never put in its local.
+        if let Operand::Local(l) = o {
+            let held = self.held.borrow_mut().take_if(|(h, _)| *h == l.0);
+            if let Some((_, e)) = held {
+                self.expr(w, &e);
+                return;
+            }
+        }
         match o {
             Operand::Local(l) => w.instruction(&I::LocalGet(l.0)),
             Operand::I32(n) => w.instruction(&I::I32Const(*n)),
@@ -347,6 +460,25 @@ impl Emit<'_> {
                             At::Else(otherwise)
                         });
                         stack.push(At::Body(then.iter()));
+                    }
+                    // A value set here and read only by the next instruction is
+                    // left for it. Everything that instruction pushes before it
+                    // is a local, a global or a constant, which working the value
+                    // out cannot change, so the order they are evaluated in is as
+                    // good as before.
+                    Some(Inst::Set(l, e))
+                        if self.once[l.0 as usize]
+                            && rest.as_slice().first().is_some_and(|next| {
+                                let mut reads = 0;
+                                operands(next, &mut |o| {
+                                    if *o == Operand::Local(*l) {
+                                        reads += 1;
+                                    }
+                                });
+                                reads == 1
+                            }) =>
+                    {
+                        *self.held.borrow_mut() = Some((l.0, e.clone()));
                     }
                     Some(other) => self.flat(w, other)?,
                 },
