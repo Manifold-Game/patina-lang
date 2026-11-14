@@ -96,3 +96,67 @@ fn a_frame_keeps_the_lasting_id_alone() {
     assert_eq!(a.len(), 1, "{a:?}");
     assert!(a[0].len() <= 6, "{a:?}");
 }
+
+const GREETER: &str = "component Greeter {
+    var running: Task? = none
+
+    fn later(who: Player) {
+        wait 1s
+        who.tell(\"still here\")
+    }
+
+    on use(player: Player) {
+        running = start later(player)
+    }
+}
+";
+
+/// A player a paused call keeps is kept by who they are (the two halves of their
+/// id). Where they are connected and their body are a session's, so they are asked
+/// for again when the call goes on; a player who has left has no peer, and the body
+/// of nothing.
+#[test]
+fn a_kept_player_is_found_again() {
+    let c = compile(GREETER);
+    let told = |player: [Val; 5]| {
+        let mut w = World::new(&c);
+        let seen: Rc<RefCell<Vec<Vec<i64>>>> = Rc::default();
+        let log = Rc::clone(&seen);
+        w.m.host.hook = Some(Box::new(move |name, args, _| {
+            if name == "Player.tell" {
+                log.borrow_mut()
+                    .push(args[..5].iter().map(|v| v.i64()).collect());
+            }
+            None
+        }));
+        w.call("Greeter.use", &player).unwrap();
+        w.advance(5).unwrap();
+        // The frame: the id's two halves, and nothing of the session's.
+        let frame = w.tasks[0].stack[0].bytes.clone();
+        w.run(100).unwrap();
+        let seen = seen.borrow().clone();
+        (frame, seen)
+    };
+    let [peer, high, low, body, body_id] = patina_interp::world::PLAYER.map(|v| v.i64());
+    // The world's one player, handed over with another session's peer and body.
+    let stale = [
+        Val::I64(700),
+        Val::I64(high),
+        Val::I64(low),
+        Val::I64(701),
+        Val::I64(702),
+    ];
+    let (frame, seen) = told(stale);
+    assert_eq!(seen, [[peer, high, low, body, body_id]]);
+    assert!(frame.len() <= 3, "{frame:?}");
+    // Someone who is not there any more.
+    let left = [
+        Val::I64(700),
+        Val::I64(high),
+        Val::I64(low + 1),
+        Val::I64(701),
+        Val::I64(702),
+    ];
+    let (_, seen) = told(left);
+    assert_eq!(seen, [[0, high, low + 1, task_rt::GONE, 0]]);
+}

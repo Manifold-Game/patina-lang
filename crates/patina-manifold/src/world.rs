@@ -110,6 +110,79 @@ impl Glue<'_> {
         Ok(b.finish())
     }
 
+    /// [`patina_ir::lower::task_rt::PLAYER_AGAIN`]: the player a paused call kept,
+    /// by their id, as they are now: where they are connected, and their body. A
+    /// peer and a body's handle are a session's; a player who left and came back,
+    /// or whose world was saved and loaded, has others [T6].
+    pub fn player_again_fn(&self, m: &mut Module) -> Result<Function, String> {
+        use patina_ir::lower::task_rt;
+        let iface = self.entity_iface();
+        let (callee, sig) = self.import(m, &iface, "players")?;
+        let ret = self.types.result_of(&iface, "players")?;
+        let (po, ok, _) = self.types.result_payload(&ret)?;
+        let list = ok.ok_or("players returns no list")?;
+        let entry = self.types.list_element(&list)?;
+        let entry_size = self.types.size(&entry);
+        let (player_off, player_ref) = self.types.field(&entry, "player")?;
+        let (peer_off, _) = self.types.field(&player_ref, "peer")?;
+        let (id_off, player_id) = self.types.field(&player_ref, "id")?;
+        let (hi_off, _) = self.types.field(&player_id, "high")?;
+        let (lo_off, _) = self.types.field(&player_id, "low")?;
+        let (body_off, body) = self.types.field(&entry, "body")?;
+        let (body_po, entity_ref) = self.types.option_payload(&body)?;
+        let (entity_off, _) = self.types.field(&entity_ref, "entity")?;
+        let (eid_off, _) = self.types.field(&entity_ref, "id")?;
+        let mut b = FnBuilder::new(
+            task_rt::PLAYER_AGAIN,
+            vec![ValTy::I64, ValTy::I64],
+            vec![ValTy::I64, ValTy::I64, ValTy::I64],
+        );
+        let (high, low) = (b.param(0), b.param(1));
+        let left = vec![i64c(0), i64c(task_rt::GONE), i64c(0)];
+        let rp = Self::alloc(&mut b, self.types.size(&ret).max(4), 8);
+        let args = vec![l(rp)];
+        self.checked_read(&sig, &args, &b)?;
+        b.emit(Inst::Call {
+            callee,
+            args,
+            results: vec![],
+        });
+        let bad = b.load(MemTy::U8, l(rp), 0);
+        let gone = left.clone();
+        b.if_(l(bad), |b| b.ret(gone));
+        let ptr = b.load(MemTy::I32, l(rp), po);
+        let n = b.load(MemTy::I32, l(rp), po + 4);
+        let i = b.set(ValTy::I32, Expr::Op(i32c(0)));
+        b.loop_(|b| {
+            let done = b.bin32(BinOp::GeS, l(i), l(n));
+            b.emit(Inst::BrIf(l(done), 1));
+            let at = b.bin32(BinOp::Mul, l(i), i32c(entry_size as i32));
+            let e = b.bin32(BinOp::Add, l(ptr), l(at));
+            b.assign(i, Expr::Bin(BinOp::Add, ValTy::I32, l(i), i32c(1)));
+            let hi = b.load(MemTy::I64, l(e), player_off + id_off + hi_off);
+            let lo = b.load(MemTy::I64, l(e), player_off + id_off + lo_off);
+            let a = b.bin64(BinOp::Eq, l(hi), l(high));
+            let c = b.bin64(BinOp::Eq, l(lo), l(low));
+            let same = b.bin32(BinOp::And, l(a), l(c));
+            b.if_(l(same), |b| {
+                let peer = b.load(MemTy::I64, l(e), player_off + peer_off);
+                let has = b.load(MemTy::U8, l(e), body_off);
+                let ent = b.set(ValTy::I64, Expr::Op(i64c(0)));
+                let eid = b.set(ValTy::I64, Expr::Op(i64c(0)));
+                b.if_(l(has), |b| {
+                    let x = b.load(MemTy::I64, l(e), body_off + body_po + entity_off);
+                    let y = b.load(MemTy::I64, l(e), body_off + body_po + eid_off);
+                    b.assign(ent, Expr::Op(l(x)));
+                    b.assign(eid, Expr::Op(l(y)));
+                });
+                b.ret(vec![l(peer), l(ent), l(eid)]);
+            });
+            b.emit(Inst::Br(0));
+        });
+        b.ret(left);
+        Ok(b.finish())
+    }
+
     /// [`patina_ir::lower::task_rt::VAR_FOUND`] and
     /// [`patina_ir::lower::task_rt::VAR_KEPT`]: an entity a var holds, as the
     /// component's state is read from the engine and written back [T6].

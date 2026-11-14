@@ -803,6 +803,14 @@ impl Backend {
             let f = glue.spawn(&mut m, input.components)?;
             m.functions.push(f);
         }
+        // A paused call that kept a player finds them again when it goes on.
+        if m.functions
+            .iter()
+            .any(|f| calls(&f.body, patina_ir::lower::task_rt::PLAYER_AGAIN))
+        {
+            let f = glue.player_again_fn(&mut m)?;
+            m.functions.push(f);
+        }
         // A paused call that kept an entity finds it again when it goes on.
         if m.functions
             .iter()

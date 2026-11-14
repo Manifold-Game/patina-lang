@@ -220,6 +220,15 @@ impl Host for Stub {
                 };
                 vals(vec![Val::I64(handle)])
             }
+            // The one player here, as they were handed to the handler; anyone else
+            // has left.
+            task_rt::PLAYER_AGAIN => {
+                if [args[0], args[1]] == [PLAYER[1], PLAYER[2]] {
+                    vals(vec![PLAYER[0], PLAYER[3], PLAYER[4]])
+                } else {
+                    vals(vec![Val::I64(0), Val::I64(task_rt::GONE), Val::I64(0)])
+                }
+            }
             task_rt::KEEP_INNER => {
                 for i in (self.cursor..self.frames_in.len()).rev() {
                     let f = self.frames_in[i].clone();

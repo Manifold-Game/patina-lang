@@ -2689,6 +2689,10 @@ impl Lw<'_> {
             for piece in Self::shape(*ty) {
                 match piece {
                     Piece::Handle => j += 1,
+                    Piece::Player => {
+                        size += 20;
+                        j += 5;
+                    }
                     Piece::Str => {
                         size += 10;
                         strings.push(ls[j + 1]);
@@ -3076,6 +3080,10 @@ pub mod task_rt {
     /// `(lasting id i64) -> handle i64`: the entity a paused call kept, found again
     /// for this run. No id (0) is no entity (0); one that is gone is [`GONE`].
     pub const AGAIN: &str = "patina.task.again";
+    /// `(id high i64, id low i64) -> (peer i64, body handle i64, body id i64)`: the
+    /// player a paused call kept, as they are now: where they are connected, and
+    /// their body. One who has left has no peer (0) and the body [`GONE`].
+    pub const PLAYER_AGAIN: &str = "patina.task.player_again";
     /// `(stored handle i64, lasting id i64) -> handle i64`: the entity a var holds,
     /// as its component's state is read from the engine. Its handle in this run;
     /// 0 when it was spawned in this tick and is not in the world yet; [`GONE`]
@@ -3676,7 +3684,9 @@ impl Lw<'_> {
             Ty::Entity | Ty::Remote(_) => vec![Piece::Handle, Piece::Long],
             // A thing: its entity, and which of its components offers the trait.
             Ty::Thing(_) => vec![Piece::Handle, Piece::Long, Piece::Long],
-            Ty::Player => vec![Piece::Long; 5],
+            // A player is kept by who they are: where they are connected and
+            // their body are asked for again when the call goes on.
+            Ty::Player => vec![Piece::Player],
             Ty::Host(h) => match h.repr {
                 Repr::Asset => vec![Piece::Str],
                 Repr::Entity => vec![Piece::Handle, Piece::Long],
@@ -3704,6 +3714,12 @@ impl Lw<'_> {
             match piece {
                 // Not kept: the lasting id after it finds the entity again.
                 Piece::Handle => k += 1,
+                // Its id's two halves; the rest is found again.
+                Piece::Player => {
+                    self.varint_out(p, Operand::Local(ls[k + 1]), false);
+                    self.varint_out(p, Operand::Local(ls[k + 2]), false);
+                    k += 5;
+                }
                 Piece::Long => {
                     self.varint_out(p, Operand::Local(ls[k]), false);
                     k += 1;
@@ -3765,6 +3781,18 @@ impl Lw<'_> {
                 Piece::Handle => {
                     found = Some(ls[k]);
                     k += 1;
+                }
+                Piece::Player => {
+                    for half in [k + 1, k + 2] {
+                        let v = self.varint_in(p);
+                        self.emit(Inst::Set(ls[half], Expr::Op(v)));
+                    }
+                    self.emit(Inst::Call {
+                        callee: Callee::Func(task_rt::PLAYER_AGAIN.into()),
+                        args: vec![Operand::Local(ls[k + 1]), Operand::Local(ls[k + 2])],
+                        results: vec![ls[k], ls[k + 3], ls[k + 4]],
+                    });
+                    k += 5;
                 }
                 Piece::Long => {
                     let v = self.varint_in(p);
@@ -3830,6 +3858,10 @@ impl Lw<'_> {
             for piece in Self::shape(*ty) {
                 match piece {
                     Piece::Handle => j += 1,
+                    Piece::Player => {
+                        fixed += 20;
+                        j += 5;
+                    }
                     Piece::Long | Piece::Int => {
                         fixed += 10;
                         j += 1;
@@ -4919,6 +4951,10 @@ enum Piece {
     /// An entity's handle: not kept. The lasting id that follows it finds the
     /// entity again when the frame is read ([`task_rt::AGAIN`]).
     Handle,
+    /// A player (five values): the two halves of their id are kept, and where
+    /// they are connected, their body and its lasting id are found again when the
+    /// frame is read ([`task_rt::PLAYER_AGAIN`]).
+    Player,
     /// A zigzag varint of an `i64`.
     Long,
     /// A zigzag varint of an `i32`.

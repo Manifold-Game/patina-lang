@@ -258,6 +258,7 @@ pub fn type_text(names: &Names, ty: Ty) -> String {
         // An entity is kept by its lasting id alone (it was once its handle too:
         // a frame of that shape is not one of these).
         Ty::Entity => "Entity by id".to_string(),
+        Ty::Player => "Player by id".to_string(),
         Ty::Remote(c) => format!(
             "{} by id",
             named(&names.components, c, "component on an entity")
