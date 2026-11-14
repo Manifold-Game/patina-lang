@@ -210,6 +210,9 @@ fn field_kind(ty: Ty, prelude: &HostPrelude, registries: &BTreeMap<String, Strin
         Ty::Opt(t) if !t.has_niche() || matches!(*t, Ty::Enum(_)) => {
             Value::variant("Option", field_kind(*t, prelude, registries))
         }
+        // An entity a var holds: the engine's reference, which it sends to each
+        // player's machine as that machine knows the entity.
+        Ty::Entity => Value::unit("EntityRef"),
         Ty::Int | Ty::Task | Ty::Opt(_) => Value::unit("I64"),
         // A placed thing, by its durable id: 0 until it is picked.
         Ty::Host(h) if h.repr == Repr::Placed => Value::unit("I64"),

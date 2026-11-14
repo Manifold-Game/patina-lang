@@ -427,3 +427,114 @@ fn a_float_key_and_an_early_exit() {
         .collect();
     assert_eq!(read, [21, 22], "{read:?}");
 }
+
+/// An entity in a var [T6]. The part holds the engine's reference (a handle and a
+/// lasting id); the handle is of the run that wrote it, so each time the part is
+/// read the entity is found again by its id. One that is gone reads as `none`. One
+/// spawned in this tick, which is not in the world yet, reads back as it was put.
+#[test]
+fn an_entity_in_a_var_is_found_again() {
+    let Some(backend) = backend() else { return };
+    let tower = "component Tower {
+    var target: Entity? = none
+    sync var seen = 0
+    on use(by: Entity) {
+        target = by
+    }
+    on touch(by: Entity) {
+        if let t: Entity with Enemy = target {
+            seen += 1
+            t.Enemy.mark(1)
+        } else {
+            seen -= 1
+        }
+    }
+}
+";
+    let linked = linked(build(&backend, &[("w.pta", WORLD), ("t.pta", tower)]));
+    let decls = declared(&backend, &linked);
+    // The declared kind: an optional reference.
+    let schema = schema_of(&decls, "tower");
+    let kind = format!("{:?}", schema[0].1);
+    assert!(
+        kind.contains("Option") && kind.contains("EntityRef"),
+        "{schema:?}"
+    );
+    // What `resolve-id` answers for the lasting id 2100, and the tick it is.
+    let host = |found: Option<u64>, tick: i64, kept: Option<Vec<u8>>| {
+        let mut h = Scripted::new();
+        h.server = true;
+        fresh(&mut h, &decls, TOWER.0, false);
+        for enemy in [21, 99] {
+            fresh(&mut h, &decls, enemy, false);
+        }
+        if let Some(bytes) = kept {
+            h.parts.insert((TOWER.0, part("tower")), bytes);
+        }
+        h.on("manifold:entity/entity#resolve-id", move |cx, args| {
+            assert_eq!(args[0].i64(), 2100);
+            let rp = args[1].i32() as u32;
+            cx.u8(rp, 0);
+            cx.u8(rp + 8, u8::from(found.is_some()));
+            cx.u64(rp + 16, found.unwrap_or(0));
+            Ok(vec![])
+        });
+        h.on("manifold:world/world-time#tick", move |_, _| {
+            Ok(vec![patina_interp::Val::I64(tick)])
+        });
+        h
+    };
+    let plain = |bytes: &mut Vec<u8>, n: u64| varint(n, bytes);
+    let kept = |handle: u64| {
+        let mut b = vec![1u8];
+        plain(&mut b, handle);
+        plain(&mut b, 2100);
+        b
+    };
+    let tower_part = |run: &mut Run<'_>| {
+        run.host()
+            .written(TOWER.0, part("tower"))
+            .last()
+            .map(|w| w.bytes.clone())
+    };
+    let seen = |run: &mut Run<'_>| {
+        run.host()
+            .written(TOWER.0, part("tower--public"))
+            .last()
+            .map(|w| w.bytes.clone())
+    };
+    let marked = |run: &mut Run<'_>, enemy: u64| {
+        !run.host().written(enemy, part("enemy--public")).is_empty()
+    };
+
+    // Kept: the handle it had and its lasting id.
+    let mut run = Run::new(&linked, host(Some(21), 5, None));
+    run.dispatch("Tower", "use", TOWER, (21, 2100)).unwrap();
+    assert_eq!(tower_part(&mut run), Some(kept(21)));
+
+    // Read in a later session, where the same entity has handle 99: found, and
+    // what is asked of it goes to 99.
+    let mut run = Run::new(&linked, host(Some(99), 900, Some(kept(21))));
+    run.dispatch("Tower", "touch", TOWER, (5, 50)).unwrap();
+    assert_eq!(seen(&mut run), Some(Bytes::default().int(1).done()));
+    assert!(marked(&mut run, 99) && !marked(&mut run, 21));
+
+    // Gone: the var reads `none`.
+    let mut run = Run::new(&linked, host(None, 900, Some(kept(21))));
+    run.dispatch("Tower", "touch", TOWER, (5, 50)).unwrap();
+    assert_eq!(seen(&mut run), Some(Bytes::default().int(-1).done()));
+
+    // Spawned in this run (no handle yet): written with the mark of the tick,
+    // -2 - tick. Read in the same tick it is there, with no handle still; read in
+    // a later one, when the engine still does not know it, it is `none`.
+    let mut run = Run::new(&linked, host(None, 7, None));
+    run.dispatch("Tower", "use", TOWER, (0, 2100)).unwrap();
+    let pending = kept((-2i64 - 7) as u64);
+    assert_eq!(tower_part(&mut run), Some(pending.clone()));
+    let mut run = Run::new(&linked, host(None, 8, Some(pending.clone())));
+    run.dispatch("Tower", "touch", TOWER, (5, 50)).unwrap();
+    assert_eq!(seen(&mut run), Some(Bytes::default().int(-1).done()));
+    let mut run = Run::new(&linked, host(Some(99), 8, Some(pending)));
+    run.dispatch("Tower", "touch", TOWER, (5, 50)).unwrap();
+    assert_eq!(seen(&mut run), Some(Bytes::default().int(1).done()));
+}

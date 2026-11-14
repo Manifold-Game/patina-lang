@@ -2517,6 +2517,9 @@ fn var_type_ok(ty: Ty) -> bool {
         // synced as an optional record [A4, F1].
         Ty::Opt(t) => match *t {
             Ty::Task | Ty::Enum(_) => true,
+            // An entity that may not be there: kept by its lasting id, and found
+            // again each time the component's state is read [T6].
+            Ty::Entity => true,
             Ty::Host(h) => h.repr == crate::ty::Repr::Point,
             Ty::Struct(s) => s.fields.iter().all(|(_, f)| record_field_ok(*f)),
             _ => false,

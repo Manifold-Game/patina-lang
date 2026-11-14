@@ -206,6 +206,16 @@ fn encode_cells(ty: Ty, cells: &[Cell], k: &mut usize, out: &mut Vec<u8>) -> Res
             write_varint(u64::from(*n as u32), out);
             *k += 1;
         }
+        // An `EntityRef`: its handle and its lasting id, plain varints.
+        Ty::Entity => {
+            for _ in 0..2 {
+                let Some(Cell::I64(n)) = cells.get(*k) else {
+                    return Err(short());
+                };
+                write_varint(*n as u64, out);
+                *k += 1;
+            }
+        }
         t if t.is_floating() => {
             let Some(Cell::F64(bits)) = cells.get(*k) else {
                 return Err(short());

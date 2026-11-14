@@ -55,6 +55,8 @@ pub fn stored(ty: Ty) -> Stored {
             Stored::Cells(crate::lower::flat(ty).len() as u32)
         }
         Ty::Struct(_) | Ty::Payload(_) => Stored::Cells(crate::lower::flat(ty).len() as u32),
+        // An entity: its handle in this run, and its lasting id.
+        Ty::Entity => Stored::Cells(2),
         Ty::Opt(t) if t.has_niche() => stored(*t),
         Ty::Opt(t) if matches!(stored(*t), Stored::Cells(_)) => {
             Stored::Cells(crate::lower::flat(ty).len() as u32)

@@ -110,6 +110,67 @@ impl Glue<'_> {
         Ok(b.finish())
     }
 
+    /// [`patina_ir::lower::task_rt::VAR_FOUND`] and
+    /// [`patina_ir::lower::task_rt::VAR_KEPT`]: an entity a var holds, as the
+    /// component's state is read from the engine and written back [T6].
+    pub fn var_entity_fns(&self, m: &mut Module) -> Result<Vec<Function>, String> {
+        use patina_ir::lower::task_rt;
+        let entity = self.entity_iface();
+        let time = format!("manifold:world/world-time@{}", self.resolved.version);
+        let (resolve, resolve_sig) = self.import(m, &entity, "resolve-id")?;
+        let (tick, _) = self.import(m, &time, "tick")?;
+        let ret = self.types.result_of(&entity, "resolve-id")?;
+        let (po, ok, _) = self.types.result_payload(&ret)?;
+        let (opt_po, _) = self
+            .types
+            .option_payload(&ok.ok_or("resolve-id gives nothing")?)?;
+        // The mark of an entity spawned in tick `t`: never a handle (those are
+        // not negative), never 0 or the handle of nothing.
+        let mark = |b: &mut FnBuilder| {
+            let now = b.call(tick.clone(), vec![], &[ValTy::I64])[0];
+            b.bin64(BinOp::Sub, i64c(-2), l(now))
+        };
+
+        let mut b = FnBuilder::new(
+            task_rt::VAR_FOUND,
+            vec![ValTy::I64, ValTy::I64],
+            vec![ValTy::I64],
+        );
+        let (stored, id) = (b.param(0), b.param(1));
+        let unset = b.bin64(BinOp::Eq, l(id), i64c(0));
+        b.if_(l(unset), |b| b.ret(vec![i64c(task_rt::GONE)]));
+        let rr = Self::alloc(&mut b, self.types.size(&ret).max(16), 8);
+        let args = vec![l(id), l(rr)];
+        self.checked_read(&resolve_sig, &args, &b)?;
+        b.emit(Inst::Call {
+            callee: resolve,
+            args,
+            results: vec![],
+        });
+        // Nobody to ask (a player's machine): the handle it was sent.
+        let bad = b.load(MemTy::U8, l(rr), 0);
+        b.if_(l(bad), |b| b.ret(vec![l(stored)]));
+        let some = b.load(MemTy::U8, l(rr), po);
+        b.if_(l(some), |b| {
+            let handle = b.load(MemTy::I64, l(rr), po + opt_po);
+            b.ret(vec![l(handle)]);
+        });
+        // Not in the world: spawned this tick and still to come, or gone.
+        let this_tick = mark(&mut b);
+        let pending = b.bin64(BinOp::Eq, l(stored), l(this_tick));
+        b.if_(l(pending), |b| b.ret(vec![i64c(0)]));
+        b.ret(vec![i64c(task_rt::GONE)]);
+        let found = b.finish();
+
+        let mut b = FnBuilder::new(task_rt::VAR_KEPT, vec![ValTy::I64], vec![ValTy::I64]);
+        let handle = b.param(0);
+        let known = b.bin64(BinOp::Ne, l(handle), i64c(0));
+        b.if_(l(known), |b| b.ret(vec![l(handle)]));
+        let this_tick = mark(&mut b);
+        b.ret(vec![l(this_tick)]);
+        Ok(vec![found, b.finish()])
+    }
+
     /// [`PLACED_POSITION`]: where the placed thing a setting points at is. A
     /// setting nobody picked a thing for, or whose thing is gone, fails the run
     /// [M1].

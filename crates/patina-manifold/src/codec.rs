@@ -538,6 +538,39 @@ pub fn decode_cells(b: &mut FnBuilder, ty: Ty, p: Local, f: Local, offset: u32, 
             b.if_(l(tag), |b| decode_cells(b, *t, p, f, offset, &mut inner_k));
             *k = start + patina_ir::lower::flat(*t).len() as u32;
         }
+        // An entity that may not be there (the engine's `Option<EntityRef>`: a
+        // handle and a lasting id, plain varints). The handle written is of the
+        // run that wrote it: the entity is found again by its id, and one that is
+        // gone reads as `none` [T6].
+        Ty::Opt(t) if *t == Ty::Entity => {
+            let tag = b.load(MemTy::U8, l(p), 0);
+            advance(b, p, i32c(1));
+            for j in 0..3 {
+                let (mt, zero) = if j == 0 {
+                    (MemTy::I32, i32c(0))
+                } else {
+                    (MemTy::I64, i64c(0))
+                };
+                b.store(mt, l(f), at(*k + j), zero);
+            }
+            let start = *k;
+            b.if_(l(tag), |b| {
+                let stored = read_varint(b, p);
+                let id = read_varint(b, p);
+                let handle = b.call_fn(
+                    patina_ir::lower::task_rt::VAR_FOUND,
+                    vec![l(stored), l(id)],
+                    &[ValTy::I64],
+                )[0];
+                let there = b.bin64(BinOp::Ne, l(handle), i64c(patina_ir::lower::task_rt::GONE));
+                b.if_(l(there), |b| {
+                    b.store(MemTy::I32, l(f), at(start), i32c(1));
+                    b.store(MemTy::I64, l(f), at(start + 1), l(handle));
+                    b.store(MemTy::I64, l(f), at(start + 2), l(id));
+                });
+            });
+            *k = start + 3;
+        }
         Ty::Opt(t) => {
             let tag = b.load(MemTy::U8, l(p), 0);
             advance(b, p, i32c(1));
@@ -676,6 +709,22 @@ pub fn encode_cells(b: &mut FnBuilder, ty: Ty, p: Local, f: Local, offset: u32, 
                 });
                 *k = start + width;
             }
+        }
+        // An `EntityRef`: the handle (for an entity spawned in this run, the mark
+        // that says so) and the lasting id, plain varints.
+        Ty::Entity => {
+            let handle = b.load(MemTy::I64, l(f), at(*k));
+            let kept = b.call_fn(
+                patina_ir::lower::task_rt::VAR_KEPT,
+                vec![l(handle)],
+                &[ValTy::I64],
+            )[0];
+            let next = b.call_fn(VARINT_WRITE, vec![l(p), l(kept)], &[ValTy::I32])[0];
+            b.assign(p, patina_ir::Expr::Op(l(next)));
+            let id = b.load(MemTy::I64, l(f), at(*k + 1));
+            let next = b.call_fn(VARINT_WRITE, vec![l(p), l(id)], &[ValTy::I32])[0];
+            b.assign(p, patina_ir::Expr::Op(l(next)));
+            *k += 2;
         }
         Ty::Int => {
             let v = b.load(MemTy::I64, l(f), at(*k));

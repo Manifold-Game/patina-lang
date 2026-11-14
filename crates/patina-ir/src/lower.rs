@@ -3076,6 +3076,16 @@ pub mod task_rt {
     /// `(lasting id i64) -> handle i64`: the entity a paused call kept, found again
     /// for this run. No id (0) is no entity (0); one that is gone is [`GONE`].
     pub const AGAIN: &str = "patina.task.again";
+    /// `(stored handle i64, lasting id i64) -> handle i64`: the entity a var holds,
+    /// as its component's state is read from the engine. Its handle in this run;
+    /// 0 when it was spawned in this tick and is not in the world yet; [`GONE`]
+    /// when it is gone, which the var then reads as `none`. On a player's machine,
+    /// which cannot look an entity up, the handle it was sent.
+    pub const VAR_FOUND: &str = "patina.var.entity.found";
+    /// `(handle i64) -> stored i64`: what is written for an entity a var holds. Its
+    /// handle; for one spawned in this run (no handle yet), a mark of the tick,
+    /// which [`VAR_FOUND`] knows it by until the tick is over.
+    pub const VAR_KEPT: &str = "patina.var.entity.kept";
     /// The handle of an entity that was kept and is gone: never one of the
     /// engine's, so whatever is asked of it is refused as gone. (0 is an entity
     /// spawned in this run, which exists from the next tick.)

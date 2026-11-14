@@ -523,6 +523,14 @@ impl Backend {
                 }
             }
         }
+        // A var that holds an entity: found again as its part is read.
+        if m.functions
+            .iter()
+            .any(|f| calls(&f.body, patina_ir::lower::task_rt::VAR_FOUND))
+        {
+            let fns = glue.var_entity_fns(&mut m)?;
+            m.functions.extend(fns);
+        }
         // Glue asks this before a call only the server answers.
         m.functions.push(glue.server_side_fn());
         // Every run's frames go through one table (`frames`).
