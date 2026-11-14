@@ -7,7 +7,7 @@
 //! was told.
 //!
 //! - `an_optional_enum_var_starts_as_none` (BK3)
-//! - `a_component_listed_by_its_base_part_gains_its_other_parts` (BK7, D1, `P0605`)
+//! - `a_component_named_once_in_an_archetype_is_all_of_it` (BK7, D1; the engine's 3b)
 //! - `a_call_chain_that_comes_back_loses_nothing` (BK9 = IR-F3)
 //! - `a_refused_pause_ends_its_task` (BK8, the engine's E3)
 //! - `a_call_that_waits_nested_too_deep_fails_at_the_call`
@@ -217,7 +217,7 @@ fn an_optional_enum_var_starts_as_none() {
     w.server.shutdown().unwrap();
 }
 
-/// A usable post that lists `Tally`'s base part and not its public one.
+/// A usable post that names `Tally` by its key and lists none of its other parts.
 const BARE_TALLY: &str = r#"Archetype(id: "patina-e2e-probe:bare_tally", persistence: Saved,
     components: {
         "manifold-sim:position": (),
@@ -227,66 +227,58 @@ const BARE_TALLY: &str = r#"Archetype(id: "patina-e2e-probe:bare_tally", persist
     })
 "#;
 
-/// BK7 and decision D1: an entity that carries a component but lacks one of its
-/// parts reads that part's vars at their starting values, and the part is added when
-/// code first changes one. And the build's own half (`P0605`): an archetype the
-/// compiler can see that lists a component without all its parts is an error.
+/// BK7 and decision D1, as the engine's stage 3b built it: a component is one
+/// thing, so an archetype that names it by its key carries every part of it. The
+/// build accepts such an archetype in the mod's own data (it was `P0605`), and the
+/// engine spawns the entity with the public part at its starting value (it spawned
+/// the base part alone, and the part was added when code first changed a var).
+/// Until 3b this test was `a_component_listed_by_its_base_part_gains_its_other_parts`.
 #[test]
-fn a_component_listed_by_its_base_part_gains_its_other_parts() {
+fn a_component_named_once_in_an_archetype_is_all_of_it() {
     const BASE: &str = "patina-probes:tally";
     const PUBLIC: &str = "patina-probes:tally--public";
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path().join(MOD_ID);
     copy_sources(MOD_ID, &dir);
 
-    // In the mod's own data the build refuses it, and writes nothing.
+    // In the mod's own data the build accepts it.
     let own = "data/archetypes/bare_tally.ron";
     support::write(
         &dir,
         own,
-        &BARE_TALLY.replace("patina-e2e-probe:bare_tally", "patina-probes:bare_tally"),
+        &BARE_TALLY.replace("patina-e2e-probe:bare_tally", "patina-probes:own_tally"),
     );
     let mut session = Session::open(&dir, &[repo().join("tests/mods/base-standins")]);
-    let errors = session
+    session
         .build()
-        .expect_err("an archetype with half a component");
-    assert_eq!(errors.len(), 1, "{errors:#?}");
-    assert!(
-        errors[0].starts_with(&format!("{own}:1:1 P0605 ")) && errors[0].contains("tally--public"),
-        "{errors:#?}"
-    );
-    assert!(!session.component().exists(), "nothing was written");
+        .unwrap_or_else(|e| panic!("an archetype that names a component once builds: {e:#?}"));
+    assert!(session.component().exists());
 
-    // In a data pack the compiler never reads, the engine takes it: so the rule at
-    // run time can be seen.
-    std::fs::remove_file(dir.join(own)).unwrap();
-    session.build().expect("the probes compile");
+    // The engine gives both archetypes the whole component: the mod's own, and one
+    // of a data pack the compiler never reads.
     let mut w = serve(&dir, tmp, &[("data/archetypes/bare_tally.ron", BARE_TALLY)]);
-    let post = w.post("patina-e2e-probe:bare_tally");
-    assert_eq!(w.held(post, BASE), [0]);
-    assert_eq!(
-        support::part_or_none(&mut w.server, post, PUBLIC),
-        None,
-        "the post was spawned without the public part"
-    );
+    for archetype in ["patina-probes:own_tally", "patina-e2e-probe:bare_tally"] {
+        let post = w.post(archetype);
+        assert_eq!(w.held(post, BASE), [0], "{archetype}");
+        assert_eq!(
+            support::part_or_none(&mut w.server, post, PUBLIC),
+            Some(vec![0]),
+            "{archetype}: the post is spawned with the public part, at its starting value"
+        );
 
-    // The handler reads the missing part's `shown` at its starting value and
-    // changes it: the part is added.
-    w.use_post(post);
-    assert_eq!(w.held(post, BASE), [1]);
-    assert_eq!(
-        w.held(post, PUBLIC),
-        [5],
-        "added, at the starting value plus 5"
-    );
-    w.use_post(post);
-    assert_eq!(w.held(post, BASE), [2]);
-    assert_eq!(w.held(post, PUBLIC), [10], "and there on the next use");
+        // The handler reads `shown` and changes it, in the part the post has.
+        w.use_post(post);
+        assert_eq!(w.held(post, BASE), [1], "{archetype}");
+        assert_eq!(w.held(post, PUBLIC), [5], "{archetype}: the starting value plus 5");
+        w.use_post(post);
+        assert_eq!(w.held(post, BASE), [2], "{archetype}");
+        assert_eq!(w.held(post, PUBLIC), [10], "{archetype}: and 5 more on the next use");
+    }
     w.step(6);
     assert_eq!(
         support::sent_ints(&mut w.server, &w.ada, PUBLIC),
-        [10],
-        "the client is sent the added part"
+        [10, 10],
+        "the client is sent each post's part"
     );
     w.no_problems();
     w.server.shutdown().unwrap();

@@ -354,9 +354,6 @@ impl Session {
     fn read_assets(&mut self, reads: &Reads<'_>) -> Vec<String> {
         let mut notes = Vec::new();
         let mut assets = patina_sema::Assets::default();
-        // Which file each archetype comes from: its own file if it has one in the
-        // catalog, else the first patch of it.
-        let mut archetypes: BTreeMap<String, (bool, String)> = BTreeMap::new();
         // What the mod's own data or a dependency's declares, and what only a
         // mod it does not depend on does (with that mod's id).
         let mut known: BTreeSet<(String, String)> = BTreeSet::new();
@@ -390,25 +387,6 @@ impl Session {
                 let in_mod = rel(dir, &p);
                 let mut file = patina_sema::Assets::default();
                 patina_manifold::assets::add_data_file(&mut file, &in_mod, &text);
-                // The mod's own files as its scripts are named; another mod's by
-                // the folder it was given as.
-                let named = if k == 0 { in_mod.clone() } else { shown(&p) };
-                let patch = in_mod.ends_with(".update.ron");
-                for (key, kind) in file.iter() {
-                    let Some((owner, _)) = key.split_once('#') else {
-                        continue;
-                    };
-                    if kind != "archetype_component" {
-                        continue;
-                    }
-                    match archetypes.get(owner) {
-                        Some((false, _)) => {}
-                        Some((true, _)) if patch => {}
-                        _ => {
-                            archetypes.insert(owner.to_string(), (patch, named.clone()));
-                        }
-                    }
-                }
                 for (key, kind) in file.iter() {
                     let entry = (key.to_string(), kind.to_string());
                     match &stranger {
@@ -437,12 +415,6 @@ impl Session {
         }
         patina_manifold::assets::finish(&mut assets);
         self.db.set_assets(assets);
-        self.db.set_archetype_files(
-            archetypes
-                .into_iter()
-                .map(|(key, (_, file))| (key, file))
-                .collect(),
-        );
         notes
     }
 

@@ -700,7 +700,6 @@ component EndLog {
 /// "The entity's motion ended" (the prelude's words for the event): a second
 /// component on the body, which did not start the motion, hears its end too.
 #[test]
-#[ignore = "question PT-3: `predicted on entity.motion.ended` runs only in the component whose code started the motion; another component's handler on the same body never runs, on either machine, and nothing says so"]
 fn another_component_hears_the_motions_end() {
     const LOG: &str = "patina-grapple:end_log--public";
     let Rig {

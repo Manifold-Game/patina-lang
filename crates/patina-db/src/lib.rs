@@ -264,8 +264,6 @@ pub struct Db {
     assets: Assets,
     /// The platform nodes the mod's own operations use (`[permissions] uses`).
     uses: Vec<String>,
-    /// The data file each archetype of the catalog comes from, by its key.
-    archetype_files: BTreeMap<String, String>,
     /// Scripts by path relative to the mod root (`scripts/counter.pta`).
     files: BTreeMap<String, String>,
     /// Screen and HUD files by path (`assets/ui/hud/counter.ui.ron`).
@@ -292,7 +290,6 @@ impl Db {
             prelude,
             assets: Assets::default(),
             uses: Vec::new(),
-            archetype_files: BTreeMap::new(),
             backend,
             files: BTreeMap::new(),
             screens: BTreeMap::new(),
@@ -349,13 +346,6 @@ impl Db {
     /// uses`), declared with the mod.
     pub fn set_uses(&mut self, uses: Vec<String>) {
         self.uses = uses;
-    }
-
-    /// The data file each archetype of the catalog comes from, by the archetype's
-    /// key, as a diagnostic should name it: where an archetype that carries a
-    /// component without all its parts is reported.
-    pub fn set_archetype_files(&mut self, files: BTreeMap<String, String>) {
-        self.archetype_files = files;
     }
 
     pub fn set_screen(&mut self, path: &str, text: String) {
@@ -791,27 +781,6 @@ impl Db {
         // Screens bind only real, synced state.
         for (path, text) in &self.screens {
             diagnostics.extend(screens::check(path, text, mod_id, &components));
-        }
-
-        // A component is one thing to its author and several parts in data: an
-        // archetype that lists a component without all its parts is an error where
-        // it is written (decided D1) [BK7].
-        for missing in
-            patina_manifold::assets::archetypes_missing_parts(&self.assets, mod_id, &components)
-        {
-            let file = self
-                .archetype_files
-                .get(&missing.archetype)
-                .cloned()
-                .unwrap_or_default();
-            diagnostics.push(
-                Diagnostic::error(
-                    "P0605",
-                    patina_syntax::TextRange::default(),
-                    missing.to_string(),
-                )
-                .in_file(&file),
-            );
         }
 
         // Client code checks, but is not built yet [P6].

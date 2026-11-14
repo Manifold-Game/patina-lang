@@ -1,7 +1,9 @@
-//! What the driver says of inputs it cannot use (review findings BK5's driver half,
-//! BK7's archetype check and R12's `mod.toml` comment): a script that is not UTF-8,
-//! a data file that is not, an archetype that carries a component without all its
-//! parts, and a comment after the mod's id.
+//! What the driver says of inputs it cannot use (review findings BK5's driver half
+//! and R12's `mod.toml` comment): a script that is not UTF-8, a data file that is
+//! not, and a comment after the mod's id; an asset of a mod that is no dependency
+//! (`P0606`). And what it no longer says: an archetype that names a component
+//! without listing its parts is whole since the engine's stage 3b (BK7's archetype
+//! check, `P0605`, is gone).
 
 mod review_driver_support;
 
@@ -61,49 +63,33 @@ fn bk5_a_data_file_that_is_not_utf8_is_said_not_skipped_in_silence() {
     );
 }
 
+/// Stage 3b of the engine's second wave: in archetype data a script component is
+/// named once, by its key, and means every part of it; a part named beside it
+/// merges into it. So an archetype that names a component and lists none of its
+/// other parts, or only some, is whole, and the build says nothing of it. (It was
+/// `P0605`, "carries `Counter` without its part", while the engine attached only
+/// the parts listed.)
 #[test]
-fn an_archetype_without_all_of_a_components_parts_is_an_error_at_its_file() {
+fn an_archetype_that_names_a_component_without_listing_its_parts_builds() {
     let Some(backend) = backend() else { return };
+    // In the mod's own data: the component alone.
     let (disk, mut s) = open(&backend, "patina-counter", &[]);
-    assert!(
-        s.build(true, false).unwrap().built,
-        "as committed, every part is listed"
-    );
+    assert!(s.build(true, false).unwrap().built);
     disk.put(
         "mod/data/archetypes/half.ron",
         "Archetype(id: \"patina-counter:half\", components: {\"patina-counter:counter\": ()})\n",
     );
-    let before = snapshot(&disk);
-    let out = s.build(true, false).unwrap();
-    assert!(!out.built);
-    assert_eq!(out.codes(), ["P0605"]);
-    let d = &out.raw[0];
-    assert_eq!(d.file, "data/archetypes/half.ron");
-    assert_eq!(
-        d.message,
-        "archetype `patina-counter:half` carries `Counter` without its part `patina-counter:counter--public`: list every part of a component (`patina-counter:counter`, `patina-counter:counter--public`)"
-    );
-    assert!(snapshot(&disk) == before, "nothing written");
-    // The part listed, or the component made whole by a patch, builds.
-    disk.put(
-        "mod/data/archetypes/half.update.ron",
-        "(target: \"patina-counter:half\", add: {\"patina-counter:counter--public\": ()})\n",
-    );
     let out = s.build(true, false).unwrap();
     assert!(out.built, "{:#?}", out.diagnostics);
-}
+    assert!(out.raw.is_empty(), "nothing is said: {:#?}", out.diagnostics);
 
-#[test]
-fn an_archetype_of_a_with_mod_is_named_by_its_folder() {
-    let Some(backend) = backend() else { return };
+    // In a `--with` mod's patch: one part of several dropped.
     let (disk, mut s) = open(
         &backend,
         "patina-coin",
         &["test-patina", "test-patina-crew"],
     );
-    let out = s.build(false, false).unwrap();
-    assert!(out.built, "{:#?}", out.diagnostics);
-    // The crew's patch loses the purse's owner part.
+    assert!(s.build(false, false).unwrap().built);
     let patch = disk
         .paths()
         .into_iter()
@@ -116,9 +102,8 @@ fn an_archetype_of_a_with_mod_is_named_by_its_folder() {
         "",
     );
     let out = s.build(false, false).unwrap();
-    assert!(!out.built);
-    assert_eq!(out.codes(), ["P0605"]);
-    assert_eq!(out.raw[0].file, patch);
+    assert!(out.built, "{:#?}", out.diagnostics);
+    assert!(out.raw.is_empty(), "nothing is said: {:#?}", out.diagnostics);
 }
 
 #[test]
