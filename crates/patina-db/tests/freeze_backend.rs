@@ -893,6 +893,29 @@ fn the_nova_freezes_what_any_mod_offers_nearest_first() {
     );
 }
 
+/// A thing is one offering component of one entity: an entity that carries two
+/// components that offer the trait is two things, each asked on its own.
+#[test]
+fn an_entity_with_two_offering_components_is_two_things() {
+    let Some(backend) = backend() else { return };
+    let linked = nova(&backend);
+    let (belt, lamp) = (type_id("beltworks:conveyor"), type_id("lights:lamp"));
+    let called: std::rc::Rc<std::cell::RefCell<Vec<Called>>> = Default::default();
+    let both = vec![(31, 3100, [2.0, 64.0, 0.0])];
+    let h = nova_host(
+        vec![(belt, both.clone()), (lamp, both)],
+        std::rc::Rc::clone(&called),
+    );
+    let mut run = Run::new(&linked, h);
+    run.dispatch("FrostNova", &format!("on.{NOVA_EVENT}"), CASTER, (0, 0))
+        .unwrap();
+    let mut asked: Vec<(u64, u64)> = called.borrow().iter().map(|c| (c.0, c.1)).collect();
+    asked.sort_unstable();
+    let mut wanted = vec![(31, belt), (31, lamp)];
+    wanted.sort_unstable();
+    assert_eq!(asked, wanted, "the one entity, once for each component");
+}
+
 /// With nothing that offers, the nova finds nothing and nothing fails; what the
 /// host refuses of a call fails the run at the call, with its reason.
 #[test]
