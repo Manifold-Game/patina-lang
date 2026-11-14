@@ -319,3 +319,111 @@ fn a_range_runs() {
         );
     }
 }
+
+/// A key that is a float picks as one that is an int does, and `any` stops asking
+/// at the first item that answers yes: the items after it are never read.
+#[test]
+fn a_float_key_and_an_early_exit() {
+    let Some(backend) = backend() else { return };
+    let world = "component Enemy {
+    sync var speed = 1.5
+    sync var marks = 0
+    pub fn mark(n: int) {
+        marks += n
+    }
+}
+";
+    let tower = "component Tower {
+    sync var fastest = 0.0
+    sync var slowest = 0.0
+    sync var quick = false
+    on use(by: Entity) {
+        let foes = entity.nearby(Enemy, within: 12m)
+        if let f = foes.max_by(foe => foe.Enemy.speed) {
+            fastest = f.Enemy.speed
+            f.Enemy.mark(1)
+        }
+        if let f = foes.min_by(foe => foe.Enemy.speed) {
+            slowest = f.Enemy.speed
+            f.Enemy.mark(10)
+        }
+    }
+    on touch(by: Entity) {
+        quick = entity.nearby(Enemy, within: 12m).any(foe => foe.Enemy.speed > 2.0)
+    }
+}
+";
+    let linked = linked(build(&backend, &[("w.pta", world), ("t.pta", tower)]));
+    let decls = declared(&backend, &linked);
+    let host = |speeds: &[(u64, f64)]| {
+        let mut h = Scripted::new();
+        h.server = true;
+        fresh(&mut h, &decls, TOWER.0, false);
+        for (handle, speed) in speeds {
+            fresh(&mut h, &decls, *handle, false);
+            h.parts.insert(
+                (*handle, part("enemy--public")),
+                Bytes::default().float(*speed).int(0).done(),
+            );
+        }
+        h.on("manifold:entity/entity#read-entities", |cx, args| {
+            let rp = args[3].i32() as u32;
+            cx.list_at(rp, 0, 4, &rows(&[(TOWER.0, TOWER.1, [0.0, 64.0, 0.0])]));
+            Ok(vec![])
+        });
+        let found = speeds
+            .iter()
+            .map(|(h, _)| (*h, *h * 100, part("enemy")))
+            .collect();
+        finds(&mut h, found, Default::default());
+        h
+    };
+    let speeds = [(21, 1.5), (22, 2.5), (23, 0.25), (24, 2.5), (25, 0.25)];
+
+    // The fastest and the slowest, each the earlier of two alike.
+    let mut run = Run::new(&linked, host(&speeds));
+    run.dispatch("Tower", "use", TOWER, (5, 50)).unwrap();
+    assert_eq!(
+        run.host()
+            .written(TOWER.0, part("tower--public"))
+            .last()
+            .unwrap()
+            .bytes,
+        Bytes::default().float(2.5).float(0.25).byte(0).done()
+    );
+    let marks = |run: &mut Run<'_>, handle: u64, speed: f64, marks: i64| {
+        assert_eq!(
+            run.host()
+                .written(handle, part("enemy--public"))
+                .last()
+                .map(|w| w.bytes.clone()),
+            (marks != 0).then(|| Bytes::default().float(speed).int(marks).done()),
+            "entity {handle}"
+        );
+    };
+    marks(&mut run, 22, 2.5, 1);
+    marks(&mut run, 24, 2.5, 0);
+    marks(&mut run, 23, 0.25, 10);
+    marks(&mut run, 25, 0.25, 0);
+
+    // `any`: the second is quick, so the third, fourth and fifth are never read.
+    let mut run = Run::new(&linked, host(&speeds));
+    run.dispatch("Tower", "touch", TOWER, (5, 50)).unwrap();
+    assert_eq!(
+        run.host()
+            .written(TOWER.0, part("tower--public"))
+            .last()
+            .unwrap()
+            .bytes,
+        Bytes::default().float(0.0).float(0.0).byte(1).done()
+    );
+    let read: Vec<u64> = run
+        .host()
+        .log
+        .iter()
+        .filter(|a| a.name.ends_with("read-entity-component"))
+        .filter(|a| a.args[2].i64() as u64 == part("enemy--public"))
+        .map(|a| a.args[1].i64() as u64)
+        .collect();
+    assert_eq!(read, [21, 22], "{read:?}");
+}
