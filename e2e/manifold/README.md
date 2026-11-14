@@ -27,8 +27,11 @@ the base stand-ins (a data pack), the caster `tests/mods/patina-nova` and the of
 nova's server press freezes whatever near it offers the trait, in either mod: the
 recharge, the conveyor's thaw and its event, the trait's default, a live edit to an
 offerer that reloads its mod alone, a session without the offerer's mod, an offerer
-that fails (the cast is undone and the problem is the offerer's), and what a call
-costs by its kind, read from the server's cost ledger.
+that fails (the cast is undone and the problem is the offerer's), a shipped build
+(`--ship`, no names) whose trap and whose run out of fuel still name their lines, and
+what a call costs by its kind, read from the server's cost ledger and held to the
+budgets of `docs/slice-8-costs.md` (the test's own profile says which engine it
+measured: run it with `--release` for the times that gate).
 `tests/fields.rs` is rung 5: reloads that change the minigame's fields mid-round (a new
 synced var, a `was` rename, a type change with `upgrade(old)`, an edit that also changes
 what a wait keeps, restarted by `on load`, and an edit the engine refuses), a save and

@@ -795,15 +795,16 @@ mods. What it added, by stage:
 | Declarations | a mod's `pub` surface as one value (`sema::Interface`, from `Db::interface`): its `pub` enums, structs and traits as text, checked by a dependent as a file of declarations of its own (`deps/<mod>.pta`); `declare_types_from` over the mod's files and its dependencies' surfaces, each name with the mod it is from; what each component offers (`ComponentSig.offers`); a trait's defaults copied to the offerers that leave them out (`FnSig.default_of`); a trait's events merged into the offerer's |
 | Checking | `Ty::Thing` (a trait as a value's type) and `Ty::List`; `world.all` (`ExprKind::Query`), a call through a trait (`TraitCall`), `.entity`, `.position`, `.count`, `for … in` over a list; `match` on a case's values (`Pat::CaseOf`) and on what an entity is (`Pat::Player`); things live inside one run; a press without `predicted` is a server handler; the predict pass refuses `world.all` and trait calls |
 | PIR | a thing is three `i64`s (handle, lasting id, the offering component's type id), 24 bytes in a list; a list is a pointer and a length into scratch memory; a trait call lowers to `patina.trait.<Trait>.<fn>` and a query to `patina.query.trait.<Trait>` or `patina.query.component.<Component>`, with the frames written back before and read again after |
-| Manifold | the switch per trait function called (own offerers directly, others through `calls.call`); the queries (`calls.offers`, one `entity.query-in` or `entity.all` per offering type, a merge by distance); an entry per offered function behind `plugin-calls` (`patina.offer.<Component>.<fn>`), and the offers, with `#is` and `#any`, in `CallDecls`; values across a call as postcard (`wire`); a server press as a relay (a hidden predicted handler that raises a hidden event); the reload shape's `offers` |
+| Manifold | the switch per trait function called (own offerers directly, others through `calls.call`); the queries (one `entity.offering`, by a trait's key and shape or by component types; its rows are the list); an entry per offered function behind `plugin-calls` (`patina.offer.<Component>.<fn>`), and the offers in `CallDecls`; what the mod has to do with each trait other mods can name (declares, offers, uses), with the id of its shape, in the declarations' `traits`; values across a call as postcard (`wire`); a server press as a relay (a hidden predicted handler that raises a hidden event); the reload shape's `offers` |
 | Driver | the surfaces of the mods under `[deps]`, read from their `--with` folders through the same reads as the mod's own scripts |
 | Ladder | a folder whose `mod.toml` sketches several mods is built as those mods |
-| Engine | `calls.offers` (built by the engine session) |
+| Engine | `calls.offers`, then `entity.offering` and `traits` in the declarations (built by the engine session) |
 
 **Identity.** Two mods that have never heard of each other agree on a trait's functions
 by hashing names from the trait's source: `<trait's mod>::<Trait>::<fn>` for a function,
-and `<trait's mod>::<Trait>::#is(<shape>)` for "offers this trait", where the shape
-spells every function's types by their structure. Nothing in a thing or in a table is a
+and, for "offers this trait", the trait's key `<trait's mod>::<Trait>` with the id of
+its shape, declared by every mod that declares, offers or uses it; the shape spells
+every function's types by their structure. Nothing in a thing or in a table is a
 position, so a reload of either mod leaves both meaningful, and a mod built against
 another shape of the trait is not found rather than called with the wrong bytes.
 
@@ -812,3 +813,26 @@ component type id; a function that takes a thing is one body.
 
 [The slice-8 report](slice-8-report.md) records what was verified, the ids exactly, and
 what each part costs.
+
+**What a call touches (the follow-up, [slice-8-costs](slice-8-costs.md)).** The checker
+summarises every body (`sema::access`): the vars it reads and writes, the components
+whose settings it reads, whether its code can reach beyond its own entity, each closed
+over the functions it calls; what it does not model exactly is "everything". The
+backend goes by it wherever a component is entered from outside its own run (a call
+onto another entity's component, another mod's call of an offered function): a load is
+made for exactly the parts the function reads (`patina.frames.load.<c>.<reads>.
+<writes>`), only the parts it may change are compared and written back, and an offered
+function declares the same parts to the engine. A call site asks the callee's guard
+(`patina.guard.remote.<fn>`, `patina.guard.trait.<Trait>.<fn>`) whether the caller's
+own frames must go to the host around the call: not for a callee whose code stays on
+its own entity, unless that entity is the caller's. A mod with no such entry has the
+frames code it always had.
+
+**The wasm backend keeps a value on the stack** when it is set once and read once by
+the next instruction (`Emit::held`), and declares locals in runs. The interpreter runs
+the IR and cannot see what the backend emits, so `patina-wasm/tests/held_values.rs` pins
+it instruction by instruction, and the engine end-to-end suite is the test that the
+emitted code runs.
+
+**`patina build --ship`** writes the component without its two names sections
+(`patina_wasm::ship`); `manifold.debug` and `patina:reload-shape` stay.
