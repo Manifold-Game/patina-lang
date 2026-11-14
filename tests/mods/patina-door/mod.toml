@@ -13,6 +13,11 @@ kind = "game-module"
 wasm = "patina_door.component.wasm"
 data_format = 1
 
+# Its key, its tag and its creak are test-patina's: a mod names its own assets and
+# its dependencies'.
+[deps]
+test-patina = "^0.1"
+
 # The hinge turns the door's model part: an entity op (`turn-part`) the mod
 # submits as itself, on doors placed by others.
 [permissions]

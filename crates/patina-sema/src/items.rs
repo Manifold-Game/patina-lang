@@ -79,6 +79,10 @@ impl Const {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub struct Assets {
     kinds: BTreeMap<String, std::collections::BTreeSet<String>>,
+    /// Entries (key, kind) only a mod this one does not depend on declares, and
+    /// that mod's id: the build can see them (the mod was given with `--with`),
+    /// and naming one is an error, since the engine would refuse it.
+    strangers: BTreeMap<(String, String), String>,
 }
 
 impl Assets {
@@ -95,6 +99,24 @@ impl Assets {
         for (key, kind) in other.iter() {
             self.add(kind, key);
         }
+        for ((key, kind), mod_id) in &other.strangers {
+            self.set_stranger(kind, key, mod_id);
+        }
+    }
+
+    /// `key` as a `kind` is declared only by mod `mod_id`, which the mod being
+    /// built does not list as a dependency.
+    pub fn set_stranger(&mut self, kind: &str, key: &str, mod_id: &str) {
+        self.strangers
+            .insert((key.to_string(), kind.to_string()), mod_id.to_string());
+    }
+
+    /// The mod that declares `key` as a `kind`, when the mod being built does not
+    /// depend on it.
+    pub fn stranger(&self, key: &str, kind: &str) -> Option<&str> {
+        self.strangers
+            .get(&(key.to_string(), kind.to_string()))
+            .map(String::as_str)
     }
 
     /// The kinds `key` is, in name order; none when there is no such key.
@@ -1264,6 +1286,14 @@ fn key_collisions(
 /// What a component needs and hears exists: the component a `needs` names, and the
 /// event of `on hinge.opened` among those `Hinge` declares. Said where each is
 /// declared, used or not.
+///
+/// `P0607` is kept for the rule that belongs here once a script can name another
+/// mod's component: a handler of another mod's `pub` event is an error at the
+/// event's name when that mod is not under `[deps]` in mod.toml, since the engine
+/// delivers such an event only to mods that list its raiser (and name its key).
+/// Today a `needs` names only the mod's own components, so no such handler can be
+/// written. There is no central list of codes: `P0606` (an asset of a mod that is
+/// no dependency) is the code before it.
 fn needs_and_events(components: &[ComponentSig]) -> Vec<(String, Diagnostic)> {
     let mut out = Vec::new();
     let real = |name: &str| {
@@ -2157,6 +2187,24 @@ pub fn asset(
         .kinds_of(&key)
         .filter_map(|k| cx.prelude.asset_type(k).map(|ty| (k, ty)))
         .collect();
+    // A mod names its own assets and its dependencies' (decisions X1): one that
+    // only a mod it does not depend on declares is an error where it is named.
+    let mut theirs = |kind: &str| {
+        if let Some(owner) = cx.assets.stranger(&key, kind) {
+            diags.push(
+                Diagnostic::error(
+                    "P0606",
+                    t.range,
+                    format!(
+                        "`@{key}` is declared by the mod `{owner}`, which this mod does not depend on"
+                    ),
+                )
+                .help(format!(
+                    "add `{owner} = \"*\"` under `[deps]` in mod.toml (or the versions of `{owner}` it works with)"
+                )),
+            );
+        }
+    };
     match typed.as_slice() {
         [] => {
             diags.push(Diagnostic::error(
@@ -2166,10 +2214,14 @@ pub fn asset(
             ));
             None
         }
-        [(_, ty)] => Some((Const::Asset(key), *ty)),
+        [(kind, ty)] => {
+            theirs(kind);
+            Some((Const::Asset(key), *ty))
+        }
         several => {
             let wanted = want.map(|w| w.inner().unwrap_or(w));
-            if let Some((_, ty)) = several.iter().find(|(_, ty)| Some(*ty) == wanted) {
+            if let Some((kind, ty)) = several.iter().find(|(_, ty)| Some(*ty) == wanted) {
+                theirs(kind);
                 return Some((Const::Asset(key), *ty));
             }
             let kinds: Vec<String> = several

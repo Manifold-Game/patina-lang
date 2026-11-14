@@ -15,6 +15,11 @@ kind = "game-module"
 wasm = "patina_frost.component.wasm"
 data_format = 1
 
+# Its sound and effects are the base library's, which stands in here as
+# base-standins: a mod names its own assets and its dependencies'.
+[deps]
+base-standins = "^0.1"
+
 [assets]
 dir = "assets"
 

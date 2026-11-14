@@ -143,3 +143,75 @@ fn r12_a_comment_after_the_mods_id_is_no_part_of_it() {
     assert!(s.build(true, false).unwrap().built);
     assert!(disk.get("mod/patina_counter.component.wasm").is_some());
 }
+
+/// `[deps]` is read from `mod.toml`: an entry with a version, one with a table, a
+/// table of its own, and whether each is optional. Nothing else is a dependency.
+#[test]
+fn deps_are_read_from_mod_toml() {
+    let toml = "[package]\nid = \"m\"\noptional = true\n\n[deps]\n# what it stands on\nbase = \"^0.1\"   # the library\n\"test-patina\" = { version = \"^0.1\", optional = true }\n\n[deps.crew]\nversion = \"1\"\noptional = true\n\n[deps.plain]\nversion = \"1\"\n\n[runtime]\nmemory = \"scratch\"\n";
+    assert_eq!(
+        patina::driver::deps_of_mod_toml(toml),
+        [
+            ("base".to_string(), false),
+            ("test-patina".to_string(), true),
+            ("crew".to_string(), true),
+            ("plain".to_string(), false),
+        ]
+    );
+    assert!(patina::driver::deps_of_mod_toml("[package]\nid = \"m\"\n").is_empty());
+}
+
+/// A mod names its own assets and its dependencies' (decisions X1; the engine
+/// checks a sound's owner the same way). An asset only a mod it does not depend on
+/// declares is an error where the script names it, though the build can see that
+/// mod's data (`--with`). Which mod declared an entry is what counts, never the
+/// key's namespace: `test:coin_pickup` is `test-patina`'s.
+#[test]
+fn an_asset_of_a_mod_that_is_no_dependency_is_an_error_where_it_is_named() {
+    let Some(backend) = backend() else { return };
+    let (disk, mut s) = open(&backend, "patina-coin", &["test-patina"]);
+    let out = s.build(true, false).unwrap();
+    assert!(
+        out.built,
+        "as committed, the coin lists test-patina under [deps]: {:#?}",
+        out.diagnostics
+    );
+    assert!(s.deps.contains("test-patina"), "{:?}", s.deps);
+
+    // Without the line the sound is a stranger's.
+    let deps = "[deps]\ntest-patina = \"^0.1\"\n";
+    edit(&disk, "mod/mod.toml", deps, "");
+    let before = snapshot(&disk);
+    let out = s.build(true, false).unwrap();
+    assert!(!out.built);
+    assert_eq!(out.codes(), ["P0606"]);
+    let d = &out.raw[0];
+    assert_eq!(d.file, "scripts/coin.pta");
+    assert_eq!(
+        d.message,
+        "`@test:coin_pickup` is declared by the mod `test-patina`, which this mod does not depend on"
+    );
+    assert!(
+        out.diagnostics[0].contains("add `test-patina = \"*\"` under `[deps]` in mod.toml"),
+        "{}",
+        out.diagnostics[0]
+    );
+    assert!(snapshot(&disk) == before, "nothing written");
+
+    // Any form of the entry makes it a dependency again.
+    let toml = disk.text("mod/mod.toml").unwrap();
+    for form in [
+        "\n[deps]\ntest-patina = { version = \"^0.1\", optional = true }\n",
+        "\n[deps.test-patina]\nversion = \"^0.1\"\n",
+    ] {
+        disk.put("mod/mod.toml", format!("{toml}{form}"));
+        let out = s.build(true, false).unwrap();
+        assert!(out.built, "{form}: {:#?}", out.diagnostics);
+    }
+
+    // What the mod lists by hand has no declaring mod, and is not checked.
+    disk.put("mod/mod.toml", &toml);
+    disk.put("mod/assets.txt", "sound test:coin_pickup\n");
+    let out = s.build(true, false).unwrap();
+    assert!(out.built, "{:#?}", out.diagnostics);
+}

@@ -15,6 +15,10 @@ kind = "game-module"
 wasm = "patina_coin.component.wasm"
 data_format = 1
 
+# Its coin's sound is test-patina's: a mod names its own assets and its dependencies'.
+[deps]
+test-patina = "^0.1"
+
 [assets]
 dir = "assets"
 

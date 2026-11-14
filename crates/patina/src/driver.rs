@@ -76,6 +76,40 @@ pub fn package_of_mod_toml(text: &str) -> (Option<String>, Option<String>) {
     (id, wasm)
 }
 
+/// `[deps]` of a `mod.toml`'s text: each dependency's id, and whether it is
+/// `optional = true`. An entry is `id = "^0.1"`, `id = { version = "^0.1", optional
+/// = true }`, or a table of its own (`[deps.id]`).
+pub fn deps_of_mod_toml(text: &str) -> Vec<(String, bool)> {
+    let unquoted = |s: &str| s.trim().trim_matches('"').to_string();
+    let says_optional = |s: &str| {
+        s.split_once("optional")
+            .and_then(|(_, rest)| rest.trim_start().strip_prefix('='))
+            .is_some_and(|v| v.trim_start().starts_with("true"))
+    };
+    let mut out: Vec<(String, bool)> = Vec::new();
+    let mut section = String::new();
+    for line in text.lines() {
+        let line = line.split('#').next().unwrap_or("").trim();
+        if line.starts_with('[') {
+            section = line.trim_matches(['[', ']']).trim().to_string();
+            if let Some(id) = section.strip_prefix("deps.") {
+                out.push((unquoted(id), false));
+            }
+            continue;
+        }
+        if section == "deps" {
+            if let Some((id, value)) = line.split_once('=') {
+                out.push((unquoted(id), says_optional(value)));
+            }
+        } else if section.starts_with("deps.") && says_optional(line) {
+            if let Some(last) = out.last_mut() {
+                last.1 = true;
+            }
+        }
+    }
+    out
+}
+
 fn rel(root: &Path, p: &Path) -> String {
     p.strip_prefix(root)
         .unwrap_or(p)
@@ -215,6 +249,9 @@ pub struct Session {
     host_stamp: u64,
     with: Vec<PathBuf>,
     pub m: ModFolder,
+    /// The mods `mod.toml` lists under `[deps]`, by id: the ones whose assets its
+    /// scripts may name.
+    pub deps: BTreeSet<String>,
     pub db: Db,
     /// The scripts and screens the database holds, by path in the mod.
     held: BTreeSet<String>,
@@ -242,6 +279,7 @@ impl Session {
                 id: String::new(),
                 wasm: String::new(),
             },
+            deps: BTreeSet::new(),
             db,
             held: BTreeSet::new(),
             record: Record::new(),
@@ -287,9 +325,25 @@ impl Session {
         let id = id.ok_or_else(|| format!("{}: no [package] id", path.display()))?;
         self.m.wasm = wasm.unwrap_or_else(|| format!("{}.component.wasm", id.replace('-', "_")));
         self.m.id = id;
+        self.deps = deps_of_mod_toml(&text)
+            .into_iter()
+            .map(|(id, _)| id)
+            .collect();
         self.db
             .set_uses(patina_manifold::package::uses_of_mod_toml(&text));
         Ok(())
+    }
+
+    /// The id of the mod in `dir` (a `--with` folder), when it is not one this mod
+    /// lists under `[deps]`: a stranger, whose assets the build sees and the
+    /// scripts may not name. A folder with no `mod.toml` or no id is no mod, and
+    /// nothing is said of it.
+    fn stranger(&self, reads: &Reads<'_>, dir: &Path) -> Option<String> {
+        let Ok(Text::Utf8(text)) = reads.text(&dir.join("mod.toml")) else {
+            return None;
+        };
+        let id = package_of_mod_toml(&text).0?;
+        (id != self.m.id && !self.deps.contains(&id)).then_some(id)
     }
 
     /// The assets the mod can name: its own data's and `assets.txt`'s, and those of
@@ -303,8 +357,17 @@ impl Session {
         // Which file each archetype comes from: its own file if it has one in the
         // catalog, else the first patch of it.
         let mut archetypes: BTreeMap<String, (bool, String)> = BTreeMap::new();
+        // What the mod's own data or a dependency's declares, and what only a
+        // mod it does not depend on does (with that mod's id).
+        let mut known: BTreeSet<(String, String)> = BTreeSet::new();
+        let mut theirs: BTreeMap<(String, String), String> = BTreeMap::new();
         let dirs = std::iter::once(&self.m.dir).chain(&self.with);
         for (k, dir) in dirs.enumerate() {
+            let stranger = if k == 0 {
+                None
+            } else {
+                self.stranger(reads, dir)
+            };
             for p in reads.walk(&dir.join("data"), ".ron") {
                 let text = match reads.text(&p) {
                     Ok(Text::Utf8(text)) => text,
@@ -346,10 +409,30 @@ impl Session {
                         }
                     }
                 }
+                for (key, kind) in file.iter() {
+                    let entry = (key.to_string(), kind.to_string());
+                    match &stranger {
+                        Some(id) => {
+                            theirs.entry(entry).or_insert_with(|| id.clone());
+                        }
+                        None => {
+                            known.insert(entry);
+                        }
+                    }
+                }
                 assets.extend(&file);
             }
+            // What is listed by hand has no declaring mod, and is not checked.
             if let Ok(Text::Utf8(text)) = reads.text(&dir.join("assets.txt")) {
-                patina_manifold::assets::add_listed(&mut assets, &text);
+                let mut listed = patina_sema::Assets::default();
+                patina_manifold::assets::add_listed(&mut listed, &text);
+                known.extend(listed.iter().map(|(k, kind)| (k.to_string(), kind.to_string())));
+                assets.extend(&listed);
+            }
+        }
+        for ((key, kind), id) in &theirs {
+            if !known.contains(&(key.clone(), kind.clone())) {
+                assets.set_stranger(kind, key, id);
             }
         }
         patina_manifold::assets::finish(&mut assets);
