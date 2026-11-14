@@ -23,6 +23,9 @@ use crate::codec::{self, Skips, read_varint, read_varint32};
 use crate::decls::Part;
 
 pub const SYSTEM_ENTITY: &str = "entity_events";
+/// The system of a mod with timers that starts the timers nothing announced: see
+/// [`Glue::sweep_system`].
+pub const SYSTEM_SWEEP: &str = "timers_start";
 const FIND_PLAYER: &str = "patina.host.find_player";
 const TELL: &str = "patina.host.player.tell";
 const FAULT: &str = "patina.host.fault";
@@ -1785,6 +1788,67 @@ impl<'a> Glue<'a> {
             b.assign(i, Expr::Bin(BinOp::Add, ValTy::I32, l(i), i32c(1)));
             b.emit(Inst::Br(0));
         });
+        b.ret(vec![]);
+        b.finish()
+    }
+
+    /// `patina.sys.sweep(bundle)`: the timers nothing announced [T5]. A timer starts
+    /// when its entity comes to be; an entity loaded with the world is not
+    /// announced, and neither is a timer a live edit adds to entities already
+    /// there. So the first time this runs after the code is loaded, it hands every
+    /// entity that has a component with a timer to that timer's starter, which
+    /// starts the timer unless it is running. After that it returns at once: the
+    /// engine skips a handler system with nothing to hear and the task system with
+    /// nothing due, so only a system of its own is sure to run.
+    pub fn sweep_system(
+        &self,
+        m: &mut Module,
+        timers: &[&UseDispatch<'_>],
+        frames: &[Frame<'_>],
+    ) -> Function {
+        let swept = m.global(0);
+        let mut b = FnBuilder::new("patina.sys.sweep", vec![ValTy::I32], vec![]);
+        let handle = b.param(0);
+        let done = b.set(ValTy::I32, Expr::Op(Operand::Global(swept)));
+        b.if_(l(done), |b| b.ret(vec![]));
+        b.emit(Inst::SetGlobal(swept, i32c(1)));
+        b.emit(Inst::SetGlobal(self.bundle_global, l(handle)));
+        let mut components: Vec<usize> = timers.iter().map(|d| d.component).collect();
+        components.dedup();
+        for c in components {
+            let zero = Operand::F64(0f64.to_bits());
+            let found = b.call_fn(
+                &patina_ir::query_component_entry(&frames[c].component.name),
+                vec![i32c(0), zero.clone(), zero.clone(), zero.clone(), zero],
+                &[ValTy::I32, ValTy::I32],
+            );
+            let at = b.set(ValTy::I32, Expr::Op(l(found[0])));
+            let i = b.set(ValTy::I32, Expr::Op(i32c(0)));
+            b.loop_(|b| {
+                let done = b.bin32(BinOp::GeS, l(i), l(found[1]));
+                b.emit(Inst::BrIf(l(done), 1));
+                let entity = b.load(MemTy::I64, l(at), 0);
+                let id = b.load(MemTy::I64, l(at), 8);
+                for d in timers.iter().filter(|d| d.component == c) {
+                    b.call_fn(
+                        &dispatch_name(&frames[c], &d.event),
+                        vec![l(handle), l(entity), l(id), i64c(0), i64c(0)],
+                        &[],
+                    );
+                }
+                b.assign(
+                    at,
+                    Expr::Bin(
+                        BinOp::Add,
+                        ValTy::I32,
+                        l(at),
+                        i32c(patina_ir::ENTITY_BYTES as i32),
+                    ),
+                );
+                b.assign(i, Expr::Bin(BinOp::Add, ValTy::I32, l(i), i32c(1)));
+                b.emit(Inst::Br(0));
+            });
+        }
         b.ret(vec![]);
         b.finish()
     }

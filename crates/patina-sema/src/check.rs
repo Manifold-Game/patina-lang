@@ -120,7 +120,7 @@ pub fn check_body(cx: CheckCx<'_>, component: usize, body: BodySyntax<'_>) -> Ch
     // An `on every` timer's code [T5]: checked as the function it is, then put
     // inside the loop that runs it again.
     let timer = match &body {
-        BodySyntax::HandlerFn(i, h) if comp.fns[*i].timer.is_some() => Some(*h),
+        BodySyntax::HandlerFn(i, h) => comp.fns[*i].timer.map(|var| (*h, *i, var)),
         _ => None,
     };
     c.timer = timer.is_some();
@@ -206,7 +206,34 @@ pub fn check_body(cx: CheckCx<'_>, component: usize, body: BodySyntax<'_>) -> Ch
         (None, None) => Vec::new(),
     };
     let stmts = match (timer, params.first()) {
-        (Some(h), Some(after)) => c.timer_loop(h, *after, stmts, &qualified),
+        (Some((h, func, var)), Some(after)) => {
+            let again = Stmt::Defer {
+                body: vec![Stmt::Assign {
+                    place: Place::Var(var),
+                    op: None,
+                    value: Expr {
+                        kind: ExprKind::Start {
+                            component: component as u16,
+                            func,
+                            qualified: qualified.clone(),
+                            args: vec![Expr {
+                                kind: ExprKind::Float(crate::items::TIMER_AGAIN.to_bits()),
+                                ty: Ty::Time,
+                                range: h.event_range(),
+                            }],
+                            params: vec![Ty::Time],
+                        },
+                        ty: Ty::Task,
+                        range: h.event_range(),
+                    },
+                    range: h.event_range(),
+                }],
+                range: h.range(),
+            };
+            let mut all = vec![again];
+            all.extend(c.timer_loop(h, *after, stmts, &qualified));
+            all
+        }
         _ => stmts,
     };
     let stmts = match (source, params.first()) {
@@ -2577,15 +2604,15 @@ impl Cx<'_> {
                         .help("call it, or `start` a function that waits")
                     }));
                 }
-                if let Some(a) = args.iter().find(|a| a.ty.holds_a_thing()) {
+                if let Some(a) = args.iter().find(|a| a.ty.holds_a_list()) {
                     let at = a.range;
                     self.report(diag(|| {
                         Diagnostic::error(
                             "P0819",
                             at,
-                            "what was found in the world can't be handed to a task in this compiler yet: the task would keep it across its waits.",
+                            "a list can't be handed to a task in this compiler yet: the task would keep it across its waits.",
                         )
-                        .help("Hand the task what it needs to find it again.")
+                        .help("Hand the task what it needs to find them again.")
                     }));
                 }
                 let params = f.params.iter().map(|p| p.ty).collect();
@@ -6618,13 +6645,14 @@ impl Cx<'_> {
             }));
             return;
         }
-        // What was found in the world lives inside one run: a wait ends the run.
+        // A list lives inside one run, and a wait ends the run. (An entity or a
+        // thing is kept: it is found again when the call goes on.)
         let kept = self
             .scopes
             .iter()
             .flatten()
             .map(|(name, id)| (name, &self.locals[id.0 as usize]))
-            .find(|(_, l)| l.ty.holds_a_thing())
+            .find(|(_, l)| l.ty.holds_a_list())
             .map(|(name, l)| (name.clone(), l.range));
         if let Some((name, found)) = kept {
             self.report(diag(|| {
@@ -6634,7 +6662,7 @@ impl Cx<'_> {
                     format!("`{name}` can't be kept across a `wait` in this compiler yet."),
                 )
                 .label(found, "it is in reach from here")
-                .help("Find it again after the wait.")
+                .help("Find them again after the wait.")
             }));
         } else if let Some(looped) = self.list_loops.last().copied() {
             self.report(diag(|| {
@@ -6715,6 +6743,11 @@ impl Cx<'_> {
     /// point in the interval), again after a run that failed
     /// ([`crate::items::TIMER_AGAIN`]: a whole interval, read now), or after a time
     /// the caller gives.
+    ///
+    /// Before the loop stands a clean-up (above, where this is called): a run that
+    /// fails is undone and its paused call cancelled, and a cancelled call's
+    /// clean-up is all of it that still runs, so that is where the timer's next
+    /// call is started, a whole interval on. One failed run costs one run.
     fn timer_loop(
         &mut self,
         h: ast::Handler<'_>,

@@ -237,12 +237,31 @@ pub fn type_text(names: &Names, ty: Ty) -> String {
                 .collect::<Vec<_>>()
                 .join(",")
         ),
+        Ty::Host(h)
+            if matches!(
+                h.repr,
+                patina_sema::Repr::Entity | patina_sema::Repr::EntityName | patina_sema::Repr::Hit
+            ) =>
+        {
+            format!(
+                "{} as {:?} by id",
+                named(&names.host_types, h.id, "host"),
+                h.repr
+            )
+        }
         // How a host type is carried is part of what its bytes mean.
         Ty::Host(h) => format!("{} as {:?}", named(&names.host_types, h.id, "host"), h.repr),
         Ty::Component(c) => named(&names.components, c, "component"),
-        Ty::Remote(c) => named(&names.components, c, "component on an entity"),
         Ty::Amount(a) => named(&names.amounts, a, "amount"),
         Ty::Trait(t) => named(&names.traits, t, "trait"),
+        Ty::Thing(t) => format!("{} found", named(&names.traits, t, "trait")),
+        // An entity is kept by its lasting id alone (it was once its handle too:
+        // a frame of that shape is not one of these).
+        Ty::Entity => "Entity by id".to_string(),
+        Ty::Remote(c) => format!(
+            "{} by id",
+            named(&names.components, c, "component on an entity")
+        ),
         Ty::Opt(t) => format!("{}?", type_text(names, *t)),
         // The built-in types say their own names.
         other => other.to_string(),

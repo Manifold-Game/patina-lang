@@ -381,8 +381,9 @@ component Nova {{
     );
 }
 
-/// What is found in the world lives inside one run: not across a wait, not in a
-/// task, not in a var; a loop over a list holds no wait.
+/// A thing found in the world is kept across a wait and by a task (it is found
+/// again by its lasting id), and not in a var yet; a list lives inside one run, and
+/// a loop over one holds no wait.
 #[test]
 fn what_is_found_is_not_kept() {
     let src = format!(
@@ -420,13 +421,14 @@ component Nova {{
     let got = said(&src);
     let want = [
         "P0407",
-        "P0819 `thing` can't be kept across a `wait` in this compiler yet.",
         "P0819 a loop over a list can't `wait` inside it in this compiler yet: the list isn't kept across the wait.",
-        "P0819 what was found in the world can't be handed to a task in this compiler yet: the task would keep it across its waits.",
         "P0819 `all` can't be kept across a `wait` in this compiler yet.",
     ];
     for w in want {
         assert!(got.contains(w), "{w}\n--\n{got}");
     }
     assert_eq!(got.matches("P0407").count(), 2, "{got}");
+    // `later(thing)` waits with its thing in reach, and is started with one.
+    assert_eq!(got.matches("P0819").count(), 3, "{got}");
+    assert!(!got.contains("`thing`"), "{got}");
 }

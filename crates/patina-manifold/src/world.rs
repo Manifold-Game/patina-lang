@@ -75,6 +75,41 @@ impl Glue<'_> {
         });
     }
 
+    /// [`patina_ir::lower::task_rt::AGAIN`]: the entity a paused call kept, by its
+    /// lasting id, found again for this run. One that is gone has the handle no
+    /// entity has, so the first thing asked of it is refused as gone [T6].
+    pub fn again_fn(&self, m: &mut Module) -> Result<Function, String> {
+        use patina_ir::lower::task_rt;
+        let entity = self.entity_iface();
+        let (resolve, resolve_sig) = self.import(m, &entity, "resolve-id")?;
+        let ret = self.types.result_of(&entity, "resolve-id")?;
+        let (po, ok, _) = self.types.result_payload(&ret)?;
+        let (opt_po, _) = self
+            .types
+            .option_payload(&ok.ok_or("resolve-id gives nothing")?)?;
+        let mut b = FnBuilder::new(task_rt::AGAIN, vec![ValTy::I64], vec![ValTy::I64]);
+        let id = b.param(0);
+        let unset = b.bin64(BinOp::Eq, l(id), i64c(0));
+        b.if_(l(unset), |b| b.ret(vec![i64c(0)]));
+        let rr = Self::alloc(&mut b, self.types.size(&ret).max(16), 8);
+        let args = vec![l(id), l(rr)];
+        self.checked_read(&resolve_sig, &args, &b)?;
+        b.emit(Inst::Call {
+            callee: resolve,
+            args,
+            results: vec![],
+        });
+        let bad = b.load(MemTy::U8, l(rr), 0);
+        let some = b.load(MemTy::U8, l(rr), po);
+        let fine = b.un(UnOp::Eqz, ValTy::I32, l(bad));
+        let live = b.bin32(BinOp::And, l(fine), l(some));
+        let dead = b.un(UnOp::Eqz, ValTy::I32, l(live));
+        b.if_(l(dead), |b| b.ret(vec![i64c(task_rt::GONE)]));
+        let handle = b.load(MemTy::I64, l(rr), po + opt_po);
+        b.ret(vec![l(handle)]);
+        Ok(b.finish())
+    }
+
     /// [`PLACED_POSITION`]: where the placed thing a setting points at is. A
     /// setting nobody picked a thing for, or whose thing is gone, fails the run
     /// [M1].

@@ -2688,6 +2688,7 @@ impl Lw<'_> {
             let mut j = 0;
             for piece in Self::shape(*ty) {
                 match piece {
+                    Piece::Handle => j += 1,
                     Piece::Str => {
                         size += 10;
                         strings.push(ls[j + 1]);
@@ -3072,6 +3073,13 @@ pub mod task_rt {
     pub const WAKE_SET: &str = "patina.task.wake_set";
     /// `()`: push the frames below this call again, as they were.
     pub const KEEP_INNER: &str = "patina.task.keep_inner";
+    /// `(lasting id i64) -> handle i64`: the entity a paused call kept, found again
+    /// for this run. No id (0) is no entity (0); one that is gone is [`GONE`].
+    pub const AGAIN: &str = "patina.task.again";
+    /// The handle of an entity that was kept and is gone: never one of the
+    /// engine's, so whatever is asked of it is refused as gone. (0 is an entity
+    /// spawned in this run, which exists from the next tick.)
+    pub const GONE: i64 = -1;
 }
 
 impl Lw<'_> {
@@ -3653,12 +3661,16 @@ impl Lw<'_> {
                 v
             }
             Ty::Str | Ty::Text => vec![Piece::Str],
-            Ty::Entity | Ty::Remote(_) => vec![Piece::Long, Piece::Long],
+            // An entity is kept by its lasting id alone, and found again when the
+            // call goes on: its handle is only good inside one run [T6].
+            Ty::Entity | Ty::Remote(_) => vec![Piece::Handle, Piece::Long],
+            // A thing: its entity, and which of its components offers the trait.
+            Ty::Thing(_) => vec![Piece::Handle, Piece::Long, Piece::Long],
             Ty::Player => vec![Piece::Long; 5],
             Ty::Host(h) => match h.repr {
                 Repr::Asset => vec![Piece::Str],
-                Repr::Entity => vec![Piece::Long, Piece::Long],
-                Repr::EntityName => vec![Piece::Long, Piece::Long, Piece::Str],
+                Repr::Entity => vec![Piece::Handle, Piece::Long],
+                Repr::EntityName => vec![Piece::Handle, Piece::Long, Piece::Str],
                 Repr::Placed => vec![Piece::Long],
                 Repr::Unit => vec![],
                 Repr::Point => vec![Piece::Float; 3],
@@ -3668,7 +3680,7 @@ impl Lw<'_> {
                     Piece::Float,
                     Piece::Float,
                     Piece::Int,
-                    Piece::Long,
+                    Piece::Handle,
                     Piece::Long,
                 ],
             },
@@ -3680,6 +3692,8 @@ impl Lw<'_> {
         let mut k = 0;
         for piece in Self::shape(ty) {
             match piece {
+                // Not kept: the lasting id after it finds the entity again.
+                Piece::Handle => k += 1,
                 Piece::Long => {
                     self.varint_out(p, Operand::Local(ls[k]), false);
                     k += 1;
@@ -3734,11 +3748,24 @@ impl Lw<'_> {
 
     fn decode(&mut self, ty: Ty, ls: &[Local], p: Local) {
         let mut k = 0;
+        // The handle the next lasting id finds.
+        let mut found: Option<Local> = None;
         for piece in Self::shape(ty) {
             match piece {
+                Piece::Handle => {
+                    found = Some(ls[k]);
+                    k += 1;
+                }
                 Piece::Long => {
                     let v = self.varint_in(p);
                     self.emit(Inst::Set(ls[k], Expr::Op(v)));
+                    if let Some(handle) = found.take() {
+                        self.emit(Inst::Call {
+                            callee: Callee::Func(task_rt::AGAIN.into()),
+                            args: vec![Operand::Local(ls[k])],
+                            results: vec![handle],
+                        });
+                    }
                     k += 1;
                 }
                 Piece::Int => {
@@ -3792,6 +3819,7 @@ impl Lw<'_> {
             let mut j = 0;
             for piece in Self::shape(*ty) {
                 match piece {
+                    Piece::Handle => j += 1,
                     Piece::Long | Piece::Int => {
                         fixed += 10;
                         j += 1;
@@ -4878,6 +4906,9 @@ impl Lw<'_> {
 /// How a value crosses a frame.
 #[derive(Clone, Copy)]
 enum Piece {
+    /// An entity's handle: not kept. The lasting id that follows it finds the
+    /// entity again when the frame is read ([`task_rt::AGAIN`]).
+    Handle,
     /// A zigzag varint of an `i64`.
     Long,
     /// A zigzag varint of an `i32`.

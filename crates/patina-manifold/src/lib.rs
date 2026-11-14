@@ -36,7 +36,7 @@ use wit_parser::{Resolve, WorldId};
 
 use crate::bindings::Resolved;
 use crate::decls::{DeclInput, HandlerDecl, SystemDecl, parts, type_id};
-use crate::glue::{DispatchEvent, Frame, Glue, SYSTEM_ENTITY, UseDispatch};
+use crate::glue::{DispatchEvent, Frame, Glue, SYSTEM_ENTITY, SYSTEM_SWEEP, UseDispatch};
 
 /// The producer named in the debug section.
 pub const PRODUCER: &str = concat!("patina ", env!("CARGO_PKG_VERSION"));
@@ -795,6 +795,14 @@ impl Backend {
             let f = glue.spawn(&mut m, input.components)?;
             m.functions.push(f);
         }
+        // A paused call that kept an entity finds it again when it goes on.
+        if m.functions
+            .iter()
+            .any(|f| calls(&f.body, patina_ir::lower::task_rt::AGAIN))
+        {
+            let f = glue.again_fn(&mut m)?;
+            m.functions.push(f);
+        }
         if task_runs {
             for d in &loads {
                 let f = glue.world_dispatch(&mut m, d, &frames)?;
@@ -939,6 +947,36 @@ impl Backend {
                 entity_kinds,
                 host_kinds,
                 scope: Some(scope),
+            });
+        }
+        // Timers: a system of their own starts the ones nothing announced, once
+        // after the code is loaded.
+        let timers: Vec<&UseDispatch<'_>> = dispatches
+            .iter()
+            .filter(|d| matches!(d.event, DispatchEvent::Timer(_)))
+            .collect();
+        if !timers.is_empty() {
+            for d in &timers {
+                let c = &input.components[d.component];
+                let query = patina_ir::query_component_entry(&c.name);
+                if m.function(&query).is_none() {
+                    let f = Glue::query_component_fn(&mut m, &c.name, part_id(c));
+                    m.functions.push(f);
+                }
+            }
+            if m.function(calling::FIND).is_none() {
+                let find = glue.query_find_fn(&mut m)?;
+                m.functions.push(find);
+            }
+            let sys = glue.sweep_system(&mut m, &timers, &frames);
+            system_fns.push(sys.name.clone());
+            m.functions.push(sys);
+            systems.push(SystemDecl {
+                name: SYSTEM_SWEEP.into(),
+                read_set: vec![],
+                write_set: vec![],
+                components: all_parts.clone(),
+                writes: all_writes.clone(),
             });
         }
         // A match on what an entity is asks whether it is a player's body.

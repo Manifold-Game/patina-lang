@@ -213,6 +213,18 @@ impl Ty {
         }
     }
 
+    /// Whether a value of this type is, or holds, a list: it lives in one run's
+    /// memory, so it is not kept across a wait in this compiler. (A thing or an
+    /// entity is kept, by its lasting id [T6].)
+    pub fn holds_a_list(self) -> bool {
+        match self {
+            Ty::List(_) => true,
+            Ty::Opt(t) => t.holds_a_list(),
+            Ty::Struct(s) => s.fields.iter().any(|(_, t)| t.holds_a_list()),
+            _ => false,
+        }
+    }
+
     /// A struct type, interned.
     pub fn strukt(s: StructTy) -> Ty {
         static TYPES: std::sync::OnceLock<std::sync::Mutex<Vec<&'static StructTy>>> =

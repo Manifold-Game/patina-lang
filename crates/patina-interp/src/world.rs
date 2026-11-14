@@ -84,6 +84,9 @@ pub struct Stub {
     pub server: bool,
     /// Whether the entity with this handle carries the component.
     pub has: HasHook,
+    /// The handle of another entity a paused call kept, by its lasting id; `None`
+    /// (and no hook) is an entity that is gone.
+    pub again: Option<Box<dyn FnMut(i64) -> Option<i64>>>,
     pub hook: Option<HostHook>,
     bindings: HashMap<BindingId, String>,
 }
@@ -202,6 +205,20 @@ impl Host for Stub {
             task_rt::WAKE_SET => {
                 self.wake = (args[0].i64(), args[1].i32());
                 vals(vec![])
+            }
+            // The one entity here is found again by its lasting id; any other id
+            // is of something gone.
+            task_rt::AGAIN => {
+                let id = args[0].i64();
+                let handle = match id {
+                    0 => 0,
+                    ENTITY_ID => HANDLE,
+                    other => match self.again.as_mut().and_then(|f| f(other)) {
+                        Some(h) => h,
+                        None => task_rt::GONE,
+                    },
+                };
+                vals(vec![Val::I64(handle)])
             }
             task_rt::KEEP_INNER => {
                 for i in (self.cursor..self.frames_in.len()).rev() {
@@ -367,6 +384,7 @@ impl<'m> World<'m> {
             next_task: 0,
             server: true,
             has: Box::new(|_, _| true),
+            again: None,
             hook: None,
             bindings,
         };

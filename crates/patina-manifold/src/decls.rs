@@ -307,17 +307,26 @@ pub fn default_data(
 
 /// A setting's metadata (`SettingMetaWire`): its tooltip and the control its type
 /// picks.
-fn setting_meta(
-    c: &ComponentSig,
-    i: usize,
-    prelude: &HostPrelude,
-    registries: &BTreeMap<String, String>,
-) -> Value {
+fn setting_meta(c: &ComponentSig, i: usize, input: &DeclInput<'_>) -> Value {
+    let (prelude, registries) = (input.prelude, input.asset_registries);
     let s = &c.settings[i];
     let control = match s.ty {
-        // A picker of the registry's assets, in the inspector.
+        // A picker of the registry's assets, in the inspector. `Prefab with Enemy`
+        // offers the prefabs that carry the mod's `Enemy`, and the engine refuses
+        // one that does not.
         t if asset_registry(t, prelude, registries).is_some() => {
-            Value::variant("Asset", Value::record([("with", Value::List(vec![]))]))
+            let with = s
+                .with
+                .iter()
+                .filter(|(name, _)| {
+                    input
+                        .components
+                        .iter()
+                        .any(|c| c.is_component() && c.name == *name)
+                })
+                .map(|(name, _)| Value::str(format!("{}:{}", input.mod_id, snake(name))))
+                .collect();
+            Value::variant("Asset", Value::record([("with", Value::List(with))]))
         }
         // How often, a second [T5]: the engine's `Rate(Plain)`.
         Ty::Rate => Value::variant(
@@ -611,10 +620,7 @@ pub fn encode(bundle: &HostBundle, input: &DeclInput<'_>) -> Result<Vec<u8>, Str
                                     "path",
                                     Value::list([Value::variant("Field", Value::Uint(i as u64))]),
                                 ),
-                                (
-                                    "meta",
-                                    setting_meta(c, i, input.prelude, input.asset_registries),
-                                ),
+                                ("meta", setting_meta(c, i, input)),
                             ])
                         })),
                     ),
