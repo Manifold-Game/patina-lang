@@ -207,7 +207,22 @@ impl Layout {
     }
 }
 
+/// How large the one fixed answer area is.
+const ANSWER_AREA: usize = 32;
+
 impl Glue<'_> {
+    /// One fixed place in the module's memory where a host function writes an
+    /// answer of at most `size` bytes that the caller takes out at once (a part's
+    /// bytes, an entity's lasting id, a call's reply as it returns). A place from
+    /// the call's heap cost each of them an allocation; nothing is asked of the
+    /// host between an answer being written and read, so they can share one.
+    pub(crate) fn answer_area(m: &mut Module, size: u32) -> Operand {
+        assert!(size as usize <= ANSWER_AREA, "an answer of {size} bytes");
+        let mut area = b"\0an answer".to_vec();
+        area.resize(ANSWER_AREA, 0);
+        Operand::Data(m.data(area))
+    }
+
     fn bundle_if(&self) -> String {
         format!("manifold:ecs/resource-bundle@{}", self.resolved.version)
     }
@@ -230,10 +245,7 @@ impl Glue<'_> {
         // Where the host writes its answer: one fixed place for every read of a
         // part, since each answer is taken out before anything else is asked. (A
         // place from the call's heap cost each read an allocation.)
-        let size = self.types.size(&opt).max(4) as usize;
-        let mut area = b"\0a part's answer".to_vec();
-        area.resize(area.len().max(size), 0);
-        let r = Operand::Data(m.data(area));
+        let r = Self::answer_area(m, self.types.size(&opt).max(4));
         let args = vec![
             bundle,
             entity,

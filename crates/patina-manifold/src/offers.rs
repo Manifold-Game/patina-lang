@@ -180,18 +180,18 @@ impl Glue<'_> {
             .types
             .option_payload(&ref_ok.ok_or("ref-of gives nothing")?)?;
         let (id_off, _) = self.types.field(&entity_ref, "id")?;
-        let no_id = "the server has no lasting id for this thing";
+        let no_id = "the server has no lasting id for this entity";
         let (wp, wl) = (m.data(no_id.as_bytes().to_vec()), no_id.len() as i32);
-        let rr = Self::alloc(b, self.types.size(&ref_ret).max(16), 8);
-        let args = vec![entity, l(rr)];
+        let rr = Self::answer_area(m, self.types.size(&ref_ret).max(16));
+        let args = vec![entity, rr.clone()];
         self.checked_read(&ref_sig, &args, b)?;
         b.emit(Inst::Call {
             callee: ref_of,
             args,
             results: vec![],
         });
-        let failed = b.load(MemTy::U8, l(rr), 0);
-        let some = b.load(MemTy::U8, l(rr), rpo);
+        let failed = b.load(MemTy::U8, rr.clone(), 0);
+        let some = b.load(MemTy::U8, rr.clone(), rpo);
         let none = b.un(patina_ir::UnOp::Eqz, ValTy::I32, l(some));
         let bad = b.bin32(BinOp::Or, l(failed), l(none));
         b.if_(l(bad), |b| {
@@ -201,7 +201,7 @@ impl Glue<'_> {
                 &[],
             );
         });
-        Ok(b.load(MemTy::I64, l(rr), rpo + ropo + id_off))
+        Ok(b.load(MemTy::I64, rr, rpo + ropo + id_off))
     }
 
     /// `patina.offer.<Component>.<fn>(bundle, entity, args, len) -> (bytes, len)`:
@@ -265,7 +265,11 @@ impl Glue<'_> {
         if touch.writes_any(&o.reach) {
             Self::flush_frames(&mut b, ctx);
         }
-        // What it gives back, as bytes.
+        // What it gives back, as bytes; nothing, for a function that gives nothing.
+        if results.is_empty() {
+            b.ret(vec![i32c(8), i32c(0)]);
+            return Ok(b.finish());
+        }
         let mut texts = Vec::new();
         let fixed = wire::room(tf.ret, &r, &mut 0, &mut texts);
         let size = b.set(ValTy::I32, Expr::Op(i32c(fixed.max(1))));

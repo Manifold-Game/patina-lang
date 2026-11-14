@@ -606,7 +606,7 @@ impl Glue<'_> {
             .types
             .option_payload(&ref_ok.ok_or("ref-of gives nothing")?)?;
         let (id_off, _) = self.types.field(&entity_ref, "id")?;
-        let no_id = "the server has no lasting id for this body";
+        let no_id = "the server has no lasting id for this entity";
         let (wp, wl) = (m.data(no_id.as_bytes().to_vec()), no_id.len() as i32);
         let id = b.set(ValTy::I64, Expr::Op(i64c(0)));
         let rr = Self::alloc(&mut b, self.types.size(&ref_ret).max(16), 8);

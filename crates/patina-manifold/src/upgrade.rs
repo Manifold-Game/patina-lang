@@ -478,12 +478,13 @@ impl Glue<'_> {
             results: vec![],
         });
         // reply: returned(list<u8>) | failed(list<u8>), an unknown function failing.
-        let rp = Self::alloc(&mut b, 16, 4);
+        // In one fixed place: the host reads it as the call returns.
+        let rp = Self::answer_area(m, 16);
         let failed = b.un(UnOp::Eqz, ValTy::I32, l(found));
-        b.store(MemTy::U8, l(rp), 0, l(failed));
-        b.store(MemTy::I32, l(rp), 4, l(out));
-        b.store(MemTy::I32, l(rp), 8, l(out_len));
-        b.ret(vec![l(rp)]);
+        b.store(MemTy::U8, rp.clone(), 0, l(failed));
+        b.store(MemTy::I32, rp.clone(), 4, l(out));
+        b.store(MemTy::I32, rp.clone(), 8, l(out_len));
+        b.ret(vec![rp]);
         let name = sig.module.clone();
         let f = b.finish();
         m.exports.push(Export {
