@@ -37,6 +37,14 @@ not listed here is still open.
   fixed by qualifying (`beltworks.Conveyor`) or renaming (`import beltworks.Conveyor as
   Belt`). A mod you don't depend on is unknown to the compiler. Engine built-ins are
   always visible; mod names are reserved; hover shows each name's mod and version [X1].
+- A script names its own mod's assets and its dependencies'. An asset that only a mod
+  it does not list under `[deps]` declares is an error where it is named, by which
+  mod's data declared it, never by the key's namespace. What `assets.txt` lists by hand
+  is not checked [decided under the owner's delegation, 2026-11-14].
+- A handler of another mod's `pub` event will be an error when that mod is not under
+  `[deps]`: the engine delivers such an event only to mods that list its raiser and
+  name its key. No script can name another mod's component yet, so the rule is
+  recorded and not built [decided under the owner's delegation, 2026-11-14].
 
 ## Components
 
@@ -58,8 +66,11 @@ not listed here is still open.
   whole component.
 - A component is one thing. An entity that carries it but lacks one of its parts reads
   that part's vars at their starting values, and the part is added when code first
-  changes one. An archetype that lists a component without all its parts is an error
-  where it is written [decided under the owner's delegation, 2026-11-13].
+  changes one [decided under the owner's delegation, 2026-11-13]. In archetype data a
+  script component is named once, by its key, and means every part of it; a part named
+  beside it merges into it, and a var no part has is the engine's error at the value.
+  The build no longer checks an archetype's parts (replaces "an archetype that lists a
+  component without all its parts is an error") [second engine wave, 2026-11-14].
 - The entity a component sits on is reached through `entity.`: `entity.despawn()`,
   `entity.position`, `entity.model.part("hinge")` [C7].
 - Another entity's component is `thing.ComponentName`: `player.CoinPurse.add(1)`, or
@@ -257,6 +268,16 @@ not listed here is still open.
   because the tick's sound budget is spent. The call returns normally, the handler's
   changes stand, and nothing is logged for the drop, so a dropped sound never undoes
   gameplay [decided under the owner's delegation, 2026-11-13].
+- A pause the engine refuses is the engine's to report: it cancels the task and names
+  the refused wait. The compiled code undoes the stretch just resumed and returns, so
+  one refusal is one problem and the task gets its clean-up resume. The rule behind
+  both: the compiled code fails the run for a refusal unless the engine has already
+  reported that refusal as the task's own
+  [decided under the owner's delegation, 2026-11-14].
+- What a mod may raise is capped by the engine: an event's arguments at 4,096 bytes,
+  and for one mod in one tick half an inbox of events (4,096) and 1 MiB of arguments.
+  A raise past either is a refusal and fails the run at that raise
+  [decided under the owner's delegation, 2026-11-13].
 - Write failing functions check-first. It is reliable, because nothing runs between a check
   and the action (M2) [A2].
 - Undoing is the safety net. A function that fails leaves no trace: its changes, and those
@@ -851,9 +872,19 @@ not listed here is still open.
   through their functions: the engine lets the player's machine write exactly the synced
   parts of the handler's component and of the components it needs on that body. Changes
   on other entities stay in `server { }` [decided by the owner, 2026-11-11].
-- A setting that names an asset reads as its declared default in a predicted handler,
-  until the engine can answer the asset's key on both machines
-  [decided under the owner's delegation, 2026-11-13].
+- A setting that names an asset reads as tuned in a predicted handler, on both
+  machines, when the player's machine knows that kind of asset: a block, a damage type,
+  an effect, an item, a prefab, a sound or a tag. A team kind, an amount and a loot
+  table are known only to the server: predicted code reads such a setting inside
+  `server { }`, and reading it outside is an error at the read. The host says which
+  kinds are which (`assets_predicted`). No script can declare a setting of a
+  server-only kind yet, so that half has no end-to-end test
+  [second engine wave, 2026-11-14; replaces "reads as its declared default"].
+- The entity a predicted trace hit is a different number on each machine. Outside
+  `server { }` predicted code may test whether there is one, and may not pass it to a
+  function or put it into a value; inside the block it is the server's own. A value
+  for it that both machines share is later work
+  [decided under the owner's delegation, 2026-11-14].
 - `holder` is whoever carries the component: for a component on a body, that body;
   for one on an item (O6), the player holding it. This compiler puts components on
   bodies only, so a predicted handler's target is its component's part on the
@@ -867,6 +898,10 @@ not listed here is still open.
 - A reaction cooldown's key is in the mod's own names (`"recharge"` is
   `<mod>:recharge`), so two mods never share one, and its time is the nearest whole
   number of input ticks at the session's rate [decided under the owner's delegation, 2026-11-11].
+  The host keeps the key under the mod's id, so the compiled code hands it over as
+  written: `"<mod>:recharge"` and `"recharge"` are one cooldown. One mod holds at most
+  32 running cooldowns on one entity; a predicted start past that fails the run on
+  both machines [second engine wave, 2026-11-14].
 - A time given to the engine as ticks is rounded and kept within what the engine takes:
   a time below zero is zero. A cooldown of zero ticks is no cooldown, and a time under
   half a tick rounds to none [decided under the owner's delegation, 2026-11-13].
@@ -885,10 +920,16 @@ not listed here is still open.
   `.blocks`".) [decided under the owner's delegation, 2026-11-11]
 - A ray does not hit a body box it starts inside, on either machine
   [decided under the owner's delegation, 2026-11-13].
-- Entity traces are to agree exactly, by rewinding everything: every traceable body
-  keeps a short history of where it stood, the server rewinds body boxes as it does hit
-  volumes, and the player's machine uses the same candidates, normal, hit count and
-  tie-break [decided by the owner, 2026-11-11; engine work, not built yet].
+- Entity traces agree exactly, by rewinding everything: every traceable body keeps a
+  short history of where its clients drew it, the server rewinds body boxes as it does
+  hit volumes, and the player's machine uses the same candidates, pose, normal, hit
+  count and tie-break [decided by the owner, 2026-11-11; built in the second engine
+  wave, 2026-11-14, which replaces the entry above where it says a box is not rewound].
+  A player's box, a character's hit volumes (whatever it is drawn with) and an agent on
+  a path or between snapshots are traced to the bit alike on both machines when the
+  server tested the instant the input frame claimed and the player's machine held the
+  data either side of it; outside those conditions the ordinary undo settles it. Not
+  covered: an agent riding a frame, and a body with no yaw.
 - Motions [P4]: the host's surface declares `trait Motion { fn step(body: Body, input:
   StepInput) -> Step }`, `Body` (position, velocity, on the ground), `StepInput` (the
   step's length and how many steps ran), `Step`, `MotionEnd` and `Until`; a motion kind
@@ -910,8 +951,9 @@ not listed here is still open.
   hearer is its own reaction: predicted, answered and undone by itself, and all of them
   are undone when the reaction that started the motion is. A hearer cannot yet tell
   which motion ended, so it hears every predicted motion's end on its body
-  [decided by the owner, 2026-11-13; not built yet: today only the starting component
-  hears it, and another component's handler never runs].
+  [decided by the owner, 2026-11-13; built in the second engine wave, 2026-11-14]. An
+  item component whose reaction started the motion hears the end for that item alone.
+  A motion started before a code reload has its end handled after it by the same rule.
 - Places and speeds: `Vec3` (the place type, `hit.point`'s) has `x`, `y`, `z`
   (distances), `length` and `normal`, adds and takes away, and scales by a number or a
   quantity; `18m/s` is a `speed`, a speed for a time is a distance and a distance over a
@@ -1009,7 +1051,10 @@ not listed here is still open.
   keys they hear; a `pub` event reaches only mods that list the raiser as a dependency.
   A declared entity handler hears only about entities carrying its component. Cooldown
   keys are prefixed with the calling mod's id by the host, with a cap per mod per entity
-  [decided by the owner, 2026-11-11; engine work, not built yet].
+  [decided by the owner, 2026-11-11; built in the second engine wave, 2026-11-14]. A
+  mod built before the wave hears its own events, and entity events about entities
+  carrying any of its components. Not built yet: the check that a mod plays only its
+  own sounds or a dependency's.
 
 ## Editor code
 
