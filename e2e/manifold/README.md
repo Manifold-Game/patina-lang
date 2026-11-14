@@ -21,6 +21,14 @@ meeting another player's box alike on both; and a live edit to the motion's step
 reaching both machines. `tests/frost_baseline.rs` runs the server-only frost staff as
 the example writes it, its Cooldown the engine's reaction cooldown started and read by
 server code.
+`tests/freeze.rs` is rung 8: the freeze spell across mods. The trait is a script of
+the base stand-ins (a data pack), the caster `tests/mods/patina-nova` and the offerer
+`tests/mods/patina-belt` each depend on the stand-ins and not on each other, and the
+nova's server press freezes whatever near it offers the trait, in either mod: the
+recharge, the conveyor's thaw and its event, the trait's default, a live edit to an
+offerer that reloads its mod alone, a session without the offerer's mod, an offerer
+that fails (the cast is undone and the problem is the offerer's), and what a call
+costs by its kind, read from the server's cost ledger.
 `tests/fields.rs` is rung 5: reloads that change the minigame's fields mid-round (a new
 synced var, a `was` rename, a type change with `upgrade(old)`, an edit that also changes
 what a wait keeps, restarted by `on load`, and an edit the engine refuses), a save and
@@ -29,7 +37,8 @@ restart across field changes, and the cost of a reload that migrates 2,000 entit
 `tests/probes_predicted.rs` and `tests/probes_server.rs` run the small components of
 `tests/mods/patina-probes`, one finding of the foundation review each (a `server { }`
 block's powers on two machines, an optional enum var, a component listed by its base
-part, a call chain that comes back, a refused wait, overflow, a handler that waits).
+part, a call chain that comes back, a refused wait, overflow, a handler that waits,
+a `match` that takes a case's values apart).
 `tests/reload_rules.rs` pins what the build says of a save (`P0970`, `P0971`, `P0972`)
 against what the engine then does with it.
 
