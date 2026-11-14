@@ -124,6 +124,12 @@ pub fn check_body(cx: CheckCx<'_>, component: usize, body: BodySyntax<'_>) -> Ch
         _ => None,
     };
     c.timer = timer.is_some();
+    // A handler of a placed thing's event (`on start_button.pressed`): which
+    // setting's thing it hears.
+    let source = match &body {
+        BodySyntax::Handler(i, _) => comp.handlers[*i].source,
+        _ => None,
+    };
     // A one-line function's code is its `=>` value [T2, call I].
     let arrow = match &body {
         BodySyntax::Fn(_, f) if f.body().is_none() => f.arrow_value(),
@@ -201,6 +207,14 @@ pub fn check_body(cx: CheckCx<'_>, component: usize, body: BodySyntax<'_>) -> Ch
     };
     let stmts = match (timer, params.first()) {
         (Some(h), Some(after)) => c.timer_loop(h, *after, stmts, &qualified),
+        _ => stmts,
+    };
+    let stmts = match (source, params.first()) {
+        (Some(setting), Some(from)) => {
+            let mut all = vec![source_filter(comp, setting, *from, syntax_range)];
+            all.extend(stmts);
+            all
+        }
         _ => stmts,
     };
     // Where the body's code is: its block, or a one-line function's value.
@@ -7194,6 +7208,39 @@ impl Cx<'_> {
                     ": Player".to_string(),
                 )));
         }
+    }
+}
+
+/// The first statement of a handler that hears a placed thing's event
+/// ([`crate::items::HandlerSig::source`]): leave, unless the thing that raised it is
+/// the one this entity's setting points at. `from` is the handler's first
+/// parameter, the raiser's lasting id.
+pub fn source_filter(comp: &ComponentSig, setting: usize, from: LocalId, range: TextRange) -> Stmt {
+    let at = TextRange::empty(range.start);
+    Stmt::If {
+        cond: Expr {
+            kind: ExprKind::Binary(
+                BinOp::Ne,
+                Box::new(Expr {
+                    kind: ExprKind::Local(from),
+                    ty: Ty::Int,
+                    range: at,
+                }),
+                Box::new(Expr {
+                    kind: ExprKind::Setting(setting),
+                    ty: comp.settings[setting].ty,
+                    range: at,
+                }),
+            ),
+            ty: Ty::Bool,
+            range: at,
+        },
+        then: vec![Stmt::Return {
+            value: None,
+            range: at,
+        }],
+        otherwise: Vec::new(),
+        range: at,
     }
 }
 

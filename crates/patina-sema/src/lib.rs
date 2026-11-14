@@ -17,7 +17,7 @@ pub use diag::{Diagnostic, Edit, Fix, Severity};
 pub use interface::Interface;
 pub use items::{
     Assets, Audience, ComponentSig, Const, FileItems, FnSig, Got, HandlerSig, Held, Holder, ItemCx,
-    SettingSig, TIMER_AGAIN, TIMER_FRESH, TIMER_VAR, UpgradeSig, VarSig, file_items,
+    SOURCE, SettingSig, TIMER_AGAIN, TIMER_FRESH, TIMER_VAR, UpgradeSig, VarSig, file_items,
 };
 pub use prelude::HostPrelude;
 pub use thir::TypedBody;

@@ -116,6 +116,9 @@ pub const SUBMIT_CHECKED: &str = "patina.host.submit_checked";
 pub const HAS_TAG: &str = "patina.host.entity.has_tag";
 pub const DESPAWN: &str = "patina.host.entity.despawn";
 pub const EMIT: &str = "patina.host.emit";
+/// `emit_with(subject, key, len, public, values, len)`: [`EMIT`] for an event that
+/// carries values, as their bytes.
+pub const EMIT_WITH: &str = "patina.host.emit_with";
 pub const RUN_BEGIN: &str = "patina.host.run_begin";
 pub const RUN_END: &str = "patina.host.run_end";
 pub const LOG_REFUSALS: &str = "patina.host.log_refusals";
@@ -521,6 +524,44 @@ impl Glue<'_> {
         });
         let v = b.load(MemTy::U8, l(rp), po);
         b.ret(vec![l(v)]);
+        Ok(b.finish())
+    }
+
+    /// [`EMIT_WITH`]: `messages.raise` on the entity, with the event's values.
+    pub fn emit_with(&self, m: &mut Module) -> Result<Function, String> {
+        let iface = format!("manifold:entity/messages@{}", self.resolved.version);
+        let (callee, sig) = self.import(m, &iface, "raise")?;
+        let ret = self.types.result_of(&iface, "raise")?;
+        let mut b = FnBuilder::new(
+            EMIT_WITH,
+            vec![
+                ValTy::I64,
+                ValTy::I32,
+                ValTy::I32,
+                ValTy::I32,
+                ValTy::I32,
+                ValTy::I32,
+            ],
+            vec![],
+        );
+        let rp = Self::alloc(&mut b, self.types.size(&ret).max(16), 8);
+        let args = vec![
+            l(b.param(0)),
+            l(b.param(1)),
+            l(b.param(2)),
+            l(b.param(4)),
+            l(b.param(5)),
+            l(b.param(3)),
+            l(rp),
+        ];
+        self.checked_read(&sig, &args, &b)?;
+        b.emit(Inst::Call {
+            callee,
+            args,
+            results: vec![],
+        });
+        self.refuse_unless_ok(&mut b, m, &ret, rp, "the event was not raised")?;
+        b.ret(vec![]);
         Ok(b.finish())
     }
 

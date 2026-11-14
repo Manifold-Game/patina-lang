@@ -53,6 +53,9 @@ pub struct Glue<'a> {
     /// The loads of some of a component's parts that entries asked for: the
     /// component, the parts read, the parts written back.
     pub some_loads: std::cell::RefCell<std::collections::BTreeSet<(usize, u32, u32)>>,
+    /// The events with values that code emits: the component and the event. Each
+    /// gets a function that writes its values out and raises it ([`emit_name`]).
+    pub emits: std::cell::RefCell<std::collections::BTreeSet<(String, String)>>,
 }
 
 /// What [`Glue::lower_host`] found the module uses.
@@ -73,6 +76,25 @@ pub enum DispatchEvent {
     Touch,
     /// A script event of the mod, by its full key (`patina-door:hinge.opened`).
     Script(String),
+    /// A script event raised by the placed thing a setting points at
+    /// (`on start_button.pressed`): the key, and the setting's index. It is heard by
+    /// every entity that has the component, each for its own setting's thing.
+    From(String, usize),
+    /// The entity came to be: what starts timer `n` of the component (its
+    /// handler's index) [T5].
+    Timer(usize),
+    /// The entity reached the end of its path (`on mover.arrived`).
+    Arrived,
+}
+
+impl DispatchEvent {
+    /// The script event's key, when it is one.
+    pub fn key(&self) -> Option<&str> {
+        match self {
+            DispatchEvent::Script(k) | DispatchEvent::From(k, _) => Some(k),
+            _ => None,
+        }
+    }
 }
 
 /// A component's frame: its parts and layout.
@@ -176,6 +198,7 @@ impl<'a> Glue<'a> {
             pred_global: bundle_global,
             part_states: false,
             some_loads: Default::default(),
+            emits: Default::default(),
         }
     }
 
@@ -998,10 +1021,19 @@ impl<'a> Glue<'a> {
                     subject,
                     args,
                 } => {
+                    // An event with values: a function of its own writes them out.
                     if !args.is_empty() {
-                        return Err(format!(
-                            "`{component}.{event}` carries values, which this backend does not send yet"
+                        self.emits
+                            .borrow_mut()
+                            .insert((component.clone(), event.clone()));
+                        let mut all = vec![subject, i32c(i32::from(public))];
+                        all.extend(args);
+                        out.push(crate::glue_ext::call(
+                            &emit_name(&component, &event),
+                            all,
+                            vec![],
                         ));
+                        return Ok(());
                     }
                     used.emit = true;
                     let key = format!("{}.{event}", crate::decls::snake(&component));
@@ -1299,13 +1331,34 @@ impl<'a> Glue<'a> {
             }
             None => None,
         };
-        let keys: Vec<(String, patina_ir::DataId)> = dispatches
-            .iter()
-            .filter_map(|d| match &d.event {
-                DispatchEvent::Script(k) => Some((k.clone(), m.data(k.as_bytes().to_vec()))),
-                _ => None,
-            })
-            .collect();
+        let mut keys: Vec<(String, patina_ir::DataId)> = Vec::new();
+        for d in dispatches {
+            if let Some(k) = d.event.key()
+                && !keys.iter().any(|(have, _)| have == k)
+            {
+                keys.push((k.to_string(), m.data(k.as_bytes().to_vec())));
+            }
+        }
+        // An entity that came to be, for the components with timers; one that
+        // reached its path's end, for those that hear it.
+        let spawned = match self.resolved.spawned {
+            Some((_, index))
+                if dispatches
+                    .iter()
+                    .any(|d| matches!(d.event, DispatchEvent::Timer(_))) =>
+            {
+                Some((index, entity_fields("Spawned")?.1))
+            }
+            _ => None,
+        };
+        let arrived = match self.resolved.arrived {
+            Some((_, _, index, kind))
+                if dispatches.iter().any(|d| d.event == DispatchEvent::Arrived) =>
+            {
+                Some((index, kind, entity_fields("PathDone")?.1))
+            }
+            _ => None,
+        };
         let mut skips = Skips::new(schemas);
         let mut failure: Result<(), String> = Ok(());
         b.loop_(|b| {
@@ -1357,6 +1410,35 @@ impl<'a> Glue<'a> {
                         b.if_(l(is), |b| {
                             if let Err(e) = self.entity_event(
                                 b, fields, p, handle, dispatches, frames, &mut skips, true,
+                            ) {
+                                failure = Err(e);
+                            }
+                        });
+                    }
+                    if let Some((index, fields)) = &spawned {
+                        let is = b.bin32(BinOp::Eq, l(ed), i32c(*index as i32));
+                        b.if_(l(is), |b| {
+                            if let Err(e) = self.entity_alone(
+                                b, fields, "entity", None, p, handle, dispatches, frames,
+                                &mut skips,
+                            ) {
+                                failure = Err(e);
+                            }
+                        });
+                    }
+                    if let Some((index, kind, fields)) = &arrived {
+                        let is = b.bin32(BinOp::Eq, l(ed), i32c(*index as i32));
+                        b.if_(l(is), |b| {
+                            if let Err(e) = self.entity_alone(
+                                b,
+                                fields,
+                                "follower",
+                                Some(*kind),
+                                p,
+                                handle,
+                                dispatches,
+                                frames,
+                                &mut skips,
                             ) {
                                 failure = Err(e);
                             }
@@ -1474,6 +1556,69 @@ impl<'a> Glue<'a> {
         Ok(())
     }
 
+    /// An entity event about one entity and nothing else: `Spawned { entity, … }`
+    /// (to each timer of each component with one) or `PathDone { follower, path,
+    /// kind }` when its kind is `kind` (to each component that hears an arrival).
+    /// `who` names the field the entity is in.
+    #[allow(clippy::too_many_arguments)]
+    fn entity_alone(
+        &self,
+        b: &mut FnBuilder,
+        fields: &[patina_host::schema::Field],
+        who: &str,
+        kind: Option<u32>,
+        p: Local,
+        handle: Local,
+        dispatches: &[UseDispatch<'_>],
+        frames: &[Frame<'_>],
+        skips: &mut Skips<'_>,
+    ) -> Result<(), String> {
+        let mut entity = None;
+        let mut said = None;
+        for f in fields {
+            match (f.name.as_str(), &f.ty) {
+                (name, STy::Ref(r)) if name == who => {
+                    let mut pair = (None, None);
+                    for rf in self.bundle.schemas.fields(r)? {
+                        match (rf.name.as_str(), &rf.ty) {
+                            ("entity", STy::Prim(Prim::U64)) => pair.0 = Some(read_varint(b, p)),
+                            ("id", STy::Prim(Prim::U64)) => pair.1 = Some(read_varint(b, p)),
+                            _ => skips.skip(b, &rf.ty, p),
+                        }
+                    }
+                    entity = Some((
+                        pair.0.ok_or("an entity reference without its handle")?,
+                        pair.1.ok_or("an entity reference without its id")?,
+                    ));
+                }
+                ("kind", STy::Ref(_)) if kind.is_some() => said = Some(read_varint32(b, p)),
+                _ => skips.skip(b, &f.ty, p),
+            }
+        }
+        let Some(entity) = entity else {
+            return Err(format!("an entity event lacks its `{who}`"));
+        };
+        let fires = match (kind, said) {
+            (Some(k), Some(said)) => b.bin32(BinOp::Eq, l(said), i32c(k as i32)),
+            (Some(_), None) => return Err("an entity event lacks its kind".into()),
+            (None, _) => b.set(ValTy::I32, Expr::Op(i32c(1))),
+        };
+        b.if_(l(fires), |b| {
+            for d in dispatches.iter().filter(|d| match d.event {
+                DispatchEvent::Timer(_) => kind.is_none(),
+                DispatchEvent::Arrived => kind.is_some(),
+                _ => false,
+            }) {
+                b.call_fn(
+                    &dispatch_name(&frames[d.component], &d.event),
+                    vec![l(handle), l(entity.0), l(entity.1), i64c(0), i64c(0)],
+                    &[],
+                );
+            }
+        });
+        Ok(())
+    }
+
     /// A `ScriptEvent { entity, id, key, args, public }`: to every component that
     /// handles the event of that key, on that entity.
     #[allow(clippy::too_many_arguments)]
@@ -1489,6 +1634,16 @@ impl<'a> Glue<'a> {
         keys: &[(String, patina_ir::DataId)],
     ) -> Result<(), String> {
         let (mut entity, mut id, mut key) = (None, None, None);
+        // The event's values, as their bytes: where they are and how many. Read
+        // only in a mod with a handler that is given some.
+        let wanted = dispatches.iter().any(|d| {
+            d.event.key().is_some()
+                && [d.player, d.other]
+                    .iter()
+                    .flatten()
+                    .any(|(h, _)| !h.params.is_empty())
+        });
+        let mut values = None;
         for f in fields {
             match f.name.as_str() {
                 "entity" => entity = Some(read_varint(b, p)),
@@ -1499,14 +1654,28 @@ impl<'a> Glue<'a> {
                     b.assign(p, Expr::Bin(BinOp::Add, ValTy::I32, l(p), l(n)));
                     key = Some((at, n));
                 }
+                "args" if wanted => {
+                    let n = read_varint32(b, p);
+                    let at = b.set(ValTy::I32, Expr::Op(l(p)));
+                    b.assign(p, Expr::Bin(BinOp::Add, ValTy::I32, l(p), l(n)));
+                    values = Some((at, n));
+                }
                 _ => skips.skip(b, &f.ty, p),
             }
         }
+        // A dispatch takes them where another event's other entity goes.
+        let (vp, vn) = match values {
+            Some((at, n)) => (
+                l(b.un(UnOp::ExtendU, ValTy::I32, l(at))),
+                l(b.un(UnOp::ExtendU, ValTy::I32, l(n))),
+            ),
+            None => (i64c(0), i64c(0)),
+        };
         let (Some(entity), Some(id), Some((kp, kn))) = (entity, id, key) else {
             return Err("`HostEvent::ScriptEvent` lacks its entity, id or key".into());
         };
         for d in dispatches {
-            let DispatchEvent::Script(full) = &d.event else {
+            let Some(full) = d.event.key() else {
                 continue;
             };
             let Some((_, data)) = keys.iter().find(|(k, _)| k == full) else {
@@ -1521,7 +1690,7 @@ impl<'a> Glue<'a> {
             b.if_(l(same[0]), |b| {
                 b.call_fn(
                     &dispatch_name(&frames[d.component], &d.event),
-                    vec![l(handle), l(entity), l(id), i64c(0), i64c(0)],
+                    vec![l(handle), l(entity), l(id), vp.clone(), vn.clone()],
                     &[],
                 );
             });
@@ -1555,6 +1724,105 @@ impl<'a> Glue<'a> {
             }
         }
         Ok(())
+    }
+
+    /// The function that hears a placed thing's event for every entity that has the
+    /// component ([`DispatchEvent::From`]): each is handed the event, with which
+    /// thing raised it, and its handler leaves unless that is its own setting's.
+    /// The entities are found as `world.all(Component)` finds them.
+    pub fn dispatch_everywhere(&self, d: &UseDispatch<'_>, frames: &[Frame<'_>]) -> Function {
+        let name = dispatch_name(&frames[d.component], &d.event);
+        let mut b = FnBuilder::new(
+            name.clone(),
+            vec![ValTy::I32, ValTy::I64, ValTy::I64, ValTy::I64, ValTy::I64],
+            vec![],
+        );
+        let (handle, raiser_id, values, len) = (b.param(0), b.param(2), b.param(3), b.param(4));
+        let zero = Operand::F64(0f64.to_bits());
+        let found = b.call_fn(
+            &patina_ir::query_component_entry(&frames[d.component].component.name),
+            vec![i32c(0), zero.clone(), zero.clone(), zero.clone(), zero],
+            &[ValTy::I32, ValTy::I32],
+        );
+        let at = b.set(ValTy::I32, Expr::Op(l(found[0])));
+        let i = b.set(ValTy::I32, Expr::Op(i32c(0)));
+        b.loop_(|b| {
+            let done = b.bin32(BinOp::GeS, l(i), l(found[1]));
+            b.emit(Inst::BrIf(l(done), 1));
+            let entity = b.load(MemTy::I64, l(at), 0);
+            let id = b.load(MemTy::I64, l(at), 8);
+            b.call_fn(
+                &format!("{name}.at"),
+                vec![l(handle), l(entity), l(id), l(values), l(len), l(raiser_id)],
+                &[],
+            );
+            b.assign(
+                at,
+                Expr::Bin(
+                    BinOp::Add,
+                    ValTy::I32,
+                    l(at),
+                    i32c(patina_ir::ENTITY_BYTES as i32),
+                ),
+            );
+            b.assign(i, Expr::Bin(BinOp::Add, ValTy::I32, l(i), i32c(1)));
+            b.emit(Inst::Br(0));
+        });
+        b.ret(vec![]);
+        b.finish()
+    }
+
+    /// [`emit_name`]: `(subject, public, values…)`. The values are written out as a
+    /// call's are ([`crate::wire`]) and the event raised with them.
+    pub fn emit_values_fn(
+        &self,
+        m: &mut Module,
+        component: &ComponentSig,
+        event: &patina_sema::items::EventDecl,
+    ) -> Function {
+        let mut params = vec![ValTy::I64, ValTy::I32];
+        for (_, ty) in &event.params {
+            params.extend(patina_ir::lower::flat(*ty));
+        }
+        let mut b = FnBuilder::new(
+            emit_name(&component.name, &event.name),
+            params.clone(),
+            vec![],
+        );
+        let locals: Vec<Local> = (2..params.len()).map(|i| b.param(i)).collect();
+        let mut texts = Vec::new();
+        let mut fixed = 0;
+        let mut k = 0;
+        for (_, ty) in &event.params {
+            fixed += crate::wire::room(*ty, &locals, &mut k, &mut texts);
+        }
+        let size = b.set(ValTy::I32, Expr::Op(i32c(fixed.max(1))));
+        for text in texts {
+            b.assign(size, Expr::Bin(BinOp::Add, ValTy::I32, l(size), l(text)));
+        }
+        let buf = b.call_fn(runtime::ALLOC, vec![l(size), i32c(8)], &[ValTy::I32])[0];
+        let q = b.set(ValTy::I32, Expr::Op(l(buf)));
+        let mut k = 0;
+        for (_, ty) in &event.params {
+            crate::wire::encode(&mut b, *ty, &locals, &mut k, q);
+        }
+        let len = b.bin32(BinOp::Sub, l(q), l(buf));
+        let key = format!("{}.{}", crate::decls::snake(&component.name), event.name);
+        let d = m.data(key.as_bytes().to_vec());
+        b.call_fn(
+            crate::glue_ext::EMIT_WITH,
+            vec![
+                l(b.param(0)),
+                Operand::Data(d),
+                i32c(key.len() as i32),
+                l(b.param(1)),
+                l(buf),
+                l(len),
+            ],
+            &[],
+        );
+        b.ret(vec![]);
+        b.finish()
     }
 
     /// Whether entity `who` has every component `with` names (their base parts).
@@ -1600,13 +1868,33 @@ impl<'a> Glue<'a> {
         let (enter, _) = self.import(m, &diag, "enter")?;
         let (leave, _) = self.import(m, &diag, "leave")?;
 
-        let mut b = FnBuilder::new(
-            dispatch_name(&frames[d.component], &d.event),
-            vec![ValTy::I32, ValTy::I64, ValTy::I64, ValTy::I64, ValTy::I64],
-            vec![],
-        );
+        // A placed thing's event is heard on every entity that has the component:
+        // this is the function for one of them, which is also told the raiser.
+        let from = matches!(d.event, DispatchEvent::From(..));
+        let name = dispatch_name(&frames[d.component], &d.event);
+        let mut b = if from {
+            FnBuilder::new(
+                format!("{name}.at"),
+                vec![
+                    ValTy::I32,
+                    ValTy::I64,
+                    ValTy::I64,
+                    ValTy::I64,
+                    ValTy::I64,
+                    ValTy::I64,
+                ],
+                vec![],
+            )
+        } else {
+            FnBuilder::new(
+                name,
+                vec![ValTy::I32, ValTy::I64, ValTy::I64, ValTy::I64, ValTy::I64],
+                vec![],
+            )
+        };
         let (handle, target, target_id, user, user_id) =
             (b.param(0), b.param(1), b.param(2), b.param(3), b.param(4));
+        let raiser = from.then(|| b.param(5));
         // Not ours, or something it needs is missing: nothing runs.
         for &c in &d.reach {
             let present = self.carries(&mut b, frames, c, l(handle), l(target));
@@ -1658,10 +1946,28 @@ impl<'a> Glue<'a> {
             });
         }
         if let Some((h, label)) = d.other {
-            let args = if matches!(d.event, DispatchEvent::Script(_)) {
-                vec![]
-            } else {
-                vec![l(user), l(user_id)]
+            let args = match &d.event {
+                DispatchEvent::Use | DispatchEvent::Touch => vec![l(user), l(user_id)],
+                // A script event's values: read from their bytes (`user` is where
+                // they are), each into its flat values, in the handler's order. The
+                // raiser of a placed thing's event goes first.
+                DispatchEvent::Script(_) | DispatchEvent::From(..) => {
+                    let mut args: Vec<Operand> = raiser.iter().map(|r| l(*r)).collect();
+                    let values = &h.params[usize::from(from)..];
+                    if !values.is_empty() {
+                        let p = b.un(UnOp::Wrap, ValTy::I64, l(user));
+                        for param in values {
+                            let outs: Vec<Local> = patina_ir::lower::flat(param.ty)
+                                .into_iter()
+                                .map(|t| b.local(t))
+                                .collect();
+                            crate::wire::decode(&mut b, param.ty, &outs, &mut 0, p);
+                            args.extend(outs.into_iter().map(l));
+                        }
+                    }
+                    args
+                }
+                DispatchEvent::Timer(_) | DispatchEvent::Arrived => vec![],
             };
             run(&mut b, h, label, args);
         }
@@ -1841,11 +2147,21 @@ pub(crate) fn add_once(m: &mut Module, f: Function) {
 }
 
 pub fn dispatch_name(frame: &Frame<'_>, event: &DispatchEvent) -> String {
+    let c = &frame.component.name;
     match event {
-        DispatchEvent::Use => format!("patina.dispatch.{}.use", frame.component.name),
-        DispatchEvent::Touch => format!("patina.dispatch.{}.touch", frame.component.name),
-        DispatchEvent::Script(k) => format!("patina.dispatch.{}.on.{k}", frame.component.name),
+        DispatchEvent::Use => format!("patina.dispatch.{c}.use"),
+        DispatchEvent::Touch => format!("patina.dispatch.{c}.touch"),
+        DispatchEvent::Script(k) => format!("patina.dispatch.{c}.on.{k}"),
+        DispatchEvent::From(k, setting) => format!("patina.dispatch.{c}.on.{k}.from.{setting}"),
+        DispatchEvent::Timer(n) => format!("patina.dispatch.{c}.every.{n}"),
+        DispatchEvent::Arrived => format!("patina.dispatch.{c}.arrived"),
     }
+}
+
+/// `patina.emit.<Component>.<event>(subject, values…)`: raise an event that carries
+/// values.
+pub fn emit_name(component: &str, event: &str) -> String {
+    format!("patina.emit.{component}.{event}")
 }
 
 pub fn decode_name(mod_id: &str, part: &Part) -> String {

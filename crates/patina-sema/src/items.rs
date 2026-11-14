@@ -865,6 +865,10 @@ pub fn remote_reads(files: &[&SyntaxNode], components: &mut [ComponentSig]) {
     }
 }
 
+/// The name of the parameter that tells a handler which placed thing raised the
+/// event it hears ([`HandlerSig::source`]): no source can write it.
+pub const SOURCE: &str = "source#";
+
 /// What each handler of one of the mod's events is given [T7]: the event says what
 /// its values are, and the handler names as many of them as it wants, from the
 /// first. A type the handler wrote must be the event's. Only the whole mod knows
@@ -937,6 +941,24 @@ pub fn event_values(components: &mut [ComponentSig]) -> Vec<(String, Diagnostic)
                 p.ty = *ty;
             }
             let params = h.params.clone();
+            // An event of a placed thing a setting points at is heard by every
+            // entity that has the component: the handler is told which thing raised
+            // it (its lasting id), before the event's values, and runs for its own
+            // setting's thing alone ([`SOURCE`]).
+            if h.source.is_some() {
+                let at = h.event_range;
+                h.params.insert(
+                    0,
+                    HandlerParam {
+                        name: SOURCE.to_string(),
+                        name_range: at,
+                        ty: Ty::Int,
+                        filter: None,
+                        with: Vec::new(),
+                        with_at: at.end,
+                    },
+                );
+            }
             for f in c.fns.iter_mut().filter(|f| f.of_handler == Some(hi)) {
                 if f.timer.is_none() {
                     f.params = params.clone();

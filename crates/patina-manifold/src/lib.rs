@@ -362,11 +362,20 @@ impl Backend {
         for (ci, c) in input.components.iter().enumerate() {
             for (hi, h) in c.handlers.iter().enumerate() {
                 let event = match &h.script {
-                    Some((comp, ev)) => DispatchEvent::Script(format!(
-                        "{}:{}.{ev}",
-                        input.mod_id,
-                        decls::snake(comp)
-                    )),
+                    Some((comp, ev)) => {
+                        let key = format!("{}:{}.{ev}", input.mod_id, decls::snake(comp));
+                        match h.source {
+                            Some(setting) => DispatchEvent::From(key, setting),
+                            None => DispatchEvent::Script(key),
+                        }
+                    }
+                    // A timer is started when its entity comes to be [T5].
+                    None if h.every.is_some() && self.resolved.spawned.is_some() => {
+                        DispatchEvent::Timer(hi)
+                    }
+                    None if self.resolved.arrived.map(|a| a.0) == Some(h.event_id) => {
+                        DispatchEvent::Arrived
+                    }
                     None if h.event_id == self.resolved.use_event => DispatchEvent::Use,
                     None if self.resolved.touch_event.map(|t| t.0) == Some(h.event_id) => {
                         DispatchEvent::Touch
@@ -544,6 +553,26 @@ impl Backend {
         }
         glue.logs_refusals = self.uses_entity_ops(&m);
         glue.lower_host(&mut m)?;
+        // An event that carries values is raised by a function of its own.
+        let emitted: Vec<(String, String)> = glue.emits.borrow().iter().cloned().collect();
+        for (component, event) in &emitted {
+            let found = input
+                .components
+                .iter()
+                .find(|c| c.name == *component)
+                .and_then(|c| c.event(event).map(|(_, e)| (c, e)));
+            let Some((c, e)) = found else {
+                return Err(format!(
+                    "a body emits `{component}.{event}`, which is declared nowhere"
+                ));
+            };
+            let f = glue.emit_values_fn(&mut m, c, e);
+            m.functions.push(f);
+        }
+        if !emitted.is_empty() {
+            let f = glue.emit_with(&mut m)?;
+            m.functions.push(f);
+        }
         // Asset settings turned back into keys, one glue per registry used.
         for fr in &frames {
             for s in &fr.component.settings {
@@ -834,6 +863,21 @@ impl Backend {
             for d in &dispatches {
                 let f = glue.dispatch(&mut m, d, &frames)?;
                 m.functions.push(f);
+                // A placed thing's event: heard on every entity that has the
+                // component, found as a query for it finds them.
+                if matches!(d.event, DispatchEvent::From(..)) {
+                    let c = &input.components[d.component];
+                    let query = patina_ir::query_component_entry(&c.name);
+                    if m.function(&query).is_none() {
+                        let f = Glue::query_component_fn(&mut m, &c.name, part_id(c));
+                        m.functions.push(f);
+                    }
+                    if m.function(calling::FIND).is_none() {
+                        let find = glue.query_find_fn(&mut m)?;
+                        m.functions.push(find);
+                    }
+                    m.functions.push(glue.dispatch_everywhere(d, &frames));
+                }
             }
             let fp = glue.find_player_fn(&mut m)?;
             m.functions.push(fp);
@@ -862,7 +906,7 @@ impl Backend {
                         Some(t) => 1 << t.1,
                         None => 0,
                     },
-                    DispatchEvent::Script(key) => {
+                    DispatchEvent::Script(key) | DispatchEvent::From(key, _) => {
                         let bit = self
                             .resolved
                             .script_event
@@ -873,6 +917,14 @@ impl Backend {
                         }
                         continue;
                     }
+                    DispatchEvent::Timer(_) => match self.resolved.spawned {
+                        Some((bit, _)) => 1 << bit,
+                        None => 0,
+                    },
+                    DispatchEvent::Arrived => match self.resolved.arrived {
+                        Some((_, bit, _, _)) => 1 << bit,
+                        None => 0,
+                    },
                 };
                 entity_kinds |= kind;
                 let logical = decls::snake(&input.components[d.component].name);

@@ -256,9 +256,13 @@ fn starter(
         })
         .collect();
     let params: Vec<LocalId> = (0..locals.len() as u32).map(LocalId).collect();
+    // A handler of a placed thing's event is told first which thing raised it; that
+    // is the handler's to look at, not the function's it starts.
+    let told = usize::from(h.source.is_some());
     let args = params
         .iter()
         .zip(&h.params)
+        .skip(told)
         .map(|(id, p)| Expr {
             kind: ExprKind::Local(*id),
             ty: p.ty,
@@ -334,17 +338,22 @@ fn starter(
         params,
         ret: patina_sema::Ty::Unit,
         fails: None,
-        stmts: vec![Stmt::Expr(Expr {
-            kind: ExprKind::Start {
-                component: ci as u16,
-                func: fi,
-                qualified: f.qualified.clone(),
-                args,
-                params: h.params.iter().map(|p| p.ty).collect(),
-            },
-            ty: patina_sema::Ty::Task,
-            range,
-        })],
+        stmts: h
+            .source
+            .map(|setting| patina_sema::check::source_filter(comp, setting, LocalId(0), range))
+            .into_iter()
+            .chain([Stmt::Expr(Expr {
+                kind: ExprKind::Start {
+                    component: ci as u16,
+                    func: fi,
+                    qualified: f.qualified.clone(),
+                    args,
+                    params: h.params.iter().skip(told).map(|p| p.ty).collect(),
+                },
+                ty: patina_sema::Ty::Task,
+                range,
+            })])
+            .collect(),
         range,
         header: patina_syntax::TextRange::new(start, range.start.max(start)),
     }

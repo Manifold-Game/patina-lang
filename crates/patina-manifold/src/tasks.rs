@@ -82,7 +82,7 @@ pub fn timer_first() -> Function {
     );
     let k = b.bin64(BinOp::ShrU, l(x), Operand::I64(54));
     let k = b.bin64(BinOp::Add, l(k), Operand::I64(1));
-    let k = b.un(UnOp::I64ToF64, ValTy::F64, l(k));
+    let k = b.un(UnOp::I64ToF64, ValTy::I64, l(k));
     let part = b.set(
         ValTy::F64,
         Expr::Bin(

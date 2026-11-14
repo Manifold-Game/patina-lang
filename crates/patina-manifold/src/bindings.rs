@@ -157,6 +157,13 @@ pub enum Lowering {
 pub struct Resolved {
     /// The contract version imports name (`0.2.0`).
     pub version: String,
+    /// An entity came to be (`EntityEvent::Spawned`): its bit in the entity
+    /// channel's kinds and its variant's index. What starts a component's timers.
+    pub spawned: Option<(u32, u32)>,
+    /// The prelude's event of an entity reaching the end of its path
+    /// (`PathFollower.arrived`): its binding, `path_done`'s bit,
+    /// `EntityEvent::PathDone`'s variant and `PathDoneKind::Arrived`'s.
+    pub arrived: Option<(BindingId, u32, u32, u32)>,
     /// The `use` event: `interacted`'s bit in the entity channel's kinds.
     pub interacted_bit: u32,
     /// `EntityEvent::Interacted`'s variant index in the `entity-events` payload.
@@ -500,8 +507,31 @@ pub fn resolve(bundle: &HostBundle, prelude: &HostPrelude) -> Result<Resolved, S
         .variant("HostEvent", "ScriptEvent")
         .ok()
         .map(|v| v.index);
+    let entity_event = |name: &str, variant: &str| -> Option<(u32, u32)> {
+        let ev = d.event("Entity", name).ok()?;
+        Some((
+            ev.bit,
+            bundle.schemas.variant("EntityEvent", variant).ok()?.index,
+        ))
+    };
+    let spawned = entity_event("spawned", "Spawned");
+    let arrived = prelude
+        .events
+        .iter()
+        .find(|e| e.target.as_deref() == Some("Entity.path_done"))
+        .and_then(|e| {
+            let (bit, variant) = entity_event("path_done", "PathDone")?;
+            let kind = bundle
+                .schemas
+                .variant("PathDoneKind", "Arrived")
+                .ok()?
+                .index;
+            Some((e.id, bit, variant, kind))
+        });
     Ok(Resolved {
         version,
+        spawned,
+        arrived,
         touch_event,
         script_event,
         asset_registries: d.assets.clone(),

@@ -319,4 +319,4 @@ host fn PathFollower.follow(path: Path) = "guest:path.follow"
 host let PathFollower.progress: float = "guest:path.progress"
 
 // It reached the end of its path.
-host event PathFollower.arrived() = "guest:path.arrived"
+host event PathFollower.arrived() = "Entity.path_done"
