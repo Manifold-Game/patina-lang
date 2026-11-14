@@ -221,6 +221,9 @@ pub struct Machine<'m, H> {
     pub fuel: u64,
     /// The line of the last statement begun.
     pub line: u32,
+    /// When set, the steps taken in each function's own body, by its name: what a
+    /// cost test reads to say where a call's steps go.
+    pub profile: Option<std::collections::BTreeMap<&'m str, u64>>,
     by_name: HashMap<&'m str, &'m Function>,
 }
 
@@ -255,6 +258,7 @@ impl<'m, H: Host> Machine<'m, H> {
             host,
             fuel: 10_000_000,
             line: 0,
+            profile: None,
             by_name: module
                 .functions
                 .iter()
@@ -386,6 +390,9 @@ impl<'m, H: Host> Machine<'m, H> {
                 return Err(Trap::OutOfFuel);
             }
             self.fuel -= 1;
+            if let Some(profile) = &mut self.profile {
+                *profile.entry(f.name.as_str()).or_default() += 1;
+            }
             match i {
                 Inst::Set(l, e) => {
                     let v = self.expr(locals, e)?;

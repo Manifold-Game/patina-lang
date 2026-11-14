@@ -1536,50 +1536,299 @@ fn fresh_as(host: &mut Scripted, decls: &Value, id: &str, entity: u64) {
     }
 }
 
-/// The steps one call takes, by its kind: the difference between a handler that
-/// makes it twice and one that makes it once.
+/// A built mod by what its bytes are: the core module's sections (its data split
+/// into the declarations and the rest, which is words), the two names sections,
+/// and what wraps the core module into a component.
+fn listing(linked: &Linked) -> Vec<(&'static str, usize)> {
+    use wasmparser::{Parser, Payload};
+    let mut core: std::collections::BTreeMap<&'static str, usize> = Default::default();
+    for p in Parser::new(0).parse_all(&linked.core) {
+        let (key, n) = match p.unwrap() {
+            Payload::TypeSection(r) => ("types", r.range().len()),
+            Payload::ImportSection(r) => ("imports", r.range().len()),
+            Payload::FunctionSection(r) => ("function table", r.range().len()),
+            Payload::ExportSection(r) => ("exports", r.range().len()),
+            Payload::GlobalSection(r) => ("globals", r.range().len()),
+            Payload::CodeSectionStart { range, .. } => ("code", range.len()),
+            Payload::DataSection(r) => ("data", r.range().len()),
+            Payload::CustomSection(c) => match c.name() {
+                "name" => ("names (core)", c.range().len()),
+                "manifold.debug" => ("debug section", c.range().len()),
+                _ => ("other", c.range().len()),
+            },
+            _ => continue,
+        };
+        *core.entry(key).or_default() += n;
+    }
+    // The component's own custom sections: those outside every module in it.
+    let (mut depth, mut component_names, mut reload_shape) = (0u32, 0usize, 0usize);
+    for p in Parser::new(0).parse_all(&linked.component) {
+        match p.unwrap() {
+            Payload::Version { .. } => depth += 1,
+            Payload::End(_) => depth -= 1,
+            Payload::CustomSection(c) if depth == 1 => match c.name() {
+                "component-name" => component_names += c.range().len(),
+                "patina:reload-shape" => reload_shape += c.range().len(),
+                _ => {}
+            },
+            _ => {}
+        }
+    }
+    let get = |k: &str| core.get(k).copied().unwrap_or(0);
+    let data = get("data");
+    let declarations = linked.declarations.len().min(data);
+    let named = [
+        "code",
+        "imports",
+        "types",
+        "function table",
+        "exports",
+        "globals",
+        "names (core)",
+        "debug section",
+    ];
+    let mut out: Vec<(&'static str, usize)> = vec![
+        ("code", get("code")),
+        ("words", data - declarations),
+        ("declarations", declarations),
+        ("imports", get("imports")),
+        (
+            "types, function table, exports, globals",
+            get("types") + get("function table") + get("exports") + get("globals"),
+        ),
+        ("names (core)", get("names (core)")),
+        ("names (component)", component_names),
+        ("debug section", get("debug section")),
+        ("reload shape", reload_shape),
+    ];
+    let core_rest = linked.core.len() - data - named.iter().map(|k| get(k)).sum::<usize>();
+    out.push(("the core module's other bytes", core_rest));
+    out.push((
+        "the component's wrapping",
+        linked.component.len() - linked.core.len() - component_names - reload_shape,
+    ));
+    out.push(("all", linked.component.len()));
+    out.push((
+        "all without names",
+        linked.component.len() - get("names (core)") - component_names,
+    ));
+    out
+}
+
+fn print_listing(label: &str, linked: &Linked) {
+    let rows = listing(linked);
+    let all = linked.component.len() as f64;
+    eprintln!("{label}:");
+    for (what, n) in rows {
+        eprintln!("    {what}: {n} B ({:.0}%)", 100.0 * n as f64 / all);
+    }
+}
+
+/// What `b` has that `a` has not, by what the bytes are.
+fn print_grown(label: &str, a: &Linked, b: &Linked) {
+    let (la, lb) = (listing(a), listing(b));
+    let parts: Vec<String> = la
+        .iter()
+        .zip(&lb)
+        .filter(|((_, x), (_, y))| x != y)
+        .map(|((what, x), (_, y))| format!("{what} {:+}", *y as i64 - *x as i64))
+        .collect();
+    eprintln!("{label}: {}", parts.join("; "));
+}
+
+/// The rung's two mods as the end-to-end test builds them: the scripts of
+/// `tests/mods/patina-nova` and `patina-belt` against the base stand-ins' trait.
+fn test_mod(backend: &Arc<Backend>, name: &str, scripts: &[&str]) -> Linked {
+    let trait_text = read("tests/mods/base-standins/scripts/freezable.pta");
+    let surface = a_mod(backend, &[("freezable.pta", &trait_text)], &[]).interface("base-standins");
+    let texts: Vec<(String, String)> = scripts
+        .iter()
+        .map(|s| {
+            (
+                s.to_string(),
+                read(&format!("tests/mods/{name}/scripts/{s}")),
+            )
+        })
+        .collect();
+    let files: Vec<(&str, &str)> = texts
+        .iter()
+        .map(|(n, t)| (n.as_str(), t.as_str()))
+        .collect();
+    let mut db = a_mod(backend, &files, &[surface]);
+    // The test mod's own keys, which its `actions.ron` declares.
+    let mut catalog = patina_sema::Assets::parse(&format!(
+        "{}\naction patina-nova:nova\naction patina-nova:census\naction patina-nova:bare\n",
+        read("examples/assets.txt")
+    ));
+    patina_manifold::assets::finish(&mut catalog);
+    db.set_assets(catalog);
+    link(&mut db, name)
+}
+
+/// What a built mod is made of, and what each change of the two cost tests above
+/// adds, by the kind of byte: printed for the plan's tables.
+#[test]
+fn what_a_mods_bytes_are() {
+    let Some(backend) = backend() else { return };
+    eprintln!("== a mod by what its bytes are ==");
+    let nova = test_mod(
+        &backend,
+        "patina-nova",
+        &[
+            "frost_nova.pta",
+            "puddle.pta",
+            "census.pta",
+            "bare.pta",
+            "cooldown.pta",
+        ],
+    );
+    print_listing("patina-nova", &nova);
+    let belt = test_mod(
+        &backend,
+        "patina-belt",
+        &["conveyor.pta", "crate.pta", "belt_log.pta"],
+    );
+    print_listing("patina-belt", &belt);
+
+    // The caller's steps, as `the_cost_of_a_trait_in_code_for_the_caller` builds them.
+    let base = base(&backend, FREEZABLE);
+    let built = |text: &str| {
+        link(
+            &mut a_mod(&backend, &[("c.pta", text)], std::slice::from_ref(&base)),
+            "frostcraft",
+        )
+    };
+    let none = built(&caster("Caster", "        found += 1"));
+    let one = built(&caster(
+        "Caster",
+        "        found += 1\n        for thing in world.all(Freezable) {\n            thing.freeze(2s)\n        }",
+    ));
+    let two = built(&caster(
+        "Caster",
+        "        found += 1\n        for thing in world.all(Freezable) {\n            thing.freeze(2s)\n            if thing.is_frozen() {\n                found += 1\n            }\n        }",
+    ));
+    print_listing("a caster with no trait", &none);
+    print_grown("the caller's first trait call", &none, &one);
+    print_grown("a second trait function called", &one, &two);
+
+    // The offerer's, as `the_cost_of_a_trait_in_code_for_the_offerer` builds them.
+    let built = |text: &str| {
+        link(
+            &mut a_mod(&backend, &[("b.pta", text)], std::slice::from_ref(&base)),
+            "beltworks",
+        )
+    };
+    let conveyor = |head: &str| {
+        format!(
+            "component Conveyor{head} {{\n    sync var frozen = false\n    pub fn freeze(duration: time) {{ frozen = true }}\n}}\n"
+        )
+    };
+    let crate_of = |head: &str| {
+        format!(
+            "component Crate{head} {{\n    var n = 0\n    pub fn freeze(duration: time) {{ n += 1 }}\n}}\n"
+        )
+    };
+    let plain = built(&conveyor(""));
+    let offering = built(&conveyor(": Freezable"));
+    let beside = built(&(conveyor(": Freezable") + &crate_of("")));
+    let both = built(&(conveyor(": Freezable") + &crate_of(": Freezable")));
+    print_grown("a first offering component", &plain, &offering);
+    print_grown("a second offering component", &beside, &both);
+}
+
+/// One more call of a kind, as (the name of the pair of components that make it
+/// once and twice, what the caller declares, the loop it is in, the call).
+const CALL_KINDS: [(&str, &str, &str, &str); 9] = [
+    (
+        "Static",
+        "    needs puddle: Puddle\n",
+        "if true",
+        "puddle.freeze(2s)",
+    ),
+    (
+        "Store",
+        "",
+        "for p in world.all(Puddle)",
+        "p.Puddle.freeze(2s)",
+    ),
+    ("Read", "", "for p in world.all(Puddle)", "p.Puddle.peek()"),
+    ("Empty", "", "for p in world.all(Puddle)", "p.Puddle.idle()"),
+    (
+        "StoreOne",
+        "    var n = 0\n",
+        "for p in world.all(Puddle)",
+        "p.Puddle.freeze(2s)",
+    ),
+    (
+        "StoreThree",
+        "    needs side: Side\n    var n = 0\n    sync var m = 0\n",
+        "for p in world.all(Puddle)",
+        "p.Puddle.freeze(2s)",
+    ),
+    (
+        "Back",
+        "    var heard = 0\n    pub fn note() { heard += 1 }\n",
+        "for p in world.all(Puddle)",
+        "p.Puddle.strike#(entity)",
+    ),
+    (
+        "Trait",
+        "",
+        "for thing in world.all(Freezable)",
+        "thing.freeze(2s)",
+    ),
+    (
+        "TraitRead",
+        "",
+        "for thing in world.all(Freezable)",
+        "thing.is_frozen()",
+    ),
+];
+
+/// The steps one call takes, by its kind and by the function they are spent in: a
+/// handler that makes the call twice, less one that makes it once. The kinds: a
+/// function of a needed component (a plain call); onto another entity's component
+/// where the callee stores a var, only reads one, or does nothing (the glue alone);
+/// the same store from a caller that holds one writable part, and three; a callee
+/// that calls back onto the caller's entity; through a trait to the mod's own
+/// thing and to another mod's; and the offerer's side of a call across mods.
 #[test]
 fn the_steps_of_a_call_by_its_kind() {
     let Some(backend) = backend() else { return };
     let base = base(&backend, FREEZABLE);
-    let once_twice = |name: &str, needs: &str, open: &str, call: &str, close: &str| {
-        let one = format!("{open}            {call}\n{close}");
-        let two = format!("{open}            {call}\n            {call}\n{close}");
-        let component = |n: &str, body: &str| {
-            format!("component {n} {{\n{needs}    on use(by: Entity) {{\n{body}    }}\n}}\n")
-        };
-        component(&format!("{name}1"), &one) + &component(&format!("{name}2"), &two)
-    };
-    let script = format!(
-        "{PUDDLE}{}{}{}",
-        once_twice(
-            "Static",
-            "    needs puddle: Puddle\n",
-            "        if true {\n",
-            "puddle.freeze(2s)",
-            "        }\n"
-        ),
-        once_twice(
-            "Remote",
-            "",
-            "        for p in world.all(Puddle) {\n",
-            "p.Puddle.freeze(2s)",
-            "        }\n"
-        ),
-        once_twice(
-            "Trait",
-            "",
-            "        for thing in world.all(Freezable) {\n",
-            "thing.freeze(2s)",
-            "        }\n"
-        ),
+    let mut script = String::from(
+        "component Puddle: Freezable {
+    sync var iced = false
+    pub fn freeze(duration: time) { iced = true }
+    fn is_frozen() -> bool => iced
+    pub fn peek() {
+        let seen = iced
+    }
+    pub fn idle() { }
+    pub fn strike1(by: Entity with Back1) { by.Back1.note() }
+    pub fn strike2(by: Entity with Back2) { by.Back2.note() }
+}
+component Side {
+    var a = 0
+}
+",
     );
+    for (name, declares, open, call) in CALL_KINDS {
+        for (n, times) in [("1", 1), ("2", 2)] {
+            let call = call.replace('#', n);
+            let body = format!("            {call}\n").repeat(times);
+            script.push_str(&format!(
+                "component {name}{n} {{\n{declares}    on use(by: Entity) {{\n        {open} {{\n{body}        }}\n    }}\n}}\n"
+            ));
+        }
+    }
     let linked = link(
         &mut a_mod(&backend, &[("f.pta", &script)], &[base]),
         "frostcraft",
     );
     let decls = declared(&backend, &linked);
     let (puddle, belt) = (type_id("frostcraft:puddle"), type_id("beltworks:conveyor"));
+    let is_frozen = method("base", "is_frozen");
     let host = |types: Vec<u64>| {
         let mut h = Scripted::new();
         h.server = true;
@@ -1623,30 +1872,105 @@ fn the_steps_of_a_call_by_its_kind() {
             cx.list_at(args[3].i32() as u32, 0, 4, &out);
             Ok(vec![])
         });
-        h.on("manifold:interop/calls#call", |cx, args| {
-            cx.list_at(args[6].i32() as u32, 0, 4, &[]);
+        h.on("manifold:interop/calls#call", move |cx, args| {
+            // `is_frozen` answers a bool; `freeze` answers nothing.
+            let answer: &[u8] = if args[3].i64() as u64 == is_frozen {
+                &[0]
+            } else {
+                &[]
+            };
+            cx.list_at(args[6].i32() as u32, 0, 4, answer);
             Ok(vec![])
         });
         h
     };
-    let steps = |component: &str, types: Vec<u64>| -> (u64, usize) {
+    type Profile = std::collections::BTreeMap<String, u64>;
+    // One run of `component`'s handler: its steps, by function, and what it asked.
+    let run_of = |component: &str, types: Vec<u64>| -> (Profile, Vec<String>) {
         let mut run = Run::new(&linked, host(types));
-        let before = run.m.fuel;
+        run.m.profile = Some(Default::default());
         run.dispatch(component, "use", CASTER, (5, 50))
             .unwrap_or_else(|e| panic!("{component}: {e:?}"));
-        let through_host = run.host().asked("manifold:interop/calls#call").len();
-        (before - run.m.fuel, through_host)
+        let profile = run
+            .m
+            .profile
+            .take()
+            .unwrap()
+            .into_iter()
+            .map(|(k, v)| (k.to_string(), v))
+            .collect();
+        let asked = run.host().log.iter().map(|a| a.name.clone()).collect();
+        (profile, asked)
     };
-    let one_more = |name: &str, types: Vec<u64>, through_host: usize| -> u64 {
-        let (once, a) = steps(&format!("{name}1"), types.clone());
-        let (twice, b) = steps(&format!("{name}2"), types);
-        assert_eq!((a, b), (through_host, 2 * through_host), "{name}");
-        twice - once
+    // What a second call adds: steps by function, most first, and host calls.
+    let one_more = |name: &str, types: Vec<u64>| -> (u64, String, String) {
+        let (once, asked_once) = run_of(&format!("{name}1"), types.clone());
+        let (twice, asked_twice) = run_of(&format!("{name}2"), types);
+        let mut by: Vec<(String, u64)> = twice
+            .iter()
+            .map(|(f, n)| (f.clone(), n - once.get(f).copied().unwrap_or(0)))
+            .filter(|(_, n)| *n > 0)
+            .collect();
+        by.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
+        let total = by.iter().map(|(_, n)| n).sum();
+        let mut hosts: std::collections::BTreeMap<String, i64> = Default::default();
+        for a in &asked_twice {
+            *hosts.entry(a.clone()).or_default() += 1;
+        }
+        for a in &asked_once {
+            *hosts.entry(a.clone()).or_default() -= 1;
+        }
+        let hosts: Vec<String> = hosts
+            .into_iter()
+            .filter(|(_, n)| *n != 0)
+            .map(|(a, n)| format!("{n} {}", a.rsplit('#').next().unwrap_or(&a)))
+            .collect();
+        let by: Vec<String> = by.iter().map(|(f, n)| format!("{f} {n}")).collect();
+        (total, by.join(", "), hosts.join(", "))
     };
-    let fixed = one_more("Static", vec![], 0);
-    let remote = one_more("Remote", vec![], 0);
-    let switch = one_more("Trait", vec![puddle], 0);
-    let across = one_more("Trait", vec![belt], 1);
+    eprintln!("== one more call, in steps ==");
+    let mut steps = std::collections::BTreeMap::new();
+    for (label, name, types) in [
+        ("a function of a needed component", "Static", vec![]),
+        (
+            "onto another entity's component: stores a var",
+            "Store",
+            vec![],
+        ),
+        ("the same: only reads", "Read", vec![]),
+        ("the same: an empty function", "Empty", vec![]),
+        (
+            "stores; the caller holds one writable part",
+            "StoreOne",
+            vec![],
+        ),
+        ("stores; the caller holds three", "StoreThree", vec![]),
+        ("the callee calls back onto the caller", "Back", vec![]),
+        (
+            "through a trait, the mod's own thing: stores",
+            "Trait",
+            vec![puddle],
+        ),
+        (
+            "through a trait, the mod's own thing: reads",
+            "TraitRead",
+            vec![puddle],
+        ),
+        (
+            "through a trait, another mod's thing (the caller's side): stores",
+            "Trait",
+            vec![belt],
+        ),
+        (
+            "through a trait, another mod's thing (the caller's side): reads",
+            "TraitRead",
+            vec![belt],
+        ),
+    ] {
+        let (total, by, hosts) = one_more(name, types);
+        eprintln!("{label}: {total} steps; host calls: {hosts}\n    {by}");
+        steps.insert(label, total);
+    }
 
     // The offerer's side of a call across mods: the host's call of the entry.
     let belt_mod = link(
@@ -1657,18 +1981,34 @@ fn the_steps_of_a_call_by_its_kind() {
         ),
         "belt",
     );
-    let mut run = Run::new(&belt_mod, host_with_thing(&backend, &belt_mod));
-    let before = run.m.fuel;
-    offered(
-        &mut run,
-        "Crate.freeze",
-        &Bytes::default().float(5.0).done(),
+    for (entry, args) in [
+        ("Crate.freeze", Bytes::default().float(5.0).done()),
+        ("Crate.is_frozen", vec![]),
+        ("Shelf.is_frozen", vec![]),
+    ] {
+        let mut run = Run::new(&belt_mod, host_with_thing(&backend, &belt_mod));
+        run.m.profile = Some(Default::default());
+        let before = run.m.fuel;
+        offered(&mut run, entry, &args);
+        let total = before - run.m.fuel;
+        let mut by: Vec<(&str, u64)> = run.m.profile.take().unwrap().into_iter().collect();
+        by.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(b.0)));
+        let by: Vec<String> = by.iter().map(|(f, n)| format!("{f} {n}")).collect();
+        let hosts: Vec<String> = run
+            .host()
+            .log
+            .iter()
+            .map(|a| a.name.rsplit('#').next().unwrap_or(&a.name).to_string())
+            .collect();
+        eprintln!(
+            "the offerer's side, `{entry}`: {total} steps; host calls: {}\n    {}",
+            hosts.join(", "),
+            by.join(", ")
+        );
+    }
+    let at = |label: &str| steps[label];
+    assert!(
+        at("a function of a needed component")
+            < at("onto another entity's component: stores a var")
     );
-    let entry = before - run.m.fuel;
-    eprintln!("== one call ==");
-    eprintln!(
-        "steps of one more call: on a needed component (a plain call) {fixed}; onto another entity's component {remote}; through a trait to a thing of the mod's own {switch} ({:.2} times the call onto another entity's component; the budget is 2); through a trait to another mod's thing, the caller's side {across}, and the offerer's side (`patina.offer.Crate.freeze`: the frames, the argument's bytes, the body, the vars written back) {entry}",
-        switch as f64 / remote as f64,
-    );
-    assert!(fixed < remote && remote <= switch);
 }

@@ -492,77 +492,149 @@ fn an_offerer_that_crashes_undoes_the_cast() {
     r.server.shutdown().unwrap();
 }
 
-/// Test-only: five handlers, each on a key of its own and each a loop over what
-/// is near. Two are the
-/// loops alone (over a component of the mod, and through the trait); the others
-/// make one call a turn: a function of the handler's own component, a function of
-/// the other entity's component, and the trait's function on the thing.
-const BENCH: &str = "component Pool: Freezable {
+/// A handler of the cost test: its component, what the component declares, what
+/// the loop goes over, and what a turn of the loop does.
+struct Bench {
+    component: &'static str,
+    declares: &'static str,
+    over: &'static str,
+    turn: &'static str,
+}
+
+const POOLS: &str = "world.all(Pool, within: 6m, of: entity.position)";
+const THINGS: &str = "world.all(Freezable, within: 6m, of: entity.position)";
+
+/// The cost test's handlers, each on a key of its own (the component's name in
+/// snake case) and each a loop over what is near. Two are the loops alone, over a
+/// component of the mod and through the trait; each of the others makes one call a
+/// turn.
+const BENCHES: [Bench; 10] = [
+    Bench {
+        component: "BenchLoop",
+        declares: "",
+        over: POOLS,
+        turn: "",
+    },
+    // A function of the handler's own component.
+    Bench {
+        component: "BenchStatic",
+        declares: "    var bumps = 0\n    fn bump() {\n        bumps += 1\n    }\n",
+        over: POOLS,
+        turn: "bump()",
+    },
+    // Onto another entity's component: the callee stores a var, only reads one,
+    // or does nothing.
+    Bench {
+        component: "BenchRemote",
+        declares: "",
+        over: POOLS,
+        turn: "p.Pool.freeze(1s)",
+    },
+    Bench {
+        component: "BenchRead",
+        declares: "",
+        over: POOLS,
+        turn: "p.Pool.peek()",
+    },
+    Bench {
+        component: "BenchEmpty",
+        declares: "",
+        over: POOLS,
+        turn: "p.Pool.idle()",
+    },
+    // The same store, from a caller that holds three writable parts, not one.
+    Bench {
+        component: "BenchWide",
+        declares: "    needs side: Side\n    sync var m = 0\n",
+        over: POOLS,
+        turn: "p.Pool.freeze(1s)",
+    },
+    // The callee calls back onto the caller's entity.
+    Bench {
+        component: "BenchBack",
+        declares: "    var heard = 0\n    pub fn note() {\n        heard += 1\n    }\n",
+        over: POOLS,
+        turn: "p.Pool.strike(entity)",
+    },
+    Bench {
+        component: "BenchTraitLoop",
+        declares: "",
+        over: THINGS,
+        turn: "",
+    },
+    Bench {
+        component: "BenchTrait",
+        declares: "",
+        over: THINGS,
+        turn: "p.freeze(1s)",
+    },
+    Bench {
+        component: "BenchTraitRead",
+        declares: "",
+        over: THINGS,
+        turn: "p.is_frozen()",
+    },
+];
+
+fn snake(name: &str) -> String {
+    let mut out = String::new();
+    for (i, c) in name.chars().enumerate() {
+        if c.is_ascii_uppercase() && i > 0 {
+            out.push('_');
+        }
+        out.push(c.to_ascii_lowercase());
+    }
+    out
+}
+
+/// The cost test's script: a `Pool` that offers the trait in the caster's own
+/// mod, and the handlers of [`BENCHES`].
+fn bench_script() -> String {
+    let mut out = String::from(
+        "// Test-only: what a call costs, by its kind.
+component Pool: Freezable {
     sync var freezes = 0
 
     pub fn freeze(duration: time) {
         freezes += 1
     }
-}
 
-component BenchLoop {
-    var n = 0
+    fn is_frozen() -> bool => freezes > 0
 
-    on press(@patina-nova:bench_loop) {
-        for p in world.all(Pool, within: 6m, of: entity.position) {
-            n += 1
-        }
+    pub fn peek() {
+        let seen = freezes
+    }
+
+    pub fn idle() { }
+
+    pub fn strike(by: Entity with BenchBack) {
+        by.BenchBack.note()
     }
 }
 
-component BenchStatic {
-    var n = 0
-
-    fn bump() {
-        n += 1
+component Side {
+    var a = 0
+}
+",
+    );
+    for b in BENCHES {
+        let turn = if b.turn.is_empty() {
+            String::new()
+        } else {
+            format!("            {}\n", b.turn)
+        };
+        out.push_str(&format!(
+            "\ncomponent {} {{\n    var n = 0\n{}\n    on press(@patina-nova:{}) {{\n        for p in {} {{\n            n += 1\n{turn}        }}\n    }}\n}}\n",
+            b.component,
+            b.declares,
+            snake(b.component),
+            b.over,
+        ));
     }
-
-    on press(@patina-nova:bench_static) {
-        for p in world.all(Pool, within: 6m, of: entity.position) {
-            bump()
-        }
-    }
+    out
 }
 
-component BenchRemote {
-    var n = 0
-
-    on press(@patina-nova:bench_remote) {
-        for p in world.all(Pool, within: 6m, of: entity.position) {
-            n += 1
-            p.Pool.freeze(1s)
-        }
-    }
-}
-
-component BenchTraitLoop {
-    var n = 0
-
-    on press(@patina-nova:bench_trait_loop) {
-        for thing in world.all(Freezable, within: 6m, of: entity.position) {
-            n += 1
-        }
-    }
-}
-
-component BenchTrait {
-    var n = 0
-
-    on press(@patina-nova:bench_trait) {
-        for thing in world.all(Freezable, within: 6m, of: entity.position) {
-            n += 1
-            thing.freeze(1s)
-        }
-    }
-}
-";
-
-/// How many things each loop of [`BENCH`] meets.
+/// How many things each loop of the cost test meets.
 const CALLS: usize = 2000;
 
 /// A mod's rows of the server's cost ledger (`/scripts cost`): each entry's name,
@@ -588,22 +660,19 @@ fn costs(server: &mut Server, module: &'static str) -> Vec<(String, u64, u64, u6
         .unwrap()
 }
 
-/// The five keys of [`BENCH`], in the order the test presses them.
-const BENCH_KEYS: [&str; 5] = [
-    "bench_loop",
-    "bench_static",
-    "bench_remote",
-    "bench_trait_loop",
-    "bench_trait",
-];
-
 /// What a call costs by its kind, from the server's own ledger (`/scripts cost`).
-/// Each handler of [`BENCH`] runs once over [`CALLS`] things, of the caster's own
+/// Each handler of [`BENCHES`] runs once over [`CALLS`] things, of the caster's own
 /// mod (pools) and then of another mod (crates): a loop with a call less the same
-/// loop without is that many calls. Printed for the report; the engine is at its
-/// `dev` profile here, so the times are upper bounds.
+/// loop without is that many calls. Printed for the report, with the profile the
+/// engine was built at (the test's own): at `dev` the host side is unoptimised and
+/// the times are upper bounds.
 #[test]
 fn the_cost_of_a_call_across_mods() {
+    let profile = if cfg!(debug_assertions) {
+        "dev"
+    } else {
+        "release"
+    };
     let actions = std::fs::read_to_string(
         repo().join("tests/mods/patina-nova/data/declarations/actions.ron"),
     )
@@ -613,30 +682,38 @@ fn the_cost_of_a_call_across_mods() {
         .expect("the nova's action");
     let end = nova + actions[nova..].find("    ),\n").unwrap() + "    ),\n".len();
     let mut more = String::new();
-    for (i, key) in BENCH_KEYS.iter().enumerate() {
+    for (b, letter) in BENCHES.iter().zip("QWERTYUIOP".chars()) {
         more.push_str(
             &actions[nova..end]
-                .replace("patina-nova:nova", &format!("patina-nova:{key}"))
-                .replace("KeyG", &format!("Digit{}", i + 1)),
+                .replace(
+                    "patina-nova:nova",
+                    &format!("patina-nova:{}", snake(b.component)),
+                )
+                .replace("KeyG", &format!("Key{letter}")),
         );
     }
     let actions = format!("{}{more}{}", &actions[..end], &actions[end..]);
-    let parts: Vec<String> = BENCH_KEYS
+    let mut parts: Vec<String> = BENCHES
         .iter()
-        .map(|k| format!("patina-nova:{k}"))
+        .map(|b| format!("patina-nova:{}", snake(b.component)))
         .collect();
+    parts.push("patina-nova:bench_wide--public".into());
+    parts.push("patina-nova:side".into());
     let parts: Vec<&str> = parts.iter().map(String::as_str).collect();
-    // The entity system's row of a mod, and a called function's: fuel and time.
-    let row = |server: &mut Server, module: &'static str, name: &str| -> (u64, u64, u64) {
+    let script = bench_script();
+    // What the rows whose names start with `prefix` hold in all: calls, fuel, time.
+    let rows = |server: &mut Server, module: &'static str, prefix: &str| -> (u64, u64, u64) {
         costs(server, module)
             .into_iter()
-            .find(|(n, ..)| n == name)
-            .map_or((0, 0, 0), |(_, calls, fuel, _, wall)| (calls, fuel, wall))
+            .filter(|(n, ..)| n.starts_with(prefix))
+            .fold((0, 0, 0), |a, (_, calls, fuel, _, wall)| {
+                (a.0 + calls, a.1 + fuel, a.2 + wall)
+            })
     };
     let n = CALLS as f64;
     for thing in ["pool", "crate"] {
         let mut r = rig(With {
-            nova_script: Some(("bench.pta", BENCH, &parts)),
+            nova_script: Some(("bench.pta", &script, &parts)),
             nova_archetype: Some(("pool", &["patina-nova:pool", "patina-nova:pool--public"])),
             actions: Some(&actions),
             ..Default::default()
@@ -650,65 +727,103 @@ fn the_cost_of_a_call_across_mods() {
             );
         }
         r.step(10);
-        // Each press: what the caster's handlers took, and what the belt's offered
-        // function took of it.
-        let mut took: Vec<(u64, u64, u64, u64)> = Vec::new();
-        for key in BENCH_KEYS {
+        // Each press: what the caster's handler took (fuel, time), and what the
+        // belt's offered functions took of it (calls, fuel, time).
+        let mut took: Vec<(&str, [u64; 5])> = Vec::new();
+        for b in BENCHES {
             let before = (
-                row(&mut r.server, NOVA_MOD, "entity_events"),
-                row(&mut r.server, BELT_MOD, "call patina-belt::Crate.freeze"),
+                rows(&mut r.server, NOVA_MOD, "entity_events"),
+                rows(&mut r.server, BELT_MOD, "call patina-belt::Crate."),
             );
-            r.press(&format!("patina-nova:{key}"));
+            r.press(&format!("patina-nova:{}", snake(b.component)));
             let after = (
-                row(&mut r.server, NOVA_MOD, "entity_events"),
-                row(&mut r.server, BELT_MOD, "call patina-belt::Crate.freeze"),
+                rows(&mut r.server, NOVA_MOD, "entity_events"),
+                rows(&mut r.server, BELT_MOD, "call patina-belt::Crate."),
             );
-            assert_eq!(after.0.0, before.0.0 + 1, "`{key}` ran once");
-            took.push((
+            assert_eq!(after.0.0, before.0.0 + 1, "`{}` ran once", b.component);
+            let row = [
                 after.0.1 - before.0.1,
                 after.0.2 - before.0.2,
+                after.1.0 - before.1.0,
                 after.1.1 - before.1.1,
                 after.1.2 - before.1.2,
-            ));
+            ];
             eprintln!(
-                "{CALLS} of `{thing}`, `{key}`: the caster's handler {} fuel, {} us; the belt's `Crate.freeze` {} calls, {} fuel, {} us",
-                took.last().unwrap().0,
-                took.last().unwrap().1,
-                after.1.0 - before.1.0,
-                took.last().unwrap().2,
-                took.last().unwrap().3,
+                "[{profile}] {CALLS} of `{thing}`, {}: the caster's handler {} fuel, {} us; the belt's functions {} calls, {} fuel, {} us",
+                b.component, row[0], row[1], row[2], row[3], row[4],
             );
+            took.push((b.component, row));
         }
         r.no_problems();
-        let per = |with: usize, without: usize| {
+        let of = |name: &str| took.iter().find(|(c, _)| *c == name).unwrap().1;
+        // One call: the handler with it, less the same loop without.
+        let per = |with: &str, without: &str| {
+            let (a, b) = (of(with), of(without));
             (
-                (took[with].0 as f64 - took[without].0 as f64) / n,
-                (took[with].1 as f64 - took[without].1 as f64) / n,
+                (a[0] as f64 - b[0] as f64) / n,
+                (a[1] as f64 - b[1] as f64) / n,
             )
         };
         if thing == "pool" {
-            assert_eq!(r.ints(last, "patina-nova:pool--public"), [2]);
-            let (plain, remote, switch) = (per(1, 0), per(2, 0), per(4, 3));
+            assert_eq!(r.ints(last, "patina-nova:pool--public"), [3]);
+            for (what, with, without) in [
+                (
+                    "a function of the handler's own component",
+                    "BenchStatic",
+                    "BenchLoop",
+                ),
+                (
+                    "onto another entity's component, stores a var",
+                    "BenchRemote",
+                    "BenchLoop",
+                ),
+                ("the same, only reads", "BenchRead", "BenchLoop"),
+                ("the same, an empty function", "BenchEmpty", "BenchLoop"),
+                (
+                    "stores, from a caller with three writable parts",
+                    "BenchWide",
+                    "BenchLoop",
+                ),
+                (
+                    "the callee calls back onto the caller",
+                    "BenchBack",
+                    "BenchLoop",
+                ),
+                (
+                    "through the trait to the mod's own thing, stores",
+                    "BenchTrait",
+                    "BenchTraitLoop",
+                ),
+                (
+                    "through the trait to the mod's own thing, reads",
+                    "BenchTraitRead",
+                    "BenchTraitLoop",
+                ),
+            ] {
+                let (fuel, us) = per(with, without);
+                eprintln!("[{profile}] one call, {what}: {fuel:.0} fuel, {us:.2} us");
+            }
+            let (loop_fuel, loop_us) =
+                (of("BenchLoop")[0] as f64 / n, of("BenchLoop")[1] as f64 / n);
+            let (things_fuel, things_us) = (
+                of("BenchTraitLoop")[0] as f64 / n,
+                of("BenchTraitLoop")[1] as f64 / n,
+            );
             eprintln!(
-                "one call, in the caster's own mod: a function of its own component {:.0} fuel, {:.2} us; onto another entity's component {:.0} fuel, {:.2} us; through the trait to a thing of its own mod {:.0} fuel, {:.2} us ({:.2} times the call onto another entity's component in fuel; the budget is 2)",
-                plain.0,
-                plain.1,
-                remote.0,
-                remote.1,
-                switch.0,
-                switch.1,
-                switch.0 / remote.0,
+                "[{profile}] one turn of a loop with no call: over a component {loop_fuel:.0} fuel, {loop_us:.2} us; through the trait {things_fuel:.0} fuel, {things_us:.2} us"
             );
         } else {
             assert_eq!(r.ints(last, CRATE_PUBLIC), [1]);
-            let across = per(4, 3);
-            eprintln!(
-                "one call across mods: the caller's side {:.0} fuel, the offerer's side {:.0} fuel; {:.2} us in all, of which {:.2} us in the offerer's function (the ceiling is 50 us with the host at `dev`)",
-                across.0,
-                took[4].2 as f64 / n,
-                across.1,
-                took[4].3 as f64 / n,
-            );
+            for (what, with) in [("stores", "BenchTrait"), ("reads", "BenchTraitRead")] {
+                let (fuel, us) = per(with, "BenchTraitLoop");
+                let theirs = of(with);
+                assert_eq!(theirs[2] as usize, CALLS, "{with}: one call a crate");
+                eprintln!(
+                    "[{profile}] one call across mods, {what}: the caller's side {fuel:.0} fuel, the offerer's side {:.0} fuel; {us:.2} us in all, of which {:.2} us in the offerer's function",
+                    theirs[3] as f64 / n,
+                    theirs[4] as f64 / n,
+                );
+            }
         }
         r.server.shutdown().unwrap();
     }
