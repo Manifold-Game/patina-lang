@@ -20,6 +20,11 @@
 //!   exists); they walk it by the engine's follower, and each that arrives costs a
 //!   life and is removed. The next wave waits for an empty field, then ten seconds;
 //!   after the last, the waves are over.
+//! - `an_entity_kept_is_found_again`: what a paused call and a var keep of an
+//!   entity is its lasting id. The world is saved and the server started again,
+//!   where the same entity has another handle; the call goes on and reaches it, and
+//!   so does the var. (Before rung 9 a paused call kept the handle too, and used
+//!   it.)
 
 mod support;
 
@@ -41,7 +46,7 @@ struct Rig {
     at: glam::Vec3,
     #[allow(dead_code)]
     towers: Session,
-    _tmp: tempfile::TempDir,
+    tmp: tempfile::TempDir,
 }
 
 /// Build the towers' mod and serve it, with `extra` archetypes of the test's own
@@ -65,18 +70,33 @@ fn rig(extra: &[(String, String)]) -> Rig {
     for (rel, text) in extra {
         support::write(&pack, rel, text);
     }
+    let (server, ada, body, at) = serve(tmp.path());
+    Rig {
+        server,
+        ada,
+        body,
+        at,
+        towers,
+        tmp,
+    }
+}
+
+/// Serve the mod built under `tmp`, its world saved under it too, and join a
+/// player: the server, the player, their body and where it stands.
+fn serve(tmp: &std::path::Path) -> (Server, Client, u64, glam::Vec3) {
     // The base library's `base:title` style stands in, for what the waves tell
     // the world.
-    let booted = ModTest::at(&dir)
-        .with_dev_mod(&content)
+    let booted = ModTest::at(tmp.join(MOD))
+        .with_dev_mod(repo().join("tests/mods/test-patina"))
         .with_dev_mod(repo().join("tests/mods/base-standins"))
-        .with_dev_mod(&pack)
+        .with_dev_mod(tmp.join(PACK))
         .boot()
         .expect("the mods boot");
     let mut server = booted
         .serve_with(
             ServeOptions::default()
                 .development()
+                .saves_in(tmp.join("saves"))
                 .fill_block(&format!("{PACK}:floor")),
         )
         .expect("a development session");
@@ -103,17 +123,32 @@ fn rig(extra: &[(String, String)]) -> Rig {
     let body = body.expect("ada's body");
     server.step(40).unwrap();
     let at = support::position(&mut server, body);
-    Rig {
-        server,
-        ada,
-        body,
-        at,
-        towers,
-        _tmp: tmp,
-    }
+    (server, ada, body, at)
 }
 
 impl Rig {
+    /// Save the world, stop the server and start it again on the save.
+    fn restart(self) -> Rig {
+        let Rig {
+            server,
+            ada,
+            towers,
+            tmp,
+            ..
+        } = self;
+        drop(ada);
+        server.shutdown().unwrap();
+        let (server, ada, body, at) = serve(tmp.path());
+        Rig {
+            server,
+            ada,
+            body,
+            at,
+            towers,
+            tmp,
+        }
+    }
+
     /// Spawn the mod's `name`, `x` metres to the player's side and `z` ahead.
     fn put(&mut self, name: &str, x: f32, z: f32) -> u64 {
         support::spawn(
@@ -505,5 +540,71 @@ fn a_wave_runs() {
         "wave 2 began {waited} ticks after the field was empty"
     );
     eprintln!("wave 2 began at tick {second_wave_at}; it was over at tick {over_at}");
+    r.server.shutdown().unwrap();
+}
+
+/// The entity with lasting id `id`, as this session knows it.
+fn by_id(server: &mut Server, id: u64) -> Option<u64> {
+    server
+        .with_world(move |world| {
+            manifold_engine::entity_identity::resolve(world, id).map(|e| e.to_bits())
+        })
+        .unwrap()
+}
+
+#[test]
+fn an_entity_kept_is_found_again() {
+    let mut r = rig(&[]);
+    // Things that are not saved come first, so the dummy's handle in this session
+    // is not the one it gets when the world is loaded without them.
+    for i in 0..5 {
+        r.put("goblin", 12.0 + i as f32, 12.0);
+    }
+    let dummy = r.put("dummy", 3.0, 0.0);
+    let keeper = r.put("keeper", 0.0, 2.0);
+    r.server.step(2).unwrap();
+    let (dummy_id, keeper_id) = (
+        support::durable(&mut r.server, dummy),
+        support::durable(&mut r.server, keeper),
+    );
+    const HITS: &str = "patina-towers:keeper--public";
+    let hits = |server: &mut Server, keeper: u64| {
+        support::int_at(&support::part(server, keeper, HITS), &mut 0)
+    };
+
+    // The first use: the dummy is kept in the var, and a call that will hurt it
+    // three seconds on is paused with it.
+    support::use_entity(&mut r.server, r.body, keeper);
+    r.server.step(10).unwrap();
+    r.no_problems();
+    assert_eq!((r.health(dummy), hits(&mut r.server, keeper)), (Some(10), 0));
+
+    // Saved, stopped, started again: the same entities, by their lasting ids, with
+    // other handles.
+    let mut r = r.restart();
+    let now = by_id(&mut r.server, dummy_id).expect("the dummy was saved");
+    let keeper_now = by_id(&mut r.server, keeper_id).expect("the keeper was saved");
+    assert_ne!(now, dummy, "the test wants the dummy's handle to have changed");
+    assert_eq!((r.health(now), hits(&mut r.server, keeper_now)), (Some(10), 0));
+
+    // The paused call goes on and hurts the dummy it kept.
+    let rate = support::tick_rate(&mut r.server);
+    r.server.step(rate * 4).unwrap();
+    r.no_problems();
+    assert_eq!(
+        (r.health(now), hits(&mut r.server, keeper_now)),
+        (Some(9), 1),
+        "the paused call reached the entity it kept"
+    );
+
+    // And the var still holds it.
+    support::use_entity(&mut r.server, r.body, keeper_now);
+    r.server.step(4).unwrap();
+    r.no_problems();
+    assert_eq!(
+        (r.health(now), hits(&mut r.server, keeper_now)),
+        (Some(7), 11),
+        "the var reached the entity it kept"
+    );
     r.server.shutdown().unwrap();
 }

@@ -5,6 +5,7 @@
 # button.pta, coin_purse.pta); its PathFollower is the engine's own follower. The
 # waves are a world component: `data/scope_components/` puts them on every world.
 # sleeper.pta is test-only: what idle paused calls cost a tick.
+# keeper.pta is test-only too: an entity kept across a save, a restart and a load.
 [package]
 id = "patina-towers"
 name = "patina-towers"

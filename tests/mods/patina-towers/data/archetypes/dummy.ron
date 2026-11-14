@@ -1,0 +1,8 @@
+// Test-only: a thing with Health and nothing else, saved with the world.
+Archetype(id: "patina-towers:dummy", persistence: Saved,
+    components: {
+        "manifold-sim:position": (),
+        "patina-towers:health": (),
+        "patina-towers:health--public": (),
+        "patina-towers:health--settings": (),
+    })

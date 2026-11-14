@@ -1,0 +1,27 @@
+// Test-only: what a paused call and a var keep of an entity, across a save, a restart
+// and a load. The first use finds the nearest thing with Health, keeps it in a var,
+// and starts a call that hurts it three seconds on. A use after that hurts what the
+// var holds.
+component Keeper {
+    var kept: Entity? = none
+    var running: Task? = none
+    sync var hits = 0
+
+    fn later(foe: Entity with Health) {
+        wait 3s
+        foe.Health.hurt(1, by: entity)
+        hits += 1
+    }
+
+    on use(by: Entity) {
+        if let foe: Entity with Health = kept {
+            foe.Health.hurt(2, by: entity)
+            hits += 10
+        } else {
+            if let foe = entity.nearby(Health, within: 20m).first {
+                kept = foe
+                running = start later(foe)
+            }
+        }
+    }
+}
