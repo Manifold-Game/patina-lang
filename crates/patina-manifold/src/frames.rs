@@ -21,6 +21,13 @@
 //!   its changes and loses none, and a call that fails is undone by the engine's
 //!   journal alone. (The host shows a run its own staged writes.)
 //!
+//! - **A predicted run takes the server's own parts at its blocks.** Its frames are
+//!   decoded when it starts, outside any `server { }`. The part of plain vars is
+//!   the server's alone (the presser is not sent it), so on the server the run
+//!   reads it again when its outermost block opens and writes it when that block
+//!   closes: the block sees what the entity holds, and the part is touched only
+//!   inside a block, whether or not the engine stages it outside one.
+//!
 //! The table:
 //!
 //! | Offset | Value |
@@ -35,6 +42,8 @@
 use patina_ir::build::{FnBuilder, i32c, i64c, l};
 use patina_ir::lower::ctx_offset;
 use patina_ir::{BinOp, Expr, Function, Inst, Local, MemTy, Module, Operand, UnOp, ValTy, runtime};
+
+use patina_sema::Audience;
 
 use crate::decls::{Part, type_id};
 use crate::glue::{Frame, Glue, decode_name, encode_name};
@@ -52,8 +61,18 @@ pub const RELOAD: &str = patina_ir::RELOAD_FRAMES;
 
 /// `patina.frames.block_open(ctx)`: what a predicted run's frames can only take
 /// from the server's side of things, taken when its outermost `server { }` opens
-/// on the server: the settings that name an asset only the server can resolve.
+/// on the server: the parts the presser is not sent (the plain vars), and the
+/// settings that name an asset only the server can resolve.
 pub const BLOCK_OPEN: &str = "patina.frames.block_open";
+/// `patina.frames.block_close(ctx)`: write the parts the presser is not sent that
+/// the block changed, before the outermost `server { }` closes.
+pub const BLOCK_CLOSE: &str = "patina.frames.block_close";
+
+/// Whether a part is the server's alone: the presser's machine is never sent it,
+/// so a predicted run reads and writes it only inside `server { }`.
+fn servers_own(part: &Part) -> bool {
+    !part.settings && part.audience == Audience::Server
+}
 
 /// `patina.frames.load.<c>(ctx)`: component `c`'s frame into the table.
 pub fn load_name(c: usize) -> String {
@@ -181,9 +200,10 @@ impl Glue<'_> {
             out.push(self.carries_fn(m, c, fr)?);
             out.push(self.load_fn(m, &lay, c, fr)?);
         }
-        out.push(self.flush_fn(m, &lay, frames)?);
+        out.push(self.flush_fn(m, &lay, frames, FLUSH, false)?);
         out.push(self.reload_fn(m, &lay, frames)?);
         out.push(self.block_open_fn(m, &lay, frames, late_settings)?);
+        out.push(self.flush_fn(m, &lay, frames, BLOCK_CLOSE, true)?);
         Ok(out)
     }
 
@@ -231,6 +251,9 @@ impl Glue<'_> {
             });
         }
         failure?;
+        // The parts the presser is not sent, as the entity holds them now: what
+        // the block reads, and what its changes are compared with at its close.
+        self.reload_parts(&mut b, m, lay, frames, ctx, true)?;
         b.ret(vec![]);
         Ok(b.finish())
     }
@@ -301,11 +324,14 @@ impl Glue<'_> {
         Ok(b.finish())
     }
 
+    /// [`FLUSH`], or with `own` [`BLOCK_CLOSE`]: only the server's own parts.
     fn flush_fn(
         &self,
         m: &mut Module,
         lay: &Layout,
         frames: &[Frame<'_>],
+        name: &str,
+        own: bool,
     ) -> Result<Function, String> {
         const WRITE: &str = "[method]resource-bundle-handle.write-entity-component";
         const INSERT: &str = "[method]resource-bundle-handle.insert-entity-component";
@@ -313,7 +339,7 @@ impl Glue<'_> {
         let (write_c, write_sig) = self.import(m, &iface, WRITE)?;
         let (insert_c, insert_sig) = self.import(m, &iface, INSERT)?;
         let pred = self.pred_global;
-        let mut b = FnBuilder::new(FLUSH, vec![ValTy::I32], vec![]);
+        let mut b = FnBuilder::new(name, vec![ValTy::I32], vec![]);
         let ctx = b.param(0);
         // Code with no frames (a struct's function the engine calls) has no table.
         let none = b.un(UnOp::Eqz, ValTy::I32, l(ctx));
@@ -338,6 +364,9 @@ impl Glue<'_> {
             b.if_(l(frame), |b| {
                 for (k, part) in fr.parts.iter().enumerate() {
                     let Some(g) = lay.slots[c][k] else { continue };
+                    if own && !servers_own(part) {
+                        continue;
+                    }
                     let at = lay.record(g);
                     let has = b.load(MemTy::I32, l(ctx), at);
                     let ptr = b.load(MemTy::I32, l(ctx), at + 4);
@@ -410,17 +439,37 @@ impl Glue<'_> {
         let ctx = b.param(0);
         let none = b.un(UnOp::Eqz, ValTy::I32, l(ctx));
         b.if_(l(none), |b| b.ret(vec![]));
+        self.reload_parts(&mut b, m, lay, frames, ctx, false)?;
+        b.ret(vec![]);
+        Ok(b.finish())
+    }
+
+    /// Read the table's parts again from the bundle into their frames, and note
+    /// them as what the run now starts from; with `own`, only the server's own
+    /// parts.
+    fn reload_parts(
+        &self,
+        b: &mut FnBuilder,
+        m: &mut Module,
+        lay: &Layout,
+        frames: &[Frame<'_>],
+        ctx: Local,
+        own: bool,
+    ) -> Result<(), String> {
         let entity = b.load(MemTy::I64, l(ctx), lay.entity());
         let bundle = b.load(MemTy::I32, l(ctx), lay.bundle());
         let mut failure = Ok(());
         for (c, fr) in frames.iter().enumerate() {
-            if lay.slots[c].iter().all(Option::is_none) {
+            let wanted = |k: usize, part: &Part| {
+                lay.slots[c][k].filter(|_| !own || servers_own(part))
+            };
+            if !fr.parts.iter().enumerate().any(|(k, p)| wanted(k, p).is_some()) {
                 continue;
             }
             let frame = b.load(MemTy::I32, l(ctx), ctx_offset(c as u16));
             b.if_(l(frame), |b| {
                 for (k, part) in fr.parts.iter().enumerate() {
-                    let Some(g) = lay.slots[c][k] else { continue };
+                    let Some(g) = wanted(k, part) else { continue };
                     let at = lay.record(g);
                     let (has, ptr, len) = match self.read_part(b, m, l(bundle), l(entity), part) {
                         Ok(x) => x,
@@ -444,9 +493,7 @@ impl Glue<'_> {
                 }
             });
         }
-        failure?;
-        b.ret(vec![]);
-        Ok(b.finish())
+        failure
     }
 
     /// A new frame table for `entity` in `bundle`, holding the frames of the

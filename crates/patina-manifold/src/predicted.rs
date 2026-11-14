@@ -120,6 +120,17 @@ impl Glue<'_> {
         b.ret(vec![l(r[0])]);
         let begin_fn = b.finish();
         let mut b = FnBuilder::new(SERVER_END, vec![], vec![]);
+        // The outermost block of a predicted run closing: what it changed of the
+        // server's own parts is written while the block is still open.
+        let s = b.set(ValTy::I32, Expr::Op(Operand::Global(pred)));
+        b.if_(l(s), |b| {
+            let n = b.load(MemTy::I32, l(s), BLOCK_DEPTH);
+            let outermost = b.bin32(BinOp::Eq, l(n), i32c(1));
+            b.if_(l(outermost), |b| {
+                let ctx = b.load(MemTy::I32, l(s), FRAMES);
+                b.call_fn(crate::frames::BLOCK_CLOSE, vec![l(ctx)], &[]);
+            });
+        });
         b.call(end, vec![], &[]);
         step(&mut b, -1);
         b.ret(vec![]);

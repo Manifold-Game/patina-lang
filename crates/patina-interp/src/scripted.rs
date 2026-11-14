@@ -134,6 +134,10 @@ pub struct Scripted {
     pub presser: Option<u64>,
     /// The `server { }` blocks open.
     pub depth: u32,
+    /// Part types a predicted run is handed only inside `server { }`: the parts
+    /// the presser is not sent, for a host that does not stage them outside a
+    /// block. Outside one such a part reads as absent, on the server too.
+    pub unsent: std::collections::BTreeSet<u64>,
     /// What each entity carries, by (entity, type id), with the run's staged
     /// writes over it.
     pub parts: Parts,
@@ -158,6 +162,7 @@ impl Default for Scripted {
             predicted: false,
             presser: None,
             depth: 0,
+            unsent: Default::default(),
             parts: BTreeMap::new(),
             writes: Vec::new(),
             failing: Vec::new(),
@@ -216,6 +221,10 @@ impl Scripted {
                         Some(body) if self.predicted && self.depth == 0 => key(args).0 == body,
                         _ => true,
                     };
+                    let staged = staged
+                        && !(self.predicted
+                            && self.depth == 0
+                            && self.unsent.contains(&key(args).1));
                     match self.parts.get(&key(args)).filter(|_| staged) {
                         Some(bytes) => cx.list_at(rp, 1, 4, &bytes.clone()),
                         None => cx.u8(rp, 0),
