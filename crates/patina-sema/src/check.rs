@@ -26,8 +26,8 @@ use crate::items::{
 };
 use crate::prelude::{HostPrelude, MemberKind};
 use crate::thir::{
-    AmountOp, Arm, BinOp, BodyKind, Expr, ExprKind, InterpPart, Local, LocalId, Node, Pat, Place,
-    QueryOf, RaceArm, RoundMode, Stmt, Trigger, TypedBody, UnOp, VecOp, Wait, WaitKind,
+    AmountOp, Arm, BinOp, BodyKind, Expr, ExprKind, InterpPart, ListFn, Local, LocalId, Node, Pat,
+    Place, QueryOf, RaceArm, RoundMode, Stmt, Trigger, TypedBody, UnOp, VecOp, Wait, WaitKind,
 };
 use crate::ty::{Names, Ty};
 
@@ -113,6 +113,9 @@ pub fn check_body(cx: CheckCx<'_>, component: usize, body: BodySyntax<'_>) -> Ch
         list_loops: Vec::new(),
         timer: false,
         pending: Vec::new(),
+        closure: None,
+        unwrapping: Vec::new(),
+        closure_waits: false,
     };
     // An `on every` timer's code [T5]: checked as the function it is, then put
     // inside the loop that runs it again.
@@ -359,6 +362,14 @@ struct Cx<'a> {
     /// Statements the one being checked needs before it (a range's ends, worked out
     /// once before its loop): the block puts them first.
     pending: Vec<Stmt>,
+    /// The list function whose closure is being checked (`max_by`): a closure
+    /// computes a value and nothing else [T3].
+    closure: Option<&'static str>,
+    /// Each `if let name = source` whose block is being checked: the local it
+    /// unwraps, and the name it gives it. Using the source inside is t3's mistake.
+    unwrapping: Vec<(LocalId, String)>,
+    /// The closure being checked tried to wait (reported).
+    closure_waits: bool,
 }
 
 /// A diagnostic, built out of line: the steps of building one are temporaries, and in
@@ -486,8 +497,16 @@ enum MemberOf {
     OfThingEntity(Box<crate::prelude::HostMember>),
     /// A list's `.count`.
     Count,
+    /// What a list is asked: `.first`, `.max_by(…)` [T3].
+    ListFn(ListFn),
+    /// `entity.nearby(…)` [T1].
+    Nearby,
+    /// `world.count(…)` [T1].
+    WorldCount,
     /// Nothing (reported, or the receiver is already a mistake).
     Unknown,
+    /// Nothing (reported), and what it was called with is not to be checked.
+    Refused,
 }
 
 /// A host function's parameters as a call checks them: names and types, and each
@@ -1136,14 +1155,11 @@ impl Cx<'_> {
                 self.scopes.push(Vec::new());
                 self.local_name(name);
                 let local = self.declare(&name.text, item, false, name.range, None);
-                // What a query for a component found has that component.
-                if let ExprKind::Query {
-                    of: QueryOf::Component(c),
-                    ..
-                } = &list.kind
-                {
-                    let component = self.cx.components[*c as usize].name.clone();
-                    self.withs.push((local, vec![component], name.range.end));
+                // What a query for a component found has that component, however
+                // the list came here.
+                let carried = self.carried(&list);
+                if !carried.is_empty() {
+                    self.withs.push((local, carried, name.range.end));
                 }
                 self.list_loops.push(name.range);
                 let body = f.body().map(|b| self.block(b)).unwrap_or_default();
@@ -1427,7 +1443,13 @@ impl Cx<'_> {
         });
         let value = self.not_failing(value);
         let (local, with) = self.if_let_binding(i, name, &value, range);
+        if let (ExprKind::Local(source), Some(n)) = (&value.kind, name) {
+            self.unwrapping.push((*source, n.text.clone()));
+        }
         let then = i.then_block().map(|b| self.block(b)).unwrap_or_default();
+        if let (ExprKind::Local(_), Some(_)) = (&value.kind, name) {
+            self.unwrapping.pop();
+        }
         self.scopes.pop();
         let otherwise = self.else_stmts(i.else_branch());
         Stmt::IfLet {
@@ -1538,6 +1560,13 @@ impl Cx<'_> {
             None => self.declare("_", inner, false, range, None),
         };
         if matches!(inner, Ty::Entity | Ty::Player) {
+            // What the value is known to carry already (it came from a query for a
+            // component) the name carries too.
+            for c in self.carried(value) {
+                if !with_names.contains(&c) {
+                    with_names.push(c);
+                }
+            }
             self.withs.push((local, with_names, with_at));
             self.let_bound.push(local);
         }
@@ -3293,10 +3322,14 @@ impl Cx<'_> {
                 range,
             ),
             MemberOf::Count => count_of(receiver, range),
+            MemberOf::ListFn(kind) => self.list_fn(receiver, kind, n, call, range),
+            MemberOf::Nearby => self.nearby(receiver, n, call.unwrap_or(&[]), range),
+            MemberOf::WorldCount => self.world_count(n, call, range),
             MemberOf::Unknown => {
                 self.args_alone(call);
                 error_expr(range)
             }
+            MemberOf::Refused => error_expr(range),
         }
     }
 
@@ -3481,6 +3514,566 @@ impl Cx<'_> {
         None
     }
 
+    /// `world.count(What)`: how many things carry a component or offer a trait [T1].
+    /// In a function of its own: `member` is a level of every nested call, and
+    /// holds only what it needs across one (call K).
+    fn world_count(
+        &mut self,
+        n: &SyntaxToken,
+        call: Option<&[ast::Arg<'_>]>,
+        range: TextRange,
+    ) -> Expr {
+        let args = call.unwrap_or(&[]);
+        let what = match args.first().and_then(|a| a.value()) {
+            Some(first) if args.len() == 1 => self.query_of(first),
+            _ => {
+                self.args_alone(call);
+                self.report(diag(|| {
+                    Diagnostic::error(
+                        "P0912",
+                        n.range,
+                        "`world.count` takes what to count: a component or a trait",
+                    )
+                    .help("as in `world.count(Enemy)`")
+                }));
+                None
+            }
+        };
+        match what {
+            Some(of) => {
+                let item = match of {
+                    QueryOf::Trait(t) => Ty::Thing(t),
+                    QueryOf::Component(_) => Ty::Entity,
+                };
+                count_of(
+                    Box::new(Expr {
+                        kind: ExprKind::Query { of, region: None },
+                        ty: Ty::list(item),
+                        range,
+                    }),
+                    range,
+                )
+            }
+            None => error_expr(range),
+        }
+    }
+
+    /// What a list has by the name `n` [T3]. In a function of its own, for the same
+    /// reason as [`Self::world_count`].
+    fn list_member(&mut self, n: &SyntaxToken, called: bool) -> MemberOf {
+        let kind = match n.text.as_str() {
+            "count" if !called => return MemberOf::Count,
+            "first" => Some((ListFn::First, false)),
+            "last" => Some((ListFn::Last, false)),
+            "max_by" => Some((ListFn::MaxBy, true)),
+            "min_by" => Some((ListFn::MinBy, true)),
+            "any" => Some((ListFn::Any, true)),
+            "filter" => Some((ListFn::Filter, true)),
+            _ => None,
+        };
+        match kind {
+            Some((kind, takes)) if takes == called => return MemberOf::ListFn(kind),
+            Some((_, true)) => {
+                self.report(diag(|| {
+                    Diagnostic::error(
+                        "P0212",
+                        n.range,
+                        format!("`{}` is a function: call it with `( )`", n.text),
+                    )
+                    .help(format!(
+                        "it takes a closure: `foes.{}(foe => foe.Health.current)`",
+                        n.text
+                    ))
+                }));
+            }
+            Some((_, false)) => {
+                self.report(diag(|| {
+                    Diagnostic::error(
+                        "P0211",
+                        n.range,
+                        format!(
+                            "`{}` is a value, not a function: leave out the `( )`",
+                            n.text
+                        ),
+                    )
+                }));
+            }
+            None => {
+                self.report(diag(|| {
+                    Diagnostic::error(
+                        if called { "P0206" } else { "P0205" },
+                        n.range,
+                        format!("a list has no `{}` in this compiler", n.text),
+                    )
+                    .help(
+                        "a list has `count`, `first`, `last`, `max_by`, `min_by`, `any` and `filter`, and can be looped over with `for`",
+                    )
+                }));
+            }
+        }
+        // What was handed to something a list has not is not looked at: a
+        // closure there is no mistake of its own.
+        MemberOf::Refused
+    }
+
+    /// `max(a, b)`, `min(a, b)`: two numbers of one type, and one of them back.
+    fn min_max(&mut self, t: &SyntaxToken, args: &[ast::Arg<'_>], range: TextRange) -> Expr {
+        let values: Vec<ast::Expr<'_>> = args.iter().filter_map(|a| a.value()).collect();
+        let [a, b] = values.as_slice() else {
+            self.args_alone(Some(args));
+            self.report(diag(|| {
+                Diagnostic::error(
+                    "P0218",
+                    t.range,
+                    format!("`{}` takes two numbers: `{}(a, b)`", t.text, t.text),
+                )
+            }));
+            return error_expr(range);
+        };
+        let x = self.expr(*a, None);
+        let mut y = self.expr(*b, Some(x.ty));
+        let mut x = x;
+        // A whole number beside a float or a quantity: a bare `0` takes the other's
+        // unit, as it does beside `+`.
+        if x.ty.is_floating() && y.ty == Ty::Int {
+            self.coerce_zero(&mut y, x.ty);
+        } else if y.ty.is_floating() && x.ty == Ty::Int {
+            self.coerce_zero(&mut x, y.ty);
+        }
+        if x.ty.is_error() || y.ty.is_error() {
+            return error_expr(range);
+        }
+        let numbers = x.ty == Ty::Int || x.ty.is_floating();
+        if !numbers || x.ty != y.ty {
+            let (ax, ay) = (self.a(x.ty), self.a(y.ty));
+            self.report(diag(|| {
+                Diagnostic::error(
+                    "P0311",
+                    y.range,
+                    format!(
+                        "`{}` takes two numbers of one kind, and these are {ax} and {ay}",
+                        t.text
+                    ),
+                )
+            }));
+            return error_expr(range);
+        }
+        let ty = x.ty;
+        Expr {
+            kind: ExprKind::Binary(
+                if t.text == "max" {
+                    BinOp::Max
+                } else {
+                    BinOp::Min
+                },
+                Box::new(x),
+                Box::new(y),
+            ),
+            ty,
+            range,
+        }
+    }
+
+    /// Whether component `of` needs `component`, itself or through what it needs:
+    /// an entity with an `Enemy` has everything `Enemy` needs [T8].
+    fn needs_it(&self, of: &str, component: &str, depth: usize) -> bool {
+        if depth > 8 {
+            return false;
+        }
+        self.cx
+            .components
+            .iter()
+            .find(|c| c.name == of)
+            .is_some_and(|c| {
+                c.needs.iter().any(|n| {
+                    n.component == component || self.needs_it(&n.component, component, depth + 1)
+                })
+            })
+    }
+
+    /// The mod's components an entity value is known to carry, from where it came:
+    /// a query for a component, a list of what one found, a local that holds one.
+    /// For a list, what each of its items carries.
+    fn carried(&self, e: &Expr) -> Vec<String> {
+        match &e.kind {
+            ExprKind::Query {
+                of: QueryOf::Component(c),
+                ..
+            } => vec![self.cx.components[*c as usize].name.clone()],
+            ExprKind::ListFn { list, .. } => self.carried(list),
+            ExprKind::Some(x) => self.carried(x),
+            ExprKind::Local(id) => {
+                if let Some((_, with, _)) = self.withs.iter().find(|(x, _, _)| x == id) {
+                    return with.clone();
+                }
+                match self.inits.get(id.0 as usize) {
+                    Some(Some(init)) => self.carried(init),
+                    _ => Vec::new(),
+                }
+            }
+            ExprKind::If {
+                then_value,
+                else_value,
+                ..
+            } => {
+                let a = self.carried(then_value);
+                let b = self.carried(else_value);
+                a.into_iter().filter(|c| b.contains(c)).collect()
+            }
+            ExprKind::Match { arms, .. } => {
+                let mut all: Option<Vec<String>> = None;
+                for arm in arms {
+                    let Some(v) = &arm.value else { continue };
+                    let c = self.carried(v);
+                    all = Some(match all {
+                        None => c,
+                        Some(a) => a.into_iter().filter(|x| c.contains(x)).collect(),
+                    });
+                }
+                all.unwrap_or_default()
+            }
+            _ => Vec::new(),
+        }
+    }
+
+    /// Why a value that might be none might be: "there may be no enemy in range."
+    /// for the first, last, greatest or least of what a query found, wherever the
+    /// value went since. None when the checker cannot say.
+    fn none_reason(&self, e: &Expr) -> Option<(String, String)> {
+        match &e.kind {
+            ExprKind::ListFn {
+                kind: ListFn::First | ListFn::Last | ListFn::MaxBy | ListFn::MinBy,
+                list,
+                ..
+            } => self.found_none(list),
+            ExprKind::Local(id) => match self.inits.get(id.0 as usize) {
+                Some(Some(init)) => self.none_reason(init),
+                _ => None,
+            },
+            ExprKind::If {
+                then_value,
+                else_value,
+                ..
+            } => {
+                let a = self.none_reason(then_value)?;
+                (Some(&a) == self.none_reason(else_value).as_ref()).then_some(a)
+            }
+            ExprKind::Match { arms, .. } => {
+                let mut all: Option<(String, String)> = None;
+                for arm in arms {
+                    let r = self.none_reason(arm.value.as_ref()?)?;
+                    match &all {
+                        None => all = Some(r),
+                        Some(a) if *a == r => {}
+                        Some(_) => return None,
+                    }
+                }
+                all
+            }
+            _ => None,
+        }
+    }
+
+    /// For a list of what a query found: why it may hold nothing, and what one of
+    /// its items is called ("enemy").
+    fn found_none(&self, list: &Expr) -> Option<(String, String)> {
+        match &list.kind {
+            ExprKind::Query { of, region } => {
+                let name = match of {
+                    QueryOf::Component(c) => self.cx.components[*c as usize].name.clone(),
+                    QueryOf::Trait(t) => self.cx.prelude.trait_name(*t),
+                };
+                let noun = noun_words(&name);
+                let reason = if region.is_some() {
+                    format!("there may be no {noun} in range.")
+                } else {
+                    format!("there may be no {noun}.")
+                };
+                Some((reason, noun))
+            }
+            ExprKind::ListFn {
+                kind: ListFn::Others,
+                list,
+                ..
+            } => self.found_none(list),
+            ExprKind::Local(id) => match self.inits.get(id.0 as usize) {
+                Some(Some(init)) => self.found_none(init),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
+    /// A value that might be none, used as if it were there (designed:
+    /// examples/scripts/04-tower-defense/mistakes/t3).
+    fn might_be_none(&mut self, receiver: &Expr) {
+        let reason = self.none_reason(receiver);
+        let name = match &receiver.kind {
+            ExprKind::Local(id) => Some((*id, self.locals[id.0 as usize].name.clone())),
+            _ => None,
+        };
+        let message = match (&name, &reason) {
+            (Some((_, n)), Some((why, _))) => format!("`{n}` might be none: {why}"),
+            (Some((_, n)), None) => format!("`{n}` might be none."),
+            (None, Some((why, _))) => format!("this might be none: {why}"),
+            (None, None) => "this might be none.".to_string(),
+        };
+        // Inside the `if let` that unwraps it, the name it gave is the one to use.
+        let unwrapped = name.as_ref().and_then(|(id, _)| {
+            self.unwrapping
+                .iter()
+                .rev()
+                .find(|(source, _)| source == id)
+                .map(|(_, bound)| bound.clone())
+        });
+        let range = receiver.range;
+        self.report(diag(|| {
+            let d = Diagnostic::error("P0329", range, message);
+            match (&name, &unwrapped) {
+                (Some((_, n)), Some(bound)) => d
+                    .help(format!(
+                        "Inside `if let {bound} = {n}`, use `{bound}`. It's the same {}, and it's known to be there.",
+                        reason.as_ref().map_or("value", |(_, noun)| noun.as_str())
+                    ))
+                    .fix(format!("Use {bound}"), range, bound.clone()),
+                (Some((_, n)), None) => d.help(format!(
+                    "Check it first: `if let found = {n} {{ … }}` runs only when there is one, and `found` is it."
+                )),
+                _ => d.help("Check it first with `if let`, or give a value for when it is missing with `??`."),
+            }
+        }));
+    }
+
+    /// What a list is asked [T3]: `foes.first`, `foes.max_by(foe => foe.progress)`.
+    /// A closure is checked where it is written, its parameter an item of the list;
+    /// it is not a value, and is never passed on.
+    fn list_fn(
+        &mut self,
+        list: Box<Expr>,
+        kind: ListFn,
+        n: &SyntaxToken,
+        call: Option<&[ast::Arg<'_>]>,
+        range: TextRange,
+    ) -> Expr {
+        let item = list.ty.item().unwrap_or(Ty::Error);
+        if matches!(kind, ListFn::First | ListFn::Last) {
+            return Expr {
+                kind: ExprKind::ListFn {
+                    kind,
+                    list,
+                    param: None,
+                    arg: None,
+                },
+                ty: Ty::opt(item),
+                range,
+            };
+        }
+        let args = call.unwrap_or(&[]);
+        let closure = match args {
+            [one] if one.label().is_none() => one.value().and_then(|v| match v.kind() {
+                AK::Closure { params, body } if params.len() == 1 => Some((params[0], body)),
+                _ => None,
+            }),
+            _ => None,
+        };
+        let Some((p, body)) = closure else {
+            self.args_alone(call);
+            let name = kind.name();
+            self.report(diag(|| {
+                Diagnostic::error(
+                    "P0916",
+                    n.range,
+                    format!("`{name}` takes one closure, which is given each item in turn"),
+                )
+                .help(format!("as in `foes.{name}(foe => foe.Health.current)`"))
+            }));
+            return error_expr(range);
+        };
+        self.scopes.push(Vec::new());
+        self.local_name(p);
+        let param = self.declare(&p.text, item, false, p.range, None);
+        if matches!(item, Ty::Entity | Ty::Player) {
+            let carried = self.carried(&list);
+            self.withs.push((param, carried, p.range.end));
+        }
+        let before = self.closure.replace(kind.name());
+        let waited = std::mem::replace(&mut self.closure_waits, false);
+        let wants = matches!(kind, ListFn::Any | ListFn::Filter).then_some(Ty::Bool);
+        let value = match body {
+            Some(b) => self.expr(b, wants),
+            None => error_expr(range),
+        };
+        self.closure = before;
+        let waits = std::mem::replace(&mut self.closure_waits, waited);
+        self.scopes.pop();
+        if waits {
+            return error_expr(range);
+        }
+        let ty = match kind {
+            ListFn::Any | ListFn::Filter => {
+                self.expect(&value, Ty::Bool, "what the closure gives");
+                if kind == ListFn::Any {
+                    Ty::Bool
+                } else {
+                    list.ty
+                }
+            }
+            _ => {
+                self.comparable(kind, &value, body);
+                Ty::opt(item)
+            }
+        };
+        if value.ty.is_error() {
+            return error_expr(range);
+        }
+        Expr {
+            kind: ExprKind::ListFn {
+                kind,
+                list,
+                param: Some(param),
+                arg: Some(Box::new(value)),
+            },
+            ty,
+            range,
+        }
+    }
+
+    /// `max_by` and `min_by` put items in order by a number: a plain one or a
+    /// quantity. A component is t2's mistake (designed:
+    /// examples/scripts/04-tower-defense/mistakes/t2).
+    fn comparable(&mut self, kind: ListFn, key: &Expr, written: Option<ast::Expr<'_>>) {
+        if key.ty == Ty::Int || key.ty.is_floating() || key.ty.is_error() {
+            return;
+        }
+        let name = kind.name();
+        if let (Ty::Remote(ci), Some(w)) = (key.ty, written)
+            && let AK::Field { name: Some(c), .. } = w.kind()
+        {
+            let text = node_text(w);
+            let number = self.cx.components[ci as usize]
+                .vars
+                .iter()
+                .find(|v| {
+                    (v.ty == Ty::Int || v.ty.is_floating())
+                        && !v.name.starts_with(crate::items::TIMER_VAR)
+                })
+                .map(|v| format!("{text}.{}", v.name));
+            self.report(diag(|| {
+                let d = Diagnostic::error(
+                    "P0917",
+                    c.range,
+                    format!(
+                        "`{name}` needs something it can compare, but `{text}` is a component."
+                    ),
+                );
+                match &number {
+                    Some(number) => d
+                        .help(format!("Pick a number from it, like `{number}`."))
+                        .fix(format!("Use {number}"), w.range(), number.clone()),
+                    None => d.help(
+                        "Pick a number: one of its vars, or what one of its functions gives.",
+                    ),
+                }
+            }));
+            return;
+        }
+        let what = self.a(key.ty);
+        self.report(diag(|| {
+            Diagnostic::error(
+                "P0917",
+                key.range,
+                format!("`{name}` needs something it can compare, but this is {what}."),
+            )
+            .help("a number, or a number with a unit: a time, a distance")
+        }));
+    }
+
+    /// `entity.nearby(What, within: distance)`: what is near an entity, nearest
+    /// first, without the entity itself [T1]. It is `world.all` measured from where
+    /// the entity is.
+    fn nearby(
+        &mut self,
+        receiver: Box<Expr>,
+        n: &SyntaxToken,
+        args: &[ast::Arg<'_>],
+        range: TextRange,
+    ) -> Expr {
+        let what = match args.first().and_then(|a| a.value()) {
+            Some(first) if args[0].label().is_none() => self.query_of(first),
+            _ => None,
+        };
+        let mut within = None;
+        let mut wrong = what.is_none();
+        for arg in args.iter().skip(1) {
+            let Some(value) = arg.value() else { continue };
+            if arg.label().is_some_and(|l| l.text == "within") && within.is_none() {
+                let e = self.expr(value, Some(Ty::Distance));
+                self.expect(&e, Ty::Distance, "`within`");
+                within = Some(e);
+            } else {
+                self.expr(value, None);
+                wrong = true;
+            }
+        }
+        // The entity is read twice (where it is, and which to leave out), so it is
+        // a name: `entity`, or a local.
+        let simple = matches!(receiver.kind, ExprKind::SelfEntity | ExprKind::Local(_));
+        let position = self.cx.prelude.member(Ty::Entity, "position").cloned();
+        let (Some(of), Some(within), Some(position), false, true) =
+            (what, within, position, wrong, simple)
+        else {
+            self.report(diag(|| {
+                Diagnostic::error(
+                    "P0913",
+                    n.range,
+                    "`nearby` takes what to find and how far to look, from `entity` or a name",
+                )
+                .help("as in `entity.nearby(Enemy, within: 12m)`")
+            }));
+            return error_expr(range);
+        };
+        let item = match of {
+            QueryOf::Trait(t) => Ty::Thing(t),
+            QueryOf::Component(_) => Ty::Entity,
+        };
+        let who = match receiver.ty {
+            Ty::Player => Box::new(Expr {
+                kind: ExprKind::BodyOf(receiver),
+                ty: Ty::Entity,
+                range,
+            }),
+            _ => receiver,
+        };
+        let place = Expr {
+            kind: ExprKind::HostCall {
+                binding: position.id,
+                receiver: who.clone(),
+                args: Vec::new(),
+                missing: None,
+            },
+            ty: position.result,
+            range,
+        };
+        let found = Expr {
+            kind: ExprKind::Query {
+                of,
+                region: Some((Box::new(within), Box::new(place))),
+            },
+            ty: Ty::list(item),
+            range,
+        };
+        Expr {
+            kind: ExprKind::ListFn {
+                kind: ListFn::Others,
+                list: Box::new(found),
+                param: None,
+                arg: Some(who),
+            },
+            ty: Ty::list(item),
+            range,
+        }
+    }
+
     /// What `receiver.n` is. A name that is nothing there is reported here.
     fn member_of(&mut self, receiver: &Expr, n: &SyntaxToken, called: bool) -> MemberOf {
         if receiver.ty.is_error() {
@@ -3501,25 +4094,32 @@ impl Cx<'_> {
         {
             return MemberOf::Query;
         }
+        // `world.count(…)`.
+        if called
+            && n.text == "count"
+            && self
+                .cx
+                .prelude
+                .global("world")
+                .is_some_and(|w| w.result == receiver.ty)
+        {
+            return MemberOf::WorldCount;
+        }
+        // A value that might be none has nothing until it is known to be there.
+        if let Ty::Opt(_) = receiver.ty {
+            self.might_be_none(receiver);
+            return MemberOf::Unknown;
+        }
         // A thing that offers a trait: what the trait promises, and where it is.
         if let Ty::Thing(t) = receiver.ty {
             return self.thing_member(t, n, called);
         }
         if let Ty::List(_) = receiver.ty {
-            if n.text == "count" && !called {
-                return MemberOf::Count;
-            }
-            self.report(diag(|| {
-                Diagnostic::error(
-                    if called { "P0206" } else { "P0205" },
-                    n.range,
-                    format!("a list has no `{}` in this compiler", n.text),
-                )
-                .help(
-                    "a list from a query can be looped over with `for`, and counted with `.count`",
-                )
-            }));
-            return MemberOf::Unknown;
+            return self.list_member(n, called);
+        }
+        // What is near an entity: `entity.nearby(Enemy, within: 12m)` [T1].
+        if called && n.text == "nearby" && matches!(receiver.ty, Ty::Entity | Ty::Player) {
+            return MemberOf::Nearby;
         }
         // A struct's field or function [A4].
         if let Ty::Struct(s) = receiver.ty {
@@ -4177,7 +4777,10 @@ impl Cx<'_> {
         let Some((_, with, at)) = self.withs.iter().find(|(x, _, _)| *x == id).cloned() else {
             return;
         };
-        if with.iter().any(|w| w == component) {
+        if with
+            .iter()
+            .any(|w| w == component || self.needs_it(w, component, 0))
+        {
             return;
         }
         // Every player's body carries it [C2].
@@ -5014,6 +5617,10 @@ impl Cx<'_> {
         range: TextRange,
         how: How,
     ) -> Expr {
+        // The greater or the lesser of two numbers.
+        if matches!(t.text.as_str(), "max" | "min") {
+            return self.min_max(t, args, range);
+        }
         // Not the component's own function: a function of its entity
         // (`play_sound(…)` plays from the entity) [decisions: calls default
         // sensibly].
@@ -5653,6 +6260,22 @@ impl Cx<'_> {
     /// struct's or an extended type's), one that can't fail, outside `defer` [M2, A2,
     /// A4, H5].
     fn may_wait(&mut self, at: TextRange, what: &str) {
+        // A closure computes a value and nothing else [T3]: said alone, since the
+        // closure is the one thing wrong.
+        if self.closure.is_some() {
+            self.closure_waits = true;
+            self.report(diag(|| {
+                Diagnostic::error(
+                    "P0822",
+                    at,
+                    format!(
+                        "{what}, and a closure computes a value and nothing else: it can't `wait`."
+                    ),
+                )
+                .help("To do something for every item, use `for`.")
+            }));
+            return;
+        }
         // What was found in the world lives inside one run: a wait ends the run.
         let kept = self
             .scopes

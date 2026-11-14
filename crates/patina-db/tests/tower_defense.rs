@@ -4,6 +4,9 @@
 //! - Rates (`2/s`) and what they do with times [T5].
 //! - `on every`: a timer, how often it runs (`t1`), and what its code may not do.
 //! - Ranges after `for … in` [T4], and a `while` that can never end (`t4`).
+//! - Lists as values and what they are asked [T3]: `first`, `last`, `max_by`,
+//!   `min_by`, `any`, `filter`, with closures written in place (`t2`), and the `?`
+//!   values they give (`t3`). `entity.nearby`, `world.count`, `max` and `min`.
 
 mod review_sema_support;
 use review_sema_support::{Out, probe, read};
@@ -392,5 +395,202 @@ component Waves {
             (11, "spot.pressed", "there is no event `spot.pressed`"),
         ],
         "{e:#?}"
+    );
+}
+
+/// What the list tests share: a `Health` that stands in for the base library's, and
+/// an `Enemy` that needs it, as the example's does.
+const FOES: &str = "component Health {
+    let max = 10
+    sync var current = 10
+    pub fn left() -> int {
+        return current
+    }
+    pub fn hurt(amount: int) {
+        current = max(current - amount, 0)
+    }
+}
+component Enemy {
+    needs health: Health
+    var marks = 0
+    pub fn mark() {
+        marks += 1
+    }
+}
+";
+
+/// A list is a value inside a run: held in a local, handed to a function and given
+/// back, and asked for its first, its last, its greatest and least by a key, whether
+/// any item is some way, and which are. An item of what a query for `Enemy` found
+/// has what `Enemy` needs, so `foe.Health` asks for no `with` [T8].
+#[test]
+fn a_list_is_asked() {
+    let Some(o) = probe(&format!(
+        "{FOES}component Tower {{
+    let range = 12m
+    var shots = 0
+    var seen = 0
+    on use(by: Player) {{
+        let foes = entity.nearby(Enemy, within: range)
+        seen = foes.count + world.count(Enemy)
+        let weak = foes.min_by(foe => foe.Health.left())
+        let strong = pick(foes)
+        let hurt = foes.filter(foe => foe.Health.left() < 10)
+        if foes.any(foe => foe.Health.left() == 0) {{ shots = 0 }}
+        if let foe = foes.first {{ foe.Health.hurt(1) }}
+        if let foe = hurt.last {{ foe.Enemy.mark() }}
+        if let foe = weak {{ foe.Health.hurt(2) }}
+        if let foe: Entity with Health = strong {{ foe.Health.hurt(3) }}
+        for foe in hurt {{ foe.Enemy.mark() }}
+        shots = min(max(shots - 1, 0), 9)
+    }}
+    fn pick(foes: [Entity with Enemy]) -> Entity? {{
+        return foes.max_by(foe => foe.Health.left() + shots)
+    }}
+}}
+"
+    )) else {
+        return;
+    };
+    o.clean();
+}
+
+/// `t2`, in the example's words: a component is not something to order by.
+#[test]
+fn t2_max_by_needs_something_it_can_compare() {
+    let Some(o) = probe(&format!(
+        "{FOES}component Tower {{
+    var shots = 0
+    on use(by: Player) {{
+        let foes = entity.nearby(Enemy, within: 12m)
+        let strongest = foes.max_by(foe => foe.Health)
+        let wrong = foes.min_by(foe => foe.Health.left() > 3)
+    }}
+}}
+"
+    )) else {
+        return;
+    };
+    let e = o.errors();
+    assert_eq!(e.len(), 2, "{e:#?}");
+    assert_eq!(
+        (e[0].code, e[0].line, e[0].token.as_str()),
+        ("P0917", 22, "Health")
+    );
+    assert_eq!(
+        e[0].message,
+        "`max_by` needs something it can compare, but `foe.Health` is a component."
+    );
+    assert_eq!(
+        e[0].help,
+        "Pick a number from it, like `foe.Health.current`."
+    );
+    assert_eq!(e[0].fix, "Use foe.Health.current");
+    assert!(
+        o.fixed().contains("foes.max_by(foe => foe.Health.current)"),
+        "{}",
+        o.fixed()
+    );
+    assert_eq!(
+        e[1].message,
+        "`min_by` needs something it can compare, but this is a bool."
+    );
+}
+
+/// `t3`, in the example's words: the first of what was found near may not be there,
+/// and inside the `if let` that found out, the name it gave is the one to use. The
+/// reason comes through a `match` whose arms all have it, as the example's does.
+#[test]
+fn t3_a_value_that_might_be_none() {
+    let Some(o) = probe(&format!(
+        "{FOES}enum Aim {{ first, nearest, strongest }}
+component Tower {{
+    let aim = Aim.first
+    on use(by: Player) {{
+        let foes = entity.nearby(Enemy, within: 12m)
+        let target = match aim {{
+            .first     => foes.max_by(foe => foe.Health.left())
+            .nearest   => foes.first
+            .strongest => foes.min_by(foe => foe.Health.left())
+        }}
+        if let foe = target {{
+            target.Health.hurt(1)
+        }}
+        let other = world.all(Enemy).last
+        other.Health.hurt(1)
+    }}
+}}
+"
+    )) else {
+        return;
+    };
+    let e = o.errors();
+    assert_eq!(e.len(), 2, "{e:#?}");
+    assert_eq!(
+        (e[0].code, e[0].line, e[0].token.as_str()),
+        ("P0329", 29, "target")
+    );
+    assert_eq!(
+        e[0].message,
+        "`target` might be none: there may be no enemy in range."
+    );
+    assert_eq!(
+        e[0].help,
+        "Inside `if let foe = target`, use `foe`. It's the same enemy, and it's known to be there."
+    );
+    assert_eq!(e[0].fix, "Use foe");
+    assert!(o.fixed().contains("            foe.Health.hurt(1)\n"));
+    // Outside any `if let`, and from a query with no range.
+    assert_eq!(
+        e[1].message,
+        "`other` might be none: there may be no enemy."
+    );
+    assert_eq!(
+        e[1].help,
+        "Check it first: `if let found = other { … }` runs only when there is one, and `found` is it."
+    );
+}
+
+/// A closure computes a value for a list function and is nothing else: not a value
+/// to keep, not a place to wait. What a list has says so when it is asked wrongly.
+#[test]
+fn a_closure_is_only_what_a_list_function_takes() {
+    let Some(o) = probe(&format!(
+        "{FOES}component Tower {{
+    needs lib: Lib
+    var shots = 0
+    on use(by: Player) {{
+        let foes = world.all(Enemy)
+        let f = foe => foe.Health.left()
+        let a = foes.max_by(foe => lib.slow_n(1))
+        let b = foes.max_by
+        let c = foes.first()
+        let d = foes.sort_by(foe => foe.Health.left())
+        let e = foes.any(1, 2)
+        let g = max(1, 2s)
+    }}
+}}
+"
+    )) else {
+        return;
+    };
+    let said: Vec<(&str, u32, String)> = seen(&o);
+    assert_eq!(
+        said,
+        [
+            ("P0914", 23, "foe => foe.Health.left()".to_string()),
+            ("P0822", 24, "lib.slow_n(1)".to_string()),
+            ("P0212", 25, "max_by".to_string()),
+            ("P0211", 26, "first".to_string()),
+            ("P0206", 27, "sort_by".to_string()),
+            ("P0916", 28, "any".to_string()),
+            ("P0311", 29, "2s".to_string()),
+        ],
+        "{:#?}",
+        o.errors()
+    );
+    assert_eq!(
+        o.errors()[1].message,
+        "`slow_n` waits, and a closure computes a value and nothing else: it can't `wait`."
     );
 }

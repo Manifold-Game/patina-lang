@@ -36,6 +36,10 @@ pub enum BinOp {
     Ge,
     And,
     Or,
+    /// `min(a, b)`: the lesser of two numbers of one type.
+    Min,
+    /// `max(a, b)`: the greater.
+    Max,
 }
 
 impl BinOp {
@@ -74,6 +78,8 @@ impl BinOp {
             BinOp::Ge => ">=",
             BinOp::And => "&&",
             BinOp::Or => "||",
+            BinOp::Min => "min",
+            BinOp::Max => "max",
         }
     }
 }
@@ -286,8 +292,53 @@ pub enum ExprKind {
     ThingEntity(Box<Expr>),
     /// How many a list holds: `things.count`.
     Count(Box<Expr>),
+    /// What a list is asked [T3]: `foes.first`, `foes.max_by(foe => …)`. With a
+    /// closure, `param` is its parameter and `arg` what it gives for each item;
+    /// for [`ListFn::Others`], `arg` is the entity left out.
+    ListFn {
+        kind: ListFn,
+        list: Box<Expr>,
+        param: Option<LocalId>,
+        arg: Option<Box<Expr>>,
+    },
     /// Already reported.
     Error,
+}
+
+/// What a list can be asked [T3].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum ListFn {
+    /// The first item, if there is one.
+    First,
+    /// The last.
+    Last,
+    /// The item whose key is greatest: the earlier of two alike, none of an empty
+    /// list.
+    MaxBy,
+    /// The item whose key is least.
+    MinBy,
+    /// Whether the closure says yes for any item.
+    Any,
+    /// The items the closure says yes for, in their order.
+    Filter,
+    /// The list without one entity: what is near an entity is not the entity itself
+    /// (`entity.nearby`) [T1].
+    Others,
+}
+
+impl ListFn {
+    /// As it is written: `max_by`.
+    pub fn name(self) -> &'static str {
+        match self {
+            ListFn::First => "first",
+            ListFn::Last => "last",
+            ListFn::MaxBy => "max_by",
+            ListFn::MinBy => "min_by",
+            ListFn::Any => "any",
+            ListFn::Filter => "filter",
+            ListFn::Others => "nearby",
+        }
+    }
 }
 
 /// What a query finds things by.
@@ -342,6 +393,7 @@ impl Clone for ExprKind {
             K::VecOp(op, x) => K::VecOp(*op, x.clone()),
             K::ThingEntity(x) => K::ThingEntity(x.clone()),
             K::Count(x) => K::Count(x.clone()),
+            K::ListFn { .. } => clone_list_fn(self),
             K::Query { of, region } => K::Query {
                 of: *of,
                 region: region.clone(),
@@ -369,6 +421,24 @@ impl Clone for ExprKind {
 }
 
 /// [`ExprKind::clone`] for the calls.
+fn clone_list_fn(k: &ExprKind) -> ExprKind {
+    let ExprKind::ListFn {
+        kind,
+        list,
+        param,
+        arg,
+    } = k
+    else {
+        unreachable!("`clone_list_fn` clones its own kind")
+    };
+    ExprKind::ListFn {
+        kind: *kind,
+        list: list.clone(),
+        param: *param,
+        arg: arg.clone(),
+    }
+}
+
 fn clone_call(k: &ExprKind) -> ExprKind {
     use ExprKind as K;
     match k {
@@ -808,6 +878,12 @@ pub fn children<'e>(e: &'e Expr, ex: &mut dyn FnMut(&'e Expr), st: &mut dyn FnMu
         | ExprKind::ThingEntity(a)
         | ExprKind::Count(a)
         | ExprKind::Some(a) => ex(a),
+        ExprKind::ListFn { list, arg, .. } => {
+            ex(list);
+            if let Some(a) = arg {
+                ex(a);
+            }
+        }
         ExprKind::Query {
             region: Some((within, of)),
             ..
@@ -1016,6 +1092,12 @@ fn map_expr(e: &mut Expr, f: &dyn Fn(TextRange) -> TextRange) {
         | ExprKind::BodyOf(a)
         | ExprKind::ThingEntity(a)
         | ExprKind::Count(a) => map_expr(a, f),
+        ExprKind::ListFn { list, arg, .. } => {
+            map_expr(list, f);
+            if let Some(a) = arg {
+                map_expr(a, f);
+            }
+        }
         ExprKind::Query {
             region: Some((within, of)),
             ..

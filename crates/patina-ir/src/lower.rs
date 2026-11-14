@@ -19,8 +19,8 @@
 use std::collections::BTreeMap;
 
 use patina_sema::thir::{
-    AmountOp, BinOp as TB, BodyKind, Expr as TE, ExprKind as TK, InterpPart, LocalId, Pat, Place,
-    QueryOf, RoundMode, Stmt, Trigger, UnOp as TU, WaitKind,
+    AmountOp, BinOp as TB, BodyKind, Expr as TE, ExprKind as TK, InterpPart, ListFn, LocalId, Pat,
+    Place, QueryOf, RoundMode, Stmt, Trigger, UnOp as TU, WaitKind,
 };
 use patina_sema::{Repr, Ty, TypedBody};
 use patina_syntax::{LineIndex, TextRange};
@@ -1355,7 +1355,315 @@ impl Lw<'_> {
                     Expr::Un(UnOp::ExtendU, ValTy::I32, v[1].clone()),
                 )]
             }
+            TK::ListFn { .. } => self.expr_list_fn(e),
             TK::Error => vec![],
+        }
+    }
+
+    /// What a list is asked [T3], written where it is asked: a loop over the list's
+    /// rows with the closure's code as its body, and no function called through a
+    /// table. A list is where it is and how many it holds; a row is an item's values
+    /// side by side, eight bytes each, [`crate::ENTITY_BYTES`] from one to the next.
+    fn expr_list_fn(&mut self, e: &TE) -> Vec<Operand> {
+        let TK::ListFn {
+            kind,
+            list,
+            param,
+            arg,
+        } = &e.kind
+        else {
+            unreachable!("`expr_list_fn` lowers its own kind")
+        };
+        let v = self.expr(list);
+        if v.len() < 2 {
+            return vec![];
+        }
+        let item = list.ty.item().unwrap_or(Ty::Error);
+        let width = flat(item).len() as u32;
+        let stride = crate::ENTITY_BYTES as i32;
+        let row = |s: &mut Self, at: Operand| -> Vec<Operand> {
+            (0..width)
+                .map(|k| {
+                    s.set(
+                        ValTy::I64,
+                        Expr::Load {
+                            ty: MemTy::I64,
+                            addr: at.clone(),
+                            offset: 8 * k,
+                        },
+                    )
+                })
+                .collect()
+        };
+        match kind {
+            ListFn::First | ListFn::Last => {
+                // none of an empty list; else the row at the start, or at the end.
+                let some = self.set(
+                    ValTy::I32,
+                    Expr::Bin(BinOp::GtS, ValTy::I32, v[1].clone(), Operand::I32(0)),
+                );
+                let out: Vec<Local> = (0..width).map(|_| self.temp(ValTy::I64)).collect();
+                for o in &out {
+                    self.emit(Inst::Set(*o, Expr::Op(Operand::I64(0))));
+                }
+                self.out.push(Vec::new());
+                let at = if *kind == ListFn::First {
+                    v[0].clone()
+                } else {
+                    let before = self.set(
+                        ValTy::I32,
+                        Expr::Bin(BinOp::Sub, ValTy::I32, v[1].clone(), Operand::I32(1)),
+                    );
+                    let off = self.set(
+                        ValTy::I32,
+                        Expr::Bin(BinOp::Mul, ValTy::I32, before, Operand::I32(stride)),
+                    );
+                    self.set(
+                        ValTy::I32,
+                        Expr::Bin(BinOp::Add, ValTy::I32, v[0].clone(), off),
+                    )
+                };
+                let vals = row(self, at);
+                for (o, val) in out.iter().zip(vals) {
+                    self.emit(Inst::Set(*o, Expr::Op(val)));
+                }
+                let then = self.out.pop().expect("the branch");
+                self.emit_if(some.clone(), then, vec![]);
+                let mut r = vec![some];
+                r.extend(out.into_iter().map(Operand::Local));
+                r
+            }
+            ListFn::Others => {
+                // The row of the entity left out, if it is there: the rows after it
+                // move down one, and the list is one shorter.
+                let Some(of) = arg else { return v };
+                let who = self.expr(of);
+                let (at, n, i) = (
+                    self.temp(ValTy::I32),
+                    self.temp(ValTy::I32),
+                    self.temp(ValTy::I32),
+                );
+                self.emit(Inst::Set(at, Expr::Op(v[0].clone())));
+                self.emit(Inst::Set(n, Expr::Op(v[1].clone())));
+                self.emit(Inst::Set(i, Expr::Op(Operand::I32(0))));
+                self.out.push(Vec::new());
+                let done = self.set(
+                    ValTy::I32,
+                    Expr::Bin(BinOp::GeS, ValTy::I32, Operand::Local(i), Operand::Local(n)),
+                );
+                self.emit(Inst::BrIf(done, 1));
+                let handle = self.set(
+                    ValTy::I64,
+                    Expr::Load {
+                        ty: MemTy::I64,
+                        addr: Operand::Local(at),
+                        offset: 0,
+                    },
+                );
+                let same = self.set(
+                    ValTy::I32,
+                    Expr::Bin(BinOp::Eq, ValTy::I64, handle, who[0].clone()),
+                );
+                self.out.push(Vec::new());
+                let after = self.set(
+                    ValTy::I32,
+                    Expr::Bin(BinOp::Sub, ValTy::I32, Operand::Local(n), Operand::Local(i)),
+                );
+                let after = self.set(
+                    ValTy::I32,
+                    Expr::Bin(BinOp::Sub, ValTy::I32, after, Operand::I32(1)),
+                );
+                let bytes = self.set(
+                    ValTy::I32,
+                    Expr::Bin(BinOp::Mul, ValTy::I32, after, Operand::I32(stride)),
+                );
+                let next = self.set(
+                    ValTy::I32,
+                    Expr::Bin(
+                        BinOp::Add,
+                        ValTy::I32,
+                        Operand::Local(at),
+                        Operand::I32(stride),
+                    ),
+                );
+                self.emit(Inst::Copy {
+                    dst: Operand::Local(at),
+                    src: next,
+                    len: bytes,
+                });
+                self.emit(Inst::Set(
+                    n,
+                    Expr::Bin(BinOp::Sub, ValTy::I32, Operand::Local(n), Operand::I32(1)),
+                ));
+                // Out of the `if`, the loop and the block around it.
+                self.emit(Inst::Br(2));
+                let found = self.out.pop().expect("the branch");
+                self.emit_if(same, found, vec![]);
+                self.emit(Inst::Set(
+                    at,
+                    Expr::Bin(
+                        BinOp::Add,
+                        ValTy::I32,
+                        Operand::Local(at),
+                        Operand::I32(stride),
+                    ),
+                ));
+                self.emit(Inst::Set(
+                    i,
+                    Expr::Bin(BinOp::Add, ValTy::I32, Operand::Local(i), Operand::I32(1)),
+                ));
+                self.loop_end();
+                vec![v[0].clone(), Operand::Local(n)]
+            }
+            ListFn::MaxBy | ListFn::MinBy | ListFn::Any | ListFn::Filter => {
+                let (Some(param), Some(body)) = (param, arg) else {
+                    return vec![];
+                };
+                let (at, i) = (self.temp(ValTy::I32), self.temp(ValTy::I32));
+                self.emit(Inst::Set(at, Expr::Op(v[0].clone())));
+                self.emit(Inst::Set(i, Expr::Op(Operand::I32(0))));
+                // What the loop keeps: whether an item was taken, and which.
+                let found = self.temp(ValTy::I32);
+                self.emit(Inst::Set(found, Expr::Op(Operand::I32(0))));
+                let floating = body.ty.is_floating();
+                let key_ty = if floating { ValTy::F64 } else { ValTy::I64 };
+                let by = matches!(kind, ListFn::MaxBy | ListFn::MinBy);
+                let best_key = self.temp(key_ty);
+                let best: Vec<Local> = if by {
+                    (0..width).map(|_| self.temp(ValTy::I64)).collect()
+                } else {
+                    Vec::new()
+                };
+                for o in &best {
+                    self.emit(Inst::Set(*o, Expr::Op(Operand::I64(0))));
+                }
+                // `filter` writes the rows it keeps into a list of its own, which is
+                // never longer than the one it reads.
+                let kept = self.temp(ValTy::I32);
+                if *kind == ListFn::Filter {
+                    let bytes = self.set(
+                        ValTy::I32,
+                        Expr::Bin(BinOp::Mul, ValTy::I32, v[1].clone(), Operand::I32(stride)),
+                    );
+                    self.emit(Inst::Call {
+                        callee: Callee::Func(crate::runtime::ALLOC.into()),
+                        args: vec![bytes, Operand::I32(8)],
+                        results: vec![kept],
+                    });
+                }
+                let to = self.temp(ValTy::I32);
+                self.emit(Inst::Set(to, Expr::Op(Operand::Local(kept))));
+                // block { loop { if i >= n { leave } item; key; …; next; again } }
+                self.out.push(Vec::new());
+                let done = self.set(
+                    ValTy::I32,
+                    Expr::Bin(BinOp::GeS, ValTy::I32, Operand::Local(i), v[1].clone()),
+                );
+                self.emit(Inst::BrIf(done, 1));
+                let vals = row(self, Operand::Local(at));
+                self.bind(*param, vals.clone());
+                let key = self.expr(body);
+                let Some(key) = key.first().cloned() else {
+                    self.loop_end();
+                    return vec![];
+                };
+                match kind {
+                    ListFn::Any => {
+                        // The first yes ends it.
+                        self.emit(Inst::Set(found, Expr::Op(key)));
+                        self.emit(Inst::BrIf(Operand::Local(found), 1));
+                    }
+                    ListFn::Filter => {
+                        self.out.push(Vec::new());
+                        self.emit(Inst::Copy {
+                            dst: Operand::Local(to),
+                            src: Operand::Local(at),
+                            len: Operand::I32(stride),
+                        });
+                        self.emit(Inst::Set(
+                            to,
+                            Expr::Bin(
+                                BinOp::Add,
+                                ValTy::I32,
+                                Operand::Local(to),
+                                Operand::I32(stride),
+                            ),
+                        ));
+                        self.emit(Inst::Set(
+                            found,
+                            Expr::Bin(
+                                BinOp::Add,
+                                ValTy::I32,
+                                Operand::Local(found),
+                                Operand::I32(1),
+                            ),
+                        ));
+                        let keep = self.out.pop().expect("the branch");
+                        self.emit_if(key, keep, vec![]);
+                    }
+                    _ => {
+                        // Better than the best so far: the first item, or a key
+                        // past it. The earlier of two alike stays. A key that is
+                        // not a number is past nothing, and is never first.
+                        let past = if *kind == ListFn::MaxBy {
+                            BinOp::GtS
+                        } else {
+                            BinOp::LtS
+                        };
+                        let beats = self.set(
+                            ValTy::I32,
+                            Expr::Bin(past, key_ty, key.clone(), Operand::Local(best_key)),
+                        );
+                        let none = self.set(
+                            ValTy::I32,
+                            Expr::Un(UnOp::Eqz, ValTy::I32, Operand::Local(found)),
+                        );
+                        let mut better =
+                            self.set(ValTy::I32, Expr::Bin(BinOp::Or, ValTy::I32, none, beats));
+                        if floating {
+                            let number = self.set(
+                                ValTy::I32,
+                                Expr::Bin(BinOp::Eq, ValTy::F64, key.clone(), key.clone()),
+                            );
+                            better = self.set(
+                                ValTy::I32,
+                                Expr::Bin(BinOp::And, ValTy::I32, better, number),
+                            );
+                        }
+                        let mut take = vec![
+                            Inst::Set(best_key, Expr::Op(key)),
+                            Inst::Set(found, Expr::Op(Operand::I32(1))),
+                        ];
+                        for (o, val) in best.iter().zip(vals) {
+                            take.push(Inst::Set(*o, Expr::Op(val)));
+                        }
+                        self.emit_if(better, take, vec![]);
+                    }
+                }
+                self.emit(Inst::Set(
+                    at,
+                    Expr::Bin(
+                        BinOp::Add,
+                        ValTy::I32,
+                        Operand::Local(at),
+                        Operand::I32(stride),
+                    ),
+                ));
+                self.emit(Inst::Set(
+                    i,
+                    Expr::Bin(BinOp::Add, ValTy::I32, Operand::Local(i), Operand::I32(1)),
+                ));
+                self.loop_end();
+                match kind {
+                    ListFn::Any => vec![Operand::Local(found)],
+                    ListFn::Filter => vec![Operand::Local(kept), Operand::Local(found)],
+                    _ => {
+                        let mut r = vec![Operand::Local(found)];
+                        r.extend(best.into_iter().map(Operand::Local));
+                        r
+                    }
+                }
+            }
         }
     }
 
@@ -2598,6 +2906,31 @@ impl Lw<'_> {
     ) -> Vec<Operand> {
         if av.is_empty() || bv.is_empty() {
             return vec![];
+        }
+        // `min`, `max`: one of the two, whichever the comparison picks; the first
+        // of two alike.
+        if matches!(op, TB::Min | TB::Max) {
+            let ty = if aty.is_floating() || bty.is_floating() {
+                ValTy::F64
+            } else {
+                ValTy::I64
+            };
+            let pick = if op == TB::Max {
+                BinOp::GeS
+            } else {
+                BinOp::LeS
+            };
+            let first = self.set(
+                ValTy::I32,
+                Expr::Bin(pick, ty, av[0].clone(), bv[0].clone()),
+            );
+            let out = self.temp(ty);
+            self.emit_if(
+                first,
+                vec![Inst::Set(out, Expr::Op(av[0].clone()))],
+                vec![Inst::Set(out, Expr::Op(bv[0].clone()))],
+            );
+            return vec![Operand::Local(out)];
         }
         let cmp = match op {
             TB::Lt => Some(BinOp::LtS),

@@ -2995,9 +2995,18 @@ fn fn_sig(
             name_range: pname.range,
             ty,
             filter: None,
+            // What it must carry, or for a list, what each of its items does:
+            // `foes: [Entity with Enemy]`.
             with: p
                 .ty()
-                .map(|t| t.with().iter().map(|w| w.text.clone()).collect())
+                .map(|t| {
+                    t.item()
+                        .unwrap_or(t)
+                        .with()
+                        .iter()
+                        .map(|w| w.text.clone())
+                        .collect()
+                })
                 .unwrap_or_default(),
             with_at: p.ty().map_or(pname.range.end, |t| t.range().end),
         });
