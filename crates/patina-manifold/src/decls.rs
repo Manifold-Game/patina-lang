@@ -312,21 +312,15 @@ fn setting_meta(c: &ComponentSig, i: usize, input: &DeclInput<'_>) -> Value {
     let s = &c.settings[i];
     let control = match s.ty {
         // A picker of the registry's assets, in the inspector. `Prefab with Enemy`
-        // offers the prefabs that carry the mod's `Enemy`, and the engine refuses
-        // one that does not.
+        // could name the mod's `Enemy` here, for the picker to offer only the
+        // prefabs that carry it. It names nothing yet: this engine checks the
+        // requirement against a setting's default as its bytes have it, before the
+        // default the mod declares by key is put in (the bytes hold the first
+        // prefab there is), so a mod with such a default would not boot. Until
+        // then nothing checks the requirement: a prefab without the component
+        // fails the first call made on what it spawned.
         t if asset_registry(t, prelude, registries).is_some() => {
-            let with = s
-                .with
-                .iter()
-                .filter(|(name, _)| {
-                    input
-                        .components
-                        .iter()
-                        .any(|c| c.is_component() && c.name == *name)
-                })
-                .map(|(name, _)| Value::str(format!("{}:{}", input.mod_id, snake(name))))
-                .collect();
-            Value::variant("Asset", Value::record([("with", Value::List(with))]))
+            Value::variant("Asset", Value::record([("with", Value::List(vec![]))]))
         }
         // How often, a second [T5]: the engine's `Rate(Plain)`.
         Ty::Rate => Value::variant(
