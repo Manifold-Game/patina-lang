@@ -1,0 +1,321 @@
+//! Rung 9 (the tower defense), run: what the compiler makes of each new thing, as the
+//! interpreter runs it against a scripted host.
+//!
+//! - `what_a_list_is_asked_runs`: `entity.nearby` without the entity itself, `first`
+//!   and `last`, `max_by` and `min_by` (the earlier of two alike), `any`, `filter`, a
+//!   loop over what `filter` kept, a range, `max` and `min`, and another entity's var
+//!   read through the function made for it.
+
+mod review_backend_support;
+
+use patina_interp::scripted::Scripted;
+use review_backend_support::*;
+
+/// The tower's entity: its handle and its lasting id.
+const TOWER: (u64, u64) = (7, 700);
+
+/// The engine's packed rows for `rows`: each (handle, lasting id, place).
+fn rows(rows: &[(u64, u64, [f64; 3])]) -> Vec<u8> {
+    let mut out = Vec::new();
+    out.extend_from_slice(&(rows.len() as u32).to_le_bytes());
+    // One space, which every pose is in.
+    out.extend_from_slice(&1u32.to_le_bytes());
+    out.extend_from_slice(&[0u8; 16]);
+    for (handle, id, at) in rows {
+        out.extend_from_slice(&handle.to_le_bytes());
+        out.extend_from_slice(&id.to_le_bytes());
+        // present: pose.
+        out.extend_from_slice(&1u32.to_le_bytes());
+        out.extend_from_slice(&0u32.to_le_bytes());
+        out.extend_from_slice(&0u64.to_le_bytes());
+        for c in at {
+            out.extend_from_slice(&c.to_le_bytes());
+        }
+        out.extend_from_slice(&0f32.to_le_bytes());
+        out.extend_from_slice(&0f32.to_le_bytes());
+    }
+    out
+}
+
+/// Answer the host's one search (`entity.offering`) with `found`, each an entity's
+/// handle and lasting id and the component it is found by, in the order the host
+/// would give them (nearest first). Each search is noted: whether it named a
+/// region.
+fn finds(
+    h: &mut Scripted,
+    found: Vec<(u64, u64, u64)>,
+    asked: std::rc::Rc<std::cell::RefCell<Vec<bool>>>,
+) {
+    h.on("manifold:entity/entity#offering", move |cx, args| {
+        let (at, rp) = (args[0].i32() as u32, args[1].i32() as u32);
+        // `which`, then `space`: some when the search is of a region.
+        let region = cx.mem.read(at + 24, 1).unwrap()[0] == 1;
+        asked.borrow_mut().push(region);
+        let bytes: Vec<u8> = found
+            .iter()
+            .flat_map(|(handle, id, c)| [*handle, *id, *c])
+            .flat_map(u64::to_le_bytes)
+            .collect();
+        // ok(list): where the rows are, and how many.
+        cx.list_at(rp, 0, 4, &bytes);
+        cx.u32(rp + 8, bytes.len() as u32 / 24);
+        Ok(vec![])
+    });
+}
+
+const WORLD: &str = "component Health {
+    let max = 10
+    sync var current = 10
+    pub fn hurt(amount: int) {
+        current -= amount
+    }
+}
+component Enemy {
+    needs health: Health
+    sync var marks = 0
+    pub fn mark(n: int) {
+        marks += n
+    }
+}
+";
+
+#[test]
+fn what_a_list_is_asked_runs() {
+    let Some(backend) = backend() else { return };
+    let tower = "component Tower {
+    sync var count = 0
+    sync var first = 0
+    sync var last = 0
+    sync var most = 0
+    sync var least = 0
+    sync var any_hurt = false
+    sync var any_dead = false
+    sync var kept = 0
+    sync var sum = 0
+    on use(by: Entity) {
+        let foes = entity.nearby(Enemy, within: 12m)
+        count = foes.count
+        if let f = foes.first { first = f.Health.current }
+        if let f = foes.last { last = f.Health.current }
+        if let f = foes.max_by(foe => foe.Health.current) {
+            most = f.Health.current
+            f.Enemy.mark(1)
+        }
+        if let f = foes.min_by(foe => foe.Health.current) {
+            least = f.Health.current
+            f.Enemy.mark(10)
+        }
+        any_hurt = foes.any(foe => foe.Health.current < 5)
+        any_dead = foes.any(foe => foe.Health.current == 0)
+        let weak = foes.filter(foe => foe.Health.current <= 7)
+        kept = weak.count
+        for f in weak { sum += f.Health.current }
+        for i in 1..3 { sum += i * 100 }
+        sum += max(1, 2) * 1000 + min(1, 2) * 10000
+    }
+}
+";
+    let linked = linked(build(&backend, &[("w.pta", WORLD), ("t.pta", tower)]));
+    let decls = declared(&backend, &linked);
+    let host = |healths: &[(u64, i64)], with_self: bool| {
+        let mut h = Scripted::new();
+        h.server = true;
+        fresh(&mut h, &decls, TOWER.0, false);
+        // Each enemy, with what is left of it.
+        for (handle, left) in healths {
+            fresh(&mut h, &decls, *handle, false);
+            h.parts.insert(
+                (*handle, part("health--public")),
+                Bytes::default().int(*left).done(),
+            );
+        }
+        h.on("manifold:entity/entity#read-entities", |cx, args| {
+            let rp = args[3].i32() as u32;
+            cx.list_at(rp, 0, 4, &rows(&[(TOWER.0, TOWER.1, [0.0, 64.0, 0.0])]));
+            Ok(vec![])
+        });
+        // Nearest first; the tower itself, when it is among them, nearest of all.
+        let mut found: Vec<(u64, u64, u64)> = Vec::new();
+        if with_self {
+            found.push((TOWER.0, TOWER.1, part("enemy")));
+        }
+        found.extend(healths.iter().map(|(h, _)| (*h, *h * 100, part("enemy"))));
+        let asked = Default::default();
+        finds(&mut h, found, std::rc::Rc::clone(&asked));
+        (h, asked)
+    };
+    let seen = |run: &mut Run<'_>| {
+        run.host()
+            .written(TOWER.0, part("tower--public"))
+            .last()
+            .map(|w| w.bytes.clone())
+            .unwrap_or_default()
+    };
+
+    // Four enemies with 7, 3, 9 and 3 left, and the tower among what was found (as
+    // if it carried `Enemy` too): it is not near itself.
+    let (h, asked) = host(&[(21, 7), (22, 3), (23, 9), (24, 3)], true);
+    let mut run = Run::new(&linked, h);
+    run.dispatch("Tower", "use", TOWER, (5, 50)).unwrap();
+    assert_eq!(*asked.borrow(), [true], "one search, of a region");
+    assert_eq!(
+        seen(&mut run),
+        Bytes::default()
+            .int(4) // count
+            .int(7) // first
+            .int(3) // last
+            .int(9) // most
+            .int(3) // least
+            .byte(1) // any hurt
+            .byte(0) // any dead
+            .int(3) // kept: 7, 3, 3
+            .int(7 + 3 + 3 + 600 + 2000 + 10_000)
+            .done()
+    );
+    let marks = |run: &mut Run<'_>, handle: u64| {
+        run.host()
+            .written(handle, part("enemy--public"))
+            .last()
+            .map(|w| w.bytes.clone())
+    };
+    assert_eq!(
+        marks(&mut run, 23),
+        Some(Bytes::default().int(1).done()),
+        "the strongest"
+    );
+    assert_eq!(
+        marks(&mut run, 22),
+        Some(Bytes::default().int(10).done()),
+        "the weakest: the earlier of the two with 3 left"
+    );
+    assert_eq!(marks(&mut run, 24), None);
+    assert_eq!(marks(&mut run, 21), None);
+
+    // Nothing near: every `?` is none, nothing is any, nothing is kept, and the
+    // range and the two picks still count.
+    let (h, _) = host(&[], false);
+    let mut run = Run::new(&linked, h);
+    run.dispatch("Tower", "use", TOWER, (5, 50)).unwrap();
+    assert_eq!(
+        seen(&mut run),
+        Bytes::default()
+            .int(0)
+            .int(0)
+            .int(0)
+            .int(0)
+            .int(0)
+            .byte(0)
+            .byte(0)
+            .int(0)
+            .int(600 + 2000 + 10_000)
+            .done()
+    );
+
+    // One enemy, and no tower among what was found: it is first and last, most and
+    // least.
+    let (h, _) = host(&[(21, 0)], false);
+    let mut run = Run::new(&linked, h);
+    run.dispatch("Tower", "use", TOWER, (5, 50)).unwrap();
+    assert_eq!(
+        seen(&mut run),
+        Bytes::default()
+            .int(1)
+            .int(0)
+            .int(0)
+            .int(0)
+            .int(0)
+            .byte(1)
+            .byte(1)
+            .int(1)
+            .int(600 + 2000 + 10_000)
+            .done()
+    );
+    assert_eq!(marks(&mut run, 21), Some(Bytes::default().int(11).done()));
+}
+
+/// A range's ends, each way they can stand: one pass, none, and the two ends of the
+/// ints, which overflow nothing.
+#[test]
+fn a_range_runs() {
+    let Some(backend) = backend() else { return };
+    let counter = "component Counter {
+    let from = 1
+    let to = 3
+    sync var passes = 0
+    sync var sum = 0
+    sync var last = 0
+    on use(by: Entity) {
+        for i in from..to {
+            passes += 1
+            sum += i
+            last = i
+        }
+        for j in to..to { passes += 100 }
+        for k in to..from { passes += 1000 }
+        for a in 1..2 {
+            for b in a..2 { sum += 10 }
+        }
+    }
+}
+";
+    let linked = linked(build(&backend, &[("c.pta", counter)]));
+    let decls = declared(&backend, &linked);
+    let run_with = |from: i64, to: i64| {
+        let mut h = Scripted::new();
+        h.server = true;
+        fresh(&mut h, &decls, TOWER.0, false);
+        h.parts.insert(
+            (TOWER.0, part("counter--settings")),
+            Bytes::default().int(from).int(to).done(),
+        );
+        let mut run = Run::new(&linked, h);
+        run.dispatch("Counter", "use", TOWER, (5, 50)).unwrap();
+        run.host()
+            .written(TOWER.0, part("counter--public"))
+            .last()
+            .map(|w| w.bytes.clone())
+            .unwrap_or_default()
+    };
+    // 1..3: three passes, then one of `to..to`, none of `to..from`, and three of the
+    // nested pair.
+    assert_eq!(
+        run_with(1, 3),
+        Bytes::default().int(103).int(6 + 30).int(3).done()
+    );
+    // The last int is counted to and not past, and the first is counted from.
+    let edge = "component Edge {
+    let from = 1
+    let to = 3
+    sync var passes = 0
+    sync var last = 0
+    on use(by: Entity) {
+        for i in from..to {
+            passes += 1
+            last = i
+        }
+    }
+}
+";
+    let edges = review_backend_support::linked(build(&backend, &[("e.pta", edge)]));
+    let decls = declared(&backend, &edges);
+    for (from, to) in [(i64::MAX - 1, i64::MAX), (i64::MIN, i64::MIN + 1)] {
+        let mut h = Scripted::new();
+        h.server = true;
+        fresh(&mut h, &decls, TOWER.0, false);
+        h.parts.insert(
+            (TOWER.0, part("edge--settings")),
+            Bytes::default().int(from).int(to).done(),
+        );
+        let mut run = Run::new(&edges, h);
+        run.dispatch("Edge", "use", TOWER, (5, 50)).unwrap();
+        assert_eq!(
+            run.host()
+                .written(TOWER.0, part("edge--public"))
+                .last()
+                .unwrap()
+                .bytes,
+            Bytes::default().int(2).int(to).done(),
+            "{from}..{to}"
+        );
+    }
+}
