@@ -4574,6 +4574,10 @@ fn renumber_flat(i: &mut Inst, data: &[DataId], sites: &[u32]) {
             fix(src);
             fix(len);
         }
+        Inst::Zero { dst, len } => {
+            fix(dst);
+            fix(len);
+        }
         Inst::Call { args, .. }
         | Inst::HostCall { args, .. }
         | Inst::Amount { args, .. }

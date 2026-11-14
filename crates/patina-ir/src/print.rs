@@ -120,6 +120,9 @@ fn line(out: &mut String, i: &Inst, depth: usize) {
         Inst::Copy { dst, src, len } => {
             let _ = writeln!(out, "{pad}copy {} <- {} ({})", op(dst), op(src), op(len));
         }
+        Inst::Zero { dst, len } => {
+            let _ = writeln!(out, "{pad}zero {} ({})", op(dst), op(len));
+        }
         Inst::Call {
             callee,
             args,

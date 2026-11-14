@@ -178,6 +178,11 @@ pub enum Inst {
         src: Operand,
         len: Operand,
     },
+    /// Set `len` bytes at `dst` to zero: one instruction, whatever the length.
+    Zero {
+        dst: Operand,
+        len: Operand,
+    },
     Call {
         callee: Callee,
         args: Vec<Operand>,
@@ -304,6 +309,10 @@ impl Inst {
             Inst::Copy { dst, src, len } => Inst::Copy {
                 dst: dst.clone(),
                 src: src.clone(),
+                len: len.clone(),
+            },
+            Inst::Zero { dst, len } => Inst::Zero {
+                dst: dst.clone(),
                 len: len.clone(),
             },
             Inst::Call {

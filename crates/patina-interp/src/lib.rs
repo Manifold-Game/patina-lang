@@ -424,6 +424,13 @@ impl<'m, H: Host> Machine<'m, H> {
                     let bytes = self.mem.read(s, n)?.to_vec();
                     self.mem.write(d, &bytes)?;
                 }
+                Inst::Zero { dst, len } => {
+                    let (d, n) = (
+                        self.op(locals, dst).i32() as u32,
+                        self.op(locals, len).i32() as u32,
+                    );
+                    self.mem.write(d, &vec![0u8; n as usize])?;
+                }
                 Inst::Call {
                     callee,
                     args,

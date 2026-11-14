@@ -401,6 +401,12 @@ impl Emit<'_> {
                         dst_mem: 0,
                     });
                 }
+                Inst::Zero { dst, len } => {
+                    self.op(w, dst);
+                    w.instruction(&I::I32Const(0));
+                    self.op(w, len);
+                    w.instruction(&I::MemoryFill(0));
+                }
                 Inst::Call {
                     callee,
                     args,

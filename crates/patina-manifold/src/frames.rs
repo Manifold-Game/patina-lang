@@ -546,14 +546,11 @@ fn new_fn() -> Function {
     let size = b.bin32(BinOp::Add, l(b.param(0)), i32c(7));
     let size = b.bin32(BinOp::And, l(size), i32c(!7));
     let p = b.call_fn(runtime::ALLOC, vec![l(size), i32c(8)], &[ValTy::I32])[0];
-    let i = b.set(ValTy::I32, Expr::Op(i32c(0)));
-    b.loop_(|b| {
-        let done = b.bin32(BinOp::GeS, l(i), l(size));
-        b.emit(Inst::BrIf(l(done), 1));
-        let at = b.bin32(BinOp::Add, l(p), l(i));
-        b.store(MemTy::I64, l(at), 0, i64c(0));
-        b.assign(i, Expr::Bin(BinOp::Add, ValTy::I32, l(i), i32c(8)));
-        b.emit(Inst::Br(0));
+    // One instruction whatever the size: a loop here made every call onto another
+    // entity cost in proportion to the number of components in the mod.
+    b.emit(Inst::Zero {
+        dst: l(p),
+        len: l(size),
     });
     b.ret(vec![l(p)]);
     b.finish()

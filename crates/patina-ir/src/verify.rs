@@ -206,6 +206,11 @@ impl Cx<'_> {
                     self.want(o, ValTy::I32)?;
                 }
             }
+            Inst::Zero { dst, len } => {
+                for o in [dst, len] {
+                    self.want(o, ValTy::I32)?;
+                }
+            }
             Inst::Call { args, results, .. } => {
                 for a in args {
                     self.ty(a)?;
