@@ -510,3 +510,123 @@ fn bk8_a_rate_limited_cue_in_a_server_block_is_dropped_too() {
     assert!(matches!(out, Err(Trap::Unreachable { .. })), "{out:?}");
     assert!(run.host().failing[0].contains("no-such-bus"));
 }
+
+// ---- the engine's reasons, second wave --------------------------------------------
+
+/// `message-error::other(code)` at the return area, which is the import's last
+/// argument (`other` is case 3).
+fn message_refused_as(
+    code: &'static str,
+) -> impl FnMut(&mut Cx<'_>, &[Val]) -> Result<Vec<Val>, Trap> {
+    move |cx, args| {
+        let rp = args[args.len() - 1].i32() as u32;
+        cx.u64(rp, 0);
+        cx.u64(rp + 8, 0);
+        cx.u8(rp, 1);
+        cx.list_at(rp + 4, 3, 4, code.as_bytes());
+        Ok(vec![])
+    }
+}
+
+/// The line of `src` that holds `needle` for the `nth` time, counted from 1.
+fn line_of(src: &str, needle: &str, nth: usize) -> u32 {
+    src.lines()
+        .enumerate()
+        .filter(|(_, l)| l.contains(needle))
+        .nth(nth)
+        .map(|(i, _)| i as u32 + 1)
+        .unwrap_or_else(|| panic!("`{needle}` is in the source"))
+}
+
+fn failed_at(out: &Result<(), Trap>) -> u32 {
+    match out {
+        Err(Trap::Unreachable { line }) => *line,
+        other => panic!("the run should fail, but: {other:?}"),
+    }
+}
+
+const GREETER: &str = "component Greeter {
+    sync var greeted = 0
+    on use(player: Player) {
+        greeted += 1
+        player.tell(\"hello\")
+    }
+}
+";
+
+/// What a told message's apply would refuse, the engine now refuses at the call
+/// (second wave, TELL): each fails the run at the `tell`, with the engine's code.
+#[test]
+fn a_refused_tell_names_the_engines_reason() {
+    let Some(backend) = backend() else { return };
+    let linked = linked(build(&backend, &[("greeter.pta", GREETER)]));
+    for code in ["unknown-style", "too-long", "not-a-team"] {
+        let mut h = Scripted::new();
+        counter(&mut h, "greeter");
+        one_player(&mut h);
+        h.on("manifold:entity/messages#tell", message_refused_as(code));
+        let mut run = Run::new(&linked, h);
+        let out = run.dispatch("Greeter", "use", POST, USER);
+        assert_eq!(failed_at(&out), line_of(GREETER, "player.tell", 0), "{code}");
+        refused(out, run.host(), code);
+    }
+}
+
+const CRIER: &str = "component Crier {
+    sync var cried = 0
+    event fired
+    on use(other) {
+        cried += 1
+        emit fired
+        emit fired
+    }
+}
+";
+
+/// A raise the engine refuses (an event too large, a mod over the tick's rate, a
+/// name too long, an entity that is gone) fails the run at the `emit`, with the
+/// engine's code; it used to say only that the event could not be raised.
+#[test]
+fn a_refused_raise_names_the_engines_reason() {
+    let Some(backend) = backend() else { return };
+    let linked = linked(build(&backend, &[("crier.pta", CRIER)]));
+    // The control: a host that takes both events.
+    let mut h = Scripted::new();
+    counter(&mut h, "crier");
+    h.on("manifold:entity/messages#raise", ok);
+    let mut run = Run::new(&linked, h);
+    run.dispatch("Crier", "use", POST, USER).unwrap();
+    assert_eq!(run.host().asked("manifold:entity/messages#raise").len(), 2);
+
+    for code in ["too-large", "rate-limited", "bad-event", "no-entity"] {
+        let mut h = Scripted::new();
+        counter(&mut h, "crier");
+        h.on("manifold:entity/messages#raise", message_refused_as(code));
+        let mut run = Run::new(&linked, h);
+        let out = run.dispatch("Crier", "use", POST, USER);
+        assert_eq!(failed_at(&out), line_of(CRIER, "emit fired", 0), "{code}");
+        refused(out, run.host(), code);
+    }
+}
+
+/// A mod over the tick's rate of raises is refused at the raise that went over,
+/// not at an earlier one; and `rate-limited` is a refusal for a raise, though it
+/// is none for a sound (decision D3 of the second wave).
+#[test]
+fn a_raise_past_the_ticks_rate_fails_at_the_raise_that_went_over() {
+    let Some(backend) = backend() else { return };
+    let linked = linked(build(&backend, &[("crier.pta", CRIER)]));
+    let mut h = Scripted::new();
+    counter(&mut h, "crier");
+    let mut taken = 0;
+    let mut over = message_refused_as("rate-limited");
+    h.on("manifold:entity/messages#raise", move |cx, args| {
+        taken += 1;
+        if taken == 1 { ok(cx, args) } else { over(cx, args) }
+    });
+    let mut run = Run::new(&linked, h);
+    let out = run.dispatch("Crier", "use", POST, USER);
+    assert_eq!(run.host().asked("manifold:entity/messages#raise").len(), 2);
+    assert_eq!(failed_at(&out), line_of(CRIER, "emit fired", 1));
+    refused(out, run.host(), "rate-limited");
+}

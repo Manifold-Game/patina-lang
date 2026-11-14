@@ -350,7 +350,6 @@ impl Glue<'_> {
         let iface = format!("manifold:entity/messages@{}", self.resolved.version);
         let (callee, sig) = self.import(m, &iface, "raise")?;
         let ret = self.types.result_of(&iface, "raise")?;
-        let (why, wlen) = Self::text(m, "the event could not be raised");
         let mut b = FnBuilder::new(
             EMIT,
             vec![ValTy::I64, ValTy::I32, ValTy::I32, ValTy::I32],
@@ -372,10 +371,9 @@ impl Glue<'_> {
             args,
             results: vec![],
         });
-        let failed = b.load(MemTy::U8, l(rp), 0);
-        b.if_(l(failed), |b| {
-            b.call_fn(FAIL_HERE, vec![why.clone(), wlen.clone()], &[]);
-        });
+        // A raise the engine refuses fails the run here with the engine's reason
+        // (an event too large, a mod over the tick's rate): none of them is let go.
+        self.refuse_unless_ok(&mut b, m, &ret, rp, "the event was not raised")?;
         b.ret(vec![]);
         Ok(b.finish())
     }
