@@ -147,6 +147,14 @@ impl FnBuilder {
         });
     }
 
+    /// `block { body }`: inside, `Br(0)` leaves.
+    pub fn block_(&mut self, body: impl FnOnce(&mut Self)) {
+        self.out.push(Vec::new());
+        body(self);
+        let b = self.out.pop().expect("block");
+        self.emit(Inst::Block(b));
+    }
+
     /// `block { loop { body } }`: inside, `Br(1)` leaves and `Br(0)` goes round again.
     pub fn loop_(&mut self, body: impl FnOnce(&mut Self)) {
         self.out.push(Vec::new());

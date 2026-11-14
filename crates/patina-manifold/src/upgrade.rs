@@ -404,56 +404,62 @@ impl Glue<'_> {
         let (handle, function, args, len) = (b.param(0), b.param(7), b.param(8), b.param(9));
         let out = b.set(ValTy::I32, Expr::Op(i32c(0)));
         let out_len = b.set(ValTy::I32, Expr::Op(i32c(0)));
-        let found = b.set(ValTy::I32, Expr::Op(i32c(0)));
-        for u in ups {
-            let id = function_id(self.mod_id, &u.sig.name) as i64;
-            let is = b.bin64(BinOp::Eq, l(function), i64c(id));
-            b.if_(l(is), |b| {
-                let r = b.call_fn(
-                    &entry_name(&u.sig.name),
-                    vec![l(args), l(len)],
-                    &[ValTy::I32, ValTy::I32],
-                );
-                b.assign(out, Expr::Op(l(r[0])));
-                b.assign(out_len, Expr::Op(l(r[1])));
-                b.assign(found, Expr::Op(i32c(1)));
-            });
-        }
-        // A motion's step answers its `MotionStepAnswer` [P4].
-        for (id, entry) in answering {
-            let is = b.bin64(BinOp::Eq, l(function), i64c(*id as i64));
-            b.if_(l(is), |b| {
-                let r = b.call_fn(entry, vec![l(args), l(len)], &[ValTy::I32, ValTy::I32]);
-                b.assign(out, Expr::Op(l(r[0])));
-                b.assign(out_len, Expr::Op(l(r[1])));
-                b.assign(found, Expr::Op(i32c(1)));
-            });
-        }
-        // An offered function is called on an entity's component: the target's
-        // entity is the call's (its component is the one the offer names).
+        // One arm a function, and the call leaves at the arm that is its own: a
+        // call from another mod does not pay for every function the mod has.
+        let found = b.set(ValTy::I32, Expr::Op(i32c(1)));
         let entity = b.param(5);
-        for (id, entry) in offered {
-            let is = b.bin64(BinOp::Eq, l(function), i64c(*id as i64));
-            b.if_(l(is), |b| {
-                let r = b.call_fn(
-                    entry,
-                    vec![l(handle), l(entity), l(args), l(len)],
-                    &[ValTy::I32, ValTy::I32],
-                );
-                b.assign(out, Expr::Op(l(r[0])));
-                b.assign(out_len, Expr::Op(l(r[1])));
-                b.assign(found, Expr::Op(i32c(1)));
-            });
-        }
-        // A predicted handler answers nothing; a failure is a trap, which fails the
-        // run on the machine that ran it.
-        for (id, entry) in predicted {
-            let is = b.bin64(BinOp::Eq, l(function), i64c(*id as i64));
-            b.if_(l(is), |b| {
-                b.call_fn(entry, vec![l(handle), l(args), l(len)], &[]);
-                b.assign(found, Expr::Op(i32c(1)));
-            });
-        }
+        b.block_(|b| {
+            for u in ups {
+                let id = function_id(self.mod_id, &u.sig.name) as i64;
+                let is = b.bin64(BinOp::Eq, l(function), i64c(id));
+                b.if_(l(is), |b| {
+                    let r = b.call_fn(
+                        &entry_name(&u.sig.name),
+                        vec![l(args), l(len)],
+                        &[ValTy::I32, ValTy::I32],
+                    );
+                    b.assign(out, Expr::Op(l(r[0])));
+                    b.assign(out_len, Expr::Op(l(r[1])));
+                    b.emit(Inst::Br(1));
+                });
+            }
+            // An offered function is called on an entity's component: the target's
+            // entity is the call's (its component is the one the offer names).
+            for (id, entry) in offered {
+                let is = b.bin64(BinOp::Eq, l(function), i64c(*id as i64));
+                b.if_(l(is), |b| {
+                    let r = b.call_fn(
+                        entry,
+                        vec![l(handle), l(entity), l(args), l(len)],
+                        &[ValTy::I32, ValTy::I32],
+                    );
+                    b.assign(out, Expr::Op(l(r[0])));
+                    b.assign(out_len, Expr::Op(l(r[1])));
+                    b.emit(Inst::Br(1));
+                });
+            }
+            // A motion's step answers its `MotionStepAnswer` [P4].
+            for (id, entry) in answering {
+                let is = b.bin64(BinOp::Eq, l(function), i64c(*id as i64));
+                b.if_(l(is), |b| {
+                    let r = b.call_fn(entry, vec![l(args), l(len)], &[ValTy::I32, ValTy::I32]);
+                    b.assign(out, Expr::Op(l(r[0])));
+                    b.assign(out_len, Expr::Op(l(r[1])));
+                    b.emit(Inst::Br(1));
+                });
+            }
+            // A predicted handler answers nothing; a failure is a trap, which fails
+            // the run on the machine that ran it.
+            for (id, entry) in predicted {
+                let is = b.bin64(BinOp::Eq, l(function), i64c(*id as i64));
+                b.if_(l(is), |b| {
+                    b.call_fn(entry, vec![l(handle), l(args), l(len)], &[]);
+                    b.emit(Inst::Br(1));
+                });
+            }
+            // No arm was the function's.
+            b.assign(found, Expr::Op(i32c(0)));
+        });
         // The bundle is lent for the call: give the borrow back before returning.
         let bundle_if = format!("manifold:ecs/resource-bundle@{v}");
         let drop = patina_ir::Import {
