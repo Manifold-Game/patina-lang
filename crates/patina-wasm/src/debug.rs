@@ -133,14 +133,16 @@ pub fn section(
     out
 }
 
+/// A function's lines: `(func, [(offset, file, line, col)])`.
+pub type FunctionLines = (u32, Vec<(u32, u32, u32, u32)>);
+
 /// A parsed section, for tests and tools: the same reading the engine does.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Parsed {
     pub producer: String,
     pub files: Vec<(u32, String, bool)>,
     pub functions: Vec<(u32, String, u32, u32)>,
-    /// `(func, [(offset, file, line, col)])`.
-    pub lines: Vec<(u32, Vec<(u32, u32, u32, u32)>)>,
+    pub lines: Vec<FunctionLines>,
     pub sites: Vec<(u32, u32, u32, u32)>,
     pub labels: Vec<(u32, String, u32, u32)>,
     /// `(handler, effect, key, field, file, line, col)`.

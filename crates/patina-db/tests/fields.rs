@@ -186,7 +186,12 @@ fn on_load_joins_the_task_system() {
 #[test]
 fn upgrade_mistakes_give_their_diagnostics() {
     let Some(backend) = backend() else { return };
-    let cases: [(&str, (u32, &str, &str, &str, &str)); 6] = [
+    /// An edit, and what is said of it: line, token, message, help, fix.
+    type Case = (
+        &'static str,
+        (u32, &'static str, &'static str, &'static str, &'static str),
+    );
+    let cases: [Case; 6] = [
         (
             "        if let t = old.time_lft { time_left = round(t / 1s) }",
             (

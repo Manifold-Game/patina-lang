@@ -38,6 +38,9 @@ use crate::codec::{read_varint, read_varint32};
 use crate::decls::type_id;
 use crate::glue::{Frame, Glue, fill};
 
+/// Two host functions a lowering calls as a pair, each its interface and name.
+type HostFnPair<'a> = (&'a (String, String), &'a (String, String));
+
 pub const TRACE: &str = "patina.host.trace";
 pub const PLAY_CUE: &str = "patina.host.play_cue";
 pub const COOLDOWN_READY: &str = "patina.host.cooldown_ready";
@@ -172,9 +175,9 @@ impl Glue<'_> {
         m: &mut Module,
         pred: GlobalId,
         trace: Option<&(String, String)>,
-        cue: Option<(&(String, String), &(String, String))>,
+        cue: Option<HostFnPair<'_>>,
         ready: Option<&(String, String)>,
-        start: Option<(&(String, String), &(String, String))>,
+        start: Option<HostFnPair<'_>>,
     ) -> Result<Vec<Function>, String> {
         let mut out = Vec::new();
         if let Some(func) = trace {

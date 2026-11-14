@@ -1424,8 +1424,7 @@ impl Parser {
         if !self.prefix() {
             return false;
         }
-        loop {
-            let Some(t) = self.peek() else { break };
+        while let Some(t) = self.peek() {
             if !matches!(t.kind, K::Punct | K::Ident) {
                 break;
             }

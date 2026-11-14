@@ -1618,6 +1618,7 @@ impl<'a> Glue<'a> {
     /// component on another entity (`player.CoinPurse.earn(1)`), called inside the
     /// caller's run: the components it reaches are loaded from that entity, and
     /// written back when it succeeds. An entity without the component fails the run.
+    #[allow(clippy::too_many_arguments)]
     pub fn remote_entry(
         &self,
         m: &mut Module,

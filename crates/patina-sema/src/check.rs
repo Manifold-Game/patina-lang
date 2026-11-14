@@ -4037,7 +4037,7 @@ impl Cx<'_> {
                 )
             }));
         }
-        let e = Expr {
+        Expr {
             kind: ExprKind::RemoteCall {
                 entity: receiver,
                 component,
@@ -4048,8 +4048,7 @@ impl Cx<'_> {
             },
             ty: x.ty,
             range,
-        };
-        e
+        }
     }
 
     /// An op on an amount: `balance.merge(coins)`, `balance.split(n)`,
@@ -5071,6 +5070,7 @@ impl Cx<'_> {
     }
 
     /// `round(x)`, `floor(x)`, `ceil(x)` [B8].
+    #[allow(clippy::wrong_self_convention)]
     fn to_int(&mut self, t: &SyntaxToken, args: &[ast::Arg<'_>], range: TextRange) -> Expr {
         let mode = match t.text.as_str() {
             "floor" => RoundMode::Floor,

@@ -1234,11 +1234,9 @@ impl<'t> Parser<'t> {
                 if self.ellipsis() {
                     continue;
                 }
-                if self.eat("until") {
-                    self.expr()?;
-                } else {
-                    self.expr()?;
-                }
+                // `until <condition>` or a plain pattern: an expression either way.
+                let _ = self.eat("until");
+                self.expr()?;
                 self.expect("=>")?;
                 if self.at("{") {
                     self.block()?;
