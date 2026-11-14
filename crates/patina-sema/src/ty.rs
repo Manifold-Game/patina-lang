@@ -300,6 +300,11 @@ impl Ty {
             Ty::Unit => "nothing".into(),
             _ => {
                 let name = self.name(n);
+                // A host type whose name the mod's own type took
+                // (`HostPrelude::shadowed`): "the engine's Aim".
+                if name.starts_with("engine's ") {
+                    return format!("the {name}");
+                }
                 let vowel = name
                     .chars()
                     .next()

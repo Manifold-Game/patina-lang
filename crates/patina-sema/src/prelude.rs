@@ -179,6 +179,11 @@ pub struct HostPrelude {
     /// A name two dependencies both declare, with the two mods: neither is in
     /// scope, and using the name is an error where it is used [X1].
     pub clashes: Vec<(String, String, String)>,
+    /// The names of the host's types and enums that the mod's own types took: in
+    /// the mod's code the name is the mod's, and the host's values keep their type
+    /// (`entity.aim` is still the engine's `Aim`). A name the prelude gains later
+    /// never breaks a mod that already had it.
+    pub shadowed: std::collections::BTreeSet<String>,
 }
 
 impl HostPrelude {
@@ -246,10 +251,54 @@ impl HostPrelude {
         }
     }
 
+    /// The host's own type or plain enum called `name`, whatever the mod calls its
+    /// own: for the compiler's own lookups (`Vec3`, `AmountError`).
+    pub fn host_ty(&self, name: &str) -> Option<Ty> {
+        if let Some(i) = self.types.iter().position(|t| t.name == name) {
+            return Some(Ty::Host(HostTy {
+                id: i as u16,
+                repr: self.types[i].repr,
+            }));
+        }
+        self.enums
+            .iter()
+            .position(|e| e.name == name)
+            .map(|i| Ty::Enum(i as u16))
+    }
+
     /// A type named in source: a built-in or one of the prelude's.
     pub fn ty(&self, name: &str) -> Option<Ty> {
         if let Some(t) = Ty::builtin(name) {
             return Some(t);
+        }
+        if self.shadowed.contains(name) {
+            // The mod's own, declared after the host's: the last of that name.
+            if let Some(i) = self.enums.iter().rposition(|e| e.name == name)
+                && self.enums.iter().position(|e| e.name == name) != Some(i)
+            {
+                return Some(Ty::Enum(i as u16));
+            }
+            if let Some(i) = self.enums.iter().position(|e| e.name == name)
+                && !self.types.iter().any(|t| t.name == name)
+            {
+                // The host has no enum of the name (it has a type): this is the mod's.
+                return Some(Ty::Enum(i as u16));
+            }
+            if let Some(p) = self
+                .payloads
+                .iter()
+                .find(|p| matches!(p, Ty::Payload(x) if x.name == name))
+            {
+                return Some(*p);
+            }
+            if let Some(s) = self.structs.iter().find(|s| s.name == name) {
+                return Some(s.ty);
+            }
+            return self
+                .traits
+                .iter()
+                .position(|t| t.name == name)
+                .map(|i| Ty::Trait(i as u16));
         }
         if let Some(i) = self.types.iter().position(|t| t.name == name) {
             return Some(Ty::Host(HostTy {
@@ -364,15 +413,32 @@ impl HostPrelude {
     }
 
     pub fn type_name(&self, id: u16) -> String {
-        self.types
-            .get(id as usize)
-            .map_or_else(|| "?".into(), |t| t.name.clone())
+        self.types.get(id as usize).map_or_else(
+            || "?".into(),
+            |t| {
+                if self.shadowed.contains(&t.name) {
+                    crate::diag::engines(&t.name)
+                } else {
+                    t.name.clone()
+                }
+            },
+        )
     }
 
     pub fn enum_name(&self, id: u16) -> String {
-        self.enums
-            .get(id as usize)
-            .map_or_else(|| "?".into(), |e| e.name.clone())
+        self.enums.get(id as usize).map_or_else(
+            || "?".into(),
+            |e| {
+                // The host's enum, when the mod has one of the same name after it.
+                if self.shadowed.contains(&e.name)
+                    && self.enums.iter().rposition(|x| x.name == e.name) != Some(id as usize)
+                {
+                    crate::diag::engines(&e.name)
+                } else {
+                    e.name.clone()
+                }
+            },
+        )
     }
 }
 
@@ -674,18 +740,48 @@ pub fn declare_types_from(
             continue;
         }
         for n in names {
-            if prelude.ty(&n.text).is_some() {
+            // What already has the name, before any of the mod's types is declared:
+            // a word of the language, or something of the host's.
+            let held = if Ty::builtin(&n.text).is_some() {
+                Some("words")
+            } else {
+                match prelude.ty(&n.text) {
+                    // A host type or a plain enum is known by its number, so the
+                    // mod's type can have the name [X1]: declared below, and noted.
+                    Some(Ty::Host(_) | Ty::Enum(_)) => {
+                        prelude.shadowed.insert(n.text.clone());
+                        None
+                    }
+                    Some(Ty::Struct(_)) => Some("structs"),
+                    Some(Ty::Payload(_)) => Some("enums whose cases carry values"),
+                    Some(Ty::Trait(_)) => Some("traits"),
+                    _ => None,
+                }
+            };
+            if let Some(held) = held {
                 diags.push((
                     file.to_string(),
-                    Diagnostic::error(
-                        "P0404",
-                        n.range,
-                        format!(
-                            "`{}` is one of the engine's own types, so a mod's type can't take its name",
-                            n.text
-                        ),
-                    )
-                    .help("give it another name: the engine's names are always there"),
+                    if held == "words" {
+                        Diagnostic::error(
+                            "P0404",
+                            n.range,
+                            format!(
+                                "`{}` is one of the language's own words, so a type can't take its name",
+                                n.text
+                            ),
+                        )
+                        .help("give it another name")
+                    } else {
+                        Diagnostic::error(
+                            "P0404",
+                            n.range,
+                            format!(
+                                "`{}` is one of the engine's {held}, and a mod's type can't take such a name in this compiler yet",
+                                n.text
+                            ),
+                        )
+                        .help("give it another name. A mod's type may take the name of one of the engine's other types")
+                    },
                 ));
                 left_out.push((file, n.range));
             } else if let Some((_, first_file, first)) =

@@ -40,6 +40,33 @@ pub struct Diagnostic {
     pub fixes: Vec<Fix>,
 }
 
+/// How a type of the host's is named when the mod has a type of the same name
+/// ([`crate::prelude::HostPrelude::shadowed`]): a marked name, which a message's
+/// words turn into "the engine's `Aim`" ([`said`]).
+pub fn engines(name: &str) -> String {
+    format!("{ENGINES}{name}")
+}
+
+const ENGINES: &str = "engine's ";
+
+/// A message as it is shown: `` `engine's Aim` `` reads "the engine's `Aim`".
+fn said(text: String) -> String {
+    if !text.contains(ENGINES) {
+        return text;
+    }
+    let mut out = String::with_capacity(text.len() + 8);
+    let mut rest = text.as_str();
+    let marked = format!("`{ENGINES}");
+    while let Some(at) = rest.find(&marked) {
+        out.push_str(&rest[..at]);
+        out.push_str("the engine's `");
+        rest = &rest[at + marked.len()..];
+    }
+    out.push_str(rest);
+    // Not in backticks (inside a list's or an optional's name): as it is.
+    out
+}
+
 impl Diagnostic {
     pub fn error(code: &'static str, range: TextRange, message: impl Into<String>) -> Self {
         Diagnostic {
@@ -47,7 +74,7 @@ impl Diagnostic {
             code,
             file: String::new(),
             range,
-            message: message.into(),
+            message: said(message.into()),
             help: None,
             labels: Vec::new(),
             fixes: Vec::new(),
@@ -62,12 +89,12 @@ impl Diagnostic {
     }
 
     pub fn help(mut self, help: impl Into<String>) -> Self {
-        self.help = Some(help.into());
+        self.help = Some(said(help.into()));
         self
     }
 
     pub fn label(mut self, range: TextRange, text: impl Into<String>) -> Self {
-        self.labels.push((range, text.into()));
+        self.labels.push((range, said(text.into())));
         self
     }
 

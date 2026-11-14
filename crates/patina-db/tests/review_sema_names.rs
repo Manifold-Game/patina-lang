@@ -75,14 +75,50 @@ component G8 {
     );
 }
 
+/// A mod's own type may take the name of one of the engine's types or plain enums
+/// [X1, replaced 2026-11-14]: in the mod's code the name is the mod's. The rule it
+/// replaces (the name stays the engine's, and the mod's type is an error) meant
+/// every name the prelude gains could break a mod that was fine the day before.
 #[test]
-fn s11_a_mod_s_type_does_not_take_a_name_the_engine_has() {
-    // `enum Team { green, yellow }` was never looked at: `Team` stayed the
-    // engine's, and the first sign was "`Team` has no case `green`".
+fn s11_a_mod_s_type_takes_a_name_the_engine_has() {
     let Some(o) = probe(
         "enum Team { green, yellow }
 struct Vec3 { n: int }
 component C23 {
+    var side = Team.green
+    var n = 0
+    on use(user: Player) {
+        let v = Vec3(n: 2)
+        n = v.n
+        if side == .yellow { n = 0 }
+        let spot = entity.position
+        n = spot
+    }
+}
+",
+    ) else {
+        return;
+    };
+    // The mod's `Team` has the mod's cases and its `Vec3` the mod's field; what the
+    // host gives keeps its own type, and a message that must tell them apart says
+    // whose it is.
+    assert_eq!(seen(&o), [("P0301", 11, "spot".to_string())]);
+    assert!(
+        o.errors()[0].message.contains("the engine's Vec3"),
+        "{}",
+        o.errors()[0].message
+    );
+}
+
+/// What stays reserved: the language's own words, and (in this compiler) the names
+/// of the engine's structs, traits and enums whose cases carry values.
+#[test]
+fn s11_the_words_of_the_language_stay_reserved() {
+    let Some(o) = probe(
+        "enum Entity { a, b }
+struct Body { n: int }
+enum Step { on, off }
+component C24 {
     var n = 0
 }
 ",
@@ -92,13 +128,18 @@ component C23 {
     assert_eq!(
         seen(&o),
         [
-            ("P0404", 1, "Team".to_string()),
-            ("P0404", 2, "Vec3".to_string())
+            ("P0404", 1, "Entity".to_string()),
+            ("P0404", 2, "Body".to_string()),
+            ("P0404", 3, "Step".to_string()),
         ]
     );
     assert_eq!(
         o.errors()[0].message,
-        "`Team` is one of the engine's own types, so a mod's type can't take its name"
+        "`Entity` is one of the language's own words, so a type can't take its name"
+    );
+    assert_eq!(
+        o.errors()[1].message,
+        "`Body` is one of the engine's structs, and a mod's type can't take such a name in this compiler yet"
     );
 }
 

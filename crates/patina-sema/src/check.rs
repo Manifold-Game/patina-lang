@@ -2340,7 +2340,7 @@ impl Cx<'_> {
             | ExprKind::AmountHeld {
                 op: AmountOp::Split,
                 ..
-            } => self.cx.prelude.ty("AmountError"),
+            } => self.cx.prelude.host_ty("AmountError"),
             _ => None,
         }
     }
@@ -3111,7 +3111,7 @@ impl Cx<'_> {
                 None
             }
         };
-        let place = self.cx.prelude.ty("Vec3").unwrap_or(Ty::Error);
+        let place = self.cx.prelude.host_ty("Vec3").unwrap_or(Ty::Error);
         let (mut within, mut of) = (None, None);
         for arg in args.iter().skip(1) {
             let Some(value) = arg.value() else { continue };
@@ -4077,7 +4077,7 @@ impl Cx<'_> {
         let Ty::Amount(am) = receiver.ty else {
             return error_expr(range);
         };
-        let amount_err = self.cx.prelude.ty("AmountError");
+        let amount_err = self.cx.prelude.host_ty("AmountError");
         let (op, params, ty, fails): (AmountOp, Vec<(String, Ty)>, Ty, Option<Ty>) =
             match (n.text.as_str(), call.is_some()) {
                 ("merge", true) => (
