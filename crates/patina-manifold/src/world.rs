@@ -1,20 +1,19 @@
 //! The glue the ninth slice added: things made and found in the world. Spawning
-//! (`entity.reserve-ids` and a spawn op), where a placed thing is, who an entity
-//! belongs to, the entity a world's components are on, and the engine's path
-//! follower (`manifold:entity/brain`).
+//! (`entity.reserve-ids` and a spawn op), where a placed thing is, the entity a
+//! world's components are on, and the engine's path follower
+//! (`manifold:entity/brain`).
 
-use patina_ir::{Function, Module};
+use patina_ir::build::{FnBuilder, i32c, i64c, l};
+use patina_ir::{BinOp, Expr, Function, Inst, Local, MemTy, Module, Operand, UnOp, ValTy};
 
 use crate::bindings::Lowering;
-use crate::glue::Glue;
+use crate::glue::{Glue, fill};
 
 /// `(prefab key, len, x, y, z) -> (handle, lasting id)`: the handle is 0 until the
 /// entity exists.
 pub const SPAWN: &str = "patina.host.spawn";
 /// `(lasting id) -> (x, y, z)`.
 pub const PLACED_POSITION: &str = "patina.host.placed.position";
-/// `(handle, lasting id) -> (present, peer, lasting id, body)`.
-pub const OWNER: &str = "patina.host.owner";
 /// `() -> (handle, lasting id)`.
 pub const WORLD_CARRIER: &str = "patina.host.world.carrier";
 /// `(handle, lasting id, path's lasting id)`.
@@ -22,12 +21,15 @@ pub const PATH_FOLLOW: &str = "patina.host.path.follow";
 /// `(handle, lasting id) -> progress`.
 pub const PATH_PROGRESS: &str = "patina.host.path.progress";
 
+/// What is said of anything asked of an entity that a run has just spawned, other
+/// than a call the compiler could hold until it exists.
+pub const PENDING: &str = "the entity was spawned in this run and exists from the next tick: call this in the function that spawned it, where it is held until then, or after a `wait`";
+
 /// The function a lowering of this module's is called by.
 pub fn name_of(l: &Lowering) -> &'static str {
     match l {
         Lowering::Spawn => SPAWN,
         Lowering::PlacedPosition => PLACED_POSITION,
-        Lowering::Owner => OWNER,
         Lowering::WorldCarrier => WORLD_CARRIER,
         Lowering::PathFollow => PATH_FOLLOW,
         Lowering::PathProgress => PATH_PROGRESS,
@@ -37,10 +39,319 @@ pub fn name_of(l: &Lowering) -> &'static str {
 
 impl Glue<'_> {
     /// The function behind one of this module's lowerings.
-    pub fn world_fn(&self, _m: &mut Module, l: &Lowering) -> Result<Function, String> {
-        Err(format!(
-            "`{}` isn't built in this backend yet",
-            name_of(l).trim_start_matches("patina.host.")
-        ))
+    pub fn world_fn(&self, m: &mut Module, l: &Lowering) -> Result<Function, String> {
+        match l {
+            Lowering::PlacedPosition => self.placed_position_fn(m),
+            Lowering::WorldCarrier => self.world_carrier_fn(m),
+            Lowering::PathFollow => self.path_follow_fn(m),
+            Lowering::PathProgress => self.path_progress_fn(m),
+            Lowering::Spawn => self.spawn_fn(m),
+            other => Err(format!(
+                "`{}` is not one of the world's functions",
+                name_of(other)
+            )),
+        }
+    }
+
+    fn entity_iface(&self) -> String {
+        format!("manifold:entity/entity@{}", self.resolved.version)
+    }
+
+    fn brain_iface(&self) -> String {
+        format!("manifold:entity/brain@{}", self.resolved.version)
+    }
+
+    /// An entity that a run has just spawned has its lasting id and no handle yet:
+    /// what is asked of it here cannot be answered.
+    fn refuse_pending(b: &mut FnBuilder, m: &mut Module, handle: Local) {
+        let pending = b.bin64(BinOp::Eq, l(handle), i64c(0));
+        let d = m.data(PENDING.as_bytes().to_vec());
+        b.if_(l(pending), |b| {
+            b.call_fn(
+                crate::glue_ext::FAIL_HERE,
+                vec![Operand::Data(d), i32c(PENDING.len() as i32)],
+                &[],
+            );
+        });
+    }
+
+    /// [`PLACED_POSITION`]: where the placed thing a setting points at is. A
+    /// setting nobody picked a thing for, or whose thing is gone, fails the run
+    /// [M1].
+    fn placed_position_fn(&self, m: &mut Module) -> Result<Function, String> {
+        let entity = self.entity_iface();
+        let (resolve, resolve_sig) = self.import(m, &entity, "resolve-id")?;
+        let ret = self.types.result_of(&entity, "resolve-id")?;
+        let (po, ok, _) = self.types.result_payload(&ret)?;
+        let (opt_po, _) = self
+            .types
+            .option_payload(&ok.ok_or("resolve-id gives nothing")?)?;
+        if m.function(crate::calling::POSITION).is_none() {
+            let f = self.position_fn(m)?;
+            m.functions.push(f);
+        }
+        let mut b = FnBuilder::new(
+            PLACED_POSITION,
+            vec![ValTy::I64],
+            vec![ValTy::F64, ValTy::F64, ValTy::F64],
+        );
+        let id = b.param(0);
+        let unset = b.bin64(BinOp::Eq, l(id), i64c(0));
+        let why = "the setting isn't set: pick its placed thing in the viewport";
+        let d = m.data(why.as_bytes().to_vec());
+        b.if_(l(unset), |b| {
+            b.call_fn(
+                crate::glue_ext::FAIL_HERE,
+                vec![Operand::Data(d), i32c(why.len() as i32)],
+                &[],
+            );
+        });
+        let rr = Self::alloc(&mut b, self.types.size(&ret).max(16), 8);
+        let args = vec![l(id), l(rr)];
+        self.checked_read(&resolve_sig, &args, &b)?;
+        b.emit(Inst::Call {
+            callee: resolve,
+            args,
+            results: vec![],
+        });
+        let bad = b.load(MemTy::U8, l(rr), 0);
+        let some = b.load(MemTy::U8, l(rr), po);
+        let fine = b.un(UnOp::Eqz, ValTy::I32, l(bad));
+        let live = b.bin32(BinOp::And, l(fine), l(some));
+        let dead = b.un(UnOp::Eqz, ValTy::I32, l(live));
+        let why = "the setting's placed thing is gone";
+        let d = m.data(why.as_bytes().to_vec());
+        b.if_(l(dead), |b| {
+            b.call_fn(
+                crate::glue_ext::FAIL_HERE,
+                vec![Operand::Data(d), i32c(why.len() as i32)],
+                &[],
+            );
+        });
+        let handle = b.load(MemTy::I64, l(rr), po + opt_po);
+        let at = b.call_fn(
+            crate::calling::POSITION,
+            vec![l(handle)],
+            &[ValTy::F64, ValTy::F64, ValTy::F64],
+        );
+        b.ret(at.into_iter().map(l).collect());
+        Ok(b.finish())
+    }
+
+    /// [`WORLD_CARRIER`]: the entity the world's own components are on, and its
+    /// lasting id. "This world" is the save's own, as it is for a search.
+    fn world_carrier_fn(&self, m: &mut Module) -> Result<Function, String> {
+        let entity = self.entity_iface();
+        let spaces = format!("manifold:world/world-spaces@{}", self.resolved.version);
+        let (carrier, carrier_sig) = self.import(m, &spaces, "scope-carrier")?;
+        let scope = self.types.param_of(&spaces, "scope-carrier", "scope")?;
+        let world_case = self.types.case(&scope, "world")?;
+        let scope_flat = self.types.flat(&scope)?;
+        let carrier_ret = self.types.result_of(&spaces, "scope-carrier")?;
+        let (cpo, _) = self.types.option_payload(&carrier_ret)?;
+        let (ref_of, ref_sig) = self.import(m, &entity, "ref-of")?;
+        let ref_ret = self.types.result_of(&entity, "ref-of")?;
+        let (rpo, rok, _) = self.types.result_payload(&ref_ret)?;
+        let (ropt_po, eref) = self
+            .types
+            .option_payload(&rok.ok_or("ref-of gives nothing")?)?;
+        let (rid_off, _) = self.types.field(&eref, "id")?;
+
+        let mut b = FnBuilder::new(WORLD_CARRIER, vec![], vec![ValTy::I64, ValTy::I64]);
+        let cr = Self::alloc(&mut b, self.types.size(&carrier_ret).max(16), 8);
+        let mut args = fill(vec![i32c(world_case as i32), i64c(0), i64c(0)], &scope_flat);
+        args.push(l(cr));
+        self.checked_read(&carrier_sig, &args, &b)?;
+        b.emit(Inst::Call {
+            callee: carrier,
+            args,
+            results: vec![],
+        });
+        let has = b.load(MemTy::U8, l(cr), 0);
+        let none = b.un(UnOp::Eqz, ValTy::I32, l(has));
+        let why = "this world has no components of its own";
+        let d = m.data(why.as_bytes().to_vec());
+        b.if_(l(none), |b| {
+            b.call_fn(
+                crate::glue_ext::FAIL_HERE,
+                vec![Operand::Data(d), i32c(why.len() as i32)],
+                &[],
+            );
+        });
+        let handle = b.load(MemTy::I64, l(cr), cpo);
+        let rr = Self::alloc(&mut b, self.types.size(&ref_ret).max(16), 8);
+        let args = vec![l(handle), l(rr)];
+        self.checked_read(&ref_sig, &args, &b)?;
+        b.emit(Inst::Call {
+            callee: ref_of,
+            args,
+            results: vec![],
+        });
+        let id = b.load(MemTy::I64, l(rr), rpo + ropt_po + rid_off);
+        b.ret(vec![l(handle), l(id)]);
+        Ok(b.finish())
+    }
+
+    /// [`PATH_FOLLOW`]: `brain.follow-path` at the follower's own speed (a speed of
+    /// 0 keeps what its prefab set). A path that was never picked fails the run; so
+    /// does the engine's refusal.
+    fn path_follow_fn(&self, m: &mut Module) -> Result<Function, String> {
+        let brain = self.brain_iface();
+        let (follow, sig) = self.import(m, &brain, "follow-path")?;
+        let ret = self.types.result_of(&brain, "follow-path")?;
+        let mut b = FnBuilder::new(
+            PATH_FOLLOW,
+            vec![ValTy::I64, ValTy::I64, ValTy::I64],
+            vec![],
+        );
+        let (handle, path) = (b.param(0), b.param(2));
+        Self::refuse_pending(&mut b, m, handle);
+        let unset = b.bin64(BinOp::Eq, l(path), i64c(0));
+        let why = "the path isn't set: pick its placed thing in the viewport";
+        let d = m.data(why.as_bytes().to_vec());
+        b.if_(l(unset), |b| {
+            b.call_fn(
+                crate::glue_ext::FAIL_HERE,
+                vec![Operand::Data(d), i32c(why.len() as i32)],
+                &[],
+            );
+        });
+        let rp = Self::alloc(&mut b, self.types.size(&ret).max(16), 8);
+        let args = vec![l(handle), l(path), Operand::F32(0f32.to_bits()), l(rp)];
+        self.checked_read(&sig, &args, &b)?;
+        b.emit(Inst::Call {
+            callee: follow,
+            args,
+            results: vec![],
+        });
+        self.refuse_unless_ok(&mut b, m, &ret, rp, "the path was not followed")?;
+        b.ret(vec![]);
+        Ok(b.finish())
+    }
+
+    /// [`PATH_PROGRESS`]: `brain.path-progress`, 0 for an entity that follows
+    /// nothing.
+    fn path_progress_fn(&self, m: &mut Module) -> Result<Function, String> {
+        let brain = self.brain_iface();
+        let (progress, sig) = self.import(m, &brain, "path-progress")?;
+        let ret = self.types.result_of(&brain, "path-progress")?;
+        let (po, _) = self.types.option_payload(&ret)?;
+        let mut b = FnBuilder::new(
+            PATH_PROGRESS,
+            vec![ValTy::I64, ValTy::I64],
+            vec![ValTy::F64],
+        );
+        let handle = b.param(0);
+        Self::refuse_pending(&mut b, m, handle);
+        let rp = Self::alloc(&mut b, self.types.size(&ret).max(8), 4);
+        let args = vec![l(handle), l(rp)];
+        self.checked_read(&sig, &args, &b)?;
+        b.emit(Inst::Call {
+            callee: progress,
+            args,
+            results: vec![],
+        });
+        let out = b.set(ValTy::F64, Expr::Op(Operand::F64(0f64.to_bits())));
+        let has = b.load(MemTy::U8, l(rp), 0);
+        b.if_(l(has), |b| {
+            let bits = b.load(MemTy::I32, l(rp), po);
+            b.assign(out, Expr::Un(UnOp::F32BitsToF64, ValTy::I32, l(bits)));
+        });
+        b.ret(vec![l(out)]);
+        Ok(b.finish())
+    }
+
+    /// [`SPAWN`]: one of a prefab at a place [T1]. A lasting id is reserved for it
+    /// (`entity.reserve-ids`), and the spawn is an op under that id, checked now and
+    /// made when the run succeeds, as a despawn is. The entity is its lasting id
+    /// with no handle until it exists, the tick after.
+    fn spawn_fn(&self, m: &mut Module) -> Result<Function, String> {
+        let entity = self.entity_iface();
+        let (reserve, reserve_sig) = self.import(m, &entity, "reserve-ids")?;
+        let reserve_ret = self.types.result_of(&entity, "reserve-ids")?;
+        let (reserve_po, _, _) = self.types.result_payload(&reserve_ret)?;
+        let (archetype, archetype_sig) = self.import(m, &entity, "archetype-id")?;
+        let archetype_ret = self.types.result_of(&entity, "archetype-id")?;
+        let (apo, aok, _) = self.types.result_payload(&archetype_ret)?;
+        let (aopt_po, _) = self
+            .types
+            .option_payload(&aok.ok_or("archetype-id gives nothing")?)?;
+        let spawn_as = self.bundle.schemas.variant("EntityOp", "SpawnAs")?.index;
+
+        let mut b = FnBuilder::new(
+            SPAWN,
+            vec![ValTy::I32, ValTy::I32, ValTy::F64, ValTy::F64, ValTy::F64],
+            vec![ValTy::I64, ValTy::I64],
+        );
+        let (key, len) = (b.param(0), b.param(1));
+        // Which archetype the key names in this world.
+        let ar = Self::alloc(&mut b, self.types.size(&archetype_ret).max(16), 8);
+        let args = vec![l(key), l(len), l(ar)];
+        self.checked_read(&archetype_sig, &args, &b)?;
+        b.emit(Inst::Call {
+            callee: archetype,
+            args,
+            results: vec![],
+        });
+        let bad = b.load(MemTy::U8, l(ar), 0);
+        let some = b.load(MemTy::U8, l(ar), apo);
+        let fine = b.un(UnOp::Eqz, ValTy::I32, l(bad));
+        let known = b.bin32(BinOp::And, l(fine), l(some));
+        let unknown = b.un(UnOp::Eqz, ValTy::I32, l(known));
+        let why = "this world has no such prefab";
+        let d = m.data(why.as_bytes().to_vec());
+        b.if_(l(unknown), |b| {
+            b.call_fn(
+                crate::glue_ext::FAIL_HERE,
+                vec![Operand::Data(d), i32c(why.len() as i32)],
+                &[],
+            );
+        });
+        let dense = b.load(MemTy::I32, l(ar), apo + aopt_po);
+        // A lasting id for it.
+        let rr = Self::alloc(&mut b, self.types.size(&reserve_ret).max(16), 8);
+        let args = vec![i32c(1), l(rr)];
+        self.checked_read(&reserve_sig, &args, &b)?;
+        b.emit(Inst::Call {
+            callee: reserve,
+            args,
+            results: vec![],
+        });
+        self.refuse_unless_ok(&mut b, m, &reserve_ret, rr, "the entity was not spawned")?;
+        let ids = b.load(MemTy::I32, l(rr), reserve_po);
+        let id = b.load(MemTy::I64, l(ids), 0);
+        // `[u32 len] SpawnAs { stable, spawn: SpawnArchetype { space, position, yaw,
+        // archetype, variant, owner } }`, as postcard: the space's sixteen bytes
+        // (this world: zeros), three floats, a float of four bytes, a varint, and
+        // two absences.
+        let buf = Self::alloc(&mut b, 96, 4);
+        let p = b.bin32(BinOp::Add, l(buf), i32c(4));
+        for v in [i64c(i64::from(spawn_as)), l(id)] {
+            let next = b.call_fn(crate::codec::VARINT_WRITE, vec![l(p), v], &[ValTy::I32])[0];
+            b.assign(p, Expr::Op(l(next)));
+        }
+        b.store(MemTy::I64, l(p), 0, i64c(0));
+        b.store(MemTy::I64, l(p), 8, i64c(0));
+        for (k, c) in [b.param(2), b.param(3), b.param(4)].into_iter().enumerate() {
+            b.store(MemTy::F64, l(p), 16 + 8 * k as u32, l(c));
+        }
+        b.store(MemTy::I32, l(p), 40, i32c(0));
+        b.assign(p, Expr::Bin(BinOp::Add, ValTy::I32, l(p), i32c(44)));
+        let wide = b.un(UnOp::ExtendU, ValTy::I32, l(dense));
+        let next = b.call_fn(
+            crate::codec::VARINT_WRITE,
+            vec![l(p), l(wide)],
+            &[ValTy::I32],
+        )[0];
+        b.assign(p, Expr::Op(l(next)));
+        b.store(MemTy::U8, l(p), 0, i32c(0));
+        b.store(MemTy::U8, l(p), 1, i32c(0));
+        b.assign(p, Expr::Bin(BinOp::Add, ValTy::I32, l(p), i32c(2)));
+        let total = b.bin32(BinOp::Sub, l(p), l(buf));
+        let body = b.bin32(BinOp::Sub, l(total), i32c(4));
+        b.store(MemTy::I32, l(buf), 0, l(body));
+        b.call_fn(crate::glue_ext::SUBMIT_CHECKED, vec![l(buf), l(total)], &[]);
+        b.ret(vec![i64c(0), l(id)]);
+        Ok(b.finish())
     }
 }

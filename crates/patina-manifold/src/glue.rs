@@ -610,13 +610,19 @@ impl<'a> Glue<'a> {
                 }
                 Lowering::TimerFirst => crate::tasks::timer_first(),
                 Lowering::PlacedPosition
-                | Lowering::Spawn
-                | Lowering::Owner
                 | Lowering::WorldCarrier
                 | Lowering::PathFollow
-                | Lowering::PathProgress => self.world_fn(m, &self.resolved.lowerings[&binding])?,
-                // Whether an entity's handle is still to come: read in place.
-                Lowering::Pending => continue,
+                | Lowering::PathProgress => {
+                    used.fail = true;
+                    self.world_fn(m, &self.resolved.lowerings[&binding])?
+                }
+                Lowering::Spawn => {
+                    used.submit = true;
+                    self.world_fn(m, &self.resolved.lowerings[&binding])?
+                }
+                // Whether an entity's handle is still to come, and who it belongs
+                // to: answered in place.
+                Lowering::Pending | Lowering::Owner => continue,
                 Lowering::EntityWithin { func } => self.entity_within_fn(m, func)?,
                 Lowering::Trace { func } => {
                     for f in
@@ -916,9 +922,20 @@ impl<'a> Glue<'a> {
                                 ));
                             }
                         }
+                        // The engine's rows say nothing of who an entity belongs to
+                        // yet (the field is named and not written): nobody.
+                        Lowering::Owner => {
+                            for (k, r) in results.iter().enumerate() {
+                                let nothing = if k == 0 {
+                                    Operand::I32(0)
+                                } else {
+                                    Operand::I64(0)
+                                };
+                                out.push(Inst::Set(*r, Expr::Op(nothing)));
+                            }
+                        }
                         Lowering::PlacedPosition
                         | Lowering::Spawn
-                        | Lowering::Owner
                         | Lowering::WorldCarrier
                         | Lowering::PathFollow
                         | Lowering::PathProgress => {

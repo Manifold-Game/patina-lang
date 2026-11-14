@@ -301,23 +301,21 @@ fn starter(
                 otherwise: vec![Stmt::Assign {
                     place: patina_sema::thir::Place::Var(var),
                     op: None,
+                    // A task's `none` is the id no task has, so one that is there
+                    // is carried as itself.
                     value: Expr {
-                        kind: ExprKind::Some(Box::new(Expr {
-                            kind: ExprKind::Start {
-                                component: ci as u16,
-                                func: fi,
-                                qualified: f.qualified.clone(),
-                                args: vec![Expr {
-                                    kind: ExprKind::Float(patina_sema::TIMER_FRESH.to_bits()),
-                                    ty: patina_sema::Ty::Time,
-                                    range,
-                                }],
-                                params: vec![patina_sema::Ty::Time],
-                            },
-                            ty: patina_sema::Ty::Task,
-                            range,
-                        })),
-                        ty: task,
+                        kind: ExprKind::Start {
+                            component: ci as u16,
+                            func: fi,
+                            qualified: f.qualified.clone(),
+                            args: vec![Expr {
+                                kind: ExprKind::Float(patina_sema::TIMER_FRESH.to_bits()),
+                                ty: patina_sema::Ty::Time,
+                                range,
+                            }],
+                            params: vec![patina_sema::Ty::Time],
+                        },
+                        ty: patina_sema::Ty::Task,
                         range,
                     },
                     range,
