@@ -1906,13 +1906,20 @@ component Side {
     let one_more = |name: &str, types: Vec<u64>| -> (u64, String, String) {
         let (once, asked_once) = run_of(&format!("{name}1"), types.clone());
         let (twice, asked_twice) = run_of(&format!("{name}2"), types);
-        let mut by: Vec<(String, u64)> = twice
-            .iter()
-            .map(|(f, n)| (f.clone(), n - once.get(f).copied().unwrap_or(0)))
-            .filter(|(_, n)| *n > 0)
-            .collect();
+        // The two handlers are two components: a function named for the
+        // component is the same function under either name.
+        let plain = |f: &str, n: &str| f.replace(&format!("{name}{n}"), name);
+        let mut by: std::collections::BTreeMap<String, i64> = Default::default();
+        for (f, n) in &twice {
+            *by.entry(plain(f, "2")).or_default() += *n as i64;
+        }
+        for (f, n) in &once {
+            *by.entry(plain(f, "1")).or_default() -= *n as i64;
+        }
+        let total: i64 = by.values().sum();
+        let mut by: Vec<(String, i64)> = by.into_iter().filter(|(_, n)| *n != 0).collect();
         by.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
-        let total = by.iter().map(|(_, n)| n).sum();
+        let total = total as u64;
         let mut hosts: std::collections::BTreeMap<String, i64> = Default::default();
         for a in &asked_twice {
             *hosts.entry(a.clone()).or_default() += 1;
