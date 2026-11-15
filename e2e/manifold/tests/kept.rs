@@ -19,7 +19,7 @@ mod support;
 use manifold_ecs::{Entity, Tracked};
 use manifold_mod_test::{Client, ModTest, ServeOptions, Server};
 use manifold_player::components::{Pitch, Position, Yaw};
-use support::{Session, copy_sources, player_pack, repo};
+use support::{Session, copy_sources, player_pack};
 
 const MOD: &str = "patina-kept";
 const PACK: &str = "patina-kept-pack";
