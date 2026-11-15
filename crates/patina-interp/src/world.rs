@@ -8,7 +8,7 @@
 //! Everything code asks of the outside is written to [`Stub::log`] in order, so a
 //! test can assert what ran and when.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use patina_host::BindingId;
 use patina_ir::frame::{SLOT, Stored, stored};
@@ -59,6 +59,43 @@ pub type HostHook = Box<dyn FnMut(&str, &[Val], &mut Memory) -> Option<Vec<Val>>
 /// Whether the entity with a handle carries a component of the mod, by its name.
 pub type HasHook = Box<dyn FnMut(&str, i64) -> bool>;
 
+/// Conserved amounts as the engine keeps them [O7]: what each cell of the one
+/// entity holds, by its path (`balance`, `listings/7`), and what runs hold, by
+/// handle (from 1). A run is balanced when it ends holding nothing.
+#[derive(Clone, Debug, Default)]
+pub struct Amounts {
+    pub cells: BTreeMap<String, i64>,
+    pub held: Vec<Option<i64>>,
+}
+
+impl Amounts {
+    /// A value a run holds now: its handle.
+    pub fn hold(&mut self, v: i64) -> i32 {
+        self.held.push(Some(v));
+        self.held.len() as i32
+    }
+
+    fn value(&self, h: Val) -> Result<i64, Trap> {
+        let i = (h.i32() as usize).wrapping_sub(1);
+        self.held
+            .get(i)
+            .copied()
+            .flatten()
+            .ok_or_else(|| Trap::Host(format!("held value {} is spent", h.i32())))
+    }
+
+    fn spend(&mut self, h: Val) -> Result<i64, Trap> {
+        let v = self.value(h)?;
+        self.held[(h.i32() as usize) - 1] = None;
+        Ok(v)
+    }
+
+    /// How many values runs hold: none when every run handed on what it took.
+    pub fn holding(&self) -> usize {
+        self.held.iter().flatten().count()
+    }
+}
+
 /// The host of a [`World`].
 pub struct Stub {
     pub log: Vec<Event>,
@@ -88,6 +125,7 @@ pub struct Stub {
     /// (and no hook) is an entity that is gone.
     pub again: Option<Box<dyn FnMut(i64) -> Option<i64>>>,
     pub hook: Option<HostHook>,
+    pub amounts: Amounts,
     bindings: HashMap<BindingId, String>,
 }
 
@@ -323,6 +361,7 @@ impl Host for Stub {
                 self.event(format!("emit:{component}.{event}"), args);
                 Ok(vec![])
             }
+            Inst::Amount { op, .. } => self.amount(mem, op, args),
             Inst::RunBegin => {
                 self.event("run_begin", args);
                 Ok(vec![])
@@ -333,6 +372,81 @@ impl Host for Stub {
             }
             other => Err(Trap::Host(format!("no stub for {other:?}"))),
         }
+    }
+}
+
+impl Stub {
+    /// An amount op, on the one entity's cells [O7]. A status is -1, or the case of
+    /// `AmountError` (`not_enough` 0).
+    fn amount(
+        &mut self,
+        mem: &mut Memory,
+        op: &patina_ir::AmountInst,
+        args: &[Val],
+    ) -> Result<Vec<Val>, Trap> {
+        use patina_ir::AmountInst as A;
+        self.event(format!("amount:{op:?}"), args);
+        let path = |p: Val, n: Val| -> Result<String, Trap> {
+            Ok(String::from_utf8_lossy(mem.read(p.i32() as u32, n.i32() as u32)?).into_owned())
+        };
+        let a = &mut self.amounts;
+        let taken = |a: &mut Amounts, cell: String, count: i64| {
+            let have = a.cells.get(&cell).copied().unwrap_or(0);
+            if count < 0 || count > have {
+                return vec![Val::I32(0), Val::I32(0)];
+            }
+            if count == have {
+                a.cells.remove(&cell);
+            } else {
+                a.cells.insert(cell, have - count);
+            }
+            vec![Val::I32(-1), Val::I32(a.hold(count))]
+        };
+        Ok(match op {
+            A::Mint { .. } => vec![Val::I32(a.hold(args[0].i64()))],
+            A::Take { var, .. } => taken(a, var.clone(), args[1].i64()),
+            A::TakeAt { .. } => {
+                let cell = path(args[1], args[2])?;
+                taken(a, cell, args[3].i64())
+            }
+            A::Put { var, .. } => {
+                let v = a.spend(args[1])?;
+                *a.cells.entry(var.clone()).or_default() += v;
+                vec![]
+            }
+            A::PutAt { .. } => {
+                let cell = path(args[1], args[2])?;
+                let v = a.spend(args[3])?;
+                *a.cells.entry(cell).or_default() += v;
+                vec![]
+            }
+            A::ValueOf { var, .. } => vec![Val::I64(a.cells.get(var).copied().unwrap_or(0))],
+            A::ValueOfAt { .. } => {
+                let cell = path(args[1], args[2])?;
+                vec![Val::I64(a.cells.get(&cell).copied().unwrap_or(0))]
+            }
+            A::Split => {
+                let v = a.value(args[0])?;
+                let n = args[1].i64();
+                if n < 0 || n > v {
+                    vec![Val::I32(0), Val::I32(0)]
+                } else {
+                    a.held[(args[0].i32() as usize) - 1] = Some(v - n);
+                    vec![Val::I32(-1), Val::I32(a.hold(n))]
+                }
+            }
+            A::Merge => {
+                let other = a.spend(args[1])?;
+                let into = a.value(args[0])?;
+                a.held[(args[0].i32() as usize) - 1] = Some(into + other);
+                vec![]
+            }
+            A::Burn => {
+                a.spend(args[0])?;
+                vec![]
+            }
+            A::HeldValue => vec![Val::I64(a.value(args[0])?)],
+        })
     }
 }
 
@@ -395,6 +509,7 @@ impl<'m> World<'m> {
             has: Box::new(|_, _| true),
             again: None,
             hook: None,
+            amounts: Amounts::default(),
             bindings,
         };
         let mut m = Machine::new(&c.module, stub);

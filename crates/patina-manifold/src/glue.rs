@@ -1057,6 +1057,22 @@ impl<'a> Glue<'a> {
                             };
                             (name, a)
                         }
+                        // A cell the run names (`listings/7`): its path is the
+                        // run's text, after the entity's id [A5].
+                        A::TakeAt { component }
+                        | A::PutAt { component }
+                        | A::ValueOfAt { component } => {
+                            let key = format!("{}:{}", self.mod_id, crate::decls::snake(component));
+                            let mut a = vec![args[0].clone()];
+                            a.extend(text(&key));
+                            a.extend_from_slice(&args[1..]);
+                            let name = match op {
+                                A::TakeAt { .. } => AMOUNT_TAKE,
+                                A::PutAt { .. } => AMOUNT_PUT,
+                                _ => AMOUNT_VALUE_OF,
+                            };
+                            (name, a)
+                        }
                         A::Split => (AMOUNT_SPLIT, args),
                         A::Merge => (AMOUNT_MERGE, args),
                         A::Burn => (AMOUNT_BURN, args),

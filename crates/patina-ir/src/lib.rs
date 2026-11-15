@@ -235,7 +235,11 @@ pub enum Inst {
     /// | `Merge` | into `i32`, other `i32` | |
     /// | `Burn` | held `i32`, reason (ptr, len) | |
     /// | `HeldValue` | held `i32` | value `i64` |
+    /// | `TakeAt` | entity id `i64`, cell (ptr, len), count `i64` | status `i32`, held `i32` |
+    /// | `PutAt` | entity id `i64`, cell (ptr, len), held `i32` | |
+    /// | `ValueOfAt` | entity id `i64`, cell (ptr, len) | value `i64` |
     ///
+    /// The `…At` ops are on a cell the run names: a map entry's, `listings/7` [A5].
     /// A status is -1 for success, else the case of `AmountError` (`not_enough`,
     /// `busy`); any other failure is a fault of the run.
     Amount {
@@ -406,6 +410,16 @@ pub enum AmountInst {
     Merge,
     Burn,
     HeldValue,
+    /// [`AmountInst::Take`] from a cell of component `component` the run names.
+    TakeAt {
+        component: String,
+    },
+    PutAt {
+        component: String,
+    },
+    ValueOfAt {
+        component: String,
+    },
 }
 
 /// A function that saves every frame of a run's table and gives a token for

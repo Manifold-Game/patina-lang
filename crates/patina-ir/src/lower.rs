@@ -73,6 +73,23 @@ pub struct Names {
     /// The host's functions that can fail, and what with [A1]: their status comes
     /// first among what they give.
     pub fails: Vec<(patina_host::BindingId, Ty)>,
+    /// Each component's vars' names, by component and var: a map entry's cell is
+    /// named after its var (`listings/7`) [A5].
+    pub vars: Vec<Vec<String>>,
+    /// A var of the mod can keep a player: one read from it is their id until
+    /// their body is needed [A5]. A mod with none has no code for it.
+    pub keeps_players: bool,
+}
+
+/// Whether a value of type `ty` holds a player.
+fn holds_player(ty: Ty) -> bool {
+    match ty {
+        Ty::Player => true,
+        Ty::Opt(t) => holds_player(*t),
+        Ty::Struct(s) => s.fields.iter().any(|(_, t)| holds_player(*t)),
+        Ty::Map(kv) => holds_player(kv.1),
+        _ => false,
+    }
 }
 
 impl Names {
@@ -97,6 +114,13 @@ impl Names {
                 .chain(&prelude.globals)
                 .filter_map(|m| Some((m.id, m.fails?)))
                 .collect(),
+            vars: components
+                .iter()
+                .map(|c| c.vars.iter().map(|v| v.name.clone()).collect())
+                .collect(),
+            keeps_players: components
+                .iter()
+                .any(|c| c.vars.iter().any(|v| holds_player(v.ty))),
         }
     }
 
@@ -272,6 +296,25 @@ fn cell_of(t: ValTy) -> (MemTy, ValTy) {
         ValTy::I32 => (MemTy::I32, ValTy::I32),
         ValTy::I64 => (MemTy::I64, ValTy::I64),
         _ => (MemTy::F64, ValTy::F64),
+    }
+}
+
+/// Where the one unique part of a map's value is among its flat values, its type,
+/// and the field it is when the value is a struct [A5, A6].
+fn unique_part(ty: Ty) -> Option<(usize, Ty, Option<String>)> {
+    match ty {
+        Ty::Struct(s) => {
+            let mut at = 0;
+            for (name, t) in &s.fields {
+                if let Some((o, leaf, _)) = unique_part(*t) {
+                    return Some((at + o, leaf, Some(name.clone())));
+                }
+                at += flat(*t).len();
+            }
+            None
+        }
+        t if t.is_unique() => Some((0, t, None)),
+        _ => None,
     }
 }
 
@@ -1005,10 +1048,64 @@ impl Lw<'_> {
         };
         let k = self.expr(key);
         let v = self.expr(value);
-        self.map_put(*var, k, v);
+        let said = (self.key_text(key), s.range());
+        self.map_put(*var, k, v, said);
     }
 
-    fn map_put(&mut self, var: usize, key: Vec<Operand>, value: Vec<Operand>) {
+    /// A map's key as written, for what a fault says: `next_id`.
+    fn key_text(&self, key: &TE) -> String {
+        match &key.kind {
+            TK::Local(id) => self.body.local(*id).name.clone(),
+            TK::Int(n) => n.to_string(),
+            _ => "…".into(),
+        }
+    }
+
+    /// The name of var `var` of the body's component.
+    fn var_name(&self, var: usize) -> String {
+        self.names
+            .vars
+            .get(usize::from(self.body.component_index))
+            .and_then(|v| v.get(var))
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    /// A type in words with its article, for what a fault says: `a listing`.
+    fn a_named(&self, ty: Ty) -> String {
+        let name = match ty {
+            Ty::Struct(s) => s.name.clone(),
+            Ty::Host(h) => self.names.host_types.get(usize::from(h.id)).cloned().unwrap_or_default(),
+            Ty::Amount(a) => self.names.amounts.get(usize::from(a)).cloned().unwrap_or_default(),
+            _ => String::new(),
+        };
+        let mut words = String::new();
+        for (i, c) in name.chars().enumerate() {
+            if c.is_uppercase() && i > 0 {
+                words.push(' ');
+            }
+            words.extend(c.to_lowercase());
+        }
+        let an = words.starts_with(['a', 'e', 'i', 'o', 'u']);
+        format!("{} {words}", if an { "an" } else { "a" })
+    }
+
+    /// The cell a map entry's unique part is kept in, `listings/7`, as text the
+    /// run makes [A5].
+    fn entry_cell(&mut self, var: usize, key: Operand) -> (Operand, Operand) {
+        let name = self.var_name(var);
+        let pieces = vec![self.words(&format!("{name}/")), self.int_text(key)];
+        let t = self.text_of(pieces);
+        (t[0].clone(), t[1].clone())
+    }
+
+    fn map_put(
+        &mut self,
+        var: usize,
+        key: Vec<Operand>,
+        mut value: Vec<Operand>,
+        said: (String, TextRange),
+    ) {
         let Some(k) = key.first().cloned() else {
             return;
         };
@@ -1019,6 +1116,36 @@ impl Lw<'_> {
             ValTy::I32,
             Expr::Bin(BinOp::GeS, ValTy::I32, at.clone(), Operand::I32(0)),
         );
+        // A value that is one of a kind goes into the entry's cell, and its row
+        // shows it (its kind and count) without holding it. Putting one where one
+        // is would lose it: the run fails at the line (Q8).
+        if let Some((off, leaf, field)) = unique_part(ty) {
+            let (m, (k_text, range)) = (self.var_name(var), said);
+            let reason = match (leaf, field) {
+                // Coins are a quantity: "already holds coins".
+                (Ty::Amount(a), None) => format!(
+                    "`{m}[{k_text}]` already holds {}: putting more there would lose them.",
+                    self.names.amounts.get(usize::from(a)).map_or(String::new(), |n| n.to_lowercase())
+                ),
+                (_, field) => format!(
+                    "`{m}[{k_text}]` already holds {}: putting another there would lose {}.",
+                    self.a_named(ty),
+                    field.map_or("it".to_string(), |f| format!("its {f}"))
+                ),
+            };
+            self.fault_if(there.clone(), reason, range);
+            let (p, len) = self.entry_cell(var, k.clone());
+            if let Some(held) = value.get(off).cloned() {
+                self.emit(Inst::Amount {
+                    op: crate::AmountInst::PutAt {
+                        component: self.component.to_string(),
+                    },
+                    args: vec![Operand::Local(SELF_ID), p, len, held],
+                    results: vec![],
+                });
+                value[off] = Operand::I32(0);
+            }
+        }
         let extra = self.set(ValTy::I32, Expr::Un(UnOp::Eqz, ValTy::I32, there.clone()));
         let new = self.temp(ValTy::I32);
         self.emit(Inst::Call {
@@ -1110,7 +1237,7 @@ impl Lw<'_> {
         };
         let (ty, rows, n) = self.map_rows(*var);
         let stride = map_stride(ty);
-        let at = self.map_find(rows.clone(), n.clone(), stride, k);
+        let at = self.map_find(rows.clone(), n.clone(), stride, k.clone());
         let there = self.set(
             ValTy::I32,
             Expr::Bin(BinOp::GeS, ValTy::I32, at.clone(), Operand::I32(0)),
@@ -1125,7 +1252,53 @@ impl Lw<'_> {
         }
         self.out.push(Vec::new());
         let row = self.row_at(rows.clone(), at.clone(), stride);
-        let vals = self.load_row(ty, row, 8);
+        let mut vals = self.load_row(ty, row, 8);
+        // Taken out, a value that is one of a kind comes out of the entry's cell:
+        // the run holds it now [A5, A6].
+        if *op == MapOp::Remove
+            && let Some((off, leaf, _)) = unique_part(ty)
+        {
+            let (p, len) = self.entry_cell(*var, k.clone());
+            let count = match leaf {
+                // A stack: its count, which its row shows.
+                Ty::Host(_) => vals.get(off + 3).cloned().unwrap_or(Operand::I64(0)),
+                _ => {
+                    let v = self.temp(ValTy::I64);
+                    self.emit(Inst::Amount {
+                        op: crate::AmountInst::ValueOfAt {
+                            component: self.component.to_string(),
+                        },
+                        args: vec![Operand::Local(SELF_ID), p.clone(), len.clone()],
+                        results: vec![v],
+                    });
+                    Operand::Local(v)
+                }
+            };
+            let (status, held) = (self.temp(ValTy::I32), self.temp(ValTy::I32));
+            self.emit(Inst::Amount {
+                op: crate::AmountInst::TakeAt {
+                    component: self.component.to_string(),
+                },
+                args: vec![Operand::Local(SELF_ID), p, len, count],
+                results: vec![status, held],
+            });
+            let busy = self.set(
+                ValTy::I32,
+                Expr::Bin(
+                    BinOp::Ne,
+                    ValTy::I32,
+                    Operand::Local(status),
+                    Operand::I32(-1),
+                ),
+            );
+            let m = self.var_name(*var);
+            self.fault_if(
+                busy,
+                format!("`{m}`'s entry is held by another run this tick"),
+                e.range,
+            );
+            vals[off] = Operand::Local(held);
+        }
         for (o, x) in outs.iter().zip(some_of(ty, vals)) {
             self.emit(Inst::Set(*o, Expr::Op(x)));
         }
@@ -1485,6 +1658,8 @@ impl Lw<'_> {
         if with.is_empty() {
             return (some, inner);
         }
+        // Its components are its body's: a player kept by id is found first.
+        let inner = self.found_player(ty.inner().unwrap_or(ty), inner);
         // An entity is its handle and durable id; the handle reaches its parts. A
         // player's parts are its body's: the last two of its values, where a call
         // on it goes too ([`TK::BodyOf`]).
@@ -2690,7 +2865,35 @@ impl Lw<'_> {
         };
         // A player is its peer, durable id and body: the body is the last two.
         let v = self.expr(p);
+        let v = self.found_player(p.ty, v);
         v[v.len().saturating_sub(2)..].to_vec()
+    }
+
+    /// A player read from a var or a map is their id until their body is needed:
+    /// then they are found as a kept player is (rung 9), once [A5]. Only in a mod
+    /// whose vars keep players; elsewhere a player is always found already.
+    fn found_player(&mut self, ty: Ty, v: Vec<Operand>) -> Vec<Operand> {
+        if !self.names.keeps_players || ty != Ty::Player || v.len() != 5 {
+            return v;
+        }
+        let ls: Vec<Local> = (0..5).map(|_| self.temp(ValTy::I64)).collect();
+        for (l, x) in ls.iter().zip(v) {
+            self.emit(Inst::Set(*l, Expr::Op(x)));
+        }
+        let unknown = self.set(
+            ValTy::I32,
+            Expr::Bin(BinOp::Eq, ValTy::I64, Operand::Local(ls[3]), Operand::I64(0)),
+        );
+        self.emit_if(
+            unknown,
+            vec![Inst::Call {
+                callee: Callee::Func(task_rt::PLAYER_AGAIN.into()),
+                args: vec![Operand::Local(ls[1]), Operand::Local(ls[2])],
+                results: vec![ls[0], ls[3], ls[4]],
+            }],
+            vec![],
+        );
+        ls.into_iter().map(Operand::Local).collect()
     }
 
     fn expr_host_call_missing(&mut self, e: &TE) -> Vec<Operand> {
@@ -2721,7 +2924,8 @@ impl Lw<'_> {
         else {
             unreachable!("`expr_host_call` lowers its own kind")
         };
-        let mut flat_args = self.expr(receiver);
+        let r = self.expr(receiver);
+        let mut flat_args = self.found_player(receiver.ty, r);
         for a in args {
             flat_args.extend(self.expr(a));
         }
@@ -4720,7 +4924,8 @@ impl Lw<'_> {
         };
         let v = self.site_expr(value);
         let k = self.expr(key);
-        self.map_put(*var, k, v);
+        let said = (self.key_text(key), s.range());
+        self.map_put(*var, k, v, said);
     }
 
     fn sites_expr(&mut self, s: &Stmt) {
