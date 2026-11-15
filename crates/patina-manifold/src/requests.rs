@@ -307,7 +307,11 @@ impl Glue<'_> {
         let tys: Vec<Ty> = r.handler.params.iter().skip(1).map(|p| p.ty).collect();
         let table = m.data(kinds(r));
         let size = 16 * tys.len() as i32;
-        let out = b.call_fn(runtime::ALLOC, vec![i32c(size.max(8)), i32c(8)], &[ValTy::I32])[0];
+        let out = b.call_fn(
+            runtime::ALLOC,
+            vec![i32c(size.max(8)), i32c(8)],
+            &[ValTy::I32],
+        )[0];
         let ok = b.call_fn(
             VALUES,
             vec![

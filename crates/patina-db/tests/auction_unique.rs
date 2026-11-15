@@ -41,7 +41,11 @@ fn mistake(name: &str, src: &str, expect: &str) {
     assert_eq!(e.len(), 1, "{name}: one error: {e:#?}");
     let got = &e[0];
     assert_eq!(got.file, "scripts/auction_house.pta", "{name}");
-    assert_eq!(u64::from(got.line), want["line"].as_u64().unwrap(), "{name}: {got:#?}");
+    assert_eq!(
+        u64::from(got.line),
+        want["line"].as_u64().unwrap(),
+        "{name}: {got:#?}"
+    );
     assert_eq!(got.token, want["token"].as_str().unwrap(), "{name}");
     assert_eq!(got.message, want["message"].as_str().unwrap(), "{name}");
     assert_eq!(got.help, want["help"].as_str().unwrap(), "{name}");
@@ -167,18 +171,30 @@ fn each_rule() {
         "{e:#?}"
     );
     let msg = |i: usize| e[i].message.as_str();
-    assert_eq!(msg(0), "`item` would vanish here: it's never given to anyone.");
-    assert_eq!(msg(1), "`item` was given to `stash` above, so it can't be used here.");
+    assert_eq!(
+        msg(0),
+        "`item` would vanish here: it's never given to anyone."
+    );
+    assert_eq!(
+        msg(1),
+        "`item` was given to `stash` above, so it can't be used here."
+    );
     assert_eq!(
         e[1].help,
         "Read what you need before handing it over: `let count = item.count` on a line before it."
     );
-    assert_eq!(msg(2), "`item` might be gone here: it was given away on one branch above.");
+    assert_eq!(
+        msg(2),
+        "`item` might be gone here: it was given away on one branch above."
+    );
     assert_eq!(
         msg(3),
         "`item` is given on every turn of the loop, but there is only one."
     );
-    assert_eq!(msg(5), "`item` was given to `other` above, so it can't be used here.");
+    assert_eq!(
+        msg(5),
+        "`item` was given to `other` above, so it can't be used here."
+    );
     assert_eq!(
         msg(6),
         "`stash.remove(id)` would vanish here: it's never given to anyone."

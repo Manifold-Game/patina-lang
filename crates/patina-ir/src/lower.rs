@@ -1081,8 +1081,18 @@ impl Lw<'_> {
     fn a_named(&self, ty: Ty) -> String {
         let name = match ty {
             Ty::Struct(s) => s.name.clone(),
-            Ty::Host(h) => self.names.host_types.get(usize::from(h.id)).cloned().unwrap_or_default(),
-            Ty::Amount(a) => self.names.amounts.get(usize::from(a)).cloned().unwrap_or_default(),
+            Ty::Host(h) => self
+                .names
+                .host_types
+                .get(usize::from(h.id))
+                .cloned()
+                .unwrap_or_default(),
+            Ty::Amount(a) => self
+                .names
+                .amounts
+                .get(usize::from(a))
+                .cloned()
+                .unwrap_or_default(),
             _ => String::new(),
         };
         let mut words = String::new();
@@ -1131,7 +1141,10 @@ impl Lw<'_> {
                 // Coins are a quantity: "already holds coins".
                 (Ty::Amount(a), None) => format!(
                     "`{m}[{k_text}]` already holds {}: putting more there would lose them.",
-                    self.names.amounts.get(usize::from(a)).map_or(String::new(), |n| n.to_lowercase())
+                    self.names
+                        .amounts
+                        .get(usize::from(a))
+                        .map_or(String::new(), |n| n.to_lowercase())
                 ),
                 (_, field) => format!(
                     "`{m}[{k_text}]` already holds {}: putting another there would lose {}.",
@@ -2939,7 +2952,12 @@ impl Lw<'_> {
         }
         let unknown = self.set(
             ValTy::I32,
-            Expr::Bin(BinOp::Eq, ValTy::I64, Operand::Local(ls[3]), Operand::I64(0)),
+            Expr::Bin(
+                BinOp::Eq,
+                ValTy::I64,
+                Operand::Local(ls[3]),
+                Operand::I64(0),
+            ),
         );
         self.emit_if(
             unknown,
@@ -3904,11 +3922,21 @@ impl Lw<'_> {
         let ms = |me: &mut Self, secs: Operand| -> Operand {
             let scaled = me.set(
                 ValTy::F64,
-                Expr::Bin(BinOp::Mul, ValTy::F64, secs, Operand::F64(1000f64.to_bits())),
+                Expr::Bin(
+                    BinOp::Mul,
+                    ValTy::F64,
+                    secs,
+                    Operand::F64(1000f64.to_bits()),
+                ),
             );
             let plus = me.set(
                 ValTy::F64,
-                Expr::Bin(BinOp::Add, ValTy::F64, scaled, Operand::F64(0.5f64.to_bits())),
+                Expr::Bin(
+                    BinOp::Add,
+                    ValTy::F64,
+                    scaled,
+                    Operand::F64(0.5f64.to_bits()),
+                ),
             );
             let down = me.set(ValTy::F64, Expr::Un(UnOp::FFloor, ValTy::F64, plus));
             me.set(ValTy::I64, Expr::Un(UnOp::F64ToI64, ValTy::F64, down))
@@ -3944,18 +3972,30 @@ impl Lw<'_> {
             _ => (BinOp::Add, false),
         };
         let r = self.temp(ValTy::I64);
-        self.emit(Inst::Set(r, Expr::Bin(bop, ValTy::I64, a.clone(), b.clone())));
+        self.emit(Inst::Set(
+            r,
+            Expr::Bin(bop, ValTy::I64, a.clone(), b.clone()),
+        ));
         // It passed them when the result's sign is not what the operands say:
         // for a sum, both differ from it; for a difference, `a` differs from `b`
         // and from the result.
-        let ar = self.set(ValTy::I64, Expr::Bin(BinOp::Xor, ValTy::I64, a.clone(), Operand::Local(r)));
+        let ar = self.set(
+            ValTy::I64,
+            Expr::Bin(BinOp::Xor, ValTy::I64, a.clone(), Operand::Local(r)),
+        );
         let other = if sub {
             self.set(ValTy::I64, Expr::Bin(BinOp::Xor, ValTy::I64, a, b.clone()))
         } else {
-            self.set(ValTy::I64, Expr::Bin(BinOp::Xor, ValTy::I64, b.clone(), Operand::Local(r)))
+            self.set(
+                ValTy::I64,
+                Expr::Bin(BinOp::Xor, ValTy::I64, b.clone(), Operand::Local(r)),
+            )
         };
         let both = self.set(ValTy::I64, Expr::Bin(BinOp::And, ValTy::I64, ar, other));
-        let passed = self.set(ValTy::I32, Expr::Bin(BinOp::LtS, ValTy::I64, both, Operand::I64(0)));
+        let passed = self.set(
+            ValTy::I32,
+            Expr::Bin(BinOp::LtS, ValTy::I64, both, Operand::I64(0)),
+        );
         // Upwards when `b` pushed it up: a sum with `b` above 0, a difference with
         // `b` below.
         let up = self.set(

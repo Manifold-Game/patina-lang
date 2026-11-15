@@ -47,7 +47,9 @@ fn the_examples_script_and_its_mistakes_parse() {
 
 #[test]
 fn a_map_type_has_a_key_and_a_value() {
-    let p = clean("component C {\n    sync var listings: [int: Listing] = [:]\n    var names: [string] = []\n}\n");
+    let p = clean(
+        "component C {\n    sync var listings: [int: Listing] = [:]\n    var names: [string] = []\n}\n",
+    );
     let types: Vec<ast::TypeRef<'_>> = p
         .tree
         .descendants()
@@ -59,9 +61,14 @@ fn a_map_type_has_a_key_and_a_value() {
     let map = types[0];
     assert!(map.is_map());
     assert!(!map.is_list());
-    assert_eq!(map.item().and_then(|t| t.name()).map(|t| t.text.as_str()), Some("int"));
     assert_eq!(
-        map.map_value().and_then(|t| t.name()).map(|t| t.text.as_str()),
+        map.item().and_then(|t| t.name()).map(|t| t.text.as_str()),
+        Some("int")
+    );
+    assert_eq!(
+        map.map_value()
+            .and_then(|t| t.name())
+            .map(|t| t.text.as_str()),
         Some("Listing")
     );
     let list = types[1];
@@ -101,7 +108,8 @@ fn indexing_reads_and_assigns() {
         .into_iter()
         .filter_map(|e| match e.kind() {
             ast::ExprKind::Index { base, args } => Some((
-                base.map(|b| b.0.text().trim().to_string()).unwrap_or_default(),
+                base.map(|b| b.0.text().trim().to_string())
+                    .unwrap_or_default(),
                 args.iter()
                     .map(|a| a.label().map(|l| l.text.clone()))
                     .collect(),
@@ -124,7 +132,9 @@ fn indexing_reads_and_assigns() {
 
 #[test]
 fn a_loop_over_a_map_names_its_key_and_value() {
-    let p = clean("component C {\n    on use() {\n        for id, listing in listings { }\n        for n in numbers { }\n    }\n}\n");
+    let p = clean(
+        "component C {\n    on use() {\n        for id, listing in listings { }\n        for n in numbers { }\n    }\n}\n",
+    );
     let loops: Vec<(String, Option<String>)> = p
         .tree
         .descendants()

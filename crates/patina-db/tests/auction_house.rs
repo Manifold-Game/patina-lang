@@ -110,8 +110,15 @@ fn what_each_new_thing_costs_in_bytes() {
     // type; a further `m[k] = v`.
     let one = shipped(ROWS, ROW_OPS);
     let two = shipped(&format!("{ROWS}{OTHERS}"), &format!("{ROW_OPS}{OTHER_OPS}"));
-    rows.push(("a map of struct rows (set, get, remove, loop, values)", one - bare, two - one));
-    let again = shipped(ROWS, &format!("{ROW_OPS}        rows[n + 1] = Row(who: by, n: 2)\n"));
+    rows.push((
+        "a map of struct rows (set, get, remove, loop, values)",
+        one - bare,
+        two - one,
+    ));
+    let again = shipped(
+        ROWS,
+        &format!("{ROW_OPS}        rows[n + 1] = Row(who: by, n: 2)\n"),
+    );
     rows.push(("a further `m[k] = v`", again - one, 0));
 
     // `count(test)`, over the map's values the probe reads already.
@@ -130,7 +137,11 @@ fn what_each_new_thing_costs_in_bytes() {
         ROWS,
         &format!("{ROW_OPS}        if let r = rows[3] {{ if r.n == 7 {{ n += 5 }} }}\n"),
     );
-    rows.push(("player equality (against an int compare)", compared - looked, 0));
+    rows.push((
+        "player equality (against an int compare)",
+        compared - looked,
+        0,
+    ));
 
     // Requests: a first, then a second.
     let req = "    on request add(player: Player, k: int, s: string) {\n        n += k\n    }\n";
@@ -149,14 +160,22 @@ fn what_each_new_thing_costs_in_bytes() {
         "    var at = 0\n",
         "        at = n + 1000\n        if n > at { n += 1 }\n",
     );
-    rows.push(("`now()` and moment arithmetic (against an int)", timed - counted_int, 0));
+    rows.push((
+        "`now()` and moment arithmetic (against an int)",
+        timed - counted_int,
+        0,
+    ));
 
     // A function that fails with values, against one that fails with a plain enum;
     // and a second `fail`.
     let plain = shipped(FAILS, "        n += plain(n) ?? 0\n");
     let carried = shipped(CARRIES, "        n += carried(n) ?? 0\n");
     let carried_two = shipped(CARRIES_TWO, "        n += carried(n) ?? 0\n");
-    rows.push(("a function that fails with values (against a plain enum)", carried - plain, carried_two - carried));
+    rows.push((
+        "a function that fails with values (against a plain enum)",
+        carried - plain,
+        carried_two - carried,
+    ));
 
     // The item calls, each against the same mod without it: a map of stacks the
     // stack goes in and comes out of.
@@ -175,7 +194,9 @@ fn what_each_new_thing_costs_in_bytes() {
     rows.push(("`give(stack)` (the same)", gave - without, 0));
     let roomy = shipped(
         stacks,
-        &format!("{kept}        if let s = held[3] {{ if by.inventory.has_room_for(s) {{ n += 1 }} }}\n"),
+        &format!(
+            "{kept}        if let s = held[3] {{ if by.inventory.has_room_for(s) {{ n += 1 }} }}\n"
+        ),
     );
     rows.push(("`has_room_for(stack)` (the same)", roomy - without, 0));
 

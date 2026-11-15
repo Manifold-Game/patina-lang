@@ -293,8 +293,10 @@ fn build_mod(
         db.set_file("scripts/base__mail.pta", text.clone());
         used.insert(MAIL.to_string());
     }
-    let wants_purse =
-        wants_mail || scripts.iter().any(|(_, t)| t.contains("CoinPurse.withdraw("));
+    let wants_purse = wants_mail
+        || scripts
+            .iter()
+            .any(|(_, t)| t.contains("CoinPurse.withdraw("));
     if wants_purse
         && !declares("CoinPurse")
         && !used.contains(&towers_standin("coin_purse"))

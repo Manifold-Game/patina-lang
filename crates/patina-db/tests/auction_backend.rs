@@ -92,7 +92,8 @@ fn a_maps_part_travels_as_its_rows() {
     let linked = linked(build(&backend, &[("tally.pta", TALLY)]));
     let decls = declared(&backend, &linked);
     let mut h = Scripted::new();
-    h.parts.insert((4, part("tally")), default_of(&decls, "tally"));
+    h.parts
+        .insert((4, part("tally")), default_of(&decls, "tally"));
     let mut run = Run::new(&linked, h);
     run.dispatch("Tally", "use", (4, 40), (5, 50)).unwrap();
     // Two rows, `{1: 1}` then `{2: 10}`, and `seen`.
@@ -174,7 +175,8 @@ fn a_request_is_declared_and_its_values_decoded_in_either_form() {
     // and a value each (6, 6, 2); client code's are 10, 5 and 1.
     assert_eq!(uint(at(&reqs[0], "max_bytes")), 19);
     let mut h = Scripted::new();
-    h.parts.insert((4, part("stall")), default_of(&decls, "stall"));
+    h.parts
+        .insert((4, part("stall")), default_of(&decls, "stall"));
     // Nobody is connected: the sender has no body, and needs none.
     h.on("manifold:entity/entity#players", |cx, args| {
         let rp = args[0].i32() as u32;
@@ -185,9 +187,16 @@ fn a_request_is_declared_and_its_values_decoded_in_either_form() {
     });
     let mut run = Run::new(&linked, h);
     // Client code: postcard in order, 5, `.ask`, true.
-    add(&mut run, &Bytes::default().int(5).uint(1).byte(1).done(), false);
+    add(
+        &mut run,
+        &Bytes::default().int(5).uint(1).byte(1).done(),
+        false,
+    );
     let state = |run: &mut Run<'_>| run.host().parts[&(4, part("stall"))].clone();
-    assert_eq!(state(&mut run), Bytes::default().int(5).uint(1).int(1).done());
+    assert_eq!(
+        state(&mut run),
+        Bytes::default().int(5).uint(1).int(1).done()
+    );
     // A screen: three `BindingValue`s, a `U32` 7, a `U16` 0 (`.bid`) and a `Bool`.
     let screen = Bytes::default()
         .uint(3)
@@ -199,12 +208,18 @@ fn a_request_is_declared_and_its_values_decoded_in_either_form() {
         .byte(0)
         .done();
     add(&mut run, &screen, true);
-    assert_eq!(state(&mut run), Bytes::default().int(12).uint(0).int(1).done());
+    assert_eq!(
+        state(&mut run),
+        Bytes::default().int(12).uint(0).int(1).done()
+    );
     // Dropped, each: too few values, a byte left over, a case the enum has not,
     // a bool that is not one, a screen's float where an int is wanted.
     for (bytes, screen) in [
         (Bytes::default().int(5).done(), false),
-        (Bytes::default().int(5).uint(1).byte(1).byte(0).done(), false),
+        (
+            Bytes::default().int(5).uint(1).byte(1).byte(0).done(),
+            false,
+        ),
         (Bytes::default().int(5).uint(7).byte(1).done(), false),
         (Bytes::default().int(5).uint(1).byte(2).done(), false),
         (

@@ -588,7 +588,8 @@ pub fn check(
                     .and_then(|f| f.holds.as_deref());
                 if old.holds.is_some()
                     && now_holds != old.holds.as_deref()
-                    && let Some(d) = restarts_held(format!("as {} it can't keep them", article(&ty)))
+                    && let Some(d) =
+                        restarts_held(format!("as {} it can't keep them", article(&ty)))
                 {
                     out.push(d);
                     continue;

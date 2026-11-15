@@ -155,7 +155,11 @@ fn an_entry_taken_out_is_gone_and_the_rest_keep_their_order() {
     assert_eq!(w.int("House", "order"), 13);
     call(&mut w, "list", &[4, 1]);
     call(&mut w, "tally", &[]);
-    assert_eq!(w.int("House", "order"), 134, "a new entry goes after the others");
+    assert_eq!(
+        w.int("House", "order"),
+        134,
+        "a new entry goes after the others"
+    );
 }
 
 #[test]
@@ -179,7 +183,11 @@ fn a_loop_reads_the_map_it_began_with() {
         call(&mut w, "list", &[s, p]);
     }
     call(&mut w, "clear_while_looping", &[]);
-    assert_eq!(w.int("House", "seen"), 3, "every entry, though each was taken out");
+    assert_eq!(
+        w.int("House", "seen"),
+        3,
+        "every entry, though each was taken out"
+    );
     assert_eq!(w.int("House", "n"), 0);
 }
 
@@ -230,7 +238,13 @@ fn errors(src: &str) -> Vec<(&'static str, u32, String)> {
     diagnostics(src)
         .iter()
         .filter(|d| d.is_error())
-        .map(|d| (d.code, index.line_col(d.range.start).line, d.message.clone()))
+        .map(|d| {
+            (
+                d.code,
+                index.line_col(d.range.start).line,
+                d.message.clone(),
+            )
+        })
         .collect()
 }
 

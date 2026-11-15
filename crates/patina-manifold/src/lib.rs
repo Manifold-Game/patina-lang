@@ -121,8 +121,7 @@ fn reach(components: &[ComponentSig], c: usize) -> Vec<usize> {
 
 /// What a run of a mod with maps is told when it needs more memory than a run may
 /// have.
-pub const OUT_OF_MEMORY: &str =
-    "this run needs more memory than a run may have: its maps hold too much to read and write in one run";
+pub const OUT_OF_MEMORY: &str = "this run needs more memory than a run may have: its maps hold too much to read and write in one run";
 
 /// Each trap in `body` says `said` first ([`glue_ext::FAIL_HERE`]).
 fn say_at_traps(body: &mut Vec<patina_ir::Inst>, said: &(patina_ir::Operand, patina_ir::Operand)) {
@@ -957,7 +956,9 @@ impl Backend {
                 m.functions.push(f);
             }
             m.functions.push(requests::values_fn());
-            if m.function(patina_ir::lower::task_rt::PLAYER_AGAIN).is_none() {
+            if m.function(patina_ir::lower::task_rt::PLAYER_AGAIN)
+                .is_none()
+            {
                 let f = glue.player_again_fn(&mut m)?;
                 m.functions.push(f);
             }

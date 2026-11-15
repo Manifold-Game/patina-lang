@@ -26,9 +26,9 @@ use crate::items::{
 };
 use crate::prelude::{HostPrelude, MemberKind};
 use crate::thir::{
-    AmountOp, Arm, BinOp, BodyKind, Expr, ExprKind, InterpPart, ListFn, Local, LocalId, MapAll, MapOp,
-    Node, Pat,
-    Place, QueryOf, RaceArm, RoundMode, Stmt, Trigger, TypedBody, UnOp, VecOp, Wait, WaitKind,
+    AmountOp, Arm, BinOp, BodyKind, Expr, ExprKind, InterpPart, ListFn, Local, LocalId, MapAll,
+    MapOp, Node, Pat, Place, QueryOf, RaceArm, RoundMode, Stmt, Trigger, TypedBody, UnOp, VecOp,
+    Wait, WaitKind,
 };
 use crate::ty::{Names, Ty};
 
@@ -632,7 +632,12 @@ fn fraction_example(f: f64) -> Option<String> {
             let n = step * scale;
             let part = n * f;
             if part >= 1.0 && (part - part.round()).abs() > 1e-9 {
-                return Some(format!("{}% of {} is {}", short(f * 100.0), short(n), short(part)));
+                return Some(format!(
+                    "{}% of {} is {}",
+                    short(f * 100.0),
+                    short(n),
+                    short(part)
+                ));
             }
         }
     }
@@ -6507,7 +6512,12 @@ impl Cx<'_> {
 
     /// `listings[id]`: an entry by its key, a `V?` [A5]. A list is not indexed in
     /// this compiler.
-    fn index(&mut self, e: ast::Expr<'_>, base: Option<ast::Expr<'_>>, args: &[ast::Arg<'_>]) -> Expr {
+    fn index(
+        &mut self,
+        e: ast::Expr<'_>,
+        base: Option<ast::Expr<'_>>,
+        args: &[ast::Arg<'_>],
+    ) -> Expr {
         let range = e.range();
         let Some(b) = base else {
             return error_expr(range);
@@ -6515,11 +6525,10 @@ impl Cx<'_> {
         let m = self.receiver(b);
         if m.ty.item().is_some() {
             // `foes[2]` [T3]: said at the `[`, as the parser said it before.
-            let at = e
-                .0
-                .node(SyntaxKind::ArgList)
-                .and_then(|l| l.tokens().find(|t| t.text == "["))
-                .map_or(range, |t| t.range);
+            let at =
+                e.0.node(SyntaxKind::ArgList)
+                    .and_then(|l| l.tokens().find(|t| t.text == "["))
+                    .map_or(range, |t| t.range);
             self.report(diag(|| {
                 Diagnostic::error(
                     "P0918",
@@ -7180,9 +7189,8 @@ impl Cx<'_> {
         // A moment and a time [A8]: a moment later or earlier, how long between two
         // moments, and which comes first.
         let moment = match (a.ty, b.ty, op) {
-            (Ty::Moment, Ty::Time, BinOp::Add | BinOp::Sub) | (Ty::Time, Ty::Moment, BinOp::Add) => {
-                Some(Ty::Moment)
-            }
+            (Ty::Moment, Ty::Time, BinOp::Add | BinOp::Sub)
+            | (Ty::Time, Ty::Moment, BinOp::Add) => Some(Ty::Moment),
             (Ty::Moment, Ty::Moment, BinOp::Sub) => Some(Ty::Time),
             (Ty::Moment, Ty::Moment, _) if ordering => Some(Ty::Bool),
             _ => None,

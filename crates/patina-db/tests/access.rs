@@ -388,7 +388,11 @@ fn a_callee_that_may_touch_what_the_caller_holds_still_shares_its_frames() {
     let linked = linked(build(&backend, &[("relay.pta", RELAY)]));
     let mut run = Run::new(&linked, host(&backend, &linked));
     run.dispatch("Panel", "use", USER, OTHER).unwrap();
-    let (_, writes) = asked(&mut run, USER.0, &["panel", "panel--public", "lamp", "lamp--public"]);
+    let (_, writes) = asked(
+        &mut run,
+        USER.0,
+        &["panel", "panel--public", "lamp", "lamp--public"],
+    );
     assert_eq!(
         writes.get("panel--public"),
         Some(&2),

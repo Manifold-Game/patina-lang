@@ -148,11 +148,7 @@ fn cut() -> Function {
         vec![ValTy::I32],
     );
     let (rows, n, stride, at) = (b.param(0), b.param(1), b.param(2), b.param(3));
-    let own = b.call_fn(
-        ROOM,
-        vec![l(rows), l(n), l(stride), i32c(0)],
-        &[ValTy::I32],
-    )[0];
+    let own = b.call_fn(ROOM, vec![l(rows), l(n), l(stride), i32c(0)], &[ValTy::I32])[0];
     // The rows after it, one place down (`memory.copy` moves overlapping bytes).
     let before = b.bin32(BinOp::Mul, l(at), l(stride));
     let to = b.bin32(BinOp::Add, l(own), l(before));

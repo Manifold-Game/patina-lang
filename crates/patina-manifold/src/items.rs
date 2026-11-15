@@ -44,12 +44,7 @@ impl Glue<'_> {
 
     /// The core values of the root container of the entity `(handle, id)`:
     /// `container-ref { host: entity, bag: none, partition: none }`.
-    fn root_container(
-        &self,
-        func: &str,
-        handle: Local,
-        id: Local,
-    ) -> Result<Vec<Operand>, String> {
+    fn root_container(&self, func: &str, handle: Local, id: Local) -> Result<Vec<Operand>, String> {
         let iface = self.containers_if();
         let cref = self.types.param_of(&iface, func, "container")?;
         let (_, host) = self.types.field(&cref, "host")?;
@@ -136,9 +131,7 @@ impl Glue<'_> {
                         b.assign(found, Expr::Op(i32c(1)));
                         b.emit(Inst::Br(3));
                     },
-                    |b| {
-                        b.assign(left, Expr::Bin(BinOp::Sub, ValTy::I32, l(left), l(slots)))
-                    },
+                    |b| b.assign(left, Expr::Bin(BinOp::Sub, ValTy::I32, l(left), l(slots))),
                 );
             });
             b.emit(Inst::Br(0));
@@ -149,7 +142,11 @@ impl Glue<'_> {
         // container (`HostRefWire::Entity`, no bag, no partition), the section by
         // name, and `SlotAddrWire::Index`.
         let size = b.bin32(BinOp::Add, l(name_len), i32c(48));
-        let buf = b.call_fn(patina_ir::runtime::ALLOC, vec![l(size), i32c(1)], &[ValTy::I32])[0];
+        let buf = b.call_fn(
+            patina_ir::runtime::ALLOC,
+            vec![l(size), i32c(1)],
+            &[ValTy::I32],
+        )[0];
         let p = b.set(ValTy::I32, Expr::Op(l(buf)));
         varint(&mut b, p, i64c(0));
         varint(&mut b, p, l(handle));
@@ -264,7 +261,11 @@ impl Glue<'_> {
         );
         let (handle, id, held) = (b.param(0), b.param(1), b.param(2));
         // `GuestInto::Entity`: the entity's root container.
-        let buf = b.call_fn(patina_ir::runtime::ALLOC, vec![i32c(32), i32c(1)], &[ValTy::I32])[0];
+        let buf = b.call_fn(
+            patina_ir::runtime::ALLOC,
+            vec![i32c(32), i32c(1)],
+            &[ValTy::I32],
+        )[0];
         let p = b.set(ValTy::I32, Expr::Op(l(buf)));
         varint(&mut b, p, i64c(0));
         varint(&mut b, p, l(handle));

@@ -327,7 +327,9 @@ impl Pass<'_> {
                 };
                 (w.found)(op, *range, w.in_server, w.stmt);
             }
-            Stmt::ForMap { var, body, range, .. } => {
+            Stmt::ForMap {
+                var, body, range, ..
+            } => {
                 if self.var_audience(w, *var) == Audience::Server {
                     (w.found)(Op::ReadPlain(*var), *range, w.in_server, w.stmt);
                 }

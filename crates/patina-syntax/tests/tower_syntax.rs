@@ -298,9 +298,11 @@ fn an_arm_is_not_a_closure() {
 #[test]
 fn indexing_parses() {
     let p = clean("component C {\n    on use() {\n        let x = foes[2]\n    }\n}\n");
-    assert!(exprs(&p)
-        .iter()
-        .any(|e| matches!(e.kind(), ast::ExprKind::Index { .. })));
+    assert!(
+        exprs(&p)
+            .iter()
+            .any(|e| matches!(e.kind(), ast::ExprKind::Index { .. }))
+    );
     // A list written out after `for … in` is still a list.
     clean("component C {\n    on use() {\n        for n in [3, 2, 1] { }\n    }\n}\n");
 }

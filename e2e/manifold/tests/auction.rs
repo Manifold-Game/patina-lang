@@ -196,7 +196,7 @@ fn a_day_later(server: &mut Server) {
         .with_world(|world| {
             let tick = manifold_server_state::teams::current_tick(world);
             let hz = manifold_engine::TickRate::of(world).hz;
-            let mut rt = world.resource_mut::<manifold_engine::world::RealTime>();
+            let rt = world.resource_mut::<manifold_engine::world::RealTime>();
             let now = rt.at(tick, hz);
             rt.reanchor(now + 25 * 3_600_000, tick, hz);
         })

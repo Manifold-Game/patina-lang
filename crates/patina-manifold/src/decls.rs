@@ -232,19 +232,25 @@ fn field_kind(ty: Ty, prelude: &HostPrelude, registries: &BTreeMap<String, Strin
             ),
         ),
         // A player: their durable id, with the role `Player` at its path.
-        Ty::Player => Value::variant(
-            "Record",
-            Value::list(["hi", "lo"].into_iter().map(|n| {
-                Value::record([("name", Value::str(n)), ("kind", Value::unit("U64"))])
-            })),
-        ),
+        Ty::Player => {
+            Value::variant(
+                "Record",
+                Value::list(["hi", "lo"].into_iter().map(|n| {
+                    Value::record([("name", Value::str(n)), ("kind", Value::unit("U64"))])
+                })),
+            )
+        }
         // A stack in a row: what it shows, its kind's key and its count. The
         // stack is in the entry's cell [A5, A6].
         Ty::Host(h) if h.repr == Repr::Stack => Value::variant(
             "Record",
-            Value::list([("kind", "String"), ("count", "I64")].into_iter().map(|(n, k)| {
-                Value::record([("name", Value::str(n)), ("kind", Value::unit(k))])
-            })),
+            Value::list(
+                [("kind", "String"), ("count", "I64")]
+                    .into_iter()
+                    .map(|(n, k)| {
+                        Value::record([("name", Value::str(n)), ("kind", Value::unit(k))])
+                    }),
+            ),
         ),
         Ty::Enum(e) => Value::variant(
             "Enum",

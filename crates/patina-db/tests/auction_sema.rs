@@ -316,10 +316,7 @@ component Stall {
 }
 ",
     );
-    let seen: Vec<(&str, u32, &str)> = e
-        .iter()
-        .map(|(c, l, t, _)| (*c, *l, t.as_str()))
-        .collect();
+    let seen: Vec<(&str, u32, &str)> = e.iter().map(|(c, l, t, _)| (*c, *l, t.as_str())).collect();
     assert_eq!(
         seen,
         [
@@ -353,10 +350,7 @@ fn look_is_the_preludes() {
 }
 ",
     );
-    let seen: Vec<(&str, u32, &str)> = e
-        .iter()
-        .map(|(c, l, t, _)| (*c, *l, t.as_str()))
-        .collect();
+    let seen: Vec<(&str, u32, &str)> = e.iter().map(|(c, l, t, _)| (*c, *l, t.as_str())).collect();
     assert_eq!(
         seen,
         [("P0918", 2, "look"), ("P0706", 2, "stack.count")],
@@ -446,13 +440,11 @@ component Fees {
     );
     assert_eq!(e[0].fix, "Wrap in round()");
     assert_eq!(
-        e[1].message,
-        "`price * half` can have decimals, but coins split into whole numbers.",
+        e[1].message, "`price * half` can have decimals, but coins split into whole numbers.",
         "a half of a round number is whole first, so no example is given"
     );
     assert_eq!(
-        e[2].message,
-        "`price * 1.5` can have decimals, but coins split into whole numbers.",
+        e[2].message, "`price * 1.5` can have decimals, but coins split into whole numbers.",
         "a number written out is no setting: no example"
     );
     assert_eq!(

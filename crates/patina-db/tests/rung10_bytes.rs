@@ -29,7 +29,10 @@ fn size(name: &str) -> Option<usize> {
     let mut s = Session::new(&backend, name, assets(&[name, "test-patina"]));
     let b = s.save(&scripts(name));
     let linked = b.linked.as_ref().unwrap_or_else(|| {
-        panic!("{name} builds: {:?}", b.diagnostics.iter().map(|d| &d.message).collect::<Vec<_>>())
+        panic!(
+            "{name} builds: {:?}",
+            b.diagnostics.iter().map(|d| &d.message).collect::<Vec<_>>()
+        )
     });
     Some(linked.component.len())
 }

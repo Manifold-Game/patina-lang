@@ -89,7 +89,11 @@ fn putting_an_entry_where_one_holds_coins_fails_the_run() {
         reason,
         "`bank[id]` already holds coins: putting more there would lose them."
     );
-    assert_eq!(w.m.host.amounts.cells.get("bank/1"), Some(&5), "the first is kept");
+    assert_eq!(
+        w.m.host.amounts.cells.get("bank/1"),
+        Some(&5),
+        "the first is kept"
+    );
 }
 
 #[test]

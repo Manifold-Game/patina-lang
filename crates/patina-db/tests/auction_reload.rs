@@ -54,10 +54,9 @@ fn said(b: &Build) -> Vec<(&'static str, String, bool)> {
 #[test]
 fn a_field_added_to_a_maps_value_applies_live() {
     let Some(mut s) = session() else { return };
-    let b = s.save(&files(&HOUSE.replace(
-        "    price: int\n",
-        "    price: int\n    featured: bool\n",
-    )));
+    let b = s.save(&files(
+        &HOUSE.replace("    price: int\n", "    price: int\n    featured: bool\n"),
+    ));
     assert!(b.linked.is_some(), "{:#?}", s.rendered(&b));
     assert_eq!(said(&b), []);
 }
@@ -65,10 +64,9 @@ fn a_field_added_to_a_maps_value_applies_live() {
 #[test]
 fn a_var_that_holds_items_or_coins_cannot_be_removed() {
     let Some(mut s) = session() else { return };
-    let b = s.save(&files(&HOUSE.replace(
-        "    var listings: [int: Listing] = [:]\n",
-        "",
-    )));
+    let b = s.save(&files(
+        &HOUSE.replace("    var listings: [int: Listing] = [:]\n", ""),
+    ));
     assert!(b.linked.is_none());
     assert_eq!(
         said(&b),
@@ -78,7 +76,9 @@ fn a_var_that_holds_items_or_coins_cannot_be_removed() {
             true
         )]
     );
-    let b = s.save(&files(&HOUSE.replace("    var bank: [int: Coins] = [:]\n", "")));
+    let b = s.save(&files(
+        &HOUSE.replace("    var bank: [int: Coins] = [:]\n", ""),
+    ));
     assert_eq!(
         said(&b),
         [(
@@ -137,10 +137,7 @@ fn a_var_that_holds_items_cannot_start_again() {
     let w = said(&b);
     assert_eq!(w.len(), 1, "{w:#?}");
     assert_eq!((w[0].0, w[0].2), ("P0975", true));
-    assert!(
-        w[0].1.starts_with("`bank` holds coins: as "),
-        "{w:#?}"
-    );
+    assert!(w[0].1.starts_with("`bank` holds coins: as "), "{w:#?}");
 }
 
 #[test]
@@ -151,13 +148,18 @@ fn a_component_whose_vars_hold_items_cannot_be_removed() {
     let w = said(&b);
     assert_eq!(w.len(), 1, "{w:#?}");
     assert_eq!(w[0].0, "P0975");
-    assert!(w[0].1.starts_with("this save removes the component `House`, whose `"));
+    assert!(
+        w[0].1
+            .starts_with("this save removes the component `House`, whose `")
+    );
 }
 
 #[test]
 fn a_map_that_holds_nothing_unique_is_removed_as_any_var_is() {
     let Some(mut s) = session() else { return };
-    let b = s.save(&files(&HOUSE.replace("    var scores: [int: int] = [:]\n", "")));
+    let b = s.save(&files(
+        &HOUSE.replace("    var scores: [int: int] = [:]\n", ""),
+    ));
     assert!(b.linked.is_some(), "{:#?}", s.rendered(&b));
     assert_eq!(
         said(&b),

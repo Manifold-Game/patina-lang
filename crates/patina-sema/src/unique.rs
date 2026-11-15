@@ -285,7 +285,9 @@ impl Pass<'_> {
 
     /// The parts of `id` under `path` (or the part `path` is in).
     fn under(&self, id: LocalId, path: &[usize]) -> Vec<(LocalId, Vec<usize>)> {
-        let Some(f) = &self.flow else { return Vec::new() };
+        let Some(f) = &self.flow else {
+            return Vec::new();
+        };
         f.keys()
             .filter(|(l, p)| *l == id && (p.starts_with(path) || path.starts_with(p)))
             .cloned()
@@ -324,7 +326,11 @@ impl Pass<'_> {
                     Ty::Struct(s) => s.fields.get(*index).map(|f| f.0.clone()),
                     _ => ["x", "y", "z"].get(*index).map(|s| s.to_string()),
                 };
-                format!("{}.{}", self.render(base), name.unwrap_or_else(|| "…".into()))
+                format!(
+                    "{}.{}",
+                    self.render(base),
+                    name.unwrap_or_else(|| "…".into())
+                )
             }
             ExprKind::HostCall {
                 binding,
@@ -481,13 +487,7 @@ impl Pass<'_> {
             match self.get(&k) {
                 Some(State::Held) => {
                     self.took.push((k.clone(), State::Held));
-                    self.set(
-                        k,
-                        State::Given(Gift {
-                            at,
-                            to: to.clone(),
-                        }),
-                    );
+                    self.set(k, State::Given(Gift { at, to: to.clone() }));
                 }
                 Some(State::Given(g)) => self.gone(id, &path, range, &g, None),
                 Some(State::Maybe(g)) => {
@@ -529,7 +529,14 @@ impl Pass<'_> {
     }
 
     /// a3: a given place used.
-    fn gone(&mut self, id: LocalId, path: &[usize], range: TextRange, g: &Gift, outer: Option<&Expr>) {
+    fn gone(
+        &mut self,
+        id: LocalId,
+        path: &[usize],
+        range: TextRange,
+        g: &Gift,
+        outer: Option<&Expr>,
+    ) {
         // In a loop, given on an earlier turn.
         if self.in_loop_since(id, g.at) {
             return self.every_turn(id, path, range);
@@ -639,10 +646,14 @@ impl Pass<'_> {
                 let message = if held {
                     format!("`{place}` would vanish here: it's never given to anyone.")
                 } else {
-                    format!("`{place}` might vanish here: it's given away on one branch above but not on the other.")
+                    format!(
+                        "`{place}` might vanish here: it's given away on one branch above but not on the other."
+                    )
                 };
                 let help = match self.local(id).ty {
-                    Ty::Amount(_) => "Give it with a call that takes it, merge it into a var, or `burn(\"…\")` it on purpose.",
+                    Ty::Amount(_) => {
+                        "Give it with a call that takes it, merge it into a var, or `burn(\"…\")` it on purpose."
+                    }
                     _ => "Give it with a call that takes it, put it in a map, or return it.",
                 };
                 self.say(
@@ -745,7 +756,10 @@ impl Pass<'_> {
                 self.bind(*local, v, init.range);
             }
             Stmt::Assign {
-                place, value, range, ..
+                place,
+                value,
+                range,
+                ..
             } => {
                 let v = self.value(value);
                 match place {
@@ -889,10 +903,7 @@ impl Pass<'_> {
                 self.run_loop(*range, None, &[(*local, item)], body, &[]);
             }
             Stmt::MapSet {
-                var,
-                key,
-                value,
-                ..
+                var, key, value, ..
             } => {
                 let k = self.value(key);
                 self.read(&k, None);
@@ -1047,7 +1058,13 @@ impl Pass<'_> {
 
     /// What `e` gives, with what it reads and hands over on the way.
     fn value(&mut self, e: &Expr) -> Val {
-        let fresh = |ty: Ty| if ty.is_unique() { Val::Fresh } else { Val::Plain };
+        let fresh = |ty: Ty| {
+            if ty.is_unique() {
+                Val::Fresh
+            } else {
+                Val::Plain
+            }
+        };
         match &e.kind {
             ExprKind::Local(id) => Val::Place(*id, Vec::new(), e.range),
             ExprKind::Field { base, index } => match self.value(base) {
@@ -1349,8 +1366,10 @@ impl Pass<'_> {
                             Ty::Map(kv) => words(&kv.1.name(&self.cx)),
                             _ => "value".into(),
                         };
-                        let name =
-                            TextRange::new(e.range.start, (e.range.start + map.len() as u32).min(e.range.end));
+                        let name = TextRange::new(
+                            e.range.start,
+                            (e.range.start + map.len() as u32).min(e.range.end),
+                        );
                         Val::Look(Rc::new(Source {
                             key: self.render(key),
                             map,
@@ -1405,9 +1424,10 @@ impl Pass<'_> {
                     _ => {}
                 }
                 match (kind, &lv) {
-                    (ListFn::First | ListFn::Last | ListFn::MaxBy | ListFn::MinBy, Val::Look(s)) => {
-                        Val::Look(s.clone())
-                    }
+                    (
+                        ListFn::First | ListFn::Last | ListFn::MaxBy | ListFn::MinBy,
+                        Val::Look(s),
+                    ) => Val::Look(s.clone()),
                     _ => Val::Plain,
                 }
             }

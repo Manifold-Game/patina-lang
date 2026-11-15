@@ -704,11 +704,15 @@ impl Glue<'_> {
             ("unknown-kind", "this world has no such amount kind"),
             (
                 "too-many-cells",
-                words.too_many_cells.unwrap_or("the entity holds too many amounts"),
+                words
+                    .too_many_cells
+                    .unwrap_or("the entity holds too many amounts"),
             ),
             (
                 "not-permitted",
-                words.not_permitted.unwrap_or("the mod may not change that amount"),
+                words
+                    .not_permitted
+                    .unwrap_or("the mod may not change that amount"),
             ),
             ("unknown-value", "the amount was already spent"),
             ("other", "the amount call failed"),
@@ -916,7 +920,11 @@ impl Glue<'_> {
         let empty = b.un(UnOp::Eqz, ValTy::I32, l(b.param(0)));
         let (into_none, into_none_len) = Self::text(m, "it holds none to merge into");
         b.if_(l(empty), |b| {
-            b.call_fn(FAIL_HERE, vec![into_none.clone(), into_none_len.clone()], &[]);
+            b.call_fn(
+                FAIL_HERE,
+                vec![into_none.clone(), into_none_len.clone()],
+                &[],
+            );
         });
         self.amount_call(m, &mut b, "merge", args, Gives::Nothing, false)?;
         b.ret(vec![]);

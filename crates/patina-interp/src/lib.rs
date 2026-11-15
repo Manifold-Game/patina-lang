@@ -508,8 +508,7 @@ impl<'m, H: Host> Machine<'m, H> {
                     let reason = match text {
                         Some([p, n]) => {
                             let (p, n) = (self.op(locals, p).i32(), self.op(locals, n).i32());
-                            String::from_utf8_lossy(self.mem.read(p as u32, n as u32)?)
-                                .into_owned()
+                            String::from_utf8_lossy(self.mem.read(p as u32, n as u32)?).into_owned()
                         }
                         None => reason.clone(),
                     };

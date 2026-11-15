@@ -4007,10 +4007,7 @@ fn request_sig(
                 diags.push(Diagnostic::error(
                     "P0512",
                     pn.range,
-                    format!(
-                        "a request's value says what it is: `{}: int`",
-                        pn.text
-                    ),
+                    format!("a request's value says what it is: `{}: int`", pn.text),
                 ));
                 Ty::Error
             }
@@ -4051,7 +4048,9 @@ fn request_sender(name: &str, at: TextRange) -> Diagnostic {
     Diagnostic::error(
         "P0513",
         at,
-        format!("a request's first value is the player who sent it: `on request {name}(player: Player, …)`"),
+        format!(
+            "a request's first value is the player who sent it: `on request {name}(player: Player, …)`"
+        ),
     )
 }
 
