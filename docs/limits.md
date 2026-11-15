@@ -2,7 +2,7 @@
 
 What this compiler and this engine do not do yet, where a creator would expect them
 to, and what a script meets at the engine's limits. As of rung 9 (the tower defense),
-against the engine at `be7276d08` (whose entity timers `on every` runs on). Each line says what happens, so that nothing here is
+against the engine at `75311fda6` (whose entity timers `on every` runs on). Each line says what happens, so that nothing here is
 a surprise found in play. The slice reports say why; `docs/slice-9-report.md` is the
 latest.
 
@@ -27,14 +27,16 @@ A timer is the engine's: the engine keeps when each runs next, with the entity.
 - A timer's code cannot `wait`.
 - **The first run** of a new entity's timer is at a point inside its first interval
   that is the entity's own, so things made on one tick do not all run on one tick.
-- **The interval is read again after each run**, so a setting changed in data takes
-  hold after the next run.
-- **An interval that is not a time above zero** (a rate of zero): the timer's code
-  runs at its time all the same, and a warning says "`every` needs a time above zero
-  between runs, and this is not one now (is a rate zero?). The timer looks again in a
-  second.", at the timer's line. It runs and says so once a second until the interval
-  is put right. (Nothing fails, and nothing is undone: a tower with a rate of zero
-  fires once a second.)
+- **The interval is read once a run, before the timer's code**, so a setting changed
+  in data takes hold at the next run. Code that changes its own interval is felt at
+  the run after: the run that changes it was already answered the old one.
+- **An interval that is not a time above zero** (a rate of zero) means never: the
+  timer's code does not run. A warning says "`every` needs a time above zero between
+  runs, and this is not one now (is a rate zero?). The timer looks again in a
+  second.", where the interval is written. The timer looks again every second, says
+  so each time, and goes on when the interval is put right. Nothing fails. (The
+  warning is a line in the log each second, not one line with a count as a repeated
+  problem is.)
 - **A run that fails** is undone and said; the timer runs again a whole interval
   later.
 - **A timer is named by its interval as written.** Editing its code while the game
