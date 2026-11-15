@@ -28,6 +28,8 @@ manifold-server = { path = "../../engine/crates/manifold-server", features = ["t
 manifold-host-core = { path = "../../engine/crates/manifold-host-core" }
 manifold-paths = { path = "../../engine/crates/manifold-paths" }
 manifold-server-state = { path = "../../engine/crates/manifold-server-state" }
+# Only to read how many items of a kind a bag holds (`items::query::count_on`).
+manifold-item = { path = "../../engine/crates/manifold-item" }
 manifold-gameplay = { path = "../../engine/crates/manifold-gameplay" }
 manifold-ai = { path = "../../engine/crates/manifold-ai" }
 manifold-player = { path = "../../engine/crates/manifold-player" }
