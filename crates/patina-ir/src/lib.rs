@@ -444,7 +444,9 @@ pub fn remote_entry(qualified: &str) -> String {
 /// `patina.guard.remote.CoinPurse.earn(own handle, target's handle) -> bool`. The
 /// host backend provides it, since the answer is the callee's: code that cannot
 /// reach beyond its own entity cannot see or change the caller's, unless the two
-/// are one entity.
+/// are one entity. Code that reaches further but only to some components
+/// (`Names::framed_guards`) is also given the caller's frame table first: it sees
+/// and changes only those, of which the table says which the run holds.
 pub fn remote_guard(qualified: &str) -> String {
     format!("patina.guard.remote.{qualified}")
 }

@@ -79,6 +79,10 @@ pub struct Names {
     /// A var of the mod can keep a player: one read from it is their id until
     /// their body is needed [A5]. A mod with none has no code for it.
     pub keeps_players: bool,
+    /// The functions (qualified) whose guard, called on another entity, reads the
+    /// caller's frame table: their code reaches further, but only to some of the
+    /// mod's components (`patina_sema::access::Access::guard_reads_frames`).
+    pub framed_guards: std::collections::BTreeSet<String>,
 }
 
 /// Whether a value of type `ty` holds a player.
@@ -121,6 +125,8 @@ impl Names {
             keeps_players: components
                 .iter()
                 .any(|c| c.vars.iter().any(|v| holds_player(v.ty))),
+            // Told by whoever knows what each function reaches: none, until then.
+            framed_guards: Default::default(),
         }
     }
 
@@ -1306,19 +1312,46 @@ impl Lw<'_> {
                 args: vec![Operand::Local(SELF_ID), p, len, count],
                 results: vec![status, held],
             });
+            // The take's status: -1 taken, 0 the cell holds less, 1 another run
+            // this tick holds it.
+            let short = self.set(
+                ValTy::I32,
+                Expr::Bin(
+                    BinOp::Eq,
+                    ValTy::I32,
+                    Operand::Local(status),
+                    Operand::I32(0),
+                ),
+            );
             let busy = self.set(
                 ValTy::I32,
                 Expr::Bin(
-                    BinOp::Ne,
+                    BinOp::GtS,
                     ValTy::I32,
                     Operand::Local(status),
-                    Operand::I32(-1),
+                    Operand::I32(0),
                 ),
             );
             let m = self.var_name(*var);
+            let k_text = self.key_text(key);
+            let what = match leaf {
+                Ty::Amount(a) => self
+                    .names
+                    .amounts
+                    .get(usize::from(a))
+                    .map_or(String::new(), |n| n.to_lowercase()),
+                _ => self.a_named(leaf),
+            };
+            self.fault_if(
+                short,
+                format!(
+                    "`{m}[{k_text}]` shows {what} its cell doesn't hold: the entry and its cell disagree"
+                ),
+                e.range,
+            );
             self.fault_if(
                 busy,
-                format!("`{m}`'s entry is held by another run this tick"),
+                format!("`{m}[{k_text}]` is held by another run this tick"),
                 e.range,
             );
             vals[off] = Operand::Local(held);
@@ -3024,12 +3057,15 @@ impl Lw<'_> {
         // call undoes only the callee), and are read again once the call, and the
         // nested run of one that can fail, has ended. A call chain that comes back
         // to this run's entity then sees its changes and loses none. A callee that
-        // cannot come back (its code stays on its own entity, and that is another
-        // one) needs neither: its guard says which.
-        let guarded = self.frames_guard(
-            crate::remote_guard(qualified),
-            vec![Operand::Local(SELF_HANDLE), flat_args[0].clone()],
-        );
+        // cannot come back (it is called on another entity, and its code stays
+        // there or reaches only components this run holds no frame of) needs
+        // neither: its guard says which, from the frame table when it reaches
+        // further.
+        let mut guard_args = vec![Operand::Local(SELF_HANDLE), flat_args[0].clone()];
+        if self.names.framed_guards.contains(qualified) {
+            guard_args.insert(0, Operand::Local(CTX));
+        }
+        let guarded = self.frames_guard(crate::remote_guard(qualified), guard_args);
         let out = self.call_fn(
             Callee::Func(crate::remote_entry(qualified)),
             flat_args,

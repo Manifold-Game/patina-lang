@@ -586,6 +586,27 @@ pub fn remote_guard_fn(name: &str, stays: bool) -> Function {
     b.finish()
 }
 
+/// The guard of a callee whose code reaches other entities but can touch only
+/// `elsewhere` of the mod's components (`patina_sema::access::Access::
+/// guard_reads_frames`): `(frame table, own handle, target's handle) -> bool`. The
+/// caller's frames go to the host around the call when it is called on the
+/// caller's own entity, or when the caller holds a frame of one of those.
+pub fn remote_guard_framed_fn(name: &str, elsewhere: &[u16]) -> Function {
+    let mut b = FnBuilder::new(
+        name,
+        vec![ValTy::I32, ValTy::I64, ValTy::I64],
+        vec![ValTy::I32],
+    );
+    let (ctx, own, target) = (b.param(0), b.param(1), b.param(2));
+    for &c in elsewhere {
+        let frame = b.load(MemTy::I32, l(ctx), patina_ir::lower::ctx_offset(c));
+        b.if_(l(frame), |b| b.ret(vec![i32c(1)]));
+    }
+    let same = b.bin64(BinOp::Eq, l(own), l(target));
+    b.ret(vec![l(same)]);
+    b.finish()
+}
+
 /// A trait function's guard (`patina_ir::trait_guard`): `(own handle, thing's
 /// handle, thing's component) -> bool`. `stays` are the mod's own offering
 /// components whose function stays on its entity; a thing of any other component

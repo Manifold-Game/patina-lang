@@ -5,8 +5,17 @@
 //! measured at the rung's start (`a718f60`: 35,045 and 75,598 bytes) and at its
 //! head. The towers are as they were. The coin mod is 6 bytes more, in the reload
 //! shape its component carries and in no code: the line for `balance` says it
-//! holds coins (` coins`), since a save that removes or renames it is now refused
-//! (Q10). That rule is the coin mod's too.
+//! holds coins (` coins`), since a save that removes it is now refused (Q10).
+//! That rule is the coin mod's too.
+//!
+//! From engine `dc0f507761` each component declaration ends with its collections'
+//! default records (E9a), none here, a byte each: the coin mod 18 bytes more and
+//! the towers 66 (35,069 and 75,664 for rung 10's compiler at `11e5edc` against
+//! that engine). And the coin mod is 6 bytes more again, for what it uses: a call
+//! on another entity of a purse function that uses only amounts leaves the
+//! caller's frames where they are (an amount's call runs no code of a mod's, so
+//! such a function stays on its entity), and its guard compares the two entities
+//! instead of always answering yes.
 //! Fails without an engine.
 
 mod review_driver_support;
@@ -28,5 +37,5 @@ fn the_coin_mod_and_the_towers_are_as_they_were() {
         return;
     };
     eprintln!("patina-coin {coin}, patina-towers {towers}");
-    assert_eq!((coin, towers), (35_051, 75_598));
+    assert_eq!((coin, towers), (35_075, 75_664));
 }

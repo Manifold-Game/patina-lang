@@ -315,3 +315,83 @@ fn what_a_function_calls_is_part_of_what_it_touches() {
         ])
     );
 }
+
+const RELAY: &str = "component Lamp {
+    sync var lit = 0
+    pub fn light() {
+        lit += 1
+    }
+}
+component Relay {
+    sync var passed = 0
+    pub fn pass(to: Entity with Lamp) {
+        passed += 1
+        to.Lamp.light()
+    }
+}
+component Switch {
+    sync var presses = 0
+    on use(by: Entity with Relay) {
+        presses += 1
+        if let lamp: Entity with Lamp = by {
+            by.Relay.pass(to: lamp)
+        }
+        presses += 1
+    }
+}
+component Panel {
+    needs lamp: Lamp
+    sync var presses = 0
+    on use(by: Entity with Relay) {
+        presses += 1
+        if let other: Entity with Lamp = by {
+            by.Relay.pass(to: other)
+        }
+        presses += 1
+    }
+}
+";
+
+/// A callee whose code reaches further, but only to components the caller holds
+/// no frame of (the relay reaches a lamp; the switch's run holds only the
+/// switch), leaves the caller's frames where they are, as one that stays does.
+#[test]
+fn a_callee_that_reaches_only_what_the_caller_does_not_hold_leaves_its_frames_alone() {
+    let Some(backend) = backend() else { return };
+    let linked = linked(build(&backend, &[("relay.pta", RELAY)]));
+    let mut run = Run::new(&linked, host(&backend, &linked));
+    run.dispatch("Switch", "use", USER, OTHER).unwrap();
+    let (reads, writes) = asked(&mut run, USER.0, &["switch", "switch--public"]);
+    assert_eq!(
+        writes,
+        counts(&[("switch--public", 1)]),
+        "written once, with both changes"
+    );
+    assert_eq!(reads.get("switch--public"), Some(&1), "{reads:?}");
+    assert_eq!(
+        run.host()
+            .written(OTHER.0, part("lamp--public"))
+            .last()
+            .unwrap()
+            .bytes,
+        Bytes::default().int(1).done(),
+        "the lamp was lit"
+    );
+}
+
+/// The same call from a run that holds a frame of a component the callee's code
+/// can touch (the panel needs a lamp on its own entity) sends the caller's frames
+/// to the host before it and reads them again after: the chain could come back.
+#[test]
+fn a_callee_that_may_touch_what_the_caller_holds_still_shares_its_frames() {
+    let Some(backend) = backend() else { return };
+    let linked = linked(build(&backend, &[("relay.pta", RELAY)]));
+    let mut run = Run::new(&linked, host(&backend, &linked));
+    run.dispatch("Panel", "use", USER, OTHER).unwrap();
+    let (_, writes) = asked(&mut run, USER.0, &["panel", "panel--public", "lamp", "lamp--public"]);
+    assert_eq!(
+        writes.get("panel--public"),
+        Some(&2),
+        "before the call and at the end: {writes:?}"
+    );
+}

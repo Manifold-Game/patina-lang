@@ -116,22 +116,36 @@ pub struct Linked {
 /// The components a run on component `c` reaches: itself, then what it needs, and
 /// what those need.
 fn reach(components: &[ComponentSig], c: usize) -> Vec<usize> {
-    let mut out = vec![c];
-    let mut k = 0;
-    while k < out.len() {
-        for n in &components[out[k]].needs {
-            // A component by its name: a struct's holder may share one.
-            if let Some(i) = components
-                .iter()
-                .position(|x| x.is_component() && x.name == n.component)
-                && !out.contains(&i)
-            {
-                out.push(i);
+    patina_sema::access::reach(components, c)
+}
+
+/// What a run of a mod with maps is told when it needs more memory than a run may
+/// have.
+pub const OUT_OF_MEMORY: &str =
+    "this run needs more memory than a run may have: its maps hold too much to read and write in one run";
+
+/// Each trap in `body` says `said` first ([`glue_ext::FAIL_HERE`]).
+fn say_at_traps(body: &mut Vec<patina_ir::Inst>, said: &(patina_ir::Operand, patina_ir::Operand)) {
+    use patina_ir::Inst;
+    let mut out = Vec::with_capacity(body.len() + 1);
+    for mut inst in std::mem::take(body) {
+        match &mut inst {
+            Inst::If {
+                then, otherwise, ..
+            } => {
+                say_at_traps(then, said);
+                say_at_traps(otherwise, said);
             }
+            Inst::Trap => out.push(Inst::Call {
+                callee: patina_ir::Callee::Func(glue_ext::FAIL_HERE.into()),
+                args: vec![said.0.clone(), said.1.clone()],
+                results: vec![],
+            }),
+            _ => {}
         }
-        k += 1;
+        out.push(inst);
     }
-    out
+    *body = out;
 }
 
 /// Every instruction of a body, the nested ones too, without recursion: generated
@@ -642,14 +656,18 @@ impl Backend {
             )?;
             m.functions.push(e);
             // Its guard: whether a caller's frames must go to the host around the
-            // call. Not when the callee's code stays on its own entity and that
-            // is not the caller's.
+            // call. Not when the call is on another entity and the callee's code
+            // stays there, or nothing it reaches can touch a component the caller
+            // holds (lowering passes the frame table to that guard alone).
             let guard = patina_ir::remote_guard(&f.qualified);
             if calling::calls(&m, &guard) {
-                m.functions.push(calling::remote_guard_fn(
-                    &guard,
-                    access.is_some_and(|a| !a.reaches),
-                ));
+                m.functions.push(match access {
+                    Some(a) if a.guard_reads_frames() => {
+                        let elsewhere: Vec<u16> = a.elsewhere.iter().copied().collect();
+                        calling::remote_guard_framed_fn(&guard, &elsewhere)
+                    }
+                    _ => calling::remote_guard_fn(&guard, access.is_some_and(|a| !a.reaches)),
+                });
             }
         }
         if glue.logs_refusals {
@@ -1498,6 +1516,20 @@ impl Backend {
         }
         if calling::calls(&m, glue_ext::FAIL_JOINED) {
             glue::add_once(&mut m, glue_ext::fail_joined_fn());
+        }
+        // A map can grow past the memory a run may have: the allocator says so in
+        // words, at the statement the run is in, instead of the bare trap it ends
+        // in in a mod with no map.
+        let has_maps = input.components.iter().any(|c| {
+            c.vars
+                .iter()
+                .any(|v| matches!(v.ty, patina_sema::Ty::Map(_)))
+        });
+        if has_maps {
+            let said = glue::Glue::text(&mut m, OUT_OF_MEMORY);
+            if let Some(f) = m.functions.iter_mut().find(|f| f.name == runtime::ALLOC) {
+                say_at_traps(&mut f.body, &said);
+            }
         }
         // Glue added after the host instructions were lowered may fail the run.
         if m.function(glue_ext::FAIL_HERE).is_none() {

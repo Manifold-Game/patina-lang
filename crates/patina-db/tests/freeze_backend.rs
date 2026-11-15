@@ -1793,14 +1793,20 @@ fn what_a_mods_bytes_are() {
     // the system that runs them, and a mod with none says so in a byte each. The
     // compiler before `on every` moved onto the engine's timers gives the same
     // bytes against that engine: no code of either mod changed.
+    //
+    // From engine `dc0f507761` the nova is 30 bytes more and the belt 18 (39,895 and
+    // 30,595; 29,860 and 22,394 before it), all in their declarations: each
+    // component declaration ends with its collections' default records (E9a),
+    // none here, a byte each. Rung 10's compiler at its last commit before that
+    // engine (`11e5edc`) gives the same bytes against it.
     assert_eq!(
         (nova.component.len(), shipped(&nova)),
-        (39_895, 30_595),
+        (39_925, 30_625),
         "patina-nova"
     );
     assert_eq!(
         (belt.component.len(), shipped(&belt)),
-        (29_860, 22_394),
+        (29_878, 22_412),
         "patina-belt"
     );
     gate("patina-nova, shipped", shipped(&nova), 33_500);

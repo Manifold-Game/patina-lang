@@ -388,10 +388,13 @@ fn the_cost_of_a_motion_in_code() {
     // press keeps the thing its aim hit across a wait, by its lasting id now, and
     // finds its handle again when it goes on. From engine `be7276d08` it is 2
     // bytes more (26,088 and 14,175 before): the declarations say, in a byte each,
-    // that the mod has no timers and no system for them.
+    // that the mod has no timers and no system for them. From engine `dc0f507761`
+    // it is 15 bytes more (26,090 and 14,177 before): each component declaration
+    // ends with its collections' default records (E9a), none, a byte each; rung
+    // 10's compiler before that engine (`11e5edc`) gives the same against it.
     assert_eq!(
         (one.component.len(), one.core.len()),
-        (26_090, 14_177),
+        (26_105, 14_192),
         "the grapple"
     );
     let s1 = sizes(&one.core);

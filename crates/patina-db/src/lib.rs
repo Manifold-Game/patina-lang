@@ -1082,7 +1082,7 @@ impl Db {
                     body,
                 })
                 .collect();
-            let all = patina_sema::access::summaries(&ins);
+            let all = patina_sema::access::summaries(&ins, &components);
             bodies
                 .iter()
                 .zip(all)
@@ -1154,7 +1154,17 @@ impl Db {
             .collect();
         let mut lowered = Vec::new();
         // The names lowering spells types with: part of what a lowered body is.
-        let names = patina_ir::lower::Names::of(&prelude, &components, &amounts);
+        let mut names = patina_ir::lower::Names::of(&prelude, &components, &amounts);
+        // The callees whose guard reads a caller's frame table, so a call on
+        // another entity passes it them.
+        names.framed_guards = access
+            .iter()
+            .filter(|(_, a)| a.guard_reads_frames())
+            .filter_map(|((ci, which), _)| match which {
+                BodyRef::Fn(fi) => Some(components[*ci].fns[*fi].qualified.clone()),
+                _ => None,
+            })
+            .collect();
         // Each file's line starts, found once.
         let line_starts: Vec<Vec<u32>> = parsed
             .iter()
