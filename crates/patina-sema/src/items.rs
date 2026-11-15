@@ -400,6 +400,17 @@ pub enum Got {
 /// The start of the name of the hidden var a timer's paused call is kept in: no
 /// name a creator writes has two underscores before a number.
 pub const TIMER_VAR: &str = "every__";
+
+/// A name as a number that is the same in every build (FNV-1a, 31 bits): which of
+/// an entity's timers one is.
+pub(crate) fn name_number(name: &str) -> i64 {
+    let mut h: u32 = 0x811c_9dc5;
+    for b in name.bytes() {
+        h ^= u32::from(b);
+        h = h.wrapping_mul(0x0100_0193);
+    }
+    i64::from(h >> 1)
+}
 /// A timer's parameter when it starts for the first time: its first run lands at
 /// a seeded point in its interval [T5].
 pub const TIMER_FRESH: f64 = -1.0;
@@ -1339,10 +1350,18 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
                             if alike > 0 {
                                 hs.qualified = format!("{}#{}", hs.qualified, alike + 1);
                             }
-                            let timers = sig.fns.iter().filter(|f| f.timer.is_some()).count();
+                            // The var is named by the interval as written (and
+                            // which one, when two are written alike), as the
+                            // timer's waits are: an edit to that text makes a new
+                            // timer with a var of its own, empty, so it is started,
+                            // and the old one's var goes with its lost call.
+                            let written = match alike {
+                                0 => text.clone(),
+                                n => format!("{text}#{}", n + 1),
+                            };
                             let var = sig.vars.len();
                             sig.vars.push(VarSig {
-                                name: format!("{TIMER_VAR}{}", timers + 1),
+                                name: format!("{TIMER_VAR}{}", name_number(&written)),
                                 name_range: hs.event_range,
                                 ty: Ty::opt(Ty::Task),
                                 audience: Audience::Server,

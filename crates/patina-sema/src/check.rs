@@ -6876,7 +6876,7 @@ impl Cx<'_> {
                 args: vec![
                     time(ExprKind::Local(read_first)),
                     Expr {
-                        kind: ExprKind::Int(name_number(qualified)),
+                        kind: ExprKind::Int(crate::items::name_number(qualified)),
                         ty: Ty::Int,
                         range,
                     },
@@ -7463,17 +7463,6 @@ fn seconds(s: f64) -> String {
     } else {
         text.into()
     }
-}
-
-/// A name as a number that is the same in every build (FNV-1a, 31 bits): which of
-/// an entity's timers one is.
-fn name_number(name: &str) -> i64 {
-    let mut h: u32 = 0x811c_9dc5;
-    for b in name.bytes() {
-        h ^= u32::from(b);
-        h = h.wrapping_mul(0x0100_0193);
-    }
-    i64::from(h >> 1)
 }
 
 /// The unit a plain number is offered where a quantity of type `want` is wanted.

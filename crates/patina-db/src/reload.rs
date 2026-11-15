@@ -561,6 +561,9 @@ pub fn check(
         let dropped: Vec<&str> = was_at
             .iter()
             .filter(|(n, (part, _))| !kept.contains(*n) && !part.ends_with("--settings"))
+            // A timer's own var is no creator's: a timer taken out, or one whose
+            // interval was rewritten, takes its var with it and nothing is lost.
+            .filter(|(n, _)| !n.starts_with(patina_sema::TIMER_VAR))
             .map(|(n, _)| *n)
             .collect();
         if !dropped.is_empty() {
@@ -602,7 +605,9 @@ pub fn check(
                 (*part == base || part.starts_with(&format!("{base}--")))
                     && !part.ends_with("--settings")
             })
-            .flat_map(|(_, shape)| shape.fields.iter().map(|f| format!("`{}`", f.name)))
+            .flat_map(|(_, shape)| shape.fields.iter())
+            .filter(|f| !f.name.starts_with(patina_sema::TIMER_VAR))
+            .map(|f| format!("`{}`", f.name))
             .collect();
         let with = match vars.is_empty() {
             true => String::new(),
