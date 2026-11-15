@@ -116,6 +116,8 @@ pub fn check_body(cx: CheckCx<'_>, component: usize, body: BodySyntax<'_>) -> Ch
         closure: None,
         unwrapping: Vec::new(),
         closure_waits: false,
+        loops: 0,
+        server_loops: 0,
     };
     // An `on every` timer's code [T5]: checked as the function it is, then given
     // its end (how long the interval is now).
@@ -384,6 +386,11 @@ struct Cx<'a> {
     unwrapping: Vec<(LocalId, String)>,
     /// The closure being checked tried to wait (reported).
     closure_waits: bool,
+    /// How many loops the code being checked is inside, within its own body (a
+    /// `defer` starts again from none): where `break` and `continue` may stand [M8].
+    loops: u32,
+    /// Inside `server { }`: how many loops were around the block.
+    server_loops: u32,
 }
 
 /// A diagnostic, built out of line: the steps of building one are temporaries, and in
@@ -710,17 +717,56 @@ impl Cx<'_> {
         }
     }
 
-    /// `break` and `continue` [M8]: read by the parser, not built yet.
-    fn loop_exit(&mut self, node: &patina_syntax::SyntaxNode, word: &str) -> Option<Stmt> {
-        let at = node.range;
-        self.report(diag(|| {
-            Diagnostic::error(
-                "P0918",
-                at,
-                format!("`{word}` isn't built in this compiler yet"),
-            )
-        }));
-        None
+    /// `break` and `continue` [M8]: out of the loop they are in, or on to its next
+    /// turn. Only inside a loop of their own body; a `defer` has no way out [H5].
+    fn loop_exit(&mut self, node: &SyntaxNode, word: &str) -> Option<Stmt> {
+        let at = TextRange::new(node.range.start, node.range.start + word.len() as u32);
+        if self.loops == 0 {
+            if self.in_server && self.server_loops > 0 {
+                self.report(diag(|| {
+                    Diagnostic::error(
+                        "P0919",
+                        at,
+                        format!("`{word}` can't reach out of `server {{ }}` to the loop around it"),
+                    )
+                    .help("the player's machine skips the block, so the loop would go on there: decide in the loop, outside the block")
+                }));
+            } else if self.in_defer {
+                let what = if word == "break" {
+                    "leave a loop"
+                } else {
+                    "go on to a loop's next turn"
+                };
+                self.no_exit_in_defer(at, word, what);
+            } else {
+                self.report(diag(|| {
+                    Diagnostic::error(
+                        "P0919",
+                        at,
+                        format!("`{word}` belongs inside a loop, and this isn't in one"),
+                    )
+                    .help(if word == "break" {
+                        "to leave the function, use `return`"
+                    } else {
+                        "to leave the function, use `return`; to skip the rest of a block, use `if`"
+                    })
+                }));
+            }
+            return None;
+        }
+        Some(if word == "break" {
+            Stmt::Break { range: at }
+        } else {
+            Stmt::Continue { range: at }
+        })
+    }
+
+    /// A loop's body, checked as one level of loop deeper.
+    fn loop_body(&mut self, body: Option<ast::Block<'_>>) -> Vec<Stmt> {
+        self.loops += 1;
+        let out = body.map(|b| self.block(b)).unwrap_or_default();
+        self.loops -= 1;
+        out
     }
 
     fn let_stmt(&mut self, l: ast::LetStmt<'_>, range: TextRange) -> Option<Stmt> {
@@ -1061,7 +1107,7 @@ impl Cx<'_> {
             None => error_expr(range),
         };
         self.expect(&cond, Ty::Bool, "the condition");
-        let body = w.body().map(|b| self.block(b)).unwrap_or_default();
+        let body = self.loop_body(w.body());
         if !cond.ty.is_error() && self.never_ends(&cond, &body) {
             // Designed (examples/scripts/04-tower-defense/mistakes/t4).
             let at = TextRange::new(range.start, range.start + "while".len() as u32);
@@ -1084,7 +1130,12 @@ impl Cx<'_> {
                 d
             }));
         }
-        Some(Stmt::While { cond, body, range })
+        Some(Stmt::While {
+            cond,
+            body,
+            step: Vec::new(),
+            range,
+        })
     }
 
     /// Whether a `while` can never end inside the run that reaches it: nothing in
@@ -1144,7 +1195,11 @@ impl Cx<'_> {
         let mut ends = false;
         crate::thir::walk(body, &mut |n| {
             match n {
-                Node::Stmt(Stmt::Return { .. } | Stmt::Fail { .. }) => ends = true,
+                // A `break` ends this loop, or one inside it: either way the
+                // checker cannot be sure, and says nothing.
+                Node::Stmt(Stmt::Return { .. } | Stmt::Fail { .. } | Stmt::Break { .. }) => {
+                    ends = true
+                }
                 Node::Stmt(Stmt::Assign { place, .. }) => match place {
                     Place::Local(id) if locals.contains(id) => ends = true,
                     Place::Var(i) if vars.contains(i) => ends = true,
@@ -1238,7 +1293,7 @@ impl Cx<'_> {
                     self.withs.push((local, carried, name.range.end));
                 }
                 self.list_loops.push(name.range);
-                let body = f.body().map(|b| self.block(b)).unwrap_or_default();
+                let body = self.loop_body(f.body());
                 self.list_loops.pop();
                 self.scopes.pop();
                 return Some(Stmt::ForIn {
@@ -1259,7 +1314,7 @@ impl Cx<'_> {
         self.scopes.push(Vec::new());
         self.local_name(name);
         let local = self.declare(&name.text, ty, false, name.range, None);
-        let body = f.body().map(|b| self.block(b)).unwrap_or_default();
+        let body = self.loop_body(f.body());
         self.scopes.pop();
         Some(Stmt::For {
             local,
@@ -1344,29 +1399,33 @@ impl Cx<'_> {
         // The statements a nested range needs come out of the block that holds it;
         // none is left over from this loop's own ends.
         let before = std::mem::take(&mut self.pending);
-        body.extend(f.body().map(|b| self.block(b)).unwrap_or_default());
+        body.extend(self.loop_body(f.body()));
         self.pending = before;
         self.scopes.pop();
-        body.push(Stmt::Assign {
-            place: Place::Local(more),
-            op: None,
-            value: cmp(BinOp::Lt, count, end),
-            range: at,
-        });
-        body.push(Stmt::If {
-            cond: flag(),
-            then: vec![Stmt::Assign {
-                place: Place::Local(count),
-                op: Some(BinOp::Add),
-                value: int(ExprKind::Int(1)),
+        // The count goes up after each turn, a `continue`'s too [M8].
+        let step = vec![
+            Stmt::Assign {
+                place: Place::Local(more),
+                op: None,
+                value: cmp(BinOp::Lt, count, end),
                 range: at,
-            }],
-            otherwise: Vec::new(),
-            range: at,
-        });
+            },
+            Stmt::If {
+                cond: flag(),
+                then: vec![Stmt::Assign {
+                    place: Place::Local(count),
+                    op: Some(BinOp::Add),
+                    value: int(ExprKind::Int(1)),
+                    range: at,
+                }],
+                otherwise: Vec::new(),
+                range: at,
+            },
+        ];
         Some(Stmt::While {
             cond: flag(),
             body,
+            step,
             range,
         })
     }
@@ -1386,14 +1445,23 @@ impl Cx<'_> {
             }));
         }
         let before = std::mem::replace(&mut self.in_server, true);
+        // The player's machine skips the block, so a loop outside it can't be left
+        // or turned from inside it: the two machines would disagree [P3].
+        let loops = std::mem::replace(&mut self.loops, 0);
+        let outer = std::mem::replace(&mut self.server_loops, loops);
         let body = sv.body().map(|b| self.block(b)).unwrap_or_default();
+        self.server_loops = outer;
+        self.loops = loops;
         self.in_server = before;
         Some(Stmt::Server { body, range })
     }
 
     fn defer_stmt(&mut self, d: ast::DeferStmt<'_>, range: TextRange) -> Option<Stmt> {
         let before = std::mem::replace(&mut self.in_defer, true);
+        // A loop around the `defer` is not the defer's to leave [H5].
+        let loops = std::mem::replace(&mut self.loops, 0);
         let body = d.body().map(|b| self.block(b)).unwrap_or_default();
+        self.loops = loops;
         self.in_defer = before;
         Some(Stmt::Defer { body, range })
     }

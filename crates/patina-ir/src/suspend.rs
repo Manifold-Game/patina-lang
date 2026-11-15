@@ -377,7 +377,11 @@ pub fn misplaced_site(stmts: &[Stmt]) -> Option<TextRange> {
             } => first_site(cond)
                 .or_else(|| misplaced_site(then))
                 .or_else(|| misplaced_site(otherwise)),
-            Stmt::While { cond, body, .. } => first_site(cond).or_else(|| misplaced_site(body)),
+            Stmt::While {
+                cond, body, step, ..
+            } => first_site(cond)
+                .or_else(|| misplaced_site(body))
+                .or_else(|| misplaced_site(step)),
             Stmt::For { items, body, .. } => items
                 .iter()
                 .find_map(first_site)
@@ -393,7 +397,9 @@ pub fn misplaced_site(stmts: &[Stmt]) -> Option<TextRange> {
             } => first_site(value)
                 .or_else(|| misplaced_site(then))
                 .or_else(|| misplaced_site(otherwise)),
-            Stmt::Emit { .. } | Stmt::Fail { .. } => None,
+            Stmt::Emit { .. } | Stmt::Fail { .. } | Stmt::Break { .. } | Stmt::Continue { .. } => {
+                None
+            }
         };
         if found.is_some() {
             return found;
@@ -558,11 +564,16 @@ impl Walk<'_> {
                     self.expr(v);
                 }
             }
-            Stmt::Emit { .. } | Stmt::Fail { .. } => {}
-            Stmt::While { cond, body, .. } => {
+            Stmt::Emit { .. } | Stmt::Fail { .. } | Stmt::Break { .. } | Stmt::Continue { .. } => {}
+            Stmt::While {
+                cond, body, step, ..
+            } => {
                 self.loop_start();
                 self.expr(cond);
                 self.block(body);
+                for st in step {
+                    self.stmt(st);
+                }
                 self.loop_end();
             }
             Stmt::For {

@@ -324,6 +324,8 @@ pub fn lower_body(
         plain: 0,
         names,
         server_blocks: Vec::new(),
+        loops: Vec::new(),
+        next_label: 0,
     };
     lw.emit(Inst::Set(
         frame,
@@ -389,7 +391,10 @@ pub fn lower_body(
     } else if lw.res.is_some() {
         lw.emit(Inst::Return(vec![Operand::I32(0)]));
     }
-    let code = lw.out.pop().expect("the body");
+    let mut code = lw.out.pop().expect("the body");
+    if lw.next_label > 0 {
+        resolve_labels(&mut code, &mut Vec::new());
+    }
     lw.f.body = code;
     Lowered {
         label: (body.qualified.clone(), pos(body.header)),
@@ -440,6 +445,104 @@ struct Lw<'a> {
     /// each, how many blocks were open when it began. A `return` ends each after
     /// the defers of the blocks inside it and before those of the blocks around.
     server_blocks: Vec<usize>,
+    /// The loops the code being lowered is in, innermost last [M8].
+    loops: Vec<LoopLabels>,
+    /// The next label a `break` or `continue` can go to.
+    next_label: u32,
+}
+
+/// Where a `break` and a `continue` of a loop go, and how many blocks were open
+/// when its body began (theirs are the `defer`s a way out of the body runs) [M8].
+///
+/// A way out is a branch to a label, `Inst::Br(LABEL + id)`, and its label stands
+/// first in the block it leaves (`label_mark`): the block around the loop for a
+/// `break`, the block around its body for a `continue`. Once the body is built,
+/// `resolve_labels` makes each branch the depth it is and takes the marks out, so
+/// nothing past [`lower_body`] sees either. A loop with no `break` has no mark,
+/// and one with no `continue` no block around its body: such a loop is what it
+/// was before there were ways out.
+#[derive(Clone, Copy)]
+struct LoopLabels {
+    brk: Option<u32>,
+    cont: Option<u32>,
+    defers: usize,
+}
+
+/// Where branches to labels start: far past any depth code can nest to.
+const LABEL: u32 = 1 << 30;
+
+/// The mark that names the block it stands first in as label `id`.
+fn label_mark(id: u32) -> Inst {
+    Inst::Pos(SrcPos {
+        file: u32::MAX,
+        line: id,
+        col: 0,
+    })
+}
+
+/// The label a list's first instruction names, taken out of the list.
+fn take_label(list: &mut Vec<Inst>) -> Option<u32> {
+    match list.first() {
+        Some(Inst::Pos(p)) if p.file == u32::MAX => {
+            let id = p.line;
+            list.remove(0);
+            Some(id)
+        }
+        _ => None,
+    }
+}
+
+/// Each branch to a label made the depth from it to its block, and every mark taken
+/// out: `around` holds the label of each block, loop and `if` the list is inside,
+/// innermost last (none for one that has none).
+fn resolve_labels(list: &mut [Inst], around: &mut Vec<Option<u32>>) {
+    for inst in list {
+        match inst {
+            Inst::Block(b) | Inst::Loop(b) => {
+                let id = take_label(b);
+                around.push(id);
+                resolve_labels(b, around);
+                around.pop();
+            }
+            Inst::If {
+                then, otherwise, ..
+            } => {
+                around.push(None);
+                resolve_labels(then, around);
+                resolve_labels(otherwise, around);
+                around.pop();
+            }
+            Inst::Br(d) | Inst::BrIf(_, d) if *d >= LABEL => {
+                let id = *d - LABEL;
+                let at = around
+                    .iter()
+                    .rposition(|l| *l == Some(id))
+                    .expect("a way out is inside the loop it leaves");
+                *d = (around.len() - 1 - at) as u32;
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Whether a `break` and a `continue` in `body` are its own loop's: not in a loop
+/// inside it.
+fn exits_of(body: &[Stmt]) -> (bool, bool) {
+    use patina_sema::thir::Node;
+    let (mut brk, mut cont) = (false, false);
+    patina_sema::thir::walk(body, &mut |n| match n {
+        Node::Stmt(Stmt::Break { .. }) => {
+            brk = true;
+            false
+        }
+        Node::Stmt(Stmt::Continue { .. }) => {
+            cont = true;
+            false
+        }
+        Node::Stmt(Stmt::While { .. } | Stmt::For { .. } | Stmt::ForIn { .. }) => false,
+        _ => true,
+    });
+    (brk, cont)
 }
 
 /// How a resumable function resumes (module docs of [`crate::suspend`]).
@@ -520,6 +623,68 @@ impl Lw<'_> {
     /// leaves.
     fn emit_loop(&mut self, body: Vec<Inst>) {
         self.emit(Inst::Block(vec![Inst::Loop(body)]));
+    }
+
+    /// The labels a loop over `body` needs: one for a `break` and one for a
+    /// `continue`, when the body has one [M8].
+    fn loop_labels(&mut self, body: &[Stmt]) -> LoopLabels {
+        let (brk, cont) = exits_of(body);
+        let mut label = |wanted: bool| {
+            wanted.then(|| {
+                self.next_label += 1;
+                self.next_label - 1
+            })
+        };
+        let brk = label(brk);
+        let cont = label(cont);
+        LoopLabels {
+            brk,
+            cont,
+            defers: self.defer_blocks.len(),
+        }
+    }
+
+    /// A loop's body, where a `continue` leaves the block around it.
+    fn loop_body(&mut self, body: &[Stmt], labels: LoopLabels) {
+        self.loops.push(labels);
+        match labels.cont {
+            Some(id) => {
+                self.out.push(vec![label_mark(id)]);
+                self.block_here(body);
+                let b = self.out.pop().expect("the body");
+                self.emit(Inst::Block(b));
+            }
+            None => self.block_here(body),
+        }
+        self.loops.pop();
+    }
+
+    /// The end of a loop's code: round again, and the loop is closed in the block a
+    /// `break` leaves.
+    fn loop_close(&mut self, labels: LoopLabels) {
+        self.emit(Inst::Br(0));
+        let l = self.out.pop().expect("the loop");
+        match labels.brk {
+            Some(id) => self.emit(Inst::Block(vec![label_mark(id), Inst::Loop(l)])),
+            None => self.emit_loop(l),
+        }
+    }
+
+    /// `break` and `continue`: the `defer`s of the blocks the body opened run, and
+    /// the code goes to the loop's label [M8, H5].
+    fn stmt_loop_exit(&mut self, s: &Stmt) {
+        let l = *self
+            .loops
+            .last()
+            .expect("the checker keeps `break` and `continue` in loops");
+        let to = self.defer_blocks.len();
+        self.run_defers(l.defers, to);
+        let id = match s {
+            Stmt::Break { .. } => l.brk,
+            _ => l.cont,
+        }
+        .expect("a loop has the label its body asks for");
+        self.emit(Inst::Br(LABEL + id));
     }
 
     fn pos(&self, r: TextRange) -> SrcPos {
@@ -626,6 +791,7 @@ impl Lw<'_> {
             Stmt::IfLet { .. } => self.stmt_if_let(s),
             Stmt::Fail { .. } => self.stmt_fail(s),
             Stmt::Server { .. } => self.stmt_server(s),
+            Stmt::Break { .. } | Stmt::Continue { .. } => self.stmt_loop_exit(s),
         }
     }
 
@@ -656,6 +822,7 @@ impl Lw<'_> {
         self.emit(Inst::Set(at, Expr::Op(v[0].clone())));
         self.emit(Inst::Set(n, Expr::Op(v[1].clone())));
         self.emit(Inst::Set(i, Expr::Op(Operand::I32(0))));
+        let labels = self.loop_labels(body);
         // block { loop { if i >= n { leave } item; body; next; again } }
         self.out.push(Vec::new());
         let done = self.set(
@@ -678,7 +845,7 @@ impl Lw<'_> {
             })
             .collect();
         self.bind(*local, vals);
-        self.block_here(body);
+        self.loop_body(body, labels);
         self.emit(Inst::Set(
             at,
             Expr::Bin(
@@ -692,7 +859,7 @@ impl Lw<'_> {
             i,
             Expr::Bin(BinOp::Add, ValTy::I32, Operand::Local(i), Operand::I32(1)),
         ));
-        self.loop_end();
+        self.loop_close(labels);
     }
 
     fn stmt_let(&mut self, s: &Stmt) {
@@ -796,14 +963,21 @@ impl Lw<'_> {
     }
 
     fn stmt_while(&mut self, s: &Stmt) {
-        let Stmt::While { cond, body, .. } = s else {
+        let Stmt::While {
+            cond, body, step, ..
+        } = s
+        else {
             unreachable!("`stmt_while` lowers its own kind")
         };
-        // block { loop { if !cond { leave } body; again } }
+        let labels = self.loop_labels(body);
+        // block { loop { if !cond { leave } body; step; again } }
         self.out.push(Vec::new());
         self.while_test(cond, 1);
-        self.block_here(body);
-        self.loop_end();
+        self.loop_body(body, labels);
+        for st in step {
+            self.stmt(st);
+        }
+        self.loop_close(labels);
     }
 
     /// A `while`'s test: leave the loop (the block `depth` out) when it is false.
@@ -823,9 +997,10 @@ impl Lw<'_> {
             unreachable!("`stmt_for` lowers its own kind")
         };
         let i = self.for_slots[&range.start];
+        let labels = self.loop_labels(body);
         self.for_head(range.start, *local, items, i);
-        self.block_here(body);
-        self.for_next(i);
+        self.loop_body(body, labels);
+        self.for_next(i, labels);
     }
 
     /// A `for` up to its body: its place and its items, then in the loop the test
@@ -848,12 +1023,12 @@ impl Lw<'_> {
     }
 
     /// After a `for`'s body: the next item, round again.
-    fn for_next(&mut self, i: Local) {
+    fn for_next(&mut self, i: Local, labels: LoopLabels) {
         self.emit(Inst::Set(
             i,
             Expr::Bin(BinOp::Add, ValTy::I64, Operand::Local(i), Operand::I64(1)),
         ));
-        self.loop_end();
+        self.loop_close(labels);
     }
 
     fn stmt_defer(&mut self, s: &Stmt) {
@@ -4027,9 +4202,12 @@ impl Lw<'_> {
             Stmt::While { .. } => self.sites_while(s),
             Stmt::For { .. } => self.sites_for(s),
             // A loop over a list holds no site: the checker refuses a wait in it.
-            Stmt::ForIn { .. } | Stmt::Defer { .. } | Stmt::Emit { .. } | Stmt::Fail { .. } => {
-                self.stmt_plain(s)
-            }
+            Stmt::ForIn { .. }
+            | Stmt::Defer { .. }
+            | Stmt::Emit { .. }
+            | Stmt::Fail { .. }
+            | Stmt::Break { .. }
+            | Stmt::Continue { .. } => self.stmt_plain(s),
         }
     }
 
@@ -4135,13 +4313,20 @@ impl Lw<'_> {
     }
 
     fn sites_while(&mut self, s: &Stmt) {
-        let Stmt::While { cond, body, .. } = s else {
+        let Stmt::While {
+            cond, body, step, ..
+        } = s
+        else {
             unreachable!("`sites_while` lowers its own kind")
         };
+        let labels = self.loop_labels(body);
         self.out.push(Vec::new());
         self.while_test_running(cond);
-        self.block_here(body);
-        self.loop_end();
+        self.loop_body(body, labels);
+        for st in step {
+            self.stmt(st);
+        }
+        self.loop_close(labels);
     }
 
     /// A `while`'s test in a function that waits: made when running, skipped by a
@@ -4168,9 +4353,10 @@ impl Lw<'_> {
             unreachable!("`sites_for` lowers its own kind")
         };
         let i = self.for_slots[&range.start];
+        let labels = self.loop_labels(body);
         self.for_head_running(range.start, *local, items, i);
-        self.block_here(body);
-        self.for_next(i);
+        self.loop_body(body, labels);
+        self.for_next(i, labels);
     }
 
     /// [`Lw::for_head`] in a function that waits: each part is made when running,

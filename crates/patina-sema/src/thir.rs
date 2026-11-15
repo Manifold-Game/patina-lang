@@ -760,6 +760,18 @@ pub enum Stmt {
     While {
         cond: Expr,
         body: Vec<Stmt>,
+        /// What runs after the body and at a `continue`, before the condition is
+        /// read again: a range's count going up (`for i in a..b`, T4). Empty for a
+        /// `while` written as one.
+        step: Vec<Stmt>,
+        range: TextRange,
+    },
+    /// `break`: out of the loop it is in [M8].
+    Break {
+        range: TextRange,
+    },
+    /// `continue`: on to the loop's next turn [M8].
+    Continue {
         range: TextRange,
     },
     /// `for n in [3, 2, 1]`: over a list written out.
@@ -814,6 +826,8 @@ impl Stmt {
             | Stmt::Defer { range, .. }
             | Stmt::IfLet { range, .. }
             | Stmt::Server { range, .. }
+            | Stmt::Break { range }
+            | Stmt::Continue { range }
             | Stmt::Return { range, .. } => *range,
             Stmt::Expr(e) => e.range,
         }
@@ -1029,9 +1043,12 @@ pub fn stmt_children<'s>(
                 ex(v);
             }
         }
-        Stmt::While { cond, body, .. } => {
+        Stmt::While {
+            cond, body, step, ..
+        } => {
             ex(cond);
             st(body);
+            st(step);
         }
         Stmt::For { items, body, .. } => {
             items.iter().for_each(&mut *ex);
@@ -1043,7 +1060,7 @@ pub fn stmt_children<'s>(
         }
         Stmt::Defer { body, .. } | Stmt::Server { body, .. } => st(body),
         Stmt::Emit { args, .. } => args.iter().for_each(ex),
-        Stmt::Fail { .. } => {}
+        Stmt::Fail { .. } | Stmt::Break { .. } | Stmt::Continue { .. } => {}
     }
 }
 
@@ -1238,10 +1255,18 @@ fn map_stmts(v: &mut [Stmt], f: &dyn Fn(TextRange) -> TextRange) {
                     map_expr(a, f);
                 }
             }
-            Stmt::Fail { range, .. } => *range = f(*range),
-            Stmt::While { cond, body, range } => {
+            Stmt::Fail { range, .. } | Stmt::Break { range } | Stmt::Continue { range } => {
+                *range = f(*range)
+            }
+            Stmt::While {
+                cond,
+                body,
+                step,
+                range,
+            } => {
                 map_expr(cond, f);
                 map_stmts(body, f);
+                map_stmts(step, f);
                 *range = f(*range);
             }
             Stmt::For {

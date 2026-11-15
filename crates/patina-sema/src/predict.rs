@@ -310,10 +310,13 @@ impl Pass<'_> {
                     self.walk_expr(w, v);
                 }
             }
-            Stmt::Fail { .. } => {}
-            Stmt::While { cond, body, .. } => {
+            Stmt::Fail { .. } | Stmt::Break { .. } | Stmt::Continue { .. } => {}
+            Stmt::While {
+                cond, body, step, ..
+            } => {
                 self.walk_expr(w, cond);
                 self.walk_stmts(w, body, false);
+                self.walk_stmts(w, step, false);
             }
             Stmt::For {
                 local, items, body, ..
