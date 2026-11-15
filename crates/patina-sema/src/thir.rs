@@ -761,7 +761,10 @@ pub enum Place {
     Var(usize),
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+// `Clone` by hand, below: a statement nests once a level of the code, and a body is
+// copied whole (`TypedBody::shifted`), so a level of the copy must stay small (call
+// K), as an expression's does.
+#[derive(Debug, PartialEq, Eq, Hash)]
 pub enum Stmt {
     Let {
         local: LocalId,
@@ -875,6 +878,208 @@ pub enum Stmt {
         body: Vec<Stmt>,
         range: TextRange,
     },
+}
+
+impl Clone for Stmt {
+    /// A small step a level: each statement that nests is copied by a function of
+    /// its own, out of line, so a level's frame holds only what that kind needs.
+    fn clone(&self) -> Self {
+        match self {
+            Stmt::If { .. } => clone_if(self),
+            Stmt::IfLet { .. } => clone_if_let(self),
+            Stmt::While { .. } => clone_while(self),
+            Stmt::For { .. } | Stmt::ForIn { .. } | Stmt::ForMap { .. } => clone_for(self),
+            Stmt::Defer { .. } | Stmt::Server { .. } => clone_block(self),
+            _ => clone_flat(self),
+        }
+    }
+}
+
+/// [`Stmt::clone`] for `if`.
+#[inline(never)]
+fn clone_if(s: &Stmt) -> Stmt {
+    let Stmt::If {
+        cond,
+        then,
+        otherwise,
+        range,
+    } = s
+    else {
+        unreachable!("`clone_if` copies an `if`")
+    };
+    Stmt::If {
+        cond: cond.clone(),
+        then: then.clone(),
+        otherwise: otherwise.clone(),
+        range: *range,
+    }
+}
+
+/// [`Stmt::clone`] for `if let`.
+#[inline(never)]
+fn clone_if_let(s: &Stmt) -> Stmt {
+    let Stmt::IfLet {
+        local,
+        value,
+        with,
+        then,
+        otherwise,
+        range,
+    } = s
+    else {
+        unreachable!("`clone_if_let` copies an `if let`")
+    };
+    Stmt::IfLet {
+        local: *local,
+        value: value.clone(),
+        with: with.clone(),
+        then: then.clone(),
+        otherwise: otherwise.clone(),
+        range: *range,
+    }
+}
+
+/// [`Stmt::clone`] for `while`.
+#[inline(never)]
+fn clone_while(s: &Stmt) -> Stmt {
+    let Stmt::While {
+        cond,
+        body,
+        step,
+        range,
+    } = s
+    else {
+        unreachable!("`clone_while` copies a `while`")
+    };
+    Stmt::While {
+        cond: cond.clone(),
+        body: body.clone(),
+        step: step.clone(),
+        range: *range,
+    }
+}
+
+/// [`Stmt::clone`] for the three loops over things.
+#[inline(never)]
+fn clone_for(s: &Stmt) -> Stmt {
+    match s {
+        Stmt::For {
+            local,
+            items,
+            body,
+            range,
+        } => Stmt::For {
+            local: *local,
+            items: items.clone(),
+            body: body.clone(),
+            range: *range,
+        },
+        Stmt::ForIn {
+            local,
+            list,
+            body,
+            range,
+        } => Stmt::ForIn {
+            local: *local,
+            list: list.clone(),
+            body: body.clone(),
+            range: *range,
+        },
+        Stmt::ForMap {
+            key,
+            value,
+            var,
+            body,
+            range,
+        } => Stmt::ForMap {
+            key: *key,
+            value: *value,
+            var: *var,
+            body: body.clone(),
+            range: *range,
+        },
+        _ => unreachable!("`clone_for` copies a loop over things"),
+    }
+}
+
+/// [`Stmt::clone`] for `defer` and `server`.
+#[inline(never)]
+fn clone_block(s: &Stmt) -> Stmt {
+    match s {
+        Stmt::Defer { body, range } => Stmt::Defer {
+            body: body.clone(),
+            range: *range,
+        },
+        Stmt::Server { body, range } => Stmt::Server {
+            body: body.clone(),
+            range: *range,
+        },
+        _ => unreachable!("`clone_block` copies a `defer` or a `server`"),
+    }
+}
+
+/// [`Stmt::clone`] for the statements that hold no statements.
+#[inline(never)]
+fn clone_flat(s: &Stmt) -> Stmt {
+    match s {
+        Stmt::Let { local, init, range } => Stmt::Let {
+            local: *local,
+            init: init.clone(),
+            range: *range,
+        },
+        Stmt::Assign {
+            place,
+            op,
+            value,
+            range,
+        } => Stmt::Assign {
+            place: *place,
+            op: *op,
+            value: value.clone(),
+            range: *range,
+        },
+        Stmt::Expr(e) => Stmt::Expr(e.clone()),
+        Stmt::Emit {
+            event,
+            name,
+            public,
+            args,
+            range,
+        } => Stmt::Emit {
+            event: *event,
+            name: name.clone(),
+            public: *public,
+            args: args.clone(),
+            range: *range,
+        },
+        Stmt::Return { value, range } => Stmt::Return {
+            value: value.clone(),
+            range: *range,
+        },
+        Stmt::Fail {
+            case,
+            values,
+            range,
+        } => Stmt::Fail {
+            case: *case,
+            values: values.clone(),
+            range: *range,
+        },
+        Stmt::Break { range } => Stmt::Break { range: *range },
+        Stmt::Continue { range } => Stmt::Continue { range: *range },
+        Stmt::MapSet {
+            var,
+            key,
+            value,
+            range,
+        } => Stmt::MapSet {
+            var: *var,
+            key: key.clone(),
+            value: value.clone(),
+            range: *range,
+        },
+        _ => unreachable!("`clone_flat` copies a statement that holds none"),
+    }
 }
 
 impl Stmt {
