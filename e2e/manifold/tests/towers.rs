@@ -26,6 +26,20 @@
 //!   so does the var. (Before rung 9 a paused call kept the handle too, and used
 //!   it.) It also pins what this engine's save loses: the paused calls of an
 //!   entity spawned from an archetype.
+//! - `a_towers_timer_after_a_restart`: the same loss, as a creator meets it.
+//! - `timers_start_apart_and_keep_time`: twenty towers put on one tick fire on
+//!   ticks of their own, each every 20; a `fire_rate` changed in data takes hold
+//!   after the next shot.
+//! - `an_enemy_dies_and_pays`: a tower a player owns ends a goblin; the goblin is
+//!   removed. The bounty pays nobody today: the engine does not say who owns an
+//!   entity.
+//! - `a_save_in_the_middle_of_a_wave`: saved and started again between two
+//!   spawns, the wave goes on at the same count.
+//! - `a_failed_shot_does_not_stop_a_tower`: a run that fails is undone and said,
+//!   and the tower fires at its next time.
+//! - `a_timer_with_no_interval_says_so_and_tries_again`: a rate of zero.
+//!
+//! (An enemy that arrives costs lives and is removed: `a_wave_runs` counts them.)
 
 mod support;
 
@@ -53,6 +67,11 @@ struct Rig {
 /// Build the towers' mod and serve it, with `extra` archetypes of the test's own
 /// (path in the pack, text).
 fn rig(extra: &[(String, String)]) -> Rig {
+    rig_with(&[], extra)
+}
+
+/// [`rig`], with `parts` on the player's body too.
+fn rig_with(parts: &[&str], extra: &[(String, String)]) -> Rig {
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path().join(MOD);
     copy_sources(MOD, &dir);
@@ -67,7 +86,7 @@ fn rig(extra: &[(String, String)]) -> Rig {
         built.size
     );
     let pack = tmp.path().join(PACK);
-    player_pack(&pack, PACK, &[], true);
+    player_pack(&pack, PACK, parts, true);
     for (rel, text) in extra {
         support::write(&pack, rel, text);
     }
@@ -728,5 +747,490 @@ fn a_towers_timer_after_a_restart() {
     // TODAY: no paused call, and no shot in three seconds.
     assert_eq!(paused_calls(&mut r.server, tower), 0);
     assert_eq!(r.health(target), Some(loaded));
+    r.server.shutdown().unwrap();
+}
+
+/// A tower of the test's own, in the pack: the mod's Tower with `settings`.
+fn tower_data(name: &str, settings: &str) -> (String, String) {
+    (
+        format!("data/archetypes/{name}.ron"),
+        format!(
+            r#"Archetype(id: "{PACK}:{name}", persistence: Saved,
+    components: {{
+        "manifold-sim:position": (),
+        "{MOD}:tower": (),
+        "{MOD}:tower--settings": ({settings}),
+    }})
+"#
+        ),
+    )
+}
+
+/// An enemy of the test's own, in the pack: the mod's goblin with `health` as its
+/// Health parts (nothing, for an enemy with no Health at all).
+fn enemy_data(name: &str, health: Option<i64>) -> (String, String) {
+    let health = health.map_or(String::new(), |h| {
+        format!(
+            r#"
+        "{MOD}:health": (),
+        "{MOD}:health--public": (current: {h}),
+        "{MOD}:health--settings": (max: {h}),"#
+        )
+    });
+    (
+        format!("data/archetypes/{name}.ron"),
+        format!(
+            r#"Archetype(id: "{PACK}:{name}", persistence: Session,
+    spatial_layers: ["{MOD}:creature"],
+    components: {{
+        "manifold-sim:position": (), "manifold-sim:velocity": (), "manifold-sim:yaw": (),
+        "manifold-sim:pitch": (), "manifold-sim:motion-mode": (),
+        "manifold-nav:locomotion": (profile: "{MOD}:walker"),
+        "manifold-nav:path-follower": (speed: 3.0),
+        "{MOD}:enemy": (),
+        "{MOD}:enemy--settings": (),{health}
+    }})
+"#
+        ),
+    )
+}
+
+impl Rig {
+    /// Spawn the pack's `name`, `x` metres to the player's side and `z` ahead.
+    fn put_own(&mut self, name: &str, x: f32, z: f32) -> u64 {
+        support::spawn(
+            &mut self.server,
+            &format!("{PACK}:{name}"),
+            self.at + glam::Vec3::new(x, 0.0, z),
+        )
+    }
+}
+
+const TOWER_SETTINGS: &str = "patina-towers:tower--settings";
+/// `fire_rate` among the tower's settings, in the order the script declares them.
+const FIRE_RATE: u16 = 2;
+
+#[test]
+fn timers_start_apart_and_keep_time() {
+    use manifold_engine::dyn_value::DynScalar;
+    // Twenty towers that reach 1.5 m and take one away a shot, each with a sturdy
+    // enemy of its own beside it and nothing else in reach.
+    let mut r = rig(&[
+        tower_data("sniper", "range: 1.5, damage: 1"),
+        enemy_data("sturdy", Some(1000)),
+    ]);
+    const N: usize = 20;
+    let across = |i: usize| 3.0 * i as f32 - 30.0;
+    let targets: Vec<u64> = (0..N)
+        .map(|i| r.put_own("sturdy", across(i) + 1.0, 6.0))
+        .collect();
+    r.server.step(2).unwrap();
+    // All twenty on one tick.
+    let towers: Vec<u64> = (0..N).map(|i| r.put_own("sniper", across(i), 6.0)).collect();
+    let rate = support::tick_rate(&mut r.server);
+    let interval = rate / 2;
+    let mut shots: Vec<Vec<u32>> = vec![Vec::new(); N];
+    let mut left = vec![1000i64; N];
+    let mut tick = 0;
+    let mut watch = |r: &mut Rig, ticks: u32, shots: &mut Vec<Vec<u32>>| {
+        for _ in 0..ticks {
+            r.server.step(1).unwrap();
+            tick += 1;
+            for i in 0..N {
+                let now = r.health(targets[i]).expect("the target");
+                if now != left[i] {
+                    assert_eq!(left[i] - now, 1, "one shot, one away (tower {i})");
+                    left[i] = now;
+                    shots[i].push(tick);
+                }
+            }
+        }
+    };
+    watch(&mut r, interval * 4 + 6, &mut shots);
+    r.no_problems();
+    let firsts: Vec<u32> = shots
+        .iter()
+        .map(|s| *s.first().expect("it shot"))
+        .collect();
+    let mut places: Vec<u32> = firsts.iter().map(|t| t % interval).collect();
+    places.sort_unstable();
+    places.dedup();
+    eprintln!(
+        "twenty towers put on one tick: their first shots at ticks {firsts:?}, on {} different ticks of the {interval}",
+        places.len()
+    );
+    for (i, s) in shots.iter().enumerate() {
+        assert!(s.len() >= 4, "tower {i} shot {} times", s.len());
+        assert!(s[0] <= interval + 4, "tower {i}'s first shot at tick {}", s[0]);
+        for pair in s.windows(2) {
+            assert_eq!(pair[1] - pair[0], interval, "tower {i}: {s:?}");
+        }
+    }
+    assert!(
+        places.len() >= 6,
+        "towers made together do not fire together: {firsts:?}"
+    );
+
+    // `fire_rate` changed in data: the wait in flight is the one it was, and the
+    // interval is read again after the next shot.
+    let before = shots[0].len();
+    support::set_setting(
+        &mut r.server,
+        towers[0],
+        TOWER_SETTINGS,
+        FIRE_RATE,
+        DynScalar::F64(4.0),
+    );
+    watch(&mut r, interval * 3, &mut shots);
+    r.no_problems();
+    let after: Vec<u32> = shots[0][before - 1..].to_vec();
+    let gaps: Vec<u32> = after.windows(2).map(|p| p[1] - p[0]).collect();
+    eprintln!("tower 0 after `fire_rate` went from 2/s to 4/s: the gaps between its shots {gaps:?}");
+    assert_eq!(gaps[0], interval, "the shot already waited for: {gaps:?}");
+    assert!(gaps.len() >= 4, "{gaps:?}");
+    assert!(
+        gaps[1..].iter().all(|g| *g == interval / 2),
+        "then four a second: {gaps:?}"
+    );
+    // The others keep their time.
+    for (i, s) in shots.iter().enumerate().skip(1) {
+        for pair in s.windows(2) {
+            assert_eq!(pair[1] - pair[0], interval, "tower {i}: {s:?}");
+        }
+    }
+    r.server.shutdown().unwrap();
+}
+
+#[test]
+fn an_enemy_dies_and_pays() {
+    use manifold_engine::entity_identity::{EntityOwner, Owner};
+    const PURSE: &str = "patina-towers:coin_purse--public";
+    // The player carries a purse.
+    let mut r = rig_with(&["patina-towers:coin_purse", PURSE], &[]);
+    let body = r.body;
+    let player: [u8; 16] = r
+        .server
+        .with_world(move |world| {
+            let body = Entity::from_bits(body).unwrap().0;
+            world
+                .resource::<manifold_server_state::connection_set::ConnectionSet>()
+                .iter()
+                .find(|e| e.player_entity == Some(body))
+                .map(|e| e.persistent_uuid.0)
+        })
+        .unwrap()
+        .expect("ada is connected");
+    let goblin = r.put("goblin", 2.0, 4.0);
+    // A tower that is the player's own, as one they built would be.
+    let at = r.at + glam::Vec3::new(0.0, 0.0, 4.0);
+    let tower = r
+        .server
+        .with_world(move |world| {
+            let templates = std::sync::Arc::clone(
+                &world.resource::<std::sync::Arc<manifold_engine::archetype::ArchetypeTemplates>>(),
+            );
+            let id = templates.id("patina-towers:tower").expect("the tower");
+            let params = manifold_engine::archetype::SpawnParams {
+                position: at,
+                owner: Owner::Player(player),
+                ..Default::default()
+            };
+            manifold_engine::archetype::spawn_archetype(world, id, params)
+                .expect("it spawns")
+                .to_bits()
+        })
+        .unwrap();
+    r.server.step(2).unwrap();
+    let owner = r
+        .server
+        .with_world(move |world| {
+            world
+                .hecs_ref()
+                .get::<&EntityOwner>(Entity::from_bits(tower).unwrap().0)
+                .map(|o| o.owner.clone())
+                .ok()
+        })
+        .unwrap();
+    assert_eq!(owner, Some(Owner::Player(player)), "the tower is ada's");
+    assert_eq!(support::first_int(&mut r.server, body, PURSE), 0);
+
+    // Two shots end the goblin: its Health says who did it, once, and the Enemy
+    // beside it pays the bounty to that tower's owner and removes itself.
+    let rate = support::tick_rate(&mut r.server);
+    let mut healths = vec![r.health(goblin)];
+    for _ in 0..rate * 2 {
+        r.server.step(1).unwrap();
+        let now = r.health(goblin);
+        if Some(&now) != healths.last() {
+            healths.push(now);
+        }
+    }
+    r.no_problems();
+    assert_eq!(
+        healths,
+        [Some(10), Some(5), Some(0), None],
+        "hurt to nothing, then gone"
+    );
+    assert!(!support::alive(&mut r.server, goblin));
+    // TODAY (engine `5936417bc`): nobody is paid. The engine's rows name an
+    // entity's owner and leave it out, so `by.owner` is none for everything and
+    // the bounty line does nothing. When the engine says who owns an entity, this
+    // is 5: the goblin's bounty, in ada's purse.
+    assert_eq!(support::first_int(&mut r.server, body, PURSE), 0);
+    r.server.shutdown().unwrap();
+}
+
+/// The cave mouth, the road from it and the lever, set on the world's Waves, with
+/// `wave_count` waves: the carrier and the lever.
+fn the_field(r: &mut Rig, wave_count: i64) -> (u64, u64) {
+    use manifold_engine::dyn_value::DynScalar;
+    let carrier = carrying(&mut r.server, "patina-towers:waves").expect("the world's carrier");
+    let marker = r.put("marker", 2.0, 2.0);
+    let road = r.put("road", 2.0, 2.0);
+    let lever = r.put("lever", -2.0, 0.0);
+    r.server.step(2).unwrap();
+    for (field, thing) in [(0u16, marker), (1, road), (2, lever)] {
+        let id = support::durable(&mut r.server, thing);
+        support::set_setting(
+            &mut r.server,
+            carrier,
+            WAVES_SETTINGS,
+            field,
+            DynScalar::I64(id as i64),
+        );
+    }
+    support::set_setting(
+        &mut r.server,
+        carrier,
+        WAVES_SETTINGS,
+        5,
+        DynScalar::I64(wave_count),
+    );
+    r.server.step(2).unwrap();
+    (carrier, lever)
+}
+
+/// Every live entity carrying part `key`.
+fn all_carrying(server: &mut Server, key: &'static str) -> Vec<u64> {
+    server
+        .with_world(move |world| {
+            let id = patina_manifold::decls::type_id(key);
+            world
+                .hecs_ref()
+                .query::<&manifold_engine::DynComponents>()
+                .iter()
+                .filter(|(_, c)| c.get_bytes(id).is_some())
+                .map(|(e, _)| Entity(e).to_bits())
+                .collect()
+        })
+        .unwrap()
+}
+
+#[test]
+fn a_save_in_the_middle_of_a_wave() {
+    let mut r = rig(&[]);
+    let (carrier, lever) = the_field(&mut r, 2);
+    support::use_entity(&mut r.server, r.body, lever);
+    // Wave 1 is seven goblins. Until the third is out, and a little after: the
+    // wave is between two spawns.
+    let mut ticks = 0;
+    while count(&mut r.server, "patina-towers:enemy") < 3 {
+        r.server.step(1).unwrap();
+        ticks += 1;
+        assert!(ticks < 200, "three goblins in 200 ticks");
+    }
+    r.server.step(5).unwrap();
+    r.no_problems();
+    assert_eq!(waves(&mut r.server, carrier), (true, 1, 20));
+    assert_eq!(
+        paused_calls(&mut r.server, carrier),
+        1,
+        "the wave, between two spawns"
+    );
+
+    // Saved, stopped, started again. The wave is as it was. Its goblins are not:
+    // their prefab says they last a session.
+    let mut r = r.restart();
+    let carrier = carrying(&mut r.server, "patina-towers:waves").expect("the world's carrier");
+    assert_eq!(waves(&mut r.server, carrier), (true, 1, 20));
+    assert_eq!(paused_calls(&mut r.server, carrier), 1);
+    assert_eq!(count(&mut r.server, "patina-towers:enemy"), 0);
+
+    // It goes on at the same count: the four goblins still to come, 0.6 s apart,
+    // then wave 2's nine.
+    let rate = support::tick_rate(&mut r.server);
+    let mut came: Vec<u32> = Vec::new();
+    let mut seen = std::collections::BTreeSet::new();
+    let mut over_at = None;
+    for tick in 1..=(rate * 60) {
+        r.server.step(1).unwrap();
+        for enemy in all_carrying(&mut r.server, "patina-towers:enemy") {
+            if seen.insert(enemy) {
+                came.push(tick);
+            }
+        }
+        if !waves(&mut r.server, carrier).0 {
+            over_at = Some(tick);
+            break;
+        }
+    }
+    r.no_problems();
+    eprintln!(
+        "after the restart goblins came at ticks {came:?}; the waves were over at {over_at:?}"
+    );
+    assert!(over_at.is_some(), "the waves end");
+    assert_eq!(came.len(), 4 + 9, "four more of wave 1, then wave 2");
+    assert!(came[0] <= 24, "the next goblin within its 0.6 s: {came:?}");
+    for pair in came[..4].windows(2) {
+        assert_eq!(pair[1] - pair[0], 24, "{came:?}");
+    }
+    assert_eq!(
+        waves(&mut r.server, carrier),
+        (false, 2, 20 - 4 - 9),
+        "each that arrived cost a life"
+    );
+    r.server.shutdown().unwrap();
+}
+
+#[test]
+fn a_failed_shot_does_not_stop_a_tower() {
+    // An enemy with no Health, nearer the tower than a sturdy one: the tower picks
+    // it, and its `hurt` has nothing to land on.
+    let mut r = rig(&[
+        enemy_data("hollow", None),
+        enemy_data("sturdy", Some(1000)),
+    ]);
+    let hollow = r.put_own("hollow", 1.0, 4.0);
+    let sturdy = r.put_own("sturdy", 3.0, 4.0);
+    r.server.step(2).unwrap();
+    let tower = r.put("tower", 0.0, 4.0);
+    let rate = support::tick_rate(&mut r.server);
+    let interval = rate / 2;
+    // Three of its times: each run fails, is undone, and is said.
+    let mut failed_at: Vec<u32> = Vec::new();
+    let mut said = 0;
+    for tick in 1..=(interval * 3 + 6) {
+        r.server.step(1).unwrap();
+        let now = support::problems(&mut r.server).len();
+        if now > said {
+            failed_at.push(tick);
+            said = now;
+        }
+    }
+    let notices = support::notices(&mut r.server);
+    eprintln!("a tower whose shot fails, at ticks {failed_at:?}, says: {notices:#?}");
+    assert!(failed_at.len() >= 3, "{failed_at:?}");
+    // The next call starts when the failed one is cleaned up, and waits a whole
+    // interval from there: the tick or two that takes is added.
+    for pair in failed_at.windows(2) {
+        assert!(
+            (interval..=interval + 2).contains(&(pair[1] - pair[0])),
+            "{failed_at:?}"
+        );
+    }
+    assert!(
+        notices
+            .iter()
+            .all(|n| n.contains("the entity has no Health")),
+        "{notices:#?}"
+    );
+    assert_eq!(r.health(sturdy), Some(1000), "a failed run did nothing");
+    assert_eq!(paused_calls(&mut r.server, tower), 1, "the timer is there");
+
+    // The hollow one out of reach: the tower fires at its next time, and keeps it.
+    let far = r.at + glam::Vec3::new(0.0, 0.0, 60.0);
+    support::place(&mut r.server, hollow, far);
+    let mut shots: Vec<u32> = Vec::new();
+    let mut left = 1000;
+    let from = failed_at.last().copied().unwrap();
+    for tick in (interval * 3 + 7)..=(interval * 6 + 6) {
+        r.server.step(1).unwrap();
+        let now = r.health(sturdy).expect("the sturdy one");
+        if now != left {
+            left = now;
+            shots.push(tick);
+        }
+    }
+    assert_eq!(
+        support::problems(&mut r.server).len(),
+        said,
+        "{:#?}",
+        support::notices(&mut r.server)
+    );
+    eprintln!("then it shot at ticks {shots:?}");
+    assert!(shots.len() >= 2, "{shots:?}");
+    assert!(
+        (interval..=interval + 2).contains(&(shots[0] - from)),
+        "its next time after the last failed run at {from}: {shots:?}"
+    );
+    for pair in shots.windows(2) {
+        assert_eq!(pair[1] - pair[0], interval, "{shots:?}");
+    }
+    r.server.shutdown().unwrap();
+}
+
+#[test]
+fn a_timer_with_no_interval_says_so_and_tries_again() {
+    use manifold_engine::dyn_value::DynScalar;
+    let mut r = rig(&[enemy_data("sturdy", Some(1000))]);
+    let sturdy = r.put_own("sturdy", 2.0, 4.0);
+    r.server.step(2).unwrap();
+    let tower = r.put("tower", 0.0, 4.0);
+    let rate = support::tick_rate(&mut r.server);
+    r.server.step(rate * 2).unwrap();
+    r.no_problems();
+    let before = r.health(sturdy).expect("the sturdy one");
+    assert!(before < 1000, "the tower shoots: {before}");
+
+    // A rate of zero: `1 / fire_rate` is no time to wait. The run that reads it
+    // fails with words, and the timer looks again a second later, for as long as
+    // it takes.
+    support::set_setting(
+        &mut r.server,
+        tower,
+        TOWER_SETTINGS,
+        FIRE_RATE,
+        DynScalar::F64(0.0),
+    );
+    let mut said_at: Vec<u32> = Vec::new();
+    let mut said = 0;
+    for tick in 1..=(rate * 4) {
+        r.server.step(1).unwrap();
+        let now = support::problems(&mut r.server).len();
+        if now > said {
+            said_at.push(tick);
+            said = now;
+        }
+    }
+    let notices = support::notices(&mut r.server);
+    eprintln!("a tower with a rate of zero says, at ticks {said_at:?}: {notices:#?}");
+    assert!(said >= 3, "it says so, and again: {said_at:?}");
+    assert!(
+        notices
+            .iter()
+            .all(|n| n.contains("`every` needs a time above zero")),
+        "{notices:#?}"
+    );
+    let stopped = r.health(sturdy).expect("the sturdy one");
+    assert!(
+        before - stopped <= 5,
+        "no shot lands while there is no interval (one may have been in flight): {before} then {stopped}"
+    );
+    assert_eq!(paused_calls(&mut r.server, tower), 1, "the timer is there");
+
+    // The rate put right: the timer finds it within a second or so and shoots on.
+    support::set_setting(
+        &mut r.server,
+        tower,
+        TOWER_SETTINGS,
+        FIRE_RATE,
+        DynScalar::F64(2.0),
+    );
+    r.server.step(rate * 3).unwrap();
+    let again = r.health(sturdy).expect("the sturdy one");
+    assert!(
+        stopped - again >= 10,
+        "it shoots again: {stopped} then {again}"
+    );
     r.server.shutdown().unwrap();
 }
