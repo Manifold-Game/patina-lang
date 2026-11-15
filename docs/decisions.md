@@ -684,22 +684,27 @@ not listed here is still open.
 - Each timer's first run lands at a seeded point in its interval, so things built together
   don't fire together. A run that is still waiting when the next is due makes that one skip.
 - All timers share one engine schedule, and a save stores only when each runs next.
-- A timer's interval must be a time above zero; otherwise the run fails with words at the
-  interval and the timer looks again each second. After a failed run a timer runs a
+- A timer's interval is read once each run, before its code. It must be a time above
+  zero: otherwise no code runs, the words are said at the interval, and the timer looks
+  again a second later (a rate of zero means never, not once a second). Code that
+  changes its own interval is felt at the next run. After a failed run a timer runs a
   whole interval later, not at its old place in the interval
-  [decided under the owner's delegation, 2026-11-14].
+  [decided under the owner's delegation, 2026-11-14 and 2026-11-15].
 - A timer is named by its interval as written (and which one, when two are alike): a
   live edit that rewrites the interval makes a new timer, which starts; one that edits
   only the body is the same timer and keeps its time
   [decided under the owner's delegation, 2026-11-14].
-- In this compiler a timer is a paused call for each component that has one, not yet the
-  engine's one schedule. Its clean-up starts its next call, and runs even when the call
-  is cancelled before its first lines: an exception, for timers only, to the rule that a
-  task cancelled before its first lines never runs them
-  [decided under the owner's delegation, 2026-11-14].
-- Timers are to be the engine's own: a timer the engine schedules, saves and runs for an
-  entity's component, in place of a paused call for each instance
-  [decided by the owner, 2026-11-15; not built].
+- Timers are the engine's own: a timer the engine schedules, saves and runs for an
+  entity's component [decided by the owner, 2026-11-15; built the same day]. The mod
+  declares each timer; the engine hands a mod its due timers once a tick in one run and
+  is told each one's next interval; a timer that is not due costs nothing. The seeded
+  first run is the engine's. A timer away with its entity (unloaded, a player who left,
+  a dormant creature) does not run, and one that came due meanwhile keeps its place in
+  its interval when it is back. At a limit of the tick the mod stops and the rest of its
+  due timers run the next tick; that is not a failure. Cost is told for each declared
+  timer. Until this a timer was a paused call for each component; that, and its
+  exception to the rule about a task cancelled before its first lines, is gone
+  [decided under the owner's delegation, 2026-11-15].
 - Per-tick work for hundreds of entities belongs in engine-backed components (PathFollower).
   `on tick` stays available, and the studio shows its cost.
 
