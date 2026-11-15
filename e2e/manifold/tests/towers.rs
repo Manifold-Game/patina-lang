@@ -134,17 +134,9 @@ fn serve(tmp: &std::path::Path) -> (Server, Client, u64, glam::Vec3) {
     let mut ada = server.join("ada").expect("ada joins");
     let mut body = None;
     for _ in 0..400 {
-        body = server
-            .with_world(|world| {
-                let found = world
-                    .hecs_ref()
-                    .query::<&manifold_server_state::ControlledBy>()
-                    .iter()
-                    .map(|(e, _)| Entity(e).to_bits())
-                    .next();
-                found
-            })
-            .unwrap();
+        body = ada
+            .player_id()
+            .and_then(|player| support::body_of(&mut server, player));
         if body.is_some() {
             break;
         }
@@ -857,7 +849,7 @@ fn timers_start_apart_and_keep_time() {
     let rate = support::tick_rate(&mut r.server);
     let interval = rate / 2;
     let mut shots: Vec<Vec<u32>> = vec![Vec::new(); N];
-    let mut left = vec![1000i64; N];
+    let mut left = [1000i64; N];
     let mut tick = 0;
     let mut watch = |r: &mut Rig, ticks: u32, shots: &mut Vec<Vec<u32>>| {
         for _ in 0..ticks {

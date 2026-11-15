@@ -356,7 +356,7 @@ fn ledger(server: &mut Server, labels: bool) -> Vec<Row> {
             rows.iter()
                 .map(|r| Row {
                     name: r.name.to_string(),
-                    calls: u64::from(r.stats.calls),
+                    calls: r.stats.calls,
                     fuel: r.stats.fuel,
                     wall_us: r.stats.wall_us,
                     fuel_max: r.stats.fuel_max,
