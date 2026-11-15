@@ -710,6 +710,24 @@ impl Lw<'_> {
         else {
             unreachable!("`stmt_assign` lowers its own kind")
         };
+        // A range's own count (`i#`, a name no source can write) goes up by one
+        // only when it is below the range's end, so it cannot pass the largest
+        // int: the check every other `+` on an int makes is left out [T4].
+        if let (Place::Local(id), Some(TB::Add), TK::Int(1)) = (place, op, &value.kind)
+            && self.body.local(*id).name.ends_with('#')
+            && let [count] = self.slots[id.0 as usize][..]
+        {
+            self.emit(Inst::Set(
+                count,
+                Expr::Bin(
+                    BinOp::Add,
+                    ValTy::I64,
+                    Operand::Local(count),
+                    Operand::I64(1),
+                ),
+            ));
+            return;
+        }
         let rhs = self.expr(value);
         let new = self.assigned(*place, *op, value, rhs);
         self.write_place(*place, new);

@@ -328,6 +328,43 @@ fn what_each_new_thing_costs_in_bytes() {
         assert!(first > &0 && second > &0, "{name}: {first}, {second}");
         assert!(second <= first, "{name}: {first} then {second}");
     }
+    // The budgets (the orchestrator's, 2026-11-14, set from these measurements;
+    // each already has its tenth of slack in it). A list function's is what it
+    // adds beyond the `if` it stands in.
+    let row = |name: &str| {
+        rows.iter()
+            .find(|(n, ..)| n.starts_with(name))
+            .map(|(_, first, second)| (*first, *second))
+            .unwrap_or_else(|| panic!("no row `{name}`"))
+    };
+    let wrapper = row("(an `if`").0;
+    for (name, budget) in [
+        ("first", 60),
+        ("last", 60),
+        ("max_by", 200),
+        ("min_by", 200),
+        ("any", 120),
+        ("filter", 220),
+    ] {
+        let (first, second) = row(name);
+        gate(&format!("`{name}`, a first use"), first - wrapper, budget);
+        gate(&format!("`{name}`, a second use"), second - wrapper, budget);
+    }
+    let (first, further) = row("on every, in a mod that waits already");
+    gate("a first timer in a mod that already waits", first, 4_100);
+    gate("each further timer", further, 2_100);
+    let (first, second) = row("world.spawn");
+    gate("a first spawn", first, 2_250);
+    gate("a second spawn", second, 60);
+}
+
+/// A budget: `measured` bytes of a shipped mod are at most `budget`.
+fn gate(what: &str, measured: i64, budget: i64) {
+    eprintln!("gate: {what}: {measured} (budget {budget})");
+    assert!(
+        measured <= budget,
+        "{what}: {measured} B is over its budget of {budget}"
+    );
 }
 
 /// The example's three scripts with the base library's stand-ins, as the ladder
