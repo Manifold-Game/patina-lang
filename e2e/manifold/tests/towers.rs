@@ -1054,16 +1054,20 @@ fn a_save_in_the_middle_of_a_wave() {
     let carrier = carrying(&mut r.server, "patina-towers:waves").expect("the world's carrier");
     assert_eq!(waves(&mut r.server, carrier), (true, 1, 20));
     assert_eq!(paused_calls(&mut r.server, carrier), 1);
-    assert_eq!(count(&mut r.server, "patina-towers:enemy"), 0);
 
     // It goes on at the same count: the four goblins still to come, 0.6 s apart,
-    // then wave 2's nine.
+    // then wave 2's nine. (It went on while the player joined, so the first of
+    // them may be out already; the three from before the restart are not among
+    // them.)
+    assert!(count(&mut r.server, "patina-towers:enemy") <= 3);
     let rate = support::tick_rate(&mut r.server);
     let mut came: Vec<u32> = Vec::new();
     let mut seen = std::collections::BTreeSet::new();
     let mut over_at = None;
-    for tick in 1..=(rate * 60) {
-        r.server.step(1).unwrap();
+    for tick in 0..=(rate * 60) {
+        if tick > 0 {
+            r.server.step(1).unwrap();
+        }
         for enemy in all_carrying(&mut r.server, "patina-towers:enemy") {
             if seen.insert(enemy) {
                 came.push(tick);
@@ -1080,16 +1084,44 @@ fn a_save_in_the_middle_of_a_wave() {
     );
     assert!(over_at.is_some(), "the waves end");
     assert_eq!(came.len(), 4 + 9, "four more of wave 1, then wave 2");
-    assert!(came[0] <= 24, "the next goblin within its 0.6 s: {came:?}");
     for pair in came[..4].windows(2) {
-        assert_eq!(pair[1] - pair[0], 24, "{came:?}");
+        assert!(
+            pair[0] == 0 || pair[1] - pair[0] == 24,
+            "0.6 s apart: {came:?}"
+        );
     }
+    assert!(came[3] <= 24 * 4, "{came:?}");
     assert_eq!(
         waves(&mut r.server, carrier),
         (false, 2, 20 - 4 - 9),
         "each that arrived cost a life"
     );
     r.server.shutdown().unwrap();
+}
+
+/// How many runs have failed: each problem once, and each time the feed says it
+/// happened again (a problem that repeats within fifteen seconds is one problem
+/// with a count, which is what a creator sees of it).
+fn failures(server: &mut Server) -> u32 {
+    use manifold_wasm_host_core::diagnostics::{FeedRecord, ScriptFeedLog};
+    server
+        .with_world(|world| {
+            let mut times = std::collections::BTreeMap::new();
+            for (_, record) in world.resource::<ScriptFeedLog>().since(0) {
+                match record {
+                    FeedRecord::Problem(p) => {
+                        times.entry(p.id).or_insert(1);
+                    }
+                    FeedRecord::Repeated { problem, count, .. } => {
+                        let n = times.entry(problem).or_insert(1);
+                        *n = (*n).max(count);
+                    }
+                    _ => {}
+                }
+            }
+            times.values().sum()
+        })
+        .unwrap()
 }
 
 #[test]
@@ -1111,14 +1143,17 @@ fn a_failed_shot_does_not_stop_a_tower() {
     let mut said = 0;
     for tick in 1..=(interval * 3 + 6) {
         r.server.step(1).unwrap();
-        let now = support::problems(&mut r.server).len();
+        let now = failures(&mut r.server);
         if now > said {
             failed_at.push(tick);
             said = now;
         }
     }
     let notices = support::notices(&mut r.server);
-    eprintln!("a tower whose shot fails, at ticks {failed_at:?}, says: {notices:#?}");
+    eprintln!(
+        "a tower whose shot fails, at ticks {failed_at:?}, says once (and counts the times): {notices:#?}"
+    );
+    assert_eq!(notices.len(), 1, "one problem, however often: {notices:#?}");
     assert!(failed_at.len() >= 3, "{failed_at:?}");
     // The next call starts when the failed one is cleaned up, and waits a whole
     // interval from there: the tick or two that takes is added.
@@ -1142,8 +1177,8 @@ fn a_failed_shot_does_not_stop_a_tower() {
     support::place(&mut r.server, hollow, far);
     let mut shots: Vec<u32> = Vec::new();
     let mut left = 1000;
-    let from = failed_at.last().copied().unwrap();
-    for tick in (interval * 3 + 7)..=(interval * 6 + 6) {
+    let moved = interval * 3 + 6;
+    for tick in (moved + 1)..=(moved + interval * 3) {
         r.server.step(1).unwrap();
         let now = r.health(sturdy).expect("the sturdy one");
         if now != left {
@@ -1151,18 +1186,12 @@ fn a_failed_shot_does_not_stop_a_tower() {
             shots.push(tick);
         }
     }
-    assert_eq!(
-        support::problems(&mut r.server).len(),
-        said,
-        "{:#?}",
-        support::notices(&mut r.server)
-    );
     eprintln!("then it shot at ticks {shots:?}");
     assert!(shots.len() >= 2, "{shots:?}");
-    assert!(
-        (interval..=interval + 2).contains(&(shots[0] - from)),
-        "its next time after the last failed run at {from}: {shots:?}"
-    );
+    // Its next time: within an interval (and the tick or two a clean-up takes) of
+    // its last failed run, with at most one more failed run on the way.
+    assert!(shots[0] - moved <= interval + 2, "{shots:?}");
+    assert!(failures(&mut r.server) <= said + 1);
     for pair in shots.windows(2) {
         assert_eq!(pair[1] - pair[0], interval, "{shots:?}");
     }
@@ -1194,23 +1223,31 @@ fn a_timer_with_no_interval_says_so_and_tries_again() {
     );
     let mut said_at: Vec<u32> = Vec::new();
     let mut said = 0;
-    for tick in 1..=(rate * 4) {
+    for tick in 1..=(rate * 5) {
         r.server.step(1).unwrap();
-        let now = support::problems(&mut r.server).len();
+        let now = failures(&mut r.server);
         if now > said {
             said_at.push(tick);
             said = now;
         }
     }
     let notices = support::notices(&mut r.server);
-    eprintln!("a tower with a rate of zero says, at ticks {said_at:?}: {notices:#?}");
-    assert!(said >= 3, "it says so, and again: {said_at:?}");
+    eprintln!(
+        "a tower with a rate of zero fails at ticks {said_at:?}, and says once (and counts the times): {notices:#?}"
+    );
+    assert_eq!(notices.len(), 1, "{notices:#?}");
     assert!(
-        notices
-            .iter()
-            .all(|n| n.contains("`every` needs a time above zero")),
+        notices[0].contains("`every` needs a time above zero"),
         "{notices:#?}"
     );
+    // The run that met it, the call started in its place, then one a second.
+    assert!(said_at.len() >= 5, "{said_at:?}");
+    for pair in said_at[2..].windows(2) {
+        assert!(
+            (rate..=rate + 3).contains(&(pair[1] - pair[0])),
+            "a second apart: {said_at:?}"
+        );
+    }
     let stopped = r.health(sturdy).expect("the sturdy one");
     assert!(
         before - stopped <= 5,
