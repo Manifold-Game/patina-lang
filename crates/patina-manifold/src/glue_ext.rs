@@ -126,6 +126,9 @@ pub const LOG_REFUSALS: &str = "patina.host.log_refusals";
 pub const AMOUNT_MINT: &str = "patina.amount.mint";
 pub const AMOUNT_TAKE: &str = "patina.amount.take";
 pub const AMOUNT_PUT: &str = "patina.amount.put";
+/// A put into a map entry's cell [A5]: as [`AMOUNT_PUT`], in words of its own when
+/// the entity has no cell left.
+pub const AMOUNT_PUT_AT: &str = "patina.amount.put_at";
 pub const AMOUNT_VALUE_OF: &str = "patina.amount.value_of";
 pub const AMOUNT_SPLIT: &str = "patina.amount.split";
 pub const AMOUNT_MERGE: &str = "patina.amount.merge";
@@ -136,6 +139,17 @@ pub const AMOUNT_HELD_VALUE: &str = "patina.amount.held_value";
 /// into its key.
 pub fn asset_key_name(registry: &str) -> String {
     format!("patina.host.asset_key.{registry}")
+}
+
+/// How an amount call says some of its errors, where the default words don't fit.
+#[derive(Default)]
+pub(crate) struct CallWords {
+    /// For `too-many-cells`.
+    pub too_many_cells: Option<&'static str>,
+    /// For `not-permitted`.
+    pub not_permitted: Option<&'static str>,
+    /// The engine's `other("no-room")` (E2) is a status of 0, not a failure.
+    pub no_room: bool,
 }
 
 /// What an amount call gives back when it succeeds.
@@ -642,7 +656,6 @@ impl Glue<'_> {
     /// One amount import, called with `args`; its result's error turned into a
     /// status (`not-enough` 0, `busy` 1) when `status`, anything else failing the
     /// run. Gives `[status], [value]`.
-    #[allow(clippy::too_many_arguments)]
     pub(crate) fn amount_call(
         &self,
         m: &mut Module,
@@ -651,6 +664,21 @@ impl Glue<'_> {
         args: Vec<Operand>,
         gives: Gives,
         status: bool,
+    ) -> Result<Vec<Local>, String> {
+        self.amount_call_with(m, b, func, args, gives, status, &CallWords::default())
+    }
+
+    /// [`Self::amount_call`], said as `words` says.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn amount_call_with(
+        &self,
+        m: &mut Module,
+        b: &mut FnBuilder,
+        func: &str,
+        args: Vec<Operand>,
+        gives: Gives,
+        status: bool,
+        words: &CallWords,
     ) -> Result<Vec<Local>, String> {
         let iface = self.amounts_if();
         let (callee, sig) = self.import(m, &iface, func)?;
@@ -674,8 +702,14 @@ impl Glue<'_> {
         for (name, words) in [
             ("kind-mismatch", "the amounts are of different kinds"),
             ("unknown-kind", "this world has no such amount kind"),
-            ("too-many-cells", "the entity holds too many amounts"),
-            ("not-permitted", "the mod may not change that amount"),
+            (
+                "too-many-cells",
+                words.too_many_cells.unwrap_or("the entity holds too many amounts"),
+            ),
+            (
+                "not-permitted",
+                words.not_permitted.unwrap_or("the mod may not change that amount"),
+            ),
             ("unknown-value", "the amount was already spent"),
             ("other", "the amount call failed"),
         ] {
@@ -686,8 +720,30 @@ impl Glue<'_> {
         let other_text = Self::text(m, "the amount call failed");
         let busy_text = Self::text(m, "another run this tick holds that amount");
         let short_text = Self::text(m, "there is not enough of it");
+        // The engine's no room for it, at the call (E2): a status of 0.
+        let no_room = match words.no_room {
+            true => Some((
+                self.types.case(&err, "other")?,
+                po + self.types.variant_payload(&err).unwrap_or(4),
+                Self::text(m, "no-room"),
+            )),
+            false => None,
+        };
         b.if_(l(failed), |b| {
             let case = b.load(MemTy::U8, l(rp), po);
+            if let Some((other, words_at, (nr, nr_len))) = &no_room {
+                let is = b.bin32(BinOp::Eq, l(case), i32c(*other as i32));
+                b.if_(l(is), |b| {
+                    let p = b.load(MemTy::I32, l(rp), *words_at);
+                    let n = b.load(MemTy::I32, l(rp), *words_at + 4);
+                    let same = b.call_fn(
+                        patina_ir::runtime::STR_EQ,
+                        vec![l(p), l(n), nr.clone(), nr_len.clone()],
+                        &[ValTy::I32],
+                    )[0];
+                    b.if_(l(same), |b| b.assign(st, Expr::Op(i32c(0))));
+                });
+            }
             if status {
                 let is = b.bin32(BinOp::Eq, l(case), i32c(not_enough as i32));
                 b.if_(l(is), |b| b.assign(st, Expr::Op(i32c(0))));
@@ -712,7 +768,12 @@ impl Glue<'_> {
                 });
             }
             for (c, (ptr, len)) in &reasons {
-                let is = b.bin32(BinOp::Eq, l(case), i32c(*c as i32));
+                let mut is = b.bin32(BinOp::Eq, l(case), i32c(*c as i32));
+                // Not the no room said as a status.
+                if no_room.as_ref().is_some_and(|(other, ..)| other == c) {
+                    let free = b.bin32(BinOp::Eq, l(st), i32c(-1));
+                    is = b.bin32(BinOp::And, l(is), l(free));
+                }
                 b.if_(l(is), |b| {
                     b.call_fn(FAIL_HERE, vec![ptr.clone(), len.clone()], &[]);
                 });
@@ -729,7 +790,7 @@ impl Glue<'_> {
             });
         });
         let mut out = Vec::new();
-        if status {
+        if status || words.no_room {
             out.push(st);
         }
         match gives {
@@ -754,6 +815,24 @@ impl Glue<'_> {
             }
         }
         Ok(out)
+    }
+
+    /// [`AMOUNT_PUT_AT`]: put(cell…, held), the cell a map entry's.
+    pub fn amount_put_at(&self, m: &mut Module) -> Result<Function, String> {
+        let mut params = vec![ValTy::I64, ValTy::I32, ValTy::I32, ValTy::I32, ValTy::I32];
+        params.push(ValTy::I32);
+        let mut b = FnBuilder::new(AMOUNT_PUT_AT, params, vec![]);
+        let mut args = vec![l(b.param(5))];
+        args.extend((0..5).map(|i| l(b.param(i))));
+        let words = CallWords {
+            too_many_cells: Some(
+                "the entity holds as many cells as it may: each amount it holds, and each map entry's item or coins, takes one",
+            ),
+            ..CallWords::default()
+        };
+        self.amount_call_with(m, &mut b, "put", args, Gives::Nothing, false, &words)?;
+        b.ret(vec![]);
+        Ok(b.finish())
     }
 
     /// The amount glue every [`patina_ir::Inst::Amount`] lowers to.

@@ -10,7 +10,9 @@
 //! - `inventory.has_room_for(stack)`: `containers.room-for` on the bag, for the
 //!   stack's kind and count. It only looks.
 //! - `inventory.give(stack)`: `amounts.place` into the entity's own container
-//!   (merged into stacks of its kind first, then the first free slot).
+//!   (merged into stacks of its kind first, then the first free slot). No room
+//!   for it is the engine's answer at the call (E2): `BagFull`, the stack still
+//!   the run's.
 //!
 //! A bag is the root container of the player's body. Lifting needs `item.edit` in
 //! the mod's `uses`, and the bag's layout must let the mod in.
@@ -20,7 +22,7 @@ use patina_ir::{BinOp, Expr, Function, Inst, Local, MemTy, Module, Operand, UnOp
 
 use crate::codec::VARINT_WRITE;
 use crate::glue::{Glue, fill};
-use crate::glue_ext::{FAIL_HERE, Gives};
+use crate::glue_ext::{CallWords, FAIL_HERE, Gives};
 
 /// `take(handle, id, slot) -> (there, held, kind, kind_len, count)`.
 pub const ITEM_TAKE: &str = "patina.item.take";
@@ -168,13 +170,20 @@ impl Glue<'_> {
         varint(&mut b, p, l(index));
         let len = b.bin32(BinOp::Sub, l(p), l(buf));
         // All of the slot's stack, into the run; an empty slot is none.
-        let r = self.amount_call(
+        let words = CallWords {
+            not_permitted: Some(
+                "the bag doesn't let this mod take items out of it (its layout's access list)",
+            ),
+            ..CallWords::default()
+        };
+        let r = self.amount_call_with(
             m,
             &mut b,
             "lift",
             vec![l(buf), l(len), i32c(0), i32c(0)],
             Gives::Held,
             true,
+            &words,
         )?;
         let (status, held) = (r[0], r[1]);
         let empty = b.bin32(BinOp::Ne, l(status), i32c(-1));
@@ -261,15 +270,25 @@ impl Glue<'_> {
         varint(&mut b, p, l(handle));
         varint(&mut b, p, l(id));
         let len = b.bin32(BinOp::Sub, l(p), l(buf));
-        self.amount_call(
+        // No room for it is a status of 0 (`BagFull.full`): the engine refuses it
+        // at the call (E2), and the stack is still the run's.
+        let words = CallWords {
+            no_room: true,
+            not_permitted: Some(
+                "the bag doesn't let this mod put items in it (its layout's access list)",
+            ),
+            ..CallWords::default()
+        };
+        let st = self.amount_call_with(
             m,
             &mut b,
             "place",
             vec![l(held), l(buf), l(len)],
             Gives::Nothing,
             false,
+            &words,
         )?;
-        b.ret(vec![i32c(-1)]);
+        b.ret(vec![l(st[0])]);
         Ok(b.finish())
     }
 }

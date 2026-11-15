@@ -65,6 +65,8 @@ pub struct Glue<'a> {
 #[derive(Default)]
 pub struct Used {
     pub amounts: bool,
+    /// A map entry's item or coins is put in its cell [A5]: its own glue.
+    pub cells: bool,
     pub emit: bool,
     pub runs: bool,
     pub submit: bool,
@@ -704,6 +706,10 @@ impl<'a> Glue<'a> {
                 add(m, f);
             }
         }
+        if used.cells {
+            let f = self.amount_put_at(m)?;
+            add(m, f);
+        }
         if used.emit {
             used.fail = true;
             let f = self.emit(m)?;
@@ -1105,7 +1111,10 @@ impl<'a> Glue<'a> {
                             a.extend_from_slice(&args[1..]);
                             let name = match op {
                                 A::TakeAt { .. } => AMOUNT_TAKE,
-                                A::PutAt { .. } => AMOUNT_PUT,
+                                A::PutAt { .. } => {
+                                    used.cells = true;
+                                    AMOUNT_PUT_AT
+                                }
                                 _ => AMOUNT_VALUE_OF,
                             };
                             (name, a)
