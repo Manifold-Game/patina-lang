@@ -390,11 +390,45 @@ With one thing of another mod's in reach the last row is 6,697 fuel and 10.5 µs
 | The call and the sound | 1,082 | 2.2 to 3.8 µs | |
 | A call onto another entity's component, each of N | 843 | 0.53 to 0.60 µs | rung 8's 643 and 0.82 µs |
 | The same call across mods, each of N | 2,234 to 2,268 | 2.5 to 2.6 µs | rung 8's 1,520 and 2.35 µs |
-| A turn of a range loop, with `sum += i` in it | 53 | | budget 20 over its body: **over** |
+| A turn of a range loop, with `sum += i` in it | 39 (it was 53) | | 20 over its body: 19 over it now. See below |
 | A spawn | 1,537 | 3.9 µs | budget 400: **over** |
 
 A whole tower's firing with 100 in reach, taking the nearest: **7,892 fuel** (budget
 4,000: over) and **16.6 µs** (budget 40: held).
+
+Every row of the first table, and the mod's fuel a tick in the table below, is now
+held in the test to what was measured with a tenth of slack (the times at release
+only, with 3 µs more, which is what two runs of the same figure differ by). Run again
+on engine `28ea066c3` the fuel was the same to the unit and the times within 4%.
+
+**A range loop's turn, listed.** With `sum += i` in it a turn was 53 fuel. What it
+executes: the test of whether there is a pass to make (3); the count copied to `i`
+(2); the body, 20 here (a var read, an add with its overflow check, the var written);
+whether there is another pass (4); if so the count up by one (6); round again (1); and
+the loop's own two instructions. One thing in that was plainly redundant and is gone:
+the count's `+ 1` made the overflow check every `+` on an int makes, though it only
+runs when the count is below the range's end. Without it a turn is **39, which is 19
+over its body** (it was 33 over). What is left that a rewrite could take, and I did
+not: the "is there another pass" flag is worked out once and tested twice (it is what
+lets a range end at the largest int without overflow).
+
+**Whose the fuel is.** The engine charges a mod fuel for the mod's own instructions
+only (and, across mods, the callee's), so all of these are code this compiler emitted;
+the engine's side of a crossing shows as time, not fuel.
+
+- *A due timer with an empty body, 4,161:* 1,583 is the timer's own function (the
+  ledger's row for it: the interval read from the settings and checked, the wait
+  written). The other 2,578 is the task system around every resumed call: the due
+  record read, the component's parts decoded from the host's bytes, compared and
+  written back, the pause encoded. That part is rung 4's and is paid by every paused
+  call; it is the compiler's, shaped by what the engine hands over (bytes to decode at
+  every run). Of the 5.4 µs, by reckoning and not by measurement, about a quarter is
+  those instructions and the rest the engine's nested run, its reads and its commit.
+- *A spawn, 1,537 and 4.0 µs:* all the compiler's instructions: the prefab's key looked
+  up (`archetype-id`, a string across), an id reserved, the op written out, then
+  checked and submitted as two calls. Four crossings are most of the time. The
+  compiler's to trim: remember a prefab's id for the run, and submit without the
+  separate check. The engine's: a spawn that takes a key and answers with the id.
 
 ### The shipped schedule
 
@@ -429,7 +463,47 @@ fuel and 7 µs a tick, whatever the mod holds.
 
 A mod may search a region 64 times a tick and be handed 16,384 things a tick.
 
-LIMITS_PLACEHOLDER
+`where_the_shipped_schedule_meets_the_limits` puts more and more towers at 2 a second
+(the bench's tower that takes the nearest), each started at its seeded point, until a
+tick has more firing on it than the engine answers. Measured at release on engine
+`28ea066c3`:
+
+| In reach of each | Towers | Most firing on one tick (an even spread) | That tick |
+|---|---|---|---|
+| 1,000 | 100 | 11 (5) | 11,011 rows |
+| 1,000 | 140 | 14 (7) | 14,014 rows |
+| 1,000 | 160 | 16 (8) | 16,016 rows: the last count that fits |
+| 1,000 | **180** | 17 (9) | **the row limit: the 17th is handed 367 of the 1,000 and no error** |
+| 100 | 500 | 33 (25) | 33 queries |
+| 100 | 800 | 57 (40) | 57 queries |
+| 100 | 900 | 63 (45) | 63 queries: the last count that fits |
+| 100 | **1,000** | 64, and a 65th due (50) | **the query limit: a run fails,** "the world was not searched: the engine refused it (too-large)" |
+
+So the shipped schedule reaches the row limit at **180 towers** with a thousand
+enemies in reach of each, and the query limit at **1,000 towers** with a hundred. An
+even spread would give 320 and 1,280; the seeded spread's fullest tick holds 1.3 to
+2.2 times its share.
+
+**What a creator gets when more towers land on one tick than the engine answers.**
+
+- *Today* (`5936417bc` and `28ea066c3`): the towers past the query limit fail their
+  runs. The failure is shown once, with a count, in the engine's words. Up to nine fail
+  on the tick; the rest of what was due waits a tick and fires. Of the ones that
+  failed, two start again an interval later and **the others never fire again**
+  (defect 3). Past the row limit it is worse in a quieter way: one tower is handed a
+  short list with no error and shoots at the wrong enemy, or thinks the field is nearly
+  empty.
+- *After the engine's struck-out fix:* the towers past the query limit miss that shot,
+  say so, and fire an interval and a tick later. That tick's delay also moves them off
+  the full tick, so the same towers do not fail every time. The short list past the
+  row limit is unchanged until the engine refuses it.
+- *Whether the spread makes it rare.* For the sizes a creator is likely to build, yes:
+  a hundred towers never had more than 11 on a tick, a sixth of the query limit, and
+  twenty put down together first fired on 16 different ticks. It is a spread of first
+  shots, though, not a schedule: which tick is fullest is fixed by which towers there
+  are, so a world that meets a limit meets it on the same tick every half second, with
+  the same towers past it. A slower tower spreads wider (one a second is 40 ticks to
+  spread over), a faster one narrower.
 
 **A tenth of the tick** (2,500 µs), reckoned from the per-tower costs above, which are
 linear in the towers: about 180 of the example's towers with 1,000 enemies in reach of
@@ -476,16 +550,23 @@ gates.
 
 ### What the numbers say
 
-- **`call-each`.** A splash tower pays 843 fuel and 0.6 µs for each thing in its own
-  mod, and 2,250 fuel and 2.6 µs across mods: a thousand things across mods is 2.6 ms,
-  a tenth of a tick, for one firing. One crossing for many things would take most of
-  that; the towers of the example make one call a firing and would not notice.
+The owner's table, each as fuel and as time, with what one bulk read or one batch call
+would save (the savings are reasoned from the measured find, which hands a thousand
+rows across in one crossing for 74 µs; none is measured):
+
+| What | Each, today | A thousand, today | With one crossing for all |
+|---|---|---|---|
+| Picking by another entity's var (`aim: strongest`) | 512 fuel, 0.55 µs | 511,000 fuel, 550 µs | one bulk read of a number each: about 20 fuel and 0.05 to 0.1 µs each, so 50 to 100 µs: **five to ten times less** |
+| Picking by path progress (`aim: first`) | 104 fuel, 0.11 µs | 102,000 fuel, 110 to 116 µs | a bulk read: about 20 fuel each and 30 to 60 µs: **two to three times less** |
+| A call onto each, in the mod | 843 fuel, 0.52 to 0.58 µs | 843,000 fuel, 580 µs | the callee's parts read and written in two crossings instead of two for each: perhaps half the time; the fuel is the callee's code and stays |
+| A call onto each, across mods | 2,250 fuel, 2.5 to 2.6 µs | 2.27 million fuel, 2,650 µs | `call-each`: one crossing, then the callee's own cost for each (0.6 µs): about 700 µs, **near four times less** |
+
+- **`call-each`.** A thousand things across mods is 2.7 ms, a tenth of a tick, for one
+  firing of a splash tower; a hundred is 0.26 ms. The example's towers make one call a
+  firing and would not notice.
 - **What matters more for towers is picking and finding.** `aim: strongest` over 1,000
-  enemies is 554 µs a firing, and `aim: first` 109 µs, each a host call or a part read
-  for every candidate; the call that follows is 2 µs. One read that gives a value for
-  many entities at once (progress, or a var of a component, by a list of handles) would
-  take the pick to about the cost of the find. Reasoned, not measured: the find itself
-  hands 1,000 rows over in 74 µs, so a bulk read of one number each should cost no more.
+  enemies is 550 µs a firing against 2 µs for the call that follows it. A bulk read
+  would take the pick to about the cost of the find.
 - **Finding is linear in what is found, in fuel as well as time**: 18 fuel a row in the
   mod's own code. A find that could ask for the nearest one, or the best by a key,
   would make a tower's firing independent of the crowd.
