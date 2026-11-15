@@ -207,8 +207,10 @@ fn handler(h: &HandlerSig, s: &mut Sides) {
         action,
         source,
         every,
+        request,
     } = h;
     s.what(&(event, event_id, script, qualified, member_index, every));
+    s.what(request);
     s.what(source);
     s.what(&(predicted.is_some(), action, params.len()));
     s.place(&(event_range, predicted));

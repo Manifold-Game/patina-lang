@@ -116,6 +116,9 @@ pub enum Ty {
     Thing(u16),
     /// A list of them (`[Freezable]`): what a query gives [T3].
     List(&'static Ty),
+    /// A map from keys to values (`[int: Listing]`), in the order its entries were
+    /// added [A5]: the key's type, then the value's.
+    Map(&'static (Ty, Ty)),
     Entity,
     Player,
     /// Another type of the host's prelude.
@@ -198,6 +201,24 @@ impl Ty {
             return item;
         }
         Ty::List(intern(&TYPES, item))
+    }
+
+    /// `[K: V]`. Map types are interned, so a type stays `Copy`.
+    pub fn map(key: Ty, value: Ty) -> Ty {
+        static TYPES: std::sync::OnceLock<std::sync::Mutex<Vec<&'static (Ty, Ty)>>> =
+            std::sync::OnceLock::new();
+        if key.is_error() || value.is_error() {
+            return Ty::Error;
+        }
+        Ty::Map(intern(&TYPES, (key, value)))
+    }
+
+    /// A map's key type and value type.
+    pub fn map_types(self) -> Option<(Ty, Ty)> {
+        match self {
+            Ty::Map(kv) => Some(*kv),
+            _ => None,
+        }
     }
 
     /// What a list holds.
@@ -326,6 +347,7 @@ impl Ty {
             Ty::Amount(a) => n.amount_name(a),
             Ty::Trait(t) | Ty::Thing(t) => n.trait_name(t),
             Ty::List(t) => format!("[{}]", t.name(n)),
+            Ty::Map(kv) => format!("[{}: {}]", kv.0.name(n), kv.1.name(n)),
             Ty::Opt(t) => format!("{}?", t.name(n)),
             other => other.to_string(),
         }
@@ -381,6 +403,7 @@ impl fmt::Display for Ty {
             Ty::Payload(p) => return f.write_str(&p.name),
             Ty::Trait(_) | Ty::Thing(_) => "{trait}",
             Ty::List(t) => return write!(f, "[{t}]"),
+            Ty::Map(kv) => return write!(f, "[{}: {}]", kv.0, kv.1),
             Ty::Entity => "Entity",
             Ty::Player => "Player",
             Ty::Host(_) => "{host type}",

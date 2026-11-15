@@ -310,7 +310,29 @@ impl Pass<'_> {
                     self.walk_expr(w, v);
                 }
             }
-            Stmt::Fail { .. } | Stmt::Break { .. } | Stmt::Continue { .. } => {}
+            Stmt::Fail { values, .. } => values.iter().for_each(|x| self.walk_expr(w, x)),
+            Stmt::Break { .. } | Stmt::Continue { .. } => {}
+            // A map's entry put in: a write of its var [A5].
+            Stmt::MapSet {
+                var,
+                key,
+                value,
+                range,
+            } => {
+                self.walk_expr(w, key);
+                self.walk_expr(w, value);
+                let op = match self.var_audience(w, *var) {
+                    Audience::Server => Op::WritePlain(*var),
+                    _ => Op::WriteSynced(*var),
+                };
+                (w.found)(op, *range, w.in_server, w.stmt);
+            }
+            Stmt::ForMap { var, body, range, .. } => {
+                if self.var_audience(w, *var) == Audience::Server {
+                    (w.found)(Op::ReadPlain(*var), *range, w.in_server, w.stmt);
+                }
+                self.walk_stmts(w, body, false);
+            }
             Stmt::While {
                 cond, body, step, ..
             } => {
@@ -411,9 +433,22 @@ impl Pass<'_> {
             }
         }
         match &e.kind {
-            ExprKind::Var(i) => {
+            ExprKind::Var(i) | ExprKind::MapAll { var: i, .. } => {
                 if self.var_audience(w, *i) == Audience::Server {
                     (w.found)(Op::ReadPlain(*i), at, w.in_server, w.stmt);
+                }
+            }
+            // A map's entry is read from its var; taking one out changes it [A5].
+            ExprKind::MapKey { op, var, .. } => {
+                let changes = *op == crate::thir::MapOp::Remove;
+                let op = match (self.var_audience(w, *var), changes) {
+                    (Audience::Server, false) => Some(Op::ReadPlain(*var)),
+                    (Audience::Server, true) => Some(Op::WritePlain(*var)),
+                    (_, true) => Some(Op::WriteSynced(*var)),
+                    (_, false) => None,
+                };
+                if let Some(op) = op {
+                    (w.found)(op, at, w.in_server, w.stmt);
                 }
             }
             ExprKind::Setting(i) => {

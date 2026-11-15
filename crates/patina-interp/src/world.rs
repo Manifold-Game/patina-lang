@@ -446,6 +446,8 @@ impl<'m> World<'m> {
         let inner = ty.inner().unwrap_or(ty);
         let mut vals = match c {
             Const::None => return none_of(ty).iter().map(op).collect(),
+            // An empty map: no entries, anywhere.
+            Const::Empty => vec![Val::I32(0), Val::I32(0)],
             Const::Int(n) => vec![Val::I64(*n)],
             Const::Bool(b) => vec![Val::I32(i32::from(*b))],
             Const::Float(b) => vec![Val::F64(f64::from_bits(*b))],

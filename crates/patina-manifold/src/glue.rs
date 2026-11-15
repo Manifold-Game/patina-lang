@@ -1119,18 +1119,20 @@ impl<'a> Glue<'a> {
                     site,
                     reason,
                     subject,
+                    text,
                 } => {
                     used.fault = true;
-                    let len = reason.len() as i32;
-                    let d = m.data(reason.into_bytes());
+                    // The reason the run worked out, or the words alone.
+                    let [at, len] = match text {
+                        Some(t) => t,
+                        None => {
+                            let len = reason.len() as i32;
+                            [Operand::Data(m.data(reason.into_bytes())), i32c(len)]
+                        }
+                    };
                     out.push(Inst::Call {
                         callee: Callee::Func(FAULT.into()),
-                        args: vec![
-                            Operand::Data(d),
-                            i32c(len),
-                            i32c(site as i32),
-                            subject.unwrap_or(i64c(0)),
-                        ],
+                        args: vec![at, len, i32c(site as i32), subject.unwrap_or(i64c(0))],
                         results: vec![],
                     });
                     out.push(Inst::Trap);

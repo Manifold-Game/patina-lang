@@ -387,6 +387,10 @@ pub fn misplaced_site(stmts: &[Stmt]) -> Option<TextRange> {
                 .find_map(first_site)
                 .or_else(|| misplaced_site(body)),
             Stmt::ForIn { list, body, .. } => first_site(list).or_else(|| misplaced_site(body)),
+            // A map's key is worked out with no wait in it; its new value may be a
+            // call that waits, as an assignment's may.
+            Stmt::MapSet { key, value, .. } => first_site(key).or_else(|| top(value)),
+            Stmt::ForMap { body, .. } => misplaced_site(body),
             Stmt::Defer { .. } => None,
             Stmt::Server { body, .. } => misplaced_site(body),
             Stmt::IfLet {
@@ -620,6 +624,26 @@ impl Walk<'_> {
                 self.loop_start();
                 self.open();
                 self.declare(Live::Local(*local));
+                for st in body {
+                    self.stmt(st);
+                }
+                self.close();
+                self.loop_end();
+            }
+            // The new value first, then the key: the key is read once the value
+            // is in hand, as an assignment's place is.
+            Stmt::MapSet { key, value, .. } => {
+                self.expr(value);
+                self.expr(key);
+            }
+            // A loop over a map holds no wait either.
+            Stmt::ForMap {
+                key, value, body, ..
+            } => {
+                self.loop_start();
+                self.open();
+                self.declare(Live::Local(*key));
+                self.declare(Live::Local(*value));
                 for st in body {
                     self.stmt(st);
                 }

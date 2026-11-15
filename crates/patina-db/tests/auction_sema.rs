@@ -2,6 +2,9 @@
 //!
 //! - `break` and `continue` [M8], and where they may not stand.
 //! - Indexing a list is refused with the words the parser used to say.
+//! - Moments, players compared, an amount against a number, failing with values.
+//! - Requests' signatures [A7]; `look` is the prelude's (Q7); a held value's split
+//!   (Q1); a count with decimals [a2].
 
 mod review_sema_support;
 use review_sema_support::{Out, probe};
@@ -250,5 +253,205 @@ fn indexing_a_list_is_not_built() {
     assert_eq!(
         e.message,
         "indexing a list isn't built in this compiler yet: `first` and `last` are"
+    );
+}
+
+/// What the checker alone says of `src` (the interpreter's front end, with the
+/// Manifold prelude), as (code, line, token, message): for what the backend builds
+/// from stage 5 on (maps, requests), where a whole build would stop there.
+fn checked(src: &str) -> Vec<(&'static str, u32, String, String)> {
+    let index = patina_syntax::LineIndex::new(src);
+    patina_interp::front::diagnostics(src)
+        .into_iter()
+        .filter(|d| d.is_error())
+        .map(|d| {
+            (
+                d.code,
+                index.line_col(d.range.start).line,
+                src[d.range.start as usize..d.range.end as usize].to_string(),
+                d.message.clone(),
+            )
+        })
+        .collect()
+}
+
+/// A request's sender first, then values of each kind a request carries [A7]; a
+/// sender with no type written is a player.
+#[test]
+fn requests() {
+    let e = checked(
+        "enum Side { bid, ask }
+
+component Stall {
+    var last = 0
+    on request offer(player: Player, slot: int, price: float, firm: bool, note: string, side: Side) {
+        last = slot
+        if firm { player.tell(\"ok\") }
+    }
+    on request cancel(who) {
+        last = 0
+        who.tell(\"cancelled\")
+    }
+}
+",
+    );
+    assert!(e.is_empty(), "{e:#?}");
+}
+
+/// What a request can't be: a sender that is not a player, a value of a kind it
+/// does not carry or with no type, no sender at all, and `predicted`.
+#[test]
+fn what_a_request_is_not() {
+    let e = checked(
+        "struct Pt { x: int }
+enum Hit { at(n: int), miss }
+
+component Stall {
+    on request a(slot: int) { }
+    on request b(player: Player, p: Pt) { }
+    on request c(player: Player, h: Hit) { }
+    on request d(player: Player, n) { }
+    on request e() { }
+    predicted on request f(player: Player) { }
+}
+",
+    );
+    let seen: Vec<(&str, u32, &str)> = e
+        .iter()
+        .map(|(c, l, t, _)| (*c, *l, t.as_str()))
+        .collect();
+    assert_eq!(
+        seen,
+        [
+            ("P0513", 5, "int"),
+            ("P0512", 6, "Pt"),
+            ("P0512", 7, "Hit"),
+            ("P0512", 8, "n"),
+            ("P0513", 9, "request e"),
+            ("P0830", 10, "predicted"),
+        ],
+        "{e:#?}"
+    );
+    assert_eq!(
+        e[0].3,
+        "a request's first value is the player who sent it: `on request a(player: Player, …)`"
+    );
+    assert_eq!(
+        e[1].3,
+        "a request's values are numbers, bools, strings and enum cases in this compiler"
+    );
+    assert_eq!(e[3].3, "a request's value says what it is: `n: int`");
+}
+
+/// `look` is the prelude's word: a mod's function takes what it is given (Q7).
+#[test]
+fn look_is_the_preludes() {
+    let e = checked(
+        "component Bag {
+    fn peek(stack: look ItemStack) -> int => stack.count
+}
+",
+    );
+    let seen: Vec<(&str, u32, &str)> = e
+        .iter()
+        .map(|(c, l, t, _)| (*c, *l, t.as_str()))
+        .collect();
+    assert_eq!(seen, [("P0918", 2, "look")], "{e:#?}");
+}
+
+/// A split of a value the run holds can't fail with `AmountError`; a split of a
+/// var still can, and must be handled (Q1).
+#[test]
+fn split_of_a_held_value() {
+    let Some(o) = probe(
+        "pub amount Coins
+
+component Purse {
+    var balance: Coins = Coins.zero
+    pub fn pay(n: int) -> Coins fails AmountError {
+        let taken = try balance.split(n)
+        let part = taken.split(1)
+        part.burn(\"test\")
+        return taken
+    }
+    pub fn rough(n: int) -> Coins {
+        let taken = balance.split(n)
+        return taken
+    }
+}
+",
+    ) else {
+        return;
+    };
+    let e = o.errors();
+    let seen: Vec<(&str, u32)> = e.iter().map(|x| (x.code, x.line)).collect();
+    assert_eq!(seen, [("P0703", 12)], "{e:#?}");
+}
+
+/// A count with decimals given to an amount [a2]: said at the operand that brings
+/// them, with an example when that is a fraction of an int.
+#[test]
+fn a_count_with_decimals() {
+    let Some(o) = probe(
+        "pub amount Coins
+
+component Fees {
+    let fee = 0.05
+    let half = 0.5
+    var balance: Coins = Coins.zero
+    pub fn take(price: int) -> Coins fails AmountError {
+        let paid = try balance.split(price)
+        let cut = paid.split(price * fee)
+        cut.burn(\"fee\")
+        let other = paid.split(price * half)
+        other.burn(\"half\")
+        let third = paid.split(price * 1.5)
+        third.burn(\"third\")
+        let made = Coins.mint(price * fee, reason: \"made\")
+        paid.merge(made)
+        return paid
+    }
+}
+",
+    ) else {
+        return;
+    };
+    let e = o.errors();
+    let seen: Vec<(&str, u32, &str)> = e
+        .iter()
+        .map(|x| (x.code, x.line, x.token.as_str()))
+        .collect();
+    assert_eq!(
+        seen,
+        [
+            ("P0330", 9, "fee"),
+            ("P0330", 11, "half"),
+            ("P0330", 13, "1.5"),
+            ("P0330", 15, "fee"),
+        ],
+        "{e:#?}"
+    );
+    assert_eq!(
+        e[0].message,
+        "`price * fee` can have decimals (5% of 50 is 2.5), but coins split into whole numbers."
+    );
+    assert_eq!(
+        e[0].help,
+        "Say how to round it: `round(…)`, `floor(…)` or `ceil(…)`."
+    );
+    assert_eq!(e[0].fix, "Wrap in round()");
+    assert_eq!(
+        e[1].message,
+        "`price * half` can have decimals, but coins split into whole numbers.",
+        "a half of a round number is whole first, so no example is given"
+    );
+    assert_eq!(
+        e[2].message,
+        "`price * 1.5` can have decimals, but coins split into whole numbers.",
+        "a number written out is no setting: no example"
+    );
+    assert_eq!(
+        e[3].message,
+        "`price * fee` can have decimals (5% of 50 is 2.5), but coins are whole numbers."
     );
 }

@@ -336,6 +336,17 @@ impl Backend {
             })
             .unwrap_or_default();
         decls::distinct_keys(input.components, input.amounts, &motions)?;
+        // A request's handler hears the engine's `Request` event, which this
+        // backend does not declare yet: a mod with one is refused, not built as
+        // some other event's.
+        if let Some(h) = input
+            .components
+            .iter()
+            .flat_map(|c| &c.handlers)
+            .find(|h| h.request.is_some())
+        {
+            return Err(format!("`{}`: requests aren't built by this backend yet", h.qualified));
+        }
         let mut m = Module::new();
         m.files = input.files.clone();
         m.effects = input.effects.clone();
@@ -1482,6 +1493,9 @@ impl Backend {
         )?;
         let names: Vec<&str> = system_fns.iter().map(String::as_str).collect();
         glue.exports(&mut m, declarations.clone(), &names)?;
+        // The map functions the code calls, and no others.
+        let maps = patina_ir::maps::used(&m.functions);
+        m.functions.extend(maps);
 
         let core = patina_wasm::assemble(&m, PRODUCER)?;
         let world = if engine_calls {

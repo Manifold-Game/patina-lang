@@ -54,6 +54,8 @@ pub enum Const {
     Part(String),
     /// `none`: an optional var that starts empty [F1].
     None,
+    /// `[:]`: a map that starts with nothing in it [A5].
+    Empty,
 }
 
 impl Const {
@@ -299,6 +301,9 @@ pub struct HandlerSig {
     /// function of the component that waits and runs again ([`FnSig::timer`]), which
     /// this handler starts once for each entity; nothing else runs it.
     pub every: Option<String>,
+    /// `on request sell(…)`: a request players send, by its name [A7]. Its first
+    /// parameter is who sent it; the others are the values it carries.
+    pub request: Option<String>,
 }
 
 impl HandlerSig {
@@ -2505,6 +2510,8 @@ fn var_type_ok(ty: Ty) -> bool {
         | Ty::Rate
         | Ty::Moment
         | Ty::Task => true,
+        // A map of ints to what a map's value may be [A5].
+        Ty::Map(&(Ty::Int, v)) => map_value_ok(v),
         // A place, or a struct of plain values, that may be missing: saved and
         // synced as an optional record [A4, F1].
         Ty::Opt(t) => match *t {
@@ -2517,6 +2524,28 @@ fn var_type_ok(ty: Ty) -> bool {
             _ => false,
         },
         _ => false,
+    }
+}
+
+/// What a map's value may be in this compiler: what a saved record's field may be,
+/// a player, an item stack or an amount, or a struct of those holding at most one
+/// stack or amount. A unique value in a map is kept in a cell of the map's own for
+/// its key, and a key has one cell [A5, A6].
+fn map_value_ok(ty: Ty) -> bool {
+    let field_ok = |t: Ty| match t {
+        Ty::Player | Ty::Amount(_) => true,
+        Ty::Host(h) if h.repr == crate::ty::Repr::Stack => true,
+        other => record_field_ok(other),
+    };
+    match ty {
+        Ty::Struct(s) => {
+            s.fields.iter().filter(|(_, f)| f.is_unique()).count() <= 1
+                && s.fields.iter().all(|(_, f)| match f {
+                    Ty::Struct(_) => !f.is_unique() && record_field_ok(*f),
+                    other => field_ok(*other),
+                })
+        }
+        other => field_ok(other),
     }
 }
 
@@ -2678,6 +2707,34 @@ pub(crate) fn written(
             }
         }
         ExprKind::Name(t) if t.text == "none" => Written::Value(Const::None, Ty::None, t.range),
+        // `[:]`: an empty map, of the type the declaration writes [A5].
+        ExprKind::Map(entries) if entries.is_empty() => match want {
+            Some(ty @ Ty::Map(_)) => Written::Value(Const::Empty, ty, e.range()),
+            // The type's own error is said already.
+            Some(ty) if ty.is_error() => Written::Reported,
+            _ => {
+                diags.push(
+                    Diagnostic::error(
+                        "P0920",
+                        e.range(),
+                        "`[:]` is an empty map: write the var's type, so it says what it maps",
+                    )
+                    .help("`var listings: [int: Listing] = [:]`"),
+                );
+                Written::Reported
+            }
+        },
+        ExprKind::Map(_) => {
+            diags.push(
+                Diagnostic::error(
+                    "P0920",
+                    e.range(),
+                    "a map starts empty in this compiler: `[:]`",
+                )
+                .help("put the entries in from code: `listings[1] = …`"),
+            );
+            Written::Reported
+        }
         // `Axis.yaw`: a case named in full.
         ExprKind::Field {
             base: Some(base),
@@ -2771,6 +2828,7 @@ pub(crate) fn a_type(prelude: &HostPrelude, ty: Ty) -> String {
 fn default_of(ty: Ty) -> Const {
     match ty {
         Ty::Opt(_) => Const::None,
+        Ty::Map(_) => Const::Empty,
         Ty::Bool => Const::Bool(false),
         Ty::Str | Ty::Text => Const::Str(String::new()),
         t if t.is_floating() => Const::float(0.0),
@@ -3225,14 +3283,26 @@ pub fn written_type(
     diags: &mut Vec<Diagnostic>,
 ) -> Option<Ty> {
     let optional = |ty: Ty| if t.optional() { Ty::opt(ty) } else { ty };
+    // `[int: Listing]` [A5]. Its keys are ints in this compiler.
     if t.is_map() {
-        // `[int: Listing]` [A5]: read by the parser, not built yet.
-        diags.push(Diagnostic::error(
-            "P0918",
-            t.range(),
-            "a map isn't built in this compiler yet",
-        ));
-        return Some(Ty::Error);
+        let key_ref = t.item()?;
+        let key = written_type(prelude, amounts, key_ref, diags)?;
+        let value = written_type(prelude, amounts, t.map_value()?, diags)?;
+        if key.is_error() || value.is_error() {
+            return Some(Ty::Error);
+        }
+        if key != Ty::Int {
+            diags.push(Diagnostic::error(
+                "P0920",
+                key_ref.range(),
+                format!(
+                    "a map's keys can only be ints in this compiler yet, and this is {}",
+                    a_type(prelude, key)
+                ),
+            ));
+            return Some(Ty::Error);
+        }
+        return Some(optional(Ty::map(key, value)));
     }
     if t.is_list() {
         let item = written_type(prelude, amounts, t.item()?, diags)?;
@@ -3414,6 +3484,18 @@ fn fn_sig(
                 )),
             );
         }
+        // A parameter of a mod's function takes what it is given [A6]: `look` is the
+        // host prelude's word in this compiler (Q7).
+        if let Some(l) = p.look() {
+            diags.push(
+                Diagnostic::error(
+                    "P0918",
+                    l.range,
+                    "`look` is written only in the host's prelude in this compiler",
+                )
+                .help("a parameter of a mod's function takes what it is given: hand it on, put it somewhere, or give it back"),
+            );
+        }
         let ty = match param_type(p.ty(), cx, diags) {
             Some(t) => t,
             None => {
@@ -3528,14 +3610,8 @@ fn handler_sig(
 ) -> Option<HandlerSig> {
     let component = &sig.name;
     let prelude = cx.prelude;
-    if h.request().is_some() {
-        // `on request sell(…)` [A7]: read by the parser, not built yet.
-        diags.push(Diagnostic::error(
-            "P0918",
-            h.event_range(),
-            "`on request` isn't built in this compiler yet",
-        ));
-        return None;
+    if let Some(name) = h.request() {
+        return request_sig(sig, members, h, name, member_index, cx, diags);
     }
     let words = h.event();
     let event_name: Vec<&str> = words.iter().map(|t| t.text.as_str()).collect();
@@ -3574,6 +3650,7 @@ fn handler_sig(
             action: None,
             source: None,
             every: Some(text),
+            request: None,
         });
     }
     // A script event: of a component this one needs (`on hinge.opened`), or its own
@@ -3645,6 +3722,7 @@ fn handler_sig(
             action: None,
             source,
             every: None,
+            request: None,
         });
     }
     let Some(event) = prelude.event(&event_name) else {
@@ -3868,7 +3946,113 @@ fn handler_sig(
         action,
         source: None,
         every: None,
+        request: None,
     })
+}
+
+/// `on request sell(player: Player, slot: int, price: int)` [A7]: who sent it
+/// first, then the values it carries, each of a kind a request can carry. What a
+/// request carries is not checked by the engine: the handler's code decodes it, and
+/// drops a request whose values are not these.
+fn request_sig(
+    sig: &ComponentSig,
+    members: &[(String, TextRange)],
+    h: ast::Handler<'_>,
+    name: &SyntaxToken,
+    member_index: usize,
+    cx: &ItemCx<'_>,
+    diags: &mut Vec<Diagnostic>,
+) -> Option<HandlerSig> {
+    let component = &sig.name;
+    let range = h.event_range();
+    let event = format!("request {}", name.text);
+    if let Some(p) = h.predicted() {
+        diags.push(predicted_on_wrong_event(p.range, &event));
+    }
+    if sig.client.is_some() {
+        diags.push(Diagnostic::error(
+            "P0853",
+            range,
+            format!("client code hears only `on frame` in this compiler, not `on {event}`"),
+        ));
+    }
+    let mut params = Vec::new();
+    for (i, p) in h.params().enumerate() {
+        let Some(pn) = p.name() else { continue };
+        lower_name_check(pn, diags);
+        param_clash(sig, members, pn, h.body().map(|b| b.syntax()), diags);
+        let written = p.ty().and_then(|t| cx.type_ref(t, diags));
+        let at = p.ty().map_or(pn.range, |t| t.range());
+        let ty = match (i, written) {
+            (_, Some(t)) if t.is_error() => t,
+            // Who sent it.
+            (0, None | Some(Ty::Player)) => Ty::Player,
+            (0, Some(_)) => {
+                diags.push(request_sender(&name.text, at));
+                Ty::Error
+            }
+            (_, Some(t @ (Ty::Int | Ty::Float | Ty::Bool | Ty::Str | Ty::Enum(_)))) => t,
+            (_, Some(_)) => {
+                diags.push(
+                    Diagnostic::error(
+                        "P0512",
+                        at,
+                        "a request's values are numbers, bools, strings and enum cases in this compiler",
+                    )
+                    .help("`int`, `float`, `bool`, `string`, or an enum whose cases carry nothing"),
+                );
+                Ty::Error
+            }
+            (_, None) => {
+                diags.push(Diagnostic::error(
+                    "P0512",
+                    pn.range,
+                    format!(
+                        "a request's value says what it is: `{}: int`",
+                        pn.text
+                    ),
+                ));
+                Ty::Error
+            }
+        };
+        params.push(HandlerParam {
+            name: pn.text.clone(),
+            name_range: pn.range,
+            ty,
+            filter: None,
+            with: p
+                .ty()
+                .map(|t| t.with().iter().map(|w| w.text.clone()).collect())
+                .unwrap_or_default(),
+            with_at: p.ty().map_or(pn.range.end, |t| t.range().end),
+        });
+    }
+    if params.is_empty() {
+        diags.push(request_sender(&name.text, range));
+    }
+    Some(HandlerSig {
+        event: event.clone(),
+        event_id: BindingId(0),
+        script: None,
+        event_range: range,
+        params,
+        qualified: format!("{component}.{event}"),
+        member_index,
+        predicted: None,
+        action: None,
+        source: None,
+        every: None,
+        request: Some(name.text.clone()),
+    })
+}
+
+/// A request's first parameter is not who sent it.
+fn request_sender(name: &str, at: TextRange) -> Diagnostic {
+    Diagnostic::error(
+        "P0513",
+        at,
+        format!("a request's first value is the player who sent it: `on request {name}(player: Player, …)`"),
+    )
 }
 
 /// `predicted` on an event the player's machine can't predict [P2].

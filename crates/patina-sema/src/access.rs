@@ -118,10 +118,32 @@ fn own(b: &BodyIn<'_>) -> (Access, BTreeSet<(u16, usize)>) {
                     a.reads.insert((c, *i));
                 }
             }
+            // A map's entry put in: its var is read and written [A5].
+            Node::Stmt(Stmt::MapSet { var, value, .. }) => {
+                a.reads.insert((c, *var));
+                a.writes.insert((c, *var));
+                // A unique value goes into the map's cell: not modelled exactly.
+                if value.ty.is_unique() {
+                    a.absorb(&Access::unknown());
+                }
+            }
+            Node::Stmt(Stmt::ForMap { var, .. }) => {
+                a.reads.insert((c, *var));
+            }
             Node::Stmt(_) => {}
             Node::Expr(e) => match &e.kind {
-                ExprKind::Var(i) => {
+                ExprKind::Var(i) | ExprKind::MapAll { var: i, .. } => {
                     a.reads.insert((c, *i));
+                }
+                ExprKind::MapKey { op, var, .. } => {
+                    a.reads.insert((c, *var));
+                    if *op == crate::thir::MapOp::Remove {
+                        a.writes.insert((c, *var));
+                        // Taken out of the map's cell: not modelled exactly.
+                        if e.ty.is_unique() {
+                            a.absorb(&Access::unknown());
+                        }
+                    }
                 }
                 ExprKind::Setting(_) => {
                     a.settings.insert(c);

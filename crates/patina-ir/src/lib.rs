@@ -15,6 +15,7 @@
 pub mod build;
 pub mod frame;
 pub mod lower;
+pub mod maps;
 pub mod print;
 pub mod runtime;
 pub mod suspend;
@@ -213,10 +214,14 @@ pub enum Inst {
     },
     /// A runtime fault: say why (`site` is an entry of the module's site table), then
     /// trap. `subject` is the durable id of the entity the run is about, if any.
+    /// `text`, when there is one, is the reason as the run worked it out (where it is
+    /// and how long), with the values it names in it; `reason` is then its words
+    /// without them.
     Fault {
         site: u32,
         reason: String,
         subject: Option<Operand>,
+        text: Option<[Operand; 2]>,
     },
     /// A conserved amount op (decisions O7). `args` and `results` by op:
     ///
@@ -344,10 +349,12 @@ impl Inst {
                 site,
                 reason,
                 subject,
+                text,
             } => Inst::Fault {
                 site: *site,
                 reason: reason.clone(),
                 subject: subject.clone(),
+                text: text.clone(),
             },
             Inst::Amount { op, args, results } => Inst::Amount {
                 op: op.clone(),

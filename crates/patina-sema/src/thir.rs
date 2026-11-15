@@ -301,8 +301,43 @@ pub enum ExprKind {
         param: Option<LocalId>,
         arg: Option<Box<Expr>>,
     },
+    /// What a map in var `var` of the body's own component is asked [A5]: an entry
+    /// by its key (`listings[id]`, a `V?`; a look when `V` is unique), the entry
+    /// taken out (`remove`), whether it has one (`contains`). `key` is the key.
+    MapKey {
+        op: MapOp,
+        var: usize,
+        key: Box<Expr>,
+    },
+    /// `listings.count`, `.keys`, `.values` [A5].
+    MapAll {
+        op: MapAll,
+        var: usize,
+    },
     /// Already reported.
     Error,
+}
+
+/// What a map is asked by a key [A5].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum MapOp {
+    /// `m[k]`: the value, if there is one.
+    Get,
+    /// `m.remove(k)`: the value taken out, if there was one.
+    Remove,
+    /// `m.contains(k)`.
+    Contains,
+}
+
+/// What a map is asked of all of it [A5].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum MapAll {
+    /// How many entries.
+    Count,
+    /// The keys, in the order their entries were added.
+    Keys,
+    /// The values, in that order.
+    Values,
 }
 
 /// What a list can be asked [T3].
@@ -321,6 +356,8 @@ pub enum ListFn {
     Any,
     /// The items the closure says yes for, in their order.
     Filter,
+    /// How many items the closure says yes for [A5's `count(test)`].
+    CountIf,
     /// The list without one entity: what is near an entity is not the entity itself
     /// (`entity.nearby`) [T1].
     Others,
@@ -336,6 +373,7 @@ impl ListFn {
             ListFn::MinBy => "min_by",
             ListFn::Any => "any",
             ListFn::Filter => "filter",
+            ListFn::CountIf => "count",
             ListFn::Others => "nearby",
         }
     }
@@ -394,6 +432,12 @@ impl Clone for ExprKind {
             K::ThingEntity(x) => K::ThingEntity(x.clone()),
             K::Count(x) => K::Count(x.clone()),
             K::ListFn { .. } => clone_list_fn(self),
+            K::MapKey { op, var, key } => K::MapKey {
+                op: *op,
+                var: *var,
+                key: key.clone(),
+            },
+            K::MapAll { op, var } => K::MapAll { op: *op, var: *var },
             K::Query { of, region } => K::Query {
                 of: *of,
                 region: region.clone(),
@@ -791,6 +835,25 @@ pub enum Stmt {
         body: Vec<Stmt>,
         range: TextRange,
     },
+    /// `listings[id] = value`: an entry added to the map in var `var`, or put in
+    /// place of what its key held [A5].
+    MapSet {
+        var: usize,
+        // Boxed: a statement is as wide as its widest kind, and two values side by
+        // side would widen every one (call K).
+        key: Box<Expr>,
+        value: Expr,
+        range: TextRange,
+    },
+    /// `for id, listing in listings`: each entry of the map in var `var`, as the
+    /// map was when the loop began, in the order they were added [A5].
+    ForMap {
+        key: LocalId,
+        value: LocalId,
+        var: usize,
+        body: Vec<Stmt>,
+        range: TextRange,
+    },
     /// `defer { … }` [H5].
     Defer {
         body: Vec<Stmt>,
@@ -828,6 +891,8 @@ impl Stmt {
             | Stmt::Defer { range, .. }
             | Stmt::IfLet { range, .. }
             | Stmt::Server { range, .. }
+            | Stmt::MapSet { range, .. }
+            | Stmt::ForMap { range, .. }
             | Stmt::Break { range }
             | Stmt::Continue { range }
             | Stmt::Return { range, .. } => *range,
@@ -895,7 +960,8 @@ pub fn children<'e>(e: &'e Expr, ex: &mut dyn FnMut(&'e Expr), st: &mut dyn FnMu
         | ExprKind::ToFloat(a)
         | ExprKind::ThingEntity(a)
         | ExprKind::Count(a)
-        | ExprKind::Some(a) => ex(a),
+        | ExprKind::Some(a)
+        | ExprKind::MapKey { key: a, .. } => ex(a),
         ExprKind::ListFn { list, arg, .. } => {
             ex(list);
             if let Some(a) = arg {
@@ -1008,6 +1074,7 @@ pub fn children<'e>(e: &'e Expr, ex: &mut dyn FnMut(&'e Expr), st: &mut dyn FnMu
         | ExprKind::NeedVar { .. }
         | ExprKind::None
         | ExprKind::OldField(_)
+        | ExprKind::MapAll { .. }
         | ExprKind::Error => {}
     }
 }
@@ -1060,7 +1127,13 @@ pub fn stmt_children<'s>(
             ex(list);
             st(body);
         }
-        Stmt::Defer { body, .. } | Stmt::Server { body, .. } => st(body),
+        Stmt::MapSet { key, value, .. } => {
+            ex(key);
+            ex(value);
+        }
+        Stmt::ForMap { body, .. } | Stmt::Defer { body, .. } | Stmt::Server { body, .. } => {
+            st(body)
+        }
         Stmt::Emit { args, .. } | Stmt::Fail { values: args, .. } => args.iter().for_each(ex),
         Stmt::Break { .. } | Stmt::Continue { .. } => {}
     }
@@ -1113,7 +1186,8 @@ fn map_expr(e: &mut Expr, f: &dyn Fn(TextRange) -> TextRange) {
         ExprKind::Unary(_, a)
         | ExprKind::BodyOf(a)
         | ExprKind::ThingEntity(a)
-        | ExprKind::Count(a) => map_expr(a, f),
+        | ExprKind::Count(a)
+        | ExprKind::MapKey { key: a, .. } => map_expr(a, f),
         ExprKind::ListFn { list, arg, .. } => {
             map_expr(list, f);
             if let Some(a) = arg {
@@ -1287,8 +1361,17 @@ fn map_stmts(v: &mut [Stmt], f: &dyn Fn(TextRange) -> TextRange) {
                 map_stmts(body, f);
                 *range = f(*range);
             }
-            Stmt::Defer { body, range } | Stmt::Server { body, range } => {
+            Stmt::Defer { body, range }
+            | Stmt::Server { body, range }
+            | Stmt::ForMap { body, range, .. } => {
                 map_stmts(body, f);
+                *range = f(*range);
+            }
+            Stmt::MapSet {
+                key, value, range, ..
+            } => {
+                map_expr(key, f);
+                map_expr(value, f);
                 *range = f(*range);
             }
             Stmt::IfLet {

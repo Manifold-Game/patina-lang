@@ -495,17 +495,25 @@ impl<'m, H: Host> Machine<'m, H> {
                 }
                 Inst::Trap => return Err(Trap::Unreachable { line: self.line }),
                 Inst::Pos(p) => self.line = p.line,
-                Inst::Fault { reason, site, .. } => {
+                Inst::Fault {
+                    reason, site, text, ..
+                } => {
                     // The fault's own place, as the engine reports it.
                     let line = self
                         .module
                         .sites
                         .get(*site as usize)
                         .map_or(self.line, |s| s.pos.line);
-                    return Err(Trap::Fault {
-                        reason: reason.clone(),
-                        line,
-                    });
+                    // A reason the run worked out, with its values in it.
+                    let reason = match text {
+                        Some([p, n]) => {
+                            let (p, n) = (self.op(locals, p).i32(), self.op(locals, n).i32());
+                            String::from_utf8_lossy(self.mem.read(p as u32, n as u32)?)
+                                .into_owned()
+                        }
+                        None => reason.clone(),
+                    };
+                    return Err(Trap::Fault { reason, line });
                 }
                 Inst::HostCall { args, results, .. } | Inst::Amount { args, results, .. } => {
                     let vals: Vec<Val> = args.iter().map(|a| self.op(locals, a)).collect();

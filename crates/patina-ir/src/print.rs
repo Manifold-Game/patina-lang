@@ -200,10 +200,15 @@ fn line(out: &mut String, i: &Inst, depth: usize) {
             site,
             reason,
             subject,
+            text,
         } => {
+            let said = match text {
+                Some([p, n]) => format!(" text({}, {})", op(p), op(n)),
+                None => String::new(),
+            };
             let _ = writeln!(
                 out,
-                "{pad}fault site{site} {reason:?} about {}",
+                "{pad}fault site{site} {reason:?}{said} about {}",
                 subject.as_ref().map_or("-".into(), op)
             );
         }
