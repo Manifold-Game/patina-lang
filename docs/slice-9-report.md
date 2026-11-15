@@ -16,10 +16,10 @@ a road, wait for the field to empty, and go again.
   engine this rung was built on (`5936417bc`) it did not: that engine's save lost the
   paused calls of anything spawned from a prefab. Found here, fixed by the engine
   session, and the test that pinned the loss now holds the right behaviour (section 1).
-- **Three timers of one kind whose runs fail on one tick: the third never runs
-  again.** Found by the load test and pinned. The orchestrator has decided it is the
-  engine's to fix; the fix comes as a second engine head, after this report (section
-  1).
+- **No tower's timer is lost at the engine's limits, from engine `2d014265b`.** Before
+  it, of three timers of one kind whose runs failed on one tick the third never ran
+  again. Found by the load test here, fixed by the engine session, and the test that
+  pinned the loss now holds the right behaviour (section 1).
 - **Past the engine's row limit a tower is told there are fewer enemies than there
   are, with no error.** Shown and asserted in the load test.
 - **Nothing unused costs a byte:** the nova and the belt are byte for byte what `main`
@@ -29,7 +29,7 @@ a road, wait for the field to empty, and go again.
 - **The in-game run: not run.**
 
 The work is on `rung/9-tower-defense`, cut from `main` at `e387496`, against the engine
-at `5936417bc` and then at `28ea066c3`. All builds, tests and clippy ran on the laptop under the lease; nothing
+at `5936417bc`, then `28ea066c3`, then `2d014265b`. All builds, tests and clippy ran on the laptop under the lease; nothing
 was built on the PC. Nothing was pushed to `origin`; the engine checkout was never
 written to. `docs/decisions.md` is not edited: the calls made are in section 9.
 
@@ -51,7 +51,7 @@ each entity, none for a mod); an idle paused call costs about 0.13 µs a tick at
 |---|---|---|---|
 | 1 | A setting declared `Asset { with: [...] }` was checked against the archetype with id 0, not the setting's default: a mod that says `Prefab with Enemy` did not boot (`rung-9-engine-defect-prefab-with.md`) | No | **Fixed** in `29b90ac58`. The compiler now declares the requirement |
 | 2 | A save lost the paused calls of an entity spawned from an archetype; the world carrier's were kept (`rung-9-engine-defect-paused-calls-not-saved.md`) | Yes: a placed tower's timer stopped at a restart | **Fixed** in `ea2d5b149`. The two tests that pinned the loss hold the right behaviour |
-| 3 | Failed resumes are counted by function and the count is cleared only when the tick's task work is applied, so the third paused call of one function to fail on a tick is dropped with no last resume (`rung-9-engine-defect-struck-out-tasks.md`) | Yes, at the limits: of nine towers whose runs failed on one tick, seven never ran again | Pinned in `tower_load.rs`. The orchestrator decided it is fixed in the engine, not defended in the compiler: every failed task gets its one cancelled resume, a committed resume clears its function's strikes inside the tick, and a task that is dropped is named in the script feed. It comes as a second head |
+| 3 | Failed resumes are counted by function and the count is cleared only when the tick's task work is applied, so the third paused call of one function to fail on a tick is dropped with no last resume (`rung-9-engine-defect-struck-out-tasks.md`) | Yes, at the limits: of nine towers whose runs failed on one tick, seven never ran again | **Fixed** in `2d014265b`, in the engine and not defended in the compiler (the orchestrator's decision): every failed task gets its one cancelled resume, a committed resume clears its function's strikes, and a call that is dropped is a problem in the script feed. The test that pinned the loss holds the right behaviour |
 
 **What was true at each engine head.**
 
@@ -59,7 +59,7 @@ each entity, none for a mod); an idle paused call costs about 0.13 µs a tick at
 |---|---|---|---|
 | `5936417bc` (the load test's figures; every end-to-end test up to `1a93100`) | lost, silently | not declared: a mod that declared it did not boot | two clean up, the rest are dropped |
 | `28ea066c3` (the whole end-to-end suite at the end) | kept: the tower shoots on at the tick it was due | declared, and held by the engine | the same: pinned |
-| the head with the struck-out fix | | | not yet sent |
+| `2d014265b` (the load test and `towers.rs` again, at the end) | kept | declared and held | every failed call cleans up: none is dropped |
 
 At `28ea066c3` (`7d8589b` here): `a_towers_timer_after_a_restart` and the keeper's call
 in `an_entity_kept_is_found_again` were flipped to the right behaviour and pass (after
@@ -69,9 +69,10 @@ own); `Prefab with X` is declared in `decls.rs::setting_meta` and tested both wa
 on a **player's body** does not survive a rejoin or a restart. No test of this rung
 leans on it.
 
-When the struck-out head is sent: the lines marked TODAY in
-`a_hundred_towers_on_one_tick` flip (`dropped` becomes 0 and every tower keeps its
-timer). That is not done in this report.
+At `2d014265b` (`fe85b64` here): `a_hundred_towers_on_one_tick` was flipped to the
+right behaviour and passes at release: with 100 in reach and with 1,000, no tower's
+timer is lost (section 7 has each tick). The load test's other three tests, the 14 of
+`towers.rs`, `kept.rs`, the probes, `freeze.rs` and `reload_rules.rs` pass there too.
 
 ## 2. The compiler
 
@@ -271,7 +272,52 @@ stands in for them is the interpreter running each (`tower_backend.rs`), the byt
 each (`tower_costs.rs`) and each run in the engine (`what_rung_9_added_runs`). The
 exact operators are not pinned.
 
-**The whole suite.** SUITE_PLACEHOLDER
+**The range's end** (call 17 of section 9 took the overflow check off a range's own
+count): a range that ends at the largest int runs its last turn and ends, in the
+interpreter (`tower_backend.rs::a_range_runs`: `i64::MAX - 1 .. i64::MAX` and the two
+lowest ints, two passes each, the last value the end itself) and as compiled wasm in
+the engine (`what_rung_9_added_runs`: `for i in 9223372036854775806..9223372036854775807`,
+two turns).
+
+**The whole suite.** One run of everything on the laptop under the lease, at `55920e4`
+on engine `28ea066c3` (`~/patina-logs/rung9-final.log`):
+
+| Check | Result |
+|---|---|
+| `cargo fmt --all --check` | clean |
+| The compiler's tests | 575 passed, none failed (528 at the base) |
+| The ladder | holds at 17 / 14 / 21 / 13 |
+| Clippy over the compiler's workspace, warnings denied | clean |
+| The engine end-to-end suite, at dev | **75 passed, 2 failed** of 77 in 15 test binaries (57 at the base) |
+| Rung 8's cost gates at release, pinned | all hold (a call across mods 1,520 fuel against 1,500 with its tenth) |
+| The load test at release, pinned | 4 passed |
+
+**The two failures were this rung's, in tests it had not run since its second stage,
+and both are fixed:**
+
+- `reload_rules.rs::changed_types_keep_or_reset_as_the_check_says`: the reload check
+  said of an entity `var` that had not changed "`kept` was an Entity? and is now an
+  Entity?: every copy starts it again at its starting value", at every save. The check
+  did not know the engine's entity reference as a kind that is the same from build to
+  build. A real defect, a creator would have met it on the second save of any script
+  with `var target: Entity?`. Fixed in `crates/patina-db/src/reload.rs`, with a save of
+  an unchanged entity var added to `tower_reload.rs`.
+- `freeze.rs::a_shipped_build_fails_with_its_lines`: rung 8's test of a run that never
+  ends used `while true { spins += 1 }`, which this rung now refuses (`t4`). The test's
+  loop is now `while spins >= 0`, which the checker cannot call endless and which runs
+  out of fuel as before.
+
+After those two fixes, the words of section 7 and the probe above (`fe85b64`, then
+`ffe9d67` for clippy), on engine `2d014265b`: the compiler's tests 575 passed, none
+failed; `freeze.rs` 8, `reload_rules.rs` 3, `probes_server.rs` 11, `kept.rs` 1 and
+`towers.rs` 14 passed; the load test's 4 passed at release, pinned. **The whole
+end-to-end suite was not run again after the fixes**: the orchestrator runs the last
+whole verification.
+
+**Clippy over the end-to-end crate** is not part of `patina-verify` and is not clean:
+five notes in files this rung did not write (`koth.rs` two, `frost.rs`, `counter.rs`,
+`freeze.rs`). This rung's own files there (`towers.rs`, `tower_load.rs`, `kept.rs`,
+`probes_server.rs`) are clean with warnings denied.
 
 ## 5. In the game
 
@@ -303,10 +349,15 @@ the figure.
 with the three stand-ins is 61,264 bytes, 49,645 shipped; the stand-ins alone are
 14,991.
 
-**Nothing unused costs a byte.** `patina-nova` 39,850 and 30,550 shipped, `patina-belt`
-29,858 and 22,392: equal to `main`, and now asserted equal (`freeze_backend.rs`). The
-grapple is 26,088 (core 14,175), 6 bytes more than on `main`, asserted too
-(`grapple.rs`): it uses what the 6 bytes are, an entity kept across a wait by its id.
+**Nothing unused costs a byte.** `patina-belt` is 29,858 bytes and 22,392 shipped:
+equal to `main`, and asserted equal (`freeze_backend.rs`). `patina-nova` was equal too
+(39,850 and 30,550) until the words of section 7 were changed; it is now **39,893 and
+30,593, 43 bytes more**, asserted, and uses what they are: it searches the world and
+reads a position, and those two calls now say what the engine's `too-large` means
+there. Its words are 1,533 bytes against rung 8's gate of 1,400 with its tenth
+(1,540): held, by 7. The grapple is 26,088 (core 14,175), 6 bytes more than on `main`,
+asserted (`grapple.rs`): it uses what the 6 bytes are, an entity kept across a wait by
+its id.
 
 **Where a second timer's 1,914 bytes are:** its function 1,066; the debug section's
 lines 180; declarations (the wait, the hidden saved field) 127; the handler that starts
@@ -466,7 +517,7 @@ A mod may search a region 64 times a tick and be handed 16,384 things a tick.
 `where_the_shipped_schedule_meets_the_limits` puts more and more towers at 2 a second
 (the bench's tower that takes the nearest), each started at its seeded point, until a
 tick has more firing on it than the engine answers. Measured at release on engine
-`28ea066c3`:
+`28ea066c3`, and the same on `2d014265b`:
 
 | In reach of each | Towers | Most firing on one tick (an even spread) | That tick |
 |---|---|---|---|
@@ -477,7 +528,7 @@ tick has more firing on it than the engine answers. Measured at release on engin
 | 100 | 500 | 33 (25) | 33 queries |
 | 100 | 800 | 57 (40) | 57 queries |
 | 100 | 900 | 63 (45) | 63 queries: the last count that fits |
-| 100 | **1,000** | 64, and a 65th due (50) | **the query limit: a run fails,** "the world was not searched: the engine refused it (too-large)" |
+| 100 | **1,000** | 64, and a 65th due (50) | **the query limit: a run fails,** "the world was not searched: too much asked this tick, or too wide an area" |
 
 So the shipped schedule reaches the row limit at **180 towers** with a thousand
 enemies in reach of each, and the query limit at **1,000 towers** with a hundred. An
@@ -486,17 +537,18 @@ even spread would give 320 and 1,280; the seeded spread's fullest tick holds 1.3
 
 **What a creator gets when more towers land on one tick than the engine answers.**
 
-- *Today* (`5936417bc` and `28ea066c3`): the towers past the query limit fail their
-  runs. The failure is shown once, with a count, in the engine's words. Up to nine fail
-  on the tick; the rest of what was due waits a tick and fires. Of the ones that
-  failed, two start again an interval later and **the others never fire again**
-  (defect 3). Past the row limit it is worse in a quieter way: one tower is handed a
-  short list with no error and shoots at the wrong enemy, or thinks the field is nearly
-  empty.
-- *After the engine's struck-out fix:* the towers past the query limit miss that shot,
-  say so, and fire an interval and a tick later. That tick's delay also moves them off
-  the full tick, so the same towers do not fail every time. The short list past the
-  row limit is unchanged until the engine refuses it.
+- *From engine `2d014265b`* (measured, below): the towers past the query limit miss
+  that shot and say so, once with a count: "the world was not searched: too much asked
+  this tick, or too wide an area". Up to nine fail on the tick; the rest of what was
+  due waits a tick and fires. The ones that failed fire an interval and a tick later,
+  and that tick's delay moves them off the full tick: they do not fail again. No
+  timer is lost.
+- *Past the row limit* it is worse in a quieter way, and unchanged: one tower each
+  tick is handed a short list with no error and shoots at the wrong enemy, or thinks
+  the field is nearly empty; the towers after it fail ("the entity's position was not
+  read: too much asked this tick") and come round again.
+- *Before that engine* (`5936417bc`, `28ea066c3`): of the towers that failed on one
+  tick, two started again and **the others never fired again** (defect 3).
 - *Whether the spread makes it rare.* For the sizes a creator is likely to build, yes:
   a hundred towers never had more than 11 on a tick, a sixth of the query limit, and
   twenty put down together first fired on 16 different ticks. It is a spread of first
@@ -521,32 +573,41 @@ A hundred timers made to find on the same tick, then every 20 ticks.
 | 1 | 64 towers find, all 100 each. 9 runs fail. 27 towers are left due |
 | 2 | those 27 find |
 | 21, 41, 61 | the 64 |
-| 22, 42, 62 | 29: the 27, and two of the nine |
+| 22, 42, 62 | 35: the 27, and eight of the nine |
+| 23, 43 | 1: the ninth, whose clean-up ran a tick after the others' |
 
-A creator is told, once, with a count: "patina-towers: task start (line 178) ·
-BenchVolley.every 1 / rate#wait failed at scripts/bench.pta:180:13: the world was not
-searched: the engine refused it (too-large)".
+Measured at release on engine `2d014265b`. A creator is told, once, with a count:
+"patina-towers: task start (line 178) · BenchVolley.every 1 / rate#wait failed at
+scripts/bench.pta:180:13: the world was not searched: too much asked this tick, or too
+wide an area". No tower's timer is lost, and no run fails after the first tick: the
+nine that failed have moved to the next tick, which has room.
 
-**Seven of the nine never run again** (defect 3, section 1). The engine reruns the
-task system after a failed resume at most eight times a tick, each rerun fails at the
-next tower, and from the third failure of one function on a tick it drops the paused
-call with no last resume, which is where a timer starts its next call. Nothing a
-creator sees names those towers. The test asserts today's count.
+On the engines before it, **seven of the nine never ran again** (defect 3, section 1):
+the engine reruns the task system after a failed resume at most eight times a tick,
+each rerun failed at the next tower, and from the third failure of one function on a
+tick it dropped the paused call with no last resume, which is where a timer starts its
+next call. Nothing a creator saw named those towers. The test pinned that count until
+the fix.
 
 **With 1,000 enemies in reach of each** (the row limit): each tick 16 towers are handed
 all 1,000, **the 17th is handed 367 and no error** (what was left of 16,384, each tower
 having also read where it stands), and the runs after it fail at that read: "the
-entity's position was not read: the engine refused it (too-large)". Nine fail a tick
-for three ticks, then five: 24 towers' timers are dropped for good in the first four
-ticks. The towers that are left settle to 17 a tick, one of them short every time.
+entity's position was not read: too much asked this tick". Nine fail a tick for three
+ticks, then five. On engine `2d014265b` every one of them cleans up and comes round an
+interval later, where eight or nine fail again for a few ticks until all have had a
+turn: after three volleys no timer is lost and every tower has found at least twice.
+(Before the fix 24 towers' timers were dropped for good in the first four ticks.) One
+tower is handed a short list on every full tick, and that is unchanged.
 
-**The words are poor.** "(too-large)" is the engine's name for the refusal; it does
-not say that the mod has asked too much in one tick, or of what. The two call sites
-(`crates/patina-manifold/src/calling.rs`, where a position is read and where the world
-is searched) can give their own words for that case, about 40 bytes in every mod that
-searches. I did not make the change: it moves the nova off byte equality with `main`
-and to within ten bytes of rung 8's gate on its words, and those are the orchestrator's
-gates.
+**The words.** They were the engine's name for the refusal: "the world was not
+searched: the engine refused it (too-large)", which does not say that the mod has
+asked too much in one tick. The orchestrator decided they change. The engine uses that
+one word for different things at the two calls, so the words differ: where a position
+is read it can only mean the tick's rows are spent ("too much asked this tick"); where
+the world is searched it means the tick's searches are spent, or its rows, or a radius
+over 256 m ("too much asked this tick, or too wide an area"). The two share their
+first part as one text. The cost is 43 bytes in a mod that searches and reads a
+position (section 6).
 
 ### What the numbers say
 
@@ -623,21 +684,25 @@ orchestrator's answers, built; the rest are mine.
     next.
 16. `entity.pending` is a member anyone may read.
 17. A range's own count goes up without the overflow check every other `+` on an int
-    makes: it only goes up when it is below the range's end.
+    makes: it only goes up when it is below the range's end. (Tested at the largest
+    int, section 4.)
+18. Where the engine refuses a find or a read as `too-large`, the compiler says what
+    that means at that call, in its own words.
 
 ## 10. The engine's list
 
 In the order I would take them.
 
-1. **Past the row limit a find is cut short, then empty, with no error** (16,384 rows a
-   mod a tick), and one find is cut at 4,096. A tower is handed 384 of 1,000 enemies, or
-   none. Asserted as it is today in `tower_load.rs`.
-2. **Defect 3:** paused calls dropped with no clean-up from the third failure of their
-   function on a tick.
+1. **Past the row limit a find is cut short with no error** (16,384 rows a mod a
+   tick), and one find is cut at 4,096. A tower is handed 367 of 1,000 enemies.
+   Asserted as it is today in `tower_load.rs`.
+2. **A tick's limit and a request that is too large are one refusal word**
+   (`too-large`): 64 searches spent, 16,384 rows spent, and a radius over 256 m cannot
+   be told apart by a mod, so its words must say "or".
 3. **A per-tick limit met is a failed run.** A tower past the 64th find of a tick
-   could be left due for the next tick instead; today its run fails, is said, and (after
-   the struck-out fix) it misses that shot.
-4. Defects 1 and 2 are fixed (section 1). Left by that fix: a paused call on a
+   could be left due for the next tick instead; today its run fails, is said, and it
+   misses that shot.
+4. Defects 1, 2 and 3 are fixed (section 1). Left by the fix of 2: a paused call on a
    player's body does not survive a rejoin or a restart.
 5. **Rows carry no owner.** `entity.owner` cannot be answered.
 6. **No entity timer.** A timer is a paused call for each instance, with a start, a
@@ -715,7 +780,7 @@ In the order I would take them.
 ## 13. Commits
 
 `rung/9-tower-defense` (local; pushed only to the laptop as `lane/rung-9`), on `main`'s
-`e387496`: 60 commits, from `c45aed6` (syntax: timers, ranges, closures and rates are read)
+`e387496`: 63 commits, from `c45aed6` (syntax: timers, ranges, closures and rates are read)
 to the commit with this report. `git log --oneline main..rung/9-tower-defense` lists
 them. The ones a reader of this report will want:
 
@@ -732,6 +797,8 @@ them. The ones a reader of this report will want:
 - `48cb0f2`, `15be3e5`, `1a93100`: the load test
 - `7d8589b`: the flips for the engine that saves paused calls, and `Prefab with X`
   declared
+- `fe85b64`: the words at a limit, the reload check's false warning for an entity
+  var, rung 8's shipped-build test, the flip for the engine that drops no paused call
 
 ## 14. The next rung
 

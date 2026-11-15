@@ -2,7 +2,7 @@
 
 What this compiler and this engine do not do yet, where a creator would expect them
 to, and what a script meets at the engine's limits. As of rung 9 (the tower defense),
-against the engine at `28ea066c3`. Each line says what happens, so that nothing here is
+against the engine at `2d014265b`. Each line says what happens, so that nothing here is
 a surprise found in play. The slice reports say why; `docs/slice-9-report.md` is the
 latest.
 
@@ -29,20 +29,27 @@ refused by the compiler.)
   an engine before `ea2d5b149`, whose save lost the paused calls of anything placed or
   spawned from a prefab.) A paused call on a **player's body** still does not survive
   the player leaving and coming back.
-- **Three timers of one kind whose runs fail on the same tick: the third, and any
-  after it, never run again.** The engine drops their paused calls. Nothing a creator
-  sees names them; the failure itself is shown once with a count.
-- Any paused call is lost the same way, as the third failure of its function on one
-  tick, and its `defer` does not run then. (The engine's fix for both is on its way.)
+- A problem that repeats is shown once, with a count: a hundred towers that fail the
+  same way are one line, and it does not say which.
+- (On an engine before `2d014265b`, three timers of one kind whose runs failed on the
+  same tick lost the third for good, and any paused call was lost the same way with
+  its `defer` not run.)
 
 ## Finding (`entity.nearby`, `world.all`, `world.count`)
 
 Limits are for each mod, each tick:
 
 - **64 searches of a region.** The 65th fails its run: "the world was not searched:
-  the engine refused it (too-large)".
-- **16,384 things found in all.** Past it a search is handed what is left, then
-  nothing, **with no error**: a tower is told there are fewer enemies than there are.
+  too much asked this tick, or too wide an area" (a search may reach 256 m at most,
+  and the engine has one word for both). A tower whose run fails this way misses that
+  shot and fires an interval and a tick later.
+- **16,384 things found or read in all.** The search that meets it is handed what is
+  left **with no error**: a tower is told there are fewer enemies than there are. What
+  is asked after that fails: "the entity's position was not read: too much asked this
+  tick".
+- With towers that fire twice a second, each started at its own point in the half
+  second, the first limit was met at 180 towers with a thousand enemies in reach of
+  each, and at 1,000 towers with a hundred.
 - One search gives at most 4,096 things, the nearest first; the rest are left out with
   no error.
 - A list cannot be kept: not in a `var`, not across a `wait`, not handed to a task.
