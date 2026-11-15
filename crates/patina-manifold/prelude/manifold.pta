@@ -332,3 +332,37 @@ host let PathFollower.progress: float = "guest:path.progress"
 
 // It reached the end of its path.
 host event PathFollower.arrived() = "Entity.path_done"
+
+// ---- Items, players kept, real time [A6, A8, A9] ------------------------------------
+// (Last, so every binding above keeps its place.)
+
+// Some items of one kind: a conserved amount, as coins are [A9]. It can't be copied,
+// only handed over, and it can't vanish: it is given, kept or mailed [A6].
+host type ItemStack: stack
+
+// What sort of items they are: a plain value, copied freely.
+host let ItemStack.kind: Item
+// How many there are.
+host let ItemStack.count: int
+// The kind's name, for players. In this compiler players read the kind's key; with
+// translation [C11] each reads its name in their own language.
+host let Item.name: text
+
+// Why a give failed: the items don't fit.
+enum BagFull { full }
+
+// Take the items out of a slot of the inventory: none when the slot is empty.
+host fn Inventory.take(slot: int) -> ItemStack?
+// Whether the inventory could take these items now. It only looks at them.
+host fn Inventory.has_room_for(stack: look ItemStack) -> bool
+// Put the items into the inventory. When they don't fit it fails, and they are
+// still yours.
+host fn Inventory.give(stack: ItemStack) fails BagFull
+
+// Whether the player is in the game now, with a body to reach: their components
+// and their bag. A player who is away is still who they are.
+host let Player.online: bool
+
+// The real-world time: the same for the whole tick, recorded for replays, and it
+// goes on while the server is off [A8]. Written `now()`.
+host fn World.now() -> Moment

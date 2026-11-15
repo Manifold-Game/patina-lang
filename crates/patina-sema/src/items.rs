@@ -833,6 +833,12 @@ pub fn remote_reads(files: &[&SyntaxNode], components: &mut [ComponentSig]) {
                 continue;
             }
             let qualified = format!("{}.{name}", c.name);
+            // An amount read from another entity is how much it holds: reading it
+            // moves nothing (`buyer.CoinPurse.balance < price`) [O7].
+            let ty = match ty {
+                Ty::Amount(_) => Ty::Int,
+                other => other,
+            };
             c.fns.push(FnSig {
                 name,
                 name_range: at,
@@ -2497,6 +2503,7 @@ fn var_type_ok(ty: Ty) -> bool {
         | Ty::Distance
         | Ty::Speed
         | Ty::Rate
+        | Ty::Moment
         | Ty::Task => true,
         // A place, or a struct of plain values, that may be missing: saved and
         // synced as an optional record [A4, F1].
@@ -2525,7 +2532,8 @@ fn record_field_ok(ty: Ty) -> bool {
         | Ty::Time
         | Ty::Distance
         | Ty::Speed
-        | Ty::Rate => true,
+        | Ty::Rate
+        | Ty::Moment => true,
         Ty::Host(h) => h.repr == crate::ty::Repr::Point,
         Ty::Struct(s) => s.fields.iter().all(|(_, f)| record_field_ok(*f)),
         _ => false,
@@ -3447,8 +3455,9 @@ fn fn_sig(
         .unwrap_or(Ty::Error);
     let (waits_itself, calls) = code.map(body_calls).unwrap_or_default();
     let fails = f.fails().and_then(|t| param_type(Some(t), cx, diags));
+    // An enum of reasons, whose cases may carry values (`too_poor(need: int)`) [A1, A3].
     if let Some(e) = fails
-        && !matches!(e, Ty::Enum(_) | Ty::Error)
+        && !matches!(e, Ty::Enum(_) | Ty::Payload(_) | Ty::Error)
     {
         diags.push(Diagnostic::error(
             "P0702",

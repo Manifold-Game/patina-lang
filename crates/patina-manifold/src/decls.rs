@@ -213,7 +213,8 @@ fn field_kind(ty: Ty, prelude: &HostPrelude, registries: &BTreeMap<String, Strin
         // An entity a var holds: the engine's reference, which it sends to each
         // player's machine as that machine knows the entity.
         Ty::Entity => Value::unit("EntityRef"),
-        Ty::Int | Ty::Task | Ty::Opt(_) => Value::unit("I64"),
+        // A moment: milliseconds since 1970, UTC (the engine's role says so).
+        Ty::Int | Ty::Task | Ty::Moment | Ty::Opt(_) => Value::unit("I64"),
         // A placed thing, by its durable id: 0 until it is picked.
         Ty::Host(h) if h.repr == Repr::Placed => Value::unit("I64"),
         Ty::Bool => Value::unit("Bool"),

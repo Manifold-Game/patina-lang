@@ -202,9 +202,22 @@ fn held(
 /// The body of the function that reads a var for another entity's code
 /// ([`patina_sema::FnSig::getter`]): it gives the var back.
 fn getter(ci: usize, comp: &ComponentSig, fi: usize, got: patina_sema::Got) -> TypedBody {
-    use patina_sema::thir::{BodyKind, Expr, ExprKind, Stmt};
+    use patina_sema::thir::{AmountOp, BodyKind, Expr, ExprKind, Stmt};
     let f = &comp.fns[fi];
     let range = patina_syntax::TextRange::empty(f.name_range.start);
+    let kind = match got {
+        // An amount is read as how much its cell holds [O7].
+        patina_sema::Got::Var(i) if matches!(comp.vars[i].ty, patina_sema::Ty::Amount(_)) => {
+            ExprKind::AmountVar {
+                op: AmountOp::Value,
+                var: i,
+                name: comp.vars[i].name.clone(),
+                args: Vec::new(),
+            }
+        }
+        patina_sema::Got::Var(i) => ExprKind::Var(i),
+        patina_sema::Got::Setting(i) => ExprKind::Setting(i),
+    };
     TypedBody {
         qualified: f.qualified.clone(),
         component: comp.name.clone(),
@@ -217,10 +230,7 @@ fn getter(ci: usize, comp: &ComponentSig, fi: usize, got: patina_sema::Got) -> T
         fails: None,
         stmts: vec![Stmt::Return {
             value: Some(Expr {
-                kind: match got {
-                    patina_sema::Got::Var(i) => ExprKind::Var(i),
-                    patina_sema::Got::Setting(i) => ExprKind::Setting(i),
-                },
+                kind,
                 ty: f.ret,
                 range,
             }),

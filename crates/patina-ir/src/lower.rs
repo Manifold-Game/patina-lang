@@ -95,7 +95,8 @@ impl Names {
 /// The machine values a language type is flattened into.
 pub fn flat(ty: Ty) -> Vec<ValTy> {
     match ty {
-        Ty::Int => vec![ValTy::I64],
+        // A moment is milliseconds since 1970, UTC [A8].
+        Ty::Int | Ty::Moment => vec![ValTy::I64],
         Ty::Float | Ty::Angle | Ty::Time | Ty::Distance | Ty::Speed | Ty::Rate => vec![ValTy::F64],
         Ty::Bool | Ty::Enum(_) => vec![ValTy::I32],
         // A struct is its fields in order [A4].
@@ -132,6 +133,8 @@ pub fn flat(ty: Ty) -> Vec<ValTy> {
                 ValTy::I64,
                 ValTy::I64,
             ],
+            // The engine's held value, the kind's key, and how many [A6].
+            Repr::Stack => vec![ValTy::I32, ValTy::I32, ValTy::I32, ValTy::I64],
         },
         Ty::Remote(_) => vec![ValTy::I64, ValTy::I64],
         Ty::Amount(_) => vec![ValTy::I32],
@@ -206,14 +209,26 @@ pub fn has_component(component: &str) -> String {
 }
 
 /// What a function gives back, flattened: a function that can fail gives its
-/// status first (-1 for success, else its error's case) [A1].
+/// status first (-1 for success, else its error's case) [A1], then its success,
+/// then the values its error's cases carry, when they carry some [A3].
 pub fn flat_result(ret: Ty, fails: Option<Ty>) -> Vec<ValTy> {
     let mut out = Vec::new();
     if fails.is_some() {
         out.push(ValTy::I32);
     }
     out.extend(flat(ret));
+    out.extend(fail_flat(fails));
     out
+}
+
+/// The values a failure carries, after a failing function's success: every case's,
+/// as an enum with values lays them out after its case [A3]. None for a plain
+/// enum, so a function that fails with one is what it always was.
+pub fn fail_flat(fails: Option<Ty>) -> Vec<ValTy> {
+    match fails {
+        Some(t @ Ty::Payload(_)) => flat(t).split_off(1),
+        _ => Vec::new(),
+    }
 }
 
 fn zero_of(t: ValTy) -> Operand {
@@ -387,7 +402,9 @@ pub fn lower_body(
         lw.emit(Inst::Trap);
     } else if body.fails.is_some() {
         // Falling off the end of a function that can fail is its success.
-        lw.emit(Inst::Return(vec![Operand::I32(-1)]));
+        let mut vals = vec![Operand::I32(-1)];
+        vals.extend(fail_flat(body.fails).into_iter().map(zero_of));
+        lw.emit(Inst::Return(vals));
     } else if lw.res.is_some() {
         lw.emit(Inst::Return(vec![Operand::I32(0)]));
     }
@@ -1069,11 +1086,24 @@ impl Lw<'_> {
     }
 
     fn stmt_fail(&mut self, s: &Stmt) {
-        let Stmt::Fail { case, .. } = s else {
+        let Stmt::Fail { case, values, .. } = s else {
             unreachable!("`stmt_fail` lowers its own kind")
         };
         let mut vals = vec![Operand::I32(i32::from(*case))];
         vals.extend(flat(self.ret).into_iter().map(zero_of));
+        // The case's values where its error lays them out, the others zero [A3].
+        let mut carried: Vec<Operand> = fail_flat(self.fails).into_iter().map(zero_of).collect();
+        if let Some(err @ Ty::Payload(_)) = self.fails {
+            let (start, _) = case_span(err, usize::from(*case));
+            let mut at = start - 1;
+            for v in values {
+                for x in self.expr(v) {
+                    carried[at] = x;
+                    at += 1;
+                }
+            }
+        }
+        vals.extend(carried);
         self.end_server_blocks();
         self.emit(Inst::Return(vals));
     }
@@ -1972,25 +2002,44 @@ impl Lw<'_> {
     }
 
     /// The names an arm's pattern gives values to, set from the values the match's
-    /// arms may take ([`Self::match_subject`]).
-    fn match_binds(&mut self, pat: &Pat, subject: Ty, rest: &[Operand]) {
+    /// arms may take ([`Self::match_subject`]): `ok` for a success or a player,
+    /// `carried` for a case's values, `cases` being the enum whose case it is.
+    fn match_binds(&mut self, pat: &Pat, cases: Ty, ok: &[Operand], carried: &[Operand]) {
         match pat {
-            Pat::Ok(Some(id)) | Pat::Player(Some(id)) => self.bind(*id, rest.to_vec()),
+            Pat::Ok(Some(id)) | Pat::Player(Some(id)) => self.bind(*id, ok.to_vec()),
             Pat::CaseOf { case, binds } => {
-                let Ty::Payload(p) = subject else { return };
-                // `rest` starts after the case's number, where `case_span` counts
-                // from before it.
-                let (start, _) = case_span(subject, usize::from(*case));
+                let Ty::Payload(p) = cases else { return };
+                // `carried` starts after the case's number, where `case_span`
+                // counts from before it.
+                let (start, _) = case_span(cases, usize::from(*case));
                 let mut at = start - 1;
                 for (bind, (_, ty)) in binds.iter().zip(&p.cases[usize::from(*case)].1) {
                     let n = flat(*ty).len();
                     if let Some(id) = bind {
-                        self.bind(*id, rest[at..at + n].to_vec());
+                        self.bind(*id, carried[at..at + n].to_vec());
                     }
                     at += n;
                 }
             }
             Pat::Ok(None) | Pat::Player(None) | Pat::Case(_) | Pat::Else => {}
+        }
+    }
+
+    /// What a `match`'s arms take their values from (`rest`, after the status or
+    /// case): a call that fails with values gives its success to a success arm and
+    /// what its failure carries to a case's arm [A3]; anything else gives both the
+    /// same. The enum whose cases the arms name, then the two.
+    fn arm_values(scrutinee: &TE, rest: &[Operand]) -> (Ty, Vec<Operand>, Vec<Operand>) {
+        let fails = match &scrutinee.kind {
+            TK::Call { fails, .. } | TK::RemoteCall { fails, .. } => *fails,
+            _ => None,
+        };
+        match fails {
+            Some(p @ Ty::Payload(_)) => {
+                let n = flat(scrutinee.ty).len();
+                (p, rest[..n].to_vec(), rest[n..].to_vec())
+            }
+            _ => (scrutinee.ty, rest.to_vec(), rest.to_vec()),
         }
     }
 
@@ -2643,10 +2692,14 @@ impl Lw<'_> {
             ValTy::I32,
             Expr::Bin(BinOp::Ne, ValTy::I32, v[0].clone(), Operand::I32(-1)),
         );
+        // The failure goes up as it came, with the values it carries: the
+        // function fails with the same error [A1, A3].
+        let n = flat(x.ty).len();
         let mut out = vec![v[0].clone()];
         out.extend(flat(self.ret).into_iter().map(zero_of));
+        out.extend(v[1 + n..].iter().cloned());
         self.emit_if(failed, vec![Inst::Return(out)], vec![]);
-        v[1..].to_vec()
+        v[1..1 + n].to_vec()
     }
 
     fn expr_or_else(&mut self, e: &TE) -> Vec<Operand> {
@@ -2685,7 +2738,9 @@ impl Lw<'_> {
         );
         let then = self.block(std::slice::from_ref(exit));
         self.emit_if(failed, then, vec![]);
-        v[1..].to_vec()
+        // The success alone: what a failure carries is the way out's to drop.
+        let n = flat(value.ty).len();
+        v[1..1 + n].to_vec()
     }
 
     fn expr_match(&mut self, e: &TE) -> Vec<Operand> {
@@ -2694,11 +2749,12 @@ impl Lw<'_> {
         };
         let v = self.expr(scrutinee);
         let (sel, rest) = self.match_subject(scrutinee.ty, v);
+        let values = Self::arm_values(scrutinee, &rest);
         let outs: Vec<Local> = flat(e.ty).into_iter().map(|t| self.temp(t)).collect();
         // Arms in order, each an `if` around the ones after it.
         let mut chain: Vec<Inst> = Vec::new();
         for arm in arms.iter().rev() {
-            let body = self.match_arm(arm, scrutinee.ty, &rest, &outs);
+            let body = self.match_arm(arm, &values, &outs);
             chain = self.match_chain(&arm.pat, &sel, body, chain);
         }
         self.emit_all(chain);
@@ -2711,13 +2767,12 @@ impl Lw<'_> {
     fn match_arm(
         &mut self,
         arm: &patina_sema::thir::Arm,
-        subject: Ty,
-        rest: &[Operand],
+        (cases, ok, carried): &(Ty, Vec<Operand>, Vec<Operand>),
         outs: &[Local],
     ) -> Vec<Inst> {
         self.out.push(Vec::new());
         self.open_block();
-        self.match_binds(&arm.pat, subject, rest);
+        self.match_binds(&arm.pat, *cases, ok, carried);
         for s in &arm.stmts {
             self.stmt(s);
         }
@@ -3147,6 +3202,26 @@ impl Lw<'_> {
             TB::Ne => Some(BinOp::Ne),
             _ => None,
         };
+        // A moment and a time, or two moments [A8].
+        if (aty == Ty::Moment || bty == Ty::Moment) && cmp.is_none() {
+            return self.binary_moment(op, (aty, bty), av, bv, at);
+        }
+        // Two players: one player when their lasting ids are the same.
+        if aty == Ty::Player && bty == Ty::Player {
+            let half = |me: &mut Self, k: usize| {
+                me.set(
+                    ValTy::I32,
+                    Expr::Bin(BinOp::Eq, ValTy::I64, av[k].clone(), bv[k].clone()),
+                )
+            };
+            let (hi, lo) = (half(self, 1), half(self, 2));
+            let same = self.set(ValTy::I32, Expr::Bin(BinOp::And, ValTy::I32, hi, lo));
+            return vec![if op == TB::Ne {
+                self.set(ValTy::I32, Expr::Un(UnOp::Eqz, ValTy::I32, same))
+            } else {
+                same
+            }];
+        }
         if aty.is_floating() || bty.is_floating() {
             // Floats and quantities: no overflow to check (they go to infinity).
             let o = cmp.unwrap_or(match op {
@@ -3200,6 +3275,54 @@ impl Lw<'_> {
                     bv[0].clone(),
                 ),
             )],
+        }
+    }
+}
+
+impl Lw<'_> {
+    /// A moment a time later or earlier, or the time between two moments [A8]. A
+    /// moment is milliseconds; a time is rounded to the nearest one (a half up),
+    /// and a moment past the ints' end fails the run as any int would.
+    fn binary_moment(
+        &mut self,
+        op: TB,
+        (aty, bty): (Ty, Ty),
+        av: Vec<Operand>,
+        bv: Vec<Operand>,
+        at: TextRange,
+    ) -> Vec<Operand> {
+        let ms = |me: &mut Self, secs: Operand| -> Operand {
+            let scaled = me.set(
+                ValTy::F64,
+                Expr::Bin(BinOp::Mul, ValTy::F64, secs, Operand::F64(1000f64.to_bits())),
+            );
+            let plus = me.set(
+                ValTy::F64,
+                Expr::Bin(BinOp::Add, ValTy::F64, scaled, Operand::F64(0.5f64.to_bits())),
+            );
+            let down = me.set(ValTy::F64, Expr::Un(UnOp::FFloor, ValTy::F64, plus));
+            me.set(ValTy::I64, Expr::Un(UnOp::F64ToI64, ValTy::F64, down))
+        };
+        match (aty, op) {
+            // Moment minus moment: the time between, in seconds.
+            (Ty::Moment, TB::Sub) if bty == Ty::Moment => {
+                let d = self.int_op(TB::Sub, av[0].clone(), bv[0].clone(), at);
+                let f = self.set(ValTy::F64, Expr::Un(UnOp::I64ToF64, ValTy::I64, d));
+                vec![self.set(
+                    ValTy::F64,
+                    Expr::Bin(BinOp::DivS, ValTy::F64, f, Operand::F64(1000f64.to_bits())),
+                )]
+            }
+            // Moment plus or minus a time.
+            (Ty::Moment, _) => {
+                let d = ms(self, bv[0].clone());
+                vec![self.int_op(op, av[0].clone(), d, at)]
+            }
+            // A time plus a moment.
+            _ => {
+                let d = ms(self, av[0].clone());
+                vec![self.int_op(op, d, bv[0].clone(), at)]
+            }
         }
     }
 }
@@ -3506,6 +3629,8 @@ impl Lw<'_> {
         self.run_defers(0, upto);
         if self.fails.is_some() {
             kept.insert(0, Operand::I32(-1));
+            // A success carries no failure's values [A3].
+            kept.extend(fail_flat(self.fails).into_iter().map(zero_of));
         }
         if self.res.is_some() {
             kept.insert(0, Operand::I32(0));
@@ -3850,7 +3975,7 @@ impl Lw<'_> {
     /// How a type's flat values cross a frame: varints, floats, strings.
     fn shape(ty: Ty) -> Vec<Piece> {
         match ty {
-            Ty::Int | Ty::Task => vec![Piece::Long],
+            Ty::Int | Ty::Task | Ty::Moment => vec![Piece::Long],
             Ty::Opt(t) if t.has_niche() => Self::shape(*t),
             Ty::Opt(t) => {
                 let mut v = vec![Piece::Int];
@@ -3896,6 +4021,8 @@ impl Lw<'_> {
                     Piece::Handle,
                     Piece::Long,
                 ],
+                // A held value lasts one run: the checker keeps a stack from a wait.
+                Repr::Stack => vec![],
             },
             _ => vec![],
         }
@@ -4526,10 +4653,11 @@ impl Lw<'_> {
         self.plain -= 1;
         let (chosen, rest) = self.match_subject(scrutinee.ty, v);
         self.emit(Inst::Set(sel, Expr::Op(chosen)));
+        let (cases, ok, carried) = Self::arm_values(scrutinee, &rest);
         // The names the arms give values to take them now; after a resume
         // inside an arm the frame gives them back.
         for arm in arms {
-            self.match_binds(&arm.pat, scrutinee.ty, &rest);
+            self.match_binds(&arm.pat, cases, &ok, &carried);
         }
         let when_running = self.out.pop().expect("the scrutinee");
         // Resuming: the arm whose sites hold the one resumed.

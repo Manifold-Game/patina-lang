@@ -752,9 +752,11 @@ pub enum Stmt {
         value: Option<Expr>,
         range: TextRange,
     },
-    /// `fail .reason`: the function fails with case `case` of its error.
+    /// `fail .reason`: the function fails with case `case` of its error, and the
+    /// values the case carries, when its error's cases carry some [A3].
     Fail {
         case: u16,
+        values: Vec<Expr>,
         range: TextRange,
     },
     While {
@@ -1059,8 +1061,8 @@ pub fn stmt_children<'s>(
             st(body);
         }
         Stmt::Defer { body, .. } | Stmt::Server { body, .. } => st(body),
-        Stmt::Emit { args, .. } => args.iter().for_each(ex),
-        Stmt::Fail { .. } | Stmt::Break { .. } | Stmt::Continue { .. } => {}
+        Stmt::Emit { args, .. } | Stmt::Fail { values: args, .. } => args.iter().for_each(ex),
+        Stmt::Break { .. } | Stmt::Continue { .. } => {}
     }
 }
 
@@ -1255,9 +1257,11 @@ fn map_stmts(v: &mut [Stmt], f: &dyn Fn(TextRange) -> TextRange) {
                     map_expr(a, f);
                 }
             }
-            Stmt::Fail { range, .. } | Stmt::Break { range } | Stmt::Continue { range } => {
+            Stmt::Fail { range, values, .. } => {
+                values.iter_mut().for_each(|x| map_expr(x, f));
                 *range = f(*range)
             }
+            Stmt::Break { range } | Stmt::Continue { range } => *range = f(*range),
             Stmt::While {
                 cond,
                 body,

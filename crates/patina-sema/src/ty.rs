@@ -21,6 +21,9 @@ pub enum Repr {
     Point,
     /// What a trace hit: its point, its distance and the entity, if one [P5].
     Hit,
+    /// Items of one kind the run holds (`ItemStack`): the engine's held value, its
+    /// kind and its count. Unique [A6].
+    Stack,
 }
 
 /// A struct's shape: its name and its fields in order [A4]. Interned, so a [`Ty`]
@@ -97,6 +100,8 @@ pub enum Ty {
     Speed,
     /// How often (`2/s`), a second [T5]. One over a rate is a time.
     Rate,
+    /// A point in real-world time (`now()`), in milliseconds since 1970 UTC [A8].
+    Moment,
     /// A struct value [A4].
     Struct(&'static StructTy),
     /// A value of an enum whose cases carry values [A3].
@@ -152,6 +157,7 @@ impl Ty {
             "distance" => Ty::Distance,
             "speed" => Ty::Speed,
             "rate" => Ty::Rate,
+            "Moment" => Ty::Moment,
             "Entity" => Ty::Entity,
             "Player" => Ty::Player,
             "Task" => Ty::Task,
@@ -209,6 +215,19 @@ impl Ty {
             Ty::Thing(_) | Ty::List(_) => true,
             Ty::Opt(t) => t.holds_a_thing(),
             Ty::Struct(s) => s.fields.iter().any(|(_, t)| t.holds_a_thing()),
+            _ => false,
+        }
+    }
+
+    /// Whether a value of this type can't be copied, only handed over, and can't
+    /// vanish [A6, A9]: an amount, an item stack, and a struct or optional holding
+    /// one.
+    pub fn is_unique(self) -> bool {
+        match self {
+            Ty::Amount(_) => true,
+            Ty::Host(h) => h.repr == Repr::Stack,
+            Ty::Opt(t) => t.is_unique(),
+            Ty::Struct(s) => s.fields.iter().any(|(_, t)| t.is_unique()),
             _ => false,
         }
     }
@@ -357,6 +376,7 @@ impl fmt::Display for Ty {
             Ty::Distance => "distance",
             Ty::Speed => "speed",
             Ty::Rate => "rate",
+            Ty::Moment => "Moment",
             Ty::Struct(s) => return f.write_str(&s.name),
             Ty::Payload(p) => return f.write_str(&p.name),
             Ty::Trait(_) | Ty::Thing(_) => "{trait}",

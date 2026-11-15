@@ -63,6 +63,9 @@ pub struct ParamSig {
     pub ty: Ty,
     /// What a labelled parameter takes when the call leaves it out.
     pub default: Option<crate::items::Const>,
+    /// `look` before a unique type: the function only reads the value, and the
+    /// caller keeps it [A6]. Any other parameter of a unique type takes it.
+    pub look: bool,
 }
 
 /// A `host fn` or `host let` on a receiver type.
@@ -79,6 +82,8 @@ pub struct HostMember {
     pub doc: String,
     /// What predicted code may do with it [P3].
     pub predicted: Predicted,
+    /// What a `host fn` fails with: `fails BagFull` [A1].
+    pub fails: Option<Ty>,
 }
 
 /// A `host event`: what a component's `on` handler hears.
@@ -487,6 +492,7 @@ pub fn read(src: &str) -> (HostPrelude, Vec<Diagnostic>) {
             Some("placed") => (Repr::Placed, None),
             Some("point") => (Repr::Point, None),
             Some("hit") => (Repr::Hit, None),
+            Some("stack") => (Repr::Stack, None),
             other => {
                 diags.push(Diagnostic::error(
                     "P0801",
@@ -559,6 +565,7 @@ pub fn read(src: &str) -> (HostPrelude, Vec<Diagnostic>) {
                 name: pn.text.clone(),
                 ty,
                 default,
+                look: param.look().is_some(),
             });
         }
         let id = BindingId(next_id);
@@ -594,6 +601,7 @@ pub fn read(src: &str) -> (HostPrelude, Vec<Diagnostic>) {
                 id,
                 doc,
                 predicted: Predicted::Server,
+                fails: None,
             });
             continue;
         }
@@ -617,6 +625,7 @@ pub fn read(src: &str) -> (HostPrelude, Vec<Diagnostic>) {
             continue;
         };
         let result = ty_of(item.ty(), &mut diags);
+        let fails = item.fails().map(|t| ty_of(Some(t), &mut diags));
         p.members.push(HostMember {
             receiver: receiver_ty,
             name: name.text.clone(),
@@ -631,6 +640,7 @@ pub fn read(src: &str) -> (HostPrelude, Vec<Diagnostic>) {
             id,
             doc,
             predicted: Predicted::Server,
+            fails,
         });
     }
     // Everything declared so far is the host's own: a mod's types come after.

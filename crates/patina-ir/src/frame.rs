@@ -49,7 +49,7 @@ pub enum Stored {
 
 pub fn stored(ty: Ty) -> Stored {
     match ty {
-        Ty::Int | Ty::Amount(_) | Ty::Task => Stored::I64,
+        Ty::Int | Ty::Amount(_) | Ty::Task | Ty::Moment => Stored::I64,
         Ty::Host(h) if h.repr == patina_sema::Repr::Placed => Stored::I64,
         Ty::Host(h) if h.repr == patina_sema::Repr::Point => {
             Stored::Cells(crate::lower::flat(ty).len() as u32)

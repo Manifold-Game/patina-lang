@@ -704,8 +704,12 @@ impl Cx<'_> {
             AS::Expr(e) => self.expr_stmt(e),
             // A `fail` whose reason is a mistake (reported) still leaves the body.
             AS::Fail(f) => {
-                let case = self.fail_case(f.value(), range).unwrap_or(0);
-                Some(Stmt::Fail { case, range })
+                let (case, values) = self.fail_case(f.value(), range).unwrap_or((0, Vec::new()));
+                Some(Stmt::Fail {
+                    case,
+                    values,
+                    range,
+                })
             }
             AS::While(w) => self.while_stmt(w, range),
             AS::For(f) => self.for_stmt(f, range),
@@ -1509,29 +1513,39 @@ impl Cx<'_> {
     }
 
     /// `fail .reason`: the case of the body's error enum it names.
-    fn fail_case(&mut self, value: Option<ast::Expr<'_>>, range: TextRange) -> Option<u16> {
+    /// What a `fail` fails with: the case, and the values it carries when the
+    /// error's cases carry some (`fail .too_poor(listing.price)`) [A1, A3].
+    fn fail_case(
+        &mut self,
+        value: Option<ast::Expr<'_>>,
+        range: TextRange,
+    ) -> Option<(u16, Vec<Expr>)> {
         if self.in_defer {
             self.no_exit_in_defer(range, "fail", "fail");
             return None;
         }
-        let Some(Ty::Enum(e)) = self.fails else {
-            self.report(diag(|| {
-                Diagnostic::error(
-                    "P0704",
-                    range,
-                    "only a function that says it `fails` can fail",
-                )
-                .help("add `fails` and the reasons to its signature: `-> Coins fails AmountError`")
-            }));
-            return None;
+        let err = match self.fails {
+            Some(t @ (Ty::Enum(_) | Ty::Payload(_))) => t,
+            _ => {
+                self.report(diag(|| {
+                    Diagnostic::error(
+                        "P0704",
+                        range,
+                        "only a function that says it `fails` can fail",
+                    )
+                    .help("add `fails` and the reasons to its signature: `-> Coins fails AmountError`")
+                }));
+                return None;
+            }
         };
         let v = value?;
-        let x = self.expr(v, Some(Ty::Enum(e)));
+        let x = self.expr(v, Some(err));
         match x.kind {
-            ExprKind::EnumCase(_, case) if x.ty == Ty::Enum(e) => Some(case),
+            ExprKind::EnumCase(_, case) if x.ty == err => Some((case, Vec::new())),
+            ExprKind::CaseValue { case, args } if x.ty == err => Some((case, args)),
             ExprKind::Error => None,
             _ => {
-                let want = self.a(Ty::Enum(e));
+                let want = self.a(err);
                 self.report(diag(|| {
                     Diagnostic::error(
                         "P0705",
@@ -2767,6 +2781,9 @@ impl Cx<'_> {
     fn fails_of(&self, e: &Expr) -> Option<Ty> {
         match &e.kind {
             ExprKind::Call { fails, .. } | ExprKind::RemoteCall { fails, .. } => *fails,
+            ExprKind::HostCall { binding, .. } => {
+                self.cx.prelude.binding(*binding).and_then(|m| m.fails)
+            }
             ExprKind::AmountVar {
                 op: AmountOp::Split,
                 ..
@@ -2843,6 +2860,8 @@ impl Cx<'_> {
         let (en, failing, over) = match (self.fails_of(x), x.ty) {
             (None, Ty::Enum(e)) => (e, false, Over::Enum),
             (Some(Ty::Enum(err)), _) => (err, true, Over::Enum),
+            // A failure whose cases carry values: `.too_poor(need) =>` [A1, A3].
+            (Some(Ty::Payload(p)), _) => (0, true, Over::Values(p)),
             (None, Ty::Payload(p)) => (0, false, Over::Values(p)),
             (None, Ty::Entity) => (0, false, Over::Entity),
             _ => {
@@ -3500,7 +3519,13 @@ impl Cx<'_> {
                 };
                 let (names, defaults) = host_params(&member);
                 let checked = self.args_with(&member.name, &names, &defaults, args, range);
-                self.host_call_of(receiver, member, checked, n.range, range)
+                let fails = member.fails.is_some();
+                let e = self.host_call_of(receiver, member, checked, n.range, range);
+                // A host function that can fail is handled as a mod's is [A1].
+                if fails && !how.handled {
+                    self.unhandled(&e, &n.text);
+                }
+                e
             }
             MemberOf::Query => self.query(n, call.unwrap_or(&[]), range),
             // Each in a function of its own: `member` is a level of every nested
@@ -6099,6 +6124,32 @@ impl Cx<'_> {
             });
             return self.member(receiver, t, Some(args), range, how);
         }
+        // `now()`: the real-world time, the world's own [A8].
+        if t.text == "now"
+            && let Some(w) = self.cx.prelude.global("world").cloned()
+            && self
+                .cx
+                .prelude
+                .member(w.result, &t.text)
+                .is_some_and(|m| m.kind == MemberKind::Fn)
+        {
+            let missing = self.missing(&w, t.range);
+            let receiver = Box::new(Expr {
+                kind: ExprKind::HostCall {
+                    binding: w.id,
+                    receiver: Box::new(Expr {
+                        kind: ExprKind::Error,
+                        ty: Ty::Unit,
+                        range: t.range,
+                    }),
+                    args: Vec::new(),
+                    missing,
+                },
+                ty: w.result,
+                range: t.range,
+            });
+            return self.member(receiver, t, Some(args), range, how);
+        }
         self.no_function(t);
         self.args_alone(Some(args));
         error_expr(range)
@@ -6501,6 +6552,10 @@ impl Cx<'_> {
             // A quantity scales by a plain number, and a rate is two kinds; `/`
             // divides whatever numbers it is given.
             BinOp::Mul | BinOp::FDiv => None,
+            // A moment and a time, or two moments [A8].
+            BinOp::Add if left == Ty::Moment => Some(Ty::Time),
+            BinOp::Sub if left == Ty::Moment => None,
+            _ if left == Ty::Moment => Some(Ty::Moment),
             _ if self.is_vec(left) => matches!(op, BinOp::Add | BinOp::Sub).then_some(left),
             _ if left.is_floating() => Some(left),
             _ => Some(Ty::Int),
@@ -6557,6 +6612,9 @@ impl Cx<'_> {
                     | Ty::Time
                     | Ty::Distance
                     | Ty::Enum(_)
+                    | Ty::Moment
+                    // Two players are the same player by their lasting ids.
+                    | Ty::Player
                     | Ty::Error
             )
         };
@@ -6585,6 +6643,34 @@ impl Cx<'_> {
             }));
         }
         binary_of(op, a, b, Ty::Bool, range)
+    }
+
+    /// How much an amount holds, as a plain number: its cell's for the component's
+    /// own var, the value's for one in flight [O7].
+    fn amount_value(&mut self, x: Expr) -> Expr {
+        let range = x.range;
+        let kind = match x.kind {
+            ExprKind::Var(var) => ExprKind::AmountVar {
+                op: AmountOp::Value,
+                var,
+                name: self.component.vars[var].name.clone(),
+                args: Vec::new(),
+            },
+            kind => ExprKind::AmountHeld {
+                op: AmountOp::Value,
+                target: Box::new(Expr {
+                    kind,
+                    ty: x.ty,
+                    range,
+                }),
+                args: Vec::new(),
+            },
+        };
+        Expr {
+            kind,
+            ty: Ty::Int,
+            range,
+        }
     }
 
     /// Arithmetic and ordering: ints with ints, floats and quantities with their own
@@ -6637,6 +6723,28 @@ impl Cx<'_> {
                 BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => Ty::Bool,
                 _ => Ty::Error,
             };
+            return binary_of(op, a, b, ty, range);
+        }
+        let ordering = matches!(op, BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge);
+        // An amount compares with a plain number: how much it holds [O7]. It is
+        // never added to, taken from or scaled.
+        if ordering && matches!(a.ty, Ty::Amount(_)) && b.ty == Ty::Int {
+            a = Box::new(self.amount_value(*a));
+        }
+        if ordering && matches!(b.ty, Ty::Amount(_)) && a.ty == Ty::Int {
+            b = Box::new(self.amount_value(*b));
+        }
+        // A moment and a time [A8]: a moment later or earlier, how long between two
+        // moments, and which comes first.
+        let moment = match (a.ty, b.ty, op) {
+            (Ty::Moment, Ty::Time, BinOp::Add | BinOp::Sub) | (Ty::Time, Ty::Moment, BinOp::Add) => {
+                Some(Ty::Moment)
+            }
+            (Ty::Moment, Ty::Moment, BinOp::Sub) => Some(Ty::Time),
+            (Ty::Moment, Ty::Moment, _) if ordering => Some(Ty::Bool),
+            _ => None,
+        };
+        if let Some(ty) = moment {
             return binary_of(op, a, b, ty, range);
         }
         // A whole number beside a float or a quantity [B8, call G]. `*` and `/` take
