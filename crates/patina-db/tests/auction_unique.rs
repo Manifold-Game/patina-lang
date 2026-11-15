@@ -1,5 +1,5 @@
 //! Rung 10's unique values [A6], as the checker gives them: the auction house checks
-//! beside stand-ins for the coin purse and the mail, `a1`, `a2` and `a3` are said
+//! beside its stand-ins, the coin purse and the mail, `a1`, `a2` and `a3` are said
 //! word for word, and each rule of the pass is kept and refused.
 
 mod review_sema_support;
@@ -7,38 +7,10 @@ use review_sema_support::{Seen, alone, build};
 
 const EXAMPLE: &str = include_str!("../../../examples/scripts/05-auction-house/auction_house.pta");
 
-/// The coin purse (rung 3's).
-const PURSE: &str = "pub amount Coins
-
-component CoinPurse {
-    sync(owner) var balance: Coins = Coins.zero
-    pub fn deposit(coins: Coins) {
-        balance.merge(coins)
-    }
-    pub fn withdraw(amount: int) -> Coins fails AmountError {
-        let taken = try balance.split(amount)
-        return taken
-    }
-}
-";
-
-/// A mail that pays a player who carries a purse and keeps what it is sent.
-const MAIL: &str = "component Mail {
-    var parcels: [int: ItemStack] = [:]
-    var next = 1
-    pub fn send_coins(coins: Coins, to: Player) {
-        if let p: Player with CoinPurse = to {
-            p.CoinPurse.deposit(coins)
-        } else {
-            coins.burn(\"mail: no purse\")
-        }
-    }
-    pub fn send_item(item: ItemStack, to: Player) {
-        parcels[next] = item
-        next += 1
-    }
-}
-";
+/// The coin purse (rung 3's) and the mail the example sends by (Q6): the ladder's
+/// stand-ins for folder 05.
+const PURSE: &str = include_str!("../../../tests/mods/patina-coin/scripts/coin_purse.pta");
+const MAIL: &str = include_str!("../../../tests/mods/patina-auction/scripts/mail.pta");
 
 fn house(src: &str) -> Option<Vec<Seen>> {
     let o = build(&[

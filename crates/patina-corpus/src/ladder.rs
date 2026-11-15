@@ -29,7 +29,10 @@
 //! scoreboard.pta`), and one that uses its Cooldown or Effects with those of
 //! `tests/mods/patina-frost/scripts/`, and one that pulls with `motion.pull` with
 //! `tests/mods/patina-grapple/scripts/pull.pta`, as the assets come from `examples/assets.txt`:
-//! the base library is written in Patina and isn't written yet. The report names the
+//! the base library is written in Patina and isn't written yet. One that sends by
+//! `world.Mail`, or takes coins with `CoinPurse.withdraw`, is compiled with the
+//! auction house's mail and rung 3's coin purse (`tests/mods/patina-auction/
+//! scripts/mail.pta`, `tests/mods/patina-coin/scripts/coin_purse.pta`). The report names the
 //! stand-ins each folder was built with. A script that declares a component
 //! another script of its folder declares too is an alternative (03's `nowait.pta`
 //! beside `king_of_the_hill.pta`): it is built in a mod of its own, as a mistake is.
@@ -167,7 +170,13 @@ struct Standins {
     /// Health, Button and a CoinPurse that can be added to: each by the name of
     /// its component, its file and its text.
     towers: Vec<(&'static str, String, String)>,
+    /// The auction house's mail, and the coin purse it pays into.
+    mail: Option<String>,
+    purse: Option<String>,
 }
+
+const MAIL: &str = "tests/mods/patina-auction/scripts/mail.pta";
+const PURSE: &str = "tests/mods/patina-coin/scripts/coin_purse.pta";
 
 const SCOREBOARD: &str = "tests/mods/patina-koth/scripts/scoreboard.pta";
 const PULL: &str = "tests/mods/patina-grapple/scripts/pull.pta";
@@ -197,6 +206,8 @@ impl Standins {
                 .filter_map(|n| read(&frost_standin(n)).map(|t| (n.to_string(), t)))
                 .collect(),
             pull: read(PULL),
+            mail: read(MAIL),
+            purse: read(PURSE),
             towers: TOWERS
                 .iter()
                 .filter_map(|(component, file)| {
@@ -265,6 +276,32 @@ fn build_mod(
             db.set_file(&format!("scripts/base__{file}.pta"), text.clone());
             used.insert(towers_standin(file));
         }
+    }
+    // The auction house's: the mail when a script sends by it, and the purse
+    // that can be taken from when a script takes from one (or the mail pays
+    // into one), each when no script declares it.
+    let declares = |c: &str| {
+        scripts
+            .iter()
+            .any(|(_, t)| t.contains(&format!("component {c}")))
+    };
+    let wants_mail = scripts.iter().any(|(_, t)| t.contains("world.Mail"));
+    if wants_mail
+        && !declares("Mail")
+        && let Some(text) = &standins.mail
+    {
+        db.set_file("scripts/base__mail.pta", text.clone());
+        used.insert(MAIL.to_string());
+    }
+    let wants_purse =
+        wants_mail || scripts.iter().any(|(_, t)| t.contains("CoinPurse.withdraw("));
+    if wants_purse
+        && !declares("CoinPurse")
+        && !used.contains(&towers_standin("coin_purse"))
+        && let Some(text) = &standins.purse
+    {
+        db.set_file("scripts/base__purse.pta", text.clone());
+        used.insert(PURSE.to_string());
     }
     let wants_pull = scripts
         .iter()
