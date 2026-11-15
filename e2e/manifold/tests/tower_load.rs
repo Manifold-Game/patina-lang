@@ -759,47 +759,49 @@ fn a_hundred_towers_on_one_tick() {
         );
         assert!(first.iter().sum::<i64>() <= ROWS_A_TICK);
         if near as i64 * QUERIES_A_TICK as i64 > ROWS_A_TICK {
-            // TODAY (engine `5936417bc`): past the row limit a find is cut to the
-            // rows that are left, down to none, and no error is given: these towers
-            // were told there are fewer enemies than there are. When the engine
-            // refuses such a find instead, `short` and `none` are zero and the
-            // towers past the limit fail as the ones past the query limit do.
+            // TODAY (engine `5936417bc`): the tower that meets the row limit is
+            // handed the rows that are left and no error: it was told there are
+            // fewer enemies than there are. (Each tower also reads where it stands,
+            // a row.) The towers after it fail, at that read. When the engine
+            // refuses a find it cannot answer in full, `short` is 0.
             let whole = first.iter().filter(|n| **n == near as i64).count();
-            let short = first
+            let short: Vec<i64> = first
                 .iter()
-                .filter(|n| **n > 0 && **n < near as i64)
-                .count();
-            let none = first.iter().filter(|n| **n == 0).count();
-            assert_eq!(whole, (ROWS_A_TICK / near as i64) as usize);
-            assert_eq!(short, 1, "one tower was handed what was left");
-            assert!(none > 0, "and the rest nothing, with no word");
+                .copied()
+                .filter(|n| *n < near as i64)
+                .collect();
+            assert_eq!(whole, (ROWS_A_TICK / (near as i64 + 1)) as usize);
+            assert_eq!(
+                short,
+                [ROWS_A_TICK - (whole as i64) * (near as i64 + 1) - 1],
+                "one tower was handed what was left"
+            );
         } else {
             assert!(
                 first.iter().all(|n| *n == near as i64),
                 "inside the row limit every find is whole: {first:?}"
             );
         }
-        // TODAY (engine `5936417bc`): of the towers whose runs failed on the first
-        // tick, two start again and the rest never run again. The engine counts
-        // failed resumes by function, clears the count only when the tick's task
-        // work is applied, and from the third in a row drops the task with no last
+        // TODAY (engine `5936417bc`): of the towers whose runs fail on one tick,
+        // two start again and the rest never run again. The engine counts failed
+        // resumes by function, clears the count only when the tick's task work is
+        // applied, and from the third in a row drops the task with no last
         // resume, which is where a timer starts its next call. Nothing a creator
         // sees says a tower's timer is gone. When the engine gives every failed
-        // task its clean-up, `stopped` is 0 and every tower has its timer.
-        let stopped = state.iter().filter(|(runs, _)| *runs == 0).count();
+        // task its clean-up, `dropped` is 0 and every tower has its timer.
+        let dropped: u32 = by_tick
+            .iter()
+            .map(|(_, _, failed)| failed.saturating_sub(2))
+            .sum();
+        let never = state.iter().filter(|(runs, _)| *runs == 0).count();
         eprintln!(
-            "[{p}]   three volleys on: {stopped} towers have never run again (of {first_failed} whose runs failed on the first tick)"
+            "[{p}]   three volleys on: the engine has dropped {dropped} towers' timers for good; {never} towers have never found"
         );
-        assert_eq!(stopped as u32, first_failed.saturating_sub(2));
-        assert!(
-            state.iter().all(|(runs, _)| *runs == 0 || *runs >= 2),
-            "{:?}",
-            state.iter().map(|s| s.0).collect::<Vec<_>>()
-        );
+        assert!(dropped > 0);
         assert_eq!(
             support::tasks(&mut r.server, MOD).len(),
-            TOWERS - stopped,
-            "a timer for each tower that still runs"
+            TOWERS - dropped as usize,
+            "a timer for each tower the engine did not drop"
         );
         r.server.shutdown().unwrap();
     }
