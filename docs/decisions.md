@@ -13,8 +13,13 @@ not listed here is still open.
   compiler enforces this [C8]. In full: types, enums, structs, traits, amounts and
   components are Capitalized; cases, fields, functions, parameters, locals, `needs` names
   and events are lowercase [decided under the owner's delegation, 2026-11-13].
-- A mod's type cannot take the name of one of the engine's types, and a function cannot
-  be named like an event its component handles
+- A mod's own type may take the name of one of the engine's types (`enum Aim` beside the
+  engine's `Aim`): inside the mod the mod's type wins, and a message that must name both
+  says "the engine's `Aim`". The language's own words stay reserved. This replaces the
+  rule of 2026-11-13 (a mod's type could not take an engine type's name), under which
+  any name the engine gains could break a mod that was fine the day before
+  [decided under the owner's delegation, 2026-11-14].
+- A function cannot be named like an event its component handles
   [decided under the owner's delegation, 2026-11-13].
 - A name that code reads bare (a local, a setting, a var, a function, a `needs` name, an
   event, a type) cannot be a keyword. A parameter, a field and an enum case can be any
@@ -52,6 +57,12 @@ not listed here is still open.
   hold several components and shared helpers.
 - `let` is a setting: you tune it per entity in the inspector, and code can read it but
   not change it. `var` is state: it changes while the game runs and is saved.
+- A setting may point at a thing placed in the world (`let spawn_point: Marker`,
+  `let road: Path`, `let start_button: Button`): it is the thing's lasting id, as `Zone`
+  is, and a handler may hear its events (`on start_button.pressed`).
+  `let goblin: Prefab with Enemy` is declared to the engine, which holds the prefab to
+  what it must carry, in the mod's defaults and in the editor
+  [decided under the owner's delegation, 2026-11-14].
 - A setting tuned while the game runs (in the studio or with the console) takes effect at
   once: code reads the new value next time, and timers re-read their intervals (T5). The
   component then gets `on settings_changed`, which also runs when a new default from a
@@ -169,6 +180,8 @@ not listed here is still open.
 - Units are part of numbers: time `ms s min t`, angle `deg rad turn`, distance `m cm`,
   and rates by division (`m/s`). A bare `0` works for any unit. Game time is an API,
   not a unit (`on dawn`, `world.clock.now > 20:00`).
+- `2/s` is a rate: a number over a time is a rate, a number over a rate is a time, and a
+  rate times a time is a number [decided under the owner's delegation, 2026-11-14].
 - `+=`, `-=`, `*=` and `/=` exist; `++` and `--` don't [C6].
 - `round(x)`, `floor(x)` and `ceil(x)` make a plain float a whole number; `round`
   takes halves away from zero, exactly, for every float. A quantity is made plain first
@@ -205,6 +218,11 @@ not listed here is still open.
   inside `{…}` is a literal of its own with the same rules
   [decided under the owner's delegation, 2026-11-11; the last two, 2026-11-12].
 - "Maybe nothing" is `Type?` with `none`, `if let`, `?.` and `??`.
+- An optional used as if it were there is one error (P0329) for every kind of optional,
+  and each `T?` knows why it might be none, so the message can say it ("`target` might be
+  none: there may be no enemy in range"). `x?.Component?.f()` calls through an entity
+  that may be missing and a component it may not carry
+  [decided under the owner's delegation, 2026-11-14].
 - Every type has an optional, plain values included (`int?`, `time?`, `Entity?`): a value
   where a `T?` is wanted is there, `if let`, `??` (with a value, `return` or `fail`) and
   `?.` read one, and an upgrade's `old.x` is an ordinary `T?`. Underneath, a `T?` whose
@@ -283,6 +301,9 @@ not listed here is still open.
   both: the compiled code fails the run for a refusal unless the engine has already
   reported that refusal as the task's own
   [decided under the owner's delegation, 2026-11-14].
+- When the engine refuses a find or a read because the mod has asked too much in one
+  tick, or of too large an area, the failed run says that in the compiler's own words,
+  not the engine's `too-large` [decided under the owner's delegation, 2026-11-14].
 - What a mod may raise is capped by the engine: an event's arguments at 4,096 bytes,
   and for one mod in one tick half an inbox of events (4,096) and 1 MiB of arguments.
   A raise past either is a refusal and fails the run at that raise
@@ -328,6 +349,12 @@ not listed here is still open.
 - `world.spawn(…)` gives the new entity at once, so the run can keep it in a var or pass
   it on, but the entity exists from the next tick: reading its components before then
   gives nothing. A failed run spawns nothing.
+- A call that gives nothing, on an entity spawned in this run, is made when the entity
+  exists (the next tick), in the order written; anything that needs an answer from it
+  fails the run at that line. That only calls written in the function that spawned the
+  entity are held is this compiler's limit, not the language's, and its error says what
+  to do. An entity spawned this tick and put in a `var` reads back in that tick as still
+  to come and, if it never came to be, later as `none` [decided under the owner's delegation, 2026-11-14].
 - `Entity with Enemy` also has everything Enemy needs, including what those components need.
   Outsiders use the component's name (`foe.Health`); the names a component gives its
   needs are private. An entity has at most one of each component, and needs share it. If
@@ -480,7 +507,12 @@ not listed here is still open.
   never runs them [decided under the owner's delegation, 2026-11-11].
 - A reference kept across a wait is saved as the thing's lasting id and found again on
   resume. Using one that is gone fails the run at that line; what makes sense for an
-  offline player (`tell`) does nothing [decided by the owner, 2026-11-11; not built yet].
+  offline player (`tell`) does nothing [decided by the owner, 2026-11-11]. Built
+  2026-11-14 for an entity, a thing found through a trait and a `Player` across a wait,
+  and for an entity in a `var` (`var target: Entity? = none` reads `none` once it is
+  gone); a list is still not kept. A call on the component of an entity that left the
+  world while the call waited says so. On a player's machine, which cannot ask for an
+  id, a `var` keeps the handle it was sent [decided under the owner's delegation, 2026-11-14].
 - A paused call whose wait changed finishes on the old version, as above; as soon as
   every function it is paused in matches the new code again (its next wait is in a
   function the edit left alone), it carries on in the new code
@@ -584,6 +616,11 @@ not listed here is still open.
 - In this compiler a list comes only from a query (or is written out after
   `for … in`), and is only looped over or counted; a loop over a list holds no `wait`.
   Building, indexing, changing or keeping one is refused with words [decided under the owner's delegation, 2026-11-14].
+- `entity.nearby(X, within: r)` is a list, nearest first, without the entity itself. A
+  list is asked `count`, `first`, `last`, `max_by`, `min_by`, `any` and `filter`; on a
+  tie `max_by` and `min_by` keep the earlier item. In this compiler a closure is written
+  only where one of those takes it, and is compiled in place
+  [decided under the owner's delegation, 2026-11-14].
 
 ## Maps
 
@@ -621,6 +658,13 @@ not listed here is still open.
 - `for x in [a, b]` works every item out once, in order, before the first pass. In a
   function that waits, the items are kept with the paused call
   [decided under the owner's delegation, 2026-11-11].
+- `for i in a..b` counts whole numbers with both ends in; an end below the start is no
+  turn. A range is written only there: as a value, with a step or counting down it is
+  refused with words [decided under the owner's delegation, 2026-11-14].
+- A `while` that nothing inside it can end is an error, exactly when the checker can see
+  that nothing in the loop changes what its condition reads; nothing is said of any
+  other loop. The studio's warning below stands beside it
+  [decided under the owner's delegation, 2026-11-14].
 - The studio warns about a `while` that never waits. Fuel metering stops any loop that
   slips through, and the rest of the world keeps running.
 
@@ -633,6 +677,19 @@ not listed here is still open.
 - Each timer's first run lands at a seeded point in its interval, so things built together
   don't fire together. A run that is still waiting when the next is due makes that one skip.
 - All timers share one engine schedule, and a save stores only when each runs next.
+- A timer's interval must be a time above zero; otherwise the run fails with words at the
+  interval and the timer looks again each second. After a failed run a timer runs a
+  whole interval later, not at its old place in the interval
+  [decided under the owner's delegation, 2026-11-14].
+- A timer is named by its interval as written (and which one, when two are alike): a
+  live edit that rewrites the interval makes a new timer, which starts; one that edits
+  only the body is the same timer and keeps its time
+  [decided under the owner's delegation, 2026-11-14].
+- In this compiler a timer is a paused call for each component that has one, not yet the
+  engine's one schedule. Its clean-up starts its next call, and runs even when the call
+  is cancelled before its first lines: an exception, for timers only, to the rule that a
+  task cancelled before its first lines never runs them
+  [decided under the owner's delegation, 2026-11-14].
 - Per-tick work for hundreds of entities belongs in engine-backed components (PathFollower).
   `on tick` stays available, and the studio shows its cost.
 
