@@ -19,6 +19,8 @@ hoard 1 running:Task? I64
 hoard--public 1 stage:int,kept:int I64;I64
 hoard--public 2 stage:int,kept:int,cleanups:int I64;I64;I64
 hoard--settings 1 doublings:int I64
+ledger 1 marks:[int:int],who:[int:Player] List(Record(key:I64|value:I64));List(Record(key:I64|value:Record(hi:U64|lo:U64)))
+ledger--public 1 found:int,kept:int,walked:int,counted:int,timed:int,same:int,failed:int,skipped:int I64;I64;I64;I64;I64;I64;I64;I64
 lister 1 kept:Entity?,counting:Task? Option(EntityRef);I64
 lister--public 1 found:int,nearest:int,farthest:int,heaviest:int,lightest:int,some_heavy:int,heavy:int,no_turns:int,one_turn:int,turns:int,most:int,least:int I64;I64;I64;I64;I64;I64;I64;I64;I64;I64;I64;I64
 lister--public 2 found:int,nearest:int,farthest:int,heaviest:int,lightest:int,some_heavy:int,heavy:int,no_turns:int,one_turn:int,turns:int,most:int,least:int,at_the_end:int I64;I64;I64;I64;I64;I64;I64;I64;I64;I64;I64;I64;I64

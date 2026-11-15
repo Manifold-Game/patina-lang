@@ -1,0 +1,64 @@
+// For rung 10 (docs/slice-10-report.md): each new thing run in the engine once. A
+// map of ints set, set again, an entry taken out, read back, walked, counted; a
+// moment; a player kept in a map and compared; a failure that carries a value,
+// matched; `?? continue` in a loop. Each var says what one of them gave.
+
+enum Short { none_left, too_few(have: int) }
+
+component Ledger {
+    sync var found = 0      // marks[3] after it was set again: 31
+    sync var kept = 0       // entries left: 2
+    sync var walked = 0     // the keys walked over: 3 + 1
+    sync var counted = 0    // values over 15: 1
+    sync var timed = 0      // a second on is later: 1
+    sync var same = 0       // the player kept in the map is the one who used it: 1
+    sync var failed = 0     // what `.too_few` carried, and 100: 103
+    sync var skipped = 0    // the turns `?? continue` let through: 10 + 20
+    var marks: [int: int] = [:]
+    var who: [int: Player] = [:]
+
+    fn take(n: int) -> int fails Short {
+        if n == 0 { fail .none_left }
+        if n < 5 { fail .too_few(n) }
+        return n
+    }
+
+    on use(by: Player) {
+        marks[3] = 30
+        marks[1] = 10
+        marks[3] = 31
+        marks[2] = 20
+        marks.remove(2)
+        found = marks[3] ?? -1
+        kept = marks.count
+        for k, v in marks {
+            walked += k
+        }
+        counted = marks.values.count(v => v > 15)
+        let at = now()
+        if at + 1s > at {
+            timed = 1
+        }
+        who[1] = by
+        if let p = who[1] {
+            if p == by {
+                same = 1
+            }
+        }
+        match take(3) {
+            n: int => {
+                failed = n
+            }
+            .none_left => {
+                failed = -1
+            }
+            .too_few(have) => {
+                failed = 100 + have
+            }
+        }
+        for i in [1, 0, 2] {
+            let n = take(i * 10) ?? continue
+            skipped += n
+        }
+    }
+}

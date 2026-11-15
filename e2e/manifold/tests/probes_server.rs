@@ -17,6 +17,8 @@
 //! - `what_rung_9_added_runs`: each list function, a range (empty, of one number,
 //!   with a wait in each turn), `?.` through a component, an event with values,
 //!   `max` and `min` (`lister.pta`)
+//! - `what_rung_10_added_runs`: a map's operations, `count(test)`, a moment, a player
+//!   kept in a map and compared, failing with values, `?? continue` (`ledger.pta`)
 
 mod support;
 
@@ -761,6 +763,32 @@ fn what_rung_9_added_runs() {
     w.step(second);
     assert_eq!(w.held(post, LISTER)[9], 6);
     assert!(support::tasks(&mut w.server, MOD_ID).is_empty());
+    w.no_problems();
+    w.server.shutdown().unwrap();
+}
+
+/// Rung 10: each new thing run in the engine once (`ledger.pta`): a map of ints set,
+/// set again, an entry taken out, read back, walked and counted; a moment; a player
+/// kept in a map and compared; a failure that carries a value, matched; `?? continue`.
+#[test]
+fn what_rung_10_added_runs() {
+    const PUBLIC: &str = "patina-probes:ledger--public";
+    let mut w = world(&[]);
+    let post = w.post("patina-probes:ledger_post");
+    w.use_post(post);
+    assert_eq!(
+        w.held(post, PUBLIC),
+        [
+            31,  // `marks[3]`, set again in place
+            2,   // entries left after one taken out
+            4,   // the keys walked over, 3 and 1, in the order added
+            1,   // `count(v => v > 15)`
+            1,   // a second on is later
+            1,   // the player kept in the map is the one who used it
+            103, // `.too_few(3)`, matched
+            30,  // `?? continue` skipped the turn that failed
+        ]
+    );
     w.no_problems();
     w.server.shutdown().unwrap();
 }
