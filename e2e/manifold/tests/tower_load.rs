@@ -405,6 +405,10 @@ fn worst(of: &[f64]) -> f64 {
 /// the towers takes over the same world without them, for each tower.
 struct Firing {
     fuel: f64,
+    /// Of the fuel, what the timer's own function used (the ledger's row for it):
+    /// the rest is the task system around it, which reads what is due, loads the
+    /// component's parts, and writes them and the pause back.
+    own_fuel: f64,
     engine_us: f64,
     tick_us: f64,
 }
@@ -442,8 +446,24 @@ fn firing(kind: Kind, near: usize, ticks: u32) -> Firing {
     {
         assert_eq!(seen, near as i64, "all {near} in reach were found");
     }
+    // The timer's function is the label `<Component>.every …#wait`.
+    let component: String = kind
+        .component
+        .split('_')
+        .map(|w| {
+            let mut c = w.chars();
+            c.next()
+                .map(|f| f.to_uppercase().chain(c).collect::<String>())
+                .unwrap_or_default()
+        })
+        .collect();
+    let own_fuel = ledger(&mut r.server, true)
+        .into_iter()
+        .find(|l| l.name.starts_with(&format!("{component}.")) && l.name.ends_with("#wait"))
+        .map_or(0.0, |l| l.fuel as f64 / l.calls.max(1) as f64);
     r.server.shutdown().unwrap();
     Firing {
+        own_fuel,
         fuel: (now.fuel - row.fuel) as f64 / runs as f64,
         engine_us: (now.wall_us - row.wall_us) as f64 / runs as f64,
         tick_us: (with - without) / TOWERS as f64,
@@ -516,8 +536,8 @@ fn what_each_step_of_a_firing_costs() {
         for kind in [TIMER, FIND, FIRST, NEAREST, STRONGEST, SHOOT, SPLASH] {
             let f = firing(kind, near, ticks);
             eprintln!(
-                "[{p}] {near} in reach, {}: {:.0} fuel, {:.1} us by the engine's ledger, {:.1} us of the tick",
-                kind.what, f.fuel, f.engine_us, f.tick_us
+                "[{p}] {near} in reach, {}: {:.0} fuel ({:.0} of it the timer's own function), {:.1} us by the engine's ledger, {:.1} us of the tick",
+                kind.what, f.fuel, f.own_fuel, f.engine_us, f.tick_us
             );
             held_to_its_pin(kind, near, &f);
             table.push((kind, near, f));
@@ -539,8 +559,8 @@ fn what_each_step_of_a_firing_costs() {
     for (kind, ticks) in [(RANGE, ticks.min(40)), (SPAWN, 20)] {
         let f = firing(kind, 0, ticks);
         eprintln!(
-            "[{p}] {}: {:.0} fuel, {:.1} us by the engine's ledger",
-            kind.what, f.fuel, f.engine_us
+            "[{p}] {}: {:.0} fuel ({:.0} of it the timer's own function), {:.1} us by the engine's ledger",
+            kind.what, f.fuel, f.own_fuel, f.engine_us
         );
         held_to_its_pin(kind, 0, &f);
         table.push((kind, 0, f));
