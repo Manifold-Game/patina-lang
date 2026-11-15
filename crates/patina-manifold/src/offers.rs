@@ -231,6 +231,7 @@ impl Glue<'_> {
         );
         let (bundle, entity, args) = (b.param(0), b.param(1), b.param(2));
         b.emit(Inst::SetGlobal(self.bundle_global, l(bundle)));
+        self.no_timer_runs(&mut b);
         // The host checked the offering component; what it needs must be there too.
         for &c in o.reach.iter().skip(1) {
             let why = format!(

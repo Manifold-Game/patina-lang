@@ -593,6 +593,7 @@ impl Glue<'_> {
         b.store(MemTy::I32, l(s), FRAMES, i32c(0));
         b.emit(Inst::SetGlobal(pred, l(s)));
         b.emit(Inst::SetGlobal(self.bundle_global, l(bundle)));
+        self.no_timer_runs(&mut b);
 
         // The body's lasting id, which `emit`, `start` and amounts act on: only the
         // server knows it, so the server's run asks, in a server block of its own.

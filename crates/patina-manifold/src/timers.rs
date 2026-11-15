@@ -354,6 +354,16 @@ impl Glue<'_> {
         Ok(b.finish())
     }
 
+    /// At an entry of the mod that is no timer's: no timer's code is running. (A
+    /// timer's run that trapped left the mark set; a refusal for size in a
+    /// handler must fail its run, as it always did.) Nothing in a mod with no
+    /// timer.
+    pub(crate) fn no_timer_runs(&self, b: &mut FnBuilder) {
+        if let Some(st) = self.timers {
+            b.emit(Inst::SetGlobal(st.nested, i32c(0)));
+        }
+    }
+
     /// After a search or a read of entities whose answer is at `rp`, in a mod
     /// with timers: when the engine refused it for size (`too-large`) while a
     /// timer's code runs in its nested run, and `within` allows that to be one

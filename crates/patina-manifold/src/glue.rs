@@ -1342,6 +1342,7 @@ impl<'a> Glue<'a> {
         let mut b = FnBuilder::new("patina.sys.entity", vec![ValTy::I32], vec![]);
         let handle = b.param(0);
         b.emit(Inst::SetGlobal(self.bundle_global, l(handle)));
+        self.no_timer_runs(&mut b);
         if self.logs_refusals {
             b.call_fn(crate::glue_ext::LOG_REFUSALS, vec![], &[]);
         }
