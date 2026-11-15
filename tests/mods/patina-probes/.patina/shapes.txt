@@ -19,13 +19,19 @@ hoard 1 running:Task? I64
 hoard--public 1 stage:int,kept:int I64;I64
 hoard--public 2 stage:int,kept:int,cleanups:int I64;I64;I64
 hoard--settings 1 doublings:int I64
+lister 1 kept:Entity?,counting:Task? Option(EntityRef);I64
+lister--public 1 found:int,nearest:int,farthest:int,heaviest:int,lightest:int,some_heavy:int,heavy:int,no_turns:int,one_turn:int,turns:int,most:int,least:int I64;I64;I64;I64;I64;I64;I64;I64;I64;I64;I64;I64
 orders 1  -
 orders--public 1 turn:int,total:int I64;I64
 overflow 1  -
 overflow--public 1 kept:int I64
 overflow--settings 1 op:int I64
+pebble 1  -
+pebble--public 1 weight:int,weighings:int I64;I64
 releaser 1  -
 releaser--public 1 releases:int,last_held:time I64;F64
+scale 1  -
+scale--public 1 read:int I64
 shifty 1  -
 shifty--public 1 span:time,mode:Mode,count:int F64;Enum(calm|wild);I64
 shooter 1  -

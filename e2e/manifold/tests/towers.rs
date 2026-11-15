@@ -24,9 +24,13 @@
 //!   entity is its lasting id. The world is saved and the server started again,
 //!   where the same entity has another handle; the call goes on and reaches it, and
 //!   so does the var. (Before rung 9 a paused call kept the handle too, and used
-//!   it.) It also pins what this engine's save loses: the paused calls of an
-//!   entity spawned from an archetype.
-//! - `a_towers_timer_after_a_restart`: the same loss, as a creator meets it.
+//!   it.) The paused call of a thing spawned from an archetype is saved too, from
+//!   engine `ea2d5b149`.
+//! - `a_towers_timer_after_a_restart`: a tower's timer goes on after a save and a
+//!   restart.
+//! - `a_prefab_setting_is_held_to_what_it_carries`: `let goblin: Prefab with
+//!   Enemy` set, as an editor sets it, to a prefab that carries `Enemy` and to one
+//!   that does not.
 //! - `timers_start_apart_and_keep_time`: twenty towers put on one tick fire on
 //!   ticks of their own, each every 20; a `fire_rate` changed in data takes hold
 //!   after the next shot.
@@ -659,32 +663,33 @@ fn an_entity_kept_is_found_again() {
     assert_ne!(now, dummy, "the test wants the dummy's handle to have changed");
     assert_eq!(r.health(now), Some(10));
 
-    // TODAY (engine `5936417bc`): a save keeps the paused calls of the world's
-    // carrier and loses those of an entity spawned from an archetype (it is saved
-    // as its archetype and what differs from it, among the components an archetype
-    // can hold, and `manifold:guest-tasks` is not one). When the engine saves them,
-    // the first number is 1, and the keeper's call hurts the dummy too: 8 below,
-    // and 1 more hit on the keeper.
+    // A save keeps both paused calls: the world carrier's, and the keeper's, which
+    // is a thing spawned from an archetype. (Engine `5936417bc` lost the second:
+    // it saved such an entity as its archetype and what differed from it among
+    // the components an archetype can hold. `ea2d5b149` saves the rest too.)
     assert_eq!(
         (
             paused_calls(&mut r.server, keeper),
             paused_calls(&mut r.server, carrier)
         ),
-        (0, 1),
+        (1, 1),
         "the paused calls the save kept"
     );
 
-    // The carrier's paused call goes on and hurts the dummy it kept: the frame
-    // holds the dummy's lasting id, and the handle is this session's.
+    // Each paused call goes on and hurts the dummy it kept: the frame holds the
+    // dummy's lasting id, and the handle is this session's.
     let rate = support::tick_rate(&mut r.server);
     r.server.step(rate * 4).unwrap();
     r.no_problems();
     assert_eq!(
-        (r.health(now), hits(&mut r.server, carrier, WATCH_HITS)),
-        (Some(9), 1),
-        "the paused call reached the entity it kept"
+        (
+            r.health(now),
+            hits(&mut r.server, carrier, WATCH_HITS),
+            hits(&mut r.server, keeper, KEEPER_HITS)
+        ),
+        (Some(8), 1, 1),
+        "each paused call reached the entity it kept"
     );
-    assert_eq!(hits(&mut r.server, keeper, KEEPER_HITS), 0);
 
     // And the keeper's var still holds the dummy.
     support::use_entity(&mut r.server, r.body, keeper);
@@ -692,19 +697,18 @@ fn an_entity_kept_is_found_again() {
     r.no_problems();
     assert_eq!(
         (r.health(now), hits(&mut r.server, keeper, KEEPER_HITS)),
-        (Some(7), 10),
+        (Some(6), 11),
         "the var reached the entity it kept"
     );
     r.server.shutdown().unwrap();
 }
 
-/// TODAY (engine `5936417bc`): a tower's timer does not survive a save and a
-/// restart. A timer is a paused call its tower owns, and this engine's save loses
-/// the paused calls of an entity spawned from an archetype (see
-/// `an_entity_kept_is_found_again`). The tower's own state is saved, with the name
-/// of the call that is gone, so nothing starts the timer again. When the engine
-/// saves those calls, the two marked lines below change: the tower still has its
-/// call, and it goes on shooting.
+/// A tower's timer survives a save and a restart: it is a paused call its tower
+/// owns, saved with the tower, and it goes on at the tick it was due. (On engine
+/// `5936417bc` it did not: that engine's save lost the paused calls of an entity
+/// spawned from an archetype, the tower's own state kept the name of a call that
+/// was gone, and nothing started the timer again. This test pinned that until
+/// `ea2d5b149`.)
 #[test]
 fn a_towers_timer_after_a_restart() {
     // Something to shoot that is saved with the world and takes a long time to
@@ -737,6 +741,7 @@ fn a_towers_timer_after_a_restart() {
         support::durable(&mut r.server, target),
     );
     let rate = support::tick_rate(&mut r.server);
+    let interval = rate / 2;
     r.server.step(rate * 3).unwrap();
     r.no_problems();
     let before = r.health(target).expect("the target");
@@ -748,11 +753,27 @@ fn a_towers_timer_after_a_restart() {
     let target = by_id(&mut r.server, target_id).expect("the target was saved");
     let loaded = r.health(target).expect("the target");
     assert!(loaded <= before, "{loaded} after {before}");
-    r.server.step(rate * 3).unwrap();
+    assert_eq!(paused_calls(&mut r.server, tower), 1, "the timer was saved");
+    // It goes on: five a shot, every 20 ticks, with no start of its own.
+    let mut shots: Vec<u32> = Vec::new();
+    let mut left = r.health(target).expect("the target");
+    for tick in 1..=(rate * 3) {
+        r.server.step(1).unwrap();
+        let now = r.health(target).expect("the target");
+        if now != left {
+            assert_eq!(left - now, 5, "one shot");
+            left = now;
+            shots.push(tick);
+        }
+    }
     r.no_problems();
-    // TODAY: no paused call, and no shot in three seconds.
-    assert_eq!(paused_calls(&mut r.server, tower), 0);
-    assert_eq!(r.health(target), Some(loaded));
+    eprintln!("after the restart the tower shot at ticks {shots:?}");
+    assert!(shots.len() >= 5, "{shots:?}");
+    assert!(shots[0] <= interval, "its next shot was already due: {shots:?}");
+    for pair in shots.windows(2) {
+        assert_eq!(pair[1] - pair[0], interval, "{shots:?}");
+    }
+    assert_eq!(paused_calls(&mut r.server, tower), 1);
     r.server.shutdown().unwrap();
 }
 
@@ -1471,5 +1492,56 @@ fn a_live_edit_reaches_the_next_wave() {
         ["Wave 1", "Round 2", "You held the castle!"],
         "wave 1 was named by the code it began in; wave 2 by the new"
     );
+    r.server.shutdown().unwrap();
+}
+
+#[test]
+fn a_prefab_setting_is_held_to_what_it_carries() {
+    use manifold_engine::dyn_value::DynScalar;
+    /// `goblin` among the waves' settings, in the order the script declares them.
+    const GOBLIN: u16 = 3;
+    // The mod booted: its own defaults (`@patina-towers:goblin`, `…:brute`) carry
+    // `Enemy`, which is what `Prefab with Enemy` asks.
+    let mut r = rig(&[]);
+    let carrier = carrying(&mut r.server, "patina-towers:waves").expect("the world's carrier");
+    // The setting changed, as an editor changes it: what the engine says.
+    let set = |r: &mut Rig, prefab: &'static str| -> String {
+        r.server
+            .with_world(move |world| {
+                let templates = std::sync::Arc::clone(
+                    &world
+                        .resource::<std::sync::Arc<manifold_engine::archetype::ArchetypeTemplates>>(),
+                );
+                let id = templates.id(prefab).expect("the prefab");
+                let batch = manifold_server_state::settings::SettingsBatch {
+                    editor: manifold_server_state::settings::Editor::Host,
+                    edits: vec![manifold_server_state::settings::SettingEdit {
+                        entity: manifold_engine::entity_identity::durable_id(
+                            world,
+                            Entity::from_bits(carrier).unwrap(),
+                        ),
+                        component: WAVES_SETTINGS.to_string(),
+                        field: GOBLIN,
+                        change: manifold_server_state::settings::SettingChange::Set(
+                            DynScalar::RegistryRef(id.raw()),
+                        ),
+                        expect: None,
+                    }],
+                };
+                format!(
+                    "{:?}",
+                    manifold_server_state::settings::apply(world, &batch)
+                )
+            })
+            .unwrap()
+    };
+    // A brute is an enemy.
+    let brute = set(&mut r, "patina-towers:brute");
+    assert!(brute.starts_with("Applied"), "{brute}");
+    // A marker is not: the engine refuses it, and the setting stays.
+    let marker = set(&mut r, "patina-towers:marker");
+    eprintln!("a prefab that does not carry what the setting asks: {marker}");
+    assert!(marker.starts_with("Refused"), "{marker}");
+    r.no_problems();
     r.server.shutdown().unwrap();
 }

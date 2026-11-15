@@ -538,3 +538,54 @@ fn an_entity_in_a_var_is_found_again() {
     run.dispatch("Tower", "touch", TOWER, (5, 50)).unwrap();
     assert_eq!(seen(&mut run), Some(Bytes::default().int(1).done()));
 }
+
+/// `let goblin: Prefab with Enemy` tells the engine what the prefab must carry, by
+/// the component's key, so the engine holds a prefab chosen for it to that. A
+/// prefab setting that asks for nothing names nothing.
+#[test]
+fn a_prefab_setting_says_what_it_carries() {
+    let Some(backend) = backend() else { return };
+    let b = build(
+        &backend,
+        &[(
+            "waves.pta",
+            "component Enemy {
+    sync var marks = 0
+}
+component Waves {
+    let goblin: Prefab with Enemy = @game:goblin
+    let anything: Prefab = @game:brute
+    sync var n = 0
+}
+",
+        )],
+    );
+    let decls = format!("{:?}", declared(&backend, &linked(b)));
+    assert!(
+        decls.contains("game:enemy"),
+        "the requirement is declared by the component's key"
+    );
+    // Once: for `goblin`, not for `anything`. (The key is also the component's own
+    // declaration; the requirement adds one.)
+    let named = decls.matches("\"game:enemy\"").count();
+    let b = build(
+        &backend,
+        &[(
+            "waves.pta",
+            "component Enemy {
+    sync var marks = 0
+}
+component Waves {
+    let goblin: Prefab = @game:goblin
+    let anything: Prefab = @game:brute
+    sync var n = 0
+}
+",
+        )],
+    );
+    let plain = format!("{:?}", declared(&backend, &linked(b)));
+    assert!(
+        named > plain.matches("\"game:enemy\"").count(),
+        "`with Enemy` names the component where a plain `Prefab` does not"
+    );
+}
