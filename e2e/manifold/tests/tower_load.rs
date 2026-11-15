@@ -480,33 +480,45 @@ fn firing_of(kind: Kind, near: usize, ticks: u32, count: usize) -> Firing {
     }
 }
 
-/// What stage 10 measured, at release, pinned, on engine `5936417bc` (2026-11-14):
-/// a kind of tower, how many in reach, and one firing's fuel and time by the
-/// engine's ledger. Each is held to these with a tenth of slack (the orchestrator's
-/// rule, as rung 8's costs are held); the times at release only, and with three
-/// microseconds more, which is what two runs of the same figure differ by.
+/// What was measured at release, pinned, the lease held alone, on engine
+/// `be7276d08` (2026-11-15), with timers the engine's own: a kind of tower, how many
+/// in reach, and one firing's fuel and time by the engine's ledger. Each is held to
+/// these with a tenth of slack (the orchestrator's rule, as rung 8's costs are
+/// held); the times at release only, and with three microseconds more, which is
+/// what two runs of the same figure differ by.
+///
+/// (When a timer was a paused call, on engine `5936417bc`, the same rows were: the
+/// timer alone 4,161 fuel and 5.5 us; finding 6,609 and 14.2; first 16,982 and 25.2;
+/// nearest 6,810 and 14.3; strongest 57,882 and 64.9; a whole tower 7,892 and 16.6;
+/// a splash 90,919 and 67.1. With 1,000 in reach: 4,225 and 7.7; 22,873 and 81.4;
+/// 125,046 and 190.2; 23,074 and 80.1; 534,046 and 634.9; 24,156 and 83.9; 865,883
+/// and 685.6. Across mods 6,697, 227,847 and 2,269,309; a spawn 5,698; a range
+/// 8,092.)
 const PINNED: &[(&str, usize, f64, f64)] = &[
-    ("bench_timer", 100, 4161.0, 5.5),
-    ("bench_find", 100, 6609.0, 14.2),
-    ("bench_first", 100, 16982.0, 25.2),
-    ("bench_nearest", 100, 6810.0, 14.3),
-    ("bench_strongest", 100, 57882.0, 64.9),
-    ("bench_shoot", 100, 7892.0, 16.6),
-    ("bench_splash", 100, 90919.0, 67.1),
-    ("bench_timer", 1000, 4225.0, 7.7),
-    ("bench_find", 1000, 22873.0, 81.4),
-    ("bench_first", 1000, 125046.0, 190.2),
-    ("bench_nearest", 1000, 23074.0, 80.1),
-    ("bench_strongest", 1000, 534046.0, 634.9),
-    ("bench_shoot", 1000, 24156.0, 83.9),
-    ("bench_splash", 1000, 865883.0, 685.6),
-    ("bench_across", 1, 6697.0, 10.5),
-    ("bench_across", 100, 227847.0, 259.4),
-    ("bench_across", 1000, 2269309.0, 2615.8),
-    ("bench_spawn", 0, 5698.0, 9.4),
-    // (After a range's own count lost the check it cannot fail: 9,478 before.)
-    ("bench_range", 0, 8092.0, 5.0),
+    ("bench_timer", 100, 904.0, 4.1),
+    ("bench_find", 100, 3340.0, 13.0),
+    ("bench_first", 100, 13749.0, 24.4),
+    ("bench_nearest", 100, 3549.0, 13.2),
+    ("bench_strongest", 100, 54657.0, 62.7),
+    ("bench_shoot", 100, 4671.0, 15.2),
+    ("bench_splash", 100, 87670.0, 64.5),
+    ("bench_timer", 1000, 904.0, 6.2),
+    ("bench_find", 1000, 19540.0, 81.0),
+    ("bench_first", 1000, 121749.0, 194.2),
+    ("bench_nearest", 1000, 19749.0, 80.2),
+    ("bench_strongest", 1000, 530757.0, 637.8),
+    ("bench_shoot", 1000, 20871.0, 86.6),
+    ("bench_splash", 1000, 862570.0, 638.6),
+    ("bench_across", 1, 3281.0, 9.2),
+    ("bench_across", 100, 181831.0, 229.8),
+    ("bench_across", 1000, 1837516.0, 2326.5),
+    ("bench_spawn", 0, 2585.0, 8.3),
+    ("bench_range", 0, 4920.0, 3.9),
 ];
+
+/// One tower alone, whose timer system's run is all its own to pay for: the fuel
+/// of a firing with an empty body, as measured with [`PINNED`].
+const ALONE: f64 = 1230.0;
 
 /// Hold a firing to what was pinned for it.
 fn held_to_its_pin(kind: Kind, near: usize, f: &Firing) {
@@ -560,6 +572,11 @@ fn what_each_step_of_a_firing_costs() {
     eprintln!(
         "[{p}] one tower alone, {}: {:.0} fuel a firing ({:.0} of it in the timer's own row), {:.1} us by the engine's ledger",
         TIMER.what, alone.fuel, alone.own_fuel, alone.engine_us
+    );
+    assert!(
+        alone.fuel <= ALONE * 1.1,
+        "one tower alone: {:.0} fuel a firing is over the {ALONE:.0} pinned by more than a tenth",
+        alone.fuel
     );
     // Across mods: one thing in reach is one call; N are N.
     for near in [1, 100].into_iter().chain(sizes.iter().copied().filter(|n| *n > 100)) {
@@ -638,19 +655,21 @@ fn what_each_step_of_a_firing_costs() {
     );
 }
 
-/// The shipped schedule as stage 10 measured it: towers, in reach, out of reach,
-/// the kind, and the mod's fuel a tick in the mean. Held with a tenth of slack.
+/// The shipped schedule as measured with [`PINNED`]: towers, in reach, out of
+/// reach, the kind, and the mod's fuel a tick in the mean. Held with a tenth of
+/// slack. (When a timer was a paused call, in the same order: 8,852; 4,042; 62,907;
+/// 12,174; 87,653; 39,548; 627,690; 120,585; 87,690; 39,585.)
 const SHIPPED: &[(usize, usize, usize, &str, f64)] = &[
-    (10, 100, 0, "bench_tower", 8852.0),
-    (10, 100, 0, "bench_shoot", 4042.0),
-    (10, 1000, 0, "bench_tower", 62907.0),
-    (10, 1000, 0, "bench_shoot", 12174.0),
-    (100, 100, 0, "bench_tower", 87653.0),
-    (100, 100, 0, "bench_shoot", 39548.0),
-    (100, 1000, 0, "bench_tower", 627690.0),
-    (100, 1000, 0, "bench_shoot", 120585.0),
-    (100, 100, 900, "bench_tower", 87690.0),
-    (100, 100, 900, "bench_shoot", 39585.0),
+    (10, 100, 0, "bench_tower", 7239.0),
+    (10, 100, 0, "bench_shoot", 2437.0),
+    (10, 1000, 0, "bench_tower", 61275.0),
+    (10, 1000, 0, "bench_shoot", 10537.0),
+    (100, 100, 0, "bench_tower", 71482.0),
+    (100, 100, 0, "bench_shoot", 23107.0),
+    (100, 1000, 0, "bench_tower", 611482.0),
+    (100, 1000, 0, "bench_shoot", 104089.0),
+    (100, 100, 900, "bench_tower", 71482.0),
+    (100, 100, 900, "bench_shoot", 23089.0),
 ];
 
 #[test]

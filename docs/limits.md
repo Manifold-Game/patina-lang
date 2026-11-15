@@ -2,7 +2,7 @@
 
 What this compiler and this engine do not do yet, where a creator would expect them
 to, and what a script meets at the engine's limits. As of rung 9 (the tower defense),
-against the engine at `ee4543477`. Each line says what happens, so that nothing here is
+against the engine at `be7276d08` (whose entity timers `on every` runs on). Each line says what happens, so that nothing here is
 a surprise found in play. The slice reports say why; `docs/slice-9-report.md` is the
 latest.
 
@@ -22,38 +22,54 @@ by the compiler.)
 
 ## Timers (`on every`)
 
+A timer is the engine's: the engine keeps when each runs next, with the entity.
+
 - A timer's code cannot `wait`.
-- A timer whose interval is not a time above zero (a rate of zero) does not run. It
-  says so once, with a count: "`every` needs a time above zero between runs, and this
-  is not one now (is a rate zero?). The timer tries again in a second." It looks again
-  every second and goes on when the interval is put right.
-- A run that fails is undone and said; the timer runs again a whole interval later
-  (and a tick: 21 ticks for a 20-tick timer).
-- A timer survives a save and a restart and runs on at the tick it was due. (Not on
-  an engine before `ea2d5b149`, whose save lost the paused calls of anything placed or
-  spawned from a prefab; a paused call on a player's body survives the player leaving
-  and coming back from `ee4543477`.)
+- **The first run** of a new entity's timer is at a point inside its first interval
+  that is the entity's own, so things made on one tick do not all run on one tick.
+- **The interval is read again after each run**, so a setting changed in data takes
+  hold after the next run.
+- **An interval that is not a time above zero** (a rate of zero): the timer's code
+  runs at its time all the same, and a warning says "`every` needs a time above zero
+  between runs, and this is not one now (is a rate zero?). The timer looks again in a
+  second.", at the timer's line. It runs and says so once a second until the interval
+  is put right. (Nothing fails, and nothing is undone: a tower with a rate of zero
+  fires once a second.)
+- **A run that fails** is undone and said; the timer runs again a whole interval
+  later.
+- **A timer is named by its interval as written.** Editing its code while the game
+  runs keeps its time. Rewriting the interval (`1 / fire_rate` to `2 / fire_rate`)
+  makes it a new timer, which starts as a new entity's does.
+- A timer survives a save and a restart and runs on at the tick it was due.
 - A problem that repeats is shown once, with a count: a hundred towers that fail the
   same way are one line, and it does not say which.
-- (On an engine before `2d014265b`, three timers of one kind whose runs failed on the
-  same tick lost the third for good, and any paused call was lost the same way with
-  its `defer` not run.)
+- A mod may declare 4,096 timers, and its timers that are due on one tick run 4,096
+  at most; the rest run on the next.
+- **A world saved before timers were the engine's** (a mod built by a compiler
+  before this one): the mod must be built again for this engine. Its timers then start
+  afresh, as on a new entity, and the paused calls they were are dropped. Not run end
+  to end.
 
 ## Finding (`entity.nearby`, `world.all`, `world.count`)
 
 Limits are for each mod, each tick:
 
-- **64 searches of a region.** The 65th fails its run: "the world was not searched:
-  too much asked this tick, or too wide an area" (a search may reach 256 m at most,
-  and the engine has one word for both). A tower whose run fails this way misses that
-  shot and fires an interval and a tick later.
+- **64 searches of a region.** In a handler or a function that waits, the 65th
+  fails its run: "the world was not searched: too much asked this tick, or too wide
+  an area" (a search may reach 256 m at most, and the engine has one word for both).
 - **16,384 things found or read in all.** The search that meets it is handed what is
   left **with no error**: a tower is told there are fewer enemies than there are. What
-  is asked after that fails: "the entity's position was not read: too much asked this
-  tick".
+  is asked after that fails, in a handler: "the entity's position was not read: too
+  much asked this tick".
+- **In a timer's code neither limit fails anything.** The timer that meets one is
+  left as it was, with nothing it did kept, and it and the timers after it run on the
+  next tick. Nothing is said. (A search wider than 256 m still fails its run.) So a
+  hundred towers that all come due on one tick fire 64 on that tick and 36 on the
+  next. What the row limit still does: the one tower that meets it in the middle of a
+  search is handed a short list.
 - With towers that fire twice a second, each started at its own point in the half
-  second, the first limit was met at 180 towers with a thousand enemies in reach of
-  each, and at 1,000 towers with a hundred.
+  second, a limit was first met at 240 towers with a thousand enemies in reach of
+  each (the rows), and at 1,100 towers with a hundred (the searches).
 - One search gives at most 4,096 things, the nearest first; the rest are left out with
   no error.
 - A list cannot be kept: not in a `var`, not across a `wait`, not handed to a task.
