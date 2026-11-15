@@ -2,19 +2,23 @@
 
 What this compiler and this engine do not do yet, where a creator would expect them
 to, and what a script meets at the engine's limits. As of rung 9 (the tower defense),
-against the engine at `2d014265b`. Each line says what happens, so that nothing here is
+against the engine at `ee4543477`. Each line says what happens, so that nothing here is
 a surprise found in play. The slice reports say why; `docs/slice-9-report.md` is the
 latest.
 
-## Written and checked, but not answered by the engine
+## Who owns an entity
 
-- **`entity.owner`** is `none` for everything: the engine does not say who owns an
-  entity. The tower defense runs, and its bounty line (`by.owner?.CoinPurse?.add(…)`)
-  pays nobody.
+- **`entity.owner`** is the player who owns the entity, or `none`. An entity the
+  world owns (anything placed in the editor, or put there by the engine) and one a mod
+  owns (anything a script spawns without `owner:`) have no owner a script can name:
+  they give `none`.
+- A player who is away is still the owner; their purse and anything else on their
+  body cannot be reached until they are back.
+- Reading it spends one of the 16,384 things a mod may read in a tick.
 
-(`let goblin: Prefab with Enemy` is held by the engine now: a prefab that does not
-carry `Enemy` is refused when the setting is changed, and a default that does not is
-refused by the compiler.)
+(`let goblin: Prefab with Enemy` is held by the engine: a prefab that does not carry
+`Enemy` is refused when the setting is changed, and a default that does not is refused
+by the compiler.)
 
 ## Timers (`on every`)
 
@@ -27,8 +31,8 @@ refused by the compiler.)
   (and a tick: 21 ticks for a 20-tick timer).
 - A timer survives a save and a restart and runs on at the tick it was due. (Not on
   an engine before `ea2d5b149`, whose save lost the paused calls of anything placed or
-  spawned from a prefab.) A paused call on a **player's body** still does not survive
-  the player leaving and coming back.
+  spawned from a prefab; a paused call on a player's body survives the player leaving
+  and coming back from `ee4543477`.)
 - A problem that repeats is shown once, with a count: a hundred towers that fail the
   same way are one line, and it does not say which.
 - (On an engine before `2d014265b`, three timers of one kind whose runs failed on the

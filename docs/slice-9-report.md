@@ -10,8 +10,9 @@ a road, wait for the field to empty, and go again.
 - **The example compiles and runs** in a headless Manifold server, as written but for
   its asset keys: a tower shoots on its timer, enemies walk the engine's own path
   follower, die, arrive, and the waves run to the end.
-- **The bounty does not pay.** The engine does not say who owns an entity, so
-  `by.owner` is `none` and the line does nothing. Pinned in a test.
+- **The bounty pays, from engine `ee4543477`** (section 15). When this rung ended it
+  did not: the engine did not say who owns an entity, so `by.owner` was `none` and the
+  line did nothing.
 - **A tower's timer survives a save and a restart from engine `28ea066c3`.** On the
   engine this rung was built on (`5936417bc`) it did not: that engine's save lost the
   paused calls of anything spawned from a prefab. Found here, fixed by the engine
@@ -66,8 +67,8 @@ in `an_entity_kept_is_found_again` were flipped to the right behaviour and pass 
 the restart the tower shot at ticks 18, 38, 58, 78: its own time, with no start of its
 own); `Prefab with X` is declared in `decls.rs::setting_meta` and tested both ways
 (section 4). One thing that head leaves, by the engine session's choice: a paused call
-on a **player's body** does not survive a rejoin or a restart. No test of this rung
-leans on it.
+on a **player's body** does not survive a rejoin or a restart (it does from
+`ee4543477`, section 15). No test of this rung leans on it.
 
 At `2d014265b` (`fe85b64` here): `a_hundred_towers_on_one_tick` was flipped to the
 right behaviour and passes at release: with 100 in reach and with 1,000, no tower's
@@ -703,8 +704,8 @@ In the order I would take them.
    could be left due for the next tick instead; today its run fails, is said, and it
    misses that shot.
 4. Defects 1, 2 and 3 are fixed (section 1). Left by the fix of 2: a paused call on a
-   player's body does not survive a rejoin or a restart.
-5. **Rows carry no owner.** `entity.owner` cannot be answered.
+   player's body did not survive a rejoin or a restart; it does from `ee4543477`.
+5. (Rows carry the owner from `ee4543477`; `entity.owner` reads it, section 15.)
 6. **No entity timer.** A timer is a paused call for each instance, with a start, a
    start-up pass, a hidden saved field, and a nested run for every due timer.
 7. **A new entity cannot be told anything in the run that spawns it,** and a spawn
@@ -734,7 +735,8 @@ In the order I would take them.
   and not declared to the engine. It is declared now, in `setting_meta` in
   `crates/patina-manifold/src/decls.rs`, and a mod built by this compiler needs that
   engine or later: on an older one it does not boot.)
-- **`entity.owner`** answers `none` (the engine's list, 5).
+- (`entity.owner` was here: it answered `none` until the engine's rows carried an
+  entity's owner. Built since, section 15.)
 - **Held calls outside the function that spawned the entity** (the language's rule is
   wider than this compiler; its error says what to do).
 - **The instruction-level tests** of section 4.
@@ -847,9 +849,32 @@ Without `owner:` (or with `owner: none`) it is the mod's, as before.
   the same mod with `entity.others` taken out of its `mod.toml` builds nothing and is
   told the sentence above. The compiler's tests: 576 passed, none failed.
 
-### Still to come
+### `entity.owner`
 
-`entity.owner` itself (the player who owns an entity, or `none` when the world or a
-mod does) waits for the engine head that writes owners into rows. With it
-`an_enemy_dies_and_pays` flips to 5 coins in the purse, and the first screen's "the
-bounty does not pay" and section 11's line go.
+Against engine `ee4543477`, whose entity rows carry the owner.
+
+`entity.owner` is the player who owns the entity, by the engine's own owner of it; it
+is `none` when the world or a mod owns it, and for an entity that is gone. A player
+who is away is still the owner: the value is that player, with nowhere connected and
+no body to reach, as a player kept across a `wait` is.
+
+- **How it is built.** A read of the entity's row for its owner alone
+  (`patina.host.entity.owner`, in `calling.rs`); when the owner is a player, the player
+  is found by their id as a kept player is (`patina.task.player_again`). A row is spent
+  for each read, against the 16,384 a mod may read in a tick; past it the run fails
+  with "the entity's owner was not read: too much asked this tick".
+- **Nothing unused costs a byte or a row field.** Only a mod that reads `.owner` has
+  either function or asks for the field (`tower_backend.rs::
+  an_owner_is_read_only_where_it_is_asked`). The nova, the belt and the grapple are
+  unchanged. The example's mod, which does read it, is 62,277 bytes and 50,604 shipped:
+  941 more than before, the read and the player's lookup.
+- **The bounty pays.** `towers.rs::an_enemy_dies_and_pays` is flipped: the player
+  builds the tower through the test's `Builder` (`world.spawn(…, owner: by)`), the tower
+  ends a goblin, and the goblin's bounty of 5 is in that player's purse. A second
+  tower, put there by the test and so the world's, ends a second goblin and nobody is
+  paid: the purse stays at 5.
+- **Run on `ee4543477`:** the compiler's tests 577 passed, none failed; `towers.rs` 15,
+  `kept.rs` 1 and `probes_server.rs` 11 passed. Not run again: the load test, and the
+  whole end-to-end suite.
+- That head also keeps a player's body's paused calls across a rejoin and a restart.
+  No test of this rung pinned the old behaviour, so nothing flips.
