@@ -1,0 +1,372 @@
+//! Rung 9's bytes: what the first and the second use of each new thing adds to a
+//! shipped mod (a component without its names), and what the example's mod is.
+//! Printed as a table for the report (`docs/slice-9-report.md`); the budgets are the
+//! orchestrator's to set from it.
+//!
+//! "Nothing unused costs a byte" is asserted where the nova, the belt and the
+//! grapple are built (`freeze_backend.rs`, `grapple.rs`).
+
+mod review_sema_support;
+
+use review_sema_support::*;
+
+const WORLD: &str = "component Health {
+    let max = 10
+    sync var current = 10
+    pub fn hurt(amount: int) {
+        current -= amount
+    }
+}
+component Enemy {
+    needs health: Health
+    sync var marks = 0
+    pub fn mark() {
+        marks += 1
+    }
+}
+";
+
+/// A component with `settings` and `members` of its own, whose use runs `body`.
+fn probe(settings: &str, members: &str, body: &str) -> String {
+    format!(
+        "{WORLD}component Probe {{\n    sync var n = 0\n{settings}{members}    on use(by: Player) {{\n        n += 1\n{body}    }}\n}}\n"
+    )
+}
+
+/// A built mod's bytes: shipped (without the two names sections), and in all.
+fn bytes(files: &[(&str, &str)]) -> Option<(i64, i64)> {
+    use wasmparser::{Parser, Payload};
+    let o = build(files)?;
+    o.clean();
+    let linked = o.build.linked.as_ref().expect("it links");
+    let mut names = 0;
+    for p in Parser::new(0).parse_all(&linked.core) {
+        if let Payload::CustomSection(c) = p.unwrap()
+            && c.name() == "name"
+        {
+            names += c.range().len();
+        }
+    }
+    let mut depth = 0u32;
+    for p in Parser::new(0).parse_all(&linked.component) {
+        match p.unwrap() {
+            Payload::Version { .. } => depth += 1,
+            Payload::End(_) => depth -= 1,
+            Payload::CustomSection(c) if depth == 1 && c.name() == "component-name" => {
+                names += c.range().len()
+            }
+            _ => {}
+        }
+    }
+    let all = linked.component.len();
+    Some(((all - names) as i64, all as i64))
+}
+
+/// A built mod by what its bytes are: each function of the core module by name,
+/// and the module's other sections.
+fn parts(text: &str) -> Option<std::collections::BTreeMap<String, i64>> {
+    use wasmparser::{KnownCustom, Name, Parser, Payload};
+    let o = build(&[("scripts/p.pta", text)])?;
+    o.clean();
+    let linked = o.build.linked.as_ref().expect("it links");
+    let mut out = std::collections::BTreeMap::new();
+    let (mut imported, mut bodies, mut names) =
+        (0u32, Vec::new(), std::collections::BTreeMap::new());
+    for p in Parser::new(0).parse_all(&linked.core) {
+        let mut section = |name: &str, n: usize| {
+            *out.entry(format!("[{name}]")).or_insert(0) += n as i64;
+        };
+        match p.unwrap() {
+            Payload::ImportSection(r) => {
+                section("imports", r.range().len());
+                for i in r.into_imports() {
+                    if matches!(i.unwrap().ty, wasmparser::TypeRef::Func(_)) {
+                        imported += 1;
+                    }
+                }
+            }
+            Payload::TypeSection(r) => section("types", r.range().len()),
+            Payload::FunctionSection(r) => section("function table", r.range().len()),
+            Payload::ExportSection(r) => section("exports", r.range().len()),
+            Payload::GlobalSection(r) => section("globals", r.range().len()),
+            Payload::DataSection(r) => {
+                let all = r.range().len();
+                let declarations = linked.declarations.len().min(all);
+                section("declarations", declarations);
+                section("words and other data", all - declarations);
+            }
+            Payload::CodeSectionEntry(b) => bodies.push(b.range().len()),
+            Payload::CustomSection(c) if c.name() == "name" => {
+                if let KnownCustom::Name(r) = c.as_known() {
+                    for n in r {
+                        if let Ok(Name::Function(m)) = n {
+                            for x in m {
+                                let x = x.unwrap();
+                                names.insert(x.index, x.name.to_string());
+                            }
+                        }
+                    }
+                }
+            }
+            Payload::CustomSection(c) if c.name() != "name" => {
+                section(&format!("section {}", c.name()), c.range().len())
+            }
+            _ => {}
+        }
+    }
+    for (i, n) in bodies.into_iter().enumerate() {
+        let name = names
+            .get(&(i as u32 + imported))
+            .cloned()
+            .unwrap_or_else(|| format!("function {i}"));
+        *out.entry(name).or_insert(0) += n as i64;
+    }
+    Some(out)
+}
+
+/// What `b` has that `a` has not, largest first.
+fn grown(label: &str, a: &str, b: &str) {
+    let (Some(a), Some(b)) = (parts(a), parts(b)) else {
+        return;
+    };
+    let mut rows: Vec<(String, i64)> = b
+        .iter()
+        .map(|(k, n)| (k.clone(), n - a.get(k).copied().unwrap_or(0)))
+        .filter(|(_, d)| *d != 0)
+        .collect();
+    rows.sort_by_key(|(_, d)| -d);
+    eprintln!("{label}:");
+    for (k, d) in rows {
+        eprintln!("    {d:>6}  {k}");
+    }
+}
+
+fn shipped(text: &str) -> Option<i64> {
+    bytes(&[("scripts/p.pta", text)]).map(|b| b.0)
+}
+
+#[test]
+fn what_each_new_thing_costs_in_bytes() {
+    let Some(bare) = shipped(&probe("", "", "")) else {
+        return;
+    };
+    let of = |settings: &str, members: &str, body: &str| {
+        shipped(&probe(settings, members, body)).expect("an engine")
+    };
+    let mut rows: Vec<(String, i64, i64)> = Vec::new();
+
+    // Finding: `entity.nearby`, counted.
+    let find = "        let foes = entity.nearby(Enemy, within: 5m)\n        n += foes.count\n";
+    let find_again = "        n += entity.nearby(Enemy, within: 9m).count\n";
+    let found = of("", "", find);
+    rows.push((
+        "entity.nearby(…).count".into(),
+        found - bare,
+        of("", "", &format!("{find}{find_again}")) - found,
+    ));
+
+    // The list functions, over a list that is found and whose items' var is read
+    // already (so a closure's own read of it is not counted as the function's).
+    let read =
+        format!("{find}        for f in foes {{\n            n += f.Enemy.marks\n        }}\n");
+    let base = of("", "", &read);
+    // Each use below stands in an `if` (or a loop) that adds to `n`: what that
+    // alone is.
+    let wrapped = "        if n > 0 {\n            n += 1\n        }\n";
+    let once = of("", "", &format!("{read}{wrapped}"));
+    rows.push((
+        "(an `if` that adds to a var: what each list row stands in)".into(),
+        once - base,
+        of(
+            "",
+            "",
+            &format!("{read}{wrapped}{}", wrapped.replace("+= 1", "+= 2")),
+        ) - once,
+    ));
+    let uses: [(&str, &str, &str); 6] = [
+        (
+            "first",
+            "        if let a = foes.first {\n            n += 1\n        }\n",
+            "        if let b = foes.first {\n            n += 2\n        }\n",
+        ),
+        (
+            "last",
+            "        if let a = foes.last {\n            n += 1\n        }\n",
+            "        if let b = foes.last {\n            n += 2\n        }\n",
+        ),
+        (
+            "max_by (an int key, read from the item)",
+            "        if let a = foes.max_by(x => x.Enemy.marks) {\n            n += 1\n        }\n",
+            "        if let b = foes.max_by(x => x.Enemy.marks) {\n            n += 2\n        }\n",
+        ),
+        (
+            "min_by (the same key)",
+            "        if let a = foes.min_by(x => x.Enemy.marks) {\n            n += 1\n        }\n",
+            "        if let b = foes.min_by(x => x.Enemy.marks) {\n            n += 2\n        }\n",
+        ),
+        (
+            "any",
+            "        if foes.any(x => x.Enemy.marks > 0) {\n            n += 1\n        }\n",
+            "        if foes.any(x => x.Enemy.marks > 1) {\n            n += 2\n        }\n",
+        ),
+        (
+            "filter, looped over",
+            "        for a in foes.filter(x => x.Enemy.marks > 0) {\n            n += 1\n        }\n",
+            "        for b in foes.filter(x => x.Enemy.marks > 1) {\n            n += 2\n        }\n",
+        ),
+    ];
+    for (name, first, second) in uses {
+        let one = of("", "", &format!("{read}{first}"));
+        let two = of("", "", &format!("{read}{first}{second}"));
+        rows.push((name.into(), one - base, two - one));
+    }
+
+    // A range loop.
+    let range = "        for i in 1..3 {\n            n += i\n        }\n";
+    let ranged = of("", "", range);
+    rows.push((
+        "for i in a..b".into(),
+        ranged - bare,
+        of(
+            "",
+            "",
+            &format!("{range}        for j in 2..4 {{\n            n += j\n        }}\n"),
+        ) - ranged,
+    ));
+
+    // A paused call of any kind brings the mod's task system with it: what a first
+    // `wait` is, in a function started as a task.
+    let napper = "    var napping: Task? = none\n";
+    let nap = "    fn nap() {\n        wait 1s\n        n += 1\n    }\n";
+    let start = "        napping = start nap()\n";
+    let waits = of(napper, nap, start);
+    rows.push((
+        "(a function that waits, started: the task system)".into(),
+        waits - bare,
+        of(
+            napper,
+            &format!("{nap}    fn doze() {{\n        wait 2s\n        n += 2\n    }}\n"),
+            &format!("{start}        napping = start doze()\n"),
+        ) - waits,
+    ));
+
+    // A timer: in a mod that waits already, and in one that does not.
+    let timer = "    on every 0.5s {\n        n += 1\n    }\n";
+    let other = "    on every 2s {\n        n += 2\n    }\n";
+    let timed = of(napper, &format!("{nap}{timer}"), start);
+    rows.push((
+        "on every, in a mod that waits already".into(),
+        timed - waits,
+        of(napper, &format!("{nap}{timer}{other}"), start) - timed,
+    ));
+    let alone = of("", timer, "");
+    rows.push((
+        "on every, the mod's first paused call".into(),
+        alone - bare,
+        of("", &format!("{timer}{other}"), "") - alone,
+    ));
+    grown(
+        "a first timer in a mod that waits already, by what grew",
+        &probe(napper, nap, start),
+        &probe(napper, &format!("{nap}{timer}"), start),
+    );
+    grown(
+        "a second timer, by what grew",
+        &probe(napper, &format!("{nap}{timer}"), start),
+        &probe(napper, &format!("{nap}{timer}{other}"), start),
+    );
+
+    // A spawn, where the place is read already; and a call held for what it made.
+    let prefab = "    let kind: Prefab with Enemy = @game:goblin\n";
+    let place =
+        "        let at = entity.position\n        if at.y > 0m {\n            n += 1\n        }\n";
+    let placed = of(prefab, "", place);
+    let spawn = format!("{place}        let foe = world.spawn(kind, at: at)\n");
+    let spawned = of(prefab, "", &spawn);
+    rows.push((
+        "world.spawn".into(),
+        spawned - placed,
+        of(
+            prefab,
+            "",
+            &format!("{spawn}        let more = world.spawn(kind, at: at)\n"),
+        ) - spawned,
+    ));
+    grown(
+        "a first spawn, by what grew",
+        &probe(prefab, "", place),
+        &probe(prefab, "", &spawn),
+    );
+    let held = format!("{spawn}        foe.Enemy.mark()\n");
+    let holding = of(prefab, "", &held);
+    rows.push((
+        "a call held for a spawned entity, the mod's first paused call".into(),
+        holding - spawned,
+        of(prefab, "", &format!("{held}        foe.Enemy.mark()\n")) - holding,
+    ));
+    let both = format!("{napper}{prefab}");
+    let spawned_w = of(&both, nap, &format!("{start}{spawn}"));
+    let holding_w = of(&both, nap, &format!("{start}{held}"));
+    rows.push((
+        "a call held, in a mod that waits already".into(),
+        holding_w - spawned_w,
+        of(
+            &both,
+            nap,
+            &format!("{start}{held}        foe.Enemy.mark()\n"),
+        ) - holding_w,
+    ));
+
+    eprintln!("== rung 9: bytes of a shipped mod, by what is used ==");
+    eprintln!("a component with one handler and nothing new: {bare} B");
+    eprintln!("{:<62} {:>8} {:>8}", "", "first", "second");
+    for (name, first, second) in &rows {
+        eprintln!("{name:<62} {first:>8} {second:>8}");
+    }
+    // What is used once is paid for once: no second use costs more than the first.
+    for (name, first, second) in &rows {
+        assert!(first > &0 && second > &0, "{name}: {first}, {second}");
+        assert!(second <= first, "{name}: {first} then {second}");
+    }
+}
+
+/// The example's three scripts with the base library's stand-ins, as the ladder
+/// builds them.
+#[test]
+fn what_the_examples_mod_is() {
+    let folder = "examples/scripts/04-tower-defense";
+    let mut files: Vec<(String, String)> = Vec::new();
+    for name in ["tower", "enemy", "waves"] {
+        files.push((
+            format!("scripts/{name}.pta"),
+            read(&format!("{folder}/{name}.pta")),
+        ));
+    }
+    for name in ["health", "button", "coin_purse"] {
+        files.push((
+            format!("scripts/base__{name}.pta"),
+            read(&format!("tests/mods/patina-towers/scripts/{name}.pta")),
+        ));
+    }
+    let all: Vec<(&str, &str)> = files
+        .iter()
+        .map(|(p, t)| (p.as_str(), t.as_str()))
+        .collect();
+    let Some((shipped, with_names)) = bytes(&all) else {
+        return;
+    };
+    eprintln!(
+        "== rung 9: the tower defense (tower, enemy, waves and the three stand-ins): {with_names} B, shipped {shipped} B =="
+    );
+    // The stand-ins alone, for what the example's own three scripts add.
+    let standins: Vec<(&str, &str)> = all
+        .iter()
+        .filter(|(p, _)| p.contains("base__"))
+        .copied()
+        .collect();
+    let (alone, _) = bytes(&standins).expect("an engine");
+    eprintln!(
+        "the stand-ins alone {alone} B shipped; the tower, the enemy and the waves add {} B",
+        shipped - alone
+    );
+}

@@ -147,17 +147,42 @@ fn starter(
         params,
         ret: Ty::Unit,
         fails: None,
-        stmts: vec![Stmt::Expr(Expr {
-            kind: ExprKind::Start {
-                component: ci as u16,
-                func: fi,
-                qualified: f.qualified.clone(),
-                args,
-                params: h.params.iter().map(|p| p.ty).collect(),
+        stmts: vec![match f.timer {
+            // A timer [T5] is started for the first time, its paused call kept in
+            // the var made for it. (`patina-db`'s starter also leaves alone a
+            // timer that is running; here a test starts each once.)
+            Some(var) => Stmt::Assign {
+                place: patina_sema::thir::Place::Var(var),
+                op: None,
+                value: Expr {
+                    kind: ExprKind::Start {
+                        component: ci as u16,
+                        func: fi,
+                        qualified: f.qualified.clone(),
+                        args: vec![Expr {
+                            kind: ExprKind::Float(patina_sema::TIMER_FRESH.to_bits()),
+                            ty: Ty::Time,
+                            range,
+                        }],
+                        params: vec![Ty::Time],
+                    },
+                    ty: Ty::Task,
+                    range,
+                },
+                range,
             },
-            ty: Ty::Task,
-            range,
-        })],
+            None => Stmt::Expr(Expr {
+                kind: ExprKind::Start {
+                    component: ci as u16,
+                    func: fi,
+                    qualified: f.qualified.clone(),
+                    args,
+                    params: h.params.iter().map(|p| p.ty).collect(),
+                },
+                ty: Ty::Task,
+                range,
+            }),
+        }],
         range,
         header: TextRange::new(start, range.start.max(start)),
     }

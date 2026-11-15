@@ -383,6 +383,15 @@ fn the_cost_of_a_motion_in_code() {
         one.component.len(),
         one.core.len()
     );
+    // Rung 9: nothing unused costs a byte. The grapple is 6 bytes more than it was
+    // before that rung (26,082, its core 14,169), and uses what they pay for: its
+    // press keeps the thing its aim hit across a wait, by its lasting id now, and
+    // finds its handle again when it goes on.
+    assert_eq!(
+        (one.component.len(), one.core.len()),
+        (26_088, 14_175),
+        "the grapple"
+    );
     let s1 = sizes(&one.core);
     let get = |s: &[(String, usize)], n: &str| s.iter().find(|(x, _)| x == n).map(|(_, b)| *b);
     eprintln!(

@@ -1782,6 +1782,19 @@ fn what_a_mods_bytes_are() {
             .unwrap()
     };
     let shipped = |l: &Linked| part(l, "all without names");
+    // Nothing unused costs a byte (rung 9): neither mod has a timer, a spawn, a
+    // range or a list function, and each is byte for byte what it was before
+    // those were built.
+    assert_eq!(
+        (nova.component.len(), shipped(&nova)),
+        (39_850, 30_550),
+        "patina-nova"
+    );
+    assert_eq!(
+        (belt.component.len(), shipped(&belt)),
+        (29_858, 22_392),
+        "patina-belt"
+    );
     gate("patina-nova, shipped", shipped(&nova), 33_500);
     gate("patina-belt, shipped", shipped(&belt), 24_500);
     gate("patina-nova's words", part(&nova, "words"), 1_400);

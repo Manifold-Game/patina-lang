@@ -266,7 +266,7 @@ fn the_engines_follower_walks_a_placed_path() {
         .warnings()
         .iter()
         .map(|w| format!("{w:?}"))
-        .filter(|w| w.contains("path") || w.contains("nav"))
+        .filter(|w| w.contains("nav") || w.contains("follow"))
         .collect();
     assert!(warnings.is_empty(), "{warnings:#?}");
     assert!(
