@@ -1,0 +1,5 @@
+// Test-only: a thing to look at, saved with the world.
+Archetype(id: "patina-kept:dummy", persistence: Saved,
+    components: {
+        "manifold-sim:position": (),
+    })

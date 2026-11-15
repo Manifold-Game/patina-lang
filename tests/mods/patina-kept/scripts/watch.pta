@@ -1,0 +1,27 @@
+// Test-only: an entity kept across a `wait` by a call of the world's carrier, through
+// a save, a restart and a load. Nothing here is newer than rung 8, so the compiler
+// from before rung 9 builds it too, and the test shows what each does.
+//
+// A player who joins is watched until they look at something. That thing is kept
+// for three seconds and then removed.
+component Watch {
+    sync var held = 0
+    sync var hits = 0
+    var running: Task? = none
+
+    on player_joined(player: Player) {
+        if held == 0 { running = start watch(player) }
+    }
+
+    fn watch(player: Player) {
+        while held == 0 {
+            wait 0.5s
+            if let foe = player.entity_within(30m) {
+                held = 1
+                wait 3s
+                foe.despawn()
+                hits += 1
+            }
+        }
+    }
+}
