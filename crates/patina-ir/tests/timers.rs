@@ -1,9 +1,10 @@
-//! A timer's code (`on every`, rung 9, T5) as the PIR interpreter runs it. The
+//! A timer's function (`on every`, rung 9, T5) as the PIR interpreter runs it. The
 //! engine keeps when a timer runs next; what the compiler makes of `on every` is a
 //! function (`<Component>.every <interval>#run`) that the host's timer system calls
-//! for a due timer: the handler's code, then how long the interval is now
-//! (`entity.timer_ran`). Asked first whether the engine is only starting the timer
-//! (`entity.timer_starting`): then the code does not run.
+//! for a due timer. It reads the interval, once and first, and asks the host
+//! whether its code runs (`entity.timer_runs(interval)`): the host says no for an
+//! interval that is no time above zero and for a timer the engine is only
+//! starting, and keeps the interval to answer the engine with after the code.
 //!
 //! (When a timer was a paused call, these tests were of that call's waits and of
 //! the clean-up that started the next call after a failed run. There is no paused
@@ -30,21 +31,20 @@ const BEACON: &str = "component Beacon {
 
 const RUN: &str = "Beacon.every gap#run";
 
-/// A world whose host says a timer is starting when `starting` is set, and notes
-/// each interval a timer's code ends with.
+/// A world whose host says a timer's code runs when `runs` is set, and notes each
+/// interval it is asked with.
 fn world<'m>(
     c: &'m patina_interp::front::Compiled,
-    starting: bool,
+    runs: bool,
 ) -> (World<'m>, Rc<RefCell<Vec<f64>>>) {
     let mut w = World::new(c);
     let said: Rc<RefCell<Vec<f64>>> = Rc::default();
     let log = Rc::clone(&said);
     w.m.host.hook = Some(Box::new(move |name, args, _| match name {
-        "Entity.timer_starting" => Some(vec![Val::I32(i32::from(starting))]),
-        "Entity.timer_ran" => {
+        "Entity.timer_runs" => {
             // The entity (its handle and lasting id), then the interval.
             log.borrow_mut().push(args[2].f64());
-            Some(vec![])
+            Some(vec![Val::I32(i32::from(runs))])
         }
         _ => None,
     }));
@@ -52,25 +52,29 @@ fn world<'m>(
 }
 
 #[test]
-fn a_timers_code_runs_and_then_says_its_interval() {
+fn a_timers_interval_is_read_first_and_then_its_code_runs() {
     let c = compile(BEACON);
-    let (mut w, said) = world(&c, false);
+    let (mut w, said) = world(&c, true);
     w.call(RUN, &[]).unwrap();
     assert_eq!(w.int("Beacon", "beats"), 1);
     assert_eq!(*said.borrow(), [0.5]);
-    // The interval is read after the code: the run that changes it says the new
-    // one.
+    // The interval is read once a run, before the code: the run that changes it
+    // was asked with the old one, and the next run with the new.
     w.call(RUN, &[]).unwrap();
     assert_eq!(w.int("Beacon", "beats"), 2);
-    assert_eq!(*said.borrow(), [0.5, 3.0]);
+    assert_eq!(*said.borrow(), [0.5, 0.5]);
+    w.call(RUN, &[]).unwrap();
+    assert_eq!(*said.borrow(), [0.5, 0.5, 3.0]);
     // Nothing waits: a timer is no paused call.
     assert!(w.tasks.is_empty());
 }
 
 #[test]
-fn a_timer_that_is_starting_says_its_interval_and_runs_nothing() {
+fn a_timer_whose_code_is_not_to_run_runs_nothing() {
+    // A timer the engine is only starting, or one whose interval is no time above
+    // zero: the host says no, and has the interval it was asked with.
     let c = compile(BEACON);
-    let (mut w, said) = world(&c, true);
+    let (mut w, said) = world(&c, false);
     w.call(RUN, &[]).unwrap();
     assert_eq!(w.int("Beacon", "beats"), 0);
     assert_eq!(*said.borrow(), [0.5]);
@@ -78,34 +82,13 @@ fn a_timer_that_is_starting_says_its_interval_and_runs_nothing() {
 
 #[test]
 fn an_interval_is_said_as_it_is_and_the_host_judges_it() {
-    // Zero, or less: the function says what it read. The host's timer system
-    // says the words for it and answers the engine one second
+    // Zero, or less: the function asks with what it read. The host's timer system
+    // judges it, says the words for it and answers the engine one second
     // (`patina-db/tests/timer_system.rs`).
     let c = compile(BEACON);
     let (mut w, said) = world(&c, false);
     w.set_var("Beacon", "gap", &[Val::F64(0.0)]);
     w.call(RUN, &[]).unwrap();
-    assert_eq!(w.int("Beacon", "beats"), 1, "its code ran");
+    assert_eq!(w.int("Beacon", "beats"), 0, "no code ran");
     assert_eq!(*said.borrow(), [0.0]);
-}
-
-#[test]
-fn a_timers_code_that_returns_early_still_says_its_interval() {
-    let c = compile(
-        "component Beacon {
-    var gap = 0.5s
-    sync var beats = 0
-
-    on every gap {
-        if beats >= 1 { return }
-        beats += 1
-    }
-}
-",
-    );
-    let (mut w, said) = world(&c, false);
-    w.call(RUN, &[]).unwrap();
-    w.call(RUN, &[]).unwrap();
-    assert_eq!(w.int("Beacon", "beats"), 1);
-    assert_eq!(*said.borrow(), [0.5, 0.5], "said at every way out");
 }

@@ -3,12 +3,14 @@
 //! engine's part (`manifold:core/timers`: `take-due` hands the due rows, `ran` is
 //! told each timer's interval).
 //!
-//! - `a_due_timer_runs_and_says_its_interval`: the code runs, what it changed is
-//!   written back, and the interval is read after the code and answered in ticks.
-//!   A timer whose code searches and reads nothing has no nested run.
+//! - `a_due_timer_runs_and_says_its_interval`: the interval is read first, the
+//!   code runs, what it changed is written back, and the interval is answered in
+//!   ticks; code that changes its own interval is felt at the next run. A timer
+//!   whose code searches and reads nothing has no nested run.
 //! - `a_starting_timer_runs_no_code`: a row the engine is only starting is answered
 //!   its interval, and its code does not run.
-//! - `an_interval_that_is_no_time_is_said_and_answered_a_second`.
+//! - `an_interval_that_is_no_time_runs_no_code`: it is said, where the interval is
+//!   written, and answered a second.
 //! - `the_timers_stop_at_one_of_the_ticks_limits`: a search the engine refuses for
 //!   the tick's limit undoes that timer's run and stops the system; nothing fails,
 //!   and the timers not answered are due next tick. A search refused for being
@@ -136,15 +138,19 @@ fn a_due_timer_runs_and_says_its_interval() {
             .last()
             .map(|w| w.bytes.clone())
     };
-    // Its code runs; then the interval is read: half a second.
+    // The interval is read, half a second, and its code runs.
     system(&mut run).unwrap();
     assert_eq!(beats(&mut run), Some(Bytes::default().int(1).done()));
     assert_eq!(ran(run.host()), [(A.0, part("beacon"), id, 10)]);
-    // Again: the code makes the interval two seconds, and that is what is
-    // answered, so the interval is read after the code.
+    // Again: this run's code makes the interval two seconds. The interval was
+    // read before the code, so this run is answered half a second still, and
+    // the next run two.
     system(&mut run).unwrap();
     assert_eq!(beats(&mut run), Some(Bytes::default().int(2).done()));
-    assert_eq!(ran(run.host())[1], (A.0, part("beacon"), id, 40));
+    assert_eq!(ran(run.host())[1], (A.0, part("beacon"), id, 10));
+    system(&mut run).unwrap();
+    assert_eq!(beats(&mut run), Some(Bytes::default().int(3).done()));
+    assert_eq!(ran(run.host())[2], (A.0, part("beacon"), id, 40));
     // Its code searches and reads nothing: it runs in no nested run of its own.
     assert!(run.host().journal.is_empty(), "{:?}", run.host().journal);
 }
@@ -168,7 +174,7 @@ fn a_starting_timer_runs_no_code() {
 }
 
 #[test]
-fn an_interval_that_is_no_time_is_said_and_answered_a_second() {
+fn an_interval_that_is_no_time_runs_no_code() {
     let Some(backend) = backend() else { return };
     let linked = linked(build(&backend, &[("b.pta", BEACON)]));
     let decls = declared(&backend, &linked);
@@ -204,12 +210,13 @@ fn an_interval_that_is_no_time_is_said_and_answered_a_second() {
             [(A.0, part("beacon"), id, RATE as u32)],
             "{quick}"
         );
-        // The code of a timer that is not starting ran all the same.
-        let beats = i64::from(!starting);
+        // No code ran: a rate of zero means never.
         assert_eq!(
             run.host().parts[&(A.0, part("beacon--public"))],
-            Bytes::default().int(beats).done()
+            Bytes::default().int(0).done(),
+            "{quick}"
         );
+        assert!(run.host().written(A.0, part("beacon--public")).is_empty());
     }
 }
 

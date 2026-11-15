@@ -8,18 +8,21 @@
 //!
 //! - It takes the due timers (`take-due`, rows of 32 bytes) and, for each, calls
 //!   the function of that timer ([`timer_name`]), which loads the entity's frames,
-//!   runs the timer's code (the function sema made of the handler,
+//!   runs the timer's function (the one sema made of the handler,
 //!   `<Component>.every <interval>#run`) and writes back what it changed.
-//! - The timer's code ends by saying how long its interval is now
-//!   (`entity.timer_ran(interval)`, [`RAN`]): the time, read after the code with
-//!   the component's settings and vars in reach, as whole ticks. The system hands
-//!   that to the engine (`ran`), which runs the timer next that many ticks on.
+//! - The timer's function reads the interval first, once, with the component's
+//!   settings and vars in reach, and asks whether its code runs
+//!   (`entity.timer_runs(interval)`, [`RUNS`]), which keeps the interval as whole
+//!   ticks. After the function the system hands that to the engine (`ran`), which
+//!   runs the timer next that many ticks on. Code that changes its own interval
+//!   is felt at the next run.
 //! - A timer the engine is only starting (its entity is new, or the timer is: the
 //!   row's `starting` flag) runs no code: its interval is read and answered, and
 //!   the engine puts the first run at a point in the interval that is the entity's
 //!   own.
-//! - An interval that is no time above zero is said (a warning, at the timer's
-//!   line) and answered one second: the timer looks again then.
+//! - An interval that is no time above zero runs no code either: it is said (a
+//!   warning, where the interval is written) and answered one second, so the timer
+//!   looks again then. A rate of zero means never.
 //! - A run that fails is the engine's to deal with: the whole run is undone, the
 //!   first timer handed and not answered is blamed and set one interval on, and
 //!   the system is called again for the rest.
@@ -44,8 +47,9 @@ use crate::glue::{Frame, Glue, Round, ticks};
 /// The declared system that runs the mod's due timers.
 pub const SYSTEM_TIMERS: &str = "patina_timers";
 pub const SYS_FN: &str = "patina.sys.timers";
-/// `patina.timer.ran(seconds)`: the interval a timer's code ended with.
-pub const RAN: &str = "patina.timer.ran";
+/// `patina.timer.runs(seconds) -> bool`: a timer's interval, read before its code,
+/// and whether the code runs.
+pub const RUNS: &str = "patina.timer.runs";
 /// `patina.timer.bad(site)`: an interval that is no time above zero is said.
 pub const BAD: &str = "patina.timer.bad";
 /// The most due timers asked for in one run: the engine hands no more.
@@ -64,7 +68,7 @@ pub const NO_INTERVAL: &str = "`every` needs a time above zero between runs, and
 pub struct TimerState {
     /// Whether the timer in hand is only being started (its code does not run).
     pub starting: GlobalId,
-    /// The interval the timer's code ended with, in ticks; 0 for none said, and
+    /// The interval the timer's function read, in ticks; 0 for none said, and
     /// below zero for one that is no time above zero.
     pub interval: GlobalId,
     /// Ticks a second, read once a run of the system.
@@ -100,6 +104,8 @@ pub struct Timer {
     /// The components a run reaches: its own first.
     pub reach: Vec<usize>,
     pub decl: Option<SrcPos>,
+    /// Where its interval is written.
+    pub at: Option<SrcPos>,
     /// Whether its code can meet one of the tick's limits.
     pub limited: bool,
 }
@@ -118,13 +124,13 @@ impl Glue<'_> {
         format!("manifold:core/timers@{}", self.resolved.version)
     }
 
-    /// [`RAN`].
-    pub fn timer_ran_fn(&self) -> Result<Function, String> {
+    /// [`RUNS`].
+    pub fn timer_runs_fn(&self) -> Result<Function, String> {
         let st = self.timers.ok_or("a timer's interval with no timer")?;
-        let mut b = FnBuilder::new(RAN, vec![ValTy::F64], vec![]);
+        let mut b = FnBuilder::new(RUNS, vec![ValTy::F64], vec![ValTy::I32]);
         let seconds = b.param(0);
         // No time above zero (zero, less, not a number), or longer than any
-        // world lasts.
+        // world lasts: no code runs, and the timer's function says so after.
         let above = b.set(
             ValTy::I32,
             Expr::Bin(
@@ -144,28 +150,30 @@ impl Glue<'_> {
             ),
         );
         let fine = b.bin32(BinOp::And, l(above), l(below));
-        b.if_else(
-            l(fine),
-            |b| {
-                let t = ticks(
-                    b,
-                    l(seconds),
-                    Operand::Global(st.rate),
-                    Round::Nearest,
-                    1,
-                    i64::from(i32::MAX),
-                );
-                let t = b.un(UnOp::Wrap, ValTy::I64, l(t));
-                b.emit(Inst::SetGlobal(st.interval, l(t)));
-            },
-            |b| b.emit(Inst::SetGlobal(st.interval, i32c(-1))),
+        let bad = b.un(UnOp::Eqz, ValTy::I32, l(fine));
+        b.if_(l(bad), |b| {
+            b.emit(Inst::SetGlobal(st.interval, i32c(-1)));
+            b.ret(vec![i32c(0)]);
+        });
+        let t = ticks(
+            &mut b,
+            l(seconds),
+            Operand::Global(st.rate),
+            Round::Nearest,
+            1,
+            i64::from(i32::MAX),
         );
-        b.ret(vec![]);
+        let t = b.un(UnOp::Wrap, ValTy::I64, l(t));
+        b.emit(Inst::SetGlobal(st.interval, l(t)));
+        // A timer the engine is only starting has its interval, and runs nothing.
+        let starting = b.set(ValTy::I32, Expr::Op(Operand::Global(st.starting)));
+        let runs = b.un(UnOp::Eqz, ValTy::I32, l(starting));
+        b.ret(vec![l(runs)]);
         Ok(b.finish())
     }
 
-    /// [`BAD`]: the words for an interval that is no time above zero, at the
-    /// timer's line, and one second for the interval.
+    /// [`BAD`]: the words for an interval that is no time above zero, where the
+    /// interval is written, and one second for the interval.
     pub fn timer_bad_fn(&self, m: &mut Module) -> Result<Function, String> {
         let st = self.timers.ok_or("a timer's interval with no timer")?;
         let diag = format!("manifold:core/diagnostics@{}", self.resolved.version);
@@ -259,7 +267,7 @@ impl Glue<'_> {
         }
         let said = b.set(ValTy::I32, Expr::Op(Operand::Global(st.interval)));
         let bad = b.bin32(BinOp::LtS, l(said), i32c(0));
-        let site = t.decl.map_or(0, |p| m.site(p));
+        let site = t.at.or(t.decl).map_or(0, |p| m.site(p));
         b.if_(l(bad), |b| {
             b.call_fn(BAD, vec![i32c(site as i32)], &[]);
         });

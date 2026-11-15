@@ -6709,10 +6709,11 @@ impl Cx<'_> {
     /// An `on every` timer's function [T5], around the handler's code `body`. The
     /// engine keeps when each timer runs next and hands a mod its due timers; the
     /// mod runs this for each and tells the engine how long until the next run.
-    /// So: the code (but for a timer the engine is only starting, which runs
-    /// nothing), and, however the code ends, how long the interval is now, read
-    /// with the component's settings and vars in reach. A changed setting takes
-    /// hold at the next run.
+    /// So: the interval, read once and first, with the component's settings and
+    /// vars in reach; and the code, when the host says it runs. It does not for an
+    /// interval that is no time above zero, nor for a timer the engine is only
+    /// starting. The interval read is the one the engine is answered after the
+    /// code: code that changes its own interval is felt at the next run.
     fn timer_run(&mut self, h: ast::Handler<'_>, body: Vec<Stmt>) -> Vec<Stmt> {
         let Some(written) = h.interval() else {
             return body;
@@ -6768,51 +6769,35 @@ impl Cx<'_> {
             }));
             error_expr(range)
         };
-        let prelude = self.cx.prelude;
-        let (Some(ran), Some(starting)) = (
-            prelude.member(Ty::Entity, "timer_ran"),
-            prelude.member(Ty::Entity, "timer_starting"),
-        ) else {
+        let Some(runs) = self.cx.prelude.member(Ty::Entity, "timer_runs") else {
             // A host with no timers: the code is checked, and never run.
             return body;
         };
-        let no_timers = |m: &crate::prelude::HostMember| {
-            m.target
-                .is_none()
-                .then(|| "this host has no timers".to_string())
-        };
-        let asked = |binding, args: Vec<Expr>, missing: Option<String>, ty: Ty| Expr {
-            kind: ExprKind::HostCall {
-                binding,
-                receiver: Box::new(Expr {
-                    kind: ExprKind::SelfEntity,
-                    ty: Ty::Entity,
-                    range,
-                }),
-                args,
-                missing,
+        let missing = runs
+            .target
+            .is_none()
+            .then(|| "this host has no timers".to_string());
+        // The statement is the interval's: a line of the function's own, where the
+        // interval is read and a failure reading it is said.
+        vec![Stmt::If {
+            cond: Expr {
+                kind: ExprKind::HostCall {
+                    binding: runs.id,
+                    receiver: Box::new(Expr {
+                        kind: ExprKind::SelfEntity,
+                        ty: Ty::Entity,
+                        range,
+                    }),
+                    args: vec![interval],
+                    missing,
+                },
+                ty: Ty::Bool,
+                range,
             },
-            ty,
+            then: body,
+            otherwise: Vec::new(),
             range,
-        };
-        vec![
-            // However the code ends: this is the interval now.
-            Stmt::Defer {
-                body: vec![Stmt::Expr(asked(
-                    ran.id,
-                    vec![interval],
-                    no_timers(ran),
-                    Ty::Unit,
-                ))],
-                range: h.range(),
-            },
-            Stmt::If {
-                cond: asked(starting.id, Vec::new(), no_timers(starting), Ty::Bool),
-                then: Vec::new(),
-                otherwise: body,
-                range: h.range(),
-            },
-        ]
+        }]
     }
 
     /// A wait site's source text, spaces collapsed and comments left out: what

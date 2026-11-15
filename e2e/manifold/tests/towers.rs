@@ -42,8 +42,8 @@
 //! - `a_failed_shot_does_not_stop_a_tower`: a run that fails is undone and said,
 //!   and the tower fires at its next time (an interval later: the engine's rule).
 //! - `a_timer_with_no_interval_says_so_and_tries_again`: a rate of zero. The
-//!   timer's code runs, a warning says there is no interval, and the timer looks
-//!   again a second later.
+//!   timer's code does not run, a warning says there is no interval, and the timer
+//!   looks again a second later.
 //! - `a_tower_built_by_a_player_is_theirs`: `world.spawn(…, owner: player)` makes
 //!   the engine's owner of the new entity that player; and a mod whose `mod.toml`
 //!   does not ask for `entity.others` may not, and is told so.
@@ -1219,8 +1219,8 @@ fn a_failed_shot_does_not_stop_a_tower() {
 }
 
 /// The warnings a mod's code logged, as the feed has them: each one's tick, its
-/// words, and the line it is said at.
-fn warnings(server: &mut Server) -> Vec<(u64, String, Option<u32>)> {
+/// words, and the line and column it is said at.
+fn warnings(server: &mut Server) -> Vec<(u64, String, Option<(u32, u32)>)> {
     use manifold_wasm_host_core::diagnostics::{FeedRecord, ScriptFeedLog};
     server
         .with_world(|world| {
@@ -1230,7 +1230,7 @@ fn warnings(server: &mut Server) -> Vec<(u64, String, Option<u32>)> {
                 .into_iter()
                 .filter_map(|(_, record)| match record {
                     FeedRecord::Log(log) => {
-                        Some((log.tick, log.message, log.at.map(|at| at.line)))
+                        Some((log.tick, log.message, log.at.map(|at| (at.line, at.column))))
                     }
                     _ => None,
                 })
@@ -1239,17 +1239,18 @@ fn warnings(server: &mut Server) -> Vec<(u64, String, Option<u32>)> {
         .unwrap()
 }
 
-/// A rate of zero: `1 / fire_rate` is no time between runs.
+/// A rate of zero: `1 / fire_rate` is no time between runs, and a rate of zero
+/// means never.
 ///
-/// The timer's code runs at its time, and when the interval is read after it there
-/// is none: a warning says so, at the timer's line, and the engine is answered one
-/// second. So for as long as the rate is zero the tower fires once a second and
-/// says so each time; nothing fails.
+/// The interval is read before the timer's code. When it is no time above zero the
+/// code does not run: a warning says so, where the interval is written, and the
+/// engine is answered one second, so the timer looks again then. For as long as
+/// the rate is zero the tower does not fire and says so once a second; nothing
+/// fails.
 ///
 /// (When a timer was a paused call, the run that read such an interval failed: it
-/// was undone, so no shot landed, and it was a problem in the feed, counted. This
-/// test asserted both. The interval is read after the run now and is the engine's
-/// to be told, so the run stands and the words are a warning.)
+/// was undone, so no shot landed, and it was a problem in the feed, counted. Now no
+/// run fails, so the words are a warning in the feed's log, one each second.)
 #[test]
 fn a_timer_with_no_interval_says_so_and_tries_again() {
     use manifold_engine::dyn_value::DynScalar;
@@ -1271,45 +1272,38 @@ fn a_timer_with_no_interval_says_so_and_tries_again() {
         FIRE_RATE,
         DynScalar::F64(0.0),
     );
-    let mut shots: Vec<u32> = Vec::new();
-    let mut left = before;
-    for tick in 1..=(rate * 5) {
-        r.server.step(1).unwrap();
-        let now = r.health(sturdy).expect("the sturdy one");
-        if now != left {
-            assert_eq!(left - now, 5, "one shot");
-            left = now;
-            shots.push(tick);
-        }
-    }
+    r.server.step(rate * 5).unwrap();
     r.no_problems();
+    assert_eq!(
+        r.health(sturdy),
+        Some(before),
+        "no shot lands while there is no interval"
+    );
     let said = warnings(&mut r.server);
     eprintln!(
-        "a tower with a rate of zero shot at ticks {shots:?} and was warned of {} times: {:?}",
+        "a tower with a rate of zero was warned of {} times, first: {:?}",
         said.len(),
         said.first()
     );
-    // The shot that was due, then one a second; a warning with each.
-    assert!((5..=6).contains(&shots.len()), "{shots:?}");
-    for pair in shots.windows(2) {
-        assert_eq!(pair[1] - pair[0], rate, "a second apart: {shots:?}");
+    // At the time it was due, then once a second.
+    assert!((5..=6).contains(&said.len()), "{said:#?}");
+    for pair in said.windows(2) {
+        assert_eq!(pair[1].0 - pair[0].0, u64::from(rate), "{said:#?}");
     }
-    assert_eq!(said.len(), shots.len(), "{said:#?}");
+    // Where the interval is written.
     let tower_text = r.towers.file("tower.pta");
-    let line = tower_text
+    let (line, text) = tower_text
         .lines()
-        .position(|l| l.contains("on every"))
-        .expect("the timer") as u32
-        + 1;
+        .enumerate()
+        .find(|(_, l)| l.contains("on every"))
+        .expect("the timer");
+    let column = text.find("1 / fire_rate").expect("the interval") as u32 + 1;
     for (_, words, at) in &said {
         assert!(
             words.starts_with("`every` needs a time above zero between runs"),
             "{words}"
         );
-        assert_eq!(*at, Some(line), "said at the timer's line");
-    }
-    for pair in said.windows(2) {
-        assert_eq!(pair[1].0 - pair[0].0, u64::from(rate), "{said:#?}");
+        assert_eq!(*at, Some((line as u32 + 1, column)), "said at the interval");
     }
     assert_eq!(paused_calls(&mut r.server, tower), 0, "no paused call");
 
@@ -1322,12 +1316,11 @@ fn a_timer_with_no_interval_says_so_and_tries_again() {
         FIRE_RATE,
         DynScalar::F64(2.0),
     );
-    let stopped = r.health(sturdy).expect("the sturdy one");
     r.server.step(rate * 3).unwrap();
     let again = r.health(sturdy).expect("the sturdy one");
     assert!(
-        stopped - again >= 20,
-        "it shoots twice a second again: {stopped} then {again}"
+        before - again >= 20,
+        "it shoots twice a second again: {before} then {again}"
     );
     assert_eq!(
         warnings(&mut r.server).len(),

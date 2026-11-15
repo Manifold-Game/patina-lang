@@ -609,10 +609,7 @@ impl<'a> Glue<'a> {
                     used.fail = true;
                     self.zone_only_team(m)?
                 }
-                Lowering::TimerRan => self.timer_ran_fn()?,
-                // Whether the timer in hand is only being started: answered in
-                // place.
-                Lowering::TimerStarting => continue,
+                Lowering::TimerRuns => self.timer_runs_fn()?,
                 Lowering::PlacedPosition
                 | Lowering::WorldCarrier
                 | Lowering::PathFollow
@@ -918,20 +915,16 @@ impl<'a> Glue<'a> {
                             needed.insert(binding);
                             out.push(call(crate::tasks::ZONE_ONLY_TEAM, args, results));
                         }
-                        // How long a timer's interval is now: the entity (its
-                        // handle and lasting id) is the timer system's to know.
-                        Lowering::TimerRan => {
+                        // A timer's interval, and whether its code runs: the
+                        // entity (its handle and lasting id) is the timer
+                        // system's to know.
+                        Lowering::TimerRuns => {
                             needed.insert(binding);
                             out.push(call(
-                                crate::timers::RAN,
+                                crate::timers::RUNS,
                                 args[2.min(args.len())..].to_vec(),
                                 results,
                             ));
-                        }
-                        Lowering::TimerStarting => {
-                            if let (Some(r), Some(st)) = (results.first(), self.timers) {
-                                out.push(Inst::Set(*r, Expr::Op(Operand::Global(st.starting))));
-                            }
                         }
                         // An entity spawned in this run has its lasting id and no
                         // handle yet.

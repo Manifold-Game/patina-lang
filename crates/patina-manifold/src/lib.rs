@@ -159,6 +159,17 @@ pub(crate) fn each_inst<'a>(
     }
 }
 
+/// Where a body's first statement is.
+fn first_pos(body: &[patina_ir::Inst]) -> Option<patina_ir::SrcPos> {
+    let mut at = None;
+    each_inst(body, &mut |i| {
+        if let (patina_ir::Inst::Pos(p), None) = (i, at) {
+            at = Some(*p);
+        }
+    });
+    at
+}
+
 /// Whether a body calls function `name`.
 pub(crate) fn calls(body: &[patina_ir::Inst], name: &str) -> bool {
     let mut found = false;
@@ -995,6 +1006,7 @@ impl Backend {
                         run: f.qualified.clone(),
                         reach: reach(input.components, ci),
                         decl: run.decl,
+                        at: first_pos(&run.body),
                         limited: timers::reaches(
                             &m,
                             &f.qualified,
