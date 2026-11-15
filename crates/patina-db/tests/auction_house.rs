@@ -158,6 +158,27 @@ fn what_each_new_thing_costs_in_bytes() {
     let carried_two = shipped(CARRIES_TWO, "        n += carried(n) ?? 0\n");
     rows.push(("a function that fails with values (against a plain enum)", carried - plain, carried_two - carried));
 
+    // The item calls, each against the same mod without it: a map of stacks the
+    // stack goes in and comes out of.
+    let stacks = "    var held: [int: ItemStack] = [:]\n    fn keep(s: ItemStack) {\n        held[9] = s\n    }\n";
+    let kept = "        if let s = held.remove(1) { keep(s) }\n";
+    let without = shipped(stacks, kept);
+    let took = shipped(
+        stacks,
+        &format!("{kept}        if let s = by.inventory.take(0) {{ keep(s) }}\n"),
+    );
+    rows.push(("`take(slot)` (against a map of stacks)", took - without, 0));
+    let gave = shipped(
+        stacks,
+        &format!("{kept}        if let s = held.remove(2) {{ by.inventory.give(s) ?? keep(s) }}\n"),
+    );
+    rows.push(("`give(stack)` (the same)", gave - without, 0));
+    let roomy = shipped(
+        stacks,
+        &format!("{kept}        if let s = held[3] {{ if by.inventory.has_room_for(s) {{ n += 1 }} }}\n"),
+    );
+    rows.push(("`has_room_for(stack)` (the same)", roomy - without, 0));
+
     eprintln!("== rung 10: what each new thing adds to a shipped mod, in bytes ==");
     eprintln!("| What | First use | A further one |");
     eprintln!("|---|---|---|");

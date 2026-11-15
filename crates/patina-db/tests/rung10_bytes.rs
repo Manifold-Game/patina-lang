@@ -15,7 +15,10 @@
 //! on another entity of a purse function that uses only amounts leaves the
 //! caller's frames where they are (an amount's call runs no code of a mod's, so
 //! such a function stays on its entity), and its guard compares the two entities
-//! instead of always answering yes.
+//! instead of always answering yes. And 107 more again: none of an amount is a held
+//! value of the glue's own (the engine refuses to mint, take or split 0), so a
+//! split of 0 coins, as the auction's fee on a price under 10, gives none and
+//! doesn't fail the run (Q1).
 //! Fails without an engine.
 
 mod review_driver_support;
@@ -37,5 +40,5 @@ fn the_coin_mod_and_the_towers_are_as_they_were() {
         return;
     };
     eprintln!("patina-coin {coin}, patina-towers {towers}");
-    assert_eq!((coin, towers), (35_075, 75_664));
+    assert_eq!((coin, towers), (35_182, 75_664));
 }

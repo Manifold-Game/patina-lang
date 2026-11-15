@@ -824,6 +824,9 @@ impl Glue<'_> {
         let mut b = FnBuilder::new(AMOUNT_PUT_AT, params, vec![]);
         let mut args = vec![l(b.param(5))];
         args.extend((0..5).map(|i| l(b.param(i))));
+        // None of it: nothing to keep (see [`Self::amount_fns`]).
+        let z = b.un(UnOp::Eqz, ValTy::I32, l(b.param(5)));
+        b.if_(l(z), |b| b.ret(vec![]));
         let words = CallWords {
             too_many_cells: Some(
                 "the entity holds as many cells as it may: each amount it holds, and each map entry's item or coins, takes one",
@@ -836,9 +839,21 @@ impl Glue<'_> {
     }
 
     /// The amount glue every [`patina_ir::Inst::Amount`] lowers to.
+    ///
+    /// None of an amount is a held value of its own: the handle 0, which the engine
+    /// never gives. The engine has no held value of nothing (it refuses to mint,
+    /// take or split 0), so the glue makes it: a mint, a take or a split of 0 gives
+    /// 0 without asking the engine, and a put, a merge or a burn of 0 does nothing
+    /// (Q1: a split of what the run holds fails only when it asks for more).
     pub fn amount_fns(&self, m: &mut Module) -> Result<Vec<Function>, String> {
         let mut out = Vec::new();
         let cell = [ValTy::I64, ValTy::I32, ValTy::I32, ValTy::I32, ValTy::I32];
+        // When `v` is 0, give `then` back without asking the engine.
+        let none = |b: &mut FnBuilder, param, ty: ValTy, then: Vec<Operand>| {
+            let v = l(b.param(param));
+            let z = b.un(UnOp::Eqz, ty, v);
+            b.if_(l(z), |b| b.ret(then));
+        };
         // mint(count, kind, len, reason, len) -> held
         let mut b = FnBuilder::new(
             AMOUNT_MINT,
@@ -852,6 +867,7 @@ impl Glue<'_> {
             l(b.param(3)),
             l(b.param(4)),
         ];
+        none(&mut b, 0, ValTy::I64, vec![i32c(0)]);
         let r = self.amount_call(m, &mut b, "mint", args, Gives::Held, false)?;
         b.ret(vec![l(r[0])]);
         out.push(b.finish());
@@ -861,6 +877,7 @@ impl Glue<'_> {
         let mut b = FnBuilder::new(AMOUNT_TAKE, params, vec![ValTy::I32, ValTy::I32]);
         let mut args: Vec<Operand> = (0..5).map(|i| l(b.param(i))).collect();
         args.extend([i32c(1), l(b.param(5))]);
+        none(&mut b, 5, ValTy::I64, vec![i32c(-1), i32c(0)]);
         let r = self.amount_call(m, &mut b, "take", args, Gives::Held, true)?;
         b.ret(vec![l(r[0]), l(r[1])]);
         out.push(b.finish());
@@ -870,6 +887,7 @@ impl Glue<'_> {
         let mut b = FnBuilder::new(AMOUNT_PUT, params, vec![]);
         let mut args = vec![l(b.param(5))];
         args.extend((0..5).map(|i| l(b.param(i))));
+        none(&mut b, 5, ValTy::I32, vec![]);
         self.amount_call(m, &mut b, "put", args, Gives::Nothing, false)?;
         b.ret(vec![]);
         out.push(b.finish());
@@ -886,12 +904,20 @@ impl Glue<'_> {
             vec![ValTy::I32, ValTy::I32],
         );
         let args = vec![l(b.param(0)), l(b.param(1))];
+        none(&mut b, 1, ValTy::I64, vec![i32c(-1), i32c(0)]);
         let r = self.amount_call(m, &mut b, "split", args, Gives::Held, true)?;
         b.ret(vec![l(r[0]), l(r[1])]);
         out.push(b.finish());
         // merge(into, other)
         let mut b = FnBuilder::new(AMOUNT_MERGE, vec![ValTy::I32, ValTy::I32], vec![]);
         let args = vec![l(b.param(0)), l(b.param(1))];
+        none(&mut b, 1, ValTy::I32, vec![]);
+        // None of it can't take more: the value merged in has nowhere to go.
+        let empty = b.un(UnOp::Eqz, ValTy::I32, l(b.param(0)));
+        let (into_none, into_none_len) = Self::text(m, "it holds none to merge into");
+        b.if_(l(empty), |b| {
+            b.call_fn(FAIL_HERE, vec![into_none.clone(), into_none_len.clone()], &[]);
+        });
         self.amount_call(m, &mut b, "merge", args, Gives::Nothing, false)?;
         b.ret(vec![]);
         out.push(b.finish());
@@ -902,12 +928,14 @@ impl Glue<'_> {
             vec![],
         );
         let args = vec![l(b.param(0)), l(b.param(1)), l(b.param(2))];
+        none(&mut b, 0, ValTy::I32, vec![]);
         self.amount_call(m, &mut b, "burn", args, Gives::Nothing, false)?;
         b.ret(vec![]);
         out.push(b.finish());
         // held_value(held) -> value
         let mut b = FnBuilder::new(AMOUNT_HELD_VALUE, vec![ValTy::I32], vec![ValTy::I64]);
         let args = vec![l(b.param(0))];
+        none(&mut b, 0, ValTy::I32, vec![i64c(0)]);
         let r = self.amount_call(m, &mut b, "held-value", args, Gives::Value, false)?;
         b.ret(vec![l(r[0])]);
         out.push(b.finish());
