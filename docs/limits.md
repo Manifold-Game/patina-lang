@@ -2,22 +2,19 @@
 
 What this compiler and this engine do not do yet, where a creator would expect them
 to, and what a script meets at the engine's limits. As of rung 9 (the tower defense),
-against the engine at `5936417bc`. Each line says what happens, so that nothing here is
+against the engine at `28ea066c3`. Each line says what happens, so that nothing here is
 a surprise found in play. The slice reports say why; `docs/slice-9-report.md` is the
 latest.
 
-## Written and checked, but not held by the engine
+## Written and checked, but not answered by the engine
 
-- **`let goblin: Prefab with Enemy`.** The compiler reads `with Enemy` and holds the
-  setting's default to it. It does not tell the engine, so nothing at start-up and
-  nothing in the editor's picker holds a prefab chosen there to carrying `Enemy`. A
-  prefab without it is found only when the script uses what it lacks: that run fails,
-  and says what the entity does not have. (The engine checks such a requirement against the wrong
-  bytes today; the one place that turns it on is `setting_meta` in
-  `crates/patina-manifold/src/decls.rs`.)
 - **`entity.owner`** is `none` for everything: the engine does not say who owns an
   entity. The tower defense runs, and its bounty line (`by.owner?.CoinPurse?.add(…)`)
   pays nobody.
+
+(`let goblin: Prefab with Enemy` is held by the engine now: a prefab that does not
+carry `Enemy` is refused when the setting is changed, and a default that does not is
+refused by the compiler.)
 
 ## Timers (`on every`)
 
@@ -28,15 +25,15 @@ latest.
   every second and goes on when the interval is put right.
 - A run that fails is undone and said; the timer runs again a whole interval later
   (and a tick: 21 ticks for a 20-tick timer).
-- **On a thing that was placed or spawned from a prefab, a timer does not survive a
-  save and a restart** on this engine: the engine's save loses that thing's paused
-  calls. A world component's timers and waits are kept. (Fixed on the engine's side; see
-  the report for the engine head it lands in.)
+- A timer survives a save and a restart and runs on at the tick it was due. (Not on
+  an engine before `ea2d5b149`, whose save lost the paused calls of anything placed or
+  spawned from a prefab.) A paused call on a **player's body** still does not survive
+  the player leaving and coming back.
 - **Three timers of one kind whose runs fail on the same tick: the third, and any
   after it, never run again.** The engine drops their paused calls. Nothing a creator
   sees names them; the failure itself is shown once with a count.
-- Any `wait` on a placed thing is cut off the same two ways: by a restart, and as the
-  third failure of its function on one tick. Its `defer` does not run then.
+- Any paused call is lost the same way, as the third failure of its function on one
+  tick, and its `defer` does not run then. (The engine's fix for both is on its way.)
 
 ## Finding (`entity.nearby`, `world.all`, `world.count`)
 

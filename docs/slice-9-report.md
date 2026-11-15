@@ -12,21 +12,24 @@ a road, wait for the field to empty, and go again.
   follower, die, arrive, and the waves run to the end.
 - **The bounty does not pay.** The engine does not say who owns an entity, so
   `by.owner` is `none` and the line does nothing. Pinned in a test.
-- **A tower's timer does not survive a save and a restart** on the engine this rung
-  was built on (`5936417bc`): the engine's save loses the paused calls of anything
-  spawned from a prefab. The engine session is fixing it; the test is pinned to today's
-  behaviour and flips when the new head arrives (section 1).
+- **A tower's timer survives a save and a restart from engine `28ea066c3`.** On the
+  engine this rung was built on (`5936417bc`) it did not: that engine's save lost the
+  paused calls of anything spawned from a prefab. Found here, fixed by the engine
+  session, and the test that pinned the loss now holds the right behaviour (section 1).
 - **Three timers of one kind whose runs fail on one tick: the third never runs
-  again.** Found by the load test, pinned, with the orchestrator (section 1).
+  again.** Found by the load test and pinned. The orchestrator has decided it is the
+  engine's to fix; the fix comes as a second engine head, after this report (section
+  1).
 - **Past the engine's row limit a tower is told there are fewer enemies than there
   are, with no error.** Shown and asserted in the load test.
 - **Nothing unused costs a byte:** the nova and the belt are byte for byte what `main`
-  builds. A timer and a first spawn cost several times the bytes I proposed (section
-  6).
+  builds. A timer and a first spawn cost several times the bytes I first proposed; the
+  budgets the orchestrator then set from the measurements are all held and asserted
+  (section 6).
 - **The in-game run: not run.**
 
 The work is on `rung/9-tower-defense`, cut from `main` at `e387496`, against the engine
-at `5936417bc`. All builds, tests and clippy ran on the laptop under the lease; nothing
+at `5936417bc` and then at `28ea066c3`. All builds, tests and clippy ran on the laptop under the lease; nothing
 was built on the PC. Nothing was pushed to `origin`; the engine checkout was never
 written to. `docs/decisions.md` is not edited: the calls made are in section 9.
 
@@ -46,20 +49,29 @@ each entity, none for a mod); an idle paused call costs about 0.13 µs a tick at
 
 | | What | Blocks? | Where it stands |
 |---|---|---|---|
-| 1 | A setting declared `Asset { with: [...] }` is checked against the archetype with id 0, not the setting's default: a mod that says `Prefab with Enemy` does not boot (`rung-9-engine-defect-prefab-with.md`) | No | The compiler declares no requirement (section 10). The engine session is fixing it with defect 2 |
-| 2 | A save loses the paused calls of an entity spawned from an archetype; the world carrier's are kept (`rung-9-engine-defect-paused-calls-not-saved.md`) | Yes: a placed tower's timer stops at a restart | Pinned in `a_towers_timer_after_a_restart` and `an_entity_kept_is_found_again`. Being fixed on the engine's `patina/saved-entity-state` |
-| 3 | Failed resumes are counted by function and the count is cleared only when the tick's task work is applied, so the third paused call of one function to fail on a tick is dropped with no last resume (`rung-9-engine-defect-struck-out-tasks.md`) | Yes, at the limits: of nine towers whose runs failed on one tick, seven never ran again | Pinned in `tower_load.rs`. With the orchestrator |
+| 1 | A setting declared `Asset { with: [...] }` was checked against the archetype with id 0, not the setting's default: a mod that says `Prefab with Enemy` did not boot (`rung-9-engine-defect-prefab-with.md`) | No | **Fixed** in `29b90ac58`. The compiler now declares the requirement |
+| 2 | A save lost the paused calls of an entity spawned from an archetype; the world carrier's were kept (`rung-9-engine-defect-paused-calls-not-saved.md`) | Yes: a placed tower's timer stopped at a restart | **Fixed** in `ea2d5b149`. The two tests that pinned the loss hold the right behaviour |
+| 3 | Failed resumes are counted by function and the count is cleared only when the tick's task work is applied, so the third paused call of one function to fail on a tick is dropped with no last resume (`rung-9-engine-defect-struck-out-tasks.md`) | Yes, at the limits: of nine towers whose runs failed on one tick, seven never ran again | Pinned in `tower_load.rs`. The orchestrator decided it is fixed in the engine, not defended in the compiler: every failed task gets its one cancelled resume, a committed resume clears its function's strikes inside the tick, and a task that is dropped is named in the script feed. It comes as a second head |
 
 **What was true at each engine head.**
 
 | Engine head | Timers on placed things across a restart | `Prefab with X` | Failed resumes on one tick |
 |---|---|---|---|
-| `5936417bc` (every test in this report) | lost, silently | not declared | two clean up, the rest are dropped |
-| the head with `patina/saved-entity-state` merged | not yet run here | not yet turned on | unchanged unless fixed there |
+| `5936417bc` (the load test's figures; every end-to-end test up to `1a93100`) | lost, silently | not declared: a mod that declared it did not boot | two clean up, the rest are dropped |
+| `28ea066c3` (the whole end-to-end suite at the end) | kept: the tower shoots on at the tick it was due | declared, and held by the engine | the same: pinned |
+| the head with the struck-out fix | | | not yet sent |
 
-When the new head is sent: the two pinned tests flip (the marked lines), `Prefab with X`
-is turned on in `decls.rs::setting_meta` with a test of both outcomes, and the
-end-to-end suite runs once more. That is not done in this report.
+At `28ea066c3` (`7d8589b` here): `a_towers_timer_after_a_restart` and the keeper's call
+in `an_entity_kept_is_found_again` were flipped to the right behaviour and pass (after
+the restart the tower shot at ticks 18, 38, 58, 78: its own time, with no start of its
+own); `Prefab with X` is declared in `decls.rs::setting_meta` and tested both ways
+(section 4). One thing that head leaves, by the engine session's choice: a paused call
+on a **player's body** does not survive a rejoin or a restart. No test of this rung
+leans on it.
+
+When the struck-out head is sent: the lines marked TODAY in
+`a_hundred_towers_on_one_tick` flip (`dropped` becomes 0 and every tower keeps its
+timer). That is not done in this report.
 
 ## 2. The compiler
 
@@ -187,7 +199,7 @@ engine's `Aim`): the mod's wins inside the mod, and a message that must name bot
 | The wave loop across a save and a restart | `a_save_in_the_middle_of_a_wave` | the same wave at the same count: the four goblins still to come, 0.6 s apart, then wave 2's nine. (Its goblins from before the restart are gone: their prefab says they last a session) |
 | An entity kept by a paused call, across a save and a restart | `kept.rs`; `an_entity_kept_is_found_again` | the same entity under another handle |
 | An entity in a `var`, across a save and a restart | `an_entity_kept_is_found_again` | the same entity; an entity `var` added by an edit is a var added (`tower_reload.rs`) |
-| A tower's timer across a save and a restart | `a_towers_timer_after_a_restart` | **lost** on this engine (section 1) |
+| A tower's timer across a save and a restart | `a_towers_timer_after_a_restart` | kept from engine `28ea066c3`: shots at ticks 18, 38, 58 after the restart, five each; **lost** on `5936417bc` (section 1) |
 | A held call across a save between its two ticks | not arranged | |
 
 Nothing new is predicted.
@@ -198,7 +210,8 @@ The headless checks are `e2e/manifold/tests/towers.rs` on the test mod
 `tests/mods/patina-towers`: the example's three scripts with the mod's own keys, the
 base library's `Health`, `Button` and `CoinPurse` standing in as Patina, archetypes for
 a goblin, a brute, a tower and a lever, a placed marker and road, and `Waves` as a world
-component. All pass on engine `5936417bc`.
+component. All pass on engine `28ea066c3` (and, but for the two that pinned its loss,
+passed on `5936417bc`).
 
 - **`the_engines_follower_walks_a_placed_path`**, **`what_idle_paused_calls_cost_a_tick`**:
   stage 0.
@@ -223,6 +236,12 @@ component. All pass on engine `5936417bc`.
   test. A problem that repeats is shown to a creator once, with a count.
 - **`an_entity_kept_is_found_again`**, **`a_towers_timer_after_a_restart`.** Sections
   1 and 3.
+- **`a_prefab_setting_is_held_to_what_it_carries`.** The mod boots: its own defaults for
+  `let goblin: Prefab with Enemy` carry `Enemy`. The setting changed as an editor
+  changes it: to the brute, applied; to the marker, which is no enemy, refused with
+  "archetype patina-towers:marker does not carry patina-towers:enemy". (A default that
+  does not carry it never reaches the engine: the compiler refuses it first.) The
+  declaration itself is checked in `tower_backend.rs`.
 - **`what_rung_9_added_runs`** (`probes_server.rs`, `lister.pta` in
   `tests/mods/patina-probes`): each list function over four pebbles, a range with no
   turn, with one, and with a wait in each turn, `?.` through a component, an event with
@@ -263,19 +282,22 @@ exact operators are not pinned.
 From `crates/patina-db/tests/tower_costs.rs`: bytes of a shipped mod (a component
 without its two names sections), the same small mod with and without each thing.
 
-| Use | First | Second | Proposed budget | |
+| Use | First | Second | What I proposed before building | The gate (the orchestrator's, from these figures) |
 |---|---|---|---|---|
-| `entity.nearby(…).count` | 2,295 | 201 | none | the find's glue, once |
-| `first` | 40 | 40 | at most 60 | held |
-| `last` | 57 | 57 | at most 60 | held |
-| `max_by`, `min_by`, an int key read from the item | 152 | 152 | at most 200 plus the body | held |
-| `any` | 114 | 114 | at most 120 plus the body | held |
-| `filter`, looped over | 205 | 205 | at most 220 | held |
-| `for i in a..b` | 213 | 210 | none | |
+| `entity.nearby(…).count` | 2,295 | 201 | none | none |
+| `first` | 40 | 40 | at most 60 | 60: held |
+| `last` | 57 | 57 | at most 60 | 60: held |
+| `max_by`, `min_by`, an int key read from the item | 152 | 152 | at most 200 plus the body | 200: held |
+| `any` | 114 | 114 | at most 120 plus the body | 120: held |
+| `filter`, looped over | 205 | 205 | at most 220 | 220: held |
+| `for i in a..b` | 166 | 163 | none | none |
 | a function that waits, started (the mod's task system: rung 4's) | 5,262 | 625 | | any first paused call pays it |
-| `on every`, in a mod that already waits | 3,716 | 1,914 | 900, then 150 plus the body | **over, 4 and 12 times** |
-| `world.spawn` | 2,046 | 42 | 500, then 120 | **first over, 4 times** |
-| a call held for a spawned entity, in a mod that already waits | 1,220 | 148 | none | |
+| `on every`, in a mod that already waits | 3,716 | 1,914 | 900, then 150 plus the body: over 4 and 12 times | 4,100 and 2,100: held |
+| `world.spawn` | 2,046 | 42 | 500, then 120: the first over 4 times | 2,250 and 60: held |
+| a call held for a spawned entity, in a mod that already waits | 1,220 | 148 | none | none |
+
+The gates are asserted in `tower_costs.rs`, each with its tenth of slack already in
+the figure.
 
 (The list rows are less the 87 bytes of the `if` each stands in.) The example's mod
 with the three stand-ins is 61,264 bytes, 49,645 shipped; the stand-ins alone are
@@ -295,11 +317,35 @@ seeded point (94) and the sentence a timer says when it has no interval (122).
 
 The timer's function was 2,150 bytes with three waits and is 1,066 with one. What is
 left to take is its clean-up written twice (each a task start) and the interval's
-check; a "start this timer again" function shared by a mod's timers would take about
-150 more off each. I do not see 150 bytes a timer while each is a paused call: the
-handler that starts it, its dispatch, its declarations and the hidden field are 400
-before its function has a line. The engine's declared entity timers (section 10 of the
-spec, item 1) would remove the function, the start, the pass and the field.
+check. The engine's declared entity timers (the spec's section 6, item 1) would remove
+the function, the start, the pass and the field.
+
+**The known way down: one paused driver for a component's timers** (reasoned, not
+built; for the polish list). One function that waits and then switches on which timer
+it is: `drive(which, after) { clean-up; loop { wait how_long(which); run(which) } }`. A
+paused call for each timer of each entity stays; they all run the one function.
+
+- *What a further timer would then cost:* about **300 bytes plus its body**, from
+  1,914. Its interval and an arm in each of the two switches, about 60; its hidden
+  saved field, declared and in the part's decode and encode, about 140 (it is still
+  needed: it is what says a timer is started); a line in the one handler that starts
+  them, about 40; its lines in the debug section, about 60. It no longer pays for the
+  function's fixed part (the resume, the frame written and read, the two clean-ups, the
+  interval's check: about 900 of the 1,066), its own start handler (124), its own
+  dispatch (68), or a wait declared and named (about 200). A first timer costs what it
+  does today and about 100 more for the switches.
+- *What has to be true of the frame:* it holds `which`, and `which` is the timer's
+  name as a number (the same hash of the interval as written that names its var
+  today), never its place. Then the frame's layout is the same for every timer, so
+  adding or taking out a timer never loses another's paused call; and a timer whose
+  interval is rewritten is a `which` no arm has: its call ends at its next run and the
+  start-up pass starts the new one, as today.
+- *What it changes:* a timer's identity moves from its wait to a value in its frame,
+  which nothing else in the compiler does. All of a component's timers become one row
+  in the engine's cost ledger, so a creator no longer sees which timer is the dear one.
+  And the engine counts failed resumes by function: before the struck-out fix a shared
+  function would make defect 3 reach across a component's timers; after it, no matter.
+- *It can work.* I would put it at a day and a half with its reload tests.
 
 **Where a first spawn's 2,046 bytes are:** `spawn` 407, the checked submit it shares
 with `despawn` 297, what a refused spawn says 201, four imports 166, and the
@@ -495,6 +541,8 @@ orchestrator's answers, built; the rest are mine.
 15. A stand-in `Health` hurts in the tick it is asked; the engine's damage lands the
     next.
 16. `entity.pending` is a member anyone may read.
+17. A range's own count goes up without the overflow check every other `+` on an int
+    makes: it only goes up when it is below the range's end.
 
 ## 10. The engine's list
 
@@ -505,8 +553,11 @@ In the order I would take them.
    none. Asserted as it is today in `tower_load.rs`.
 2. **Defect 3:** paused calls dropped with no clean-up from the third failure of their
    function on a tick.
-3. **Defect 2:** a save loses the paused calls of an entity spawned from an archetype.
-4. **Defect 1:** `Asset { with }` checked against the wrong bytes.
+3. **A per-tick limit met is a failed run.** A tower past the 64th find of a tick
+   could be left due for the next tick instead; today its run fails, is said, and (after
+   the struck-out fix) it misses that shot.
+4. Defects 1 and 2 are fixed (section 1). Left by that fix: a paused call on a
+   player's body does not survive a rejoin or a restart.
 5. **Rows carry no owner.** `entity.owner` cannot be answered.
 6. **No entity timer.** A timer is a paused call for each instance, with a start, a
    start-up pass, a hidden saved field, and a nested run for every due timer.
@@ -533,11 +584,10 @@ In the order I would take them.
 
 ## 11. Not built
 
-- **`Prefab with X` is read and checked by the compiler and not declared to the
-  engine** (defect 1), so nothing at start-up or in the editor's picker holds a prefab
-  to it. The one place that turns it on is `setting_meta` in
-  `crates/patina-manifold/src/decls.rs`, where the setting's kind is written as
-  `Asset { with: [] }`. There is no build warning; `docs/limits.md` says it.
+- (`Prefab with X` was here until engine `29b90ac58`: read and checked by the compiler
+  and not declared to the engine. It is declared now, in `setting_meta` in
+  `crates/patina-manifold/src/decls.rs`, and a mod built by this compiler needs that
+  engine or later: on an older one it does not boot.)
 - **`entity.owner`** answers `none` (the engine's list, 5).
 - **Held calls outside the function that spawned the entity** (the language's rule is
   wider than this compiler; its error says what to do).
@@ -553,8 +603,10 @@ In the order I would take them.
 
 ## 12. Against the spec
 
-- **Budgets:** a timer and a first spawn are over in bytes (section 6); a due timer, a
-  firing, a range loop's turn and a spawn are over in fuel (section 7).
+- **Budgets:** a timer and a first spawn are over what the spec proposed in bytes, and
+  inside what the orchestrator then set (section 6); a due timer, a firing, a range
+  loop's turn and a spawn are over what the spec proposed in fuel (section 7), where
+  each is now held to what was measured.
 - **The bench is not a mod of its own.** `tower_load_bench.pta` is written into a copy
   of the towers' mod by the load test; nothing ships it.
 - **"One tick"** is not a bench function that calls each tower's `fire()`: a hundred

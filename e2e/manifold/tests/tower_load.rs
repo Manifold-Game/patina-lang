@@ -494,6 +494,8 @@ const PINNED: &[(&str, usize, f64, f64)] = &[
     ("bench_across", 100, 227847.0, 259.4),
     ("bench_across", 1000, 2269309.0, 2615.8),
     ("bench_spawn", 0, 5698.0, 9.4),
+    // (After a range's own count lost the check it cannot fail: 9,478 before.)
+    ("bench_range", 0, 8092.0, 5.0),
 ];
 
 /// Hold a firing to what was pinned for it.
