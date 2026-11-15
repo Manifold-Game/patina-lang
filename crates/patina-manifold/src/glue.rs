@@ -633,9 +633,12 @@ impl<'a> Glue<'a> {
                     }
                     self.spawn_fn(m, owned)?
                 }
-                // Whether an entity's handle is still to come, and who it belongs
-                // to: answered in place.
-                Lowering::Pending | Lowering::Owner => continue,
+                Lowering::Owner => {
+                    used.fail = true;
+                    self.owner_fn(m)?
+                }
+                // Whether an entity's handle is still to come: answered in place.
+                Lowering::Pending => continue,
                 Lowering::EntityWithin { func } => self.entity_within_fn(m, func)?,
                 Lowering::Trace { func } => {
                     for f in
@@ -935,17 +938,15 @@ impl<'a> Glue<'a> {
                                 ));
                             }
                         }
-                        // The engine's rows say nothing of who an entity belongs to
-                        // yet (the field is named and not written): nobody.
+                        // Who an entity belongs to: its row's owner, when that
+                        // is a player.
                         Lowering::Owner => {
-                            for (k, r) in results.iter().enumerate() {
-                                let nothing = if k == 0 {
-                                    Operand::I32(0)
-                                } else {
-                                    Operand::I64(0)
-                                };
-                                out.push(Inst::Set(*r, Expr::Op(nothing)));
-                            }
+                            needed.insert(binding);
+                            out.push(call(
+                                crate::calling::OWNER,
+                                args[..1.min(args.len())].to_vec(),
+                                results,
+                            ));
                         }
                         // A spawn with no owner written (the last six values are
                         // an owner that is not there) is the plain spawn, and a

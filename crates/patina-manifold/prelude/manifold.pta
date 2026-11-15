@@ -300,9 +300,10 @@ host fn World.spawn(prefab: Prefab, at: Vec3, owner: Player? = none) -> Entity =
 // exists; anything else asked of it fails the run.
 host let Entity.pending: bool = "guest:entity.pending"
 
-// The player an entity belongs to, if one does: who placed or summoned it. This
-// engine does not say who owns an entity yet (its rows name the field and leave
-// it out), so it is none for everything.
+// The player an entity belongs to, if one does: who placed or summoned it. It is
+// the engine's own owner of an entity, set when it is spawned (`world.spawn(…,
+// owner: player)` sets it). An entity that is the world's, or a mod's, belongs to
+// no player: none.
 host let Entity.owner: Player? = "guest:owner"
 
 // The entity a world's own components are on (`world.Waves`) [M1].

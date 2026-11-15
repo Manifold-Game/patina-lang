@@ -30,6 +30,9 @@ use crate::wire;
 
 /// `position(handle) -> (x, y, z)`: where an entity is.
 pub const POSITION: &str = "patina.host.position";
+/// `owner(handle) -> Player?`: the player an entity belongs to (whether there is
+/// one, then the player's five values).
+pub const OWNER: &str = "patina.host.entity.owner";
 /// `find(components, first, second, has_region, within, x, y, z) -> (list, n)`:
 /// every (entity, offering component) the host finds, as a list of things. With
 /// `components` the two values are where a list of component type ids is and how
@@ -116,6 +119,97 @@ impl Glue<'_> {
         let y = b.load(MemTy::F64, l(first), 40);
         let z = b.load(MemTy::F64, l(first), 48);
         b.ret(vec![l(x), l(y), l(z)]);
+        Ok(b.finish())
+    }
+
+    /// [`OWNER`]: the entity's row, read for its owner alone (so a row with nothing
+    /// else in it, and a mod that never asks has no code for it). The engine's
+    /// owner of an entity is the world, a mod, or a player: only a player is a
+    /// value a script can hold, so the other two, and an entity that is gone, are
+    /// `none`. The player is found as a paused call's kept player is, by their id:
+    /// where they are connected and their body, or neither when they are away.
+    pub fn owner_fn(&self, m: &mut Module) -> Result<Function, String> {
+        use patina_ir::lower::task_rt;
+        /// `row-fields.owner`, and the engine's kind of owner that is a player.
+        const OWNER_FIELD: i32 = 1 << 3;
+        const A_PLAYER: i32 = 1;
+        let iface = self.entity_if();
+        let (read, sig) = self.import(m, &iface, "read-entities")?;
+        let ret = self.types.result_of(&iface, "read-entities")?;
+        let (po, _, _) = self.types.result_payload(&ret)?;
+        let mut b = FnBuilder::new(
+            OWNER,
+            vec![ValTy::I64],
+            vec![
+                ValTy::I32,
+                ValTy::I64,
+                ValTy::I64,
+                ValTy::I64,
+                ValTy::I64,
+                ValTy::I64,
+            ],
+        );
+        let nobody = vec![i32c(0), i64c(0), i64c(0), i64c(0), i64c(0), i64c(0)];
+        let handles = Self::alloc(&mut b, 8, 8);
+        b.store(MemTy::I64, l(handles), 0, l(b.param(0)));
+        let rp = Self::alloc(&mut b, self.types.size(&ret).max(16), 8);
+        let args = vec![l(handles), i32c(8), i32c(OWNER_FIELD), l(rp)];
+        self.checked_read(&sig, &args, &b)?;
+        b.emit(Inst::Call {
+            callee: read,
+            args,
+            results: vec![],
+        });
+        self.refuse_saying(
+            &mut b,
+            m,
+            &ret,
+            rp,
+            "the entity's owner was not read",
+            &[],
+            &[("too-large", Self::TOO_MUCH)],
+        )?;
+        let rows = b.load(MemTy::I32, l(rp), po);
+        let (first, count) = Self::rows_of(&mut b, rows);
+        // No row (the entity is gone), no owner in it, or an owner that is no
+        // player: nobody.
+        let none = b.un(UnOp::Eqz, ValTy::I32, l(count));
+        b.if_(l(none), |b| b.ret(nobody.clone()));
+        let fields = b.load(MemTy::I32, l(first), 16);
+        let has = b.bin32(BinOp::And, l(fields), i32c(OWNER_FIELD));
+        let none = b.un(UnOp::Eqz, ValTy::I32, l(has));
+        b.if_(l(none), |b| b.ret(nobody.clone()));
+        // The owner is the row's one field, after its 24-byte header: the kind,
+        // a mod's place in the mod table, and a player's sixteen bytes.
+        let kind = b.load(MemTy::I32, l(first), 24);
+        let other = b.bin32(BinOp::Ne, l(kind), i32c(A_PLAYER));
+        b.if_(l(other), |b| b.ret(nobody.clone()));
+        // The id's two halves, each most significant byte first.
+        let mut halves = Vec::new();
+        for at in [32u32, 40] {
+            let half = b.set(ValTy::I64, Expr::Op(i64c(0)));
+            for k in 0..8u32 {
+                let byte = b.load(MemTy::U8, l(first), at + k);
+                let wide = b.un(UnOp::ExtendU, ValTy::I32, l(byte));
+                let up = b.bin64(BinOp::Shl, l(half), i64c(8));
+                b.assign(half, Expr::Bin(BinOp::Or, ValTy::I64, l(up), l(wide)));
+            }
+            halves.push(half);
+        }
+        let (high, low) = (halves[0], halves[1]);
+        let now = b.call_fn(
+            task_rt::PLAYER_AGAIN,
+            vec![l(high), l(low)],
+            &[ValTy::I64, ValTy::I64, ValTy::I64],
+        );
+        b.ret(vec![
+            i32c(1),
+            l(now[0]),
+            l(high),
+            l(low),
+            l(now[1]),
+            l(now[2]),
+        ]);
         Ok(b.finish())
     }
 

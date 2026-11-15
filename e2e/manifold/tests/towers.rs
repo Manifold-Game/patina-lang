@@ -34,9 +34,9 @@
 //! - `timers_start_apart_and_keep_time`: twenty towers put on one tick fire on
 //!   ticks of their own, each every 20; a `fire_rate` changed in data takes hold
 //!   after the next shot.
-//! - `an_enemy_dies_and_pays`: a tower a player owns ends a goblin; the goblin is
-//!   removed. The bounty pays nobody today: the engine does not say who owns an
-//!   entity.
+//! - `an_enemy_dies_and_pays`: a tower a player built ends a goblin; the goblin is
+//!   removed and its bounty is in that player's purse (`by.owner`, the engine's
+//!   owner of the tower). A tower that is nobody's pays nobody.
 //! - `a_save_in_the_middle_of_a_wave`: saved and started again between two
 //!   spawns, the wave goes on at the same count.
 //! - `a_failed_shot_does_not_stop_a_tower`: a run that fails is undone and said,
@@ -932,55 +932,25 @@ fn timers_start_apart_and_keep_time() {
 
 #[test]
 fn an_enemy_dies_and_pays() {
-    use manifold_engine::entity_identity::{EntityOwner, Owner};
+    use manifold_engine::entity_identity::Owner;
     const PURSE: &str = "patina-towers:coin_purse--public";
     // The player carries a purse.
     let mut r = rig_with(&["patina-towers:coin_purse", PURSE], &[]);
     let body = r.body;
-    let player: [u8; 16] = r
-        .server
-        .with_world(move |world| {
-            let body = Entity::from_bits(body).unwrap().0;
-            world
-                .resource::<manifold_server_state::connection_set::ConnectionSet>()
-                .iter()
-                .find(|e| e.player_entity == Some(body))
-                .map(|e| e.persistent_uuid.0)
-        })
-        .unwrap()
-        .expect("ada is connected");
+    let player = player_of(&mut r.server, body);
     let goblin = r.put("goblin", 2.0, 4.0);
-    // A tower that is the player's own, as one they built would be.
-    let at = r.at + glam::Vec3::new(0.0, 0.0, 4.0);
-    let tower = r
-        .server
-        .with_world(move |world| {
-            let templates = std::sync::Arc::clone(
-                &world.resource::<std::sync::Arc<manifold_engine::archetype::ArchetypeTemplates>>(),
-            );
-            let id = templates.id("patina-towers:tower").expect("the tower");
-            let params = manifold_engine::archetype::SpawnParams {
-                position: at,
-                owner: Owner::Player(player),
-                ..Default::default()
-            };
-            manifold_engine::archetype::spawn_archetype(world, id, params)
-                .expect("it spawns")
-                .to_bits()
-        })
-        .unwrap();
+    // The player builds a tower: the script spawns it as theirs (`owner: by`).
+    let builder = r.put("builder", 0.0, 4.0);
     r.server.step(2).unwrap();
-    let owner = r
-        .server
-        .with_world(move |world| {
-            world
-                .hecs_ref()
-                .get::<&EntityOwner>(Entity::from_bits(tower).unwrap().0)
-                .map(|o| o.owner.clone())
-                .ok()
-        })
-        .unwrap();
-    assert_eq!(owner, Some(Owner::Player(player)), "the tower is ada's");
+    support::use_entity(&mut r.server, body, builder);
+    r.server.step(2).unwrap();
+    let towers = all_carrying(&mut r.server, "patina-towers:tower");
+    assert_eq!(towers.len(), 1, "the tower the player built");
+    assert_eq!(
+        owner_of(&mut r.server, towers[0]),
+        Some(Owner::Player(player)),
+        "the tower is ada's"
+    );
     assert_eq!(support::first_int(&mut r.server, body, PURSE), 0);
 
     // Two shots end the goblin: its Health says who did it, once, and the Enemy
@@ -1001,11 +971,30 @@ fn an_enemy_dies_and_pays() {
         "hurt to nothing, then gone"
     );
     assert!(!support::alive(&mut r.server, goblin));
-    // TODAY (engine `5936417bc`): nobody is paid. The engine's rows name an
-    // entity's owner and leave it out, so `by.owner` is none for everything and
-    // the bounty line does nothing. When the engine says who owns an entity, this
-    // is 5: the goblin's bounty, in ada's purse.
-    assert_eq!(support::first_int(&mut r.server, body, PURSE), 0);
+    // The bounty is in the purse of the player who owns the tower: `by.owner` is
+    // the engine's owner of the tower (rows carry it from engine `ee4543477`;
+    // before it `by.owner` was none for everything, and this was 0).
+    assert_eq!(
+        support::first_int(&mut r.server, body, PURSE),
+        5,
+        "the goblin's bounty, in ada's purse"
+    );
+
+    // A tower that is nobody's (the test puts it there, so it is the world's)
+    // ends another goblin: no player owns it, `by.owner` is none, nobody is paid.
+    let far = r.at + glam::Vec3::new(0.0, 0.0, 60.0);
+    support::place(&mut r.server, towers[0], far);
+    let second = r.put("goblin", 2.0, -4.0);
+    let unowned = r.put("tower", 0.0, -4.0);
+    r.server.step(rate * 2).unwrap();
+    r.no_problems();
+    assert_eq!(owner_of(&mut r.server, unowned), Some(Owner::World));
+    assert!(!support::alive(&mut r.server, second), "the second goblin is gone");
+    assert_eq!(
+        support::first_int(&mut r.server, body, PURSE),
+        5,
+        "nobody was paid for it"
+    );
     r.server.shutdown().unwrap();
 }
 

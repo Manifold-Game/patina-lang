@@ -627,3 +627,44 @@ fn a_spawn_names_its_owner() {
     assert_eq!(none, plain, "`owner: none` is no owner written");
     assert!(has(&owned, "patina.host.spawn.owned") && !has(&owned, "patina.host.spawn"));
 }
+
+/// `entity.owner` reads the engine's owner of an entity from its row, and only a mod
+/// that reads it has the code that asks.
+#[test]
+fn an_owner_is_read_only_where_it_is_asked() {
+    let Some(backend) = backend() else { return };
+    let script = |line: &str| {
+        format!(
+            "component Purse {{
+    sync var coins = 0
+    pub fn add(n: int) {{
+        coins += n
+    }}
+}}
+component Toll {{
+    sync var taken = 0
+    on use(by: Entity) {{
+        {line}
+        taken += 1
+    }}
+}}
+"
+        )
+    };
+    let functions = |text: &str| -> Vec<String> {
+        let b = build(&backend, &[("toll.pta", text)]);
+        review_backend_support::linked(b)
+            .pir
+            .functions
+            .iter()
+            .map(|f| f.name.clone())
+            .collect()
+    };
+    let asks = functions(&script("by.owner?.Purse?.add(1)"));
+    let does_not = functions(&script("taken += 0"));
+    let has = |fs: &[String], name: &str| fs.iter().any(|f| f == name);
+    assert!(has(&asks, "patina.host.entity.owner"), "{asks:#?}");
+    assert!(has(&asks, "patina.task.player_again"), "{asks:#?}");
+    assert!(!has(&does_not, "patina.host.entity.owner"));
+    assert!(!has(&does_not, "patina.task.player_again"));
+}
