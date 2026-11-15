@@ -532,8 +532,14 @@ fn write_zigzag(b: &mut FnBuilder, p: Local, v: Local) {
 pub fn decode_map(b: &mut FnBuilder, value: Ty, p: Local, f: Local, offset: u32) {
     let stride = patina_ir::lower::map_stride(value) as i32;
     let n = read_varint32(b, p);
-    let size = b.bin32(BinOp::Mul, l(n), i32c(stride));
-    let rows = b.call_fn(runtime::ALLOC, vec![l(size), i32c(8)], &[ValTy::I32])[0];
+    // The rows, after their header: room for as many as there are, and no loop
+    // reading them ([`patina_ir::maps::HEADER`]).
+    let bytes = b.bin32(BinOp::Mul, l(n), i32c(stride));
+    let size = b.bin32(BinOp::Add, l(bytes), i32c(patina_ir::maps::HEADER));
+    let base = b.call_fn(runtime::ALLOC, vec![l(size), i32c(8)], &[ValTy::I32])[0];
+    b.store(MemTy::I32, l(base), 0, l(n));
+    b.store(MemTy::I32, l(base), 4, i32c(0));
+    let rows = b.bin32(BinOp::Add, l(base), i32c(patina_ir::maps::HEADER));
     let row = b.set(ValTy::I32, patina_ir::Expr::Op(l(rows)));
     let i = b.set(ValTy::I32, patina_ir::Expr::Op(i32c(0)));
     b.loop_(|b| {

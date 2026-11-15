@@ -82,6 +82,22 @@ component House {
         n = listings.count
     }
 
+    pub fn fill(k: int) {
+        for i in 1..k {
+            scores[i] = i
+        }
+        n = scores.count
+    }
+
+    pub fn bump_all() {
+        sum = 0
+        for k, v in scores {
+            scores[k] = v + 1
+            sum += v
+        }
+        got = scores[1] ?? 0
+    }
+
     pub fn score(k: int) {
         scores[k] = (scores[k] ?? 0) + 1
         got = scores[k] ?? 0
@@ -179,6 +195,32 @@ fn a_map_of_ints() {
     assert_eq!(w.int("House", "got"), 1);
     call(&mut w, "score", &[4]);
     assert_eq!(w.int("House", "seen"), 1, "5 is in");
+    assert_eq!(w.int("House", "got"), 3);
+}
+
+#[test]
+fn a_run_that_adds_many_entries_copies_its_rows_rarely() {
+    let c = compile(SRC);
+    let mut w = World::new(&c);
+    let before = w.m.host.heap;
+    call(&mut w, "fill", &[1000]);
+    assert_eq!(w.int("House", "n"), 1000);
+    // A thousand rows of sixteen bytes: copied each time they double, a few times
+    // their size in all; copied at each change, eight megabytes.
+    let grew = w.m.host.heap - before;
+    assert!(grew < 100_000, "the run took {grew} bytes");
+}
+
+#[test]
+fn a_loop_that_changes_every_entry_reads_what_it_began_with() {
+    let c = compile(SRC);
+    let mut w = World::new(&c);
+    call(&mut w, "fill", &[3]);
+    call(&mut w, "bump_all", &[]);
+    assert_eq!(w.int("House", "sum"), 6, "1 + 2 + 3, as they were");
+    assert_eq!(w.int("House", "got"), 2);
+    call(&mut w, "bump_all", &[]);
+    assert_eq!(w.int("House", "sum"), 9);
     assert_eq!(w.int("House", "got"), 3);
 }
 

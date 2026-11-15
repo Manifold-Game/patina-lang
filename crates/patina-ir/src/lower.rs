@@ -1037,8 +1037,8 @@ impl Lw<'_> {
     }
 
     /// `listings[id] = value`: the entry put in place of what the key held, or
-    /// added after the others [A5]. New rows either way: a loop over the map
-    /// reads the ones it began with.
+    /// added after the others [A5]: in place when the rows are this run's and no
+    /// loop reads them ([`crate::maps`]).
     fn stmt_map_set(&mut self, s: &Stmt) {
         let Stmt::MapSet {
             var, key, value, ..
@@ -1149,7 +1149,7 @@ impl Lw<'_> {
         let extra = self.set(ValTy::I32, Expr::Un(UnOp::Eqz, ValTy::I32, there.clone()));
         let new = self.temp(ValTy::I32);
         self.emit(Inst::Call {
-            callee: Callee::Func(crate::maps::GROW.into()),
+            callee: Callee::Func(crate::maps::ROOM.into()),
             args: vec![rows, n.clone(), Operand::I32(stride as i32), extra.clone()],
             results: vec![new],
         });
@@ -1187,6 +1187,30 @@ impl Lw<'_> {
         };
         let (ty, rows, n) = self.map_rows(*var);
         let stride = map_stride(ty);
+        // The loop reads these rows: a change while it does is made in new ones.
+        let some = self.set(
+            ValTy::I32,
+            Expr::Bin(BinOp::Ne, ValTy::I32, rows.clone(), Operand::I32(0)),
+        );
+        let flag = self.set(
+            ValTy::I32,
+            Expr::Bin(
+                BinOp::Sub,
+                ValTy::I32,
+                rows.clone(),
+                Operand::I32(crate::maps::HEADER - 4),
+            ),
+        );
+        self.emit_if(
+            some,
+            vec![Inst::Store {
+                ty: MemTy::I32,
+                addr: flag,
+                offset: 0,
+                value: Operand::I32(1),
+            }],
+            vec![],
+        );
         let (at, i) = (self.temp(ValTy::I32), self.temp(ValTy::I32));
         self.emit(Inst::Set(at, Expr::Op(rows)));
         self.emit(Inst::Set(i, Expr::Op(Operand::I32(0))));
@@ -1305,7 +1329,7 @@ impl Lw<'_> {
         if *op == MapOp::Remove {
             let new = self.temp(ValTy::I32);
             self.emit(Inst::Call {
-                callee: Callee::Func(crate::maps::WITHOUT.into()),
+                callee: Callee::Func(crate::maps::CUT.into()),
                 args: vec![rows, n.clone(), Operand::I32(stride as i32), at],
                 results: vec![new],
             });
