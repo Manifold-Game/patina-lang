@@ -35,6 +35,21 @@ reloaded is found, and nothing is said twice), and
 what a call costs by its kind, read from the server's cost ledger and held to the
 budgets of `docs/slice-8-costs.md` (the test's own profile says which engine it
 measured: run it with `--release` for the times that gate).
+`tests/towers.rs` is rung 9: the tower defense (`tests/mods/patina-towers`, the example's
+three scripts beside Patina stand-ins for the base library's Health, Button and
+CoinPurse). The engine's own path follower walks a placed path; a tower shoots on its
+timer; twenty timers start apart and keep time; an enemy dies (the bounty pays nobody:
+the engine does not say who owns an entity) and one that arrives costs lives; the
+waves run, across a save and a restart and across a live edit; a failed shot and a
+timer with no interval say so and go on; an entity kept by a paused call and in a var
+is the same entity after a restart; a prefab setting is held to what it carries.
+`tests/kept.rs` is the test that fails on the compiler before rung 9: one world
+component in rung 8's language (`tests/mods/patina-kept`) that keeps an entity across
+a `wait` through a save and a restart. `tests/tower_load.rs` is the rung under load:
+what each step of a firing costs, the shipped schedule, a hundred towers on one tick
+against the engine's limits, and the count at which the shipped schedule meets them
+(run it with `--release`, pinned, one test at a time; it pins what the engine does
+past its limits today).
 `tests/fields.rs` is rung 5: reloads that change the minigame's fields mid-round (a new
 synced var, a `was` rename, a type change with `upgrade(old)`, an edit that also changes
 what a wait keeps, restarted by `on load`, and an edit the engine refuses), a save and
@@ -44,7 +59,8 @@ restart across field changes, and the cost of a reload that migrates 2,000 entit
 `tests/mods/patina-probes`, one finding of the foundation review each (a `server { }`
 block's powers on two machines, an optional enum var, a component listed by its base
 part, a call chain that comes back, a refused wait, overflow, a handler that waits,
-a `match` that takes a case's values apart).
+a `match` that takes a case's values apart, and what rung 9 added: each list function,
+ranges, `?.` through a component, an event with values).
 `tests/reload_rules.rs` pins what the build says of a save (`P0970`, `P0971`, `P0972`)
 against what the engine then does with it.
 

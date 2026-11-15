@@ -836,3 +836,30 @@ emitted code runs.
 
 **`patina build --ship`** writes the component without its two names sections
 (`patina_wasm::ship`); `manifold.debug` and `patina:reload-shape` stay.
+
+## The ninth slice
+
+The tower defense (`examples/scripts/04-tower-defense`): timers, lists as values, ranges,
+spawning, and entities that are kept. What it added, by stage:
+
+| Stage | The slice handles |
+|---|---|
+| Syntax | `on every <expr>`, `a..b` after `for … in`, closures (`x => expr`, `(a, b) => expr`), a rate literal (`2/s`) |
+| Declarations | a handler's interval (`HandlerSig.every`) and the function a timer's code becomes (`FnSig.timer`: the hidden var it is kept in, named by the interval as written); settings that point at placed things and prefabs (`SettingSig.with`, `named`, `carries`); an event's values (`EventDecl.params`); functions made for another entity's var (`FnSig.getter`) and for a call held for a new entity (`FnSig.held`); a mod's own type over an engine type's name |
+| Checking | `Ty::Rate` and its arithmetic; the timer's loop (`check::timer_loop`: one loop with one wait, the interval held above zero, a clean-up that starts the next call); ranges and the loop that cannot end; lists as values and the list functions (`ExprKind::ListFn`), closures in place; why each `T?` might be none; `nearby`, `count`, `spawn` and what a spawned local may do; the world's own component from an entity; `?.` through a component |
+| PIR | list functions as loops in the calling function; a range loop and what a wait in it keeps; `Inst::Emit` with values; an entity in a frame as its lasting id alone (`Piece::Handle`, found again through `task_rt::AGAIN`), a player as their id (`Piece::Player`), an `Entity?` var as the engine's reference; a timer's clean-up run for a call cancelled before its first lines |
+| Manifold | timers: the `spawned` dispatch, the start-up pass (`patina.sys.sweep`, system `timers_start`) and the seeded first run; spawning (`reserve-ids`, `SpawnAs`), a placed thing's place, the world's carrier, the path follower's three bindings; events with values and a placed thing's events; `again`, the entity-var functions and a kept player found by id; the settings' controls (`Asset { with }`, `Rate`) |
+| Ladder | folder 04, with the base library's stand-ins from `tests/mods/patina-towers` |
+| Engine | nothing asked for; three defects found and reported (the slice-9 report, section 1) |
+
+**A timer is a paused call.** Nothing runs on a tick when no timer is due, a save keeps
+when each runs next, and a live edit to its body is the same call running new code. The
+price is a function, a start, a start-up pass and a hidden saved field for each, and a
+nested run for every due timer; the engine's own entity timers would remove them.
+
+**What is kept of an entity is its lasting id.** A handle is good inside one session;
+a frame or a var that outlives one holds the id and asks for the handle again.
+
+[The slice-9 report](slice-9-report.md) records what was verified, what each part costs
+in bytes, fuel and time, and what happens at the engine's limits;
+[limits.md](limits.md) is the same for a creator.

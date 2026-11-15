@@ -455,7 +455,11 @@ gates.
 | 3. mistakes: expected first error | 17 of 34 | 21 of 34 |
 | 4. compiles to a component | 10 of 25 | 13 of 25 |
 
-LADDER_PLACEHOLDER
+`docs/ladder.md` is regenerated. Folder 04 passes every rung: its three scripts parse,
+check and compile (with the three stand-ins of `tests/mods/patina-towers` beside them,
+as the ladder's "stand-ins" section lists), and `t1` to `t4` give their expected first
+error, line, token and message word for word. `t1`'s and `t4`'s help differ, as section
+9 says, and the ladder marks them. Nothing that passed before fails.
 
 ## 9. Calls made
 
@@ -578,8 +582,32 @@ In the order I would take them.
 ## 13. Commits
 
 `rung/9-tower-defense` (local; pushed only to the laptop as `lane/rung-9`), on `main`'s
-`e387496`: COMMITS_PLACEHOLDER
+`e387496`: 60 commits, from `c45aed6` (syntax: timers, ranges, closures and rates are read)
+to the commit with this report. `git log --oneline main..rung/9-tower-defense` lists
+them. The ones a reader of this report will want:
+
+- `c45aed6` to `e4d9543`: syntax and the checker (stages 1 to 3), the example checks
+  and its four mistakes are caught
+- `a6e5295`, `cd2581b`, `769b12f`: the new code runs in the interpreter; the backend
+  (events with values, spawning, the follower): the example compiles
+- `a3c223b`, `91cf31d`, `2c1e091`, `269319d`: entities, players and entity vars kept by
+  id; a timer's failed run; the start-up pass
+- `9c6d9c8`: the test that fails on `main` (`kept.rs`)
+- `b4f5cfe`, `dfccb46`, `2cf9ec6`: a timer with no interval says so; a timer is named
+  by its interval; a timer is one loop with one wait
+- `35d7657`, `202cbe4`, `d1e47fa`: the rest of the engine tests and the probe
+- `48cb0f2`, `15be3e5`, `1a93100`: the load test
+- `7d8589b`: the flips for the engine that saves paused calls, and `Prefab with X`
+  declared
 
 ## 14. The next rung
 
-NEXT_PLACEHOLDER
+**The auction house (`examples/scripts/05-auction-house`).** It is the earliest
+example still red (it does not parse: `[id: Listing]` at 18:28). It needs what this
+rung left out on purpose, collections that are kept: a map in a `var`, an item by its
+key, a list changed; and beside them an item type (`ItemStack`) and values that are
+handed over and cannot be used after (`a1` to `a3`, with coins that split into whole
+numbers). Before it, two things from this rung are worth an owner's look, because they
+change what the next rung builds on: whether timers become the engine's own (every
+number in section 6 that is over is the price of a timer being a paused call), and
+whether a find may ask for the nearest or the best by a key (section 7).
