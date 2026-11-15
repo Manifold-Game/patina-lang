@@ -62,6 +62,8 @@ view!(StructItem, StructItem);
 view!(FieldMember, FieldMember);
 view!(TraitItem, TraitItem);
 view!(ExtendItem, ExtendItem);
+view!(BreakStmt, BreakStmt);
+view!(ContinueStmt, ContinueStmt);
 
 fn name_token(node: &SyntaxNode) -> Option<&SyntaxToken> {
     node.node(K::Name).and_then(|n| n.token_kind(K::Ident))
@@ -198,6 +200,21 @@ pub enum ArmBody<'a> {
     Block(Block<'a>),
     Return(ReturnStmt<'a>),
     Fail(FailStmt<'a>),
+    /// `continue`, after `??` or `=>` [M8].
+    Continue(ContinueStmt<'a>),
+    /// `break`, after `??` or `=>` [M8].
+    Break(BreakStmt<'a>),
+}
+
+/// The way out a node is, when it is one: `return`, `fail`, `continue`, `break`.
+fn exit_of(n: &SyntaxNode) -> Option<ArmBody<'_>> {
+    match n.kind {
+        K::ReturnStmt => Some(ArmBody::Return(ReturnStmt(n))),
+        K::FailStmt => Some(ArmBody::Fail(FailStmt(n))),
+        K::ContinueStmt => Some(ArmBody::Continue(ContinueStmt(n))),
+        K::BreakStmt => Some(ArmBody::Break(BreakStmt(n))),
+        _ => None,
+    }
 }
 
 impl<'a> MatchArm<'a> {
@@ -207,9 +224,7 @@ impl<'a> MatchArm<'a> {
     pub fn body(self) -> Option<ArmBody<'a>> {
         self.0.nodes().find_map(|n| match n.kind {
             K::Block => Some(ArmBody::Block(Block(n))),
-            K::ReturnStmt => Some(ArmBody::Return(ReturnStmt(n))),
-            K::FailStmt => Some(ArmBody::Fail(FailStmt(n))),
-            _ => Expr::cast(n).map(ArmBody::Expr),
+            _ => exit_of(n).or_else(|| Expr::cast(n).map(ArmBody::Expr)),
         })
     }
 }
@@ -349,6 +364,12 @@ impl<'a> HostItem<'a> {
                 .node(K::RetType)
                 .and_then(|r| r.nodes().find_map(TypeRef::cast))
         })
+    }
+    /// What a `host fn` fails with: `fails BagFull` [A1].
+    pub fn fails(self) -> Option<TypeRef<'a>> {
+        self.0
+            .node(K::FailsClause)
+            .and_then(|r| r.nodes().find_map(TypeRef::cast))
     }
     /// The host target, as written in its string.
     pub fn target(self) -> Option<String> {
@@ -588,7 +609,14 @@ impl<'a> Handler<'a> {
             .unwrap_or_default()
     }
     pub fn event_range(self) -> TextRange {
-        self.0.node(K::EventRef).map_or(self.0.range, |n| n.range)
+        self.0
+            .node(K::EventRef)
+            .or_else(|| self.0.node(K::RequestRef))
+            .map_or(self.0.range, |n| n.range)
+    }
+    /// `on request sell(…)`: the request's name [A7]. None for any other handler.
+    pub fn request(self) -> Option<&'a SyntaxToken> {
+        name_token(self.0.node(K::RequestRef)?)
     }
     pub fn params(self) -> impl Iterator<Item = Param<'a>> {
         self.0
@@ -629,6 +657,10 @@ impl<'a> Param<'a> {
     pub fn ty(self) -> Option<TypeRef<'a>> {
         self.0.nodes().find_map(TypeRef::cast)
     }
+    /// `look` before its type: `has_room_for(stack: look ItemStack)` [A6].
+    pub fn look(self) -> Option<&'a SyntaxToken> {
+        self.0.token_text("look")
+    }
     /// Its default: `as: Style = .chat`.
     pub fn default(self) -> Option<Expr<'a>> {
         self.0.nodes().find_map(Expr::cast)
@@ -644,14 +676,26 @@ impl<'a> TypeRef<'a> {
     pub fn qualifier(self) -> Option<&'a SyntaxToken> {
         self.0.node(K::ModQualifier)?.token_kind(K::Ident)
     }
-    /// What a list type holds: the `Item` of `[Item]` [T3].
+    /// What a list type holds: the `Item` of `[Item]` [T3]; a map's key type.
     pub fn item(self) -> Option<TypeRef<'a>> {
         self.0.token_text("[")?;
         self.0.nodes().find_map(TypeRef::cast)
     }
-    /// Whether this is a list type, even one whose item could not be read.
+    /// Whether this is a list type, even one whose item could not be read. A map is
+    /// not.
     pub fn is_list(self) -> bool {
-        self.0.token_text("[").is_some()
+        self.0.token_text("[").is_some() && !self.is_map()
+    }
+    /// Whether this is a map type: `[int: Listing]` [A5].
+    pub fn is_map(self) -> bool {
+        self.0.token_text("[").is_some() && self.0.token_text(":").is_some()
+    }
+    /// A map type's value type: the `Listing` of `[int: Listing]`.
+    pub fn map_value(self) -> Option<TypeRef<'a>> {
+        if !self.is_map() {
+            return None;
+        }
+        self.0.nodes().filter_map(TypeRef::cast).nth(1)
     }
     pub fn optional(self) -> bool {
         self.0.token_text("?").is_some()
@@ -685,6 +729,10 @@ pub enum Stmt<'a> {
     Defer(DeferStmt<'a>),
     /// `server { … }` [P2].
     Server(ServerStmt<'a>),
+    /// `break` [M8].
+    Break(BreakStmt<'a>),
+    /// `continue` [M8].
+    Continue(ContinueStmt<'a>),
     /// A line the parser could not read (already reported).
     Error(&'a SyntaxNode),
 }
@@ -703,6 +751,8 @@ impl<'a> Stmt<'a> {
             Stmt::For(s) => s.0,
             Stmt::Defer(s) => s.0,
             Stmt::Server(s) => s.0,
+            Stmt::Break(s) => s.0,
+            Stmt::Continue(s) => s.0,
             Stmt::Error(n) => n,
         }
     }
@@ -722,6 +772,8 @@ impl<'a> Block<'a> {
             K::ForStmt => Some(Stmt::For(ForStmt(n))),
             K::DeferStmt => Some(Stmt::Defer(DeferStmt(n))),
             K::ServerStmt => Some(Stmt::Server(ServerStmt(n))),
+            K::BreakStmt => Some(Stmt::Break(BreakStmt(n))),
+            K::ContinueStmt => Some(Stmt::Continue(ContinueStmt(n))),
             K::Error => Some(Stmt::Error(n)),
             _ => None,
         })
@@ -857,6 +909,14 @@ pub enum ExprKind<'a> {
         params: Vec<&'a SyntaxToken>,
         body: Option<Expr<'a>>,
     },
+    /// `listings[id]`, `scores[team, or: 0]`: the value indexed, and what is in the
+    /// brackets [A5].
+    Index {
+        base: Option<Expr<'a>>,
+        args: Vec<Arg<'a>>,
+    },
+    /// `[:]`, `[1: a, 2: b]`: a map written out, each key with its value [A5].
+    Map(Vec<(Expr<'a>, Option<Expr<'a>>)>),
     /// Broken beyond reading (already reported).
     Missing,
 }
@@ -881,6 +941,8 @@ impl<'a> Expr<'a> {
                 | K::ListExpr
                 | K::OptFieldExpr
                 | K::ClosureExpr
+                | K::IndexExpr
+                | K::MapExpr
         )
         .then_some(Expr(node))
     }
@@ -910,11 +972,7 @@ impl<'a> Expr<'a> {
                 let mut it = sub();
                 let lhs = it.next();
                 let rhs = it.next();
-                let exit = n.nodes().find_map(|x| match x.kind {
-                    K::ReturnStmt => Some(ArmBody::Return(ReturnStmt(x))),
-                    K::FailStmt => Some(ArmBody::Fail(FailStmt(x))),
-                    _ => None,
-                });
+                let exit = n.nodes().find_map(exit_of);
                 match (n.tokens().next(), exit) {
                     (Some(op), Some(exit)) => ExprKind::OrExit { lhs, op, exit },
                     (Some(op), None) => ExprKind::Binary { lhs, op, rhs },
@@ -982,6 +1040,21 @@ impl<'a> Expr<'a> {
                     .collect(),
                 body: sub().next(),
             },
+            K::IndexExpr => ExprKind::Index {
+                base: sub().next(),
+                args: n
+                    .node(K::ArgList)
+                    .map(|l| l.nodes().filter_map(Arg::cast).collect())
+                    .unwrap_or_default(),
+            },
+            K::MapExpr => {
+                let mut entries = Vec::new();
+                let mut it = sub();
+                while let Some(key) = it.next() {
+                    entries.push((key, it.next()));
+                }
+                ExprKind::Map(entries)
+            }
             _ => ExprKind::Missing,
         }
     }
@@ -1091,6 +1164,14 @@ impl<'a> WhileStmt<'a> {
 impl<'a> ForStmt<'a> {
     pub fn name(self) -> Option<&'a SyntaxToken> {
         name_token(self.0)
+    }
+    /// The second name of `for id, listing in listings`: a map's value [A5].
+    pub fn value_name(self) -> Option<&'a SyntaxToken> {
+        self.0
+            .nodes()
+            .filter(|n| n.kind == K::Name)
+            .nth(1)
+            .and_then(|n| n.token_kind(K::Ident))
     }
     pub fn list(self) -> Option<Expr<'a>> {
         self.0.nodes().find_map(Expr::cast)

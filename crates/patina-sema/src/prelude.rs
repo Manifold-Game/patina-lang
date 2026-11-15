@@ -1239,11 +1239,13 @@ pub fn declare_types_from(
     diags
 }
 
-/// The type names a written type holds: its own, or its item's for a list.
+/// The type names a written type holds: its own, its item's for a list, its key's
+/// and its value's for a map.
 fn type_names<'a>(t: Option<ast::TypeRef<'a>>, out: &mut Vec<&'a patina_syntax::SyntaxToken>) {
     let Some(t) = t else { return };
     if let Some(item) = t.item() {
         type_names(Some(item), out);
+        type_names(t.map_value(), out);
     } else if t.qualifier().is_none()
         && let Some(n) = t.name()
     {

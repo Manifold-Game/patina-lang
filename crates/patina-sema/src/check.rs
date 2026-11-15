@@ -704,8 +704,23 @@ impl Cx<'_> {
             AS::For(f) => self.for_stmt(f, range),
             AS::Server(sv) => self.server_stmt(sv, range),
             AS::Defer(d) => self.defer_stmt(d, range),
+            AS::Break(b) => self.loop_exit(b.syntax(), "break"),
+            AS::Continue(c) => self.loop_exit(c.syntax(), "continue"),
             AS::Error(_) => None,
         }
+    }
+
+    /// `break` and `continue` [M8]: read by the parser, not built yet.
+    fn loop_exit(&mut self, node: &patina_syntax::SyntaxNode, word: &str) -> Option<Stmt> {
+        let at = node.range;
+        self.report(diag(|| {
+            Diagnostic::error(
+                "P0918",
+                at,
+                format!("`{word}` isn't built in this compiler yet"),
+            )
+        }));
+        None
     }
 
     fn let_stmt(&mut self, l: ast::LetStmt<'_>, range: TextRange) -> Option<Stmt> {
@@ -1161,6 +1176,18 @@ impl Cx<'_> {
 
     fn for_stmt(&mut self, f: ast::ForStmt<'_>, range: TextRange) -> Option<Stmt> {
         let name = f.name()?;
+        if let Some(second) = f.value_name() {
+            // `for id, listing in listings` [A5]: read by the parser, not built yet.
+            let at = second.range;
+            self.report(diag(|| {
+                Diagnostic::error(
+                    "P0918",
+                    at,
+                    "a loop over a map isn't built in this compiler yet",
+                )
+            }));
+            return None;
+        }
         let mut items = Vec::new();
         match f.list().map(|l| (l, l.kind())) {
             Some((_, AK::Binary { lhs, op, rhs })) if op.text == ".." => {
@@ -2118,6 +2145,32 @@ impl Cx<'_> {
                 }));
                 error_expr(range)
             }
+            AK::Index { base, .. } => {
+                // `foes[2]` [T3] and `listings[id]` [A5]: read by the parser, not
+                // built yet. Said at the `[`, as the parser said it before.
+                if let Some(b) = base {
+                    self.expr(b, None);
+                }
+                let at = e
+                    .0
+                    .node(patina_syntax::SyntaxKind::ArgList)
+                    .and_then(|l| l.tokens().find(|t| t.text == "["))
+                    .map_or(range, |t| t.range);
+                self.report(diag(|| {
+                    Diagnostic::error(
+                        "P0918",
+                        at,
+                        "indexing a list isn't built in this compiler yet: `first` and `last` are",
+                    )
+                }));
+                error_expr(range)
+            }
+            AK::Map(_) => {
+                self.report(diag(|| {
+                    Diagnostic::error("P0918", range, "a map isn't built in this compiler yet")
+                }));
+                error_expr(range)
+            }
             _ => error_expr(range),
         }
     }
@@ -2487,6 +2540,8 @@ impl Cx<'_> {
         let exit = match exit {
             ast::ArmBody::Return(r) => self.stmt(AS::Return(r)),
             ast::ArmBody::Fail(f) => self.stmt(AS::Fail(f)),
+            ast::ArmBody::Continue(c) => self.stmt(AS::Continue(c)),
+            ast::ArmBody::Break(b) => self.stmt(AS::Break(b)),
             _ => None,
         };
         let Some(exit) = exit else {
@@ -3010,6 +3065,8 @@ impl Cx<'_> {
             Some(ast::ArmBody::Block(b)) => *stmts = self.block(b),
             Some(ast::ArmBody::Return(r)) => self.arm_exit(AS::Return(r), stmts),
             Some(ast::ArmBody::Fail(f)) => self.arm_exit(AS::Fail(f), stmts),
+            Some(ast::ArmBody::Continue(c)) => self.arm_exit(AS::Continue(c), stmts),
+            Some(ast::ArmBody::Break(b)) => self.arm_exit(AS::Break(b), stmts),
             // `.waiting => if c { … }`: an `if` with no `else` is a statement.
             Some(ast::ArmBody::Expr(e)) if matches!(e.kind(), AK::If(i) if i.else_branch().is_none()) => {
                 self.arm_if(e, stmts)

@@ -180,6 +180,17 @@ pub enum SyntaxKind {
     /// One value of a case in a pattern: `need`, `_` or `count: _` in
     /// `.item(kind, count: _)` [A3].
     CaseValue,
+    /// `listings[id]`: one value of a map by its key [A5].
+    IndexExpr,
+    /// `[:]`, `[1: "a", 2: "b"]`: a map written out [A5].
+    MapExpr,
+    /// `break` [M8].
+    BreakStmt,
+    /// `continue` [M8].
+    ContinueStmt,
+    /// `request sell` in `on request sell(…)`: a request from a player's screen or
+    /// client code [A7].
+    RequestRef,
     /// Something the parser could not read; its tokens are kept.
     Error,
 }
@@ -212,6 +223,8 @@ impl SyntaxKind {
                 | SyntaxKind::ListExpr
                 | SyntaxKind::OptFieldExpr
                 | SyntaxKind::ClosureExpr
+                | SyntaxKind::IndexExpr
+                | SyntaxKind::MapExpr
         )
     }
 

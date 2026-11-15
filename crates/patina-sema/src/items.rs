@@ -3217,6 +3217,15 @@ pub fn written_type(
     diags: &mut Vec<Diagnostic>,
 ) -> Option<Ty> {
     let optional = |ty: Ty| if t.optional() { Ty::opt(ty) } else { ty };
+    if t.is_map() {
+        // `[int: Listing]` [A5]: read by the parser, not built yet.
+        diags.push(Diagnostic::error(
+            "P0918",
+            t.range(),
+            "a map isn't built in this compiler yet",
+        ));
+        return Some(Ty::Error);
+    }
     if t.is_list() {
         let item = written_type(prelude, amounts, t.item()?, diags)?;
         return Some(optional(Ty::list(item)));
@@ -3510,6 +3519,15 @@ fn handler_sig(
 ) -> Option<HandlerSig> {
     let component = &sig.name;
     let prelude = cx.prelude;
+    if h.request().is_some() {
+        // `on request sell(…)` [A7]: read by the parser, not built yet.
+        diags.push(Diagnostic::error(
+            "P0918",
+            h.event_range(),
+            "`on request` isn't built in this compiler yet",
+        ));
+        return None;
+    }
     let words = h.event();
     let event_name: Vec<&str> = words.iter().map(|t| t.text.as_str()).collect();
     let event_name = event_name.join(".");

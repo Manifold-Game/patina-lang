@@ -292,15 +292,15 @@ fn an_arm_is_not_a_closure() {
     assert_eq!(arms, 4);
 }
 
+/// Indexing is read since rung 10 (a map's `listings[id]`, A5): that a list cannot be
+/// indexed is the checker's to say now, with the same words at the same `[`
+/// (`patina-sema`'s `auction_sema.rs`). Here only that it parses.
 #[test]
-fn indexing_says_it_is_not_built() {
-    let (message, at) =
-        first_error("component C {\n    on use() {\n        let x = foes[2]\n    }\n}\n");
-    assert_eq!(
-        message,
-        "indexing a list isn't built in this compiler yet: `first` and `last` are"
-    );
-    assert_eq!(at, "[");
+fn indexing_parses() {
+    let p = clean("component C {\n    on use() {\n        let x = foes[2]\n    }\n}\n");
+    assert!(exprs(&p)
+        .iter()
+        .any(|e| matches!(e.kind(), ast::ExprKind::Index { .. })));
     // A list written out after `for … in` is still a list.
     clean("component C {\n    on use() {\n        for n in [3, 2, 1] { }\n    }\n}\n");
 }

@@ -112,6 +112,8 @@ const ANCHORS: &[&str] = &[
     "for",
     "defer",
     "wait",
+    "break",
+    "continue",
 ];
 
 struct Parser {
@@ -980,6 +982,13 @@ impl Parser {
                     self.type_ref();
                     self.finish();
                 }
+                // `fails BagFull`: what a host function fails with [A1].
+                if self.at("fails") {
+                    self.start(K::FailsClause);
+                    self.bump();
+                    self.type_ref();
+                    self.finish();
+                }
             }
         }
         if self.eat("=") {
@@ -1092,6 +1101,25 @@ impl Parser {
             self.finish();
             return;
         }
+        // `on request sell(player: Player, …)`: a request from a player's screen or
+        // client code, by its name [A7].
+        if self.at("request") && self.peek_nth(1).is_some_and(|t| t.kind == K::Ident) {
+            self.start(K::RequestRef);
+            self.bump();
+            self.name();
+            self.finish();
+            if self.at("(") {
+                self.param_list();
+            }
+            if self.at("{") {
+                self.block();
+            } else {
+                let found = self.found();
+                self.recover(format!("expected `{{` to start the handler, found {found}"));
+            }
+            self.finish();
+            return;
+        }
         self.start(K::EventRef);
         if self.at_kind(K::Ident) {
             self.bump();
@@ -1138,6 +1166,12 @@ impl Parser {
             self.start(K::Param);
             self.name();
             if self.eat(":") {
+                // `stack: look ItemStack`: the host function only reads it, so the
+                // caller keeps it [A6]. A prelude's word; the checker says so
+                // anywhere else.
+                if self.at("look") && self.peek_nth(1).is_some_and(|t| t.kind == K::Ident) {
+                    self.bump();
+                }
                 self.type_ref();
             } else if self.at_kind(K::Ident) {
                 // `by Player`: a name, then what can only be its type. Say what is
@@ -1162,8 +1196,8 @@ impl Parser {
     }
 
     /// `Type`, `Type?`, `Type with A, B`, `Type with A, B?`: the `?` is the last thing
-    /// in a type [grammar, Types]. Also `[Type]`, a list of them [T3], and
-    /// `mod.Type`, a dependency's type by its mod [X1].
+    /// in a type [grammar, Types]. Also `[Type]`, a list of them [T3], `[Key: Value]`,
+    /// a map [A5], and `mod.Type`, a dependency's type by its mod [X1].
     fn type_ref(&mut self) {
         self.type_ref_within(0);
     }
@@ -1181,6 +1215,10 @@ impl Parser {
             }
             self.open();
             self.type_ref_within(lists + 1);
+            // `[int: Listing]`: a map, its key's type and its value's [A5].
+            if self.eat(":") {
+                self.type_ref_within(lists + 1);
+            }
             self.close("]", "`]`");
             self.eat("?");
         } else if self.at_kind(K::Ident) {
@@ -1292,10 +1330,25 @@ impl Parser {
             self.block_or_error("after the condition");
             self.end_of_statement();
             self.finish();
+        } else if self.at("break") || self.at("continue") {
+            // `break`, `continue` [M8].
+            let kind = if self.at("break") {
+                K::BreakStmt
+            } else {
+                K::ContinueStmt
+            };
+            self.start(kind);
+            self.bump();
+            self.end_of_statement();
+            self.finish();
         } else if self.at("for") {
             self.start(K::ForStmt);
             self.bump();
             self.declared_name();
+            // `for id, listing in listings`: a map's key and its value [A5].
+            if self.eat(",") {
+                self.declared_name();
+            }
             self.expect("in");
             self.expr();
             // The other ways to count [T4], which this compiler does not build yet.
@@ -1555,8 +1608,9 @@ impl Parser {
             if word {
                 self.continue_line();
             }
-            // `?? return` and `?? fail .reason` stand where a value would [A1].
-            if or_else && (self.at("return") || self.at("fail")) {
+            // `?? return`, `?? fail .reason`, `?? continue` and `?? break` stand where
+            // a value would [A1, grammar "Expressions"].
+            if or_else && self.at_exit() {
                 self.exit_expr();
                 self.finish();
                 continue;
@@ -1578,8 +1632,13 @@ impl Parser {
         true
     }
 
-    /// `return` or `fail .x` after `??` or `=>`: a statement node inside the
-    /// expression.
+    /// Whether a way out starts here: `return`, `fail`, `continue` or `break`.
+    fn at_exit(&mut self) -> bool {
+        self.at("return") || self.at("fail") || self.at("continue") || self.at("break")
+    }
+
+    /// `return`, `fail .x`, `continue` or `break` after `??` or `=>`: a statement
+    /// node inside the expression.
     fn exit_expr(&mut self) {
         if self.at("return") {
             self.start(K::ReturnStmt);
@@ -1588,6 +1647,15 @@ impl Parser {
             {
                 self.expr();
             }
+            self.finish();
+        } else if self.at("continue") || self.at("break") {
+            let kind = if self.at("break") {
+                K::BreakStmt
+            } else {
+                K::ContinueStmt
+            };
+            self.start(kind);
+            self.bump();
             self.finish();
         } else {
             self.start(K::FailStmt);
@@ -1731,13 +1799,16 @@ impl Parser {
                 self.arg_list();
                 self.finish();
             } else if self.at("[") && self.glued() {
-                // `foes[2]` [T3]: not built yet. A `[` after a space or on a new line
-                // starts a list of its own.
-                self.error_here(
-                    "indexing a list isn't built in this compiler yet: `first` and `last` are",
-                );
-                self.skip_broken(true);
-                break;
+                // `listings[id]`, `scores[team, or: 0]` [A5, T3]. A `[` after a space or
+                // on a new line starts a list of its own. Whether what is indexed can
+                // be is the checker's to say.
+                if !self.fits(1 + self.builder.height_since(cp)) {
+                    self.skip_broken(true);
+                    break;
+                }
+                self.builder.start_at(cp, K::IndexExpr);
+                self.index_args();
+                self.finish();
             } else {
                 break;
             }
@@ -1801,10 +1872,22 @@ impl Parser {
                 true
             }
             K::Punct if t.text == "[" => {
-                self.start(K::ListExpr);
+                // `[3, 2, 1]` is a list; `[:]` and `[1: a, 2: b]` are maps [A5]: a `:`
+                // in the first item, outside any bracket, says which.
+                let map = self.map_ahead();
+                self.start(if map { K::MapExpr } else { K::ListExpr });
                 self.open();
+                if map && self.at(":") {
+                    self.bump();
+                    self.close("]", "`]`");
+                    self.finish();
+                    return true;
+                }
                 while !self.at("]") && !self.at_eof() && !self.at_newline() {
                     if !self.expr() {
+                        break;
+                    }
+                    if map && !(self.expect(":") && self.expr()) {
                         break;
                     }
                     if !self.eat(",") {
@@ -1848,7 +1931,7 @@ impl Parser {
                 if self.expect("=>") {
                     if self.at("{") {
                         self.block();
-                    } else if self.at("return") || self.at("fail") {
+                    } else if self.at_exit() {
                         self.exit_expr();
                     } else {
                         self.expr();
@@ -1938,6 +2021,61 @@ impl Parser {
         self.finish();
     }
 
+    /// Whether the `[` here opens a map: `[:]`, or a first item followed by a `:`
+    /// before any `,` or `]` outside brackets of its own.
+    ///
+    /// One pass over the tokens after the `[`, never past code nested deeper than
+    /// [`MAX_NESTING`]: a run of thousands of `[` costs each one a bounded look.
+    fn map_ahead(&mut self) -> bool {
+        self.skip_trivia();
+        let mut depth = 0usize;
+        let after = self.tokens.iter().skip(self.pos + 1);
+        for t in after.filter(|t| !t.kind.is_trivia()) {
+            match (t.kind, t.text.as_str()) {
+                (K::Newline, _) => return false,
+                (K::Punct, "(" | "[" | "{") => {
+                    depth += 1;
+                    if depth > MAX_NESTING {
+                        return false;
+                    }
+                }
+                (K::Punct, ")" | "}") => depth = depth.saturating_sub(1),
+                (K::Punct, "]") if depth == 0 => return false,
+                (K::Punct, "]") => depth -= 1,
+                (K::Punct, ",") if depth == 0 => return false,
+                (K::Punct, ":") if depth == 0 => return true,
+                _ => {}
+            }
+        }
+        false
+    }
+
+    /// `[key]` or `[key, or: default]` after a value: arguments in square brackets.
+    fn index_args(&mut self) {
+        self.start(K::ArgList);
+        self.open();
+        while !self.at("]") && !self.at_eof() {
+            self.start(K::Arg);
+            let labelled = self.peek().is_some_and(|t| t.kind == K::Ident)
+                && self
+                    .peek_nth(1)
+                    .is_some_and(|t| t.kind == K::Punct && t.text == ":");
+            if labelled {
+                self.start(K::Label);
+                self.bump();
+                self.bump();
+                self.finish();
+            }
+            self.expr();
+            self.finish();
+            if !self.eat(",") {
+                break;
+            }
+        }
+        self.close("]", "`,` or `]`");
+        self.finish();
+    }
+
     fn arg_list(&mut self) {
         self.start(K::ArgList);
         self.open();
@@ -1993,6 +2131,8 @@ fn is_reserved(word: &str) -> bool {
             | "fail"
             | "defer"
             | "wait"
+            | "break"
+            | "continue"
     )
 }
 
