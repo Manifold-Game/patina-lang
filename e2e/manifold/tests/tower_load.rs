@@ -424,7 +424,6 @@ fn firing(kind: Kind, near: usize, ticks: u32) -> Firing {
 
 /// [`firing`], with `count` towers.
 fn firing_of(kind: Kind, near: usize, ticks: u32, count: usize) -> Firing {
-    let TOWERS: usize = count;
     let mut r = rig(40.0);
     if kind.name == ACROSS.name {
         r.block("crate", near, 32, 0.5, 4.0);
@@ -433,7 +432,7 @@ fn firing_of(kind: Kind, near: usize, ticks: u32, count: usize) -> Firing {
     }
     r.server.step(40).unwrap();
     let without = mean(&timed(&mut r.server, ticks));
-    let towers = r.towers(kind, TOWERS);
+    let towers = r.towers(kind, count);
     r.server.step(20).unwrap();
     let (runs, row) = (r.runs(kind, &towers), timers_row(&mut r.server));
     let with = mean(&timed(&mut r.server, ticks));
@@ -446,7 +445,7 @@ fn firing_of(kind: Kind, near: usize, ticks: u32, count: usize) -> Firing {
     );
     assert_eq!(
         runs,
-        i64::from(ticks) * TOWERS as i64,
+        i64::from(ticks) * count as i64,
         "every tower ran every tick"
     );
     if kind.name == SPAWN.name {
@@ -476,7 +475,7 @@ fn firing_of(kind: Kind, near: usize, ticks: u32, count: usize) -> Firing {
         own_fuel,
         fuel: (now.fuel - row.fuel) as f64 / runs as f64,
         engine_us: (now.wall_us - row.wall_us) as f64 / runs as f64,
-        tick_us: (with - without) / TOWERS as f64,
+        tick_us: (with - without) / count as f64,
     }
 }
 

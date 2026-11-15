@@ -21,6 +21,10 @@ a road, wait for the field to empty, and go again.
   it, of three timers of one kind whose runs failed on one tick the third never ran
   again. Found by the load test here, fixed by the engine session, and the test that
   pinned the loss now holds the right behaviour (section 1).
+- **A timer is the engine's own, from engine `be7276d08`** (section 16). When this
+  rung ended a timer was a paused call for each entity. It costs a fifth of the fuel
+  and a seventh of the bytes it did, and at one of the tick's limits the timers stop
+  and go on next tick with nothing failed.
 - **Past the engine's row limit a tower is told there are fewer enemies than there
   are, with no error.** Shown and asserted in the load test.
 - **Nothing unused costs a byte:** the nova and the belt are byte for byte what `main`
@@ -30,7 +34,7 @@ a road, wait for the field to empty, and go again.
 - **The in-game run: not run.**
 
 The work is on `rung/9-tower-defense`, cut from `main` at `e387496`, against the engine
-at `5936417bc`, then `28ea066c3`, then `2d014265b`. All builds, tests and clippy ran on the laptop under the lease; nothing
+at `5936417bc`, then `28ea066c3`, then `2d014265b` (sections 15 and 16 say what came after). All builds, tests and clippy ran on the laptop under the lease; nothing
 was built on the PC. Nothing was pushed to `origin`; the engine checkout was never
 written to. `docs/decisions.md` is not edited: the calls made are in section 9.
 
@@ -878,3 +882,223 @@ no body to reach, as a player kept across a `wait` is.
   whole end-to-end suite.
 - That head also keeps a player's body's paused calls across a rejoin and a restart.
   No test of this rung pinned the old behaviour, so nothing flips.
+
+## 16. After the rung: `on every` on the engine's entity timers
+
+On `follow/engine-timers` from `main` at `a19e92f`, against engine `be7276d08`
+(2026-11-15; not the engine's final head). Measured at release, the test binary pinned
+to four cores, the lease held alone.
+
+**In short.** A timer is the engine's: the mod declares it, one timer system runs the
+due ones, and each is answered its interval after its run. A due timer with an empty
+body costs **904 fuel** (it was 4,161; the engine's target was 1,800) and a further
+timer **282 bytes** (it was 1,914). At one of the tick's limits the timers stop and
+the rest run on the next tick: a hundred towers due on one tick fire 64 and then 36,
+and nothing fails. One behaviour a creator can see has changed: an interval that is no
+time above zero no longer fails the run (below).
+
+### What a timer is now
+
+- **Declared** (`ScriptDecls.entity_timers`, `timer_system`): an id, the component's
+  key, a name (`Tower.every 1 / fire_rate`) and its line. The id is the low 32 bits of
+  the hash of that name, so a timer is still named by its component and its interval
+  as written, and two written alike are `…` and `…#2`. Two names that come to one id
+  are a build error.
+- **Run from one system** (`patina_timers`, in `crates/patina-manifold/src/timers.rs`),
+  which the engine calls only on a tick with a timer of the mod due. It takes the due
+  rows, and for each calls that timer's function: load the entity's parts, run the
+  code, write back what changed.
+- **Answered after its run.** Sema makes a plain function of the handler
+  (`…#run`): the code, and at every way out of it "this is the interval now"
+  (`check.rs::timer_run`). The interval is read then, with the settings and vars in
+  reach, and handed to the engine in ticks (`ran`).
+- **Gone:** the paused call for each timer of each entity, the hidden saved var that
+  held it, the handler that started it, the start-up pass (a system that ran every
+  tick), the clean-up that started the next call, and rung 4's exception that ran
+  that clean-up for a call cancelled before its first lines. A mod's timers no longer
+  bring in the task system: a mod that only has timers has no paused calls at all.
+
+### What a creator sees: `docs/decisions.md` "Timers" against now
+
+| | When a timer was a paused call | Now |
+|---|---|---|
+| The first run | at a seeded point inside the first interval, worked out in the mod | the same rule, the engine's seed (the entity's lasting id, the component, the timer's id). Twenty towers put on one tick first fire on at least six different ticks of ten (asserted, as before) |
+| The interval | read again after each run | the same |
+| A run that fails | undone and said; the next run an interval and a tick or two later | undone and said; the next run **exactly an interval later** (the engine's rule) |
+| An interval that is no time above zero | the run that read it **failed**: undone, a problem in the feed with a count; looked again each second | **the run stands** (the interval is read after the code): a warning with the same words in the feed's log, at the timer's line; answered one second. A tower with a rate of zero fires once a second and says so each time |
+| A timer's name | its interval as written | the same: the declared id is from it. A rewritten interval is a new timer, which the engine starts |
+| A live edit to the code | the same call, new code, its time kept | the same timer (same id), new code, its time kept |
+| A save and a restart | the paused call was saved with the entity | the engine saves the timer's time with the entity |
+| `wait` in a timer's code | refused (P0806) | the same |
+
+The words for no interval are now: "`every` needs a time above zero between runs, and
+this is not one now (is a rate zero?). The timer looks again in a second."
+
+### At one of the tick's limits
+
+**The code can tell the tick's limit from a too-wide area**, so it stops and returns.
+Where a position or an owner is read, `too-large` can only be the tick's rows; where
+the world is searched it is the tick's searches or rows unless the radius is over
+256 m, which the code checks. A distinct word from the engine is not needed for this.
+
+How: a timer whose code can reach a search or a read (worked out over the mod's
+functions) runs in a nested run of its own. When the engine refuses with `too-large`
+there, the search answers nothing found and a mark is set; when the code ends its
+nested run is rolled back, the timer is not answered, and the system returns. That
+timer and the ones after it are due on the next tick, and nothing is said. A timer
+whose code searches and reads nothing has no nested run.
+
+What stays as it was: a `too-large` in a handler or a function that waits fails its
+run with the words of section 7. And a search wider than 256 m fails a timer's run
+too.
+
+One thing to know: after the refusal the timer's code runs on to its end with nothing
+found, before it is undone. Code that fails on an empty answer fails that run.
+
+### Costs: old against new
+
+**Bytes** of a shipped mod (`tower_costs.rs`):
+
+| | Paused call | Engine timer | New gate (measured and a tenth) |
+|---|---|---|---|
+| A first timer in a mod that already waits | 3,716 | **1,579** | 1,737 |
+| Each further timer | 1,914 | **282** | 310 |
+| A first timer in a mod that does not wait | 3,716 and the task system's 5,262 | **1,748** | 1,923 |
+| The example's mod, shipped | 50,604 | 48,698 | |
+
+Of the first timer's bytes the functions are 356 (the system 177, the interval 109, the
+timer's own 41, the words' 29); the rest is the declaration, the imports and the words. A second timer is its function (41), its arm in the system (22), its
+declaration and its code.
+
+**Fuel and time** of one firing (`tower_load.rs`: ten towers firing every tick, by the
+timer system's row of the engine's ledger):
+
+| | Paused call: fuel, µs | Engine timer: fuel, µs | Gate |
+|---|---|---|---|
+| **A due timer with an empty body** | 4,161, 5.5 | **904, 4.1** | 994 fuel; 7.5 µs |
+| The same, one tower alone on its tick | not measured | 1,230 | 1,353 |
+| + finding, 100 in reach | 6,609, 14.2 | 3,340, 13.0 | 3,674 |
+| A whole tower (nearest, `hurt`, the sound), 100 in reach | 7,892, 16.6 | 4,671, 15.2 | 5,138 |
+| A whole tower, 1,000 in reach | 24,156, 83.9 | 20,871, 86.6 | 22,958 |
+| A splash tower, 100 in reach | 90,919, 67.1 | 87,670, 64.5 | 96,437 |
+| A spawn | 5,698, 9.4 | 2,585, 8.3 | 2,844 |
+| A range loop of 100 turns | 8,092, 5.0 | 4,920, 3.9 | 5,412 |
+
+Every row is about 3,250 fuel less: what the task system spent around each timer. Of
+the 904, 873 is in the timer's own row of the ledger (loading the parts, the code,
+writing back, the answer); the rest is its share of the system's one run. Finding
+costs what it did (2,436 fuel more than the timer alone; 2,448 before), with the
+nested run in it. The time gates are a tenth and 3 µs over, as before; the rest of
+the table is in `tower_load.rs::PINNED`, with the old figures beside it.
+
+The engine's target of 1,800 is met with room: 904 on a shared tick, 1,230 alone.
+
+Time moves less than fuel: 5.5 to 4.1 µs. A firing's time is the engine's calls, not
+the mod's code.
+
+**The shipped schedule** (2 a second, 400 ticks), the mod's fuel a tick in the mean:
+
+| Towers, in reach | The example's tower: before, now | Nearest: before, now |
+|---|---|---|
+| 10, 100 | 8,852, 7,239 | 4,042, 2,437 |
+| 10, 1,000 | 62,907, 61,275 | 12,174, 10,537 |
+| 100, 100 | 87,653, 71,482 | 39,548, 23,107 |
+| 100, 1,000 | 627,690, 611,482 | 120,585, 104,089 |
+
+A hundred of the example's towers with a thousand enemies in reach add 1,352 µs to a
+tick (1,374 before): unchanged, since that is picking. The start-up pass (68 fuel and
+7 µs on every tick) is gone: with ten towers the timer system ran on 140 of 400 ticks,
+and on a tick with nothing due the mod is not called.
+
+**Where the limits are met** on the shipped schedule: at **240 towers** with 1,000 in
+reach (180 before) and **1,100 towers** with 100 (1,000 before). The engine's seed
+spreads first runs more evenly than mine did: at most 9 of 100 towers on one tick,
+where it was 10 or 11.
+
+**The nova and the belt** are byte for byte what `main` builds against this engine.
+Against this engine every mod is 2 bytes more than against the last (the nova 39,895
+and 30,595 shipped, the belt 29,860 and 22,394, the grapple 26,090 and its core
+14,177): the engine's declarations now end with a mod's timers and their system, and
+a mod with none says so in a byte each. `main`'s compiler gives the same bytes on this
+engine, so the three asserts are moved by those 2 bytes and no code changed.
+
+### A hundred towers on one tick
+
+A hundred timers made to find on the same tick, then every 20 ticks.
+
+**With 100 enemies in reach of each:**
+
+| Tick | What |
+|---|---|
+| 1 | 64 towers find, all 100 each |
+| 2 | the other 36 |
+| 21, 41, 61 | the 64 |
+| 22, 42, 62 | the 36 |
+
+No run fails and a creator is told nothing. (Before: nine runs failed on tick 1 with
+"too much asked this tick", and came round a tick or an interval late.)
+
+**With 1,000 in reach of each:** 17 towers a tick for five ticks, then 15; a volley
+takes six ticks. No run fails. On each full tick 16 towers are handed all 1,000 and
+**the 17th is handed 367 and no error**: that is the engine's, unchanged, and still
+pinned in the test.
+
+### Tests
+
+- **Rewritten, with the reason in each file:**
+  - `crates/patina-ir/tests/timers.rs`: its three tests were of the paused call's
+    waits and of the clean-up that started the next call. There is no paused call;
+    four tests of the timer's function stand in their place (the code then the
+    interval, a starting timer runs nothing, a bad interval is said as read, an early
+    `return` still says the interval).
+  - `crates/patina-db/tests/tower_reload.rs`: the test of the hidden saved var's
+    coming and going is now of the declared ids across the same saves; and a test of
+    a mod last built with the hidden var in its ledger.
+  - `towers.rs::a_timer_with_no_interval_says_so_and_tries_again`: it asserted that
+    no shot lands and that the failures are counted as one problem. Now: a shot a
+    second, a warning with each at the timer's line, no problem.
+  - `towers.rs::a_failed_shot_does_not_stop_a_tower`: failed runs are exactly an
+    interval apart (it allowed a tick or two more).
+  - `towers.rs`: where a test counted a tower's one paused call, it now counts none.
+  - `tower_load.rs`: reads the timer system's row and each timer's own row; the
+    hundred towers and the limits tests assert the stop at a limit and no failure.
+- **Held as written:** `timers_start_apart_and_keep_time`, `a_towers_timer_after_a_restart`
+  (but for the count above), `a_live_edit_reaches_the_next_shot` (likewise), and the
+  rest of `towers.rs`. `kept.rs` is untouched.
+- **New:** `crates/patina-db/tests/timer_system.rs`, five tests of the timer system
+  against a host that plays the engine: a due timer, a starting one, no interval, the
+  stop at a limit (and the failure for a search too wide), what is declared.
+
+### A world saved before
+
+A mod built before this must be built again for this engine. Built again, its
+component has lost the hidden var, so that part has a new saved version; the reload
+check says nothing of the var's going (`tower_reload.rs::
+a_mod_last_built_when_a_timer_was_a_paused_call`). In a world saved before, the old
+paused calls name a function the mod no longer has, which the engine drops as it drops
+any paused call whose code is gone; each timer is new to its entity, so the engine
+starts it as it starts a new entity's, with its first run inside the first interval. A
+timer's time is not carried over. **Not run end to end:** it needs a world saved by
+the old build, and this is what the engine does in the cases that are tested (a
+function taken out by a live edit; a timer added by one).
+
+### Run
+
+On engine `be7276d08`, all on the laptop under the lease:
+
+- The compiler's tests: 584 passed, none failed; the ladder holds; `cargo fmt` and
+  clippy over the workspace clean.
+- The whole end-to-end suite at dev: 78 of 78 (`towers.rs` 15, `tower_load.rs` 4,
+  `kept.rs` 1).
+- `tower_load.rs` at release, pinned, the lease alone: 4 of 4; every figure above is
+  from that run.
+- Not run: the whole verification (`patina-verify`), which is the orchestrator's;
+  clippy over the end-to-end crate (it has five notes in files older than rung 9).
+
+### Open
+
+- The row limit still hands one tower a short list with no error (the engine's).
+- The warning for no interval comes once a second for each such timer and is not
+  counted into one line, as a repeated problem is.
+- The engine's final head: the end-to-end suite is to be rerun once on it.
+- The in-game run: not run.
