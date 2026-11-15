@@ -159,6 +159,11 @@ pub enum Lowering {
     StackKind,
     StackCount,
     ItemName,
+    /// A player's bag: a slot's stack taken into the run, whether a stack fits,
+    /// and a stack given ([`crate::items`]).
+    ItemTake,
+    ItemRoom,
+    ItemGive,
     /// This host has nothing for it: the call fails the run.
     Missing,
 }
@@ -409,6 +414,9 @@ pub fn resolve(bundle: &HostBundle, prelude: &HostPrelude) -> Result<Resolved, S
             Some("guest:stack.kind") => Lowering::StackKind,
             Some("guest:stack.count") => Lowering::StackCount,
             Some("guest:item.name") => Lowering::ItemName,
+            Some("guest:inventory.take") => Lowering::ItemTake,
+            Some("guest:inventory.room_for") => Lowering::ItemRoom,
+            Some("guest:inventory.give") => Lowering::ItemGive,
             Some("guest:timer.runs") => Lowering::TimerRuns,
             Some("guest:placed.position") => Lowering::PlacedPosition,
             Some("guest:spawn") => Lowering::Spawn,

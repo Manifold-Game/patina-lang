@@ -596,6 +596,9 @@ impl<'a> Glue<'a> {
                 }
                 Lowering::PlayersCount { func } => self.players_count(m, &func.0, &func.1)?,
                 Lowering::NowMs { func } => self.now_ms(m, &func.0, &func.1)?,
+                Lowering::ItemTake => self.item_take(m)?,
+                Lowering::ItemRoom => self.item_room(m)?,
+                Lowering::ItemGive => self.item_give(m)?,
                 Lowering::Position => {
                     used.fail = true;
                     self.position_fn(m)?
@@ -1012,6 +1015,16 @@ impl<'a> Glue<'a> {
                             }
                         }
                         // A stack is its held value, its kind's key and its count.
+                        Lowering::ItemTake | Lowering::ItemRoom | Lowering::ItemGive => {
+                            needed.insert(binding);
+                            used.fail = true;
+                            let name = match lowering {
+                                Lowering::ItemTake => crate::items::ITEM_TAKE,
+                                Lowering::ItemRoom => crate::items::ITEM_ROOM,
+                                _ => crate::items::ITEM_GIVE,
+                            };
+                            out.push(call(name, args, results));
+                        }
                         Lowering::StackKind => copy(out, &args[1..3], &results),
                         Lowering::StackCount => copy(out, &args[3..4], &results),
                         Lowering::ItemName => copy(out, &args[0..2], &results),

@@ -140,19 +140,19 @@ pub fn asset_key_name(registry: &str) -> String {
 
 /// What an amount call gives back when it succeeds.
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Gives {
+pub(crate) enum Gives {
     Nothing,
     Held,
     Value,
 }
 
 impl Glue<'_> {
-    fn amounts_if(&self) -> String {
+    pub(crate) fn amounts_if(&self) -> String {
         format!("manifold:item/amounts@{}", self.resolved.version)
     }
 
     /// A string constant: its data segment's address and its length.
-    fn text(m: &mut Module, s: &str) -> (Operand, Operand) {
+    pub(crate) fn text(m: &mut Module, s: &str) -> (Operand, Operand) {
         let d = m.data(s.as_bytes().to_vec());
         (Operand::Data(d), i32c(s.len() as i32))
     }
@@ -643,7 +643,7 @@ impl Glue<'_> {
     /// status (`not-enough` 0, `busy` 1) when `status`, anything else failing the
     /// run. Gives `[status], [value]`.
     #[allow(clippy::too_many_arguments)]
-    fn amount_call(
+    pub(crate) fn amount_call(
         &self,
         m: &mut Module,
         b: &mut FnBuilder,

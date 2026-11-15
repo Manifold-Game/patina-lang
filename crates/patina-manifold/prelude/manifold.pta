@@ -352,12 +352,12 @@ host let Item.name: text = "guest:item.name"
 enum BagFull { full }
 
 // Take the items out of a slot of the inventory: none when the slot is empty.
-host fn Inventory.take(slot: int) -> ItemStack?
+host fn Inventory.take(slot: int) -> ItemStack? = "guest:inventory.take"
 // Whether the inventory could take these items now. It only looks at them.
-host fn Inventory.has_room_for(stack: look ItemStack) -> bool
+host fn Inventory.has_room_for(stack: look ItemStack) -> bool = "guest:inventory.room_for"
 // Put the items into the inventory. When they don't fit it fails, and they are
 // still yours.
-host fn Inventory.give(stack: ItemStack) fails BagFull
+host fn Inventory.give(stack: ItemStack) fails BagFull = "guest:inventory.give"
 
 // Whether the player is in the game now, with a body to reach: their components
 // and their bag. A player who is away is still who they are.

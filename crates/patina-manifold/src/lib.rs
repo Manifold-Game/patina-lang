@@ -16,6 +16,7 @@ pub mod frames;
 pub use patina_wasm::ship;
 pub mod glue;
 pub mod glue_ext;
+pub mod items;
 pub mod motion;
 pub mod offers;
 pub mod package;
@@ -937,6 +938,7 @@ impl Backend {
                 let f = glue.request_fn(&mut m, r, &frames)?;
                 m.functions.push(f);
             }
+            m.functions.push(requests::values_fn());
             if m.function(patina_ir::lower::task_rt::PLAYER_AGAIN).is_none() {
                 let f = glue.player_again_fn(&mut m)?;
                 m.functions.push(f);
