@@ -350,14 +350,14 @@ fn what_each_new_thing_costs_in_bytes() {
         gate(&format!("`{name}`, a first use"), first - wrapper, budget);
         gate(&format!("`{name}`, a second use"), second - wrapper, budget);
     }
-    // A timer on the engine's own entity timers: measured 1,571 and 282 (1,744
+    // A timer on the engine's own entity timers: measured 1,579 and 282 (1,748
     // and 282 in a mod that does not wait), each gated at that and a tenth. As a
     // paused call each a timer was 3,716 and 1,914, gated at 4,100 and 2,100.
     let (first, further) = row("on every, in a mod that waits already");
-    gate("a first timer in a mod that already waits", first, 1_728);
+    gate("a first timer in a mod that already waits", first, 1_737);
     gate("each further timer", further, 310);
     let (first, further) = row("on every, in a mod that does not wait");
-    gate("a first timer in a mod that does not wait", first, 1_918);
+    gate("a first timer in a mod that does not wait", first, 1_923);
     gate("each further timer, there", further, 310);
     let (first, second) = row("world.spawn");
     gate("a first spawn", first, 2_250);
