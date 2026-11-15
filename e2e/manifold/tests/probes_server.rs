@@ -14,6 +14,9 @@
 //! - `each_int_operator_overflows_as_a_fault`
 //! - `a_handler_that_waits_finishes_later`
 //! - `a_match_takes_a_cases_values_apart` (rung 8)
+//! - `what_rung_9_added_runs`: each list function, a range (empty, of one number,
+//!   with a wait in each turn), `?.` through a component, an event with values,
+//!   `max` and `min` (`lister.pta`)
 
 mod support;
 
@@ -678,6 +681,85 @@ fn a_match_takes_a_cases_values_apart() {
         [3, 3071],
         "`.say(_, times)`: three times"
     );
+    w.no_problems();
+    w.server.shutdown().unwrap();
+}
+
+/// Rung 9: each new thing run in the engine once (`lister.pta`). Four pebbles in a
+/// row from the post; the Lister says what it found of them.
+#[test]
+fn what_rung_9_added_runs() {
+    const LISTER: &str = "patina-probes:lister--public";
+    const PEBBLE: &str = "patina-probes:pebble--public";
+    const SCALE: &str = "patina-probes:scale--public";
+    // A pebble of each weight, in the players' pack.
+    let weights = [3i64, 9, 1, 4];
+    let files: Vec<(String, String)> = weights
+        .iter()
+        .map(|weight| {
+            (
+                format!("data/archetypes/pebble_{weight}.ron"),
+                format!(
+                    r#"Archetype(id: "patina-e2e-probe:pebble_{weight}", persistence: Session,
+    components: {{
+        "manifold-sim:position": (),
+        "patina-probes:pebble": (),
+        "patina-probes:pebble--public": (weight: {weight}, weighings: 0),
+        "patina-probes:scale": (),
+        "patina-probes:scale--public": (),
+    }})
+"#
+                ),
+            )
+        })
+        .collect();
+    let pack: Vec<(&str, &str)> = files
+        .iter()
+        .map(|(path, text)| (path.as_str(), text.as_str()))
+        .collect();
+    let mut w = world(&pack);
+    let post = w.post("patina-probes:lister_post");
+    // 1 m from the post weighs 3, then 9, 1 and 4, a metre apart.
+    let mut pebbles = Vec::new();
+    for (k, weight) in weights.iter().enumerate() {
+        let at = w.at + glam::Vec3::new(2.5 + k as f32, 0.0, 0.0);
+        pebbles.push(support::spawn(
+            &mut w.server,
+            &format!("patina-e2e-probe:pebble_{weight}"),
+            at,
+        ));
+    }
+    w.step(2);
+
+    w.use_post(post);
+    assert_eq!(
+        w.held(post, LISTER),
+        [
+            4, // found
+            3, // the nearest's weight (`first`)
+            4, // the farthest's (`last`)
+            9, // `max_by`
+            1, // `min_by`
+            1, // `any` weighs more than 5
+            3, // `filter` kept three that weigh more than 2
+            0, // `3..2` has no turn
+            4, // `4..4` has one, of 4
+            0, // the turns that wait have not come yet
+            7, // max(4, 7)
+            4, // min(4, 7)
+        ]
+    );
+    // `kept?.Pebble?.weigh(entity)` reached the nearest pebble, whose event told
+    // the Scale beside it who weighed it and what it weighs.
+    w.step(2);
+    assert_eq!(w.held(pebbles[0], PEBBLE), [3, 1], "weighed once");
+    assert_eq!(w.held(pebbles[0], SCALE), [3], "and heard, with its weight");
+    assert_eq!(w.held(pebbles[1], PEBBLE), [9, 0], "no other was");
+    // The range with a wait in each turn: 1 + 2 + 3, a tenth of a second apart.
+    let second = support::tick_rate(&mut w.server);
+    w.step(second);
+    assert_eq!(w.held(post, LISTER)[9], 6);
+    assert!(support::tasks(&mut w.server, MOD_ID).is_empty());
     w.no_problems();
     w.server.shutdown().unwrap();
 }

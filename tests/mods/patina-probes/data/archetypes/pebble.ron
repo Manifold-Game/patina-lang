@@ -1,0 +1,10 @@
+// A pebble for the Lister to find, with the Scale that hears it weighed. A test
+// gives each its weight.
+Archetype(id: "patina-probes:pebble", persistence: Saved,
+    components: {
+        "manifold-sim:position": (),
+        "patina-probes:pebble": (),
+        "patina-probes:pebble--public": (),
+        "patina-probes:scale": (),
+        "patina-probes:scale--public": (),
+    })
