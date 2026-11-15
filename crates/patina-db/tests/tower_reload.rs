@@ -10,19 +10,49 @@
 //! its var and never start.
 
 mod review_backend_support;
-mod review_driver_support;
 
-use std::collections::BTreeMap;
+use std::sync::Arc;
 
-use patina_db::Build;
+use patina_db::{Build, Db};
+use patina_manifold::Backend;
+use patina_manifold::package::ShapeLedger;
 use patina_sema::Assets;
-use review_backend_support::{declared, schema_of};
-use review_driver_support::{Session, backend};
+use review_backend_support::{backend, declared, schema_of};
 
-type Files = BTreeMap<String, String>;
+/// One mod's script saved over and over, as `patina watch` saves it: a database
+/// that lives across the saves, and the shape ledger each build leaves the next.
+struct Session {
+    db: Db,
+    ledger: ShapeLedger,
+}
 
-fn inline(text: &str) -> Files {
-    [("scripts/beacon.pta".to_string(), text.to_string())].into()
+impl Session {
+    fn new(backend: &Arc<Backend>) -> Self {
+        let mut db = Db::new(Arc::clone(backend));
+        db.set_assets(Assets::default());
+        Session {
+            db,
+            ledger: ShapeLedger::default(),
+        }
+    }
+
+    /// Save: the mod's one script is `text` now.
+    fn save(&mut self, text: &str) -> Build {
+        self.db.set_file("scripts/beacon.pta", text.to_string());
+        let b = self.db.build("beacon", &self.ledger);
+        if b.linked.is_some() {
+            self.ledger = b.ledger.clone();
+        }
+        b
+    }
+}
+
+/// What a build said, for a test that did not expect it.
+fn all_said(b: &Build) -> Vec<String> {
+    b.diagnostics
+        .iter()
+        .map(|d| format!("{} {}", d.code, d.message))
+        .collect()
 }
 
 /// The reload check's warnings of a build: (code, message).
@@ -46,26 +76,26 @@ const BEACON: &str = "component Beacon {
 /// reload check said of the save.
 fn saved(
     s: &mut Session,
-    backend: &patina_manifold::Backend,
+    backend: &Backend,
     text: &str,
 ) -> (Vec<String>, Vec<(&'static str, String)>) {
-    let b = s.save(&inline(text));
-    let said = warnings(&b);
+    let b = s.save(text);
+    let warned = warnings(&b);
     let linked = b
         .linked
         .as_ref()
-        .unwrap_or_else(|| panic!("{:#?}", s.rendered(&b)));
+        .unwrap_or_else(|| panic!("{:#?}", all_said(&b)));
     let fields = schema_of(&declared(backend, linked), "beacon")
         .into_iter()
         .map(|(name, _)| name)
         .collect();
-    (fields, said)
+    (fields, warned)
 }
 
 #[test]
 fn a_timer_added_rewritten_or_taken_out() {
     let Some(backend) = backend() else { return };
-    let mut s = Session::new(&backend, "beacon", Assets::default());
+    let mut s = Session::new(&backend);
     let (plain, said) = saved(&mut s, &backend, BEACON);
     assert_eq!(plain, ["beats"]);
     assert_eq!(said, []);
@@ -117,8 +147,8 @@ fn a_timer_added_rewritten_or_taken_out() {
     let bare = BEACON
         .replace("    var beats = 0\n", "")
         .replace("beats += 1", "by.tell(\"Beat.\")");
-    let b = s.save(&inline(&bare));
-    assert!(b.linked.is_some(), "{:#?}", s.rendered(&b));
+    let b = s.save(&bare);
+    assert!(b.linked.is_some(), "{:#?}", all_said(&b));
     assert_eq!(
         warnings(&b),
         [(
@@ -131,13 +161,13 @@ fn a_timer_added_rewritten_or_taken_out() {
 #[test]
 fn an_entity_var_added() {
     let Some(backend) = backend() else { return };
-    let mut s = Session::new(&backend, "beacon", Assets::default());
+    let mut s = Session::new(&backend);
     saved(&mut s, &backend, BEACON);
     let keeps = BEACON.replace(
         "    var beats = 0\n",
         "    var beats = 0\n    var last: Entity? = none\n",
     );
-    let b = s.save(&inline(&keeps));
+    let b = s.save(&keeps);
     assert_eq!(warnings(&b), [], "a var added starts at its starting value");
     let linked = b.linked.as_ref().expect("it links");
     let fields = schema_of(&declared(&backend, linked), "beacon");

@@ -128,7 +128,7 @@ so, now only for lists.
 ### Values that might be `none`
 
 Each `T?` knows why it might be none, so the third mistake (`t3`) can say it: "`target`
-might be none: `foes` could be empty." An optional used as if it were there is P0329 for
+might be none: there may be no enemy in range." An optional used as if it were there is P0329 for
 every kind of optional. `x?.Component?.f()` calls through an entity that may be missing
 and a component it may not carry.
 
@@ -307,7 +307,144 @@ component's wrapping of those imports.
 
 ## 7. Load, measured
 
-LOAD_PLACEHOLDER
+`e2e/manifold/tests/tower_load.rs`, at release, the test binary pinned to four cores
+(`taskset -c 0-3`), the lease held alone, one test at a time, on engine `5936417bc`
+(2026-11-14, 22:37). The towers are `tower_load_bench.pta`: the example's tower cut
+short at each step, each a component of its own. The enemies are the mod's goblin with
+more health, standing still, every one in reach of every tower unless said.
+
+### One firing, by its steps
+
+Ten towers that all fire every tick, 200 ticks. Fuel and the first time are the task
+system's row of the engine's cost ledger, for each run; the second time is what a tick
+with the towers takes over the same world without them, for each tower.
+
+| Step | 100 in reach: fuel | µs (ledger) | µs (tick) | 1,000 in reach: fuel | µs (ledger) | µs (tick) |
+|---|---|---|---|---|---|---|
+| the timer alone | 4,161 | 5.5 | 7.0 | 4,225 | 7.7 | 7.5 |
+| + finding, counted | 6,609 | 14.2 | 15.8 | 22,873 | 81.4 | 102.1 |
+| + the pick: furthest along its path (`aim: first`) | 16,982 | 25.2 | 27.9 | 125,046 | 190.2 | 235.1 |
+| + the pick: the nearest | 6,810 | 14.3 | 16.8 | 23,074 | 80.1 | 99.9 |
+| + the pick: the most health (`aim: strongest`) | 57,882 | 64.9 | 67.8 | 534,046 | 634.9 | 731.7 |
+| the nearest, `hurt`, and the sound: a whole tower | 7,892 | 16.6 | 20.4 | 24,156 | 83.9 | 108.7 |
+| everything in reach hurt (a splash tower) | 90,919 | 67.1 | 70.0 | 865,883 | 685.6 | 786.8 |
+| everything in reach, across mods (the belt's crates through `Freezable`) | 227,847 | 259.4 | 281.3 | 2,269,309 | 2,615.8 | 2,776.3 |
+
+With one thing of another mod's in reach the last row is 6,697 fuel and 10.5 µs.
+
+**The split** (each step less the one before it):
+
+| Part | Fuel | Time | Against what I expected |
+|---|---|---|---|
+| The timer: a due run with an empty body | 4,161 in all for each run by the task system's row, of which the timer's own function is about 1,300 (a whole shooting tower's function is 5,042 of its 7,892) | 5.5 to 7.7 µs | 1,500 to 2,500 fuel: **over**. 5 to 15 µs: held |
+| Finding | 2,448 with 100 in reach, 18,648 with 1,000: 18 fuel a thing found | 8.8 µs and 73.7 µs | "about 300, whatever E": **wrong**. The mod's own code walks every row found. Time as expected |
+| Picking the furthest along its path | 104 fuel an enemy | 0.11 µs an enemy: 109 µs for 1,000 | as expected: a host call for each enemy |
+| Picking the one with the most health | 512 fuel an enemy | 0.5 µs an enemy: 554 µs for 1,000 | 200 fuel: **over**. A read of another entity's part for each enemy |
+| Picking the nearest | 200 | nothing measurable | |
+| The call and the sound | 1,082 | 2.2 to 3.8 µs | |
+| A call onto another entity's component, each of N | 843 | 0.53 to 0.60 µs | rung 8's 643 and 0.82 µs |
+| The same call across mods, each of N | 2,234 to 2,268 | 2.5 to 2.6 µs | rung 8's 1,520 and 2.35 µs |
+| A turn of a range loop, with `sum += i` in it | 53 | | budget 20 over its body: **over** |
+| A spawn | 1,537 | 3.9 µs | budget 400: **over** |
+
+A whole tower's firing with 100 in reach, taking the nearest: **7,892 fuel** (budget
+4,000: over) and **16.6 µs** (budget 40: held).
+
+### The shipped schedule
+
+Towers at 2 a second, each started at its own seeded point, 400 ticks. A tick is 25,000
+µs and a mod has 100 million fuel for it.
+
+| Towers | In reach | Tower | A tick, mean and worst (µs) | The same world without towers | The towers add | The mod's fuel a tick, mean | Most firing on one tick |
+|---|---|---|---|---|---|---|---|
+| 10 | 100 | the example's (`aim: first`) | 807, 927 | 762, 1,249 | 45 µs, 0.18% of a tick | 8,852 | |
+| 10 | 100 | nearest | 807, 924 | 765, 944 | 42 µs | 4,042 | 3 |
+| 10 | 1,000 | the example's | 4,887, 5,763 | 4,843, 6,001 | 43 µs | 62,907 | |
+| 10 | 1,000 | nearest | 4,867, 5,693 | 4,784, 5,469 | 82 µs | 12,174 | 2 |
+| 100 | 100 | the example's | 1,078, 1,425 | 760, 1,013 | 318 µs, 1.27% | 87,653 | |
+| 100 | 100 | nearest | 1,041, 1,270 | 763, 936 | 278 µs, 1.11% | 39,548 | 10 (5 on an even spread) |
+| 100 | 1,000 | the example's | 6,202, 7,928 | 4,829, 5,460 | **1,374 µs, 5.49%** | 627,690 (0.6% of the tick's fuel) | |
+| 100 | 1,000 | nearest | 5,700, 6,854 | 4,931, 9,270 | 769 µs, 3.08% | 120,585 | 11: 11 queries and 11,000 rows, of 64 and 16,384 |
+| 100 | 100, and 900 out of reach | the example's | 3,333, 3,766 | 2,956, 3,229 | 376 µs, 1.51% | 87,690 | |
+| 100 | 100, and 900 out of reach | nearest | 3,362, 4,836 | 2,959, 3,676 | 402 µs, 1.61% | 39,585 | 11 |
+
+(The example's own tower keeps no count of its runs, so the last column is the bench's
+tower that does. The world's own tick with 1,000 standing agents is 4.8 ms before any
+script runs.)
+
+Fuel is never what runs out: the heaviest row is 0.6% of a tick's fuel. Time is: a
+hundred of the example's towers with a thousand enemies in reach cost 5.5% of a tick,
+and four fifths of that is picking, a host call for each enemy.
+
+**The start-up pass** that starts timers is a system of its own, run every tick: 68
+fuel and 7 µs a tick, whatever the mod holds.
+
+### Where the limits are
+
+A mod may search a region 64 times a tick and be handed 16,384 things a tick.
+
+LIMITS_PLACEHOLDER
+
+**A tenth of the tick** (2,500 µs), reckoned from the per-tower costs above, which are
+linear in the towers: about 180 of the example's towers with 1,000 enemies in reach of
+each (13.7 µs a tower a tick), about 325 taking the nearest (7.7 µs), and about 800 with
+100 in reach (3.2 µs). With 1,000 in reach the row limit comes first.
+
+### A hundred towers on one tick
+
+A hundred timers made to find on the same tick, then every 20 ticks.
+
+**With 100 enemies in reach of each** (the query limit):
+
+| Tick | What |
+|---|---|
+| 1 | 64 towers find, all 100 each. 9 runs fail. 27 towers are left due |
+| 2 | those 27 find |
+| 21, 41, 61 | the 64 |
+| 22, 42, 62 | 29: the 27, and two of the nine |
+
+A creator is told, once, with a count: "patina-towers: task start (line 178) ·
+BenchVolley.every 1 / rate#wait failed at scripts/bench.pta:180:13: the world was not
+searched: the engine refused it (too-large)".
+
+**Seven of the nine never run again** (defect 3, section 1). The engine reruns the
+task system after a failed resume at most eight times a tick, each rerun fails at the
+next tower, and from the third failure of one function on a tick it drops the paused
+call with no last resume, which is where a timer starts its next call. Nothing a
+creator sees names those towers. The test asserts today's count.
+
+**With 1,000 enemies in reach of each** (the row limit): each tick 16 towers are handed
+all 1,000, **the 17th is handed 367 and no error** (what was left of 16,384, each tower
+having also read where it stands), and the runs after it fail at that read: "the
+entity's position was not read: the engine refused it (too-large)". Nine fail a tick
+for three ticks, then five: 24 towers' timers are dropped for good in the first four
+ticks. The towers that are left settle to 17 a tick, one of them short every time.
+
+**The words are poor.** "(too-large)" is the engine's name for the refusal; it does
+not say that the mod has asked too much in one tick, or of what. The two call sites
+(`crates/patina-manifold/src/calling.rs`, where a position is read and where the world
+is searched) can give their own words for that case, about 40 bytes in every mod that
+searches. I did not make the change: it moves the nova off byte equality with `main`
+and to within ten bytes of rung 8's gate on its words, and those are the orchestrator's
+gates.
+
+### What the numbers say
+
+- **`call-each`.** A splash tower pays 843 fuel and 0.6 µs for each thing in its own
+  mod, and 2,250 fuel and 2.6 µs across mods: a thousand things across mods is 2.6 ms,
+  a tenth of a tick, for one firing. One crossing for many things would take most of
+  that; the towers of the example make one call a firing and would not notice.
+- **What matters more for towers is picking and finding.** `aim: strongest` over 1,000
+  enemies is 554 µs a firing, and `aim: first` 109 µs, each a host call or a part read
+  for every candidate; the call that follows is 2 µs. One read that gives a value for
+  many entities at once (progress, or a var of a component, by a list of handles) would
+  take the pick to about the cost of the find. Reasoned, not measured: the find itself
+  hands 1,000 rows over in 74 µs, so a bulk read of one number each should cost no more.
+- **Finding is linear in what is found, in fuel as well as time**: 18 fuel a row in the
+  mod's own code. A find that could ask for the nearest one, or the best by a key,
+  would make a tower's firing independent of the crowd.
+- **The seeded start does its work**: a hundred towers put on one tick spread to at
+  most 11 on a tick. It is a spread, not a guarantee.
 
 ## 8. Ladder
 
