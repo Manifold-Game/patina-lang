@@ -13,6 +13,9 @@
 //! - `the_shipped_schedule`: towers at 2 a second, started where their timers'
 //!   seeded points put them: what a tick costs in the mean and at its worst, and how
 //!   many fire on one tick.
+//! - `where_the_shipped_schedule_meets_the_limits`: more and more towers at 2 a
+//!   second, until a tick has more firing on it than the engine answers: the count
+//!   at which a creator's towers first meet the row limit and the query limit.
 //!
 //! Run it one test at a time (`--test-threads 1`): each times its own ticks.
 //!
@@ -302,8 +305,9 @@ impl Rig {
         self.block("sturdy", far, 32, 0.5, 300.0);
     }
 
+    /// `n` towers, close together, so that many are all as near the enemies.
     fn towers(&mut self, kind: Kind, n: usize) -> Vec<u64> {
-        self.block(kind.name, n, 10, 1.0, -12.0)
+        self.block(kind.name, n, 40, 0.25, -14.0)
     }
 
     /// A bench tower's synced numbers: its runs first.
@@ -804,5 +808,94 @@ fn a_hundred_towers_on_one_tick() {
             "a timer for each tower the engine did not drop"
         );
         r.server.shutdown().unwrap();
+    }
+}
+
+#[test]
+fn where_the_shipped_schedule_meets_the_limits() {
+    let p = profile();
+    // (enemies in reach of every tower, the numbers of towers tried in turn)
+    let tries: &[(usize, &[usize])] = if cfg!(debug_assertions) {
+        &[(1000, &[100, 400])]
+    } else {
+        &[
+            (1000, &[100, 120, 140, 160, 180, 200, 240, 280, 320, 360]),
+            (100, &[500, 600, 700, 800, 900, 1000, 1100, 1200, 1300]),
+        ]
+    };
+    eprintln!("== rung 9: the shipped schedule, more towers until a limit is met ==");
+    for &(near, counts) in tries {
+        let mut met = None;
+        for &towers in counts {
+            let mut r = rig(2.0);
+            r.enemies(near, 0);
+            r.server.step(20).unwrap();
+            let placed = r.towers(SHOOT, towers);
+            // Three of the towers' intervals from when they are placed: each has
+            // fired at its own place in the interval by the end of the second.
+            let mut state: Vec<i64> = vec![0; towers];
+            let (mut most, mut most_rows) = (0usize, 0i64);
+            let mut short_on: Option<(u32, usize, i64)> = None;
+            let mut failed_on: Option<(u32, usize)> = None;
+            let mut said = 0;
+            for tick in 1..=60u32 {
+                r.server.step(1).unwrap();
+                let (mut fired, mut rows, mut short) = (0usize, 0i64, None);
+                for (i, t) in placed.iter().enumerate() {
+                    let now = r.held(SHOOT, *t);
+                    if now[0] != state[i] {
+                        fired += 1;
+                        rows += now[1] + 1;
+                        if now[1] < near as i64 {
+                            short = Some(now[1]);
+                        }
+                    }
+                    state[i] = now[0];
+                }
+                if fired > most {
+                    (most, most_rows) = (fired, rows);
+                }
+                if let Some(found) = short
+                    && short_on.is_none()
+                {
+                    short_on = Some((tick, fired, found));
+                }
+                let failed = failures(&mut r.server);
+                if failed > said && failed_on.is_none() {
+                    failed_on = Some((tick, fired));
+                }
+                said = failed;
+            }
+            let notices = support::notices(&mut r.server);
+            eprintln!(
+                "[{p}] {towers} towers, {near} in reach: at most {most} fired on one tick ({} on an even spread), {most} region queries and {most_rows} rows{}{}",
+                towers / 20,
+                match short_on {
+                    Some((tick, fired, found)) => format!(
+                        "; at tick {tick}, with {fired} firing, one was handed {found} of the {near} and no error"
+                    ),
+                    None => String::new(),
+                },
+                match failed_on {
+                    Some((tick, fired)) => format!(
+                        "; at tick {tick}, with {fired} having fired, a run failed: {notices:?}"
+                    ),
+                    None => String::new(),
+                },
+            );
+            r.server.shutdown().unwrap();
+            if short_on.is_some() || failed_on.is_some() {
+                met = Some(towers);
+                break;
+            }
+            assert!(most <= QUERIES_A_TICK && most_rows <= ROWS_A_TICK);
+        }
+        eprintln!(
+            "[{p}] with {near} in reach of each, the shipped schedule first meets a limit at {} towers",
+            met.map_or("more than the most tried".to_string(), |n| n.to_string())
+        );
+        if !cfg!(debug_assertions) {
+            assert!(met.is_some(), "a limit is met within the counts tried");
+        }
     }
 }
