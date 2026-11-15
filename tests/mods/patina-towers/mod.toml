@@ -6,6 +6,7 @@
 # waves are a world component: `data/scope_components/` puts them on every world.
 # sleeper.pta is test-only: what idle paused calls cost a tick.
 # keeper.pta is test-only too: an entity kept across a save, a restart and a load.
+# builder.pta is test-only too: a tower spawned as a player's own (`owner:`).
 [package]
 id = "patina-towers"
 name = "patina-towers"
@@ -24,6 +25,7 @@ test-patina = "^0.1"
 
 # The waves spawn enemies and tell the world what wave it is; an enemy that dies
 # or arrives removes itself, whoever placed it.
+# `entity.others` is also what lets the builder spawn a tower as a player's own.
 [permissions]
 uses = ["entity.spawn", "entity.others", "message.send"]
 

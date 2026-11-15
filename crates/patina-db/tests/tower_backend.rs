@@ -589,3 +589,41 @@ component Waves {
         "`with Enemy` names the component where a plain `Prefab` does not"
     );
 }
+
+/// `world.spawn(kind, at:, owner: player)` names the player in the spawn [T1]: the
+/// op carries `Some(Owner::Player(id))`, the id's sixteen bytes as the engine has
+/// them. A spawn with no owner written is the op it always was, and a mod that
+/// names no owner has no code for one.
+#[test]
+fn a_spawn_names_its_owner() {
+    let Some(backend) = backend() else { return };
+    let script = |owner: &str| {
+        format!(
+            "component Builder {{
+    let kind: Prefab = @game:goblin
+    sync var built = 0
+    on use(by: Player) {{
+        let made = world.spawn(kind, at: entity.position{owner})
+        built += 1
+    }}
+}}
+"
+        )
+    };
+    let functions = |text: &str| -> Vec<String> {
+        let b = build(&backend, &[("builder.pta", text)]);
+        review_backend_support::linked(b)
+            .pir
+            .functions
+            .iter()
+            .map(|f| f.name.clone())
+            .collect()
+    };
+    let plain = functions(&script(""));
+    let none = functions(&script(", owner: none"));
+    let owned = functions(&script(", owner: by"));
+    let has = |fs: &[String], name: &str| fs.iter().any(|f| f == name);
+    assert!(has(&plain, "patina.host.spawn") && !has(&plain, "patina.host.spawn.owned"));
+    assert_eq!(none, plain, "`owner: none` is no owner written");
+    assert!(has(&owned, "patina.host.spawn.owned") && !has(&owned, "patina.host.spawn"));
+}

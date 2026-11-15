@@ -289,7 +289,11 @@ host let Marker.position: Vec3 = "guest:placed.position"
 // nothing. The entity is given at once, to keep or pass on, and exists from the
 // next tick: until then it is `pending`. A refusal the host can foresee (the mod
 // may not spawn, or has too many) fails the run at the call.
-host fn World.spawn(prefab: Prefab, at: Vec3) -> Entity = "guest:spawn"
+//
+// `owner:` makes it that player's own, as a thing they built is. Without it the
+// entity is the mod's. Spawning for someone else needs the mod's `mod.toml` to ask
+// for `entity.others`; without that the run fails at the call.
+host fn World.spawn(prefab: Prefab, at: Vec3, owner: Player? = none) -> Entity = "guest:spawn"
 
 // Whether the entity was spawned in this run and is not in the world yet. A call
 // that gives nothing, made on it in the function that spawned it, is made when it

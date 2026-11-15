@@ -21,6 +21,11 @@ pub const PATH_FOLLOW: &str = "patina.host.path.follow";
 /// `(handle, lasting id) -> progress`.
 pub const PATH_PROGRESS: &str = "patina.host.path.progress";
 
+/// [`SPAWN`] for a player: `(key, len, x, y, z, owner: Player?) -> (handle, lasting
+/// id)`, the owner as a `Player?` is everywhere (whether there is one, then the
+/// player's five values).
+pub const SPAWN_OWNED: &str = "patina.host.spawn.owned";
+
 /// What is said of anything asked of an entity that a run has just spawned, other
 /// than a call the compiler could hold until it exists.
 pub const PENDING: &str = "the entity was spawned in this run and exists from the next tick: call this in the function that spawned it, where it is held until then, or after a `wait`";
@@ -45,7 +50,7 @@ impl Glue<'_> {
             Lowering::WorldCarrier => self.world_carrier_fn(m),
             Lowering::PathFollow => self.path_follow_fn(m),
             Lowering::PathProgress => self.path_progress_fn(m),
-            Lowering::Spawn => self.spawn_fn(m),
+            Lowering::Spawn => self.spawn_fn(m, false),
             other => Err(format!(
                 "`{}` is not one of the world's functions",
                 name_of(other)
@@ -434,7 +439,11 @@ impl Glue<'_> {
     /// (`entity.reserve-ids`), and the spawn is an op under that id, checked now and
     /// made when the run succeeds, as a despawn is. The entity is its lasting id
     /// with no handle until it exists, the tick after.
-    fn spawn_fn(&self, m: &mut Module) -> Result<Function, String> {
+    ///
+    /// `owned` is [`SPAWN_OWNED`]: the op names the player who owns the entity (the
+    /// engine's own owner of an entity, set at its spawn). The plain one names no
+    /// owner, and the engine makes the entity the mod's.
+    pub(crate) fn spawn_fn(&self, m: &mut Module, owned: bool) -> Result<Function, String> {
         let entity = self.entity_iface();
         let (reserve, reserve_sig) = self.import(m, &entity, "reserve-ids")?;
         let reserve_ret = self.types.result_of(&entity, "reserve-ids")?;
@@ -446,10 +455,18 @@ impl Glue<'_> {
             .types
             .option_payload(&aok.ok_or("archetype-id gives nothing")?)?;
         let spawn_as = self.bundle.schemas.variant("EntityOp", "SpawnAs")?.index;
-
+        let mut params = vec![ValTy::I32, ValTy::I32, ValTy::F64, ValTy::F64, ValTy::F64];
+        let by_player = match owned {
+            true => {
+                params.push(ValTy::I32);
+                params.extend([ValTy::I64; 5]);
+                Some(self.bundle.schemas.variant("Owner", "Player")?.index)
+            }
+            false => None,
+        };
         let mut b = FnBuilder::new(
-            SPAWN,
-            vec![ValTy::I32, ValTy::I32, ValTy::F64, ValTy::F64, ValTy::F64],
+            if owned { SPAWN_OWNED } else { SPAWN },
+            params,
             vec![ValTy::I64, ValTy::I64],
         );
         let (key, len) = (b.param(0), b.param(1));
@@ -492,8 +509,10 @@ impl Glue<'_> {
         // `[u32 len] SpawnAs { stable, spawn: SpawnArchetype { space, position, yaw,
         // archetype, variant, owner } }`, as postcard: the space's sixteen bytes
         // (this world: zeros), three floats, a float of four bytes, a varint, and
-        // two absences.
-        let buf = Self::alloc(&mut b, 96, 4);
+        // two absences; or, for the second, an owner: `Some(Owner::Player(id))`,
+        // the id's sixteen bytes as the engine has them (its two halves, the high
+        // one first, each most significant byte first).
+        let buf = Self::alloc(&mut b, 120, 4);
         let p = b.bin32(BinOp::Add, l(buf), i32c(4));
         for v in [i64c(i64::from(spawn_as)), l(id)] {
             let next = b.call_fn(crate::codec::VARINT_WRITE, vec![l(p), v], &[ValTy::I32])[0];
@@ -513,9 +532,28 @@ impl Glue<'_> {
             &[ValTy::I32],
         )[0];
         b.assign(p, Expr::Op(l(next)));
+        // No variant, and no owner: two absences. (The plain spawn's code is
+        // what it was before a spawn could name an owner.)
         b.store(MemTy::U8, l(p), 0, i32c(0));
         b.store(MemTy::U8, l(p), 1, i32c(0));
         b.assign(p, Expr::Bin(BinOp::Add, ValTy::I32, l(p), i32c(2)));
+        // Or the owner, when one is named: written over the second absence.
+        if let Some(player) = by_player {
+            let (there, high, low) = (b.param(5), b.param(7), b.param(8));
+            b.if_(l(there), |b| {
+                let at = b.bin32(BinOp::Sub, l(p), i32c(1));
+                b.store(MemTy::U8, l(at), 0, i32c(1));
+                b.store(MemTy::U8, l(at), 1, i32c(player as i32));
+                for (half, from) in [(high, 2u32), (low, 10)] {
+                    for k in 0..8u32 {
+                        let down = b.bin64(BinOp::ShrU, l(half), i64c(i64::from(56 - 8 * k)));
+                        let byte = b.un(UnOp::Wrap, ValTy::I64, l(down));
+                        b.store(MemTy::U8, l(at), from + k, l(byte));
+                    }
+                }
+                b.assign(p, Expr::Bin(BinOp::Add, ValTy::I32, l(p), i32c(17)));
+            });
+        }
         let total = b.bin32(BinOp::Sub, l(p), l(buf));
         let body = b.bin32(BinOp::Sub, l(total), i32c(4));
         b.store(MemTy::I32, l(buf), 0, l(body));

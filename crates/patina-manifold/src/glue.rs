@@ -619,9 +619,19 @@ impl<'a> Glue<'a> {
                     used.fail = true;
                     self.world_fn(m, &self.resolved.lowerings[&binding])?
                 }
+                // One for a spawn that names its owner, one for a spawn that
+                // names none: a mod has the ones it calls.
                 Lowering::Spawn => {
                     used.submit = true;
-                    self.world_fn(m, &self.resolved.lowerings[&binding])?
+                    let called = |m: &Module, name: &str| {
+                        m.functions.iter().any(|f| crate::calls(&f.body, name))
+                    };
+                    let owned = called(m, crate::world::SPAWN_OWNED);
+                    if owned && called(m, crate::world::SPAWN) {
+                        let plain = self.spawn_fn(m, false)?;
+                        add(m, plain);
+                    }
+                    self.spawn_fn(m, owned)?
                 }
                 // Whether an entity's handle is still to come, and who it belongs
                 // to: answered in place.
@@ -937,8 +947,24 @@ impl<'a> Glue<'a> {
                                 out.push(Inst::Set(*r, Expr::Op(nothing)));
                             }
                         }
+                        // A spawn with no owner written (the last six values are
+                        // an owner that is not there) is the plain spawn, and a
+                        // mod that never names an owner has no code for one.
+                        Lowering::Spawn => {
+                            needed.insert(binding);
+                            let owner =
+                                matches!(args.get(5), Some(flag) if *flag != Operand::I32(0));
+                            out.push(if owner {
+                                call(crate::world::SPAWN_OWNED, args, results)
+                            } else {
+                                call(
+                                    crate::world::SPAWN,
+                                    args[..5.min(args.len())].to_vec(),
+                                    results,
+                                )
+                            });
+                        }
                         Lowering::PlacedPosition
-                        | Lowering::Spawn
                         | Lowering::WorldCarrier
                         | Lowering::PathFollow
                         | Lowering::PathProgress => {

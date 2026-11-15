@@ -42,6 +42,9 @@
 //! - `a_failed_shot_does_not_stop_a_tower`: a run that fails is undone and said,
 //!   and the tower fires at its next time.
 //! - `a_timer_with_no_interval_says_so_and_tries_again`: a rate of zero.
+//! - `a_tower_built_by_a_player_is_theirs`: `world.spawn(…, owner: player)` makes
+//!   the engine's owner of the new entity that player; and a mod whose `mod.toml`
+//!   does not ask for `entity.others` may not, and is told so.
 //! - `a_live_edit_reaches_the_next_shot`: a tower's code edited while it runs. Its
 //!   timer runs the new code at its next time and keeps its time. A timer added by
 //!   an edit starts on things already in the world; one whose interval is
@@ -82,9 +85,16 @@ fn rig(extra: &[(String, String)]) -> Rig {
 
 /// [`rig`], with `parts` on the player's body too.
 fn rig_with(parts: &[&str], extra: &[(String, String)]) -> Rig {
+    rig_as(parts, extra, &|manifest| manifest)
+}
+
+/// [`rig_with`], the mod's `mod.toml` as `manifest` makes it.
+fn rig_as(parts: &[&str], extra: &[(String, String)], manifest: &dyn Fn(String) -> String) -> Rig {
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path().join(MOD);
     copy_sources(MOD, &dir);
+    let toml = dir.join("mod.toml");
+    std::fs::write(&toml, manifest(std::fs::read_to_string(&toml).unwrap())).unwrap();
     let content = repo().join("tests/mods/test-patina");
     let mut towers = Session::open(&dir, std::slice::from_ref(&content));
     let built = towers
@@ -1535,5 +1545,88 @@ fn a_prefab_setting_is_held_to_what_it_carries() {
     eprintln!("a prefab that does not carry what the setting asks: {marker}");
     assert!(marker.starts_with("Refused"), "{marker}");
     r.no_problems();
+    r.server.shutdown().unwrap();
+}
+
+/// The player whose body `body` is, as the engine names an owner.
+fn player_of(server: &mut Server, body: u64) -> [u8; 16] {
+    server
+        .with_world(move |world| {
+            let body = Entity::from_bits(body).unwrap().0;
+            world
+                .resource::<manifold_server_state::connection_set::ConnectionSet>()
+                .iter()
+                .find(|e| e.player_entity == Some(body))
+                .map(|e| e.persistent_uuid.0)
+        })
+        .unwrap()
+        .expect("a connected player")
+}
+
+/// Who the engine says owns `entity`.
+fn owner_of(server: &mut Server, entity: u64) -> Option<manifold_engine::entity_identity::Owner> {
+    server
+        .with_world(move |world| {
+            world
+                .hecs_ref()
+                .get::<&manifold_engine::entity_identity::EntityOwner>(
+                    Entity::from_bits(entity).unwrap().0,
+                )
+                .map(|o| o.owner.clone())
+                .ok()
+        })
+        .unwrap()
+}
+
+#[test]
+fn a_tower_built_by_a_player_is_theirs() {
+    use manifold_engine::entity_identity::Owner;
+    const BUILT: &str = "patina-towers:builder--public";
+    let mut r = rig(&[]);
+    let player = player_of(&mut r.server, r.body);
+    let builder = r.put("builder", 0.0, 3.0);
+    r.server.step(2).unwrap();
+    assert_eq!(count(&mut r.server, "patina-towers:tower"), 0);
+
+    // The player uses the builder: `world.spawn(tower, at: …, owner: by)`.
+    support::use_entity(&mut r.server, r.body, builder);
+    r.server.step(4).unwrap();
+    r.no_problems();
+    assert_eq!(support::first_int(&mut r.server, builder, BUILT), 1);
+    let towers = all_carrying(&mut r.server, "patina-towers:tower");
+    assert_eq!(towers.len(), 1, "one tower was built");
+    assert_eq!(
+        owner_of(&mut r.server, towers[0]),
+        Some(Owner::Player(player)),
+        "and it is the player's own"
+    );
+    // The builder itself, put there by the test, is the world's.
+    assert_eq!(owner_of(&mut r.server, builder), Some(Owner::World));
+    r.server.shutdown().unwrap();
+
+    // The same mod without `entity.others` in its `mod.toml`: it may not spawn for
+    // someone else. The run fails at the spawn, is undone, and says why.
+    let mut r = rig_as(&[], &[], &|manifest| {
+        let without = manifest.replace("\"entity.others\", ", "");
+        assert_ne!(without, manifest);
+        without
+    });
+    let builder = r.put("builder", 0.0, 3.0);
+    r.server.step(2).unwrap();
+    support::use_entity(&mut r.server, r.body, builder);
+    r.server.step(4).unwrap();
+    let notices = support::notices(&mut r.server);
+    eprintln!("a mod with no `entity.others` that spawns for a player is told: {notices:#?}");
+    assert_eq!(notices.len(), 1, "{notices:#?}");
+    assert!(
+        notices[0].contains("Builder") && notices[0].contains("scripts/builder.pta"),
+        "{notices:#?}"
+    );
+    assert_eq!(count(&mut r.server, "patina-towers:tower"), 0, "nothing was built");
+    assert_eq!(
+        support::first_int(&mut r.server, builder, BUILT),
+        0,
+        "the run was undone"
+    );
     r.server.shutdown().unwrap();
 }
