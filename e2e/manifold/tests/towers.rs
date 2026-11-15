@@ -38,6 +38,12 @@
 //! - `a_failed_shot_does_not_stop_a_tower`: a run that fails is undone and said,
 //!   and the tower fires at its next time.
 //! - `a_timer_with_no_interval_says_so_and_tries_again`: a rate of zero.
+//! - `a_live_edit_reaches_the_next_shot`: a tower's code edited while it runs. Its
+//!   timer runs the new code at its next time and keeps its time. A timer added by
+//!   an edit starts on things already in the world; one whose interval is
+//!   rewritten is a new timer, and starts.
+//! - `a_live_edit_reaches_the_next_wave`: the waves' code edited in the middle of
+//!   a wave. The paused wave goes on where it was, in the new code.
 //!
 //! (An enemy that arrives costs lives and is removed: `a_wave_runs` counts them.)
 
@@ -45,7 +51,7 @@ mod support;
 
 use manifold_ecs::Entity;
 use manifold_mod_test::{Client, ModTest, ServeOptions, Server};
-use support::{Session, copy_sources, player_pack, repo};
+use support::{Session, copy_sources, player_pack, reload, repo};
 
 const MOD: &str = "patina-towers";
 const PACK: &str = "patina-towers-pack";
@@ -1268,6 +1274,201 @@ fn a_timer_with_no_interval_says_so_and_tries_again() {
     assert!(
         stopped - again >= 10,
         "it shoots again: {stopped} then {again}"
+    );
+    r.server.shutdown().unwrap();
+}
+
+/// How many paused calls the engine holds for the mod, and how many it has lost
+/// (ones whose code is gone) and not yet handed back.
+fn task_stats(server: &mut Server) -> String {
+    server
+        .with_world(|world| format!("{:?}", manifold_server_state::guest_tasks::stats(world)))
+        .unwrap()
+}
+
+/// A watch on one enemy's health: each change, with the tick it was seen at and
+/// what it took.
+struct Watch {
+    target: u64,
+    tick: u32,
+    left: i64,
+    shots: Vec<(u32, i64)>,
+}
+
+impl Watch {
+    fn look(&mut self, r: &mut Rig) {
+        let now = r.health(self.target).expect("the target");
+        if now != self.left {
+            self.shots.push((self.tick, self.left - now));
+            self.left = now;
+        }
+    }
+
+    fn step(&mut self, r: &mut Rig, ticks: u32) {
+        for _ in 0..ticks {
+            r.server.step(1).unwrap();
+            self.tick += 1;
+            self.look(r);
+        }
+    }
+
+    /// The save just made reloads, in the one tick that takes.
+    fn reload(&mut self, r: &mut Rig) {
+        reload::reloaded(&mut r.server, MOD);
+        self.tick += 1;
+        self.look(r);
+    }
+}
+
+#[test]
+fn a_live_edit_reaches_the_next_shot() {
+    const KEEPER_HITS: &str = "patina-towers:keeper--public";
+    let mut r = rig(&[enemy_data("sturdy", Some(100_000))]);
+    let sturdy = r.put_own("sturdy", 2.0, 4.0);
+    let keeper = r.put("keeper", -4.0, 0.0);
+    r.server.step(2).unwrap();
+    let tower = r.put("tower", 0.0, 4.0);
+    let rate = support::tick_rate(&mut r.server);
+    let interval = rate / 2;
+    let mut w = Watch {
+        target: sturdy,
+        tick: 0,
+        left: 100_000,
+        shots: Vec::new(),
+    };
+    w.step(&mut r, interval * 3);
+    r.no_problems();
+    assert!(
+        w.shots.len() >= 2 && w.shots.iter().all(|s| s.1 == 5),
+        "{:?}",
+        w.shots
+    );
+
+    // The tower's code edited: twice the damage. Its paused timer is the same
+    // call, and runs the new code at its next time.
+    let before = w.shots.len();
+    let tower_text = r.towers.file("tower.pta");
+    let harder = tower_text.replace(
+        "foe.Health.hurt(damage, by: entity)",
+        "foe.Health.hurt(damage * 2, by: entity)",
+    );
+    assert_ne!(harder, tower_text);
+    r.towers.save("tower.pta", &harder).expect("it compiles");
+    w.reload(&mut r);
+    w.step(&mut r, interval * 3);
+    r.no_problems();
+    assert_eq!(paused_calls(&mut r.server, tower), 1, "the same timer");
+    let after = &w.shots[before..];
+    assert!(
+        after.len() >= 2 && after.iter().all(|s| s.1 == 10),
+        "{:?}",
+        w.shots
+    );
+    assert_eq!(
+        after[0].0 - w.shots[before - 1].0,
+        interval,
+        "it kept its time across the edit: {:?}",
+        w.shots
+    );
+
+    // A timer added by an edit, to a component that is already on something in
+    // the world: it starts.
+    let keeper_text = r.towers.file("keeper.pta");
+    let ticking = keeper_text.replace(
+        "    on use(by: Entity) {
+        if let foe: Entity with Health = kept {",
+        "    on every 0.5s {
+        hits += 100
+    }
+
+    on use(by: Entity) {
+        if let foe: Entity with Health = kept {",
+    );
+    assert_ne!(ticking, keeper_text);
+    r.towers.save("keeper.pta", &ticking).expect("it compiles");
+    w.reload(&mut r);
+    w.step(&mut r, rate * 2);
+    r.no_problems();
+    let hits = support::first_int(&mut r.server, keeper, KEEPER_HITS);
+    assert!(
+        (300..=400).contains(&hits),
+        "the keeper's new timer ran three or four times in two seconds: {hits}"
+    );
+    assert_eq!(paused_calls(&mut r.server, keeper), 1);
+
+    // The tower's interval rewritten: a new timer, which starts; the old one's
+    // paused call is lost with its code.
+    let slower = harder.replace("on every 1 / fire_rate", "on every 2 / fire_rate");
+    assert_ne!(slower, harder);
+    r.towers.save("tower.pta", &slower).expect("it compiles");
+    w.reload(&mut r);
+    let before = w.shots.len();
+    w.step(&mut r, interval * 6);
+    r.no_problems();
+    let after: Vec<u32> = w.shots[before..].iter().map(|s| s.0).collect();
+    eprintln!(
+        "after the interval was rewritten the tower shot at ticks {after:?}; the engine holds {}",
+        task_stats(&mut r.server)
+    );
+    assert!(after.len() >= 2, "{:?}", w.shots);
+    for pair in after.windows(2) {
+        assert_eq!(pair[1] - pair[0], interval * 2, "{:?}", w.shots);
+    }
+    assert_eq!(paused_calls(&mut r.server, tower), 1, "one timer, the new one");
+    r.server.shutdown().unwrap();
+}
+
+/// What the player was told in the title style, in order.
+fn titles(c: &Client) -> Vec<String> {
+    c.messages()
+        .iter()
+        .filter(|m| m.style.as_deref() == Some("base:title"))
+        .map(|m| m.text.clone())
+        .collect()
+}
+
+#[test]
+fn a_live_edit_reaches_the_next_wave() {
+    let mut r = rig(&[]);
+    let (carrier, lever) = the_field(&mut r, 2);
+    support::use_entity(&mut r.server, r.body, lever);
+    let mut ticks = 0;
+    while count(&mut r.server, "patina-towers:enemy") < 2 {
+        r.server.step_with(&mut [&mut r.ada], 1).unwrap();
+        ticks += 1;
+        assert!(ticks < 200, "two goblins in 200 ticks");
+    }
+    assert_eq!(waves(&mut r.server, carrier), (true, 1, 20));
+
+    // The waves' words edited in the middle of wave 1. The wave is a paused call
+    // whose waits and what they keep are as they were, so it goes on where it
+    // was, in the new code.
+    let text = r.towers.file("waves.pta");
+    let edited = text.replace("\"Wave {number}\"", "\"Round {number}\"");
+    assert_ne!(edited, text);
+    r.towers.save("waves.pta", &edited).expect("it compiles");
+    reload::reloaded_with(&mut r.server, &mut [&mut r.ada], MOD);
+    assert_eq!(paused_calls(&mut r.server, carrier), 1, "the same wave");
+
+    let rate = support::tick_rate(&mut r.server);
+    let mut over = false;
+    for _ in 0..rate * 60 {
+        r.server.step_with(&mut [&mut r.ada], 1).unwrap();
+        if !waves(&mut r.server, carrier).0 {
+            over = true;
+            break;
+        }
+    }
+    r.server.step_with(&mut [&mut r.ada], 4).unwrap();
+    r.no_problems();
+    assert!(over, "the waves end");
+    // Seven goblins in wave 1 and nine in wave 2, each a life: none came twice,
+    // none was lost to the edit.
+    assert_eq!(waves(&mut r.server, carrier), (false, 2, 20 - 7 - 9));
+    assert_eq!(
+        titles(&r.ada),
+        ["Wave 1", "Round 2", "You held the castle!"],
+        "wave 1 was named by the code it began in; wave 2 by the new"
     );
     r.server.shutdown().unwrap();
 }
