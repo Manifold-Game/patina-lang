@@ -1,0 +1,189 @@
+//! Rung 10's bytes: what the first and a further use of each new thing adds to a
+//! shipped mod (a component without its names), and what the example's mod is, as
+//! the ladder builds it. Printed as a table for the report
+//! (`docs/slice-10-report.md`); the budgets are the orchestrator's to set from it
+//! (Q15). "Nothing unused costs a byte" is asserted in `rung10_bytes.rs`,
+//! `freeze_backend.rs` and `grapple.rs`.
+
+mod review_sema_support;
+
+use review_sema_support::*;
+
+const TYPES: &str = "pub amount Coins
+
+struct Row {
+    who: Player
+    n: int
+}
+
+struct Other {
+    a: int
+    b: bool
+}
+
+enum Plain { a, b }
+enum Carried { a(x: int), b }
+";
+
+/// A component with `members` of its own, whose `use` runs `body`.
+fn probe(members: &str, body: &str) -> String {
+    format!(
+        "{TYPES}component Probe {{\n    var n = 0\n{members}    on use(by: Player) {{\n        n += 1\n{body}    }}\n}}\n"
+    )
+}
+
+/// A built mod's bytes: shipped (without the two names sections), and in all.
+fn bytes(files: &[(&str, &str)]) -> Option<(i64, i64)> {
+    use wasmparser::{Parser, Payload};
+    let o = build(files)?;
+    o.clean();
+    let linked = o.build.linked.as_ref().expect("it links");
+    let mut names = 0;
+    for p in Parser::new(0).parse_all(&linked.core) {
+        if let Payload::CustomSection(c) = p.unwrap()
+            && c.name() == "name"
+        {
+            names += c.range().len();
+        }
+    }
+    let mut depth = 0u32;
+    for p in Parser::new(0).parse_all(&linked.component) {
+        match p.unwrap() {
+            Payload::Version { .. } => depth += 1,
+            Payload::End(_) => depth -= 1,
+            Payload::CustomSection(c) if depth == 1 && c.name() == "component-name" => {
+                names += c.range().len()
+            }
+            _ => {}
+        }
+    }
+    let all = linked.component.len();
+    Some(((all - names) as i64, all as i64))
+}
+
+fn shipped(members: &str, body: &str) -> i64 {
+    bytes(&[("scripts/p.pta", &probe(members, body))])
+        .expect("an engine")
+        .0
+}
+
+const ROWS: &str = "    var rows: [int: Row] = [:]\n";
+const ROW_OPS: &str = "        rows[n] = Row(who: by, n: n)
+        if let r = rows[1] { n += r.n }
+        if let r = rows.remove(2) { n += r.n }
+        for k, r in rows { n += k }
+        for r in rows.values { n += r.n }
+";
+const OTHERS: &str = "    var others: [int: Other] = [:]\n";
+const OTHER_OPS: &str = "        others[n] = Other(a: n, b: true)
+        if let o = others[1] { n += o.a }
+        if let o = others.remove(2) { n += o.a }
+        for k, o in others { n += k }
+        for o in others.values { n += o.a }
+";
+const FAILS: &str = "    pub fn plain(k: int) -> int fails Plain {
+        if k < 0 { fail .a }
+        return k
+    }
+";
+const CARRIES: &str = "    pub fn carried(k: int) -> int fails Carried {
+        if k < 0 { fail .a(k) }
+        return k
+    }
+";
+const CARRIES_TWO: &str = "    pub fn carried(k: int) -> int fails Carried {
+        if k < 0 { fail .a(k) }
+        if k > 100 { fail .b }
+        return k
+    }
+";
+
+#[test]
+fn what_each_new_thing_costs_in_bytes() {
+    if build(&[("scripts/p.pta", &probe("", ""))]).is_none() {
+        return;
+    }
+    let bare = shipped("", "");
+    let mut rows: Vec<(&str, i64, i64)> = Vec::new();
+
+    // A map of struct rows, every operation once; a second map of another row
+    // type; a further `m[k] = v`.
+    let one = shipped(ROWS, ROW_OPS);
+    let two = shipped(&format!("{ROWS}{OTHERS}"), &format!("{ROW_OPS}{OTHER_OPS}"));
+    rows.push(("a map of struct rows (set, get, remove, loop, values)", one - bare, two - one));
+    let again = shipped(ROWS, &format!("{ROW_OPS}        rows[n + 1] = Row(who: by, n: 2)\n"));
+    rows.push(("a further `m[k] = v`", again - one, 0));
+
+    // `count(test)`, over the map's values the probe reads already.
+    let counted = shipped(
+        ROWS,
+        &format!("{ROW_OPS}        n += rows.values.count(r => r.n > 0)\n"),
+    );
+    rows.push(("`count(test)`", counted - one, 0));
+
+    // Player equality, on a player kept in the map.
+    let compared = shipped(
+        ROWS,
+        &format!("{ROW_OPS}        if let r = rows[3] {{ if r.who == by {{ n += 5 }} }}\n"),
+    );
+    let looked = shipped(
+        ROWS,
+        &format!("{ROW_OPS}        if let r = rows[3] {{ if r.n == 7 {{ n += 5 }} }}\n"),
+    );
+    rows.push(("player equality (against an int compare)", compared - looked, 0));
+
+    // Requests: a first, then a second.
+    let req = "    on request add(player: Player, k: int, s: string) {\n        n += k\n    }\n";
+    let req2 = "    on request take(player: Player, k: int, firm: bool) {\n        if firm { n -= k }\n    }\n";
+    let first = shipped(req, "");
+    let second = shipped(&format!("{req}{req2}"), "");
+    rows.push(("a request handler", first - bare, second - first));
+
+    // `now()` and moments.
+    let timed = shipped(
+        "    var at: Moment\n",
+        "        at = now() + 1s\n        if now() > at { n += 1 }\n",
+    );
+    rows.push(("`now()` and moment arithmetic", timed - bare, 0));
+
+    // A function that fails with values, against one that fails with a plain enum;
+    // and a second `fail`.
+    let plain = shipped(FAILS, "        n += plain(n) ?? 0\n");
+    let carried = shipped(CARRIES, "        n += carried(n) ?? 0\n");
+    let carried_two = shipped(CARRIES_TWO, "        n += carried(n) ?? 0\n");
+    rows.push(("a function that fails with values (against a plain enum)", carried - plain, carried_two - carried));
+
+    eprintln!("== rung 10: what each new thing adds to a shipped mod, in bytes ==");
+    eprintln!("| What | First use | A further one |");
+    eprintln!("|---|---|---|");
+    for (what, first, further) in &rows {
+        eprintln!("| {what} | {first} | {further} |");
+    }
+}
+
+/// The example with the stand-ins the ladder builds it with: the coin purse and
+/// the mail.
+#[test]
+fn what_the_examples_mod_is() {
+    let house = read("examples/scripts/05-auction-house/auction_house.pta");
+    let purse = read("tests/mods/patina-coin/scripts/coin_purse.pta");
+    let mail = read("tests/mods/patina-auction/scripts/mail.pta");
+    let all = [
+        ("scripts/auction_house.pta", house.as_str()),
+        ("scripts/base__purse.pta", purse.as_str()),
+        ("scripts/base__mail.pta", mail.as_str()),
+    ];
+    let Some((shipped, with_names)) = bytes(&all) else {
+        return;
+    };
+    let (alone, _) = bytes(&all[1..]).expect("an engine");
+    let (purse_alone, _) = bytes(&all[1..2]).expect("an engine");
+    eprintln!(
+        "== rung 10: the auction house with its stand-ins: {with_names} B, shipped {shipped} B =="
+    );
+    eprintln!(
+        "the purse alone {purse_alone} B shipped; the mail adds {} B; the house adds {} B",
+        alone - purse_alone,
+        shipped - alone
+    );
+}
