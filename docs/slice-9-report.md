@@ -811,3 +811,45 @@ numbers). Before it, two things from this rung are worth an owner's look, becaus
 change what the next rung builds on: whether timers become the engine's own (every
 number in section 6 that is over is the price of a timer being a paused call), and
 whether a find may ask for the nearest or the best by a key (section 7).
+
+## 15. After the rung
+
+Follow-ups from the owner's decisions of 2026-11-15, on `follow/owners` from `main` at
+`e3aaaaf`, against engine `2d014265b`.
+
+### `owner:` on `world.spawn`
+
+The owner decided that `entity.owner` is the engine's own owner of an entity. Every
+entity has one (the world, a player, or a mod), set at its spawn and saved. This first
+step needs no new engine: a script can now set it.
+
+`world.spawn(kind, at: place, owner: player)` spawns the entity as that player's own.
+Without `owner:` (or with `owner: none`) it is the mod's, as before.
+
+- **The right.** A mod that spawns for anyone but itself needs `entity.others`. A mod
+  comes by it as by any permission: it lists it under `[permissions] uses` in its
+  `mod.toml`, and whoever installs the mod sees it and approves it (a development
+  session approves what the mod lists). The compiler does not read `mod.toml` for this;
+  the engine refuses at the call, and the run fails there and is undone with: "op 0:
+  the mod lacks the permission `entity.others` (list it in mod.toml's `[permissions]
+  uses`)". That is the engine's own sentence and it says what to do.
+- **How it is built.** The prelude's `World.spawn` has a third value, `owner: Player? =
+  none` (a default of `none` for a value that may be missing is new in the prelude). A
+  spawn that names an owner calls a second function, `patina.host.spawn.owned`, whose
+  op carries `Some(Owner::Player(id))`; a spawn that names none calls the function it
+  always did. So a mod that never writes `owner:` is byte for byte what it was: a first
+  spawn is still 2,046 bytes and a second 42, and the nova, the belt and the grapple
+  are unchanged.
+- **Tested.** `tower_backend.rs::a_spawn_names_its_owner`: which function each form
+  calls, and that `owner: none` is no owner written. In the engine,
+  `towers.rs::a_tower_built_by_a_player_is_theirs` (a test-only `Builder` in the towers'
+  mod): a player uses it, the tower it spawns has that player as its `EntityOwner`; and
+  the same mod with `entity.others` taken out of its `mod.toml` builds nothing and is
+  told the sentence above. The compiler's tests: 576 passed, none failed.
+
+### Still to come
+
+`entity.owner` itself (the player who owns an entity, or `none` when the world or a
+mod does) waits for the engine head that writes owners into rows. With it
+`an_enemy_dies_and_pays` flips to 5 coins in the purse, and the first screen's "the
+bounty does not pay" and section 11's line go.

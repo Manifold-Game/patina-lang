@@ -68,7 +68,10 @@ Limits are for each mod, each tick:
   run fails: "`foe` was spawned in this run and exists from the next tick."
 - A mod may have 512 things of its own making alive, and make 64 in a tick, unless its
   `mod.toml` asks for more (`entity.live.max`, `entity.spawns-per-tick.max`).
-- `owner:` on a spawn is not built.
+- `world.spawn(kind, at: place, owner: player)` makes the new entity that player's
+  own; without `owner:` it is the mod's. Spawning for a player needs `entity.others`
+  under `[permissions] uses` in the mod's `mod.toml`; without it the run fails at the
+  spawn and says so.
 
 ## What is kept
 
