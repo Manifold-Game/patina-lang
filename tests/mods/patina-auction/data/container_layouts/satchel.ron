@@ -1,0 +1,19 @@
+// A test body's bag that a mod acting for the auction house may reach: the owner
+// holds every right, and a holder of `container.access` (this mod, through its
+// `uses`) may look, put in and take out. A bag whose layout lets no mod in is one
+// the auction house can't sell from or deliver to (docs/limits.md).
+[
+    ContainerLayout(
+        id: "patina-auction:satchel",
+        hosts: [Entity],
+        audience: Owner,
+        acl: Entries([
+            (principal: Owner, allow: [View, Deposit, Withdraw, Manage]),
+            (principal: Node("container.access"), allow: [View, Deposit, Withdraw]),
+        ]),
+        sections: [
+            Section(name: "satchel", topology: List(6)),
+        ],
+        aliases: {},
+    ),
+]

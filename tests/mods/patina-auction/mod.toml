@@ -17,6 +17,11 @@ data_format = 1
 [deps]
 test-patina = "^0.1"
 
+# Taking a stack out of a player's bag (`lift`) needs `item.edit`; reaching a bag
+# whose layout lets mods in needs `container.access`; the mail tells players.
+[permissions]
+uses = ["container.access", "item.edit", "message.send"]
+
 # Patina modules keep nothing in their own memory between calls.
 [runtime]
 memory = "scratch"

@@ -139,12 +139,17 @@ fn what_each_new_thing_costs_in_bytes() {
     let second = shipped(&format!("{req}{req2}"), "");
     rows.push(("a request handler", first - bare, second - first));
 
-    // `now()` and moments.
+    // `now()` and moments, against an int var doing the same (the var's own
+    // field in the part's codec is not the moment's).
     let timed = shipped(
         "    var at: Moment\n",
         "        at = now() + 1s\n        if now() > at { n += 1 }\n",
     );
-    rows.push(("`now()` and moment arithmetic", timed - bare, 0));
+    let counted_int = shipped(
+        "    var at = 0\n",
+        "        at = n + 1000\n        if n > at { n += 1 }\n",
+    );
+    rows.push(("`now()` and moment arithmetic (against an int)", timed - counted_int, 0));
 
     // A function that fails with values, against one that fails with a plain enum;
     // and a second `fail`.

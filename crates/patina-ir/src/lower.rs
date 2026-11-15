@@ -3755,7 +3755,7 @@ impl Lw<'_> {
         };
         // A moment and a time, or two moments [A8].
         if (aty == Ty::Moment || bty == Ty::Moment) && cmp.is_none() {
-            return self.binary_moment(op, (aty, bty), av, bv, at);
+            return self.binary_moment(op, (aty, bty), av, bv);
         }
         // Two players: one player when their lasting ids are the same.
         if aty == Ty::Player && bty == Ty::Player {
@@ -3840,7 +3840,6 @@ impl Lw<'_> {
         (aty, bty): (Ty, Ty),
         av: Vec<Operand>,
         bv: Vec<Operand>,
-        at: TextRange,
     ) -> Vec<Operand> {
         let ms = |me: &mut Self, secs: Operand| -> Operand {
             let scaled = me.set(
@@ -3857,7 +3856,7 @@ impl Lw<'_> {
         match (aty, op) {
             // Moment minus moment: the time between, in seconds.
             (Ty::Moment, TB::Sub) if bty == Ty::Moment => {
-                let d = self.int_op(TB::Sub, av[0].clone(), bv[0].clone(), at);
+                let d = self.saturating(TB::Sub, av[0].clone(), bv[0].clone());
                 let f = self.set(ValTy::F64, Expr::Un(UnOp::I64ToF64, ValTy::I64, d));
                 vec![self.set(
                     ValTy::F64,
@@ -3867,14 +3866,57 @@ impl Lw<'_> {
             // Moment plus or minus a time.
             (Ty::Moment, _) => {
                 let d = ms(self, bv[0].clone());
-                vec![self.int_op(op, av[0].clone(), d, at)]
+                vec![self.saturating(op, av[0].clone(), d)]
             }
             // A time plus a moment.
             _ => {
                 let d = ms(self, av[0].clone());
-                vec![self.int_op(op, d, bv[0].clone(), at)]
+                vec![self.saturating(op, d, bv[0].clone())]
             }
         }
+    }
+
+    /// `a + b` or `a - b` on `i64`s, held at the largest or the smallest value
+    /// where it would pass them: a moment saturates, it does not fail [A8].
+    fn saturating(&mut self, op: TB, a: Operand, b: Operand) -> Operand {
+        let (bop, sub) = match op {
+            TB::Sub => (BinOp::Sub, true),
+            _ => (BinOp::Add, false),
+        };
+        let r = self.temp(ValTy::I64);
+        self.emit(Inst::Set(r, Expr::Bin(bop, ValTy::I64, a.clone(), b.clone())));
+        // It passed them when the result's sign is not what the operands say:
+        // for a sum, both differ from it; for a difference, `a` differs from `b`
+        // and from the result.
+        let ar = self.set(ValTy::I64, Expr::Bin(BinOp::Xor, ValTy::I64, a.clone(), Operand::Local(r)));
+        let other = if sub {
+            self.set(ValTy::I64, Expr::Bin(BinOp::Xor, ValTy::I64, a, b.clone()))
+        } else {
+            self.set(ValTy::I64, Expr::Bin(BinOp::Xor, ValTy::I64, b.clone(), Operand::Local(r)))
+        };
+        let both = self.set(ValTy::I64, Expr::Bin(BinOp::And, ValTy::I64, ar, other));
+        let passed = self.set(ValTy::I32, Expr::Bin(BinOp::LtS, ValTy::I64, both, Operand::I64(0)));
+        // Upwards when `b` pushed it up: a sum with `b` above 0, a difference with
+        // `b` below.
+        let up = self.set(
+            ValTy::I32,
+            Expr::Bin(
+                if sub { BinOp::LtS } else { BinOp::GtS },
+                ValTy::I64,
+                b,
+                Operand::I64(0),
+            ),
+        );
+        self.emit_if(
+            passed,
+            vec![Inst::If {
+                cond: up,
+                then: vec![Inst::Set(r, Expr::Op(Operand::I64(i64::MAX)))],
+                otherwise: vec![Inst::Set(r, Expr::Op(Operand::I64(i64::MIN)))],
+            }],
+            vec![],
+        );
+        Operand::Local(r)
     }
 }
 

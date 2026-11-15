@@ -45,6 +45,11 @@ component Shop {
         apart = later - seen
         if later > seen { got = 1 }
     }
+
+    pub fn far(at: Moment) {
+        later = at + 100000000000000000s
+        seen = at - 100000000000000000s
+    }
 }
 ";
 
@@ -88,4 +93,17 @@ fn a_moment_goes_on_by_a_time() {
     assert_eq!(w.int("Shop", "later"), 1_700_000_001_500);
     assert_eq!(w.var("Shop", "apart")[0].f64(), 1.5);
     assert_eq!(w.int("Shop", "got"), 1);
+}
+
+#[test]
+fn a_moment_saturates_and_does_not_fail() {
+    let c = compile(SRC);
+    let mut w = World::new(&c);
+    // The time is past the largest moment: so is the sum, held there.
+    call(&mut w, "far", &[5]);
+    assert_eq!(w.int("Shop", "later"), i64::MAX);
+    assert_eq!(w.int("Shop", "seen"), 5 - i64::MAX, "within: exact");
+    call(&mut w, "far", &[-5]);
+    assert_eq!(w.int("Shop", "seen"), i64::MIN);
+    assert_eq!(w.int("Shop", "later"), i64::MAX - 5, "within: exact");
 }

@@ -1,0 +1,7 @@
+// The experience's world components: the mail, one per world
+// (Studio › Experience › World components) [M1].
+ScopeComponents(
+    id: "patina-auction:world",
+    scope: World,
+    components: ["patina-auction:mail"],
+)
