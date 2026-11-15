@@ -178,7 +178,11 @@ pub fn check_body(cx: CheckCx<'_>, component: usize, body: BodySyntax<'_>) -> Ch
                 h.keyword().map(|k| k.range.start),
                 h.range(),
                 sig.qualified.clone(),
-                String::new(),
+                if timer.is_some() {
+                    crate::items::TIMER_EVENT.to_string()
+                } else {
+                    String::new()
+                },
             )
         }
         BodySyntax::Upgrade(u) => {
@@ -207,6 +211,29 @@ pub fn check_body(cx: CheckCx<'_>, component: usize, body: BodySyntax<'_>) -> Ch
     };
     let stmts = match (timer, params.first()) {
         (Some((h, func, var)), Some(after)) => {
+            // How the next call starts: a whole interval on, or, when this call
+            // was cancelled before its first lines ran (they failed, and nothing
+            // of it was read: `after` is zero then), a second on.
+            let time = |kind: ExprKind| Expr {
+                kind,
+                ty: Ty::Time,
+                range: h.event_range(),
+            };
+            let how = time(ExprKind::If {
+                cond: Box::new(Expr {
+                    kind: ExprKind::Binary(
+                        BinOp::Eq,
+                        Box::new(time(ExprKind::Local(*after))),
+                        Box::new(time(ExprKind::Float(0f64.to_bits()))),
+                    ),
+                    ty: Ty::Bool,
+                    range: h.event_range(),
+                }),
+                then: Vec::new(),
+                then_value: Box::new(time(ExprKind::Float(crate::items::TIMER_RETRY.to_bits()))),
+                otherwise: Vec::new(),
+                else_value: Box::new(time(ExprKind::Float(crate::items::TIMER_AGAIN.to_bits()))),
+            });
             let again = Stmt::Defer {
                 body: vec![Stmt::Assign {
                     place: Place::Var(var),
@@ -216,11 +243,7 @@ pub fn check_body(cx: CheckCx<'_>, component: usize, body: BodySyntax<'_>) -> Ch
                             component: component as u16,
                             func,
                             qualified: qualified.clone(),
-                            args: vec![Expr {
-                                kind: ExprKind::Float(crate::items::TIMER_AGAIN.to_bits()),
-                                ty: Ty::Time,
-                                range: h.event_range(),
-                            }],
+                            args: vec![how],
                             params: vec![Ty::Time],
                         },
                         ty: Ty::Task,
@@ -599,6 +622,10 @@ fn error_expr(range: TextRange) -> Expr {
         range,
     }
 }
+
+/// What a timer says when its interval is not a time above zero: said at the
+/// interval, once for each run that meets it.
+const TIMER_NO_INTERVAL: &str = "`every` needs a time above zero between runs, and this is not one now (is a rate zero?). The timer tries again in a second.";
 
 impl Cx<'_> {
     /// Report `d` (see [`diag`]).
@@ -6742,12 +6769,20 @@ impl Cx<'_> {
     /// first time ([`crate::items::TIMER_FRESH`]: the first run lands at a seeded
     /// point in the interval), again after a run that failed
     /// ([`crate::items::TIMER_AGAIN`]: a whole interval, read now), or after a time
-    /// the caller gives.
+    /// the caller gives ([`crate::items::TIMER_RETRY`]: the call waits that long,
+    /// reads nothing, and ends, which starts the next as after a failed run).
     ///
     /// Before the loop stands a clean-up (above, where this is called): a run that
     /// fails is undone and its paused call cancelled, and a cancelled call's
     /// clean-up is all of it that still runs, so that is where the timer's next
     /// call is started, a whole interval on. One failed run costs one run.
+    ///
+    /// The interval is held to a time above zero each time it is read: a rate of
+    /// zero makes it endless, and the run fails with words at the interval instead
+    /// of waiting for ever. When that is in a call's first lines, the call has
+    /// reached no clean-up; the lowering runs a timer's all the same
+    /// (`patina_ir`, where a resumed call starts), and the next call waits a
+    /// second before it reads the interval again.
     fn timer_loop(
         &mut self,
         h: ast::Handler<'_>,
@@ -6809,6 +6844,10 @@ impl Cx<'_> {
             }));
             error_expr(range)
         };
+        // The interval as it was last read: before the first wait, and after each
+        // run.
+        let read_first = self.declare("every#first", Ty::Time, false, range, None);
+        let read_next = self.declare("every#next", Ty::Time, false, range, None);
         let time = |kind: ExprKind| Expr {
             kind,
             ty: Ty::Time,
@@ -6835,7 +6874,7 @@ impl Cx<'_> {
                     range,
                 }),
                 args: vec![
-                    interval.clone(),
+                    time(ExprKind::Local(read_first)),
                     Expr {
                         kind: ExprKind::Int(name_number(qualified)),
                         ty: Ty::Int,
@@ -6848,23 +6887,69 @@ impl Cx<'_> {
                     .then(|| "this host has no timers".to_string()),
             }),
             // A host with no such binding: every timer starts a whole interval in.
-            None => interval.clone(),
+            None => time(ExprKind::Local(read_first)),
         };
         let first = time(ExprKind::If {
-            cond: Box::new(at_least(0.0)),
+            cond: Box::new(at_least(
+                (crate::items::TIMER_FRESH + crate::items::TIMER_AGAIN) / 2.0,
+            )),
             then: Vec::new(),
-            then_value: Box::new(time(ExprKind::Local(after))),
+            then_value: Box::new(seeded),
             otherwise: Vec::new(),
-            else_value: Box::new(time(ExprKind::If {
-                cond: Box::new(at_least(
-                    (crate::items::TIMER_FRESH + crate::items::TIMER_AGAIN) / 2.0,
-                )),
-                then: Vec::new(),
-                then_value: Box::new(seeded),
-                otherwise: Vec::new(),
-                else_value: Box::new(interval.clone()),
-            })),
+            else_value: Box::new(time(ExprKind::Local(read_first))),
         });
+        // The interval read into `local` and held to a time above zero.
+        let fault = self
+            .cx
+            .prelude
+            .member(Ty::Entity, "first_run")
+            .map(|m| m.id);
+        let held = |local: LocalId| {
+            let is = |op: BinOp, limit: f64| Expr {
+                kind: ExprKind::Binary(
+                    op,
+                    Box::new(time(ExprKind::Local(local))),
+                    Box::new(seconds_of(limit)),
+                ),
+                ty: Ty::Bool,
+                range,
+            };
+            let mut out = vec![Stmt::Let {
+                local,
+                init: interval.clone(),
+                range,
+            }];
+            if let Some(binding) = fault {
+                out.push(Stmt::If {
+                    cond: Expr {
+                        kind: ExprKind::Binary(
+                            BinOp::And,
+                            Box::new(is(BinOp::Gt, 0.0)),
+                            Box::new(is(BinOp::Lt, crate::items::TIMER_LONGEST)),
+                        ),
+                        ty: Ty::Bool,
+                        range,
+                    },
+                    then: Vec::new(),
+                    otherwise: vec![Stmt::Expr(Expr {
+                        kind: ExprKind::HostCall {
+                            binding,
+                            receiver: Box::new(Expr {
+                                kind: ExprKind::SelfEntity,
+                                ty: Ty::Entity,
+                                range,
+                            }),
+                            args: Vec::new(),
+                            missing: Some(TIMER_NO_INTERVAL.to_string()),
+                        },
+                        ty: Ty::Unit,
+                        range,
+                    })],
+                    range,
+                });
+            }
+            out
+        };
         // Where each wait stands, for what is said of it: the first at the word
         // `every`, the one after each run at how often (waits are numbered in the
         // order they stand in, and the code between the two holds none).
@@ -6878,8 +6963,33 @@ impl Cx<'_> {
                 range: at,
             })
         };
-        body.push(wait(interval, format!("every {text}"), range));
-        vec![
+        body.extend(held(read_next));
+        body.push(wait(
+            time(ExprKind::Local(read_next)),
+            format!("every {text}"),
+            range,
+        ));
+        // (Waits are told apart by where they stand, in order: this one at the
+        // handler's first word, before `every`.)
+        let on = h.keyword().map_or(h.event_range(), |k| k.range);
+        let mut all = vec![Stmt::If {
+            cond: at_least(0.0),
+            then: vec![
+                wait(
+                    time(ExprKind::Local(after)),
+                    format!("every {text} retry"),
+                    on,
+                ),
+                Stmt::Return {
+                    value: None,
+                    range: on,
+                },
+            ],
+            otherwise: Vec::new(),
+            range: on,
+        }];
+        all.extend(held(read_first));
+        all.extend([
             wait(first, format!("every {text} first"), h.event_range()),
             Stmt::While {
                 cond: Expr {
@@ -6890,7 +7000,8 @@ impl Cx<'_> {
                 body,
                 range: h.range(),
             },
-        ]
+        ]);
+        all
     }
 
     /// A wait site's source text, spaces collapsed and comments left out: what

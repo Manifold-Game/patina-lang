@@ -406,6 +406,16 @@ pub const TIMER_FRESH: f64 = -1.0;
 /// A timer's parameter when it starts again after a run that failed: it waits its
 /// interval, read now.
 pub const TIMER_AGAIN: f64 = -2.0;
+/// A timer's parameter when its call failed in its first lines (its interval could
+/// not be read, or the tick's fuel ran out there): the seconds it waits before it
+/// starts again. Any time of zero or more is that wait.
+pub const TIMER_RETRY: f64 = 1.0;
+/// The longest a timer's interval may be, in seconds: past it (a rate of zero
+/// makes it endless) the run fails with words instead of waiting for ever.
+pub const TIMER_LONGEST: f64 = 1.0e9;
+/// The event of a timer's body ([`crate::thir::TypedBody::event`]): a timer is
+/// lowered as the function it is, and this is how the lowering knows one.
+pub const TIMER_EVENT: &str = "every";
 
 /// Where a default's code is: the file that declares its trait (a dependency's
 /// surface, for a dependency's trait) and the trait's name.

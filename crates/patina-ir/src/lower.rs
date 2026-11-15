@@ -3395,6 +3395,31 @@ impl Lw<'_> {
                 results: vec![c],
             });
             self.out.push(Vec::new());
+            // But for a timer [T5]. Its first lines failed (its interval could not
+            // be read, or the tick's fuel ran out there), and a timer that ended
+            // here would never run again with nothing said after the one failure.
+            // The clean-up that stands first in it starts its next call, and runs
+            // here with nothing read: its parameter zero, which that clean-up
+            // takes to mean this.
+            if self.body.event == patina_sema::TIMER_EVENT
+                && let Some(Stmt::Defer { range, .. }) = self.body.stmts.first()
+            {
+                let d = range.start;
+                for id in &self.body.params {
+                    for l in self.slots[id.0 as usize].clone() {
+                        let zero = match self.f.ty_of(l) {
+                            ValTy::I32 => Operand::I32(0),
+                            ValTy::I64 => Operand::I64(0),
+                            ValTy::F64 => Operand::F64(0),
+                            ValTy::F32 => Operand::F32(0),
+                        };
+                        self.emit(Inst::Set(l, Expr::Op(zero)));
+                    }
+                }
+                let flag = self.defer_flags[&d];
+                self.emit(Inst::Set(flag, Expr::Op(Operand::I32(1))));
+                self.run_defer(d);
+            }
             self.leave(2);
             let then = self.out.pop().expect("the cancel");
             self.emit_if(Operand::Local(c), then, vec![]);
