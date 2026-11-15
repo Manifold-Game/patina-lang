@@ -20,10 +20,15 @@
 //! Run it one test at a time (`--test-threads 1`): each times its own ticks.
 //!
 //! - `a_hundred_towers_on_one_tick`: a hundred towers made to fire on the same tick,
-//!   against the engine's 64 region queries and 16,384 rows a mod a tick. What a
-//!   creator sees, which towers fire, and that no tower's timer is lost. It pins
-//!   one thing the engine does today: past the row limit a list is cut short with
-//!   no error.
+//!   against the engine's 64 region queries and 16,384 rows a mod a tick. The
+//!   timers stop at the limit and the rest fire on the next tick: nothing fails
+//!   and no creator is told anything. It pins one thing the engine does today:
+//!   past the row limit a list is cut short with no error.
+//!
+//! A timer is the engine's own entity timer (from engine `be7276d08`): the mod's
+//! timer system (`patina_timers`) runs the due ones, and each timer has a row in
+//! the engine's cost ledger (`timer <name> (line <n>)`). Before that a timer was a
+//! paused call the task system resumed, and these tests read that system's row.
 
 mod support;
 
@@ -366,13 +371,13 @@ fn ledger(server: &mut Server, labels: bool) -> Vec<Row> {
         .unwrap()
 }
 
-/// The mod's task system's row: every timer's run is in it.
-fn tasks_row(server: &mut Server) -> Row {
+/// The mod's timer system's row: every timer's run is in it.
+fn timers_row(server: &mut Server) -> Row {
     ledger(server, false)
         .into_iter()
-        .find(|r| r.name.contains("patina_tasks"))
+        .find(|r| r.name.contains("patina_timers"))
         .unwrap_or(Row {
-            name: "patina_tasks".into(),
+            name: "patina_timers".into(),
             calls: 0,
             fuel: 0,
             wall_us: 0,
@@ -401,20 +406,25 @@ fn worst(of: &[f64]) -> f64 {
 
 /// What one firing of `kind` costs with `near` things in reach: ten towers that
 /// fire every tick, measured over `ticks` ticks. The fuel and the engine's own time
-/// are the task system's, in all, for each run; the tick's time is what a tick with
+/// are the timer system's, in all, for each run; the tick's time is what a tick with
 /// the towers takes over the same world without them, for each tower.
 struct Firing {
     fuel: f64,
-    /// Of the fuel, what the timer's own function used (the ledger's row for it):
-    /// the rest is the task system around it, which reads what is due, loads the
-    /// component's parts, and writes them and the pause back.
+    /// Of the fuel, what the engine's ledger charges the timer itself (its row):
+    /// the rest is the timer system around its timers, which asks what is due
+    /// once a run.
     own_fuel: f64,
     engine_us: f64,
     tick_us: f64,
 }
 
 fn firing(kind: Kind, near: usize, ticks: u32) -> Firing {
-    const TOWERS: usize = 10;
+    firing_of(kind, near, ticks, 10)
+}
+
+/// [`firing`], with `count` towers.
+fn firing_of(kind: Kind, near: usize, ticks: u32, count: usize) -> Firing {
+    let TOWERS: usize = count;
     let mut r = rig(40.0);
     if kind.name == ACROSS.name {
         r.block("crate", near, 32, 0.5, 4.0);
@@ -425,13 +435,13 @@ fn firing(kind: Kind, near: usize, ticks: u32) -> Firing {
     let without = mean(&timed(&mut r.server, ticks));
     let towers = r.towers(kind, TOWERS);
     r.server.step(20).unwrap();
-    let (runs, row) = (r.runs(kind, &towers), tasks_row(&mut r.server));
+    let (runs, row) = (r.runs(kind, &towers), timers_row(&mut r.server));
     let with = mean(&timed(&mut r.server, ticks));
-    let (runs, now) = (r.runs(kind, &towers) - runs, tasks_row(&mut r.server));
+    let (runs, now) = (r.runs(kind, &towers) - runs, timers_row(&mut r.server));
     r.no_problems();
     assert!(
         now.calls > row.calls,
-        "the task system has a row in the ledger: {:#?}",
+        "the timer system has a row in the ledger: {:#?}",
         ledger(&mut r.server, false)
     );
     assert_eq!(
@@ -446,7 +456,7 @@ fn firing(kind: Kind, near: usize, ticks: u32) -> Firing {
     {
         assert_eq!(seen, near as i64, "all {near} in reach were found");
     }
-    // The timer's function is the label `<Component>.every …#wait`.
+    // The timer's row in the ledger is `timer <Component>.every … (line n)`.
     let component: String = kind
         .component
         .split('_')
@@ -459,7 +469,7 @@ fn firing(kind: Kind, near: usize, ticks: u32) -> Firing {
         .collect();
     let own_fuel = ledger(&mut r.server, true)
         .into_iter()
-        .find(|l| l.name.starts_with(&format!("{component}.")) && l.name.ends_with("#wait"))
+        .find(|l| l.name.starts_with(&format!("timer {component}.every")))
         .map_or(0.0, |l| l.fuel as f64 / l.calls.max(1) as f64);
     r.server.shutdown().unwrap();
     Firing {
@@ -538,13 +548,19 @@ fn what_each_step_of_a_firing_costs() {
         for kind in [TIMER, FIND, FIRST, NEAREST, STRONGEST, SHOOT, SPLASH] {
             let f = firing(kind, near, ticks);
             eprintln!(
-                "[{p}] {near} in reach, {}: {:.0} fuel ({:.0} of it the timer's own function), {:.1} us by the engine's ledger, {:.1} us of the tick",
+                "[{p}] {near} in reach, {}: {:.0} fuel ({:.0} of it in the timer's own row), {:.1} us by the engine's ledger, {:.1} us of the tick",
                 kind.what, f.fuel, f.own_fuel, f.engine_us, f.tick_us
             );
             held_to_its_pin(kind, near, &f);
             table.push((kind, near, f));
         }
     }
+    // One tower alone: the timer system's run is all its own to pay for.
+    let alone = firing_of(TIMER, sizes[0], ticks, 1);
+    eprintln!(
+        "[{p}] one tower alone, {}: {:.0} fuel a firing ({:.0} of it in the timer's own row), {:.1} us by the engine's ledger",
+        TIMER.what, alone.fuel, alone.own_fuel, alone.engine_us
+    );
     // Across mods: one thing in reach is one call; N are N.
     for near in [1, 100].into_iter().chain(sizes.iter().copied().filter(|n| *n > 100)) {
         let f = firing(ACROSS, near, ticks);
@@ -561,7 +577,7 @@ fn what_each_step_of_a_firing_costs() {
     for (kind, ticks) in [(RANGE, ticks.min(40)), (SPAWN, 20)] {
         let f = firing(kind, 0, ticks);
         eprintln!(
-            "[{p}] {}: {:.0} fuel ({:.0} of it the timer's own function), {:.1} us by the engine's ledger",
+            "[{p}] {}: {:.0} fuel ({:.0} of it in the timer's own row), {:.1} us by the engine's ledger",
             kind.what, f.fuel, f.own_fuel, f.engine_us
         );
         held_to_its_pin(kind, 0, &f);
@@ -664,7 +680,7 @@ fn the_shipped_schedule() {
             let without = timed(&mut r.server, ticks);
             let placed = r.towers(kind, towers);
             r.server.step(40).unwrap();
-            let row = tasks_row(&mut r.server);
+            let row = timers_row(&mut r.server);
             // Each tick: its time, and how many towers ran on it (where they count).
             let mut us = Vec::new();
             let mut on_a_tick: Vec<i64> = Vec::new();
@@ -681,7 +697,7 @@ fn the_shipped_schedule() {
                     last = now;
                 }
             }
-            let now = tasks_row(&mut r.server);
+            let now = timers_row(&mut r.server);
             r.no_problems();
             let runs = (now.calls - row.calls) as f64;
             let fuel = (now.fuel - row.fuel) as f64;
@@ -698,7 +714,7 @@ fn the_shipped_schedule() {
                 );
             }
             eprintln!(
-                "[{p}] {towers} of {}, {near} in reach{}: a tick {:.0} us in the mean and {:.0} at its worst ({:.0} and {:.0} without the towers); the mod {:.0} fuel a tick in the mean, {} at its most ({:.3}% of a tick's fuel); the task system ran on {runs:.0} of {ticks} ticks{}",
+                "[{p}] {towers} of {}, {near} in reach{}: a tick {:.0} us in the mean and {:.0} at its worst ({:.0} and {:.0} without the towers); the mod {:.0} fuel a tick in the mean, {} at its most ({:.3}% of a tick's fuel); the timer system ran on {runs:.0} of {ticks} ticks{}",
                 kind.what,
                 if far > 0 {
                     format!(" and {far} out of it")
@@ -736,7 +752,7 @@ fn the_shipped_schedule() {
                     "{on_a_tick:?}"
                 );
             }
-            // The sweep that starts timers is a system of its own, run every tick.
+            // The mod's systems and its timers' rows.
             if kind.component != "tower" && towers == 10 && near == 100 {
                 for row in ledger(&mut r.server, false) {
                     eprintln!(
@@ -801,8 +817,8 @@ fn a_hundred_towers_on_one_tick() {
         r.no_problems();
         assert_eq!(
             support::tasks(&mut r.server, MOD).len(),
-            TOWERS,
-            "a timer each"
+            0,
+            "a timer is the engine's, and no paused call"
         );
         // Told, all at once, and slowed to 2 a second: they all find on the next
         // tick, and from there every 20 ticks.
@@ -850,25 +866,22 @@ fn a_hundred_towers_on_one_tick() {
         }
         eprintln!("[{p}]   what a creator is told, once, with a count: {notices:#?}");
 
-        // What the engine does today.
-        let (_, first, first_failed) = &by_tick[0];
-        assert!(
-            first.len() <= QUERIES_A_TICK,
-            "no more than {QUERIES_A_TICK} find on one tick: {}",
-            first.len()
-        );
-        assert!(*first_failed > 0, "the tower past the limit fails, and says so");
-        assert!(
-            notices.iter().all(|n| n.contains("BenchVolley")),
-            "{notices:#?}"
-        );
+        // At one of the tick's limits the timers stop, and the ones not run are
+        // due on the next tick: nothing fails, and nobody is told anything. (When a
+        // timer was a paused call, the tower past the limit failed with "too much
+        // asked this tick", once with a count, and fired an interval late; this
+        // test asserted that failure and its words.)
+        assert!(notices.is_empty(), "{notices:#?}");
+        assert!(by_tick.iter().all(|(_, _, failed)| *failed == 0));
+        let (at, first, _) = &by_tick[0];
         assert!(first.iter().sum::<i64>() <= ROWS_A_TICK);
         if near as i64 * QUERIES_A_TICK as i64 > ROWS_A_TICK {
-            // TODAY (engine `5936417bc`): the tower that meets the row limit is
-            // handed the rows that are left and no error: it was told there are
-            // fewer enemies than there are. (Each tower also reads where it stands,
-            // a row.) The towers after it fail, at that read. When the engine
-            // refuses a find it cannot answer in full, `short` is 0.
+            // TODAY (engine `5936417bc` and since): the tower that meets the row
+            // limit is handed the rows that are left and no error: it was told
+            // there are fewer enemies than there are. (Each tower also reads where
+            // it stands, a row.) The tower after it meets the limit at that read,
+            // and the timers stop there for the tick. When the engine refuses a
+            // find it cannot answer in full, `short` is 0.
             let whole = first.iter().filter(|n| **n == near as i64).count();
             let short: Vec<i64> = first
                 .iter()
@@ -882,33 +895,32 @@ fn a_hundred_towers_on_one_tick() {
                 "one tower was handed what was left"
             );
         } else {
+            // The 64 searches a mod may make in a tick, then the other 36 on the
+            // next tick; every find whole.
+            assert_eq!(first.len(), QUERIES_A_TICK, "{by_tick:?}");
+            let (next_at, next, _) = &by_tick[1];
+            assert_eq!(*next_at, at + 1, "{by_tick:?}");
+            assert_eq!(next.len(), TOWERS - QUERIES_A_TICK, "{by_tick:?}");
             assert!(
-                first.iter().all(|n| *n == near as i64),
-                "inside the row limit every find is whole: {first:?}"
+                by_tick
+                    .iter()
+                    .all(|(_, found, _)| found.iter().all(|n| *n == near as i64)),
+                "inside the row limit every find is whole: {by_tick:?}"
             );
         }
-        // No tower's timer is lost. A run that fails past a limit is undone, its
-        // paused call cleans up, and the clean-up starts the timer's next call an
-        // interval on. (Until engine `2d014265b` the engine dropped the third
-        // such call of a tick, and those after it, with no clean-up: 7 towers
-        // here never ran again with 100 in reach, and 24 with 1,000. This test
-        // pinned those counts.)
-        let lost = TOWERS - support::tasks(&mut r.server, MOD).len();
-        let never = state.iter().filter(|(runs, _)| *runs == 0).count();
+        // Every tower fires in every volley, the ones past the limit a tick or a
+        // few late.
         let fewest = state.iter().map(|(runs, _)| *runs).min().unwrap_or(0);
+        let most = state.iter().map(|(runs, _)| *runs).max().unwrap_or(0);
         eprintln!(
-            "[{p}]   three volleys on: {lost} towers' timers lost; {never} towers have never found; the fewest runs of any tower {fewest}"
+            "[{p}]   three volleys on: the fewest runs of any tower {fewest}, the most {most}"
         );
-        assert_eq!(lost, 0, "every tower has its timer");
         assert!(
-            notices.iter().any(|n| n.contains("too much asked this tick")),
-            "the words say what was refused: {notices:#?}"
+            fewest >= 3,
+            "{:?}",
+            state.iter().map(|s| s.0).collect::<Vec<_>>()
         );
-        if near as i64 * QUERIES_A_TICK as i64 <= ROWS_A_TICK {
-            // Inside the row limit every tower fires in every volley, the ones
-            // that failed a tick or an interval late.
-            assert!(fewest >= 2, "{:?}", state.iter().map(|s| s.0).collect::<Vec<_>>());
-        }
+        assert_eq!(support::tasks(&mut r.server, MOD).len(), 0);
         r.server.shutdown().unwrap();
     }
 }
@@ -939,6 +951,9 @@ fn where_the_shipped_schedule_meets_the_limits() {
             let (mut most, mut most_rows) = (0usize, 0i64);
             let mut short_on: Option<(u32, usize, i64)> = None;
             let mut failed_on: Option<(u32, usize)> = None;
+            // The first tick with as many searches as a mod may make in one: the
+            // timers stop there, and the rest fire on the next tick.
+            let mut full_on: Option<u32> = None;
             let mut said = 0;
             for tick in 1..=60u32 {
                 r.server.step(1).unwrap();
@@ -957,6 +972,9 @@ fn where_the_shipped_schedule_meets_the_limits() {
                 if fired > most {
                     (most, most_rows) = (fired, rows);
                 }
+                if fired >= QUERIES_A_TICK && full_on.is_none() {
+                    full_on = Some(tick);
+                }
                 if let Some(found) = short
                     && short_on.is_none()
                 {
@@ -970,8 +988,14 @@ fn where_the_shipped_schedule_meets_the_limits() {
             }
             let notices = support::notices(&mut r.server);
             eprintln!(
-                "[{p}] {towers} towers, {near} in reach: at most {most} fired on one tick ({} on an even spread), {most} region queries and {most_rows} rows{}{}",
+                "[{p}] {towers} towers, {near} in reach: at most {most} fired on one tick ({} on an even spread), {most} region queries and {most_rows} rows{}{}{}",
                 towers / 20,
+                match full_on {
+                    Some(tick) => format!(
+                        "; at tick {tick} the {QUERIES_A_TICK} searches of a tick were made, and the towers left fired on the next"
+                    ),
+                    None => String::new(),
+                },
                 match short_on {
                     Some((tick, fired, found)) => format!(
                         "; at tick {tick}, with {fired} firing, one was handed {found} of the {near} and no error"
@@ -986,7 +1010,9 @@ fn where_the_shipped_schedule_meets_the_limits() {
                 },
             );
             r.server.shutdown().unwrap();
-            if short_on.is_some() || failed_on.is_some() {
+            // A limit met stops the timers for the tick: no run fails.
+            assert!(failed_on.is_none(), "{notices:#?}");
+            if short_on.is_some() || full_on.is_some() {
                 met = Some(towers);
                 break;
             }

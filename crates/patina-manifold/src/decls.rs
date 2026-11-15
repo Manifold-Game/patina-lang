@@ -461,6 +461,25 @@ pub struct DeclInput<'a> {
     /// The mod's motion kinds (`ScriptDecls.motion_kinds`): each name and its
     /// step function's id [P4].
     pub motion_kinds: &'a [(String, u64)],
+    /// The mod's timers (`ScriptDecls.entity_timers`) [T5].
+    pub timers: &'a [TimerDecl],
+    /// The system that runs the due ones (`ScriptDecls.timer_system`), if the mod
+    /// has any.
+    pub timer_system: Option<&'a str>,
+}
+
+/// One `on every` of a component, as the engine is told it (`EntityTimerDecl`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TimerDecl {
+    /// Its number in the mod: a timer keeps its time across a reload while this
+    /// stays the same.
+    pub id: u32,
+    /// The component's key (`<mod>:<component>`).
+    pub component: String,
+    /// What a problem and a cost row call it.
+    pub name: String,
+    /// The line it is written on.
+    pub line: u32,
 }
 
 /// What a mod has to do with a trait other mods can name (`TraitDecl` in the
@@ -569,13 +588,19 @@ pub fn amount_kind_files(mod_id: &str, amounts: &[String]) -> Vec<(String, Strin
         .collect()
 }
 
-/// `ScriptDecls`' fields, with the handler scopes when the engine has them.
+/// `ScriptDecls`' fields, with the handler scopes and the timers when the engine
+/// has them (its declarations end with them, in this order).
 fn script_fields(
     mut fields: Vec<(&'static str, Value)>,
     scopes: Option<Value>,
+    timers: Option<(Value, Value)>,
 ) -> Vec<(&'static str, Value)> {
     if let Some(scopes) = scopes {
         fields.push(("handler_scopes", scopes));
+    }
+    if let Some((timers, system)) = timers {
+        fields.push(("entity_timers", timers));
+        fields.push(("timer_system", system));
     }
     fields
 }
@@ -778,6 +803,28 @@ pub fn encode(bundle: &HostBundle, input: &DeclInput<'_>) -> Result<Vec<u8>, Str
                 ]))
             }))
         });
+    // The mod's timers and the system that runs them (declarations v15, added in
+    // place): an engine with the fields is always told, a mod with no timer too.
+    let has_timers = bundle
+        .schemas
+        .fields("ScriptDecls")
+        .is_ok_and(|fields| fields.iter().any(|f| f.name == "entity_timers"));
+    if !has_timers && !input.timers.is_empty() {
+        return Err("this engine has no entity timers, which `on every` runs on".into());
+    }
+    let timers: Option<(Value, Value)> = has_timers.then(|| {
+        (
+            Value::list(input.timers.iter().map(|t| {
+                Value::record([
+                    ("id", Value::Uint(u64::from(t.id))),
+                    ("component", Value::str(t.component.clone())),
+                    ("name", Value::str(t.name.clone())),
+                    ("line", Value::Uint(u64::from(t.line))),
+                ])
+            })),
+            Value::str(input.timer_system.unwrap_or_default()),
+        )
+    });
     let manifest = |systems: Vec<Value>| {
         Value::record([
             ("plugin_id", Value::str(input.mod_id)),
@@ -892,6 +939,7 @@ pub fn encode(bundle: &HostBundle, input: &DeclInput<'_>) -> Result<Vec<u8>, Str
                     ),
                 ],
                 scopes,
+                timers,
             ))),
         ),
         (

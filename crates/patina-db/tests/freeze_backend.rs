@@ -1787,14 +1787,20 @@ fn what_a_mods_bytes_are() {
     // were built. The nova is 43 bytes more (it was 39,850 and 30,550), and uses
     // what they are: it searches the world and reads a position, and those two
     // calls now say in words what the engine's `too-large` means there.
+    //
+    // From engine `be7276d08` each is 2 bytes more (39,893 and 30,593; 29,858 and
+    // 22,392 before it): that engine's declarations end with a mod's timers and
+    // the system that runs them, and a mod with none says so in a byte each. The
+    // compiler before `on every` moved onto the engine's timers gives the same
+    // bytes against that engine: no code of either mod changed.
     assert_eq!(
         (nova.component.len(), shipped(&nova)),
-        (39_893, 30_593),
+        (39_895, 30_595),
         "patina-nova"
     );
     assert_eq!(
         (belt.component.len(), shipped(&belt)),
-        (29_858, 22_392),
+        (29_860, 22_394),
         "patina-belt"
     );
     gate("patina-nova, shipped", shipped(&nova), 33_500);

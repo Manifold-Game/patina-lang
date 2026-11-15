@@ -24,6 +24,7 @@ pub mod ron;
 pub mod screens;
 pub mod start;
 pub mod tasks;
+pub mod timers;
 pub mod upgrade;
 pub mod wire;
 pub mod world;
@@ -36,7 +37,7 @@ use wit_parser::{Resolve, WorldId};
 
 use crate::bindings::Resolved;
 use crate::decls::{DeclInput, HandlerDecl, SystemDecl, parts, type_id};
-use crate::glue::{DispatchEvent, Frame, Glue, SYSTEM_ENTITY, SYSTEM_SWEEP, UseDispatch};
+use crate::glue::{DispatchEvent, Frame, Glue, SYSTEM_ENTITY, UseDispatch};
 
 /// The producer named in the debug section.
 pub const PRODUCER: &str = concat!("patina ", env!("CARGO_PKG_VERSION"));
@@ -342,6 +343,15 @@ impl Backend {
             input.amounts.to_vec(),
         );
         glue.pred_global = pred_global;
+        // A mod with timers (`on every`): what its timer system and its timers'
+        // code share. A mod with none has none of it.
+        if input
+            .components
+            .iter()
+            .any(|c| c.fns.iter().any(|f| f.timer.is_some()))
+        {
+            glue.timers = Some(timers::TimerState::new(&mut m));
+        }
         let frames: Vec<Frame<'_>> = input
             .components
             .iter()
@@ -369,10 +379,9 @@ impl Backend {
                             None => DispatchEvent::Script(key),
                         }
                     }
-                    // A timer is started when its entity comes to be [T5].
-                    None if h.every.is_some() && self.resolved.spawned.is_some() => {
-                        DispatchEvent::Timer(hi)
-                    }
+                    // A timer hears no event: the engine's timer for it runs its
+                    // code [T5].
+                    None if h.every.is_some() => continue,
                     None if self.resolved.arrived.map(|a| a.0) == Some(h.event_id) => {
                         DispatchEvent::Arrived
                     }
@@ -941,10 +950,6 @@ impl Backend {
                         }
                         continue;
                     }
-                    DispatchEvent::Timer(_) => match self.resolved.spawned {
-                        Some((bit, _)) => 1 << bit,
-                        None => 0,
-                    },
                     DispatchEvent::Arrived => match self.resolved.arrived {
                         Some((_, bit, _, _)) => 1 << bit,
                         None => 0,
@@ -965,35 +970,66 @@ impl Backend {
                 scope: Some(scope),
             });
         }
-        // Timers: a system of their own starts the ones nothing announced, once
-        // after the code is loaded.
-        let timers: Vec<&UseDispatch<'_>> = dispatches
-            .iter()
-            .filter(|d| matches!(d.event, DispatchEvent::Timer(_)))
-            .collect();
-        if !timers.is_empty() {
-            for d in &timers {
-                let c = &input.components[d.component];
-                let query = patina_ir::query_component_entry(&c.name);
-                if m.function(&query).is_none() {
-                    let f = Glue::query_component_fn(&mut m, &c.name, part_id(c));
-                    m.functions.push(f);
+        // Timers [T5]: the engine keeps each one's time, and one system of the mod
+        // runs the ones that are due ([`timers`]).
+        let mut timer_decls: Vec<decls::TimerDecl> = Vec::new();
+        if glue.timers.is_some() {
+            let mut all: Vec<timers::Timer> = Vec::new();
+            for (ci, c) in input.components.iter().enumerate() {
+                for f in &c.fns {
+                    let (Some(hi), Some(run)) = (f.timer, m.function(&f.qualified)) else {
+                        continue;
+                    };
+                    let name = c.handlers[hi].qualified.clone();
+                    let id = timers::timer_id(&name);
+                    if let Some(other) = all.iter().find(|t| t.id == id) {
+                        return Err(format!(
+                            "the timers `{}` and `{name}` come to the same number: write one of the intervals another way",
+                            other.name
+                        ));
+                    }
+                    all.push(timers::Timer {
+                        component: ci,
+                        id,
+                        name,
+                        run: f.qualified.clone(),
+                        reach: reach(input.components, ci),
+                        decl: run.decl,
+                        limited: timers::reaches(
+                            &m,
+                            &f.qualified,
+                            &[calling::FIND, calling::POSITION, calling::OWNER],
+                        ),
+                    });
                 }
             }
-            if m.function(calling::FIND).is_none() {
-                let find = glue.query_find_fn(&mut m)?;
-                m.functions.push(find);
+            if !all.is_empty() {
+                let bad = glue.timer_bad_fn(&mut m)?;
+                m.functions.push(bad);
+                for t in &all {
+                    let f = glue.timer_fn(&mut m, t, &frames)?;
+                    m.functions.push(f);
+                }
+                let sys = glue.timer_system(&mut m, &all, &frames)?;
+                system_fns.push(sys.name.clone());
+                m.functions.push(sys);
+                systems.push(SystemDecl {
+                    name: timers::SYSTEM_TIMERS.into(),
+                    read_set: vec![],
+                    write_set: vec![],
+                    components: all_parts.clone(),
+                    writes: all_writes.clone(),
+                });
+                timer_decls = all
+                    .iter()
+                    .map(|t| decls::TimerDecl {
+                        id: t.id,
+                        component: frames[t.component].parts[0].key(input.mod_id),
+                        name: t.name.clone(),
+                        line: t.decl.map_or(0, |p| p.line),
+                    })
+                    .collect();
             }
-            let sys = glue.sweep_system(&mut m, &timers, &frames);
-            system_fns.push(sys.name.clone());
-            m.functions.push(sys);
-            systems.push(SystemDecl {
-                name: SYSTEM_SWEEP.into(),
-                read_set: vec![],
-                write_set: vec![],
-                components: all_parts.clone(),
-                writes: all_writes.clone(),
-            });
         }
         // A match on what an entity is asks whether it is a player's body.
         if m.function(patina_ir::PLAYER_OF).is_none()
@@ -1428,6 +1464,8 @@ impl Backend {
                 predicted: &pred_decls,
                 replicated_settings: &replicated,
                 motion_kinds: &motion_kinds,
+                timers: &timer_decls,
+                timer_system: (!timer_decls.is_empty()).then_some(timers::SYSTEM_TIMERS),
             },
         )?;
         let names: Vec<&str> = system_fns.iter().map(String::as_str).collect();

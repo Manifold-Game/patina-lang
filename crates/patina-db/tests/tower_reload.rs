@@ -1,13 +1,16 @@
 //! Rung 9's reload shapes: what a save that adds a timer, rewrites its interval or
-//! takes it out does to the component's saved parts, and what the reload check says
-//! of it; and an entity var added.
+//! takes it out does to the component's saved parts and to the timers the engine
+//! is told, and what the reload check says of it; and an entity var added.
 //!
-//! A timer keeps its paused call in a var no source can name. That var is named by
-//! the interval as written, as the timer's waits are: a timer whose interval is
-//! rewritten is a new timer, with a var of its own that starts empty, so the new
-//! timer is started (the old one's call is lost with its waits, and its var goes).
-//! Named by its place instead, the new timer would find the old one's lost call in
-//! its var and never start.
+//! A timer is the engine's: the mod declares it by a number, and the engine keeps
+//! its time with the entity. Nothing of a timer is in the component's saved parts.
+//! The number is from the timer's name, which is its component and its interval as
+//! written: a timer whose code is edited keeps its number and so its time, and one
+//! whose interval is rewritten is a new timer, which the engine starts.
+//!
+//! (When a timer was a paused call it kept that call in a hidden saved var, named
+//! by the interval as written for the same reason. This test was of that var's
+//! coming and going; it is of the declared number now.)
 
 mod review_backend_support;
 
@@ -72,78 +75,97 @@ const BEACON: &str = "component Beacon {
 }
 ";
 
-/// The names of the Beacon's own saved fields after a save of `text`, and what the
-/// reload check said of the save.
+/// After a save of `text`: the names of the Beacon's own saved fields, the timers
+/// the engine is told (each its number and its name), and what the reload check
+/// said of the save.
+#[allow(clippy::type_complexity)]
 fn saved(
     s: &mut Session,
     backend: &Backend,
     text: &str,
-) -> (Vec<String>, Vec<(&'static str, String)>) {
+) -> (Vec<String>, Vec<(u64, String)>, Vec<(&'static str, String)>) {
     let b = s.save(text);
     let warned = warnings(&b);
     let linked = b
         .linked
         .as_ref()
         .unwrap_or_else(|| panic!("{:#?}", all_said(&b)));
-    let fields = schema_of(&declared(backend, linked), "beacon")
+    let decls = declared(backend, linked);
+    let fields = schema_of(&decls, "beacon")
         .into_iter()
         .map(|(name, _)| name)
         .collect();
-    (fields, warned)
+    let timers =
+        review_backend_support::items(review_backend_support::at(&decls, "script.entity_timers"))
+            .iter()
+            .map(|t| {
+                (
+                    review_backend_support::uint(review_backend_support::at(t, "id")),
+                    review_backend_support::text(review_backend_support::at(t, "name")).to_string(),
+                )
+            })
+            .collect();
+    (fields, timers, warned)
 }
 
 #[test]
 fn a_timer_added_rewritten_or_taken_out() {
     let Some(backend) = backend() else { return };
     let mut s = Session::new(&backend);
-    let (plain, said) = saved(&mut s, &backend, BEACON);
+    let (plain, timers, said) = saved(&mut s, &backend, BEACON);
     assert_eq!(plain, ["beats"]);
+    assert_eq!(timers, []);
     assert_eq!(said, []);
 
-    // A timer added: one more saved field, the timer's own, and nothing to say.
+    // A timer added: the engine is told of it, the saved fields are what they
+    // were, and there is nothing to say.
     let timed = BEACON.replace(
         "    on use",
         "    on every 0.5s {\n        beats += 1\n    }\n    on use",
     );
-    let (with, said) = saved(&mut s, &backend, &timed);
+    let (with, first, said) = saved(&mut s, &backend, &timed);
     assert_eq!(said, []);
-    assert_eq!(with.len(), 2, "{with:?}");
-    assert_eq!(with[0], "beats");
-    let first = with[1].clone();
-    assert!(first.starts_with(patina_sema::TIMER_VAR), "{first}");
+    assert_eq!(with, plain, "no saved field stands behind a timer");
+    assert_eq!(first.len(), 1, "{first:?}");
+    assert_eq!(first[0].1, "Beacon.every 0.5s");
 
-    // Its body edited: the same timer, the same field.
+    // Its body edited: the same timer, which keeps its time.
     let louder = timed.replace(
         "beats += 1\n    }\n    on use",
         "beats += 2\n    }\n    on use",
     );
-    let (same, said) = saved(&mut s, &backend, &louder);
-    assert_eq!((same, said), (with.clone(), vec![]));
+    let (fields, same, said) = saved(&mut s, &backend, &louder);
+    assert_eq!((fields, said), (plain.clone(), vec![]));
+    assert_eq!(same, first);
 
-    // Its interval rewritten: another timer, with a field of its own; the old one's
-    // field goes, and the check does not call that a loss.
+    // Its interval rewritten: another timer, with a number of its own, which the
+    // engine starts; the old one is declared no more.
     let slower = louder.replace("0.5s", "2s");
-    let (other, said) = saved(&mut s, &backend, &slower);
-    assert_eq!(said, []);
-    assert_eq!(other.len(), 2, "{other:?}");
-    assert!(other[1].starts_with(patina_sema::TIMER_VAR), "{other:?}");
-    assert_ne!(other[1], first, "a rewritten interval is a new timer");
+    let (fields, other, said) = saved(&mut s, &backend, &slower);
+    assert_eq!((fields, said), (plain.clone(), vec![]));
+    assert_eq!(other.len(), 1, "{other:?}");
+    assert_eq!(other[0].1, "Beacon.every 2s");
+    assert_ne!(
+        other[0].0, first[0].0,
+        "a rewritten interval is a new timer"
+    );
 
     // Two written alike are two timers.
     let twice = slower.replace(
         "    on use",
         "    on every 2s {\n        beats += 10\n    }\n    on use",
     );
-    let (two, said) = saved(&mut s, &backend, &twice);
-    assert_eq!(said, []);
-    assert_eq!(two.len(), 3, "{two:?}");
-    assert_eq!(two[1], other[1], "the first of them is the one it was");
-    assert_ne!(two[2], two[1]);
+    let (fields, two, said) = saved(&mut s, &backend, &twice);
+    assert_eq!((fields, said), (plain.clone(), vec![]));
+    assert_eq!(two.len(), 2, "{two:?}");
+    assert_eq!(two[0], other[0], "the first of them is the one it was");
+    assert_eq!(two[1].1, "Beacon.every 2s#2");
+    assert_ne!(two[1].0, two[0].0);
 
-    // Taken out: its fields go, and nothing is said of them. A var of the
-    // creator's that goes is still said.
-    let (none, said) = saved(&mut s, &backend, BEACON);
-    assert_eq!((none, said), (plain, vec![]));
+    // Taken out: none declared, and nothing is said. A var of the creator's that
+    // goes is still said.
+    let (none, timers, said) = saved(&mut s, &backend, BEACON);
+    assert_eq!((none, timers, said), (plain, vec![], vec![]));
     let bare = BEACON
         .replace("    var beats = 0\n", "")
         .replace("beats += 1", "by.tell(\"Beat.\")");
@@ -155,6 +177,32 @@ fn a_timer_added_rewritten_or_taken_out() {
             "P0972",
             "every copy of `Beacon` loses `beats`: no var has its name any more".to_string()
         )]
+    );
+}
+
+/// A mod last built when a timer was a paused call has, in its ledger, the hidden
+/// var that call was kept in among the component's saved fields. Built now, the
+/// field is gone, so the part has a new version; the reload check says nothing of
+/// the field's going (no creator wrote it); and the timer is declared to the
+/// engine, which starts it as it starts any timer new to an entity.
+#[test]
+fn a_mod_last_built_when_a_timer_was_a_paused_call() {
+    let Some(backend) = backend() else { return };
+    let timed = BEACON.replace(
+        "    on use",
+        "    on every 0.5s {\n        beats += 1\n    }\n    on use",
+    );
+    let hidden = format!("beats:int,{}1299709:Task?", patina_sema::TIMER_VAR);
+    let mut s = Session::new(&backend);
+    s.ledger = ShapeLedger::parse(&format!("beacon 1 {hidden}\n")).expect("a ledger");
+    let (fields, timers, said) = saved(&mut s, &backend, &timed);
+    assert_eq!(fields, ["beats"]);
+    assert_eq!(timers.len(), 1);
+    assert_eq!(said, [], "its going is no loss to report");
+    assert_eq!(
+        s.ledger.rows("beacon"),
+        [(1, hidden), (2, "beats:int".to_string())],
+        "the part's saved shape changed, so its version did"
     );
 }
 

@@ -23,9 +23,6 @@ use crate::codec::{self, Skips, read_varint, read_varint32};
 use crate::decls::Part;
 
 pub const SYSTEM_ENTITY: &str = "entity_events";
-/// The system of a mod with timers that starts the timers nothing announced: see
-/// [`Glue::sweep_system`].
-pub const SYSTEM_SWEEP: &str = "timers_start";
 const FIND_PLAYER: &str = "patina.host.find_player";
 const TELL: &str = "patina.host.player.tell";
 const FAULT: &str = "patina.host.fault";
@@ -59,6 +56,9 @@ pub struct Glue<'a> {
     /// The events with values that code emits: the component and the event. Each
     /// gets a function that writes its values out and raises it ([`emit_name`]).
     pub emits: std::cell::RefCell<std::collections::BTreeSet<(String, String)>>,
+    /// In a mod with timers (`on every`): what its timer system and its timers'
+    /// code share ([`crate::timers`]). A mod with none has no code for any.
+    pub timers: Option<crate::timers::TimerState>,
 }
 
 /// What [`Glue::lower_host`] found the module uses.
@@ -83,9 +83,6 @@ pub enum DispatchEvent {
     /// (`on start_button.pressed`): the key, and the setting's index. It is heard by
     /// every entity that has the component, each for its own setting's thing.
     From(String, usize),
-    /// The entity came to be: what starts timer `n` of the component (its
-    /// handler's index) [T5].
-    Timer(usize),
     /// The entity reached the end of its path (`on mover.arrived`).
     Arrived,
 }
@@ -202,6 +199,7 @@ impl<'a> Glue<'a> {
             part_states: false,
             some_loads: Default::default(),
             emits: Default::default(),
+            timers: None,
         }
     }
 
@@ -611,7 +609,10 @@ impl<'a> Glue<'a> {
                     used.fail = true;
                     self.zone_only_team(m)?
                 }
-                Lowering::TimerFirst => crate::tasks::timer_first(),
+                Lowering::TimerRan => self.timer_ran_fn()?,
+                // Whether the timer in hand is only being started: answered in
+                // place.
+                Lowering::TimerStarting => continue,
                 Lowering::PlacedPosition
                 | Lowering::WorldCarrier
                 | Lowering::PathFollow
@@ -917,11 +918,20 @@ impl<'a> Glue<'a> {
                             needed.insert(binding);
                             out.push(call(crate::tasks::ZONE_ONLY_TEAM, args, results));
                         }
-                        // The entity (its handle and lasting id), the interval, and
-                        // which of its timers.
-                        Lowering::TimerFirst => {
+                        // How long a timer's interval is now: the entity (its
+                        // handle and lasting id) is the timer system's to know.
+                        Lowering::TimerRan => {
                             needed.insert(binding);
-                            out.push(call(crate::tasks::TIMER_FIRST, args, results));
+                            out.push(call(
+                                crate::timers::RAN,
+                                args[2.min(args.len())..].to_vec(),
+                                results,
+                            ));
+                        }
+                        Lowering::TimerStarting => {
+                            if let (Some(r), Some(st)) = (results.first(), self.timers) {
+                                out.push(Inst::Set(*r, Expr::Op(Operand::Global(st.starting))));
+                            }
                         }
                         // An entity spawned in this run has its lasting id and no
                         // handle yet.
@@ -1386,18 +1396,7 @@ impl<'a> Glue<'a> {
                 keys.push((k.to_string(), m.data(k.as_bytes().to_vec())));
             }
         }
-        // An entity that came to be, for the components with timers; one that
-        // reached its path's end, for those that hear it.
-        let spawned = match self.resolved.spawned {
-            Some((_, index))
-                if dispatches
-                    .iter()
-                    .any(|d| matches!(d.event, DispatchEvent::Timer(_))) =>
-            {
-                Some((index, entity_fields("Spawned")?.1))
-            }
-            _ => None,
-        };
+        // An entity that reached its path's end, for the components that hear it.
         let arrived = match self.resolved.arrived {
             Some((_, _, index, kind))
                 if dispatches.iter().any(|d| d.event == DispatchEvent::Arrived) =>
@@ -1457,17 +1456,6 @@ impl<'a> Glue<'a> {
                         b.if_(l(is), |b| {
                             if let Err(e) = self.entity_event(
                                 b, fields, p, handle, dispatches, frames, &mut skips, true,
-                            ) {
-                                failure = Err(e);
-                            }
-                        });
-                    }
-                    if let Some((index, fields)) = &spawned {
-                        let is = b.bin32(BinOp::Eq, l(ed), i32c(*index as i32));
-                        b.if_(l(is), |b| {
-                            if let Err(e) = self.entity_alone(
-                                b, fields, "entity", None, p, handle, dispatches, frames,
-                                &mut skips,
                             ) {
                                 failure = Err(e);
                             }
@@ -1603,10 +1591,9 @@ impl<'a> Glue<'a> {
         Ok(())
     }
 
-    /// An entity event about one entity and nothing else: `Spawned { entity, … }`
-    /// (to each timer of each component with one) or `PathDone { follower, path,
-    /// kind }` when its kind is `kind` (to each component that hears an arrival).
-    /// `who` names the field the entity is in.
+    /// An entity event about one entity and nothing else: `PathDone { follower,
+    /// path, kind }` when its kind is `kind` (to each component that hears an
+    /// arrival). `who` names the field the entity is in.
     #[allow(clippy::too_many_arguments)]
     fn entity_alone(
         &self,
@@ -1651,11 +1638,10 @@ impl<'a> Glue<'a> {
             (None, _) => b.set(ValTy::I32, Expr::Op(i32c(1))),
         };
         b.if_(l(fires), |b| {
-            for d in dispatches.iter().filter(|d| match d.event {
-                DispatchEvent::Timer(_) => kind.is_none(),
-                DispatchEvent::Arrived => kind.is_some(),
-                _ => false,
-            }) {
+            for d in dispatches
+                .iter()
+                .filter(|d| d.event == DispatchEvent::Arrived)
+            {
                 b.call_fn(
                     &dispatch_name(&frames[d.component], &d.event),
                     vec![l(handle), l(entity.0), l(entity.1), i64c(0), i64c(0)],
@@ -1815,67 +1801,6 @@ impl<'a> Glue<'a> {
             b.assign(i, Expr::Bin(BinOp::Add, ValTy::I32, l(i), i32c(1)));
             b.emit(Inst::Br(0));
         });
-        b.ret(vec![]);
-        b.finish()
-    }
-
-    /// `patina.sys.sweep(bundle)`: the timers nothing announced [T5]. A timer starts
-    /// when its entity comes to be; an entity loaded with the world is not
-    /// announced, and neither is a timer a live edit adds to entities already
-    /// there. So the first time this runs after the code is loaded, it hands every
-    /// entity that has a component with a timer to that timer's starter, which
-    /// starts the timer unless it is running. After that it returns at once: the
-    /// engine skips a handler system with nothing to hear and the task system with
-    /// nothing due, so only a system of its own is sure to run.
-    pub fn sweep_system(
-        &self,
-        m: &mut Module,
-        timers: &[&UseDispatch<'_>],
-        frames: &[Frame<'_>],
-    ) -> Function {
-        let swept = m.global(0);
-        let mut b = FnBuilder::new("patina.sys.sweep", vec![ValTy::I32], vec![]);
-        let handle = b.param(0);
-        let done = b.set(ValTy::I32, Expr::Op(Operand::Global(swept)));
-        b.if_(l(done), |b| b.ret(vec![]));
-        b.emit(Inst::SetGlobal(swept, i32c(1)));
-        b.emit(Inst::SetGlobal(self.bundle_global, l(handle)));
-        let mut components: Vec<usize> = timers.iter().map(|d| d.component).collect();
-        components.dedup();
-        for c in components {
-            let zero = Operand::F64(0f64.to_bits());
-            let found = b.call_fn(
-                &patina_ir::query_component_entry(&frames[c].component.name),
-                vec![i32c(0), zero.clone(), zero.clone(), zero.clone(), zero],
-                &[ValTy::I32, ValTy::I32],
-            );
-            let at = b.set(ValTy::I32, Expr::Op(l(found[0])));
-            let i = b.set(ValTy::I32, Expr::Op(i32c(0)));
-            b.loop_(|b| {
-                let done = b.bin32(BinOp::GeS, l(i), l(found[1]));
-                b.emit(Inst::BrIf(l(done), 1));
-                let entity = b.load(MemTy::I64, l(at), 0);
-                let id = b.load(MemTy::I64, l(at), 8);
-                for d in timers.iter().filter(|d| d.component == c) {
-                    b.call_fn(
-                        &dispatch_name(&frames[c], &d.event),
-                        vec![l(handle), l(entity), l(id), i64c(0), i64c(0)],
-                        &[],
-                    );
-                }
-                b.assign(
-                    at,
-                    Expr::Bin(
-                        BinOp::Add,
-                        ValTy::I32,
-                        l(at),
-                        i32c(patina_ir::ENTITY_BYTES as i32),
-                    ),
-                );
-                b.assign(i, Expr::Bin(BinOp::Add, ValTy::I32, l(i), i32c(1)));
-                b.emit(Inst::Br(0));
-            });
-        }
         b.ret(vec![]);
         b.finish()
     }
@@ -2075,7 +2000,7 @@ impl<'a> Glue<'a> {
                     }
                     args
                 }
-                DispatchEvent::Timer(_) | DispatchEvent::Arrived => vec![],
+                DispatchEvent::Arrived => vec![],
             };
             run(&mut b, h, label, args);
         }
@@ -2280,7 +2205,6 @@ pub fn dispatch_name(frame: &Frame<'_>, event: &DispatchEvent) -> String {
         DispatchEvent::Touch => format!("patina.dispatch.{c}.touch"),
         DispatchEvent::Script(k) => format!("patina.dispatch.{c}.on.{k}"),
         DispatchEvent::From(k, setting) => format!("patina.dispatch.{c}.on.{k}.from.{setting}"),
-        DispatchEvent::Timer(n) => format!("patina.dispatch.{c}.every.{n}"),
         DispatchEvent::Arrived => format!("patina.dispatch.{c}.arrived"),
     }
 }

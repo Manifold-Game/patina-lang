@@ -176,10 +176,14 @@ host fn Entity.start_cooldown(key: string, for: time) = "Reaction.start_cooldown
 // Make a noise creatures hear, as far as `loudness` blocks away. The server's.
 host fn Entity.make_noise(loudness: int) = "Entity.make_noise"
 
-// When a timer of this entity first runs: a point in `interval` that is the
-// entity's own, so things made together do not all run on the same tick [T5].
-// `on every` asks this for itself; `timer` says which of the entity's timers.
-host fn Entity.first_run(interval: time, timer: int) -> time = "guest:timer.first"
+// What `on every` asks for itself [T5]; no script can name either. The engine
+// keeps when each timer runs next and hands a mod the ones that are due. After a
+// timer's code: how long until its next run. And whether the engine is only
+// starting the timer (its entity is new): then its code does not run, and the
+// engine puts the first run at a point in the interval that is the entity's own,
+// so things made together do not all run on the same tick.
+host fn Entity.timer_ran(interval: time) = "guest:timer.ran"
+host let Entity.timer_starting: bool = "guest:timer.starting"
 
 // ---- Motion [P4] ------------------------------------------------------------------
 

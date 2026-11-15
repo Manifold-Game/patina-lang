@@ -269,63 +269,6 @@ fn starter(
             range: p.name_range,
         })
         .collect();
-    // A timer [T5]: started once for an entity, its paused call kept in the var
-    // made for it, so a second start (the entity heard of twice) does nothing.
-    if let Some(var) = f.timer {
-        let task = patina_sema::Ty::opt(patina_sema::Ty::Task);
-        let held = LocalId(0);
-        return TypedBody {
-            qualified: h.qualified.clone(),
-            component: comp.name.clone(),
-            component_index: ci as u16,
-            kind: BodyKind::Handler,
-            event: h.event.clone(),
-            locals: vec![Local {
-                name: "running#".to_string(),
-                ty: patina_sema::Ty::Task,
-                mutable: false,
-                range,
-            }],
-            params: Vec::new(),
-            ret: patina_sema::Ty::Unit,
-            fails: None,
-            stmts: vec![Stmt::IfLet {
-                local: held,
-                value: Expr {
-                    kind: ExprKind::Var(var),
-                    ty: task,
-                    range,
-                },
-                with: Vec::new(),
-                then: Vec::new(),
-                otherwise: vec![Stmt::Assign {
-                    place: patina_sema::thir::Place::Var(var),
-                    op: None,
-                    // A task's `none` is the id no task has, so one that is there
-                    // is carried as itself.
-                    value: Expr {
-                        kind: ExprKind::Start {
-                            component: ci as u16,
-                            func: fi,
-                            qualified: f.qualified.clone(),
-                            args: vec![Expr {
-                                kind: ExprKind::Float(patina_sema::TIMER_FRESH.to_bits()),
-                                ty: patina_sema::Ty::Time,
-                                range,
-                            }],
-                            params: vec![patina_sema::Ty::Time],
-                        },
-                        ty: patina_sema::Ty::Task,
-                        range,
-                    },
-                    range,
-                }],
-                range,
-            }],
-            range,
-            header: patina_syntax::TextRange::new(start, range.start.max(start)),
-        };
-    }
     TypedBody {
         qualified: h.qualified.clone(),
         component: comp.name.clone(),
@@ -916,11 +859,12 @@ impl Db {
             )> = Vec::new();
             for (hi, h) in comp.handlers.iter().enumerate() {
                 // A handler whose code waits: its body is checked as the function it
-                // starts, and the handler only starts it [M2].
+                // starts, and the handler only starts it [M2]. A timer's code is
+                // a function too.
                 let waits = comp
                     .fns
                     .iter()
-                    .position(|f| f.of_handler == Some(hi) && f.waits);
+                    .position(|f| f.of_handler == Some(hi) && (f.waits || f.timer.is_some()));
                 if let (Some(fi), Some(ast::Member::Handler(hs))) =
                     (waits, members.get(h.member_index).copied())
                 {
@@ -932,6 +876,11 @@ impl Db {
                         comp.file.as_str(),
                         text.as_str(),
                     ));
+                    // A timer's code [T5] is run by the engine's timer for it:
+                    // nothing starts it.
+                    if comp.fns[fi].timer.is_some() {
+                        continue;
+                    }
                     bodies.push((
                         ci,
                         BodyRef::Handler(hi),

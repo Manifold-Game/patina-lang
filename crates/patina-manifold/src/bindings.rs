@@ -87,9 +87,12 @@ pub enum Lowering {
     TaskCancel,
     /// The base library stand-in `zone.only_team(kind)`.
     ZoneOnlyTeam,
-    /// `entity.first_run(interval, timer)`: where in its interval an entity's timer
-    /// first runs [T5]. Worked out in the mod, from the entity and the timer.
-    TimerFirst,
+    /// `entity.timer_ran(interval)`: how long a timer's interval is now, said
+    /// when its code ends [T5] ([`crate::timers`]).
+    TimerRan,
+    /// `entity.timer_starting`: whether the engine is only starting the timer in
+    /// hand. Answered in place.
+    TimerStarting,
     /// `marker.position`: where a placed thing a setting points at is [M1].
     PlacedPosition,
     /// `world.spawn(prefab, at:)`: a reserved lasting id and a spawn op [T1].
@@ -388,7 +391,8 @@ pub fn resolve(bundle: &HostBundle, prelude: &HostPrelude) -> Result<Resolved, S
                 func: member_fn("Entity", "make_noise")?,
             },
             Some("guest:zone.only_team") => Lowering::ZoneOnlyTeam,
-            Some("guest:timer.first") => Lowering::TimerFirst,
+            Some("guest:timer.ran") => Lowering::TimerRan,
+            Some("guest:timer.starting") => Lowering::TimerStarting,
             Some("guest:placed.position") => Lowering::PlacedPosition,
             Some("guest:spawn") => Lowering::Spawn,
             Some("guest:entity.pending") => Lowering::Pending,

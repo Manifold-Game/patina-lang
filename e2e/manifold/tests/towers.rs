@@ -7,11 +7,11 @@
 //!   Patina in it. An agent that is only data (a body that can walk, the engine's
 //!   `manifold-nav:path-follower`) walks a placed path (`manifold-nav:path`) when it
 //!   is told to; its progress goes from 0 to 1 and it stops at the end.
-//! - `what_idle_paused_calls_cost_a_tick`: a timer is a paused call for each
-//!   component that has one, so a world of towers is a world of paused calls. What
-//!   a tick costs with 100 and with 1,000 of them waiting and none due, against the
-//!   same world with none. Printed for the report; the host's side only, since the
-//!   mod is not called on such a tick.
+//! - `what_idle_paused_calls_cost_a_tick`: what a tick costs with 100 and with
+//!   1,000 paused calls waiting and none due, against the same world with none.
+//!   Printed for the report; the host's side only, since the mod is not called on
+//!   such a tick. (Measured when a timer was a paused call for each component
+//!   that has one. A timer is the engine's own now, and no paused call.)
 //! - `a_tower_shoots_what_is_in_range`: a tower and goblins. On its timer the tower
 //!   finds what is near, picks one, and hurts it; a goblin with nothing left says
 //!   who ended it, and is removed; one out of range is never touched.
@@ -27,7 +27,7 @@
 //!   it.) The paused call of a thing spawned from an archetype is saved too, from
 //!   engine `ea2d5b149`.
 //! - `a_towers_timer_after_a_restart`: a tower's timer goes on after a save and a
-//!   restart.
+//!   restart: the engine saves its time with the tower.
 //! - `a_prefab_setting_is_held_to_what_it_carries`: `let goblin: Prefab with
 //!   Enemy` set, as an editor sets it, to a prefab that carries `Enemy` and to one
 //!   that does not.
@@ -40,8 +40,10 @@
 //! - `a_save_in_the_middle_of_a_wave`: saved and started again between two
 //!   spawns, the wave goes on at the same count.
 //! - `a_failed_shot_does_not_stop_a_tower`: a run that fails is undone and said,
-//!   and the tower fires at its next time.
-//! - `a_timer_with_no_interval_says_so_and_tries_again`: a rate of zero.
+//!   and the tower fires at its next time (an interval later: the engine's rule).
+//! - `a_timer_with_no_interval_says_so_and_tries_again`: a rate of zero. The
+//!   timer's code runs, a warning says there is no interval, and the timer looks
+//!   again a second later.
 //! - `a_tower_built_by_a_player_is_theirs`: `world.spawn(…, owner: player)` makes
 //!   the engine's owner of the new entity that player; and a mod whose `mod.toml`
 //!   does not ask for `entity.others` may not, and is told so.
@@ -705,12 +707,11 @@ fn an_entity_kept_is_found_again() {
     r.server.shutdown().unwrap();
 }
 
-/// A tower's timer survives a save and a restart: it is a paused call its tower
-/// owns, saved with the tower, and it goes on at the tick it was due. (On engine
-/// `5936417bc` it did not: that engine's save lost the paused calls of an entity
-/// spawned from an archetype, the tower's own state kept the name of a call that
-/// was gone, and nothing started the timer again. This test pinned that until
-/// `ea2d5b149`.)
+/// A tower's timer survives a save and a restart: the engine keeps its time with
+/// the tower, saved with it, and it goes on at the tick it was due. No paused call
+/// stands behind it. (When a timer was a paused call, this test asserted the one
+/// call each tower owned, before and after; and on engine `5936417bc` that call was
+/// lost at the save, which this test pinned until `ea2d5b149`.)
 #[test]
 fn a_towers_timer_after_a_restart() {
     // Something to shoot that is saved with the world and takes a long time to
@@ -748,14 +749,17 @@ fn a_towers_timer_after_a_restart() {
     r.no_problems();
     let before = r.health(target).expect("the target");
     assert!(before < 1000, "the tower shot it: {before}");
-    assert_eq!(paused_calls(&mut r.server, tower), 1, "the tower's timer");
+    assert_eq!(
+        paused_calls(&mut r.server, tower),
+        0,
+        "a timer is the engine's, and no paused call"
+    );
 
     let mut r = r.restart();
     let tower = by_id(&mut r.server, tower_id).expect("the tower was saved");
     let target = by_id(&mut r.server, target_id).expect("the target was saved");
     let loaded = r.health(target).expect("the target");
     assert!(loaded <= before, "{loaded} after {before}");
-    assert_eq!(paused_calls(&mut r.server, tower), 1, "the timer was saved");
     // It goes on: five a shot, every 20 ticks, with no start of its own.
     let mut shots: Vec<u32> = Vec::new();
     let mut left = r.health(target).expect("the target");
@@ -775,7 +779,6 @@ fn a_towers_timer_after_a_restart() {
     for pair in shots.windows(2) {
         assert_eq!(pair[1] - pair[0], interval, "{shots:?}");
     }
-    assert_eq!(paused_calls(&mut r.server, tower), 1);
     r.server.shutdown().unwrap();
 }
 
@@ -1174,13 +1177,11 @@ fn a_failed_shot_does_not_stop_a_tower() {
     );
     assert_eq!(notices.len(), 1, "one problem, however often: {notices:#?}");
     assert!(failed_at.len() >= 3, "{failed_at:?}");
-    // The next call starts when the failed one is cleaned up, and waits a whole
-    // interval from there: the tick or two that takes is added.
+    // The engine sets a timer whose run failed one interval on. (When a timer
+    // was a paused call, the next call started at the failed one's clean-up, a
+    // tick or two later, and this allowed for those.)
     for pair in failed_at.windows(2) {
-        assert!(
-            (interval..=interval + 2).contains(&(pair[1] - pair[0])),
-            "{failed_at:?}"
-        );
+        assert_eq!(pair[1] - pair[0], interval, "{failed_at:?}");
     }
     assert!(
         notices
@@ -1189,7 +1190,7 @@ fn a_failed_shot_does_not_stop_a_tower() {
         "{notices:#?}"
     );
     assert_eq!(r.health(sturdy), Some(1000), "a failed run did nothing");
-    assert_eq!(paused_calls(&mut r.server, tower), 1, "the timer is there");
+    assert_eq!(paused_calls(&mut r.server, tower), 0, "no paused call");
 
     // The hollow one out of reach: the tower fires at its next time, and keeps it.
     let far = r.at + glam::Vec3::new(0.0, 0.0, 60.0);
@@ -1207,9 +1208,9 @@ fn a_failed_shot_does_not_stop_a_tower() {
     }
     eprintln!("then it shot at ticks {shots:?}");
     assert!(shots.len() >= 2, "{shots:?}");
-    // Its next time: within an interval (and the tick or two a clean-up takes) of
-    // its last failed run, with at most one more failed run on the way.
-    assert!(shots[0] - moved <= interval + 2, "{shots:?}");
+    // Its next time: within an interval of its last failed run, with at most one
+    // more failed run on the way.
+    assert!(shots[0] - moved <= interval, "{shots:?}");
     assert!(failures(&mut r.server) <= said + 1);
     for pair in shots.windows(2) {
         assert_eq!(pair[1] - pair[0], interval, "{shots:?}");
@@ -1217,6 +1218,38 @@ fn a_failed_shot_does_not_stop_a_tower() {
     r.server.shutdown().unwrap();
 }
 
+/// The warnings a mod's code logged, as the feed has them: each one's tick, its
+/// words, and the line it is said at.
+fn warnings(server: &mut Server) -> Vec<(u64, String, Option<u32>)> {
+    use manifold_wasm_host_core::diagnostics::{FeedRecord, ScriptFeedLog};
+    server
+        .with_world(|world| {
+            world
+                .resource::<ScriptFeedLog>()
+                .since(0)
+                .into_iter()
+                .filter_map(|(_, record)| match record {
+                    FeedRecord::Log(log) => {
+                        Some((log.tick, log.message, log.at.map(|at| at.line)))
+                    }
+                    _ => None,
+                })
+                .collect()
+        })
+        .unwrap()
+}
+
+/// A rate of zero: `1 / fire_rate` is no time between runs.
+///
+/// The timer's code runs at its time, and when the interval is read after it there
+/// is none: a warning says so, at the timer's line, and the engine is answered one
+/// second. So for as long as the rate is zero the tower fires once a second and
+/// says so each time; nothing fails.
+///
+/// (When a timer was a paused call, the run that read such an interval failed: it
+/// was undone, so no shot landed, and it was a problem in the feed, counted. This
+/// test asserted both. The interval is read after the run now and is the engine's
+/// to be told, so the run stands and the words are a warning.)
 #[test]
 fn a_timer_with_no_interval_says_so_and_tries_again() {
     use manifold_engine::dyn_value::DynScalar;
@@ -1227,12 +1260,10 @@ fn a_timer_with_no_interval_says_so_and_tries_again() {
     let rate = support::tick_rate(&mut r.server);
     r.server.step(rate * 2).unwrap();
     r.no_problems();
+    assert!(warnings(&mut r.server).is_empty());
     let before = r.health(sturdy).expect("the sturdy one");
     assert!(before < 1000, "the tower shoots: {before}");
 
-    // A rate of zero: `1 / fire_rate` is no time to wait. The run that reads it
-    // fails with words, and the timer looks again a second later, for as long as
-    // it takes.
     support::set_setting(
         &mut r.server,
         tower,
@@ -1240,41 +1271,50 @@ fn a_timer_with_no_interval_says_so_and_tries_again() {
         FIRE_RATE,
         DynScalar::F64(0.0),
     );
-    let mut said_at: Vec<u32> = Vec::new();
-    let mut said = 0;
+    let mut shots: Vec<u32> = Vec::new();
+    let mut left = before;
     for tick in 1..=(rate * 5) {
         r.server.step(1).unwrap();
-        let now = failures(&mut r.server);
-        if now > said {
-            said_at.push(tick);
-            said = now;
+        let now = r.health(sturdy).expect("the sturdy one");
+        if now != left {
+            assert_eq!(left - now, 5, "one shot");
+            left = now;
+            shots.push(tick);
         }
     }
-    let notices = support::notices(&mut r.server);
+    r.no_problems();
+    let said = warnings(&mut r.server);
     eprintln!(
-        "a tower with a rate of zero fails at ticks {said_at:?}, and says once (and counts the times): {notices:#?}"
+        "a tower with a rate of zero shot at ticks {shots:?} and was warned of {} times: {:?}",
+        said.len(),
+        said.first()
     );
-    assert_eq!(notices.len(), 1, "{notices:#?}");
-    assert!(
-        notices[0].contains("`every` needs a time above zero"),
-        "{notices:#?}"
-    );
-    // The run that met it, the call started in its place, then one a second.
-    assert!(said_at.len() >= 5, "{said_at:?}");
-    for pair in said_at[2..].windows(2) {
-        assert!(
-            (rate..=rate + 3).contains(&(pair[1] - pair[0])),
-            "a second apart: {said_at:?}"
-        );
+    // The shot that was due, then one a second; a warning with each.
+    assert!((5..=6).contains(&shots.len()), "{shots:?}");
+    for pair in shots.windows(2) {
+        assert_eq!(pair[1] - pair[0], rate, "a second apart: {shots:?}");
     }
-    let stopped = r.health(sturdy).expect("the sturdy one");
-    assert!(
-        before - stopped <= 5,
-        "no shot lands while there is no interval (one may have been in flight): {before} then {stopped}"
-    );
-    assert_eq!(paused_calls(&mut r.server, tower), 1, "the timer is there");
+    assert_eq!(said.len(), shots.len(), "{said:#?}");
+    let tower_text = r.towers.file("tower.pta");
+    let line = tower_text
+        .lines()
+        .position(|l| l.contains("on every"))
+        .expect("the timer") as u32
+        + 1;
+    for (_, words, at) in &said {
+        assert!(
+            words.starts_with("`every` needs a time above zero between runs"),
+            "{words}"
+        );
+        assert_eq!(*at, Some(line), "said at the timer's line");
+    }
+    for pair in said.windows(2) {
+        assert_eq!(pair[1].0 - pair[0].0, u64::from(rate), "{said:#?}");
+    }
+    assert_eq!(paused_calls(&mut r.server, tower), 0, "no paused call");
 
-    // The rate put right: the timer finds it within a second or so and shoots on.
+    // The rate put right: the timer finds it within a second and shoots on, twice
+    // a second.
     support::set_setting(
         &mut r.server,
         tower,
@@ -1282,11 +1322,17 @@ fn a_timer_with_no_interval_says_so_and_tries_again() {
         FIRE_RATE,
         DynScalar::F64(2.0),
     );
+    let stopped = r.health(sturdy).expect("the sturdy one");
     r.server.step(rate * 3).unwrap();
     let again = r.health(sturdy).expect("the sturdy one");
     assert!(
-        stopped - again >= 10,
-        "it shoots again: {stopped} then {again}"
+        stopped - again >= 20,
+        "it shoots twice a second again: {stopped} then {again}"
+    );
+    assert_eq!(
+        warnings(&mut r.server).len(),
+        said.len(),
+        "nothing more is said once there is an interval"
     );
     r.server.shutdown().unwrap();
 }
@@ -1357,8 +1403,9 @@ fn a_live_edit_reaches_the_next_shot() {
         w.shots
     );
 
-    // The tower's code edited: twice the damage. Its paused timer is the same
-    // call, and runs the new code at its next time.
+    // The tower's code edited: twice the damage. Its timer is the same timer (the
+    // engine knows it by the number its interval as written gives it), and runs
+    // the new code at its next time.
     let before = w.shots.len();
     let tower_text = r.towers.file("tower.pta");
     let harder = tower_text.replace(
@@ -1370,7 +1417,6 @@ fn a_live_edit_reaches_the_next_shot() {
     w.reload(&mut r);
     w.step(&mut r, interval * 3);
     r.no_problems();
-    assert_eq!(paused_calls(&mut r.server, tower), 1, "the same timer");
     let after = &w.shots[before..];
     assert!(
         after.len() >= 2 && after.iter().all(|s| s.1 == 10),
@@ -1407,10 +1453,10 @@ fn a_live_edit_reaches_the_next_shot() {
         (300..=400).contains(&hits),
         "the keeper's new timer ran three or four times in two seconds: {hits}"
     );
-    assert_eq!(paused_calls(&mut r.server, keeper), 1);
+    assert_eq!(paused_calls(&mut r.server, keeper), 0, "no paused call");
 
-    // The tower's interval rewritten: a new timer, which starts; the old one's
-    // paused call is lost with its code.
+    // The tower's interval rewritten: a new timer, which the engine starts; the
+    // old one is declared no more.
     let slower = harder.replace("on every 1 / fire_rate", "on every 2 / fire_rate");
     assert_ne!(slower, harder);
     r.towers.save("tower.pta", &slower).expect("it compiles");
@@ -1427,7 +1473,7 @@ fn a_live_edit_reaches_the_next_shot() {
     for pair in after.windows(2) {
         assert_eq!(pair[1] - pair[0], interval * 2, "{:?}", w.shots);
     }
-    assert_eq!(paused_calls(&mut r.server, tower), 1, "one timer, the new one");
+    assert_eq!(paused_calls(&mut r.server, tower), 0, "no paused call");
     r.server.shutdown().unwrap();
 }
 

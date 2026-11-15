@@ -349,11 +349,8 @@ pub struct FnSig {
     /// A trait's default, which this component did not write itself [X3]: the
     /// trait whose function `name` gives the code.
     pub default_of: Option<DefaultOf>,
-    /// The code of an `on every` timer [T5]: it waits for the timer's first run,
-    /// then runs the handler's code and waits again, for as long as the component
-    /// exists. The index is of the hidden var that holds its paused call, so it is
-    /// started once ([`TIMER_VAR`]). Its one parameter says how it starts
-    /// ([`TIMER_FRESH`], [`TIMER_AGAIN`], or a time to wait first).
+    /// The code of an `on every` timer [T5], and how long its interval is now: what
+    /// the engine's timer runs each time it is due. The index is of its handler.
     pub timer: Option<usize>,
     /// It gives the value of a var or a setting of its component and does nothing
     /// else: how another entity's is read (`foe.Health.current`). Made for each one
@@ -397,36 +394,11 @@ pub enum Got {
     Setting(usize),
 }
 
-/// The start of the name of the hidden var a timer's paused call is kept in: no
-/// name a creator writes has two underscores before a number.
+/// The start of the name of the hidden var a timer's paused call was kept in, when
+/// a timer was a paused call (before the engine had timers of its own). No timer
+/// has one now; a mod saved then may still have the field, and the reload check
+/// says nothing of its going.
 pub const TIMER_VAR: &str = "every__";
-
-/// A name as a number that is the same in every build (FNV-1a, 31 bits): which of
-/// an entity's timers one is.
-pub(crate) fn name_number(name: &str) -> i64 {
-    let mut h: u32 = 0x811c_9dc5;
-    for b in name.bytes() {
-        h ^= u32::from(b);
-        h = h.wrapping_mul(0x0100_0193);
-    }
-    i64::from(h >> 1)
-}
-/// A timer's parameter when it starts for the first time: its first run lands at
-/// a seeded point in its interval [T5].
-pub const TIMER_FRESH: f64 = -1.0;
-/// A timer's parameter when it starts again after a run that failed: it waits its
-/// interval, read now.
-pub const TIMER_AGAIN: f64 = -2.0;
-/// A timer's parameter when its call failed in its first lines (its interval could
-/// not be read, or the tick's fuel ran out there): the seconds it waits before it
-/// starts again. Any time of zero or more is that wait.
-pub const TIMER_RETRY: f64 = 1.0;
-/// The longest a timer's interval may be, in seconds: past it (a rate of zero
-/// makes it endless) the run fails with words instead of waiting for ever.
-pub const TIMER_LONGEST: f64 = 1.0e9;
-/// The event of a timer's body ([`crate::thir::TypedBody::event`]): a timer is
-/// lowered as the function it is, and this is how the lowering knows one.
-pub const TIMER_EVENT: &str = "every";
 
 /// Where a default's code is: the file that declares its trait (a dependency's
 /// surface, for a dependency's trait) and the trait's name.
@@ -1339,8 +1311,11 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
                     if let Some(mut hs) =
                         handler_sig(&sig, &named, h, member_index, cx, &mut out.diagnostics)
                     {
-                        // A timer [T5]: its code is a function that waits, and the
-                        // paused call is kept in a var no source can name.
+                        // A timer [T5]: its code is a function of its own, which
+                        // the engine's timer for it runs (the engine keeps when).
+                        // It is named by the interval as written (and which one,
+                        // when two are written alike): an edit to that text makes
+                        // a new timer, and an edit to its code alone does not.
                         if let Some(text) = hs.every.clone() {
                             let alike = sig
                                 .handlers
@@ -1350,53 +1325,28 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
                             if alike > 0 {
                                 hs.qualified = format!("{}#{}", hs.qualified, alike + 1);
                             }
-                            // The var is named by the interval as written (and
-                            // which one, when two are written alike), as the
-                            // timer's waits are: an edit to that text makes a new
-                            // timer with a var of its own, empty, so it is started,
-                            // and the old one's var goes with its lost call.
-                            let written = match alike {
-                                0 => text.clone(),
-                                n => format!("{text}#{}", n + 1),
-                            };
-                            let var = sig.vars.len();
-                            sig.vars.push(VarSig {
-                                name: format!("{TIMER_VAR}{}", name_number(&written)),
-                                name_range: hs.event_range,
-                                ty: Ty::opt(Ty::Task),
-                                audience: Audience::Server,
-                                init: Const::None,
-                                was: Vec::new(),
-                            });
                             let calls = h
                                 .body()
                                 .map(|b| body_calls(b.syntax()).1)
                                 .unwrap_or_default();
                             sig.fns.push(FnSig {
-                                name: format!("{}#wait", hs.event),
+                                name: format!("{}#run", hs.event),
                                 name_range: hs.event_range,
                                 public: false,
-                                params: vec![HandlerParam {
-                                    name: "after#".to_string(),
-                                    name_range: hs.event_range,
-                                    ty: Ty::Time,
-                                    filter: None,
-                                    with: Vec::new(),
-                                    with_at: hs.event_range.end,
-                                }],
+                                params: Vec::new(),
                                 ret: Ty::Unit,
                                 fails: None,
                                 mints: None,
-                                qualified: format!("{}#wait", hs.qualified),
+                                qualified: format!("{}#run", hs.qualified),
                                 member_index,
-                                waits: true,
-                                waits_itself: true,
+                                waits: false,
+                                waits_itself: false,
                                 calls,
                                 of_handler: Some(sig.handlers.len()),
                                 ret_range: hs.event_range,
-                                wait_at: Some(hs.event_range),
+                                wait_at: None,
                                 default_of: None,
-                                timer: Some(var),
+                                timer: Some(sig.handlers.len()),
                                 getter: None,
                                 held: None,
                             });
@@ -1528,7 +1478,13 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
         // (one for players, one for anything) are two functions [W12c].
         for i in 0..sig.fns.len() {
             if let Some(h) = sig.fns[i].of_handler.and_then(|hi| sig.handlers.get(hi)) {
-                let qualified = format!("{}#wait", h.qualified);
+                // (A timer's does not wait: it is what its timer runs.)
+                let how = if sig.fns[i].timer.is_some() {
+                    "run"
+                } else {
+                    "wait"
+                };
+                let qualified = format!("{}#{how}", h.qualified);
                 sig.fns[i].name = qualified
                     .strip_prefix(&format!("{}.", sig.name))
                     .unwrap_or(&qualified)

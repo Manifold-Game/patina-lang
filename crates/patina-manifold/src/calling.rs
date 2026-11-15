@@ -88,6 +88,15 @@ impl Glue<'_> {
             args,
             results: vec![],
         });
+        // (In a timer's code, one of the tick's limits stops the timers.)
+        let zero = Operand::F64(0f64.to_bits());
+        self.tick_limit(
+            &mut b,
+            &ret,
+            rp,
+            None,
+            vec![zero.clone(), zero.clone(), zero],
+        )?;
         self.refuse_saying(
             &mut b,
             m,
@@ -160,6 +169,7 @@ impl Glue<'_> {
             args,
             results: vec![],
         });
+        self.tick_limit(&mut b, &ret, rp, None, nobody.clone())?;
         self.refuse_saying(
             &mut b,
             m,
@@ -313,6 +323,13 @@ impl Glue<'_> {
             args: vec![l(args), l(rp)],
             results: vec![],
         });
+        self.tick_limit(
+            &mut b,
+            &ret,
+            rp,
+            Some((l(has_region), l(within))),
+            vec![i32c(0), i32c(0)],
+        )?;
         self.refuse_saying(
             &mut b,
             m,
