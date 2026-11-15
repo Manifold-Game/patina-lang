@@ -15,8 +15,9 @@
 //! | a var's type changed and its kind did not (`time` to `float`), and no `upgrade` sets it | keeps the saved value as it is | warning `P0971` at the var |
 //! | a var removed (no `was` names it) | drops its value from every copy | warning `P0972` at the component |
 //! | a component removed (its script emptied, deleted or renamed away) | takes it off every entity, its values with it | warning `P0972` at the file it was in |
-//! | a var that holds items or coins removed, or its component removed | leaves them in cells nothing names | error `P0975` (Q10): they can't vanish [A6] |
-//! | a var that holds items or coins renamed with `was` | keeps its cells where they were: the renamed var reads them empty | error `P0975` (Q10) |
+//! | a var that holds items or coins removed, or its component removed | sends them to lost-and-found (E9) | error `P0975` (Q10): they can't leave the mod's hands [A6] |
+//! | a var that holds items or coins moved to another audience, or changed so it starts again | leaves them in cells no entry names | error `P0975` (Q10) |
+//! | a var that holds items or coins renamed with `was` | moves its cells with it (E9) | applies live |
 //!
 //! Everything else applies live: new vars start at their starting value, `was`
 //! names carry values over, safe widenings convert, an `upgrade` runs on each copy.
@@ -536,32 +537,37 @@ pub fn check(
                 };
                 kept.insert(old_name);
                 // A var that holds items or coins keeps them in cells named after
-                // it, which the engine does not move: renamed, it would read them
-                // empty, and nothing would name them (Q10).
-                if old_name != v.name
-                    && let Some(what) = &old.holds
-                {
-                    out.push(
+                // it, which follow it through a `was` rename (E9). Started again
+                // empty, it would leave them in cells no entry names (Q10).
+                let restarts_held = |why: String| {
+                    let what = old.holds.as_ref()?;
+                    Some(
                         Diagnostic::error(
                             "P0975",
                             v.name_range,
                             format!(
-                                "`{}` was `{old_name}`, which holds {what}: they stay where `{old_name}` kept them, so renaming it would lose them.",
+                                "`{}` holds {what}: {why}, which would lose them.",
                                 v.name
                             ),
                         )
                         .help(format!(
-                            "keep the name `{old_name}`: a var that holds items or coins can't be renamed in this compiler"
+                            "keep `{}` as it was, empty it in one release, and change it in the next",
+                            v.name
                         ))
                         .in_file(file),
-                    );
-                    continue;
-                }
+                    )
+                };
                 let upgrade_help = format!(
                     "add `upgrade(old) {{ if let before = old.{old_name} {{ {} = … }} }}`",
                     v.name
                 );
                 if old_part != p.local_id {
+                    if let Some(d) = restarts_held(
+                        "moving it to another audience starts every copy of it again empty".into(),
+                    ) {
+                        out.push(d);
+                        continue;
+                    }
                     out.push(
                         Diagnostic::warning(
                             "P0971",
@@ -576,12 +582,27 @@ pub fn check(
                     );
                     continue;
                 }
+                // Changed so that it no longer holds what its cells hold.
+                let now_holds = declared
+                    .and_then(|d| d.fields.get(k))
+                    .and_then(|f| f.holds.as_deref());
+                if old.holds.is_some()
+                    && now_holds != old.holds.as_deref()
+                    && let Some(d) = restarts_held(format!("as {} it can't keep them", article(&ty)))
+                {
+                    out.push(d);
+                    continue;
+                }
                 // What an upgrade sets is the upgrade's to carry.
                 if sets(&v.name) {
                     continue;
                 }
                 match carried(old, &ty, kind) {
                     Carried::Fine => {}
+                    Carried::Reset if old.holds.is_some() => out.extend(restarts_held(format!(
+                        "as {} every copy of it starts again empty",
+                        article(&ty)
+                    ))),
                     Carried::Reset => out.push(
                         Diagnostic::warning(
                             "P0971",

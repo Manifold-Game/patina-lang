@@ -1,9 +1,9 @@
 //! Rung 10's saves against a running game (O5, Q10): a field added to a map's
-//! value applies live; a var that holds items or coins can't be removed, renamed
-//! or taken away with its component, since the engine keeps what it holds in cells
-//! named after it, which a save does not move [A6]. A map that holds nothing of the
-//! kind is removed with the warning any var gets. Each case is a session that saves
-//! as `patina watch` does.
+//! value applies live; a var that holds items or coins can't be removed, taken away
+//! with its component, or started again empty, since the engine keeps what it holds
+//! in cells named after it [A6]; renamed with `was`, its cells move with it (E9). A
+//! map that holds nothing of the kind is removed with the warning any var gets. Each
+//! case is a session that saves as `patina watch` does.
 
 mod review_driver_support;
 
@@ -89,21 +89,57 @@ fn a_var_that_holds_items_or_coins_cannot_be_removed() {
     );
 }
 
+/// The engine moves a var's cells through a `was` rename (E9), so a var that holds
+/// items or coins may be renamed (Q10's condition).
 #[test]
-fn a_var_that_holds_items_cannot_be_renamed() {
+fn a_var_that_holds_items_or_coins_can_be_renamed() {
+    let Some(mut s) = session() else { return };
+    let b = s.save(&files(
+        &HOUSE
+            .replace(
+                "    var listings: [int: Listing] = [:]\n",
+                "    var offers: [int: Listing] = [:] was listings\n",
+            )
+            .replace(
+                "    var bank: [int: Coins] = [:]\n",
+                "    var vault: [int: Coins] = [:] was bank\n",
+            ),
+    ));
+    assert!(b.linked.is_some(), "{:#?}", s.rendered(&b));
+    assert_eq!(said(&b), []);
+}
+
+/// Started again empty, a var that holds items would leave them in cells no entry
+/// names: moving it to another audience, or changing it so it can't be carried.
+#[test]
+fn a_var_that_holds_items_cannot_start_again() {
     let Some(mut s) = session() else { return };
     let b = s.save(&files(&HOUSE.replace(
         "    var listings: [int: Listing] = [:]\n",
-        "    var offers: [int: Listing] = [:] was listings\n",
+        "    sync var listings: [int: Listing] = [:]\n",
     )));
     assert!(b.linked.is_none());
-    assert_eq!(
-        said(&b),
-        [(
+    // (With the warning any first var of an audience gets: a new part needs a
+    // restart.)
+    assert!(
+        said(&b).contains(&(
             "P0975",
-            "`offers` was `listings`, which holds items: they stay where `listings` kept them, so renaming it would lose them.".into(),
+            "`listings` holds items: moving it to another audience starts every copy of it again empty, which would lose them.".into(),
             true
-        )]
+        )),
+        "{:#?}",
+        said(&b)
+    );
+    let b = s.save(&files(&HOUSE.replace(
+        "    var bank: [int: Coins] = [:]\n",
+        "    var bank: [int: int] = [:]\n",
+    )));
+    let w = said(&b);
+    assert_eq!(w.len(), 1, "{w:#?}");
+    assert_eq!((w[0].0, w[0].2), ("P0975", true));
+    assert!(
+        w[0].1.starts_with("`bank` holds coins: as "),
+        "{w:#?}"
     );
 }
 
