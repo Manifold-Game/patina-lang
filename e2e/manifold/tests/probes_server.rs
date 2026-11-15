@@ -747,6 +747,7 @@ fn what_rung_9_added_runs() {
             0, // the turns that wait have not come yet
             7, // max(4, 7)
             4, // min(4, 7)
+            2, // a range that ends at the largest int runs its last turn and ends
         ]
     );
     // `kept?.Pebble?.weigh(entity)` reached the nearest pebble, whose event told

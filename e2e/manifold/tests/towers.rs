@@ -127,7 +127,7 @@ fn serve(tmp: &std::path::Path) -> (Server, Client, u64, glam::Vec3) {
             ServeOptions::default()
                 .development()
                 .saves_in(tmp.join("saves"))
-                .fill_block(&format!("{PACK}:floor")),
+                .fill_block(format!("{PACK}:floor")),
         )
         .expect("a development session");
     // A player, so the ground around them is loaded.

@@ -85,7 +85,15 @@ impl Glue<'_> {
             args,
             results: vec![],
         });
-        self.refuse_unless_ok(&mut b, m, &ret, rp, "the entity's position was not read")?;
+        self.refuse_saying(
+            &mut b,
+            m,
+            &ret,
+            rp,
+            "the entity's position was not read",
+            &[],
+            &[("too-large", Self::TOO_MUCH)],
+        )?;
         let rows = b.load(MemTy::I32, l(rp), po);
         let (first, count) = Self::rows_of(&mut b, rows);
         let present = b.set(ValTy::I32, Expr::Op(i32c(0)));
@@ -211,7 +219,15 @@ impl Glue<'_> {
             args: vec![l(args), l(rp)],
             results: vec![],
         });
-        self.refuse_unless_ok(&mut b, m, &ret, rp, "the world was not searched")?;
+        self.refuse_saying(
+            &mut b,
+            m,
+            &ret,
+            rp,
+            "the world was not searched",
+            &[],
+            &[("too-large", Self::TOO_MUCH_OR_WIDE)],
+        )?;
         let rows = b.load(MemTy::I32, l(rp), po);
         let n = b.load(MemTy::I32, l(rp), po + 4);
         b.ret(vec![l(rows), l(n)]);

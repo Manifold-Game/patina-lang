@@ -21,9 +21,9 @@
 //!
 //! - `a_hundred_towers_on_one_tick`: a hundred towers made to fire on the same tick,
 //!   against the engine's 64 region queries and 16,384 rows a mod a tick. What a
-//!   creator sees, and which towers fire. It pins two things the engine does today:
-//!   past the row limit a list is cut short, or empty, with no error; and of the
-//!   towers whose runs fail on one tick, all but two never run again.
+//!   creator sees, which towers fire, and that no tower's timer is lost. It pins
+//!   one thing the engine does today: past the row limit a list is cut short with
+//!   no error.
 
 mod support;
 
@@ -258,7 +258,7 @@ fn rig(rate: f64) -> Rig {
         .serve_with(
             ServeOptions::default()
                 .development()
-                .fill_block(&format!("{PACK}:floor")),
+                .fill_block(format!("{PACK}:floor")),
         )
         .expect("a development session");
     let mut ada = server.join("ada").expect("ada joins");
@@ -887,27 +887,28 @@ fn a_hundred_towers_on_one_tick() {
                 "inside the row limit every find is whole: {first:?}"
             );
         }
-        // TODAY (engine `5936417bc`): of the towers whose runs fail on one tick,
-        // two start again and the rest never run again. The engine counts failed
-        // resumes by function, clears the count only when the tick's task work is
-        // applied, and from the third in a row drops the task with no last
-        // resume, which is where a timer starts its next call. Nothing a creator
-        // sees says a tower's timer is gone. When the engine gives every failed
-        // task its clean-up, `dropped` is 0 and every tower has its timer.
-        let dropped: u32 = by_tick
-            .iter()
-            .map(|(_, _, failed)| failed.saturating_sub(2))
-            .sum();
+        // No tower's timer is lost. A run that fails past a limit is undone, its
+        // paused call cleans up, and the clean-up starts the timer's next call an
+        // interval on. (Until engine `2d014265b` the engine dropped the third
+        // such call of a tick, and those after it, with no clean-up: 7 towers
+        // here never ran again with 100 in reach, and 24 with 1,000. This test
+        // pinned those counts.)
+        let lost = TOWERS - support::tasks(&mut r.server, MOD).len();
         let never = state.iter().filter(|(runs, _)| *runs == 0).count();
+        let fewest = state.iter().map(|(runs, _)| *runs).min().unwrap_or(0);
         eprintln!(
-            "[{p}]   three volleys on: the engine has dropped {dropped} towers' timers for good; {never} towers have never found"
+            "[{p}]   three volleys on: {lost} towers' timers lost; {never} towers have never found; the fewest runs of any tower {fewest}"
         );
-        assert!(dropped > 0);
-        assert_eq!(
-            support::tasks(&mut r.server, MOD).len(),
-            TOWERS - dropped as usize,
-            "a timer for each tower the engine did not drop"
+        assert_eq!(lost, 0, "every tower has its timer");
+        assert!(
+            notices.iter().any(|n| n.contains("too much asked this tick")),
+            "the words say what was refused: {notices:#?}"
         );
+        if near as i64 * QUERIES_A_TICK as i64 <= ROWS_A_TICK {
+            // Inside the row limit every tower fires in every volley, the ones
+            // that failed a tick or an interval late.
+            assert!(fewest >= 2, "{:?}", state.iter().map(|s| s.0).collect::<Vec<_>>());
+        }
         r.server.shutdown().unwrap();
     }
 }

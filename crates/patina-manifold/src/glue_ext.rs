@@ -195,6 +195,15 @@ impl Glue<'_> {
         self.refuse_unless(b, m, ret, rp, what, &[])
     }
 
+    /// What the engine's `too-large` means where a mod reads rows: the mod has been
+    /// handed all the rows a mod may have in one tick (16,384).
+    pub(crate) const TOO_MUCH: &'static str = "too much asked this tick";
+    /// And where it searches a region, where the engine uses the same word for
+    /// three things: the tick's searches are spent (64), its rows are, or the
+    /// region is wider than a search may be.
+    pub(crate) const TOO_MUCH_OR_WIDE: &'static str =
+        "too much asked this tick|, or too wide an area";
+
     /// The engine's code for a sound it drops because the tick's sound budget is
     /// spent (`emit-error::other`).
     pub(crate) const RATE_LIMITED: &'static str = "rate-limited";
@@ -337,7 +346,14 @@ impl Glue<'_> {
                         );
                     });
                 } else {
-                    let (how, how_len) = Self::text(m, &how);
+                    // Words in two parts (`first|more`) are kept as two texts, so
+                    // that two calls whose words begin alike share the beginning.
+                    let (how, more) = how.split_once('|').unwrap_or((how.as_str(), ""));
+                    let (how, how_len) = Self::text(m, how);
+                    let (more, more_len) = match more {
+                        "" => (i32c(0), i32c(0)),
+                        more => Self::text(m, more),
+                    };
                     b.if_(l(is), |b| {
                         b.call_fn(
                             FAIL_JOINED,
@@ -346,8 +362,8 @@ impl Glue<'_> {
                                 what_len.clone(),
                                 how.clone(),
                                 how_len.clone(),
-                                i32c(0),
-                                i32c(0),
+                                more,
+                                more_len,
                             ],
                             &[],
                         );

@@ -21,6 +21,7 @@ hoard--public 2 stage:int,kept:int,cleanups:int I64;I64;I64
 hoard--settings 1 doublings:int I64
 lister 1 kept:Entity?,counting:Task? Option(EntityRef);I64
 lister--public 1 found:int,nearest:int,farthest:int,heaviest:int,lightest:int,some_heavy:int,heavy:int,no_turns:int,one_turn:int,turns:int,most:int,least:int I64;I64;I64;I64;I64;I64;I64;I64;I64;I64;I64;I64
+lister--public 2 found:int,nearest:int,farthest:int,heaviest:int,lightest:int,some_heavy:int,heavy:int,no_turns:int,one_turn:int,turns:int,most:int,least:int,at_the_end:int I64;I64;I64;I64;I64;I64;I64;I64;I64;I64;I64;I64;I64
 orders 1  -
 orders--public 1 turn:int,total:int I64;I64
 overflow 1  -

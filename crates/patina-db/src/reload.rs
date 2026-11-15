@@ -316,7 +316,8 @@ pub fn conversion(old: &str, new: &str) -> Option<Conversion> {
     if int(old) && new == "F64" {
         return Some(Conversion::Widen);
     }
-    if matches!(old, "F64" | "Bool" | "String") && old == new {
+    // (`EntityRef`: an entity in a var, which is the same value in every build.)
+    if matches!(old, "F64" | "Bool" | "String" | "EntityRef") && old == new {
         return Some(Conversion::Same);
     }
     if let (Some(a), Some(b)) = (inner(old, "AssetRef"), inner(new, "AssetRef")) {

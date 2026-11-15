@@ -1783,11 +1783,13 @@ fn what_a_mods_bytes_are() {
     };
     let shipped = |l: &Linked| part(l, "all without names");
     // Nothing unused costs a byte (rung 9): neither mod has a timer, a spawn, a
-    // range or a list function, and each is byte for byte what it was before
-    // those were built.
+    // range or a list function. The belt is byte for byte what it was before those
+    // were built. The nova is 43 bytes more (it was 39,850 and 30,550), and uses
+    // what they are: it searches the world and reads a position, and those two
+    // calls now say in words what the engine's `too-large` means there.
     assert_eq!(
         (nova.component.len(), shipped(&nova)),
-        (39_850, 30_550),
+        (39_893, 30_593),
         "patina-nova"
     );
     assert_eq!(

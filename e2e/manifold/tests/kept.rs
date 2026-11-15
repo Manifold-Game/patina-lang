@@ -38,7 +38,7 @@ fn serve(tmp: &std::path::Path) -> (Server, Client, u64) {
             ServeOptions::default()
                 .development()
                 .saves_in(tmp.join("saves"))
-                .fill_block(&format!("{PACK}:floor")),
+                .fill_block(format!("{PACK}:floor")),
         )
         .expect("a development session");
     let mut ada = server.join("ada").expect("ada joins");

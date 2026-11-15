@@ -37,6 +37,7 @@ component Lister {
     sync var turns = 0          // 1 + 2 + 3, a wait in each turn
     sync var most = 0           // max(found, 7)
     sync var least = 0          // min(found, 7)
+    sync var at_the_end = 0     // the turns of a range that ends at the largest int
     var kept: Entity? = none
     var counting: Task? = none
 
@@ -53,6 +54,7 @@ component Lister {
         for i in 4..4 { one_turn += i }
         most = max(found, 7)
         least = min(found, 7)
+        for i in 9223372036854775806..9223372036854775807 { at_the_end += 1 }
         if let p = near.first { kept = p }
         kept?.Pebble?.weigh(entity)
         counting = start count_up()

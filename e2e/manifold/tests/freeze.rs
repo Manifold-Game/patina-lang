@@ -661,13 +661,16 @@ component Glutton: Freezable {
     sync var spins = 0
 
     fn freeze(duration: time) {
-        while true {
+        while spins >= 0 {
             spins += 1
         }
     }
 }
 ";
 
+// (The glutton's loop was `while true` until rung 9, which refuses a loop that
+// nothing in it can end. This one could end, as far as the checker can tell: it
+// would at the largest int, long after the run's fuel is spent.)
 /// The question a shipped build leaves open: with no `name` section and no
 /// `component-name`, does a failure still say where it was? Both mods are built
 /// as `patina build --ship` writes them and run on the native host: a trap in an
@@ -744,7 +747,7 @@ fn a_shipped_build_fails_with_its_lines() {
     let at = spent[0].primary_position().expect("a source position");
     assert_eq!(at.path.as_str(), "scripts/failing.pta");
     let (from, to) = (
-        support::line_of(FAILING, "while true"),
+        support::line_of(FAILING, "while spins >= 0"),
         support::line_of(FAILING, "spins += 1") + 1,
     );
     assert!(

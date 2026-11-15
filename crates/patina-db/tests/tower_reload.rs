@@ -177,4 +177,14 @@ fn an_entity_var_added() {
     // save keeps.
     let kind = format!("{:?}", fields[1].1);
     assert!(kind.contains("EntityRef"), "{kind}");
+    // Saved again with the var as it is: the same var, and nothing to say of it.
+    let again = keeps.replace("beats += 1", "beats += 2");
+    assert_ne!(again, keeps);
+    let b = s.save(&again);
+    assert!(b.linked.is_some(), "{:#?}", all_said(&b));
+    assert_eq!(
+        warnings(&b),
+        [],
+        "an entity var is the same var at the next save"
+    );
 }
