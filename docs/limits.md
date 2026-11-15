@@ -1,9 +1,10 @@
 # Limits: what a script meets today
 
 What this compiler and this engine do not do yet, where a creator would expect them
-to, and what a script meets at the engine's limits. As of rung 9 (the tower defense),
-against the engine at `75311fda6` (whose entity timers `on every` runs on). Each line says what happens, so that nothing here is
-a surprise found in play. The slice reports say why; `docs/slice-9-report.md` is the
+to, and what a script meets at the engine's limits. As of rung 10 (the auction house),
+against the engine at `48db360be` (with its container layouts, held stacks' kinds,
+cells that follow a renamed var, and a run's item ops checked at the call). Each line says what happens, so that nothing here is
+a surprise found in play. The slice reports say why; `docs/slice-10-report.md` is the
 latest.
 
 ## Who owns an entity
@@ -124,3 +125,109 @@ Limits are for each mod, each tick:
 - A setting that points at a placed thing (`let lever: Button`) is that thing's lasting
   id; the editor's own picker for it is not used yet.
 - Rates are per second only (`2/s`).
+
+## Maps
+
+- A map's keys are `int`s: "a map's keys can only be ints in this compiler yet".
+- A map lives in a component's `var` (or `sync var`) and nowhere else, and starts
+  empty, `[:]`, with its type written. It can't be copied, passed, given back, written
+  out with entries, kept in a struct, or hold a map or a list.
+- Its entries are in the order they were added; setting a key that is there keeps
+  its place.
+- `m[k]` is `V?`; `m[k] = v` adds or replaces; `contains(k)`, `remove(k)`, `count`,
+  `keys`, `values`; `for k, v in m` goes over the map as it was when the loop began,
+  so taking entries out inside the loop changes neither the turns nor what each turn
+  sees. Not built: `m[k, or: d]`, `+=` through a key (write
+  `scores[k] = (scores[k] ?? 0) + 1`).
+- **A run reads a map whole.** A run of the component decodes the map from its part
+  when it starts and, when it may change it, encodes it whole when it ends: about
+  340 fuel an entry for a map of ints and 860 for a struct of three fields (at 1,000
+  entries 337,000 and 863,000 fuel, parts of 3.9 KB and 11.8 KB). A run reading one
+  key of an int map of 65,536 entries costs 40 million fuel, two fifths of a mod's
+  tick budget (100 million by default). Changes are not sent entry by entry (E4).
+- Finding a key looks through the entries in order, so `m[k] = v` on a map of n
+  entries looks at up to n of them: adding a thousand entries to an int map of 1,000
+  costs 28 million fuel, to one of 16,000 303 million, to one of 65,536 1.2 billion.
+- A call on another entity whose code can reach the map's component writes the map
+  back before the call and reads it again after; a call whose code can't (it stays on
+  its own entity, or reaches only components the caller holds none of) does neither.
+- **The first limit is a run's memory.** The engine sets no limit on a part's size.
+  A run holds the part as it came, the map's rows (eight bytes a cell) and the part
+  going back, in the 64 MiB a run may have: a map of sixteen-int rows was refused at
+  98,000 entries (a 4.9 MB part), and an int map held 65,537 (377 KB) with no
+  refusal. A run that needs more fails, and nothing of it happens: "this run needs
+  more memory than a run may have: its maps hold too much to read and write in one
+  run". A handler's run that fails this way is one of the engine's three strikes
+  against the mod ("strike 1 of 3"). Its fuel is the limit to watch long before.
+- A `sync var` map is sent whole to those who see it, whenever it changes.
+- **A map that holds items or coins** keeps each entry's in a cell of the entity's
+  own, named after the var and the key (`listings/7`). An entity has 256 cells at
+  most, across every component and mod: a put into the 257th fails the run at the
+  line, and nothing of it happens (the seller keeps the item; the house is as it
+  was): "the entity holds as many cells as it may: each amount it holds, and each map
+  entry's item or coins, takes one".
+- Putting an entry where one holds items or coins fails the run at the line:
+  "`listings[next_id]` already holds a listing: putting another there would lose its
+  item." An entry whose cell doesn't hold what it shows (only an engine fault makes
+  one) fails a run that takes it out: "`listings[id]` shows an item stack its cell
+  doesn't hold: the entry and its cell disagree".
+
+## Items and coins (one of a kind)
+
+- An item stack, coins, and a struct holding one are in one place at a time. The
+  checker holds it: what a body takes is handed on (given, put in a map, merged,
+  burned, returned) on every path, or it "would vanish here"; what is given can't be
+  used after; `m[k]` and a loop's value over a map are a look, which can be read and
+  not handed over. A `fail` holds nothing: the failed run is undone, and what it took
+  goes back.
+- A parameter of a mod's function that is an item stack or coins always takes what it
+  is given: the function must hand it on, on every path. `look` before a parameter's
+  type is a word of the host's functions only.
+- Nothing is held across a `wait`: a wait ends the run.
+- A struct in a map holds at most one item stack. An amount can't be a struct's
+  field yet.
+- `split` of coins the run holds can't fail; asking for more than it holds fails the
+  run: "`payment` holds 50 coins and can't give 51." `split` of a var can fail
+  (`AmountError`), and must be handled.
+- **Players see an item kind's key** (`patina-auction:apple`), not its name, until
+  text is translated (C11).
+- `give` fails `BagFull` when the bag has no room for the stack, and the stack is
+  still the run's. Room is checked at the call, against what the tick's earlier runs
+  put in the bag, so `has_room_for` and `give` agree within a tick.
+- The auction house's item calls reach only a bag whose layout lets a mod in: an entry
+  `(principal: Node("container.access"), allow: [View, Deposit, Withdraw])`, and
+  `container.access` in the mod's `[permissions] uses`; taking from a slot needs
+  `item.edit` too.
+- **Saves.** A var that holds items or coins can't be removed ("`listings` holds
+  items: removing it would lose them. Empty it in one release, remove it in the
+  next."), and neither can its component: the build is refused (the engine would send
+  what they hold to lost-and-found). Nor can it move between `var` and `sync var`, or
+  change so that it starts again or no longer holds them: "`listings` holds items:
+  moving it to another audience starts every copy of it again empty, which would lose
+  them." Renamed with `was`, its cells go with it. A field added to a map's value
+  applies live, at its kind's zero (`0`, `false`, the first case): a struct's fields
+  have no defaults of their own yet. Not caught yet: a release that changes a map's
+  value so that one entry can't be carried over (a case taken out of an enum in it)
+  resets the whole map in the engine, and the items it held stay in cells no entry
+  names.
+
+## Requests
+
+- `on request name(player: Player, …)`: who sent it first, then the values it carries,
+  each an `int`, `float`, `bool`, `string` (256 bytes at most) or a case of an enum
+  whose cases carry nothing.
+- A request whose values are not the handler's (a wrong kind, too few, too many) is
+  dropped, and nothing says so yet.
+- A player may send each request 5 times a second; one sent from too far from the
+  entity is refused by the engine.
+- Not built: requests sent by client code this compiler builds, and screens.
+
+## Real time and players kept
+
+- `now()` is the real time, the same for the whole tick; a `Moment` plus or minus a
+  time that would pass the largest or the smallest moment is held there. Not built: a
+  `Moment` in text, a `Moment` setting, `world.clock`.
+- A player kept in a map is their id. Comparing two never looks them up; telling
+  them, or reaching their components or their bag, finds them first. One who is away
+  is still who they are: `online` is false, and their bag and purse can't be reached.
+
