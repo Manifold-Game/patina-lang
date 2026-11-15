@@ -11,6 +11,7 @@ pub mod predict;
 pub mod prelude;
 pub mod thir;
 pub mod ty;
+pub mod unique;
 
 pub use check::{BodySyntax, CheckCx, Checked, check_body, check_handler};
 pub use diag::{Diagnostic, Edit, Fix, Severity};

@@ -267,6 +267,23 @@ pub fn check_body(cx: CheckCx<'_>, component: usize, body: BodySyntax<'_>) -> Ch
     if computes_only(comp.holder) {
         compute_rules(&stmts, cx, &mut c.diags);
     }
+    // Unique values [A6], on a body with no other error: what it holds is handed on
+    // on every path, a look is only read, nothing is used once given.
+    if !c.diags.iter().any(|d| d.is_error()) {
+        let found = crate::unique::check(
+            cx,
+            &crate::unique::BodyIn {
+                component: comp,
+                kind: c.kind,
+                qualified: &qualified,
+                locals: &c.locals,
+                params: &params,
+                stmts: &stmts,
+                range: code.unwrap_or(syntax_range),
+            },
+        );
+        c.diags.extend(found);
+    }
     let header_start = keyword.unwrap_or(syntax_range.start);
     let header_end = code.map_or(syntax_range.end, |r| r.start);
     Checked {
@@ -1724,9 +1741,13 @@ impl Cx<'_> {
         value: &Expr,
         range: TextRange,
     ) -> (LocalId, Vec<String>) {
+        // `if let p: Player with CoinPurse = to`: a player or an entity that is
+        // always there, narrowed by the components it must have [F2].
+        let narrows = i.let_type().is_some_and(|t| !t.with().is_empty());
         let inner = match value.ty {
             Ty::Opt(t) => *t,
             Ty::Error => Ty::Error,
+            t @ (Ty::Player | Ty::Entity) if narrows => t,
             other => {
                 let what = self.a(other);
                 self.report(diag(|| {

@@ -1,0 +1,1497 @@
+//! Unique values [A6]: an item stack, an amount (`Coins`), a struct that holds one,
+//! and a `T?` of one. Each is in one place at a time: what a body holds is handed
+//! on (to a call that takes it, into a map, merged, burned, returned) on every
+//! path, never copied, never left to vanish. A flow pass over a checked body, in
+//! the checker alone: nothing is emitted for it. The engine's backstop stays (a run
+//! that ends holding a value fails `unbalanced`); this pass is meant to make it
+//! unreachable.
+//!
+//! A *place* is a local and a field path in it (`sold.item`). Each unique part of a
+//! place is held, given, given on some paths only, a look, or empty (a `T?` known
+//! to be none). A struct is given by its parts: after `sold.item` is given,
+//! `sold.price` is still there.
+//!
+//! - **Held** comes from a call that gives a unique value (`take`, `withdraw`, a
+//!   mod's own function), `m.remove(k)`, `split`, `mint`, a struct built of held
+//!   values, and a parameter of a mod's function: it takes what it is given, and
+//!   the body must hand it on (Q7).
+//! - **A look** comes from `m[k]`, a loop's value over a map and a map's `values`:
+//!   its parts can be read, never handed over.
+//! - **`fail` is a way out that holds nothing**: a failed call is undone [A2], so
+//!   what it held goes back. A call that takes a value and fails gives it back.
+//! - **A wait ends the run**, and what a run holds must be handed on before it
+//!   ends: nothing is held across a wait.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::rc::Rc;
+
+use patina_syntax::TextRange;
+
+use crate::check::CheckCx;
+use crate::diag::Diagnostic;
+use crate::items::ComponentSig;
+use crate::thir::{
+    AmountOp, BodyKind, Expr, ExprKind, InterpPart, ListFn, Local, LocalId, MapAll, MapOp, Node,
+    Pat, Place, Stmt, Trigger, WaitKind, walk,
+};
+use crate::ty::Ty;
+
+/// A body to check.
+pub struct BodyIn<'a> {
+    pub component: &'a ComponentSig,
+    pub kind: BodyKind,
+    /// `AuctionHouse.purchase`.
+    pub qualified: &'a str,
+    pub locals: &'a [Local],
+    pub params: &'a [LocalId],
+    pub stmts: &'a [Stmt],
+    /// The body's code.
+    pub range: TextRange,
+}
+
+/// What the body does with its unique values that it may not, in source order.
+pub fn check(cx: CheckCx<'_>, b: &BodyIn<'_>) -> Vec<Diagnostic> {
+    if b.kind == BodyKind::Upgrade || !holds_any(b) {
+        return Vec::new();
+    }
+    let mut p = Pass {
+        cx,
+        b,
+        flow: Some(Flow::new()),
+        scopes: vec![Vec::new()],
+        loops: Vec::new(),
+        quiet: 0,
+        told: BTreeSet::new(),
+        diags: Vec::new(),
+        reads: Vec::new(),
+        took: Vec::new(),
+        returning: false,
+        closure: 0,
+    };
+    // A parameter of a unique type takes what it is given (Q7).
+    for id in b.params {
+        p.bind(*id, Val::Fresh, b.range);
+    }
+    for s in b.stmts {
+        p.stmt(s);
+    }
+    let end = b.stmts.last().map_or(b.range, Stmt::range);
+    p.close_scope(end);
+    p.diags.sort_by_key(|d| d.range.start);
+    p.diags
+}
+
+/// Whether anything in the body is unique: a body with nothing unique has nothing
+/// to follow, and is not walked again (code nests as deep as its source, call K).
+fn holds_any(b: &BodyIn<'_>) -> bool {
+    if b.locals.iter().any(|l| l.ty.is_unique()) {
+        return true;
+    }
+    let mut found = false;
+    walk(b.stmts, &mut |n| {
+        if let Node::Expr(e) = n
+            && e.ty.is_unique()
+        {
+            found = true;
+        }
+        !found
+    });
+    found
+}
+
+/// The unique parts of a value of type `ty`, as field paths: `[]` for a value that
+/// is unique as a whole, and each field holding one for a struct.
+fn parts(ty: Ty) -> Vec<Vec<usize>> {
+    match ty {
+        Ty::Struct(s) if ty.is_unique() => {
+            let mut out = Vec::new();
+            for (i, (_, t)) in s.fields.iter().enumerate() {
+                for mut p in parts(*t) {
+                    p.insert(0, i);
+                    out.push(p);
+                }
+            }
+            out
+        }
+        t if t.is_unique() => vec![Vec::new()],
+        _ => Vec::new(),
+    }
+}
+
+/// Where a look comes from: `listings[id]`, a loop over `listings`.
+#[derive(Debug, PartialEq)]
+struct Source {
+    /// The map var's name.
+    map: String,
+    /// The key as written (`id`), or `…`.
+    key: String,
+    /// The map's value in words (`listing`).
+    value: String,
+    /// The map's name where it is read, when there is one to point at.
+    name: Option<TextRange>,
+    /// `listings[id]`, which the fix replaces.
+    index: Option<TextRange>,
+}
+
+/// A hand-over: where, and to whom when it can be said ("the buyer").
+#[derive(Clone, Debug, PartialEq)]
+struct Gift {
+    at: TextRange,
+    to: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+enum State {
+    Held,
+    Given(Gift),
+    /// Given on some paths, held on others.
+    Maybe(Gift),
+    Look(Rc<Source>),
+    /// A `T?` known to be none: nothing to hand on.
+    Empty,
+}
+
+/// Each unique part of each local in scope, by the local and the part's path.
+type Flow = BTreeMap<(LocalId, Vec<usize>), State>;
+
+/// What an expression gives, as far as unique values go.
+#[derive(Clone, Debug)]
+enum Val {
+    /// Nothing unique, or nothing the pass follows.
+    Plain,
+    /// A new value no place holds yet: it must be handed on or bound.
+    Fresh,
+    /// `none`.
+    Empty,
+    /// A place, read or handed over by what takes it: its local, its field path, and
+    /// the expression as written.
+    Place(LocalId, Vec<usize>, TextRange),
+    /// A look, and where it comes from.
+    Look(Rc<Source>),
+}
+
+struct Loop {
+    range: TextRange,
+    /// How many scopes were open outside it.
+    depth: usize,
+    breaks: Vec<Option<Flow>>,
+    conts: Vec<Option<Flow>>,
+}
+
+struct Pass<'a> {
+    cx: CheckCx<'a>,
+    b: &'a BodyIn<'a>,
+    /// What is held where, here; `None` where no code runs (after a way out).
+    flow: Option<Flow>,
+    /// The locals of each open scope that have unique parts.
+    scopes: Vec<Vec<LocalId>>,
+    loops: Vec<Loop>,
+    /// Above 0 while a loop's state is being found: nothing is said.
+    quiet: u32,
+    /// What was said, so each place and each look is said once.
+    told: BTreeSet<(u8, TextRange)>,
+    diags: Vec<Diagnostic>,
+    /// `let kind = sold.item.kind`: each read bound to a local (its name, the read
+    /// as written, where the `let` is).
+    reads: Vec<(String, String, u32)>,
+    /// What calls took, and how each part was before: given back where a call
+    /// fails.
+    took: Vec<((LocalId, Vec<usize>), State)>,
+    /// Inside a `return`'s value.
+    returning: bool,
+    /// Inside a closure, which computes only.
+    closure: u32,
+}
+
+fn merge(a: Option<Flow>, b: Option<Flow>) -> Option<Flow> {
+    let (a, b) = match (a, b) {
+        (None, x) | (x, None) => return x,
+        (Some(a), Some(b)) => (a, b),
+    };
+    let mut out = a;
+    for (k, y) in b {
+        let s = match out.remove(&k) {
+            Some(x) => meet(x, y),
+            None => y,
+        };
+        out.insert(k, s);
+    }
+    Some(out)
+}
+
+fn meet(x: State, y: State) -> State {
+    use State::*;
+    if x == y {
+        return x;
+    }
+    match (x, y) {
+        (Maybe(g), _) | (_, Maybe(g)) => Maybe(g),
+        (Given(g), Held) | (Held, Given(g)) => Maybe(g),
+        (Given(g), _) | (_, Given(g)) => Given(g),
+        (Look(s), _) | (_, Look(s)) => Look(s),
+        // There on one path, none on the other: it must be handed on there.
+        _ => Held,
+    }
+}
+
+/// A name as said in a sentence: `the buyer`.
+fn the(name: &str) -> String {
+    format!("the {}", name.replace('_', " "))
+}
+
+/// A type's name in words: `ItemStack` is "item stack".
+fn words(name: &str) -> String {
+    let mut out = String::new();
+    for (i, c) in name.chars().enumerate() {
+        if c.is_uppercase() && i > 0 {
+            out.push(' ');
+        }
+        out.extend(c.to_lowercase());
+    }
+    out
+}
+
+/// `sold.item`'s token in a use: the field's name, or the local's.
+fn last_name(range: TextRange, name: &str) -> TextRange {
+    let len = name.len() as u32;
+    if range.len() > len {
+        TextRange::new(range.end - len, range.end)
+    } else {
+        range
+    }
+}
+
+impl Pass<'_> {
+    fn say(&mut self, kind: u8, key: TextRange, d: Diagnostic) {
+        if self.quiet > 0 || !self.told.insert((kind, key)) {
+            return;
+        }
+        self.diags.push(d);
+    }
+
+    fn get(&self, key: &(LocalId, Vec<usize>)) -> Option<State> {
+        self.flow.as_ref()?.get(key).cloned()
+    }
+
+    fn set(&mut self, key: (LocalId, Vec<usize>), st: State) {
+        if let Some(f) = &mut self.flow {
+            f.insert(key, st);
+        }
+    }
+
+    fn local(&self, id: LocalId) -> &Local {
+        &self.b.locals[id.0 as usize]
+    }
+
+    /// The parts of `id` under `path` (or the part `path` is in).
+    fn under(&self, id: LocalId, path: &[usize]) -> Vec<(LocalId, Vec<usize>)> {
+        let Some(f) = &self.flow else { return Vec::new() };
+        f.keys()
+            .filter(|(l, p)| *l == id && (p.starts_with(path) || path.starts_with(p)))
+            .cloned()
+            .collect()
+    }
+
+    /// A place as written: `sold.item`.
+    fn place_text(&self, id: LocalId, path: &[usize]) -> String {
+        let mut out = self.local(id).name.clone();
+        let mut ty = self.local(id).ty;
+        for i in path {
+            match ty {
+                Ty::Struct(s) => {
+                    out.push('.');
+                    out.push_str(&s.fields[*i].0);
+                    ty = s.fields[*i].1;
+                }
+                _ => break,
+            }
+        }
+        out
+    }
+
+    /// The last name of a place: `item` of `sold.item`.
+    fn place_last(&self, id: LocalId, path: &[usize]) -> String {
+        let text = self.place_text(id, path);
+        text.rsplit('.').next().unwrap_or(&text).to_string()
+    }
+
+    /// An expression as written, where it is a simple read: `sold.item.kind`.
+    fn render(&self, e: &Expr) -> String {
+        match &e.kind {
+            ExprKind::Local(id) => self.local(*id).name.clone(),
+            ExprKind::Field { base, index } => {
+                let name = match base.ty {
+                    Ty::Struct(s) => s.fields.get(*index).map(|f| f.0.clone()),
+                    _ => ["x", "y", "z"].get(*index).map(|s| s.to_string()),
+                };
+                format!("{}.{}", self.render(base), name.unwrap_or_else(|| "…".into()))
+            }
+            ExprKind::HostCall {
+                binding,
+                receiver,
+                args,
+                ..
+            } if args.is_empty() => {
+                let name = self
+                    .cx
+                    .prelude
+                    .binding(*binding)
+                    .map_or("…".to_string(), |m| m.name.clone());
+                format!("{}.{name}", self.render(receiver))
+            }
+            ExprKind::MapKey { op, var, key } => {
+                let (m, k) = (&self.b.component.vars[*var].name, self.render(key));
+                match op {
+                    MapOp::Get => format!("{m}[{k}]"),
+                    MapOp::Remove => format!("{m}.remove({k})"),
+                    MapOp::Contains => format!("{m}.contains({k})"),
+                }
+            }
+            ExprKind::MapAll { op, var } => {
+                let m = &self.b.component.vars[*var].name;
+                match op {
+                    MapAll::Count => format!("{m}.count"),
+                    MapAll::Keys => format!("{m}.keys"),
+                    MapAll::Values => format!("{m}.values"),
+                }
+            }
+            ExprKind::Int(n) => n.to_string(),
+            ExprKind::Var(i) => self.b.component.vars[*i].name.clone(),
+            ExprKind::Setting(i) => self.b.component.settings[*i].name.clone(),
+            ExprKind::SelfEntity => "entity".into(),
+            _ => "…".into(),
+        }
+    }
+
+    /// Who a call's receiver is, when it is a local: "the buyer" of
+    /// `buyer.inventory.give(…)`.
+    fn whom(&self, receiver: &Expr) -> Option<String> {
+        match &receiver.kind {
+            ExprKind::Local(id) => Some(the(&self.local(*id).name)),
+            ExprKind::HostCall { receiver, .. } => self.whom(receiver),
+            ExprKind::Field { base, .. } | ExprKind::BodyOf(base) => self.whom(base),
+            _ => None,
+        }
+    }
+
+    /// The body's function in a sentence, or the run for a handler, which can't fail.
+    fn what_fails(&self) -> String {
+        let name = self
+            .b
+            .qualified
+            .rsplit('.')
+            .next()
+            .unwrap_or(self.b.qualified);
+        if self.b.kind == BodyKind::Fn && !name.contains('#') {
+            the(name)
+        } else {
+            "the run".into()
+        }
+    }
+
+    /// A local takes what `v` is: a place's parts move into it, a new value is held.
+    fn bind(&mut self, id: LocalId, v: Val, at: TextRange) {
+        let ps = parts(self.local(id).ty);
+        if ps.is_empty() {
+            return;
+        }
+        if let Some(s) = self.scopes.last_mut()
+            && !s.contains(&id)
+        {
+            s.push(id);
+        }
+        let st = match v {
+            Val::Place(src, path, range) => self.moved(src, &path, range, id, at),
+            Val::Look(s) => State::Look(s),
+            Val::Empty => State::Empty,
+            Val::Fresh | Val::Plain => State::Held,
+        };
+        for p in ps {
+            self.set((id, p), st.clone());
+        }
+    }
+
+    /// `let a = b`: `b`'s parts are `a`'s now, and `b` is given. A look stays a look.
+    fn moved(
+        &mut self,
+        src: LocalId,
+        path: &[usize],
+        range: TextRange,
+        to: LocalId,
+        at: TextRange,
+    ) -> State {
+        let leaves = self.under(src, path);
+        let states: Vec<State> = leaves.iter().filter_map(|k| self.get(k)).collect();
+        if let Some(State::Look(s)) = states.first() {
+            return State::Look(s.clone());
+        }
+        if states.iter().all(|s| *s == State::Empty) && !states.is_empty() {
+            return State::Empty;
+        }
+        for (k, st) in leaves.iter().zip(&states) {
+            match st {
+                State::Given(g) => self.gone(src, path, range, g, None),
+                State::Maybe(g) => self.maybe(src, path, range, g),
+                _ => {}
+            }
+            let gift = Gift {
+                at,
+                to: Some(format!("`{}`", self.local(to).name)),
+            };
+            self.set(k.clone(), State::Given(gift));
+        }
+        State::Held
+    }
+
+    /// `v` is read: a part of it that is given is said.
+    fn read(&mut self, v: &Val, outer: Option<&Expr>) {
+        let Val::Place(id, path, range) = v else {
+            return;
+        };
+        for k in self.under(*id, path) {
+            match self.get(&k) {
+                Some(State::Given(g)) => self.gone(*id, path, *range, &g, outer),
+                Some(State::Maybe(g)) => self.maybe(*id, path, *range, &g),
+                _ => {}
+            }
+        }
+    }
+
+    /// `v` is handed over, `to` whom, at `at`.
+    fn take(&mut self, v: Val, to: Option<String>, at: TextRange) {
+        let (id, path, range) = match v {
+            Val::Place(id, path, range) => (id, path, range),
+            Val::Look(s) => return self.handed_look(&s, "it", to, at),
+            _ => return,
+        };
+        if self.closure > 0 {
+            let place = self.place_text(id, &path);
+            self.say(
+                5,
+                range,
+                Diagnostic::error(
+                    "P0725",
+                    range,
+                    format!("a closure only computes: `{place}` can't be handed over in it"),
+                ),
+            );
+            return;
+        }
+        for k in self.under(id, &path) {
+            match self.get(&k) {
+                Some(State::Held) => {
+                    self.took.push((k.clone(), State::Held));
+                    self.set(
+                        k,
+                        State::Given(Gift {
+                            at,
+                            to: to.clone(),
+                        }),
+                    );
+                }
+                Some(State::Given(g)) => self.gone(id, &path, range, &g, None),
+                Some(State::Maybe(g)) => {
+                    self.maybe(id, &path, range, &g);
+                    self.set(k, State::Given(g));
+                }
+                Some(State::Look(s)) => {
+                    let place = self.place_text(id, &path);
+                    self.handed_look(&s, &place, to.clone(), range);
+                }
+                Some(State::Empty) | None => {}
+            }
+        }
+    }
+
+    /// a1: a look, or a part of one, handed over.
+    fn handed_look(&mut self, s: &Source, place: &str, to: Option<String>, at: TextRange) {
+        let point = s.name.unwrap_or(at);
+        let handed = match &to {
+            Some(w) => format!("is handed to {w} below"),
+            None => "is handed over below".into(),
+        };
+        let (m, k, value) = (&s.map, &s.key, &s.value);
+        let message =
+            format!("`{m}[{k}]` only gives a look at the {value}, but `{place}` {handed}.");
+        let help = format!(
+            "A look can be read, not handed over. Take the {value} out with `{m}.remove({k})`. If {} fails, it goes back automatically.",
+            self.what_fails()
+        );
+        let mut d = Diagnostic::error("P0720", point, message).help(help);
+        if let Some(index) = s.index {
+            d = d.fix(
+                format!("Use {m}.remove({k})"),
+                index,
+                format!("{m}.remove({k})"),
+            );
+        }
+        self.say(0, point, d);
+    }
+
+    /// a3: a given place used.
+    fn gone(&mut self, id: LocalId, path: &[usize], range: TextRange, g: &Gift, outer: Option<&Expr>) {
+        // In a loop, given on an earlier turn.
+        if self.in_loop_since(id, g.at) {
+            return self.every_turn(id, path, range);
+        }
+        let place = self.place_text(id, path);
+        let at = last_name(range, &self.place_last(id, path));
+        let given = match &g.to {
+            Some(w) => format!("was given to {w} above"),
+            None => "was handed over above".into(),
+        };
+        let read = outer.map_or(place.clone(), |e| self.render(e));
+        let earlier = self
+            .reads
+            .iter()
+            .find(|(_, text, pos)| *text == read && *pos < g.at.start)
+            .cloned();
+        let mut d = Diagnostic::error(
+            "P0721",
+            at,
+            format!("`{place}` {given}, so it can't be used here."),
+        );
+        match earlier {
+            Some((name, text, _)) => {
+                let fix = if self.returning { "Return" } else { "Use" };
+                d = d
+                    .help(format!(
+                        "Read what you need before handing it over, as `let {name} = {text}` does."
+                    ))
+                    .fix(
+                        format!("{fix} {name}"),
+                        outer.map_or(range, |e| e.range),
+                        name.clone(),
+                    );
+            }
+            None => {
+                let name = read.rsplit('.').next().unwrap_or(&read).to_string();
+                d = d.help(format!(
+                    "Read what you need before handing it over: `let {name} = {read}` on a line before it."
+                ));
+            }
+        }
+        self.say(1, self.local(id).range, d);
+    }
+
+    /// A place given on one branch, used after.
+    fn maybe(&mut self, id: LocalId, path: &[usize], range: TextRange, g: &Gift) {
+        if self.in_loop_since(id, g.at) {
+            return self.every_turn(id, path, range);
+        }
+        let place = self.place_text(id, path);
+        let at = last_name(range, &self.place_last(id, path));
+        self.say(
+            1,
+            self.local(id).range,
+            Diagnostic::error(
+                "P0722",
+                at,
+                format!("`{place}` might be gone here: it was given away on one branch above."),
+            ),
+        );
+    }
+
+    /// Whether `id` was declared outside the innermost loop and given inside it.
+    fn in_loop_since(&self, id: LocalId, given: TextRange) -> bool {
+        let Some(l) = self.loops.last() else {
+            return false;
+        };
+        let declared = self.local(id).range;
+        given.start >= l.range.start
+            && given.end <= l.range.end
+            && !(declared.start >= l.range.start && declared.end <= l.range.end)
+    }
+
+    fn every_turn(&mut self, id: LocalId, path: &[usize], range: TextRange) {
+        let place = self.place_text(id, path);
+        let at = last_name(range, &self.place_last(id, path));
+        self.say(
+            1,
+            self.local(id).range,
+            Diagnostic::error(
+                "P0723",
+                at,
+                format!("`{place}` is given on every turn of the loop, but there is only one."),
+            )
+            .help("hand it over once, after the loop, or break out of the loop when it is given"),
+        );
+    }
+
+    /// A way out of the scopes from `depth` in, at `at`: what they hold would vanish.
+    fn way_out(&mut self, depth: usize, at: TextRange) {
+        if self.flow.is_none() {
+            return;
+        }
+        let locals: Vec<LocalId> = self.scopes[depth.min(self.scopes.len())..]
+            .iter()
+            .flatten()
+            .copied()
+            .collect();
+        for id in locals {
+            for k in self.under(id, &[]) {
+                let held = match self.get(&k) {
+                    Some(State::Held) => true,
+                    Some(State::Maybe(_)) => false,
+                    _ => continue,
+                };
+                let place = self.place_text(id, &k.1);
+                let message = if held {
+                    format!("`{place}` would vanish here: it's never given to anyone.")
+                } else {
+                    format!("`{place}` might vanish here: it's given away on one branch above but not on the other.")
+                };
+                let help = match self.local(id).ty {
+                    Ty::Amount(_) => "Give it with a call that takes it, merge it into a var, or `burn(\"…\")` it on purpose.",
+                    _ => "Give it with a call that takes it, put it in a map, or return it.",
+                };
+                self.say(
+                    1,
+                    self.local(id).range,
+                    Diagnostic::error("P0706", at, message).help(help),
+                );
+            }
+        }
+    }
+
+    /// The flow without the locals of the scopes from `depth` in.
+    fn without_scopes(&self, depth: usize) -> Option<Flow> {
+        let mut f = self.flow.clone()?;
+        for id in self.scopes[depth.min(self.scopes.len())..].iter().flatten() {
+            f.retain(|(l, _), _| l != id);
+        }
+        Some(f)
+    }
+
+    fn close_scope(&mut self, at: TextRange) {
+        let depth = self.scopes.len() - 1;
+        self.way_out(depth, at);
+        self.flow = self.without_scopes(depth);
+        self.scopes.pop();
+    }
+
+    fn block(&mut self, stmts: &[Stmt], at: TextRange) {
+        self.scopes.push(Vec::new());
+        for s in stmts {
+            self.stmt(s);
+        }
+        self.close_scope(stmts.last().map_or(at, Stmt::range));
+    }
+
+    /// A wait ends the run: nothing may be held across it.
+    fn wait_check(&mut self, at: TextRange) {
+        let Some(f) = &self.flow else { return };
+        let held: Vec<(LocalId, Vec<usize>)> = f
+            .iter()
+            .filter(|(_, s)| matches!(s, State::Held | State::Maybe(_)))
+            .map(|(k, _)| k.clone())
+            .collect();
+        for (id, path) in held {
+            let place = self.place_text(id, &path);
+            self.say(
+                1,
+                self.local(id).range,
+                Diagnostic::error(
+                    "P0724",
+                    at,
+                    format!("`{place}` is held across this wait, and a wait ends the run: hand it on before waiting."),
+                )
+                .help("what a run holds is handed on before the run ends: give it, put it in a var or a map, or wait first"),
+            );
+        }
+    }
+
+    /// Parts of a `T?` place on the path where it is none.
+    fn emptied(&mut self, v: &Val) {
+        if let Val::Place(id, path, _) = v {
+            for k in self.under(*id, path) {
+                self.set(k, State::Empty);
+            }
+        }
+    }
+
+    /// The flow where the call that took `taken` failed: what it took is back.
+    fn given_back(&self, taken: &[((LocalId, Vec<usize>), State)]) -> Option<Flow> {
+        let mut f = self.flow.clone()?;
+        for (k, st) in taken {
+            if f.contains_key(k) {
+                f.insert(k.clone(), st.clone());
+            }
+        }
+        Some(f)
+    }
+
+    /// A value the expression leaves behind: handed over where unique, else read.
+    fn consume(&mut self, v: Val, ty: Ty, at: TextRange) {
+        if ty.is_unique() {
+            self.take(v, None, at);
+        } else {
+            self.read(&v, None);
+        }
+    }
+
+    fn stmt(&mut self, s: &Stmt) {
+        match s {
+            Stmt::Let { local, init, range } => {
+                let v = self.value(init);
+                if !init.ty.is_unique() {
+                    let text = self.render(init);
+                    if !text.contains('…') {
+                        self.reads
+                            .push((self.local(*local).name.clone(), text, range.start));
+                    }
+                    self.read(&v, None);
+                }
+                self.bind(*local, v, init.range);
+            }
+            Stmt::Assign {
+                place, value, range, ..
+            } => {
+                let v = self.value(value);
+                match place {
+                    Place::Local(id) if value.ty.is_unique() => {
+                        // What it held is gone with the new value.
+                        for k in self.under(*id, &[]) {
+                            if let Some(State::Held) = self.get(&k) {
+                                let place = self.place_text(*id, &k.1);
+                                self.say(
+                                    1,
+                                    self.local(*id).range,
+                                    Diagnostic::error(
+                                        "P0706",
+                                        *range,
+                                        format!("`{place}` would vanish here: it's never given to anyone."),
+                                    ),
+                                );
+                            }
+                        }
+                        self.bind(*id, v, *range);
+                    }
+                    Place::Var(i) if value.ty.is_unique() => {
+                        let to = Some(format!("`{}`", self.b.component.vars[*i].name));
+                        self.take(v, to, value.range);
+                    }
+                    _ => self.read(&v, None),
+                }
+            }
+            Stmt::If {
+                cond,
+                then,
+                otherwise,
+                range,
+            } => {
+                let c = self.value(cond);
+                self.read(&c, None);
+                let before = self.flow.clone();
+                self.block(then, *range);
+                let a = self.flow.take();
+                self.flow = before;
+                self.block(otherwise, *range);
+                self.flow = merge(a, self.flow.take());
+            }
+            Stmt::Expr(e) => {
+                let v = self.value(e);
+                match v {
+                    Val::Fresh if e.ty.is_unique() => {
+                        let text = self.render(e);
+                        let what = if text.contains('…') {
+                            "this value".to_string()
+                        } else {
+                            format!("`{text}`")
+                        };
+                        self.say(
+                            2,
+                            e.range,
+                            Diagnostic::error(
+                                "P0706",
+                                e.range,
+                                format!("{what} would vanish here: it's never given to anyone."),
+                            )
+                            .help("keep it with `let`, and hand it on"),
+                        );
+                    }
+                    v => self.read(&v, None),
+                }
+            }
+            Stmt::Emit { args, .. } => {
+                for a in args {
+                    let v = self.value(a);
+                    self.consume(v, a.ty, a.range);
+                }
+            }
+            Stmt::Return { value, range } => {
+                if let Some(x) = value {
+                    self.returning = true;
+                    let v = self.value(x);
+                    if x.ty.is_unique() {
+                        self.take(v, Some("the caller".into()), x.range);
+                    } else {
+                        self.read(&v, None);
+                    }
+                    self.returning = false;
+                }
+                self.way_out(0, *range);
+                self.flow = None;
+            }
+            Stmt::Fail { values, .. } => {
+                for x in values {
+                    let v = self.value(x);
+                    self.read(&v, None);
+                }
+                // A failed run is undone: it holds nothing [A2].
+                self.flow = None;
+            }
+            Stmt::While {
+                cond,
+                body,
+                step,
+                range,
+            } => self.run_loop(*range, Some(cond), &[], body, step),
+            Stmt::Break { range } | Stmt::Continue { range } => {
+                let Some(depth) = self.loops.last().map(|l| l.depth) else {
+                    self.flow = None;
+                    return;
+                };
+                self.way_out(depth, *range);
+                let f = self.without_scopes(depth);
+                if let Some(l) = self.loops.last_mut() {
+                    match s {
+                        Stmt::Break { .. } => l.breaks.push(f),
+                        _ => l.conts.push(f),
+                    }
+                }
+                self.flow = None;
+            }
+            Stmt::For {
+                local,
+                items,
+                body,
+                range,
+            } => {
+                for x in items {
+                    let v = self.value(x);
+                    self.read(&v, None);
+                }
+                self.run_loop(*range, None, &[(*local, Val::Plain)], body, &[]);
+            }
+            Stmt::ForIn {
+                local,
+                list,
+                body,
+                range,
+            } => {
+                let v = self.value(list);
+                self.read(&v, None);
+                let item = match v {
+                    Val::Look(s) => Val::Look(s),
+                    _ => Val::Plain,
+                };
+                self.run_loop(*range, None, &[(*local, item)], body, &[]);
+            }
+            Stmt::MapSet {
+                var,
+                key,
+                value,
+                ..
+            } => {
+                let k = self.value(key);
+                self.read(&k, None);
+                let v = self.value(value);
+                if value.ty.is_unique() {
+                    let to = Some(format!("`{}`", self.b.component.vars[*var].name));
+                    self.take(v, to, value.range);
+                } else {
+                    self.read(&v, None);
+                }
+            }
+            Stmt::ForMap {
+                key,
+                value,
+                var,
+                body,
+                range,
+            } => {
+                let ty = self.local(*value).ty;
+                let item = if ty.is_unique() {
+                    Val::Look(Rc::new(Source {
+                        map: self.b.component.vars[*var].name.clone(),
+                        key: self.local(*key).name.clone(),
+                        value: words(&ty.name(&self.cx)),
+                        name: None,
+                        index: None,
+                    }))
+                } else {
+                    Val::Plain
+                };
+                self.run_loop(
+                    *range,
+                    None,
+                    &[(*key, Val::Plain), (*value, item)],
+                    body,
+                    &[],
+                );
+            }
+            // What a `defer` runs runs at the block's end: checked here for what it
+            // reads, with nothing it does kept.
+            Stmt::Defer { body, range } => {
+                let saved = self.flow.clone();
+                self.quiet += 1;
+                self.block(body, *range);
+                self.quiet -= 1;
+                self.flow = saved;
+            }
+            Stmt::IfLet {
+                local,
+                value,
+                then,
+                otherwise,
+                range,
+                ..
+            } => {
+                let v = self.value(value);
+                let before = self.flow.clone();
+                self.scopes.push(Vec::new());
+                self.bind(*local, v.clone(), value.range);
+                for s in then {
+                    self.stmt(s);
+                }
+                self.close_scope(then.last().map_or(*range, Stmt::range));
+                let a = self.flow.take();
+                self.flow = before;
+                self.emptied(&v);
+                self.block(otherwise, *range);
+                self.flow = merge(a, self.flow.take());
+            }
+            Stmt::Server { body, range } => self.block(body, *range),
+        }
+    }
+
+    /// A loop: its body once; when that changes what is held at its top, again
+    /// until it stops changing, quietly, then once more, saying what it finds. A
+    /// loop that hands nothing over runs its body once here, however deep it nests.
+    fn run_loop(
+        &mut self,
+        range: TextRange,
+        cond: Option<&Expr>,
+        names: &[(LocalId, Val)],
+        body: &[Stmt],
+        step: &[Stmt],
+    ) {
+        let entry = self.flow.clone();
+        let (back, exit) = self.turn(range, &entry, cond, names, body, step);
+        let mut head = merge(entry.clone(), back);
+        if head == entry {
+            self.flow = exit;
+            return;
+        }
+        self.quiet += 1;
+        for _ in 0..4 {
+            let (back, _) = self.turn(range, &head, cond, names, body, step);
+            let next = merge(entry.clone(), back);
+            if next == head {
+                break;
+            }
+            head = next;
+        }
+        self.quiet -= 1;
+        let (_, exit) = self.turn(range, &head, cond, names, body, step);
+        self.flow = exit;
+    }
+
+    /// One turn of a loop from `head`: what comes back to the top, and what leaves.
+    fn turn(
+        &mut self,
+        range: TextRange,
+        head: &Option<Flow>,
+        cond: Option<&Expr>,
+        names: &[(LocalId, Val)],
+        body: &[Stmt],
+        step: &[Stmt],
+    ) -> (Option<Flow>, Option<Flow>) {
+        self.flow = head.clone();
+        if let Some(c) = cond {
+            let v = self.value(c);
+            self.read(&v, None);
+        }
+        let done = self.flow.clone();
+        self.loops.push(Loop {
+            range,
+            depth: self.scopes.len(),
+            breaks: Vec::new(),
+            conts: Vec::new(),
+        });
+        self.scopes.push(Vec::new());
+        for (id, v) in names {
+            self.bind(*id, v.clone(), range);
+        }
+        for s in body {
+            self.stmt(s);
+        }
+        self.close_scope(body.last().map_or(range, Stmt::range));
+        let l = self.loops.pop().expect("the loop");
+        let mut back = self.flow.take();
+        for c in l.conts {
+            back = merge(back, c);
+        }
+        self.flow = back;
+        for s in step {
+            self.stmt(s);
+        }
+        let back = self.flow.take();
+        let mut exit = done;
+        for b in l.breaks {
+            exit = merge(exit, b);
+        }
+        (back, exit)
+    }
+
+    /// What `e` gives, with what it reads and hands over on the way.
+    fn value(&mut self, e: &Expr) -> Val {
+        let fresh = |ty: Ty| if ty.is_unique() { Val::Fresh } else { Val::Plain };
+        match &e.kind {
+            ExprKind::Local(id) => Val::Place(*id, Vec::new(), e.range),
+            ExprKind::Field { base, index } => match self.value(base) {
+                Val::Place(id, mut path, _) => {
+                    path.push(*index);
+                    Val::Place(id, path, e.range)
+                }
+                Val::Look(s) => Val::Look(s),
+                _ => fresh(e.ty),
+            },
+            ExprKind::None => Val::Empty,
+            ExprKind::Some(x) => self.value(x),
+            ExprKind::HostCall {
+                binding,
+                receiver,
+                args,
+                ..
+            } => {
+                let rv = self.value(receiver);
+                self.read(&rv, args.is_empty().then_some(e));
+                let whom = self.whom(receiver);
+                for (i, a) in args.iter().enumerate() {
+                    let look = self
+                        .cx
+                        .prelude
+                        .binding(*binding)
+                        .and_then(|m| m.params.get(i))
+                        .is_some_and(|p| p.look);
+                    let v = self.value(a);
+                    if look || !a.ty.is_unique() {
+                        self.read(&v, None);
+                    } else {
+                        self.take(v, whom.clone(), a.range);
+                    }
+                }
+                fresh(e.ty)
+            }
+            ExprKind::Call { args, waits, .. } => {
+                self.args(args, None);
+                if waits.is_some() {
+                    self.wait_check(e.range);
+                }
+                fresh(e.ty)
+            }
+            ExprKind::RemoteCall { entity, args, .. } => {
+                let v = self.value(entity);
+                self.read(&v, None);
+                let whom = self.whom(entity);
+                self.args(args, whom);
+                fresh(e.ty)
+            }
+            ExprKind::TraitCall { thing, args, .. } => {
+                let v = self.value(thing);
+                self.read(&v, None);
+                self.args(args, None);
+                fresh(e.ty)
+            }
+            ExprKind::Start { args, .. } => {
+                self.args(args, None);
+                Val::Plain
+            }
+            ExprKind::Mint { count, reason, .. } => {
+                for x in [count, reason] {
+                    let v = self.value(x);
+                    self.read(&v, None);
+                }
+                Val::Fresh
+            }
+            ExprKind::AmountVar { op, name, args, .. } => {
+                let vals: Vec<Val> = args.iter().map(|a| self.value(a)).collect();
+                match op {
+                    AmountOp::Merge => {
+                        for (v, a) in vals.into_iter().zip(args) {
+                            self.take(v, Some(format!("`{name}`")), a.range);
+                        }
+                        Val::Plain
+                    }
+                    AmountOp::Split => {
+                        vals.iter().for_each(|v| self.read(v, None));
+                        Val::Fresh
+                    }
+                    _ => {
+                        vals.iter().for_each(|v| self.read(v, None));
+                        Val::Plain
+                    }
+                }
+            }
+            ExprKind::AmountHeld { op, target, args } => {
+                let t = self.value(target);
+                let vals: Vec<Val> = args.iter().map(|a| self.value(a)).collect();
+                match op {
+                    // `into.merge(other)` keeps `into`.
+                    AmountOp::Merge => {
+                        self.read(&t, None);
+                        for (v, a) in vals.into_iter().zip(args) {
+                            self.take(v, None, a.range);
+                        }
+                        Val::Plain
+                    }
+                    AmountOp::Burn => {
+                        vals.iter().for_each(|v| self.read(v, None));
+                        self.take(t, None, target.range);
+                        Val::Plain
+                    }
+                    // A split keeps the rest where it was.
+                    AmountOp::Split => {
+                        self.read(&t, None);
+                        vals.iter().for_each(|v| self.read(v, None));
+                        Val::Fresh
+                    }
+                    AmountOp::Value => {
+                        self.read(&t, Some(e));
+                        Val::Plain
+                    }
+                }
+            }
+            ExprKind::Try(x) => self.value(x),
+            ExprKind::OrElse { value, default } => {
+                let mark = self.took.len();
+                let v = self.value(value);
+                let taken: Vec<_> = self.took.drain(mark..).collect();
+                let ok = self.flow.clone();
+                self.flow = self.given_back(&taken);
+                let d = self.value(default);
+                self.consume(d, default.ty, default.range);
+                self.flow = merge(ok, self.flow.take());
+                match v {
+                    Val::Place(..) | Val::Look(_) => v,
+                    _ => fresh(e.ty),
+                }
+            }
+            ExprKind::OrExit { value, exit } => {
+                let mark = self.took.len();
+                let v = self.value(value);
+                let taken: Vec<_> = self.took.drain(mark..).collect();
+                let ok = self.flow.clone();
+                // A call that fails gives back what it took.
+                self.flow = self.given_back(&taken);
+                self.stmt(exit);
+                self.flow = ok;
+                v
+            }
+            ExprKind::OptOr { value, default } => {
+                let v = self.value(value);
+                let ok = self.flow.clone();
+                self.emptied(&v);
+                let d = self.value(default);
+                self.consume(d, default.ty, default.range);
+                self.flow = merge(ok, self.flow.take());
+                match v {
+                    Val::Place(..) | Val::Look(_) => v,
+                    _ => fresh(e.ty),
+                }
+            }
+            ExprKind::OptExit { value, exit } => {
+                let v = self.value(value);
+                let ok = self.flow.clone();
+                self.emptied(&v);
+                self.stmt(exit);
+                self.flow = ok;
+                v
+            }
+            ExprKind::Match { scrutinee, arms } => {
+                let mark = self.took.len();
+                let sv = self.value(scrutinee);
+                let taken: Vec<_> = self.took.drain(mark..).collect();
+                let ok = self.flow.clone();
+                let failed = self.given_back(&taken);
+                let mut out: Option<Flow> = None;
+                for arm in arms {
+                    self.flow = match arm.pat {
+                        Pat::Case(_) | Pat::CaseOf { .. } | Pat::Else => failed.clone(),
+                        Pat::Ok(_) | Pat::Player(_) => ok.clone(),
+                    };
+                    self.scopes.push(Vec::new());
+                    match &arm.pat {
+                        Pat::Ok(Some(id)) => self.bind(*id, sv.clone(), scrutinee.range),
+                        Pat::Player(Some(id)) => self.bind(*id, Val::Plain, scrutinee.range),
+                        Pat::CaseOf { binds, .. } => {
+                            for id in binds.iter().flatten() {
+                                self.bind(*id, Val::Plain, scrutinee.range);
+                            }
+                        }
+                        _ => {}
+                    }
+                    for s in &arm.stmts {
+                        self.stmt(s);
+                    }
+                    if let Some(v) = &arm.value {
+                        let x = self.value(v);
+                        self.consume(x, e.ty, v.range);
+                    }
+                    let at = arm
+                        .value
+                        .as_ref()
+                        .map(|v| v.range)
+                        .or(arm.stmts.last().map(Stmt::range))
+                        .unwrap_or(e.range);
+                    self.close_scope(at);
+                    out = merge(out, self.flow.take());
+                }
+                self.flow = out;
+                fresh(e.ty)
+            }
+            ExprKind::If {
+                cond,
+                then,
+                then_value,
+                otherwise,
+                else_value,
+            } => {
+                let c = self.value(cond);
+                self.read(&c, None);
+                let before = self.flow.clone();
+                self.scopes.push(Vec::new());
+                for s in then {
+                    self.stmt(s);
+                }
+                let v = self.value(then_value);
+                self.consume(v, e.ty, then_value.range);
+                self.close_scope(then_value.range);
+                let a = self.flow.take();
+                self.flow = before;
+                self.scopes.push(Vec::new());
+                for s in otherwise {
+                    self.stmt(s);
+                }
+                let v = self.value(else_value);
+                self.consume(v, e.ty, else_value.range);
+                self.close_scope(else_value.range);
+                self.flow = merge(a, self.flow.take());
+                fresh(e.ty)
+            }
+            ExprKind::Wait(w) => {
+                match &w.kind {
+                    WaitKind::Time(x) | WaitKind::Until(x) => {
+                        let v = self.value(x);
+                        self.read(&v, None);
+                        self.wait_check(e.range);
+                    }
+                    WaitKind::First(arms) => {
+                        for arm in arms {
+                            match &arm.trigger {
+                                Trigger::Time(x) | Trigger::Until(x) => {
+                                    let v = self.value(x);
+                                    self.read(&v, None);
+                                }
+                                Trigger::Call(c) => {
+                                    if let ExprKind::Call { args, .. } = &c.kind {
+                                        self.args(args, None);
+                                    }
+                                }
+                            }
+                        }
+                        self.wait_check(e.range);
+                        let before = self.flow.clone();
+                        let mut out = None;
+                        for arm in arms {
+                            self.flow = before.clone();
+                            self.scopes.push(Vec::new());
+                            for s in &arm.stmts {
+                                self.stmt(s);
+                            }
+                            if let Some(v) = &arm.value {
+                                let x = self.value(v);
+                                self.consume(x, e.ty, v.range);
+                            }
+                            self.close_scope(arm.stmts.last().map_or(e.range, Stmt::range));
+                            out = merge(out, self.flow.take());
+                        }
+                        self.flow = out;
+                    }
+                }
+                fresh(e.ty)
+            }
+            ExprKind::StructLit { fields, order } => {
+                let to = match e.ty {
+                    Ty::Struct(s) => Some(format!("a {}", words(&s.name))),
+                    _ => None,
+                };
+                for i in order {
+                    let f = &fields[*i];
+                    let v = self.value(f);
+                    if f.ty.is_unique() {
+                        self.take(v, to.clone(), f.range);
+                    } else {
+                        self.read(&v, None);
+                    }
+                }
+                fresh(e.ty)
+            }
+            ExprKind::MapKey { op, var, key } => {
+                let k = self.value(key);
+                self.read(&k, None);
+                match op {
+                    MapOp::Get if e.ty.is_unique() => {
+                        let map = self.b.component.vars[*var].name.clone();
+                        let value = match self.b.component.vars[*var].ty {
+                            Ty::Map(kv) => words(&kv.1.name(&self.cx)),
+                            _ => "value".into(),
+                        };
+                        let name =
+                            TextRange::new(e.range.start, (e.range.start + map.len() as u32).min(e.range.end));
+                        Val::Look(Rc::new(Source {
+                            key: self.render(key),
+                            map,
+                            value,
+                            name: Some(name),
+                            index: Some(e.range),
+                        }))
+                    }
+                    MapOp::Remove => fresh(e.ty),
+                    _ => Val::Plain,
+                }
+            }
+            ExprKind::MapAll { op, var } => match (op, self.b.component.vars[*var].ty) {
+                (MapAll::Values, Ty::Map(kv)) if kv.1.is_unique() => Val::Look(Rc::new(Source {
+                    map: self.b.component.vars[*var].name.clone(),
+                    key: "…".into(),
+                    value: words(&kv.1.name(&self.cx)),
+                    name: None,
+                    index: None,
+                })),
+                _ => Val::Plain,
+            },
+            ExprKind::ListFn {
+                kind,
+                list,
+                param,
+                arg,
+            } => {
+                let lv = self.value(list);
+                self.read(&lv, None);
+                match (param, arg) {
+                    (Some(p), Some(a)) => {
+                        // A closure computes only: it reads, and hands nothing over.
+                        let saved = self.flow.clone();
+                        self.closure += 1;
+                        self.scopes.push(Vec::new());
+                        let item = match &lv {
+                            Val::Look(s) => Val::Look(s.clone()),
+                            _ => Val::Plain,
+                        };
+                        self.bind(*p, item, a.range);
+                        let v = self.value(a);
+                        self.read(&v, None);
+                        self.scopes.pop();
+                        self.closure -= 1;
+                        self.flow = saved;
+                    }
+                    (None, Some(a)) => {
+                        let v = self.value(a);
+                        self.read(&v, None);
+                    }
+                    _ => {}
+                }
+                match (kind, &lv) {
+                    (ListFn::First | ListFn::Last | ListFn::MaxBy | ListFn::MinBy, Val::Look(s)) => {
+                        Val::Look(s.clone())
+                    }
+                    _ => Val::Plain,
+                }
+            }
+            ExprKind::OptChain { value, local, then } => {
+                let v = self.value(value);
+                self.read(&v, None);
+                self.scopes.push(Vec::new());
+                self.bind(*local, Val::Plain, value.range);
+                let t = self.value(then);
+                self.read(&t, None);
+                self.scopes.pop();
+                Val::Plain
+            }
+            ExprKind::Binary(_, a, b) => {
+                for x in [a, b] {
+                    let v = self.value(x);
+                    self.read(&v, None);
+                }
+                Val::Plain
+            }
+            ExprKind::Unary(_, x)
+            | ExprKind::BodyOf(x)
+            | ExprKind::EnumName(x)
+            | ExprKind::ToInt(_, x)
+            | ExprKind::ToFloat(x)
+            | ExprKind::VecOp(_, x)
+            | ExprKind::ThingEntity(x)
+            | ExprKind::Count(x)
+            | ExprKind::ToTrait { value: x, .. } => {
+                let v = self.value(x);
+                self.read(&v, Some(e));
+                Val::Plain
+            }
+            ExprKind::CaseValue { args, .. } => {
+                for a in args {
+                    let v = self.value(a);
+                    self.consume(v, a.ty, a.range);
+                }
+                Val::Plain
+            }
+            ExprKind::Interp(parts) => {
+                for p in parts {
+                    if let InterpPart::Value(x) = p {
+                        let v = self.value(x);
+                        self.read(&v, None);
+                    }
+                }
+                Val::Plain
+            }
+            ExprKind::Query { region, .. } => {
+                if let Some((a, b)) = region {
+                    for x in [a, b] {
+                        let v = self.value(x);
+                        self.read(&v, None);
+                    }
+                }
+                Val::Plain
+            }
+            ExprKind::Int(_)
+            | ExprKind::Float(_)
+            | ExprKind::Bool(_)
+            | ExprKind::Str(_)
+            | ExprKind::Asset(_)
+            | ExprKind::EnumCase(..)
+            | ExprKind::Var(_)
+            | ExprKind::Setting(_)
+            | ExprKind::SelfEntity
+            | ExprKind::Need(_)
+            | ExprKind::NeedVar { .. }
+            | ExprKind::OldField(_)
+            | ExprKind::Error => Val::Plain,
+        }
+    }
+
+    /// A call's arguments: a unique one is taken (a mod's function takes what it is
+    /// given, Q7), any other read.
+    fn args(&mut self, args: &[Expr], whom: Option<String>) {
+        for a in args {
+            let v = self.value(a);
+            if a.ty.is_unique() {
+                self.take(v, whom.clone(), a.range);
+            } else {
+                self.read(&v, None);
+            }
+        }
+    }
+}

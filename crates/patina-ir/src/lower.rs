@@ -70,6 +70,9 @@ pub struct Names {
     pub amounts: Vec<String>,
     /// Traits, by index.
     pub traits: Vec<String>,
+    /// The host's functions that can fail, and what with [A1]: their status comes
+    /// first among what they give.
+    pub fails: Vec<(patina_host::BindingId, Ty)>,
 }
 
 impl Names {
@@ -88,7 +91,21 @@ impl Names {
             components: components.iter().map(|c| c.name.clone()).collect(),
             amounts: amounts.to_vec(),
             traits: prelude.traits.iter().map(|t| t.name.clone()).collect(),
+            fails: prelude
+                .members
+                .iter()
+                .chain(&prelude.globals)
+                .filter_map(|m| Some((m.id, m.fails?)))
+                .collect(),
         }
+    }
+
+    /// What host function `binding` fails with, when it can.
+    pub fn fails_of(&self, binding: patina_host::BindingId) -> Option<Ty> {
+        self.fails
+            .iter()
+            .find(|(b, _)| *b == binding)
+            .map(|(_, t)| *t)
     }
 }
 
@@ -1459,7 +1476,11 @@ impl Lw<'_> {
     /// `if let x = v` (with components `with`): whether the branch runs, and the
     /// value it binds.
     fn let_some(&mut self, ty: Ty, v: Vec<Operand>, with: &[String]) -> (Operand, Vec<Operand>) {
-        let some = self.is_some(ty, &v);
+        // A value that is always there is narrowed by its components alone [F2].
+        let some = match ty {
+            Ty::Opt(_) => self.is_some(ty, &v),
+            _ => Operand::I32(1),
+        };
         let inner = self.unwrap_opt(ty, v);
         if with.is_empty() {
             return (some, inner);
@@ -2681,14 +2702,12 @@ impl Lw<'_> {
             unreachable!("`expr_host_call_missing` lowers its own kind")
         };
         self.fault_if(Operand::I32(1), reason.clone(), e.range);
-        flat(e.ty)
+        let TK::HostCall { binding, .. } = &e.kind else {
+            unreachable!("`expr_host_call_missing` lowers its own kind")
+        };
+        flat_result(e.ty, self.names.fails_of(*binding))
             .into_iter()
-            .map(|t| match t {
-                ValTy::I32 => Operand::I32(0),
-                ValTy::I64 => Operand::I64(0),
-                ValTy::F64 => Operand::F64(0),
-                ValTy::F32 => Operand::F32(0),
-            })
+            .map(zero_of)
             .collect()
     }
 
@@ -2706,7 +2725,11 @@ impl Lw<'_> {
         for a in args {
             flat_args.extend(self.expr(a));
         }
-        let results: Vec<Local> = flat(e.ty).into_iter().map(|t| self.temp(t)).collect();
+        // A host function that can fail gives its status first [A1].
+        let results: Vec<Local> = flat_result(e.ty, self.names.fails_of(*binding))
+            .into_iter()
+            .map(|t| self.temp(t))
+            .collect();
         // The run's entity, for a binding that needs to know it (a fault's
         // subject, a sound's source).
         self.emit(Inst::HostCall {

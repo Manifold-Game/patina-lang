@@ -343,7 +343,8 @@ component Stall {
     assert_eq!(e[3].3, "a request's value says what it is: `n: int`");
 }
 
-/// `look` is the prelude's word: a mod's function takes what it is given (Q7).
+/// `look` is the prelude's word: a mod's function takes what it is given (Q7), so
+/// a body that only reads the parameter lets it vanish, and says so too.
 #[test]
 fn look_is_the_preludes() {
     let e = checked(
@@ -356,7 +357,11 @@ fn look_is_the_preludes() {
         .iter()
         .map(|(c, l, t, _)| (*c, *l, t.as_str()))
         .collect();
-    assert_eq!(seen, [("P0918", 2, "look")], "{e:#?}");
+    assert_eq!(
+        seen,
+        [("P0918", 2, "look"), ("P0706", 2, "stack.count")],
+        "{e:#?}"
+    );
 }
 
 /// A split of a value the run holds can't fail with `AmountError`; a split of a
