@@ -73,6 +73,8 @@ pub fn cells(ty: Ty, c: &Const) -> Result<Vec<Cell>, String> {
         (t, Const::Str(s) | Const::Asset(s) | Const::Part(s)) if stored(t) == Stored::Bytes => {
             vec![Cell::Text(s.clone())]
         }
+        // A map starts empty: no rows, anywhere [A5].
+        (Ty::Map(_), Const::Empty) => vec![Cell::I32(0), Cell::I32(0)],
         _ => {
             return Err(format!(
                 "no starting value is defined for a {ty:?} written as {c:?} (a compiler bug)"
@@ -100,6 +102,16 @@ pub fn encode(ty: Ty, cells: &[Cell], out: &mut Vec<u8>) -> Result<(), String> {
         };
         write_varint(*n as u64, out);
         return Ok(());
+    }
+    if let Ty::Map(_) = ty {
+        // An empty list: its length.
+        return match cells {
+            [Cell::I32(0), Cell::I32(0)] => {
+                write_varint(0, out);
+                Ok(())
+            }
+            _ => Err(bad()),
+        };
     }
     if in_cells(ty) {
         let mut k = 0;

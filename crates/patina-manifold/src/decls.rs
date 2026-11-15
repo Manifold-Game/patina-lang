@@ -221,6 +221,31 @@ fn field_kind(ty: Ty, prelude: &HostPrelude, registries: &BTreeMap<String, Strin
         Ty::Float | Ty::Angle | Ty::Time | Ty::Distance | Ty::Speed | Ty::Rate => {
             Value::unit("F64")
         }
+        // A map: the engine's list of `{ key, value }` records in the order they
+        // were added, which is the map's stored form [A5, Q2].
+        Ty::Map(kv) => Value::variant(
+            "List",
+            record_kind(
+                vec![("key".into(), Ty::Int), ("value".into(), kv.1)],
+                prelude,
+                registries,
+            ),
+        ),
+        // A player: their durable id, with the role `Player` at its path.
+        Ty::Player => Value::variant(
+            "Record",
+            Value::list(["hi", "lo"].into_iter().map(|n| {
+                Value::record([("name", Value::str(n)), ("kind", Value::unit("U64"))])
+            })),
+        ),
+        // A stack in a row: what it shows, its kind's key and its count. The
+        // stack is in the entry's cell [A5, A6].
+        Ty::Host(h) if h.repr == Repr::Stack => Value::variant(
+            "Record",
+            Value::list([("kind", "String"), ("count", "I64")].into_iter().map(|(n, k)| {
+                Value::record([("name", Value::str(n)), ("kind", Value::unit(k))])
+            })),
+        ),
         Ty::Enum(e) => Value::variant(
             "Enum",
             Value::list(prelude.enums[e as usize].cases.iter().map(|c| {
@@ -715,6 +740,21 @@ pub fn encode(bundle: &HostBundle, input: &DeclInput<'_>) -> Result<Vec<u8>, Str
                     ])),
                 ),
             ]));
+            // A player or a moment anywhere in a var: the role at its path
+            // (`listings.value.seller`), so the engine reads it for what it is.
+            if !p.settings {
+                for &i in &p.vars {
+                    let mut found = Vec::new();
+                    role_paths(c.vars[i].ty, c.vars[i].name.clone(), &mut found);
+                    for (path, role) in found {
+                        roles.push(Value::record([
+                            ("component", Value::str(p.local_id.clone())),
+                            ("field", Value::str(path)),
+                            ("role", Value::unit(role)),
+                        ]));
+                    }
+                }
+            }
             // An amount var's field mirrors its cell (script-host-access §1.6).
             if !p.settings {
                 for &i in &p.vars {
@@ -1039,6 +1079,24 @@ pub fn encode(bundle: &HostBundle, input: &DeclInput<'_>) -> Result<Vec<u8>, Str
 }
 
 /// A record's field kind: its fields in order, each named.
+/// The paths in a value of type `ty` at `path` that hold a player or a moment,
+/// and the role each takes: record fields by name, a map entry's `value`, a list's
+/// or an optional's element implicitly.
+fn role_paths(ty: Ty, path: String, out: &mut Vec<(String, &'static str)>) {
+    match ty {
+        Ty::Player => out.push((path, "Player")),
+        Ty::Moment => out.push((path, "Moment")),
+        Ty::Opt(t) => role_paths(*t, path, out),
+        Ty::Struct(s) => {
+            for (n, t) in &s.fields {
+                role_paths(*t, format!("{path}.{n}"), out);
+            }
+        }
+        Ty::Map(kv) => role_paths(kv.1, format!("{path}.value"), out),
+        _ => {}
+    }
+}
+
 fn record_kind(
     fields: Vec<(String, Ty)>,
     prelude: &HostPrelude,

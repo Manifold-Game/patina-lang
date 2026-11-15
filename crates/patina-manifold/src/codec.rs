@@ -354,6 +354,10 @@ pub fn part_decoder(
             b.store(MemTy::I64, l(f), slot.offset, l(v));
             continue;
         }
+        if let Ty::Map(kv) = ty {
+            decode_map(&mut b, kv.1, p, f, slot.offset);
+            continue;
+        }
         // A place, a struct, an optional that says whether it is there, an
         // optional enum: the cell format.
         if crate::start::in_cells(ty) {
@@ -416,6 +420,10 @@ pub fn part_encoder(name: &str, c: &ComponentSig, part: &Part, frame: &FrameLayo
         let slot = frame.slots[part.slot(c, i)];
         let (_, ty, _) = part.member(c, i);
         let add = match stored(ty) {
+            _ if matches!(ty, Ty::Map(_)) => {
+                let Ty::Map(kv) = ty else { unreachable!() };
+                l(map_size(&mut b, kv.1, f, slot.offset))
+            }
             // A tag or a value per cell, at most ten bytes each.
             Stored::Cells(n) => i32c(11 * n as i32 + 2),
             // An optional enum: its tag and its case.
@@ -442,6 +450,10 @@ pub fn part_encoder(name: &str, c: &ComponentSig, part: &Part, frame: &FrameLayo
             let v = b.load(MemTy::I64, l(f), slot.offset);
             let next = b.call_fn(VARINT_WRITE, vec![l(p), l(v)], &[ValTy::I32])[0];
             b.assign(p, patina_ir::Expr::Op(l(next)));
+            continue;
+        }
+        if let Ty::Map(kv) = ty {
+            encode_map(&mut b, kv.1, p, f, slot.offset);
             continue;
         }
         if crate::start::in_cells(ty) {
@@ -502,6 +514,127 @@ fn cell_mem(t: ValTy) -> MemTy {
         ValTy::I64 => MemTy::I64,
         _ => MemTy::F64,
     }
+}
+
+/// An `i64` as a zigzag varint at `p`, advancing it.
+fn write_zigzag(b: &mut FnBuilder, p: Local, v: Local) {
+    let shl = b.bin64(BinOp::Shl, l(v), i64c(1));
+    let sign = b.bin64(BinOp::ShrS, l(v), i64c(63));
+    let z = b.bin64(BinOp::Xor, l(shl), l(sign));
+    let next = b.call_fn(VARINT_WRITE, vec![l(p), l(z)], &[ValTy::I32])[0];
+    b.assign(p, patina_ir::Expr::Op(l(next)));
+}
+
+/// A map's rows from the engine's `List` of `{ key, value }` records, in the order
+/// they were added, into fixed-stride rows in this run's memory: the key, then the
+/// value's cells, as [`patina_ir::maps`] reads them [A5]. The var's slot holds
+/// where they are and how many.
+pub fn decode_map(b: &mut FnBuilder, value: Ty, p: Local, f: Local, offset: u32) {
+    let stride = patina_ir::lower::map_stride(value) as i32;
+    let n = read_varint32(b, p);
+    let size = b.bin32(BinOp::Mul, l(n), i32c(stride));
+    let rows = b.call_fn(runtime::ALLOC, vec![l(size), i32c(8)], &[ValTy::I32])[0];
+    let row = b.set(ValTy::I32, patina_ir::Expr::Op(l(rows)));
+    let i = b.set(ValTy::I32, patina_ir::Expr::Op(i32c(0)));
+    b.loop_(|b| {
+        let done = b.bin32(BinOp::GeS, l(i), l(n));
+        b.emit(Inst::BrIf(l(done), 1));
+        let mut k = 0;
+        decode_cells(b, Ty::Int, p, row, 0, &mut k);
+        decode_cells(b, value, p, row, 0, &mut k);
+        b.assign(
+            row,
+            patina_ir::Expr::Bin(BinOp::Add, ValTy::I32, l(row), i32c(stride)),
+        );
+        b.assign(
+            i,
+            patina_ir::Expr::Bin(BinOp::Add, ValTy::I32, l(i), i32c(1)),
+        );
+        b.emit(Inst::Br(0));
+    });
+    b.store(MemTy::I32, l(f), offset, l(rows));
+    b.store(MemTy::I32, l(f), offset + 4, l(n));
+}
+
+/// The most bytes a map's rows take as the engine's list: ten a key, eleven a
+/// cell, and a stack's kind as its key's bytes.
+fn map_size(b: &mut FnBuilder, value: Ty, f: Local, offset: u32) -> Local {
+    let n = b.load(MemTy::I32, l(f), offset + 4);
+    let cells = patina_ir::lower::flat(value).len() as i32;
+    let per = b.bin32(BinOp::Mul, l(n), i32c(10 + 11 * cells));
+    let size = b.bin32(BinOp::Add, l(per), i32c(5));
+    // A stack's kind is text in the row: its length too.
+    if let Some(at) = stack_kind(value) {
+        let stride = patina_ir::lower::map_stride(value) as i32;
+        let rows = b.load(MemTy::I32, l(f), offset);
+        let row = b.set(ValTy::I32, patina_ir::Expr::Op(l(rows)));
+        let i = b.set(ValTy::I32, patina_ir::Expr::Op(i32c(0)));
+        b.loop_(|b| {
+            let done = b.bin32(BinOp::GeS, l(i), l(n));
+            b.emit(Inst::BrIf(l(done), 1));
+            let len = b.load(MemTy::I32, l(row), 8 * (1 + at as u32 + 2));
+            b.assign(
+                size,
+                patina_ir::Expr::Bin(BinOp::Add, ValTy::I32, l(size), l(len)),
+            );
+            b.assign(
+                row,
+                patina_ir::Expr::Bin(BinOp::Add, ValTy::I32, l(row), i32c(stride)),
+            );
+            b.assign(
+                i,
+                patina_ir::Expr::Bin(BinOp::Add, ValTy::I32, l(i), i32c(1)),
+            );
+            b.emit(Inst::Br(0));
+        });
+    }
+    size
+}
+
+/// Where a stack is among a value's flat values, when the value holds one.
+fn stack_kind(ty: Ty) -> Option<usize> {
+    match ty {
+        Ty::Host(h) if h.repr == patina_sema::Repr::Stack => Some(0),
+        Ty::Struct(s) => {
+            let mut at = 0;
+            for (_, t) in &s.fields {
+                if let Some(o) = stack_kind(*t) {
+                    return Some(at + o);
+                }
+                at += patina_ir::lower::flat(*t).len();
+            }
+            None
+        }
+        _ => None,
+    }
+}
+
+/// A map's rows as the engine's `List` of `{ key, value }` records [A5].
+pub fn encode_map(b: &mut FnBuilder, value: Ty, p: Local, f: Local, offset: u32) {
+    let stride = patina_ir::lower::map_stride(value) as i32;
+    let rows = b.load(MemTy::I32, l(f), offset);
+    let n = b.load(MemTy::I32, l(f), offset + 4);
+    let n64 = b.un(UnOp::ExtendU, ValTy::I32, l(n));
+    let next = b.call_fn(VARINT_WRITE, vec![l(p), l(n64)], &[ValTy::I32])[0];
+    b.assign(p, patina_ir::Expr::Op(l(next)));
+    let row = b.set(ValTy::I32, patina_ir::Expr::Op(l(rows)));
+    let i = b.set(ValTy::I32, patina_ir::Expr::Op(i32c(0)));
+    b.loop_(|b| {
+        let done = b.bin32(BinOp::GeS, l(i), l(n));
+        b.emit(Inst::BrIf(l(done), 1));
+        let mut k = 0;
+        encode_cells(b, Ty::Int, p, row, 0, &mut k);
+        encode_cells(b, value, p, row, 0, &mut k);
+        b.assign(
+            row,
+            patina_ir::Expr::Bin(BinOp::Add, ValTy::I32, l(row), i32c(stride)),
+        );
+        b.assign(
+            i,
+            patina_ir::Expr::Bin(BinOp::Add, ValTy::I32, l(i), i32c(1)),
+        );
+        b.emit(Inst::Br(0));
+    });
 }
 
 /// Read a value of type `ty` (postcard) at `p` into the cells of `f` from cell `*k`
@@ -610,7 +743,8 @@ pub fn decode_cells(b: &mut FnBuilder, ty: Ty, p: Local, f: Local, offset: u32, 
                 *k = start + width;
             }
         }
-        Ty::Int => {
+        // A moment is milliseconds, an `I64` [A8].
+        Ty::Int | Ty::Moment => {
             let u = read_varint(b, p);
             let half = b.bin64(BinOp::ShrU, l(u), i64c(1));
             let low = b.bin64(BinOp::And, l(u), i64c(1));
@@ -618,6 +752,41 @@ pub fn decode_cells(b: &mut FnBuilder, ty: Ty, p: Local, f: Local, offset: u32, 
             let v = b.bin64(BinOp::Xor, l(half), l(neg));
             b.store(MemTy::I64, l(f), at(*k), l(v));
             *k += 1;
+        }
+        // A player is kept as their id, `{ hi, lo }`: where they are connected and
+        // their body are found when code needs them (0 until then) [A5].
+        Ty::Player => {
+            b.store(MemTy::I64, l(f), at(*k), i64c(0));
+            for j in [1, 2] {
+                let half = read_varint(b, p);
+                b.store(MemTy::I64, l(f), at(*k + j), l(half));
+            }
+            b.store(MemTy::I64, l(f), at(*k + 3), i64c(0));
+            b.store(MemTy::I64, l(f), at(*k + 4), i64c(0));
+            *k += 5;
+        }
+        // Coins in a row: they are in the entry's cell, and the row's field is 0;
+        // the run holds nothing of them [A5, A6].
+        Ty::Amount(_) => {
+            read_varint(b, p);
+            b.store(MemTy::I32, l(f), at(*k), i32c(0));
+            *k += 1;
+        }
+        // A stack in a row is what it shows, `{ kind, count }`: the stack itself is
+        // in the entry's cell, so the row holds no held value [A5, A6].
+        Ty::Host(h) if h.repr == patina_sema::Repr::Stack => {
+            b.store(MemTy::I32, l(f), at(*k), i32c(0));
+            let n = read_varint32(b, p);
+            b.store(MemTy::I32, l(f), at(*k + 1), l(p));
+            b.store(MemTy::I32, l(f), at(*k + 2), l(n));
+            advance(b, p, l(n));
+            let u = read_varint(b, p);
+            let half = b.bin64(BinOp::ShrU, l(u), i64c(1));
+            let low = b.bin64(BinOp::And, l(u), i64c(1));
+            let neg = b.bin64(BinOp::Sub, i64c(0), l(low));
+            let v = b.bin64(BinOp::Xor, l(half), l(neg));
+            b.store(MemTy::I64, l(f), at(*k + 3), l(v));
+            *k += 4;
         }
         Ty::Bool => {
             let v = b.load(MemTy::U8, l(p), 0);
@@ -726,14 +895,39 @@ pub fn encode_cells(b: &mut FnBuilder, ty: Ty, p: Local, f: Local, offset: u32, 
             b.assign(p, patina_ir::Expr::Op(l(next)));
             *k += 2;
         }
-        Ty::Int => {
+        Ty::Int | Ty::Moment => {
             let v = b.load(MemTy::I64, l(f), at(*k));
-            let shl = b.bin64(BinOp::Shl, l(v), i64c(1));
-            let sign = b.bin64(BinOp::ShrS, l(v), i64c(63));
-            let z = b.bin64(BinOp::Xor, l(shl), l(sign));
-            let next = b.call_fn(VARINT_WRITE, vec![l(p), l(z)], &[ValTy::I32])[0];
+            write_zigzag(b, p, v);
+            *k += 1;
+        }
+        Ty::Amount(_) => {
+            let next = b.call_fn(VARINT_WRITE, vec![l(p), i64c(0)], &[ValTy::I32])[0];
             b.assign(p, patina_ir::Expr::Op(l(next)));
             *k += 1;
+        }
+        Ty::Player => {
+            for j in [1, 2] {
+                let half = b.load(MemTy::I64, l(f), at(*k + j));
+                let next = b.call_fn(VARINT_WRITE, vec![l(p), l(half)], &[ValTy::I32])[0];
+                b.assign(p, patina_ir::Expr::Op(l(next)));
+            }
+            *k += 5;
+        }
+        Ty::Host(h) if h.repr == patina_sema::Repr::Stack => {
+            let ptr = b.load(MemTy::I32, l(f), at(*k + 1));
+            let n = b.load(MemTy::I32, l(f), at(*k + 2));
+            let n64 = b.un(UnOp::ExtendU, ValTy::I32, l(n));
+            let next = b.call_fn(VARINT_WRITE, vec![l(p), l(n64)], &[ValTy::I32])[0];
+            b.assign(p, patina_ir::Expr::Op(l(next)));
+            b.emit(Inst::Copy {
+                dst: l(p),
+                src: l(ptr),
+                len: l(n),
+            });
+            advance(b, p, l(n));
+            let count = b.load(MemTy::I64, l(f), at(*k + 3));
+            write_zigzag(b, p, count);
+            *k += 4;
         }
         Ty::Bool => {
             let v = b.load(MemTy::I32, l(f), at(*k));
