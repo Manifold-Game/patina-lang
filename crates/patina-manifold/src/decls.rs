@@ -487,11 +487,24 @@ pub struct DeclInput<'a> {
     /// The mod's motion kinds (`ScriptDecls.motion_kinds`): each name and its
     /// step function's id [P4].
     pub motion_kinds: &'a [(String, u64)],
+    /// The requests clients may send (`ScriptDecls.requests`) [A7].
+    pub requests: &'a [RequestDecl],
     /// The mod's timers (`ScriptDecls.entity_timers`) [T5].
     pub timers: &'a [TimerDecl],
     /// The system that runs the due ones (`ScriptDecls.timer_system`), if the mod
     /// has any.
     pub timer_system: Option<&'a str>,
+}
+
+/// A request clients may send to a component (`RequestDecl`) [A7]: at the
+/// engine's default rate.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RequestDecl {
+    /// The component's base part, by local id.
+    pub component: String,
+    pub name: String,
+    /// The most bytes its values take, in either form.
+    pub max_bytes: u32,
 }
 
 /// One `on every` of a component, as the engine is told it (`EntityTimerDecl`).
@@ -923,6 +936,17 @@ pub fn encode(bundle: &HostBundle, input: &DeclInput<'_>) -> Result<Vec<u8>, Str
                     ("handlers", Value::List(handlers)),
                     ("parts", Value::List(part_decls)),
                     ("field_roles", Value::List(roles)),
+                    (
+                        "requests",
+                        Value::list(input.requests.iter().map(|r| {
+                            Value::record([
+                                ("component", Value::str(r.component.clone())),
+                                ("name", Value::str(r.name.clone())),
+                                ("max_bytes", Value::Uint(u64::from(r.max_bytes))),
+                                ("per_second", Value::Uint(0)),
+                            ])
+                        })),
+                    ),
                     (
                         "upgrades",
                         Value::list(input.upgrades.iter().map(|(part, f)| {

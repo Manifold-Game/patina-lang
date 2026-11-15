@@ -49,14 +49,17 @@ fn house(src: &str) -> Option<Vec<Seen>> {
     Some(o.errors())
 }
 
-/// The example checks. What remains is the backend's refusal of requests, which it
-/// builds from stage 5 on.
+/// The example checks, and builds.
 #[test]
 fn the_auction_house_checks() {
-    let Some(e) = house(EXAMPLE) else { return };
-    let codes: Vec<&str> = e.iter().map(|s| s.code).collect();
-    assert_eq!(codes, ["P0990"], "{e:#?}");
-    assert!(e[0].message.contains("requests aren't built by this backend yet"));
+    let Some(o) = build(&[
+        ("scripts/auction_house.pta", EXAMPLE),
+        ("scripts/coin_purse.pta", PURSE),
+        ("scripts/mail.pta", MAIL),
+    ]) else {
+        return;
+    };
+    o.clean();
 }
 
 /// A mistake's first error, as its `.expect.json` says it, and no other.

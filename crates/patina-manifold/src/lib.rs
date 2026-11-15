@@ -20,6 +20,7 @@ pub mod motion;
 pub mod offers;
 pub mod package;
 pub mod predicted;
+pub mod requests;
 pub mod ron;
 pub mod screens;
 pub mod start;
@@ -336,17 +337,6 @@ impl Backend {
             })
             .unwrap_or_default();
         decls::distinct_keys(input.components, input.amounts, &motions)?;
-        // A request's handler hears the engine's `Request` event, which this
-        // backend does not declare yet: a mod with one is refused, not built as
-        // some other event's.
-        if let Some(h) = input
-            .components
-            .iter()
-            .flat_map(|c| &c.handlers)
-            .find(|h| h.request.is_some())
-        {
-            return Err(format!("`{}`: requests aren't built by this backend yet", h.qualified));
-        }
         let mut m = Module::new();
         m.files = input.files.clone();
         m.effects = input.effects.clone();
@@ -402,8 +392,8 @@ impl Backend {
                         }
                     }
                     // A timer hears no event: the engine's timer for it runs its
-                    // code [T5].
-                    None if h.every.is_some() => continue,
+                    // code [T5]. A request is heard on its own path [A7].
+                    None if h.every.is_some() || h.request.is_some() => continue,
                     None if self.resolved.arrived.map(|a| a.0) == Some(h.event_id) => {
                         DispatchEvent::Arrived
                     }
@@ -914,7 +904,49 @@ impl Backend {
                 scope: None,
             });
         }
-        if !dispatches.is_empty() {
+        // Clients' requests [A7]: one function each, run from the entity system.
+        let mut requests: Vec<requests::RequestDispatch<'_>> = Vec::new();
+        for (ci, c) in input.components.iter().enumerate() {
+            for (hi, h) in c.handlers.iter().enumerate() {
+                if h.request.is_none() {
+                    continue;
+                }
+                let Some(label) = labels.get(&(ci, BodyRef::Handler(hi))) else {
+                    continue;
+                };
+                let cases = h
+                    .params
+                    .iter()
+                    .skip(1)
+                    .map(|p| match p.ty {
+                        Ty::Enum(e) => input.prelude.enums[e as usize].cases.len() as u32,
+                        _ => 0,
+                    })
+                    .collect();
+                requests.push(requests::RequestDispatch {
+                    component: ci,
+                    handler: h,
+                    label: *label,
+                    reach: reach(input.components, ci),
+                    cases,
+                });
+            }
+        }
+        if !requests.is_empty() {
+            for r in &requests {
+                let f = glue.request_fn(&mut m, r, &frames)?;
+                m.functions.push(f);
+            }
+            if m.function(patina_ir::lower::task_rt::PLAYER_AGAIN).is_none() {
+                let f = glue.player_again_fn(&mut m)?;
+                m.functions.push(f);
+            }
+            if m.function(patina_ir::lower::task_rt::AGAIN).is_none() {
+                let f = glue.again_fn(&mut m)?;
+                m.functions.push(f);
+            }
+        }
+        if !dispatches.is_empty() || !requests.is_empty() {
             for d in &dispatches {
                 let f = glue.dispatch(&mut m, d, &frames)?;
                 m.functions.push(f);
@@ -934,9 +966,11 @@ impl Backend {
                     m.functions.push(glue.dispatch_everywhere(d, &frames));
                 }
             }
-            let fp = glue.find_player_fn(&mut m)?;
-            m.functions.push(fp);
-            let sys = glue.entity_system(&mut m, &dispatches, &frames)?;
+            if !dispatches.is_empty() {
+                let fp = glue.find_player_fn(&mut m)?;
+                m.functions.push(fp);
+            }
+            let sys = glue.entity_system(&mut m, &dispatches, &requests, &frames)?;
             system_fns.push(sys.name.clone());
             m.functions.push(sys);
             systems.push(SystemDecl {
@@ -953,6 +987,13 @@ impl Backend {
             // so a kind the system declares is always in a row.
             let mut entity_kinds = 0u32;
             let mut host_kinds = 0u32;
+            if !requests.is_empty() {
+                let bit = self
+                    .resolved
+                    .request_event
+                    .ok_or("this engine delivers no requests to handlers")?;
+                host_kinds |= 1 << bit;
+            }
             let mut scope = decls::HandlerScope::default();
             for d in &dispatches {
                 let kind = match &d.event {
@@ -1487,6 +1528,14 @@ impl Backend {
                 predicted: &pred_decls,
                 replicated_settings: &replicated,
                 motion_kinds: &motion_kinds,
+                requests: &requests
+                    .iter()
+                    .map(|r| decls::RequestDecl {
+                        component: frames[r.component].parts[0].local_id.clone(),
+                        name: r.name().to_string(),
+                        max_bytes: requests::max_bytes(r.handler),
+                    })
+                    .collect::<Vec<_>>(),
                 timers: &timer_decls,
                 timer_system: (!timer_decls.is_empty()).then_some(timers::SYSTEM_TIMERS),
             },

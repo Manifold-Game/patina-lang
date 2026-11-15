@@ -341,12 +341,12 @@ host event PathFollower.arrived() = "Entity.path_done"
 host type ItemStack: stack
 
 // What sort of items they are: a plain value, copied freely.
-host let ItemStack.kind: Item
+host let ItemStack.kind: Item = "guest:stack.kind"
 // How many there are.
-host let ItemStack.count: int
+host let ItemStack.count: int = "guest:stack.count"
 // The kind's name, for players. In this compiler players read the kind's key; with
 // translation [C11] each reads its name in their own language.
-host let Item.name: text
+host let Item.name: text = "guest:item.name"
 
 // Why a give failed: the items don't fit.
 enum BagFull { full }
@@ -361,8 +361,8 @@ host fn Inventory.give(stack: ItemStack) fails BagFull
 
 // Whether the player is in the game now, with a body to reach: their components
 // and their bag. A player who is away is still who they are.
-host let Player.online: bool
+host let Player.online: bool = "guest:player.online"
 
 // The real-world time: the same for the whole tick, recorded for replays, and it
 // goes on while the server is off [A8]. Written `now()`.
-host fn World.now() -> Moment
+host fn World.now() -> Moment = "guest:now"

@@ -148,6 +148,17 @@ pub enum Lowering {
     MakeNoise {
         func: (String, String),
     },
+    /// `now()`: `world-time.now-ms`, Unix milliseconds fixed for the tick [A8].
+    NowMs {
+        func: (String, String),
+    },
+    /// `player.online`: they have a connection, as they were found.
+    PlayerOnline,
+    /// A stack's kind and count, and a kind's name for players (its key, until
+    /// translation [C11]): read from the values code holds.
+    StackKind,
+    StackCount,
+    ItemName,
     /// This host has nothing for it: the call fails the run.
     Missing,
 }
@@ -187,6 +198,9 @@ pub struct Resolved {
     /// `HostEvent::ScriptEvent`'s variant index and its kind bit: how a declared
     /// handler hears the mod's own events.
     pub script_event: Option<u32>,
+    /// `HostEvent::Request`'s variant index and its kind bit: how a declared
+    /// handler hears a client's request [A7].
+    pub request_event: Option<u32>,
     /// Each asset type's registry (`sound` → `manifold-audio:sound-event`).
     pub asset_registries: BTreeMap<String, String>,
     /// The asset kinds only the server can resolve: predicted code outside
@@ -388,6 +402,13 @@ pub fn resolve(bundle: &HostBundle, prelude: &HostPrelude) -> Result<Resolved, S
                 func: member_fn("Entity", "make_noise")?,
             },
             Some("guest:zone.only_team") => Lowering::ZoneOnlyTeam,
+            Some("guest:now") => Lowering::NowMs {
+                func: split_function("manifold:world/world-time#now-ms", &version)?,
+            },
+            Some("guest:player.online") => Lowering::PlayerOnline,
+            Some("guest:stack.kind") => Lowering::StackKind,
+            Some("guest:stack.count") => Lowering::StackCount,
+            Some("guest:item.name") => Lowering::ItemName,
             Some("guest:timer.runs") => Lowering::TimerRuns,
             Some("guest:placed.position") => Lowering::PlacedPosition,
             Some("guest:spawn") => Lowering::Spawn,
@@ -507,6 +528,11 @@ pub fn resolve(bundle: &HostBundle, prelude: &HostPrelude) -> Result<Resolved, S
         .variant("HostEvent", "ScriptEvent")
         .ok()
         .map(|v| v.index);
+    let request_event = bundle
+        .schemas
+        .variant("HostEvent", "Request")
+        .ok()
+        .map(|v| v.index);
     let entity_event = |name: &str, variant: &str| -> Option<(u32, u32)> {
         let ev = d.event("Entity", name).ok()?;
         Some((
@@ -534,6 +560,7 @@ pub fn resolve(bundle: &HostBundle, prelude: &HostPrelude) -> Result<Resolved, S
         arrived,
         touch_event,
         script_event,
+        request_event,
         asset_registries: d.assets.clone(),
         server_assets: d
             .assets

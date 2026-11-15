@@ -595,6 +595,7 @@ impl<'a> Glue<'a> {
                     self.despawn(*op, *target_entity)
                 }
                 Lowering::PlayersCount { func } => self.players_count(m, &func.0, &func.1)?,
+                Lowering::NowMs { func } => self.now_ms(m, &func.0, &func.1)?,
                 Lowering::Position => {
                     used.fail = true;
                     self.position_fn(m)?
@@ -991,6 +992,29 @@ impl<'a> Glue<'a> {
                             out.push(call(crate::predicted::TRACE, args, results));
                         }
                         // A hit is its point, its distance and its `Entity?`.
+                        Lowering::NowMs { .. } => {
+                            needed.insert(binding);
+                            out.push(call(crate::tasks::NOW_MS, vec![], results));
+                        }
+                        // A player is their peer, id and body: a connection is a
+                        // peer that is not 0.
+                        Lowering::PlayerOnline => {
+                            if let (Some(r), Some(peer)) = (results.first(), args.first()) {
+                                out.push(Inst::Set(
+                                    *r,
+                                    Expr::Bin(
+                                        patina_ir::BinOp::Ne,
+                                        patina_ir::ValTy::I64,
+                                        peer.clone(),
+                                        Operand::I64(0),
+                                    ),
+                                ));
+                            }
+                        }
+                        // A stack is its held value, its kind's key and its count.
+                        Lowering::StackKind => copy(out, &args[1..3], &results),
+                        Lowering::StackCount => copy(out, &args[3..4], &results),
+                        Lowering::ItemName => copy(out, &args[0..2], &results),
                         Lowering::HitPoint => copy(out, &args[0..3], &results),
                         Lowering::HitDistance => copy(out, &args[3..4], &results),
                         Lowering::HitEntity => copy(out, &args[4..7], &results),
@@ -1340,6 +1364,7 @@ impl<'a> Glue<'a> {
         &self,
         m: &mut Module,
         dispatches: &[UseDispatch<'_>],
+        requests: &[crate::requests::RequestDispatch<'_>],
         frames: &[Frame<'_>],
     ) -> Result<Function, String> {
         let v = &self.resolved.version;
@@ -1417,6 +1442,32 @@ impl<'a> Glue<'a> {
             }
             _ => None,
         };
+        // A client's request [A7]: the record's fields, and each request's name and
+        // its component's key.
+        let request = match self.resolved.request_event {
+            Some(rv) if !requests.is_empty() => {
+                let v = schemas.variant("HostEvent", "Request")?.clone();
+                match &v.payload {
+                    Payload::Struct(f) => Some((rv, f.clone())),
+                    // A record carried as one value: its fields.
+                    Payload::Tuple(t) if t.len() == 1 => match &t[0] {
+                        STy::Ref(r) => Some((rv, schemas.fields(r)?.to_vec())),
+                        _ => return Err("`HostEvent::Request` carries no record".into()),
+                    },
+                    _ => return Err("`HostEvent::Request` carries no record".into()),
+                }
+            }
+            _ => None,
+        };
+        let request_names: Vec<(patina_ir::DataId, String)> = requests
+            .iter()
+            .map(|r| {
+                (
+                    m.data(r.name().as_bytes().to_vec()),
+                    frames[r.component].parts[0].key(self.mod_id),
+                )
+            })
+            .collect();
         let mut skips = Skips::new(schemas);
         let mut failure: Result<(), String> = Ok(());
         b.loop_(|b| {
@@ -1442,7 +1493,13 @@ impl<'a> Glue<'a> {
                 let not_entity = b.un(UnOp::Eqz, ValTy::I32, l(is_entity));
                 let script_only = b.bin32(BinOp::And, l(not_entity), l(is_script));
                 let not_script = b.un(UnOp::Eqz, ValTy::I32, l(is_script));
-                let neither = b.bin32(BinOp::And, l(not_entity), l(not_script));
+                let mut neither = b.bin32(BinOp::And, l(not_entity), l(not_script));
+                let is_request = request.as_ref().map(|(rv, _)| {
+                    let is = b.bin32(BinOp::Eq, l(d), i32c(*rv as i32));
+                    let not = b.un(UnOp::Eqz, ValTy::I32, l(is));
+                    neither = b.bin32(BinOp::And, l(neither), l(not));
+                    is
+                });
                 b.if_(l(is_entity), |b| {
                     // `Entity { event }`: the bytes are a postcard `EntityEvent`.
                     let n = read_varint32(b, p);
@@ -1502,6 +1559,22 @@ impl<'a> Glue<'a> {
                         failure = Err(e);
                     }
                 });
+                if let (Some(is), Some((_, fields))) = (is_request, &request) {
+                    b.if_(l(is), |b| {
+                        if let Err(e) = self.request_record(
+                            b,
+                            fields,
+                            p,
+                            handle,
+                            requests,
+                            &request_names,
+                            frames,
+                            &mut skips,
+                        ) {
+                            failure = Err(e);
+                        }
+                    });
+                }
                 b.if_(l(neither), |b| {
                     let r = b.call_fn(&codec::skip_name("HostEvent"), vec![l(at)], &[ValTy::I32]);
                     b.assign(p, Expr::Op(l(r[0])));
@@ -1871,7 +1944,7 @@ impl<'a> Glue<'a> {
     }
 
     /// Whether entity `who` has every component `with` names (their base parts).
-    fn has_components(
+    pub(crate) fn has_components(
         &self,
         b: &mut FnBuilder,
         frames: &[Frame<'_>],

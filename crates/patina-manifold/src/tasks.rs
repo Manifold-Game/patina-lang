@@ -37,6 +37,8 @@ pub const SPAWN: &str = "patina.task.spawn";
 pub const TASK_CANCEL: &str = "patina.host.task.cancel";
 pub const WORLD_TELL: &str = "patina.host.world.tell";
 pub const PLAYERS_COUNT: &str = "patina.host.players.count";
+/// `() -> i64`: `world-time.now-ms`, Unix milliseconds fixed for the tick [A8].
+pub const NOW_MS: &str = "patina.host.now_ms";
 pub const ZONE_ONLY_TEAM: &str = "patina.host.zone.only_team";
 const FIND_BODY: &str = "patina.host.find_body";
 const STATE_SIZE: i32 = 56;
@@ -1181,6 +1183,16 @@ impl Glue<'_> {
     }
 
     /// `world.players.count`: how many players are in the world.
+    /// [`NOW_MS`]: the engine's real time, as it gives it.
+    pub fn now_ms(&self, m: &mut Module, iface: &str, func: &str) -> Result<Function, String> {
+        let (callee, sig) = self.import(m, iface, func)?;
+        let mut b = FnBuilder::new(NOW_MS, vec![], vec![ValTy::I64]);
+        self.checked(&sig, &[], &b)?;
+        let r = b.call(callee, vec![], &[ValTy::I64])[0];
+        b.ret(vec![l(r)]);
+        Ok(b.finish())
+    }
+
     pub fn players_count(
         &self,
         m: &mut Module,

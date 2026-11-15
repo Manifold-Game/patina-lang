@@ -117,3 +117,117 @@ fn a_maps_part_travels_as_its_rows() {
         .done();
     assert_eq!(run.host().parts[&(4, part("tally"))], second);
 }
+
+const STALL: &str = "enum Side { bid, ask }
+
+component Stall {
+    var total = 0
+    var last = Side.bid
+    var said = 0
+
+    on request add(player: Player, n: int, side: Side, firm: bool) {
+        total += n
+        last = side
+        if firm { said += 1 }
+    }
+}
+";
+
+/// Where the test puts a request's value bytes for the guest.
+const VALUES: u32 = 3 << 20;
+
+/// `patina.request.Stall.add` on entity 4, from the player with id (1, 2), the
+/// values `bytes` sent by a screen or not.
+fn add(run: &mut Run<'_>, bytes: &[u8], screen: bool) {
+    run.m.mem.ensure(VALUES + bytes.len() as u32 + 8);
+    run.m.mem.write(VALUES, bytes).unwrap();
+    run.call(
+        "patina.request.Stall.add",
+        &[
+            Val::I32(1),
+            Val::I64(4),
+            Val::I64(40),
+            Val::I64(9),
+            Val::I64(1),
+            Val::I64(2),
+            Val::I32(VALUES as i32),
+            Val::I32(bytes.len() as i32),
+            Val::I32(i32::from(screen)),
+        ],
+    )
+    .unwrap();
+    run.call("patina.rt.post", &[Val::I32(0)]).unwrap();
+}
+
+use patina_interp::Val;
+
+#[test]
+fn a_request_is_declared_and_its_values_decoded_in_either_form() {
+    let Some(backend) = backend() else { return };
+    let linked = linked(build(&backend, &[("stall.pta", STALL)]));
+    let decls = declared(&backend, &linked);
+    let reqs = items(at(&decls, "script.requests"));
+    assert_eq!(reqs.len(), 1);
+    assert_eq!(text(at(&reqs[0], "component")), "stall");
+    assert_eq!(text(at(&reqs[0], "name")), "add");
+    // As a screen sends them, the larger form: the list's length (5), and a tag
+    // and a value each (6, 6, 2); client code's are 10, 5 and 1.
+    assert_eq!(uint(at(&reqs[0], "max_bytes")), 19);
+    let mut h = Scripted::new();
+    h.parts.insert((4, part("stall")), default_of(&decls, "stall"));
+    // Nobody is connected: the sender has no body, and needs none.
+    h.on("manifold:entity/entity#players", |cx, args| {
+        let rp = args[0].i32() as u32;
+        cx.u8(rp, 0);
+        cx.u32(rp + 4, 0);
+        cx.u32(rp + 8, 0);
+        Ok(vec![])
+    });
+    let mut run = Run::new(&linked, h);
+    // Client code: postcard in order, 5, `.ask`, true.
+    add(&mut run, &Bytes::default().int(5).uint(1).byte(1).done(), false);
+    let state = |run: &mut Run<'_>| run.host().parts[&(4, part("stall"))].clone();
+    assert_eq!(state(&mut run), Bytes::default().int(5).uint(1).int(1).done());
+    // A screen: three `BindingValue`s, a `U32` 7, a `U16` 0 (`.bid`) and a `Bool`.
+    let screen = Bytes::default()
+        .uint(3)
+        .uint(1)
+        .uint(7)
+        .uint(0)
+        .uint(0)
+        .uint(3)
+        .byte(0)
+        .done();
+    add(&mut run, &screen, true);
+    assert_eq!(state(&mut run), Bytes::default().int(12).uint(0).int(1).done());
+    // Dropped, each: too few values, a byte left over, a case the enum has not,
+    // a bool that is not one, a screen's float where an int is wanted.
+    for (bytes, screen) in [
+        (Bytes::default().int(5).done(), false),
+        (Bytes::default().int(5).uint(1).byte(1).byte(0).done(), false),
+        (Bytes::default().int(5).uint(7).byte(1).done(), false),
+        (Bytes::default().int(5).uint(1).byte(2).done(), false),
+        (
+            Bytes::default()
+                .uint(3)
+                .uint(2)
+                .byte(0)
+                .byte(0)
+                .byte(0x80)
+                .byte(0x3f)
+                .uint(0)
+                .uint(0)
+                .uint(3)
+                .byte(1)
+                .done(),
+            true,
+        ),
+    ] {
+        add(&mut run, &bytes, screen);
+        assert_eq!(
+            state(&mut run),
+            Bytes::default().int(12).uint(0).int(1).done(),
+            "dropped: {bytes:?}"
+        );
+    }
+}
