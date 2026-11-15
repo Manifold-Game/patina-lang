@@ -513,6 +513,13 @@ not listed here is still open.
   gone); a list is still not kept. A call on the component of an entity that left the
   world while the call waited says so. On a player's machine, which cannot ask for an
   id, a `var` keeps the handle it was sent [decided under the owner's delegation, 2026-11-14].
+- A paused call on a player's body survives a rejoin and a restart, as one on any other
+  entity does [decided by the owner, 2026-11-15; not built: the engine's player record
+  does not keep it yet].
+- `entity.owner` is the engine's own owner of an entity (the world, a player or a mod),
+  which the engine records for every entity whether or not a script pays anyone by it
+  [decided by the owner, 2026-11-15; not built: the engine's rows do not carry it out to
+  a mod yet, so it reads `none`].
 - A paused call whose wait changed finishes on the old version, as above; as soon as
   every function it is paused in matches the new code again (its next wait is in a
   function the edit left alone), it carries on in the new code
@@ -690,6 +697,9 @@ not listed here is still open.
   is cancelled before its first lines: an exception, for timers only, to the rule that a
   task cancelled before its first lines never runs them
   [decided under the owner's delegation, 2026-11-14].
+- Timers are to be the engine's own: a timer the engine schedules, saves and runs for an
+  entity's component, in place of a paused call for each instance
+  [decided by the owner, 2026-11-15; not built].
 - Per-tick work for hundreds of entities belongs in engine-backed components (PathFollower).
   `on tick` stays available, and the studio shows its cost.
 
@@ -1182,6 +1192,11 @@ not listed here is still open.
   plus what the function does at release (2.35 µs measured, Patina to Patina, storing a
   var), and whether a batch is worth its contract is decided on the tower defense's
   numbers [decided by the owner, 2026-11-14].
+- On those numbers (`docs/slice-9-report.md`, section 7): the batch call and a bulk read
+  of one value from many entities are both to be built, after every rung of the ladder
+  is done, or sooner when a rung needs one. A call onto each of 1,000 things across mods
+  is 2.7 ms and picking by another entity's value 0.55 ms; for towers the pick and the
+  find cost more than the call [decided by the owner, 2026-11-15; not built].
 - Values cross mods as postcard, in parameter order. Allowed in a `pub` trait's
   signature in this compiler: plain values and quantities, `bool`, `string`, places,
   `Entity`, and `pub` enums and structs of those [decided under the owner's delegation, 2026-11-14].
