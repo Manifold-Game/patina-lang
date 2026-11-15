@@ -759,7 +759,7 @@ impl Db {
                         .iter()
                         .map(|&i| {
                             let (name, ty, _) = part.member(c, i);
-                            format!("{name}:{}", ty.name(&names))
+                            format!("{name}:{}", crate::reload::shape_ty(ty, &names))
                         })
                         .collect();
                     // What the engine is told of the part: the declared kinds, from
@@ -1346,7 +1346,18 @@ impl Db {
                 warnings.sort_by(|a, b| {
                     (a.file.as_str(), a.range.start).cmp(&(b.file.as_str(), b.range.start))
                 });
+                // A save that would lose items or coins is refused (Q10): nothing is
+                // written, and the game keeps what it runs.
+                let refused = warnings.iter().any(|d| d.is_error());
                 diagnostics.extend(warnings);
+                if refused {
+                    return Build {
+                        diagnostics,
+                        linked: None,
+                        stats,
+                        ledger,
+                    };
+                }
                 // The component carries the shape it is: whoever builds this folder
                 // next reads what the game was given from the component itself.
                 linked.component = after.into_component(std::mem::take(&mut linked.component));

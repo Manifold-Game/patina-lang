@@ -15,6 +15,8 @@
 //! | a var's type changed and its kind did not (`time` to `float`), and no `upgrade` sets it | keeps the saved value as it is | warning `P0971` at the var |
 //! | a var removed (no `was` names it) | drops its value from every copy | warning `P0972` at the component |
 //! | a component removed (its script emptied, deleted or renamed away) | takes it off every entity, its values with it | warning `P0972` at the file it was in |
+//! | a var that holds items or coins removed, or its component removed | leaves them in cells nothing names | error `P0975` (Q10): they can't vanish [A6] |
+//! | a var that holds items or coins renamed with `was` | keeps its cells where they were: the renamed var reads them empty | error `P0975` (Q10) |
 //!
 //! Everything else applies live: new vars start at their starting value, `was`
 //! names carry values over, safe widenings convert, an `upgrade` runs on each copy.
@@ -53,6 +55,29 @@ pub struct FieldShape {
     /// Its declared kind (`patina_manifold::package::kind_text`); `None` when not
     /// known (a ledger row from before kinds were recorded).
     pub kind: Option<String>,
+    /// What one of a kind it holds, in cells of the engine's (`items`, or an amount
+    /// in words: `coins`), when it holds any [A6]; `None` when it holds none, or
+    /// it is not known (a shape from before this was recorded).
+    pub holds: Option<String>,
+}
+
+/// A type as a shape names it: its name, with no space in it (a shape's text is
+/// words between spaces).
+pub fn shape_ty(ty: patina_sema::Ty, names: &dyn Names) -> String {
+    ty.name(names).replace(' ', "")
+}
+
+/// What one of a kind a var of type `ty` holds in the engine's cells, in words.
+fn holds(ty: patina_sema::Ty, amounts: &[String]) -> Option<String> {
+    use patina_sema::Ty;
+    match ty {
+        Ty::Amount(a) => Some(amounts.get(a as usize)?.to_lowercase()),
+        Ty::Map(kv) => holds(kv.1, amounts),
+        Ty::Struct(s) => s.fields.iter().find_map(|(_, t)| holds(*t, amounts)),
+        Ty::Opt(t) => holds(*t, amounts),
+        t if t.is_unique() => Some("items".into()),
+        _ => None,
+    }
 }
 
 /// A part as the engine is told of it.
@@ -121,8 +146,9 @@ impl ReloadShape {
                         let (n, t, _) = p.member(c, i);
                         FieldShape {
                             name: n.to_string(),
-                            ty: t.name(names),
+                            ty: shape_ty(t, names),
                             kind: declared.and_then(|d| d.get(k)).cloned(),
+                            holds: (!p.settings).then(|| holds(t, amounts)).flatten(),
                         }
                     })
                     .collect();
@@ -160,6 +186,7 @@ impl ReloadShape {
                     name: n.to_string(),
                     ty: t.to_string(),
                     kind: kinds.get(k).map(|k| k.to_string()),
+                    holds: None,
                 })
                 .collect();
             out.parts.insert(
@@ -181,7 +208,8 @@ impl ReloadShape {
     /// a line each for the permissions (`uses`), the amount types (`amounts`), every
     /// component (`component <base part> <Name> <file>`), and every part (`part
     /// <local id> <replicated|server|?>`) followed by its fields (`field <name>
-    /// <type> <kind|?>`). Names, types and kinds hold no spaces; a file may.
+    /// <type> <kind|?>`, then what it holds when it holds items or coins). Names,
+    /// types and kinds hold no spaces; a file may.
     pub fn to_text(&self) -> String {
         let mut out = format!("{HEADER}\n");
         if let Some(uses) = &self.uses {
@@ -207,7 +235,14 @@ impl ReloadShape {
             let _ = writeln!(out, "part {id} {sent}");
             for f in &part.fields {
                 let kind = f.kind.as_deref().unwrap_or("?");
-                let _ = writeln!(out, "field {} {} {kind}", f.name, f.ty);
+                match &f.holds {
+                    Some(h) => {
+                        let _ = writeln!(out, "field {} {} {kind} {h}", f.name, f.ty);
+                    }
+                    None => {
+                        let _ = writeln!(out, "field {} {} {kind}", f.name, f.ty);
+                    }
+                }
             }
         }
         out
@@ -260,12 +295,13 @@ impl ReloadShape {
                     part = Some(id.to_string());
                 }
                 "field" => {
-                    let mut it = rest.splitn(3, ' ');
+                    let mut it = rest.splitn(4, ' ');
                     let (name, ty, kind) = (it.next()?, it.next()?, it.next()?);
                     out.parts.get_mut(part.as_ref()?)?.fields.push(FieldShape {
                         name: name.to_string(),
                         ty: ty.to_string(),
                         kind: (kind != "?").then(|| kind.to_string()),
+                        holds: it.next().map(str::to_string),
                     });
                 }
                 _ => return None,
@@ -324,6 +360,10 @@ pub fn conversion(old: &str, new: &str) -> Option<Conversion> {
         return (a == b).then_some(Conversion::Same);
     }
     if let (Some(a), Some(b)) = (inner(old, "Option"), inner(new, "Option")) {
+        return conversion(&a, &b);
+    }
+    // A list, a map's stored form among them, element by element [A5].
+    if let (Some(a), Some(b)) = (inner(old, "List"), inner(new, "List")) {
         return conversion(&a, &b);
     }
     let is = |k: &str, of: &str| inner(k, of).is_some();
@@ -484,7 +524,7 @@ pub fn check(
             let declared = after.parts.get(&p.local_id);
             for (k, &i) in p.vars.iter().enumerate() {
                 let v = &c.vars[i];
-                let ty = v.ty.name(names);
+                let ty = shape_ty(v.ty, names);
                 let kind = declared
                     .and_then(|d| d.fields.get(k))
                     .and_then(|f| f.kind.as_deref());
@@ -495,6 +535,28 @@ pub fn check(
                     continue;
                 };
                 kept.insert(old_name);
+                // A var that holds items or coins keeps them in cells named after
+                // it, which the engine does not move: renamed, it would read them
+                // empty, and nothing would name them (Q10).
+                if old_name != v.name
+                    && let Some(what) = &old.holds
+                {
+                    out.push(
+                        Diagnostic::error(
+                            "P0975",
+                            v.name_range,
+                            format!(
+                                "`{}` was `{old_name}`, which holds {what}: they stay where `{old_name}` kept them, so renaming it would lose them.",
+                                v.name
+                            ),
+                        )
+                        .help(format!(
+                            "keep the name `{old_name}`: a var that holds items or coins can't be renamed in this compiler"
+                        ))
+                        .in_file(file),
+                    );
+                    continue;
+                }
                 let upgrade_help = format!(
                     "add `upgrade(old) {{ if let before = old.{old_name} {{ {} = … }} }}`",
                     v.name
@@ -559,9 +621,17 @@ pub fn check(
                 }
             }
         }
+        // A var that holds items or coins can't be removed: they would vanish
+        // (Q10, A6).
+        for (n, (_, f)) in was_at.iter().filter(|(n, _)| !kept.contains(*n)) {
+            if let Some(what) = &f.holds {
+                out.push(holds_removed(c.name_range, n, what).in_file(file));
+            }
+        }
         let dropped: Vec<&str> = was_at
             .iter()
             .filter(|(n, (part, _))| !kept.contains(*n) && !part.ends_with("--settings"))
+            .filter(|(_, (_, f))| f.holds.is_none())
             // A timer's own var is no creator's: a timer taken out, or one whose
             // interval was rewritten, takes its var with it and nothing is lost.
             .filter(|(n, _)| !n.starts_with(patina_sema::TIMER_VAR))
@@ -597,6 +667,27 @@ pub fn check(
     // looks the same, so say it before the package is written.
     for (base, (name, file)) in &before.components {
         if after.components.contains_key(base) {
+            continue;
+        }
+        // One whose vars hold items or coins can't go: they would vanish (Q10).
+        let holding: Vec<(&str, &str)> = before
+            .parts
+            .iter()
+            .filter(|(part, _)| *part == base || part.starts_with(&format!("{base}--")))
+            .flat_map(|(_, shape)| shape.fields.iter())
+            .filter_map(|f| Some((f.name.as_str(), f.holds.as_deref()?)))
+            .collect();
+        if let Some((var, what)) = holding.first() {
+            out.push(
+                Diagnostic::error(
+                    "P0975",
+                    patina_syntax::TextRange::default(),
+                    format!(
+                        "this save removes the component `{name}`, whose `{var}` holds {what}: removing it would lose them. Empty it in one release, remove it in the next."
+                    ),
+                )
+                .in_file(file),
+            );
             continue;
         }
         let vars: Vec<String> = before
@@ -682,6 +773,18 @@ pub fn check(
     out
 }
 
+/// Q10's words for a var that holds items or coins and is gone.
+fn holds_removed(range: patina_syntax::TextRange, var: &str, what: &str) -> Diagnostic {
+    Diagnostic::error(
+        "P0975",
+        range,
+        format!(
+            "`{var}` holds {what}: removing it would lose them. Empty it in one release, remove it in the next."
+        ),
+    )
+    .help("a var that holds items or coins hands them on before it goes: give them back, mail them, or burn them on purpose")
+}
+
 fn article(ty: &str) -> String {
     let vowel = ty.chars().next().is_some_and(|c| "aeiouAEIOU".contains(c));
     format!("{} {ty}", if vowel { "an" } else { "a" })
@@ -729,6 +832,7 @@ mod tests {
             name: name.into(),
             ty: ty.into(),
             kind: kind.map(str::to_string),
+            holds: None,
         };
         let mut shape = ReloadShape {
             uses: Some(vec!["gameplay.presentation".into(), "entity.others".into()]),
