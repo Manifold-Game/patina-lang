@@ -450,6 +450,56 @@ fn firing(kind: Kind, near: usize, ticks: u32) -> Firing {
     }
 }
 
+/// What stage 10 measured, at release, pinned, on engine `5936417bc` (2026-11-14):
+/// a kind of tower, how many in reach, and one firing's fuel and time by the
+/// engine's ledger. Each is held to these with a tenth of slack (the orchestrator's
+/// rule, as rung 8's costs are held); the times at release only, and with three
+/// microseconds more, which is what two runs of the same figure differ by.
+const PINNED: &[(&str, usize, f64, f64)] = &[
+    ("bench_timer", 100, 4161.0, 5.5),
+    ("bench_find", 100, 6609.0, 14.2),
+    ("bench_first", 100, 16982.0, 25.2),
+    ("bench_nearest", 100, 6810.0, 14.3),
+    ("bench_strongest", 100, 57882.0, 64.9),
+    ("bench_shoot", 100, 7892.0, 16.6),
+    ("bench_splash", 100, 90919.0, 67.1),
+    ("bench_timer", 1000, 4225.0, 7.7),
+    ("bench_find", 1000, 22873.0, 81.4),
+    ("bench_first", 1000, 125046.0, 190.2),
+    ("bench_nearest", 1000, 23074.0, 80.1),
+    ("bench_strongest", 1000, 534046.0, 634.9),
+    ("bench_shoot", 1000, 24156.0, 83.9),
+    ("bench_splash", 1000, 865883.0, 685.6),
+    ("bench_across", 1, 6697.0, 10.5),
+    ("bench_across", 100, 227847.0, 259.4),
+    ("bench_across", 1000, 2269309.0, 2615.8),
+    ("bench_spawn", 0, 5698.0, 9.4),
+];
+
+/// Hold a firing to what was pinned for it.
+fn held_to_its_pin(kind: Kind, near: usize, f: &Firing) {
+    let Some((_, _, fuel, us)) = PINNED
+        .iter()
+        .find(|(name, n, ..)| *name == kind.name && *n == near)
+    else {
+        return;
+    };
+    assert!(
+        f.fuel <= fuel * 1.1,
+        "{} with {near} in reach: {:.0} fuel is over the {fuel:.0} pinned by more than a tenth",
+        kind.what,
+        f.fuel
+    );
+    if !cfg!(debug_assertions) {
+        assert!(
+            f.engine_us <= us * 1.1 + 3.0,
+            "{} with {near} in reach: {:.1} us is over the {us:.1} pinned by more than a tenth and 3 us",
+            kind.what,
+            f.engine_us
+        );
+    }
+}
+
 #[test]
 fn what_each_step_of_a_firing_costs() {
     let (sizes, ticks): (&[usize], u32) = if cfg!(debug_assertions) {
@@ -469,6 +519,7 @@ fn what_each_step_of_a_firing_costs() {
                 "[{p}] {near} in reach, {}: {:.0} fuel, {:.1} us by the engine's ledger, {:.1} us of the tick",
                 kind.what, f.fuel, f.engine_us, f.tick_us
             );
+            held_to_its_pin(kind, near, &f);
             table.push((kind, near, f));
         }
     }
@@ -479,6 +530,7 @@ fn what_each_step_of_a_firing_costs() {
             "[{p}] {near} of another mod's in reach, {}: {:.0} fuel, {:.1} us by the engine's ledger, {:.1} us of the tick",
             ACROSS.what, f.fuel, f.engine_us, f.tick_us
         );
+        held_to_its_pin(ACROSS, near, &f);
         table.push((ACROSS, near, f));
     }
     // What needs no enemy.
@@ -490,6 +542,7 @@ fn what_each_step_of_a_firing_costs() {
             "[{p}] {}: {:.0} fuel, {:.1} us by the engine's ledger",
             kind.what, f.fuel, f.engine_us
         );
+        held_to_its_pin(kind, 0, &f);
         table.push((kind, 0, f));
     }
     // The split: each step less the one before it.
@@ -547,6 +600,21 @@ fn what_each_step_of_a_firing_costs() {
     );
 }
 
+/// The shipped schedule as stage 10 measured it: towers, in reach, out of reach,
+/// the kind, and the mod's fuel a tick in the mean. Held with a tenth of slack.
+const SHIPPED: &[(usize, usize, usize, &str, f64)] = &[
+    (10, 100, 0, "bench_tower", 8852.0),
+    (10, 100, 0, "bench_shoot", 4042.0),
+    (10, 1000, 0, "bench_tower", 62907.0),
+    (10, 1000, 0, "bench_shoot", 12174.0),
+    (100, 100, 0, "bench_tower", 87653.0),
+    (100, 100, 0, "bench_shoot", 39548.0),
+    (100, 1000, 0, "bench_tower", 627690.0),
+    (100, 1000, 0, "bench_shoot", 120585.0),
+    (100, 100, 900, "bench_tower", 87690.0),
+    (100, 100, 900, "bench_shoot", 39585.0),
+];
+
 #[test]
 fn the_shipped_schedule() {
     let p = profile();
@@ -596,6 +664,17 @@ fn the_shipped_schedule() {
             let runs = (now.calls - row.calls) as f64;
             let fuel = (now.fuel - row.fuel) as f64;
             let most = on_a_tick.iter().copied().max().unwrap_or(0);
+            if let Some((.., pinned)) = SHIPPED
+                .iter()
+                .find(|(t, n, f, name, _)| (*t, *n, *f, *name) == (towers, near, far, kind.name))
+            {
+                assert!(
+                    fuel / f64::from(ticks) <= pinned * 1.1,
+                    "{towers} of {} with {near} in reach: {:.0} fuel a tick is over the {pinned:.0} pinned by more than a tenth",
+                    kind.what,
+                    fuel / f64::from(ticks)
+                );
+            }
             eprintln!(
                 "[{p}] {towers} of {}, {near} in reach{}: a tick {:.0} us in the mean and {:.0} at its worst ({:.0} and {:.0} without the towers); the mod {:.0} fuel a tick in the mean, {} at its most ({:.3}% of a tick's fuel); the task system ran on {runs:.0} of {ticks} ticks{}",
                 kind.what,
