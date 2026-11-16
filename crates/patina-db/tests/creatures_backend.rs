@@ -486,6 +486,12 @@ fn the_magpie_compiles_with_every_member_built() {
         );
     }
     assert!(linked.pir.function("patina.sys.tasks").is_none());
+    // The component validates, and so does a mod of hooks alone.
+    for c in [&linked.component, &crow(&backend).component] {
+        wasmparser::Validator::new_with_features(wasmparser::WasmFeatures::all())
+            .validate_all(c)
+            .expect("the component validates");
+    }
 }
 
 /// The giver: a player's body, its lasting id, the player's peer.
