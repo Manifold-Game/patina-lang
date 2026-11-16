@@ -427,7 +427,7 @@ mod tests {
     /// The example's brain file, as the corpus writes it.
     const MAGPIE: &str = include_str!("../../../examples/scripts/07-creature-hook/magpie.brain.ron");
 
-    fn at<'a>(text: &'a str, r: TextRange) -> &'a str {
+    fn at(text: &str, r: TextRange) -> &str {
         &text[r.start as usize..r.end as usize]
     }
 
