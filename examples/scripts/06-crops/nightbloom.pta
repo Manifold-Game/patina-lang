@@ -29,6 +29,6 @@ block Nightbloom {
         let spot = block.position + random_offset(within: 2)
         if !world.is_empty(spot) { return }
         if world.block_at(spot.below) != @base:grass { return }
-        world.set_block(spot, @game:nightbloom) ?? return
+        world.set_block(spot, to: @game:nightbloom) ?? return
     }
 }

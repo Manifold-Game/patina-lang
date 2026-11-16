@@ -13,7 +13,7 @@ brush ScatterTrees {
             if ground.slope > max_slope { continue }
             if ground.block.has_trait(@base:liquid) { continue }
             let tree = random(from: trees)
-            world.set_block(ground.position, @base:oak_log)
+            world.set_block(ground.position, to: @base:oak_log)
         }
     }
 }
