@@ -3769,7 +3769,15 @@ fn handler_sig(
                 .help("write how often it runs: `on every 8min`"),
             );
         }
-        let text = site_words(how_often.0);
+        // Named by how often as written, its form included: `every ~8min` and
+        // `every 8min` are two timers [B4].
+        let mut text = site_words(how_often.0);
+        if h.every_random().is_some() {
+            text = format!("~{text}");
+        }
+        if let Some(c) = h.chance() {
+            text = format!("{text}, chance: {}", site_words(c.0));
+        }
         return Some(HandlerSig {
             event: event_name,
             event_id: BindingId(0),

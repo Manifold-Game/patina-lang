@@ -1067,6 +1067,27 @@ impl<'a> Glue<'a> {
                                 binding.0
                             ));
                         }
+                        Lowering::Lowered => {
+                            return Err(format!(
+                                "binding {} is worked out by the compiled code and should not reach the backend",
+                                binding.0
+                            ));
+                        }
+                        // Built from stage 5 of rung 11; the build refuses a block
+                        // until then.
+                        Lowering::BlockPosition
+                        | Lowering::BlockNear
+                        | Lowering::BlockAt
+                        | Lowering::IsEmpty
+                        | Lowering::SetBlock
+                        | Lowering::IsNight
+                        | Lowering::StackMint
+                        | Lowering::PlayerReceive
+                        | Lowering::StackBurn => {
+                            return Err(format!(
+                                "`{lowering:?}` is not built by the Manifold backend yet (rung 11, stage 5)"
+                            ));
+                        }
                     }
                 }
                 Inst::Amount { op, args, results } => {
@@ -1125,6 +1146,14 @@ impl<'a> Glue<'a> {
                         A::HeldValue => (AMOUNT_HELD_VALUE, args),
                     };
                     out.push(crate::glue_ext::call(name, args, results));
+                }
+                // A block's properties and `random` are built by this backend from
+                // stage 5 of rung 11; until then the build refuses a block, and a
+                // component that draws says so here.
+                Inst::World { op, .. } => {
+                    return Err(format!(
+                        "`{op:?}` is not built by the Manifold backend yet (rung 11, stage 5)"
+                    ));
                 }
                 Inst::Emit {
                     component,

@@ -7031,7 +7031,16 @@ impl Cx<'_> {
             ty,
             range: t.range,
         });
-        self.member(receiver, m, Some(args), range, how)
+        let mut out = self.member(receiver, m, Some(args), range, how);
+        // Called on the type, it is given no value of it: nothing goes first.
+        if let ExprKind::HostCall { receiver, .. } = &mut out.kind {
+            **receiver = Expr {
+                kind: ExprKind::Error,
+                ty: Ty::Unit,
+                range: t.range,
+            };
+        }
+        out
     }
 
     /// Whether `v` is fixed text: a string literal with nothing worked into it, or

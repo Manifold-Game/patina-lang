@@ -60,6 +60,15 @@ pub type HostHook = Box<dyn FnMut(&str, &[Val], &mut Memory) -> Option<Vec<Val>>
 pub type HasHook = Box<dyn FnMut(&str, i64) -> bool>;
 
 /// Conserved amounts as the engine keeps them [O7]: what each cell of the one
+/// The block a block's run is about, in a test [B2]: its properties by name, and
+/// the draws `random(in:)` gives, in order (none: each draw is its range's low
+/// end) [T4].
+#[derive(Clone, Debug, Default)]
+pub struct Cell {
+    pub props: BTreeMap<String, i64>,
+    pub draws: std::collections::VecDeque<i64>,
+}
+
 /// entity holds, by its path (`balance`, `listings/7`), and what runs hold, by
 /// handle (from 1). A run is balanced when it ends holding nothing.
 #[derive(Clone, Debug, Default)]
@@ -126,6 +135,8 @@ pub struct Stub {
     pub again: Option<Box<dyn FnMut(i64) -> Option<i64>>>,
     pub hook: Option<HostHook>,
     pub amounts: Amounts,
+    /// The block a block's code runs for [B2].
+    pub cell: Cell,
     bindings: HashMap<BindingId, String>,
 }
 
@@ -362,6 +373,7 @@ impl Host for Stub {
                 Ok(vec![])
             }
             Inst::Amount { op, .. } => self.amount(mem, op, args),
+            Inst::World { op, .. } => self.world_op(op, args, results),
             Inst::RunBegin => {
                 self.event("run_begin", args);
                 Ok(vec![])
@@ -376,6 +388,45 @@ impl Host for Stub {
 }
 
 impl Stub {
+    /// An op on the world the run is in: the test's block, its draws [B2, T4].
+    fn world_op(
+        &mut self,
+        op: &patina_ir::WorldInst,
+        args: &[Val],
+        results: &[ValTy],
+    ) -> Result<Vec<Val>, Trap> {
+        use patina_ir::WorldInst as W;
+        self.event(format!("world:{op:?}"), args);
+        Ok(match op {
+            W::GetProp { name } => {
+                let v = self.cell.props.get(name).copied().unwrap_or(0);
+                match results.first() {
+                    Some(ValTy::I32) => vec![Val::I32(v as i32)],
+                    _ => vec![Val::I64(v)],
+                }
+            }
+            W::SetProp { name } => {
+                let v = match args.first() {
+                    Some(Val::I32(b)) => i64::from(*b),
+                    Some(v) => v.i64(),
+                    None => 0,
+                };
+                self.cell.props.insert(name.clone(), v);
+                vec![]
+            }
+            W::Random { .. } => {
+                let (lo, hi) = (args[0].i64(), args[1].i64());
+                let v = self.cell.draws.pop_front().unwrap_or(lo);
+                if v < lo || v > hi {
+                    return Err(Trap::Host(format!(
+                        "the test's draw {v} is outside {lo}..{hi}"
+                    )));
+                }
+                vec![Val::I64(v)]
+            }
+        })
+    }
+
     /// An amount op, on the one entity's cells [O7]. A status is -1, or the case of
     /// `AmountError` (`not_enough` 0).
     fn amount(
@@ -510,6 +561,7 @@ impl<'m> World<'m> {
             again: None,
             hook: None,
             amounts: Amounts::default(),
+            cell: Cell::default(),
             bindings,
         };
         let mut m = Machine::new(&c.module, stub);

@@ -242,6 +242,7 @@ impl Cx<'_> {
             Inst::HostCall { .. }
             | Inst::Fault { .. }
             | Inst::Amount { .. }
+            | Inst::World { .. }
             | Inst::Emit { .. }
             | Inst::RunBegin
             | Inst::RunEnd { .. } => {

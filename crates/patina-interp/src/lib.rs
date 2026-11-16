@@ -514,7 +514,9 @@ impl<'m, H: Host> Machine<'m, H> {
                     };
                     return Err(Trap::Fault { reason, line });
                 }
-                Inst::HostCall { args, results, .. } | Inst::Amount { args, results, .. } => {
+                Inst::HostCall { args, results, .. }
+                | Inst::Amount { args, results, .. }
+                | Inst::World { args, results, .. } => {
                     let vals: Vec<Val> = args.iter().map(|a| self.op(locals, a)).collect();
                     let tys: Vec<ValTy> = results.iter().map(|l| f.locals[l.0 as usize]).collect();
                     let out = self.host.inst(&mut self.mem, i, &vals, &tys)?;

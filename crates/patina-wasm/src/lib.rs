@@ -321,6 +321,7 @@ fn operands<'i>(i: &'i Inst, each: &mut dyn FnMut(&'i Operand)) {
         Inst::HostCall { .. }
         | Inst::Fault { .. }
         | Inst::Amount { .. }
+        | Inst::World { .. }
         | Inst::Emit { .. }
         | Inst::RunBegin
         | Inst::RunEnd { .. } => {}
@@ -595,6 +596,7 @@ impl Emit<'_> {
                 Inst::HostCall { .. }
                 | Inst::Fault { .. }
                 | Inst::Amount { .. }
+                | Inst::World { .. }
                 | Inst::Emit { .. }
                 | Inst::RunBegin
                 | Inst::RunEnd { .. } => {

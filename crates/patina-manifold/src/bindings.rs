@@ -36,6 +36,24 @@ pub enum Lowering {
     },
     /// A player's inventory: the containers its body carries (the body).
     Inventory,
+    /// Worked out by the compiled code before the backend sees it
+    /// (`patina_ir::lower::Pure`): a block's place's parts and steps,
+    /// `random_offset`, and what is carried as nothing.
+    Lowered,
+    /// The block a run is about: where it is, and what is near it [B1, B6].
+    BlockPosition,
+    BlockNear,
+    /// The world's blocks, through this tick's edits [B6].
+    BlockAt,
+    IsEmpty,
+    SetBlock,
+    /// Whether the sun is down where the run is [A8].
+    IsNight,
+    /// New items from the experience; items given by the experience's rule; items
+    /// ended on purpose [B7].
+    StackMint,
+    PlayerReceive,
+    StackBurn,
     /// An entity's model: the entity.
     Model,
     /// A model's part: the entity and the part's name.
@@ -331,6 +349,9 @@ pub fn resolve(bundle: &HostBundle, prelude: &HostPrelude) -> Result<Resolved, S
                 | "guest:motion"
                 | "guest:part",
             ) => Predicted::Read,
+            Some(t) if patina_ir::lower::Pure::of_target(t).is_some() && t != "guest:world.random_offset" => {
+                Predicted::Read
+            }
             // What the compiler makes itself is as safe as the host function it
             // calls: counting the world's players asks the server.
             Some("guest:players.count") => d
@@ -432,6 +453,16 @@ pub fn resolve(bundle: &HostBundle, prelude: &HostPrelude) -> Result<Resolved, S
                 Lowering::Tell { iface, func }
             }
             Some("guest:inventory") => Lowering::Inventory,
+            Some(t) if patina_ir::lower::Pure::of_target(t).is_some() => Lowering::Lowered,
+            Some("guest:block.position") => Lowering::BlockPosition,
+            Some("guest:block.near") => Lowering::BlockNear,
+            Some("guest:world.block_at") => Lowering::BlockAt,
+            Some("guest:world.is_empty") => Lowering::IsEmpty,
+            Some("guest:world.set_block") => Lowering::SetBlock,
+            Some("guest:clock.is_night") => Lowering::IsNight,
+            Some("guest:stack.mint") => Lowering::StackMint,
+            Some("guest:player.receive") => Lowering::PlayerReceive,
+            Some("guest:stack.burn") => Lowering::StackBurn,
             Some("guest:model") => Lowering::Model,
             Some("guest:part") => Lowering::Part,
             Some("Inventory.count") => Lowering::InventoryHas {

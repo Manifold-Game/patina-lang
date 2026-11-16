@@ -247,6 +247,18 @@ pub enum Inst {
         args: Vec<Operand>,
         results: Vec<Local>,
     },
+    /// An op on the world the run is in, answered by the host [B2, T4]:
+    ///
+    /// | Op | Args | Results |
+    /// |---|---|---|
+    /// | `GetProp` | | value (`i64`, or `i32` for a bool) |
+    /// | `SetProp` | value | |
+    /// | `Random` | low `i64`, high `i64` | value `i64` |
+    World {
+        op: WorldInst,
+        args: Vec<Operand>,
+        results: Vec<Local>,
+    },
     /// `emit event` on the entity whose durable id is `subject`: handlers run
     /// after this run, as runs of their own; a failed run emits nothing (D4).
     Emit {
@@ -365,6 +377,11 @@ impl Inst {
                 args: args.clone(),
                 results: results.clone(),
             },
+            Inst::World { op, args, results } => Inst::World {
+                op: op.clone(),
+                args: args.clone(),
+                results: results.clone(),
+            },
             Inst::Emit {
                 component,
                 event,
@@ -384,6 +401,20 @@ impl Inst {
             Inst::Block(_) | Inst::Loop(_) | Inst::If { .. } => self.clone(),
         }
     }
+}
+
+/// Which op on the world the run is in ([`Inst::World`]).
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum WorldInst {
+    /// A property of the block the run is about, by its name in the block's
+    /// definition [B2]: a whole number, or a bool as 0 or 1.
+    GetProp { name: String },
+    /// Set it to the value in `args`, as the mod [B2].
+    SetProp { name: String },
+    /// A whole number from the first arg to the second, both in, drawn from the
+    /// world's seed for the run's subject and `site`, the call's place in the
+    /// mod's code [T4].
+    Random { site: u64 },
 }
 
 /// Which conserved amount op ([`Inst::Amount`]).

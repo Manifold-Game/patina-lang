@@ -29,6 +29,7 @@ use crate::frame::{FrameLayout, Slot, Stored, stored};
 use crate::suspend::{self, Analysis, Hidden, Live};
 use crate::{
     BinOp, Callee, DataId, Expr, Function, Inst, Local, MemTy, Operand, SrcPos, UnOp, ValTy,
+    WorldInst,
 };
 
 /// A lowered function with its own data segments and fault sites.
@@ -76,6 +77,12 @@ pub struct Names {
     /// Each component's vars' names, by component and var: a map entry's cell is
     /// named after its var (`listings/7`) [A5].
     pub vars: Vec<Vec<String>>,
+    /// Each block's properties' names, by holder and property, in its
+    /// definition's order (none for anything else) [B2].
+    pub props: Vec<Vec<String>>,
+    /// The host's members the compiled code works out itself: a block's place's
+    /// parts and steps, `random_offset`, and what is carried as nothing [B6].
+    pub pure: Vec<(patina_host::BindingId, Pure)>,
     /// A var of the mod can keep a player: one read from it is their id until
     /// their body is needed [A5]. A mod with none has no code for it.
     pub keeps_players: bool,
@@ -83,6 +90,40 @@ pub struct Names {
     /// caller's frame table: their code reaches further, but only to some of the
     /// mod's components (`patina_sema::access::Access::guard_reads_frames`).
     pub framed_guards: std::collections::BTreeSet<String>,
+}
+
+/// A member of the host's the compiled code works out itself ([`Names::pure`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Pure {
+    /// Carried as nothing (`block`, `world.clock`): nothing to work out.
+    Nothing,
+    /// A place's `x`, `y` or `z`.
+    Axis(usize),
+    /// The place one step that way: `above` is `[0, 1, 0]`, `north` `[0, 0, -1]`.
+    Step([i64; 3]),
+    /// `random_offset(within: n)`: each axis drawn from `-n` to `n`.
+    RandomOffset,
+}
+
+impl Pure {
+    /// The member a host target names, when the compiled code works it out.
+    pub fn of_target(target: &str) -> Option<Pure> {
+        Some(match target {
+            "guest:block" | "guest:world.clock" => Pure::Nothing,
+            "guest:pos.x" => Pure::Axis(0),
+            "guest:pos.y" => Pure::Axis(1),
+            "guest:pos.z" => Pure::Axis(2),
+            "guest:pos.above" => Pure::Step([0, 1, 0]),
+            "guest:pos.below" => Pure::Step([0, -1, 0]),
+            // North is towards the lower z, as the engine's maps have it.
+            "guest:pos.north" => Pure::Step([0, 0, -1]),
+            "guest:pos.south" => Pure::Step([0, 0, 1]),
+            "guest:pos.east" => Pure::Step([1, 0, 0]),
+            "guest:pos.west" => Pure::Step([-1, 0, 0]),
+            "guest:world.random_offset" => Pure::RandomOffset,
+            _ => return None,
+        })
+    }
 }
 
 /// Whether a value of type `ty` holds a player.
@@ -122,12 +163,31 @@ impl Names {
                 .iter()
                 .map(|c| c.vars.iter().map(|v| v.name.clone()).collect())
                 .collect(),
+            pure: prelude
+                .all_members()
+                .filter_map(|m| Some((m.id, Pure::of_target(m.target.as_deref()?)?)))
+                .collect(),
+            props: components
+                .iter()
+                .map(|c| {
+                    c.block
+                        .as_ref()
+                        .and_then(|b| b.def.as_ref())
+                        .map(|d| d.properties.iter().map(|p| p.name.clone()).collect())
+                        .unwrap_or_default()
+                })
+                .collect(),
             keeps_players: components
                 .iter()
                 .any(|c| c.vars.iter().any(|v| holds_player(v.ty))),
             // Told by whoever knows what each function reaches: none, until then.
             framed_guards: Default::default(),
         }
+    }
+
+    /// What the compiled code works out itself of `binding`, if it does.
+    pub fn pure_of(&self, binding: patina_host::BindingId) -> Option<Pure> {
+        self.pure.iter().find(|(b, _)| *b == binding).map(|(_, p)| *p)
     }
 
     /// What host function `binding` fails with, when it can.
@@ -1841,26 +1901,61 @@ impl Lw<'_> {
                 .map(|l| Operand::Local(*l))
                 .collect(),
             Place::Var(i) => self.load_slot(self.layout.var(i)),
-            // A block's body is not lowered yet: the build refuses a block first.
-            Place::BlockProp(_) => {
-                self.fault_if(
-                    Operand::I32(1),
-                    NOT_BUILT_BLOCKS.to_string(),
-                    TextRange::default(),
-                );
-                vec![Operand::I64(0)]
+            Place::BlockProp(i) => {
+                let ty = self.prop_ty(i);
+                self.get_prop(i, ty)
             }
         }
     }
 
+    /// The name of property `i` of the body's block [B2].
+    fn prop_name(&self, i: u16) -> String {
+        self.names
+            .props
+            .get(self.body.component_index as usize)
+            .and_then(|p| p.get(i as usize))
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    /// How property `i` is carried: an `i64`, or an `i32` for a bool.
+    fn prop_ty(&self, i: u16) -> ValTy {
+        let mut ty = ValTy::I64;
+        patina_sema::thir::walk(&self.body.stmts, &mut |n| {
+            match n {
+                patina_sema::thir::Node::Expr(e) if matches!(e.kind, TK::BlockProp(j) if j == i) => {
+                    ty = flat(e.ty).first().copied().unwrap_or(ValTy::I64);
+                    false
+                }
+                _ => true,
+            }
+        });
+        ty
+    }
+
+    /// `block.stage`: the property's value, read from the host [B2].
+    fn get_prop(&mut self, i: u16, ty: ValTy) -> Vec<Operand> {
+        let out = self.temp(ty);
+        self.emit(Inst::World {
+            op: WorldInst::GetProp {
+                name: self.prop_name(i),
+            },
+            args: vec![],
+            results: vec![out],
+        });
+        vec![Operand::Local(out)]
+    }
+
     fn write_place(&mut self, place: Place, vals: Vec<Operand>) {
         match place {
-            // A block's body is not lowered yet: the build refuses a block first.
-            Place::BlockProp(_) => self.fault_if(
-                Operand::I32(1),
-                NOT_BUILT_BLOCKS.to_string(),
-                TextRange::default(),
-            ),
+            // `block.stage = …`: set as the mod, checked by the host [B2].
+            Place::BlockProp(i) => self.emit(Inst::World {
+                op: WorldInst::SetProp {
+                    name: self.prop_name(i),
+                },
+                args: vals,
+                results: vec![],
+            }),
             Place::Local(id) => {
                 let ls = self.slots[id.0 as usize].clone();
                 for (l, v) in ls.into_iter().zip(vals) {
@@ -2182,11 +2277,11 @@ impl Lw<'_> {
             TK::HostCall {
                 missing: Some(..), ..
             } => self.expr_host_call_missing(e),
-            // Not built by the backend yet (rung 11): the run that reaches one fails.
-            TK::BlockProp(_) | TK::Random { .. } => {
-                self.fault_if(Operand::I32(1), NOT_BUILT_BLOCKS.to_string(), e.range);
-                flat(e.ty).into_iter().map(zero_of).collect()
+            TK::BlockProp(i) => {
+                let ty = flat(e.ty).first().copied().unwrap_or(ValTy::I64);
+                self.get_prop(*i, ty)
             }
+            TK::Random { .. } => self.expr_random(e),
             TK::HostCall { missing: None, .. } => self.expr_host_call(e),
             TK::Call {
                 waits: Some(..), ..
@@ -3089,6 +3184,9 @@ impl Lw<'_> {
             unreachable!("`expr_host_call` lowers its own kind")
         };
         let r = self.expr(receiver);
+        if let Some(p) = self.names.pure_of(*binding) {
+            return self.pure(p, r, args, e);
+        }
         let mut flat_args = self.found_player(receiver.ty, r);
         for a in args {
             flat_args.extend(self.expr(a));
@@ -3106,6 +3204,54 @@ impl Lw<'_> {
             results: results.clone(),
         });
         results.into_iter().map(Operand::Local).collect()
+    }
+
+    /// A member of the host's the compiled code works out itself [B6]: a place's
+    /// parts and steps, and a step to a block near, each axis drawn on its own.
+    fn pure(&mut self, p: Pure, r: Vec<Operand>, args: &[TE], e: &TE) -> Vec<Operand> {
+        match p {
+            Pure::Nothing => vec![],
+            Pure::Axis(k) => vec![r[k].clone()],
+            Pure::Step(d) => (0..3)
+                .map(|k| {
+                    self.set(
+                        ValTy::I64,
+                        Expr::Bin(BinOp::Add, ValTy::I64, r[k].clone(), Operand::I64(d[k])),
+                    )
+                })
+                .collect(),
+            Pure::RandomOffset => {
+                let n = self.expr(&args[0])[0].clone();
+                let below = self.set(
+                    ValTy::I32,
+                    Expr::Bin(BinOp::LtS, ValTy::I64, n.clone(), Operand::I64(0)),
+                );
+                self.fault_if(
+                    below,
+                    "`random_offset(within:)` was given a distance below 0".into(),
+                    e.range,
+                );
+                let lo = self.set(
+                    ValTy::I64,
+                    Expr::Bin(BinOp::Sub, ValTy::I64, Operand::I64(0), n.clone()),
+                );
+                (0..3)
+                    .map(|k| {
+                        let site = patina_host::fnv1a(
+                            format!("{}@{}#{k}", self.body.qualified, e.range.start).as_bytes(),
+                            patina_host::FNV_OFFSET,
+                        );
+                        let out = self.temp(ValTy::I64);
+                        self.emit(Inst::World {
+                            op: WorldInst::Random { site },
+                            args: vec![lo.clone(), n.clone()],
+                            results: vec![out],
+                        });
+                        Operand::Local(out)
+                    })
+                    .collect()
+            }
+        }
     }
 
     fn expr_call_waits(&mut self, e: &TE) -> Vec<Operand> {
@@ -3216,6 +3362,37 @@ impl Lw<'_> {
             }],
             vec![],
         );
+    }
+
+    /// `random(in: a..b)`: a draw from the world's seed, named by the call's place
+    /// in the mod's code so two calls never draw alike [T4]. A range whose end is
+    /// below its start has nothing in it, and the run fails.
+    fn expr_random(&mut self, e: &TE) -> Vec<Operand> {
+        let TK::Random { low, high } = &e.kind else {
+            unreachable!("`expr_random` lowers its own kind")
+        };
+        let lo = self.expr(low)[0].clone();
+        let hi = self.expr(high)[0].clone();
+        let empty = self.set(
+            ValTy::I32,
+            Expr::Bin(BinOp::LtS, ValTy::I64, hi.clone(), lo.clone()),
+        );
+        self.fault_if(
+            empty,
+            "`random(in:)` was given a range whose end is below its start: nothing is in it".into(),
+            e.range,
+        );
+        let site = patina_host::fnv1a(
+            format!("{}@{}", self.body.qualified, e.range.start).as_bytes(),
+            patina_host::FNV_OFFSET,
+        );
+        let out = self.temp(ValTy::I64);
+        self.emit(Inst::World {
+            op: WorldInst::Random { site },
+            args: vec![lo, hi],
+            results: vec![out],
+        });
+        vec![Operand::Local(out)]
     }
 
     fn expr_mint(&mut self, e: &TE) -> Vec<Operand> {
@@ -3822,10 +3999,95 @@ impl Lw<'_> {
         // nests no further and has frames of its own (call K).
         let av = self.expr(a);
         let bv = self.expr(b);
+        if is_blockpos(a.ty) || is_blockpos(b.ty) {
+            return self.binary_blocks(op, av, bv);
+        }
+        // `world.block_at(p) != @base:grass`: none is no type [B6].
+        let maybe = |x: Ty, y: Ty| matches!(x, Ty::Opt(inner) if *inner == y);
+        if matches!(op, TB::Eq | TB::Ne) && maybe(a.ty, b.ty) {
+            return self.binary_maybe(op, b.ty, av, bv, at);
+        }
+        if matches!(op, TB::Eq | TB::Ne) && maybe(b.ty, a.ty) {
+            return self.binary_maybe(op, a.ty, bv, av, at);
+        }
+        if let (TB::Eq | TB::Ne, Ty::Opt(inner)) = (op, a.ty)
+            && a.ty == b.ty
+            && !inner.has_niche()
+        {
+            return self.binary_maybe_both(op, *inner, av, bv, at);
+        }
         if is_vec(a.ty) || is_vec(b.ty) {
             self.binary_places(op, av, bv)
         } else {
             self.binary_values(op, a.ty, b.ty, av, bv, at)
+        }
+    }
+
+    /// A block's place and an offset, axis by axis [B6]. Coordinates are well
+    /// inside an `i64`, so nothing here can pass its ends.
+    fn binary_blocks(&mut self, op: TB, av: Vec<Operand>, bv: Vec<Operand>) -> Vec<Operand> {
+        let o = if op == TB::Sub { BinOp::Sub } else { BinOp::Add };
+        (0..3)
+            .map(|k| {
+                self.set(
+                    ValTy::I64,
+                    Expr::Bin(o, ValTy::I64, av[k].clone(), bv[k].clone()),
+                )
+            })
+            .collect()
+    }
+
+    /// Two `T?` that carry whether they are there first: alike when neither is,
+    /// or both are and are equal; `!=` is the other way.
+    fn binary_maybe_both(
+        &mut self,
+        op: TB,
+        ty: Ty,
+        a: Vec<Operand>,
+        b: Vec<Operand>,
+        at: TextRange,
+    ) -> Vec<Operand> {
+        let same_there = self.set(
+            ValTy::I32,
+            Expr::Bin(BinOp::Eq, ValTy::I32, a[0].clone(), b[0].clone()),
+        );
+        let neither = self.set(ValTy::I32, Expr::Un(UnOp::Eqz, ValTy::I32, a[0].clone()));
+        let eq = self.binary_values(TB::Eq, ty, ty, a[1..].to_vec(), b[1..].to_vec(), at);
+        let equal_or_neither = self.set(
+            ValTy::I32,
+            Expr::Bin(BinOp::Or, ValTy::I32, neither, eq[0].clone()),
+        );
+        let alike = self.set(
+            ValTy::I32,
+            Expr::Bin(BinOp::And, ValTy::I32, same_there, equal_or_neither),
+        );
+        if op == TB::Eq {
+            vec![alike]
+        } else {
+            vec![self.set(ValTy::I32, Expr::Un(UnOp::Eqz, ValTy::I32, alike))]
+        }
+    }
+
+    /// `m == v` of an `m: T?` that carries whether it is there first: there, and
+    /// equal; `!=` is the other way.
+    fn binary_maybe(
+        &mut self,
+        op: TB,
+        ty: Ty,
+        maybe: Vec<Operand>,
+        v: Vec<Operand>,
+        at: TextRange,
+    ) -> Vec<Operand> {
+        let there = maybe[0].clone();
+        let eq = self.binary_values(TB::Eq, ty, ty, maybe[1..].to_vec(), v, at);
+        let both = self.set(
+            ValTy::I32,
+            Expr::Bin(BinOp::And, ValTy::I32, there, eq[0].clone()),
+        );
+        if op == TB::Eq {
+            vec![both]
+        } else {
+            vec![self.set(ValTy::I32, Expr::Un(UnOp::Eqz, ValTy::I32, both))]
         }
     }
 
@@ -3959,7 +4221,11 @@ impl Lw<'_> {
             (TB::Add | TB::Sub | TB::Mul | TB::Div | TB::Rem, _) => {
                 vec![self.int_op(op, av[0].clone(), bv[0].clone(), at)]
             }
-            (_, Ty::Str | Ty::Text) => {
+            // Text, and an asset by its key (`@base:grass`) [B6].
+            (_, t)
+                if matches!(t, Ty::Str | Ty::Text)
+                    || matches!(t, Ty::Host(h) if h.repr == Repr::Asset) =>
+            {
                 let r = self.temp(ValTy::I32);
                 self.emit(Inst::Call {
                     callee: Callee::Func(crate::runtime::STR_EQ.into()),
@@ -4141,6 +4407,10 @@ fn postcard_size(ty: Ty) -> u32 {
 /// A place (`Vec3`): three floats.
 fn is_vec(ty: Ty) -> bool {
     matches!(ty, Ty::Host(h) if h.repr == Repr::Point)
+}
+
+fn is_blockpos(ty: Ty) -> bool {
+    matches!(ty, Ty::Host(h) if h.repr == Repr::BlockPos)
 }
 
 /// A case name as players read it: `red` is `Red`, `in_out` is `In out`.
@@ -6182,6 +6452,7 @@ fn renumber_flat(i: &mut Inst, data: &[DataId], sites: &[u32]) {
         Inst::Call { args, .. }
         | Inst::HostCall { args, .. }
         | Inst::Amount { args, .. }
+        | Inst::World { args, .. }
         | Inst::Return(args) => args.iter_mut().for_each(fix),
         Inst::Emit { subject, args, .. } => {
             fix(subject);
@@ -6207,8 +6478,3 @@ fn renumber_flat(i: &mut Inst, data: &[DataId], sites: &[u32]) {
         Inst::Block(_) | Inst::Loop(_) | Inst::If { .. } => {}
     }
 }
-
-/// What a run that reaches a block's property or a `random` says, until the backend
-/// builds them (rung 11).
-const NOT_BUILT_BLOCKS: &str =
-    "this compiler checks a block's properties and `random`, but does not build them yet";
