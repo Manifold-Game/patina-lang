@@ -56,6 +56,10 @@ pub enum Const {
     None,
     /// `[:]`: a map that starts with nothing in it [A5].
     Empty,
+    /// A list written out, each item its own constant: a `let` list setting
+    /// (`let liked: [Item] = [@base:diamond, @base:glass_bead]`) [T3; rung 12,
+    /// decided A under the owner's delegation, 2026-11-16].
+    List(Vec<Const>),
 }
 
 impl Const {
@@ -3066,6 +3070,99 @@ fn tooltip(src: &str, node: &SyntaxNode) -> Option<String> {
     rest.starts_with("//").then(|| said(rest)).flatten()
 }
 
+/// A list setting's type: a list of assets, numbers or enum cases, each written
+/// out (rung 12, decided A, 2026-11-16). A list of placed things or entities is
+/// refused with words.
+fn list_setting_type(
+    t: ast::TypeRef<'_>,
+    cx: &ItemCx<'_>,
+    diags: &mut Vec<Diagnostic>,
+) -> Option<Ty> {
+    let ty = cx.type_ref(t, diags)?;
+    let Ty::List(item) = ty else { return Some(ty) };
+    if list_item_written(*item) {
+        return Some(ty);
+    }
+    let what = a_type(cx.prelude, *item);
+    diags.push(
+        Diagnostic::error(
+            "P0418",
+            t.range(),
+            format!("a list setting holds values written out: assets, numbers or enum cases, and this holds {what}"),
+        )
+        .help("a list of placed things or entities isn't built in this compiler yet: use a setting for each"),
+    );
+    None
+}
+
+/// Whether a list setting's items can be written out: an asset, a number (with
+/// its unit), a bool or an enum case.
+pub(crate) fn list_item_written(item: Ty) -> bool {
+    matches!(
+        item,
+        Ty::Int | Ty::Float | Ty::Bool | Ty::Enum(_) | Ty::Angle | Ty::Time | Ty::Distance | Ty::Speed | Ty::Rate
+    ) || matches!(item, Ty::Host(h) if h.repr == crate::ty::Repr::Asset)
+}
+
+/// `[@base:diamond, @base:glass_bead]` as a setting's default: each item a value
+/// written out, all of one type (the declared item type, else the first's).
+fn list_value(
+    e: ast::Expr<'_>,
+    items: Vec<ast::Expr<'_>>,
+    want: Option<Ty>,
+    cx: &ItemCx<'_>,
+    diags: &mut Vec<Diagnostic>,
+) -> Option<(Const, Ty, bool)> {
+    let mut item_ty = match want {
+        Some(Ty::List(t)) => Some(*t),
+        _ => None,
+    };
+    if items.is_empty() && item_ty.is_none() {
+        diags.push(
+            Diagnostic::error("P0418", e.range(), "an empty list says what it holds")
+                .help("write its type: `let liked: [Item] = []`"),
+        );
+        return None;
+    }
+    let mut out = Vec::with_capacity(items.len());
+    let mut ok = true;
+    for item in items {
+        let Some((c, ty, _)) = setting_value(item, item_ty, cx, diags) else {
+            ok = false;
+            continue;
+        };
+        let want_item = *item_ty.get_or_insert(ty);
+        match fit(c, ty, want_item) {
+            Some((c, _)) => out.push(c),
+            None => {
+                diags.push(Diagnostic::error(
+                    "P0301",
+                    item.range(),
+                    format!(
+                        "this list holds {}, and this is {}",
+                        a_type(cx.prelude, want_item),
+                        a_type(cx.prelude, ty)
+                    ),
+                ));
+                ok = false;
+            }
+        }
+    }
+    let item_ty = item_ty?;
+    if !list_item_written(item_ty) {
+        diags.push(Diagnostic::error(
+            "P0418",
+            e.range(),
+            format!(
+                "a list setting holds values written out: assets, numbers or enum cases, and this holds {}",
+                a_type(cx.prelude, item_ty)
+            ),
+        ));
+        return None;
+    }
+    ok.then(|| (Const::List(out), Ty::list(item_ty), false))
+}
+
 fn setting_sig(
     s: ast::SettingMember<'_>,
     cx: &ItemCx<'_>,
@@ -3075,6 +3172,10 @@ fn setting_sig(
     lower_name_check(name, diags);
     let mut named: Option<(String, TextRange)> = None;
     let declared = s.ty().and_then(|t| {
+        // `let liked: [Item] = […]`: a list of written-out values [T3].
+        if t.is_list() {
+            return list_setting_type(t, cx, diags);
+        }
         let tn = t.name()?;
         // `let shared_by: TeamKind? = Party`: taken as its type without the `?`.
         if t.optional() {
@@ -3114,6 +3215,10 @@ fn setting_sig(
             }
         }
     });
+    // A list type refused is said once: its default is not read against it.
+    if declared.is_none() && s.ty().is_some_and(|t| t.is_list()) {
+        return None;
+    }
     let with: Vec<(String, TextRange)> = s
         .ty()
         .map(|t| t.with().iter().map(|w| (w.text.clone(), w.range)).collect())
@@ -3244,6 +3349,7 @@ fn setting_value(
             }
         }
         ExprKind::Paren(Some(inner)) => setting_value(inner, want, cx, diags),
+        ExprKind::List(items) => list_value(e, items, want, cx, diags),
         _ => match written(e, want, cx.prelude, diags) {
             Written::Value(c, ty, _) => {
                 let zero = c == Const::Int(0) || c == Const::float(0.0);

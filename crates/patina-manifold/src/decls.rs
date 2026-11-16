@@ -221,6 +221,9 @@ fn field_kind(ty: Ty, prelude: &HostPrelude, registries: &BTreeMap<String, Strin
         Ty::Float | Ty::Angle | Ty::Time | Ty::Distance | Ty::Speed | Ty::Rate => {
             Value::unit("F64")
         }
+        // A list setting: the engine's list of its items' kind, an asset's
+        // reference too [T3].
+        Ty::List(item) => Value::variant("List", field_kind(*item, prelude, registries)),
         // A map: the engine's list of `{ key, value }` records in the order they
         // were added, which is the map's stored form [A5, Q2].
         Ty::Map(kv) => Value::variant(
@@ -312,7 +315,13 @@ pub fn default_bytes(
     let mut out = Vec::new();
     for &i in &part.vars {
         let (name, ty, init) = part.member(c, i);
-        if asset_registry(ty, prelude, registries).is_some() {
+        // An asset, or a list of them: no reference (a dense id of 0, a list of
+        // none), with the keys in [`default_data`].
+        if asset_registry(ty, prelude, registries).is_some()
+            || ty
+                .item()
+                .is_some_and(|t| asset_registry(t, prelude, registries).is_some())
+        {
             out.push(0);
             continue;
         }
@@ -335,6 +344,20 @@ pub fn default_data(
         let (name, ty, init) = part.member(c, i);
         if let (Some(r), Const::Asset(key)) = (asset_registry(ty, prelude, registries), init) {
             fields.push(format!("{name}: \"{}\"", host_key(r, key)));
+        }
+        // A list of assets, each by key: the whole list (E21) [T3].
+        if let (Some(r), Const::List(items)) = (
+            ty.item().and_then(|t| asset_registry(t, prelude, registries)),
+            init,
+        ) {
+            let keys: Vec<String> = items
+                .iter()
+                .filter_map(|c| match c {
+                    Const::Asset(key) => Some(format!("\"{}\"", host_key(r, key))),
+                    _ => None,
+                })
+                .collect();
+            fields.push(format!("{name}: [{}]", keys.join(", ")));
         }
     }
     (!fields.is_empty()).then(|| format!("({})", fields.join(", ")))

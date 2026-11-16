@@ -200,10 +200,12 @@ pub struct HostPrelude {
 }
 
 impl HostPrelude {
-    /// For a type that names an asset only the server can resolve, the asset's
-    /// kind (`loot_table`).
+    /// For a type that names an asset only the server can resolve, or a list of
+    /// them, the asset's kind (`loot_table`).
     pub fn server_asset(&self, ty: Ty) -> Option<&str> {
-        let Ty::Host(h) = ty else { return None };
+        let Ty::Host(h) = ty.item().unwrap_or(ty) else {
+            return None;
+        };
         if h.repr != Repr::Asset {
             return None;
         }

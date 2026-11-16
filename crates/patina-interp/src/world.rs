@@ -615,6 +615,27 @@ impl<'m> World<'m> {
             Const::None => return none_of(ty).iter().map(op).collect(),
             // An empty map: no entries, anywhere.
             Const::Empty => vec![Val::I32(0), Val::I32(0)],
+            // A list setting's items: rows of their flat values, eight bytes each,
+            // as a list's are [T3].
+            Const::List(items) => {
+                let item = ty.item().expect("a list's type");
+                let stride = patina_ir::lower::list_stride(item);
+                let size = (stride * items.len() as u32).max(8);
+                let rows = alloc(&mut self.m.host.heap, &mut self.m.mem, size, 8);
+                for (j, c) in items.iter().enumerate() {
+                    let vals = self.const_vals(item, c);
+                    for (k, v) in vals.iter().enumerate() {
+                        let mt = match v {
+                            Val::I32(_) => MemTy::I32,
+                            Val::I64(_) => MemTy::I64,
+                            _ => MemTy::F64,
+                        };
+                        let at = rows + j as u32 * stride + SLOT * k as u32;
+                        self.m.mem.store(mt, at, *v).expect("a list's row");
+                    }
+                }
+                vec![Val::I32(rows as i32), Val::I32(items.len() as i32)]
+            }
             Const::Int(n) => vec![Val::I64(*n)],
             Const::Bool(b) => vec![Val::I32(i32::from(*b))],
             Const::Float(b) => vec![Val::F64(f64::from_bits(*b))],

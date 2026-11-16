@@ -421,6 +421,10 @@ pub fn part_decoder(
             decode_map(&mut b, kv.1, p, f, slot.offset);
             continue;
         }
+        if let Ty::List(item) = ty {
+            decode_list(&mut b, *item, asset_glue(*item), p, f, slot.offset);
+            continue;
+        }
         // A place, a struct, an optional that says whether it is there, an
         // optional enum: the cell format.
         if crate::start::in_cells(ty) {
@@ -586,6 +590,55 @@ pub(crate) fn write_zigzag(b: &mut FnBuilder, p: Local, v: Local) {
     let z = b.bin64(BinOp::Xor, l(shl), l(sign));
     let next = b.call_fn(VARINT_WRITE, vec![l(p), l(z)], &[ValTy::I32])[0];
     b.assign(p, patina_ir::Expr::Op(l(next)));
+}
+
+/// A list setting's items from the engine's `List`, into rows in this run's
+/// memory as a list's are: each item's flat values eight bytes apart
+/// ([`patina_ir::lower::list_stride`]). An asset is held as its dense id and
+/// turned back into its key through `glue`, as an asset setting's is, its
+/// pointer and length in two cells [T3]. The slot holds where the rows are and
+/// how many.
+pub fn decode_list(
+    b: &mut FnBuilder,
+    item: Ty,
+    glue: Option<String>,
+    p: Local,
+    f: Local,
+    offset: u32,
+) {
+    let stride = patina_ir::lower::list_stride(item) as i32;
+    let n = read_varint32(b, p);
+    let bytes = b.bin32(BinOp::Mul, l(n), i32c(stride));
+    let rows = b.call_fn(runtime::ALLOC, vec![l(bytes), i32c(8)], &[ValTy::I32])[0];
+    let row = b.set(ValTy::I32, patina_ir::Expr::Op(l(rows)));
+    let i = b.set(ValTy::I32, patina_ir::Expr::Op(i32c(0)));
+    b.loop_(|b| {
+        let done = b.bin32(BinOp::GeS, l(i), l(n));
+        b.emit(Inst::BrIf(l(done), 1));
+        match &glue {
+            Some(glue) => {
+                let id = read_varint32(b, p);
+                let key = b.call_fn(glue, vec![l(id)], &[ValTy::I32, ValTy::I32]);
+                b.store(MemTy::I32, l(row), 0, l(key[0]));
+                b.store(MemTy::I32, l(row), patina_ir::frame::SLOT, l(key[1]));
+            }
+            None => {
+                let mut k = 0;
+                decode_cells(b, item, p, row, 0, &mut k);
+            }
+        }
+        b.assign(
+            row,
+            patina_ir::Expr::Bin(BinOp::Add, ValTy::I32, l(row), i32c(stride)),
+        );
+        b.assign(
+            i,
+            patina_ir::Expr::Bin(BinOp::Add, ValTy::I32, l(i), i32c(1)),
+        );
+        b.emit(Inst::Br(0));
+    });
+    b.store(MemTy::I32, l(f), offset, l(rows));
+    b.store(MemTy::I32, l(f), offset + 4, l(n));
 }
 
 /// A map's rows from the engine's `List` of `{ key, value }` records, in the order

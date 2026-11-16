@@ -273,9 +273,12 @@ impl Backend {
         Some(glue_ext::asset_key_name(registry))
     }
 
-    /// Whether `ty` is an asset type whose key only the server can resolve.
+    /// Whether `ty` is an asset type whose key only the server can resolve, or a
+    /// list of one.
     fn server_asset(&self, ty: Ty) -> bool {
-        let Ty::Host(h) = ty else { return false };
+        let Ty::Host(h) = ty.item().unwrap_or(ty) else {
+            return false;
+        };
         if h.repr != patina_sema::Repr::Asset {
             return false;
         }
@@ -713,10 +716,11 @@ impl Backend {
             let f = glue.emit_block_fn(&mut m)?;
             m.functions.push(f);
         }
-        // Asset settings turned back into keys, one glue per registry used.
+        // Asset settings (and lists of them) turned back into keys, one glue per
+        // registry used.
         for fr in &frames {
             for s in &fr.component.settings {
-                if let Some(name) = self.asset_glue(s.ty) {
+                if let Some(name) = self.asset_glue(s.ty.item().unwrap_or(s.ty)) {
                     let registry = name
                         .strip_prefix("patina.host.asset_key.")
                         .unwrap_or_default()

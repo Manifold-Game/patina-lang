@@ -4072,21 +4072,27 @@ impl Cx<'_> {
             "min_by" => Some((ListFn::MinBy, true)),
             "any" => Some((ListFn::Any, true)),
             "filter" => Some((ListFn::Filter, true)),
+            "contains" => Some((ListFn::Contains, true)),
             _ => None,
         };
         match kind {
             Some((kind, takes)) if takes == called => return MemberOf::ListFn(kind),
-            Some((_, true)) => {
+            Some((kind, true)) => {
+                let help = if kind == ListFn::Contains {
+                    "it takes the value to look for: `liked.contains(drop.kind)`".to_string()
+                } else {
+                    format!(
+                        "it takes a closure: `foes.{}(foe => foe.Health.current)`",
+                        n.text
+                    )
+                };
                 self.report(diag(|| {
                     Diagnostic::error(
                         "P0212",
                         n.range,
                         format!("`{}` is a function: call it with `( )`", n.text),
                     )
-                    .help(format!(
-                        "it takes a closure: `foes.{}(foe => foe.Health.current)`",
-                        n.text
-                    ))
+                    .help(help)
                 }));
             }
             Some((_, false)) => {
@@ -4109,7 +4115,7 @@ impl Cx<'_> {
                         format!("a list has no `{}` in this compiler", n.text),
                     )
                     .help(
-                        "a list has `count` (and `count` of a test), `first`, `last`, `max_by`, `min_by`, `any` and `filter`, and can be looped over with `for`",
+                        "a list has `count` (and `count` of a test), `first`, `last`, `max_by`, `min_by`, `any`, `filter` and `contains`, and can be looped over with `for`",
                     )
                 }));
             }
@@ -4595,6 +4601,9 @@ impl Cx<'_> {
         range: TextRange,
     ) -> Expr {
         let item = list.ty.item().unwrap_or(Ty::Error);
+        if kind == ListFn::Contains {
+            return self.list_contains(list, item, n, call, range);
+        }
         if matches!(kind, ListFn::First | ListFn::Last) {
             return Expr {
                 kind: ExprKind::ListFn {
@@ -7538,6 +7547,84 @@ impl Cx<'_> {
         binary_of(op, a, b, Ty::Bool, range)
     }
 
+    /// `liked.contains(drop.kind)`: whether an item is `==` to the value, which
+    /// is worked out once (rung 12, decided A, 2026-11-16).
+    fn list_contains(
+        &mut self,
+        list: Box<Expr>,
+        item: Ty,
+        n: &SyntaxToken,
+        call: Option<&[ast::Arg<'_>]>,
+        range: TextRange,
+    ) -> Expr {
+        let value = match call.unwrap_or(&[]) {
+            [one] if one.label().is_none() => one.value(),
+            _ => None,
+        };
+        let Some(value) = value else {
+            self.args_alone(call);
+            self.report(diag(|| {
+                Diagnostic::error("P0916", n.range, "`contains` takes one value, bare")
+                    .help("as in `liked.contains(drop.kind)`")
+            }));
+            return error_expr(range);
+        };
+        let x = self.expr(value, Some(item));
+        self.expect(&x, item, "what is looked for");
+        if !item.is_error() && !self.equatable(item) {
+            let what = item.name(&self.cx);
+            self.report(diag(|| {
+                Diagnostic::error(
+                    "P0903",
+                    n.range,
+                    format!("comparing {what}s isn't supported by this compiler yet"),
+                )
+            }));
+            return error_expr(range);
+        }
+        if x.ty.is_error() || item.is_error() {
+            return error_expr(range);
+        }
+        Expr {
+            kind: ExprKind::ListFn {
+                kind: ListFn::Contains,
+                list,
+                param: None,
+                arg: Some(Box::new(body_of(x, item))),
+            },
+            ty: Ty::Bool,
+            range,
+        }
+    }
+
+    /// Whether this compiler compares values of `t` with `==`.
+    fn equatable(&self, t: Ty) -> bool {
+        let block = self.cx.prelude.asset_type("block");
+        block.is_some_and(|b| t == b || matches!(t, Ty::Opt(inner) if *inner == b))
+            // An asset by its key: `drop.kind == favourite` [H2].
+            || matches!(t, Ty::Host(h) if h.repr == crate::ty::Repr::Asset)
+            // Two entities are the same entity by their lasting ids, and one that
+            // may be missing is that entity only when it is there
+            // (`drop.dropped_by == friend`) [H6].
+            || matches!(t, Ty::Entity)
+            || matches!(t, Ty::Opt(inner) if *inner == Ty::Entity)
+            || matches!(
+                t,
+                Ty::Int
+                    | Ty::Bool
+                    | Ty::Str
+                    | Ty::Float
+                    | Ty::Angle
+                    | Ty::Time
+                    | Ty::Distance
+                    | Ty::Enum(_)
+                    | Ty::Moment
+                    // Two players are the same player by their lasting ids.
+                    | Ty::Player
+                    | Ty::Error
+            )
+    }
+
     /// `a == b`, `a != b`.
     fn equality(
         &mut self,
@@ -7550,36 +7637,11 @@ impl Cx<'_> {
         let ok = a.ty.fits(b.ty) || b.ty.fits(a.ty) || {
             self.coerce_zero(&mut b, a.ty) || self.coerce_zero(&mut a, b.ty)
         };
-        // What this compiler compares. Both sides are asked: a value against
-        // one that may be missing (`5 == m`) fits, and is not one of these. A type
-        // of block is the exception: `world.block_at(p) != @base:grass` compares
-        // types, and no block where none is loaded is not grass [B6].
-        let block = self.cx.prelude.asset_type("block");
-        let comparable = |t: Ty| {
-            block.is_some_and(|b| t == b || matches!(t, Ty::Opt(inner) if *inner == b))
-                // An asset by its key: `drop.kind == favourite` [H2].
-                || matches!(t, Ty::Host(h) if h.repr == crate::ty::Repr::Asset)
-                // Two entities are the same entity by their lasting ids, and one
-                // that may be missing is that entity only when it is there
-                // (`drop.dropped_by == friend`) [H6].
-                || matches!(t, Ty::Entity)
-                || matches!(t, Ty::Opt(inner) if *inner == Ty::Entity)
-                || matches!(
-                    t,
-                    Ty::Int
-                    | Ty::Bool
-                    | Ty::Str
-                    | Ty::Float
-                    | Ty::Angle
-                    | Ty::Time
-                    | Ty::Distance
-                    | Ty::Enum(_)
-                    | Ty::Moment
-                    // Two players are the same player by their lasting ids.
-                    | Ty::Player
-                    | Ty::Error
-                )
-        };
+        // What this compiler compares ([`Self::equatable`]). Both sides are
+        // asked: a value against one that may be missing (`5 == m`) fits, and is
+        // not one of these. A type of block is the exception:
+        // `world.block_at(p) != @base:grass` compares types, and no block where
+        // none is loaded is not grass [B6].
         if !ok {
             let (x, y) = (self.a(b.ty), self.a(a.ty));
             self.report(diag(|| {
@@ -7593,8 +7655,8 @@ impl Cx<'_> {
                 )
                 .label(op_range, "the comparison")
             }));
-        } else if !comparable(a.ty) || !comparable(b.ty) {
-            let odd = if comparable(a.ty) { b.ty } else { a.ty };
+        } else if !self.equatable(a.ty) || !self.equatable(b.ty) {
+            let odd = if self.equatable(a.ty) { b.ty } else { a.ty };
             let what = odd.name(&self.cx);
             self.report(diag(|| {
                 Diagnostic::error(
@@ -8597,8 +8659,8 @@ fn const_expr(c: &Const, ty: Ty, range: TextRange) -> Expr {
             case: *i,
             args: Vec::new(),
         },
-        // (No parameter's default is a map.)
-        Const::Part(_) | Const::None | Const::Empty => ExprKind::None,
+        // (No parameter's default is a map or a list.)
+        Const::Part(_) | Const::None | Const::Empty | Const::List(_) => ExprKind::None,
     };
     Expr { kind, ty, range }
 }

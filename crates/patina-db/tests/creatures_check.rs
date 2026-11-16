@@ -459,6 +459,71 @@ fn failed_is_failed_other() {
     }
 }
 
+/// The prelude's `Fail` is the engine's fail codes, each case's number its code
+/// [H4]. The engine publishes them in `host.json` with E10; until then the prelude
+/// spells them by hand, and this reads the engine's own `FailCode` instead, so the
+/// hand list fails here the moment the two disagree (`docs/limits.md`).
+#[test]
+fn fail_is_the_engines_fail_codes() {
+    let engine = engine::engine().expect("an engine checkout");
+    let prelude = read("crates/patina-manifold/prelude/manifold.pta");
+    let ours: Vec<String> = prelude
+        .lines()
+        .find_map(|l| l.strip_prefix("enum Fail {"))
+        .expect("the prelude's `enum Fail`")
+        .trim_end_matches('}')
+        .split(',')
+        .map(|c| c.trim().to_string())
+        .collect();
+    let host: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(engine.join("crates/manifold-wasm-abi/wit/host.json")).unwrap(),
+    )
+    .unwrap();
+    let theirs: Vec<String> = match host["exports"]["brain_hooks"]["fail_codes"].as_array() {
+        // E10's table: by code.
+        Some(table) => {
+            let mut rows: Vec<(u64, String)> = table
+                .iter()
+                .map(|r| (r["code"].as_u64().unwrap(), r["name"].as_str().unwrap().into()))
+                .collect();
+            rows.sort();
+            assert!(
+                rows.iter().enumerate().all(|(i, (code, _))| *code == i as u64),
+                "the codes run from 0 with no gap: {rows:?}"
+            );
+            rows.into_iter().map(|(_, n)| n).collect()
+        }
+        // Until E10: the enum, in its order, snake case.
+        None => {
+            let src =
+                std::fs::read_to_string(engine.join("crates/manifold-ai/src/api/trace.rs")).unwrap();
+            let body = src
+                .split_once("pub enum FailCode {")
+                .expect("the engine's `FailCode`")
+                .1
+                .split_once('}')
+                .unwrap()
+                .0;
+            body.lines()
+                .map(str::trim)
+                .filter(|l| !l.is_empty() && !l.starts_with("//"))
+                .map(|l| {
+                    let name = l.trim_end_matches(',');
+                    let mut out = String::new();
+                    for (i, c) in name.chars().enumerate() {
+                        if c.is_ascii_uppercase() && i > 0 {
+                            out.push('_');
+                        }
+                        out.push(c.to_ascii_lowercase());
+                    }
+                    out
+                })
+                .collect()
+        }
+    };
+    assert_eq!(ours, theirs);
+}
+
 #[test]
 fn entities_and_items_compare() {
     for line in [
@@ -479,11 +544,7 @@ fn a_components_event_carries_an_item_and_a_player() {
 // ---- The example ------------------------------------------------------------------
 
 #[test]
-fn the_magpie_checks_but_for_what_waits() {
-    // Waiting: the list setting (decided A, built next).
+fn the_magpie_checks() {
     let src = read(&format!("{FOLDER}/magpie.pta"));
-    assert_eq!(
-        example_errors(&src),
-        ["scripts/magpie.pta:10:25 P0409 a setting's default must be a value written out in this compiler"]
-    );
+    assert_eq!(example_errors(&src), Vec::<String>::new());
 }

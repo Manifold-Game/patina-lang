@@ -2050,6 +2050,42 @@ impl<'a> Glue<'a> {
                     b.store(MemTy::I32, l(frame), at, Operand::Data(d));
                     b.store(MemTy::I32, l(frame), at + 4, i32c(s.len() as i32));
                 }
+                // A list setting's declared items, built in this run's memory as a
+                // list's rows are: each item's flat values eight bytes apart, a
+                // text's pointer and length in two of them. The slot holds where
+                // they are and how many [T3].
+                Cell::List { stride, items } => {
+                    let size = (stride as usize * items.len()).max(8) as i32;
+                    let rows = b.call_fn(
+                        patina_ir::runtime::ALLOC,
+                        vec![i32c(size), i32c(8)],
+                        &[ValTy::I32],
+                    )[0];
+                    for (j, item) in items.iter().enumerate() {
+                        let mut row_at = j as u32 * stride;
+                        for cell in item {
+                            match cell {
+                                Cell::I32(n) => b.store(MemTy::I32, l(rows), row_at, i32c(*n)),
+                                Cell::I64(n) => b.store(MemTy::I64, l(rows), row_at, i64c(*n)),
+                                Cell::F64(bits) => {
+                                    b.store(MemTy::F64, l(rows), row_at, Operand::F64(*bits))
+                                }
+                                Cell::Text(s) => {
+                                    let d = m.data(s.as_bytes().to_vec());
+                                    b.store(MemTy::I32, l(rows), row_at, Operand::Data(d));
+                                    row_at += patina_ir::frame::SLOT;
+                                    b.store(MemTy::I32, l(rows), row_at, i32c(s.len() as i32));
+                                }
+                                Cell::List { .. } => {
+                                    return Err("a list setting holds a list (a compiler bug)".into());
+                                }
+                            }
+                            row_at += patina_ir::frame::SLOT;
+                        }
+                    }
+                    b.store(MemTy::I32, l(frame), at, l(rows));
+                    b.store(MemTy::I32, l(frame), at + 4, i32c(items.len() as i32));
+                }
             }
         }
         Ok(())
