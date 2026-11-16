@@ -259,6 +259,10 @@ not listed here is still open.
   (`Player =>`, `who: Player =>`, with `else` required). Not built: `where` on an arm,
   patterns inside a case's values, literals as patterns, `Entity with X` as an arm
   [decided under the owner's delegation, 2026-11-14].
+- A case's values may have defaults (`failed(reason: Fail = .other)`), so `.failed` is
+  `.failed(.other)` [decided under the owner's delegation, 2026-11-16].
+- `==` compares assets by their key, and entities (an `Entity?` with an `Entity` too) by
+  their lasting ids [decided under the owner's delegation, 2026-11-16].
 
 ## Finding things
 
@@ -281,7 +285,8 @@ not listed here is still open.
   - `??` as "or else", the same as for `none`: `?? return`, or `?? fail .bag_full` to
     substitute a reason;
   - `try`, which passes the failure up unchanged.
-  `if let` takes the success alone.
+  `if let` takes the success alone. It is checked as the `match` it means: a success arm
+  and `else` [built 2026-11-16].
 - Use `Type?` when there's nothing to explain, and `fails` when the reasons differ. Event
   handlers can't fail; they handle failures themselves.
 - An action the host refuses fails the run at the call when the refusal can be known
@@ -313,7 +318,12 @@ not listed here is still open.
 - Undoing is the safety net. A function that fails leaves no trace: its changes, and those
   of everything it called, are undone. That includes state, spawns, despawns, mail and
   started tasks; queued messages and sounds are dropped. Lines it printed still show in
-  the script log, marked undone. A failure that is handled undoes only the failed call. A
+  the script log, marked undone. A failure that is handled undoes the failed call together
+  with the work of its arguments: the arguments and the call are one nested run, undone
+  together. So `nest.put(beak.take()) ?? return .failed(.full)` leaves the stack in the
+  beak. The rule is the same however the failure is handled, with `??`, `match` or
+  `if let`; with `try` the whole function is undone anyway [decided by the owner,
+  2026-11-16; amends A2's "a failure that is handled undoes only the failed call"]. A
   run stopped by fuel metering is undone back to its last `wait`.
 - A predicted run (P2) follows the same rule on both machines. When it fails on the
   server, nothing it did happens and the presser's copy is undone; when it fails only on
@@ -657,6 +667,12 @@ not listed here is still open.
   share one list, and a synced list is sent as its value.
 - A despawned entity drops out of any list that holds it. A `let` list is an inspector
   setting.
+- A `let` may be a list of written-out values (asset keys, numbers, bools, enum cases). It
+  is stored as the component's part, read into a run when code reads it, and editable in
+  data like any setting (an override replaces the whole list). A `var` list stays refused,
+  and so does a `let` list of placed things, entities or text, each with words.
+  `list.contains(x)` asks by `==`, on any list [decided under the owner's delegation,
+  2026-11-16; not verified: the editor's control for a list setting].
 - The list functions take closures: `filter`, `sort_by`, `max_by`, `min_by`, `any`.
 - Closures compute a value and nothing else. They can't `wait` or assign to variables
   outside themselves (they may call functions). There is no `each`: to do something to
@@ -950,6 +966,11 @@ not listed here is still open.
   (`Script("base-logic:flee_score")`). Code in the brain's own mod needs no `pub`; a hook
   another mod's brain names must be `pub` (X4), and it runs as its own mod [H2; hooks
   from other mods agreed with the script-host-access engine spec, 2026-11-10].
+- Another mod's `Script("mod:name")` is checked against that dependency's published
+  surface, which lists each `pub` component's `pub` functions with whether they compute
+  only. A mod that isn't a dependency is an error naming the fix. Renaming a function does
+  not yet update the brain files that name it: the build says what broke (a studio
+  refactor, not built) [decided under the owner's delegation, 2026-11-16].
 - A score (consideration) takes the candidate target, typed from the brain file, or nothing,
   and returns a plain number in its natural scale; the brain file maps it with `min`,
   `max` and a curve. Values with units are made plain first (`distance / 1m`) [H3].
@@ -960,6 +981,11 @@ not listed here is still open.
   struct functions. The engine checks it too, running them in its read-only mode, and the
   checker takes what counts as a change from the host description's effect classes, not
   from a list of its own. Fuel-limited: out of fuel scores 0 and is flagged [H3].
+- The checker follows the rule through every function called and errors at the first
+  change. What the engine's read mode admits comes from the host's `call_modes`, so a
+  `kept` member counts as a change. In this compiler a call on another entity, and a call
+  through a trait, count as changes too, even when the function only reads (a trait's
+  functions may later declare it) [decided under the owner's delegation, 2026-11-16].
 - A step (task) is a function returning `Outcome`: `.done`, `.failed`, or `.failed(reason)`
   with one of the engine's fail codes (`.full`, `.target_gone`, `.timeout`…), which goes
   into the brain's trace (`other` when none is given). `.failed` counts toward the thrash
@@ -969,6 +995,28 @@ not listed here is still open.
   step is stopped at its current wait like a cancelled `Task`: changes before that wait
   stay, `defer` cleans up, and the brain chooses afresh on return. Steps return a value
   rather than `fails`, because giving up is a normal result, not something to undo [H4].
+- A task's paused state (its frames and its wake) travels to the engine with each call,
+  and the engine keeps it with the running task, never saved, up to 16 KiB; past that the
+  task fails `other` with words. A task asked before its wake runs nothing. `wait until`
+  and `start` are refused inside a task. After a code reload, a waiting task carries on if
+  its frames still match a wait the new code has; otherwise it fails `other` with words
+  and runs nothing, its old `defer`s included [decided under the owner's delegation,
+  2026-11-16; the old `defer`s are the engine's later list].
+- When a creature is despawned, its running task's stop runs at the engine's next flush
+  point in the same tick and sees the creature as it was. Writes to the gone creature are
+  dropped, and "at its feet" is where it stood. A placement on the ground where no chunk
+  is loaded is refused, and what the creature carried stays carried
+  [decided under the owner's delegation, 2026-11-16].
+- An activity whose own step picks up its target keeps that target while the creature
+  carries it, even though the pick-up cleared the memory it came from. While it carries it,
+  the same activity's other targets aren't candidates; other activities compete as always
+  [decided under the owner's delegation, 2026-11-16, engine asks E22 and E24].
+- `look_at` turns the creature's head; a task's look is let go when the task ends. A brain
+  hook turning its own creature's head needs no `entity.others`
+  [decided under the owner's delegation, 2026-11-16].
+- `on given(stack:, by:)` takes its values by position. A handler that names no stack
+  leaves the gift where it landed; one that does lifts it from its slot inside the run, so
+  a failed run puts it back [decided under the owner's delegation, 2026-11-16].
 - `defer { … }` runs when the block it's written in ends, however it ends: any `return`,
   reaching the end, or being stopped (an activity switch, `cancel()`, unloading), in which
   case it runs at the paused wait. It counts only once reached; several run last first; it
@@ -980,10 +1028,13 @@ not listed here is still open.
   arm or branch ends. A `defer` inside a `defer`'s body runs when the outer body ends.
   `return` and `fail` are errors inside a `defer`
   [decided under the owner's delegation, 2026-11-11].
-- Scripts talk to a brain through memories: `brain.remember(kind, value, for:)`,
+- Scripts talk to a brain through memories: `brain.remember(kind, value:, for:)`,
   `brain.recall(kind)` and `brain.forget(kind)`, typed by the kind declared in data
   (lasting as the kind says unless `for:` overrides it). Writing one wakes the creature
   and is itself the brain's memory event, so impulses and transitions react to it [H6].
+  The value is labelled, following the rule that the first argument is bare and the rest
+  are labelled; it holds for the engine's prelude as for creators, as rung 11 decided for
+  `set_block` [decided under the owner's delegation, 2026-11-16].
 - `brain.style = @game:tame` sets the engine's styles (allow, forbid or scale activities):
   the lever for moods. `Event([Script("name")])` reaches the brain through engine signals
   when nothing needs remembering. `brain.activity`, `brain.target` and
