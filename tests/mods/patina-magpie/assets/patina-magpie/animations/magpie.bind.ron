@@ -1,0 +1,17 @@
+// The magpie's binding table: the fixture pet's (fixtures:animations/pet), under this
+// mod's ids.
+(
+    graph: "patina-magpie:animations/magpie",
+    bindings: [
+        // Planar speed, m/s, from the agent's actual velocity (F §10.3).
+        (param: "speed",      source: Motion(PlanarSpeed)),
+        (param: "grounded",   source: Motion(Grounded)),
+        // AiPresentation.activity (D §9.4, §18) indexes the pet brain's
+        // presentation_activities, which start ["idle", "carry"]: the fetch
+        // presents "carry" while the pet holds the drop.
+        (param: "carrying",   source: Field("manifold-ai:ai-presentation", "activity"), map: Equals(1.0)),
+        // Radians to degrees (F §10.2).
+        (param: "look_yaw",   source: View(YawOffset), map: Scale(57.2958)),
+        (param: "look_pitch", source: View(Pitch), map: Scale(57.2958)),
+    ],
+)

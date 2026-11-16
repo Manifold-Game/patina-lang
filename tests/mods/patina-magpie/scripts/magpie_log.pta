@@ -1,0 +1,21 @@
+// For the tests alone: what the magpie said. It hears `hid` (and counts the
+// nuggets among them) and `befriended`.
+
+component MagpieLog {
+    needs magpie: Magpie
+
+    var hid = 0
+    var nuggets = 0
+    var befriended = 0
+
+    on magpie.hid(kind: Item) {
+        hid += 1
+        if kind == @patina-magpie:gold_nugget {
+            nuggets += 1
+        }
+    }
+
+    on magpie.befriended(player: Player) {
+        befriended += 1
+    }
+}

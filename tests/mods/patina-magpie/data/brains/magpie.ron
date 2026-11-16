@@ -1,0 +1,31 @@
+// The magpie's brain (examples/scripts/07-creature-hook/magpie.brain.ron) in the
+// engine's form, with this mod's keys: the impulse inside `Full`, an awareness
+// profile (a brain with senses names one), and `carry` declared as a presentation
+// activity. Script("…") names something in scripts/magpie.pta.
+Brain(
+    id: "patina-magpie:magpie",
+    senses: [
+        Items(radius: 16.0, interval_ticks: 20, write: "patina-magpie:shiny_drop", filter: Unreserved),
+        Damage,
+    ],
+    memories: ["patina-magpie:shiny_drop", "patina-magpie:friend", "manifold:last_hurt_by"],
+    lod: Some("patina-magpie:ambient"),
+    awareness: Some("patina-magpie:creature"),
+    presentation_activities: ["idle", "carry"],
+    kind: Some(Full(keep_ratio: 0.9,
+        impulses: [(on: Event([Memory("patina-magpie:friend")]),
+                    activity: Some("patina-magpie:follow_friend"), rank: 4)],
+        activities: [
+        (id: "patina-magpie:steal", tree: "patina-magpie:magpie_steal", rank: Fixed(2),
+         targets: Memory("patina-magpie:shiny_drop"),
+         considerations: [
+             (input: Script("shininess"), max: 1.0, curve: Preset("manifold:linear")),
+             (input: TargetDistance, max: 16.0, curve: Preset("manifold:inverse_linear")),
+         ]),
+        (id: "patina-magpie:follow_friend", tree: "patina-magpie:follow", rank: Fixed(1),
+         targets: Memory("patina-magpie:friend")),
+        (id: "patina-magpie:flee", tree: "patina-magpie:flee", rank: Fixed(3), targets: None,
+         considerations: [(input: MemoryAge("manifold:last_hurt_by"), max: 6.0,
+                           curve: Preset("manifold:inverse_linear"))]),
+    ])),
+)

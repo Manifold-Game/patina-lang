@@ -1,0 +1,42 @@
+// A magpie. Its brain is data (magpie.brain.ron): what it can do, and how
+// it chooses. This script fills in what data can't say: how much it wants
+// an item, and how it hides its treasure.
+
+component Magpie {
+    needs brain: Brain
+    needs beak: Carrier              // base library: holds one thing in its mouth
+    let nest: Container              // click the nest in the viewport
+    let favourite = @patina-magpie:gold_nugget
+    let liked: [Item] = [@patina-magpie:copper_coin, @patina-magpie:diamond, @patina-magpie:glass_bead]
+
+    // A consideration: the brain's "steal" scores every drop it sees with this.
+    fn shininess(drop: ItemDrop) -> float {
+        if let friend = brain.recall(@patina-magpie:friend) {
+            if drop.dropped_by == friend { return 0.0 }   // never from a friend
+        }
+        if drop.kind == favourite { return 1.0 }
+        if liked.contains(drop.kind) { return 0.6 }
+        return 0.0
+    }
+
+    // A task: the last step of stealing. It takes time, and can be interrupted.
+    fn hide_treasure() -> Outcome {
+        defer { beak.drop_here() }   // however this ends, let go of what it holds
+        let loot = beak.held ?? return .failed
+        entity.look_at(nest.position)
+        play_animation(@patina-magpie:magpie_tuck)
+        wait 0.6s
+        nest.put(beak.take()) ?? return .failed(.full)   // nest full: give up
+        emit hid(loot.kind)
+        return .done
+    }
+
+    on given(stack: ItemStack, by: Player) {
+        nest.put_or_drop(stack)
+        brain.remember(@patina-magpie:friend, value: by)   // the brain's follow_friend impulse reacts to this
+        emit befriended(by)                // for other scripts: a quest, an achievement
+    }
+
+    event hid(kind: Item)
+    event befriended(player: Player)
+}

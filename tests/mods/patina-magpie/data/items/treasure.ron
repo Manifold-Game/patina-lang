@@ -1,0 +1,9 @@
+// Stand-ins for the base library's treasure: the magpie's favourite, the three
+// kinds it likes, and a dull pebble it leaves.
+[
+    ItemKind(id: "patina-magpie:gold_nugget", components: { "manifold:max_stack": 16 }),
+    ItemKind(id: "patina-magpie:copper_coin", components: { "manifold:max_stack": 16 }),
+    ItemKind(id: "patina-magpie:diamond", components: { "manifold:max_stack": 16 }),
+    ItemKind(id: "patina-magpie:glass_bead", components: { "manifold:max_stack": 16 }),
+    ItemKind(id: "patina-magpie:pebble", components: { "manifold:max_stack": 16 }),
+]

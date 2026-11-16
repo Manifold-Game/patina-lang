@@ -3974,6 +3974,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "manifold-model-fixture-gen"
+version = "0.1.0"
+dependencies = [
+ "glam 0.29.3",
+ "serde_json",
+]
+
+[[package]]
 name = "manifold-modloader"
 version = "0.1.0"
 dependencies = [
@@ -5804,6 +5812,8 @@ dependencies = [
  "manifold-l10n-types",
  "manifold-mod-test",
  "manifold-mod-types",
+ "manifold-model-fixture-gen",
+ "manifold-nav",
  "manifold-net-protocol",
  "manifold-paths",
  "manifold-player",

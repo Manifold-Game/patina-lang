@@ -1,0 +1,13 @@
+// How the magpie notices what it senses: a brain with senses names a profile.
+AwarenessProfile(
+    id: "patina-magpie:creature",
+    promote: { Suspicious: 0.20, Alert: 0.50, Engaged: 0.90 },
+    demote_margin: 0.10,
+    reaction: { Suspicious: 0.30, Alert: 0.60, Engaged: 0.25 },
+    reaction_jitter: 0.20,
+    hold: 4.0,
+    decay_per_s: 0.08,
+    forget_after: 30.0,
+    engage_requires: [Sight, Touch, Damage],
+    give_up: 15.0,
+)

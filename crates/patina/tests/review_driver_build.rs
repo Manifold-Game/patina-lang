@@ -131,6 +131,7 @@ fn the_ledgers_the_test_mods_carry_are_the_ones_a_build_gives() {
         ("patina-frost", vec!["base-standins"]),
         ("patina-grapple", vec!["base-standins"]),
         ("patina-probes", vec!["base-standins"]),
+        ("patina-magpie", vec![]),
     ] {
         let (disk, mut s) = open(&backend, name, &with);
         let tracked = disk.text("mod/.patina/shapes.txt").unwrap();

@@ -1,0 +1,22 @@
+// The magpie's steal, as the example writes it, and two stand-ins for the base
+// library's follow and flee: a follow at two to four blocks, and a flee that only
+// waits where it is (the engine has no flee task), long enough to be seen.
+[
+    StateTree(
+        id: "patina-magpie:magpie_steal",
+        root: Sequence(name: "steal", hold: true, steps: [
+            State(name: "claim", tasks: [Claim(target: Memory("patina-magpie:shiny_drop"))]),
+            State(name: "grab", complete_when: Some(All), tasks: [
+                MoveTo(target: Memory("patina-magpie:shiny_drop"), stop_within: 0.8, fail_on: [TargetGone]),
+                PickUp(item: Memory("patina-magpie:shiny_drop"), reach: 1.2, socket: "mouth"),
+            ]),
+            State(name: "fly_home", presents: Some("carry"),
+                  tasks: [MoveTo(target: Script("nest"), stop_within: 1.0)]),
+            State(name: "hide", tasks: [Script("hide_treasure")]),
+        ]),
+    ),
+    StateTree(id: "patina-magpie:follow",
+              root: State(name: "follow", tasks: [Follow(target: Target, band: (2.0, 4.0))])),
+    StateTree(id: "patina-magpie:flee",
+              root: State(name: "flee", tasks: [Wait(seconds: 2.0)])),
+]
