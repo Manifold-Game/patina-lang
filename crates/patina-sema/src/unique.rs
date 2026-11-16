@@ -726,7 +726,9 @@ impl Pass<'_> {
             let mut found = false;
             walk(std::slice::from_ref(s), &mut |n| {
                 match n {
-                    Node::Expr(e) if matches!(e.kind, ExprKind::Local(l) if l == id) => found = true,
+                    Node::Expr(e) if matches!(e.kind, ExprKind::Local(l) if l == id) => {
+                        found = true
+                    }
                     Node::Stmt(Stmt::Let { local, .. }) if *local == id => found = true,
                     Node::Stmt(Stmt::Assign {
                         place: Place::Local(l),

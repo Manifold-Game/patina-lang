@@ -118,7 +118,9 @@ fn rig() -> Rig {
     player_pack(
         &pack,
         PACK,
-        &[&format!("\"manifold-item:container\": (layout: \"{POUCH}\")")],
+        &[&format!(
+            "\"manifold-item:container\": (layout: \"{POUCH}\")"
+        )],
         true,
     );
     support::write(&pack, "data/container_layouts/pouch.ron", POUCH_LAYOUT);
@@ -291,7 +293,8 @@ impl Rig {
         self.step(2);
         self.server
             .with_world(|world| {
-                let sun = manifold_server_state::world_clock::sun_state(world, WorldSpaceId::DEFAULT);
+                let sun =
+                    manifold_server_state::world_clock::sun_state(world, WorldSpaceId::DEFAULT);
                 sun.phase == manifold_engine::world::DayPhase::Night
             })
             .unwrap()
@@ -304,12 +307,9 @@ impl Rig {
             .server
             .with_world(move |world| {
                 let at = BlockPos::new(pos[0], pos[1], pos[2]);
-                let value = manifold_server_state::script_edit::block_at(
-                    world,
-                    WorldSpaceId::DEFAULT,
-                    at,
-                )
-                .expect("a block there");
+                let value =
+                    manifold_server_state::script_edit::block_at(world, WorldSpaceId::DEFAULT, at)
+                        .expect("a block there");
                 manifold_server_state::block_events::queue_use(
                     world,
                     WorldSpaceId::DEFAULT,
@@ -361,11 +361,9 @@ impl Rig {
                 ledger
                     .entries()
                     .filter_map(|e| match &e.body {
-                        manifold_item::ledger::LedgerBody::Mint { item, source, .. } => Some((
-                            item.kind.to_string(),
-                            item.count,
-                            format!("{source:?}"),
-                        )),
+                        manifold_item::ledger::LedgerBody::Mint { item, source, .. } => {
+                            Some((item.kind.to_string(), item.count, format!("{source:?}")))
+                        }
                         _ => None,
                     })
                     .collect()
@@ -393,7 +391,10 @@ fn a_bloom_grows_at_night_near_water() {
         r.step(rate);
         seen.push(r.stage(bloom));
     }
-    assert!(seen.windows(2).all(|w| w[0] <= w[1]), "it only rises: {seen:?}");
+    assert!(
+        seen.windows(2).all(|w| w[0] <= w[1]),
+        "it only rises: {seen:?}"
+    );
     assert!(*seen.last().unwrap() >= 1, "it grew: {seen:?}");
     assert!(seen.iter().all(|s| *s <= 4), "never past 4: {seen:?}");
     assert_eq!(r.stage(dry), 0, "far from water, it stands still");
@@ -548,7 +549,11 @@ fn picking_a_grown_bloom_gives_petals() {
     assert_eq!(r.stage(young), 0);
     r.use_block(young);
     r.step(4);
-    assert_eq!((r.stage(young), r.petals()), (0, 0), "a young bloom gives nothing");
+    assert_eq!(
+        (r.stage(young), r.petals()),
+        (0, 0),
+        "a young bloom gives nothing"
+    );
 
     r.use_block(bloom);
     r.step(4);
@@ -559,7 +564,11 @@ fn picking_a_grown_bloom_gives_petals() {
     let minted = r.minted();
     assert_eq!(minted.len(), 1, "one mint: {minted:#?}");
     let (kind, count, reason) = &minted[0];
-    assert_eq!((kind.as_str(), *count), (PETAL, petals), "nothing made or lost");
+    assert_eq!(
+        (kind.as_str(), *count),
+        (PETAL, petals),
+        "nothing made or lost"
+    );
     assert!(reason.contains("nightbloom picked"), "{reason}");
     r.no_problems();
     r.server.shutdown().unwrap();
@@ -603,7 +612,12 @@ fn petals_overflow_at_the_feet() {
         .iter()
         .filter(|e| e.contains("Ground"))
         .collect();
-    assert_eq!(landed.len(), 1, "one landing on the ground: {:#?}", &after[before..]);
+    assert_eq!(
+        landed.len(),
+        1,
+        "one landing on the ground: {:#?}",
+        &after[before..]
+    );
     assert!(
         landed[0].contains(&format!("count: {picked}")),
         "all {picked} at the player's feet: {}",
@@ -647,7 +661,11 @@ fn a_bloom_catches_up() {
             use manifold_engine::world::{GameRules, RuleScope, RuleValue};
             world
                 .resource_mut::<GameRules>()
-                .set(RuleScope::World, GameRules::OFFLINE_CREDIT, RuleValue::Int(1))
+                .set(
+                    RuleScope::World,
+                    GameRules::OFFLINE_CREDIT,
+                    RuleValue::Int(1),
+                )
                 .unwrap();
         })
         .unwrap();
@@ -712,7 +730,10 @@ fn a_live_edit_reaches_the_next_run() {
     let text = r.crops.file("nightbloom.pta");
     let edited = text.replace("        block.stage = 1\n", "        block.stage = 2\n");
     assert_ne!(edited, text);
-    let saved = r.crops.save("nightbloom.pta", &edited).expect("it compiles");
+    let saved = r
+        .crops
+        .save("nightbloom.pta", &edited)
+        .expect("it compiles");
     assert!(
         !saved.warnings.iter().any(|w| w.contains("P0970")),
         "a body edit needs no restart: {:#?}",

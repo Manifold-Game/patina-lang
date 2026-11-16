@@ -558,7 +558,11 @@ impl Backend {
                     if !c.offers.iter().any(|(o, _)| *o == t) {
                         continue;
                     }
-                    let key = c.block.as_ref().and_then(|b| b.def.as_ref()).map(|d| d.key.clone());
+                    let key = c
+                        .block
+                        .as_ref()
+                        .and_then(|b| b.def.as_ref())
+                        .map(|d| d.key.clone());
                     if let (Some((_, f)), Some(key)) = (c.func(fname), key) {
                         own_blocks.push((
                             blocks::block_offer_id(&key),
@@ -1145,9 +1149,9 @@ impl Backend {
                     else {
                         continue;
                     };
-                    let form = h.block_timer.ok_or_else(|| {
-                        format!("`{}` has no form the engine runs", h.qualified)
-                    })?;
+                    let form = h
+                        .block_timer
+                        .ok_or_else(|| format!("`{}` has no form the engine runs", h.qualified))?;
                     let label = labels.get(&(ci, BodyRef::Fn(fi))).copied().unwrap_or(0);
                     r.timers.push((
                         format!("{}:{}", input.mod_id, h.qualified),

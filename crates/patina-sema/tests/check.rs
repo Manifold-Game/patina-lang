@@ -164,8 +164,14 @@ fn a_block_is_typed_from_its_definition() {
 fn a_components_timer_runs_exactly() {
     // `~` and `chance:` are a block's timers' [B4]; a component's run exactly [T5].
     for (src, at) in [
-        ("component C {\n    on every ~8min {\n        return\n    }\n}\n", "~"),
-        ("component C {\n    on every 20t, chance: 0.05 {\n        return\n    }\n}\n", ", chance: 0.05"),
+        (
+            "component C {\n    on every ~8min {\n        return\n    }\n}\n",
+            "~",
+        ),
+        (
+            "component C {\n    on every 20t, chance: 0.05 {\n        return\n    }\n}\n",
+            ", chance: 0.05",
+        ),
     ] {
         let (d, all) = check(src);
         assert_eq!(d[0].1, "P0451", "{src}");

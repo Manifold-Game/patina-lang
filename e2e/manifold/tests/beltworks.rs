@@ -282,12 +282,17 @@ fn a_broken_conveyor_drops_its_thaw() {
     r.press(NOVA);
     assert_eq!(r.frozen(near).as_deref(), Some("true"), "frozen");
     // Broken while frozen: the cell is no conveyor, so its task is cancelled.
-    r.server.set_block(near, manifold_world::block::AIR_NAME).unwrap();
+    r.server
+        .set_block(near, manifold_world::block::AIR_NAME)
+        .unwrap();
     r.step(2);
     let rate = support::tick_rate(&mut r.server);
     r.step(6 * rate);
     assert!(
-        r.server.block_at(near).unwrap().is_none_or(|b| b != CONVEYOR),
+        r.server
+            .block_at(near)
+            .unwrap()
+            .is_none_or(|b| b != CONVEYOR),
         "nothing ran on the empty cell: {:?}",
         r.server.block_at(near).unwrap()
     );
@@ -334,17 +339,22 @@ fn a_mod_without_build_state_fails_its_run_at_the_line() {
         "no alarm: {problems:#?}"
     );
     let theirs: Vec<_> = problems.iter().filter(|p| p.module == BELTWORKS).collect();
-    assert_eq!(theirs.len(), 1, "one problem of the conveyor mod's: {problems:#?}");
+    assert_eq!(
+        theirs.len(),
+        1,
+        "one problem of the conveyor mod's: {problems:#?}"
+    );
     assert!(
-        theirs[0].reason.contains("the block's `frozen` was not set")
+        theirs[0]
+            .reason
+            .contains("the block's `frozen` was not set")
             && theirs[0].reason.contains("build.state"),
         "{}",
         theirs[0].reason
     );
-    let script = std::fs::read_to_string(
-        repo().join("tests/mods/patina-beltworks/scripts/conveyor.pta"),
-    )
-    .unwrap();
+    let script =
+        std::fs::read_to_string(repo().join("tests/mods/patina-beltworks/scripts/conveyor.pta"))
+            .unwrap();
     let at = theirs[0].primary_position().expect("a source position");
     assert_eq!(
         (at.path.as_str(), at.line),

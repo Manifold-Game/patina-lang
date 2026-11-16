@@ -778,8 +778,7 @@ impl Glue<'_> {
             |b| {
                 let ended = b.un(UnOp::Eqz, ValTy::I32, l(paused));
                 b.if_(l(ended), |b| {
-                    refusal =
-                        self.refuse_unless_ok(b, m, finish_ret, rp, "the call could not end");
+                    refusal = self.refuse_unless_ok(b, m, finish_ret, rp, "the call could not end");
                 });
                 b.call(commit.clone(), vec![], &[ValTy::I32]);
             },
@@ -1601,73 +1600,79 @@ struct TaskImports {
 /// A due task's stack at `p` (advancing it), outermost frame first: its frames
 /// as the resume state holds them, and how many.
 fn read_stack(b: &mut FnBuilder, p: Local) -> (Local, Local) {
-        let nframes = read_varint32(b, p);
-        let size = b.bin32(BinOp::Mul, l(nframes), i32c(FRAME));
-        let size = b.bin32(BinOp::Add, l(size), i32c(FRAME));
-        let inp = b.call_fn(
-            patina_ir::runtime::ALLOC,
-            vec![l(size), i32c(8)],
-            &[ValTy::I32],
-        )[0];
-        let k = b.set(ValTy::I32, Expr::Op(i32c(0)));
-        b.loop_(|b| {
-            let done = b.bin32(BinOp::GeS, l(k), l(nframes));
-            b.emit(Inst::BrIf(l(done), 1));
-            let off = b.bin32(BinOp::Mul, l(k), i32c(FRAME));
-            let e = b.bin32(BinOp::Add, l(inp), l(off));
-            let f = read_varint32(b, p);
-            let site = read_varint32(b, p);
-            let lay = read_varint(b, p);
-            let n = read_varint32(b, p);
-            b.store(MemTy::I32, l(e), 0, l(f));
-            b.store(MemTy::I32, l(e), 4, l(site));
-            b.store(MemTy::I64, l(e), 8, l(lay));
-            b.store(MemTy::I32, l(e), 16, l(p));
-            b.store(MemTy::I32, l(e), 20, l(n));
-            b.assign(p, Expr::Bin(BinOp::Add, ValTy::I32, l(p), l(n)));
-            b.assign(k, Expr::Bin(BinOp::Add, ValTy::I32, l(k), i32c(1)));
-            b.emit(Inst::Br(0));
-        });
+    let nframes = read_varint32(b, p);
+    let size = b.bin32(BinOp::Mul, l(nframes), i32c(FRAME));
+    let size = b.bin32(BinOp::Add, l(size), i32c(FRAME));
+    let inp = b.call_fn(
+        patina_ir::runtime::ALLOC,
+        vec![l(size), i32c(8)],
+        &[ValTy::I32],
+    )[0];
+    let k = b.set(ValTy::I32, Expr::Op(i32c(0)));
+    b.loop_(|b| {
+        let done = b.bin32(BinOp::GeS, l(k), l(nframes));
+        b.emit(Inst::BrIf(l(done), 1));
+        let off = b.bin32(BinOp::Mul, l(k), i32c(FRAME));
+        let e = b.bin32(BinOp::Add, l(inp), l(off));
+        let f = read_varint32(b, p);
+        let site = read_varint32(b, p);
+        let lay = read_varint(b, p);
+        let n = read_varint32(b, p);
+        b.store(MemTy::I32, l(e), 0, l(f));
+        b.store(MemTy::I32, l(e), 4, l(site));
+        b.store(MemTy::I64, l(e), 8, l(lay));
+        b.store(MemTy::I32, l(e), 16, l(p));
+        b.store(MemTy::I32, l(e), 20, l(n));
+        b.assign(p, Expr::Bin(BinOp::Add, ValTy::I32, l(p), l(n)));
+        b.assign(k, Expr::Bin(BinOp::Add, ValTy::I32, l(k), i32c(1)));
+        b.emit(Inst::Br(0));
+    });
     (inp, nframes)
 }
 
 /// A due task's `WokeBy` at `p` (advancing it): whether it was cancelled.
 fn read_woke(b: &mut FnBuilder, p: Local) -> Local {
-        // `WokeBy`: its tag, then what it carries.
-        let tag = read_varint32(b, p);
-        for (t, skip) in [(1, 1), (3, 1), (6, 1)] {
-            let is = b.bin32(BinOp::Eq, l(tag), i32c(t));
-            b.if_(l(is), |b| {
-                for _ in 0..skip {
-                    read_varint(b, p);
-                }
-            });
-        }
-        let is_signal = b.bin32(BinOp::Eq, l(tag), i32c(2));
-        b.if_(l(is_signal), |b| {
-            read_varint(b, p);
-            let n = read_varint32(b, p);
-            b.assign(p, Expr::Bin(BinOp::Add, ValTy::I32, l(p), l(n)));
+    // `WokeBy`: its tag, then what it carries.
+    let tag = read_varint32(b, p);
+    for (t, skip) in [(1, 1), (3, 1), (6, 1)] {
+        let is = b.bin32(BinOp::Eq, l(tag), i32c(t));
+        b.if_(l(is), |b| {
+            for _ in 0..skip {
+                read_varint(b, p);
+            }
         });
-        b.bin32(BinOp::Eq, l(tag), i32c(6))
+    }
+    let is_signal = b.bin32(BinOp::Eq, l(tag), i32c(2));
+    b.if_(l(is_signal), |b| {
+        read_varint(b, p);
+        let n = read_varint32(b, p);
+        b.assign(p, Expr::Bin(BinOp::Add, ValTy::I32, l(p), l(n)));
+    });
+    b.bin32(BinOp::Eq, l(tag), i32c(6))
 }
 
 /// The resume state for a due task's stack: its frames, none pushed yet, no
 /// wake. Gives where the frames its pausing calls push go.
-fn begin_resume(b: &mut FnBuilder, s: Local, inp: Local, nframes: Local, cancelled: Local) -> Local {
-        b.store(MemTy::I32, l(s), 0, l(inp));
-        b.store(MemTy::I32, l(s), 4, l(nframes));
-        b.store(MemTy::I32, l(s), 8, i32c(0));
-        let outp = b.call_fn(
-            patina_ir::runtime::ALLOC,
-            vec![i32c(FRAME * MAX_FRAMES), i32c(8)],
-            &[ValTy::I32],
-        )[0];
-        b.store(MemTy::I32, l(s), 12, l(outp));
-        b.store(MemTy::I32, l(s), 16, i32c(0));
-        b.store(MemTy::I32, l(s), 20, l(cancelled));
-        b.store(MemTy::I32, l(s), 24, i32c(0));
-        b.store(MemTy::I64, l(s), 32, i64c(-1));
+fn begin_resume(
+    b: &mut FnBuilder,
+    s: Local,
+    inp: Local,
+    nframes: Local,
+    cancelled: Local,
+) -> Local {
+    b.store(MemTy::I32, l(s), 0, l(inp));
+    b.store(MemTy::I32, l(s), 4, l(nframes));
+    b.store(MemTy::I32, l(s), 8, i32c(0));
+    let outp = b.call_fn(
+        patina_ir::runtime::ALLOC,
+        vec![i32c(FRAME * MAX_FRAMES), i32c(8)],
+        &[ValTy::I32],
+    )[0];
+    b.store(MemTy::I32, l(s), 12, l(outp));
+    b.store(MemTy::I32, l(s), 16, i32c(0));
+    b.store(MemTy::I32, l(s), 20, l(cancelled));
+    b.store(MemTy::I32, l(s), 24, i32c(0));
+    b.store(MemTy::I64, l(s), 32, i64c(-1));
     outp
 }
 

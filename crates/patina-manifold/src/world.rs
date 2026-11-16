@@ -78,19 +78,28 @@ impl Glue<'_> {
                 i64c(0x9E37_79B9_7F4A_7C15_u64 as i64),
             ),
         );
-        let at = b.set(ValTy::I64, Expr::Bin(BinOp::Xor, ValTy::I64, l(site), l(mixed)));
+        let at = b.set(
+            ValTy::I64,
+            Expr::Bin(BinOp::Xor, ValTy::I64, l(site), l(mixed)),
+        );
         let args = vec![i64c(0), i64c(0), l(subject), l(at)];
         self.checked(&sig, &args, &b)?;
         let r = b.call(callee, args, &[ValTy::I64])[0];
         let diff = b.set(ValTy::I64, Expr::Bin(BinOp::Sub, ValTy::I64, l(hi), l(lo)));
-        let span = b.set(ValTy::I64, Expr::Bin(BinOp::Add, ValTy::I64, l(diff), i64c(1)));
+        let span = b.set(
+            ValTy::I64,
+            Expr::Bin(BinOp::Add, ValTy::I64, l(diff), i64c(1)),
+        );
         let whole = b.un(UnOp::Eqz, ValTy::I64, l(span));
         let out = b.set(ValTy::I64, Expr::Op(l(r)));
         b.if_else(
             l(whole),
             |_| {},
             |b| {
-                let k = b.set(ValTy::I64, Expr::Bin(BinOp::RemU, ValTy::I64, l(r), l(span)));
+                let k = b.set(
+                    ValTy::I64,
+                    Expr::Bin(BinOp::RemU, ValTy::I64, l(r), l(span)),
+                );
                 b.assign(out, Expr::Bin(BinOp::Add, ValTy::I64, l(lo), l(k)));
             },
         );
@@ -112,7 +121,10 @@ impl Glue<'_> {
         b.if_(l(none), |b| {
             b.ret(vec![i32c(0), l(kind), l(kind_len), i64c(0)]);
         });
-        let below = b.set(ValTy::I32, Expr::Bin(BinOp::LtS, ValTy::I64, l(count), i64c(0)));
+        let below = b.set(
+            ValTy::I32,
+            Expr::Bin(BinOp::LtS, ValTy::I64, l(count), i64c(0)),
+        );
         let past = b.set(
             ValTy::I32,
             Expr::Bin(BinOp::GtS, ValTy::I64, l(count), i64c(i64::from(u32::MAX))),
@@ -121,7 +133,11 @@ impl Glue<'_> {
         let (words, words_len) =
             Self::text(m, "`ItemStack.mint` makes from 0 to 4,294,967,295 items");
         b.if_(l(wrong), |b| {
-            b.call_fn(crate::glue_ext::FAIL_HERE, vec![words.clone(), words_len.clone()], &[]);
+            b.call_fn(
+                crate::glue_ext::FAIL_HERE,
+                vec![words.clone(), words_len.clone()],
+                &[],
+            );
         });
         let small = b.un(UnOp::Wrap, ValTy::I64, l(count));
         // No patch: two empty lists.
@@ -135,7 +151,14 @@ impl Glue<'_> {
             l(b.param(3)),
             l(b.param(4)),
         ];
-        let r = self.amount_call(m, &mut b, "mint-stack", args, crate::glue_ext::Gives::Held, false)?;
+        let r = self.amount_call(
+            m,
+            &mut b,
+            "mint-stack",
+            args,
+            crate::glue_ext::Gives::Held,
+            false,
+        )?;
         b.ret(vec![l(r[0]), l(kind), l(kind_len), l(count)]);
         Ok(b.finish())
     }

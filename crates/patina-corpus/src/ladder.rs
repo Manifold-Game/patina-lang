@@ -534,7 +534,10 @@ pub fn run(root: &Path, files: &[PathBuf], backend: Option<&Arc<Backend>>) -> La
         };
         // Each mod's assets: the catalog, and the folder's block definitions that
         // are the mod's own.
-        let first = mods.first().map(|(id, _, _)| id.clone()).unwrap_or_default();
+        let first = mods
+            .first()
+            .map(|(id, _, _)| id.clone())
+            .unwrap_or_default();
         let assets_of = |id: &str| {
             let mut own = assets.clone();
             for def in block_defs(folder, id, &first) {

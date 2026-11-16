@@ -818,7 +818,11 @@ fn finds_near(h: &mut Scripted, table: std::rc::Rc<Vec<(u64, u64, f64)>>, asked:
         let word = |cx: &patina_interp::scripted::Cx<'_>, a: u32| {
             u64::from_le_bytes(cx.mem.read(a, 8).unwrap().try_into().unwrap())
         };
-        assert_eq!(cx.mem.read(at, 1).unwrap()[0], 0, "by the trait and its shape");
+        assert_eq!(
+            cx.mem.read(at, 1).unwrap()[0],
+            0,
+            "by the trait and its shape"
+        );
         asked
             .borrow_mut()
             .push((FoundBy::Trait(word(cx, at + 8), word(cx, at + 16)), true));
@@ -1587,7 +1591,9 @@ fn what_one_nova_asks_of_the_host() {
             .unwrap();
         let fuel = before - run.m.fuel;
         let asked = (
-            run.host().asked("manifold:entity/entity#offering-near").len(),
+            run.host()
+                .asked("manifold:entity/entity#offering-near")
+                .len(),
             run.host().asked("manifold:interop/calls#call-on").len(),
         );
         assert_eq!(asked, (1, k * each), "K = {k}, N = {}", k * each);

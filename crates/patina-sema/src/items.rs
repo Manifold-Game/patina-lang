@@ -1221,7 +1221,11 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
             Holder::Component
         };
         type_name_check(
-            if comp.block.is_some() { "block" } else { "component" },
+            if comp.block.is_some() {
+                "block"
+            } else {
+                "component"
+            },
             name,
             &mut out.diagnostics,
         );

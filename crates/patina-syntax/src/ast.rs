@@ -672,10 +672,7 @@ impl<'a> Handler<'a> {
     }
     /// The chance of `on every 20t, chance: 0.05` [B4].
     pub fn chance(self) -> Option<Expr<'a>> {
-        self.0
-            .node(K::ChanceClause)?
-            .nodes()
-            .find_map(Expr::cast)
+        self.0.node(K::ChanceClause)?.nodes().find_map(Expr::cast)
     }
     /// The whole `, chance: …` clause.
     pub fn chance_range(self) -> Option<TextRange> {

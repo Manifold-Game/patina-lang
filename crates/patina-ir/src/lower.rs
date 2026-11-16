@@ -191,7 +191,10 @@ impl Names {
 
     /// What the compiled code works out itself of `binding`, if it does.
     pub fn pure_of(&self, binding: patina_host::BindingId) -> Option<Pure> {
-        self.pure.iter().find(|(b, _)| *b == binding).map(|(_, p)| *p)
+        self.pure
+            .iter()
+            .find(|(b, _)| *b == binding)
+            .map(|(_, p)| *p)
     }
 
     /// What host function `binding` fails with, when it can.
@@ -1962,14 +1965,12 @@ impl Lw<'_> {
     /// How property `i` is carried: an `i64`, or an `i32` for a bool.
     fn prop_ty(&self, i: u16) -> ValTy {
         let mut ty = ValTy::I64;
-        patina_sema::thir::walk(&self.body.stmts, &mut |n| {
-            match n {
-                patina_sema::thir::Node::Expr(e) if matches!(e.kind, TK::BlockProp(j) if j == i) => {
-                    ty = flat(e.ty).first().copied().unwrap_or(ValTy::I64);
-                    false
-                }
-                _ => true,
+        patina_sema::thir::walk(&self.body.stmts, &mut |n| match n {
+            patina_sema::thir::Node::Expr(e) if matches!(e.kind, TK::BlockProp(j) if j == i) => {
+                ty = flat(e.ty).first().copied().unwrap_or(ValTy::I64);
+                false
             }
+            _ => true,
         });
         ty
     }
@@ -4067,7 +4068,11 @@ impl Lw<'_> {
     /// A block's place and an offset, axis by axis [B6]. Coordinates are well
     /// inside an `i64`, so nothing here can pass its ends.
     fn binary_blocks(&mut self, op: TB, av: Vec<Operand>, bv: Vec<Operand>) -> Vec<Operand> {
-        let o = if op == TB::Sub { BinOp::Sub } else { BinOp::Add };
+        let o = if op == TB::Sub {
+            BinOp::Sub
+        } else {
+            BinOp::Add
+        };
         (0..3)
             .map(|k| {
                 self.set(

@@ -86,10 +86,7 @@ pub fn block_sig(
 /// `var` in a block [B2]: its state belongs in its definition. The help says
 /// what to add, and the fix adds it there and takes the `var` out.
 pub fn var_in_block(v: ast::VarMember<'_>, sig: &ComponentSig, src: &str) -> Diagnostic {
-    let at = v
-        .syntax()
-        .token_text("var")
-        .map_or(v.range(), |t| t.range);
+    let at = v.syntax().token_text("var").map_or(v.range(), |t| t.range);
     let mut d = Diagnostic::error(
         "P0455",
         at,
@@ -222,7 +219,10 @@ pub struct PropDef {
 pub enum PropKind {
     Bool,
     /// Whole numbers from `min` to `max`, both ends included.
-    Int { min: i64, max: i64 },
+    Int {
+        min: i64,
+        max: i64,
+    },
     /// The listed names, in order.
     Enum(Vec<String>),
 }
@@ -351,10 +351,7 @@ fn fits(value: &str, ty: crate::ty::Ty) -> bool {
 /// written with [B4]: the engine is told it when the mod loads. `None` when this
 /// compiler can't work it out (a count of ticks, whose length is the world's to
 /// say, is one).
-pub fn timer_form(
-    h: ast::Handler<'_>,
-    sig: &ComponentSig,
-) -> Option<crate::items::BlockTimer> {
+pub fn timer_form(h: ast::Handler<'_>, sig: &ComponentSig) -> Option<crate::items::BlockTimer> {
     use crate::items::BlockTimer;
     let written = h.interval()?;
     let bits = |x: f64| (x.is_finite() && x > 0.0).then(|| x.to_bits());
@@ -376,12 +373,10 @@ pub fn timer_form(
     }
     if let Some(c) = h.chance() {
         let chance = number(c, sig)?;
-        return (0.0..=1.0)
-            .contains(&chance)
-            .then_some(BlockTimer::Chance {
-                step: every,
-                chance: chance.to_bits(),
-            });
+        return (0.0..=1.0).contains(&chance).then_some(BlockTimer::Chance {
+            step: every,
+            chance: chance.to_bits(),
+        });
     }
     Some(BlockTimer::Exact(every))
 }

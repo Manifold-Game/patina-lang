@@ -58,7 +58,8 @@ pub fn read(file: &str, text: &str) -> Option<BlockDef> {
         // after a `,` if the field before it has none.
         if let Some(close) = toks.iter().rposition(|t| t.depth == 0 && t.punct(')')) {
             def.add_at = Some(toks[close].start as u32);
-            def.needs_comma = close > 0 && !toks[close - 1].punct(',') && !toks[close - 1].punct('(');
+            def.needs_comma =
+                close > 0 && !toks[close - 1].punct(',') && !toks[close - 1].punct('(');
         }
     }
     if let Some(at) = field("settings") {
@@ -106,7 +107,10 @@ fn properties(text: &str, toks: &[Token], at: usize, def: &mut BlockDef) {
             after_last = close;
             needs_comma = true;
             i += entry.len();
-            if list.get(i).is_some_and(|c| c.depth == inner && c.punct(',')) {
+            if list
+                .get(i)
+                .is_some_and(|c| c.depth == inner && c.punct(','))
+            {
                 after_last = list[i].end;
                 needs_comma = false;
                 i += 1;
@@ -237,7 +241,8 @@ fn map_keys(toks: &[Token], at: usize) -> Vec<String> {
 mod tests {
     use super::*;
 
-    const NIGHTBLOOM: &str = include_str!("../../../examples/scripts/06-crops/nightbloom.block.ron");
+    const NIGHTBLOOM: &str =
+        include_str!("../../../examples/scripts/06-crops/nightbloom.block.ron");
 
     #[test]
     fn the_examples_definition_is_read() {
@@ -259,7 +264,11 @@ mod tests {
         );
         // A new property goes after the last one's comma.
         let at = d.add_at.unwrap() as usize;
-        assert!(NIGHTBLOOM[..at].ends_with("default: 0),"), "{}", &NIGHTBLOOM[..at]);
+        assert!(
+            NIGHTBLOOM[..at].ends_with("default: 0),"),
+            "{}",
+            &NIGHTBLOOM[..at]
+        );
         assert!(d.has_properties && !d.needs_comma);
         assert!(d.settings.is_empty() && d.traits.is_empty());
     }
@@ -283,10 +292,7 @@ mod tests {
             kinds,
             [
                 &PropKind::Bool,
-                &PropKind::Int {
-                    min: -2,
-                    max: 1000
-                },
+                &PropKind::Int { min: -2, max: 1000 },
                 &PropKind::Enum(vec!["red".into(), "green".into()])
             ]
         );

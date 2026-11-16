@@ -751,7 +751,8 @@ impl<'a> Glue<'a> {
         if !props.is_empty() {
             used.fail = true;
         }
-        let slots: BTreeSet<(&str, bool)> = props.iter().map(|(n, b, _)| (n.as_str(), *b)).collect();
+        let slots: BTreeSet<(&str, bool)> =
+            props.iter().map(|(n, b, _)| (n.as_str(), *b)).collect();
         for (name, boolean) in slots {
             let f = self.prop_slot_fn(m, name, boolean)?;
             add(m, f);
@@ -1256,7 +1257,8 @@ impl<'a> Glue<'a> {
                     if self.draws.borrow().is_none() {
                         *self.draws.borrow_mut() = Some(m.global(0));
                     }
-                    let site = site ^ patina_host::fnv1a(self.mod_id.as_bytes(), patina_host::FNV_OFFSET);
+                    let site =
+                        site ^ patina_host::fnv1a(self.mod_id.as_bytes(), patina_host::FNV_OFFSET);
                     let mut a = vec![Operand::I64(site as i64)];
                     a.extend(args);
                     out.push(crate::glue_ext::call(crate::world::RANDOM, a, results));

@@ -66,7 +66,12 @@ impl Iv {
         // Only the ends known on both sides give an answer.
         match (self.lo, self.hi, o.lo, o.hi) {
             (Some(a), Some(b), Some(c), Some(d)) => {
-                let all = [a.checked_mul(c), a.checked_mul(d), b.checked_mul(c), b.checked_mul(d)];
+                let all = [
+                    a.checked_mul(c),
+                    a.checked_mul(d),
+                    b.checked_mul(c),
+                    b.checked_mul(d),
+                ];
                 if all.iter().any(Option::is_none) {
                     return ANY;
                 }
@@ -254,11 +259,10 @@ pub fn check(b: &BodyIn<'_>) -> Vec<Diagnostic> {
     if whole.iter().all(Option::is_none) {
         return Vec::new();
     }
-    let edits = b.prelude.global("world").and_then(|w| {
-        b.prelude
-            .member(w.result, "set_block")
-            .map(|m| m.id)
-    });
+    let edits = b
+        .prelude
+        .global("world")
+        .and_then(|w| b.prelude.member(w.result, "set_block").map(|m| m.id));
     let mut p = Pass {
         def,
         whole: whole.clone(),
@@ -336,7 +340,11 @@ impl Pass<'_> {
                 continue;
             };
             let name = self.prop_name(n.prop).to_string();
-            let mut message = format!("{}, so it can never be {}", self.range_words(n.prop), n.value);
+            let mut message = format!(
+                "{}, so it can never be {}",
+                self.range_words(n.prop),
+                n.value
+            );
             if let Some((write, past_top)) = &n.write {
                 let (side, end) = if *past_top {
                     ("past", whole.hi)
@@ -350,9 +358,15 @@ impl Pass<'_> {
             }
             message.push('.');
             let (help, nearest) = if whole.hi.is_some_and(|h| n.value > h) {
-                (format!("The last {name} is {}.", whole.hi.unwrap_or_default()), whole.hi)
+                (
+                    format!("The last {name} is {}.", whole.hi.unwrap_or_default()),
+                    whole.hi,
+                )
             } else {
-                (format!("The first {name} is {}.", whole.lo.unwrap_or_default()), whole.lo)
+                (
+                    format!("The first {name} is {}.", whole.lo.unwrap_or_default()),
+                    whole.lo,
+                )
             };
             let mut d = Diagnostic::error("P0473", n.at, message).help(help);
             if let Some(v) = nearest {
@@ -463,7 +477,11 @@ impl Pass<'_> {
                 let f = fa.and_then(|fa| self.narrow(b, &fa).1);
                 (Some(s.clone()), f)
             }
-            ExprKind::Binary(op @ (BinOp::Eq | BinOp::Ne | BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge), a, b) => {
+            ExprKind::Binary(
+                op @ (BinOp::Eq | BinOp::Ne | BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge),
+                a,
+                b,
+            ) => {
                 // The thing narrowed on the left, the number on the right.
                 let (thing, n, op) = match (const_int(a), const_int(b)) {
                     (_, Some(n)) => (&**a, n, *op),
@@ -636,7 +654,10 @@ impl Pass<'_> {
                 Some(s)
             }
             Stmt::Emit { .. } | Stmt::MapSet { .. } => Some(s),
-            Stmt::Return { .. } | Stmt::Fail { .. } | Stmt::Break { .. } | Stmt::Continue { .. } => None,
+            Stmt::Return { .. }
+            | Stmt::Fail { .. }
+            | Stmt::Break { .. }
+            | Stmt::Continue { .. } => None,
             Stmt::While { body, step, .. } => {
                 // A loop is followed once, from no knowledge of what it writes.
                 self.reset(&mut s);

@@ -2188,9 +2188,11 @@ impl Cx<'_> {
                     ),
                 );
                 match close {
-                    Some(c) => d
-                        .help(format!("did you mean `{c}`?"))
-                        .fix(format!("change it to `{c}`"), n.range, c),
+                    Some(c) => d.help(format!("did you mean `{c}`?")).fix(
+                        format!("change it to `{c}`"),
+                        n.range,
+                        c,
+                    ),
                     None => d.help(format!("add `{}` to the properties in {file}", n.text)),
                 }
             }));
@@ -7051,7 +7053,9 @@ impl Cx<'_> {
     fn fixed_text(&self, v: ast::Expr<'_>) -> bool {
         match v.kind() {
             AK::Literal(t) => t.kind == SyntaxKind::Str && !t.text.contains('{'),
-            AK::Name(t) => self.lookup(&t.text).is_none() && self.component.setting(&t.text).is_some(),
+            AK::Name(t) => {
+                self.lookup(&t.text).is_none() && self.component.setting(&t.text).is_some()
+            }
             _ => false,
         }
     }
@@ -7183,20 +7187,18 @@ impl Cx<'_> {
         };
         let at = v.range();
         self.report(diag(|| {
-            Diagnostic::error("P0476", at, said)
-                .help("as in `block.near(@base:water, within: 4)`")
+            Diagnostic::error("P0476", at, said).help("as in `block.near(@base:water, within: 4)`")
         }));
     }
 
     /// What a block's timer is set from may use only the block's settings and
     /// numbers [B4]: the engine reads it once, when the mod loads.
     fn settings_only(&mut self, x: ast::Expr<'_>, what: &str) {
-        let bad = x
-            .0
-            .descendant_tokens()
-            .iter()
-            .find(|t| t.kind == SyntaxKind::Ident && self.component.setting(&t.text).is_none())
-            .map(|t| t.range);
+        let bad =
+            x.0.descendant_tokens()
+                .iter()
+                .find(|t| t.kind == SyntaxKind::Ident && self.component.setting(&t.text).is_none())
+                .map(|t| t.range);
         if let Some(at) = bad {
             let what = what.to_string();
             self.report(diag(|| {
@@ -7442,8 +7444,8 @@ impl Cx<'_> {
         let comparable = |t: Ty| {
             block.is_some_and(|b| t == b || matches!(t, Ty::Opt(inner) if *inner == b))
                 || matches!(
-                t,
-                Ty::Int
+                    t,
+                    Ty::Int
                     | Ty::Bool
                     | Ty::Str
                     | Ty::Float
@@ -7455,7 +7457,7 @@ impl Cx<'_> {
                     // Two players are the same player by their lasting ids.
                     | Ty::Player
                     | Ty::Error
-            )
+                )
         };
         if !ok {
             let (x, y) = (self.a(b.ty), self.a(a.ty));

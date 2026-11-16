@@ -349,7 +349,10 @@ pub fn resolve(bundle: &HostBundle, prelude: &HostPrelude) -> Result<Resolved, S
                 | "guest:motion"
                 | "guest:part",
             ) => Predicted::Read,
-            Some(t) if patina_ir::lower::Pure::of_target(t).is_some() && t != "guest:world.random_offset" => {
+            Some(t)
+                if patina_ir::lower::Pure::of_target(t).is_some()
+                    && t != "guest:world.random_offset" =>
+            {
                 Predicted::Read
             }
             // What the compiler makes itself is as safe as the host function it

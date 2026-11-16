@@ -52,7 +52,10 @@ fn the_examples_scripts_and_their_mistakes_parse() {
         assert_eq!(count(&p, K::BlockItem), 1, "{name}");
         assert_eq!(count(&p, K::Component), 0, "{name}");
         if let Err(e) = parse(&src, Mode::File) {
-            panic!("the recogniser, {name}: {}:{}: {}", e.line, e.col, e.message);
+            panic!(
+                "the recogniser, {name}: {}:{}: {}",
+                e.line, e.col, e.message
+            );
         }
     }
 }
@@ -138,7 +141,10 @@ fn a_tilde_with_nothing_after_says_what_is_missing() {
     let p = parse_file(src);
     assert_eq!(p.tree.text(), src, "every byte is kept");
     let e = p.errors.first().expect("an error");
-    assert_eq!(e.message, "expected how often after `every`, such as `0.5s`");
+    assert_eq!(
+        e.message,
+        "expected how often after `every`, such as `0.5s`"
+    );
     // The block and its handler are still there.
     assert_eq!(count(&p, K::BlockItem), 1);
     assert_eq!(handlers(&p).len(), 1);

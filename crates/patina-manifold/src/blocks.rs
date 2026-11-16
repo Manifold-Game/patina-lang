@@ -141,7 +141,10 @@ impl Glue<'_> {
             &[],
             &[
                 ("unknown-value", "the cell holds no block the game knows"),
-                ("unknown-type", "the block's type is not one the game declares any more"),
+                (
+                    "unknown-type",
+                    "the block's type is not one the game declares any more",
+                ),
                 ("unknown-prop", gone.as_str()),
                 ("wrong-type", "the cell holds a block of another type"),
                 ("out-of-range", past.as_str()),
@@ -173,8 +176,14 @@ impl Glue<'_> {
         let (slot_off, _) = self.types.field(&info, "slot")?;
         let (kind_off, kind) = self.types.field(&info, "kind")?;
         let kind_po = self.types.variant_payload(&kind)?;
-        let want = self.types.case(&kind, if boolean { "boolean" } else { "int" })?;
-        let what = if boolean { "true or false" } else { "a whole number" };
+        let want = self
+            .types
+            .case(&kind, if boolean { "boolean" } else { "int" })?;
+        let what = if boolean {
+            "true or false"
+        } else {
+            "a whole number"
+        };
         let (changed, changed_len) = Self::text(
             m,
             &format!("the game's block definitions no longer make `{name}` {what}"),
@@ -279,11 +288,18 @@ impl Glue<'_> {
             // Past what an index counts is past the last value too.
             let huge = b.bin64(BinOp::GtS, l(d), i64c(i64::from(u32::MAX)));
             let d = b.set(ValTy::I64, Expr::Op(l(d)));
-            b.if_(l(huge), |b| b.assign(d, Expr::Op(i64c(i64::from(u32::MAX)))));
+            b.if_(l(huge), |b| {
+                b.assign(d, Expr::Op(i64c(i64::from(u32::MAX))))
+            });
             b.un(UnOp::Wrap, ValTy::I64, l(d))
         };
-        let (rp, po) =
-            self.value_call(m, &mut b, "with-prop", vec![l(value), l(found[0]), l(index)], name)?;
+        let (rp, po) = self.value_call(
+            m,
+            &mut b,
+            "with-prop",
+            vec![l(value), l(found[0]), l(index)],
+            name,
+        )?;
         let new = b.load(MemTy::I32, l(rp), po);
         let same = b.bin32(BinOp::Eq, l(new), l(value));
         b.if_(l(same), |b| b.ret(vec![]));
@@ -332,9 +348,10 @@ impl Glue<'_> {
         let (count_near, sig) = self.import(m, &edit, "count-near")?;
         let ret = self.types.result_of(&edit, "count-near")?;
         let (po, ok, _) = self.types.result_payload(&ret)?;
-        let (found_off, _) = self
-            .types
-            .field(&ok.ok_or("`world-edit.count-near` gives no count")?, "found")?;
+        let (found_off, _) = self.types.field(
+            &ok.ok_or("`world-edit.count-near` gives no count")?,
+            "found",
+        )?;
         let of = self.types.param_of(&edit, "count-near", "of")?;
         let types_case = self.types.case(&of, "types")?;
         let (reg, reg_len) = Self::text(m, BLOCK_REGISTRY);
@@ -361,7 +378,13 @@ impl Glue<'_> {
             args,
             results: vec![],
         });
-        self.refuse_unless_ok(&mut b, m, &id_ret, ip, "the type `near` names was not looked up")?;
+        self.refuse_unless_ok(
+            &mut b,
+            m,
+            &id_ret,
+            ip,
+            "the type `near` names was not looked up",
+        )?;
         let some = b.load(MemTy::U8, l(ip), id_po);
         let none = b.un(UnOp::Eqz, ValTy::I32, l(some));
         b.if_(l(none), |b| {
@@ -487,7 +510,15 @@ impl Glue<'_> {
             args,
             results: vec![],
         });
-        self.refuse_saying(b, m, &ret, rp, "the block's cell was not read", &[], &EDIT_WORDS)?;
+        self.refuse_saying(
+            b,
+            m,
+            &ret,
+            rp,
+            "the block's cell was not read",
+            &[],
+            &EDIT_WORDS,
+        )?;
         let rec = Self::alloc(b, CELL_SIZE.next_multiple_of(8), 8);
         b.store(MemTy::I64, l(rec), CELL_SPACE_HIGH, l(hi));
         b.store(MemTy::I64, l(rec), CELL_SPACE_LOW, l(lo));
@@ -760,7 +791,15 @@ impl Glue<'_> {
             args,
             results: vec![],
         });
-        self.refuse_saying(&mut b, m, &ret, rp, "the call could not be started", &[], &[])?;
+        self.refuse_saying(
+            &mut b,
+            m,
+            &ret,
+            rp,
+            "the call could not be started",
+            &[],
+            &[],
+        )?;
         let id = b.load(MemTy::I64, l(rp), po);
         b.ret(vec![l(id)]);
         Ok(b.finish())
@@ -1010,16 +1049,11 @@ impl Glue<'_> {
         let actor_flat = self.types.flat(&actor)?;
         let cell = self.cell_global(m);
         let (reg, reg_len) = Self::text(m, BLOCK_REGISTRY);
-        let (lacks, lacks_len) = Self::text(m, "the game has no block of the type `set_block` names");
+        let (lacks, lacks_len) =
+            Self::text(m, "the game has no block of the type `set_block` names");
         let mut b = FnBuilder::new(
             SET_BLOCK,
-            vec![
-                ValTy::I64,
-                ValTy::I64,
-                ValTy::I64,
-                ValTy::I32,
-                ValTy::I32,
-            ],
+            vec![ValTy::I64, ValTy::I64, ValTy::I64, ValTy::I32, ValTy::I32],
             vec![ValTy::I32, ValTy::I32, ValTy::I32],
         );
         let place = [b.param(0), b.param(1), b.param(2)];
@@ -1032,7 +1066,13 @@ impl Glue<'_> {
             args,
             results: vec![],
         });
-        self.refuse_unless_ok(&mut b, m, &id_ret, ip, "the type `set_block` names was not looked up")?;
+        self.refuse_unless_ok(
+            &mut b,
+            m,
+            &id_ret,
+            ip,
+            "the type `set_block` names was not looked up",
+        )?;
         let some = b.load(MemTy::U8, l(ip), id_po);
         let none = b.un(UnOp::Eqz, ValTy::I32, l(some));
         b.if_(l(none), |b| {
@@ -1054,7 +1094,11 @@ impl Glue<'_> {
             let by = b.load(MemTy::I32, l(c), CELL_BY);
             b.if_(l(by), |b| {
                 b.assign(who, Expr::Op(i32c(player_case as i32)));
-                for (to, at) in [(peer, CELL_PEER), (ph, CELL_PLAYER_HIGH), (pl, CELL_PLAYER_LOW)] {
+                for (to, at) in [
+                    (peer, CELL_PEER),
+                    (ph, CELL_PLAYER_HIGH),
+                    (pl, CELL_PLAYER_LOW),
+                ] {
                     let v = b.load(MemTy::I64, l(c), at);
                     b.assign(to, Expr::Op(l(v)));
                 }
@@ -1093,7 +1137,15 @@ impl Glue<'_> {
                 });
             }
         });
-        self.refuse_saying(&mut b, m, &ret, rp, "the block was not set", &[], &EDIT_WORDS)?;
+        self.refuse_saying(
+            &mut b,
+            m,
+            &ret,
+            rp,
+            "the block was not set",
+            &[],
+            &EDIT_WORDS,
+        )?;
         b.ret(vec![i32c(-1), i32c(0), i32c(0)]);
         Ok(b.finish())
     }
@@ -1197,7 +1249,8 @@ impl Glue<'_> {
                 args,
                 results: vec![],
             });
-            if let Err(e) = self.refuse_unless_ok(b, m, &ret, rp, "a block type was not looked up") {
+            if let Err(e) = self.refuse_unless_ok(b, m, &ret, rp, "a block type was not looked up")
+            {
                 said = Err(e);
             }
             // A type the game lacks is no type the engine runs code for: -2.
@@ -1387,7 +1440,8 @@ impl Glue<'_> {
                             let lo = crate::requests::read_be64(b, p);
                             let body = read_varint(b, p);
                             let body_id = read_varint(b, p);
-                            let ty = match self.value_call(m, b, "type-of", vec![l(value)], "type") {
+                            let ty = match self.value_call(m, b, "type-of", vec![l(value)], "type")
+                            {
                                 Ok((tp, tpo)) => b.load(MemTy::I32, l(tp), tpo),
                                 Err(e) => {
                                     failure = Err(e);
@@ -1418,8 +1472,17 @@ impl Glue<'_> {
                                         vec![l(peer), l(hi), l(lo), l(body), l(body_id)]
                                     };
                                     if let Err(e) = self.run_block_handler(
-                                        m, b, &enter, &leave, &h.qualified, label, cell, ty,
-                                        player, Some([peer, hi, lo]), ctx,
+                                        m,
+                                        b,
+                                        &enter,
+                                        &leave,
+                                        &h.qualified,
+                                        label,
+                                        cell,
+                                        ty,
+                                        player,
+                                        Some([peer, hi, lo]),
+                                        ctx,
                                     ) {
                                         failure = Err(e);
                                     }
@@ -1471,8 +1534,17 @@ impl Glue<'_> {
                                             values.extend(outs.into_iter().map(l));
                                         }
                                         if let Err(e) = self.run_block_handler(
-                                            m, b, &enter, &leave, &h.qualified, *label, cell, ty,
-                                            values, None, ctx,
+                                            m,
+                                            b,
+                                            &enter,
+                                            &leave,
+                                            &h.qualified,
+                                            *label,
+                                            cell,
+                                            ty,
+                                            values,
+                                            None,
+                                            ctx,
                                         ) {
                                             failure = Err(e);
                                         }
@@ -1512,12 +1584,24 @@ impl Glue<'_> {
                                     b.loop_(|b| {
                                         let done = b.bin32(BinOp::GeS, l(j), l(cells));
                                         b.emit(Inst::BrIf(l(done), 1));
-                                        b.assign(j, Expr::Bin(BinOp::Add, ValTy::I32, l(j), i32c(1)));
+                                        b.assign(
+                                            j,
+                                            Expr::Bin(BinOp::Add, ValTy::I32, l(j), i32c(1)),
+                                        );
                                         let cell = read_owner_cell(b, p);
                                         read_varint(b, p);
                                         if let Err(e) = self.run_block_handler(
-                                            m, b, &enter, &leave, function, *label, cell, id,
-                                            vec![], None, l(ctx),
+                                            m,
+                                            b,
+                                            &enter,
+                                            &leave,
+                                            function,
+                                            *label,
+                                            cell,
+                                            id,
+                                            vec![],
+                                            None,
+                                            l(ctx),
                                         ) {
                                             failure = Err(e);
                                         }
@@ -1535,7 +1619,9 @@ impl Glue<'_> {
                     b.if_(l(caught), |b| {
                         let (name, n) = text_at(b, p);
                         for (k, r) in runs.iter().enumerate() {
-                            let Some((h, label)) = r.catch_up else { continue };
+                            let Some((h, label)) = r.catch_up else {
+                                continue;
+                            };
                             let this = same(b, name, n, &keys[k]);
                             b.if_(l(this), |b| {
                                 let id = match self.block_type_id(m, b, &runs[k].key) {
@@ -1572,7 +1658,10 @@ impl Glue<'_> {
                                     b.loop_(|b| {
                                         let done = b.bin32(BinOp::GeS, l(t), l(timers));
                                         b.emit(Inst::BrIf(l(done), 1));
-                                        b.assign(t, Expr::Bin(BinOp::Add, ValTy::I32, l(t), i32c(1)));
+                                        b.assign(
+                                            t,
+                                            Expr::Bin(BinOp::Add, ValTy::I32, l(t), i32c(1)),
+                                        );
                                         let (tn, tl) = text_at(b, p);
                                         let runs_missed = read_varint(b, p);
                                         if let Some(own) = timer_keys[k].first() {
@@ -1594,8 +1683,17 @@ impl Glue<'_> {
                                         .map(|p| if p.name == "away" { l(secs) } else { l(missed) })
                                         .collect();
                                     if let Err(e) = self.run_block_handler(
-                                        m, b, &enter, &leave, &h.qualified, label, cell, id,
-                                        values, None, l(ctx),
+                                        m,
+                                        b,
+                                        &enter,
+                                        &leave,
+                                        &h.qualified,
+                                        label,
+                                        cell,
+                                        id,
+                                        values,
+                                        None,
+                                        l(ctx),
                                     ) {
                                         failure = Err(e);
                                     }
@@ -1671,7 +1769,9 @@ fn text_int_fn() -> Function {
         b.assign(i, Expr::Bin(BinOp::Add, ValTy::I32, l(i), i32c(1)));
         b.emit(Inst::Br(0));
     });
-    b.if_(l(neg), |b| b.assign(v, Expr::Bin(BinOp::Sub, ValTy::I64, i64c(0), l(v))));
+    b.if_(l(neg), |b| {
+        b.assign(v, Expr::Bin(BinOp::Sub, ValTy::I64, i64c(0), l(v)))
+    });
     b.ret(vec![l(v)]);
     b.finish()
 }
@@ -1747,13 +1847,20 @@ fn text_float_fn() -> Function {
     let pow = b.set(ValTy::F64, Expr::Op(Operand::F64(1.0f64.to_bits())));
     let k = b.set(ValTy::I32, Expr::Op(l(scale)));
     let down = b.bin32(BinOp::LtS, l(k), i32c(0));
-    b.if_(l(down), |b| b.assign(k, Expr::Bin(BinOp::Sub, ValTy::I32, i32c(0), l(k))));
+    b.if_(l(down), |b| {
+        b.assign(k, Expr::Bin(BinOp::Sub, ValTy::I32, i32c(0), l(k)))
+    });
     b.loop_(|b| {
         let done = b.bin32(BinOp::LeS, l(k), i32c(0));
         b.emit(Inst::BrIf(l(done), 1));
         b.assign(
             pow,
-            Expr::Bin(BinOp::Mul, ValTy::F64, l(pow), Operand::F64(10.0f64.to_bits())),
+            Expr::Bin(
+                BinOp::Mul,
+                ValTy::F64,
+                l(pow),
+                Operand::F64(10.0f64.to_bits()),
+            ),
         );
         b.assign(k, Expr::Bin(BinOp::Sub, ValTy::I32, l(k), i32c(1)));
         b.emit(Inst::Br(0));
@@ -1764,7 +1871,9 @@ fn text_float_fn() -> Function {
         |b| b.assign(out, Expr::Bin(BinOp::DivS, ValTy::F64, l(v), l(pow))),
         |b| b.assign(out, Expr::Bin(BinOp::Mul, ValTy::F64, l(v), l(pow))),
     );
-    b.if_(l(neg), |b| b.assign(out, Expr::Un(UnOp::FNeg, ValTy::F64, l(out))));
+    b.if_(l(neg), |b| {
+        b.assign(out, Expr::Un(UnOp::FNeg, ValTy::F64, l(out)))
+    });
     b.ret(vec![l(out)]);
     b.finish()
 }
@@ -1818,11 +1927,17 @@ impl Glue<'_> {
         let (key_at, key_len) = Self::text(m, &key);
         let (none, none_len) = Self::text(
             m,
-            &format!("the game gives `{}` no settings: its mod declares none for its kind", c.name),
+            &format!(
+                "the game gives `{}` no settings: its mod declares none for its kind",
+                c.name
+            ),
         );
         let (odd, odd_len) = Self::text(
             m,
-            &format!("the game's settings for `{}` are not the ones its script declares", c.name),
+            &format!(
+                "the game's settings for `{}` are not the ones its script declares",
+                c.name
+            ),
         );
         if m.function(TEXT_INT).is_none() {
             m.functions.push(text_int_fn());

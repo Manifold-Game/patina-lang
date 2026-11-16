@@ -1035,11 +1035,17 @@ mod tests {
 ";
         let before = shape(&bloom(both, "8min"));
         assert_eq!(
-            before.block_timers.get("Bloom.every ~grow_time").map(String::as_str),
+            before
+                .block_timers
+                .get("Bloom.every ~grow_time")
+                .map(String::as_str),
             Some("memoryless:480")
         );
         // The forms go with the component and read back.
-        assert_eq!(ReloadShape::from_text(&before.to_text()), Some(before.clone()));
+        assert_eq!(
+            ReloadShape::from_text(&before.to_text()),
+            Some(before.clone())
+        );
         // The same code: nothing to say.
         let same = bloom(both, "8min");
         assert!(check(&before, &shape(&same), &same, &Plain, &[], &BTreeMap::new()).is_empty());
@@ -1050,7 +1056,14 @@ mod tests {
     }
 ";
         let after = bloom(one, "10min");
-        let said = check(&before, &shape(&after), &after, &Plain, &[], &BTreeMap::new());
+        let said = check(
+            &before,
+            &shape(&after),
+            &after,
+            &Plain,
+            &[],
+            &BTreeMap::new(),
+        );
         let messages: Vec<&str> = said.iter().map(|d| d.message.as_str()).collect();
         assert_eq!(
             messages,
@@ -1060,6 +1073,9 @@ mod tests {
             ],
             "{said:#?}"
         );
-        assert!(said.iter().all(|d| d.code == "P0970" && d.file == "scripts/t.pta"));
+        assert!(
+            said.iter()
+                .all(|d| d.code == "P0970" && d.file == "scripts/t.pta")
+        );
     }
 }

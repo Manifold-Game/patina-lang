@@ -148,7 +148,10 @@ fn rows() -> Vec<(&'static str, i64)> {
     let random = |n: usize| {
         let mut s = String::new();
         for k in 0..n {
-            s.push_str(&format!("        if random(in: 1..{}) == 2 {{ return }}\n", k + 3));
+            s.push_str(&format!(
+                "        if random(in: 1..{}) == 2 {{ return }}\n",
+                k + 3
+            ));
         }
         bloom(&s, "")
     };
@@ -167,14 +170,28 @@ fn rows() -> Vec<(&'static str, i64)> {
             "a block, a further type",
             size(vec![("b.pta", timer0.clone()), ("c.pta", bud.into())]) - size(one(&timer0)),
         ),
-        ("a property read, first", size(one(&read(1))) - size(one(&timer0))),
-        ("a property read, further", size(one(&read(2))) - size(one(&read(1)))),
-        ("a property write, first", size(one(&write(1))) - size(one(&timer0))),
-        ("a property write, further", size(one(&write(2))) - size(one(&write(1)))),
+        (
+            "a property read, first",
+            size(one(&read(1))) - size(one(&timer0)),
+        ),
+        (
+            "a property read, further",
+            size(one(&read(2))) - size(one(&read(1))),
+        ),
+        (
+            "a property write, first",
+            size(one(&write(1))) - size(one(&timer0)),
+        ),
+        (
+            "a property write, further",
+            size(one(&write(2))) - size(one(&write(1))),
+        ),
         (
             "a block timer, further",
-            size(one(&bloom("", "\n    on every 20min {\n        return\n    }\n")))
-                - size(one(&timer0)),
+            size(one(&bloom(
+                "",
+                "\n    on every 20min {\n        return\n    }\n",
+            ))) - size(one(&timer0)),
         ),
         (
             "on catch_up",
@@ -183,22 +200,58 @@ fn rows() -> Vec<(&'static str, i64)> {
                 "\n    on catch_up(missed: int, away: time) {\n        return\n    }\n",
             ))) - size(one(&timer0)),
         ),
-        ("a block's on use(player)", size(one(&bloom_use(""))) - size(one(&timer0))),
+        (
+            "a block's on use(player)",
+            size(one(&bloom_use(""))) - size(one(&timer0)),
+        ),
     ];
+    // The polish list's one helper per mod: a property of a second type, read or
+    // written beside the first type's (today each type and name has its own).
+    let bud_with = |body: &str| {
+        format!("block Bud {{\n    on every 10min {{\n{body}        return\n    }}\n}}\n")
+    };
+    out.push((
+        "a property read, a further type",
+        size(vec![
+            ("b.pta", read(1)),
+            ("c.pta", bud_with("        if block.open { return }\n")),
+        ]) - size(vec![("b.pta", read(1)), ("c.pta", bud_with(""))]),
+    ));
+    out.push((
+        "a property write, a further type",
+        size(vec![
+            ("b.pta", write(1)),
+            ("c.pta", bud_with("        block.open = true\n")),
+        ]) - size(vec![("b.pta", write(1)), ("c.pta", bud_with(""))]),
+    ));
     for (first, further, line) in [
         ("world.block_at, first", "world.block_at, further", block_at),
         ("world.is_empty, first", "world.is_empty, further", is_empty),
-        ("world.set_block, first", "world.set_block, further", set_block),
+        (
+            "world.set_block, first",
+            "world.set_block, further",
+            set_block,
+        ),
         ("block.near, first", "block.near, further", near),
-        ("world.clock.is_night, first", "world.clock.is_night, further", night),
+        (
+            "world.clock.is_night, first",
+            "world.clock.is_night, further",
+            night,
+        ),
     ] {
         let a = size(one(&lines(line, 1))) - size(one(&timer0));
         let b = size(one(&lines(line, 2))) - size(one(&lines(line, 1)));
         out.push((first, a));
         out.push((further, b));
     }
-    out.push(("random(in:), first", size(one(&random(1))) - size(one(&timer0))));
-    out.push(("random(in:), further", size(one(&random(2))) - size(one(&random(1)))));
+    out.push((
+        "random(in:), first",
+        size(one(&random(1))) - size(one(&timer0)),
+    ));
+    out.push((
+        "random(in:), further",
+        size(one(&random(2))) - size(one(&random(1))),
+    ));
     out.push((
         "random_offset",
         size(one(&lines(offset, 1))) - size(one(&lines(plain_offset, 1))),
@@ -212,18 +265,62 @@ fn rows() -> Vec<(&'static str, i64)> {
     let trait_file = ("t.pta", TRAIT.to_string());
     out.push((
         "a block offering a trait",
-        size(vec![trait_file.clone(), ("b.pta", belt(": Freezable", "", ""))])
-            - size(vec![trait_file.clone(), ("b.pta", belt("", "", ""))]),
+        size(vec![
+            trait_file.clone(),
+            ("b.pta", belt(": Freezable", "", "")),
+        ]) - size(vec![trait_file.clone(), ("b.pta", belt("", "", ""))]),
     ));
     out.push((
         "a task on a block",
-        size(vec![trait_file.clone(), ("b.pta", belt(": Freezable", task, thaw))])
-            - size(vec![trait_file.clone(), ("b.pta", belt(": Freezable", "", ""))]),
+        size(vec![
+            trait_file.clone(),
+            ("b.pta", belt(": Freezable", task, thaw)),
+        ]) - size(vec![
+            trait_file.clone(),
+            ("b.pta", belt(": Freezable", "", "")),
+        ]),
+    ));
+    // The polish list's settle routine: a mod's entity tasks and its block tasks
+    // each settle in a loop of their own. What a task on a block costs a mod that
+    // has entity tasks already, beside an entity task's own first cost.
+    let ticker = |task: bool| {
+        let (fns, start) = if task {
+            (
+                "    fn later() {\n        wait 1s\n    }\n\n",
+                "        start later()\n",
+            )
+        } else {
+            ("", "")
+        };
+        format!(
+            "component Ticker {{\n    var ticks = 0\n\n{fns}    on use(player: Player) {{\n        ticks += 1\n{start}    }}\n}}\n"
+        )
+    };
+    out.push((
+        "an entity task, first",
+        size(vec![("e.pta", ticker(true))]) - size(vec![("e.pta", ticker(false))]),
+    ));
+    out.push((
+        "a task on a block, beside entity tasks",
+        size(vec![
+            trait_file.clone(),
+            ("e.pta", ticker(true)),
+            ("b.pta", belt(": Freezable", task, thaw)),
+        ]) - size(vec![
+            trait_file.clone(),
+            ("e.pta", ticker(true)),
+            ("b.pta", belt(": Freezable", "", "")),
+        ]),
     ));
     out.push((
         "emit from a block",
-        size(vec![trait_file.clone(), ("b.pta", belt(": Freezable", "        emit thawed()\n", ""))])
-            - size(vec![trait_file.clone(), ("b.pta", belt(": Freezable", "", ""))]),
+        size(vec![
+            trait_file.clone(),
+            ("b.pta", belt(": Freezable", "        emit thawed()\n", "")),
+        ]) - size(vec![
+            trait_file.clone(),
+            ("b.pta", belt(": Freezable", "", "")),
+        ]),
     ));
     out
 }
@@ -234,8 +331,9 @@ fn examples() -> Vec<(&'static str, i64)> {
     let nightbloom = include_str!("../../../examples/scripts/06-crops/nightbloom.pta")
         .replace("@game:", "@m:")
         .replace("@base:", "@m:");
-    let conveyor = include_str!("../../../examples/scripts/09-freeze-spell/beltworks__conveyor.pta")
-        .replace("block Conveyor", "block Belt");
+    let conveyor =
+        include_str!("../../../examples/scripts/09-freeze-spell/beltworks__conveyor.pta")
+            .replace("block Conveyor", "block Belt");
     vec![
         ("the nightbloom's mod", shipped(&[("b.pta", &nightbloom)])),
         (
@@ -249,33 +347,37 @@ fn examples() -> Vec<(&'static str, i64)> {
 /// commit that measured them (against engine `bc0cc1761`).
 const GATES: &[(&str, i64)] = &[
     ("a block (the handler system), first", 3774), // measured 3431
-    ("a block, a further type", 1467), // measured 1334
-    ("a property read, first", 1948), // measured 1771
-    ("a property read, further", 27), // measured 25
-    ("a property write, first", 2921), // measured 2656
-    ("a property write, further", 8), // measured 8
-    ("a block timer, further", 1084), // measured 986
-    ("on catch_up", 1477), // measured 1343
-    ("a block's on use(player)", 2742), // measured 2493
-    ("world.block_at, first", 2354), // measured 2140
-    ("world.block_at, further", 79), // measured 72
-    ("world.is_empty, first", 613), // measured 558
-    ("world.is_empty, further", 39), // measured 36
-    ("world.set_block, first", 2638), // measured 2399
-    ("world.set_block, further", 71), // measured 65
-    ("block.near, first", 1272), // measured 1157
-    ("block.near, further", 27), // measured 25
-    ("world.clock.is_night, first", 478), // measured 435
-    ("world.clock.is_night, further", 19), // measured 18
-    ("random(in:), first", 572), // measured 520
-    ("random(in:), further", 75), // measured 69
-    ("random_offset", 602), // measured 548
-    ("ItemStack.mint and player.receive", 1837), // measured 1670
-    ("a block offering a trait", 4082), // measured 3711
-    ("a task on a block", 8906), // measured 8097
-    ("emit from a block", 992), // measured 902
-    ("the nightbloom's mod", 29656), // measured 26960
-    ("the conveyor's mod", 23810), // measured 21646
+    ("a block, a further type", 1467),             // measured 1334
+    ("a property read, first", 1948),              // measured 1771
+    ("a property read, further", 27),              // measured 25
+    ("a property write, first", 2921),             // measured 2656
+    ("a property write, further", 8),              // measured 8
+    ("a property read, a further type", 887),      // measured 807 (stage 10)
+    ("a property write, a further type", 1403),    // measured 1276 (stage 10)
+    ("a block timer, further", 1084),              // measured 986
+    ("on catch_up", 1477),                         // measured 1343
+    ("a block's on use(player)", 2742),            // measured 2493
+    ("world.block_at, first", 2354),               // measured 2140
+    ("world.block_at, further", 79),               // measured 72
+    ("world.is_empty, first", 613),                // measured 558
+    ("world.is_empty, further", 39),               // measured 36
+    ("world.set_block, first", 2638),              // measured 2399
+    ("world.set_block, further", 71),              // measured 65
+    ("block.near, first", 1272),                   // measured 1157
+    ("block.near, further", 27),                   // measured 25
+    ("world.clock.is_night, first", 478),          // measured 435
+    ("world.clock.is_night, further", 19),         // measured 18
+    ("random(in:), first", 572),                   // measured 520
+    ("random(in:), further", 75),                  // measured 69
+    ("random_offset", 602),                        // measured 548
+    ("ItemStack.mint and player.receive", 1837),   // measured 1670
+    ("a block offering a trait", 4082),            // measured 3711
+    ("a task on a block", 8906),                   // measured 8097
+    ("an entity task, first", 4712),               // measured 4284 (stage 10)
+    ("a task on a block, beside entity tasks", 4313), // measured 3921 (stage 10)
+    ("emit from a block", 992),                    // measured 902
+    ("the nightbloom's mod", 29656),               // measured 26960
+    ("the conveyor's mod", 23810),                 // measured 21646
 ];
 
 #[test]
@@ -290,6 +392,9 @@ fn what_blocks_cost_in_bytes() {
         let Some(gate) = GATES.iter().find(|(w, _)| w == what).map(|(_, g)| *g) else {
             panic!("`{what}` has no gate");
         };
-        assert!(*bytes <= gate, "{what}: {bytes} bytes, over its gate of {gate}");
+        assert!(
+            *bytes <= gate,
+            "{what}: {bytes} bytes, over its gate of {gate}"
+        );
     }
 }

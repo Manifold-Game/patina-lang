@@ -127,8 +127,18 @@ fn a_bloom_grows_at_night() {
     assert_eq!(stage(&w), 3);
     // The property is read and set by its name, through the host.
     let world_ops = w.logged("world:");
-    assert!(world_ops.iter().any(|e| e.contains("GetProp { name: \"stage\" }")), "{world_ops:?}");
-    assert!(world_ops.iter().any(|e| e.contains("SetProp { name: \"stage\" }")), "{world_ops:?}");
+    assert!(
+        world_ops
+            .iter()
+            .any(|e| e.contains("GetProp { name: \"stage\" }")),
+        "{world_ops:?}"
+    );
+    assert!(
+        world_ops
+            .iter()
+            .any(|e| e.contains("SetProp { name: \"stage\" }")),
+        "{world_ops:?}"
+    );
     // By day it stands still.
     let mut w = World::new(&c);
     host(&mut w, false);
@@ -217,7 +227,9 @@ fn a_bool_property_and_an_empty_range() {
     let mut w = World::new(&c);
     host(&mut w, true);
     match w.call("Bloom.empty_range", &[]) {
-        Err(Trap::Fault { reason, .. }) => assert!(reason.contains("whose end is below its start"), "{reason}"),
+        Err(Trap::Fault { reason, .. }) => {
+            assert!(reason.contains("whose end is below its start"), "{reason}")
+        }
         other => panic!("{other:?}"),
     }
 }
@@ -297,7 +309,11 @@ fn a_belt_freezes_and_thaws_by_itself() {
         traits: Vec::new(),
     });
     let checked = check_with(BELT, &a);
-    let errors: Vec<_> = checked.diagnostics.iter().filter(|d| d.is_error()).collect();
+    let errors: Vec<_> = checked
+        .diagnostics
+        .iter()
+        .filter(|d| d.is_error())
+        .collect();
     assert!(errors.is_empty(), "{errors:#?}");
     let c = checked.compiled.unwrap();
     let mut w = World::new(&c);
@@ -329,7 +345,11 @@ fn a_block_timer_is_worked_out_from_its_numbers_and_settings() {
         let errors: Vec<_> = t.diagnostics.iter().filter(|d| d.is_error()).collect();
         assert!(errors.is_empty(), "{errors:#?}");
         let bloom = t.components.iter().find(|c| c.name == "Bloom").unwrap();
-        bloom.handlers.iter().filter_map(|h| h.block_timer).collect()
+        bloom
+            .handlers
+            .iter()
+            .filter_map(|h| h.block_timer)
+            .collect()
     };
     let s = |x: f64| x.to_bits();
     assert_eq!(

@@ -521,7 +521,11 @@ impl Glue<'_> {
                         let z = b.un(UnOp::ExtendU, ValTy::I32, l(z));
                         b.assign(zc, Expr::Bin(BinOp::Or, ValTy::I64, l(z), i64c(1 << 32)));
                     });
-                    store_wide(b, to, [l(handle), l(offer), l(first), l(second), l(xy), l(zc)]);
+                    store_wide(
+                        b,
+                        to,
+                        [l(handle), l(offer), l(first), l(second), l(xy), l(zc)],
+                    );
                 }
             }
             b.assign(i, Expr::Bin(BinOp::Add, ValTy::I32, l(i), i32c(1)));
@@ -535,11 +539,7 @@ impl Glue<'_> {
     /// y, z) -> (list, n)`, by a trait and its shape or by component types. With
     /// `near`, a search in a region finds blocks too ([`NEAR`]); and when the
     /// mod's code never searches for it everywhere, that is all the entry does.
-    fn query_entry(
-        name: String,
-        by: Result<(u64, u64), (Operand, usize)>,
-        near: Near,
-    ) -> Function {
+    fn query_entry(name: String, by: Result<(u64, u64), (Operand, usize)>, near: Near) -> Function {
         let mut b = FnBuilder::new(
             name,
             vec![ValTy::I32, ValTy::F64, ValTy::F64, ValTy::F64, ValTy::F64],
@@ -618,7 +618,11 @@ impl Glue<'_> {
             let handle = b.load(MemTy::I64, l(from), 0);
             let id = b.load(MemTy::I64, l(from), 8);
             let component = b.load(MemTy::I64, l(from), 16);
-            store_wide(b, to, [l(handle), l(component), l(id), i64c(0), i64c(0), i64c(0)]);
+            store_wide(
+                b,
+                to,
+                [l(handle), l(component), l(id), i64c(0), i64c(0), i64c(0)],
+            );
             b.assign(i, Expr::Bin(BinOp::Add, ValTy::I32, l(i), i32c(1)));
             b.emit(Inst::Br(0));
         });
@@ -978,7 +982,11 @@ impl Glue<'_> {
         let some = b.load(MemTy::U8, l(rp), po);
         let none = b.un(UnOp::Eqz, ValTy::I32, l(some));
         b.if_(l(none), |b| {
-            b.call_fn(crate::glue_ext::FAIL_HERE, vec![gone.clone(), gone_len.clone()], &[]);
+            b.call_fn(
+                crate::glue_ext::FAIL_HERE,
+                vec![gone.clone(), gone_len.clone()],
+                &[],
+            );
         });
         let h = b.load(MemTy::I64, l(rp), po + opt_po);
         b.ret(vec![l(h)]);
@@ -1185,13 +1193,7 @@ impl Glue<'_> {
                             let handle = b.call_fn(RESOLVE, vec![l(v2)], &[ValTy::I64])[0];
                             let r = b.call_fn(
                                 HOST_CALL,
-                                vec![
-                                    l(handle),
-                                    l(offer),
-                                    i64c(method_id as i64),
-                                    l(buf),
-                                    l(len),
-                                ],
+                                vec![l(handle), l(offer), i64c(method_id as i64), l(buf), l(len)],
                                 &[ValTy::I32, ValTy::I32],
                             );
                             b.assign(reply_ptr, Expr::Op(l(r[0])));

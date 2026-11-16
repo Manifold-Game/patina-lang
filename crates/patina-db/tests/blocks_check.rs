@@ -45,7 +45,8 @@ fn db(backend: &Arc<Backend>, scripts: &[(&str, &str)], defs: &[(&str, &str)]) -
 }
 
 fn diagnostics(scripts: &[(&str, &str)], defs: &[(&str, &str)]) -> Vec<Diagnostic> {
-    let backend = backend().expect("an engine checkout: PATINA_MANIFOLD_ENGINE, or one linked at engine/");
+    let backend =
+        backend().expect("an engine checkout: PATINA_MANIFOLD_ENGINE, or one linked at engine/");
     let mut db = db(&backend, scripts, defs);
     db.build("m", &Default::default()).diagnostics
 }
@@ -160,7 +161,10 @@ fn a_var_in_a_block_belongs_in_its_definition() {
     let take = &fix.edits[1];
     assert_eq!(take.file, None);
     let mut script = src.to_string();
-    script.replace_range(take.range.start as usize..take.range.end as usize, &take.insert);
+    script.replace_range(
+        take.range.start as usize..take.range.end as usize,
+        &take.insert,
+    );
     assert!(!script.contains("var watered"), "{script}");
     // A whole number becomes a range from 0.
     let d = bloom("    var visits = 3");
@@ -172,28 +176,93 @@ fn a_var_in_a_block_belongs_in_its_definition() {
     // Text isn't a property.
     let d = bloom("    var said = \"hi\"");
     let b2 = d.iter().find(|d| d.code == "P0455").unwrap();
-    assert!(b2.help.as_deref().unwrap().starts_with("a block's properties are whole numbers"));
+    assert!(
+        b2.help
+            .as_deref()
+            .unwrap()
+            .starts_with("a block's properties are whole numbers")
+    );
     assert!(b2.fixes.is_empty());
 }
 
 #[test]
 fn what_a_block_cant_have() {
     for (body, code, words) in [
-        ("    needs mover: PathFollower", "P0456", "a block's `needs` (a component kept on the block's cell) isn't built in this compiler yet"),
-        ("    upgrade(old) {\n        return\n    }", "P0457", "a block keeps nothing of its own to upgrade: its state is its definition's properties"),
-        ("    on request pick(player: Player) {\n        return\n    }", "P0458", "a request to a block isn't built in this compiler yet"),
-        ("    on use(player: Player) {\n        entity.despawn()\n    }", "P0465", "a block is not an entity: `block` is the Bloom this code runs for"),
-        ("    on use(player: Player) {\n        block.stag = 1\n    }", "P0464", "`block` has no `stag`: its properties are those of bloom.ron (stage, lit, colour)"),
-        ("    on use(player: Player) {\n        if block.colour == 1 { return }\n    }", "P0463", "a property that names its values (`colour`: red, blue) isn't built in this compiler yet"),
-        ("    on use(player: Player) {\n        block.position = block.position\n    }", "P0466", "`block.position` can't change: it is where the block is, not its state"),
-        ("    on catch_up(missed: int) {\n        return\n    }", "P0459", "`Bloom` has no `on every`, so `missed` would always be 0"),
-        ("    on every ~1s {\n        return\n    }\n    on every 2s {\n        return\n    }\n    on catch_up(missed: int) {\n        return\n    }", "P0459", "`Bloom` has 2 timers, and `missed` counts one: which one isn't built in this compiler yet"),
-        ("    on use(player: Player) {\n        let n = random(2)\n    }", "P0468", "`random` takes a range written in the call: `random(in: 2..4)`"),
-        ("    on use(player: Player) {\n        let n = random(in: 1s..2s)\n    }", "P0469", "`random(in:)` counts whole numbers in this compiler"),
-        ("    on every 20t, chance: 2.0 {\n        return\n    }", "P0470", "a chance is a number from 0 to 1: `chance: 0.05` is one roll in twenty"),
-        ("    fn f() -> time => 1s\n    on every ~f() {\n        return\n    }", "P0471", "a block's timer is set when the mod loads: how often it runs may use only the block's settings and numbers"),
-        ("    on use(player: Player) {\n        let p = block.position + block.position\n    }", "P0311", "`+` doesn't work on"),
-        ("    on use(player: Player) {\n        let s = ItemStack.mint(@m:petal, count: 1, reason: player.name)\n        player.receive(s)\n    }", "P0467", "a mint's reason is fixed text: a literal or a setting"),
+        (
+            "    needs mover: PathFollower",
+            "P0456",
+            "a block's `needs` (a component kept on the block's cell) isn't built in this compiler yet",
+        ),
+        (
+            "    upgrade(old) {\n        return\n    }",
+            "P0457",
+            "a block keeps nothing of its own to upgrade: its state is its definition's properties",
+        ),
+        (
+            "    on request pick(player: Player) {\n        return\n    }",
+            "P0458",
+            "a request to a block isn't built in this compiler yet",
+        ),
+        (
+            "    on use(player: Player) {\n        entity.despawn()\n    }",
+            "P0465",
+            "a block is not an entity: `block` is the Bloom this code runs for",
+        ),
+        (
+            "    on use(player: Player) {\n        block.stag = 1\n    }",
+            "P0464",
+            "`block` has no `stag`: its properties are those of bloom.ron (stage, lit, colour)",
+        ),
+        (
+            "    on use(player: Player) {\n        if block.colour == 1 { return }\n    }",
+            "P0463",
+            "a property that names its values (`colour`: red, blue) isn't built in this compiler yet",
+        ),
+        (
+            "    on use(player: Player) {\n        block.position = block.position\n    }",
+            "P0466",
+            "`block.position` can't change: it is where the block is, not its state",
+        ),
+        (
+            "    on catch_up(missed: int) {\n        return\n    }",
+            "P0459",
+            "`Bloom` has no `on every`, so `missed` would always be 0",
+        ),
+        (
+            "    on every ~1s {\n        return\n    }\n    on every 2s {\n        return\n    }\n    on catch_up(missed: int) {\n        return\n    }",
+            "P0459",
+            "`Bloom` has 2 timers, and `missed` counts one: which one isn't built in this compiler yet",
+        ),
+        (
+            "    on use(player: Player) {\n        let n = random(2)\n    }",
+            "P0468",
+            "`random` takes a range written in the call: `random(in: 2..4)`",
+        ),
+        (
+            "    on use(player: Player) {\n        let n = random(in: 1s..2s)\n    }",
+            "P0469",
+            "`random(in:)` counts whole numbers in this compiler",
+        ),
+        (
+            "    on every 20t, chance: 2.0 {\n        return\n    }",
+            "P0470",
+            "a chance is a number from 0 to 1: `chance: 0.05` is one roll in twenty",
+        ),
+        (
+            "    fn f() -> time => 1s\n    on every ~f() {\n        return\n    }",
+            "P0471",
+            "a block's timer is set when the mod loads: how often it runs may use only the block's settings and numbers",
+        ),
+        (
+            "    on use(player: Player) {\n        let p = block.position + block.position\n    }",
+            "P0311",
+            "`+` doesn't work on",
+        ),
+        (
+            "    on use(player: Player) {\n        let s = ItemStack.mint(@m:petal, count: 1, reason: player.name)\n        player.receive(s)\n    }",
+            "P0467",
+            "a mint's reason is fixed text: a literal or a setting",
+        ),
     ] {
         let d = bloom(body);
         let e = errors(&d);
@@ -212,7 +281,10 @@ fn modifiers_and_definitions() {
     assert_eq!(at(src, p), "pub");
     assert_eq!(p.fixes[0].title, "Remove `pub`");
     // No definition, and two.
-    let d = diagnostics(&[("x.pta", "block Rock {\n}\n")], &[("bloom.ron", BLOOM_DEF)]);
+    let d = diagnostics(
+        &[("x.pta", "block Rock {\n}\n")],
+        &[("bloom.ron", BLOOM_DEF)],
+    );
     assert!(errors(&d).contains(&(
         "P0453",
         "there is no block `rock` in this mod's definitions (data/declarations/blocks.ron)".into()
@@ -251,7 +323,10 @@ fn a_definitions_settings_are_the_scripts() {
 fn use_needs_the_usable_trait() {
     let def = BLOOM_DEF.replace("traits: { \"manifold:usable\": true },", "");
     let d = diagnostics(
-        &[("bloom.pta", "block Bloom {\n    on use(player: Player) {\n        return\n    }\n}\n")],
+        &[(
+            "bloom.pta",
+            "block Bloom {\n    on use(player: Player) {\n        return\n    }\n}\n",
+        )],
         &[("bloom.ron", &def)],
     );
     let w = d.iter().find(|d| d.code == "P0460").unwrap();
@@ -265,7 +340,10 @@ fn use_needs_the_usable_trait() {
 #[test]
 fn block_is_only_a_blocks() {
     let d = diagnostics(
-        &[("c.pta", "component C {\n    on use(player: Player) {\n        if block.stage == 1 { return }\n    }\n}\n")],
+        &[(
+            "c.pta",
+            "component C {\n    on use(player: Player) {\n        if block.stage == 1 { return }\n    }\n}\n",
+        )],
         &[],
     );
     assert!(errors(&d).iter().any(|(c, _)| *c == "P0203"), "{d:#?}");
@@ -290,10 +368,15 @@ fn a_block_offers_a_trait_with_exactly_its_types() {
     // r2's words, help and fix, for a block as for a component.
     let r2 = d.iter().find(|d| d.code == "P0428").expect("P0428");
     assert_eq!(at(belt, r2), "int");
-    assert_eq!(r2.message, "`is_frozen` must return `bool`, as `Freezable` says.");
+    assert_eq!(
+        r2.message,
+        "`is_frozen` must return `bool`, as `Freezable` says."
+    );
     assert_eq!(
         r2.help.as_deref(),
-        Some("A trait's functions are a promise: every type that says it is Freezable has them, with exactly these types.")
+        Some(
+            "A trait's functions are a promise: every type that says it is Freezable has them, with exactly these types."
+        )
     );
     assert_eq!(r2.fixes[0].title, "Return bool");
     // Written right, and leaving `is_frozen` to the default, it checks.
@@ -346,7 +429,9 @@ fn a_write_that_could_leave_the_range_is_said_there() {
     );
     assert_eq!(
         e.help.as_deref(),
-        Some("Check it first (`if block.stage == 4 { return }`), or keep it in range with `min(…, 4)`.")
+        Some(
+            "Check it first (`if block.stage == 4 { return }`), or keep it in range with `min(…, 4)`."
+        )
     );
     let d = timer("        block.stage -= 1");
     let e = d.iter().find(|d| d.code == "P0474").unwrap();
@@ -356,12 +441,17 @@ fn a_write_that_could_leave_the_range_is_said_there() {
     );
     // A call of the block's own functions may change its block: what was known
     // before it is not after.
-    let d = timer("        if block.stage == 4 { return }\n        step()\n        block.stage += 1");
+    let d =
+        timer("        if block.stage == 4 { return }\n        step()\n        block.stage += 1");
     assert!(d.iter().any(|d| d.code == "P0474"), "{d:#?}");
     // A number from nowhere it knows is unbounded.
     let d = bloom("    fn set(n: int) {\n        block.stage = n\n    }");
     let e = d.iter().find(|d| d.code == "P0474").unwrap();
-    assert!(e.message.starts_with("`block.stage = n` could go"), "{}", e.message);
+    assert!(
+        e.message.starts_with("`block.stage = n` could go"),
+        "{}",
+        e.message
+    );
 }
 
 #[test]
@@ -397,7 +487,10 @@ fn an_item_never_given_vanishes_where_nothing_can_give_it() {
     let d = diagnostics(&[("bloom.pta", src)], &[("bloom.ron", BLOOM_DEF)]);
     let b3 = d.iter().find(|d| d.code == "P0706").expect("P0706");
     assert_eq!(at(src, b3), "tell");
-    assert_eq!(b3.message, "`petals` would vanish here: it's never given to anyone.");
+    assert_eq!(
+        b3.message,
+        "`petals` would vanish here: it's never given to anyone."
+    );
     assert_eq!(
         b3.help.as_deref(),
         Some("Give it with `player.receive(petals)`, or `burn(\"…\")` it on purpose.")
@@ -433,7 +526,10 @@ fn near_looks_a_fixed_distance_from_1_to_16() {
     only_not_built(&near("4"));
     only_not_built(&near("reach"));
     for (within, said) in [
-        ("20", "`near` looks from 1 to 16 blocks away, and this is 20"),
+        (
+            "20",
+            "`near` looks from 1 to 16 blocks away, and this is 20",
+        ),
         ("0", "`near` looks from 1 to 16 blocks away, and this is 0"),
         (
             "n",

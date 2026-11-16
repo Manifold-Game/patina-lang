@@ -51,7 +51,8 @@ fn a_draw_a_mint_and_a_burn_link_onto_the_engine() {
         assert!(got.iter().any(|i| i.ends_with(want)), "{want} in {got:#?}");
     }
     assert!(
-        got.iter().any(|i| i.contains("world-time") && i.ends_with("#random")),
+        got.iter()
+            .any(|i| i.contains("world-time") && i.ends_with("#random")),
         "{got:#?}"
     );
 }
@@ -93,7 +94,8 @@ fn a_gift_goes_by_the_delivery_rule() {
 ",
     );
     assert!(
-        got.iter().any(|i| i.contains("item/amounts") && i.ends_with("#receive")),
+        got.iter()
+            .any(|i| i.contains("item/amounts") && i.ends_with("#receive")),
         "{got:#?}"
     );
     // Not placed by hand: the engine's rule decides where the items go.
@@ -113,10 +115,10 @@ use patina_interp::scripted::{Cx, Scripted};
 use patina_interp::{Machine, Trap, Val};
 use patina_ir::build::{FnBuilder, i32c, i64c, l};
 use patina_ir::{BinOp, Inst, Module, Operand, ValTy, WorldInst};
+use patina_manifold::bindings::Lowering;
 use patina_manifold::blocks::{
     CELL_SIZE, CELL_SPACE_HIGH, CELL_SPACE_LOW, CELL_TYPE, CELL_VALUE, CELL_X, CELL_Y, CELL_Z,
 };
-use patina_manifold::bindings::Lowering;
 
 /// Where the test lays the run's cell record: above the guest's heap, below the
 /// scripted host's own memory.
@@ -172,7 +174,11 @@ fn block_module() -> (Module, patina_ir::GlobalId) {
 
     let mut b = FnBuilder::new("t.lit", vec![], vec![ValTy::I32]);
     let x = b.local(ValTy::I32);
-    b.emit(world(WorldInst::GetProp { name: "lit".into() }, vec![], vec![x]));
+    b.emit(world(
+        WorldInst::GetProp { name: "lit".into() },
+        vec![],
+        vec![x],
+    ));
     b.ret(vec![l(x)]);
     m.functions.push(b.finish());
 
@@ -222,7 +228,8 @@ fn block_module() -> (Module, patina_ir::GlobalId) {
     let cell = (*glue.cell.borrow()).expect("a block's code has a cell");
     let refused = patina_manifold::glue_ext::fail_refused_fn(&mut m);
     m.functions.push(refused);
-    m.functions.push(patina_manifold::glue_ext::fail_joined_fn());
+    m.functions
+        .push(patina_manifold::glue_ext::fail_joined_fn());
     patina_wasm::assemble(&m, "test").expect("it assembles into a valid module");
     (m, cell)
 }
@@ -400,11 +407,14 @@ fn a_property_is_read_and_set_through_its_slot() {
     let slots = asked(&run, "prop-slot");
     assert_eq!(slots.len(), 2, "{slots:?}");
     // A cell of another type asks again.
-    run.mem.write(CELL + CELL_TYPE, &8u32.to_le_bytes()).unwrap();
+    run.mem
+        .write(CELL + CELL_TYPE, &8u32.to_le_bytes())
+        .unwrap();
     let out = run.call("t.stage", &[]);
     assert_eq!(asked(&run, "prop-slot").len(), 3);
     assert!(
-        failed(&run, out).contains("the game's block definitions no longer give this block `stage`"),
+        failed(&run, out)
+            .contains("the game's block definitions no longer give this block `stage`"),
         "{:?}",
         run.host.failing
     );
@@ -433,10 +443,19 @@ fn a_property_set_outside_its_range_fails_in_words() {
 fn near_asks_the_engine_once_and_stops_at_the_first() {
     let (m, cell) = block_module();
     let mut run = bloom_run(&m, cell);
-    assert_eq!(run.call("t.near_water", &[Val::I64(4)]).unwrap(), [Val::I32(1)]);
+    assert_eq!(
+        run.call("t.near_water", &[Val::I64(4)]).unwrap(),
+        [Val::I32(1)]
+    );
     let ids = asked(&run, "asset-id");
     let key = |run: &Machine<'_, Scripted>, p: Val, n: Val| {
-        String::from_utf8(run.mem.read(p.i32() as u32, n.i32() as u32).unwrap().to_vec()).unwrap()
+        String::from_utf8(
+            run.mem
+                .read(p.i32() as u32, n.i32() as u32)
+                .unwrap()
+                .to_vec(),
+        )
+        .unwrap()
     };
     assert_eq!(key(&run, ids[0][0], ids[0][1]), "manifold:block");
     assert_eq!(key(&run, ids[0][2], ids[0][3]), "m:water");
@@ -456,7 +475,10 @@ fn near_asks_the_engine_once_and_stops_at_the_first() {
     );
     assert_eq!(near[0][6], Val::I32(0));
     assert_eq!(near[0][8..10], [Val::I32(1), Val::I32(1)]);
-    assert_eq!(run.call("t.near_grass", &[Val::I64(16)]).unwrap(), [Val::I32(0)]);
+    assert_eq!(
+        run.call("t.near_grass", &[Val::I64(16)]).unwrap(),
+        [Val::I32(0)]
+    );
     // Past what the engine looks at, in words (a setting the game changed: the
     // checker holds a number in the code to 1 to 16).
     let out = run.call("t.near_water", &[Val::I64(17)]);
@@ -467,7 +489,13 @@ fn near_asks_the_engine_once_and_stops_at_the_first() {
 fn a_reward_is_received_and_nothing_is_no_call() {
     let (m, cell) = block_module();
     let mut run = bloom_run(&m, cell);
-    let player = [Val::I64(9), Val::I64(0xAB), Val::I64(0xCD), Val::I64(1), Val::I64(2)];
+    let player = [
+        Val::I64(9),
+        Val::I64(0xAB),
+        Val::I64(0xCD),
+        Val::I64(1),
+        Val::I64(2),
+    ];
     let stack = |held: i32| [Val::I32(held), Val::I32(0), Val::I32(0), Val::I64(2)];
     let mut args = player.to_vec();
     args.extend(stack(0));
@@ -578,7 +606,10 @@ fn a_conveyor_offers_freezable_on_its_cells() {
         "#with-prop",
         "#set-block",
     ] {
-        assert!(imports.iter().any(|i| i.ends_with(want)), "{want} in {imports:#?}");
+        assert!(
+            imports.iter().any(|i| i.ends_with(want)),
+            "{want} in {imports:#?}"
+        );
     }
     assert!(
         linked
@@ -589,9 +620,14 @@ fn a_conveyor_offers_freezable_on_its_cells() {
         "the block calls' export"
     );
     // Its offers are declared under the block type's offer id, not a component's.
-    let id = varint(patina_manifold::blocks::block_offer_id("beltworks:conveyor"));
+    let id = varint(patina_manifold::blocks::block_offer_id(
+        "beltworks:conveyor",
+    ));
     assert!(
-        linked.declarations.windows(id.len()).any(|w| w == id.as_slice()),
+        linked
+            .declarations
+            .windows(id.len())
+            .any(|w| w == id.as_slice()),
         "the block's offer id in the declarations"
     );
 }
@@ -645,7 +681,9 @@ fn belt_host() -> Scripted {
         cx.u8(args[10].i32() as u32, 0);
         Ok(vec![])
     });
-    h.on("manifold:world/world-time#tick", |_, _| Ok(vec![Val::I64(100)]));
+    h.on("manifold:world/world-time#tick", |_, _| {
+        Ok(vec![Val::I64(100)])
+    });
     // No entity's tasks are due.
     h.on("manifold:core/tasks#take-due", |cx, args| {
         let rp = args[2].i32() as u32;
@@ -739,7 +777,11 @@ fn freezing_a_conveyor_sets_its_cell_and_its_thaw_waits_on_the_cell() {
     ]
     .concat();
     assert_eq!(spawn[..owner.len()], owner[..]);
-    assert_eq!(stack_end(&spawn, owner.len()), spawn.len(), "one stack after the owner");
+    assert_eq!(
+        stack_end(&spawn, owner.len()),
+        spawn.len(),
+        "one stack after the owner"
+    );
 
     // Its first turn (`woke-by: started`): it waits, and the task pauses.
     let due = |stack: &[u8], woke: &[u8]| -> Vec<u8> {
@@ -759,12 +801,13 @@ fn freezing_a_conveyor_sets_its_cell_and_its_thaw_waits_on_the_cell() {
     let woke: Vec<u8> = [&[1u8][..], &varint(200)].concat();
     due_on_blocks(&mut run.host, due(&stack, &woke));
     // The cell holds the frozen conveyor now.
-    run.host.on("manifold:world/world-edit#block-at", |cx, args| {
-        let rp = args[5].i32() as u32;
-        cx.u8(rp, 0);
-        cx.u32(rp + 4, 2001);
-        Ok(vec![])
-    });
+    run.host
+        .on("manifold:world/world-edit#block-at", |cx, args| {
+            let rp = args[5].i32() as u32;
+            cx.u8(rp, 0);
+            cx.u32(rp + 4, 2001);
+            Ok(vec![])
+        });
     run.call("patina.sys.tasks", &[Val::I32(1)]).unwrap();
     assert!(run.host.failing.is_empty(), "{:?}", run.host.failing);
     let set = asked(&run, "set-block");
@@ -1098,7 +1141,10 @@ fn set_block_acts_as_whoever_caused_the_run() {
         let a = asked(run, "set-block");
         assert_eq!(a.len(), 1);
         // The cell above, set to the type's default value.
-        assert_eq!(a[0][6..10], [Val::I32(5), Val::I32(65), Val::I32(-3), Val::I32(1000)]);
+        assert_eq!(
+            a[0][6..10],
+            [Val::I32(5), Val::I32(65), Val::I32(-3), Val::I32(1000)]
+        );
         a[0][..4].to_vec()
     };
     let timer = [
@@ -1117,7 +1163,11 @@ fn set_block_acts_as_whoever_caused_the_run() {
         varint(1000),
         varint(3),
         varint(9),
-        [0x0Au8; 8].iter().chain([0x0Bu8; 8].iter()).copied().collect(),
+        [0x0Au8; 8]
+            .iter()
+            .chain([0x0Bu8; 8].iter())
+            .copied()
+            .collect(),
         varint(70),
         varint(700),
     ]
@@ -1258,10 +1308,23 @@ fn a_mods_own_block_found_by_search_is_called_directly() {
 ",
     );
     let mut h = wide_host();
-    h.parts.insert((KEEPER.0, patina_manifold::decls::type_id("m:keeper")), vec![]);
+    h.parts.insert(
+        (KEEPER.0, patina_manifold::decls::type_id("m:keeper")),
+        vec![],
+    );
     let mut run = Machine::new(&linked.pir, h);
-    let player = [Val::I64(9), Val::I64(1), Val::I64(2), Val::I64(3), Val::I64(4)];
-    let mut args = vec![Val::I32(0), Val::I64(KEEPER.0 as i64), Val::I64(KEEPER.1 as i64)];
+    let player = [
+        Val::I64(9),
+        Val::I64(1),
+        Val::I64(2),
+        Val::I64(3),
+        Val::I64(4),
+    ];
+    let mut args = vec![
+        Val::I32(0),
+        Val::I64(KEEPER.0 as i64),
+        Val::I64(KEEPER.1 as i64),
+    ];
     args.extend(player);
     run.call("Keeper.use", &args).unwrap();
     assert!(run.host.failing.is_empty(), "{:?}", run.host.failing);
@@ -1310,8 +1373,18 @@ fn a_found_block_kept_across_a_wait_is_called_by_its_cell() {
         Ok(vec![])
     });
     let mut run = Machine::new(&linked.pir, h);
-    let mut args = vec![Val::I32(0), Val::I64(KEEPER.0 as i64), Val::I64(KEEPER.1 as i64)];
-    args.extend([Val::I64(9), Val::I64(1), Val::I64(2), Val::I64(3), Val::I64(4)]);
+    let mut args = vec![
+        Val::I32(0),
+        Val::I64(KEEPER.0 as i64),
+        Val::I64(KEEPER.1 as i64),
+    ];
+    args.extend([
+        Val::I64(9),
+        Val::I64(1),
+        Val::I64(2),
+        Val::I64(3),
+        Val::I64(4),
+    ]);
     run.call("Keeper.use", &args).unwrap();
     let start = asked(&run, "start");
     let spawn = bytes(&run, start[0][0], start[0][1]);
