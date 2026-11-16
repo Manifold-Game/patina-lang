@@ -346,3 +346,91 @@ fn fits(value: &str, ty: crate::ty::Ty) -> bool {
         _ => true,
     }
 }
+
+/// How a block's `on every` runs, worked out from the numbers and settings it is
+/// written with [B4]: the engine is told it when the mod loads. `None` when this
+/// compiler can't work it out (a count of ticks, whose length is the world's to
+/// say, is one).
+pub fn timer_form(
+    h: ast::Handler<'_>,
+    sig: &ComponentSig,
+) -> Option<crate::items::BlockTimer> {
+    use crate::items::BlockTimer;
+    let written = h.interval()?;
+    let bits = |x: f64| (x.is_finite() && x > 0.0).then(|| x.to_bits());
+    if let ExprKind::Binary {
+        lhs: Some(a),
+        op,
+        rhs: Some(b),
+    } = written.kind()
+        && op.text == ".."
+        && h.every_random().is_none()
+        && h.chance().is_none()
+    {
+        let (lo, hi) = (number(a, sig)?, number(b, sig)?);
+        return (lo <= hi).then_some(BlockTimer::Range(bits(lo)?, bits(hi)?));
+    }
+    let every = bits(number(written, sig)?)?;
+    if h.every_random().is_some() {
+        return Some(BlockTimer::Memoryless(every));
+    }
+    if let Some(c) = h.chance() {
+        let chance = number(c, sig)?;
+        return (0.0..=1.0)
+            .contains(&chance)
+            .then_some(BlockTimer::Chance {
+                step: every,
+                chance: chance.to_bits(),
+            });
+    }
+    Some(BlockTimer::Exact(every))
+}
+
+/// A number, a quantity in seconds, a setting's value (its definition's, else its
+/// default) or arithmetic of them.
+fn number(e: ast::Expr<'_>, sig: &ComponentSig) -> Option<f64> {
+    match e.kind() {
+        ExprKind::Literal(t) => match t.kind {
+            // A count of ticks: how long one is is the world's to say.
+            SyntaxKind::Quantity if t.text.ends_with('t') => None,
+            SyntaxKind::Quantity => crate::items::quantity(&t.text).map(|(v, _)| v),
+            SyntaxKind::Int | SyntaxKind::Float => t.text.replace('_', "").parse().ok(),
+            _ => None,
+        },
+        ExprKind::Name(t) => setting_value(sig, &t.text),
+        ExprKind::Paren(Some(x)) => number(x, sig),
+        ExprKind::Binary {
+            lhs: Some(a),
+            op,
+            rhs: Some(b),
+        } => {
+            let (x, y) = (number(a, sig)?, number(b, sig)?);
+            match op.text.as_str() {
+                "+" => Some(x + y),
+                "-" => Some(x - y),
+                "*" => Some(x * y),
+                "/" if y != 0.0 => Some(x / y),
+                _ => None,
+            }
+        }
+        _ => None,
+    }
+}
+
+/// A setting's value: what the block's definition gives it, else its default.
+fn setting_value(sig: &ComponentSig, name: &str) -> Option<f64> {
+    let (_, s) = sig.setting(name)?;
+    let given = sig
+        .block
+        .as_ref()
+        .and_then(|b| b.def.as_ref())
+        .and_then(|d| d.settings.iter().find(|v| v.name == name));
+    if let Some(v) = given {
+        return v.value.trim().replace('_', "").parse().ok();
+    }
+    match s.init {
+        crate::items::Const::Float(bits) => Some(f64::from_bits(bits)),
+        crate::items::Const::Int(n) => Some(n as f64),
+        _ => None,
+    }
+}

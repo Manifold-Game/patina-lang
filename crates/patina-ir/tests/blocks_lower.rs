@@ -310,3 +310,49 @@ fn a_belt_freezes_and_thaws_by_itself() {
     assert_eq!(w.m.host.cell.props.get("frozen"), Some(&0));
     assert_eq!(w.logged("emit:Belt.thawed").len(), 1);
 }
+
+#[test]
+fn a_block_timer_is_worked_out_from_its_numbers_and_settings() {
+    use patina_sema::items::BlockTimer;
+    let src = "block Bloom {
+    let grow_time = 8min
+    let quick = 2s
+
+    on every ~grow_time { return }
+    on every quick * 2 { return }
+    on every 1min..grow_time { return }
+    on every 4s, chance: 0.25 { return }
+}
+";
+    let forms = |a: &Assets| -> Vec<BlockTimer> {
+        let t = patina_interp::front::typed(src, a);
+        let errors: Vec<_> = t.diagnostics.iter().filter(|d| d.is_error()).collect();
+        assert!(errors.is_empty(), "{errors:#?}");
+        let bloom = t.components.iter().find(|c| c.name == "Bloom").unwrap();
+        bloom.handlers.iter().filter_map(|h| h.block_timer).collect()
+    };
+    let s = |x: f64| x.to_bits();
+    assert_eq!(
+        forms(&assets()),
+        [
+            BlockTimer::Memoryless(s(480.0)),
+            BlockTimer::Exact(s(4.0)),
+            BlockTimer::Range(s(60.0), s(480.0)),
+            BlockTimer::Chance {
+                step: s(4.0),
+                chance: s(0.25)
+            },
+        ]
+    );
+    // The definition's value of a setting wins over the script's default.
+    let mut a = assets();
+    let mut def = a.blocks().next().unwrap().clone();
+    def.settings.push(patina_sema::blocks::SettingValue {
+        name: "grow_time".into(),
+        value: "600.0".into(),
+        name_range: TextRange::default(),
+        value_range: TextRange::default(),
+    });
+    a.add_block(def);
+    assert_eq!(forms(&a)[0], BlockTimer::Memoryless(s(600.0)));
+}

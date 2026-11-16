@@ -59,6 +59,9 @@ pub struct Glue<'a> {
     /// In a mod with timers (`on every`): what its timer system and its timers'
     /// code share ([`crate::timers`]). A mod with none has no code for any.
     pub timers: Option<crate::timers::TimerState>,
+    /// The run's draws so far (`random`), when the mod draws: two draws at one
+    /// place in one run differ by it, and each run starts it again [T4].
+    pub draws: std::cell::RefCell<Option<patina_ir::GlobalId>>,
 }
 
 /// What [`Glue::lower_host`] found the module uses.
@@ -72,6 +75,8 @@ pub struct Used {
     pub submit: bool,
     pub fail: bool,
     pub fault: bool,
+    /// A draw from the world's seed [T4].
+    pub random: bool,
 }
 
 /// Which event a dispatch handles.
@@ -202,6 +207,7 @@ impl<'a> Glue<'a> {
             some_loads: Default::default(),
             emits: Default::default(),
             timers: None,
+            draws: Default::default(),
         }
     }
 
@@ -598,6 +604,10 @@ impl<'a> Glue<'a> {
                 }
                 Lowering::PlayersCount { func } => self.players_count(m, &func.0, &func.1)?,
                 Lowering::NowMs { func } => self.now_ms(m, &func.0, &func.1)?,
+                Lowering::StackMint => {
+                    used.fail = true;
+                    self.stack_mint_fn(m)?
+                }
                 Lowering::ItemTake => self.item_take(m)?,
                 Lowering::ItemRoom => self.item_room(m)?,
                 Lowering::ItemGive => self.item_give(m)?,
@@ -708,6 +718,10 @@ impl<'a> Glue<'a> {
         }
         if used.cells {
             let f = self.amount_put_at(m)?;
+            add(m, f);
+        }
+        if used.random {
+            let f = self.random_fn(m)?;
             add(m, f);
         }
         if used.emit {
@@ -1073,17 +1087,29 @@ impl<'a> Glue<'a> {
                                 binding.0
                             ));
                         }
-                        // Built from stage 5 of rung 11; the build refuses a block
-                        // until then.
+                        // New items from the experience [B7].
+                        Lowering::StackMint => {
+                            needed.insert(binding);
+                            out.push(call(crate::world::STACK_MINT, args, results));
+                        }
+                        // A stack ended on purpose: the amount's own burn, of the
+                        // held value, with its reason (the stack's kind and count
+                        // go with it).
+                        Lowering::StackBurn => {
+                            used.amounts = true;
+                            let a = vec![args[0].clone(), args[4].clone(), args[5].clone()];
+                            out.push(call(crate::glue_ext::AMOUNT_BURN, a, results));
+                        }
+                        // Built once the engine has a block's values (E1), its user
+                        // (E2), its world (E3), a block search (E4) and delivery
+                        // (E5); the build refuses a block until then.
                         Lowering::BlockPosition
                         | Lowering::BlockNear
                         | Lowering::BlockAt
                         | Lowering::IsEmpty
                         | Lowering::SetBlock
                         | Lowering::IsNight
-                        | Lowering::StackMint
-                        | Lowering::PlayerReceive
-                        | Lowering::StackBurn => {
+                        | Lowering::PlayerReceive => {
                             return Err(format!(
                                 "`{lowering:?}` is not built by the Manifold backend yet (rung 11, stage 5)"
                             ));
@@ -1147,12 +1173,27 @@ impl<'a> Glue<'a> {
                     };
                     out.push(crate::glue_ext::call(name, args, results));
                 }
-                // A block's properties and `random` are built by this backend from
-                // stage 5 of rung 11; until then the build refuses a block, and a
-                // component that draws says so here.
+                // A draw from the world's seed [T4]: its place in the mod's
+                // code, the mod's own name in it, so two mods never draw alike.
+                Inst::World {
+                    op: patina_ir::WorldInst::Random { site },
+                    args,
+                    results,
+                } => {
+                    used.random = true;
+                    if self.draws.borrow().is_none() {
+                        *self.draws.borrow_mut() = Some(m.global(0));
+                    }
+                    let site = site ^ patina_host::fnv1a(self.mod_id.as_bytes(), patina_host::FNV_OFFSET);
+                    let mut a = vec![Operand::I64(site as i64)];
+                    a.extend(args);
+                    out.push(crate::glue_ext::call(crate::world::RANDOM, a, results));
+                }
+                // A block's properties are built once the engine reads and changes
+                // them for a mod (E1); the build refuses a block until then.
                 Inst::World { op, .. } => {
                     return Err(format!(
-                        "`{op:?}` is not built by the Manifold backend yet (rung 11, stage 5)"
+                        "`{op:?}` is not built by the Manifold backend yet: it waits on the engine's block values (E1)"
                     ));
                 }
                 Inst::Emit {

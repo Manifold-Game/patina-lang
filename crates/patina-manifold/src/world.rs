@@ -30,6 +30,14 @@ pub const SPAWN_OWNED: &str = "patina.host.spawn.owned";
 /// than a call the compiler could hold until it exists.
 pub const PENDING: &str = "the entity was spawned in this run and exists from the next tick: call this in the function that spawned it, where it is held until then, or after a `wait`";
 
+/// `(site, low, high, subject) -> value`: a whole number from `low` to `high`, both
+/// in, drawn from the world's seed for the run's subject at `site`, and the run's
+/// count of draws [T4].
+pub const RANDOM: &str = "patina.world.random";
+/// `(kind, len, count, reason, len) -> (held, kind, len, count)`: new items of a
+/// kind from the experience, a held stack [B7].
+pub const STACK_MINT: &str = "patina.stack.mint";
+
 /// The function a lowering of this module's is called by.
 pub fn name_of(l: &Lowering) -> &'static str {
     match l {
@@ -43,6 +51,95 @@ pub fn name_of(l: &Lowering) -> &'static str {
 }
 
 impl Glue<'_> {
+    /// [`RANDOM`]: `world-time.random` in this world (the save's own, as spawning
+    /// and searching are), for the subject, at the site mixed with the run's
+    /// count of draws, brought into the range: the low end plus what was drawn
+    /// modulo the range's size, or what was drawn when the range is every `i64`.
+    pub fn random_fn(&self, m: &mut Module) -> Result<Function, String> {
+        let iface = format!("manifold:world/world-time@{}", self.resolved.version);
+        let (callee, sig) = self.import(m, &iface, "random")?;
+        let g = (*self.draws.borrow()).ok_or("a draw with no count of draws")?;
+        let mut b = FnBuilder::new(
+            RANDOM,
+            vec![ValTy::I64, ValTy::I64, ValTy::I64, ValTy::I64],
+            vec![ValTy::I64],
+        );
+        let (site, lo, hi, subject) = (b.param(0), b.param(1), b.param(2), b.param(3));
+        let n = b.set(ValTy::I32, Expr::Op(Operand::Global(g)));
+        let next = b.bin32(BinOp::Add, l(n), i32c(1));
+        b.emit(Inst::SetGlobal(g, l(next)));
+        let wide = b.un(UnOp::ExtendU, ValTy::I32, l(n));
+        let mixed = b.set(
+            ValTy::I64,
+            Expr::Bin(
+                BinOp::Mul,
+                ValTy::I64,
+                l(wide),
+                i64c(0x9E37_79B9_7F4A_7C15_u64 as i64),
+            ),
+        );
+        let at = b.set(ValTy::I64, Expr::Bin(BinOp::Xor, ValTy::I64, l(site), l(mixed)));
+        let args = vec![i64c(0), i64c(0), l(subject), l(at)];
+        self.checked(&sig, &args, &b)?;
+        let r = b.call(callee, args, &[ValTy::I64])[0];
+        let diff = b.set(ValTy::I64, Expr::Bin(BinOp::Sub, ValTy::I64, l(hi), l(lo)));
+        let span = b.set(ValTy::I64, Expr::Bin(BinOp::Add, ValTy::I64, l(diff), i64c(1)));
+        let whole = b.un(UnOp::Eqz, ValTy::I64, l(span));
+        let out = b.set(ValTy::I64, Expr::Op(l(r)));
+        b.if_else(
+            l(whole),
+            |_| {},
+            |b| {
+                let k = b.set(ValTy::I64, Expr::Bin(BinOp::RemU, ValTy::I64, l(r), l(span)));
+                b.assign(out, Expr::Bin(BinOp::Add, ValTy::I64, l(lo), l(k)));
+            },
+        );
+        b.ret(vec![l(out)]);
+        Ok(b.finish())
+    }
+
+    /// [`STACK_MINT`]: `amounts.mint-stack` of the kind with no patch. None of it is
+    /// a held value of its own (handle 0), as for amounts; a count below 0 or past
+    /// what the engine counts fails the run in words.
+    pub fn stack_mint_fn(&self, m: &mut Module) -> Result<Function, String> {
+        let mut b = FnBuilder::new(
+            STACK_MINT,
+            vec![ValTy::I32, ValTy::I32, ValTy::I64, ValTy::I32, ValTy::I32],
+            vec![ValTy::I32, ValTy::I32, ValTy::I32, ValTy::I64],
+        );
+        let (kind, kind_len, count) = (b.param(0), b.param(1), b.param(2));
+        let none = b.un(UnOp::Eqz, ValTy::I64, l(count));
+        b.if_(l(none), |b| {
+            b.ret(vec![i32c(0), l(kind), l(kind_len), i64c(0)]);
+        });
+        let below = b.set(ValTy::I32, Expr::Bin(BinOp::LtS, ValTy::I64, l(count), i64c(0)));
+        let past = b.set(
+            ValTy::I32,
+            Expr::Bin(BinOp::GtS, ValTy::I64, l(count), i64c(i64::from(u32::MAX))),
+        );
+        let wrong = b.bin32(BinOp::Or, l(below), l(past));
+        let (words, words_len) =
+            Self::text(m, "`ItemStack.mint` makes from 0 to 4,294,967,295 items");
+        b.if_(l(wrong), |b| {
+            b.call_fn(crate::glue_ext::FAIL_HERE, vec![words.clone(), words_len.clone()], &[]);
+        });
+        let small = b.un(UnOp::Wrap, ValTy::I64, l(count));
+        // No patch: two empty lists.
+        let patch = m.data(vec![0, 0]);
+        let args = vec![
+            l(kind),
+            l(kind_len),
+            l(small),
+            Operand::Data(patch),
+            i32c(2),
+            l(b.param(3)),
+            l(b.param(4)),
+        ];
+        let r = self.amount_call(m, &mut b, "mint-stack", args, crate::glue_ext::Gives::Held, false)?;
+        b.ret(vec![l(r[0]), l(kind), l(kind_len), l(count)]);
+        Ok(b.finish())
+    }
+
     /// The function behind one of this module's lowerings.
     pub fn world_fn(&self, m: &mut Module, l: &Lowering) -> Result<Function, String> {
         match l {

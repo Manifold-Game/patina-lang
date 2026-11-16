@@ -3244,7 +3244,7 @@ impl Lw<'_> {
                         let out = self.temp(ValTy::I64);
                         self.emit(Inst::World {
                             op: WorldInst::Random { site },
-                            args: vec![lo.clone(), n.clone()],
+                            args: vec![lo.clone(), n.clone(), Operand::Local(SELF_ID)],
                             results: vec![out],
                         });
                         Operand::Local(out)
@@ -3389,7 +3389,7 @@ impl Lw<'_> {
         let out = self.temp(ValTy::I64);
         self.emit(Inst::World {
             op: WorldInst::Random { site },
-            args: vec![lo, hi],
+            args: vec![lo, hi, Operand::Local(SELF_ID)],
             results: vec![out],
         });
         vec![Operand::Local(out)]

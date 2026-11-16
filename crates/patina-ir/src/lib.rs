@@ -253,7 +253,7 @@ pub enum Inst {
     /// |---|---|---|
     /// | `GetProp` | | value (`i64`, or `i32` for a bool) |
     /// | `SetProp` | value | |
-    /// | `Random` | low `i64`, high `i64` | value `i64` |
+    /// | `Random` | low `i64`, high `i64`, the run's subject (`i64`) | value `i64` |
     World {
         op: WorldInst,
         args: Vec<Operand>,

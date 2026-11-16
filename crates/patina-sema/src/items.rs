@@ -322,6 +322,25 @@ pub struct HandlerSig {
     /// `on request sell(…)`: a request players send, by its name [A7]. Its first
     /// parameter is who sent it; the others are the values it carries.
     pub request: Option<String>,
+    /// A block's `on every`: how the engine runs it, worked out from what it is
+    /// written with [B4]. `None` for anything else, and for an interval this
+    /// compiler could not work out (said where it is written).
+    pub block_timer: Option<BlockTimer>,
+}
+
+/// How a block's timer runs, as the engine is told it [B4], in seconds (each a
+/// float's bits, so a signature stays comparable): the numbers and settings it is
+/// written with, each setting's value its definition's, else its default.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum BlockTimer {
+    /// `on every 2s`: every block, each at its own place in the interval.
+    Exact(u64),
+    /// `on every ~8min`: the same small chance every tick, averaging this.
+    Memoryless(u64),
+    /// `on every 20t, chance: 0.05`: a roll each step.
+    Chance { step: u64, chance: u64 },
+    /// `on every 6min..10min`: a wait drawn between the two.
+    Range(u64, u64),
 }
 
 impl HandlerSig {
@@ -3790,6 +3809,19 @@ fn handler_sig(
             action: None,
             source: None,
             every: Some(text),
+            block_timer: if sig.is_block() {
+                let form = crate::blocks::timer_form(h, sig);
+                if form.is_none() {
+                    diags.push(Diagnostic::error(
+                        "P0475",
+                        how_often.range(),
+                        "this compiler could not work out how often this block's timer runs: write it in seconds or minutes, with numbers and the block's settings (how long a tick is, is the world's to say)",
+                    ));
+                }
+                form
+            } else {
+                None
+            },
             request: None,
         });
     }
@@ -3862,6 +3894,7 @@ fn handler_sig(
             action: None,
             source,
             every: None,
+            block_timer: None,
             request: None,
         });
     }
@@ -4109,6 +4142,7 @@ fn handler_sig(
         source: None,
         every: None,
         request: None,
+        block_timer: None,
     })
 }
 
@@ -4202,6 +4236,7 @@ fn request_sig(
         source: None,
         every: None,
         request: Some(name.text.clone()),
+        block_timer: None,
     })
 }
 

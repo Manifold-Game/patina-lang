@@ -636,6 +636,11 @@ impl Glue<'_> {
         let (rollback, _) = self.import(m, &journal, "rollback")?;
         let mut b = FnBuilder::new(RUN_BEGIN, vec![], vec![]);
         b.call(begin, vec![], &[ValTy::I32]);
+        // Each run draws afresh: its draws differ from each other, and a replay
+        // of it draws the same [T4].
+        if let Some(g) = *self.draws.borrow() {
+            b.emit(Inst::SetGlobal(g, i32c(0)));
+        }
         b.ret(vec![]);
         let begin_fn = b.finish();
         let mut b = FnBuilder::new(RUN_END, vec![ValTy::I32], vec![]);
