@@ -28,6 +28,10 @@ pub enum Cell {
     /// Text (a string, an asset's key, a part's name): its pointer and length
     /// share the cell.
     Text(String),
+    /// A list written out (a `let` list setting): its items, each its own cells,
+    /// `stride` bytes apart in memory the run builds; where they are and how many
+    /// share the cell (rung 12, decided A, 2026-11-16).
+    List { stride: u32, items: Vec<Vec<Cell>> },
 }
 
 fn zero(t: ValTy) -> Cell {
@@ -75,6 +79,14 @@ pub fn cells(ty: Ty, c: &Const) -> Result<Vec<Cell>, String> {
         }
         // A map starts empty: no rows, anywhere [A5].
         (Ty::Map(_), Const::Empty) => vec![Cell::I32(0), Cell::I32(0)],
+        // A list setting: its items, each as its own value is.
+        (Ty::List(item), Const::List(items)) => vec![Cell::List {
+            stride: patina_ir::lower::list_stride(*item),
+            items: items
+                .iter()
+                .map(|c| cells(*item, c))
+                .collect::<Result<_, _>>()?,
+        }],
         _ => {
             return Err(format!(
                 "no starting value is defined for a {ty:?} written as {c:?} (a compiler bug)"
@@ -112,6 +124,17 @@ pub fn encode(ty: Ty, cells: &[Cell], out: &mut Vec<u8>) -> Result<(), String> {
             }
             _ => Err(bad()),
         };
+    }
+    // A list setting: its length, then each item as its own value is encoded.
+    if let Ty::List(item) = ty {
+        let [Cell::List { items, .. }] = cells else {
+            return Err(bad());
+        };
+        write_varint(items.len() as u64, out);
+        for cells in items {
+            encode(*item, cells, out)?;
+        }
+        return Ok(());
     }
     if in_cells(ty) {
         let mut k = 0;

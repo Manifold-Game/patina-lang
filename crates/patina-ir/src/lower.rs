@@ -2426,6 +2426,46 @@ impl Lw<'_> {
                 r.extend(out.into_iter().map(Operand::Local));
                 r
             }
+            ListFn::Contains => {
+                // The value once, then each item against it with `==`: the first
+                // that is the same ends it.
+                let Some(of) = arg else { return vec![] };
+                let x = self.expr(of);
+                let (at, i) = (self.temp(ValTy::I32), self.temp(ValTy::I32));
+                self.emit(Inst::Set(at, Expr::Op(v[0].clone())));
+                self.emit(Inst::Set(i, Expr::Op(Operand::I32(0))));
+                let found = self.temp(ValTy::I32);
+                self.emit(Inst::Set(found, Expr::Op(Operand::I32(0))));
+                self.out.push(Vec::new());
+                let done = self.set(
+                    ValTy::I32,
+                    Expr::Bin(BinOp::GeS, ValTy::I32, Operand::Local(i), v[1].clone()),
+                );
+                self.emit(Inst::BrIf(done, 1));
+                let vals = row(self, Operand::Local(at));
+                let same = self.binary_values(TB::Eq, item, of.ty, vals, x, e.range);
+                let Some(same) = same.first().cloned() else {
+                    self.loop_end();
+                    return vec![];
+                };
+                self.emit(Inst::Set(found, Expr::Op(same)));
+                self.emit(Inst::BrIf(Operand::Local(found), 1));
+                self.emit(Inst::Set(
+                    at,
+                    Expr::Bin(
+                        BinOp::Add,
+                        ValTy::I32,
+                        Operand::Local(at),
+                        Operand::I32(stride),
+                    ),
+                ));
+                self.emit(Inst::Set(
+                    i,
+                    Expr::Bin(BinOp::Add, ValTy::I32, Operand::Local(i), Operand::I32(1)),
+                ));
+                self.loop_end();
+                vec![Operand::Local(found)]
+            }
             ListFn::Others => {
                 // The row of the entity left out, if it is there: the rows after it
                 // move down one, and the list is one shorter.

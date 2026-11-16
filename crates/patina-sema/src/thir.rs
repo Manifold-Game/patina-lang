@@ -370,6 +370,9 @@ pub enum ListFn {
     /// The list without one entity: what is near an entity is not the entity itself
     /// (`entity.nearby`) [T1].
     Others,
+    /// Whether an item is `==` to the value given (worked out once): `arg`, with
+    /// no closure (rung 12, decided A, 2026-11-16).
+    Contains,
 }
 
 impl ListFn {
@@ -384,6 +387,7 @@ impl ListFn {
             ListFn::Filter => "filter",
             ListFn::CountIf => "count",
             ListFn::Others => "nearby",
+            ListFn::Contains => "contains",
         }
     }
 }
