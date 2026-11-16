@@ -22,13 +22,22 @@
 //!   then with the favourite's compare, then whole.
 //! - `a_gift`: one `on given` run (the lift, `put_or_drop`, `remember`, `emit`), its
 //!   fuel as the engine's cost ledger charges the handler.
-//! - `stealing` and `each_task_run` wait on E22: the steal's flight (the `nest`
-//!   target asked each executed tick) and the hide's start, resume and stop.
+//! - `each_task_run`: one magpie's steal, each hook run's fuel read from a tick
+//!   whose only hook call it was: the `nest` target (asked every executed tick of the
+//!   flight), the hide's start to its wait, its resume to done; then, hurt while the
+//!   hide waits, its stop (a nugget's score asked in the same tick taken out at what
+//!   one costs alone). Each is gated.
+//! - `stealing`: 1, 100 and 1,000 magpies around one player, each with a nest of its
+//!   own and nuggets in reach, over the window: the hooks' calls by name, their fuel
+//!   and work units (gated), the nuggets hidden, the think step and a tick's step.
+//!   It waits on an engine ask: a magpie carrying its nugget home can be switched to
+//!   another nugget that scores the same, and is then stuck.
 //!
 //! Run it one test at a time (`--test-threads 1`), at release, pinned.
 
 mod support;
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -43,15 +52,28 @@ const NEST: &str = "patina-magpie:nest";
 const SETTINGS: &str = "patina-magpie:magpie--settings";
 const PEBBLE: &str = "patina-magpie:pebble";
 const COIN: &str = "patina-magpie:copper_coin";
+const NUGGET: &str = "patina-magpie:gold_nugget";
 /// The window the idle case is measured over, in ticks.
 const WINDOW: u32 = 2_400;
 
-/// Each run's fuel as measured at release against engine `3d6c4da4b0` (two runs,
-/// the same); each gate is a tenth over, rounded down.
-const RUNS: [(&str, u64); 2] = [
+/// Each run's fuel as measured at release (the first two against engine
+/// `3d6c4da4b0`, two runs the same; the rest against `4c326d67a4`); each gate is a
+/// tenth over, rounded down.
+const RUNS: [(&str, u64); 7] = [
     ("a score call (shininess, a dull drop)", 2_944),
     ("on given (the lift, put_or_drop, remember, emit)", 3_016),
+    ("a target call (nest, a setting's entity)", 2_489),
+    (
+        "a task's start to its wait (held, look_at, a play, the wait)",
+        4_386,
+    ),
+    ("a task's resume to done (take, put, emit)", 4_740),
+    ("a stop at the wait (its defer)", 3_735),
+    ("a score call (shininess, the favourite)", 3_374),
 ];
+/// The stealing case over the window, as measured: magpies, the hooks' fuel,
+/// their work units.
+const STEALING: [(usize, u64, u64); 3] = [(1, 0, 0), (100, 0, 0), (1_000, 0, 0)];
 /// The idle case over the window, as measured: magpies, the hooks' fuel, their
 /// work units.
 const IDLE: [(usize, u64, u64); 3] = [
@@ -270,8 +292,98 @@ impl Rig {
             .unwrap()
     }
 
+    /// A magpie at each of `at`, each with a nest of its own `nest` off it, set up
+    /// in one tick, before any thinks.
+    fn nesting(&mut self, at: Vec<glam::Vec3>, nest: glam::Vec3) -> Vec<(u64, u64)> {
+        self.server
+            .with_world(move |world| {
+                use manifold_engine::archetype::{
+                    ArchetypeTemplates, SpawnParams, spawn_archetype,
+                };
+                let templates = Arc::clone(&world.resource::<Arc<ArchetypeTemplates>>());
+                let spawn = |world: &mut manifold_ecs::VoxelWorld, key: &str, p: glam::Vec3| {
+                    spawn_archetype(
+                        world,
+                        templates.id(key).expect("the archetype"),
+                        SpawnParams {
+                            position: p,
+                            ..Default::default()
+                        },
+                    )
+                    .expect("it spawns")
+                };
+                let mut edits = Vec::new();
+                let mut out = Vec::new();
+                for p in at {
+                    let n = spawn(world, NEST, p + nest);
+                    let m = spawn(world, ARCHETYPE, p);
+                    edits.push(manifold_server_state::settings::SettingEdit {
+                        entity: manifold_engine::entity_identity::durable_id(world, m),
+                        component: SETTINGS.into(),
+                        field: 0,
+                        change: manifold_server_state::settings::SettingChange::Set(
+                            manifold_engine::dyn_value::DynScalar::I64(
+                                manifold_engine::entity_identity::durable_id(world, n) as i64,
+                            ),
+                        ),
+                        expect: None,
+                    });
+                    out.push((m.to_bits(), n.to_bits()));
+                }
+                let batch = manifold_server_state::settings::SettingsBatch {
+                    editor: manifold_server_state::settings::Editor::Host,
+                    edits,
+                };
+                let applied = format!(
+                    "{:?}",
+                    manifold_server_state::settings::apply(world, &batch)
+                );
+                assert!(
+                    applied.starts_with("Applied"),
+                    "the nests are set: {applied}"
+                );
+                out
+            })
+            .unwrap()
+    }
+
+    /// This tick's hook calls by name and the hooks' fuel.
+    fn hooks_now(&mut self) -> (BTreeMap<String, u64>, u64) {
+        self.server
+            .with_world(|world| {
+                let h = world.resource::<manifold_server_state::ai::AiHookReport>();
+                (h.calls_by_hook.clone(), h.fuel)
+            })
+            .unwrap()
+    }
+
+    /// How many nuggets the containers of `nests` hold.
+    fn hidden(&mut self, nests: Vec<u64>) -> u64 {
+        self.server
+            .with_world(move |world| {
+                nests
+                    .iter()
+                    .map(|n| {
+                        manifold_server_state::items::query::count_on(
+                            world,
+                            Entity::from_bits(*n).unwrap(),
+                            NUGGET,
+                            &manifold_item::ops::SectionSel::All,
+                        )
+                        .unwrap_or(0)
+                    })
+                    .sum()
+            })
+            .unwrap()
+    }
+
     /// A pebble at each of `at`, left by nobody.
     fn pebbles(&mut self, at: Vec<glam::Vec3>) {
+        self.drops(PEBBLE, at);
+    }
+
+    /// One `kind` at each of `at`, left by nobody.
+    fn drops(&mut self, kind: &'static str, at: Vec<glam::Vec3>) {
         self.server
             .with_world(move |world| {
                 let reg = manifold_gameplay::world::registries(world).expect("gameplay registries");
@@ -289,7 +401,7 @@ impl Rig {
                     let stack = manifold_gameplay::loot::mint_output(
                         items,
                         &mut uids,
-                        &manifold_item::ItemOutput::of(PEBBLE, 1),
+                        &manifold_item::ItemOutput::of(kind, 1),
                     )
                     .unwrap()
                     .pop()
@@ -597,16 +709,234 @@ fn a_gift() {
     assert!(problems.is_empty(), "{problems:#?}");
 }
 
-#[test]
-#[ignore = "waits on E22 (the steal keeps the target its PickUp took): the steal never reaches its flight home"]
-fn stealing() {
-    todo!("E22: 1, 100 and 1,000 magpies stealing nuggets over the window")
+/// Every tick's hook calls by name and the hooks' fuel, `ticks` of them.
+fn record(r: &mut Rig, ticks: u32) -> Vec<(BTreeMap<String, u64>, u64)> {
+    (0..ticks)
+        .map(|_| {
+            r.step(1);
+            r.hooks_now()
+        })
+        .collect()
+}
+
+/// The fuel of each tick whose only hook call was one call of `name`.
+fn alone(ticks: &[(BTreeMap<String, u64>, u64)], name: &str) -> Vec<u64> {
+    ticks
+        .iter()
+        .filter(|(calls, _)| calls.len() == 1 && calls.get(name) == Some(&1))
+        .map(|(_, fuel)| *fuel)
+        .collect()
 }
 
 #[test]
-#[ignore = "waits on E22 (the steal keeps the target its PickUp took): the hide never runs"]
 fn each_task_run() {
-    todo!(
-        "E22: one target call (nest), the hide's start to its wait, its resume to done, a stop at the wait"
-    )
+    support::home();
+    // One magpie, its nest 8 blocks off, a nugget 3 blocks off: its steal, flown
+    // home and hidden.
+    let mut r = rig();
+    let at = r.at;
+    let pairs = r.nesting(
+        vec![at + glam::Vec3::new(4.0, 0.0, 0.0)],
+        glam::Vec3::new(0.0, 0.0, 8.0),
+    );
+    r.drops(NUGGET, vec![at + glam::Vec3::new(7.0, 0.0, 0.0)]);
+    let ticks = record(&mut r, 600);
+    assert_eq!(r.hidden(vec![pairs[0].1]), 1, "the nugget is hidden");
+    let scores = alone(&ticks, "shininess");
+    let targets = alone(&ticks, "nest");
+    // The hide's two calls, its start and its resume: where another hook was called
+    // in the same tick, that call is taken out at what it costs alone (a target at
+    // its dearest, a nugget's score).
+    let nugget_score = *scores.first().expect("a nugget's score alone");
+    let target = *targets.iter().max().expect("the target alone");
+    let hides: Vec<(BTreeMap<String, u64>, u64, u64)> = ticks
+        .iter()
+        .filter(|(calls, _)| calls.contains_key("hide_treasure"))
+        .map(|(calls, fuel)| {
+            let others = calls.get("nest").copied().unwrap_or(0) * target
+                + calls.get("shininess").copied().unwrap_or(0) * nugget_score;
+            (calls.clone(), *fuel, fuel - others)
+        })
+        .collect();
+    eprintln!(
+        "each run ({}): a nugget's score {scores:?}; the nest target asked {} times alone, \
+         fuel {:?}; the hide's ticks (calls, fuel, its own) {hides:?}",
+        profile(),
+        targets.len(),
+        targets.iter().collect::<std::collections::BTreeSet<_>>(),
+    );
+    assert!(!targets.is_empty(), "the flight asked its target");
+    assert_eq!(hides.len(), 2, "the hide's start and its resume");
+    for (calls, ..) in &hides {
+        assert!(
+            calls
+                .keys()
+                .all(|k| ["hide_treasure", "nest", "shininess"].contains(&k.as_str())),
+            "{calls:?}"
+        );
+        assert_eq!(calls["hide_treasure"], 1);
+    }
+    gated(RUNS[2].0, target, RUNS[2].1);
+    gated(RUNS[3].0, hides[0].2, RUNS[3].1);
+    gated(RUNS[4].0, hides[1].2, RUNS[4].1);
+    r.server.shutdown().unwrap();
+
+    // Again, hurt while the hide waits: it flees, and the hide is stopped there.
+    let mut r = rig();
+    let at = r.at;
+    let pairs = r.nesting(
+        vec![at + glam::Vec3::new(4.0, 0.0, 0.0)],
+        glam::Vec3::new(0.0, 0.0, 8.0),
+    );
+    let magpie = pairs[0].0;
+    r.drops(NUGGET, vec![at + glam::Vec3::new(7.0, 0.0, 0.0)]);
+    let mut before = Vec::new();
+    for _ in 0..600 {
+        r.step(1);
+        let now = r.hooks_now();
+        let started = now.0.contains_key("hide_treasure");
+        before.push(now);
+        if started {
+            break;
+        }
+    }
+    r.step(4);
+    let body = r.body;
+    r.server
+        .with_world(move |world| {
+            let by = Entity::from_bits(body).unwrap();
+            let p = world
+                .hecs_ref()
+                .get::<&manifold_ecs::Tracked<manifold_player::components::Position>>(by.0)
+                .unwrap()
+                .get()
+                .0;
+            let rf = manifold_engine::entity_identity::entity_ref(world, by);
+            let key = manifold_engine::entity_identity::durable_id(world, by);
+            let t = world.resource::<manifold_server_state::WorldTime>().tick;
+            world
+                .resource_mut::<manifold_server_state::ai::AiStimuli>()
+                .damage
+                .entry(magpie)
+                .or_default()
+                .push((
+                    t,
+                    manifold_ai::perception::DamageStimulus {
+                        attacker: Some((rf, key, p, true, manifold_ai::compile::Filter::HOSTILE)),
+                        hit: None,
+                        amount: 1.0,
+                    },
+                ));
+        })
+        .unwrap();
+    let after = record(&mut r, 40);
+    let stopped: Vec<&(BTreeMap<String, u64>, u64)> = after
+        .iter()
+        .filter(|(calls, _)| calls.contains_key("hide_treasure"))
+        .collect();
+    eprintln!(
+        "a stop ({}): the ticks that called the hide: {stopped:?}",
+        profile()
+    );
+    assert_eq!(stopped.len(), 1, "one stop");
+    let (calls, fuel) = stopped[0];
+    // A nugget's score asked in the same tick (the steal weighed again) is taken
+    // out at what one costs alone.
+    let nugget_score = *alone(&before, "shininess")
+        .first()
+        .expect("a nugget's score alone");
+    let others = calls.get("shininess").copied().unwrap_or(0);
+    assert_eq!(
+        calls.len() - usize::from(others > 0),
+        1,
+        "only the stop and scores: {calls:?}"
+    );
+    let stop = fuel - others * nugget_score;
+    gated(RUNS[5].0, stop, RUNS[5].1);
+    gated(RUNS[6].0, nugget_score, RUNS[6].1);
+    let problems = support::notices(&mut r.server);
+    assert!(problems.is_empty(), "{problems:#?}");
+}
+
+#[test]
+#[ignore = "waits on an engine ask: a steal carrying its target is replaced by a candidate that ties it (the keep ratio's draw), and the new steal's pick-up then fails `full` for good"]
+fn stealing() {
+    support::home();
+    for (n, fuel_gate, wu_gate) in STEALING {
+        let mut r = rig();
+        let at = r.at;
+        let (spots, nuggets) = match n {
+            1 => (
+                vec![at + glam::Vec3::new(4.0, 0.0, 0.0)],
+                grid(
+                    10,
+                    1.5,
+                    at + glam::Vec3::new(4.0, 0.0, 0.0),
+                    glam::Vec3::new(0.0, 0.0, 3.0),
+                ),
+            ),
+            _ => (
+                grid(n, 2.0, at, glam::Vec3::ZERO),
+                grid(n, 2.0, at, glam::Vec3::new(1.0, 0.0, 1.0)),
+            ),
+        };
+        let count = nuggets.len() as u64;
+        let pairs = r.nesting(spots, glam::Vec3::new(0.0, 0.0, -6.0));
+        r.drops(NUGGET, nuggets);
+        r.server.start_tick_report().unwrap();
+        let (mut calls, mut fuel, mut wu) = (0u64, 0u64, 0u64);
+        let mut by: BTreeMap<String, u64> = BTreeMap::new();
+        let mut wall = Duration::ZERO;
+        for _ in 0..WINDOW {
+            let t = Instant::now();
+            r.step(1);
+            wall += t.elapsed();
+            let (c, f, w, ..) = r.tick_report();
+            calls += c;
+            fuel += f;
+            wu += w;
+            for (k, v) in r.hooks_now().0 {
+                *by.entry(k).or_default() += v;
+            }
+        }
+        let window = r.server.take_tick_report(40).unwrap();
+        let think: u64 = window
+            .report
+            .systems
+            .iter()
+            .filter(|c| c.system.contains("think"))
+            .map(|c| c.total_us)
+            .sum();
+        let mut steps = window.step_us.clone();
+        steps.sort_unstable();
+        let median = steps.get(steps.len() / 2).copied().unwrap_or(0) as f64 / 1000.0;
+        let hidden = r.hidden(pairs.iter().map(|p| p.1).collect());
+        let ticks = f64::from(WINDOW);
+        eprintln!(
+            "stealing {n} ({}): {calls} hook calls in {WINDOW} ticks ({:.3} a tick), by hook \
+             {by:?}; fuel {fuel} ({:.1} a tick); work units {wu} ({:.2} a tick, of the class's \
+             720 floor); {hidden} of {count} nuggets hidden; the think step {:.1} us a tick; a \
+             tick's step {median:.2} ms median; the harness's step {:.2} ms",
+            profile(),
+            calls as f64 / ticks,
+            fuel as f64 / ticks,
+            wu as f64 / ticks,
+            think as f64 / ticks,
+            wall.as_secs_f64() * 1000.0 / ticks,
+        );
+        assert!(hidden > 0, "they steal");
+        gated(
+            &format!("stealing {n}: the hooks' fuel over the window"),
+            fuel,
+            fuel_gate,
+        );
+        gated(
+            &format!("stealing {n}: the hooks' work units over the window"),
+            wu,
+            wu_gate,
+        );
+        let problems = support::notices(&mut r.server);
+        assert!(problems.is_empty(), "{problems:#?}");
+        r.server.shutdown().unwrap();
+    }
 }
