@@ -1,11 +1,12 @@
 # Limits: what a script meets today
 
 What this compiler and this engine do not do yet, where a creator would expect them
-to, and what a script meets at the engine's limits. As of rung 11 (blocks), against
-the engine at `4e9c3f626` (with its block values, block timers, catch-ups, block
-tasks, blocks offering traits, and a run's block edits checked at the call). Each line
-says what happens, so that nothing here is a surprise found in play. The slice reports
-say why; `docs/slice-11-report.md` is the latest.
+to, and what a script meets at the engine's limits. As of rung 12 (creatures), against
+the engine at `3d6c4da4b0` (with its brain hooks: staged reads, a task's frames on the
+wire, stops to their own hook, the carry, drop reads, plays, a task's own look, the
+host's tables of fail codes and script places). Each line says what happens, so that
+nothing here is a surprise found in play. The slice reports say why;
+`docs/slice-12-report.md` is the latest.
 
 ## Who owns an entity
 
@@ -125,9 +126,12 @@ Limits are for each mod, each tick:
 - A setting that points at a placed thing (`let lever: Button`) is that thing's lasting
   id; the editor's own picker for it is not used yet.
 - Rates are per second only (`2/s`).
-- A `let` list setting (`let liked: [Item] = [...]`) is checked when an edit is saved
-  (the engine accepts and checks it), but the editor's own control for editing a list
-  in place has not been tried yet.
+- A `let` list setting (`let liked: [Item] = [...]`) is written in data item by item and
+  checked when an edit is saved, but the editor has no control for editing a list in
+  place yet (the engine's list).
+- Every item setting a component has is turned from its id into its key whenever a run
+  reads its settings, whichever it reads: a creature's score that reads one pays for all
+  of them, every call (about 250 fuel an item setting).
 
 ## Maps
 
@@ -278,11 +282,44 @@ Limits are for each mod, each tick:
 ## Creatures (brain hooks)
 
 - **A score, a condition or a target can't call another entity's function or a
-  trait's, even one that only reads.** Code that only works things out may not change
-  anything, and the engine makes each such call a `call`, which its `read` mode
-  refuses; the checker can't see what the function on the other side does, so it
-  counts the call as a change (P0491). Call your own component's functions, or do it in
-  a task.
+  trait's, even one that only reads, nor another mod's.** Code that only works things
+  out may not change anything, and the engine makes each such call a `call`, which its
+  `read` mode refuses; the checker can't see what the function on the other side does,
+  so it counts the call as a change (P0491). Call your own component's functions, or do
+  it in a task. (A brain may still name another mod's computing function as the hook
+  itself, `Script("mod:name")`; engine ask E16 would let code call one.)
+- **Under load a creature's targets are skipped too, not only its scores.** At the AI's
+  deepest degradation a Reduced creature's score hooks count 0 and its target hooks give
+  no target (engine ask E15: only scores).
+- **Near one player, 64 creatures think at the full rate.** The engine runs the 64 agents
+  nearest each player at Full and the rest of a crowd Reduced, which choose less often:
+  1,000 idle magpies around one player score 19 times a tick, where 1,000 at Full would
+  score 25.
+- **A hook whose calls fail three times in a row is turned off for every creature of the
+  mod:** three magpies with their `nest` left unset strike the `nest` target for all of
+  them, so set a required setting when the creature is placed. A creature whose archetype
+  lacks the hook's component fails each call in words ("the magpie's brain names
+  `shininess`, but this creature has no `Magpie`"; engine ask E14: such a slot doesn't
+  link).
+- **A remembered entity whose body is not loaded when a saved creature comes back is
+  forgotten:** a magpie restored while its friend is offline forgets the friend (engine
+  ask E19).
+- **A task's frames are at most 16 KiB.** A task that waits holding more is stopped at
+  once and fails `other`, and the problem says so.
+- **A `look_at` a task makes in the tick it ends outlives the task** (the engine applies
+  it after the task let its look go); one made earlier is let go when the task ends.
+- **A creature's `take`, and a gift's lift in `on given`, need `item.edit`** in the
+  mod's `[permissions] uses`; without it the run fails ("the mod may not take what the
+  creature was given: item.edit"). `put` and `put_or_drop` need the container's layout to
+  let the mod in (`container.access`).
+- **Memories of a tick, a tag or a list of entities** can't be recalled or remembered from
+  a script yet (P0488); a flag, an int, a number, a place and an entity can.
+- **Renaming a function the brain names doesn't rename it in the brain file.** The build
+  says what broke, at the brain file (P0480, with the near name and its fix) and, while
+  watching, at the script (P0490).
+- **Creatures whose brains call script hooks think on the tick thread**, not the AI's
+  workers (engine ask E20): at 1,000 idle magpies near one player, about a millisecond a
+  tick.
 - **A brain task is never saved.** While it waits its frames are the engine's, kept in
   the task's slot. A world saved mid-task comes back with the creature choosing
   afresh; what the task changed before its wait is saved as any state is.
