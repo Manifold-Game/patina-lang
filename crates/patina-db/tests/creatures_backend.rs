@@ -881,3 +881,88 @@ fn a_carried_drop_with_no_lasting_id_fails_in_words() {
             .is_empty()
     );
 }
+
+/// The crow with a wait between what it reads of its beak and its take, and an
+/// event after: the magpie's shape.
+const CROW_WAITS: &str = "component Crow {
+    needs beak: Carrier
+    let nest: Container
+    fn keen() -> float { return 1.0 }
+    fn stash() -> Outcome {
+        defer { beak.drop_here() }
+        let loot = beak.held ?? return .failed
+        wait 0.5s
+        nest.put(beak.take()) ?? return .failed(.full)
+        emit hid(loot.kind)
+        return .done
+    }
+    event hid(kind: Item)
+}
+";
+
+/// A drop read before a wait is kept by its lasting id and found again when the
+/// task resumes: the resume reads that drop, not handle 0. Before, a value read
+/// only by an `emit` after a wait was not kept, so `loot.kind` read handle 0 and
+/// the engine answered `gone` (stage 8's E7 report).
+#[test]
+fn a_drop_read_before_a_wait_is_the_one_read_after_it() {
+    let Some(backend) = backend() else { return };
+    let mut a: Assets = assets();
+    a.add_brain_data(patina_manifold::brain_defs::read(
+        "crow.brain.ron",
+        CROW_BRAIN,
+        &backend.slots,
+    ));
+    patina_manifold::brain_defs::add_engine_kinds(&mut a);
+    let linked = linked(build_with(&backend, &[("crow.pta", CROW_WAITS)], a));
+    let rate = Scripted::new().tick_rate as u64;
+    let mut h = crow_host(&backend, &linked, true);
+    h.on("manifold:item/amounts#read-drop", |cx, args| {
+        let rp = args[1].i32() as u32;
+        cx.u8(rp, 0);
+        cx.u32(rp + 8, 3);
+        cx.u32(rp + 12, 1);
+        cx.u8(rp + 16, 0);
+        Ok(vec![])
+    });
+    h.on("manifold:entity/entity#asset-key", |cx, args| {
+        let rp = args[3].i32() as u32;
+        cx.u8(rp, 0);
+        cx.list_at(rp + 4, 1, 4, b"base:gold_nugget");
+        Ok(vec![])
+    });
+    h.on("manifold:entity/messages#raise", ok);
+    let mut run = Run::new(&linked, h);
+    let started = hook(&mut run, "Crow.stash#start", &call_wire(None, 100));
+    assert_eq!(started[0], 6, "`Started`");
+    let (frames, wake) = poll(&started).expect("paused at its wait");
+    assert_eq!(wake, 100 + rate / 2);
+    // The carried drop is 501, lasting id 5010 (kept as a zigzag varint); found
+    // again it is 9 (this host's `resolve-id`).
+    let mut lasting = Vec::new();
+    let mut v = 5010u64 << 1;
+    while v >= 0x80 {
+        lasting.push((v as u8 & 0x7f) | 0x80);
+        v >>= 7;
+    }
+    lasting.push(v as u8);
+    assert!(
+        frames.windows(lasting.len()).any(|w| w == lasting),
+        "the frame keeps the drop's lasting id: {frames:?}"
+    );
+    let done = hook(&mut run, "Crow.stash#resume", &task_wire(wake, &frames));
+    assert_eq!((done[0], poll(&done)), (7, Err(None)), "`.done`");
+    let reads = run.m.host.asked("manifold:item/amounts#read-drop");
+    assert_eq!(reads.len(), 1);
+    assert_eq!(reads[0].args[0], Val::I64(9), "the drop found again, not 0");
+    let resolved = run.m.host.asked("manifold:entity/entity#resolve-id");
+    assert!(
+        resolved.iter().any(|r| r.args[0] == Val::I64(5010)),
+        "found again by its lasting id"
+    );
+    assert_eq!(
+        run.m.host.asked("manifold:entity/messages#raise").len(),
+        1,
+        "`hid` raised"
+    );
+}

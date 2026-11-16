@@ -210,3 +210,45 @@ component Tester {
     assert_eq!(w.var("Tester", "far"), vec![F64(5.0)]);
     assert_eq!(w.int("Tester", "kept"), 7);
 }
+
+/// A value read only by an `emit` after a wait is kept across it: the wait's frame
+/// holds it, so the event carries it, not a zero (the magpie's
+/// `emit hid(loot.kind)` after its `wait`, rung 12).
+#[test]
+fn what_an_emit_reads_after_a_wait_is_kept() {
+    let c = compile(
+        "component Drill {
+    var seen = 5
+    var running: Task? = none
+
+    fn counts() {
+        let n = seen + 1
+        wait 1s
+        emit counted(n)
+    }
+
+    on use(player: Player) {
+        running = start counts()
+    }
+
+    event counted(n: int)
+}
+",
+    );
+    let mut w = World::new(&c);
+    w.call("Drill.use", &PLAYER).unwrap();
+    w.run(200).unwrap();
+    let counted: Vec<Vec<patina_interp::Val>> =
+        w.m.host
+            .log
+            .iter()
+            .filter(|e| e.name == "emit:Drill.counted")
+            .map(|e| e.args.clone())
+            .collect();
+    assert_eq!(counted.len(), 1, "heard once");
+    assert_eq!(
+        counted[0][1..],
+        [patina_interp::Val::I64(6)],
+        "it carries the 6 read before the wait"
+    );
+}

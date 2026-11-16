@@ -523,9 +523,11 @@ impl<'m, H: Host> Machine<'m, H> {
                     let out = self.host.inst(&mut self.mem, i, &vals, &tys)?;
                     Self::set_results(f, locals, results, out, &|| format!("{i:?}"))?;
                 }
-                Inst::Emit { subject, .. } => {
-                    let v = self.op(locals, subject);
-                    self.host.inst(&mut self.mem, i, &[v], &[])?;
+                // The subject, then the values the event carries, flat.
+                Inst::Emit { subject, args, .. } => {
+                    let mut vals = vec![self.op(locals, subject)];
+                    vals.extend(args.iter().map(|a| self.op(locals, a)));
+                    self.host.inst(&mut self.mem, i, &vals, &[])?;
                 }
                 Inst::RunBegin => {
                     self.host.inst(&mut self.mem, i, &[], &[])?;

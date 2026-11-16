@@ -568,7 +568,20 @@ impl Walk<'_> {
                     self.expr(v);
                 }
             }
-            Stmt::Emit { .. } | Stmt::Fail { .. } | Stmt::Break { .. } | Stmt::Continue { .. } => {}
+            // What an event carries is read here: a value it names after a wait
+            // must be kept across it. (A failing function can't wait, P0807, but
+            // a failure's values are read here all the same.)
+            Stmt::Emit { args, .. } => {
+                for a in args {
+                    self.expr(a);
+                }
+            }
+            Stmt::Fail { values, .. } => {
+                for v in values {
+                    self.expr(v);
+                }
+            }
+            Stmt::Break { .. } | Stmt::Continue { .. } => {}
             Stmt::While {
                 cond, body, step, ..
             } => {
