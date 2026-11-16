@@ -538,6 +538,8 @@ pub struct World<'m> {
     pub m: Machine<'m, Stub>,
     pub mod_: &'m Compiled,
     pub tasks: Vec<Task>,
+    /// What the world was told is wrong, as the engine's problems say it.
+    pub problems: Vec<String>,
 }
 
 impl<'m> World<'m> {
@@ -585,6 +587,7 @@ impl<'m> World<'m> {
             m,
             mod_: c,
             tasks: Vec::new(),
+            problems: Vec::new(),
         };
         for (ci, comp) in c.components.iter().enumerate() {
             let layout = &c.layouts[ci];
@@ -1072,15 +1075,56 @@ impl World<'_> {
                 wake,
             });
         }
+        if !self.frames_fit(qualified, frames) {
+            return Ok(TaskStep::Failed(self.fail_code("other")));
+        }
         let out = self.resume_frames(qualified, frames, false)?;
         self.task_answer(qualified, &out)
     }
 
     /// Stop a task at its wait [H5]: its `defer`s run, innermost first, and it
-    /// makes no change but theirs. Whether it unwound (status 2).
+    /// makes no change but theirs. Whether it unwound (status 2): frames the code
+    /// no longer has run nothing, their `defer`s included.
     pub fn task_stop(&mut self, qualified: &str, frames: &[FrameRec]) -> Result<bool, Trap> {
+        if !self.frames_fit(qualified, frames) {
+            return Ok(false);
+        }
         let out = self.resume_frames(qualified, frames, true)?;
         Ok(out.first() == Some(&Val::I32(2)))
+    }
+
+    /// Whether every frame a task handed back is at a wait this code has, keeping
+    /// what this code keeps there: its function, site and layout [M4]. The frames
+    /// are the engine's while the task waits (E2), so code reloaded under it may not
+    /// have them; then the task can't carry on, the problem says why, and its old
+    /// code's `defer`s don't run (E17's limit).
+    fn frames_fit(&mut self, qualified: &str, frames: &[FrameRec]) -> bool {
+        let fits = |f: &FrameRec| {
+            self.mod_.bodies.iter().any(|b| {
+                b.lowered
+                    .sites_wait
+                    .iter()
+                    .any(|w| (w.function, w.site, w.layout) == (f.function, f.site, f.layout))
+            })
+        };
+        if frames.iter().all(fits) {
+            return true;
+        }
+        self.problems.push(format!(
+            "`{qualified}` was waiting when its code changed, at a wait the new code doesn't have as it was: it fails (`other`), and the brain chooses again; its `defer`s don't run"
+        ));
+        false
+    }
+
+    /// The `Fail` code of case `name` [H4].
+    fn fail_code(&self, name: &str) -> u16 {
+        self.mod_
+            .prelude
+            .enums
+            .iter()
+            .find(|e| e.name == "Fail")
+            .and_then(|e| e.cases.iter().position(|c| c == name))
+            .unwrap_or(0) as u16
     }
 
     fn resume_frames(

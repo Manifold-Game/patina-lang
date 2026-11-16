@@ -283,3 +283,10 @@ Limits are for each mod, each tick:
   refuses; the checker can't see what the function on the other side does, so it
   counts the call as a change (P0491). Call your own component's functions, or do it in
   a task.
+- **A brain task is never saved.** While it waits its frames are the engine's, kept in
+  the task's slot. A world saved mid-task comes back with the creature choosing
+  afresh; what the task changed before its wait is saved as any state is.
+- **Code reloaded under a waiting task** carries on from its wait when that wait, and
+  what the task keeps across it, is as it was. When it isn't, the task fails
+  (`other`), the problem says why, and the old code's `defer`s don't run (engine ask
+  E17: a reload that stops old tasks first, so they do).
