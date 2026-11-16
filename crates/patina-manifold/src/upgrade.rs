@@ -386,6 +386,7 @@ impl Glue<'_> {
         predicted: &[(u64, String)],
         answering: &[(u64, String)],
         offered: &[(u64, String)],
+        hooks: &[(u64, String)],
     ) -> Result<(), String> {
         let v = &self.resolved.version;
         let iface = format!("manifold:ecs/plugin-calls@{v}");
@@ -443,6 +444,20 @@ impl Glue<'_> {
                 let is = b.bin64(BinOp::Eq, l(function), i64c(*id as i64));
                 b.if_(l(is), |b| {
                     let r = b.call_fn(entry, vec![l(args), l(len)], &[ValTy::I32, ValTy::I32]);
+                    b.assign(out, Expr::Op(l(r[0])));
+                    b.assign(out_len, Expr::Op(l(r[1])));
+                    b.emit(Inst::Br(1));
+                });
+            }
+            // A brain hook answers its `HookAnswerWire` [H2].
+            for (id, entry) in hooks {
+                let is = b.bin64(BinOp::Eq, l(function), i64c(*id as i64));
+                b.if_(l(is), |b| {
+                    let r = b.call_fn(
+                        entry,
+                        vec![l(handle), l(args), l(len)],
+                        &[ValTy::I32, ValTy::I32],
+                    );
                     b.assign(out, Expr::Op(l(r[0])));
                     b.assign(out_len, Expr::Op(l(r[1])));
                     b.emit(Inst::Br(1));

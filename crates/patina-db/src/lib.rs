@@ -1190,6 +1190,15 @@ impl Db {
             }
         }
         diagnostics.append(&mut stale);
+        // What the compiler makes for a target a brain names that is a setting or
+        // a `var` [H2]: a body of its component, lowered with the others.
+        for (k, (ci, body)) in patina_sema::brains::target_getters(&components)
+            .into_iter()
+            .enumerate()
+        {
+            let file = components[ci].file.clone();
+            bodies.push((ci, BodyRef::Getter(k), body, file));
+        }
         // Predicted code: what it may do outside `server { }`, and where it makes the
         // effects the engine compares [P2, P3].
         let texts: BTreeMap<String, String> = parsed
@@ -1225,7 +1234,7 @@ impl Db {
                     which: match which {
                         BodyRef::Handler(h) => patina_sema::predict::Which::Handler(*h),
                         BodyRef::Fn(f) => patina_sema::predict::Which::Fn(*f),
-                        BodyRef::Upgrade => patina_sema::predict::Which::Other,
+                        BodyRef::Upgrade | BodyRef::Getter(_) => patina_sema::predict::Which::Other,
                     },
                     body,
                     file,

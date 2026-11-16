@@ -41,9 +41,9 @@ pub const PLAYERS_COUNT: &str = "patina.host.players.count";
 pub const NOW_MS: &str = "patina.host.now_ms";
 pub const ZONE_ONLY_TEAM: &str = "patina.host.zone.only_team";
 const FIND_BODY: &str = "patina.host.find_body";
-const STATE_SIZE: i32 = 56;
-const FRAME: i32 = 24;
-const MAX_FRAMES: i32 = 32;
+pub(crate) const STATE_SIZE: i32 = 56;
+pub(crate) const FRAME: i32 = 24;
+pub(crate) const MAX_FRAMES: i32 = 32;
 
 /// A resumable function the task system can resume: its engine number, its
 /// component and its parameters' flat types.
@@ -1599,7 +1599,7 @@ struct TaskImports {
 
 /// A due task's stack at `p` (advancing it), outermost frame first: its frames
 /// as the resume state holds them, and how many.
-fn read_stack(b: &mut FnBuilder, p: Local) -> (Local, Local) {
+pub(crate) fn read_stack(b: &mut FnBuilder, p: Local) -> (Local, Local) {
     let nframes = read_varint32(b, p);
     let size = b.bin32(BinOp::Mul, l(nframes), i32c(FRAME));
     let size = b.bin32(BinOp::Add, l(size), i32c(FRAME));
@@ -1653,7 +1653,7 @@ fn read_woke(b: &mut FnBuilder, p: Local) -> Local {
 
 /// The resume state for a due task's stack: its frames, none pushed yet, no
 /// wake. Gives where the frames its pausing calls push go.
-fn begin_resume(
+pub(crate) fn begin_resume(
     b: &mut FnBuilder,
     s: Local,
     inp: Local,
@@ -1676,7 +1676,7 @@ fn begin_resume(
     outp
 }
 
-fn zero_op(t: ValTy) -> Operand {
+pub(crate) fn zero_op(t: ValTy) -> Operand {
     match t {
         ValTy::I32 => i32c(0),
         ValTy::I64 => i64c(0),

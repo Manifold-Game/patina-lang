@@ -571,6 +571,9 @@ pub struct ComponentSig {
     /// Each place a brain file names one of its members, in the files' order [H2].
     /// Set for the whole mod by [`crate::brains::check_mod`].
     pub hooks: Vec<crate::brains::HookUse>,
+    /// `pub component`: another mod's brain file may name its `pub` functions
+    /// [X4, H2].
+    pub public: bool,
 }
 
 impl ComponentSig {
@@ -1257,6 +1260,7 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
         members: Vec<Member<'t>>,
         client: Option<TextRange>,
         block: Option<ast::BlockItem<'t>>,
+        public: bool,
     }
     let runs = sf
         .components()
@@ -1266,6 +1270,7 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
             members: c.members().collect(),
             client: c.client().map(|t| t.range),
             block: None,
+            public: c.syntax().tokens().next().is_some_and(|t| t.text == "pub"),
         })
         .chain(sf.blocks().map(|b| Runs {
             name: b.name(),
@@ -1273,6 +1278,7 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
             members: b.members().collect(),
             client: None,
             block: Some(b),
+            public: false,
         }))
         .collect::<Vec<_>>();
     for comp in runs {
@@ -1310,6 +1316,7 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
                 .map(|b| crate::blocks::block_sig(b, name, cx, &mut out.diagnostics)),
             brains: Vec::new(),
             hooks: Vec::new(),
+            public: comp.public,
         };
         // What it says it offers [X3]. A trait's events are the offerer's own.
         for t in comp.traits.iter().copied() {
@@ -1813,6 +1820,7 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
             block: None,
             brains: Vec::new(),
             hooks: Vec::new(),
+            public: false,
         };
         let me = holder.self_ty().unwrap_or(Ty::Error);
         let mut named: Vec<(String, TextRange)> = members

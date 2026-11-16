@@ -166,7 +166,7 @@ pub fn offered<'a>(
 impl Glue<'_> {
     /// The lasting id of the entity with handle `entity`, which `emit`, `start`
     /// and amounts act on: the host's answer, or the run fails saying it has none.
-    fn lasting_id(
+    pub(crate) fn lasting_id(
         &self,
         m: &mut Module,
         b: &mut FnBuilder,

@@ -19,6 +19,7 @@ pub mod frames;
 pub use patina_wasm::ship;
 pub mod glue;
 pub mod glue_ext;
+pub mod hooks;
 pub mod items;
 pub mod motion;
 pub mod offers;
@@ -91,6 +92,9 @@ pub enum BodyRef {
     Fn(usize),
     /// The component's `upgrade(old)` [O5].
     Upgrade,
+    /// The function the compiler made for a setting or `var` a brain names as a
+    /// target, by its place in `patina_sema::brains::target_getters` [H2].
+    Getter(usize),
 }
 
 /// What a module is linked from.
@@ -176,6 +180,27 @@ fn say_at_traps(body: &mut Vec<patina_ir::Inst>, said: &(patina_ir::Operand, pat
 /// Every instruction of a body, the nested ones too, without recursion: generated
 /// code nests about 770 deep at the parser's limit, and a walk should not cost
 /// stack by how deep code nests.
+/// Whether code of `m` starts (`start`) the function whose paused calls are
+/// numbered `fid`.
+fn starts(m: &Module, fid: u32) -> bool {
+    m.functions.iter().any(|f| {
+        let mut found = false;
+        each_inst(&f.body, &mut |i| {
+            if let patina_ir::Inst::Call {
+                callee: patina_ir::Callee::Func(name),
+                args,
+                ..
+            } = i
+                && name == patina_ir::lower::SPAWN
+                && args.get(2) == Some(&patina_ir::Operand::I32(fid as i32))
+            {
+                found = true;
+            }
+        });
+        found
+    })
+}
+
 pub(crate) fn each_inst<'a>(
     body: &'a [patina_ir::Inst],
     visit: &mut dyn FnMut(&'a patina_ir::Inst),
@@ -703,7 +728,12 @@ impl Backend {
                     && c.offers
                         .iter()
                         .any(|(t, _)| offers::crosses(input.prelude, *t))
-            });
+            })
+            // A brain's hooks write back only what they may change [H3].
+            || input
+                .components
+                .iter()
+                .any(|c| !c.hooks.is_empty() || (c.public && c.fns.iter().any(|f| f.public)));
         for f in glue.frame_fns(&mut m, &frames, &late_settings)? {
             m.functions.push(f);
         }
@@ -991,15 +1021,35 @@ impl Backend {
                 }
             }
         }
+        // A creature's hooks: what its brain files name, and what another mod's
+        // may [H2, X4].
+        let hooks = hooks::hooks(input.prelude, input.components, &|c| c.public);
         // Paused calls: the functions that wait, their sites, and `start` [M2, M3].
         let state = m.global(0);
         let mut resumables = Vec::new();
         let mut reaches = Vec::new();
         let mut wait_sites = Vec::new();
+        // Every wait of the mod's functions, for a brain task's frames to be at.
+        let mut hook_sites: Vec<(u32, u32, u64)> = Vec::new();
         for (ci, body, lowered) in &input.bodies {
             let BodyRef::Fn(fi) = body else { continue };
             let f = &input.components[*ci].fns[*fi];
             if !f.waits {
+                continue;
+            }
+            hook_sites.extend(
+                lowered
+                    .sites_wait
+                    .iter()
+                    .map(|w| (w.function, w.site, w.layout)),
+            );
+            // A brain task's frames are the engine's to keep in its task's slot
+            // (E2): it is never a task of the task system unless code `start`s it.
+            let fid = patina_ir::suspend::function_id(&f.qualified);
+            let brain_task = hooks.iter().any(|h| {
+                h.shape == patina_sema::brains::SlotShape::Task && h.qualified == f.qualified
+            });
+            if brain_task && !starts(&m, fid) {
                 continue;
             }
             resumables.push(tasks::Resumable {
@@ -1036,7 +1086,11 @@ impl Backend {
             .functions
             .iter()
             .any(|f| calls(&f.body, patina_ir::lower::SPAWN));
-        if task_runs || spawns {
+        // A brain task that waits needs the task runtime, not the task system.
+        let brain_tasks_wait = hooks
+            .iter()
+            .any(|h| h.shape == patina_sema::brains::SlotShape::Task && h.resumable);
+        if task_runs || spawns || brain_tasks_wait {
             for f in glue.task_runtime(&mut m, state)? {
                 glue::add_once(&mut m, f);
             }
@@ -1846,6 +1900,86 @@ impl Backend {
                 function: id,
             });
         }
+        // A creature's hooks [H2 to H5]: each an entry the engine calls through
+        // `plugin-calls`, declared with what it reads and writes (E1).
+        let mut hook_entries: Vec<(u64, String)> = Vec::new();
+        let mut hook_decls: Vec<decls::BrainHookRow> = Vec::new();
+        let other = self
+            .hooks
+            .fail_codes
+            .iter()
+            .position(|c| c == "other")
+            .ok_or("the host's fail codes have no `other`")? as u16;
+        for h in &hooks {
+            let access = input.access.get(&(h.component, h.body));
+            let hreach = reach(input.components, h.component);
+            let touch = match access {
+                Some(a) => frames::Touch::of(&frames, a),
+                None => frames::Touch::all(&frames),
+            };
+            let (reads, writes) = match access {
+                Some(a) if !a.reaches && !a.everything => {
+                    let (mut reads, mut writes) = (Vec::new(), Vec::new());
+                    for &c in &hreach {
+                        for (k, part) in frames[c].parts.iter().enumerate() {
+                            let id = type_id(&part.key(input.mod_id));
+                            if k == 0 || touch.loads[c] & (1 << k) != 0 {
+                                reads.push(id);
+                            }
+                            if touch.writes[c] & (1 << k) != 0 {
+                                writes.push(id);
+                            }
+                        }
+                    }
+                    (reads, writes)
+                }
+                _ => (all_parts.clone(), all_writes.clone()),
+            };
+            let cx = hooks::EntryCx {
+                frames: &frames,
+                reach: hreach,
+                touch,
+                state,
+                sites: &hook_sites,
+                other,
+            };
+            for &part in h.parts() {
+                let f = match part {
+                    hooks::Part::Hook => glue.hook_entry(&mut m, h, &cx)?,
+                    _ => glue.task_entry(&mut m, h, &cx, part)?,
+                };
+                let id = h.function_id(input.mod_id, part);
+                hook_entries.push((id, f.name.clone()));
+                m.functions.push(f);
+                functions.push(decls::FunctionDecl {
+                    id,
+                    name: h.function_name(input.mod_id, part),
+                    signature: 0,
+                    reads: reads.clone(),
+                    writes: writes.clone(),
+                    predicted: false,
+                    domains: true,
+                });
+            }
+            for name in &h.names {
+                hook_decls.push(decls::BrainHookRow {
+                    name: name.clone(),
+                    shape: h.shape,
+                    function: h.function_id(
+                        input.mod_id,
+                        if h.shape == patina_sema::brains::SlotShape::Task {
+                            hooks::Part::Start
+                        } else {
+                            hooks::Part::Hook
+                        },
+                    ),
+                    resume: (h.shape == patina_sema::brains::SlotShape::Task)
+                        .then(|| h.function_id(input.mod_id, hooks::Part::Resume)),
+                    stop: (h.shape == patina_sema::brains::SlotShape::Task)
+                        .then(|| h.function_id(input.mod_id, hooks::Part::Stop)),
+                });
+            }
+        }
         // The loads of some of a component's parts that the entries above asked
         // for.
         for f in glue.loads_asked_for(&mut m, &frames)? {
@@ -1858,9 +1992,17 @@ impl Backend {
             || !preds.is_empty()
             || !motion_entries.is_empty()
             || !offer_entries.is_empty()
+            || !hook_entries.is_empty()
             || block_calls;
         if engine_calls {
-            glue.calls_export(&mut m, &ups, &pred_entries, &motion_entries, &offer_entries)?;
+            glue.calls_export(
+                &mut m,
+                &ups,
+                &pred_entries,
+                &motion_entries,
+                &offer_entries,
+                &hook_entries,
+            )?;
         }
         if block_calls {
             glue.block_calls_export(&mut m, &block_offer_entries)?;
@@ -1895,6 +2037,7 @@ impl Backend {
         let declarations = decls::encode(
             &self.bundle,
             &DeclInput {
+                brain_hooks: &hook_decls,
                 brains: m
                     .imports
                     .iter()

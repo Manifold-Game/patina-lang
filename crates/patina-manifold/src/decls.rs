@@ -475,7 +475,20 @@ pub struct HandlerScope {
 /// take the low half (the engine's `ENTITY_KINDS_SHIFT`).
 pub const ENTITY_KINDS_SHIFT: u32 = 32;
 
+/// One brain hook (`ScriptDecls.brain_hooks`): the name a brain file gives it,
+/// its shape and its function; a task's resume and stop [H2, H4].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BrainHookRow {
+    pub name: String,
+    pub shape: patina_sema::brains::SlotShape,
+    pub function: u64,
+    pub resume: Option<u64>,
+    pub stop: Option<u64>,
+}
+
 pub struct DeclInput<'a> {
+    /// The mod's brain hooks [H2].
+    pub brain_hooks: &'a [BrainHookRow],
     /// The mod's code calls the engine's brain interface (`follow-path`): its
     /// systems and functions run with the `Ai` domain too.
     pub brains: bool,
@@ -1073,6 +1086,30 @@ pub fn encode(bundle: &HostBundle, input: &DeclInput<'_>) -> Result<Vec<u8>, Str
                             Value::record([
                                 ("function", Value::Uint(f.id)),
                                 ("domains", domains(input.brains)),
+                            ])
+                        })),
+                    ),
+                    (
+                        "brain_hooks",
+                        Value::list(input.brain_hooks.iter().map(|h| {
+                            use patina_sema::brains::SlotShape as S;
+                            let shape = match h.shape {
+                                S::Score => "Score",
+                                S::Condition => "Condition",
+                                S::Target => "Target",
+                                S::Task => "Task",
+                                S::Event => "Event",
+                            };
+                            let opt = |x: Option<u64>| match x {
+                                Some(f) => Value::some(Value::Uint(f)),
+                                None => Value::none(),
+                            };
+                            Value::record([
+                                ("name", Value::str(h.name.clone())),
+                                ("shape", Value::unit(shape)),
+                                ("function", Value::Uint(h.function)),
+                                ("resume", opt(h.resume)),
+                                ("stop", opt(h.stop)),
                             ])
                         })),
                     ),

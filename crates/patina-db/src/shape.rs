@@ -251,11 +251,12 @@ fn component(c: &ComponentSig, s: &mut Sides) {
         block,
         brains,
         hooks,
+        public,
     } = c;
     s.what(&(name, file, holder, client.is_some(), up.is_some()));
     // What brain files name of it: which brains are its, and each hook's place
     // and shape [H2].
-    s.what(&(brains, hooks));
+    s.what(&(brains, hooks, public));
     // A block's definition: what it declares, and where each part is written.
     if let Some(b) = block {
         s.place(&b.keyword);
