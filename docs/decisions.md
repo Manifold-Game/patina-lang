@@ -639,7 +639,11 @@ not listed here is still open.
   out, when an example needs one [decided under the owner's delegation, 2026-11-15].
 - A unique value the run holds can't be held across a `wait` (P0724): a wait ends the
   run. A unique part of a struct is named by its path (`sold.item`), each place once.
-  A value given on only one branch "might vanish" at the way out. In this compiler an
+  A value given on only one branch "might vanish" at the way out. A value never handed
+  on "would vanish here" at the first statement after the last one that names it (in a
+  call, at the called function's name), where nothing can hand it on any more, and the
+  fix inserts the hand-over there [the place decided under the owner's delegation,
+  2026-11-15]. In this compiler an
   amount can't be a struct's field yet [decided under the owner's delegation,
   2026-11-15].
 
@@ -783,7 +787,29 @@ not listed here is still open.
   properties. Scripts read and change them as `block.stage`, typed from the definition
   (`0..4`), and the checker keeps them in range. A `var` inside a `block` is an error whose
   quick fix adds the property to the definition. The engine allows 256 values per property
-  and 4,096 combinations per block type [B2].
+  and 4,096 combinations per block type [B2]. (Not built yet: today only collision and
+  `Boxes` shapes switch on a property. Every state of a type has the type's model, light
+  and drops, so a crop's stages look alike until the engine builds per-state ones
+  [2026-11-15].)
+- The compiler reads four fields of a block's definition: `name`, `properties`,
+  `settings` and `traits`. Every other field is the engine's to check. The definition is
+  found by the type's name in snake case (`block Nightbloom` is `…:nightbloom`) among the
+  mod's definitions (`data/declarations/blocks.ron`). A block's settings are read from
+  its type when it runs, once for a batch of runs, so a data patch reaches the running
+  script; only a timer's interval is fixed at load (below)
+  [decided under the owner's delegation, 2026-11-15 and 2026-11-16].
+- `block.stage = …` and `block.stage += …` are the mod's own edits of its own cell, made as
+  the mod: the use, timer or call that caused the run has already passed the engine. A
+  write the engine refuses fails the run in the engine's words, since a property write
+  has no `fails`. Writing a property its current value is no edit. A mod that changes a
+  block's properties needs `build.state` in its `uses`
+  [decided under the owner's delegation, 2026-11-15 and 2026-11-16].
+- The range pass keeps each property and each whole-number local to an interval through a
+  block's code: constants, settings with a literal default, `+ - * div % min max` and
+  `random(in:)` are followed, a comparison narrows its branches, and a call that can edit
+  blocks forgets what was known. A write that could leave the range, and a comparison
+  with a value outside it, are errors with words (b1)
+  [decided under the owner's delegation, 2026-11-15].
 - A block that `needs` a component gets one of the engine's block components on its cell:
   typed data stored beside the chunk's blocks, saved, synced by changed elements, up to
   64 KB, with an audience and an undo choice. Only blocks that need one pay for one. It is
@@ -805,6 +831,20 @@ not listed here is still open.
   handler runs every roll, so the studio offers to move it into the header [B4].
 - Timer intervals and chances use settings only, randomness comes from the world seed,
   and block timers run while the chunk is loaded [B4].
+- Built for blocks in all four forms. A timer's interval is fixed when the mod loads (the
+  definition's setting, else the script's default): a data patch or a live edit of it
+  is felt only after a restart, and the build says so. A `~` or `chance:` timer is a
+  block's; a component's timer runs exactly and refuses them (P0451). In this compiler a
+  block timer counted in ticks (`20t`) is refused with words. The engine's block timers
+  are declared in seconds, and how long a tick is is the world's, so ticks wait on the
+  engine taking a form counted in ticks [decided under the owner's delegation,
+  2026-11-15 and 2026-11-16; not built yet: an interval felt when its setting changes,
+  and ticks].
+- A failed run of a block fails its batch. The engine hands a mod one tick's runs of a
+  timer (or a type's catch-ups) as one record, and a run that fails drops that record, so
+  the other cells in it don't run that tick. The failure is said in words. Each run
+  undone alone and said once with a count, as entity timers are, waits on the engine
+  [2026-11-16; not built yet].
 - Engine note: a handler that opens with a check reading only the world
   (`if !world.clock.is_night { return }`) can be checked once per type, with its timer
   paused while the check is false.
@@ -813,7 +853,13 @@ not listed here is still open.
   from the world seed using its timer's chance (exact timers get the exact count, range
   timers an estimate); `away` is the time unloaded. A handler takes either or both. One
   call whatever the time away, so the engine needs no cap; the handler decides how far
-  back counts. Blocks with no handler stand still while unloaded [B5].
+  back counts. Blocks with no handler stand still while unloaded [B5]. In this compiler
+  `missed` is the count of the block's one timer: with no timer, or with several, it is
+  refused with words [decided under the owner's delegation, 2026-11-15].
+- A block's `on use(player: Player)` runs only for a block whose definition gives it
+  `manifold:usable` in `traits`, in any state. A block with `on use` whose definition
+  lacks it gets a warning, until the engine makes a type usable when a mod hears its use
+  [decided under the owner's delegation, 2026-11-15].
 - Missed runs count play time. An experience can count time with the server off through
   one capped world setting, shared with offline creatures. No `wait` inside `catch_up`;
   edits into unloaded neighbours fail cleanly. Components get the same event when their
@@ -821,6 +867,17 @@ not listed here is still open.
 - Reading the world: `world.block_at(pos) -> Block?` (`none` if the chunk isn't loaded),
   `world.is_empty`, `block.near`, answered from chunk data. Positions are `BlockPos` with
   `above`, `below`, `north` and the rest, and `+ offset` [B6].
+- `world.block_at(p)` gives the cell's type, through this tick's drafts; `== @kind`
+  compares types, so grass in any state is grass. Reading another block's properties is
+  not built. `world.is_empty(p)` is air through drafts, and an unloaded cell is not empty.
+  `block.near(@kind, within: n)` looks in the cube of side 2n+1 around the block, the block
+  left out, with `n` from 1 to 16. `random(in: a..b)` gives a whole number with both ends
+  in, keyed by the run's subject, the call's place, the mod and the run's draws so far, so
+  replays match and two mods never share draws. `random_offset(within: n)` is uniform over
+  the cube, (0, 0, 0) included. `world.clock.is_night` is false in a world with no day
+  [decided under the owner's delegation, 2026-11-15].
+- `world.set_block(spot, to: @kind)` labels its second argument, as every call does after
+  the first [decided under the owner's delegation, 2026-11-15].
 - Editing goes through the engine's one transaction system. `set_block` and `break_block`
   are checked at the call and `fail EditError` (`.unloaded`, `.protected(reason)`,
   `.busy`). An edit that passes is drafted: this run and every later run this tick see it,
@@ -828,6 +885,14 @@ not listed here is still open.
   undo records and the change log. A failed run's drafts are dropped. `world.can_edit(pos,
   by:)` asks without editing; `wait world.fill(area, with:)` is for edits that span
   ticks [B6].
+- Since 2026-11-16 the engine checks at the call everything that could refuse a run's
+  edit later, and applies the run's edits with the run, before its component writes
+  stand, with no review queue. A later run this tick may build on an earlier run's edit:
+  a pick and a growth of one bloom in one tick both succeed, and the later value stands.
+  `.busy` means only a chunk still applying an earlier large edit, a water queue full for
+  this tick, or a cell held by a run that has not finished. A cell that went A to B to A
+  in one tick makes no event [decided under the owner's delegation with the
+  blocks-for-rung-11 engine spec, 2026-11-15 and 2026-11-16].
 - A run a player caused (`use`, `request`) is checked as that player, so a script can't
   launder an edit past a claim. Runs nobody caused are checked as the experience, and
   protections can treat them separately [B6].
@@ -837,7 +902,9 @@ not listed here is still open.
   result for the run; every other refusal arrives at the call. The language shows a late
   refusal only as a diagnostic on the run, with no handler to react to it [B6, amended
   2026-11-08 with the world-queries engine spec, to avoid re-entrant calls into other
-  mods; the diagnostic agreed with the script-host-access engine spec].
+  mods; the diagnostic agreed with the script-host-access engine spec]. Superseded
+  2026-11-16: a run's own edits and item ops are not queued, so no reviewer sees them and
+  no late refusal arrives. Every *queued* transaction is still reviewed (the bullet above).
 - Making items rides on the engine's items system (named sources and sinks, balanced
   transactions, the ledger, drop policies) [B7]:
   - `ItemStack.mint(kind, count:, reason:)` is the rule source, keyed by the experience
@@ -848,6 +915,19 @@ not listed here is still open.
     `world.drop(stack, at:)` are the explicit forms; `stack.burn(reason)` is a named sink.
   - A new stack the full ground can't take is not made, and logged. A run's item changes
     are part of its one engine transaction, so they always balance.
+  - Built 2026-11-16: `player.receive(stack)` puts the stack in the bag, what doesn't fit
+    on the ground at the player's feet, and what the ground refuses in custody the player
+    claims at their next login (all of it, for a player who is not here). It never fails
+    for room; it needs the bag's Deposit right. `ItemStack.mint` of 0 gives none without
+    asking the engine [decided under the owner's delegation, 2026-11-15 and 2026-11-16].
+- A block can start tasks and `wait`: the task is owned by its cell, saved with its
+  chunk, waits while the chunk is away as an entity's task does while its entity is, and
+  is cancelled when the cell stops being that type (its `defer`s run, with `block`
+  unreadable). A chunk keeps at most 256 tasks and 1 MiB of them; the next start fails
+  the run in words. `emit` in a block raises the event on its cell, heard the next tick by
+  its type's own handlers; a block hears only events raised on its own cells
+  [decided under the owner's delegation with the blocks-for-rung-11 engine spec,
+  2026-11-15].
 
 ## Creatures
 
@@ -1133,6 +1213,15 @@ not listed here is still open.
 - A glue mod that depends on both can `extend beltworks.Conveyor: Freezable { … }`, using
   only the other mod's pub surface. Each type offers a trait once per server; clashes are
   refused at load [X3].
+- Built for blocks 2026-11-16. `world.all(Freezable, within:, of:)` finds blocks and
+  entities in one search, nearest first, at any distance the region query takes (up to
+  256 m), and costs nothing for chunks that hold no offering block. A thing found is
+  good for its tick by the engine's handle; a thing kept past the tick (in a `var`,
+  across a `wait`) is kept by its lasting form: an entity's lasting id, or the block's
+  cell. A mod calls its own blocks' offered functions directly, as it does its own
+  components'. A thing never crosses into another mod, since a `pub` function can't take
+  one. Only a mod that keeps things, or whose own blocks offer a trait it searches, pays
+  for the larger thing [decided under the owner's delegation, 2026-11-15 and 2026-11-16].
 - A struct offering a trait has each function the trait promises with exactly its
   parameters and result, unless the trait gives a default; a missing or different one
   is an error at the struct naming the signature to write. A call on a struct value
