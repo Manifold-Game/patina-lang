@@ -21,7 +21,7 @@ use std::sync::{Arc, Mutex};
 
 use manifold_ai::api::trace::ExitCode;
 use manifold_ai::memory::Memories;
-use manifold_ai::script::{HookError, Poll, ScriptTarget, SlotShape, TaskCall};
+use manifold_ai::script::{HookError, Poll, ScriptTarget, SlotShape, TaskCall, TaskStep};
 use manifold_ecs::{Entity, VoxelWorld};
 use manifold_mod_test::{Client, ModTest, ServeOptions, Server};
 use manifold_server_state::ai::{AiScriptBudget, AiScriptPort, HookCall, HookId, LinkError, Spent};
@@ -250,22 +250,32 @@ impl AiScriptPort for Counting {
         call: &HookCall<'_>,
         _: &mut Memories,
         _: &mut u64,
-    ) -> (Result<(TaskCall, Poll), HookError>, Spent) {
+    ) -> (Result<(TaskCall, TaskStep), HookError>, Spent) {
         self.calls.lock().unwrap().push(("task_start", call.now));
-        (Ok((TaskCall(1), Poll::Done)), Spent::default())
+        (Ok((TaskCall(1), TaskStep::handle(Poll::Done))), Spent::default())
     }
     fn task_resume(
         &self,
         call: &HookCall<'_>,
         _: TaskCall,
+        _: Option<&[u8]>,
         _: &mut Memories,
         _: &mut u64,
-    ) -> (Result<Poll, HookError>, Spent) {
+    ) -> (Result<TaskStep, HookError>, Spent) {
         self.calls.lock().unwrap().push(("task_resume", call.now));
-        (Ok(Poll::Done), Spent::default())
+        (Ok(TaskStep::handle(Poll::Done)), Spent::default())
     }
-    fn task_stop(&self, _: &VoxelWorld, _: Entity, _: TaskCall, _: ExitCode) {
-        self.calls.lock().unwrap().push(("task_stop", 0));
+    fn task_stop(
+        &self,
+        call: &HookCall<'_>,
+        _: TaskCall,
+        _: Option<&[u8]>,
+        _: ExitCode,
+        _: &mut Memories,
+        _: &mut u64,
+    ) -> (Result<(), HookError>, Spent) {
+        self.calls.lock().unwrap().push(("task_stop", call.now));
+        (Ok(()), Spent::default())
     }
 }
 
