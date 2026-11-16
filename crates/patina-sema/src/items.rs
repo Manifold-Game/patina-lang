@@ -4217,8 +4217,8 @@ fn handler_sig(
                         format!(
                             "`{event_name}`'s {} is {}, so it can't be {}",
                             ep.name,
-                            base.a(),
-                            t.a()
+                            a_type(prelude, base),
+                            a_type(prelude, t)
                         ),
                     ));
                     (Ty::Error, None)

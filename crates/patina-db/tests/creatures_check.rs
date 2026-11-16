@@ -585,6 +585,63 @@ fn a_components_event_carries_an_item_and_a_player() {
     assert!(coded(&d).is_empty(), "{:#?}", coded(&d));
 }
 
+// ---- `on given` --------------------------------------------------------------------
+
+/// A bird that hears gifts with `handler`, beside a nest.
+fn bird_given(handler: &str) -> Vec<(&'static str, String)> {
+    let body = format!("{FITTING}\n    let nest: Container\n    {handler}");
+    coded(&bird(&body, NAMES).2)
+}
+
+#[test]
+fn on_given_names_the_gift_and_the_giver() {
+    for handler in [
+        // The items are the run's to hand on; the giver may be any entity.
+        "on given(stack: ItemStack, by: Entity) { nest.put_or_drop(stack) }",
+        // A player only.
+        "on given(stack: ItemStack, by: Player) { nest.put_or_drop(stack) }",
+        // The names are the creator's, and a type may be left to the event.
+        "on given(gift, from) { nest.put_or_drop(gift) }",
+        // Naming no stack lifts nothing: the items stay in the creature's container.
+        "on given { }",
+        "on given() { }",
+        "on given(stack: ItemStack) { nest.put_or_drop(stack) }",
+    ] {
+        assert_eq!(bird_given(handler), [], "{handler}");
+    }
+}
+
+#[test]
+fn on_given_refuses_what_it_does_not_give() {
+    assert_eq!(
+        bird_given("on given(stack: int, by: Player) { }"),
+        [(
+            "P0503",
+            "`given`'s stack is an ItemStack, so it can't be an int".to_string()
+        )]
+    );
+    assert_eq!(
+        bird_given("on given(stack: ItemStack, by: Player, when: int) { nest.put_or_drop(stack) }"),
+        [(
+            "P0502",
+            "`given` gives 2 value(s); there is nothing for `when`".to_string()
+        )]
+    );
+}
+
+#[test]
+fn a_gift_named_must_be_handed_on() {
+    // The items are the run's once named [A6]: left in no one's hands they would
+    // vanish.
+    assert_eq!(
+        bird_given("on given(stack: ItemStack, by: Player) { }"),
+        [(
+            "P0706",
+            "`stack` would vanish here: it's never given to anyone.".to_string()
+        )]
+    );
+}
+
 // ---- The example ------------------------------------------------------------------
 
 #[test]
