@@ -28,6 +28,12 @@
 //! - `a_live_edit_reaches_the_next_run`: a body edit applies at the next run; an
 //!   interval edit is said to need a restart (P0970), since the engine takes a
 //!   block's timers when the mod loads (E10, on the engine's later list).
+//! - `a_setting_changed_in_data_reaches_the_built_script`: the block's definition
+//!   edited, its `petal` another item kind, and the mod not built again: after a
+//!   restart a pick gives that kind. A block's settings are its kind's, read when it
+//!   runs, not built into its code [B1]. (Live, without the restart, waits on the
+//!   harness: its session declares no block sources, so it applies no live block
+//!   edit.)
 //!
 //! A use is queued as the engine's use of a usable block queues one
 //! (`block_events::queue_use`); the time of day is set on the world's clock. The
@@ -52,6 +58,7 @@ const WATER: &str = "patina-crops:water";
 const GRASS: &str = "patina-crops:grass";
 const TICKER: &str = "patina-crops:ticker";
 const PETAL: &str = "patina-crops:night_petal";
+const DEW: &str = "patina-crops:dew";
 /// The player's bag: one slot, which any mod may put into (a pick's `receive`).
 const POUCH: &str = "patina-e2e-crops:pouch";
 const POUCH_LAYOUT: &str = r#"[
@@ -325,18 +332,42 @@ impl Rig {
 
     /// How many petals the player's bag holds.
     fn petals(&mut self) -> u64 {
+        self.held(PETAL)
+    }
+
+    /// How many items of `kind` the player's bag holds.
+    fn held(&mut self, kind: &'static str) -> u64 {
         let body = self.body.0;
         self.server
             .with_world(move |world| {
                 manifold_server_state::items::query::count_on(
                     world,
                     Entity::from_bits(body).unwrap(),
-                    PETAL,
+                    kind,
                     &manifold_item::ops::SectionSel::All,
                 )
             })
             .unwrap()
             .unwrap_or(0)
+    }
+
+    /// The bloom's setting `name` as the engine holds its definition, RON text.
+    fn setting(&mut self, name: &'static str) -> Option<String> {
+        self.server
+            .with_world(move |world| {
+                let registry = {
+                    let resources = world.resources_ref();
+                    Arc::clone(&*resources.get::<Arc<BlockRegistry>>())
+                };
+                let id = registry.lookup_by_name(BLOOM)?;
+                registry
+                    .authored(id)?
+                    .settings
+                    .iter()
+                    .find(|(n, _)| n == name)
+                    .map(|(_, v)| v.clone())
+            })
+            .unwrap()
     }
 
     /// Every entry of the item ledger not yet written to the store, as text.
@@ -760,5 +791,51 @@ fn a_live_edit_reaches_the_next_run() {
         "{:#?}",
         saved.warnings
     );
+    r.server.shutdown().unwrap();
+}
+
+#[test]
+fn a_setting_changed_in_data_reaches_the_built_script() {
+    let mut r = rig();
+    assert!(r.time_of_day(0.0), "the world has night");
+    let (bloom, water) = (r.cell(1), r.cell(3));
+    r.put(water, WATER);
+    r.put(bloom, BLOOM);
+    r.grow(bloom);
+    assert!(!r.time_of_day(0.5), "noon is day");
+    assert_eq!(r.setting("petal"), None, "the definition sets no petal: the script's");
+
+    // The definition in the session's folder edited, as a creator edits data: its
+    // `petal` is dew now. The mod is not built again: its component is the one
+    // built with the definition as it was.
+    let def = r.tmp.path().join(CROPS).join("assets/blocks/nightbloom.ron");
+    let text = std::fs::read_to_string(&def).unwrap();
+    let edited = text.replace(
+        "settings: { \"grow_time\": 1.0 }",
+        &format!("settings: {{ \"grow_time\": 1.0, \"petal\": \"{DEW}\" }}"),
+    );
+    assert_ne!(edited, text);
+    std::fs::write(&def, edited).unwrap();
+    let component = std::fs::read(r.crops.component()).unwrap();
+    // The harness's session has no live block edits (it declares no block
+    // sources), so the engine takes the data at a restart.
+    let mut r = r.restart();
+    assert_eq!(
+        std::fs::read(r.crops.component()).unwrap(),
+        component,
+        "not built again"
+    );
+    assert_eq!(r.setting("petal").as_deref(), Some(&*format!("\"{DEW}\"")));
+    assert!(!r.time_of_day(0.5), "noon is day");
+    assert_eq!(r.stage(bloom), 4, "still grown");
+
+    r.use_block(bloom);
+    r.step(4);
+    let problems = support::notices(&mut r.server);
+    assert_eq!(r.stage(bloom), 1, "picked: {problems:#?}");
+    let dew = r.held(DEW);
+    assert!((2..=4).contains(&dew), "2 to 4 of the kind the data names: {dew}");
+    assert_eq!(r.petals(), 0, "none of the script's default");
+    r.no_problems();
     r.server.shutdown().unwrap();
 }

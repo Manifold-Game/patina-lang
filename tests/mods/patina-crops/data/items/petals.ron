@@ -1,4 +1,7 @@
 // What a picked nightbloom gives.
 [
     ItemKind(id: "patina-crops:night_petal", components: { "manifold:max_stack": 16 }),
+    // A second kind, for the test that a live edit of the definition's `petal`
+    // reaches the next pick (crops.rs).
+    ItemKind(id: "patina-crops:dew", components: { "manifold:max_stack": 16 }),
 ]

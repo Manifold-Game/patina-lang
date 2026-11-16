@@ -704,6 +704,11 @@ impl Glue<'_> {
         let not_enough = self.types.case(&err, "not-enough")?;
         let busy = self.types.case(&err, "busy")?;
         let mut reasons = Vec::new();
+        let texted = |name: &str| {
+            self.types.cases(&err).unwrap_or_default().iter().any(|(case, carries)| {
+                case == name && carries.as_ref().is_some_and(|t| self.types.is_string(t))
+            })
+        };
         for (name, words) in [
             ("kind-mismatch", "the amounts are of different kinds"),
             ("unknown-kind", "this world has no such amount kind"),
@@ -723,9 +728,17 @@ impl Glue<'_> {
             ("other", "the amount call failed"),
         ] {
             if let Ok(c) = self.types.case(&err, name) {
-                reasons.push((c, Self::text(m, words)));
+                // A case that carries the engine's words (`other("unknown-target")`,
+                // `not-permitted`'s): said after ours.
+                let coded = texted(name);
+                let words = match coded {
+                    true => format!("{words}: "),
+                    false => words.to_string(),
+                };
+                reasons.push((c, Self::text(m, &words), coded));
             }
         }
+        let code_at = po + self.types.variant_payload(&err).unwrap_or(4);
         let other_text = Self::text(m, "the amount call failed");
         let busy_text = Self::text(m, "another run this tick holds that amount");
         let short_text = Self::text(m, "there is not enough of it");
@@ -776,7 +789,7 @@ impl Glue<'_> {
                     );
                 });
             }
-            for (c, (ptr, len)) in &reasons {
+            for (c, (ptr, len), coded) in &reasons {
                 let mut is = b.bin32(BinOp::Eq, l(case), i32c(*c as i32));
                 // Not the no room said as a status.
                 if no_room.as_ref().is_some_and(|(other, ..)| other == c) {
@@ -784,7 +797,17 @@ impl Glue<'_> {
                     is = b.bin32(BinOp::And, l(is), l(free));
                 }
                 b.if_(l(is), |b| {
-                    b.call_fn(FAIL_HERE, vec![ptr.clone(), len.clone()], &[]);
+                    if *coded {
+                        let p = b.load(MemTy::I32, l(rp), code_at);
+                        let n = b.load(MemTy::I32, l(rp), code_at + 4);
+                        b.call_fn(
+                            FAIL_JOINED,
+                            vec![ptr.clone(), len.clone(), i32c(0), i32c(0), l(p), l(n)],
+                            &[],
+                        );
+                    } else {
+                        b.call_fn(FAIL_HERE, vec![ptr.clone(), len.clone()], &[]);
+                    }
                 });
             }
             // An error this compiler has no words for is still an error: never

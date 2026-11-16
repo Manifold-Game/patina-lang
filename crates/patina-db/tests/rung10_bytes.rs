@@ -25,6 +25,13 @@
 //! before them), in the contract the component carries, not in its code: this
 //! compiler at `56d2a54`, which gave 35,182 and 75,664 against engine
 //! `f2c04f991`, gives 36,338 and 76,829 against `3767329359`.
+//!
+//! In rung 11 the coin mod is 320 bytes more (36,658): an amount call the engine
+//! refuses with words of its own (`other("unknown-target")`, `not-permitted`'s
+//! reason) now says them after this compiler's, as the rule for every host call's
+//! answer has it (decisions, Failure: what was refused and the engine's reason).
+//! Before, those words were dropped. Re-set by the orchestrator for that cause,
+//! 2026-11-16. The towers make no amount call: as they were.
 //! Fails without an engine.
 
 mod review_driver_support;
@@ -49,5 +56,5 @@ fn the_coin_mod_and_the_towers_are_as_they_were() {
         return;
     };
     eprintln!("patina-coin {coin}, patina-towers {towers}");
-    assert_eq!((coin, towers), (36_338, 76_829));
+    assert_eq!((coin, towers), (36_658, 76_829));
 }
