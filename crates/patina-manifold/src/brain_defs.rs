@@ -317,6 +317,14 @@ pub fn read(file: &str, text: &str) -> BrainData {
             _ => {}
         }
     }
+    // Each script's line, for messages in the scripts it names.
+    let line = |r: TextRange| text[..r.start as usize].matches('\n').count() as u32 + 1;
+    for s in data.brains.iter_mut().flat_map(|b| b.slots.iter_mut()) {
+        s.line = line(s.range);
+    }
+    for s in data.trees.iter_mut().flat_map(|t| t.slots.iter_mut()) {
+        s.line = line(s.range);
+    }
     data
 }
 
@@ -327,6 +335,7 @@ fn slot(toks: &[Token], name_at: usize, shape: SlotShape, activity: Option<Strin
         shape,
         range: range(t),
         activity,
+        line: 0,
     }
 }
 
@@ -460,6 +469,7 @@ mod tests {
             ("shininess", SlotShape::Score, Some("game:steal"))
         );
         assert_eq!(at(MAGPIE, s.range), "shininess");
+        assert_eq!(s.line, 17);
         let t = &d.trees[0];
         assert_eq!(t.key, "game:magpie_steal");
         let slots: Vec<_> = t.slots.iter().map(|s| (s.name.as_str(), s.shape)).collect();

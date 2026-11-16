@@ -52,6 +52,8 @@ pub struct Slot {
     pub shape: SlotShape,
     /// The name's text, inside its quotes.
     pub range: TextRange,
+    /// Its line in the file, from 1: how a script's message names the place.
+    pub line: u32,
     /// The activity it belongs to, by key: a consideration's, or an activity's
     /// `targets`. None in a state tree.
     pub activity: Option<String>,
@@ -201,6 +203,8 @@ pub struct HookUse {
     /// The brain it serves, by key; none for a state tree no brain of the mod runs.
     pub brain: Option<String>,
     pub candidate: Candidate,
+    /// Its line in the brain file.
+    pub line: u32,
 }
 
 impl HookUse {
@@ -649,6 +653,7 @@ pub fn check_mod(
                     file: place.file.to_string(),
                     brain: place.brains.first().cloned(),
                     candidate: place.candidate,
+                    line: place.slot.line,
                 },
                 place.brains.clone(),
             ));

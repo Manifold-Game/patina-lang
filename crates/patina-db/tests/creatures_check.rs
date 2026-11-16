@@ -215,6 +215,35 @@ fn a_name_no_script_has_is_the_brain_files_error() {
 }
 
 #[test]
+fn removing_a_named_function_while_watching_is_the_scripts_error_too() {
+    // `patina watch` and the studio hold the last build: an edit that takes a
+    // function a brain names away is an error at its component as well.
+    let backend =
+        backend().expect("an engine checkout: PATINA_MANIFOLD_ENGINE, or one linked at engine/");
+    let brain = bird_brain("score", "idle", "home", "go");
+    let data = [("bird.brain.ron", brain.as_str()), ("bird.memories.ron", BIRD_MEMORIES)];
+    let src = format!("component Bird {{\n    needs brain: Brain\n{FITTING}\n}}\n");
+    let mut db = db(&backend, &[("bird.pta", &src)], &data);
+    assert!(coded(&db.build("game", &Default::default()).diagnostics).is_empty());
+    let renamed = src.replace("fn idle()", "fn rest()");
+    db.set_file("scripts/bird.pta", renamed.clone());
+    let d = db.build("game", &Default::default()).diagnostics;
+    let mine: Vec<&Diagnostic> = d.iter().filter(|d| d.file == "scripts/bird.pta").collect();
+    assert_eq!(mine.len(), 1, "{:#?}", coded(&d));
+    assert_eq!(mine[0].code, "P0490");
+    assert_eq!(at(&renamed, mine[0]), "Bird");
+    assert_eq!(
+        mine[0].message,
+        "`idle` is named by bird.brain.ron (line 9): removing it leaves that consideration with no score"
+    );
+    // The brain file's own error stands beside it.
+    assert!(d.iter().any(|d| d.code == "P0480" && d.file == "bird.brain.ron"));
+    // Put back, both go.
+    db.set_file("scripts/bird.pta", src);
+    assert!(coded(&db.build("game", &Default::default()).diagnostics).is_empty());
+}
+
+#[test]
 fn a_name_two_components_have_is_written_with_its_component() {
     let src = format!(
         "component Bird {{\n    needs brain: Brain\n{FITTING}\n}}\n\ncomponent Crow {{\n    fn idle() -> float {{ return 0.2 }}\n}}\n"
