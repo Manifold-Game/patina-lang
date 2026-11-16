@@ -15,8 +15,9 @@
 //!   placed thing's entity now, and `amounts.place` into its own container; no
 //!   room is `.full` for `put`, and for `put_or_drop` the rest goes on the ground
 //!   beside it, in its world space.
-//! - **A look and a play** (`Entity.look_at`, `play_animation`): `brain.hold-look`
-//!   (a task's own look is released when it ends, E9) and `model-pose.play`.
+//! - **A look and a play** (`Entity.look_at`, `play_animation`): the entity op
+//!   `Face` toward the point, submitted as the mod (a brain task's own face is the
+//!   task's, let go when it ends, E9; a handler's holds), and `model-pose.play`.
 //!
 //! What the engine refuses fails the run at the call, in its words.
 
@@ -589,20 +590,40 @@ impl Glue<'_> {
                 b.finish()
             }
             Member::Face => {
+                // The entity op `Face` toward the point, checked at the call and
+                // submitted as the mod: a brain task's own face is the task's, let
+                // go when it ends (E9); a handler's holds.
+                let schemas = &self.bundle.schemas;
+                let op = schemas.variant("EntityOp", "Face")?.index;
+                let target = schemas.variant("Target", "Entity")?.index;
+                let point = schemas.variant("FaceToward", "Point")?.index;
                 let mut params = entity.to_vec();
                 params.extend([ValTy::F64; 3]);
                 let mut b = FnBuilder::new(member.name(shape), params, vec![]);
                 let agent = b.param(0);
                 let (x, y, z) = (b.param(2), b.param(3), b.param(4));
-                // `option<dvec3>`: some, then the point.
-                self.creature_call(
-                    m,
-                    &mut b,
-                    &brain,
-                    "hold-look",
-                    vec![l(agent), i32c(1), l(x), l(y), l(z)],
-                    "the creature couldn't look there",
-                )?;
+                // `[u32 length][postcard EntityOp::Face { target, toward, turn_rate }]`.
+                let buf = Self::alloc(&mut b, 64, 8);
+                let p = b.bin32(BinOp::Add, l(buf), i32c(4));
+                let varint = |b: &mut FnBuilder, v: Operand| {
+                    let next = b.call_fn(VARINT_WRITE, vec![l(p), v], &[ValTy::I32])[0];
+                    b.assign(p, Expr::Op(l(next)));
+                };
+                varint(&mut b, i64c(i64::from(op)));
+                varint(&mut b, i64c(i64::from(target)));
+                varint(&mut b, l(agent));
+                varint(&mut b, i64c(i64::from(point)));
+                for v in [x, y, z] {
+                    b.store(MemTy::F64, l(p), 0, l(v));
+                    b.assign(p, Expr::Bin(BinOp::Add, ValTy::I32, l(p), i32c(8)));
+                }
+                // No turn rate of its own.
+                b.store(MemTy::U8, l(p), 0, i32c(0));
+                b.assign(p, Expr::Bin(BinOp::Add, ValTy::I32, l(p), i32c(1)));
+                let total = b.bin32(BinOp::Sub, l(p), l(buf));
+                let body = b.bin32(BinOp::Sub, l(total), i32c(4));
+                b.store(MemTy::I32, l(buf), 0, l(body));
+                b.call_fn(crate::glue_ext::SUBMIT_CHECKED, vec![l(buf), l(total)], &[]);
                 b.ret(vec![]);
                 b.finish()
             }

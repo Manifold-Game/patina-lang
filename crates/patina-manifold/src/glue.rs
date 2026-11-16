@@ -601,6 +601,9 @@ impl<'a> Glue<'a> {
         let creature: Vec<(crate::creature::Member, String)> =
             self.creature_fns.borrow().iter().cloned().collect();
         for (member, shape) in creature {
+            if member == crate::creature::Member::Face {
+                used.submit = true;
+            }
             let f = self.creature_fn(m, member, &shape)?;
             add(m, f);
         }

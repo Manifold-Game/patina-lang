@@ -342,7 +342,9 @@ impl Backend {
             .filter(|(_, l)| {
                 matches!(
                     l,
-                    bindings::Lowering::TurnPart { .. } | bindings::Lowering::Despawn { .. }
+                    bindings::Lowering::TurnPart { .. }
+                        | bindings::Lowering::Despawn { .. }
+                        | bindings::Lowering::Creature(crate::creature::Member::Face)
                 )
             })
             .map(|(id, _)| *id)

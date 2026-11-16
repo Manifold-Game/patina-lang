@@ -287,7 +287,7 @@ const CREATURE_CALLS: &[(&str, &str)] = &[
     ("guest:carrier.drop", "manifold:entity/brain#put-down"),
     ("guest:container.put", "manifold:item/amounts#place"),
     ("guest:container.put_or_drop", "manifold:item/amounts#place"),
-    ("guest:face", "manifold:entity/brain#hold-look"),
+    ("guest:face", "manifold:entity/entity#submit"),
     ("guest:play", "manifold:entity/model-pose#play"),
 ];
 

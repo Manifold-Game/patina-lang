@@ -31,9 +31,10 @@ dir = "assets"
 
 # `take` takes the drop the magpie carries and a gift is lifted out of its crop
 # (`item.edit`); `put` and `put_or_drop` place into the nest, whose layout lets
-# the mod in (`container.access`); a play needs `gameplay.presentation`.
+# the mod in (`container.access`); a play needs `gameplay.presentation`. `look_at`
+# is the entity op `face` on the magpie, which the world owns (`entity.others`).
 [permissions]
-uses = ["item.edit", "container.access", "gameplay.presentation"]
+uses = ["item.edit", "container.access", "gameplay.presentation", "entity.others"]
 
 # Patina modules keep nothing in their own memory between calls.
 [runtime]
