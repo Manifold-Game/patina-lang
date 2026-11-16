@@ -483,3 +483,306 @@ fn a_reward_is_received_and_nothing_is_no_call() {
         [Val::I32(5), Val::I64(0xAB), Val::I64(0xCD)]
     );
 }
+
+// ---- The conveyor: a block type offering a trait [X3, E6 to E8] ---------------------
+//
+// The example's conveyor (`09-freeze-spell`), with the trait in its own mod. The
+// engine calls `freeze` on one of its cells through `plugin-block-calls`; the
+// thaw is a task owned by the cell, resumed from `take-due-on-blocks`; `thawed` is
+// raised on the cell. The engine's values here: a conveyor is type 9, a value is
+// 2000 + frozen, `frozen` is slot 6.
+
+const FREEZABLE: &str = "pub trait Freezable {
+    fn freeze(duration: time)
+    fn is_frozen() -> bool => false
+    event thawed()
+}
+";
+const CONVEYOR: &str =
+    include_str!("../../../examples/scripts/09-freeze-spell/beltworks__conveyor.pta");
+const CONVEYOR_DEF: &str =
+    include_str!("../../../examples/scripts/09-freeze-spell/beltworks__conveyor.block.ron");
+const BELT: u32 = 9;
+
+fn conveyor() -> patina_manifold::Linked {
+    let backend = engine::backend()
+        .expect("an engine checkout: PATINA_MANIFOLD_ENGINE, or one linked at engine/");
+    let mut db = Db::new(Arc::clone(&backend));
+    let mut assets = Assets::parse("");
+    assets.add_block(
+        patina_manifold::block_defs::read("beltworks__conveyor.block.ron", CONVEYOR_DEF)
+            .expect("the conveyor's definition"),
+    );
+    db.set_assets(assets);
+    db.set_file("scripts/freezable.pta", FREEZABLE.to_string());
+    db.set_file("scripts/conveyor.pta", CONVEYOR.to_string());
+    let built = db.build("beltworks", &Default::default());
+    let errors: Vec<_> = built.diagnostics.iter().filter(|d| d.is_error()).collect();
+    assert!(errors.is_empty(), "{errors:#?}");
+    built.linked.expect("it links")
+}
+
+fn varint(mut v: u64) -> Vec<u8> {
+    let mut out = Vec::new();
+    loop {
+        let byte = (v & 0x7f) as u8;
+        v >>= 7;
+        if v == 0 {
+            out.push(byte);
+            return out;
+        }
+        out.push(byte | 0x80);
+    }
+}
+
+fn read_varint(bytes: &[u8], at: &mut usize) -> u64 {
+    let mut v = 0u64;
+    let mut shift = 0;
+    loop {
+        let byte = bytes[*at];
+        *at += 1;
+        v |= u64::from(byte & 0x7f) << shift;
+        if byte & 0x80 == 0 {
+            return v;
+        }
+        shift += 7;
+    }
+}
+
+/// Where a stack (`Vec<TaskFrame>`) at `at` ends.
+fn stack_end(bytes: &[u8], mut at: usize) -> usize {
+    let frames = read_varint(bytes, &mut at);
+    for _ in 0..frames {
+        for _ in 0..3 {
+            read_varint(bytes, &mut at);
+        }
+        let n = read_varint(bytes, &mut at) as usize;
+        at += n;
+    }
+    at
+}
+
+#[test]
+fn a_conveyor_offers_freezable_on_its_cells() {
+    let linked = conveyor();
+    let imports: Vec<String> = linked
+        .pir
+        .imports
+        .iter()
+        .map(|i| format!("{}#{}", i.module, i.name))
+        .collect();
+    for want in [
+        "#start-on-block",
+        "#take-due-on-blocks",
+        "#raise-on-block",
+        "#block-at",
+        "#with-prop",
+        "#set-block",
+    ] {
+        assert!(imports.iter().any(|i| i.ends_with(want)), "{want} in {imports:#?}");
+    }
+    assert!(
+        linked
+            .pir
+            .exports
+            .iter()
+            .any(|e| e.name.contains("plugin-block-calls") && e.name.ends_with("#call-on-block")),
+        "the block calls' export"
+    );
+    // Its offers are declared under the block type's offer id, not a component's.
+    let id = varint(patina_manifold::blocks::block_offer_id("beltworks:conveyor"));
+    assert!(
+        linked.declarations.windows(id.len()).any(|w| w == id.as_slice()),
+        "the block's offer id in the declarations"
+    );
+}
+
+/// The engine's block values, block edits, block tasks and raise, for the
+/// conveyor; and the bundle a call lends.
+fn belt_host() -> Scripted {
+    let mut h = Scripted::new();
+    h.on("manifold:world/world-edit#block-at", |cx, args| {
+        let rp = args[5].i32() as u32;
+        cx.u8(rp, 0);
+        cx.u32(rp + 4, 2000);
+        Ok(vec![])
+    });
+    h.on("manifold:world/block-values#prop-slot", |cx, args| {
+        let rp = args[3].i32() as u32;
+        assert_eq!(cx.text(args[1], args[2]), "frozen");
+        cx.u8(rp, 0);
+        cx.u32(rp + 4, 6);
+        cx.u8(rp + 8, 1);
+        Ok(vec![])
+    });
+    h.on("manifold:world/block-values#prop", |cx, args| {
+        let rp = args[2].i32() as u32;
+        cx.u8(rp, 0);
+        cx.u32(rp + 4, args[0].i32() as u32 - 2000);
+        Ok(vec![])
+    });
+    h.on("manifold:world/block-values#with-prop", |cx, args| {
+        let rp = args[3].i32() as u32;
+        cx.u8(rp, 0);
+        cx.u32(rp + 4, 2000 + args[2].i32() as u32);
+        Ok(vec![])
+    });
+    h.on("manifold:world/world-edit#set-block", |cx, args| {
+        cx.u8(args[10].i32() as u32, 0);
+        Ok(vec![])
+    });
+    // `result<u64, task-error>`: the id at 8.
+    h.on("manifold:core/tasks#start-on-block", |cx, args| {
+        let rp = args[2].i32() as u32;
+        cx.u8(rp, 0);
+        cx.u64(rp + 8, 77);
+        Ok(vec![])
+    });
+    h.on(
+        "manifold:ecs/resource-bundle#[resource-drop]resource-bundle-handle",
+        |_, _| Ok(vec![]),
+    );
+    h.on("manifold:entity/messages#raise-on-block", |cx, args| {
+        cx.u8(args[10].i32() as u32, 0);
+        Ok(vec![])
+    });
+    h.on("manifold:world/world-time#tick", |_, _| Ok(vec![Val::I64(100)]));
+    // No entity's tasks are due.
+    h.on("manifold:core/tasks#take-due", |cx, args| {
+        let rp = args[2].i32() as u32;
+        cx.u32(rp, 0);
+        cx.u32(rp + 4, 0);
+        Ok(vec![])
+    });
+    for name in ["pause", "finish"] {
+        h.on(&format!("manifold:core/tasks#{name}"), |cx, args| {
+            cx.u8(args.last().unwrap().i32() as u32, 0);
+            Ok(vec![])
+        });
+    }
+    h
+}
+
+/// The bytes at `(ptr, len)` in the run's memory.
+fn bytes(run: &Machine<'_, Scripted>, ptr: Val, len: Val) -> Vec<u8> {
+    run.mem
+        .read(ptr.i32() as u32, len.i32() as u32)
+        .unwrap()
+        .to_vec()
+}
+
+/// `take-due-on-blocks` answering `due`.
+fn due_on_blocks(h: &mut Scripted, due: Vec<u8>) {
+    h.on("manifold:core/tasks#take-due-on-blocks", move |cx, args| {
+        let rp = args[2].i32() as u32;
+        let at = cx.alloc(&due);
+        cx.u32(rp, at);
+        cx.u32(rp + 4, due.len() as u32);
+        Ok(vec![])
+    });
+}
+
+#[test]
+fn freezing_a_conveyor_sets_its_cell_and_its_thaw_waits_on_the_cell() {
+    let linked = conveyor();
+    let mut run = Machine::new(&linked.pir, belt_host());
+    // The engine's call: `freeze(5s)` on the conveyor at (5, 64, -3).
+    const ARGS: u32 = 3 << 20;
+    run.mem.ensure(ARGS + 16);
+    run.mem.write(ARGS, &5.0f64.to_le_bytes()).unwrap();
+    let freeze = patina_manifold::offers::function_id("beltworks", "Conveyor.freeze");
+    let reply = run
+        .call(
+            "patina.export.block_call",
+            &[
+                Val::I32(1),
+                Val::I32(0),
+                Val::I32(0),
+                Val::I32(1),
+                Val::I64(0x1111),
+                Val::I64(0x2222),
+                Val::I32(5),
+                Val::I32(64),
+                Val::I32(-3),
+                Val::I32(BELT as i32),
+                Val::I64(freeze as i64),
+                Val::I32(ARGS as i32),
+                Val::I32(8),
+            ],
+        )
+        .unwrap();
+    assert!(run.host.failing.is_empty(), "{:?}", run.host.failing);
+    // returned, nothing.
+    assert_eq!(run.mem.read(reply[0].i32() as u32, 1).unwrap(), [0]);
+    // Frozen, set on its own cell as the mod.
+    let set = asked(&run, "set-block");
+    assert_eq!(set.len(), 1);
+    assert_eq!(
+        set[0][4..10],
+        [
+            Val::I64(0x1111),
+            Val::I64(0x2222),
+            Val::I32(5),
+            Val::I32(64),
+            Val::I32(-3),
+            Val::I32(2001),
+        ]
+    );
+    // The thaw: a task owned by the cell, its world high half first and each
+    // half big-endian, its place zigzag, its type, then the stack.
+    let start = asked(&run, "start-on-block");
+    let spawn = bytes(&run, start[0][0], start[0][1]);
+    let owner: Vec<u8> = [
+        &0x1111u64.to_be_bytes()[..],
+        &0x2222u64.to_be_bytes()[..],
+        &[10, 0x80, 0x01, 5],
+        &varint(u64::from(BELT)),
+    ]
+    .concat();
+    assert_eq!(spawn[..owner.len()], owner[..]);
+    assert_eq!(stack_end(&spawn, owner.len()), spawn.len(), "one stack after the owner");
+
+    // Its first turn (`woke-by: started`): it waits, and the task pauses.
+    let due = |stack: &[u8], woke: &[u8]| -> Vec<u8> {
+        [&[1u8][..], &varint(77), &owner, stack, woke].concat()
+    };
+    due_on_blocks(&mut run.host, due(&spawn[owner.len()..], &[0]));
+    run.call("patina.sys.tasks", &[Val::I32(1)]).unwrap();
+    assert!(run.host.failing.is_empty(), "{:?}", run.host.failing);
+    let pause = asked(&run, "pause");
+    assert_eq!(pause.len(), 1, "it waits");
+    assert_eq!(pause[0][0], Val::I64(77));
+    assert!(asked(&run, "raise-on-block").is_empty());
+    let paused = bytes(&run, pause[0][1], pause[0][2]);
+    let stack = paused[..stack_end(&paused, 0)].to_vec();
+
+    // Its time comes: the cell thaws, `thawed` is raised on it, and the task ends.
+    let woke: Vec<u8> = [&[1u8][..], &varint(200)].concat();
+    due_on_blocks(&mut run.host, due(&stack, &woke));
+    // The cell holds the frozen conveyor now.
+    run.host.on("manifold:world/world-edit#block-at", |cx, args| {
+        let rp = args[5].i32() as u32;
+        cx.u8(rp, 0);
+        cx.u32(rp + 4, 2001);
+        Ok(vec![])
+    });
+    run.call("patina.sys.tasks", &[Val::I32(1)]).unwrap();
+    assert!(run.host.failing.is_empty(), "{:?}", run.host.failing);
+    let set = asked(&run, "set-block");
+    assert_eq!(set.len(), 2);
+    assert_eq!(set[1][9], Val::I32(2000), "thawed");
+    let raised = asked(&run, "raise-on-block");
+    assert_eq!(raised.len(), 1);
+    assert_eq!(
+        raised[0][..5],
+        [
+            Val::I64(0x1111),
+            Val::I64(0x2222),
+            Val::I32(5),
+            Val::I32(64),
+            Val::I32(-3),
+        ]
+    );
+    assert_eq!(bytes(&run, raised[0][5], raised[0][6]), b"conveyor.thawed");
+    assert_eq!(asked(&run, "finish").len(), 1, "it ends");
+}

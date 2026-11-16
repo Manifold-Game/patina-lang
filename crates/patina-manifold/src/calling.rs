@@ -25,7 +25,7 @@ use patina_ir::lower::flat;
 use patina_ir::{BinOp, Callee, Expr, Function, Inst, Local, MemTy, Module, Operand, UnOp, ValTy};
 use patina_sema::HostPrelude;
 
-use crate::glue::Glue;
+use crate::glue::{Glue, fill};
 use crate::wire;
 
 /// `position(handle) -> (x, y, z)`: where an entity is.
@@ -41,6 +41,21 @@ pub const FIND: &str = "patina.query.find";
 /// `host_call(handle, component, method, args, len) -> (bytes, len)`: a call
 /// through a trait that another mod answers.
 pub const HOST_CALL: &str = "patina.trait.host_call";
+/// `near(trait, shape, within, x, y, z) -> (list, n)`: every entity and block
+/// cell offering a trait in a sphere, nearest first, as a list of things [E7].
+pub const NEAR: &str = "patina.query.near";
+
+/// How a search for a trait finds blocks [E7].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Near {
+    /// It doesn't: the entity search ([`FIND`]) alone.
+    No,
+    /// In a region it does ([`NEAR`]), and the mod's code searches for the
+    /// trait only in regions: the entry is that search alone.
+    Region,
+    /// In a region it does; everywhere, the entity search.
+    RegionAndEverywhere,
+}
 
 /// The most things one query asks the engine for (its own cap for one call).
 const MAX_FOUND: i32 = 4096;
@@ -345,14 +360,166 @@ impl Glue<'_> {
         Ok(b.finish())
     }
 
+    /// [`NEAR`]: `entity.offering-near` by a trait and its shape, in a sphere in this
+    /// world: every entity and every block cell whose type offers it, through this
+    /// tick's edits, nearest first [E7]. Each is a thing as a list holds one: its
+    /// handle, which lasts the tick, then 0 for the lasting id and for the
+    /// component, so a call through the trait goes to the host by the handle
+    /// (`calls.call-on`, [`HOST_CALL`]) and never branches on what was found.
+    pub fn query_near_fn(&self, m: &mut Module) -> Result<Function, String> {
+        let iface = self.entity_if();
+        let (near, sig) = self.import(m, &iface, "offering-near")?;
+        if !sig.indirect_params || sig.params != [ValTy::I32, ValTy::I32] {
+            return Err(
+                "entity.offering-near no longer takes its arguments in memory: update the Manifold backend"
+                    .into(),
+            );
+        }
+        let ret = self.types.result_of(&iface, "offering-near")?;
+        let (po, ok, _) = self.types.result_payload(&ret)?;
+        let found = self
+            .types
+            .list_element(&ok.ok_or("offering-near gives no list")?)?;
+        let stride = self.types.size(&found);
+        let (handle_at, _) = self.types.field(&found, "handle")?;
+        let param = |name: &str| self.types.param_of(&iface, "offering-near", name);
+        let (which, space, shape, filter, max) = (
+            param("which")?,
+            param("space")?,
+            param("shape")?,
+            param("filter")?,
+            param("max")?,
+        );
+        let at = self
+            .types
+            .layouts
+            .offsets([&which, &space, &shape, &filter, &max]);
+        let size = (at[4] + self.types.size(&max)).next_multiple_of(8);
+        let by_trait = self.types.case(&which, "trait-shape")?;
+        let which_at = at[0] + self.types.variant_payload(&which)?;
+        let sphere = self.types.case(&shape, "sphere")?;
+        let sphere_at = at[2] + self.types.variant_payload(&shape)?;
+        let (players_at, _) = self.types.field(&filter, "include-players")?;
+
+        let mut b = FnBuilder::new(
+            NEAR,
+            vec![
+                ValTy::I64,
+                ValTy::I64,
+                ValTy::F64,
+                ValTy::F64,
+                ValTy::F64,
+                ValTy::F64,
+            ],
+            vec![ValTy::I32, ValTy::I32],
+        );
+        let (trait_id, shape_id, within) = (b.param(0), b.param(1), b.param(2));
+        let centre = [b.param(3), b.param(4), b.param(5)];
+        let args = Self::alloc(&mut b, size, 8);
+        // Everything not said is nothing: this world (`{0, 0}`), an empty filter.
+        b.emit(Inst::Zero {
+            dst: l(args),
+            len: i32c(size as i32),
+        });
+        b.store(MemTy::U8, l(args), at[0], i32c(by_trait as i32));
+        b.store(MemTy::I64, l(args), which_at, l(trait_id));
+        b.store(MemTy::I64, l(args), which_at + 8, l(shape_id));
+        b.store(MemTy::U8, l(args), at[2], i32c(sphere as i32));
+        for (k, c) in centre.iter().enumerate() {
+            b.store(MemTy::F64, l(args), sphere_at + 8 * k as u32, l(*c));
+        }
+        let radius = b.un(UnOp::F64ToF32Bits, ValTy::F64, l(within));
+        b.store(MemTy::I32, l(args), sphere_at + 24, l(radius));
+        // Players' bodies among them, as an entity search has them.
+        b.store(MemTy::U8, l(args), at[3] + players_at, i32c(1));
+        b.store(MemTy::I32, l(args), at[4], i32c(MAX_FOUND));
+        let rp = Self::alloc(&mut b, self.types.size(&ret).max(16), 8);
+        b.emit(Inst::Call {
+            callee: near,
+            args: vec![l(args), l(rp)],
+            results: vec![],
+        });
+        self.tick_limit(
+            &mut b,
+            &ret,
+            rp,
+            Some((i32c(1), l(within))),
+            vec![i32c(0), i32c(0)],
+        )?;
+        self.refuse_saying(
+            &mut b,
+            m,
+            &ret,
+            rp,
+            "the world was not searched",
+            &[],
+            &[("too-large", Self::TOO_MUCH_OR_WIDE)],
+        )?;
+        let rows = b.load(MemTy::I32, l(rp), po);
+        let n = b.load(MemTy::I32, l(rp), po + 4);
+        // As things: the handle, then no lasting id and no component.
+        let room = b.bin32(BinOp::Mul, l(n), i32c(patina_ir::THING_BYTES as i32));
+        let room = b.bin32(BinOp::Add, l(room), i32c(8));
+        let list = b.call_fn(
+            patina_ir::runtime::ALLOC,
+            vec![l(room), i32c(8)],
+            &[ValTy::I32],
+        )[0];
+        let i = b.set(ValTy::I32, Expr::Op(i32c(0)));
+        b.loop_(|b| {
+            let done = b.bin32(BinOp::GeS, l(i), l(n));
+            b.emit(Inst::BrIf(l(done), 1));
+            let from = b.bin32(BinOp::Mul, l(i), i32c(stride as i32));
+            let from = b.bin32(BinOp::Add, l(rows), l(from));
+            let to = b.bin32(BinOp::Mul, l(i), i32c(patina_ir::THING_BYTES as i32));
+            let to = b.bin32(BinOp::Add, l(list), l(to));
+            let handle = b.load(MemTy::I64, l(from), handle_at);
+            b.store(MemTy::I64, l(to), 0, l(handle));
+            b.store(MemTy::I64, l(to), 8, i64c(0));
+            b.store(MemTy::I64, l(to), 16, i64c(0));
+            b.assign(i, Expr::Bin(BinOp::Add, ValTy::I32, l(i), i32c(1)));
+            b.emit(Inst::Br(0));
+        });
+        b.ret(vec![l(list), l(n)]);
+        Ok(b.finish())
+    }
+
     /// One of the query entries the lowered code calls: `(has_region, within, x,
-    /// y, z) -> (list, n)`, by a trait and its shape or by component types.
-    fn query_entry(name: String, by: Result<(u64, u64), (Operand, usize)>) -> Function {
+    /// y, z) -> (list, n)`, by a trait and its shape or by component types. With
+    /// `near`, a search in a region finds blocks too ([`NEAR`]); and when the
+    /// mod's code never searches for it everywhere, that is all the entry does.
+    fn query_entry(
+        name: String,
+        by: Result<(u64, u64), (Operand, usize)>,
+        near: Near,
+    ) -> Function {
         let mut b = FnBuilder::new(
             name,
             vec![ValTy::I32, ValTy::F64, ValTy::F64, ValTy::F64, ValTy::F64],
             vec![ValTy::I32, ValTy::I32],
         );
+        if let (Ok((trait_id, shape)), Near::Region | Near::RegionAndEverywhere) = (&by, near) {
+            let near_search = |b: &mut FnBuilder| {
+                let r = b.call_fn(
+                    NEAR,
+                    vec![
+                        i64c(*trait_id as i64),
+                        i64c(*shape as i64),
+                        l(b.param(1)),
+                        l(b.param(2)),
+                        l(b.param(3)),
+                        l(b.param(4)),
+                    ],
+                    &[ValTy::I32, ValTy::I32],
+                );
+                b.ret(vec![l(r[0]), l(r[1])]);
+            };
+            if near == Near::Region {
+                near_search(&mut b);
+                return b.finish();
+            }
+            b.if_(l(b.param(0)), near_search);
+        }
         let (components, first, second) = match by {
             Ok((trait_id, shape)) => (0, i64c(trait_id as i64), i64c(shape as i64)),
             // Nothing in the mod carries it: nothing is found, and nothing asked.
@@ -385,9 +552,14 @@ impl Glue<'_> {
 
     /// `patina.query.trait.<Trait>`: the things that offer a trait other mods can
     /// name, in the shape this mod was built against: whichever mod's they are,
-    /// by what each mod declares it offers.
-    pub fn query_trait_fn(name: &str, trait_id: u64, shape: u64) -> Function {
-        Self::query_entry(patina_ir::query_trait_entry(name), Ok((trait_id, shape)))
+    /// by what each mod declares it offers. With `near` (the mod offers the trait
+    /// nowhere itself), a search in a region finds block cells too [E7].
+    pub fn query_trait_fn(name: &str, trait_id: u64, shape: u64, near: Near) -> Function {
+        Self::query_entry(
+            patina_ir::query_trait_entry(name),
+            Ok((trait_id, shape)),
+            near,
+        )
     }
 
     /// The component type ids `own`, as the list a search by components reads.
@@ -400,20 +572,30 @@ impl Glue<'_> {
     /// offer it are the mod's own, known here.
     pub fn query_own_trait_fn(m: &mut Module, name: &str, own: &[u64]) -> Function {
         let types = Self::type_list(m, own);
-        Self::query_entry(patina_ir::query_trait_entry(name), Err((types, own.len())))
+        Self::query_entry(
+            patina_ir::query_trait_entry(name),
+            Err((types, own.len())),
+            Near::No,
+        )
     }
 
     /// `patina.query.component.<Component>`: the entities carrying a component of
     /// the mod, by its type id.
     pub fn query_component_fn(m: &mut Module, name: &str, component: u64) -> Function {
         let types = Self::type_list(m, &[component]);
-        Self::query_entry(patina_ir::query_component_entry(name), Err((types, 1)))
+        Self::query_entry(
+            patina_ir::query_component_entry(name),
+            Err((types, 1)),
+            Near::No,
+        )
     }
 
     /// [`HOST_CALL`]: `calls.call` on an `offer` target: the host runs the function
     /// the thing's component's mod offers for `method`, inside this run. What it
-    /// refuses fails the run here, with its reason.
-    pub fn trait_host_call_fn(&self, m: &mut Module) -> Result<Function, String> {
+    /// refuses fails the run here, with its reason. With `found`, a thing with no
+    /// component is one a region search found ([`NEAR`]): `calls.call-on` its
+    /// handle, entity or block alike [E7].
+    pub fn trait_host_call_fn(&self, m: &mut Module, found: bool) -> Result<Function, String> {
         let iface = self.calls_if();
         let (call, sig) = self.import(m, &iface, "call")?;
         let ret = self.types.result_of(&iface, "call")?;
@@ -436,11 +618,43 @@ impl Glue<'_> {
             l(rp),
         ];
         self.checked_read(&sig, &args, &b)?;
-        b.emit(Inst::Call {
+        let call = Inst::Call {
             callee: call,
             args,
             results: vec![],
-        });
+        };
+        if found {
+            let (call_on, on_sig) = self.import(m, &iface, "call-on")?;
+            let on_ret = self.types.result_of(&iface, "call-on")?;
+            // One answer read for both: they must be laid out alike.
+            let same = self.types.size(&on_ret) == self.types.size(&ret)
+                && self.types.result_payload(&on_ret)?.0 == po;
+            if !same {
+                return Err("calls.call-on no longer answers as calls.call does: update the Manifold backend".into());
+            }
+            let subject = self.types.param_of(&iface, "call-on", "subject")?;
+            let found_case = self.types.case(&subject, "found")?;
+            let mut on_args = fill(
+                vec![i32c(found_case as i32), l(b.param(0))],
+                &self.types.flat(&subject)?,
+            );
+            on_args.extend([l(b.param(2)), l(b.param(3)), l(b.param(4)), l(rp)]);
+            self.checked_read(&on_sig, &on_args, &b)?;
+            let is_found = b.un(UnOp::Eqz, ValTy::I64, l(b.param(1)));
+            b.if_else(
+                l(is_found),
+                |b| {
+                    b.emit(Inst::Call {
+                        callee: call_on,
+                        args: on_args,
+                        results: vec![],
+                    })
+                },
+                |b| b.emit(call),
+            );
+        } else {
+            b.emit(call);
+        }
         self.refuse_saying(
             &mut b,
             m,

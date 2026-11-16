@@ -19,6 +19,12 @@
 //! value of the glue's own (the engine refuses to mint, take or split 0), so a
 //! split of 0 coins, as the auction's fee on a price under 10, gives none and
 //! doesn't fail the run (Q1).
+//!
+//! From engines `538e84f47` and `6ca32c3db` (rung 11's E6 to E8, then E2, E3 and
+//! 3b) the coin mod is 1,156 bytes more and the towers 1,165 (35,182 and 75,664
+//! before them), in the contract the component carries, not in its code: this
+//! compiler at `56d2a54`, which gave 35,182 and 75,664 against engine
+//! `f2c04f991`, gives 36,338 and 76,829 against `3767329359`.
 //! Fails without an engine.
 
 mod review_driver_support;
@@ -43,5 +49,5 @@ fn the_coin_mod_and_the_towers_are_as_they_were() {
         return;
     };
     eprintln!("patina-coin {coin}, patina-towers {towers}");
-    assert_eq!((coin, towers), (35_182, 75_664));
+    assert_eq!((coin, towers), (36_338, 76_829));
 }

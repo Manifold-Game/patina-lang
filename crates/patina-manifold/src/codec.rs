@@ -580,7 +580,7 @@ fn cell_mem(t: ValTy) -> MemTy {
 }
 
 /// An `i64` as a zigzag varint at `p`, advancing it.
-fn write_zigzag(b: &mut FnBuilder, p: Local, v: Local) {
+pub(crate) fn write_zigzag(b: &mut FnBuilder, p: Local, v: Local) {
     let shl = b.bin64(BinOp::Shl, l(v), i64c(1));
     let sign = b.bin64(BinOp::ShrS, l(v), i64c(63));
     let z = b.bin64(BinOp::Xor, l(shl), l(sign));

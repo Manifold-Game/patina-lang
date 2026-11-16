@@ -1,0 +1,18 @@
+// The conveyor of examples/scripts/09-freeze-spell/beltworks__conveyor.pta, as
+// written: a block that offers Freezable, its thaw a task owned by its cell.
+
+block Conveyor: Freezable {
+    // conveyor.block.ron: the engine moves things on top unless frozen
+    fn freeze(duration: time) {
+        block.frozen = true
+        start thaw_in(duration)
+    }
+
+    fn is_frozen() -> bool => block.frozen
+
+    fn thaw_in(duration: time) {
+        wait duration
+        block.frozen = false
+        emit thawed()
+    }
+}

@@ -65,6 +65,8 @@ pub struct Glue<'a> {
     /// The address of a block's run's cell record ([`crate::blocks`]), when the
     /// mod has a block's code that needs it.
     pub cell: std::cell::RefCell<Option<patina_ir::GlobalId>>,
+    /// The mod's block types, by name: what one emits is raised on its cell [E8].
+    pub blocks: BTreeSet<String>,
 }
 
 /// What [`Glue::lower_host`] found the module uses.
@@ -215,6 +217,7 @@ impl<'a> Glue<'a> {
             timers: None,
             draws: Default::default(),
             cell: Default::default(),
+            blocks: BTreeSet::new(),
         }
     }
 
@@ -1293,9 +1296,24 @@ impl<'a> Glue<'a> {
                         ));
                         return Ok(());
                     }
-                    used.emit = true;
                     let key = format!("{}.{event}", crate::decls::snake(&component));
                     let d = m.data(key.as_bytes().to_vec());
+                    // A block's event is raised on its cell: the run's.
+                    if self.blocks.contains(&component) {
+                        out.push(crate::glue_ext::call(
+                            crate::blocks::EMIT_BLOCK,
+                            vec![
+                                Operand::Data(d),
+                                i32c(key.len() as i32),
+                                i32c(i32::from(public)),
+                                i32c(0),
+                                i32c(0),
+                            ],
+                            vec![],
+                        ));
+                        return Ok(());
+                    }
+                    used.emit = true;
                     out.push(crate::glue_ext::call(
                         crate::glue_ext::EMIT,
                         vec![
@@ -2095,6 +2113,22 @@ impl<'a> Glue<'a> {
         let len = b.bin32(BinOp::Sub, l(q), l(buf));
         let key = format!("{}.{}", crate::decls::snake(&component.name), event.name);
         let d = m.data(key.as_bytes().to_vec());
+        // A block's is raised on its cell, the run's: the subject is no entity.
+        if component.is_block() {
+            b.call_fn(
+                crate::blocks::EMIT_BLOCK,
+                vec![
+                    Operand::Data(d),
+                    i32c(key.len() as i32),
+                    l(b.param(1)),
+                    l(buf),
+                    l(len),
+                ],
+                &[],
+            );
+            b.ret(vec![]);
+            return b.finish();
+        }
         b.call_fn(
             crate::glue_ext::EMIT_WITH,
             vec![

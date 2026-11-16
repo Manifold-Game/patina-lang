@@ -54,6 +54,8 @@ pub struct Backend {
     /// The world of a mod the engine calls functions of (its upgrades): the guest
     /// world and `plugin-calls`.
     pub world_calls: WorldId,
+    /// And of a mod whose block types offer a trait: `plugin-block-calls` too [E7].
+    pub world_block_calls: WorldId,
     pub prelude: HostPrelude,
     pub resolved: Resolved,
 }
@@ -63,6 +65,16 @@ pub struct Backend {
 fn guest_world(version: &str) -> String {
     format!(
         "package patina:guest;\n\nworld guest {{\n    include manifold:worlds/imports@{version};\n    export manifold:core/plugin-lifecycle@{version};\n    export manifold:ecs/plugin-systems@{version};\n}}\n\nworld guest-calls {{\n    include guest;\n    export manifold:ecs/plugin-calls@{version};\n}}\n"
+    )
+}
+
+/// The world of a mod whose block types offer a trait: the guest world with
+/// `plugin-calls` and `plugin-block-calls` [E7]. A package of its own, so that
+/// every other mod's component, which carries its own package's worlds, is byte
+/// for byte what it was.
+fn block_calls_world(version: &str) -> String {
+    format!(
+        "package patina:guest-blocks;\n\nworld guest-block-calls {{\n    include manifold:worlds/imports@{version};\n    export manifold:core/plugin-lifecycle@{version};\n    export manifold:ecs/plugin-systems@{version};\n    export manifold:ecs/plugin-calls@{version};\n    export manifold:ecs/plugin-block-calls@{version};\n}}\n"
     )
 }
 
@@ -319,11 +331,21 @@ impl Backend {
         let world_calls = resolve
             .select_world(&[pkg], Some("guest-calls"))
             .map_err(|e| format!("the guest world: {e:#}"))?;
+        let blocks_pkg = resolve
+            .push_source(
+                "patina-guest-blocks.wit",
+                &block_calls_world(&resolved.version),
+            )
+            .map_err(|e| format!("the guest world for block calls: {e:#}"))?;
+        let world_block_calls = resolve
+            .select_world(&[blocks_pkg], Some("guest-block-calls"))
+            .map_err(|e| format!("the guest world for block calls: {e:#}"))?;
         Ok(Backend {
             bundle,
             resolve,
             world,
             world_calls,
+            world_block_calls,
             prelude,
             resolved,
         })
@@ -371,6 +393,12 @@ impl Backend {
             input.amounts.to_vec(),
         );
         glue.pred_global = pred_global;
+        glue.blocks = input
+            .components
+            .iter()
+            .filter(|c| c.is_block())
+            .map(|c| c.name.clone())
+            .collect();
         // A mod with timers (`on every`): what its timer system and its timers'
         // code share. A mod with none has none of it.
         if input
@@ -629,8 +657,13 @@ impl Backend {
             let f = glue.emit_values_fn(&mut m, c, e);
             m.functions.push(f);
         }
-        if !emitted.is_empty() {
+        if emitted.iter().any(|(c, _)| !glue.blocks.contains(c)) {
             let f = glue.emit_with(&mut m)?;
+            m.functions.push(f);
+        }
+        // A block's events are raised on its cell [E8].
+        if calling::calls(&m, blocks::EMIT_BLOCK) {
+            let f = glue.emit_block_fn(&mut m)?;
             m.functions.push(f);
         }
         // Asset settings turned back into keys, one glue per registry used.
@@ -696,8 +729,54 @@ impl Backend {
         let mut method_calls: Vec<u64> = thunks.iter().filter_map(|t| t.id).collect();
         method_calls.sort_unstable();
         method_calls.dedup();
+        // A trait other mods can name that the mod offers nowhere itself is
+        // searched for in a region by `offering-near`, which finds block cells too
+        // [E7]: what it finds is called by its handle. A mod that offers the trait
+        // keeps the entity search, whose things it can tell its own by.
+        let near = |t: usize| {
+            offers::crosses(input.prelude, t as u16)
+                && !input.components.iter().any(|c| {
+                    (c.is_component() || c.is_block()) && c.offers.iter().any(|(o, _)| *o as usize == t)
+                })
+        };
+        let trait_queries = calling::called_with_prefix(&m, "patina.query.trait.");
+        // Whether the mod's code searches for a trait in a region, and whether
+        // everywhere: a search's first argument says whether it names a region.
+        let searched = |name: &str| {
+            let entry = patina_ir::query_trait_entry(name);
+            let (mut region, mut everywhere) = (false, false);
+            for f in &m.functions {
+                each_inst(&f.body, &mut |i| {
+                    if let patina_ir::Inst::Call {
+                        callee: patina_ir::Callee::Func(n),
+                        args,
+                        ..
+                    } = i
+                        && *n == entry
+                    {
+                        let named = args.first() == Some(&patina_ir::Operand::I32(1));
+                        region |= named;
+                        everywhere |= !named;
+                    }
+                });
+            }
+            (region, everywhere)
+        };
+        let search_of = |name: &str| -> calling::Near {
+            let t = input.prelude.traits.iter().position(|x| x.name == name);
+            match (t.is_some_and(near), searched(name)) {
+                (true, (true, false)) => calling::Near::Region,
+                (true, (true, true)) => calling::Near::RegionAndEverywhere,
+                _ => calling::Near::No,
+            }
+        };
+        let searches: Vec<(String, calling::Near)> = trait_queries
+            .iter()
+            .map(|name| (name.clone(), search_of(name)))
+            .collect();
+        let finds_near = searches.iter().any(|(_, s)| *s != calling::Near::No);
         if !method_calls.is_empty() {
-            let f = glue.trait_host_call_fn(&mut m)?;
+            let f = glue.trait_host_call_fn(&mut m, finds_near)?;
             m.functions.push(f);
         }
         for th in &thunks {
@@ -733,11 +812,18 @@ impl Backend {
         // mods' declarations say offers it, in the shape this mod was built
         // against), by a trait only this mod can name (its own offering
         // components), or by a component. One host function finds each.
-        let trait_queries = calling::called_with_prefix(&m, "patina.query.trait.");
         let component_queries = calling::called_with_prefix(&m, "patina.query.component.");
-        if !trait_queries.is_empty() || !component_queries.is_empty() {
+        // The entity search, unless every search is for a trait in a region that
+        // `offering-near` answers.
+        if !component_queries.is_empty()
+            || searches.iter().any(|(_, s)| *s != calling::Near::Region)
+        {
             let find = glue.query_find_fn(&mut m)?;
             m.functions.push(find);
+        }
+        if finds_near {
+            let f = glue.query_near_fn(&mut m)?;
+            m.functions.push(f);
         }
         // The traits other mods can name that this mod asks for or calls through.
         let mut traits_used: Vec<u16> = thunks
@@ -755,6 +841,10 @@ impl Backend {
                     name,
                     offers::trait_id(input.prelude, t as u16),
                     offers::shape_id(input.prelude, t as u16),
+                    searches
+                        .iter()
+                        .find(|(n, _)| n == name)
+                        .map_or(calling::Near::No, |(_, s)| *s),
                 )
             } else {
                 let own: Vec<u64> = input
@@ -856,8 +946,19 @@ impl Backend {
             }
         }
         if spawns {
-            let f = glue.spawn(&mut m, input.components)?;
+            // A block's code that starts a task starts it on its cell [E6].
+            let block_starts = m.functions.iter().any(|f| {
+                glue.blocks
+                    .iter()
+                    .any(|n| f.name.starts_with(&format!("{n}.")))
+                    && calls(&f.body, patina_ir::lower::SPAWN)
+            });
+            let f = glue.spawn(&mut m, input.components, block_starts)?;
             m.functions.push(f);
+            if block_starts {
+                let f = glue.block_spawn_fn(&mut m)?;
+                m.functions.push(f);
+            }
         }
         // A paused call that kept a player finds them again when it goes on.
         if m.functions
@@ -1423,6 +1524,7 @@ impl Backend {
             reach(input.components, c)
         });
         let mut offer_entries: Vec<(u64, String)> = Vec::new();
+        let mut block_offer_entries: Vec<(u64, String)> = Vec::new();
         let mut offer_decls: Vec<decls::OfferDecl> = Vec::new();
         let part_id =
             |c: &ComponentSig| type_id(&format!("{}:{}", input.mod_id, decls::snake(&c.name)));
@@ -1442,13 +1544,26 @@ impl Backend {
                 });
             }
         }
-        for c in input.components.iter().filter(|c| c.is_component()) {
+        // A block type's offers are under its offer id [E7].
+        let offer_id = |c: &ComponentSig| -> Result<u64, String> {
+            if !c.is_block() {
+                return Ok(part_id(c));
+            }
+            let def = c.block.as_ref().and_then(|b| b.def.as_ref());
+            let def = def.ok_or_else(|| format!("the block `{}` has no definition", c.name))?;
+            Ok(blocks::block_offer_id(&def.key))
+        };
+        for c in input
+            .components
+            .iter()
+            .filter(|c| c.is_component() || c.is_block())
+        {
             for &(t, _) in &c.offers {
                 if offers::crosses(input.prelude, t) {
                     trait_decls.push(decls::TraitDecl {
                         key: offers::trait_key(input.prelude, t),
                         shape: offers::shape_id(input.prelude, t),
-                        role: decls::TraitRole::Offers(part_id(c)),
+                        role: decls::TraitRole::Offers(offer_id(c)?),
                     });
                 }
             }
@@ -1468,9 +1583,17 @@ impl Backend {
                 .iter()
                 .position(|f| std::ptr::eq(f, o.func));
             let access = fi.and_then(|fi| input.access.get(&(o.component, BodyRef::Fn(fi))));
-            let f = glue.offer_entry(&mut m, &frames, o, input.prelude, access)?;
             let id = offers::function_id(input.mod_id, &o.func.qualified);
-            offer_entries.push((id, f.name.clone()));
+            // A block type's: called on one of its cells, through its own export.
+            let f = if o.comp.is_block() {
+                let f = glue.block_offer_entry(&mut m, o, input.prelude)?;
+                block_offer_entries.push((id, f.name.clone()));
+                f
+            } else {
+                let f = glue.offer_entry(&mut m, &frames, o, input.prelude, access)?;
+                offer_entries.push((id, f.name.clone()));
+                f
+            };
             m.functions.push(f);
             // What it declares it reads and writes: the parts its entry loads and
             // writes back, when its code stays on its own entity; every part of
@@ -1506,7 +1629,7 @@ impl Backend {
                 domains: true,
             });
             offer_decls.push(decls::OfferDecl {
-                component: part_id(o.comp),
+                component: offer_id(o.comp)?,
                 method: offers::method_id(
                     offers::owner(input.prelude, o.trait_id),
                     &tr.name,
@@ -1520,12 +1643,19 @@ impl Backend {
         for f in glue.loads_asked_for(&mut m, &frames)? {
             m.functions.push(f);
         }
+        // A mod whose block types offer exports `plugin-block-calls`, in a world that
+        // has `plugin-calls` too.
+        let block_calls = !block_offer_entries.is_empty();
         let engine_calls = !ups.is_empty()
             || !preds.is_empty()
             || !motion_entries.is_empty()
-            || !offer_entries.is_empty();
+            || !offer_entries.is_empty()
+            || block_calls;
         if engine_calls {
             glue.calls_export(&mut m, &ups, &pred_entries, &motion_entries, &offer_entries)?;
+        }
+        if block_calls {
+            glue.block_calls_export(&mut m, &block_offer_entries)?;
         }
         // A failure said in pieces joins them here.
         if calling::calls(&m, glue_ext::FAIL_REFUSED) {
@@ -1599,7 +1729,9 @@ impl Backend {
         m.functions.extend(maps);
 
         let core = patina_wasm::assemble(&m, PRODUCER)?;
-        let world = if engine_calls {
+        let world = if block_calls {
+            self.world_block_calls
+        } else if engine_calls {
             self.world_calls
         } else {
             self.world

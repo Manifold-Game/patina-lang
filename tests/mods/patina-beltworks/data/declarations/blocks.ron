@@ -1,0 +1,4 @@
+// The blocks Beltworks declares, as asset paths under assets/.
+[
+    "blocks/conveyor.ron",
+]

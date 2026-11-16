@@ -209,8 +209,14 @@ impl Glue<'_> {
 
     /// `spawn(component, owner, function, site, layout, locals, len) -> task`: a task
     /// owned by component `component` (by index) of entity `owner`, its one frame the
-    /// function's start [M3].
-    pub fn spawn(&self, m: &mut Module, components: &[ComponentSig]) -> Result<Function, String> {
+    /// function's start [M3]. With `block_starts`, a block's code starts some: a
+    /// task of a block type is owned by the run's cell instead [E6].
+    pub fn spawn(
+        &self,
+        m: &mut Module,
+        components: &[ComponentSig],
+        block_starts: bool,
+    ) -> Result<Function, String> {
         let iface = self.tasks_if();
         let (start, sig) = self.import(m, &iface, "start")?;
         let ret = self.types.result_of(&iface, "start")?;
@@ -238,6 +244,28 @@ impl Glue<'_> {
             b.param(5),
             b.param(6),
         );
+        // A block's code starts a task owned by its cell [E6].
+        let blocks: Vec<i32> = components
+            .iter()
+            .enumerate()
+            .filter(|(_, c)| block_starts && c.is_block())
+            .map(|(k, _)| k as i32)
+            .collect();
+        if !blocks.is_empty() {
+            let is = b.set(ValTy::I32, Expr::Op(i32c(0)));
+            for k in &blocks {
+                let e = b.bin32(BinOp::Eq, l(ci), i32c(*k));
+                b.assign(is, Expr::Bin(BinOp::Or, ValTy::I32, l(is), l(e)));
+            }
+            b.if_(l(is), |b| {
+                let r = b.call_fn(
+                    crate::blocks::BLOCK_SPAWN,
+                    vec![l(fid), l(site), l(layout), l(ptr), l(len)],
+                    &[ValTy::I64],
+                );
+                b.ret(vec![l(r[0])]);
+            });
+        }
         // The owning component's base part's type id.
         let tid = b.set(ValTy::I64, Expr::Op(i64c(0)));
         for (k, c) in components.iter().enumerate() {
@@ -488,6 +516,26 @@ impl Glue<'_> {
             });
             failure?;
         }
+        let io = TaskImports {
+            pause,
+            pause_sig,
+            finish,
+            finish_sig,
+            pause_ret,
+            finish_ret,
+            begin,
+            commit,
+            rollback,
+            enter,
+            leave,
+        };
+        // A block's due tasks, each on its cell [E6].
+        if resumables
+            .iter()
+            .any(|r| frames[r.component].component.is_block())
+        {
+            self.block_tasks(m, &mut b, &io, s, resumables, frames)?;
+        }
         // The due tasks: `Vec<DueTask>`.
         let te = Self::alloc(&mut b, 8, 4);
         let args = fill(vec![i32c(0)], &take_sig.params[..take_sig.params.len() - 1]);
@@ -511,67 +559,13 @@ impl Glue<'_> {
             let done = b.bin32(BinOp::GeS, l(i), l(count));
             b.emit(Inst::BrIf(l(done), 1));
             b.assign(i, Expr::Bin(BinOp::Add, ValTy::I32, l(i), i32c(1)));
-            b.call(begin.clone(), vec![], &[ValTy::I32]);
+            b.call(io.begin.clone(), vec![], &[ValTy::I32]);
             let task = read_varint(b, p);
             let owner = read_varint(b, p);
             let _component = read_varint(b, p);
-            let nframes = read_varint32(b, p);
-            let size = b.bin32(BinOp::Mul, l(nframes), i32c(FRAME));
-            let size = b.bin32(BinOp::Add, l(size), i32c(FRAME));
-            let inp = b.call_fn(
-                patina_ir::runtime::ALLOC,
-                vec![l(size), i32c(8)],
-                &[ValTy::I32],
-            )[0];
-            let k = b.set(ValTy::I32, Expr::Op(i32c(0)));
-            b.loop_(|b| {
-                let done = b.bin32(BinOp::GeS, l(k), l(nframes));
-                b.emit(Inst::BrIf(l(done), 1));
-                let off = b.bin32(BinOp::Mul, l(k), i32c(FRAME));
-                let e = b.bin32(BinOp::Add, l(inp), l(off));
-                let f = read_varint32(b, p);
-                let site = read_varint32(b, p);
-                let lay = read_varint(b, p);
-                let n = read_varint32(b, p);
-                b.store(MemTy::I32, l(e), 0, l(f));
-                b.store(MemTy::I32, l(e), 4, l(site));
-                b.store(MemTy::I64, l(e), 8, l(lay));
-                b.store(MemTy::I32, l(e), 16, l(p));
-                b.store(MemTy::I32, l(e), 20, l(n));
-                b.assign(p, Expr::Bin(BinOp::Add, ValTy::I32, l(p), l(n)));
-                b.assign(k, Expr::Bin(BinOp::Add, ValTy::I32, l(k), i32c(1)));
-                b.emit(Inst::Br(0));
-            });
-            // `WokeBy`: its tag, then what it carries.
-            let tag = read_varint32(b, p);
-            for (t, skip) in [(1, 1), (3, 1), (6, 1)] {
-                let is = b.bin32(BinOp::Eq, l(tag), i32c(t));
-                b.if_(l(is), |b| {
-                    for _ in 0..skip {
-                        read_varint(b, p);
-                    }
-                });
-            }
-            let is_signal = b.bin32(BinOp::Eq, l(tag), i32c(2));
-            b.if_(l(is_signal), |b| {
-                read_varint(b, p);
-                let n = read_varint32(b, p);
-                b.assign(p, Expr::Bin(BinOp::Add, ValTy::I32, l(p), l(n)));
-            });
-            let cancelled = b.bin32(BinOp::Eq, l(tag), i32c(6));
-            b.store(MemTy::I32, l(s), 0, l(inp));
-            b.store(MemTy::I32, l(s), 4, l(nframes));
-            b.store(MemTy::I32, l(s), 8, i32c(0));
-            let outp = b.call_fn(
-                patina_ir::runtime::ALLOC,
-                vec![i32c(FRAME * MAX_FRAMES), i32c(8)],
-                &[ValTy::I32],
-            )[0];
-            b.store(MemTy::I32, l(s), 12, l(outp));
-            b.store(MemTy::I32, l(s), 16, i32c(0));
-            b.store(MemTy::I32, l(s), 20, l(cancelled));
-            b.store(MemTy::I32, l(s), 24, i32c(0));
-            b.store(MemTy::I64, l(s), 32, i64c(-1));
+            let (inp, nframes) = read_stack(b, p);
+            let cancelled = read_woke(b, p);
+            let outp = begin_resume(b, s, inp, nframes, cancelled);
             // The owner's live handle; a task whose owner is gone ends.
             let rr = Self::alloc(b, self.types.size(&resolve_ret).max(16), 8);
             let args = vec![l(owner), l(rr)];
@@ -592,6 +586,10 @@ impl Glue<'_> {
             let outer = b.load(MemTy::I32, l(inp), 0);
             b.if_(l(live), |b| {
                 for (ri, res) in resumables.iter().enumerate() {
+                    // A block's tasks are its cell's, resumed above.
+                    if frames[res.component].component.is_block() {
+                        continue;
+                    }
                     let is = b.bin32(BinOp::Eq, l(outer), i32c(res.fid as i32));
                     b.if_(l(is), |b| {
                         let reach = &reaches[ri];
@@ -600,7 +598,7 @@ impl Glue<'_> {
                         let absent = b.un(UnOp::Eqz, ValTy::I32, l(present));
                         b.if_(l(absent), |b| b.emit(Inst::Br(1)));
                         b.emit(Inst::Call {
-                            callee: enter.clone(),
+                            callee: io.enter.clone(),
                             args: vec![i32c(res.label as i32), i64c(0)],
                             results: vec![],
                         });
@@ -614,144 +612,14 @@ impl Glue<'_> {
                         b.assign(status, Expr::Op(l(r[0])));
                         Self::flush_frames(b, ctx);
                         b.emit(Inst::Call {
-                            callee: leave.clone(),
+                            callee: io.leave.clone(),
                             args: vec![i64c(0)],
                             results: vec![],
                         });
                     });
                 }
             });
-            // Paused again: `TaskPause { stack, wake }`, outermost frame first.
-            let paused = b.bin32(BinOp::Eq, l(status), i32c(1));
-            let rp = Self::alloc(
-                b,
-                self.types
-                    .size(&pause_ret)
-                    .max(self.types.size(&finish_ret))
-                    .max(16),
-                8,
-            );
-            let mut inner = Ok(());
-            let mut inner2 = Ok(());
-            b.if_else(
-                l(paused),
-                |b| {
-                    let n = b.load(MemTy::I32, l(s), 16);
-                    let size = b.set(ValTy::I32, Expr::Op(i32c(32)));
-                    let k = b.set(ValTy::I32, Expr::Op(i32c(0)));
-                    b.loop_(|b| {
-                        let done = b.bin32(BinOp::GeS, l(k), l(n));
-                        b.emit(Inst::BrIf(l(done), 1));
-                        let off = b.bin32(BinOp::Mul, l(k), i32c(FRAME));
-                        let e = b.bin32(BinOp::Add, l(outp), l(off));
-                        let fl = b.load(MemTy::I32, l(e), 20);
-                        let add = b.bin32(BinOp::Add, l(fl), i32c(40));
-                        b.assign(size, Expr::Bin(BinOp::Add, ValTy::I32, l(size), l(add)));
-                        b.assign(k, Expr::Bin(BinOp::Add, ValTy::I32, l(k), i32c(1)));
-                        b.emit(Inst::Br(0));
-                    });
-                    let buf = b.call_fn(
-                        patina_ir::runtime::ALLOC,
-                        vec![l(size), i32c(1)],
-                        &[ValTy::I32],
-                    )[0];
-                    let q = b.set(ValTy::I32, Expr::Op(l(buf)));
-                    let w = |b: &mut FnBuilder, v: Operand| {
-                        let next = b.call_fn(VARINT_WRITE, vec![l(q), v], &[ValTy::I32])[0];
-                        b.assign(q, Expr::Op(l(next)));
-                    };
-                    let n64 = b.un(UnOp::ExtendU, ValTy::I32, l(n));
-                    w(b, l(n64));
-                    let k = b.set(ValTy::I32, Expr::Op(l(n)));
-                    b.loop_(|b| {
-                        b.assign(k, Expr::Bin(BinOp::Sub, ValTy::I32, l(k), i32c(1)));
-                        let done = b.bin32(BinOp::LtS, l(k), i32c(0));
-                        b.emit(Inst::BrIf(l(done), 1));
-                        let off = b.bin32(BinOp::Mul, l(k), i32c(FRAME));
-                        let e = b.bin32(BinOp::Add, l(outp), l(off));
-                        for (off, wide) in [(0u32, false), (4, false), (8, true)] {
-                            let x = if wide {
-                                b.load(MemTy::I64, l(e), off)
-                            } else {
-                                let x = b.load(MemTy::I32, l(e), off);
-                                b.un(UnOp::ExtendU, ValTy::I32, l(x))
-                            };
-                            w(b, l(x));
-                        }
-                        let fp = b.load(MemTy::I32, l(e), 16);
-                        let fl = b.load(MemTy::I32, l(e), 20);
-                        let fl64 = b.un(UnOp::ExtendU, ValTy::I32, l(fl));
-                        w(b, l(fl64));
-                        b.emit(Inst::Copy {
-                            dst: l(q),
-                            src: l(fp),
-                            len: l(fl),
-                        });
-                        b.assign(q, Expr::Bin(BinOp::Add, ValTy::I32, l(q), l(fl)));
-                        b.emit(Inst::Br(0));
-                    });
-                    // TaskWake { at_tick, signals, gone, changed, every_tick }
-                    let at = b.load(MemTy::I64, l(s), 32);
-                    let has = b.bin64(BinOp::GeS, l(at), i64c(0));
-                    b.store(MemTy::U8, l(q), 0, l(has));
-                    b.assign(q, Expr::Bin(BinOp::Add, ValTy::I32, l(q), i32c(1)));
-                    b.if_(l(has), |b| w(b, l(at)));
-                    for _ in 0..3 {
-                        b.store(MemTy::U8, l(q), 0, i32c(0));
-                        b.assign(q, Expr::Bin(BinOp::Add, ValTy::I32, l(q), i32c(1)));
-                    }
-                    let ev = b.load(MemTy::I32, l(s), 24);
-                    b.store(MemTy::U8, l(q), 0, l(ev));
-                    b.assign(q, Expr::Bin(BinOp::Add, ValTy::I32, l(q), i32c(1)));
-                    let total = b.bin32(BinOp::Sub, l(q), l(buf));
-                    let args = vec![l(task), l(buf), l(total), l(rp)];
-                    if let Err(e) = self.checked_read(&pause_sig, &args, b) {
-                        inner = Err(e);
-                    }
-                    b.emit(Inst::Call {
-                        callee: pause.clone(),
-                        args,
-                        results: vec![],
-                    });
-                },
-                |b| {
-                    let args = vec![l(task), l(rp)];
-                    if let Err(e) = self.checked_read(&finish_sig, &args, b) {
-                        inner2 = Err(e);
-                    }
-                    b.emit(Inst::Call {
-                        callee: finish.clone(),
-                        args,
-                        results: vec![],
-                    });
-                },
-            );
-            // A pause the engine refuses is the engine's to report: it has
-            // cancelled the task and named the refused wait (the task comes back
-            // once more, cancelled, to clean up). The stretch just resumed is
-            // undone here and the loop goes on to the next due task: the run does
-            // not fail, so one refusal is one problem and the other tasks of this
-            // call keep their turn. An end the engine refuses is reported by
-            // nobody else, so it fails the run, before its commit.
-            let failed = b.load(MemTy::U8, l(rp), 0);
-            let failed = b.bin32(BinOp::Ne, l(failed), i32c(0));
-            let refused_pause = b.bin32(BinOp::And, l(paused), l(failed));
-            let mut refusal = Ok(());
-            b.if_else(
-                l(refused_pause),
-                |b| {
-                    b.call(rollback.clone(), vec![], &[ValTy::I32]);
-                },
-                |b| {
-                    let ended = b.un(UnOp::Eqz, ValTy::I32, l(paused));
-                    b.if_(l(ended), |b| {
-                        refusal =
-                            self.refuse_unless_ok(b, m, &finish_ret, rp, "the call could not end");
-                    });
-                    b.call(commit.clone(), vec![], &[ValTy::I32]);
-                },
-            );
-            if let Err(e) = inner.and(inner2).and(refusal) {
+            if let Err(e) = self.settle(b, m, &io, s, task, status, outp) {
                 failure = Err(e);
             }
             b.emit(Inst::Br(0));
@@ -759,6 +627,255 @@ impl Glue<'_> {
         failure?;
         b.ret(vec![]);
         Ok(b.finish())
+    }
+
+    /// The end of a resumed stretch: the task paused again (`TaskPause { stack,
+    /// wake }`, outermost frame first) or finished, then the stretch committed, or
+    /// undone when the engine refused the pause.
+    #[allow(clippy::too_many_arguments)]
+    fn settle(
+        &self,
+        b: &mut FnBuilder,
+        m: &mut Module,
+        io: &TaskImports,
+        s: Local,
+        task: Local,
+        status: Local,
+        outp: Local,
+    ) -> Result<(), String> {
+        let TaskImports {
+            pause,
+            pause_sig,
+            finish,
+            finish_sig,
+            pause_ret,
+            finish_ret,
+            commit,
+            rollback,
+            ..
+        } = io;
+        // Paused again: `TaskPause { stack, wake }`, outermost frame first.
+        let paused = b.bin32(BinOp::Eq, l(status), i32c(1));
+        let rp = Self::alloc(
+            b,
+            self.types
+                .size(pause_ret)
+                .max(self.types.size(finish_ret))
+                .max(16),
+            8,
+        );
+        let mut inner = Ok(());
+        let mut inner2 = Ok(());
+        b.if_else(
+            l(paused),
+            |b| {
+                let n = b.load(MemTy::I32, l(s), 16);
+                let size = b.set(ValTy::I32, Expr::Op(i32c(32)));
+                let k = b.set(ValTy::I32, Expr::Op(i32c(0)));
+                b.loop_(|b| {
+                    let done = b.bin32(BinOp::GeS, l(k), l(n));
+                    b.emit(Inst::BrIf(l(done), 1));
+                    let off = b.bin32(BinOp::Mul, l(k), i32c(FRAME));
+                    let e = b.bin32(BinOp::Add, l(outp), l(off));
+                    let fl = b.load(MemTy::I32, l(e), 20);
+                    let add = b.bin32(BinOp::Add, l(fl), i32c(40));
+                    b.assign(size, Expr::Bin(BinOp::Add, ValTy::I32, l(size), l(add)));
+                    b.assign(k, Expr::Bin(BinOp::Add, ValTy::I32, l(k), i32c(1)));
+                    b.emit(Inst::Br(0));
+                });
+                let buf = b.call_fn(
+                    patina_ir::runtime::ALLOC,
+                    vec![l(size), i32c(1)],
+                    &[ValTy::I32],
+                )[0];
+                let q = b.set(ValTy::I32, Expr::Op(l(buf)));
+                let w = |b: &mut FnBuilder, v: Operand| {
+                    let next = b.call_fn(VARINT_WRITE, vec![l(q), v], &[ValTy::I32])[0];
+                    b.assign(q, Expr::Op(l(next)));
+                };
+                let n64 = b.un(UnOp::ExtendU, ValTy::I32, l(n));
+                w(b, l(n64));
+                let k = b.set(ValTy::I32, Expr::Op(l(n)));
+                b.loop_(|b| {
+                    b.assign(k, Expr::Bin(BinOp::Sub, ValTy::I32, l(k), i32c(1)));
+                    let done = b.bin32(BinOp::LtS, l(k), i32c(0));
+                    b.emit(Inst::BrIf(l(done), 1));
+                    let off = b.bin32(BinOp::Mul, l(k), i32c(FRAME));
+                    let e = b.bin32(BinOp::Add, l(outp), l(off));
+                    for (off, wide) in [(0u32, false), (4, false), (8, true)] {
+                        let x = if wide {
+                            b.load(MemTy::I64, l(e), off)
+                        } else {
+                            let x = b.load(MemTy::I32, l(e), off);
+                            b.un(UnOp::ExtendU, ValTy::I32, l(x))
+                        };
+                        w(b, l(x));
+                    }
+                    let fp = b.load(MemTy::I32, l(e), 16);
+                    let fl = b.load(MemTy::I32, l(e), 20);
+                    let fl64 = b.un(UnOp::ExtendU, ValTy::I32, l(fl));
+                    w(b, l(fl64));
+                    b.emit(Inst::Copy {
+                        dst: l(q),
+                        src: l(fp),
+                        len: l(fl),
+                    });
+                    b.assign(q, Expr::Bin(BinOp::Add, ValTy::I32, l(q), l(fl)));
+                    b.emit(Inst::Br(0));
+                });
+                // TaskWake { at_tick, signals, gone, changed, every_tick }
+                let at = b.load(MemTy::I64, l(s), 32);
+                let has = b.bin64(BinOp::GeS, l(at), i64c(0));
+                b.store(MemTy::U8, l(q), 0, l(has));
+                b.assign(q, Expr::Bin(BinOp::Add, ValTy::I32, l(q), i32c(1)));
+                b.if_(l(has), |b| w(b, l(at)));
+                for _ in 0..3 {
+                    b.store(MemTy::U8, l(q), 0, i32c(0));
+                    b.assign(q, Expr::Bin(BinOp::Add, ValTy::I32, l(q), i32c(1)));
+                }
+                let ev = b.load(MemTy::I32, l(s), 24);
+                b.store(MemTy::U8, l(q), 0, l(ev));
+                b.assign(q, Expr::Bin(BinOp::Add, ValTy::I32, l(q), i32c(1)));
+                let total = b.bin32(BinOp::Sub, l(q), l(buf));
+                let args = vec![l(task), l(buf), l(total), l(rp)];
+                if let Err(e) = self.checked_read(pause_sig, &args, b) {
+                    inner = Err(e);
+                }
+                b.emit(Inst::Call {
+                    callee: pause.clone(),
+                    args,
+                    results: vec![],
+                });
+            },
+            |b| {
+                let args = vec![l(task), l(rp)];
+                if let Err(e) = self.checked_read(finish_sig, &args, b) {
+                    inner2 = Err(e);
+                }
+                b.emit(Inst::Call {
+                    callee: finish.clone(),
+                    args,
+                    results: vec![],
+                });
+            },
+        );
+        // A pause the engine refuses is the engine's to report: it has
+        // cancelled the task and named the refused wait (the task comes back
+        // once more, cancelled, to clean up). The stretch just resumed is
+        // undone here and the loop goes on to the next due task: the run does
+        // not fail, so one refusal is one problem and the other tasks of this
+        // call keep their turn. An end the engine refuses is reported by
+        // nobody else, so it fails the run, before its commit.
+        let failed = b.load(MemTy::U8, l(rp), 0);
+        let failed = b.bin32(BinOp::Ne, l(failed), i32c(0));
+        let refused_pause = b.bin32(BinOp::And, l(paused), l(failed));
+        let mut refusal = Ok(());
+        b.if_else(
+            l(refused_pause),
+            |b| {
+                b.call(rollback.clone(), vec![], &[ValTy::I32]);
+            },
+            |b| {
+                let ended = b.un(UnOp::Eqz, ValTy::I32, l(paused));
+                b.if_(l(ended), |b| {
+                    refusal =
+                        self.refuse_unless_ok(b, m, finish_ret, rp, "the call could not end");
+                });
+                b.call(commit.clone(), vec![], &[ValTy::I32]);
+            },
+        );
+        inner.and(inner2).and(refusal)
+    }
+
+    /// The due block tasks (`take-due-on-blocks`, `Vec<DueBlockTask>`), each resumed
+    /// in a nested run of its own as an entity's is, its cell the run's `block`
+    /// [E6]. A task whose cell no longer holds its type comes back once more,
+    /// cancelled (`owner-gone`), so its `defer`s run.
+    fn block_tasks(
+        &self,
+        m: &mut Module,
+        b: &mut FnBuilder,
+        io: &TaskImports,
+        s: Local,
+        resumables: &[Resumable],
+        frames: &[Frame<'_>],
+    ) -> Result<(), String> {
+        let iface = self.tasks_if();
+        let (take, sig) = self.import(m, &iface, "take-due-on-blocks")?;
+        let te = Self::alloc(b, 8, 4);
+        let mut args = fill(vec![i32c(0)], &sig.params[..sig.params.len() - 1]);
+        args.push(l(te));
+        self.checked(&sig, &args, b)?;
+        b.emit(Inst::Call {
+            callee: take,
+            args,
+            results: vec![],
+        });
+        let ptr = b.load(MemTy::I32, l(te), 0);
+        let len = b.load(MemTy::I32, l(te), 4);
+        let any = b.bin32(BinOp::Ne, l(len), i32c(0));
+        let mut failure: Result<(), String> = Ok(());
+        b.if_(l(any), |b| {
+            let p = b.set(ValTy::I32, Expr::Op(l(ptr)));
+            let count = read_varint32(b, p);
+            let i = b.set(ValTy::I32, Expr::Op(i32c(0)));
+            b.loop_(|b| {
+                let done = b.bin32(BinOp::GeS, l(i), l(count));
+                b.emit(Inst::BrIf(l(done), 1));
+                b.assign(i, Expr::Bin(BinOp::Add, ValTy::I32, l(i), i32c(1)));
+                b.call(io.begin.clone(), vec![], &[ValTy::I32]);
+                let task = read_varint(b, p);
+                // `BlockOwner`: the cell, then its type.
+                let cell = crate::blocks::read_owner_cell(b, p);
+                let ty = read_varint32(b, p);
+                let (inp, nframes) = read_stack(b, p);
+                let cancelled = read_woke(b, p);
+                let outp = begin_resume(b, s, inp, nframes, cancelled);
+                let status = b.set(ValTy::I32, Expr::Op(i32c(0)));
+                let outer = b.load(MemTy::I32, l(inp), 0);
+                for res in resumables {
+                    if !frames[res.component].component.is_block() {
+                        continue;
+                    }
+                    let is = b.bin32(BinOp::Eq, l(outer), i32c(res.fid as i32));
+                    b.if_(l(is), |b| {
+                        b.emit(Inst::Call {
+                            callee: io.enter.clone(),
+                            args: vec![i32c(res.label as i32), i64c(0)],
+                            results: vec![],
+                        });
+                        let before = match self.enter_cell(m, b, cell, l(ty)) {
+                            Ok(x) => x,
+                            Err(e) => {
+                                failure = Err(e);
+                                return;
+                            }
+                        };
+                        let subject = crate::blocks::cell_subject(b, cell);
+                        // No frames and no entity: the cell is the run's.
+                        let mut args = vec![i32c(0), i64c(0), l(subject)];
+                        args.extend(res.params.iter().map(|t| zero_op(*t)));
+                        args.push(i32c(1));
+                        let mut rs = vec![ValTy::I32];
+                        rs.extend(res.results.iter().copied());
+                        let r = b.call_fn(&res.qualified, args, &rs);
+                        b.assign(status, Expr::Op(l(r[0])));
+                        let g = self.cell_global(m);
+                        b.emit(Inst::SetGlobal(g, l(before)));
+                        b.emit(Inst::Call {
+                            callee: io.leave.clone(),
+                            args: vec![i64c(0)],
+                            results: vec![],
+                        });
+                    });
+                }
+                if let Err(e) = self.settle(b, m, io, s, task, status, outp) {
+                    failure = Err(e);
+                }
+                b.emit(Inst::Br(0));
+            });
+        });
+        failure
     }
 
     // ---- the world ----------------------------------------------------------------------
@@ -1456,6 +1573,95 @@ impl Glue<'_> {
         b.ret(vec![l(team)]);
         Ok(b.finish())
     }
+}
+
+/// What both loops of the task system call: the engine's task and journal
+/// functions, and the diagnostics' run labels.
+struct TaskImports {
+    pause: patina_ir::Callee,
+    pause_sig: patina_wasm::abi::CoreSig,
+    finish: patina_ir::Callee,
+    finish_sig: patina_wasm::abi::CoreSig,
+    pause_ret: wit_parser::Type,
+    finish_ret: wit_parser::Type,
+    begin: patina_ir::Callee,
+    commit: patina_ir::Callee,
+    rollback: patina_ir::Callee,
+    enter: patina_ir::Callee,
+    leave: patina_ir::Callee,
+}
+
+/// A due task's stack at `p` (advancing it), outermost frame first: its frames
+/// as the resume state holds them, and how many.
+fn read_stack(b: &mut FnBuilder, p: Local) -> (Local, Local) {
+        let nframes = read_varint32(b, p);
+        let size = b.bin32(BinOp::Mul, l(nframes), i32c(FRAME));
+        let size = b.bin32(BinOp::Add, l(size), i32c(FRAME));
+        let inp = b.call_fn(
+            patina_ir::runtime::ALLOC,
+            vec![l(size), i32c(8)],
+            &[ValTy::I32],
+        )[0];
+        let k = b.set(ValTy::I32, Expr::Op(i32c(0)));
+        b.loop_(|b| {
+            let done = b.bin32(BinOp::GeS, l(k), l(nframes));
+            b.emit(Inst::BrIf(l(done), 1));
+            let off = b.bin32(BinOp::Mul, l(k), i32c(FRAME));
+            let e = b.bin32(BinOp::Add, l(inp), l(off));
+            let f = read_varint32(b, p);
+            let site = read_varint32(b, p);
+            let lay = read_varint(b, p);
+            let n = read_varint32(b, p);
+            b.store(MemTy::I32, l(e), 0, l(f));
+            b.store(MemTy::I32, l(e), 4, l(site));
+            b.store(MemTy::I64, l(e), 8, l(lay));
+            b.store(MemTy::I32, l(e), 16, l(p));
+            b.store(MemTy::I32, l(e), 20, l(n));
+            b.assign(p, Expr::Bin(BinOp::Add, ValTy::I32, l(p), l(n)));
+            b.assign(k, Expr::Bin(BinOp::Add, ValTy::I32, l(k), i32c(1)));
+            b.emit(Inst::Br(0));
+        });
+    (inp, nframes)
+}
+
+/// A due task's `WokeBy` at `p` (advancing it): whether it was cancelled.
+fn read_woke(b: &mut FnBuilder, p: Local) -> Local {
+        // `WokeBy`: its tag, then what it carries.
+        let tag = read_varint32(b, p);
+        for (t, skip) in [(1, 1), (3, 1), (6, 1)] {
+            let is = b.bin32(BinOp::Eq, l(tag), i32c(t));
+            b.if_(l(is), |b| {
+                for _ in 0..skip {
+                    read_varint(b, p);
+                }
+            });
+        }
+        let is_signal = b.bin32(BinOp::Eq, l(tag), i32c(2));
+        b.if_(l(is_signal), |b| {
+            read_varint(b, p);
+            let n = read_varint32(b, p);
+            b.assign(p, Expr::Bin(BinOp::Add, ValTy::I32, l(p), l(n)));
+        });
+        b.bin32(BinOp::Eq, l(tag), i32c(6))
+}
+
+/// The resume state for a due task's stack: its frames, none pushed yet, no
+/// wake. Gives where the frames its pausing calls push go.
+fn begin_resume(b: &mut FnBuilder, s: Local, inp: Local, nframes: Local, cancelled: Local) -> Local {
+        b.store(MemTy::I32, l(s), 0, l(inp));
+        b.store(MemTy::I32, l(s), 4, l(nframes));
+        b.store(MemTy::I32, l(s), 8, i32c(0));
+        let outp = b.call_fn(
+            patina_ir::runtime::ALLOC,
+            vec![i32c(FRAME * MAX_FRAMES), i32c(8)],
+            &[ValTy::I32],
+        )[0];
+        b.store(MemTy::I32, l(s), 12, l(outp));
+        b.store(MemTy::I32, l(s), 16, i32c(0));
+        b.store(MemTy::I32, l(s), 20, l(cancelled));
+        b.store(MemTy::I32, l(s), 24, i32c(0));
+        b.store(MemTy::I64, l(s), 32, i64c(-1));
+    outp
 }
 
 fn zero_op(t: ValTy) -> Operand {

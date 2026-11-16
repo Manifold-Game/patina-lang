@@ -130,8 +130,8 @@ pub struct Offered<'a> {
     pub reach: Vec<usize>,
 }
 
-/// Every function the mod's components offer to other mods, in the components'
-/// and the traits' order.
+/// Every function the mod's components and block types offer to other mods, in
+/// their order and the traits'.
 pub fn offered<'a>(
     prelude: &HostPrelude,
     components: &'a [ComponentSig],
@@ -139,7 +139,7 @@ pub fn offered<'a>(
 ) -> Vec<Offered<'a>> {
     let mut out = Vec::new();
     for (ci, c) in components.iter().enumerate() {
-        if !c.is_component() {
+        if !c.is_component() && !c.is_block() {
             continue;
         }
         for &(t, _) in &c.offers {
@@ -266,26 +266,35 @@ impl Glue<'_> {
         if touch.writes_any(&o.reach) {
             self.flush_touched(&mut b, &o.reach, &touch, ctx);
         }
-        // What it gives back, as bytes; nothing, for a function that gives nothing.
-        if results.is_empty() {
-            b.ret(vec![i32c(8), i32c(0)]);
-            return Ok(b.finish());
-        }
-        let mut texts = Vec::new();
-        let fixed = wire::room(tf.ret, &r, &mut 0, &mut texts);
-        let size = b.set(ValTy::I32, Expr::Op(i32c(fixed.max(1))));
-        for t in texts {
-            b.assign(size, Expr::Bin(BinOp::Add, ValTy::I32, l(size), l(t)));
-        }
-        let buf = b.call_fn(
-            patina_ir::runtime::ALLOC,
-            vec![l(size), i32c(8)],
-            &[ValTy::I32],
-        )[0];
-        let q = b.set(ValTy::I32, Expr::Op(l(buf)));
-        wire::encode(&mut b, tf.ret, &r, &mut 0, q);
-        let len = b.bin32(BinOp::Sub, l(q), l(buf));
-        b.ret(vec![l(buf), l(len)]);
+        let reply = reply_bytes(&mut b, tf.ret, &r);
+        b.ret(reply.to_vec());
         Ok(b.finish())
     }
+}
+
+/// What an offered function gives back, `r` of type `ret`, as the bytes of its
+/// reply ([`wire`]); nothing, for a function that gives nothing.
+pub(crate) fn reply_bytes(
+    b: &mut FnBuilder,
+    ret: patina_sema::Ty,
+    r: &[patina_ir::Local],
+) -> [Operand; 2] {
+    if r.is_empty() {
+        return [i32c(8), i32c(0)];
+    }
+    let mut texts = Vec::new();
+    let fixed = wire::room(ret, r, &mut 0, &mut texts);
+    let size = b.set(ValTy::I32, Expr::Op(i32c(fixed.max(1))));
+    for t in texts {
+        b.assign(size, Expr::Bin(BinOp::Add, ValTy::I32, l(size), l(t)));
+    }
+    let buf = b.call_fn(
+        patina_ir::runtime::ALLOC,
+        vec![l(size), i32c(8)],
+        &[ValTy::I32],
+    )[0];
+    let q = b.set(ValTy::I32, Expr::Op(l(buf)));
+    wire::encode(b, ret, r, &mut 0, q);
+    let len = b.bin32(BinOp::Sub, l(q), l(buf));
+    [l(buf), l(len)]
 }

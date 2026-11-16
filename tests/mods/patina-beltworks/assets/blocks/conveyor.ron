@@ -1,0 +1,13 @@
+// Beltworks' conveyor, in the engine's form: the example's definition
+// (examples/scripts/09-freeze-spell/beltworks__conveyor.block.ron) with what the
+// engine needs to draw it. scripts/conveyor.pta reads and changes `frozen` as
+// block.frozen. Moving what is on top is not this rung's.
+Block(
+    name: "beltworks:conveyor",
+    is_solid: true,
+    render_pass: Opaque,
+    textures: All("beltworks:block/conveyor"),
+    properties: [
+        (name: "frozen", kind: Bool, default: false),
+    ],
+)

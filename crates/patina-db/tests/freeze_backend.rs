@@ -808,6 +808,37 @@ fn finds(h: &mut Scripted, things: Vec<(u64, u64, u64)>, offering: Vec<u64>, ask
     });
 }
 
+/// Answer the host's search in a region for a mod that offers the trait nowhere
+/// itself (`entity.offering-near`, rung 11 E7): every thing in `table`, nearest
+/// first, each as a handle for the tick (here 1000 + its place in `table`), its
+/// position, its distance, its offer and its lasting form (an entity's id).
+fn finds_near(h: &mut Scripted, table: std::rc::Rc<Vec<(u64, u64, f64)>>, asked: Asked) {
+    h.on("manifold:entity/entity#offering-near", move |cx, args| {
+        let (at, rp) = (args[0].i32() as u32, args[1].i32() as u32);
+        let word = |cx: &patina_interp::scripted::Cx<'_>, a: u32| {
+            u64::from_le_bytes(cx.mem.read(a, 8).unwrap().try_into().unwrap())
+        };
+        assert_eq!(cx.mem.read(at, 1).unwrap()[0], 0, "by the trait and its shape");
+        asked
+            .borrow_mut()
+            .push((FoundBy::Trait(word(cx, at + 8), word(cx, at + 16)), true));
+        // found-thing { handle, position, distance, offer, lasting }: 88 bytes,
+        // the lasting form `entity(id)` at 48 (its case) and 56.
+        let mut found = Vec::new();
+        for (i, (entity, offer, away)) in table.iter().enumerate() {
+            let mut row = [0u8; 88];
+            row[..8].copy_from_slice(&(1000 + i as u64).to_le_bytes());
+            row[32..36].copy_from_slice(&(*away as f32).to_le_bytes());
+            row[40..48].copy_from_slice(&offer.to_le_bytes());
+            row[56..64].copy_from_slice(&entity.to_le_bytes());
+            found.extend_from_slice(&row);
+        }
+        cx.list_at(rp, 0, 4, &found);
+        cx.u32(rp + 8, table.len() as u32);
+        Ok(vec![])
+    });
+}
+
 /// A host for the nova's handler: the caster stands at the origin, the recharge is
 /// ready, and the world holds what `offering` says: for each component type that
 /// offers, its entities with where they are.
@@ -861,8 +892,28 @@ fn nova_host(
         &mut h,
         things.iter().map(|t| (t.0, t.1, t.2)).collect(),
         types,
-        asked,
+        std::rc::Rc::clone(&asked),
     );
+    // What a search in a region finds, entity or block alike, by a handle the
+    // engine knows the thing by: here, each thing's entity and component.
+    let table: std::rc::Rc<Vec<(u64, u64, f64)>> =
+        std::rc::Rc::new(things.iter().map(|t| (t.0, t.2, t.3)).collect());
+    finds_near(&mut h, std::rc::Rc::clone(&table), asked);
+    let on_found = std::rc::Rc::clone(&called);
+    h.on("manifold:interop/calls#call-on", move |cx, args| {
+        // subject: found(handle); the function; the arguments.
+        assert_eq!(args[0], Val::I32(0), "a found thing");
+        let (entity, component, _) = table[(args[1].i64() - 1000) as usize];
+        on_found.borrow_mut().push((
+            entity,
+            component,
+            args[6].i64() as u64,
+            cx.bytes(args[7], args[8]),
+        ));
+        let rp = args[9].i32() as u32;
+        cx.list_at(rp, 0, 4, &[]);
+        Ok(vec![])
+    });
     h.on("manifold:interop/calls#call", move |cx, args| {
         // target: offer(entity, component); the function; the arguments.
         assert_eq!(args[0], Val::I32(2), "an offer target");
@@ -992,8 +1043,8 @@ fn nothing_offered_is_nothing_found_and_a_refused_call_fails_the_run() {
         Default::default(),
     );
     // call-error::unavailable(text).
-    h.on("manifold:interop/calls#call", |cx, args| {
-        let rp = args[6].i32() as u32;
+    h.on("manifold:interop/calls#call-on", |cx, args| {
+        let rp = args[9].i32() as u32;
         cx.u8(rp, 1);
         cx.list_at(rp + 4, 2, 4, b"`beltworks::Conveyor.freeze` is disabled");
         Ok(vec![])
@@ -1536,8 +1587,8 @@ fn what_one_nova_asks_of_the_host() {
             .unwrap();
         let fuel = before - run.m.fuel;
         let asked = (
-            run.host().asked("manifold:entity/entity#offering").len(),
-            run.host().asked("manifold:interop/calls#call").len(),
+            run.host().asked("manifold:entity/entity#offering-near").len(),
+            run.host().asked("manifold:interop/calls#call-on").len(),
         );
         assert_eq!(asked, (1, k * each), "K = {k}, N = {}", k * each);
         eprintln!(
@@ -1799,14 +1850,21 @@ fn what_a_mods_bytes_are() {
     // component declaration ends with its collections' default records (E9a),
     // none here, a byte each. Rung 10's compiler at its last commit before that
     // engine (`11e5edc`) gives the same bytes against it.
+    //
+    // From engines `538e84f47` and `6ca32c3db` (rung 11's E6 to E8, then E2, E3
+    // and 3b) the nova is 1,156 bytes more and 1,072 shipped, the belt 1,156 and
+    // 1,072 (39,925 and 30,625; 29,878 and 22,412 before them), in the contract
+    // the component carries: rung 11's compiler at `56d2a54`, before it built on
+    // those, gives the same bytes against engine `3767329359`. The nova offers the trait itself (its puddle), so it searches
+    // as it did, and no code of either mod changed.
     assert_eq!(
         (nova.component.len(), shipped(&nova)),
-        (39_925, 30_625),
+        (41_081, 31_697),
         "patina-nova"
     );
     assert_eq!(
         (belt.component.len(), shipped(&belt)),
-        (29_878, 22_412),
+        (31_034, 23_484),
         "patina-belt"
     );
     gate("patina-nova, shipped", shipped(&nova), 33_500);

@@ -70,15 +70,14 @@ fn at<'s>(src: &'s str, d: &Diagnostic) -> &'s str {
     &src[d.range.start as usize..d.range.end as usize]
 }
 
-/// What a mod with only clean blocks says: that a block isn't built yet, and
-/// nothing about any script.
+/// What a mod with only clean blocks says: at most that a block's handlers
+/// aren't built yet, and nothing about any script.
 fn only_not_built(d: &[Diagnostic]) {
     let e = errors(d);
     assert!(
         e.iter().all(|(code, _)| *code == "P0472"),
         "{e:#?}"
     );
-    assert!(!e.is_empty(), "a block is not built yet");
 }
 
 #[test]
@@ -132,7 +131,7 @@ fn a_clean_block_is_checked_and_not_built_yet() {
     let not_built = d.iter().find(|d| d.code == "P0472").unwrap();
     assert_eq!(
         not_built.message,
-        "`Bloom` is a block, which this compiler checks but does not build yet"
+        "`Bloom` is a block with event handlers, which this compiler checks but does not build yet"
     );
     // Said of the mod, not of a script: nothing in the script is wrong.
     assert!(not_built.file.is_empty());

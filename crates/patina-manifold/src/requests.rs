@@ -233,7 +233,7 @@ pub fn values_fn() -> Function {
 }
 
 /// Eight bytes at `p` as a big-endian `u64` (a durable id's half), advancing it.
-fn read_be64(b: &mut FnBuilder, p: Local) -> Local {
+pub(crate) fn read_be64(b: &mut FnBuilder, p: Local) -> Local {
     let v = b.set(ValTy::I64, Expr::Op(i64c(0)));
     for i in 0..8 {
         let byte = b.load(MemTy::U8, l(p), i);

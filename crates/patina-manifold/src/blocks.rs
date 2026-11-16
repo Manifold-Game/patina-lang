@@ -18,8 +18,10 @@
 //! back what it wrote.
 
 use patina_ir::build::{FnBuilder, i32c, i64c, l};
-use patina_ir::{BinOp, Expr, Function, Inst, MemTy, Module, Operand, UnOp, ValTy};
+use patina_ir::lower::flat;
+use patina_ir::{BinOp, Expr, Function, Inst, Local, MemTy, Module, Operand, UnOp, ValTy};
 
+use crate::codec::VARINT_WRITE;
 use crate::glue::{Glue, fill};
 use crate::glue_ext::{CallWords, FAIL_HERE, Gives};
 
@@ -40,8 +42,27 @@ pub const NEAR: &str = "patina.block.near";
 /// delivery rule [B7].
 pub const RECEIVE: &str = "patina.player.receive";
 
+/// `(key, len, public, values, len)`: `raise` on the run's cell, the event's
+/// values as bytes (none: an empty list) [E8].
+pub const EMIT_BLOCK: &str = "patina.block.emit";
+/// `(function, site, layout, frame, len) -> task`: `start` in a block's code, a
+/// task owned by the run's cell [E6].
+pub const BLOCK_SPAWN: &str = "patina.block.spawn";
+
 /// The registry a block's type is an asset id in.
 const BLOCK_REGISTRY: &str = "manifold:block";
+
+/// The function the host runs for another mod's call of an offered function on
+/// a cell of one of the mod's block types.
+pub fn block_entry_name(qualified: &str) -> String {
+    format!("patina.block_offer.{qualified}")
+}
+
+/// The id a block type's offers are declared under: `block_offer_id(key)`, the
+/// type id of `<key>#block` [E7].
+pub fn block_offer_id(key: &str) -> u64 {
+    crate::decls::type_id(&format!("{key}#block"))
+}
 
 /// The function that reads (`write` false) or sets property `name`, a bool or a
 /// whole number.
@@ -403,6 +424,347 @@ impl Glue<'_> {
         b.ret(vec![]);
         Ok(b.finish())
     }
+
+    /// The run's cell: a record for `cell` (its world's two halves and its place)
+    /// holding block type `ty`, its value read through this tick's drafts, and the
+    /// cell global pointed at it. Gives what the global held before, for a nested
+    /// run to put back.
+    pub(crate) fn enter_cell(
+        &self,
+        m: &mut Module,
+        b: &mut FnBuilder,
+        cell: [Local; 5],
+        ty: Operand,
+    ) -> Result<Local, String> {
+        let g = self.cell_global(m);
+        let before = b.set(ValTy::I32, Expr::Op(Operand::Global(g)));
+        let [hi, lo, x, y, z] = cell;
+        let edit = self.edit_if();
+        let (block_at, sig) = self.import(m, &edit, "block-at")?;
+        let ret = self.types.result_of(&edit, "block-at")?;
+        let (po, _, _) = self.types.result_payload(&ret)?;
+        let rp = Self::alloc(b, self.types.size(&ret).max(16), 8);
+        let args = vec![l(hi), l(lo), l(x), l(y), l(z), l(rp)];
+        self.checked_read(&sig, &args, b)?;
+        b.emit(Inst::Call {
+            callee: block_at,
+            args,
+            results: vec![],
+        });
+        self.refuse_saying(b, m, &ret, rp, "the block's cell was not read", &[], &EDIT_WORDS)?;
+        let rec = Self::alloc(b, CELL_SIZE.next_multiple_of(8), 8);
+        b.store(MemTy::I64, l(rec), CELL_SPACE_HIGH, l(hi));
+        b.store(MemTy::I64, l(rec), CELL_SPACE_LOW, l(lo));
+        b.store(MemTy::I32, l(rec), CELL_X, l(x));
+        b.store(MemTy::I32, l(rec), CELL_Y, l(y));
+        b.store(MemTy::I32, l(rec), CELL_Z, l(z));
+        let value = b.load(MemTy::I32, l(rp), po);
+        b.store(MemTy::I32, l(rec), CELL_VALUE, l(value));
+        b.store(MemTy::I32, l(rec), CELL_TYPE, ty);
+        b.emit(Inst::SetGlobal(g, l(rec)));
+        Ok(before)
+    }
+
+    /// The function the host runs for another mod's call of `o` on a cell of the
+    /// block type that offers it [X3, E7]: `(bundle, space, space, x, y, z, type,
+    /// args, len) -> (bytes, len)`. It runs inside the caller's run, so what it
+    /// sets on its cell is drafted under that run; the cell is its `block`.
+    pub fn block_offer_entry(
+        &self,
+        m: &mut Module,
+        o: &crate::offers::Offered<'_>,
+        prelude: &patina_sema::HostPrelude,
+    ) -> Result<Function, String> {
+        let tf = &prelude.traits[o.trait_id as usize].fns[o.method];
+        let mut b = FnBuilder::new(
+            block_entry_name(&o.func.qualified),
+            vec![
+                ValTy::I32,
+                ValTy::I64,
+                ValTy::I64,
+                ValTy::I32,
+                ValTy::I32,
+                ValTy::I32,
+                ValTy::I32,
+                ValTy::I32,
+                ValTy::I32,
+            ],
+            vec![ValTy::I32, ValTy::I32],
+        );
+        let bundle = b.param(0);
+        let cell = [b.param(1), b.param(2), b.param(3), b.param(4), b.param(5)];
+        let (ty, args) = (b.param(6), b.param(7));
+        b.emit(Inst::SetGlobal(self.bundle_global, l(bundle)));
+        self.no_timer_runs(&mut b);
+        let before = self.enter_cell(m, &mut b, cell, l(ty))?;
+        let subject = cell_subject(&mut b, cell);
+        // A block's code has no frames and no entity: its subject stands for the
+        // cell where one is needed (`random`).
+        let p = b.set(ValTy::I32, Expr::Op(l(args)));
+        let mut call_args = vec![i32c(0), i64c(0), l(subject)];
+        for (_, ty) in &tf.params {
+            let outs: Vec<Local> = flat(*ty).into_iter().map(|t| b.local(t)).collect();
+            crate::wire::decode(&mut b, *ty, &outs, &mut 0, p);
+            call_args.extend(outs.into_iter().map(l));
+        }
+        let r = b.call_fn(&o.func.qualified, call_args, &flat(tf.ret));
+        let g = self.cell_global(m);
+        b.emit(Inst::SetGlobal(g, l(before)));
+        let reply = crate::offers::reply_bytes(&mut b, tf.ret, &r);
+        b.ret(reply.to_vec());
+        Ok(b.finish())
+    }
+
+    /// `manifold:ecs/plugin-block-calls#call-on-block`: another mod's call of a
+    /// function one of the mod's block types offers, on a cell of that type,
+    /// by the function's id [E7]. `offered`: each id and its entry
+    /// ([`Self::block_offer_entry`]).
+    pub fn block_calls_export(
+        &self,
+        m: &mut Module,
+        offered: &[(u64, String)],
+    ) -> Result<(), String> {
+        let v = &self.resolved.version;
+        let iface = format!("manifold:ecs/plugin-block-calls@{v}");
+        let sig = patina_wasm::abi::export_sig(self.types.resolve, &iface, "call-on-block")?;
+        // The bundle; the caller's mod and depth; the cell's world, place and type;
+        // the function; the arguments.
+        let want = [
+            ValTy::I32,
+            ValTy::I32,
+            ValTy::I32,
+            ValTy::I32,
+            ValTy::I64,
+            ValTy::I64,
+            ValTy::I32,
+            ValTy::I32,
+            ValTy::I32,
+            ValTy::I32,
+            ValTy::I64,
+            ValTy::I32,
+            ValTy::I32,
+        ];
+        if sig.params != want {
+            return Err(format!(
+                "plugin-block-calls.call-on-block takes {:?} here, not what this compiler knows",
+                sig.params
+            ));
+        }
+        let mut b = FnBuilder::new(
+            "patina.export.block_call",
+            sig.params.clone(),
+            sig.results.clone(),
+        );
+        let handle = b.param(0);
+        let cell = [b.param(4), b.param(5), b.param(6), b.param(7), b.param(8)];
+        let (ty, function, args, len) = (b.param(9), b.param(10), b.param(11), b.param(12));
+        let out = b.set(ValTy::I32, Expr::Op(i32c(0)));
+        let out_len = b.set(ValTy::I32, Expr::Op(i32c(0)));
+        let found = b.set(ValTy::I32, Expr::Op(i32c(1)));
+        b.block_(|b| {
+            for (id, entry) in offered {
+                let is = b.bin64(BinOp::Eq, l(function), i64c(*id as i64));
+                b.if_(l(is), |b| {
+                    let mut a = vec![l(handle)];
+                    a.extend(cell.iter().map(|c| l(*c)));
+                    a.extend([l(ty), l(args), l(len)]);
+                    let r = b.call_fn(entry, a, &[ValTy::I32, ValTy::I32]);
+                    b.assign(out, Expr::Op(l(r[0])));
+                    b.assign(out_len, Expr::Op(l(r[1])));
+                    b.emit(Inst::Br(1));
+                });
+            }
+            // No arm was the function's.
+            b.assign(found, Expr::Op(i32c(0)));
+        });
+        // The bundle is lent for the call: give the borrow back before returning.
+        let drop = patina_ir::Import {
+            module: format!("manifold:ecs/resource-bundle@{v}"),
+            name: "[resource-drop]resource-bundle-handle".into(),
+            params: vec![ValTy::I32],
+            results: vec![],
+        };
+        m.import(drop.clone());
+        b.emit(Inst::Call {
+            callee: patina_ir::Callee::Import {
+                module: drop.module,
+                name: drop.name,
+            },
+            args: vec![l(handle)],
+            results: vec![],
+        });
+        // reply: returned(list<u8>) | failed(list<u8>), an unknown function failing.
+        let rp = Self::answer_area(m, 16);
+        let failed = b.un(UnOp::Eqz, ValTy::I32, l(found));
+        b.store(MemTy::U8, rp.clone(), 0, l(failed));
+        b.store(MemTy::I32, rp.clone(), 4, l(out));
+        b.store(MemTy::I32, rp.clone(), 8, l(out_len));
+        b.ret(vec![rp]);
+        let name = sig.module.clone();
+        let f = b.finish();
+        m.exports.push(patina_ir::Export {
+            name: name.clone(),
+            func: f.name.clone(),
+        });
+        m.exports.push(patina_ir::Export {
+            name: format!("cabi_post_{name}"),
+            func: crate::glue::POST.into(),
+        });
+        m.functions.push(f);
+        Ok(())
+    }
+
+    /// [`EMIT_BLOCK`]: `messages.raise-on-block` on the run's cell [E8].
+    pub fn emit_block_fn(&self, m: &mut Module) -> Result<Function, String> {
+        let cell = self.cell_global(m);
+        let iface = format!("manifold:entity/messages@{}", self.resolved.version);
+        let (callee, sig) = self.import(m, &iface, "raise-on-block")?;
+        let ret = self.types.result_of(&iface, "raise-on-block")?;
+        let mut b = FnBuilder::new(EMIT_BLOCK, vec![ValTy::I32; 5], vec![]);
+        let (key, key_len, public, values, values_len) =
+            (b.param(0), b.param(1), b.param(2), b.param(3), b.param(4));
+        let c = b.set(ValTy::I32, Expr::Op(Operand::Global(cell)));
+        let rp = Self::alloc(&mut b, self.types.size(&ret).max(16), 8);
+        let args = vec![
+            l(b.load(MemTy::I64, l(c), CELL_SPACE_HIGH)),
+            l(b.load(MemTy::I64, l(c), CELL_SPACE_LOW)),
+            l(b.load(MemTy::I32, l(c), CELL_X)),
+            l(b.load(MemTy::I32, l(c), CELL_Y)),
+            l(b.load(MemTy::I32, l(c), CELL_Z)),
+            l(key),
+            l(key_len),
+            l(values),
+            l(values_len),
+            l(public),
+            l(rp),
+        ];
+        self.checked_read(&sig, &args, &b)?;
+        b.emit(Inst::Call {
+            callee,
+            args,
+            results: vec![],
+        });
+        self.refuse_unless_ok(&mut b, m, &ret, rp, "the event was not raised")?;
+        b.ret(vec![]);
+        Ok(b.finish())
+    }
+
+    /// [`BLOCK_SPAWN`]: `tasks.start-on-block` for the run's cell [E6], a
+    /// `BlockTaskSpawn`: the cell (its world's 16 bytes, high half first and each
+    /// half big-endian; its place; its type), then the stack of one frame, the
+    /// function waiting at its start. A start the engine refuses (the chunk holds
+    /// all the paused calls it keeps) fails the run in its words.
+    pub fn block_spawn_fn(&self, m: &mut Module) -> Result<Function, String> {
+        let cell = self.cell_global(m);
+        let iface = format!("manifold:core/tasks@{}", self.resolved.version);
+        let (start, sig) = self.import(m, &iface, "start-on-block")?;
+        let ret = self.types.result_of(&iface, "start-on-block")?;
+        let (po, _, _) = self.types.result_payload(&ret)?;
+        let mut b = FnBuilder::new(
+            BLOCK_SPAWN,
+            vec![ValTy::I32, ValTy::I32, ValTy::I64, ValTy::I32, ValTy::I32],
+            vec![ValTy::I64],
+        );
+        let (fid, site, layout, ptr, len) =
+            (b.param(0), b.param(1), b.param(2), b.param(3), b.param(4));
+        let c = b.set(ValTy::I32, Expr::Op(Operand::Global(cell)));
+        let room = b.bin32(BinOp::Add, l(len), i32c(96));
+        let buf = b.call_fn(
+            patina_ir::runtime::ALLOC,
+            vec![l(room), i32c(1)],
+            &[ValTy::I32],
+        )[0];
+        let p = b.set(ValTy::I32, Expr::Op(l(buf)));
+        for (half, at) in [(CELL_SPACE_HIGH, 0u32), (CELL_SPACE_LOW, 8)] {
+            let v = b.load(MemTy::I64, l(c), half);
+            for i in 0..8u32 {
+                let shifted = b.bin64(BinOp::ShrU, l(v), i64c(i64::from(56 - 8 * i)));
+                let byte = b.un(UnOp::Wrap, ValTy::I64, l(shifted));
+                b.store(MemTy::U8, l(p), at + i, l(byte));
+            }
+        }
+        b.assign(p, Expr::Bin(BinOp::Add, ValTy::I32, l(p), i32c(16)));
+        for at in [CELL_X, CELL_Y, CELL_Z] {
+            let x = b.load(MemTy::I32, l(c), at);
+            let wide = b.un(UnOp::ExtendS, ValTy::I32, l(x));
+            crate::codec::write_zigzag(&mut b, p, wide);
+        }
+        let w = |b: &mut FnBuilder, v: Operand| {
+            let next = b.call_fn(VARINT_WRITE, vec![l(p), v], &[ValTy::I32])[0];
+            b.assign(p, Expr::Op(l(next)));
+        };
+        let ty = b.load(MemTy::I32, l(c), CELL_TYPE);
+        let ty = b.un(UnOp::ExtendU, ValTy::I32, l(ty));
+        w(&mut b, l(ty));
+        // The stack: one frame (function, site, layout, the frame's bytes).
+        w(&mut b, i64c(1));
+        for v in [fid, site] {
+            let wide = b.un(UnOp::ExtendU, ValTy::I32, l(v));
+            w(&mut b, l(wide));
+        }
+        w(&mut b, l(layout));
+        let n = b.un(UnOp::ExtendU, ValTy::I32, l(len));
+        w(&mut b, l(n));
+        b.emit(Inst::Copy {
+            dst: l(p),
+            src: l(ptr),
+            len: l(len),
+        });
+        b.assign(p, Expr::Bin(BinOp::Add, ValTy::I32, l(p), l(len)));
+        let total = b.bin32(BinOp::Sub, l(p), l(buf));
+        let rp = Self::alloc(&mut b, self.types.size(&ret).max(16), 8);
+        let args = vec![l(buf), l(total), l(rp)];
+        self.checked_read(&sig, &args, &b)?;
+        b.emit(Inst::Call {
+            callee: start,
+            args,
+            results: vec![],
+        });
+        self.refuse_saying(&mut b, m, &ret, rp, "the call could not be started", &[], &[])?;
+        let id = b.load(MemTy::I64, l(rp), po);
+        b.ret(vec![l(id)]);
+        Ok(b.finish())
+    }
+}
+
+/// The hash that stands for a cell where a run needs a subject (`random`'s): of
+/// its world and its place.
+pub(crate) fn cell_subject(b: &mut FnBuilder, cell: [Local; 5]) -> Local {
+    const MIX: [u64; 4] = [
+        0x9E37_79B9_7F4A_7C15,
+        0xBF58_476D_1CE4_E5B9,
+        0x94D0_49BB_1331_11EB,
+        0xD6E8_FEB8_6659_FD93,
+    ];
+    let [hi, lo, x, y, z] = cell;
+    let h = b.set(ValTy::I64, Expr::Op(l(hi)));
+    let mut parts = vec![lo];
+    for v in [x, y, z] {
+        parts.push(b.un(UnOp::ExtendS, ValTy::I32, l(v)));
+    }
+    for (v, k) in parts.into_iter().zip(MIX) {
+        let mixed = b.bin64(BinOp::Mul, l(v), i64c(k as i64));
+        b.assign(h, Expr::Bin(BinOp::Xor, ValTy::I64, l(h), l(mixed)));
+    }
+    h
+}
+
+/// A cell's world and place in a postcard `BlockOwner` at `p` (advancing it):
+/// the world's two halves, the place's three numbers. The type follows.
+pub(crate) fn read_owner_cell(b: &mut FnBuilder, p: Local) -> [Local; 5] {
+    let hi = crate::requests::read_be64(b, p);
+    let lo = crate::requests::read_be64(b, p);
+    let mut place = [hi; 3];
+    for v in &mut place {
+        // zigzag: (u >> 1) ^ -(u & 1)
+        let u = crate::codec::read_varint(b, p);
+        let half = b.bin64(BinOp::ShrU, l(u), i64c(1));
+        let bit = b.bin64(BinOp::And, l(u), i64c(1));
+        let neg = b.bin64(BinOp::Sub, i64c(0), l(bit));
+        let x = b.bin64(BinOp::Xor, l(half), l(neg));
+        *v = b.un(UnOp::Wrap, ValTy::I64, l(x));
+    }
+    [hi, lo, place[0], place[1], place[2]]
 }
 
 /// How a block edit's refusals are said (`edit-error`); `protected` and
