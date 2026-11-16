@@ -125,6 +125,9 @@ Limits are for each mod, each tick:
 - A setting that points at a placed thing (`let lever: Button`) is that thing's lasting
   id; the editor's own picker for it is not used yet.
 - Rates are per second only (`2/s`).
+- A `let` list setting (`let liked: [Item] = [...]`) is checked when an edit is saved
+  (the engine accepts and checks it), but the editor's own control for editing a list
+  in place has not been tried yet.
 
 ## Maps
 
@@ -271,3 +274,12 @@ Limits are for each mod, each tick:
   100 million); at a 5-second mean, about 500 runs a tick, 650,000 fuel a tick, and
   every run on time with its edits applied in its tick. A world's runs past 4,096 in a
   tick wait for the next (the engine counts them late).
+
+## Creatures (brain hooks)
+
+- **A score, a condition or a target can't call another entity's function or a
+  trait's, even one that only reads.** Code that only works things out may not change
+  anything, and the engine makes each such call a `call`, which its `read` mode
+  refuses; the checker can't see what the function on the other side does, so it
+  counts the call as a change (P0491). Call your own component's functions, or do it in
+  a task.
