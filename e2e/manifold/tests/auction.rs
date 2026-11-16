@@ -984,23 +984,29 @@ impl Game {
     }
 }
 
-/// What was measured end to end on engine `48db360be` (2026-11-15), by the engine's
-/// cost ledger, each run alone in its window: a run, the listings it ran with, its
-/// fuel. Fuel is the same in either profile; each is held to these with a tenth of
+/// What was measured end to end on engine `0725a3d95` (2026-11-15), by the engine's
+/// cost ledger, each run alone in its window, at dev: a run, the listings it ran
+/// with, its fuel (about 2% less at release). Each is held to these with a tenth of
 /// slack (the orchestrator's rule, as rungs 8 and 9 hold theirs).
+///
+/// (Before a map's part was left alone by a run that did not write it, written back
+/// from its first changed row, and read with the straight-line reader: a sell
+/// 24,834, 215,756 and 538,611; a buy 28,065, 211,557 and 521,962; the timer with
+/// none due 37,491, 365,745 and 920,231; the mail, empty, 1,432; every one due at
+/// once 51,813,009, and the mail giving them back 547,775.)
 const PINNED: &[(&str, u64, u64)] = &[
-    ("a sell", 10, 24_834),
-    ("a buy", 10, 28_065),
-    ("the timer, none due", 10, 37_491),
-    ("the mail, empty", 10, 1_432),
-    ("a sell", 100, 215_756),
-    ("a buy", 100, 211_557),
-    ("the timer, none due", 100, 365_745),
-    ("a sell", 250, 538_611),
-    ("a buy", 250, 521_962),
-    ("the timer, none due", 250, 920_231),
-    ("the timer, every one due", 256, 51_813_009),
-    ("the mail, giving 256 back", 256, 547_775),
+    ("a sell", 10, 12_154),
+    ("a buy", 10, 14_409),
+    ("the timer, none due", 10, 8_690),
+    ("the mail, empty", 10, 1_122),
+    ("a sell", 100, 86_072),
+    ("a buy", 100, 80_828),
+    ("the timer, none due", 100, 77_588),
+    ("a sell", 250, 210_612),
+    ("a buy", 250, 192_918),
+    ("the timer, none due", 250, 193_855),
+    ("the timer, every one due", 256, 19_128_508),
+    ("the mail, giving 256 back", 256, 455_463),
 ];
 
 /// Hold a run's fuel to what was pinned for it.

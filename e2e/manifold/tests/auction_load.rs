@@ -271,23 +271,28 @@ impl Run {
     }
 }
 
-/// What was measured on engine `48db360be` (2026-11-15), each run alone in the cost
+/// What was measured on engine `0725a3d95` (2026-11-15), each run alone in the cost
 /// ledger's window: a map, its entries, a run, its fuel. Fuel is the same in either
 /// profile; each is held to these with a tenth of slack (as rungs 8 and 9 hold
 /// theirs).
+///
+/// (Before a part a run did not write was left alone and a map's part was read with
+/// the straight-line reader: at a thousand, ints 336,846 and 368,896, struct rows
+/// 863,161 and 907,191; grown, a key read 448,025, 1,822,020, 8,661,168 and
+/// 39,868,934.)
 const PINNED: &[(&str, i64, &str, u64)] = &[
-    ("scores", 1_000, "one key", 336_846),
-    ("scores", 1_000, "every entry", 368_896),
-    ("rows", 1_000, "one key", 863_161),
-    ("rows", 1_000, "every entry", 907_191),
-    ("scores, grown", 1_000, "one key", 448_025),
-    ("scores, grown", 1_000, "a thousand more", 27_563_863),
-    ("scores, grown", 4_000, "one key", 1_822_020),
-    ("scores, grown", 4_000, "a thousand more", 82_565_884),
-    ("scores, grown", 16_000, "one key", 8_661_168),
-    ("scores, grown", 16_000, "a thousand more", 303_478_897),
-    ("scores, grown", 65_536, "one key", 39_868_934),
-    ("scores, grown", 65_536, "a thousand more", 1_217_120_892),
+    ("scores", 1_000, "one key", 143_709),
+    ("scores", 1_000, "every entry", 181_744),
+    ("rows", 1_000, "one key", 327_202),
+    ("rows", 1_000, "every entry", 377_217),
+    ("scores, grown", 1_000, "one key", 254_888),
+    ("scores, grown", 1_000, "a thousand more", 27_389_744),
+    ("scores, grown", 4_000, "one key", 1_034_883),
+    ("scores, grown", 4_000, "a thousand more", 81_797_765),
+    ("scores, grown", 16_000, "one key", 4_904_547),
+    ("scores, grown", 16_000, "a thousand more", 299_741_294),
+    ("scores, grown", 65_536, "one key", 22_539_434),
+    ("scores, grown", 65_536, "a thousand more", 1_199_810_410),
 ];
 
 /// Hold a run's fuel to what was pinned for it.
