@@ -18,7 +18,6 @@ sound base:coin_pickup
 sound base:frost_cast
 sound game:arrow_shot
 sound game:hook_thunk
-sound game:magpie_tuck
 sound frostcraft:nova_burst
 
 # Tags
@@ -47,7 +46,6 @@ prefab game:oak_small
 prefab game:birch
 prefab game:goblin
 prefab game:brute
-team_kind game:friend
 
 # Input actions
 action game:grapple
@@ -55,6 +53,9 @@ action game:cast
 
 # Sockets
 socket base:hand_r
+
+# Animation plays, by their name in a creature's graph [rung 12]
+animation game:magpie_tuck
 
 # Input actions [P1]
 action game:cast

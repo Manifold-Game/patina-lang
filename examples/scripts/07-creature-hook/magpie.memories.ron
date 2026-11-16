@@ -1,0 +1,9 @@
+// The magpie's memory kinds: what its brain remembers, and of what type.
+// `manifold:last_hurt_by` is the engine's own.
+[
+    // The nearest drop its `Items` sense sees, which `steal` claims and picks up.
+    MemoryKind(id: "game:shiny_drop", value: Entity, ttl: Some(2.0)),
+    // Who gave it something: its follow impulse reacts, and it never steals
+    // from them. Kept when the magpie is saved.
+    MemoryKind(id: "game:friend", value: Entity, persist: true),
+]
