@@ -27,8 +27,8 @@
 //! - E22 (the steal keeps the target its own `PickUp` took while it carries it):
 //!   `a_magpie_steals_its_favourite`, `a_full_nest_gives_up`, `stopped_at_its_wait`,
 //!   `a_task_lets_go_of_its_look` (E9 through guest code), `a_restart_mid_task`,
-//!   `an_unload_stops_the_task`. The first two also wait on the E7 fix (a run's own
-//!   taken drop reads as it was): `emit hid(loot.kind)` reads the drop after the take.
+//!   `an_unload_stops_the_task`. (Stage 8's `gone` at `emit hid(loot.kind)` was the
+//!   compiler's, fixed in `d36d558`: a value an emit read after a wait was not kept.)
 //! - E23 (the harness connects a chosen identity):
 //!   `never_from_a_friend_across_a_rejoin`.
 //!
@@ -1030,10 +1030,10 @@ fn a_live_edit_of_a_hook() {
     r.no_problems();
 }
 
-// ---- Waiting on E22 (and the E7 fix) ---------------------------------------------
+// ---- Waiting on E22 --------------------------------------------------------------
 
 #[test]
-#[ignore = "waits on E22 (the steal keeps the target its PickUp took) and the E7 fix (a run's own taken drop reads as it was)"]
+#[ignore = "waits on E22 (the steal keeps the target its PickUp took)"]
 fn a_magpie_steals_its_favourite() {
     support::home();
     let mut r = rig();
@@ -1064,7 +1064,7 @@ fn a_magpie_steals_its_favourite() {
 }
 
 #[test]
-#[ignore = "waits on E22 (the steal keeps the target its PickUp took) and the E7 fix (a run's own taken drop reads as it was)"]
+#[ignore = "waits on E22 (the steal keeps the target its PickUp took)"]
 fn a_full_nest_gives_up() {
     support::home();
     let mut r = rig();
