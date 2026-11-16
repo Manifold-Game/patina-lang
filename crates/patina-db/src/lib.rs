@@ -1159,6 +1159,40 @@ impl Db {
         let mut lowered = Vec::new();
         // The names lowering spells types with: part of what a lowered body is.
         let mut names = patina_ir::lower::Names::of(&prelude, &components, &amounts);
+        // A mod's things are wide when it can need a block's lasting form: a
+        // waiting function keeps one across its `wait`, or one of its own blocks
+        // offers a trait it searches, which it must call directly with the cell
+        // [X3, E7]. Everywhere else a thing is as narrow as it was.
+        {
+            use patina_sema::thir::{ExprKind, Node, QueryOf};
+            let thing = |t: patina_sema::Ty| match t {
+                patina_sema::Ty::Thing(_) => true,
+                patina_sema::Ty::Opt(i) => matches!(*i, patina_sema::Ty::Thing(_)),
+                _ => false,
+            };
+            let kept = bodies.iter().any(|(ci, which, body, _)| {
+                matches!(which, BodyRef::Fn(fi) if components[*ci].fns[*fi].waits)
+                    && body.locals.iter().any(|l| thing(l.ty))
+            });
+            let mut searched: std::collections::BTreeSet<u16> = Default::default();
+            for (_, _, body, _) in &bodies {
+                patina_sema::thir::walk(&body.stmts, &mut |n| {
+                    if let Node::Expr(e) = n
+                        && let ExprKind::Query {
+                            of: QueryOf::Trait(t),
+                            ..
+                        } = &e.kind
+                    {
+                        searched.insert(*t);
+                    }
+                    true
+                });
+            }
+            let own_offers_searched = components
+                .iter()
+                .any(|c| c.is_block() && c.offers.iter().any(|(t, _)| searched.contains(t)));
+            names.wide_things = kept || own_offers_searched;
+        }
         // The callees whose guard reads a caller's frame table, so a call on
         // another entity passes it them.
         names.framed_guards = access
@@ -1290,6 +1324,7 @@ impl Db {
             prelude: &prelude,
             effects,
             access,
+            wide_things: names.wide_things,
         };
         match self.backend.link(&input) {
             Ok(mut linked) => {

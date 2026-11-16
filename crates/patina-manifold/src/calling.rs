@@ -382,6 +382,23 @@ impl Glue<'_> {
             .list_element(&ok.ok_or("offering-near gives no list")?)?;
         let stride = self.types.size(&found);
         let (handle_at, _) = self.types.field(&found, "handle")?;
+        let wide = patina_ir::lower::wide_things();
+        // A wide thing's offer and lasting form: `cell` is a world (two halves)
+        // then a place (three `s32`s at 16, 20 and 24).
+        let lasting = if wide {
+            let (offer_at, _) = self.types.field(&found, "offer")?;
+            let (lasting_at, lasting) = self.types.field(&found, "lasting")?;
+            let payload = self.types.variant_payload(&lasting)?;
+            let cell = self.types.case(&lasting, "cell")?;
+            Some((offer_at, lasting_at, lasting_at + payload, cell))
+        } else {
+            None
+        };
+        let item = if wide {
+            patina_ir::WIDE_THING_BYTES
+        } else {
+            patina_ir::THING_BYTES
+        };
         let param = |name: &str| self.types.param_of(&iface, "offering-near", name);
         let (which, space, shape, filter, max) = (
             param("which")?,
@@ -457,8 +474,9 @@ impl Glue<'_> {
         )?;
         let rows = b.load(MemTy::I32, l(rp), po);
         let n = b.load(MemTy::I32, l(rp), po + 4);
-        // As things: the handle, then no lasting id and no component.
-        let room = b.bin32(BinOp::Mul, l(n), i32c(patina_ir::THING_BYTES as i32));
+        // As things: the handle, then no lasting id and no component; or, wide,
+        // the handle, the offer and the lasting form.
+        let room = b.bin32(BinOp::Mul, l(n), i32c(item as i32));
         let room = b.bin32(BinOp::Add, l(room), i32c(8));
         let list = b.call_fn(
             patina_ir::runtime::ALLOC,
@@ -471,12 +489,41 @@ impl Glue<'_> {
             b.emit(Inst::BrIf(l(done), 1));
             let from = b.bin32(BinOp::Mul, l(i), i32c(stride as i32));
             let from = b.bin32(BinOp::Add, l(rows), l(from));
-            let to = b.bin32(BinOp::Mul, l(i), i32c(patina_ir::THING_BYTES as i32));
+            let to = b.bin32(BinOp::Mul, l(i), i32c(item as i32));
             let to = b.bin32(BinOp::Add, l(list), l(to));
             let handle = b.load(MemTy::I64, l(from), handle_at);
-            b.store(MemTy::I64, l(to), 0, l(handle));
-            b.store(MemTy::I64, l(to), 8, i64c(0));
-            b.store(MemTy::I64, l(to), 16, i64c(0));
+            match lasting {
+                None => {
+                    b.store(MemTy::I64, l(to), 0, l(handle));
+                    b.store(MemTy::I64, l(to), 8, i64c(0));
+                    b.store(MemTy::I64, l(to), 16, i64c(0));
+                }
+                Some((offer_at, case_at, payload_at, cell)) => {
+                    let offer = b.load(MemTy::I64, l(from), offer_at);
+                    let case = b.load(MemTy::U8, l(from), case_at);
+                    let first = b.load(MemTy::I64, l(from), payload_at);
+                    let is_cell = b.bin32(BinOp::Eq, l(case), i32c(cell as i32));
+                    let (second, xy, zc) = (
+                        b.set(ValTy::I64, Expr::Op(i64c(0))),
+                        b.set(ValTy::I64, Expr::Op(i64c(0))),
+                        b.set(ValTy::I64, Expr::Op(i64c(0))),
+                    );
+                    b.if_(l(is_cell), |b| {
+                        let lo = b.load(MemTy::I64, l(from), payload_at + 8);
+                        b.assign(second, Expr::Op(l(lo)));
+                        let x = b.load(MemTy::I32, l(from), payload_at + 16);
+                        let y = b.load(MemTy::I32, l(from), payload_at + 20);
+                        let z = b.load(MemTy::I32, l(from), payload_at + 24);
+                        let x = b.un(UnOp::ExtendU, ValTy::I32, l(x));
+                        let y = b.un(UnOp::ExtendU, ValTy::I32, l(y));
+                        let y = b.bin64(BinOp::Shl, l(y), i64c(32));
+                        b.assign(xy, Expr::Bin(BinOp::Or, ValTy::I64, l(x), l(y)));
+                        let z = b.un(UnOp::ExtendU, ValTy::I32, l(z));
+                        b.assign(zc, Expr::Bin(BinOp::Or, ValTy::I64, l(z), i64c(1 << 32)));
+                    });
+                    store_wide(b, to, [l(handle), l(offer), l(first), l(second), l(xy), l(zc)]);
+                }
+            }
             b.assign(i, Expr::Bin(BinOp::Add, ValTy::I32, l(i), i32c(1)));
             b.emit(Inst::Br(0));
         });
@@ -546,7 +593,36 @@ impl Glue<'_> {
             ],
             &[ValTy::I32, ValTy::I32],
         );
-        b.ret(vec![l(r[0]), l(r[1])]);
+        if !patina_ir::lower::wide_things() {
+            b.ret(vec![l(r[0]), l(r[1])]);
+            return b.finish();
+        }
+        // Wide: each (entity, its lasting id, the component) as its handle, its
+        // offer (the component) and its lasting form (the entity's id).
+        let (rows, n) = (r[0], r[1]);
+        let room = b.bin32(BinOp::Mul, l(n), i32c(patina_ir::WIDE_THING_BYTES as i32));
+        let room = b.bin32(BinOp::Add, l(room), i32c(8));
+        let list = b.call_fn(
+            patina_ir::runtime::ALLOC,
+            vec![l(room), i32c(8)],
+            &[ValTy::I32],
+        )[0];
+        let i = b.set(ValTy::I32, Expr::Op(i32c(0)));
+        b.loop_(|b| {
+            let done = b.bin32(BinOp::GeS, l(i), l(n));
+            b.emit(Inst::BrIf(l(done), 1));
+            let from = b.bin32(BinOp::Mul, l(i), i32c(patina_ir::THING_BYTES as i32));
+            let from = b.bin32(BinOp::Add, l(rows), l(from));
+            let to = b.bin32(BinOp::Mul, l(i), i32c(patina_ir::WIDE_THING_BYTES as i32));
+            let to = b.bin32(BinOp::Add, l(list), l(to));
+            let handle = b.load(MemTy::I64, l(from), 0);
+            let id = b.load(MemTy::I64, l(from), 8);
+            let component = b.load(MemTy::I64, l(from), 16);
+            store_wide(b, to, [l(handle), l(component), l(id), i64c(0), i64c(0), i64c(0)]);
+            b.assign(i, Expr::Bin(BinOp::Add, ValTy::I32, l(i), i32c(1)));
+            b.emit(Inst::Br(0));
+        });
+        b.ret(vec![l(list), l(n)]);
         b.finish()
     }
 
@@ -860,4 +936,284 @@ pub fn called_with_prefix(m: &Module, prefix: &str) -> Vec<String> {
         });
     }
     found
+}
+
+/// `resolve(id) -> handle`: the entity with lasting id `id`, found again; the run
+/// fails, saying the thing is gone, when it is.
+pub const RESOLVE: &str = "patina.thing.resolve";
+/// `call_on_cell(space, space, x, y, z, method, args, len) -> (bytes, len)`: a
+/// call through a trait on another mod's block cell, by the cell [E7].
+pub const CALL_ON_CELL: &str = "patina.trait.call_on_cell";
+
+/// A wide thing's six values at `to` (its item in a list): its handle, its
+/// offer, then its lasting form (an entity's id; or a cell: its world's two
+/// halves, x and y in one value, z and the case in the last).
+fn store_wide(b: &mut FnBuilder, to: Local, v: [Operand; 6]) {
+    for (k, x) in v.into_iter().enumerate() {
+        b.store(MemTy::I64, l(to), 8 * k as u32, x);
+    }
+}
+
+impl Glue<'_> {
+    /// [`RESOLVE`].
+    pub fn resolve_fn(&self, m: &mut Module) -> Result<Function, String> {
+        let iface = self.entity_if();
+        let (resolve, sig) = self.import(m, &iface, "resolve-id")?;
+        let ret = self.types.result_of(&iface, "resolve-id")?;
+        let (po, ok, _) = self.types.result_payload(&ret)?;
+        let (opt_po, _) = self
+            .types
+            .option_payload(&ok.ok_or("resolve-id gives nothing")?)?;
+        let (gone, gone_len) = Self::text(m, "the thing is gone");
+        let mut b = FnBuilder::new(RESOLVE, vec![ValTy::I64], vec![ValTy::I64]);
+        let rp = Self::alloc(&mut b, self.types.size(&ret).max(16), 8);
+        let args = vec![l(b.param(0)), l(rp)];
+        self.checked_read(&sig, &args, &b)?;
+        b.emit(Inst::Call {
+            callee: resolve,
+            args,
+            results: vec![],
+        });
+        self.refuse_unless_ok(&mut b, m, &ret, rp, "a thing was not found again")?;
+        let some = b.load(MemTy::U8, l(rp), po);
+        let none = b.un(UnOp::Eqz, ValTy::I32, l(some));
+        b.if_(l(none), |b| {
+            b.call_fn(crate::glue_ext::FAIL_HERE, vec![gone.clone(), gone_len.clone()], &[]);
+        });
+        let h = b.load(MemTy::I64, l(rp), po + opt_po);
+        b.ret(vec![l(h)]);
+        Ok(b.finish())
+    }
+
+    /// [`CALL_ON_CELL`]: `calls.call-on` with `subject::block-offer` of the cell.
+    pub fn call_on_cell_fn(&self, m: &mut Module) -> Result<Function, String> {
+        let iface = self.calls_if();
+        let (call_on, sig) = self.import(m, &iface, "call-on")?;
+        let ret = self.types.result_of(&iface, "call-on")?;
+        let (po, _, _) = self.types.result_payload(&ret)?;
+        let subject = self.types.param_of(&iface, "call-on", "subject")?;
+        let cell = self.types.case(&subject, "block-offer")?;
+        let mut b = FnBuilder::new(
+            CALL_ON_CELL,
+            vec![
+                ValTy::I64,
+                ValTy::I64,
+                ValTy::I32,
+                ValTy::I32,
+                ValTy::I32,
+                ValTy::I64,
+                ValTy::I32,
+                ValTy::I32,
+            ],
+            vec![ValTy::I32, ValTy::I32],
+        );
+        let rp = Self::alloc(&mut b, self.types.size(&ret).max(16), 8);
+        let mut args = fill(
+            vec![
+                i32c(cell as i32),
+                l(b.param(0)),
+                l(b.param(1)),
+                l(b.param(2)),
+                l(b.param(3)),
+                l(b.param(4)),
+            ],
+            &self.types.flat(&subject)?,
+        );
+        args.extend([l(b.param(5)), l(b.param(6)), l(b.param(7)), l(rp)]);
+        self.checked_read(&sig, &args, &b)?;
+        b.emit(Inst::Call {
+            callee: call_on,
+            args,
+            results: vec![],
+        });
+        self.refuse_saying(
+            &mut b,
+            m,
+            &ret,
+            rp,
+            "a call through a trait",
+            &[],
+            &[
+                ("missing", "the block is gone, or no longer offers it"),
+                ("unavailable", "it can't be called"),
+            ],
+        )?;
+        let bytes = b.load(MemTy::I32, l(rp), po);
+        let len = b.load(MemTy::I32, l(rp), po + 4);
+        b.ret(vec![l(bytes), l(len)]);
+        Ok(b.finish())
+    }
+
+    /// `patina.trait.<Trait>.<fn>` in a mod whose things are wide: the thing is
+    /// its handle, its offer and its lasting form, and the call goes by those two
+    /// alone, so a thing kept past the tick is called as one found in it [E7]:
+    ///
+    /// - one of the mod's own components (by its type id): the entity found again
+    ///   by its id, and its function called directly;
+    /// - one of the mod's own block types (by its offer id): its function called
+    ///   directly, with the cell as `block`;
+    /// - another mod's entity: found again by its id, through the host as rung 8's
+    ///   (`calls.call`);
+    /// - another mod's block: through the host by its cell (`calls.call-on`).
+    #[allow(clippy::too_many_arguments)]
+    pub fn wide_trait_thunk(
+        &self,
+        m: &mut Module,
+        prelude: &HostPrelude,
+        t: u16,
+        method: usize,
+        own: &[(u64, String)],
+        own_blocks: &[(u64, String, String)],
+        method_id: Option<u64>,
+    ) -> Result<Function, String> {
+        let tr = &prelude.traits[t as usize];
+        let tf = &tr.fns[method];
+        let name = format!("{}.{}", tr.name, tf.name);
+        let mut params = vec![ValTy::I64; 6];
+        let mut args: Vec<patina_sema::Ty> = Vec::new();
+        for (_, ty) in &tf.params {
+            args.push(*ty);
+            params.extend(flat(*ty));
+        }
+        let results = flat(tf.ret);
+        let mut b = FnBuilder::new(
+            patina_ir::trait_entry(&name),
+            params.clone(),
+            results.clone(),
+        );
+        let (offer, v2, v3, v4, v5) = (b.param(1), b.param(2), b.param(3), b.param(4), b.param(5));
+        let values: Vec<Local> = (6..params.len()).map(|i| b.param(i)).collect();
+        // One of the mod's own components: straight to its function.
+        for (type_id, entry) in own {
+            let is = b.bin64(BinOp::Eq, l(offer), i64c(*type_id as i64));
+            b.if_(l(is), |b| {
+                let handle = b.call_fn(RESOLVE, vec![l(v2)], &[ValTy::I64])[0];
+                let mut call_args = vec![l(handle), l(v2)];
+                call_args.extend(values.iter().map(|v| l(*v)));
+                let r = b.call_fn(entry, call_args, &results);
+                b.ret(r.into_iter().map(l).collect());
+            });
+        }
+        // The arguments as bytes, for a block's function or another mod's.
+        let mut texts = Vec::new();
+        let mut fixed = 0;
+        let mut k = 0;
+        for ty in &args {
+            fixed += wire::room(*ty, &values, &mut k, &mut texts);
+        }
+        let size = b.set(ValTy::I32, Expr::Op(i32c(fixed.max(1))));
+        for text in texts {
+            b.assign(size, Expr::Bin(BinOp::Add, ValTy::I32, l(size), l(text)));
+        }
+        let buf = b.call_fn(
+            patina_ir::runtime::ALLOC,
+            vec![l(size), i32c(8)],
+            &[ValTy::I32],
+        )[0];
+        let q = b.set(ValTy::I32, Expr::Op(l(buf)));
+        let mut k = 0;
+        for ty in &args {
+            wire::encode(&mut b, *ty, &values, &mut k, q);
+        }
+        let len = b.bin32(BinOp::Sub, l(q), l(buf));
+        // The cell, from the lasting form.
+        let x = b.un(UnOp::Wrap, ValTy::I64, l(v4));
+        let y64 = b.bin64(BinOp::ShrU, l(v4), i64c(32));
+        let y = b.un(UnOp::Wrap, ValTy::I64, l(y64));
+        let z = b.un(UnOp::Wrap, ValTy::I64, l(v5));
+        let reply_ptr = b.set(ValTy::I32, Expr::Op(i32c(0)));
+        let decided = b.set(ValTy::I32, Expr::Op(i32c(0)));
+        let mut failed = Ok(());
+        // One of the mod's own block types: its function, on the cell.
+        for (offer_id, entry, key) in own_blocks {
+            let kept = m.global(-1);
+            let key = Self::text(m, key);
+            let is = b.bin64(BinOp::Eq, l(offer), i64c(*offer_id as i64));
+            b.if_(l(is), |b| {
+                let ty = match self.block_type_id(m, b, &key, kept) {
+                    Ok(ty) => ty,
+                    Err(e) => {
+                        failed = Err(e);
+                        return;
+                    }
+                };
+                let bundle = b.set(ValTy::I32, Expr::Op(Operand::Global(self.bundle_global)));
+                let r = b.call_fn(
+                    entry,
+                    vec![
+                        l(bundle),
+                        l(v2),
+                        l(v3),
+                        l(x),
+                        l(y),
+                        l(z),
+                        l(ty),
+                        l(buf),
+                        l(len),
+                    ],
+                    &[ValTy::I32, ValTy::I32],
+                );
+                b.assign(reply_ptr, Expr::Op(l(r[0])));
+                b.assign(decided, Expr::Op(i32c(1)));
+            });
+        }
+        failed?;
+        match method_id {
+            Some(method_id) => {
+                let undecided = b.un(UnOp::Eqz, ValTy::I32, l(decided));
+                b.if_(l(undecided), |b| {
+                    let tag = b.bin64(BinOp::ShrU, l(v5), i64c(32));
+                    let cell = b.un(UnOp::Wrap, ValTy::I64, l(tag));
+                    b.if_else(
+                        l(cell),
+                        |b| {
+                            let r = b.call_fn(
+                                CALL_ON_CELL,
+                                vec![
+                                    l(v2),
+                                    l(v3),
+                                    l(x),
+                                    l(y),
+                                    l(z),
+                                    i64c(method_id as i64),
+                                    l(buf),
+                                    l(len),
+                                ],
+                                &[ValTy::I32, ValTy::I32],
+                            );
+                            b.assign(reply_ptr, Expr::Op(l(r[0])));
+                        },
+                        |b| {
+                            let handle = b.call_fn(RESOLVE, vec![l(v2)], &[ValTy::I64])[0];
+                            let r = b.call_fn(
+                                HOST_CALL,
+                                vec![
+                                    l(handle),
+                                    l(offer),
+                                    i64c(method_id as i64),
+                                    l(buf),
+                                    l(len),
+                                ],
+                                &[ValTy::I32, ValTy::I32],
+                            );
+                            b.assign(reply_ptr, Expr::Op(l(r[0])));
+                        },
+                    );
+                });
+            }
+            None => {
+                let why = format!("nothing in this mod offers `{}` for this thing", tr.name);
+                let (wp, wl) = Self::text(m, &why);
+                let undecided = b.un(UnOp::Eqz, ValTy::I32, l(decided));
+                b.if_(l(undecided), |b| {
+                    b.call_fn(crate::glue_ext::FAIL_HERE, vec![wp, wl], &[]);
+                });
+            }
+        }
+        let p = b.set(ValTy::I32, Expr::Op(l(reply_ptr)));
+        let outs: Vec<Local> = results.iter().map(|t| b.local(*t)).collect();
+        wire::decode(&mut b, tf.ret, &outs, &mut 0, p);
+        b.ret(outs.into_iter().map(l).collect());
+        Ok(b.finish())
+    }
 }

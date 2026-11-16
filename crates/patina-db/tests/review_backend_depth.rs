@@ -98,6 +98,7 @@ fn linked_pir(backend: &Backend, c: &Compiled) -> patina_ir::Module {
         prelude: &c.prelude,
         effects: Vec::new(),
         access: Default::default(),
+        wide_things: false,
     };
     backend.link(&input).unwrap_or_else(|e| panic!("{e}")).pir
 }
@@ -125,6 +126,7 @@ fn link(backend: &Backend, c: &Compiled) {
         prelude: &c.prelude,
         effects: Vec::new(),
         access: Default::default(),
+        wide_things: false,
     };
     let linked = backend.link(&input).unwrap_or_else(|e| panic!("{e}"));
     assert!(!linked.component.is_empty());

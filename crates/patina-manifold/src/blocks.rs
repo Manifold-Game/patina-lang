@@ -1116,7 +1116,7 @@ pub struct BlockRuns<'a> {
 impl Glue<'_> {
     /// The asset id of the block type `key` (its type): asked once and kept in
     /// `kept` (-1 until then).
-    fn block_type_id(
+    pub(crate) fn block_type_id(
         &self,
         m: &mut Module,
         b: &mut FnBuilder,

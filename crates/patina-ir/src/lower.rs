@@ -86,6 +86,9 @@ pub struct Names {
     /// A var of the mod can keep a player: one read from it is their id until
     /// their body is needed [A5]. A mod with none has no code for it.
     pub keeps_players: bool,
+    /// The mod's things are wide ([`wide_things`]): it keeps one past the tick,
+    /// or its own blocks offer a trait it searches [X3, E7].
+    pub wide_things: bool,
     /// The functions (qualified) whose guard, called on another entity, reads the
     /// caller's frame table: their code reaches further, but only to some of the
     /// mod's components (`patina_sema::access::Access::guard_reads_frames`).
@@ -182,6 +185,7 @@ impl Names {
                 .any(|c| c.vars.iter().any(|v| holds_player(v.ty))),
             // Told by whoever knows what each function reaches: none, until then.
             framed_guards: Default::default(),
+            wide_things: false,
         }
     }
 
@@ -260,7 +264,9 @@ pub fn flat(ty: Ty) -> Vec<ValTy> {
         // A value passed where a trait is wanted: its type's name, then its bytes.
         Ty::Trait(_) => vec![ValTy::I32; 4],
         // A thing: its entity (handle and lasting id) and the type id of the
-        // component on it that offers the trait [X3].
+        // component on it that offers the trait [X3]. In a mod whose things are
+        // wide: its handle, its offer and its lasting form ([`wide_things`]).
+        Ty::Thing(_) if wide_things() => vec![ValTy::I64; 6],
         Ty::Thing(_) => vec![ValTy::I64; 3],
         // A list: where its items are in this run's memory, and how many. A map
         // likewise, where its entries are.
@@ -346,6 +352,7 @@ pub fn fail_flat(fails: Option<Ty>) -> Vec<ValTy> {
 /// item is its flat values side by side, eight bytes each.
 pub fn list_stride(item: Ty) -> u32 {
     match item {
+        Ty::Thing(_) if wide_things() => crate::WIDE_THING_BYTES,
         Ty::Entity | Ty::Thing(_) => crate::ENTITY_BYTES,
         other => 8 * flat(other).len() as u32,
     }
@@ -435,7 +442,41 @@ pub fn upgrade_old(component: &str, name: &str) -> String {
     format!("patina.upgrade.old.{component}.{name}")
 }
 
+thread_local! {
+    static WIDE_THINGS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Whether the things of the mod being built are wide: 48 bytes (handle, offer,
+/// and the lasting form: an entity's id or a cell), not 24 (handle, lasting id,
+/// component). A mod's things are wide when it can need a block's lasting form:
+/// it keeps one past the tick, or its own blocks offer a trait it searches
+/// [X3, E7]. Set for the mod by [`with_thing_width`].
+pub fn wide_things() -> bool {
+    WIDE_THINGS.with(|w| w.get())
+}
+
+/// `f`, with the things of the mod being built `wide` or not.
+pub fn with_thing_width<R>(wide: bool, f: impl FnOnce() -> R) -> R {
+    let before = WIDE_THINGS.with(|w| w.replace(wide));
+    let out = f();
+    WIDE_THINGS.with(|w| w.set(before));
+    out
+}
+
 pub fn lower_body(
+    body: &TypedBody,
+    layout: &FrameLayout,
+    index: &LineIndex,
+    file: u32,
+    resumable: bool,
+    names: &Names,
+) -> Lowered {
+    with_thing_width(names.wide_things, || {
+        lower_body_in(body, layout, index, file, resumable, names)
+    })
+}
+
+fn lower_body_in(
     body: &TypedBody,
     layout: &FrameLayout,
     index: &LineIndex,
@@ -5053,6 +5094,8 @@ impl Lw<'_> {
             // call goes on: its handle is only good inside one run [T6].
             Ty::Entity | Ty::Remote(_) => vec![Piece::Handle, Piece::Long],
             // A thing: its entity, and which of its components offers the trait.
+            // A wide thing is kept as it is: its lasting form finds it again.
+            Ty::Thing(_) if wide_things() => vec![Piece::Long; 6],
             Ty::Thing(_) => vec![Piece::Handle, Piece::Long, Piece::Long],
             // A player is kept by who they are: where they are connected and
             // their body are asked for again when the call goes on.

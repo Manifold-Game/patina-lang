@@ -1084,3 +1084,235 @@ fn set_block_acts_as_whoever_caused_the_run() {
         "the player who used it"
     );
 }
+
+// ---- Wide things: a mod that can need a block's lasting form [X3, E7] -------------
+//
+// A mod whose own block offers a trait it searches, or that keeps a found thing
+// across a `wait`, has wide things: each is its handle, its offer and its lasting
+// form. Its own blocks are called directly with the cell, never through the host;
+// a kept block is called by its cell. The engine's values here: the belt is type
+// 9, a value is 2000 + frozen; the keeper is entity 40, lasting id 4000.
+
+const WIDE_TRAIT: &str = "pub trait Freezable {
+    fn freeze(duration: time)
+}
+";
+const WIDE_BELT: &str = "block Belt: Freezable {
+    fn freeze(duration: time) {
+        block.frozen = true
+    }
+}
+";
+const WIDE_BELT_DEF: &str = r#"Block(
+    name: "m:belt",
+    properties: [(name: "frozen", kind: Bool, default: false)],
+)"#;
+const KEEPER: (u64, u64) = (40, 4000);
+
+/// The mod `m`: the trait, the belt block, and `keeper`.
+fn wide_mod(keeper: &str) -> patina_manifold::Linked {
+    let backend = engine::backend()
+        .expect("an engine checkout: PATINA_MANIFOLD_ENGINE, or one linked at engine/");
+    let mut db = Db::new(Arc::clone(&backend));
+    let mut assets = Assets::parse("");
+    assets.add_block(
+        patina_manifold::block_defs::read("belt.ron", WIDE_BELT_DEF).expect("a definition"),
+    );
+    db.set_assets(assets);
+    db.set_file("scripts/freezable.pta", WIDE_TRAIT.to_string());
+    db.set_file("scripts/belt.pta", WIDE_BELT.to_string());
+    db.set_file("scripts/keeper.pta", keeper.to_string());
+    let built = db.build("m", &Default::default());
+    let errors: Vec<_> = built.diagnostics.iter().filter(|d| d.is_error()).collect();
+    assert!(errors.is_empty(), "{errors:#?}");
+    built.linked.expect("it links")
+}
+
+/// One `found-thing` (88 bytes): the belt at (5, 64, -3), a block of the mod's own.
+fn found_belt() -> Vec<u8> {
+    let mut row = vec![0u8; 88];
+    row[..8].copy_from_slice(&77u64.to_le_bytes());
+    let offer = patina_manifold::blocks::block_offer_id("m:belt");
+    row[40..48].copy_from_slice(&offer.to_le_bytes());
+    // lasting: cell (case 1) at 48, its world and place at 56.
+    row[48] = 1;
+    row[56..64].copy_from_slice(&0x1111u64.to_le_bytes());
+    row[64..72].copy_from_slice(&0x2222u64.to_le_bytes());
+    for (k, v) in [5i32, 64, -3].iter().enumerate() {
+        row[72 + 4 * k..76 + 4 * k].copy_from_slice(&v.to_le_bytes());
+    }
+    row
+}
+
+/// The engine for the keeper and the belt.
+fn wide_host() -> Scripted {
+    let mut h = belt_host();
+    h.server = true;
+    h.on("manifold:entity/entity#offering-near", |cx, args| {
+        let rp = args[1].i32() as u32;
+        cx.list_at(rp, 0, 4, &found_belt());
+        cx.u32(rp + 8, 1);
+        Ok(vec![])
+    });
+    // The keeper's row, for `entity.position`.
+    h.on("manifold:entity/entity#read-entities", |cx, args| {
+        let rp = args[3].i32() as u32;
+        let mut rows = Vec::new();
+        rows.extend_from_slice(&1u32.to_le_bytes());
+        rows.extend_from_slice(&1u32.to_le_bytes());
+        rows.extend_from_slice(&[0u8; 16]);
+        rows.extend_from_slice(&KEEPER.0.to_le_bytes());
+        rows.extend_from_slice(&KEEPER.1.to_le_bytes());
+        rows.extend_from_slice(&1u32.to_le_bytes());
+        rows.extend_from_slice(&0u32.to_le_bytes());
+        rows.extend_from_slice(&0u64.to_le_bytes());
+        for c in [5.0f64, 64.0, 0.0] {
+            rows.extend_from_slice(&c.to_le_bytes());
+        }
+        rows.extend_from_slice(&[0u8; 8]);
+        cx.list_at(rp, 0, 4, &rows);
+        Ok(vec![])
+    });
+    h.on("manifold:world/block-values#type-of", |cx, args| {
+        let rp = args[1].i32() as u32;
+        cx.u8(rp, 0);
+        cx.u32(rp + 4, BELT);
+        Ok(vec![])
+    });
+    h.on("manifold:entity/entity#asset-id", |cx, args| {
+        let rp = args[4].i32() as u32;
+        cx.u8(rp, 0);
+        cx.u8(rp + 4, 1);
+        cx.u32(rp + 8, BELT);
+        Ok(vec![])
+    });
+    h.on("manifold:entity/entity#resolve-id", |cx, args| {
+        let rp = args[1].i32() as u32;
+        cx.u8(rp, 0);
+        cx.u8(rp + 8, 1);
+        cx.u64(rp + 16, KEEPER.0);
+        Ok(vec![])
+    });
+    h
+}
+
+#[test]
+fn a_mods_own_block_found_by_search_is_called_directly() {
+    let linked = wide_mod(
+        "component Keeper {
+    on use(player: Player) {
+        for thing in world.all(Freezable, within: 6m, of: entity.position) {
+            thing.freeze(2s)
+        }
+    }
+}
+",
+    );
+    let mut h = wide_host();
+    h.parts.insert((KEEPER.0, patina_manifold::decls::type_id("m:keeper")), vec![]);
+    let mut run = Machine::new(&linked.pir, h);
+    let player = [Val::I64(9), Val::I64(1), Val::I64(2), Val::I64(3), Val::I64(4)];
+    let mut args = vec![Val::I32(0), Val::I64(KEEPER.0 as i64), Val::I64(KEEPER.1 as i64)];
+    args.extend(player);
+    run.call("Keeper.use", &args).unwrap();
+    assert!(run.host.failing.is_empty(), "{:?}", run.host.failing);
+    assert_eq!(asked(&run, "offering-near").len(), 1, "found by one search");
+    assert!(asked(&run, "call-on").is_empty(), "never through the host");
+    let set = asked(&run, "set-block");
+    assert_eq!(set.len(), 1, "frozen, directly");
+    assert_eq!(
+        set[0][4..10],
+        [
+            Val::I64(0x1111),
+            Val::I64(0x2222),
+            Val::I32(5),
+            Val::I32(64),
+            Val::I32(-3),
+            Val::I32(2001),
+        ],
+        "on the cell it was found at"
+    );
+}
+
+#[test]
+fn a_found_block_kept_across_a_wait_is_called_by_its_cell() {
+    let linked = wide_mod(
+        "component Keeper {
+    on use(player: Player) {
+        start later()
+    }
+
+    fn later() {
+        let thing = world.all(Freezable, within: 6m, of: entity.position).first
+        wait 1s
+        thing?.freeze(2s)
+    }
+}
+",
+    );
+    let keeper = patina_manifold::decls::type_id("m:keeper");
+    let mut h = wide_host();
+    h.parts.insert((KEEPER.0, keeper), vec![]);
+    // `result<u64, task-error>`: the task's id at 8.
+    h.on("manifold:core/tasks#start", |cx, args| {
+        let rp = args[2].i32() as u32;
+        cx.u8(rp, 0);
+        cx.u64(rp + 8, 5);
+        Ok(vec![])
+    });
+    let mut run = Machine::new(&linked.pir, h);
+    let mut args = vec![Val::I32(0), Val::I64(KEEPER.0 as i64), Val::I64(KEEPER.1 as i64)];
+    args.extend([Val::I64(9), Val::I64(1), Val::I64(2), Val::I64(3), Val::I64(4)]);
+    run.call("Keeper.use", &args).unwrap();
+    let start = asked(&run, "start");
+    let spawn = bytes(&run, start[0][0], start[0][1]);
+    // `TaskSpawn { owner { entity, component }, stack }`: the stack after the owner.
+    let mut at = 0;
+    read_varint(&spawn, &mut at);
+    read_varint(&spawn, &mut at);
+    let stack = spawn[at..].to_vec();
+    let owner = [varint(KEEPER.1), varint(keeper)].concat();
+    let due = |stack: &[u8], woke: &[u8]| -> Vec<u8> {
+        [&[1u8][..], &varint(5), &owner, stack, woke].concat()
+    };
+    let take_due = |h: &mut Scripted, due: Vec<u8>| {
+        h.on("manifold:core/tasks#take-due", move |cx, args| {
+            let rp = args[2].i32() as u32;
+            let at = cx.alloc(&due);
+            cx.u32(rp, at);
+            cx.u32(rp + 4, due.len() as u32);
+            Ok(vec![])
+        });
+    };
+    // Its first turn: it finds the belt, and waits.
+    take_due(&mut run.host, due(&stack, &[0]));
+    run.call("patina.sys.tasks", &[Val::I32(1)]).unwrap();
+    assert!(run.host.failing.is_empty(), "{:?}", run.host.failing);
+    assert_eq!(asked(&run, "offering-near").len(), 1);
+    assert!(asked(&run, "set-block").is_empty(), "not yet");
+    let pause = asked(&run, "pause");
+    assert_eq!(pause.len(), 1, "it waits");
+    let paused = bytes(&run, pause[0][1], pause[0][2]);
+    let kept = paused[..stack_end(&paused, 0)].to_vec();
+    // A tick later: the kept thing is the belt's cell, called directly; nothing
+    // is searched again.
+    let woke: Vec<u8> = [&[1u8][..], &varint(140)].concat();
+    take_due(&mut run.host, due(&kept, &woke));
+    run.call("patina.sys.tasks", &[Val::I32(1)]).unwrap();
+    assert!(run.host.failing.is_empty(), "{:?}", run.host.failing);
+    assert_eq!(asked(&run, "offering-near").len(), 1, "not searched again");
+    assert!(asked(&run, "call-on").is_empty());
+    let set = asked(&run, "set-block");
+    assert_eq!(set.len(), 1);
+    assert_eq!(
+        set[0][4..10],
+        [
+            Val::I64(0x1111),
+            Val::I64(0x2222),
+            Val::I32(5),
+            Val::I32(64),
+            Val::I32(-3),
+            Val::I32(2001),
+        ]
+    );
+}

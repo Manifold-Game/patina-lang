@@ -109,6 +109,9 @@ pub struct LinkInput<'a> {
     /// What each body touches (`patina_sema::access`), by component index and
     /// which body. A body with no entry is taken to touch everything.
     pub access: std::collections::BTreeMap<(usize, BodyRef), patina_sema::access::Access>,
+    /// The mod's things are wide (`patina_ir::lower::wide_things`): as its bodies
+    /// were lowered.
+    pub wide_things: bool,
 }
 
 /// A linked module: the component and what goes with it.
@@ -357,6 +360,10 @@ impl Backend {
     }
 
     pub fn link(&self, input: &LinkInput<'_>) -> Result<Linked, String> {
+        patina_ir::lower::with_thing_width(input.wide_things, || self.link_in(input))
+    }
+
+    fn link_in(&self, input: &LinkInput<'_>) -> Result<Linked, String> {
         // No two things under one engine key (the checker says so first, with a
         // place; this holds whatever reaches the backend).
         let motions: Vec<String> = input
@@ -501,8 +508,13 @@ impl Backend {
             t: u16,
             method: usize,
             own: Vec<(u64, String)>,
+            /// In a mod whose things are wide: its own block types that offer the
+            /// trait (other mods can name), each by its offer id, the entry that
+            /// runs its function on a cell, and its key.
+            own_blocks: Vec<(u64, String, String)>,
             id: Option<u64>,
         }
+        let wide = patina_ir::lower::wide_things();
         let part_id =
             |c: &ComponentSig| type_id(&format!("{}:{}", input.mod_id, decls::snake(&c.name)));
         let mut thunks: Vec<Thunk> = Vec::new();
@@ -532,9 +544,31 @@ impl Backend {
                     own.push((part_id(c), patina_ir::remote_entry(&f.qualified)));
                 }
             }
+            let mut own_blocks = Vec::new();
+            if wide && offers::crosses(input.prelude, t) {
+                for c in input.components.iter().filter(|c| c.is_block()) {
+                    if !c.offers.iter().any(|(o, _)| *o == t) {
+                        continue;
+                    }
+                    let key = c.block.as_ref().and_then(|b| b.def.as_ref()).map(|d| d.key.clone());
+                    if let (Some((_, f)), Some(key)) = (c.func(fname), key) {
+                        own_blocks.push((
+                            blocks::block_offer_id(&key),
+                            blocks::block_entry_name(&f.qualified),
+                            key,
+                        ));
+                    }
+                }
+            }
             let id = offers::crosses(input.prelude, t)
                 .then(|| offers::method_id(offers::owner(input.prelude, t), tname, fname));
-            thunks.push(Thunk { t, method, own, id });
+            thunks.push(Thunk {
+                t,
+                method,
+                own,
+                own_blocks,
+                id,
+            });
         }
         // What a codec says of a value it has no rule for. (Glue's texts come after
         // the scripts' own in the module's data.)
@@ -733,11 +767,15 @@ impl Backend {
         // searched for in a region by `offering-near`, which finds block cells too
         // [E7]: what it finds is called by its handle. A mod that offers the trait
         // keeps the entity search, whose things it can tell its own by.
+        // In a mod whose things are wide, every such search: its things say whose
+        // offer they are, so the mod's own are called directly.
         let near = |t: usize| {
             offers::crosses(input.prelude, t as u16)
-                && !input.components.iter().any(|c| {
-                    (c.is_component() || c.is_block()) && c.offers.iter().any(|(o, _)| *o as usize == t)
-                })
+                && (wide
+                    || !input.components.iter().any(|c| {
+                        (c.is_component() || c.is_block())
+                            && c.offers.iter().any(|(o, _)| *o as usize == t)
+                    }))
         };
         let trait_queries = calling::called_with_prefix(&m, "patina.query.trait.");
         // Whether the mod's code searches for a trait in a region, and whether
@@ -776,11 +814,24 @@ impl Backend {
             .collect();
         let finds_near = searches.iter().any(|(_, s)| *s != calling::Near::No);
         if !method_calls.is_empty() {
-            let f = glue.trait_host_call_fn(&mut m, finds_near)?;
+            // A wide thing is called by its lasting form, never by a found handle.
+            let f = glue.trait_host_call_fn(&mut m, finds_near && !wide)?;
             m.functions.push(f);
         }
         for th in &thunks {
-            let f = glue.trait_thunk(&mut m, input.prelude, th.t, th.method, &th.own, th.id);
+            let f = if wide {
+                glue.wide_trait_thunk(
+                    &mut m,
+                    input.prelude,
+                    th.t,
+                    th.method,
+                    &th.own,
+                    &th.own_blocks,
+                    th.id,
+                )?
+            } else {
+                glue.trait_thunk(&mut m, input.prelude, th.t, th.method, &th.own, th.id)
+            };
             m.functions.push(f);
             // Its guard: a thing of the mod's own whose function stays on its
             // entity needs nothing of the caller's frames, unless it is the
@@ -807,6 +858,16 @@ impl Backend {
                 &patina_ir::trait_guard(&name),
                 &stays,
             ));
+        }
+        // A wide thing's calls find an entity again by its id, and reach another
+        // mod's block by its cell.
+        if calling::calls(&m, calling::RESOLVE) {
+            let f = glue.resolve_fn(&mut m)?;
+            m.functions.push(f);
+        }
+        if calling::calls(&m, calling::CALL_ON_CELL) {
+            let f = glue.call_on_cell_fn(&mut m)?;
+            m.functions.push(f);
         }
         // Queries [T1]: by a trait other mods can name (the host finds what the
         // mods' declarations say offers it, in the shape this mod was built
