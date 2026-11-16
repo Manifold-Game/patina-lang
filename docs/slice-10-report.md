@@ -24,20 +24,22 @@ up goes back to its seller by mail.
   and keeps the stack, and the 257th cell is refused at the line in words.
 - **Saves** that would lose items or coins are refused (Q10); a var that holds them may
   be renamed, since its cells now follow it (E9).
-- **End to end**, every test the spec lists passes against `48db360be`: twelve in
+- **End to end**, every test the spec lists passes against `14f4618ae2`: twelve in
   `e2e/manifold/tests/auction.rs` (sell, a tampered sell, buy, each failed purchase,
   two buyers on one tick, expiry to a seller here, away and with a full bag, an
   offline seller paid after a restart, a restart, a live edit, nothing made or lost,
   a place that doesn't fit after its check, and the house under load) and one probe
   in `probes_server.rs`. They and the whole run found four defects of this compiler,
   all fixed here (section 4); the whole run is clean at the final head.
-- **Under load** (section 7): a sell or a buy costs about 2,100 fuel a listing in the
-  house and the minute's timer 3,700, most of it reading and writing the whole map,
-  far over the spec's expectation of about 80; 256 listings expiring at once cost
-  52 million fuel, because each parcel's call reads and writes the mail's whole map
-  too. The first limit a map meets is a run's memory, said in words. A call on another
-  entity no longer writes the caller's map back and reads it again unless the callee
-  can reach it: a buy at 250 listings went from 3.1 million fuel to half a million.
+- **Under load** (section 7): a sell, a buy or the minute's timer costs about 800 fuel
+  a listing in the house, most of it reading the whole map at each run (the spec
+  expected about 80); 256 listings expiring at once 19 million. That is after three
+  changes made here: a run no longer writes a map back unless it changed it, writes
+  only the rows from the first one it changed, and reads a map's part with a cheaper
+  reader (2,100 and 3,700 a listing before them, 52 million for the 256); and a call
+  on another entity no longer writes the caller's map back and reads it again unless
+  the callee can reach it (a buy at 250 listings was 3.1 million fuel). The first limit
+  a map meets is a run's memory, said in words.
 - **Nothing unused costs a byte** of this rung's: the nova, the belt, the grapple and
   the towers are byte for byte what this compiler built before the rung, against the
   same engine. (The engine's `dc0f507761` adds a byte to each declared part, section 6.)
@@ -46,7 +48,8 @@ up goes back to its seller by mail.
 
 The work is on `rung/10-auction-house` (the PC worktree `rung-8`), pushed to the laptop
 as `lane/rung-10`, cut at `a718f60`, built against the engine at `75311fda6`, then
-`ff853c495` (E1, E3), `dc0f507761` (E9) and `48db360be` (E2). All builds, tests and clippy
+`ff853c495` (E1, E3), `dc0f507761` (E9), `48db360be` (E2) and `14f4618ae2` (the mirror
+fix). All builds, tests and clippy
 ran on the laptop under the lease; nothing was built on the PC. Nothing was pushed to
 `origin`; the engine checkout was never written to. `docs/decisions.md` is not edited:
 the calls made are in section 9.
@@ -111,6 +114,35 @@ its cell disagree".
 **Memory.** A mod with a map says in words when a run needs more memory than a run may
 have: "this run needs more memory than a run may have: its maps hold too much to read
 and write in one run". A mod with no map keeps the allocator's bare trap and its bytes.
+
+**What a run of a map costs, and three cuts.** A run of a component reads every part
+of it from the entity into its frame and, when it ends, encodes each part again and
+compares the bytes with what it started from, to see whether to write it. For a map
+that is the whole map each way: measured at 250 listings, a run that only read the
+house's map spent about 1,190 fuel a listing decoding it, 800 encoding it again and
+1,650 comparing an unchanged part a byte at a time (3,500 in all; a sell, whose change
+ends the comparison at the first byte, 2,150). In a component with a map var, and so in
+no older mod:
+
+- The frame keeps which vars the run wrote (a bit a var, set where code writes one;
+  `patina-ir/src/frame.rs`). A part none of whose vars was written is not encoded or
+  compared. A bit is never cleared during a run, so a part can only be taken for
+  changed when it is not, never the other way.
+- A map's header (sixteen bytes before its rows) keeps the first row a run changed
+  since the rows were decoded, and where each decoded row's bytes were in the part.
+  Written back, the rows before that one are their bytes copied: a sell, which adds
+  an entry, encodes that entry alone; a buy encodes the rows after the one it took out
+  (`patina-ir/src/maps.rs`, `patina-manifold/src/codec.rs`; tested in
+  `auction_backend.rs` with an entry added, one replaced and one taken out in the
+  middle).
+- A part that holds a map is read with a varint reader written out a byte at a time:
+  a row's ids and moments are many bytes each, and a loop's own bookkeeping was most
+  of a byte's cost.
+
+A read of the house's map at 250 listings is now about 680 fuel a listing, a sell 840.
+The rest is the reading itself, which every run of the component pays whatever it
+touches; the engine sending a map entry by entry (E4), and a run reading only what it
+reads, would be the next cuts.
 
 ### Unique values [A6]
 
@@ -216,20 +248,25 @@ and leaves its items in cells no entry names (`docs/limits.md`).
 
 ## 4. The done checks
 
-**The whole run**, at `6cc875a` on engine `48db360be`, under the lease and alone
-(`~/patina-logs/r10-final.log`; `r10-final.sh` does in this rung's lane what
-`patina-verify` does):
+**The whole run**, at `cdd7f28` on engine `14f4618ae2` (E2, with the engine's mirror
+fix), under the lease and alone (`~/patina-logs/r10-final.log`; `r10-final.sh` does in
+this rung's lane what `patina-verify` does):
 
 | Check | Result |
 |---|---|
 | `cargo fmt --all --check` | clean |
-| The compiler's tests | 649 passed, none failed (575 at rung 9's end) |
+| The compiler's tests | 650 passed, none failed (575 at rung 9's end) |
 | The ladder | holds at 19 / 15 / 24 / 14 |
 | Clippy over the compiler's workspace, warnings denied | clean |
 | The engine end-to-end suite, at dev | 94 passed of 94, in 17 test binaries (77 in 15 at rung 9's end) |
 | Rung 8's cost gates at release, pinned | all hold (a call across mods 1,520 fuel against 1,500 with its tenth, as at rung 9) |
 | Rung 9's load test at release, pinned | 4 passed |
 | Rung 10's load tests at release, pinned | the house's and the maps' 3 passed, within their pins |
+
+(The same run at `6cc875a`, before section 2's cuts to a map's runs, on `48db360be`:
+649 compiler tests, everything else the same. The mirror warning of section 10 was
+logged ten times in one run of the auction's tests on `48db360be`, and not at all on
+`14f4618ae2`.)
 
 **Defects of this compiler found end to end and by the whole run, all fixed here:**
 
@@ -261,8 +298,9 @@ item ledger only as an aggregate written later.
 
 **Clippy over the end-to-end crate** is not part of `patina-verify` and is not clean:
 notes in files this rung did not write (`koth.rs` 358 and 237, `fields.rs` 279,
-`frost.rs` 314, `towers.rs` 759 and 1223, `grapple.rs` 371). This rung's files there
-(`auction.rs`, `auction_load.rs`, the probe) are clean.
+`frost.rs` 314, `towers.rs` 759 and 1223, `grapple.rs` 371, `counter.rs` 46, `freeze.rs`
+208 and 928). This rung's files there (`auction.rs`, `auction_load.rs`, the probe) are
+clean.
 
 **Not run:** the in-game run.
 
@@ -273,21 +311,26 @@ Not run.
 ## 6. Costs: bytes
 
 Measured in `crates/patina-db/tests/auction_house.rs`, a shipped mod (a component
-without its names), against `48db360be`; the budgets are the orchestrator's (Q15).
+without its names), against `0725a3d95`; the budgets are the orchestrator's (Q15).
 
 | What | First use | A further one | The spec expected |
 |---|---|---|---|
-| a map of struct rows (set, get, remove, loop, values) | 2,352 | 1,669 | 2,000 to 3,500; 800 to 1,500 |
-| a further `m[k] = v` | 248 | | 40 to 150 |
-| `count(test)` | 294 | | about 110 and the closure |
+| a map of struct rows (set, get, remove, loop, values) | 3,225 | 1,948 | 2,000 to 3,500; 800 to 1,500 |
+| a further `m[k] = v` | 296 | | 40 to 150 |
+| `count(test)` | 313 | | about 110 and the closure |
 | player equality (against an int compare) | 12 | | about 20 |
 | a request handler | 2,042 | 467 | 800 to 1,200; 200 to 400 |
-| `take(slot)` | 2,462 | | 900 |
-| `give(stack)` | 1,059 | | 500 |
-| `has_room_for(stack)` | 1,318 | | 300 |
+| `take(slot)` | 2,461 | | 900 |
+| `give(stack)` | 1,074 | | 500 |
+| `has_room_for(stack)` | 1,335 | | 300 |
 | `now()` and moment arithmetic (against an int) | 254 | | about 80 |
 | failing with values (against a plain enum) | 11 | 24 a `fail` | 40 and 20 a `fail` |
-| the example with its purse and mail, shipped | 43,803 (54,308 with names) | | 45,000 to 60,000 |
+| the example with its purse and mail, shipped | 45,342 (55,876 with names) | | 45,000 to 60,000 |
+
+A map's run being cheaper (section 2) cost a map's first use 873 bytes (2,352 before),
+a further map 279 and a further `m[k] = v` 48: the marks of written vars, the header's
+two more fields, the copy of unchanged rows and the second reader; the example's mod
+1,539.
 
 Where they are over: a map's first use carries the words for a run out of memory (about
 100 bytes) and a row codec per value type; a request's first use, the one shared decoder
@@ -312,49 +355,52 @@ of failing the run, section 4).
 
 ## 7. Load, measured
 
-Measured end to end on `48db360be` by the engine's cost ledger, each run alone in its
+Measured end to end on `0725a3d95` by the engine's cost ledger, each run alone in its
 600-tick window (`e2e/manifold/tests/auction.rs`,
 `the_house_under_load_and_its_257th_listing`): one seller, the example's
 `max_per_seller` raised to 1,000 so one seller can list 256. Fuel is the same in either
 profile but for the auction's runs, which are about 2% less at release (their host
 calls; the maps' runs are the same to the unit); it is pinned in the test at the dev
-figures plus a tenth (`PINNED`).
+figures plus a tenth (`PINNED`). In brackets, what each was before section 2's three
+cuts.
 
 | Run | 10 listings | 100 | 250 | The spec expected (10 / 100 / 250) |
 |---|---|---|---|---|
-| `sell` | 24,834 | 215,756 | 538,611 | 6,000 / 12,000 / 22,000 |
-| `buy` | 28,065 | 211,557 | 521,962 | 15,000 / 22,000 / 35,000 |
-| the minute's timer, none due | 37,491 | 365,745 | 920,231 | 3,000 / 8,000 / 15,000 |
-| the minute's timer, all 256 due | | | 51,813,009 | 350,000 at 250 |
-| the mail giving 256 back | | | 547,775 | 60,000 at 250 |
-| the mail, empty | 1,432 | | | |
+| `sell` | 12,154 (24,834) | 86,072 (215,756) | 210,612 (538,611) | 6,000 / 12,000 / 22,000 |
+| `buy` | 14,409 (28,065) | 80,828 (211,557) | 192,918 (521,962) | 15,000 / 22,000 / 35,000 |
+| the minute's timer, none due | 8,690 (37,491) | 77,588 (365,745) | 193,855 (920,231) | 3,000 / 8,000 / 15,000 |
+| the minute's timer, all 256 due | | | 19,128,508 (51,813,009) | 350,000 at 250 |
+| the mail giving 256 back | | | 455,463 (547,775) | 60,000 at 250 |
+| the mail, empty | 1,122 (1,432) | | | |
 
-**Times**, at release, the test binary pinned to four cores and the lease held alone:
-the engine's ledger reads 0 for a run's own wall time on this engine, so these are the
-wall time of the tick the run ran in, whole; an idle tick of the test server is about
-2.5 ms, so a run's own share is what is over that.
+**Times**, at release, the test binary pinned to four cores and the lease held alone.
+The engine's ledger reads 0 for a run's own wall time on this engine, so these are the
+wall time of the tick the run ran in, whole (an idle tick of the test server is about
+2.5 ms):
 
 | The tick of | 10 listings | 100 | 250 |
 |---|---|---|---|
-| a `sell` | 2,978 us | 3,143 us | 3,324 us |
-| a `buy` | 3,012 us | 3,148 us | 3,336 us |
+| a `sell` | 2,974 us | 3,150 us | 3,407 us |
+| a `buy` | 3,059 us | 3,239 us | 3,322 us |
 
-So a sell or a buy at 250 listings is about 0.8 ms of the tick; the spec expected under
-0.1. The maps' at release: a one-key run of a thousand ints or struct rows, a tick of
-about 2.6 ms; adding a thousand to an int map of 65,536, a tick of 59 ms, over the 25 ms a
-tick may take.
+They hardly moved when the runs' fuel fell to two fifths (2,978, 3,143 and 3,324 us for
+a sell before): at the rate the engine documents (1.6 to 1.9 x 10^10 units a second), a
+sell's 210,612 fuel at 250 listings is about 12 us of the guest's own time. What a tick
+carries over the idle one is mostly the host's: writing the part back, sending a synced
+map of 250 listings to the players who see it, the item ops. The fuel is what a mod's
+budget counts, and is pinned; the times are not.
 
-**Why so much more than the spec's expectation.** It expected about 40 fuel a row each
-way to read and write the map; a listing's row (its key, the seller's two halves, the
-stack's kind as text and its count, the price, the end) costs about a thousand each way,
-a varint call a cell. A run of the house reads the whole map and, when it may change it
-(every handler and the timer may), writes it whole: about 2,100 fuel a listing for a
-sell or a buy, 3,700 for the timer, which also walks the rows. The timer with every
-listing due is worse than linear: each of the 256 `send_item` calls onto the world's
-mail reads and writes the mail's whole map of parcels, which grows to 256, and each
-`remove` closes the gap in the house's rows: 202,000 fuel a listing, half of a mod's
-tick budget (100 million) for the one run. Writing only the entries that changed (E4)
-and reading a map only where a run reads it are the fixes; neither is built.
+**Why still more than the spec's expectation.** It expected about 40 fuel a row each
+way to read and write the map. A listing's row (its key, the seller's two 64-bit
+halves, the stack's kind as text and its count, the price, the end) is about thirty
+varint bytes, and reading it is about 680 fuel; every run of the house pays that for
+every listing, whatever it touches. Writing back is now small for a sell (one row) and
+a buy (the rows after it), and nothing for a run that changes nothing. The timer with
+every listing due is still worse than linear: each of the 256 `send_item` calls onto
+the world's mail is a run of the mail that reads its whole map of parcels, which grows
+to 256 (75,000 fuel a listing, a fifth of a mod's tick budget for the one run). The
+engine sending a map entry by entry (E4), and a run reading only the entries it reads,
+are the fixes left.
 
 **Before this rung's frames change**, a buy was 137,637, 1,255,667 and 3,145,722 fuel
 (it wrote the house's map back and read it again around both of its calls).
@@ -364,28 +410,30 @@ and read by requests; pinned there the same way):
 
 | Map | Entries | Part | A run reading one key | A run looping over all |
 |---|---|---|---|---|
-| `[int: int]` | 1,000 | 3,877 B | 336,846 | 368,896 |
-| `[int: Entry]` (an int, a moment, an int) | 1,000 | 11,846 B | 863,161 | 907,191 |
+| `[int: int]` | 1,000 | 3,877 B | 143,709 (336,846) | 181,744 (368,896) |
+| `[int: Entry]` (an int, a moment, an int) | 1,000 | 11,846 B | 327,202 (863,161) | 377,217 (907,191) |
 
 | An int map at | Part | A run reading one key | A run adding a thousand |
 |---|---|---|---|
-| 1,000 | 3,877 B | 448,025 | 27,563,863 |
-| 4,000 | 15,877 B | 1,822,020 | 82,565,884 |
-| 16,000 | 79,495 B | 8,661,168 | 303,478,897 |
-| 65,536 | 376,712 B | 39,868,934 | 1,217,120,892 |
+| 1,000 | 3,877 B | 254,888 (448,025) | 27,389,744 |
+| 4,000 | 15,877 B | 1,034,883 (1,822,020) | 81,797,765 |
+| 16,000 | 79,495 B | 4,904,547 (8,661,168) | 299,741,294 |
+| 65,536 | 376,712 B | 22,539,434 (39,868,934) | 1,199,810,410 |
 
-(The one-key run at 1,000 differs between the two tests, 336,846 and 448,025: the first
-reads the key 500 of a map filled 200 at a time, the second the key 1 of one filled in
-one run.)
+(The one-key run at 1,000 differs between the two tests: the first reads the key 500 of
+a map filled 200 at a time, the second the key 1 of one filled in one run. Adding a
+thousand barely changed: finding a key looks through the entries in order, so each
+`m[k] = v` of a new key passes every row; a map's own index would be the cut there.)
 
 **The first limit.** The engine sets no limit on a part's bytes. An int map held 65,537
 entries (376,718 B) with no refusal. A map of sixteen-int rows grown 2,000 entries a run
-was first refused at 98,000 entries (a 4,857,686-byte part) by a run's memory, 64 MiB,
-which holds the part as it came, the rows and the part going back: "entity_events ·
+was first refused at 96,000 entries (a 4,755,686-byte part; 98,000 before the table of
+decoded rows, four bytes a row) by a run's memory, 64 MiB, which holds the part as it
+came, the rows and the part going back: "entity_events ·
 Wides.request fill failed: this run needs more memory than a run may have: its maps hold
 too much to read and write in one run (strike 1 of 3)". The map was as it was after (the
 refused run changed nothing), and read again. Fuel is the limit a creator meets long
-before: a run reading one key of an int map passes a mod's tick budget near 250,000
+before: a run reading one key of an int map passes a mod's tick budget near 290,000
 entries, and adding a thousand entries to one of 4,000 already takes most of it.
 
 **The 257th listing.** 256 is the most cells an entity holds. With E2 the 257th `sell`'s
@@ -453,11 +501,22 @@ Q14 are the answers, built; the rest are mine.
     or a split of 0 gives it without asking the engine, which refuses 0; a put, a burn
     or a merge of it does nothing; merging into it fails the run. So a split of 0
     coins, as a 5% fee on 9, can't fail the run (Q1).
+29. In a component with a map var, the frame marks the vars a run wrote, and a part
+    none of whose vars was written is not encoded or compared at the run's end.
+30. A map written back copies the bytes of the rows before the first one the run
+    changed: its header keeps that row and where the decoded rows' bytes were.
+31. A part that holds a map is read with a varint reader with no loop; a part with no
+    map keeps the smaller one.
 
 ## 10. The engine's list
 
-E4 (per-entry sync of a map's changes; today a run that touches a map reads it whole and
-writes it whole), E5 (a cell budget above 256 an entity), E6 (mail across worlds), the
+The mirror check after the walk (found here, with E2; `side-session-notes/…/rung-10-
+engine-finding-mirror.md`): since a run's item ops apply inside the tick, every tick
+that moved coins in a purse logged "a mod wrote mirror field `…coin_purse--owner.balance`"
+although no mod wrote it. **Fixed** by the engine session in `a581c27e5f` and
+`14f4618ae2`. Then E4
+(per-entry sync of a map's changes; today a run that touches a map reads it whole, and
+writes back from its first changed row), E5 (a cell budget above 256 an entity), E6 (mail across worlds), the
 request-drop line in the script log, and the cost ledger's wall time for a run (it reads
 0 here, so section 7's times are a tick's). For tests: a test client keeps no identity
 across joins (`OfflineIdentity::from_seed([joined; 32])`, the join's order on the
@@ -469,8 +528,9 @@ same order; a `join` with a kept identity would let a test do it in place.
 `m[k, or: d]`, `+=` through a key, keys other than `int`, maps of maps or lists, a map in
 a struct or as a value; an amount in a struct; a struct field's default; a creator's
 `look`; a `Moment` in text or as a setting; requests from client code this compiler
-builds, screens; the request-drop warning; translated item names (C11); writing back
-only a map's changed entries.
+builds, screens; the request-drop warning; translated item names (C11); reading only the
+entries of a map a run reads, and writing back only the entries that changed (the rows
+after the first changed one are encoded again); an index for a map's keys.
 
 ## 12. Commits
 
@@ -483,4 +543,5 @@ unique values, a1/a3 · `5b6663e` map cells, Q8, kept players, interpreter amoun
 one request decoder · `f6d7e60` Q10 with E9 · `ce94465` frames across calls, words ·
 `2cc3ac1` items on E2 · `8934162` none of an amount, item calls' bytes · `e2a2180` end to
 end · `da0aca0` a statement's copy, small a level · `9968e7f` the probe · `6cc875a` fmt ·
-and the commit with this report and `docs/limits.md`.
+`a66f0a0` this report and `docs/limits.md` · `6971c2c` a map's runs cheaper · `cdd7f28`
+the load tests pinned again · and the commit with this report's update.

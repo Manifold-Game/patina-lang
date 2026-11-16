@@ -2,7 +2,7 @@
 
 What this compiler and this engine do not do yet, where a creator would expect them
 to, and what a script meets at the engine's limits. As of rung 10 (the auction house),
-against the engine at `48db360be` (with its container layouts, held stacks' kinds,
+against the engine at `14f4618ae2` (with its container layouts, held stacks' kinds,
 cells that follow a renamed var, and a run's item ops checked at the call). Each line says what happens, so that nothing here is
 a surprise found in play. The slice reports say why; `docs/slice-10-report.md` is the
 latest.
@@ -140,11 +140,13 @@ Limits are for each mod, each tick:
   sees. Not built: `m[k, or: d]`, `+=` through a key (write
   `scores[k] = (scores[k] ?? 0) + 1`).
 - **A run reads a map whole.** A run of the component decodes the map from its part
-  when it starts and, when it may change it, encodes it whole when it ends: about
-  340 fuel an entry for a map of ints and 860 for a struct of three fields (at 1,000
-  entries 337,000 and 863,000 fuel, parts of 3.9 KB and 11.8 KB). A run reading one
-  key of an int map of 65,536 entries costs 40 million fuel, two fifths of a mod's
-  tick budget (100 million by default). Changes are not sent entry by entry (E4).
+  when it starts, whatever it touches: about 140 fuel an entry for a map of ints and
+  330 for a struct of three fields (at 1,000 entries 144,000 and 327,000 fuel, parts
+  of 3.9 KB and 11.8 KB); an auction listing about 680. When it ends it writes the map
+  back only if it changed it, and then encodes only the entries from the first one it
+  changed: adding an entry encodes that one. A run reading one key of an int map of
+  65,536 entries costs 22.5 million fuel, a fifth of a mod's tick budget (100 million
+  by default). Changes are not sent entry by entry (E4).
 - Finding a key looks through the entries in order, so `m[k] = v` on a map of n
   entries looks at up to n of them: adding a thousand entries to an int map of 1,000
   costs 28 million fuel, to one of 16,000 303 million, to one of 65,536 1.2 billion.
