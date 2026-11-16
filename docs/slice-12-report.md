@@ -9,10 +9,6 @@ something (`on given`). Three mistakes: g1 (a score that changes something), g2 
 with a way out that doesn't say how it went) and g3 (a brain naming a function the
 script hasn't got).
 
-> **Draft.** E22 and E23 are in. Written while the engine builds E24 (a carrying steal
-> keeps its target) and E25 (a brain hook faces its own agent without `entity.others`).
-> The places that change at their merge are marked **(at E24's merge)**; the whole suite,
-> the ladder check, the gates of rungs 8 to 11 and the end-to-end suite run once after it.
 
 **What is true at the end, in short.**
 
@@ -44,8 +40,8 @@ script hasn't got).
 The work is on `rung/12-creature-hook` (the PC worktree `patina-lang-rung8`), cut from
 `main` at `be904c2`, built against the engine at `e1e4c209e2` (E5, E1, E2, E3),
 `2cb56edc43` (E6, E7, E8, E21), `f3b1684d04` (E4, E9 to E12, E18) and `3d6c4da4b0` (the
-costs, the ground's loaded-chunk refusal), `4c326d67a4` (E22, the E7 tests, E23), and
-**(at E24's merge)** the head with E24 and E25. All builds, tests and clippy ran on the laptop under the lease; nothing
+costs, the ground's loaded-chunk refusal), `4c326d67a4` (E22, the E7 tests, E23) and
+`97dc000041` (E24, E25: the final head; `contract_hash` `0f056068c1ff26af`). All builds, tests and clippy ran on the laptop under the lease; nothing
 was pushed to `origin`; the engine checkout was never written to. `docs/decisions.md` is
 not edited: the calls made are in section 9.
 
@@ -76,8 +72,8 @@ held past its task (E9). Its probe went in stage 8, its findings settled.
 | E21 | A list setting written in data | **In** `2cb56edc43` |
 | E22 | A running activity keeps the target its own `PickUp` took while it carries it | **In** `675487031d` |
 | E23 | The test harness joins as a chosen identity (`Server::join_as`) | **In** `4c326d67a4` |
-| E24 | While a carrying run holds its target, the same activity's other targets aren't candidates | **(at E24's merge)** |
-| E25 | A brain hook's presentation ops on its own agent are authorized by the brain link, not the owner | **(at E24's merge)** |
+| E24 | While a carrying run holds its target, the same activity's other targets aren't candidates | **In** `97dc000041` |
+| E25 | A brain hook's presentation ops on its own agent are authorized by the brain link, not the owner | **In** `97dc000041` |
 
 **Found here:**
 
@@ -175,9 +171,9 @@ seconds.
 - **`look_at` held its look** (`2ef9584`). It lowered to `brain.hold-look`, a look held
   from outside the brain, which outlived the task: the very thing E9 prevents. It is now
   the `face` entity op toward the point, as spec 1.8 says, and E9 lets it go when the task
-  ends. The magpie is the world's, so the engine asks `entity.others` for it; E25 makes a
-  hook's face on its own agent the brain link's to authorize **(at E24's merge: the test
-  mod drops `entity.others`)**.
+  ends. The magpie is the world's, so the engine first asked `entity.others` for it; since
+  E25 a hook's face on its own agent is the brain link's to authorize, and the test mod
+  lists no `entity.others` (`f63661e`).
 - **A gift's refused lift blamed the container's access list** when the engine's reason
   was a node the mod's `uses` lacks (`c866d0e`). It now says what happened and the
   engine's reason after.
@@ -257,7 +253,7 @@ tick taken out at what it costs alone.
 | a task's start to its wait (`held`, `look_at`, a play, the wait) | 4,386 | 4,824 | 600–1,500 |
 | a task's resume to done (`take`, `put`, `emit`) | 4,740 | 5,214 | 800–2,000 |
 | a stop at the wait (its `defer`) | 3,735 | 4,108 | 200–600 |
-| `on given` (the lift, `put_or_drop`, `remember`, `emit`) | 3,016 (3,039 since `2ef9584`: its handler system logs refused entity ops) | 3,317 | 800–2,000 |
+| `on given` (the lift, `put_or_drop`, `remember`, `emit`) | 3,016 | 3,317 | 800–2,000 |
 
 The target call is 2,457 while the tick still fits a one-byte varint. A resume before its
 wake doesn't happen: E2 keeps the wake.
@@ -293,8 +289,18 @@ E18 holds: an idle magpie scores at its heartbeat, 0.025 a tick at Full. The AI 
 own measured time reads 0, so the think step's time is the `think` systems' from the
 server's own tick report.
 
-**Stealing**, at 1, 100 and 1,000: written, and waiting on E24 **(at E24's merge)**.
-Before it, one magpie with ten nuggets hid one in 2,400 ticks, stuck carrying the next.
+**Stealing**, over the same window, each magpie with a nest of its own and nuggets in
+reach (against `97dc000041`, two runs the same). Before E24, one magpie with ten nuggets hid
+one, stuck carrying the next.
+
+| Magpies | Nuggets hidden | Hook calls a tick (targets, scores, hides) | Hooks' fuel, window (gate) | Work units, window (gate) | WU a tick, of 720 | Think step a tick | Tick step, median |
+|---|---|---|---|---|---|---|---|
+| 1 | 10 of 10 | 0.54 (1,214, 68, 20) | 3,341,666 (3,675,832) | 5,316 (5,847) | 2.21 | 31 µs | 0.55 ms |
+| 100 | 100 of 100 | 4.40 (9,757, 607, 200) | 27,557,226 (30,312,948) | 43,263 (47,589) | 18.0 | 169 µs | 1.43 ms |
+| 1,000 | 759 of 1,000 | 18.2 (36,982, 5,127, 1,518) | 118,847,404 (130,732,144) | 182,671 (200,938) | 76.1 | 1,301 µs | 9.96 ms |
+
+The flight's `nest` target, asked every executed tick, is most of the calls. At 1,000 the
+crowd's Reduced magpies hide more slowly, and 759 nuggets are hidden in the window.
 
 ## 8. Ladder
 
