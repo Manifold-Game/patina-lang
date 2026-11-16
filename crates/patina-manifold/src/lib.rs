@@ -10,8 +10,8 @@
 pub mod assets;
 pub mod bindings;
 pub mod block_defs;
-pub mod brain_defs;
 pub mod blocks;
+pub mod brain_defs;
 pub mod calling;
 pub mod codec;
 pub mod decls;

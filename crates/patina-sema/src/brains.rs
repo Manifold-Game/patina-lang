@@ -390,9 +390,11 @@ fn resolve(
         }
         let d = Diagnostic::error("P0480", at, format!("`{comp}` has no `{name}`"));
         say(match closest(name, names_of(c)) {
-            Some(close) => d
-                .help(format!("Did you mean `{close}`? {BOTH_WAYS}"))
-                .fix(format!("Use {comp}.{close}"), at, format!("{comp}.{close}")),
+            Some(close) => d.help(format!("Did you mean `{close}`? {BOTH_WAYS}")).fix(
+                format!("Use {comp}.{close}"),
+                at,
+                format!("{comp}.{close}"),
+            ),
             None => d.help(BOTH_WAYS),
         });
         return Found::Reported;
@@ -436,7 +438,9 @@ fn resolve(
             say(Diagnostic::error(
                 "P0481",
                 at,
-                format!("`{written}` is on both `{a}` and `{b}`: write `Script(\"{a}.{written}\")`"),
+                format!(
+                    "`{written}` is on both `{a}` and `{b}`: write `Script(\"{a}.{written}\")`"
+                ),
             )
             .fix(format!("Use {a}.{written}"), at, format!("{a}.{written}")));
             Found::Reported

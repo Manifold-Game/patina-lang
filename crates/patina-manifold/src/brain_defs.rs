@@ -266,7 +266,9 @@ pub fn read(file: &str, text: &str) -> BrainData {
         });
         let Some((key, key_range)) = id else { continue };
         match name.as_str() {
-            "Brain" => data.brains.push(brain(file, &toks, open, end, key, key_range)),
+            "Brain" => data
+                .brains
+                .push(brain(file, &toks, open, end, key, key_range)),
             "StateTree" => {
                 let slots = scripts(&toks, open..end)
                     .into_iter()
@@ -434,7 +436,8 @@ mod tests {
     use super::*;
 
     /// The example's brain file, as the corpus writes it.
-    const MAGPIE: &str = include_str!("../../../examples/scripts/07-creature-hook/magpie.brain.ron");
+    const MAGPIE: &str =
+        include_str!("../../../examples/scripts/07-creature-hook/magpie.brain.ron");
 
     fn at(text: &str, r: TextRange) -> &str {
         &text[r.start as usize..r.end as usize]
@@ -449,7 +452,10 @@ mod tests {
         assert_eq!(b.key, "game:magpie");
         assert_eq!(at(MAGPIE, b.key_range), "game:magpie");
         assert_eq!(
-            b.memories.iter().map(|(m, _)| m.as_str()).collect::<Vec<_>>(),
+            b.memories
+                .iter()
+                .map(|(m, _)| m.as_str())
+                .collect::<Vec<_>>(),
             ["game:shiny_drop", "game:friend", "manifold:last_hurt_by"]
         );
         assert_eq!(b.drop_memories, ["game:shiny_drop"]);
@@ -475,7 +481,10 @@ mod tests {
         let slots: Vec<_> = t.slots.iter().map(|s| (s.name.as_str(), s.shape)).collect();
         assert_eq!(
             slots,
-            [("nest", SlotShape::Target), ("hide_treasure", SlotShape::Task)]
+            [
+                ("nest", SlotShape::Target),
+                ("hide_treasure", SlotShape::Task)
+            ]
         );
     }
 
@@ -580,7 +589,14 @@ StateTree(
         assert_eq!(got, want);
         // The activity's own: its rank's case, its targets, invariants and score.
         let b = &d.brains[0];
-        let of = |n: &str| b.slots.iter().find(|s| s.name == n).unwrap().activity.clone();
+        let of = |n: &str| {
+            b.slots
+                .iter()
+                .find(|s| s.name == n)
+                .unwrap()
+                .activity
+                .clone()
+        };
         assert_eq!(of("pick").as_deref(), Some("m:a"));
         assert_eq!(of("score").as_deref(), Some("m:a"));
         assert_eq!(of("startled"), None);

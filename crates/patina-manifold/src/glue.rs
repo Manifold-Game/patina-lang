@@ -2077,7 +2077,9 @@ impl<'a> Glue<'a> {
                                     b.store(MemTy::I32, l(rows), row_at, i32c(s.len() as i32));
                                 }
                                 Cell::List { .. } => {
-                                    return Err("a list setting holds a list (a compiler bug)".into());
+                                    return Err(
+                                        "a list setting holds a list (a compiler bug)".into()
+                                    );
                                 }
                             }
                             row_at += patina_ir::frame::SLOT;

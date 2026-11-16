@@ -225,7 +225,11 @@ fn first_key(name: &str, text: &str) -> Option<String> {
         .map(|b| (b.key.clone(), b.key_range.start))
         .into_iter()
         .chain(d.trees.first().map(|t| (t.key.clone(), t.key_range.start)))
-        .chain(d.memory_kinds.first().map(|k| (k.key.clone(), k.key_range.start)))
+        .chain(
+            d.memory_kinds
+                .first()
+                .map(|k| (k.key.clone(), k.key_range.start)),
+        )
         .min_by_key(|(_, at)| *at)
         .map(|(k, _)| k)
 }
@@ -497,10 +501,7 @@ pub fn run(root: &Path, files: &[PathBuf], backend: Option<&Arc<Backend>>) -> La
 
     // Example folders: their scripts, and their mistakes.
     let mut folders: BTreeMap<PathBuf, (Vec<PathBuf>, Vec<PathBuf>)> = BTreeMap::new();
-    for path in files
-        .iter()
-        .filter(|p| !rel(p).contains("/decisions/"))
-    {
+    for path in files.iter().filter(|p| !rel(p).contains("/decisions/")) {
         let in_mistakes = path
             .parent()
             .and_then(|p| p.file_name())
@@ -954,9 +955,16 @@ mod tests {
         let brain = "// a brain
 Brain(id: \"game:magpie\", memories: [])
 StateTree(id: \"game:t\", root: State(name: \"s\"))";
-        assert_eq!(first_key("m.brain.ron", brain).as_deref(), Some("game:magpie"));
-        let tree_first = "[StateTree(id: \"game:t\", root: State(name: \"s\")), Brain(id: \"game:b\")]";
-        assert_eq!(first_key("m.brain.ron", tree_first).as_deref(), Some("game:t"));
+        assert_eq!(
+            first_key("m.brain.ron", brain).as_deref(),
+            Some("game:magpie")
+        );
+        let tree_first =
+            "[StateTree(id: \"game:t\", root: State(name: \"s\")), Brain(id: \"game:b\")]";
+        assert_eq!(
+            first_key("m.brain.ron", tree_first).as_deref(),
+            Some("game:t")
+        );
         assert_eq!(first_key("q.ron", "Chapter(title: \"x\")"), None);
     }
 

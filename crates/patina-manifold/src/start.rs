@@ -31,7 +31,10 @@ pub enum Cell {
     /// A list written out (a `let` list setting): its items, each its own cells,
     /// `stride` bytes apart in memory the run builds; where they are and how many
     /// share the cell (rung 12, decided A, 2026-11-16).
-    List { stride: u32, items: Vec<Vec<Cell>> },
+    List {
+        stride: u32,
+        items: Vec<Vec<Cell>>,
+    },
 }
 
 fn zero(t: ValTy) -> Cell {

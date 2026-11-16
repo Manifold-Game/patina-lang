@@ -126,7 +126,10 @@ fn bird(body: &str, names: [&str; 4]) -> (String, String, Vec<Diagnostic>) {
     let brain = bird_brain(names[0], names[1], names[2], names[3]);
     let d = diagnostics(
         &[("bird.pta", &src)],
-        &[("bird.brain.ron", &brain), ("bird.memories.ron", BIRD_MEMORIES)],
+        &[
+            ("bird.brain.ron", &brain),
+            ("bird.memories.ron", BIRD_MEMORIES),
+        ],
     );
     (src, brain, d)
 }
@@ -168,13 +171,17 @@ fn g3_is_said_word_for_word() {
         .iter()
         .find(|d| d.is_error() && d.file == "g3.ron")
         .expect("an error in g3.ron");
-    let line = patina_syntax::LineIndex::new(&g3).line_col(first.range.start).line;
+    let line = patina_syntax::LineIndex::new(&g3)
+        .line_col(first.range.start)
+        .line;
     assert_eq!(line, 17);
     assert_eq!(at(&g3, first), "shinyness");
     assert_eq!(first.message, "magpie.pta has no `shinyness`.");
     assert_eq!(
         first.help.as_deref(),
-        Some("Did you mean `shininess`? Brain files are checked against the scripts they name, both ways.")
+        Some(
+            "Did you mean `shininess`? Brain files are checked against the scripts they name, both ways."
+        )
     );
     let fix = &first.fixes[0];
     assert_eq!(fix.title, "Use shininess");
@@ -207,10 +214,15 @@ fn a_name_no_script_has_is_the_brain_files_error() {
     );
     // Deleting a used function is the same error, in a plain build.
     let (_, _, d) = bird(&FITTING.replace("fn idle()", "fn idel()"), NAMES);
-    assert_eq!(coded(&d), [("P0480", "bird.pta has no `idle`.".to_string())]);
+    assert_eq!(
+        coded(&d),
+        [("P0480", "bird.pta has no `idle`.".to_string())]
+    );
     assert_eq!(
         d[0].help.as_deref(),
-        Some("Did you mean `idel`? Brain files are checked against the scripts they name, both ways.")
+        Some(
+            "Did you mean `idel`? Brain files are checked against the scripts they name, both ways."
+        )
     );
 }
 
@@ -221,7 +233,10 @@ fn removing_a_named_function_while_watching_is_the_scripts_error_too() {
     let backend =
         backend().expect("an engine checkout: PATINA_MANIFOLD_ENGINE, or one linked at engine/");
     let brain = bird_brain("score", "idle", "home", "go");
-    let data = [("bird.brain.ron", brain.as_str()), ("bird.memories.ron", BIRD_MEMORIES)];
+    let data = [
+        ("bird.brain.ron", brain.as_str()),
+        ("bird.memories.ron", BIRD_MEMORIES),
+    ];
     let src = format!("component Bird {{\n    needs brain: Brain\n{FITTING}\n}}\n");
     let mut db = db(&backend, &[("bird.pta", &src)], &data);
     assert!(coded(&db.build("game", &Default::default()).diagnostics).is_empty());
@@ -237,7 +252,10 @@ fn removing_a_named_function_while_watching_is_the_scripts_error_too() {
         "`idle` is named by bird.brain.ron (line 9): removing it leaves that consideration with no score"
     );
     // The brain file's own error stands beside it.
-    assert!(d.iter().any(|d| d.code == "P0480" && d.file == "bird.brain.ron"));
+    assert!(
+        d.iter()
+            .any(|d| d.code == "P0480" && d.file == "bird.brain.ron")
+    );
     // Put back, both go.
     db.set_file("scripts/bird.pta", src);
     assert!(coded(&db.build("game", &Default::default()).diagnostics).is_empty());
@@ -249,7 +267,10 @@ fn a_name_two_components_have_is_written_with_its_component() {
         "component Bird {{\n    needs brain: Brain\n{FITTING}\n}}\n\ncomponent Crow {{\n    fn idle() -> float {{ return 0.2 }}\n}}\n"
     );
     let brain = bird_brain("score", "idle", "home", "go");
-    let data = [("bird.brain.ron", brain.as_str()), ("bird.memories.ron", BIRD_MEMORIES)];
+    let data = [
+        ("bird.brain.ron", brain.as_str()),
+        ("bird.memories.ron", BIRD_MEMORIES),
+    ];
     let d = diagnostics(&[("bird.pta", &src)], &data);
     assert_eq!(
         coded(&d),
@@ -261,12 +282,18 @@ fn a_name_two_components_have_is_written_with_its_component() {
     assert_eq!(d[0].fixes[0].edits[0].insert, "Bird.idle");
     // `Component.name` is always accepted.
     let brain = bird_brain("score", "Crow.idle", "home", "Bird.go");
-    let data = [("bird.brain.ron", brain.as_str()), ("bird.memories.ron", BIRD_MEMORIES)];
+    let data = [
+        ("bird.brain.ron", brain.as_str()),
+        ("bird.memories.ron", BIRD_MEMORIES),
+    ];
     let d = diagnostics(&[("bird.pta", &src)], &data);
     assert!(coded(&d).is_empty(), "{:#?}", coded(&d));
     // And says what it lacks.
     let brain = bird_brain("score", "Crow.idel", "home", "Jay.go");
-    let data = [("bird.brain.ron", brain.as_str()), ("bird.memories.ron", BIRD_MEMORIES)];
+    let data = [
+        ("bird.brain.ron", brain.as_str()),
+        ("bird.memories.ron", BIRD_MEMORIES),
+    ];
     let d = diagnostics(&[("bird.pta", &src)], &data);
     assert_eq!(
         coded(&d),
@@ -282,7 +309,10 @@ fn another_mods_function_needs_the_dependency() {
     let (_, _, d) = bird(FITTING, ["score", "base-logic:idle", "home", "go"]);
     assert_eq!(
         coded(&d),
-        [("P0483", "this mod doesn't depend on `base-logic`".to_string())]
+        [(
+            "P0483",
+            "this mod doesn't depend on `base-logic`".to_string()
+        )]
     );
 }
 
@@ -297,12 +327,16 @@ fn a_world_hook_and_an_event_slot_are_left_out_with_words() {
                 .to_string()
         )]
     );
-    let src = format!("component Bird {{\n    needs brain: Brain\n{FITTING}\n    event called()\n}}\n");
+    let src =
+        format!("component Bird {{\n    needs brain: Brain\n{FITTING}\n    event called()\n}}\n");
     let brain = bird_brain("score", "idle", "home", "go").replace(
         "kind: Some(",
         "impulses: [(on: Event([Script(\"called\")]), activity: Some(\"m:idle\"), rank: 4)],\n    kind: Some(",
     );
-    let data = [("bird.brain.ron", brain.as_str()), ("bird.memories.ron", BIRD_MEMORIES)];
+    let data = [
+        ("bird.brain.ron", brain.as_str()),
+        ("bird.memories.ron", BIRD_MEMORIES),
+    ];
     let d = diagnostics(&[("bird.pta", &src)], &data);
     assert_eq!(
         coded(&d),
@@ -341,7 +375,9 @@ fn each_place_takes_its_shape() {
         )]
     );
     // A target may be a function giving an entity or a place, or a var.
-    let body = format!("{FITTING}\n    var perch: Vec3? = none\n    fn near() -> Entity? {{ return none }}");
+    let body = format!(
+        "{FITTING}\n    var perch: Vec3? = none\n    fn near() -> Entity? {{ return none }}"
+    );
     for target in ["perch", "near"] {
         let (_, _, d) = bird(&body, ["score", "idle", target, "go"]);
         assert!(coded(&d).is_empty(), "{target}: {:#?}", coded(&d));
@@ -484,19 +520,26 @@ fn fail_is_the_engines_fail_codes() {
         Some(table) => {
             let mut rows: Vec<(u64, String)> = table
                 .iter()
-                .map(|r| (r["code"].as_u64().unwrap(), r["name"].as_str().unwrap().into()))
+                .map(|r| {
+                    (
+                        r["code"].as_u64().unwrap(),
+                        r["name"].as_str().unwrap().into(),
+                    )
+                })
                 .collect();
             rows.sort();
             assert!(
-                rows.iter().enumerate().all(|(i, (code, _))| *code == i as u64),
+                rows.iter()
+                    .enumerate()
+                    .all(|(i, (code, _))| *code == i as u64),
                 "the codes run from 0 with no gap: {rows:?}"
             );
             rows.into_iter().map(|(_, n)| n).collect()
         }
         // Until E10: the enum, in its order, snake case.
         None => {
-            let src =
-                std::fs::read_to_string(engine.join("crates/manifold-ai/src/api/trace.rs")).unwrap();
+            let src = std::fs::read_to_string(engine.join("crates/manifold-ai/src/api/trace.rs"))
+                .unwrap();
             let body = src
                 .split_once("pub enum FailCode {")
                 .expect("the engine's `FailCode`")
@@ -536,7 +579,8 @@ fn entities_and_items_compare() {
 
 #[test]
 fn a_components_event_carries_an_item_and_a_player() {
-    let body = format!("{FITTING}\n    event hid(kind: Item)\n    event befriended(player: Player)");
+    let body =
+        format!("{FITTING}\n    event hid(kind: Item)\n    event befriended(player: Player)");
     let (_, _, d) = bird(&body, NAMES);
     assert!(coded(&d).is_empty(), "{:#?}", coded(&d));
 }

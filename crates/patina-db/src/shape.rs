@@ -391,7 +391,13 @@ pub fn types(prelude: &HostPrelude, host: Key, s: &mut Sides) {
         events.len(),
         globals.len(),
     ));
-    s.what(&(enums.len(), structs.len(), traits.len(), payloads, case_defaults));
+    s.what(&(
+        enums.len(),
+        structs.len(),
+        traits.len(),
+        payloads,
+        case_defaults,
+    ));
     for e in enums {
         let EnumSig {
             name,

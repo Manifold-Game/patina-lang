@@ -118,7 +118,11 @@ fn a_list_setting_the_entity_lacks_reads_its_declared_items() {
     run.dispatch("Hoard", "use", (4, 40), (5, 50)).unwrap();
     assert_eq!(run.host().parts[&(4, part("hoard"))], seen(2_010_101));
     // No key was asked: the declared keys are the run's own.
-    assert!(run.host().asked("manifold:entity/entity#asset-key").is_empty());
+    assert!(
+        run.host()
+            .asked("manifold:entity/entity#asset-key")
+            .is_empty()
+    );
 }
 
 /// An entity's own settings replace the declared lists, an asset's key from its
@@ -215,11 +219,17 @@ fn a_list_setting_says_what_it_holds() {
     );
     assert_eq!(
         errors_of(&hoard("let lucky = [3, @base:diamond]")),
-        [("P0301", "this list holds an int, and this is an Item".to_string())]
+        [(
+            "P0301",
+            "this list holds an int, and this is an Item".to_string()
+        )]
     );
     assert_eq!(
         errors_of(&hoard("let lucky: [Item] = [3]")),
-        [("P0301", "this list holds an Item, and this is an int".to_string())]
+        [(
+            "P0301",
+            "this list holds an Item, and this is an int".to_string()
+        )]
     );
 }
 
@@ -253,12 +263,12 @@ fn contains_takes_one_value_of_the_lists_items() {
     );
     assert_eq!(
         errors_of(&body("if lucky.contains() { seen += 1 }")),
-        [(
-            "P0916",
-            "`contains` takes one value, bare".to_string()
-        )]
+        [("P0916", "`contains` takes one value, bare".to_string())]
     );
-    assert_eq!(errors_of(&body("if lucky.contains { seen += 1 }"))[0].0, "P0212");
+    assert_eq!(
+        errors_of(&body("if lucky.contains { seen += 1 }"))[0].0,
+        "P0212"
+    );
     let wrong = errors_of(&body("if lucky.contains(@base:diamond) { seen += 1 }"));
     assert_eq!(wrong.len(), 1, "{wrong:#?}");
     assert_eq!(wrong[0].0, "P0301", "{wrong:#?}");

@@ -5076,7 +5076,9 @@ impl Cx<'_> {
                 Diagnostic::error(
                     "P0488",
                     at,
-                    format!("`{key}` remembers {what}, which this compiler can't read or write yet"),
+                    format!(
+                        "`{key}` remembers {what}, which this compiler can't read or write yet"
+                    ),
                 )
                 .help("a memory of an entity, a place, a flag, an int or a number works")
             }));

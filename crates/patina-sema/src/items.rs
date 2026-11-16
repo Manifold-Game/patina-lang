@@ -3100,7 +3100,15 @@ fn list_setting_type(
 pub(crate) fn list_item_written(item: Ty) -> bool {
     matches!(
         item,
-        Ty::Int | Ty::Float | Ty::Bool | Ty::Enum(_) | Ty::Angle | Ty::Time | Ty::Distance | Ty::Speed | Ty::Rate
+        Ty::Int
+            | Ty::Float
+            | Ty::Bool
+            | Ty::Enum(_)
+            | Ty::Angle
+            | Ty::Time
+            | Ty::Distance
+            | Ty::Speed
+            | Ty::Rate
     ) || matches!(item, Ty::Host(h) if h.repr == crate::ty::Repr::Asset)
 }
 

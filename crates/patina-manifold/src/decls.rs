@@ -347,7 +347,8 @@ pub fn default_data(
         }
         // A list of assets, each by key: the whole list (E21) [T3].
         if let (Some(r), Const::List(items)) = (
-            ty.item().and_then(|t| asset_registry(t, prelude, registries)),
+            ty.item()
+                .and_then(|t| asset_registry(t, prelude, registries)),
             init,
         ) {
             let keys: Vec<String> = items
