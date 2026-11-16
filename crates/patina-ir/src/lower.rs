@@ -182,6 +182,8 @@ pub fn flat(ty: Ty) -> Vec<ValTy> {
             ],
             // The engine's held value, the kind's key, and how many [A6].
             Repr::Stack => vec![ValTy::I32, ValTy::I32, ValTy::I32, ValTy::I64],
+            // x, y, z, in blocks.
+            Repr::BlockPos => vec![ValTy::I64; 3],
         },
         Ty::Remote(_) => vec![ValTy::I64, ValTy::I64],
         Ty::Amount(_) => vec![ValTy::I32],
@@ -1839,11 +1841,26 @@ impl Lw<'_> {
                 .map(|l| Operand::Local(*l))
                 .collect(),
             Place::Var(i) => self.load_slot(self.layout.var(i)),
+            // A block's body is not lowered yet: the build refuses a block first.
+            Place::BlockProp(_) => {
+                self.fault_if(
+                    Operand::I32(1),
+                    NOT_BUILT_BLOCKS.to_string(),
+                    TextRange::default(),
+                );
+                vec![Operand::I64(0)]
+            }
         }
     }
 
     fn write_place(&mut self, place: Place, vals: Vec<Operand>) {
         match place {
+            // A block's body is not lowered yet: the build refuses a block first.
+            Place::BlockProp(_) => self.fault_if(
+                Operand::I32(1),
+                NOT_BUILT_BLOCKS.to_string(),
+                TextRange::default(),
+            ),
             Place::Local(id) => {
                 let ls = self.slots[id.0 as usize].clone();
                 for (l, v) in ls.into_iter().zip(vals) {
@@ -2165,6 +2182,11 @@ impl Lw<'_> {
             TK::HostCall {
                 missing: Some(..), ..
             } => self.expr_host_call_missing(e),
+            // Not built by the backend yet (rung 11): the run that reaches one fails.
+            TK::BlockProp(_) | TK::Random { .. } => {
+                self.fault_if(Operand::I32(1), NOT_BUILT_BLOCKS.to_string(), e.range);
+                flat(e.ty).into_iter().map(zero_of).collect()
+            }
             TK::HostCall { missing: None, .. } => self.expr_host_call(e),
             TK::Call {
                 waits: Some(..), ..
@@ -4783,6 +4805,7 @@ impl Lw<'_> {
                 ],
                 // A held value lasts one run: the checker keeps a stack from a wait.
                 Repr::Stack => vec![],
+                Repr::BlockPos => vec![Piece::Long; 3],
             },
             _ => vec![],
         }
@@ -6184,3 +6207,8 @@ fn renumber_flat(i: &mut Inst, data: &[DataId], sites: &[u32]) {
         Inst::Block(_) | Inst::Loop(_) | Inst::If { .. } => {}
     }
 }
+
+/// What a run that reaches a block's property or a `random` says, until the backend
+/// builds them (rung 11).
+const NOT_BUILT_BLOCKS: &str =
+    "this compiler checks a block's properties and `random`, but does not build them yet";

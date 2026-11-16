@@ -246,8 +246,25 @@ fn component(c: &ComponentSig, s: &mut Sides) {
         holder,
         client,
         offers,
+        block,
     } = c;
     s.what(&(name, file, holder, client.is_some(), up.is_some()));
+    // A block's definition: what it declares, and where each part is written.
+    if let Some(b) = block {
+        s.place(&b.keyword);
+        if let Some(d) = &b.def {
+            s.what(&(&d.key, &d.file, &d.traits, d.has_properties, d.needs_comma));
+            s.place(&(d.key_range, d.add_at));
+            for p in &d.properties {
+                s.what(&(&p.name, &p.kind, &p.default));
+                s.place(&p.range);
+            }
+            for v in &d.settings {
+                s.what(&(&v.name, &v.value));
+                s.place(&(v.name_range, v.value_range));
+            }
+        }
+    }
     s.what(&offers.iter().map(|(t, _)| *t).collect::<Vec<_>>());
     s.place(&offers.iter().map(|(_, at)| *at).collect::<Vec<_>>());
     s.what(&(vars.len(), settings.len(), needs.len(), events.len()));

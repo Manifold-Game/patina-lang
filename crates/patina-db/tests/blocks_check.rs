@@ -1,0 +1,319 @@
+//! Rung 11, stage 2: a block's names and types against Manifold's real host bundle
+//! [B1, B2, B4 to B7]. A block is checked as a component is, typed from its
+//! definition, and refused with words where it has what a block can't (a `var`, a
+//! `needs`, an `upgrade`). Without an engine it fails
+//! (`review_driver_support/engine.rs`).
+
+use std::sync::Arc;
+
+use patina_db::Db;
+use patina_manifold::Backend;
+use patina_sema::{Assets, Diagnostic, Severity};
+
+#[path = "review_driver_support/engine.rs"]
+mod engine;
+use engine::backend;
+
+const BLOOM_DEF: &str = r#"Block(
+    name: "m:bloom",
+    textures: All("m:bloom"),
+    properties: [
+        (name: "stage", kind: Int(min: 0, max: 4), default: 0),
+        (name: "lit", kind: Bool, default: false),
+        (name: "colour", kind: Enum(["red", "blue"]), default: "red")
+    ],
+    settings: { "grow_time": 480.0 },
+    traits: { "manifold:usable": true },
+)"#;
+
+const BELT_DEF: &str = r#"Block(
+    name: "m:belt",
+    properties: [(name: "frozen", kind: Bool, default: false)],
+)"#;
+
+fn db(backend: &Arc<Backend>, scripts: &[(&str, &str)], defs: &[(&str, &str)]) -> Db {
+    let mut db = Db::new(Arc::clone(backend));
+    let mut assets = Assets::parse("item m:petal\nblock m:grass\nblock m:water\n");
+    for (file, text) in defs {
+        assets.add_block(patina_manifold::block_defs::read(file, text).expect("a definition"));
+    }
+    db.set_assets(assets);
+    for (name, text) in scripts {
+        db.set_file(&format!("scripts/{name}"), text.to_string());
+    }
+    db
+}
+
+fn diagnostics(scripts: &[(&str, &str)], defs: &[(&str, &str)]) -> Vec<Diagnostic> {
+    let backend = backend().expect("an engine checkout: PATINA_MANIFOLD_ENGINE, or one linked at engine/");
+    let mut db = db(&backend, scripts, defs);
+    db.build("m", &Default::default()).diagnostics
+}
+
+fn bloom(body: &str) -> Vec<Diagnostic> {
+    diagnostics(
+        &[("bloom.pta", &format!("block Bloom {{\n{body}\n}}\n"))],
+        &[("bloom.ron", BLOOM_DEF)],
+    )
+}
+
+/// The errors, as `(code, message)`, in order.
+fn errors(d: &[Diagnostic]) -> Vec<(&'static str, String)> {
+    d.iter()
+        .filter(|d| d.severity == Severity::Error)
+        .map(|d| (d.code, d.message.clone()))
+        .collect()
+}
+
+/// The text a diagnostic points at in `src`.
+fn at<'s>(src: &'s str, d: &Diagnostic) -> &'s str {
+    &src[d.range.start as usize..d.range.end as usize]
+}
+
+/// What a mod with only clean blocks says: that a block isn't built yet, and
+/// nothing about any script.
+fn only_not_built(d: &[Diagnostic]) {
+    let e = errors(d);
+    assert!(
+        e.iter().all(|(code, _)| *code == "P0472"),
+        "{e:#?}"
+    );
+    assert!(!e.is_empty(), "a block is not built yet");
+}
+
+#[test]
+fn a_block_checks_against_its_definition() {
+    let d = bloom(
+        "    let grow_time = 8min
+    let petal = @m:petal
+
+    on every ~grow_time {
+        if block.stage == 4 { spread(); return }
+        if !world.clock.is_night { return }
+        if !block.near(@m:water, within: 4) { return }
+        block.stage += 1
+        block.lit = !block.lit
+    }
+
+    on catch_up(missed: int, away: time) {
+        block.stage = min(block.stage + missed div 2, 4)
+    }
+
+    on use(player: Player) {
+        if block.stage < 4 { return }
+        let petals = ItemStack.mint(petal, count: random(in: 2..4), reason: \"bloom picked\")
+        player.receive(petals)
+        block.stage = 1
+    }
+
+    fn spread() {
+        let spot = block.position + random_offset(within: 2)
+        if !world.is_empty(spot) { return }
+        if world.block_at(spot.below) != @m:grass { return }
+        world.set_block(spot, to: @m:nightbloom_not_a_key) ?? return
+    }",
+    );
+    // The only script error is the asset key made up on purpose: everything else
+    // a block does here checks.
+    let e = errors(&d);
+    assert!(
+        e.iter()
+            .all(|(code, m)| *code == "P0472" || m.contains("nightbloom_not_a_key")),
+        "{e:#?}"
+    );
+}
+
+#[test]
+fn a_clean_block_is_checked_and_not_built_yet() {
+    let d = bloom(
+        "    let grow_time = 8min\n\n    on use(player: Player) {\n        block.stage = 1\n    }",
+    );
+    only_not_built(&d);
+    let not_built = d.iter().find(|d| d.code == "P0472").unwrap();
+    assert_eq!(
+        not_built.message,
+        "`Bloom` is a block, which this compiler checks but does not build yet"
+    );
+    // Said of the mod, not of a script: nothing in the script is wrong.
+    assert!(not_built.file.is_empty());
+}
+
+#[test]
+fn a_var_in_a_block_belongs_in_its_definition() {
+    // b2's words, and a fix that adds the property and takes the var out.
+    let src = "block Bloom {\n    var watered = false\n\n    on use(player: Player) {\n        return\n    }\n}\n";
+    let d = diagnostics(&[("bloom.pta", src)], &[("bloom.ron", BLOOM_DEF)]);
+    let b2 = d.iter().find(|d| d.code == "P0455").expect("P0455");
+    assert_eq!(at(src, b2), "var");
+    assert_eq!(
+        b2.message,
+        "Blocks keep their state in their definition, not in the script."
+    );
+    assert_eq!(
+        b2.help.as_deref(),
+        Some("Add `watered: bool` to the properties in bloom.ron, then use `block.watered`.")
+    );
+    let fix = &b2.fixes[0];
+    assert_eq!(fix.title, "Add it to the definition");
+    assert_eq!(fix.edits.len(), 2);
+    // The definition gains the property after its last one, with the comma the
+    // last one lacked.
+    let add = &fix.edits[0];
+    assert_eq!(add.file.as_deref(), Some("bloom.ron"));
+    let mut def = BLOOM_DEF.to_string();
+    def.insert_str(add.range.start as usize, &add.insert);
+    assert!(
+        def.contains("default: \"red\"),\n        (name: \"watered\", kind: Bool, default: false)"),
+        "{def}"
+    );
+    // The definition with the fix applied still reads, with the new property.
+    let read = patina_manifold::block_defs::read("bloom.ron", &def).unwrap();
+    assert!(read.prop("watered").is_some());
+    // The script loses the var's line.
+    let take = &fix.edits[1];
+    assert_eq!(take.file, None);
+    let mut script = src.to_string();
+    script.replace_range(take.range.start as usize..take.range.end as usize, &take.insert);
+    assert!(!script.contains("var watered"), "{script}");
+    // A whole number becomes a range from 0.
+    let d = bloom("    var visits = 3");
+    let b2 = d.iter().find(|d| d.code == "P0455").unwrap();
+    assert_eq!(
+        b2.help.as_deref(),
+        Some("Add `visits: 0..3` to the properties in bloom.ron, then use `block.visits`.")
+    );
+    // Text isn't a property.
+    let d = bloom("    var said = \"hi\"");
+    let b2 = d.iter().find(|d| d.code == "P0455").unwrap();
+    assert!(b2.help.as_deref().unwrap().starts_with("a block's properties are whole numbers"));
+    assert!(b2.fixes.is_empty());
+}
+
+#[test]
+fn what_a_block_cant_have() {
+    for (body, code, words) in [
+        ("    needs mover: PathFollower", "P0456", "a block's `needs` (a component kept on the block's cell) isn't built in this compiler yet"),
+        ("    upgrade(old) {\n        return\n    }", "P0457", "a block keeps nothing of its own to upgrade: its state is its definition's properties"),
+        ("    on request pick(player: Player) {\n        return\n    }", "P0458", "a request to a block isn't built in this compiler yet"),
+        ("    on use(player: Player) {\n        entity.despawn()\n    }", "P0465", "a block is not an entity: `block` is the Bloom this code runs for"),
+        ("    on use(player: Player) {\n        block.stag = 1\n    }", "P0464", "`block` has no `stag`: its properties are those of bloom.ron (stage, lit, colour)"),
+        ("    on use(player: Player) {\n        if block.colour == 1 { return }\n    }", "P0463", "a property that names its values (`colour`: red, blue) isn't built in this compiler yet"),
+        ("    on use(player: Player) {\n        block.position = block.position\n    }", "P0466", "`block.position` can't change: it is where the block is, not its state"),
+        ("    on catch_up(missed: int) {\n        return\n    }", "P0459", "`Bloom` has no `on every`, so `missed` would always be 0"),
+        ("    on every ~1s {\n        return\n    }\n    on every 2s {\n        return\n    }\n    on catch_up(missed: int) {\n        return\n    }", "P0459", "`Bloom` has 2 timers, and `missed` counts one: which one isn't built in this compiler yet"),
+        ("    on use(player: Player) {\n        let n = random(2)\n    }", "P0468", "`random` takes a range written in the call: `random(in: 2..4)`"),
+        ("    on use(player: Player) {\n        let n = random(in: 1s..2s)\n    }", "P0469", "`random(in:)` counts whole numbers in this compiler"),
+        ("    on every 20t, chance: 2.0 {\n        return\n    }", "P0470", "a chance is a number from 0 to 1: `chance: 0.05` is one roll in twenty"),
+        ("    fn f() -> time => 1s\n    on every ~f() {\n        return\n    }", "P0471", "a block's timer is set when the mod loads: how often it runs may use only the block's settings and numbers"),
+        ("    on use(player: Player) {\n        let p = block.position + block.position\n    }", "P0311", "`+` doesn't work on"),
+        ("    on use(player: Player) {\n        let s = ItemStack.mint(@m:petal, count: 1, reason: player.name)\n        player.receive(s)\n    }", "P0467", "a mint's reason is fixed text: a literal or a setting"),
+    ] {
+        let d = bloom(body);
+        let e = errors(&d);
+        assert!(
+            e.iter().any(|(c, m)| *c == code && m.starts_with(words)),
+            "{body}\nwanted {code}: {words}\ngot {e:#?}"
+        );
+    }
+}
+
+#[test]
+fn modifiers_and_definitions() {
+    let src = "pub block Bloom {\n}\n";
+    let d = diagnostics(&[("bloom.pta", src)], &[("bloom.ron", BLOOM_DEF)]);
+    let p = d.iter().find(|d| d.code == "P0452").unwrap();
+    assert_eq!(at(src, p), "pub");
+    assert_eq!(p.fixes[0].title, "Remove `pub`");
+    // No definition, and two.
+    let d = diagnostics(&[("x.pta", "block Rock {\n}\n")], &[("bloom.ron", BLOOM_DEF)]);
+    assert!(errors(&d).contains(&(
+        "P0453",
+        "there is no block `rock` in this mod's definitions (data/declarations/blocks.ron)".into()
+    )));
+    let other = BLOOM_DEF.replace("m:bloom", "n:bloom");
+    let d = diagnostics(
+        &[("x.pta", "block Bloom {\n}\n")],
+        &[("a.ron", BLOOM_DEF), ("b.ron", &other)],
+    );
+    assert!(errors(&d).iter().any(|(c, _)| *c == "P0454"), "{d:#?}");
+}
+
+#[test]
+fn a_definitions_settings_are_the_scripts() {
+    let def = BLOOM_DEF.replace(
+        "settings: { \"grow_time\": 480.0 }",
+        "settings: { \"grow_tim\": 480.0, \"petals\": \"three\" }",
+    );
+    let d = diagnostics(
+        &[("bloom.pta", "block Bloom {\n    let petals = 3\n}\n")],
+        &[("bloom.ron", &def)],
+    );
+    let unknown = d.iter().find(|d| d.code == "P0461").unwrap();
+    assert_eq!(unknown.message, "`grow_tim` is not a setting of `Bloom`");
+    assert_eq!(unknown.file, "bloom.ron");
+    assert_eq!(at(&def, unknown), "grow_tim");
+    let wrong = d.iter().find(|d| d.code == "P0462").unwrap();
+    assert_eq!(
+        wrong.message,
+        "`petals` is an int in `Bloom`'s script, and `\"three\"` is not one"
+    );
+    assert_eq!(at(&def, wrong), "\"three\"");
+}
+
+#[test]
+fn use_needs_the_usable_trait() {
+    let def = BLOOM_DEF.replace("traits: { \"manifold:usable\": true },", "");
+    let d = diagnostics(
+        &[("bloom.pta", "block Bloom {\n    on use(player: Player) {\n        return\n    }\n}\n")],
+        &[("bloom.ron", &def)],
+    );
+    let w = d.iter().find(|d| d.code == "P0460").unwrap();
+    assert_eq!(w.severity, Severity::Warning);
+    assert_eq!(
+        w.message,
+        "`on use` runs only for a block whose definition gives it `manifold:usable` in `traits`"
+    );
+}
+
+#[test]
+fn block_is_only_a_blocks() {
+    let d = diagnostics(
+        &[("c.pta", "component C {\n    on use(player: Player) {\n        if block.stage == 1 { return }\n    }\n}\n")],
+        &[],
+    );
+    assert!(errors(&d).iter().any(|(c, _)| *c == "P0203"), "{d:#?}");
+    // A component's timer runs exactly; and an entity's events aren't a block's.
+    let d = bloom("    on touch(other: Entity) {\n        return\n    }");
+    assert!(
+        errors(&d)
+            .iter()
+            .any(|(c, m)| *c == "P0501" && m == "there is no event `touch`"),
+        "{d:#?}"
+    );
+}
+
+#[test]
+fn a_block_offers_a_trait_with_exactly_its_types() {
+    let trait_src = "pub trait Freezable {\n    fn freeze(duration: time)\n    fn is_frozen() -> bool => false\n    event thawed()\n}\n";
+    let belt = "block Belt: Freezable {\n    fn freeze(duration: time) {\n        block.frozen = true\n    }\n\n    fn is_frozen() -> int => 0\n}\n";
+    let d = diagnostics(
+        &[("freezable.pta", trait_src), ("belt.pta", belt)],
+        &[("belt.ron", BELT_DEF)],
+    );
+    // r2's words, help and fix, for a block as for a component.
+    let r2 = d.iter().find(|d| d.code == "P0428").expect("P0428");
+    assert_eq!(at(belt, r2), "int");
+    assert_eq!(r2.message, "`is_frozen` must return `bool`, as `Freezable` says.");
+    assert_eq!(
+        r2.help.as_deref(),
+        Some("A trait's functions are a promise: every type that says it is Freezable has them, with exactly these types.")
+    );
+    assert_eq!(r2.fixes[0].title, "Return bool");
+    // Written right, and leaving `is_frozen` to the default, it checks.
+    let belt = "block Belt: Freezable {\n    fn freeze(duration: time) {\n        block.frozen = true\n    }\n}\n";
+    let d = diagnostics(
+        &[("freezable.pta", trait_src), ("belt.pta", belt)],
+        &[("belt.ron", BELT_DEF)],
+    );
+    only_not_built(&d);
+}

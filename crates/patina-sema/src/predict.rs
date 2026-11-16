@@ -251,6 +251,8 @@ impl Pass<'_> {
                         let at = TextRange::new(range.start, range.start + name as u32);
                         (w.found)(op, at, w.in_server, w.stmt);
                     }
+                    // A block's code is never predicted: it has no player's machine.
+                    Place::BlockProp(_) => {}
                     Place::Local(id) => {
                         if w.in_server && !w.server_locals.contains(id) {
                             (w.found)(Op::SetOuter(*id), *range, true, w.stmt);
@@ -532,6 +534,18 @@ impl Pass<'_> {
                 (w.found)(Op::Amount, at, w.in_server, w.stmt)
             }
             ExprKind::Wait(_) => (w.found)(Op::Wait, at, w.in_server, w.stmt),
+            // A draw from the world's seed is the server's [T4].
+            ExprKind::Random { .. } => (w.found)(
+                Op::Host {
+                    name: "random".to_string(),
+                    class: crate::prelude::Predicted::Server,
+                    target: None,
+                    key: None,
+                },
+                at,
+                w.in_server,
+                w.stmt,
+            ),
             ExprKind::Call {
                 component,
                 func,

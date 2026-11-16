@@ -146,14 +146,16 @@ fn component_names_are_capitalized() {
 }
 
 #[test]
-fn a_block_is_refused_until_the_checker_reads_one() {
-    // Rung 11's first stage parses `block`; until the checker reads one it is
-    // refused, so no block passes for a checker that never looked at it.
-    let (d, all) = check("block Nightbloom {\n    on use(player: Player) {\n        return\n    }\n}\n");
-    assert_eq!(d.len(), 1, "{d:?}");
-    assert_eq!(d[0].1, "P0450");
-    assert_eq!(d[0].2, "a `block` isn't built in this compiler yet");
-    let src = "block Nightbloom {\n    on use(player: Player) {\n        return\n    }\n}\n";
+fn a_block_is_typed_from_its_definition() {
+    // A block is read as a component is, and typed from its definition [B2]: a
+    // mod with none for it is told where its blocks are listed.
+    let src = "block Nightbloom {\n    on every 8min {\n        return\n    }\n}\n";
+    let (d, all) = check(src);
+    assert_eq!(d[0].1, "P0453", "{d:?}");
+    assert_eq!(
+        d[0].2,
+        "there is no block `nightbloom` in this mod's definitions (data/declarations/blocks.ron)"
+    );
     let r = all[0].range;
     assert_eq!(&src[r.start as usize..r.end as usize], "Nightbloom");
 }

@@ -405,6 +405,32 @@ impl Session {
                 }
                 assets.extend(&file);
             }
+            // The mod's own block definitions [B2]: the files its
+            // `data/declarations/blocks.ron` lists under `assets/`, as the engine
+            // reads them. Its `block` scripts are typed from them.
+            if k == 0
+                && let Ok(Text::Utf8(list)) =
+                    reads.text(&dir.join("data").join("declarations").join("blocks.ron"))
+            {
+                for file in patina_manifold::block_defs::declared(&list) {
+                    let p = dir.join(&file);
+                    match reads.text(&p) {
+                        Ok(Text::Utf8(text)) => {
+                            if let Some(def) = patina_manifold::block_defs::read(&file, &text) {
+                                assets.add_block(def);
+                            }
+                        }
+                        Ok(Text::Missing) => notes.push(format!(
+                            "patina: warning: {} lists {file}, which is not there: its block's script has no definition",
+                            shown(&dir.join("data/declarations/blocks.ron"))
+                        )),
+                        Ok(Text::NotUtf8 { .. }) | Err(_) => notes.push(format!(
+                            "patina: warning: {} could not be read: its block's script has no definition",
+                            shown(&p)
+                        )),
+                    }
+                }
+            }
             // What is listed by hand has no declaring mod, and is not checked.
             if let Ok(Text::Utf8(text)) = reads.text(&dir.join("assets.txt")) {
                 let mut listed = patina_sema::Assets::default();

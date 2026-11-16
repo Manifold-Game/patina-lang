@@ -366,3 +366,70 @@ host let Player.online: bool = "guest:player.online"
 // The real-world time: the same for the whole tick, recorded for replays, and it
 // goes on while the server is off [A8]. Written `now()`.
 host fn World.now() -> Moment = "guest:now"
+
+// ---- Blocks [B1, B4 to B7] -----------------------------------------------------------
+// (Last, so every binding above keeps its place.) What has no host target yet checks,
+// and fails the run that calls it, until the backend lowers it (rung 11, stage 5).
+
+// A type of block: `@base:grass`. Comparing a block with one compares types, so grass
+// in any state is grass [B6].
+host type Block: asset(block)
+// Where a block is: whole numbers, in blocks [B6].
+host type BlockPos: blockpos
+// How far one block is from another, in blocks: `block.position + offset` [B6].
+host type BlockOffset: blockpos
+host let BlockPos.x: int
+host let BlockPos.y: int
+host let BlockPos.z: int
+// The block next to it on each side.
+host let BlockPos.above: BlockPos
+host let BlockPos.below: BlockPos
+host let BlockPos.north: BlockPos
+host let BlockPos.south: BlockPos
+host let BlockPos.east: BlockPos
+host let BlockPos.west: BlockPos
+// A step to a block near: each axis from `-within` to `within`, drawn from the
+// world's seed so replays match. Written `random_offset(within: 2)` [B6].
+host fn World.random_offset(within: int) -> BlockOffset
+
+// The block a block's code runs for, which its code names `block` [B1]. Its
+// properties are its definition's [B2]. Only a block's code has it.
+host type ThisBlock: unit
+host let block: ThisBlock
+// Where it is.
+host let ThisBlock.position: BlockPos
+// Whether a block of that type is within `within` blocks of it, along each axis,
+// itself left out: what is not loaded is not near [B6].
+host fn ThisBlock.near(kind: Block, within: int) -> bool
+
+// A player used the block [B1].
+host event Block.use(player: Player) = "Block.used"
+// The block's chunk came back: how many runs of its timer it missed, and for how
+// long it was away, once, before anyone sees the chunk [B5].
+host event Block.catch_up(missed: int, away: time) = "Block.catch_up"
+
+// Why a block edit was refused at the call [B6].
+enum EditError { unloaded, protected(reason: string), busy }
+// The type of block at a place, through this tick's edits: none when it isn't
+// loaded [B6].
+host fn World.block_at(at: BlockPos) -> Block?
+// Whether nothing is at a place (air), through this tick's edits. What isn't loaded
+// isn't empty.
+host fn World.is_empty(at: BlockPos) -> bool
+// Put a block of that type at a place. Checked at the call and drafted: this run and
+// every later run this tick see it, and it applies at the tick's edit step [B6].
+host fn World.set_block(at: BlockPos, to: Block) fails EditError
+
+// The time of day [A8].
+host type Clock: unit
+host let World.clock: Clock
+// Whether the sun is down where the code runs. In a world with no day, never.
+host let Clock.is_night: bool
+
+// Make new items, from the experience: written `ItemStack.mint(kind, count: 3,
+// reason: "…")`. The reason is fixed text, the source's name in the economy
+// report [B7].
+host fn ItemStack.mint(kind: Item, count: int, reason: string) -> ItemStack
+// Give the items to the player, by the experience's rule for rewards: into their
+// bag, and what doesn't fit at their feet. It can't fail [B7].
+host fn Player.receive(stack: ItemStack)

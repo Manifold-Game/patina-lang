@@ -658,7 +658,7 @@ impl Db {
                     .push(Diagnostic::error("P0101", e.range, e.message.clone()).in_file(path));
             }
             let items = self.file_items(path, &text, &parse, &amounts, &prelude, types_shape);
-            diagnostics.extend(items.diagnostics.iter().cloned().map(|d| d.in_file(path)));
+            diagnostics.extend(items.diagnostics.iter().cloned().map(|d| d.or_file(path)));
             for a in &items.amounts {
                 amount_ranges.push((a.name.clone(), a.name_range, path.clone()));
             }
@@ -843,6 +843,10 @@ impl Db {
             let members: Vec<_> = match comp.holder {
                 patina_sema::Holder::Component => match sf.components().find(|c| named(c.name())) {
                     Some(c) => c.members().collect(),
+                    None => continue,
+                },
+                patina_sema::Holder::Block => match sf.blocks().find(|b| named(b.name())) {
+                    Some(b) => b.members().collect(),
                     None => continue,
                 },
                 patina_sema::Holder::Struct(_) => match sf.structs().find(|s| named(s.name())) {
@@ -1130,6 +1134,21 @@ impl Db {
                     )
                     .in_file(&c.file),
                 );
+            }
+        }
+        // A block checks, but is not built yet: the backend builds blocks from a
+        // later stage of rung 11. Said of the mod, not of a script, since nothing
+        // in the script is wrong.
+        if !diagnostics.iter().any(Diagnostic::is_error) {
+            for c in components.iter().filter(|c| c.is_block()) {
+                diagnostics.push(Diagnostic::error(
+                    "P0472",
+                    patina_syntax::TextRange::default(),
+                    format!(
+                        "`{}` is a block, which this compiler checks but does not build yet",
+                        c.name
+                    ),
+                ));
             }
         }
         if diagnostics.iter().any(Diagnostic::is_error) {

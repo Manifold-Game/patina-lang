@@ -179,6 +179,15 @@ pub enum ExprKind {
         args: Vec<Expr>,
         fails: Option<Ty>,
     },
+    /// `block.stage`: a property of the block this run is about, by its index in
+    /// the block's definition [B2].
+    BlockProp(u16),
+    /// `random(in: 2..4)`: a whole number from `low` to `high`, both ends in, drawn
+    /// from the world's seed so replays match [T4].
+    Random {
+        low: Box<Expr>,
+        high: Box<Expr>,
+    },
     /// `Coins.mint(n, reason: …)`.
     Mint {
         amount: u16,
@@ -405,6 +414,11 @@ impl Clone for ExprKind {
             K::EnumCase(e, c) => K::EnumCase(*e, *c),
             K::Local(id) => K::Local(*id),
             K::Var(i) => K::Var(*i),
+            K::BlockProp(i) => K::BlockProp(*i),
+            K::Random { low, high } => K::Random {
+                low: low.clone(),
+                high: high.clone(),
+            },
             K::Setting(i) => K::Setting(*i),
             K::SelfEntity => K::SelfEntity,
             K::Need(c) => K::Need(*c),
@@ -759,6 +773,8 @@ pub struct Arm {
 pub enum Place {
     Local(LocalId),
     Var(usize),
+    /// `block.stage = …`: a property of the block this run is about [B2].
+    BlockProp(u16),
 }
 
 // `Clone` by hand, below: a statement nests once a level of the code, and a body is
@@ -1209,6 +1225,10 @@ pub fn children<'e>(e: &'e Expr, ex: &mut dyn FnMut(&'e Expr), st: &mut dyn FnMu
             ex(count);
             ex(reason);
         }
+        ExprKind::Random { low, high } => {
+            ex(low);
+            ex(high);
+        }
         ExprKind::OptChain { value, then, .. } => {
             ex(value);
             ex(then);
@@ -1266,6 +1286,7 @@ pub fn children<'e>(e: &'e Expr, ex: &mut dyn FnMut(&'e Expr), st: &mut dyn FnMu
         },
         // What holds no code.
         ExprKind::Int(_)
+        | ExprKind::BlockProp(_)
         | ExprKind::Float(_)
         | ExprKind::Bool(_)
         | ExprKind::Str(_)
@@ -1461,6 +1482,10 @@ fn map_expr(e: &mut Expr, f: &dyn Fn(TextRange) -> TextRange) {
         ExprKind::Mint { count, reason, .. } => {
             map_expr(count, f);
             map_expr(reason, f);
+        }
+        ExprKind::Random { low, high } => {
+            map_expr(low, f);
+            map_expr(high, f);
         }
         ExprKind::Try(x) | ExprKind::ToInt(_, x) | ExprKind::ToFloat(x) | ExprKind::Some(x) => {
             map_expr(x, f)

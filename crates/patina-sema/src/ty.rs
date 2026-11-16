@@ -24,6 +24,9 @@ pub enum Repr {
     /// Items of one kind the run holds (`ItemStack`): the engine's held value, its
     /// kind and its count. Unique [A6].
     Stack,
+    /// A block's place, or how far one is from another: three whole numbers, in
+    /// blocks [B6].
+    BlockPos,
 }
 
 /// A struct's shape: its name and its fields in order [A4]. Interned, so a [`Ty`]

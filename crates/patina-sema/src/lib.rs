@@ -3,6 +3,7 @@
 //! "Resolution and checking").
 
 pub mod access;
+pub mod blocks;
 pub mod check;
 pub mod diag;
 pub mod interface;

@@ -153,9 +153,36 @@ fn components_of(src: &str) -> Vec<String> {
         .map(|sf| {
             sf.components()
                 .filter_map(|c| c.name().map(|n| n.text.clone()))
+                .chain(sf.blocks().filter_map(|b| b.name().map(|n| n.text.clone())))
                 .collect()
         })
         .unwrap_or_default()
+}
+
+/// The block definitions of a folder (`*.block.ron`) that belong to mod `id`: a
+/// file named `<mod>__<name>.block.ron` is `<mod>`'s, the others the first mod's,
+/// as for scripts. Each is read as the mod's own [B2].
+fn block_defs(folder: &Path, id: &str, first: &str) -> Vec<patina_sema::blocks::BlockDef> {
+    let Ok(dir) = std::fs::read_dir(folder) else {
+        return Vec::new();
+    };
+    let mut files: Vec<PathBuf> = dir
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .filter(|p| p.to_string_lossy().ends_with(".block.ron"))
+        .collect();
+    files.sort();
+    files
+        .iter()
+        .filter(|p| {
+            let name = p.file_name().unwrap_or_default().to_string_lossy();
+            name.split_once("__").map_or(first, |(owner, _)| owner) == id
+        })
+        .filter_map(|p| {
+            let name = p.file_name()?.to_string_lossy().to_string();
+            let text = std::fs::read_to_string(p).ok()?;
+            patina_manifold::block_defs::read(&name, &text)
+        })
+        .collect()
 }
 
 /// The base library's stand-ins, read once.
@@ -505,7 +532,18 @@ pub fn run(root: &Path, files: &[PathBuf], backend: Option<&Arc<Backend>>) -> La
                 })
                 .collect()
         };
+        // Each mod's assets: the catalog, and the folder's block definitions that
+        // are the mod's own.
+        let first = mods.first().map(|(id, _, _)| id.clone()).unwrap_or_default();
+        let assets_of = |id: &str| {
+            let mut own = assets.clone();
+            for def in block_defs(folder, id, &first) {
+                own.add_block(def);
+            }
+            own
+        };
         for (id, deps, held) in &mods {
+            let assets = assets_of(id);
             let texts: Vec<(String, String)> = held.iter().map(|&i| texts[i].clone()).collect();
             let scripts: Vec<&PathBuf> = held.iter().map(|&i| &scripts[i]).collect();
             let parsed_all = texts
@@ -593,6 +631,7 @@ pub fn run(root: &Path, files: &[PathBuf], backend: Option<&Arc<Backend>>) -> La
             let path = "scripts/mistake.pta".to_string();
             mod_texts.push((path.clone(), src.clone()));
             let seen = seen_by(&surfaces, deps);
+            let assets = assets_of(id);
             let (built, with, _) = build_mod(backend, &assets, &standins, &mod_texts, id, &seen);
             used.extend(with);
             let Some(d) = first_error_in(&built.diagnostics, &path) else {

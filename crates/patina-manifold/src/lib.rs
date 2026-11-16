@@ -9,6 +9,7 @@
 
 pub mod assets;
 pub mod bindings;
+pub mod block_defs;
 pub mod calling;
 pub mod codec;
 pub mod decls;

@@ -493,6 +493,7 @@ pub fn read(src: &str) -> (HostPrelude, Vec<Diagnostic>) {
             Some("point") => (Repr::Point, None),
             Some("hit") => (Repr::Hit, None),
             Some("stack") => (Repr::Stack, None),
+            Some("blockpos") => (Repr::BlockPos, None),
             other => {
                 diags.push(Diagnostic::error(
                     "P0801",

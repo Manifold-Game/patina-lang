@@ -495,6 +495,8 @@ enum Callee<'a> {
     Mint(ast::Expr<'a>, &'a SyntaxToken),
     /// `Step.keep(…)`: an enum whose cases carry values, and the case.
     Case(ast::Expr<'a>, &'a SyntaxToken),
+    /// `ItemStack.mint(…)`: a function of a type of the host's, called on the type.
+    TypeFn(ast::Expr<'a>, &'a SyntaxToken),
     /// `value.f(…)`.
     Method(ast::Expr<'a>, &'a SyntaxToken),
     /// `value?.f(…)`.
@@ -2086,6 +2088,44 @@ impl Cx<'_> {
                         ))));
                 None
             }
+            // `block.stage = 1`: the block's own state, made as the mod [B2].
+            AK::Field {
+                base: Some(base),
+                name: Some(field),
+            } if self.component.is_block()
+                && matches!(base.kind(), AK::Name(t) if t.text == "block")
+                && self.lookup("block").is_none() =>
+            {
+                let comp = self.component;
+                if comp.property(&field.text).is_none() {
+                    let is_member = self
+                        .cx
+                        .prelude
+                        .host_ty("ThisBlock")
+                        .is_some_and(|ty| self.cx.prelude.member(ty, &field.text).is_some());
+                    if is_member {
+                        self.report(diag(|| {
+                            Diagnostic::error(
+                                "P0466",
+                                field.range,
+                                format!(
+                                    "`block.{}` can't change: it is where the block is, not its state",
+                                    field.text
+                                ),
+                            )
+                            .help("a block's state is its definition's properties")
+                        }));
+                    } else {
+                        self.block_property(field, e.range());
+                    }
+                    return None;
+                }
+                let x = self.block_property(field, e.range())?;
+                let ExprKind::BlockProp(i) = x.kind else {
+                    return None;
+                };
+                Some((Place::BlockProp(i), x.ty, format!("block.{}", field.text)))
+            }
             _ => {
                 self.report(diag(|| {
                     Diagnostic::error(
@@ -2097,6 +2137,74 @@ impl Cx<'_> {
                 None
             }
         }
+    }
+
+    /// `block.stage`: a property of the block this run is about, typed from its
+    /// definition [B2]. `None` for a member of the block that is no property
+    /// (`position`, `near`); an error expression for neither.
+    fn block_property(&mut self, n: &SyntaxToken, range: TextRange) -> Option<Expr> {
+        let comp = self.component;
+        let def = comp.block.as_ref().and_then(|b| b.def.as_ref());
+        let Some((i, p)) = comp.property(&n.text) else {
+            if self
+                .cx
+                .prelude
+                .host_ty("ThisBlock")
+                .is_some_and(|ty| self.cx.prelude.member(ty, &n.text).is_some())
+            {
+                return None;
+            }
+            let file = def.map_or("its definition", |d| d.file_name()).to_string();
+            let names: Vec<&str> = def
+                .map(|d| d.properties.iter().map(|p| p.name.as_str()).collect())
+                .unwrap_or_default();
+            let close = closest(&n.text, names.iter().copied()).map(str::to_string);
+            let listed = if names.is_empty() {
+                String::new()
+            } else {
+                format!(" ({})", names.join(", "))
+            };
+            self.report(diag(|| {
+                let d = Diagnostic::error(
+                    "P0464",
+                    n.range,
+                    format!(
+                        "`block` has no `{}`: its properties are those of {file}{listed}",
+                        n.text
+                    ),
+                );
+                match close {
+                    Some(c) => d
+                        .help(format!("did you mean `{c}`?"))
+                        .fix(format!("change it to `{c}`"), n.range, c),
+                    None => d.help(format!("add `{}` to the properties in {file}", n.text)),
+                }
+            }));
+            return Some(error_expr(range));
+        };
+        let ty = match &p.kind {
+            crate::blocks::PropKind::Int { .. } => Ty::Int,
+            crate::blocks::PropKind::Bool => Ty::Bool,
+            crate::blocks::PropKind::Enum(cases) => {
+                let cases = cases.join(", ");
+                self.report(diag(|| {
+                    Diagnostic::error(
+                        "P0463",
+                        n.range,
+                        format!(
+                            "a property that names its values (`{}`: {cases}) isn't built in this compiler yet",
+                            n.text
+                        ),
+                    )
+                }));
+                return Some(error_expr(range));
+            }
+        };
+        Some(Expr {
+            kind: ExprKind::BlockProp(i as u16),
+            ty,
+            range,
+        })
     }
 
     fn unknown_name(&mut self, t: &SyntaxToken) {
@@ -2537,6 +2645,15 @@ impl Cx<'_> {
             && let Some(ty @ Ty::Payload(_)) = self.cx.prelude.ty(&t.text)
         {
             return self.case_value(ty, n, None, range);
+        }
+        // `block.stage`: a property of the block this run is about [B2].
+        if let AK::Name(t) = b.kind()
+            && t.text == "block"
+            && self.component.is_block()
+            && self.lookup("block").is_none()
+            && let Some(e) = self.block_property(n, range)
+        {
+            return e;
         }
         let receiver = self.receiver(b);
         let said = self.diags.len();
@@ -3535,6 +3652,23 @@ impl Cx<'_> {
                 ty,
                 range,
             };
+        }
+        // `block` is the block a block's code runs for [B1]: anywhere else it is a
+        // name like any other.
+        if t.text == "block" && !self.component.is_block() {
+            self.unknown_name(t);
+            return error_expr(range);
+        }
+        if (t.text == "entity" || t.text == "holder") && self.component.is_block() {
+            let name = self.holder_name();
+            self.report(diag(|| {
+                Diagnostic::error(
+                    "P0465",
+                    t.range,
+                    format!("a block is not an entity: `block` is the {name} this code runs for"),
+                )
+            }));
+            return error_expr(range);
         }
         if (t.text == "entity" || t.text == "holder") && !self.component.is_component() {
             self.report(diag(|| {
@@ -6184,6 +6318,7 @@ impl Cx<'_> {
         };
         match self.callee(callee) {
             Callee::Mint(base, m) => self.mint_call(base, m, args, range),
+            Callee::TypeFn(base, m) => self.type_fn(base, m, args, range, how),
             Callee::Case(base, n) => self.case_call(base, n, args, range),
             Callee::Method(base, name) => {
                 let receiver = self.receiver(base);
@@ -6228,6 +6363,15 @@ impl Cx<'_> {
             {
                 Callee::Case(base, n)
             }
+            // `ItemStack.mint(…)`: made by the type itself [B7].
+            AK::Field {
+                base: Some(base),
+                name: Some(m),
+            } if matches!(base.kind(), AK::Name(t) if self.lookup(&t.text).is_none()
+                && matches!(self.cx.prelude.ty(&t.text), Some(Ty::Host(h)) if h.repr == crate::ty::Repr::Stack)) =>
+            {
+                Callee::TypeFn(base, m)
+            }
             AK::Field {
                 base: Some(base),
                 name: Some(name),
@@ -6254,7 +6398,7 @@ impl Cx<'_> {
             // `.keep(velocity)`: a case with values, of the enum the context wants.
             AK::DotCase(Some(n)) => Callee::DotCase(n),
             // A struct's or extended type's own function, or one of the type's.
-            AK::Name(t) if !self.component.is_component() => Callee::HolderOwn(t),
+            AK::Name(t) if !self.component.runs() => Callee::HolderOwn(t),
             AK::Name(t) if self.component.func(&t.text).is_some() => Callee::OwnFn(t),
             // Not the component's own: a function of its entity, if it has one.
             AK::Name(t) => Callee::Own(t),
@@ -6273,10 +6417,15 @@ impl Cx<'_> {
         if matches!(t.text.as_str(), "max" | "min") {
             return self.min_max(t, args, range);
         }
+        // `random(in: 2..4)`: a whole number in a range, drawn from the world's seed
+        // [T4].
+        if t.text == "random" {
+            return self.random_call(t, args, range);
+        }
         // Not the component's own function: a function of its entity
         // (`play_sound(…)` plays from the entity) [decisions: calls default
-        // sensibly].
-        if self.cx.prelude.member(Ty::Entity, &t.text).is_some() {
+        // sensibly]. A block is no entity.
+        if !self.component.is_block() && self.cx.prelude.member(Ty::Entity, &t.text).is_some() {
             let receiver = Box::new(Expr {
                 kind: ExprKind::SelfEntity,
                 ty: Ty::Entity,
@@ -6284,8 +6433,9 @@ impl Cx<'_> {
             });
             return self.member(receiver, t, Some(args), range, how);
         }
-        // `now()`: the real-world time, the world's own [A8].
-        if t.text == "now"
+        // `now()`: the real-world time, the world's own [A8]. `random_offset(within:
+        // 2)`: a step to a block near, the world's too [B6].
+        if matches!(t.text.as_str(), "now" | "random_offset")
             && let Some(w) = self.cx.prelude.global("world").cloned()
             && self
                 .cx
@@ -6826,6 +6976,190 @@ impl Cx<'_> {
         }
     }
 
+    /// `ItemStack.mint(kind, count:, reason:)`: a function of a type of the host's,
+    /// called on the type [B7]. A mint's reason is fixed text, a literal or a
+    /// setting, so the ledger names each source by what the code says, not by what
+    /// a run worked out.
+    fn type_fn(
+        &mut self,
+        base: ast::Expr<'_>,
+        m: &SyntaxToken,
+        args: &[ast::Arg<'_>],
+        range: TextRange,
+        how: How,
+    ) -> Expr {
+        let AK::Name(t) = base.kind() else {
+            return error_expr(range);
+        };
+        let Some(ty) = self.cx.prelude.ty(&t.text) else {
+            return error_expr(range);
+        };
+        if m.text == "mint" {
+            for a in args {
+                if a.label().is_some_and(|l| l.text == "reason")
+                    && let Some(v) = a.value()
+                    && !self.fixed_text(v)
+                {
+                    let at = v.range();
+                    self.report(diag(|| {
+                        Diagnostic::error(
+                            "P0467",
+                            at,
+                            "a mint's reason is fixed text: a literal or a setting",
+                        )
+                        .help("the economy report names each source by its reason: write it out, as `reason: \"nightbloom picked\"`")
+                    }));
+                }
+            }
+        }
+        let receiver = Box::new(Expr {
+            kind: ExprKind::Error,
+            ty,
+            range: t.range,
+        });
+        self.member(receiver, m, Some(args), range, how)
+    }
+
+    /// Whether `v` is fixed text: a string literal with nothing worked into it, or
+    /// a setting.
+    fn fixed_text(&self, v: ast::Expr<'_>) -> bool {
+        match v.kind() {
+            AK::Literal(t) => t.kind == SyntaxKind::Str && !t.text.contains('{'),
+            AK::Name(t) => self.lookup(&t.text).is_none() && self.component.setting(&t.text).is_some(),
+            _ => false,
+        }
+    }
+
+    /// `random(in: 2..4)`: a whole number from the first to the last, both in,
+    /// drawn from the world's seed so replays match [T4]. The range is written in
+    /// the call, as a `for` writes one; it is no value anywhere else.
+    fn random_call(&mut self, t: &SyntaxToken, args: &[ast::Arg<'_>], range: TextRange) -> Expr {
+        let ends = match args {
+            [a] if a.label().is_some_and(|l| l.text == "in") => {
+                a.value().and_then(|v| match v.kind() {
+                    AK::Binary {
+                        lhs: Some(l),
+                        op,
+                        rhs: Some(r),
+                    } if op.text == ".." => Some((l, r)),
+                    _ => None,
+                })
+            }
+            _ => None,
+        };
+        let Some((l, r)) = ends else {
+            self.report(diag(|| {
+                Diagnostic::error(
+                    "P0468",
+                    t.range,
+                    "`random` takes a range written in the call: `random(in: 2..4)`",
+                )
+            }));
+            self.args_alone(Some(args));
+            return error_expr(range);
+        };
+        let low = self.expr(l, Some(Ty::Int));
+        let high = self.expr(r, Some(Ty::Int));
+        for e in [&low, &high] {
+            if !e.ty.is_error() && e.ty != Ty::Int {
+                let what = self.a(e.ty);
+                let at = e.range;
+                self.report(diag(|| {
+                    Diagnostic::error(
+                        "P0469",
+                        at,
+                        format!("`random(in:)` counts whole numbers in this compiler, and this is {what}"),
+                    )
+                }));
+                return error_expr(range);
+            }
+        }
+        Expr {
+            kind: ExprKind::Random {
+                low: Box::new(low),
+                high: Box::new(high),
+            },
+            ty: Ty::Int,
+            range,
+        }
+    }
+
+    /// A block's `on every` [B4]: the engine's, set when the mod loads, so how
+    /// often (and the chance) may use only the block's settings and numbers. Its
+    /// code runs whenever the engine says: nothing reads the interval at a run.
+    fn block_timer(&mut self, h: ast::Handler<'_>) {
+        let Some(written) = h.interval() else {
+            return;
+        };
+        // `on every 6min..10min`: a wait drawn between two times.
+        let parts: Vec<ast::Expr<'_>> = match written.kind() {
+            AK::Binary {
+                lhs: Some(l),
+                op,
+                rhs: Some(r),
+            } if op.text == ".." && h.every_random().is_none() && h.chance().is_none() => {
+                vec![l, r]
+            }
+            _ => vec![written],
+        };
+        for x in parts {
+            let e = self.expr(x, Some(Ty::Time));
+            if !e.ty.is_error() && e.ty != Ty::Time {
+                let what = self.a(e.ty);
+                let at = x.range();
+                self.report(diag(|| {
+                    Diagnostic::error(
+                        "P0510",
+                        at,
+                        format!("`every` takes a time, but this is {what}."),
+                    )
+                    .help("say how long between runs: `on every ~8min`")
+                }));
+            }
+            self.settings_only(x, "how often it runs");
+        }
+        if let Some(c) = h.chance() {
+            let e = self.expr(c, Some(Ty::Float));
+            let wrong = match e.kind {
+                _ if e.ty.is_error() => false,
+                ExprKind::Float(bits) => !(0.0..=1.0).contains(&f64::from_bits(bits)),
+                _ => e.ty != Ty::Float,
+            };
+            if wrong {
+                let at = c.range();
+                self.report(diag(|| {
+                    Diagnostic::error(
+                        "P0470",
+                        at,
+                        "a chance is a number from 0 to 1: `chance: 0.05` is one roll in twenty",
+                    )
+                }));
+            }
+            self.settings_only(c, "its chance");
+        }
+    }
+
+    /// What a block's timer is set from may use only the block's settings and
+    /// numbers [B4]: the engine reads it once, when the mod loads.
+    fn settings_only(&mut self, x: ast::Expr<'_>, what: &str) {
+        let bad = x
+            .0
+            .descendant_tokens()
+            .iter()
+            .find(|t| t.kind == SyntaxKind::Ident && self.component.setting(&t.text).is_none())
+            .map(|t| t.range);
+        if let Some(at) = bad {
+            let what = what.to_string();
+            self.report(diag(|| {
+                Diagnostic::error(
+                    "P0471",
+                    at,
+                    format!("a block's timer is set when the mod loads: {what} may use only the block's settings and numbers"),
+                )
+            }));
+        }
+    }
+
     /// Whether `e` is `old.<name>` in an upgrade.
     fn is_old_field(&self, e: ast::Expr<'_>) -> bool {
         matches!(e.kind(), AK::Field { base: Some(b), name: Some(_) }
@@ -7052,9 +7386,13 @@ impl Cx<'_> {
             self.coerce_zero(&mut b, a.ty) || self.coerce_zero(&mut a, b.ty)
         };
         // What this compiler compares. Both sides are asked: a value against
-        // one that may be missing (`5 == m`) fits, and is not one of these.
+        // one that may be missing (`5 == m`) fits, and is not one of these. A type
+        // of block is the exception: `world.block_at(p) != @base:grass` compares
+        // types, and no block where none is loaded is not grass [B6].
+        let block = self.cx.prelude.asset_type("block");
         let comparable = |t: Ty| {
-            matches!(
+            block.is_some_and(|b| t == b || matches!(t, Ty::Opt(inner) if *inner == b))
+                || matches!(
                 t,
                 Ty::Int
                     | Ty::Bool
@@ -7136,6 +7474,38 @@ impl Cx<'_> {
         range: TextRange,
         expected: Option<Ty>,
     ) -> Expr {
+        // A block's place and an offset [B6]: a place and an offset make a place,
+        // and two offsets an offset; two places don't add.
+        let blockpos = |t: Ty| matches!(t, Ty::Host(h) if h.repr == crate::ty::Repr::BlockPos);
+        if blockpos(a.ty) || blockpos(b.ty) {
+            if a.ty.is_error() || b.ty.is_error() {
+                return error_expr(range);
+            }
+            let pos = self.cx.prelude.host_ty("BlockPos");
+            let off = self.cx.prelude.host_ty("BlockOffset");
+            let (at, bt) = (Some(a.ty), Some(b.ty));
+            let ty = match op {
+                BinOp::Add if at == pos && bt == off => pos,
+                BinOp::Add if at == off && bt == pos => pos,
+                BinOp::Sub if at == pos && bt == off => pos,
+                BinOp::Add | BinOp::Sub if at == off && bt == off => off,
+                _ => None,
+            };
+            let Some(ty) = ty else {
+                let (x, y) = (self.a(a.ty), self.a(b.ty));
+                self.report(diag(|| {
+                    Diagnostic::error(
+                        "P0311",
+                        b.range,
+                        format!("`{}` doesn't work on {x} and {y}", op.symbol()),
+                    )
+                    .label(op_range, "the operator")
+                    .help("a block's place takes an offset: `block.position + random_offset(within: 2)`")
+                }));
+                return error_expr(range);
+            };
+            return binary_of(op, a, b, ty, range);
+        }
         // Places: added and taken away, scaled by a number or a quantity [P4].
         if self.is_vec(a.ty) || self.is_vec(b.ty) {
             let vec = if self.is_vec(a.ty) { a.ty } else { b.ty };
@@ -7402,6 +7772,10 @@ impl Cx<'_> {
     /// starting. The interval read is the one the engine is answered after the
     /// code: code that changes its own interval is felt at the next run.
     fn timer_run(&mut self, h: ast::Handler<'_>, body: Vec<Stmt>) -> Vec<Stmt> {
+        if self.component.is_block() {
+            self.block_timer(h);
+            return body;
+        }
         let Some(written) = h.interval() else {
             return body;
         };

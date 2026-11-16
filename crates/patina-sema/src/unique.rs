@@ -1133,6 +1133,14 @@ impl Pass<'_> {
                 }
                 Val::Fresh
             }
+            ExprKind::BlockProp(_) => Val::Plain,
+            ExprKind::Random { low, high } => {
+                for x in [low, high] {
+                    let v = self.value(x);
+                    self.read(&v, None);
+                }
+                Val::Plain
+            }
             ExprKind::AmountVar { op, name, args, .. } => {
                 let vals: Vec<Val> = args.iter().map(|a| self.value(a)).collect();
                 match op {

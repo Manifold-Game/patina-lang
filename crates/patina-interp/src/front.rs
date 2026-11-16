@@ -232,6 +232,10 @@ pub fn typed(src: &str, assets: &Assets) -> Typed {
                 Some(c) => c.members().collect(),
                 None => continue,
             },
+            patina_sema::Holder::Block => match sf.blocks().find(|b| named(b.name())) {
+                Some(b) => b.members().collect(),
+                None => continue,
+            },
             patina_sema::Holder::Struct(_) => match sf.structs().find(|s| named(s.name())) {
                 Some(s) => s.members().collect(),
                 None => continue,

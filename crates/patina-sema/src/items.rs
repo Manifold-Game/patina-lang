@@ -85,9 +85,24 @@ pub struct Assets {
     /// that mod's id: the build can see them (the mod was given with `--with`),
     /// and naming one is an error, since the engine would refuse it.
     strangers: BTreeMap<(String, String), String>,
+    /// The mod's own block definitions, by key [B2]: what its `block`s are typed
+    /// from. A dependency's are not here: a block script serves only its own mod's
+    /// blocks.
+    blocks: BTreeMap<String, crate::blocks::BlockDef>,
 }
 
 impl Assets {
+    /// A block definition of the mod's own; its key is a `block` asset too.
+    pub fn add_block(&mut self, def: crate::blocks::BlockDef) {
+        self.add("block", def.key.clone());
+        self.blocks.insert(def.key.clone(), def);
+    }
+
+    /// The mod's own block definitions, in key order.
+    pub fn blocks(&self) -> impl Iterator<Item = &crate::blocks::BlockDef> {
+        self.blocks.values()
+    }
+
     /// `key` is (also) a `kind`.
     pub fn add(&mut self, kind: &str, key: impl Into<String>) {
         self.kinds
@@ -103,6 +118,9 @@ impl Assets {
         }
         for ((key, kind), mod_id) in &other.strangers {
             self.set_stranger(kind, key, mod_id);
+        }
+        for def in other.blocks.values() {
+            self.blocks.insert(def.key.clone(), def.clone());
         }
     }
 
@@ -425,16 +443,29 @@ pub enum Holder {
     Struct(Ty),
     /// Functions added to a type with `extend`: the value is their `self`.
     Extend(Ty),
+    /// A block type's behaviour [B1]: the engine runs it for one block at a time,
+    /// which its code names `block`. It has no state of its own: its properties
+    /// are its definition's [B2].
+    Block,
 }
 
 impl Holder {
     /// The type of `self` in the holder's functions, if they have one.
     pub fn self_ty(self) -> Option<Ty> {
         match self {
-            Holder::Component => None,
+            Holder::Component | Holder::Block => None,
             Holder::Struct(t) | Holder::Extend(t) => Some(t),
         }
     }
+}
+
+/// What a block's holder knows of its block type [B1, B2].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BlockSig {
+    /// Its definition, when the mod has one for it.
+    pub def: Option<crate::blocks::BlockDef>,
+    /// The `block` word.
+    pub keyword: TextRange,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -457,12 +488,27 @@ pub struct ComponentSig {
     /// The traits it says it offers (`component Conveyor: Freezable`), each by its
     /// index in the prelude's traits, with where it is named [X3].
     pub offers: Vec<(u16, TextRange)>,
+    /// A block type's: its definition [B1, B2]. `None` for anything else.
+    pub block: Option<BlockSig>,
 }
 
 impl ComponentSig {
     /// A component the engine runs on entities (not a struct's functions).
     pub fn is_component(&self) -> bool {
         self.holder == Holder::Component
+    }
+    /// A block type's behaviour [B1].
+    pub fn is_block(&self) -> bool {
+        self.holder == Holder::Block
+    }
+    /// What the engine runs: a component or a block, each with handlers and an
+    /// offer table of its own.
+    pub fn runs(&self) -> bool {
+        self.is_component() || self.is_block()
+    }
+    /// The property `name` of a block's definition, with its index there.
+    pub fn property(&self, name: &str) -> Option<(usize, &crate::blocks::PropDef)> {
+        self.block.as_ref()?.def.as_ref()?.prop(name)
     }
     pub fn var(&self, name: &str) -> Option<(usize, &VarSig)> {
         self.vars.iter().enumerate().find(|(_, v)| v.name == name)
@@ -1122,19 +1168,44 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
             public: a.is_pub(),
         });
     }
-    // A block [B1] parses; what it means is checked from the next stage of rung 11.
-    // Until then it is refused, so nothing passes for a block the checker never read.
-    for b in sf.blocks() {
-        let at = b.name().or(b.keyword()).map_or(b.range(), |t| t.range);
-        out.diagnostics.push(Diagnostic::error(
-            "P0450",
-            at,
-            "a `block` isn't built in this compiler yet",
-        ));
+    // Components, and blocks [B1]: a block is read as a component is, and what a
+    // block may not have is said where it is written.
+    struct Runs<'t> {
+        name: Option<&'t SyntaxToken>,
+        traits: Vec<&'t SyntaxToken>,
+        members: Vec<Member<'t>>,
+        client: Option<TextRange>,
+        block: Option<ast::BlockItem<'t>>,
     }
-    for comp in sf.components() {
-        let Some(name) = comp.name() else { continue };
-        type_name_check("component", name, &mut out.diagnostics);
+    let runs = sf
+        .components()
+        .map(|c| Runs {
+            name: c.name(),
+            traits: c.traits(),
+            members: c.members().collect(),
+            client: c.client().map(|t| t.range),
+            block: None,
+        })
+        .chain(sf.blocks().map(|b| Runs {
+            name: b.name(),
+            traits: b.traits(),
+            members: b.members().collect(),
+            client: None,
+            block: Some(b),
+        }))
+        .collect::<Vec<_>>();
+    for comp in runs {
+        let Some(name) = comp.name else { continue };
+        let holder = if comp.block.is_some() {
+            Holder::Block
+        } else {
+            Holder::Component
+        };
+        type_name_check(
+            if comp.block.is_some() { "block" } else { "component" },
+            name,
+            &mut out.diagnostics,
+        );
         let mut sig = ComponentSig {
             name: name.text.clone(),
             name_range: name.range,
@@ -1146,12 +1217,15 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
             fns: Vec::new(),
             handlers: Vec::new(),
             upgrade: None,
-            holder: Holder::Component,
-            client: comp.client().map(|t| t.range),
+            holder,
+            client: comp.client,
             offers: Vec::new(),
+            block: comp
+                .block
+                .map(|b| crate::blocks::block_sig(b, name, cx, &mut out.diagnostics)),
         };
         // What it says it offers [X3]. A trait's events are the offerer's own.
-        for t in comp.traits() {
+        for t in comp.traits.iter().copied() {
             match cx.prelude.traits.iter().position(|x| x.name == t.text) {
                 Some(i) if sig.offers.iter().any(|(have, _)| *have == i as u16) => {
                     out.diagnostics.push(Diagnostic::error(
@@ -1174,7 +1248,7 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
                 )),
             }
         }
-        let members: Vec<Member<'_>> = comp.members().collect();
+        let members: Vec<Member<'_>> = comp.members;
         // Every member's name first, of every kind: a name belongs to one member, and
         // a parameter checked below sees them all, whichever comes first in the file.
         let mut named: Vec<(String, TextRange)> = Vec::new();
@@ -1210,6 +1284,19 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
                 continue;
             }
             match *member {
+                // A block's state is its definition's [B2]; a block component (B3)
+                // is not built.
+                Member::Var(v) if sig.is_block() => {
+                    out.diagnostics
+                        .push(crate::blocks::var_in_block(v, &sig, cx.src));
+                }
+                Member::Needs(n) if sig.is_block() => {
+                    out.diagnostics.push(Diagnostic::error(
+                        "P0456",
+                        n.syntax().token_text("needs").map_or(n.range(), |t| t.range),
+                        "a block's `needs` (a component kept on the block's cell) isn't built in this compiler yet",
+                    ));
+                }
                 // A member whose declaration is a mistake (reported) stays declared,
                 // of no type, so that each use of it is not one more error.
                 Member::Var(v) => match var_sig(v, cx, &mut out.diagnostics) {
@@ -1424,6 +1511,16 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
                         sig.handlers.push(hs);
                     }
                 }
+                Member::Upgrade(u) if sig.is_block() => {
+                    out.diagnostics.push(
+                        Diagnostic::error(
+                            "P0457",
+                            u.keyword().map_or(u.range(), |k| k.range),
+                            "a block keeps nothing of its own to upgrade: its state is its definition's properties",
+                        )
+                        .help("rename a property with `was` in the definition"),
+                    );
+                }
                 Member::Upgrade(u) => {
                     let keyword_range = u.keyword().map_or(u.range(), |k| k.range);
                     if let Some(first) = &sig.upgrade {
@@ -1552,6 +1649,9 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
                 .help("give the component a `sync` var or a setting: a plain `var` exists only on the server"),
             );
         }
+        if sig.is_block() {
+            crate::blocks::check_block(&sig, &mut out.diagnostics);
+        }
         if let Some(first) = out.components.iter().find(|c| c.name == sig.name) {
             out.diagnostics.push(
                 Diagnostic::error(
@@ -1623,6 +1723,7 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
             holder,
             client: None,
             offers: Vec::new(),
+            block: None,
         };
         let me = holder.self_ty().unwrap_or(Ty::Error);
         let mut named: Vec<(String, TextRange)> = members
@@ -1699,7 +1800,7 @@ pub fn check_mod(
     // A component's name is not a type's: `x.Name` would be two things. One of
     // the engine's types or plain enums may share it, as a mod's own type may
     // [X1]: in the mod's code the name is the component.
-    for c in components.iter().filter(|c| c.is_component()) {
+    for c in components.iter().filter(|c| c.runs()) {
         if prelude.ty(&c.name).is_some()
             && !(Ty::builtin(&c.name).is_none() && prelude.host_ty(&c.name) == prelude.ty(&c.name))
         {
@@ -1721,7 +1822,7 @@ pub fn check_mod(
     out.extend(needs_and_events(prelude, components));
     // A type's functions have one name each, whichever block or file adds them: a
     // struct's own and those each `extend` of it adds.
-    let holders: Vec<&ComponentSig> = components.iter().filter(|c| !c.is_component()).collect();
+    let holders: Vec<&ComponentSig> = components.iter().filter(|c| !c.runs()).collect();
     for (i, later) in holders.iter().enumerate() {
         for f in &later.fns {
             let first = holders[..i].iter().find_map(|h| {
@@ -2042,7 +2143,7 @@ pub fn check_traits(
             traits: s.traits.clone(),
         });
     }
-    for c in components.iter().filter(|c| c.is_component()) {
+    for c in components.iter().filter(|c| c.runs()) {
         offerers.push(Offerer {
             name: &c.name,
             file: &c.file,
@@ -2151,7 +2252,7 @@ pub fn check_traits(
         }
     }
     // What this compiler does not build of a trait a component offers.
-    for c in components.iter().filter(|c| c.is_component()) {
+    for c in components.iter().filter(|c| c.runs()) {
         for &(t, at) in &c.offers {
             let Some(tr) = prelude.traits.get(t as usize) else {
                 continue;
@@ -2180,7 +2281,7 @@ pub fn check_traits(
 /// function. Run once every file's items are known and before anything reads the
 /// components' functions.
 pub fn offered_defaults(prelude: &HostPrelude, components: &mut [ComponentSig]) {
-    for c in components.iter_mut().filter(|c| c.is_component()) {
+    for c in components.iter_mut().filter(|c| c.runs()) {
         for &(t, at) in &c.offers.clone() {
             let Some(tr) = prelude.traits.get(t as usize) else {
                 continue;
@@ -2239,7 +2340,7 @@ pub fn trait_waits(
     components: &[ComponentSig],
 ) -> Vec<(String, Diagnostic)> {
     let mut out = Vec::new();
-    for c in components.iter().filter(|c| c.is_component()) {
+    for c in components.iter().filter(|c| c.runs()) {
         for &(t, _) in &c.offers {
             let Some(tr) = prelude.traits.get(t as usize) else {
                 continue;
@@ -3621,6 +3722,14 @@ fn handler_sig(
     let component = &sig.name;
     let prelude = cx.prelude;
     if let Some(name) = h.request() {
+        if sig.is_block() {
+            diags.push(Diagnostic::error(
+                "P0458",
+                name.range,
+                "a request to a block isn't built in this compiler yet",
+            ));
+            return None;
+        }
         return request_sig(sig, members, h, name, member_index, cx, diags);
     }
     let words = h.event();
@@ -3648,7 +3757,9 @@ fn handler_sig(
             diags.push(predicted_on_wrong_event(p.range, &event_name));
         }
         // `~` and `chance:` are a block's timers' [B4]; an entity's run exactly.
-        if let Some(at) = h.every_random().map(|t| t.range).or(h.chance_range()) {
+        if !sig.is_block()
+            && let Some(at) = h.every_random().map(|t| t.range).or(h.chance_range())
+        {
             diags.push(
                 Diagnostic::error(
                     "P0451",
@@ -3746,8 +3857,26 @@ fn handler_sig(
             request: None,
         });
     }
-    let Some(event) = prelude.event(&event_name) else {
-        let known: Vec<&str> = prelude.events.iter().map(|e| e.name.as_str()).collect();
+    // A block hears the host's events of a block (`Block.use`, `Block.catch_up`)
+    // by their short names, and nothing an entity hears [B1, B5]; a component
+    // never hears a block's.
+    let found = if sig.is_block() {
+        prelude.event(&format!("Block.{event_name}"))
+    } else if event_name.starts_with("Block.") {
+        None
+    } else {
+        prelude.event(&event_name)
+    };
+    let Some(event) = found else {
+        let known: Vec<&str> = prelude
+            .events
+            .iter()
+            .filter_map(|e| match e.name.strip_prefix("Block.") {
+                Some(short) if sig.is_block() => Some(short),
+                None if !sig.is_block() => Some(e.name.as_str()),
+                _ => None,
+            })
+            .collect();
         let mut d = Diagnostic::error("P0501", range, format!("there is no event `{event_name}`"));
         if let Some(close) = closest(&event_name, known.iter().copied()) {
             d = d.help(format!("did you mean `{close}`?")).fix(
@@ -3756,7 +3885,11 @@ fn handler_sig(
                 close,
             );
         } else {
-            d = d.help(format!("events a component hears: {}", known.join(", ")));
+            d = d.help(format!(
+                "events a {} hears: {}",
+                if sig.is_block() { "block" } else { "component" },
+                known.join(", ")
+            ));
         }
         diags.push(d);
         return None;

@@ -17,6 +17,9 @@ pub enum Severity {
 pub struct Edit {
     pub range: TextRange,
     pub insert: String,
+    /// The file it edits, as the mod names it, when that is not the diagnostic's
+    /// own: a block's definition, which `b2`'s fix adds a property to [B2].
+    pub file: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -109,7 +112,17 @@ impl Diagnostic {
             edits: vec![Edit {
                 range,
                 insert: insert.into(),
+                file: None,
             }],
+        });
+        self
+    }
+
+    /// A fix of several edits, each in its own file when it names one.
+    pub fn fix_edits(mut self, title: impl Into<String>, edits: Vec<Edit>) -> Self {
+        self.fixes.push(Fix {
+            title: title.into(),
+            edits,
         });
         self
     }
@@ -117,6 +130,16 @@ impl Diagnostic {
     pub fn in_file(mut self, file: &str) -> Self {
         self.file = file.to_string();
         self
+    }
+
+    /// [`Self::in_file`], unless it already names one: what a script's items say of
+    /// another file (a block's definition) stays that file's.
+    pub fn or_file(self, file: &str) -> Self {
+        if self.file.is_empty() {
+            self.in_file(file)
+        } else {
+            self
+        }
     }
 
     /// Move every range by `delta` bytes (a cached body's diagnostics, reused after

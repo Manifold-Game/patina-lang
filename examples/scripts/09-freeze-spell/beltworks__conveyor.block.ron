@@ -1,0 +1,11 @@
+// Beltworks' conveyor: what each conveyor stores. beltworks__conveyor.pta reads
+// and changes it as block.frozen; the engine moves things on top unless frozen.
+
+Block(
+    name: "beltworks:conveyor",
+    render_pass: Cutout,
+    properties: [
+        (name: "frozen", kind: Bool, default: false),
+    ],
+    drops: [(item: "beltworks:conveyor", count: 1)],
+)
