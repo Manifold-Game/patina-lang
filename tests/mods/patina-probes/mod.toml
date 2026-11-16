@@ -3,6 +3,8 @@
 # probes_predicted.rs, probes_server.rs, reload_rules.rs). Each script says at its
 # top which finding it is for. A test's player pack or a spawned post decides which
 # component an entity carries; nothing here is an example of how to write a mod.
+# `jay.pta` (rung 12) is a creature: its brain, state tree and memory kinds are under
+# data/brains, data/state_trees and data/memories, the agent's parts beside them.
 [package]
 id = "patina-probes"
 name = "patina-probes"

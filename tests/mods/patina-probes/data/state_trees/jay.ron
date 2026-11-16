@@ -1,0 +1,5 @@
+// The jay's hop: to the spot its script keeps, then its probe.
+StateTree(id: "patina-probes:hop", root: Sequence(name: "hop", steps: [
+    State(name: "go", tasks: [MoveTo(target: Script("spot"), stop_within: 1.0)]),
+    State(name: "probe", tasks: [Script("probe")]),
+]))

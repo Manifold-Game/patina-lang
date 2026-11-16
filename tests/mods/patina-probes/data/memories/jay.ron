@@ -1,0 +1,11 @@
+// What the jay's probe remembers: one kind of each value a script reads, and one
+// whose own lifetime (ten seconds) a `for:` replaces.
+[
+    MemoryKind(id: "patina-probes:jay_flag", value: Flag),
+    MemoryKind(id: "patina-probes:jay_count", value: Int),
+    MemoryKind(id: "patina-probes:jay_weight", value: Number),
+    MemoryKind(id: "patina-probes:jay_place", value: Position),
+    MemoryKind(id: "patina-probes:jay_other", value: Entity),
+    MemoryKind(id: "patina-probes:jay_brief", value: Int, ttl: Some(10.0)),
+    MemoryKind(id: "patina-probes:jay_gone", value: Int),
+]

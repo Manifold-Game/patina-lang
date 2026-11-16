@@ -22,6 +22,10 @@
 //! - `what_rung_11_added_runs`: a place's arithmetic, `random(in:)`, `random_offset`,
 //!   `world.clock.is_night`, `world.block_at`, `world.is_empty`, in a block's use
 //!   (`plot.pta`)
+//! - `what_rung_12_added_runs`: a creature (`jay.pta`, its brain in `data/brains`): a
+//!   condition hook, a target hook from a var, `remember` and `recall` of each kind a
+//!   script reads (a flag, an int, a number, a place, an entity), `forget`, and
+//!   `remember`'s `for:` in the world's ticks, each read back by the engine too
 
 mod support;
 
@@ -867,4 +871,174 @@ fn what_rung_11_added_runs() {
     );
     w.no_problems();
     w.server.shutdown().unwrap();
+}
+
+/// Rung 12: the jay (`jay.pta`), a creature whose brain runs `hop` while its
+/// `restless` holds (a condition hook), flies to its `spot` (a target hook from a
+/// var) and runs `probe`, a task that remembers and recalls each kind a script reads,
+/// forgets one, and remembers one `for:` half a second. Each line once, in a world
+/// with a floor (an agent walks).
+#[test]
+fn what_rung_12_added_runs() {
+    use manifold_ai::api::AgentKey;
+    use manifold_ai::api::trace::{TaskEvent, TraceRecord};
+    use manifold_ai::memory::MemoryValue;
+    use manifold_ecs::Entity;
+    const JAY: &str = "patina-probes:jay";
+    support::home();
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join(MOD_ID);
+    copy_sources(MOD_ID, &dir);
+    Session::open(&dir, &[repo().join("tests/mods/base-standins")])
+        .build()
+        .unwrap_or_else(|e| panic!("the probes compile: {e:#?}"));
+    let players = tmp.path().join("patina-e2e-probe");
+    player_pack(&players, "patina-e2e-probe", &[], true);
+    let mut server = ModTest::at(&dir)
+        .with_dev_mod(repo().join("tests/mods/base-standins"))
+        .with_dev_mod(&players)
+        .boot()
+        .expect("the mod boots")
+        .serve_with(
+            ServeOptions::default()
+                .development()
+                .fill_block("patina-e2e-probe:floor"),
+        )
+        .expect("a development session");
+    let mut ada = server.join("ada").expect("ada joins");
+    server.step_with(&mut [&mut ada], 30).unwrap();
+    let user = support::body_of(&mut server, ada.player_id().unwrap()).expect("ada's body");
+    let at = support::position(&mut server, user);
+    let jay = support::spawn(&mut server, JAY, at + glam::Vec3::new(2.0, 0.0, 0.0));
+    let key = support::durable(&mut server, jay);
+    server
+        .with_world(move |world| {
+            world
+                .resource_mut::<manifold_ai::traces::DecisionTraces>()
+                .watch(AgentKey(key));
+        })
+        .unwrap();
+    // spot (an option of three f64s), wants (a byte), got, hops.
+    let part = |server: &mut Server| {
+        let b = support::part(server, jay, JAY);
+        let mut at = if b[0] == 0 { 1 } else { 25 };
+        let wants = b[at] != 0;
+        at += 1;
+        let got = support::int_at(&b, &mut at);
+        let hops = support::int_at(&b, &mut at);
+        (b[0] != 0, wants, got, hops)
+    };
+    let trace = |server: &mut Server| -> Vec<TraceRecord> {
+        server
+            .with_world(move |world| {
+                world
+                    .resource::<manifold_ai::traces::DecisionTraces>()
+                    .rings
+                    .get(&AgentKey(key))
+                    .map(|r| r.frames.iter().flat_map(|f| f.records.clone()).collect())
+                    .unwrap_or_default()
+            })
+            .unwrap()
+    };
+    server.step_with(&mut [&mut ada], 80).unwrap();
+    assert_eq!(part(&mut server), (false, false, 0, 0), "nowhere to go");
+    assert!(
+        trace(&mut server).iter().any(|r| matches!(
+            r,
+            TraceRecord::Candidate {
+                activity: 0,
+                rejected: Some(_),
+                ..
+            }
+        )),
+        "`restless` said no, and the hop was not a candidate"
+    );
+
+    // A use gives it a spot: it hops there and probes, once.
+    support::use_entity(&mut server, user, jay);
+    let mut done = false;
+    for _ in 0..400 {
+        server.step_with(&mut [&mut ada], 1).unwrap();
+        if part(&mut server).3 == 1 {
+            done = true;
+            break;
+        }
+    }
+    assert!(done, "it hopped: {:#?}", support::notices(&mut server));
+    assert_eq!(
+        part(&mut server),
+        (false, false, 111_111, 1),
+        "each kind came back as written, and the forgotten one not at all"
+    );
+    let events: Vec<TaskEvent> = trace(&mut server)
+        .into_iter()
+        .filter_map(|r| match r {
+            TraceRecord::Task { event, .. } => Some(event),
+            _ => None,
+        })
+        .collect();
+    assert!(
+        events
+            .iter()
+            .filter(|e| **e == TaskEvent::Succeeded)
+            .count()
+            >= 2,
+        "the move to its spot and the probe succeeded: {events:?}"
+    );
+
+    // The engine reads what the script remembered.
+    let rate = u64::from(support::tick_rate(&mut server));
+    let memories = server
+        .with_world(move |world| {
+            let e = Entity::from_bits(jay).unwrap();
+            let read = |kind: &str| {
+                manifold_server_state::ai::recall(world, e, kind).expect("a kind it remembers")
+            };
+            let pos = world
+                .hecs_ref()
+                .get::<&manifold_ecs::Tracked<manifold_player::components::Position>>(e.0)
+                .unwrap()
+                .get()
+                .0;
+            let kinds = ["flag", "count", "weight", "place", "other", "gone"]
+                .map(|k| read(&format!("patina-probes:jay_{k}")).map(|m| m.value));
+            let brief = read("patina-probes:jay_brief").expect("remembered");
+            (
+                kinds,
+                pos,
+                brief.expires_tick - brief.written_tick,
+                brief.value,
+            )
+        })
+        .unwrap();
+    let (kinds, pos, brief_for, brief) = memories;
+    assert_eq!(kinds[0], Some(MemoryValue::Flag(true)));
+    assert_eq!(kinds[1], Some(MemoryValue::Int(7)));
+    assert_eq!(kinds[2], Some(MemoryValue::Number(2.5)));
+    match &kinds[3] {
+        Some(MemoryValue::Position(p)) => assert!(p.distance(pos) < 0.05, "{p} at {pos}"),
+        other => panic!("a place: {other:?}"),
+    }
+    match &kinds[4] {
+        Some(MemoryValue::Entity(e)) => assert_eq!(e.id, key, "itself"),
+        other => panic!("an entity: {other:?}"),
+    }
+    assert_eq!(kinds[5], None, "forgotten");
+    assert_eq!(brief, MemoryValue::Int(3));
+    assert_eq!(
+        brief_for,
+        rate / 2,
+        "`for: 0.5s` in the world's ticks, not its kind's ten seconds"
+    );
+    let calls = server
+        .with_world(|world| {
+            world
+                .resource::<manifold_server_state::ai::AiHookReport>()
+                .calls_by_hook
+                .clone()
+        })
+        .unwrap();
+    eprintln!("hook calls this tick: {calls:?}");
+    let problems = support::notices(&mut server);
+    assert!(problems.is_empty(), "no problem: {problems:#?}");
 }
