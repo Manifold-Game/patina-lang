@@ -508,6 +508,9 @@ impl Backend {
                     None if self.resolved.touch_event.map(|t| t.0) == Some(h.event_id) => {
                         DispatchEvent::Touch
                     }
+                    None if self.resolved.given_event.map(|g| g.0) == Some(h.event_id) => {
+                        DispatchEvent::Given
+                    }
                     // A press without `predicted` is server code: its handler
                     // hears the event its relay raises (below).
                     None if self.server_press(h) => {
@@ -534,7 +537,12 @@ impl Backend {
                         dispatches.len() - 1
                     }
                 };
-                if h.filter() == Some(Ty::Player) {
+                // A gift's giver is its second value: the one a `Player` filters.
+                let filter = match event {
+                    DispatchEvent::Given => h.params.get(1).and_then(|p| p.filter),
+                    _ => h.filter(),
+                };
+                if filter == Some(Ty::Player) {
                     dispatches[at].player = Some((h, *label));
                 } else {
                     dispatches[at].other = Some((h, *label));
@@ -1405,6 +1413,10 @@ impl Backend {
                     DispatchEvent::Use => 1 << self.resolved.interacted_bit,
                     DispatchEvent::Touch => match self.resolved.touch_event {
                         Some(t) => 1 << t.1,
+                        None => 0,
+                    },
+                    DispatchEvent::Given => match self.resolved.given_event {
+                        Some(g) => 1 << g.1,
                         None => 0,
                     },
                     DispatchEvent::Script(key) | DispatchEvent::From(key, _) => {

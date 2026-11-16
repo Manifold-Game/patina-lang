@@ -232,6 +232,9 @@ pub struct Resolved {
     /// The prelude's `touch` event, with its entity-channel bit and its
     /// `EntityEvent::Touched` variant, and `TouchKind::Started`'s index.
     pub touch_event: Option<(BindingId, u32, u32, u32)>,
+    /// The prelude's `given` event [H6, rung 12], with its entity-channel bit and
+    /// its `EntityEvent::Given` variant.
+    pub given_event: Option<(BindingId, u32, u32)>,
     /// `HostEvent::ScriptEvent`'s variant index and its kind bit: how a declared
     /// handler hears the mod's own events.
     pub script_event: Option<u32>,
@@ -661,6 +664,23 @@ pub fn resolve(bundle: &HostBundle, prelude: &HostPrelude) -> Result<Resolved, S
         }
         None => None,
     };
+    // Someone gave an entity items, through its receiver [H6].
+    let given_event = match prelude.event("given") {
+        Some(g) => {
+            let target = g.target.as_deref().unwrap_or_default();
+            let (kind, name) = target
+                .split_once('.')
+                .ok_or_else(|| format!("the `given` event names `{target}`, not a host event"))?;
+            let ev = d.event(kind, name)?;
+            let variant = ev.payload.rsplit("::").next().unwrap_or(&ev.payload);
+            Some((
+                g.id,
+                ev.bit,
+                bundle.schemas.variant("EntityEvent", variant)?.index,
+            ))
+        }
+        None => None,
+    };
     // World events: on the host channel, as `HostEvent` records.
     let mut world_events = BTreeMap::new();
     for e in &prelude.events {
@@ -718,6 +738,7 @@ pub fn resolve(bundle: &HostBundle, prelude: &HostPrelude) -> Result<Resolved, S
         spawned,
         arrived,
         touch_event,
+        given_event,
         script_event,
         request_event,
         asset_registries: d.assets.clone(),

@@ -24,6 +24,9 @@ use crate::decls::Part;
 
 pub const SYSTEM_ENTITY: &str = "entity_events";
 const FIND_PLAYER: &str = "patina.host.find_player";
+/// `given_lift(handle, id, section, section_len, slot) -> held`: a gift's stack,
+/// lifted from where it landed [H6].
+const GIVEN_LIFT: &str = "patina.host.given.lift";
 const TELL: &str = "patina.host.player.tell";
 const FAULT: &str = "patina.host.fault";
 const INVENTORY_HAS: &str = "patina.host.inventory.has";
@@ -105,6 +108,8 @@ pub enum DispatchEvent {
     From(String, usize),
     /// The entity reached the end of its path (`on mover.arrived`).
     Arrived,
+    /// Someone gave the entity items, through its receiver (`on given`) [H6].
+    Given,
 }
 
 impl DispatchEvent {
@@ -1666,6 +1671,12 @@ impl<'a> Glue<'a> {
             Some(_) => Some(entity_fields("Touched")?),
             None => None,
         };
+        let given = match self.resolved.given_event {
+            Some(_) if dispatches.iter().any(|d| d.event == DispatchEvent::Given) => {
+                Some(entity_fields("Given")?)
+            }
+            _ => None,
+        };
         let script_fields = match self.resolved.script_event {
             Some(_) => {
                 let v = schemas.variant("HostEvent", "ScriptEvent")?.clone();
@@ -1777,6 +1788,16 @@ impl<'a> Glue<'a> {
                             if let Err(e) = self.entity_event(
                                 b, fields, p, handle, dispatches, frames, &mut skips, true,
                             ) {
+                                failure = Err(e);
+                            }
+                        });
+                    }
+                    if let Some((given_index, fields)) = &given {
+                        let is = b.bin32(BinOp::Eq, l(ed), i32c(*given_index as i32));
+                        b.if_(l(is), |b| {
+                            if let Err(e) = self
+                                .given_event(b, fields, p, handle, dispatches, frames, &mut skips)
+                            {
                                 failure = Err(e);
                             }
                         });
@@ -1925,6 +1946,146 @@ impl<'a> Glue<'a> {
             }
         });
         Ok(())
+    }
+
+    /// A gift: `Given { target, by, peer, item, count, uid, section, index }`, to
+    /// each component that hears it, with where the items landed in the
+    /// receiver's own container [H6].
+    #[allow(clippy::too_many_arguments)]
+    fn given_event(
+        &self,
+        b: &mut FnBuilder,
+        fields: &[patina_host::schema::Field],
+        p: Local,
+        handle: Local,
+        dispatches: &[UseDispatch<'_>],
+        frames: &[Frame<'_>],
+        skips: &mut Skips<'_>,
+    ) -> Result<(), String> {
+        let (mut target, mut by, mut item, mut count, mut section, mut index) =
+            (None, None, None, None, None, None);
+        let text = |b: &mut FnBuilder| {
+            let n = read_varint32(b, p);
+            let at = b.set(ValTy::I32, Expr::Op(l(p)));
+            b.assign(p, Expr::Bin(BinOp::Add, ValTy::I32, l(p), l(n)));
+            (at, n)
+        };
+        for f in fields {
+            match (f.name.as_str(), &f.ty) {
+                ("target" | "by", STy::Ref(r)) => {
+                    let mut pair = (None, None);
+                    for rf in self.bundle.schemas.fields(r)? {
+                        match (rf.name.as_str(), &rf.ty) {
+                            ("entity", STy::Prim(Prim::U64)) => pair.0 = Some(read_varint(b, p)),
+                            ("id", STy::Prim(Prim::U64)) => pair.1 = Some(read_varint(b, p)),
+                            _ => skips.skip(b, &rf.ty, p),
+                        }
+                    }
+                    let pair = (
+                        pair.0.ok_or("an entity reference without its handle")?,
+                        pair.1.ok_or("an entity reference without its id")?,
+                    );
+                    if f.name == "target" {
+                        target = Some(pair);
+                    } else {
+                        by = Some(pair);
+                    }
+                }
+                ("item", _) => item = Some(text(b)),
+                ("section", _) => section = Some(text(b)),
+                ("count", _) => count = Some(read_varint32(b, p)),
+                ("index", _) => index = Some(read_varint32(b, p)),
+                _ => skips.skip(b, &f.ty, p),
+            }
+        }
+        let (Some(target), Some(by), Some(item), Some(count), Some(section), Some(index)) =
+            (target, by, item, count, section, index)
+        else {
+            return Err("a gift's event lacks its target, giver, items or slot".into());
+        };
+        for d in dispatches
+            .iter()
+            .filter(|d| d.event == DispatchEvent::Given)
+        {
+            b.call_fn(
+                &dispatch_name(&frames[d.component], &d.event),
+                vec![
+                    l(handle),
+                    l(target.0),
+                    l(target.1),
+                    l(by.0),
+                    l(by.1),
+                    l(item.0),
+                    l(item.1),
+                    l(count),
+                    l(section.0),
+                    l(section.1),
+                    l(index),
+                ],
+                &[],
+            );
+        }
+        Ok(())
+    }
+
+    /// [`GIVEN_LIFT`]: the stack a gift put in a slot of the receiver's own
+    /// container, lifted into the run (`amounts.lift`): it is the handler's to
+    /// hand on, and a run that fails puts it back [H6].
+    fn given_lift(&self, m: &mut Module) -> Result<Function, String> {
+        let mut b = FnBuilder::new(
+            GIVEN_LIFT,
+            vec![ValTy::I64, ValTy::I64, ValTy::I32, ValTy::I32, ValTy::I32],
+            vec![ValTy::I32],
+        );
+        let (h, id, sp, sl, index) = (b.param(0), b.param(1), b.param(2), b.param(3), b.param(4));
+        let room = b.bin32(BinOp::Add, l(sl), i32c(48));
+        let buf = b.call_fn(
+            patina_ir::runtime::ALLOC,
+            vec![l(room), i32c(1)],
+            &[ValTy::I32],
+        )[0];
+        let q = b.set(ValTy::I32, Expr::Op(l(buf)));
+        let w = |b: &mut FnBuilder, v: Operand| {
+            let next = b.call_fn(codec::VARINT_WRITE, vec![l(q), v], &[ValTy::I32])[0];
+            b.assign(q, Expr::Op(l(next)));
+        };
+        // `SlotRefWire`: the entity's root container, the section by name, the
+        // slot by its index.
+        w(&mut b, i64c(0));
+        w(&mut b, l(h));
+        w(&mut b, l(id));
+        b.store(MemTy::U8, l(q), 0, i32c(0));
+        b.store(MemTy::U8, l(q), 1, i32c(0));
+        b.assign(q, Expr::Bin(BinOp::Add, ValTy::I32, l(q), i32c(2)));
+        let sl64 = b.un(UnOp::ExtendU, ValTy::I32, l(sl));
+        w(&mut b, l(sl64));
+        b.emit(Inst::Copy {
+            dst: l(q),
+            src: l(sp),
+            len: l(sl),
+        });
+        b.assign(q, Expr::Bin(BinOp::Add, ValTy::I32, l(q), l(sl)));
+        w(&mut b, i64c(0));
+        let ix64 = b.un(UnOp::ExtendU, ValTy::I32, l(index));
+        w(&mut b, l(ix64));
+        let len = b.bin32(BinOp::Sub, l(q), l(buf));
+        let words = crate::glue_ext::CallWords {
+            not_permitted: Some(
+                "the creature's container doesn't let this mod take what it was given (its layout's access list)",
+            ),
+            ..crate::glue_ext::CallWords::default()
+        };
+        let held = self.amount_call_with(
+            m,
+            &mut b,
+            "lift",
+            vec![l(buf), l(len), i32c(0), i32c(0)],
+            crate::glue_ext::Gives::Held,
+            false,
+            &words,
+        )?[0];
+        b.ret(vec![l(held)]);
+        Ok(b.finish())
     }
 
     /// An entity event about one entity and nothing else: `PathDone { follower,
@@ -2294,8 +2455,19 @@ impl<'a> Glue<'a> {
         // A placed thing's event is heard on every entity that has the component:
         // this is the function for one of them, which is also told the raiser.
         let from = matches!(d.event, DispatchEvent::From(..));
+        let given = d.event == DispatchEvent::Given;
+        if given && m.function(GIVEN_LIFT).is_none() {
+            let f = self.given_lift(m)?;
+            m.functions.push(f);
+        }
         let name = dispatch_name(&frames[d.component], &d.event);
-        let mut b = if from {
+        let mut b = if given {
+            // The gift: its giver, then its items' key and count and where they
+            // are (the section's name and the slot).
+            let mut params = vec![ValTy::I32, ValTy::I64, ValTy::I64, ValTy::I64, ValTy::I64];
+            params.extend([ValTy::I32; 6]);
+            FnBuilder::new(name, params, vec![])
+        } else if from {
             FnBuilder::new(
                 format!("{name}.at"),
                 vec![
@@ -2325,6 +2497,20 @@ impl<'a> Glue<'a> {
             b.if_(l(absent), |b| b.ret(vec![]));
         }
 
+        // A gift's handler that names its stack lifts it, inside its run.
+        let gift: Option<(Vec<Operand>, Vec<Operand>)> = given.then(|| {
+            let count = b.un(UnOp::ExtendU, ValTy::I32, l(b.param(7)));
+            (
+                vec![
+                    l(target),
+                    l(target_id),
+                    l(b.param(8)),
+                    l(b.param(9)),
+                    l(b.param(10)),
+                ],
+                vec![l(b.param(5)), l(b.param(6)), l(count)],
+            )
+        });
         let run = |b: &mut FnBuilder, h: &HandlerSig, label: u32, args: Vec<Operand>| {
             let with = h.params.first().map(|p| p.with.clone()).unwrap_or_default();
             let fits = self.has_components(b, frames, &with, l(handle), user);
@@ -2337,6 +2523,13 @@ impl<'a> Glue<'a> {
                 });
                 let ctx = self.open_frames(b, frames, &d.reach, l(handle), l(target));
                 let mut call_args = vec![l(ctx), l(target), l(target_id)];
+                if let Some((lift, stack)) = &gift
+                    && !h.params.is_empty()
+                {
+                    let held = b.call_fn(GIVEN_LIFT, lift.clone(), &[ValTy::I32])[0];
+                    call_args.push(l(held));
+                    call_args.extend(stack.iter().cloned());
+                }
                 call_args.extend(args);
                 b.call_fn(&h.qualified, call_args, &[]);
                 Self::flush_frames(b, ctx);
@@ -2354,23 +2547,27 @@ impl<'a> Glue<'a> {
         // player's when there is none (or it doesn't fit), to the handler for
         // anything [D21].
         if let Some((h, label)) = d.player {
+            // A gift's handler that names no giver is handed none.
+            let names_giver = !given || h.params.len() >= 2;
             let r = b.call_fn(
                 FIND_PLAYER,
                 vec![l(user)],
                 &[ValTy::I32, ValTy::I64, ValTy::I64, ValTy::I64],
             );
             b.if_(l(r[0]), |b| {
-                run(
-                    b,
-                    h,
-                    label,
-                    vec![l(r[1]), l(r[2]), l(r[3]), l(user), l(user_id)],
-                );
+                let args = match names_giver {
+                    true => vec![l(r[1]), l(r[2]), l(r[3]), l(user), l(user_id)],
+                    false => vec![],
+                };
+                run(b, h, label, args);
             });
         }
         if let Some((h, label)) = d.other {
             let args = match &d.event {
                 DispatchEvent::Use | DispatchEvent::Touch => vec![l(user), l(user_id)],
+                // The giver, when the handler names one.
+                DispatchEvent::Given if h.params.len() >= 2 => vec![l(user), l(user_id)],
+                DispatchEvent::Given => vec![],
                 // A script event's values: read from their bytes (`user` is where
                 // they are), each into its flat values, in the handler's order. The
                 // raiser of a placed thing's event goes first.
@@ -2596,6 +2793,7 @@ pub fn dispatch_name(frame: &Frame<'_>, event: &DispatchEvent) -> String {
         DispatchEvent::Script(k) => format!("patina.dispatch.{c}.on.{k}"),
         DispatchEvent::From(k, setting) => format!("patina.dispatch.{c}.on.{k}.from.{setting}"),
         DispatchEvent::Arrived => format!("patina.dispatch.{c}.arrived"),
+        DispatchEvent::Given => format!("patina.dispatch.{c}.given"),
     }
 }
 

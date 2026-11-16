@@ -487,3 +487,353 @@ fn the_magpie_compiles_with_every_member_built() {
     }
     assert!(linked.pir.function("patina.sys.tasks").is_none());
 }
+
+/// The giver: a player's body, its lasting id, the player's peer.
+const BY: (u64, u64) = (7, 70);
+
+/// The magpie's host: its parts, its nest the placed thing 77 (entity 9), one
+/// player whose body is [`BY`], and every call that answers `ok` with nothing
+/// answered so.
+fn magpie_host(backend: &Backend, linked: &Linked) -> Scripted {
+    let mut h = Scripted::new();
+    h.server = true;
+    fresh(&mut h, &declared(backend, linked), AGENT, false);
+    h.on("manifold:entity/entity#resolve-id", |cx, args| {
+        let rp = args[1].i32() as u32;
+        cx.u8(rp, 0);
+        cx.u8(rp + 8, u8::from(args[0].i64() == 77));
+        cx.u64(rp + 16, 9);
+        Ok(vec![])
+    });
+    h.on("manifold:entity/entity#players", |cx, args| {
+        let rp = args[0].i32() as u32;
+        let mut entry = Vec::new();
+        for v in [3u64, 1, 2, 1, BY.0, BY.1] {
+            entry.extend_from_slice(&v.to_le_bytes());
+        }
+        let at = cx.alloc(&entry);
+        cx.u8(rp, 0);
+        cx.u32(rp + 4, at);
+        cx.u32(rp + 8, 1);
+        Ok(vec![])
+    });
+    // A lifted stack is held value 5.
+    h.on("manifold:item/amounts#lift", |cx, args| {
+        let rp = args[args.len() - 1].i32() as u32;
+        cx.u8(rp, 0);
+        // `result<held, amount-error>`: the error's `u64` aligns the value at 8.
+        cx.u32(rp + 8, 5);
+        Ok(vec![])
+    });
+    for ok_call in [
+        "manifold:item/amounts#place",
+        "manifold:entity/brain#remember",
+        "manifold:entity/messages#raise",
+    ] {
+        h.on(ok_call, ok);
+    }
+    h.on("manifold:core/diagnostics#log", |_, _| Ok(vec![]));
+    // Every item's key, by its dense id: a gold nugget.
+    h.on("manifold:entity/entity#asset-key", |cx, args| {
+        let rp = args[3].i32() as u32;
+        cx.u8(rp, 0);
+        cx.list_at(rp + 4, 1, 4, b"base:gold_nugget");
+        Ok(vec![])
+    });
+    // The nest is the placed thing 77: the settings part's first field.
+    let decls = declared(backend, linked);
+    let mut settings = default_of(&decls, "magpie--settings");
+    settings[0] = 154;
+    settings.insert(1, 1);
+    h.parts.insert((AGENT, part("magpie--settings")), settings);
+    h
+}
+
+/// `s` written where the module's code can read it: (ptr, len).
+fn put_text(run: &mut Run<'_>, at: u32, s: &str) -> (Val, Val) {
+    run.m.mem.ensure(at + s.len() as u32 + 8);
+    run.m.mem.write(at, s.as_bytes()).unwrap();
+    (Val::I32(at as i32), Val::I32(s.len() as i32))
+}
+
+#[test]
+fn a_gift_is_lifted_from_its_slot_and_handed_on() {
+    let Some(backend) = backend() else { return };
+    let linked = linked(magpie(&backend));
+    let mut run = Run::new(&linked, magpie_host(&backend, &linked));
+    let (ip, il) = put_text(&mut run, 6 << 20, "base:diamond");
+    let (sp, sl) = put_text(&mut run, (6 << 20) + 64, "mouth");
+    run.call(
+        "patina.dispatch.Magpie.given",
+        &[
+            Val::I32(1),
+            Val::I64(AGENT as i64),
+            Val::I64(AGENT_ID as i64),
+            Val::I64(BY.0 as i64),
+            Val::I64(BY.1 as i64),
+            ip,
+            il,
+            Val::I32(1),
+            sp,
+            sl,
+            Val::I32(2),
+        ],
+    )
+    .unwrap();
+    // Lifted from the receiver's own container: section `mouth`, slot 2.
+    let lift = run.m.host.asked("manifold:item/amounts#lift")[0].clone();
+    let slot = run
+        .m
+        .mem
+        .read(lift.args[0].i32() as u32, lift.args[1].i32() as u32)
+        .unwrap()
+        .to_vec();
+    let mut want = vec![0, AGENT as u8, AGENT_ID as u8, 0, 0, 5];
+    want.extend_from_slice(b"mouth");
+    want.extend([0, 2]);
+    assert_eq!(slot, want);
+    // Put in the nest's own container (the nest is entity 9 now).
+    let place = run.m.host.asked("manifold:item/amounts#place")[0].clone();
+    assert_eq!(place.args[0], Val::I32(5));
+    let into = run
+        .m
+        .mem
+        .read(place.args[1].i32() as u32, place.args[2].i32() as u32)
+        .unwrap()
+        .to_vec();
+    assert_eq!(into, [0, 9, 77]);
+    // The giver remembered as an entity: its body.
+    let remember = run.m.host.asked("manifold:entity/brain#remember")[0].clone();
+    assert_eq!(remember.args[0], Val::I64(AGENT as i64));
+    let value = run
+        .m
+        .mem
+        .read(remember.args[3].i32() as u32, remember.args[4].i32() as u32)
+        .unwrap()
+        .to_vec();
+    assert_eq!(value, [6, BY.0 as u8, BY.1 as u8]);
+    // No `for:`: the kind's own lifetime.
+    assert_eq!(remember.args[5], Val::I32(0));
+    assert_eq!(run.host().journal.last(), Some(&"commit"));
+}
+
+// ---- The carry and a container, through a task ---------------------------------
+
+const CROW_BRAIN: &str = r#"Brain(
+    id: "game:crow",
+    memories: [],
+    kind: Some(Full(activities: [
+        (id: "game:stash", tree: "game:stash_tree", rank: Fixed(1), targets: None,
+         considerations: [(input: Script("keen"), max: 1.0)]),
+    ])),
+)
+StateTree(id: "game:stash_tree", root: State(name: "stash", tasks: [Script("stash")]))
+"#;
+
+const CROW: &str = "component Crow {
+    needs beak: Carrier
+    let nest: Container
+    fn keen() -> float { return 1.0 }
+    fn stash() -> Outcome {
+        defer { beak.drop_here() }
+        let loot = beak.held ?? return .failed
+        nest.put(beak.take()) ?? return .failed(.full)
+        play_animation(@game:magpie_tuck)
+        return .done
+    }
+}
+";
+
+fn crow(backend: &Arc<Backend>) -> Linked {
+    let mut a: Assets = assets();
+    a.add_brain_data(patina_manifold::brain_defs::read(
+        "crow.brain.ron",
+        CROW_BRAIN,
+        &backend.slots,
+    ));
+    patina_manifold::brain_defs::add_engine_kinds(&mut a);
+    linked(build_with(backend, &[("crow.pta", CROW)], a))
+}
+
+/// The crow's host, carrying drop 501; its nest has room or is full.
+fn crow_host(backend: &Backend, linked: &Linked, room: bool) -> Scripted {
+    let mut h = Scripted::new();
+    h.server = true;
+    fresh(&mut h, &declared(backend, linked), AGENT, false);
+    h.parts.insert(
+        (AGENT, part("crow--settings")),
+        Bytes::default().int(77).done(),
+    );
+    h.on("manifold:entity/brain#carried", |cx, args| {
+        let rp = args[1].i32() as u32;
+        cx.u8(rp, 1);
+        cx.u64(rp + 8, 501);
+        Ok(vec![])
+    });
+    h.on("manifold:entity/entity#ref-of", |cx, args| {
+        let rp = args[1].i32() as u32;
+        cx.u8(rp, 0);
+        cx.u8(rp + 8, 1);
+        cx.u64(rp + 16, args[0].i64() as u64);
+        cx.u64(rp + 24, args[0].i64() as u64 * 10);
+        Ok(vec![])
+    });
+    h.on("manifold:entity/entity#resolve-id", |cx, args| {
+        let rp = args[1].i32() as u32;
+        cx.u8(rp, 0);
+        cx.u8(rp + 8, 1);
+        cx.u64(rp + 16, 9);
+        Ok(vec![])
+    });
+    // The carried stack is held value 6: one gold nugget.
+    h.on("manifold:item/amounts#take-carried", |cx, args| {
+        let rp = args[1].i32() as u32;
+        cx.u8(rp, 0);
+        cx.u32(rp + 8, 6);
+        Ok(vec![])
+    });
+    h.on("manifold:item/amounts#held-kind", |cx, args| {
+        let rp = args[1].i32() as u32;
+        cx.list_at(rp, 0, 4, b"base:gold_nugget");
+        Ok(vec![])
+    });
+    h.on("manifold:item/amounts#held-value", |cx, args| {
+        let rp = args[1].i32() as u32;
+        cx.u8(rp, 0);
+        cx.u64(rp + 8, 1);
+        Ok(vec![])
+    });
+    h.on("manifold:item/amounts#place", move |cx, args| {
+        let rp = args[3].i32() as u32;
+        if room {
+            cx.u8(rp, 0);
+        } else {
+            // `other("no-room")`: case 7, its words after the `u64`-aligned case.
+            cx.u8(rp, 1);
+            cx.u8(rp + 8, 7);
+            cx.list_at(rp + 8, 7, 8, b"no-room");
+        }
+        Ok(vec![])
+    });
+    h.on("manifold:entity/brain#put-down", |cx, args| {
+        let rp = args[1].i32() as u32;
+        cx.u8(rp, 0);
+        cx.u8(rp + 8, 0);
+        Ok(vec![])
+    });
+    h.on("manifold:entity/model-pose#play", ok);
+    h.on("manifold:core/diagnostics#log", |_, _| Ok(vec![]));
+    h
+}
+
+#[test]
+fn a_task_takes_what_it_carries_into_its_container() {
+    let Some(backend) = backend() else { return };
+    let linked = crow(&backend);
+    let mut run = Run::new(&linked, crow_host(&backend, &linked, true));
+    let started = hook(&mut run, "Crow.stash#start", &call_wire(None, 100));
+    assert_eq!((started[0], poll(&started)), (6, Err(None)), "`.done`");
+    let place = run.m.host.asked("manifold:item/amounts#place")[0].clone();
+    assert_eq!(place.args[0], Val::I32(6));
+    let into = run
+        .m
+        .mem
+        .read(place.args[1].i32() as u32, place.args[2].i32() as u32)
+        .unwrap()
+        .to_vec();
+    assert_eq!(into, [0, 9, 77], "the nest's own container");
+    let play = run.m.host.asked("manifold:entity/model-pose#play")[0].clone();
+    assert_eq!(play.args[0], Val::I64(AGENT as i64));
+    assert_eq!(
+        run.m
+            .mem
+            .read(play.args[1].i32() as u32, play.args[2].i32() as u32)
+            .unwrap(),
+        b"game:magpie_tuck"
+    );
+    // The `defer` let go of what it carried, once.
+    assert_eq!(run.m.host.asked("manifold:entity/brain#put-down").len(), 1);
+}
+
+#[test]
+fn a_full_container_undoes_the_take_and_the_task_fails_full() {
+    let Some(backend) = backend() else { return };
+    let linked = crow(&backend);
+    let mut run = Run::new(&linked, crow_host(&backend, &linked, false));
+    let started = hook(&mut run, "Crow.stash#start", &call_wire(None, 100));
+    assert_eq!(
+        (started[0], poll(&started)),
+        (6, Err(Some(fail(&backend, "full"))))
+    );
+    // The take and the put are one nested run, undone together (rule A): the
+    // stack is back in the beak, and the `defer` puts it down.
+    assert_eq!(run.m.host.journal, ["begin", "rollback"]);
+    assert_eq!(
+        run.m.host.asked("manifold:item/amounts#take-carried").len(),
+        1
+    );
+    assert_eq!(run.m.host.asked("manifold:entity/brain#put-down").len(), 1);
+    assert!(
+        run.m
+            .host
+            .asked("manifold:entity/model-pose#play")
+            .is_empty()
+    );
+}
+
+#[test]
+fn the_magpies_score_reads_the_drop_and_its_memory() {
+    let Some(backend) = backend() else { return };
+    let linked = linked(magpie(&backend));
+    for (friend, want) in [(None, 1.0f32), (Some(BY), 0.0)] {
+        let mut h = magpie_host(&backend, &linked);
+        h.on("manifold:entity/entity#ref-of", |cx, args| {
+            let rp = args[1].i32() as u32;
+            cx.u8(rp, 0);
+            cx.u8(rp + 8, 1);
+            cx.u64(rp + 16, args[0].i64() as u64);
+            cx.u64(rp + 24, args[0].i64() as u64 * 10);
+            Ok(vec![])
+        });
+        // Drop 501: one gold nugget (every key here is), dropped by the giver.
+        h.on("manifold:item/amounts#read-drop", |cx, args| {
+            let rp = args[1].i32() as u32;
+            cx.u8(rp, 0);
+            cx.u32(rp + 8, 3);
+            cx.u32(rp + 12, 1);
+            cx.u8(rp + 16, 1);
+            cx.u64(rp + 24, BY.0);
+            cx.u64(rp + 32, BY.1);
+            Ok(vec![])
+        });
+        h.on("manifold:entity/brain#recall", move |cx, args| {
+            let rp = args[3].i32() as u32;
+            cx.u8(rp, 0);
+            match friend {
+                Some((e, id)) => cx.list_at(rp + 4, 1, 4, &[6, e as u8, id as u8]),
+                None => cx.u8(rp + 4, 0),
+            }
+            Ok(vec![])
+        });
+        let mut run = Run::new(&linked, h);
+        let got = hook(
+            &mut run,
+            "Magpie.shininess#hook",
+            &call_wire(Some(501), 100),
+        );
+        assert_eq!(got[0], 0, "a score");
+        assert_eq!(
+            f32::from_le_bytes(got[1..5].try_into().unwrap()),
+            want,
+            "{friend:?}"
+        );
+        let recall = run.m.host.asked("manifold:entity/brain#recall")[0].clone();
+        assert_eq!(
+            run.m
+                .mem
+                .read(recall.args[1].i32() as u32, recall.args[2].i32() as u32)
+                .unwrap(),
+            b"game:friend"
+        );
+    }
+}

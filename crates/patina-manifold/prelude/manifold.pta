@@ -511,4 +511,4 @@ enum Outcome { done, failed(reason: Fail = .other) }
 // Someone gave the entity items, through its receiver: they are the handler's to
 // hand on (they arrived in its own container; a handler that does not take them
 // leaves them there).
-host event given(stack: ItemStack, by: Entity)
+host event given(stack: ItemStack, by: Entity) = "Entity.given"
