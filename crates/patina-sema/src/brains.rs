@@ -290,8 +290,192 @@ fn shape_of_result(ret: Ty, outcome: Option<Ty>) -> Option<SlotShape> {
 enum Found {
     /// A member of the mod's component `ci`.
     Member(usize, HookMember),
+    /// A dependency's function, by its index among the surfaces' ([`DepFn`]).
+    Dep(usize),
     /// An error, said already.
     Reported,
+}
+
+// ---- Another mod's functions [X4] -------------------------------------------------
+
+/// A function a dependency's surface lists: a `pub fn` of one of its `pub`
+/// components, its signature as the mod being built names its types, and whether
+/// it computes only [H2, H3, X4]. Its body stays with its mod.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct DepFn {
+    /// The dependency, by its id (`base-logic`).
+    pub module: String,
+    pub component: String,
+    pub name: String,
+    pub params: Vec<Ty>,
+    pub ret: Ty,
+    pub computes_only: bool,
+}
+
+/// The functions dependency `module`'s surface lists ([`crate::Interface`]): its
+/// text and that text's tree. A function whose types the mod being built can't
+/// name is left out: no place a brain file has could take it.
+pub fn surface_fns(
+    prelude: &HostPrelude,
+    module: &str,
+    text: &str,
+    tree: &patina_syntax::SyntaxNode,
+) -> Vec<DepFn> {
+    use patina_syntax::ast;
+    let Some(sf) = ast::SourceFile::cast(tree) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for c in sf.components() {
+        let Some(component) = c.name() else { continue };
+        for m in c.members() {
+            let ast::Member::Fn(f) = m else { continue };
+            let Some(name) = f.name() else { continue };
+            let mut diags = Vec::new();
+            let mut ty = |t: Option<ast::TypeRef<'_>>| {
+                t.and_then(|t| crate::items::written_type(prelude, &[], t, &mut diags))
+                    .filter(|t| !t.is_error())
+            };
+            let params: Option<Vec<Ty>> = f.params().map(|p| ty(p.ty())).collect();
+            let ret = match f.ret() {
+                Some(r) => ty(Some(r)),
+                None => Some(Ty::Unit),
+            };
+            let (Some(params), Some(ret)) = (params, ret) else {
+                continue;
+            };
+            // The surface marks one that computes only on its line.
+            let start = f.range().start as usize;
+            let line = text[start..].lines().next().unwrap_or("");
+            out.push(DepFn {
+                module: module.to_string(),
+                component: component.text.clone(),
+                name: name.text.clone(),
+                params,
+                ret,
+                computes_only: line.contains(crate::interface::COMPUTES_ONLY),
+            });
+        }
+    }
+    out
+}
+
+/// Whether dependency function `f` fits `place`'s shape, said at the brain file's
+/// name when it doesn't: its mod's script is not this mod's to point at [H2, X4].
+/// A score, a condition and a target must be ones its mod says compute only [H3].
+fn fits_dep(
+    place: &Place<'_>,
+    f: &DepFn,
+    prelude: &HostPrelude,
+    out: &mut Vec<(String, Diagnostic)>,
+) {
+    let shape = place.slot.shape;
+    let written = place.slot.name.as_str();
+    let at = place.slot.range;
+    let brain_file = file_name(place.file);
+    let mut say = |d: Diagnostic| out.push((place.file.to_string(), d.in_file(place.file)));
+    let outcome = prelude.ty("Outcome");
+    let (where_, need) = place_words(shape, place.gives_candidates);
+    let ok = match shape {
+        SlotShape::Score => matches!(f.ret, Ty::Int | Ty::Float) || f.ret.is_quantity(),
+        SlotShape::Condition => f.ret == Ty::Bool,
+        SlotShape::Target => targetable(f.ret, place.gives_candidates),
+        SlotShape::Task => Some(f.ret) == outcome,
+        SlotShape::Event => false,
+    };
+    if !ok {
+        let is = if f.ret == Ty::Unit {
+            "gives nothing back".to_string()
+        } else {
+            let mut is = format!("returns `{}`", type_name(prelude, f.ret));
+            if let Some(other) = shape_of_result(f.ret, outcome).filter(|s| *s != shape) {
+                is.push_str(&format!(", so it is {}", other.a()));
+            }
+            is
+        };
+        say(Diagnostic::error(
+            "P0482",
+            at,
+            format!("`{written}` {is}, but here it is {where_}: {need}."),
+        ));
+        return;
+    }
+    let what = shape.a();
+    if shape == SlotShape::Score && f.ret.is_quantity() {
+        say(Diagnostic::error(
+            "P0485",
+            at,
+            format!(
+                "`{written}` is {what} ({brain_file}): a score is a plain number, and it returns {}",
+                a_type(prelude, f.ret)
+            ),
+        ));
+        return;
+    }
+    if f.params.len() > 1 {
+        say(Diagnostic::error(
+            "P0486",
+            at,
+            format!(
+                "`{written}` takes {} values, and the brain gives {what} one at most, its target",
+                f.params.len()
+            ),
+        ));
+        return;
+    }
+    if let Some(&p) = f.params.first() {
+        let given = if place.gives_candidates {
+            Candidate::None
+        } else {
+            place.candidate
+        };
+        let fine = match given {
+            Candidate::None => false,
+            Candidate::Entity => p == Ty::Entity,
+            Candidate::Drop => p == Ty::Entity || Some(p) == prelude.ty("ItemDrop"),
+        };
+        if !fine {
+            let why = match given {
+                Candidate::None => "the brain gives it nothing here".to_string(),
+                Candidate::Entity => format!(
+                    "the brain gives it an `Entity` here, and it takes {}",
+                    a_type(prelude, p)
+                ),
+                Candidate::Drop => format!(
+                    "the brain gives it the drop it noticed here, an `ItemDrop` or an `Entity`, and it takes {}",
+                    a_type(prelude, p)
+                ),
+            };
+            say(Diagnostic::error(
+                "P0486",
+                at,
+                format!("`{written}` is {what} ({brain_file}): {why}"),
+            ));
+            return;
+        }
+    }
+    // It works things out only, by its mod's word: the brain file can't see its
+    // body [H3].
+    if matches!(
+        shape,
+        SlotShape::Score | SlotShape::Condition | SlotShape::Target
+    ) && !f.computes_only
+    {
+        say(
+            Diagnostic::error(
+                "P0491",
+                at,
+                format!(
+                    "`{written}` is {what} here, so it can only work things out, and `{}` doesn't say it computes only",
+                    f.module
+                ),
+            )
+            .help(format!(
+                "A mod's surface marks each `pub` function that changes nothing; `{}` isn't marked. Name one that is, or do this in a task.",
+                f.name
+            )),
+        );
+    }
 }
 
 /// The member `name` of component `c`, if it has one a brain can name.
@@ -328,6 +512,7 @@ fn resolve(
     prelude: &HostPrelude,
     components: &[ComponentSig],
     comps: &[usize],
+    deps: &[DepFn],
     out: &mut Vec<(String, Diagnostic)>,
 ) -> Found {
     let written = place.slot.name.as_str();
@@ -352,25 +537,65 @@ fn resolve(
         .help("name a function of one of this mod's components"));
         return Found::Reported;
     }
-    // Another mod's function [X4].
+    // Another mod's function, against its surface [X4].
     if let Some((module, name)) = written.split_once(':') {
-        let d = if prelude.deps.iter().any(|d| d == module) {
-            Diagnostic::error(
-                "P0483",
-                at,
-                format!("naming another mod's function from a brain file (`{written}`) isn't checked in this compiler yet"),
-            )
-            .help(format!(
-                "a mod's surface lists no functions yet; name a function of this mod's own: `Script(\"{name}\")`"
-            ))
-        } else {
-            Diagnostic::error("P0483", at, format!("this mod doesn't depend on `{module}`")).help(
-                format!(
-                    "add `{module}` under `[deps]` in mod.toml, or name a function of this mod's own: `Script(\"{name}\")`"
-                ),
-            )
+        if !prelude.deps.iter().any(|d| d == module) {
+            say(
+                Diagnostic::error("P0483", at, format!("this mod doesn't depend on `{module}`"))
+                    .help(format!(
+                        "add `{module}` under `[deps]` in mod.toml, or name a function of this mod's own: `Script(\"{name}\")`"
+                    )),
+            );
+            return Found::Reported;
+        }
+        let (comp, fname) = match name.split_once('.') {
+            Some((c, f)) => (Some(c), f),
+            None => (None, name),
         };
-        say(d);
+        let theirs: Vec<(usize, &DepFn)> = deps
+            .iter()
+            .enumerate()
+            .filter(|(_, d)| d.module == module)
+            .collect();
+        let found: Vec<usize> = theirs
+            .iter()
+            .filter(|(_, d)| d.name == fname && comp.is_none_or(|c| d.component == c))
+            .map(|(i, _)| *i)
+            .collect();
+        match found.as_slice() {
+            [one] => return Found::Dep(*one),
+            [] => {
+                let close = closest(fname, theirs.iter().map(|(_, d)| d.name.as_str()));
+                let d = Diagnostic::error(
+                    "P0480",
+                    at,
+                    format!("`{module}` has no `pub` function `{name}`"),
+                );
+                say(match close {
+                    Some(c) => d
+                        .help(format!("Did you mean `{c}`? {BOTH_WAYS}"))
+                        .fix(format!("Use {module}:{c}"), at, format!("{module}:{c}")),
+                    None => d.help(format!(
+                        "A brain file names another mod's function when one of its `pub` components makes it `pub`. {BOTH_WAYS}"
+                    )),
+                });
+            }
+            [first, second, ..] => {
+                let (a, b) = (&deps[*first].component, &deps[*second].component);
+                say(Diagnostic::error(
+                    "P0481",
+                    at,
+                    format!(
+                        "`{fname}` is on both `{a}` and `{b}` of `{module}`: write `Script(\"{module}:{a}.{fname}\")`"
+                    ),
+                )
+                .fix(
+                    format!("Use {module}:{a}.{fname}"),
+                    at,
+                    format!("{module}:{a}.{fname}"),
+                ));
+            }
+        }
         return Found::Reported;
     }
     // `Magpie.shininess`: always accepted.
@@ -596,6 +821,7 @@ pub fn check_mod(
     prelude: &HostPrelude,
     assets: &Assets,
     components: &mut [ComponentSig],
+    deps: &[DepFn],
 ) -> Vec<(String, Diagnostic)> {
     let mut out = Vec::new();
     let brains: Vec<&BrainDef> = assets.brains().collect();
@@ -644,8 +870,13 @@ pub fn check_mod(
         .collect();
     let mut found: Vec<(usize, HookUse, Vec<String>)> = Vec::new();
     for place in &places {
-        let Found::Member(ci, m) = resolve(place, prelude, components, &comps, &mut out) else {
-            continue;
+        let (ci, m) = match resolve(place, prelude, components, &comps, deps, &mut out) {
+            Found::Member(ci, m) => (ci, m),
+            Found::Dep(i) => {
+                fits_dep(place, &deps[i], prelude, &mut out);
+                continue;
+            }
+            Found::Reported => continue,
         };
         if fits(place, &components[ci], m, prelude, &mut out) {
             found.push((

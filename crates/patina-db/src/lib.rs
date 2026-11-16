@@ -29,7 +29,7 @@
 //!
 //! The same database serves `patina watch` and, later, the language server.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 
 use patina_ir::lower::{Lowered, lower_body};
@@ -432,6 +432,12 @@ pub struct Db {
     /// The `pub` surface of each mod this one depends on, by the mod's id [X1,
     /// X6]: what the build sees of them, and all it sees.
     interfaces: BTreeMap<String, Interface>,
+    /// The last build's functions that compute only, by component and function
+    /// name [H3]: what the mod's surface marks ([`Db::interface`]).
+    computes_only: BTreeSet<(String, String)>,
+    /// The build stops once the mod is checked, before lowering: a surface's
+    /// check.
+    check_only: bool,
     /// What the last build's brain files named, by the brain file and the name as
     /// written: the component and member it was, its place's shape, and its line
     /// [H2]. An edit that takes the member away is also the script's error.
@@ -466,6 +472,8 @@ impl Db {
             last: None,
             verify: std::env::var_os("PATINA_VERIFY_REUSE").is_some_and(|v| v == "1"),
             interfaces: BTreeMap::new(),
+            computes_only: BTreeSet::new(),
+            check_only: false,
             brain_names: BTreeMap::new(),
         }
     }
@@ -482,9 +490,19 @@ impl Db {
     }
 
     /// The `pub` surface of the mod this database holds, as `mod_id`: what a mod
-    /// that depends on it is given ([`Db::set_interfaces`]). It reads the files'
-    /// declarations and nothing of their bodies.
+    /// that depends on it is given ([`Db::set_interfaces`]). It is the files'
+    /// declarations and nothing of their bodies, but for which functions compute
+    /// only [H3]: that needs the mod checked, a check that stops before lowering.
+    /// A mod with an error says no function computes only.
     pub fn interface(&mut self, mod_id: &str) -> Interface {
+        self.check_only = true;
+        let checked = self.build(mod_id, &ShapeLedger::default());
+        self.check_only = false;
+        let computes = if checked.has_errors() {
+            BTreeSet::new()
+        } else {
+            std::mem::take(&mut self.computes_only)
+        };
         let mut stats = Stats::default();
         let paths: Vec<String> = self.files.keys().cloned().collect();
         let parsed: Vec<(String, String, Arc<Parse>)> = paths
@@ -499,7 +517,7 @@ impl Db {
             .iter()
             .map(|(path, text, parse)| (path.as_str(), text.as_str(), &parse.tree))
             .collect();
-        Interface::of(mod_id, &files)
+        Interface::of(mod_id, &files, &computes)
     }
 
     /// Check the database's own reuse: every result a build takes from a cache is
@@ -732,6 +750,14 @@ impl Db {
                 diagnostics.push(d.in_file(&file));
             }
         }
+        // What each dependency's surface lists of its components' functions: what
+        // a brain file may name as `Script("mod:name")` [X4, H2].
+        let dep_fns: Vec<patina_sema::brains::DepFn> = surfaces
+            .iter()
+            .flat_map(|(_, module, text, parse)| {
+                patina_sema::brains::surface_fns(&prelude, module, text, &parse.tree)
+            })
+            .collect();
         // The types every file sees, positions aside: what a file's items read.
         let types_shape = {
             let mut sides = Sides::default();
@@ -809,7 +835,9 @@ impl Db {
         // The mod's brain files against its components, both ways: each
         // `Script("…")` names something of the shape its place needs, and each
         // component learns its brains and hooks [H2].
-        for (file, d) in patina_sema::brains::check_mod(&prelude, &self.assets, &mut components) {
+        for (file, d) in
+            patina_sema::brains::check_mod(&prelude, &self.assets, &mut components, &dep_fns)
+        {
             diagnostics.push(d.in_file(&file));
         }
         // A member the last build's brain files named, taken away since (in
@@ -1224,6 +1252,16 @@ impl Db {
             patina_sema::hooks::check(&components, &prelude, &ins, &texts)
         };
         diagnostics.extend(hooks.diagnostics);
+        self.computes_only = hooks
+            .computes_only
+            .iter()
+            .map(|(ci, fi)| {
+                (
+                    components[*ci].name.clone(),
+                    components[*ci].fns[*fi].name.clone(),
+                )
+            })
+            .collect();
         // In each file, in source order.
         diagnostics.sort_by(|a, b| {
             (a.file.as_str(), a.range.start).cmp(&(b.file.as_str(), b.range.start))
@@ -1250,7 +1288,7 @@ impl Db {
                 );
             }
         }
-        if diagnostics.iter().any(Diagnostic::is_error) {
+        if self.check_only || diagnostics.iter().any(Diagnostic::is_error) {
             return Build {
                 diagnostics,
                 linked: None,

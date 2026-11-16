@@ -1088,3 +1088,169 @@ fn a_failed_put_gives_the_take_back() {
         "{e:#?}"
     );
 }
+
+// ---- Another mod's function, against its surface [X4, H2] ------------------------
+
+/// A dependency, `base-logic`: one `pub` component with `pub` functions of each
+/// kind, a private one, and a component that isn't `pub`.
+const HERD: &str = "pub component Herd {
+    var alarm = 0
+    pub fn flee_score(drop: ItemDrop) -> float {
+        if alarm > 0 { return 1.0 }
+        return 0.5
+    }
+    pub fn stir(drop: ItemDrop) -> float {
+        alarm += 1
+        return 0.2
+    }
+    pub fn graze(drop: Entity) -> Outcome {
+        wait 1s
+        return .done
+    }
+    pub fn calm() -> bool { return alarm == 0 }
+    fn secret() -> float { return 0.1 }
+}
+
+component Quiet {
+    pub fn hush() -> float { return 0.0 }
+}
+";
+
+/// `base-logic`'s surface, as its own check gives it.
+fn herd_surface(backend: &Arc<Backend>, text: &str) -> patina_sema::Interface {
+    let mut dep = db(backend, &[("herd.pta", text)], &[]);
+    dep.interface("base-logic")
+}
+
+/// A bird whose brain names `names` (score, idle, target, task), depending on
+/// `base-logic`.
+fn bird_depending(names: [&str; 4]) -> Vec<(&'static str, String)> {
+    let backend =
+        backend().expect("an engine checkout: PATINA_MANIFOLD_ENGINE, or one linked at engine/");
+    let brain = bird_brain(names[0], names[1], names[2], names[3]);
+    let src = format!("component Bird {{\n    needs brain: Brain\n{FITTING}\n}}\n");
+    let mut db = db(
+        &backend,
+        &[("bird.pta", &src)],
+        &[
+            ("bird.brain.ron", &brain),
+            ("bird.memories.ron", BIRD_MEMORIES),
+        ],
+    );
+    db.set_interfaces(vec![herd_surface(&backend, HERD)]);
+    coded(&db.build("game", &Default::default()).diagnostics)
+}
+
+#[test]
+fn a_surface_lists_its_pub_functions_and_which_compute_only() {
+    let backend =
+        backend().expect("an engine checkout: PATINA_MANIFOLD_ENGINE, or one linked at engine/");
+    let surface = herd_surface(&backend, HERD);
+    assert!(
+        surface.text.contains(
+            "pub component Herd {
+    pub fn flee_score(drop: ItemDrop) -> float // computes only
+    pub fn stir(drop: ItemDrop) -> float
+    pub fn graze(drop: Entity) -> Outcome
+    pub fn calm() -> bool // computes only
+}"
+        ),
+        "{}",
+        surface.text
+    );
+    // Nothing private, nothing of a component that isn't `pub`, no bodies.
+    for gone in ["secret", "Quiet", "hush", "alarm", "return"] {
+        assert!(!surface.text.contains(gone), "{gone}: {}", surface.text);
+    }
+    // A body that starts changing something changes the surface, so its
+    // dependents check again.
+    let changed = herd_surface(
+        &backend,
+        &HERD.replace(
+            "if alarm > 0 { return 1.0 }",
+            "if alarm > 0 {\n            alarm = 0\n            return 1.0\n        }",
+        ),
+    );
+    assert_ne!(changed.text, surface.text);
+    assert!(
+        changed
+            .text
+            .contains("    pub fn flee_score(drop: ItemDrop) -> float\n")
+    );
+    // An edit that changes nothing `pub` gives the same surface.
+    let same = herd_surface(&backend, &HERD.replace("return 0.1", "return 0.3"));
+    assert_eq!(same.text, surface.text);
+}
+
+#[test]
+fn a_brain_names_another_mods_function_by_its_surface() {
+    // A score that computes only, by its name or with its component, and a task.
+    assert_eq!(
+        bird_depending(["base-logic:flee_score", "idle", "home", "base-logic:graze"]),
+        []
+    );
+    assert_eq!(
+        bird_depending(["base-logic:Herd.flee_score", "idle", "home", "go"]),
+        []
+    );
+    // A name its surface doesn't list, with the close one.
+    assert_eq!(
+        bird_depending(["base-logic:flee_scor", "idle", "home", "go"]),
+        [(
+            "P0480",
+            "`base-logic` has no `pub` function `flee_scor`".to_string()
+        )]
+    );
+    // A private function, and one of a component that isn't `pub`: not on the
+    // surface.
+    for name in ["base-logic:secret", "base-logic:hush"] {
+        let e = bird_depending([name, "idle", "home", "go"]);
+        assert_eq!(e.len(), 1, "{e:#?}");
+        assert_eq!(e[0].0, "P0480", "{name}");
+    }
+    // Its shape, said at the brain file's name.
+    assert_eq!(
+        bird_depending(["base-logic:calm", "idle", "home", "go"]),
+        [(
+            "P0482",
+            "`base-logic:calm` returns `bool`, so it is a condition, but here it is a consideration's input: a consideration needs a number.".to_string()
+        )]
+    );
+    // A score its mod doesn't say computes only.
+    assert_eq!(
+        bird_depending(["base-logic:stir", "idle", "home", "go"]),
+        [(
+            "P0491",
+            "`base-logic:stir` is a consideration here, so it can only work things out, and `base-logic` doesn't say it computes only".to_string()
+        )]
+    );
+}
+
+#[test]
+fn another_mods_name_has_its_near_name_fix() {
+    let backend =
+        backend().expect("an engine checkout: PATINA_MANIFOLD_ENGINE, or one linked at engine/");
+    let brain = bird_brain("base-logic:flee_scor", "idle", "home", "go");
+    let src = format!("component Bird {{\n    needs brain: Brain\n{FITTING}\n}}\n");
+    let mut db = db(
+        &backend,
+        &[("bird.pta", &src)],
+        &[
+            ("bird.brain.ron", &brain),
+            ("bird.memories.ron", BIRD_MEMORIES),
+        ],
+    );
+    db.set_interfaces(vec![herd_surface(&backend, HERD)]);
+    let d = db.build("game", &Default::default()).diagnostics;
+    let e = d.iter().find(|d| d.is_error()).expect("an error");
+    assert_eq!(e.file, "bird.brain.ron");
+    assert_eq!(at(&brain, e), "base-logic:flee_scor");
+    assert_eq!(
+        e.help.as_deref(),
+        Some(
+            "Did you mean `flee_score`? Brain files are checked against the scripts they name, both ways."
+        )
+    );
+    assert_eq!(e.fixes[0].title, "Use base-logic:flee_score");
+    assert_eq!(e.fixes[0].edits[0].insert, "base-logic:flee_score");
+}

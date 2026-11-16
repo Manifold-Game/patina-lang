@@ -261,6 +261,9 @@ pub struct Session {
     /// Write the component as it is shipped, without its names
     /// (`patina build --ship`).
     pub ship: bool,
+    /// Each `--with` dependency, opened as a mod of its own and kept: its surface
+    /// says which of its functions compute only, which needs it checked [H3, X4].
+    dep_sessions: BTreeMap<PathBuf, Session>,
 }
 
 impl Session {
@@ -271,8 +274,21 @@ impl Session {
         dir: &Path,
         with: &[PathBuf],
     ) -> Result<Self, String> {
+        let backend = host.backend()?;
+        Self::open_with(disk, host, dir, with, backend)
+    }
+
+    /// [`Session::open`], with the backend already made: a dependency's session
+    /// shares its dependent's.
+    fn open_with(
+        disk: Rc<dyn Disk>,
+        host: Rc<dyn Host>,
+        dir: &Path,
+        with: &[PathBuf],
+        backend: Arc<Backend>,
+    ) -> Result<Self, String> {
         let host_stamp = host.stamp();
-        let db = Db::new(host.backend()?);
+        let db = Db::new(backend);
         let mut s = Session {
             disk,
             host,
@@ -288,6 +304,7 @@ impl Session {
             held: BTreeSet::new(),
             record: Record::new(),
             ship: false,
+            dep_sessions: BTreeMap::new(),
         };
         // A folder that is no mod is said at once, not at the first build.
         let disk = Rc::clone(&s.disk);
@@ -467,13 +484,16 @@ impl Session {
     /// What the mod sees of the mods it depends on: each one's `pub` surface [X1,
     /// X6], and nothing else of it. A dependency whose folder was given with
     /// `--with` has the surface its scripts declare (the same value its own build
-    /// would give a dependent, [`patina_sema::Interface::of`]); one that was not
-    /// given, or has no scripts, declares nothing, but is still a mod this one
-    /// knows. A `--with` folder that is not under `[deps]` gives nothing: a mod
-    /// you don't depend on is unknown to the build.
+    /// would give a dependent, [`patina_db::Db::interface`]): it is opened as a mod
+    /// of its own, with the other `--with` folders, and checked, since which of
+    /// its functions compute only is part of its surface [H3, X4]. One that was
+    /// not given, or has no scripts, declares nothing, but is still a mod this
+    /// one knows. A `--with` folder that is not under `[deps]` gives nothing: a
+    /// mod you don't depend on is unknown to the build.
     ///
-    /// The scripts are read through `reads`, so a save of a dependency's script
-    /// is a change to this mod's build, as a save of its own is.
+    /// Everything of a dependency is read through `reads`, so a save of its
+    /// script, data or `mod.toml` is a change to this mod's build, as a save of
+    /// its own is.
     fn read_interfaces(&mut self, reads: &Reads<'_>) {
         let mut surfaces: BTreeMap<String, patina_sema::Interface> = self
             .deps
@@ -490,6 +510,28 @@ impl Session {
             if id == self.m.id || !self.deps.contains(&id) {
                 continue;
             }
+            // The dependency, checked as a mod of its own; it sees the other
+            // folders given, but never itself or this mod, so a loop of
+            // dependencies ends.
+            let with: Vec<PathBuf> = self.with.iter().filter(|w| *w != dir).cloned().collect();
+            if !self.dep_sessions.contains_key(dir) {
+                let opened = Session::open_with(
+                    Rc::clone(&self.disk),
+                    Rc::clone(&self.host),
+                    dir,
+                    &with,
+                    Arc::clone(&self.db.backend),
+                );
+                if let Ok(s) = opened {
+                    self.dep_sessions.insert(dir.clone(), s);
+                }
+            }
+            if let Some(dep) = self.dep_sessions.get_mut(dir)
+                && let Ok(surface) = dep.surface(reads)
+            {
+                surfaces.insert(id.clone(), surface);
+                continue;
+            }
             // In the order of their paths, the same on every file system.
             let mut scripts: Vec<(String, String, patina_syntax::Parse)> = Vec::new();
             for p in reads.walk(&dir.join("scripts"), ".pta") {
@@ -502,9 +544,22 @@ impl Session {
                 .iter()
                 .map(|(path, text, parse)| (path.as_str(), text.as_str(), &parse.tree))
                 .collect();
-            surfaces.insert(id.clone(), patina_sema::Interface::of(&id, &files));
+            surfaces.insert(
+                id.clone(),
+                patina_sema::Interface::of(&id, &files, &BTreeSet::new()),
+            );
         }
         self.db.set_interfaces(surfaces.into_values().collect());
+    }
+
+    /// The mod's `pub` surface, as a dependent sees it: its folder read through
+    /// `reads` as a build reads it, then checked [H3, X4].
+    fn surface(&mut self, reads: &Reads<'_>) -> Result<patina_sema::Interface, String> {
+        self.read_mod(reads)?;
+        self.read_assets(reads);
+        self.read_interfaces(reads);
+        self.read_sources(reads)?;
+        Ok(self.db.interface(&self.m.id))
     }
 
     /// The mod's scripts and screens, as the folder has them now. Returns an error
@@ -647,6 +702,7 @@ impl Session {
             self.db.set_running(running);
             self.db.set_verify(verify);
             self.held.clear();
+            self.dep_sessions.clear();
             self.host_stamp = stamp;
             notes.push("patina: the host bundle changed; read again".to_string());
         }

@@ -4,13 +4,22 @@
 //! The surface is declarations, written as Patina: every `pub` enum, every `pub`
 //! struct's fields, and every `pub` trait whole, a default's code included (a
 //! default is compiled into each offerer, so it is part of what the trait says).
+//! And each `pub` component's `pub` functions, as signatures without bodies, each
+//! marked `// computes only` when it and everything it calls changes nothing
+//! [H3]: what a dependent's brain file may name as `Script("mod:name")`, checked
+//! there by its shape and that verdict [H2, X4].
 //! A dependent reads this text as one more file whose types are in scope
 //! ([`crate::prelude::declare_types_from`]); it never sees the dependency's trees,
 //! bodies or private items. Today the text is made from the dependency's scripts
 //! ([`Interface::of`]); a built package can carry the same text later, and a
 //! dependent built against a mod it has no source for reads it from there.
 
+use std::collections::BTreeSet;
+
 use patina_syntax::{SyntaxNode, ast};
+
+/// How the surface marks a function that computes only [H3].
+pub const COMPUTES_ONLY: &str = "// computes only";
 
 /// The `pub` surface of the mod `module`.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
@@ -38,8 +47,15 @@ impl Interface {
 
     /// The surface of `module`, from its scripts: each `(path, text, tree)`, in
     /// path order. Positions and private items leave no trace in it, so an edit
-    /// that changes nothing `pub` gives the same surface.
-    pub fn of(module: &str, files: &[(&str, &str, &SyntaxNode)]) -> Interface {
+    /// that changes nothing `pub` gives the same surface. `computes` are the
+    /// functions that compute only, by component and function name, from the
+    /// mod's check ([`crate::hooks`]); a function not among them is taken to
+    /// change things.
+    pub fn of(
+        module: &str,
+        files: &[(&str, &str, &SyntaxNode)],
+        computes: &BTreeSet<(String, String)>,
+    ) -> Interface {
         let mut text = String::new();
         for (_, src, tree) in files {
             let Some(sf) = ast::SourceFile::cast(tree) else {
@@ -66,6 +82,43 @@ impl Interface {
                 }
                 item.push('}');
                 items.push((s.range().start, item));
+            }
+            // A `pub` component's `pub` functions, as signatures: what a dependent's
+            // brain file may name [H2, X4]. Their code stays with the mod.
+            for c in sf.components() {
+                let is_pub = c.syntax().tokens().next().is_some_and(|t| t.text == "pub");
+                let Some(name) = c.name().filter(|_| is_pub && c.client().is_none()) else {
+                    continue;
+                };
+                let mut fns = String::new();
+                for m in c.members() {
+                    let ast::Member::Fn(f) = m else { continue };
+                    let Some(fname) = f.name().filter(|_| f.is_pub()) else {
+                        continue;
+                    };
+                    let one_line = |n: &SyntaxNode| -> String {
+                        slice(n).split_whitespace().collect::<Vec<_>>().join(" ")
+                    };
+                    let params: Vec<String> = f.params().map(|p| one_line(p.syntax())).collect();
+                    fns.push_str(&format!("    pub fn {}({})", fname.text, params.join(", ")));
+                    if let Some(r) = f.ret() {
+                        fns.push_str(&format!(" -> {}", one_line(r.syntax())));
+                    }
+                    if let Some(r) = f.fails() {
+                        fns.push_str(&format!(" fails {}", one_line(r.syntax())));
+                    }
+                    if computes.contains(&(name.text.clone(), fname.text.clone())) {
+                        fns.push(' ');
+                        fns.push_str(COMPUTES_ONLY);
+                    }
+                    fns.push('\n');
+                }
+                if !fns.is_empty() {
+                    items.push((
+                        c.range().start,
+                        format!("pub component {} {{\n{fns}}}", name.text),
+                    ));
+                }
             }
             items.sort_by_key(|(at, _)| *at);
             for (_, item) in items {

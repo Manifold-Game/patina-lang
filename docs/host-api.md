@@ -116,7 +116,11 @@ language rules are in [decisions](decisions.md); these are the compiler's side o
   name), and `mod:name` when they are another mod's [H2; engine ask E5: a bare name
   links in the mod whose data declared the brain]. Hooks and motion steps are a mod's
   callable functions with the fixed signatures `host.json` lists, so a base pack can
-  provide them to other mods; the engine calls them as itself.
+  provide them to other mods; the engine calls them as itself. A brain file's
+  `mod:name` is checked against that mod's `pub` surface, which lists each `pub`
+  component's `pub` functions as signatures and marks those that compute only
+  (`// computes only`, from the mod's own check): a score, a condition or a target must
+  be one of those [H3, X4].
 - **Calls between mods** (engine spec `2026-11-09-mod-calls-design.md`: owner-run calls)
   run as the callee's mod: every host call inside acts as the callee, and held amounts
   and stacks cross calls freely. Each mod is its own sandboxed instance; the host routes a
