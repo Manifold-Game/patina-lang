@@ -781,6 +781,9 @@ impl Walk<'_> {
                         }
                         _ => {}
                     }
+                    if let Some(g) = &a.guard {
+                        self.expr(g);
+                    }
                     for st in &a.stmts {
                         self.stmt(st);
                     }

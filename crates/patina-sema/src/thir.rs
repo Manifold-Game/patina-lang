@@ -767,6 +767,8 @@ pub enum Pat {
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Arm {
     pub pat: Pat,
+    /// `where cond`: the arm is taken only when its pattern matches and this holds.
+    pub guard: Option<Expr>,
     pub stmts: Vec<Stmt>,
     /// The arm's value, when the match gives one.
     pub value: Option<Expr>,
@@ -1255,6 +1257,9 @@ pub fn children<'e>(e: &'e Expr, ex: &mut dyn FnMut(&'e Expr), st: &mut dyn FnMu
         ExprKind::Match { scrutinee, arms } => {
             ex(scrutinee);
             for a in arms {
+                if let Some(g) = &a.guard {
+                    ex(g);
+                }
                 st(&a.stmts);
                 if let Some(v) = &a.value {
                     ex(v);
@@ -1513,6 +1518,9 @@ fn map_expr(e: &mut Expr, f: &dyn Fn(TextRange) -> TextRange) {
         ExprKind::Match { scrutinee, arms } => {
             map_expr(scrutinee, f);
             for a in arms {
+                if let Some(g) = &mut a.guard {
+                    map_expr(g, f);
+                }
                 map_stmts(&mut a.stmts, f);
                 if let Some(v) = &mut a.value {
                     map_expr(v, f);

@@ -140,8 +140,8 @@ struct Parser {
     /// What stands after the last token: the end of the file, or the `}` that closes
     /// the interpolation being read.
     piece: bool,
-    /// The head of a `wait first` arm is being read: `name =>` there is the arm, not a
-    /// closure.
+    /// The head of a `wait first` arm, or a match arm's `where`, is being read:
+    /// `name =>` there is the arm, not a closure.
     arm_head: bool,
 }
 
@@ -657,6 +657,25 @@ impl Parser {
                 self.enum_item();
             } else if self.at("host") {
                 self.host_item();
+            } else if self.at_data_item() {
+                // `pub data Chapter in "quests/"` [Q2]. `data` is no keyword: in code it
+                // is the mod's data (`data.all(Chapter)`).
+                self.start(K::DataItem);
+                self.eat("pub");
+                self.bump();
+                self.declared_name();
+                if self.expect("in") {
+                    if self.at_kind(K::Str) {
+                        self.bump();
+                    } else {
+                        let found = self.found();
+                        self.error_here(format!(
+                            "expected the folder the files are in, as a string, found {found}"
+                        ));
+                    }
+                }
+                self.end_of_statement();
+                self.finish();
             } else if self.at("amount")
                 || (self.at("pub") && self.peek_nth(1).is_some_and(|t| t.text == "amount"))
             {
@@ -678,6 +697,13 @@ impl Parser {
                 }
             }
         }
+    }
+
+    /// Whether a data kind's declaration starts here: `data Name` or `pub data Name`.
+    fn at_data_item(&mut self) -> bool {
+        let at = usize::from(self.at("pub"));
+        self.peek_nth(at).is_some_and(|t| t.text == "data")
+            && self.peek_nth(at + 1).is_some_and(|t| t.kind == K::Ident)
     }
 
     /// A component, or a block (`kind`): the same members either way.
@@ -1222,6 +1248,12 @@ impl Parser {
     /// A type that is `lists` lists deep already: `[[[int]]]` is three.
     fn type_ref_within(&mut self, lists: usize) {
         self.start(K::TypeRef);
+        // `ref Quest`: the id of a `Quest` record in the same data [Q6].
+        if self.at("ref") && self.peek_nth(1).is_some_and(|t| t.kind == K::Ident) {
+            self.start(K::RefMark);
+            self.bump();
+            self.finish();
+        }
         if self.at("[") {
             if lists >= MAX_LIST_TYPE_DEPTH {
                 self.error_here(format!(
@@ -1945,6 +1977,15 @@ impl Parser {
                 }
                 self.start(K::MatchArm);
                 self.pattern();
+                if self.at("where") {
+                    self.start(K::Guard);
+                    self.bump();
+                    // `where ready =>`: the `=>` is the arm's, not a closure's.
+                    self.arm_head = true;
+                    self.expr();
+                    self.arm_head = false;
+                    self.finish();
+                }
                 if self.expect("=>") {
                     if self.at("{") {
                         self.block();

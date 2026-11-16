@@ -3772,6 +3772,10 @@ impl Lw<'_> {
         let (sel, rest) = self.match_subject(scrutinee.ty, v);
         let values = Self::arm_values(scrutinee, &rest);
         let outs: Vec<Local> = flat(e.ty).into_iter().map(|t| self.temp(t)).collect();
+        if arms.iter().any(|a| a.guard.is_some()) {
+            self.match_guarded(arms, &sel, &values, &outs);
+            return outs.into_iter().map(Operand::Local).collect();
+        }
         // Arms in order, each an `if` around the ones after it.
         let mut chain: Vec<Inst> = Vec::new();
         for arm in arms.iter().rev() {
@@ -3800,6 +3804,68 @@ impl Lw<'_> {
         if let Some(val) = &arm.value {
             let x = self.expr(val);
             self.set_all(outs, x);
+        }
+        self.close_block();
+        self.out.pop().expect("the arm")
+    }
+
+    /// A `match` with a `where` on an arm: the arms in order, each tried while none
+    /// has been taken (`taken`), so an arm whose condition fails goes on to the next
+    /// with no arm's code written twice. A match with no `where` is the chain of
+    /// [`Self::expr_match`], unchanged.
+    fn match_guarded(
+        &mut self,
+        arms: &[patina_sema::thir::Arm],
+        sel: &Operand,
+        values: &(Ty, Vec<Operand>, Vec<Operand>),
+        outs: &[Local],
+    ) {
+        let taken = self.temp(ValTy::I32);
+        self.emit(Inst::Set(taken, Expr::Op(Operand::I32(0))));
+        for arm in arms {
+            let body = self.match_arm_guarded(arm, values, outs, taken);
+            let tried = self.match_chain(&arm.pat, sel, body, Vec::new());
+            let open = self.set(
+                ValTy::I32,
+                Expr::Bin(
+                    BinOp::Eq,
+                    ValTy::I32,
+                    Operand::Local(taken),
+                    Operand::I32(0),
+                ),
+            );
+            self.emit_if(open, tried, vec![]);
+        }
+    }
+
+    /// One arm of a guarded `match`: its names, its condition, and when that holds
+    /// (or it has none) the arm is taken and its code runs, in a block of its own.
+    fn match_arm_guarded(
+        &mut self,
+        arm: &patina_sema::thir::Arm,
+        (cases, ok, carried): &(Ty, Vec<Operand>, Vec<Operand>),
+        outs: &[Local],
+        taken: Local,
+    ) -> Vec<Inst> {
+        self.out.push(Vec::new());
+        self.open_block();
+        self.match_binds(&arm.pat, *cases, ok, carried);
+        let holds = arm.guard.as_ref().map(|g| self.expr(g)[0].clone());
+        self.out.push(Vec::new());
+        self.open_block();
+        self.emit(Inst::Set(taken, Expr::Op(Operand::I32(1))));
+        for s in &arm.stmts {
+            self.stmt(s);
+        }
+        if let Some(val) = &arm.value {
+            let x = self.expr(val);
+            self.set_all(outs, x);
+        }
+        self.close_block();
+        let code = self.out.pop().expect("the arm's code");
+        match holds {
+            Some(h) => self.emit_if(h, code, vec![]),
+            None => self.emit_all(code),
         }
         self.close_block();
         self.out.pop().expect("the arm")

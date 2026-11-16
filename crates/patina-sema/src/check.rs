@@ -1812,11 +1812,13 @@ impl Cx<'_> {
                 arms: vec![
                     Arm {
                         pat: Pat::Ok(Some(local)),
+                        guard: None,
                         stmts: then,
                         value: None,
                     },
                     Arm {
                         pat: Pat::Else,
+                        guard: None,
                         stmts: otherwise,
                         value: None,
                     },
@@ -3171,6 +3173,7 @@ impl Cx<'_> {
         for arm in m.arms() {
             self.scopes.push(Vec::new());
             if let Some(pat) = self.arm_pattern(arm, x.ty, &mut arms) {
+                let guard = self.arm_guard(arm, &pat, &arms);
                 let mut stmts = Vec::new();
                 // As a statement each arm is checked for itself: nothing is wanted
                 // of its value, nor of the next arm's.
@@ -3178,11 +3181,40 @@ impl Cx<'_> {
                     arms.value_ty = None;
                 }
                 let value = self.arm_body(arm.body(), &mut arms.value_ty, &mut stmts);
-                arms.arms.push(Arm { pat, stmts, value });
+                arms.arms.push(Arm {
+                    pat,
+                    guard,
+                    stmts,
+                    value,
+                });
             }
             self.scopes.pop();
         }
         self.match_of(x, arms, expected, range, statement)
+    }
+
+    /// An arm's `where`: a `bool`, read with the arm's names in scope. Only an arm
+    /// that names a case of a match over an enum takes one: a failing call's arms
+    /// say how it went, and `else` takes what is left.
+    fn arm_guard(&mut self, arm: ast::MatchArm<'_>, pat: &Pat, arms: &Arms) -> Option<Expr> {
+        let node = arm.guard_node()?;
+        let names_case = matches!(pat, Pat::Case(_) | Pat::CaseOf { .. });
+        if !names_case || arms.failing {
+            let at = node.tokens().next().map_or(node.range, |t| t.range);
+            self.report(diag(|| {
+                Diagnostic::error(
+                    "P0717",
+                    at,
+                    "a `where` goes on an arm that names a case of an enum",
+                )
+                .help("write the condition inside the arm, or name the case it is for")
+            }));
+            return None;
+        }
+        let g = arm.guard()?;
+        let cond = self.expr(g, Some(Ty::Bool));
+        self.expect(&cond, Ty::Bool, "the condition");
+        Some(cond)
     }
 
     /// What a `match` on `x` is over: a failing call's reasons, or an enum's cases.
@@ -3272,7 +3304,10 @@ impl Cx<'_> {
                 if arms.has_else || arms.covered[i] {
                     self.never_runs(n.range, arms.has_else, &format!("`.{}`", n.text));
                 }
-                arms.covered[i] = true;
+                // A guarded arm may not be taken: its case is still to cover.
+                if arm.guard_node().is_none() {
+                    arms.covered[i] = true;
+                }
                 let values = pattern.case_values();
                 let Over::Values(p) = arms.over else {
                     // A case of a plain enum carries nothing to name.
@@ -3588,13 +3623,31 @@ impl Cx<'_> {
                 missing.insert(0, "the success".into());
             }
             if !missing.is_empty() {
+                // A case whose only arms have a `where` may still reach no arm.
+                let guarded: Vec<String> = arms
+                    .iter()
+                    .filter(|a| a.guard.is_some())
+                    .filter_map(|a| match a.pat {
+                        Pat::Case(c) | Pat::CaseOf { case: c, .. } => cases.get(c as usize),
+                        _ => None,
+                    })
+                    .map(|n| format!("`.{n}`"))
+                    .filter(|n| missing.contains(n))
+                    .collect();
                 self.report(diag(|| {
-                    Diagnostic::error(
+                    let d = Diagnostic::error(
                         "P0712",
                         range,
                         format!("this match doesn't cover {}", missing.join(", ")),
-                    )
-                    .help("every match covers every case; `else => {}` says the rest do nothing")
+                    );
+                    match guarded.first() {
+                        Some(n) => d.help(format!(
+                            "{n}'s arm has a `where`, so it may not be taken: add an arm for the rest of {n}, or `else`"
+                        )),
+                        None => d.help(
+                            "every match covers every case; `else => {}` says the rest do nothing",
+                        ),
+                    }
                 }));
             }
         }

@@ -49,6 +49,7 @@ view!(EmitStmt, EmitStmt);
 view!(IfExpr, IfExpr);
 view!(HostItem, HostItem);
 view!(AmountItem, AmountItem);
+view!(DataItem, DataItem);
 view!(MatchExpr, MatchExpr);
 view!(MatchArm, MatchArm);
 view!(Pattern, Pattern);
@@ -86,6 +87,10 @@ impl<'a> SourceFile<'a> {
     }
     pub fn amounts(self) -> impl Iterator<Item = AmountItem<'a>> {
         self.0.nodes().filter_map(AmountItem::cast)
+    }
+    /// `pub data Chapter in "quests/"` [Q2].
+    pub fn data_kinds(self) -> impl Iterator<Item = DataItem<'a>> {
+        self.0.nodes().filter_map(DataItem::cast)
     }
     pub fn structs(self) -> impl Iterator<Item = StructItem<'a>> {
         self.0.nodes().filter_map(StructItem::cast)
@@ -189,6 +194,20 @@ impl<'a> AmountItem<'a> {
     }
 }
 
+impl<'a> DataItem<'a> {
+    /// The struct each file is.
+    pub fn name(self) -> Option<&'a SyntaxToken> {
+        name_token(self.0)
+    }
+    pub fn is_pub(self) -> bool {
+        self.0.tokens().next().is_some_and(|t| t.text == "pub")
+    }
+    /// The folder, as written (quotes included).
+    pub fn folder(self) -> Option<&'a SyntaxToken> {
+        self.0.token_kind(K::Str)
+    }
+}
+
 impl<'a> MatchExpr<'a> {
     pub fn scrutinee(self) -> Option<Expr<'a>> {
         self.0.nodes().find_map(Expr::cast)
@@ -225,6 +244,17 @@ fn exit_of(n: &SyntaxNode) -> Option<ArmBody<'_>> {
 impl<'a> MatchArm<'a> {
     pub fn pattern(self) -> Option<Pattern<'a>> {
         self.0.nodes().find_map(Pattern::cast)
+    }
+    /// The condition after `where`, when the arm has one.
+    pub fn guard(self) -> Option<Expr<'a>> {
+        self.0
+            .nodes()
+            .find(|n| n.kind == K::Guard)
+            .and_then(|g| g.nodes().find_map(Expr::cast))
+    }
+    /// The `where` keyword, when the arm has a guard.
+    pub fn guard_node(self) -> Option<&'a SyntaxNode> {
+        self.0.nodes().find(|n| n.kind == K::Guard)
     }
     pub fn body(self) -> Option<ArmBody<'a>> {
         self.0.nodes().find_map(|n| match n.kind {
@@ -746,6 +776,10 @@ impl<'a> TypeRef<'a> {
     }
     pub fn optional(self) -> bool {
         self.0.token_text("?").is_some()
+    }
+    /// Whether this is `ref T`: the id of a `T` record in the same data [Q6].
+    pub fn is_ref(self) -> bool {
+        self.0.node(K::RefMark).is_some()
     }
     /// The components a `with` clause names: `Player with CoinPurse`.
     pub fn with(self) -> Vec<&'a SyntaxToken> {

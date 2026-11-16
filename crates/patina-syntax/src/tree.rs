@@ -132,6 +132,11 @@ pub enum SyntaxKind {
     HostItem,
     /// `pub amount Coins`: a conserved amount type [O7].
     AmountItem,
+    /// `pub data Chapter in "quests/"`: a kind of data file, every file in the
+    /// folder one `Chapter` [Q2].
+    DataItem,
+    /// `ref` before a type: the id of a record of that type in the same data [Q6].
+    RefMark,
     /// `with CoinPurse, Health` after a type [C2, T8].
     WithClause,
     /// `fails AmountError` after a function's result [A1].
@@ -144,6 +149,8 @@ pub enum SyntaxKind {
     MatchArm,
     /// A match arm's pattern.
     Pattern,
+    /// `where cond` after an arm's pattern: the arm is taken only when it holds.
+    Guard,
     /// `.not_enough`: an enum case whose enum the context gives [M5].
     DotCase,
     /// `fail .gone` [A1].
