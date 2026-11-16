@@ -9,17 +9,17 @@ something (`on given`). Three mistakes: g1 (a score that changes something), g2 
 with a way out that doesn't say how it went) and g3 (a brain naming a function the
 script hasn't got).
 
-> **Draft.** Written while the engine builds E22 (the steal keeps its carried target)
-> and E23 (the test harness joins as a chosen identity). The places that change at their
-> merge are marked **(at E22's merge)**; the whole suite, the ladder check, the gates of
-> rungs 8 to 11 and the end-to-end suite run once after it.
+> **Draft.** E22 and E23 are in. Written while the engine builds E24 (a carrying steal
+> keeps its target) and E25 (a brain hook faces its own agent without `entity.others`).
+> The places that change at their merge are marked **(at E24's merge)**; the whole suite,
+> the ladder check, the gates of rungs 8 to 11 and the end-to-end suite run once after it.
 
 **What is true at the end, in short.**
 
-- **The magpie checks, compiles, links and runs against the engine**: it weighs drops,
-  claims and grabs its favourite, takes gifts, befriends the giver and never steals from
-  them. The steal's flight home and its hide run end to end only once E22 is in
-  **(at E22's merge)**. Folder 07 passes every rung of the ladder.
+- **The magpie checks, compiles, links and runs against the engine** as written: it weighs
+  drops, steals its favourite, flies it home and hides it, gives up at a full nest, flees
+  when hurt mid-hide, takes gifts, befriends the giver and never steals from them, across a
+  rejoin too. Folder 07 passes every rung of the ladder.
 - **g1, g2 and g3 are said word for word**, message, help and fix, and each fix applied
   checks.
 - **A brain file is checked against the script both ways** [H2]: every `Script("…")` names
@@ -28,13 +28,14 @@ script hasn't got).
 - **A score, a condition or a target changes nothing** [H3], checked through every
   function it calls; **a task** says how every way out went [H4], and its stop runs its
   `defer`s [H5]. Memories are typed by the kind data declares [H6].
-- **End to end** (section 4): 8 tests of `e2e/manifold/tests/magpie.rs` pass and 7 wait,
-  each naming its ask; `probes_server.rs` gains the jay, a creature probe. They found two
-  defects of this compiler's (a value read only by an `emit` after a wait was not kept,
-  and a misleading refusal), and showed the engine's E7 report was the compiler's own.
+- **End to end** (section 4): all 15 tests of `e2e/manifold/tests/magpie.rs` pass;
+  `probes_server.rs` gains the jay, a creature probe. They found three defects of this
+  compiler's (a value read only by an `emit` after a wait was not kept; `look_at` held the
+  look a task should let go; a misleading refusal) and two of the engine's (E22, E24), and
+  showed the engine's E7 report was the compiler's own.
 - **Nothing unused costs a byte:** the eight pinned mods are byte for byte what `main`
   builds against the same engine (section 6).
-- **Bytes** are under or near the spec's guesses, four rows over with the reason
+- **Bytes** are under or near the spec's guesses, five rows over with the reason
   (section 6); **fuel** is gated (section 7). A score call is 2,944 fuel against a guess of
   400 to 1,000, measured part by part; most of it is decoding the item settings to text,
   on the later list.
@@ -43,8 +44,8 @@ script hasn't got).
 The work is on `rung/12-creature-hook` (the PC worktree `patina-lang-rung8`), cut from
 `main` at `be904c2`, built against the engine at `e1e4c209e2` (E5, E1, E2, E3),
 `2cb56edc43` (E6, E7, E8, E21), `f3b1684d04` (E4, E9 to E12, E18) and `3d6c4da4b0` (the
-costs, the ground's loaded-chunk refusal), and **(at E22's merge)** the head with E22, the
-E7 tests and E23. All builds, tests and clippy ran on the laptop under the lease; nothing
+costs, the ground's loaded-chunk refusal), `4c326d67a4` (E22, the E7 tests, E23), and
+**(at E24's merge)** the head with E24 and E25. All builds, tests and clippy ran on the laptop under the lease; nothing
 was pushed to `origin`; the engine checkout was never written to. `docs/decisions.md` is
 not edited: the calls made are in section 9.
 
@@ -66,15 +67,17 @@ held past its task (E9). Its probe went in stage 8, its findings settled.
 | E4 | A running task stops when its creature leaves (despawn, reload, unload) | **In** `f3b1684d04` |
 | E5 | A bare `Script("name")` links in the brain's own mod; `mod:name` in another | **In** `e1e4c209e2` |
 | E6 | The carry from guest code: `carried`, `put-down`, `take-carried` | **In** `2cb56edc43` |
-| E7 | A drop read: kind, count, `dropped-by` (a player's body by its stored id) | **In** `2cb56edc43`; the three variants' tests **(at E22's merge)** |
+| E7 | A drop read: kind, count, `dropped-by` (a player's body by its stored id) | **In** `2cb56edc43`; the three variants' tests in `ca323b2170` |
 | E8 | A play on an entity, checked at the call | **In** `2cb56edc43` |
-| E9 | A task's own look is not held, and is let go when it ends | **In** `f3b1684d04`; through guest code **(at E22's merge)** |
+| E9 | A task's own look is not held, and is let go when it ends | **In** `f3b1684d04`; through guest code since `2ef9584` |
 | E10, E12 | Fail and exit codes, and where a brain may name script code, in `host.json` | **In** `f3b1684d04` |
 | E11 | A bundle write in a `read` or `pure` call fails its run | **In** `f3b1684d04` |
 | E18 | An idle selection waits for its heartbeat or a wake | **In** `f3b1684d04` |
 | E21 | A list setting written in data | **In** `2cb56edc43` |
-| E22 | A running activity keeps the target its own `PickUp` took while it carries it | **(at E22's merge)** |
-| E23 | The test harness joins as a chosen identity (`Server::join_as`) | **(at E22's merge)** |
+| E22 | A running activity keeps the target its own `PickUp` took while it carries it | **In** `675487031d` |
+| E23 | The test harness joins as a chosen identity (`Server::join_as`) | **In** `4c326d67a4` |
+| E24 | While a carrying run holds its target, the same activity's other targets aren't candidates | **(at E24's merge)** |
+| E25 | A brain hook's presentation ops on its own agent are authorized by the brain link, not the owner | **(at E24's merge)** |
 
 **Found here:**
 
@@ -125,12 +128,13 @@ without the wait). A hook's body edit applies live. Code reloaded under a waitin
 carries on when its wait, and what it keeps across it, is as it was; otherwise the task
 fails `other`, the problem says why, and the old code's `defer`s don't run (E17). A
 restart mid-task: nothing resumes, the carry is released, the brain chooses afresh
-**(at E22's merge: `a_restart_mid_task`)**.
+(`a_restart_mid_task`: the restored magpie's first task is the steal's claim, and its
+pick-up succeeds).
 
 ## 4. The done checks
 
-**(At E22's merge: the whole compiler suite, fmt, the ladder check, clippy, the whole
-end-to-end suite once, the gates of rungs 8 to 11 at release.)** Until then, each stage
+**(At E24's merge: the whole compiler suite, fmt, the ladder check, clippy, the whole
+end-to-end suite once, the gates of rungs 8 to 12 at release.)** Until then, each stage
 ran its touched crates and clippy; the end-to-end suite last ran whole at stage 5, 118 of
 118.
 
@@ -146,13 +150,13 @@ ran its touched crates and clippy; the end-to-end suite last ran whole at stage 
 | `the_hook_cost_is_the_ai_budgets` | `AiHookReport` names `shininess` with its calls, fuel and work units | passes |
 | `a_skipped_score_is_zero` | at degradation 4 a Reduced magpie's score is skipped, traced, and counts 0 | passes |
 | `a_live_edit_of_a_hook` | `shininess` edited: the next selection steals the pebble it left | passes |
-| `a_magpie_steals_its_favourite` | into the nest; `hid` heard once with the nugget; the drop gone; nothing made or lost | **(at E22's merge)** |
-| `a_full_nest_gives_up` | the hide fails `full`; the nugget at the magpie's feet; the brain chooses again | **(at E22's merge)** |
-| `stopped_at_its_wait` | hurt while waiting: it flees; the hide stops at its wait; the `defer` drops the nugget | **(at E22's merge)** |
-| `a_task_lets_go_of_its_look` | E9 through guest code | **(at E22's merge)** |
-| `a_restart_mid_task` | nothing resumes; the carry released; the brain chooses afresh | **(at E22's merge)** |
-| `an_unload_stops_the_task` | the `defer` runs when the magpie's chunk leaves | **(at E22's merge)** |
-| `never_from_a_friend_across_a_rejoin` | the friend's drops before and after a rejoin are left | **(at E23's merge)** |
+| `a_magpie_steals_its_favourite` | into the nest; `hid` heard once with the nugget; the drop gone; nothing made or lost | passes |
+| `a_full_nest_gives_up` | the hide fails `full`; the nugget at the magpie's feet; the brain chooses again | passes |
+| `stopped_at_its_wait` | hurt while waiting (a damage stimulus): it flees; the hide stops at its wait; the `defer` drops the nugget; no `hid` | passes |
+| `a_task_lets_go_of_its_look` | `look_at` turns the head without holding it, and the look is let go when the task ends (E9) | passes |
+| `a_restart_mid_task` | nothing resumes: the restored magpie's first task is the claim, and its pick-up succeeds (the carry was released); beside its nest, it hides the nugget again once | passes |
+| `an_unload_stops_the_task` | taken offline mid-wait and brought back (as the engine's E4 tests do; the harness can't evict a chunk): the nugget lies once, nothing hidden | passes |
+| `never_from_a_friend_across_a_rejoin` | Ada leaves and joins again as herself (`join_as`): her nuggets from before and after are left; Bob's is taken | passes |
 
 `probes_server.rs`'s `what_rung_12_added_runs` (the jay, `tests/mods/patina-probes`): a
 condition hook gates its activity; it flies to a target held in a `var`; `remember` and
@@ -168,9 +172,25 @@ seconds.
   handle 0, and the engine rightly answered `gone`. Reported first as an engine defect
   (E7); the engine couldn't reproduce it, and the trace showed the compiler's. Tests in
   the interpreter and at the module level, each failing before the fix.
+- **`look_at` held its look** (`2ef9584`). It lowered to `brain.hold-look`, a look held
+  from outside the brain, which outlived the task: the very thing E9 prevents. It is now
+  the `face` entity op toward the point, as spec 1.8 says, and E9 lets it go when the task
+  ends. The magpie is the world's, so the engine asks `entity.others` for it; E25 makes a
+  hook's face on its own agent the brain link's to authorize **(at E24's merge: the test
+  mod drops `entity.others`)**.
 - **A gift's refused lift blamed the container's access list** when the engine's reason
   was a node the mod's `uses` lacks (`c866d0e`). It now says what happened and the
   engine's reason after.
+
+**The engine's, found here:** E22 (a steal ended at its own pick-up, its target memory
+cleared) and E24 (a carrying steal replaced by another target of the same activity that
+scored the same, after which its pick-up fails `full` for good; one magpie with ten nuggets
+hid one in 2,400 ticks).
+
+Three of this session's test assumptions were wrong, and the engine right: writing
+`last_hurt_by` alone wakes no selection while an activity runs (real damage sets the
+damaged bit, so the test hurts with a damage stimulus); a halted activity traces no task
+exit; a restored magpie beside its nest re-steals at once.
 
 ## 5. In the game
 
@@ -202,17 +222,19 @@ tenth, rounded down, asserted in the commit that measured them (`a30ef5f`).
 | `Container.put`, further | 100 | 110 | 60–120 |
 | `put_or_drop` beside `put`, more | 1,558 | 1,713 | 600–1,000 |
 | `on given(stack, by: Player)` | 3,825 | 4,260 | 2,500–4,500 |
-| `look_at`, first / further | 693 / 16 | 762 / 17 | 600–1,200 / 50 |
+| `look_at`, first / further | 3,993 / 16 | 4,392 / 17 | 600–1,200 / 50 |
 | `play_animation`, first / further | 829 / 15 | 911 / 16 | 600–1,200 / 50 |
-| the magpie's mod | 32,439 | 35,577 | 35,000–55,000 |
+| the magpie's mod | 35,948 | 39,542 | 35,000–55,000 |
 
 Over the spec's range: `ItemDrop.kind`, first (the first thing in a mod to turn an item
 id back into its key brings that code), `put_or_drop` beside `put` (the ground placement
 reads the container's row for its world space and feet), a task further (three entries
-and their declarations), a target further. Before gating, what each task entry repeated
+and their declarations), a target further, and `look_at`'s first use (below). Before gating, what each task entry repeated
 was shared once a mod (a further task 4,165 → 2,147). Since the gates: `on given` is 48
 bytes smaller (the refusal's words, `c866d0e`) and the magpie 96 larger (its hide keeps
-`loot` across its wait, `d36d558`).
+`loot` across its wait, `d36d558`). `look_at`'s first use is now the `face` entity op,
+which brings the checked submit every entity op shares (`2ef9584`): 3,993, and the magpie
+35,948. The orchestrator re-set those two gates (`d229dfe`).
 
 **Nothing unused costs a byte** (`crates/patina/tests/creatures_unchanged.rs`): the nova,
 the belt, the grapple, the towers, the coin mod, the auction house's mod, the nightbloom
@@ -221,15 +243,24 @@ engine, component and shipped.
 
 ## 7. Load, measured
 
-`e2e/manifold/tests/magpie_load.rs`, at release against `3d6c4da4b0`, the test binary
-pinned to CPUs 0-3, the lease held alone; two runs gave the same fuel. Fuel is gated at
-measured and a tenth; times are printed.
+`e2e/manifold/tests/magpie_load.rs`, at release (against `3d6c4da4b0`, then
+`4c326d67a4`), the test binary pinned to CPUs 0-3, the lease held alone; runs repeat to
+the unit of fuel. Fuel is gated at measured and a tenth; times are printed. A task run's
+fuel is read from a tick whose only hook call it was, or with another hook's call in that
+tick taken out at what it costs alone.
 
 | Run | Fuel | Gate | Spec's guess |
 |---|---|---|---|
 | a score call (`shininess`, a dull drop) | 2,944 | 3,238 | 400–1,000 |
-| `on given` (the lift, `put_or_drop`, `remember`, `emit`) | 3,016 | 3,317 | 800–2,000 |
-| a target call, a task's start, resume and stop | **(at E22's merge)** | | |
+| a score call (`shininess`, the favourite) | 3,374 | 3,711 | 400–1,000 |
+| a target call (`nest`, a setting's entity) | 2,489 | 2,737 | 200–500 |
+| a task's start to its wait (`held`, `look_at`, a play, the wait) | 4,386 | 4,824 | 600–1,500 |
+| a task's resume to done (`take`, `put`, `emit`) | 4,740 | 5,214 | 800–2,000 |
+| a stop at the wait (its `defer`) | 3,735 | 4,108 | 200–600 |
+| `on given` (the lift, `put_or_drop`, `remember`, `emit`) | 3,016 (3,039 since `2ef9584`: its handler system logs refused entity ops) | 3,317 | 800–2,000 |
+
+The target call is 2,457 while the tick still fits a one-byte varint. A resume before its
+wake doesn't happen: E2 keeps the wake.
 
 **What a score call is made of** (`a_score_call_by_part`, and a diagnostic run):
 
@@ -262,7 +293,8 @@ E18 holds: an idle magpie scores at its heartbeat, 0.025 a tick at Full. The AI 
 own measured time reads 0, so the think step's time is the `think` systems' from the
 server's own tick report.
 
-**Stealing**, at 1, 100 and 1,000: **(at E22's merge)**.
+**Stealing**, at 1, 100 and 1,000: written, and waiting on E24 **(at E24's merge)**.
+Before it, one magpie with ten nuggets hid one in 2,400 ticks, stuck carrying the next.
 
 ## 8. Ladder
 
@@ -324,13 +356,20 @@ questions, and the orchestrator's later decisions, are built as decided; these a
 17. **The e2e mod** ships the brain in the engine's form, stand-in follow and flee trees
     (flee only waits: the engine has no flee task), stand-in item kinds, and the engine's
     fixture pet as its model, written into the test's copy at test time; its graph names
-    its play `patina-magpie:magpie_tuck`, the key the script plays. "Hurt" in a test
-    writes `manifold:last_hurt_by`, as the `Damage` sense does; degradation 4 is forced on
-    the AI's scheduler each tick.
+    its play `patina-magpie:magpie_tuck`, the key the script plays. A hurt in a test is a
+    damage stimulus from a player, as the engine's AI tests deliver one; an unload is the
+    engine's `entity_persistence::unload` and `load_offline`, as its E4 tests do;
+    degradation 4 is forced on the AI's scheduler each tick; every brain is traced from
+    boot.
 18. **The stage 0 probe** went in stage 8, its findings settled elsewhere.
 19. **The idle load** is measured with one player: the test asserts the engine's 64-agent
     front and prints the mix, and asserts that every call costs the same only for one
     magpie (more magpies have longer lasting ids to read).
+20. **`look_at` is the `face` entity op** (spec 1.8), submitted through the checked
+    submit every entity op shares, so a mod that faces logs the ops the apply pass
+    refuses, as `turn_part` and `despawn` do.
+21. **A task run's fuel** is read from a tick whose only hook call it was, or with another
+    hook's call in that tick taken out at what it costs alone.
 
 ## 10. The later list
 
@@ -406,4 +445,6 @@ entries · `b17e9b5` the creature's members · `d3c40d1` `on given` · `d653312`
 component validates · `24ad9e2` no lasting id · `a30ef5f` bytes · `c866d0e` the refusal's
 words · `e7022af` the magpie end to end · `c368444` the jay · `bb5f606` the probe goes ·
 `69c6543` load · `d36d558` a value an emit reads after a wait · `9305d7e` the waits ·
-this report and `docs/limits.md` **(and the rest at E22's merge)**.
+`927c6db` these drafts · `2ef9584` `look_at` is the `face` op · `f232835` the steal to its
+end · `39337f1` each task run's fuel · `d229dfe` two gates re-set by the orchestrator ·
+**(and the rest at E24's merge)**.

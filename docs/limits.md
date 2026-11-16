@@ -2,9 +2,9 @@
 
 What this compiler and this engine do not do yet, where a creator would expect them
 to, and what a script meets at the engine's limits. As of rung 12 (creatures), against
-the engine at `3d6c4da4b0` (with its brain hooks: staged reads, a task's frames on the
-wire, stops to their own hook, the carry, drop reads, plays, a task's own look, the
-host's tables of fail codes and script places). Each line says what happens, so that
+the engine at `4c326d67a4` (with its brain hooks: staged reads, a task's frames on the
+wire, stops to their own hook, the carry and a steal that keeps what it picked up, drop
+reads, plays, a task's own look, the host's tables of fail codes and script places). Each line says what happens, so that
 nothing here is a surprise found in play. The slice reports say why;
 `docs/slice-12-report.md` is the latest.
 
@@ -308,6 +308,14 @@ Limits are for each mod, each tick:
   once and fails `other`, and the problem says so.
 - **A `look_at` a task makes in the tick it ends outlives the task** (the engine applies
   it after the task let its look go); one made earlier is let go when the task ends.
+- **`look_at` on a creature the world owns needs `entity.others`** in the mod's `uses`
+  today; without it the run fails at the line ("the mod has no Modify right on the target
+  … list `entity.others`"). Engine ask E25 lets a brain hook turn its own creature's head
+  without it.
+- **A creature carrying what it picked up can be switched to another target of the same
+  activity that scores as well, and is then stuck**: its pick-up fails `full` while the
+  first thing stays in its mouth. Engine ask E24: while it carries, the same activity's
+  other targets aren't candidates.
 - **A creature's `take`, and a gift's lift in `on given`, need `item.edit`** in the
   mod's `[permissions] uses`; without it the run fails ("the mod may not take what the
   creature was given: item.edit"). `put` and `put_or_drop` need the container's layout to
