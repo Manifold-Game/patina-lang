@@ -1126,11 +1126,9 @@ impl Glue<'_> {
         let mut failed = Ok(());
         // One of the mod's own block types: its function, on the cell.
         for (offer_id, entry, key) in own_blocks {
-            let kept = m.global(-1);
-            let key = Self::text(m, key);
             let is = b.bin64(BinOp::Eq, l(offer), i64c(*offer_id as i64));
             b.if_(l(is), |b| {
-                let ty = match self.block_type_id(m, b, &key, kept) {
+                let ty = match self.block_type_id(m, b, key) {
                     Ok(ty) => ty,
                     Err(e) => {
                         failed = Err(e);

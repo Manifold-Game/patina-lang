@@ -56,6 +56,10 @@ pub const EMIT_BLOCK: &str = "patina.block.emit";
 /// task owned by the run's cell [E6].
 pub const BLOCK_SPAWN: &str = "patina.block.spawn";
 
+/// `(space, space, x, y, z, type) -> before`: the run's cell entered, its value
+/// read through this tick's drafts; what the cell global held before.
+pub const ENTER_CELL: &str = "patina.block.enter";
+
 /// The registry a block's type is an asset id in.
 const BLOCK_REGISTRY: &str = "manifold:block";
 
@@ -443,9 +447,34 @@ impl Glue<'_> {
         cell: [Local; 5],
         ty: Operand,
     ) -> Result<Local, String> {
+        if m.function(ENTER_CELL).is_none() {
+            let f = self.enter_cell_fn(m)?;
+            m.functions.push(f);
+        }
+        let mut args: Vec<Operand> = cell.iter().map(|c| l(*c)).collect();
+        args.push(ty);
+        Ok(b.call_fn(ENTER_CELL, args, &[ValTy::I32])[0])
+    }
+
+    /// [`ENTER_CELL`].
+    fn enter_cell_fn(&self, m: &mut Module) -> Result<Function, String> {
+        let mut builder = FnBuilder::new(
+            ENTER_CELL,
+            vec![
+                ValTy::I64,
+                ValTy::I64,
+                ValTy::I32,
+                ValTy::I32,
+                ValTy::I32,
+                ValTy::I32,
+            ],
+            vec![ValTy::I32],
+        );
+        let b = &mut builder;
+        let [hi, lo, x, y, z] = [b.param(0), b.param(1), b.param(2), b.param(3), b.param(4)];
+        let ty = l(b.param(5));
         let g = self.cell_global(m);
         let before = b.set(ValTy::I32, Expr::Op(Operand::Global(g)));
-        let [hi, lo, x, y, z] = cell;
         let edit = self.edit_if();
         let (block_at, sig) = self.import(m, &edit, "block-at")?;
         let ret = self.types.result_of(&edit, "block-at")?;
@@ -470,7 +499,8 @@ impl Glue<'_> {
         b.store(MemTy::I32, l(rec), CELL_TYPE, ty);
         b.store(MemTy::I32, l(rec), CELL_BY, i32c(0));
         b.emit(Inst::SetGlobal(g, l(rec)));
-        Ok(before)
+        b.ret(vec![l(before)]);
+        Ok(builder.finish())
     }
 
     /// The function the host runs for another mod's call of `o` on a cell of the
@@ -1120,9 +1150,23 @@ impl Glue<'_> {
         &self,
         m: &mut Module,
         b: &mut FnBuilder,
-        key: &(Operand, Operand),
-        kept: patina_ir::GlobalId,
+        key: &str,
     ) -> Result<Local, String> {
+        let name = format!("patina.block.type.{key}");
+        if m.function(&name).is_none() {
+            let f = self.block_type_fn(m, &name, key)?;
+            m.functions.push(f);
+        }
+        Ok(b.call_fn(&name, vec![], &[ValTy::I32])[0])
+    }
+
+    /// `patina.block.type.<key>() -> id`: the asset id of block type `key`, asked
+    /// once and kept (-2: the game lacks it).
+    fn block_type_fn(&self, m: &mut Module, name: &str, key: &str) -> Result<Function, String> {
+        let kept = m.global(-1);
+        let key = Self::text(m, key);
+        let mut builder = FnBuilder::new(name, vec![], vec![ValTy::I32]);
+        let b = &mut builder;
         let entity_if = format!("manifold:entity/entity@{}", self.resolved.version);
         let (asset_id, sig) = self.import(m, &entity_if, "asset-id")?;
         let ret = self.types.result_of(&entity_if, "asset-id")?;
@@ -1158,7 +1202,8 @@ impl Glue<'_> {
             b.emit(Inst::SetGlobal(kept, l(id)));
         });
         said?;
-        Ok(id)
+        b.ret(vec![l(id)]);
+        Ok(builder.finish())
     }
 
     /// One handler of a block's, on `cell` of type `ty`: the cell entered, the
@@ -1246,7 +1291,6 @@ impl Glue<'_> {
         } else {
             None
         };
-        let kept: Vec<patina_ir::GlobalId> = runs.iter().map(|_| m.global(-1)).collect();
         let keys: Vec<(Operand, Operand)> = runs.iter().map(|r| Self::text(m, &r.key)).collect();
         let timer_keys: Vec<Vec<(Operand, Operand)>> = runs
             .iter()
@@ -1336,7 +1380,7 @@ impl Glue<'_> {
                             };
                             for (k, r) in runs.iter().enumerate() {
                                 let Some((h, label)) = r.on_use else { continue };
-                                let id = match self.block_type_id(m, b, &keys[k], kept[k]) {
+                                let id = match self.block_type_id(m, b, &runs[k].key) {
                                     Ok(id) => id,
                                     Err(e) => {
                                         failure = Err(e);
@@ -1370,7 +1414,7 @@ impl Glue<'_> {
                             for (t, (_, function, label)) in r.timers.iter().enumerate() {
                                 let this = same(b, name, n, &timer_keys[k][t]);
                                 b.if_(l(this), |b| {
-                                    let id = match self.block_type_id(m, b, &keys[k], kept[k]) {
+                                    let id = match self.block_type_id(m, b, &runs[k].key) {
                                         Ok(id) => id,
                                         Err(e) => {
                                             failure = Err(e);
@@ -1408,7 +1452,7 @@ impl Glue<'_> {
                             let Some((h, label)) = r.catch_up else { continue };
                             let this = same(b, name, n, &keys[k]);
                             b.if_(l(this), |b| {
-                                let id = match self.block_type_id(m, b, &keys[k], kept[k]) {
+                                let id = match self.block_type_id(m, b, &runs[k].key) {
                                     Ok(id) => id,
                                     Err(e) => {
                                         failure = Err(e);
