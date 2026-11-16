@@ -433,3 +433,5 @@ host fn ItemStack.mint(kind: Item, count: int, reason: string) -> ItemStack
 // Give the items to the player, by the experience's rule for rewards: into their
 // bag, and what doesn't fit at their feet. It can't fail [B7].
 host fn Player.receive(stack: ItemStack)
+// End the items on purpose, into a named sink of the economy report [B7].
+host fn ItemStack.burn(reason: string)

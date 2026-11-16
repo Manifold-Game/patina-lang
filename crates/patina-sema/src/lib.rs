@@ -10,6 +10,7 @@ pub mod interface;
 pub mod items;
 pub mod predict;
 pub mod prelude;
+pub mod ranges;
 pub mod thir;
 pub mod ty;
 pub mod unique;

@@ -317,3 +317,122 @@ fn a_block_offers_a_trait_with_exactly_its_types() {
     );
     only_not_built(&d);
 }
+
+/// The body of a timer, with a guard at its top.
+fn timer(body: &str) -> Vec<Diagnostic> {
+    bloom(&format!(
+        "    let grow_time = 8min\n\n    on every ~grow_time {{\n{body}\n    }}\n\n    fn step() {{\n        return\n    }}"
+    ))
+}
+
+#[test]
+fn a_property_is_kept_in_its_range() {
+    // Guarded, clamped, counted from the engine's count, a constant: all in range.
+    for body in [
+        "        if block.stage == 4 { return }\n        block.stage += 1",
+        "        if block.stage >= 4 { return }\n        block.stage += 1",
+        "        if block.stage < 4 {\n            block.stage += 1\n        }",
+        "        block.stage = min(block.stage + 1, 4)",
+        "        block.stage = max(block.stage - 1, 0)",
+        "        block.stage = 4 - block.stage",
+        "        block.stage = random(in: 0..4)",
+        "        let n = 2\n        block.stage = n + 1",
+        "        if block.stage != 0 { block.stage -= 1 }",
+    ] {
+        let d = timer(body);
+        assert!(
+            errors(&d).iter().all(|(c, _)| *c == "P0472"),
+            "{body}\n{:#?}",
+            errors(&d)
+        );
+    }
+    let d = bloom(
+        "    let grow_time = 8min\n\n    on every ~grow_time {\n        return\n    }\n\n    on catch_up(missed: int, away: time) {\n        block.stage = min(block.stage + missed div 2, 4)\n    }",
+    );
+    assert!(errors(&d).iter().all(|(c, _)| *c == "P0472"), "{d:#?}");
+}
+
+#[test]
+fn a_write_that_could_leave_the_range_is_said_there() {
+    let src_body = "        block.stage += 1";
+    let d = timer(src_body);
+    let e = d.iter().find(|d| d.code == "P0474").expect("P0474");
+    assert_eq!(
+        e.message,
+        "`block.stage += 1` could go past 4: `block.stage` is `0..4` (bloom.ron)."
+    );
+    assert_eq!(
+        e.help.as_deref(),
+        Some("Check it first (`if block.stage == 4 { return }`), or keep it in range with `min(…, 4)`.")
+    );
+    let d = timer("        block.stage -= 1");
+    let e = d.iter().find(|d| d.code == "P0474").unwrap();
+    assert_eq!(
+        e.message,
+        "`block.stage -= 1` could go below 0: `block.stage` is `0..4` (bloom.ron)."
+    );
+    // A call of the block's own functions may change its block: what was known
+    // before it is not after.
+    let d = timer("        if block.stage == 4 { return }\n        step()\n        block.stage += 1");
+    assert!(d.iter().any(|d| d.code == "P0474"), "{d:#?}");
+    // A number from nowhere it knows is unbounded.
+    let d = bloom("    fn set(n: int) {\n        block.stage = n\n    }");
+    let e = d.iter().find(|d| d.code == "P0474").unwrap();
+    assert!(e.message.starts_with("`block.stage = n` could go"), "{}", e.message);
+}
+
+#[test]
+fn a_comparison_that_can_never_hold_is_said_at_its_number() {
+    // b1's shape: the guard that never holds, and the write it let through.
+    let d = timer("        if block.stage == 5 { return }\n        block.stage += 1");
+    let e = errors(&d);
+    let b1 = d.iter().find(|d| d.code == "P0473").expect("P0473");
+    assert_eq!(
+        b1.message,
+        "`block.stage` is `0..4` (bloom.ron), so it can never be 5, and `block.stage += 1` below could go past 4."
+    );
+    assert_eq!(b1.help.as_deref(), Some("The last stage is 4."));
+    assert_eq!(b1.fixes[0].title, "Change to 4");
+    assert_eq!(b1.fixes[0].edits[0].insert, "4");
+    // One error a cause: the write is not said again.
+    assert!(!e.iter().any(|(c, _)| *c == "P0474"), "{e:#?}");
+    // With nothing below it, the comparison alone; a number below the range.
+    let d = timer("        if -1 == block.stage { return }");
+    let e = d.iter().find(|d| d.code == "P0473").unwrap();
+    assert_eq!(
+        e.message,
+        "`block.stage` is `0..4` (bloom.ron), so it can never be -1."
+    );
+    assert_eq!(e.help.as_deref(), Some("The first stage is 0."));
+    assert_eq!(e.fixes[0].title, "Change to 0");
+}
+
+#[test]
+fn an_item_never_given_vanishes_where_nothing_can_give_it() {
+    // b3's shape: said at the first line after the last one that names it.
+    let src = "block Bloom {\n    let grow_time = 8min\n\n    on use(player: Player) {\n        let petals = ItemStack.mint(@m:petal, count: 2, reason: \"picked\")\n        player.tell(\"Picked!\")\n        block.stage = 1\n    }\n}\n";
+    let d = diagnostics(&[("bloom.pta", src)], &[("bloom.ron", BLOOM_DEF)]);
+    let b3 = d.iter().find(|d| d.code == "P0706").expect("P0706");
+    assert_eq!(at(src, b3), "tell");
+    assert_eq!(b3.message, "`petals` would vanish here: it's never given to anyone.");
+    assert_eq!(
+        b3.help.as_deref(),
+        Some("Give it with `player.receive(petals)`, or `burn(\"…\")` it on purpose.")
+    );
+    let fix = &b3.fixes[0];
+    assert_eq!(fix.title, "Give the petals");
+    let mut fixed = src.to_string();
+    let e = &fix.edits[0];
+    fixed.replace_range(e.range.start as usize..e.range.end as usize, &e.insert);
+    assert!(
+        fixed.contains("        player.receive(petals)\n        player.tell(\"Picked!\")"),
+        "{fixed}"
+    );
+    // The fix applied, it checks.
+    let d = diagnostics(&[("bloom.pta", &fixed)], &[("bloom.ron", BLOOM_DEF)]);
+    only_not_built(&d);
+    // Burned on purpose, it checks too.
+    let burned = src.replace("player.tell(\"Picked!\")", "petals.burn(\"wilted\")");
+    let d = diagnostics(&[("bloom.pta", &burned)], &[("bloom.ron", BLOOM_DEF)]);
+    only_not_built(&d);
+}

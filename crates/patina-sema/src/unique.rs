@@ -47,6 +47,8 @@ pub struct BodyIn<'a> {
     pub stmts: &'a [Stmt],
     /// The body's code.
     pub range: TextRange,
+    /// Its syntax, for where in a line a mistake is said and what a fix writes.
+    pub code: Option<&'a patina_syntax::SyntaxNode>,
 }
 
 /// What the body does with its unique values that it may not, in source order.
@@ -76,7 +78,7 @@ pub fn check(cx: CheckCx<'_>, b: &BodyIn<'_>) -> Vec<Diagnostic> {
         p.stmt(s);
     }
     let end = b.stmts.last().map_or(b.range, Stmt::range);
-    p.close_scope(end);
+    p.close_scope_in(b.stmts, end);
     p.diags.sort_by_key(|d| d.range.start);
     p.diags
 }
@@ -627,6 +629,14 @@ impl Pass<'_> {
 
     /// A way out of the scopes from `depth` in, at `at`: what they hold would vanish.
     fn way_out(&mut self, depth: usize, at: TextRange) {
+        self.way_out_in(depth, at, None);
+    }
+
+    /// [`Self::way_out`] at the end of `stmts`, the scope's own statements: a value
+    /// held there vanishes where nothing can hand it on any more, the first
+    /// statement after the last that names it (`b3`'s `tell`), when one comes
+    /// after; else at `at`, the way out.
+    fn way_out_in(&mut self, depth: usize, at: TextRange, stmts: Option<&[Stmt]>) {
         if self.flow.is_none() {
             return;
         }
@@ -655,12 +665,31 @@ impl Pass<'_> {
                         "Give it with a call that takes it, merge it into a var, or `burn(\"…\")` it on purpose."
                     }
                     _ => "Give it with a call that takes it, put it in a map, or return it.",
-                };
-                self.say(
-                    1,
-                    self.local(id).range,
-                    Diagnostic::error("P0706", at, message).help(help),
-                );
+                }
+                .to_string();
+                let after = stmts.and_then(|s| self.after_last_mention(s, id));
+                let here = after.map_or(at, |(head, _)| head);
+                let mut d = Diagnostic::error("P0706", here, message).help(help);
+                // An item stack and a player in reach: give it to them [B7].
+                if held
+                    && k.1.is_empty()
+                    && matches!(self.local(id).ty, Ty::Host(h) if h.repr == crate::ty::Repr::Stack)
+                    && let Some((_, stmt)) = after
+                    && let Some(player) = self.player_before(stmt.start)
+                {
+                    let receive = format!("{player}.receive({place})");
+                    d = d.help(format!(
+                        "Give it with `{receive}`, or `burn(\"…\")` it on purpose."
+                    ));
+                    if let Some((line_start, indent)) = self.line_of(stmt.start) {
+                        d = d.fix(
+                            format!("Give the {place}"),
+                            TextRange::empty(line_start),
+                            format!("{indent}{receive}\n"),
+                        );
+                    }
+                }
+                self.say(1, self.local(id).range, d);
             }
         }
     }
@@ -681,12 +710,97 @@ impl Pass<'_> {
         self.scopes.pop();
     }
 
+    /// [`Self::close_scope`] of a scope whose statements are `stmts`.
+    fn close_scope_in(&mut self, stmts: &[Stmt], at: TextRange) {
+        let depth = self.scopes.len() - 1;
+        self.way_out_in(depth, at, Some(stmts));
+        self.flow = self.without_scopes(depth);
+        self.scopes.pop();
+    }
+
+    /// The statement after the last of `stmts` that names `id`, when one comes
+    /// after it: where in it a mistake is said (a call's name, or its first word),
+    /// and the statement.
+    fn after_last_mention(&self, stmts: &[Stmt], id: LocalId) -> Option<(TextRange, TextRange)> {
+        let mentions = |s: &Stmt| {
+            let mut found = false;
+            walk(std::slice::from_ref(s), &mut |n| {
+                match n {
+                    Node::Expr(e) if matches!(e.kind, ExprKind::Local(l) if l == id) => found = true,
+                    Node::Stmt(Stmt::Let { local, .. }) if *local == id => found = true,
+                    Node::Stmt(Stmt::Assign {
+                        place: Place::Local(l),
+                        ..
+                    }) if *l == id => found = true,
+                    _ => {}
+                }
+                !found
+            });
+            found
+        };
+        let last = stmts.iter().rposition(mentions)?;
+        let next = stmts.get(last + 1)?.range();
+        Some((self.head(next), next))
+    }
+
+    /// Where a statement is named: a call's function (`tell` of
+    /// `player.tell("Picked!")`), else its first word.
+    fn head(&self, r: TextRange) -> TextRange {
+        let Some(code) = self.b.code else { return r };
+        let tokens: Vec<&patina_syntax::SyntaxToken> = code
+            .descendant_tokens()
+            .into_iter()
+            .filter(|t| t.range.start >= r.start && t.range.end <= r.end && !t.kind.is_trivia())
+            .collect();
+        let paren = tokens.iter().position(|t| t.text == "(");
+        let name = paren.and_then(|p| {
+            tokens[..p]
+                .iter()
+                .rev()
+                .find(|t| t.kind == patina_syntax::SyntaxKind::Ident)
+        });
+        name.or(tokens.first()).map_or(r, |t| t.range)
+    }
+
+    /// A player the body has in reach before `at`: a parameter or local of the
+    /// body's of type `Player`, by its name.
+    fn player_before(&self, at: u32) -> Option<String> {
+        self.b
+            .locals
+            .iter()
+            .find(|l| l.ty == Ty::Player && l.range.start < at)
+            .map(|l| l.name.clone())
+    }
+
+    /// Where the line holding `at` starts, and its indent up to `at`.
+    fn line_of(&self, at: u32) -> Option<(u32, String)> {
+        let code = self.b.code?;
+        let tokens = code.descendant_tokens();
+        let start = tokens
+            .iter()
+            .filter(|t| {
+                t.range.end <= at
+                    && matches!(
+                        t.kind,
+                        patina_syntax::SyntaxKind::Newline | patina_syntax::SyntaxKind::LineBreak
+                    )
+            })
+            .map(|t| t.range.end)
+            .next_back()?;
+        let indent: String = tokens
+            .iter()
+            .filter(|t| t.range.start >= start && t.range.end <= at)
+            .map(|t| t.text.as_str())
+            .collect();
+        Some((start, indent))
+    }
+
     fn block(&mut self, stmts: &[Stmt], at: TextRange) {
         self.scopes.push(Vec::new());
         for s in stmts {
             self.stmt(s);
         }
-        self.close_scope(stmts.last().map_or(at, Stmt::range));
+        self.close_scope_in(stmts, stmts.last().map_or(at, Stmt::range));
     }
 
     /// A wait ends the run: nothing may be held across it.
@@ -1084,7 +1198,18 @@ impl Pass<'_> {
                 ..
             } => {
                 let rv = self.value(receiver);
-                self.read(&rv, args.is_empty().then_some(e));
+                // `stack.burn(reason)`: the stack is handed to the sink [B7].
+                let burns = matches!(receiver.ty, Ty::Host(h) if h.repr == crate::ty::Repr::Stack)
+                    && self
+                        .cx
+                        .prelude
+                        .binding(*binding)
+                        .is_some_and(|m| m.name == "burn");
+                if burns {
+                    self.take(rv, None, receiver.range);
+                } else {
+                    self.read(&rv, args.is_empty().then_some(e));
+                }
                 let whom = self.whom(receiver);
                 for (i, a) in args.iter().enumerate() {
                     let look = self

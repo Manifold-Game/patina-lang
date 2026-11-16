@@ -267,9 +267,22 @@ pub fn check_body(cx: CheckCx<'_>, component: usize, body: BodySyntax<'_>) -> Ch
     if computes_only(comp.holder) {
         compute_rules(&stmts, cx, &mut c.diags);
     }
+    // A block's properties kept in range [B2], on a body with no other error.
+    let typed = !c.diags.iter().any(|d| d.is_error());
+    if typed && comp.is_block() {
+        let found = crate::ranges::check(&crate::ranges::BodyIn {
+            component: comp,
+            event: &event,
+            params: &params,
+            stmts: &stmts,
+            code: block.map(|b| b.syntax()).or(arrow.map(|v| v.0)),
+            prelude: cx.prelude,
+        });
+        c.diags.extend(found);
+    }
     // Unique values [A6], on a body with no other error: what it holds is handed on
     // on every path, a look is only read, nothing is used once given.
-    if !c.diags.iter().any(|d| d.is_error()) {
+    if typed {
         let found = crate::unique::check(
             cx,
             &crate::unique::BodyIn {
@@ -280,6 +293,7 @@ pub fn check_body(cx: CheckCx<'_>, component: usize, body: BodySyntax<'_>) -> Ch
                 params: &params,
                 stmts: &stmts,
                 range: code.unwrap_or(syntax_range),
+                code: block.map(|b| b.syntax()).or(arrow.map(|v| v.0)),
             },
         );
         c.diags.extend(found);
