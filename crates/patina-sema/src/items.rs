@@ -89,9 +89,51 @@ pub struct Assets {
     /// from. A dependency's are not here: a block script serves only its own mod's
     /// blocks.
     blocks: BTreeMap<String, crate::blocks::BlockDef>,
+    /// The mod's own brains and state trees, by key [H2]: what its hooks are
+    /// checked against, both ways. A dependency's are not here.
+    brains: BTreeMap<String, crate::brains::BrainDef>,
+    trees: BTreeMap<String, crate::brains::TreeDef>,
+    /// The memory kinds the mod, its dependencies and the engine declare, by key
+    /// [H6]: what `brain.recall` and `remember` are typed by.
+    memory_kinds: BTreeMap<String, crate::brains::MemoryKindDef>,
 }
 
 impl Assets {
+    /// What one brain file holds: its brains and trees as the mod's own, its memory
+    /// kinds (also `memory` assets).
+    pub fn add_brain_data(&mut self, data: crate::brains::BrainData) {
+        for b in data.brains {
+            self.brains.insert(b.key.clone(), b);
+        }
+        for t in data.trees {
+            self.trees.insert(t.key.clone(), t);
+        }
+        for k in data.memory_kinds {
+            self.add_memory_kind(k);
+        }
+    }
+
+    /// A memory kind, from any mod's data or the engine's; its key is a `memory`
+    /// asset too.
+    pub fn add_memory_kind(&mut self, def: crate::brains::MemoryKindDef) {
+        self.add("memory", def.key.clone());
+        self.memory_kinds.insert(def.key.clone(), def);
+    }
+
+    /// The mod's own brains, in key order.
+    pub fn brains(&self) -> impl Iterator<Item = &crate::brains::BrainDef> {
+        self.brains.values()
+    }
+
+    /// The mod's own state trees, in key order.
+    pub fn trees(&self) -> impl Iterator<Item = &crate::brains::TreeDef> {
+        self.trees.values()
+    }
+
+    /// The memory kind `key`, when one is declared.
+    pub fn memory_kind(&self, key: &str) -> Option<&crate::brains::MemoryKindDef> {
+        self.memory_kinds.get(key)
+    }
     /// A block definition of the mod's own; its key is a `block` asset too.
     pub fn add_block(&mut self, def: crate::blocks::BlockDef) {
         self.add("block", def.key.clone());
@@ -121,6 +163,15 @@ impl Assets {
         }
         for def in other.blocks.values() {
             self.blocks.insert(def.key.clone(), def.clone());
+        }
+        for def in other.brains.values() {
+            self.brains.insert(def.key.clone(), def.clone());
+        }
+        for def in other.trees.values() {
+            self.trees.insert(def.key.clone(), def.clone());
+        }
+        for def in other.memory_kinds.values() {
+            self.memory_kinds.insert(def.key.clone(), def.clone());
         }
     }
 

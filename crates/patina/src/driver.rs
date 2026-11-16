@@ -392,6 +392,17 @@ impl Session {
                 let in_mod = rel(dir, &p);
                 let mut file = patina_sema::Assets::default();
                 patina_manifold::assets::add_data_file(&mut file, &in_mod, &text);
+                // Brains, state trees and memory kinds [H2, H6]: the mod's own brains
+                // and trees are what its hooks are checked against; any mod's memory
+                // kinds type `brain.recall`.
+                if patina_manifold::brain_defs::is_brain_file(&in_mod) {
+                    let mut data = patina_manifold::brain_defs::read(&in_mod, &text);
+                    if k != 0 {
+                        data.brains.clear();
+                        data.trees.clear();
+                    }
+                    file.add_brain_data(data);
+                }
                 for (key, kind) in file.iter() {
                     let entry = (key.to_string(), kind.to_string());
                     match &stranger {

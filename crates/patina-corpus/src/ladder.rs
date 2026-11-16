@@ -185,6 +185,51 @@ fn block_defs(folder: &Path, id: &str, first: &str) -> Vec<patina_sema::blocks::
         .collect()
 }
 
+/// Whether `name` is one of a folder's brain files: the corpus writes a brain and
+/// its state trees in `*.brain.ron`, and memory kinds in `*.memories.ron` [H2].
+fn is_brain_file(name: &str) -> bool {
+    name.ends_with(".brain.ron") || name.ends_with(".memories.ron")
+}
+
+/// The brain files of a folder that belong to mod `id`, as `(name, text)`: a file
+/// named `<mod>__<name>.brain.ron` is `<mod>`'s, the others the first mod's, as for
+/// scripts.
+fn brain_files(folder: &Path, id: &str, first: &str) -> Vec<(String, String)> {
+    let Ok(dir) = std::fs::read_dir(folder) else {
+        return Vec::new();
+    };
+    let mut files: Vec<PathBuf> = dir
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .filter(|p| is_brain_file(&p.file_name().unwrap_or_default().to_string_lossy()))
+        .collect();
+    files.sort();
+    files
+        .iter()
+        .filter(|p| {
+            let name = p.file_name().unwrap_or_default().to_string_lossy();
+            name.split_once("__").map_or(first, |(owner, _)| owner) == id
+        })
+        .filter_map(|p| {
+            let name = p.file_name()?.to_string_lossy().to_string();
+            Some((name, std::fs::read_to_string(p).ok()?))
+        })
+        .collect()
+}
+
+/// The first key a data file declares (a brain's, a state tree's or a memory
+/// kind's): what a `.ron` mistake is matched to the file it stands in for by.
+fn first_key(name: &str, text: &str) -> Option<String> {
+    let d = patina_manifold::brain_defs::read(name, text);
+    d.brains
+        .first()
+        .map(|b| (b.key.clone(), b.key_range.start))
+        .into_iter()
+        .chain(d.trees.first().map(|t| (t.key.clone(), t.key_range.start)))
+        .chain(d.memory_kinds.first().map(|k| (k.key.clone(), k.key_range.start)))
+        .min_by_key(|(_, at)| *at)
+        .map(|(k, _)| k)
+}
+
 /// The base library's stand-ins, read once.
 #[derive(Default)]
 struct Standins {
@@ -454,13 +499,19 @@ pub fn run(root: &Path, files: &[PathBuf], backend: Option<&Arc<Backend>>) -> La
     let mut folders: BTreeMap<PathBuf, (Vec<PathBuf>, Vec<PathBuf>)> = BTreeMap::new();
     for path in files
         .iter()
-        .filter(|p| p.extension().is_some_and(|e| e == "pta"))
         .filter(|p| !rel(p).contains("/decisions/"))
     {
         let in_mistakes = path
             .parent()
             .and_then(|p| p.file_name())
             .is_some_and(|n| n == "mistakes");
+        // Scripts, and mistakes in scripts or in brain files: a brain file is
+        // checked both ways, so its mistakes count as a script's do [H2].
+        let script = path.extension().is_some_and(|e| e == "pta");
+        let data_mistake = in_mistakes && path.extension().is_some_and(|e| e == "ron");
+        if !script && !data_mistake {
+            continue;
+        }
         let folder = if in_mistakes {
             path.parent().and_then(Path::parent)
         } else {
@@ -538,13 +589,25 @@ pub fn run(root: &Path, files: &[PathBuf], backend: Option<&Arc<Backend>>) -> La
             .first()
             .map(|(id, _, _)| id.clone())
             .unwrap_or_default();
-        let assets_of = |id: &str| {
+        // A `.ron` mistake stands in for the brain file declaring its first key:
+        // `swap` is that file's name, and the mistake's name and text.
+        let assets_with = |id: &str, swap: Option<(&str, &str, &str)>| {
             let mut own = assets.clone();
             for def in block_defs(folder, id, &first) {
                 own.add_block(def);
             }
+            for (name, text) in brain_files(folder, id, &first) {
+                match swap {
+                    Some((out, mistake, src)) if out == name => {
+                        own.add_brain_data(patina_manifold::brain_defs::read(mistake, src));
+                    }
+                    _ => own.add_brain_data(patina_manifold::brain_defs::read(&name, &text)),
+                }
+            }
+            patina_manifold::brain_defs::add_engine_kinds(&mut own);
             own
         };
+        let assets_of = |id: &str| assets_with(id, None);
         for (id, deps, held) in &mods {
             let assets = assets_of(id);
             let texts: Vec<(String, String)> = held.iter().map(|&i| texts[i].clone()).collect();
@@ -612,11 +675,34 @@ pub fn run(root: &Path, files: &[PathBuf], backend: Option<&Arc<Backend>>) -> La
             let want = Expected::read(
                 &std::fs::read_to_string(m.with_extension("expect.json")).unwrap_or_default(),
             );
+            // A mistake in a brain file stands in for the folder's file that
+            // declares the same first key, in that file's mod, beside every script
+            // of it [H2].
+            let in_data = m.extension().is_some_and(|e| e == "ron");
+            let mistake_name = m
+                .file_name()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .to_string();
+            let replaced = in_data
+                .then(|| {
+                    let key = first_key(&mistake_name, &src)?;
+                    mods.iter().find_map(|(id, _, _)| {
+                        brain_files(folder, id, &first)
+                            .into_iter()
+                            .find(|(n, t)| first_key(n, t).as_deref() == Some(key.as_str()))
+                            .map(|(n, _)| (id.clone(), n))
+                    })
+                })
+                .flatten();
             let declares = components_of(&src);
             let shares = |t: &str| components_of(t).iter().any(|c| declares.contains(c));
             let (id, deps, held) = mods
                 .iter()
-                .find(|(_, _, held)| held.iter().any(|&i| shares(&texts[i].1)))
+                .find(|(id, _, held)| match &replaced {
+                    Some((owner, _)) => owner == id,
+                    None => held.iter().any(|&i| shares(&texts[i].1)),
+                })
                 .or_else(|| {
                     mods.iter().find(|(id, _, _)| {
                         toml.as_deref()
@@ -628,13 +714,21 @@ pub fn run(root: &Path, files: &[PathBuf], backend: Option<&Arc<Backend>>) -> La
             let mut mod_texts: Vec<(String, String)> = held
                 .iter()
                 .map(|&i| &texts[i])
-                .filter(|(_, t)| !shares(t))
+                .filter(|(_, t)| in_data || !shares(t))
                 .cloned()
                 .collect();
-            let path = "scripts/mistake.pta".to_string();
-            mod_texts.push((path.clone(), src.clone()));
+            let path = if in_data {
+                mistake_name.clone()
+            } else {
+                let path = "scripts/mistake.pta".to_string();
+                mod_texts.push((path.clone(), src.clone()));
+                path
+            };
             let seen = seen_by(&surfaces, deps);
-            let assets = assets_of(id);
+            let assets = match &replaced {
+                Some((_, out)) => assets_with(id, Some((out.as_str(), &mistake_name, &src))),
+                None => assets_of(id),
+            };
             let (built, with, _) = build_mod(backend, &assets, &standins, &mod_texts, id, &seen);
             used.extend(with);
             let Some(d) = first_error_in(&built.diagnostics, &path) else {
@@ -850,7 +944,21 @@ pub fn compare(committed: &str, now: &str) -> Vec<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{mods_of, sketched_mods};
+    use super::{first_key, is_brain_file, mods_of, sketched_mods};
+
+    #[test]
+    fn a_brain_files_mistake_is_matched_by_its_first_key() {
+        assert!(is_brain_file("magpie.brain.ron"));
+        assert!(is_brain_file("magpie.memories.ron"));
+        assert!(!is_brain_file("nightbloom.block.ron"));
+        let brain = "// a brain
+Brain(id: \"game:magpie\", memories: [])
+StateTree(id: \"game:t\", root: State(name: \"s\"))";
+        assert_eq!(first_key("m.brain.ron", brain).as_deref(), Some("game:magpie"));
+        let tree_first = "[StateTree(id: \"game:t\", root: State(name: \"s\")), Brain(id: \"game:b\")]";
+        assert_eq!(first_key("m.brain.ron", tree_first).as_deref(), Some("game:t"));
+        assert_eq!(first_key("q.ron", "Chapter(title: \"x\")"), None);
+    }
 
     /// The sketchbook's `mod.toml` for a folder of several mods: one after another.
     const SKETCH: &str = "# frostcraft/mod.toml

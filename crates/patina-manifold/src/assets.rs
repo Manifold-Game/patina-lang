@@ -113,9 +113,12 @@ fn component_keys(toks: &[ron::Token]) -> Vec<String> {
         .collect()
 }
 
-/// After every data file is added: the components every player's body carries
-/// (`player_component`), from the archetype players join as.
+/// After every data file is added: the engine's own memory kinds, and the
+/// components every player's body carries (`player_component`), from the
+/// archetype players join as.
 pub fn finish(assets: &mut Assets) {
+    // The engine's own memory kinds, which any brain may list [H6].
+    crate::brain_defs::add_engine_kinds(assets);
     let players: Vec<String> = assets
         .iter()
         .filter(|(_, k)| *k == "player_archetype")
