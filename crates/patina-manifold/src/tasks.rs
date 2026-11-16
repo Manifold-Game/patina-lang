@@ -852,8 +852,15 @@ impl Glue<'_> {
                             }
                         };
                         let subject = crate::blocks::cell_subject(b, cell);
-                        // No frames and no entity: the cell is the run's.
-                        let mut args = vec![i32c(0), i64c(0), l(subject)];
+                        // No entity: the cell is the run's, its settings its frame.
+                        let ctx = match self.block_ctx(m, b, frames, res.component) {
+                            Ok(ctx) => ctx,
+                            Err(e) => {
+                                failure = Err(e);
+                                return;
+                            }
+                        };
+                        let mut args = vec![ctx, i64c(0), l(subject)];
                         args.extend(res.params.iter().map(|t| zero_op(*t)));
                         args.push(i32c(1));
                         let mut rs = vec![ValTy::I32];

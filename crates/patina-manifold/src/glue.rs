@@ -67,6 +67,8 @@ pub struct Glue<'a> {
     pub cell: std::cell::RefCell<Option<patina_ir::GlobalId>>,
     /// The mod's block types, by name: what one emits is raised on its cell [E8].
     pub blocks: BTreeSet<String>,
+    /// The holders (by index) whose code reads a setting while it runs.
+    pub settings_read: BTreeSet<usize>,
 }
 
 /// What [`Glue::lower_host`] found the module uses.
@@ -218,6 +220,7 @@ impl<'a> Glue<'a> {
             draws: Default::default(),
             cell: Default::default(),
             blocks: BTreeSet::new(),
+            settings_read: BTreeSet::new(),
         }
     }
 

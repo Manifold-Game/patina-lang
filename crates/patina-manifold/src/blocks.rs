@@ -512,6 +512,7 @@ impl Glue<'_> {
         m: &mut Module,
         o: &crate::offers::Offered<'_>,
         prelude: &patina_sema::HostPrelude,
+        frames: &[crate::glue::Frame<'_>],
     ) -> Result<Function, String> {
         let tf = &prelude.traits[o.trait_id as usize].fns[o.method];
         let mut b = FnBuilder::new(
@@ -539,7 +540,8 @@ impl Glue<'_> {
         // A block's code has no frames and no entity: its subject stands for the
         // cell where one is needed (`random`).
         let p = b.set(ValTy::I32, Expr::Op(l(args)));
-        let mut call_args = vec![i32c(0), i64c(0), l(subject)];
+        let ctx = self.block_ctx(m, &mut b, frames, o.component)?;
+        let mut call_args = vec![ctx, i64c(0), l(subject)];
         for (_, ty) in &tf.params {
             let outs: Vec<Local> = flat(*ty).into_iter().map(|t| b.local(t)).collect();
             crate::wire::decode(&mut b, *ty, &outs, &mut 0, p);
@@ -1132,6 +1134,8 @@ pub const SYSTEM_BLOCKS_FN: &str = "patina.sys.blocks";
 
 /// One block type's handlers, as the block handler system runs them.
 pub struct BlockRuns<'a> {
+    /// The block's index among the mod's holders.
+    pub component: usize,
     /// The type's key (`game:nightbloom`).
     pub key: String,
     /// `on use(player: Player)`, and its label.
@@ -1222,6 +1226,7 @@ impl Glue<'_> {
         ty: Local,
         values: Vec<Operand>,
         by: Option<[Local; 3]>,
+        ctx: Operand,
     ) -> Result<(), String> {
         b.emit(Inst::Call {
             callee: enter.clone(),
@@ -1243,7 +1248,7 @@ impl Glue<'_> {
             b.store(MemTy::I64, l(rec), CELL_PLAYER_LOW, l(lo));
         }
         let subject = cell_subject(b, cell);
-        let mut args = vec![i32c(0), i64c(0), l(subject)];
+        let mut args = vec![ctx, i64c(0), l(subject)];
         args.extend(values);
         b.call_fn(function, args, &[]);
         let g = self.cell_global(m);
@@ -1273,6 +1278,7 @@ impl Glue<'_> {
         &self,
         m: &mut Module,
         runs: &[BlockRuns<'_>],
+        frames: &[crate::glue::Frame<'_>],
     ) -> Result<Vec<Function>, String> {
         let v = &self.resolved.version;
         let host_events = format!("manifold:core/host-events@{v}");
@@ -1389,6 +1395,13 @@ impl Glue<'_> {
                                 };
                                 let ours = b.bin32(BinOp::Eq, l(ty), l(id));
                                 b.if_(l(ours), |b| {
+                                    let ctx = match self.block_ctx(m, b, frames, r.component) {
+                                        Ok(ctx) => ctx,
+                                        Err(e) => {
+                                            failure = Err(e);
+                                            return;
+                                        }
+                                    };
                                     let player = if h.params.is_empty() {
                                         vec![]
                                     } else {
@@ -1396,7 +1409,7 @@ impl Glue<'_> {
                                     };
                                     if let Err(e) = self.run_block_handler(
                                         m, b, &enter, &leave, &h.qualified, label, cell, ty,
-                                        player, Some([peer, hi, lo]),
+                                        player, Some([peer, hi, lo]), ctx,
                                     ) {
                                         failure = Err(e);
                                     }
@@ -1421,6 +1434,15 @@ impl Glue<'_> {
                                             return;
                                         }
                                     };
+                                    // Its settings, once for the batch.
+                                    let ctx = match self.block_ctx(m, b, frames, r.component) {
+                                        Ok(ctx) => ctx,
+                                        Err(e) => {
+                                            failure = Err(e);
+                                            return;
+                                        }
+                                    };
+                                    let ctx = b.set(ValTy::I32, Expr::Op(ctx));
                                     let cells = read_varint32(b, p);
                                     let j = b.set(ValTy::I32, Expr::Op(i32c(0)));
                                     b.loop_(|b| {
@@ -1431,7 +1453,7 @@ impl Glue<'_> {
                                         read_varint(b, p);
                                         if let Err(e) = self.run_block_handler(
                                             m, b, &enter, &leave, function, *label, cell, id,
-                                            vec![], None,
+                                            vec![], None, l(ctx),
                                         ) {
                                             failure = Err(e);
                                         }
@@ -1459,6 +1481,14 @@ impl Glue<'_> {
                                         return;
                                     }
                                 };
+                                let ctx = match self.block_ctx(m, b, frames, r.component) {
+                                    Ok(ctx) => ctx,
+                                    Err(e) => {
+                                        failure = Err(e);
+                                        return;
+                                    }
+                                };
+                                let ctx = b.set(ValTy::I32, Expr::Op(ctx));
                                 let per_second = b.call(rate.clone(), vec![], &[ValTy::I32])[0];
                                 let per_second = b.un(UnOp::ExtendU, ValTy::I32, l(per_second));
                                 let per_second = b.un(UnOp::I64ToF64, ValTy::I64, l(per_second));
@@ -1501,7 +1531,7 @@ impl Glue<'_> {
                                         .collect();
                                     if let Err(e) = self.run_block_handler(
                                         m, b, &enter, &leave, &h.qualified, label, cell, id,
-                                        values, None,
+                                        values, None, l(ctx),
                                     ) {
                                         failure = Err(e);
                                     }
@@ -1527,5 +1557,298 @@ impl Glue<'_> {
         let mut out = skips.finish()?;
         out.push(b.finish());
         Ok(out)
+    }
+}
+
+/// `(text, len) -> i64`: a whole number written in decimal (`-12`).
+pub const TEXT_INT: &str = "patina.text.int";
+/// `(text, len) -> f64`: a number written in decimal (`480.0`, `-1.5e2`).
+pub const TEXT_FLOAT: &str = "patina.text.float";
+
+/// The function that reads block `name`'s settings: `() -> ctx`.
+pub fn block_settings_name(name: &str) -> String {
+    format!("patina.block.settings.{name}")
+}
+
+/// The digit at `p + i`, and whether it is one.
+fn digit_at(b: &mut FnBuilder, p: Local, i: Local) -> (Local, Local) {
+    let at = b.bin32(BinOp::Add, l(p), l(i));
+    let c = b.load(MemTy::U8, l(at), 0);
+    let d = b.bin32(BinOp::Sub, l(c), i32c(i32::from(b'0')));
+    let is = b.bin32(BinOp::LtU, l(d), i32c(10));
+    (d, is)
+}
+
+/// [`TEXT_INT`].
+fn text_int_fn() -> Function {
+    let mut b = FnBuilder::new(TEXT_INT, vec![ValTy::I32, ValTy::I32], vec![ValTy::I64]);
+    let (p, n) = (b.param(0), b.param(1));
+    let i = b.set(ValTy::I32, Expr::Op(i32c(0)));
+    let neg = b.set(ValTy::I32, Expr::Op(i32c(0)));
+    let v = b.set(ValTy::I64, Expr::Op(i64c(0)));
+    let any = b.bin32(BinOp::GtS, l(n), i32c(0));
+    b.if_(l(any), |b| {
+        let c = b.load(MemTy::U8, l(p), 0);
+        let minus = b.bin32(BinOp::Eq, l(c), i32c(i32::from(b'-')));
+        b.if_(l(minus), |b| {
+            b.assign(neg, Expr::Op(i32c(1)));
+            b.assign(i, Expr::Op(i32c(1)));
+        });
+    });
+    b.loop_(|b| {
+        let done = b.bin32(BinOp::GeS, l(i), l(n));
+        b.emit(Inst::BrIf(l(done), 1));
+        let (d, is) = digit_at(b, p, i);
+        let not = b.un(UnOp::Eqz, ValTy::I32, l(is));
+        b.emit(Inst::BrIf(l(not), 1));
+        let ten = b.bin64(BinOp::Mul, l(v), i64c(10));
+        let d = b.un(UnOp::ExtendU, ValTy::I32, l(d));
+        b.assign(v, Expr::Bin(BinOp::Add, ValTy::I64, l(ten), l(d)));
+        b.assign(i, Expr::Bin(BinOp::Add, ValTy::I32, l(i), i32c(1)));
+        b.emit(Inst::Br(0));
+    });
+    b.if_(l(neg), |b| b.assign(v, Expr::Bin(BinOp::Sub, ValTy::I64, i64c(0), l(v))));
+    b.ret(vec![l(v)]);
+    b.finish()
+}
+
+/// [`TEXT_FLOAT`]: its digits as a whole number, then scaled once by the power
+/// of ten its point and exponent say.
+fn text_float_fn() -> Function {
+    let mut b = FnBuilder::new(TEXT_FLOAT, vec![ValTy::I32, ValTy::I32], vec![ValTy::F64]);
+    let (p, n) = (b.param(0), b.param(1));
+    let i = b.set(ValTy::I32, Expr::Op(i32c(0)));
+    let neg = b.set(ValTy::I32, Expr::Op(i32c(0)));
+    let mant = b.set(ValTy::I64, Expr::Op(i64c(0)));
+    let scale = b.set(ValTy::I32, Expr::Op(i32c(0)));
+    let point = b.set(ValTy::I32, Expr::Op(i32c(0)));
+    let any = b.bin32(BinOp::GtS, l(n), i32c(0));
+    b.if_(l(any), |b| {
+        let c = b.load(MemTy::U8, l(p), 0);
+        let minus = b.bin32(BinOp::Eq, l(c), i32c(i32::from(b'-')));
+        b.if_(l(minus), |b| {
+            b.assign(neg, Expr::Op(i32c(1)));
+            b.assign(i, Expr::Op(i32c(1)));
+        });
+    });
+    // The digits, and the point among them.
+    b.loop_(|b| {
+        let done = b.bin32(BinOp::GeS, l(i), l(n));
+        b.emit(Inst::BrIf(l(done), 1));
+        let at = b.bin32(BinOp::Add, l(p), l(i));
+        let c = b.load(MemTy::U8, l(at), 0);
+        let dot = b.bin32(BinOp::Eq, l(c), i32c(i32::from(b'.')));
+        b.if_(l(dot), |b| {
+            b.assign(point, Expr::Op(i32c(1)));
+            b.assign(i, Expr::Bin(BinOp::Add, ValTy::I32, l(i), i32c(1)));
+            b.emit(Inst::Br(1));
+        });
+        let (d, is) = digit_at(b, p, i);
+        let not = b.un(UnOp::Eqz, ValTy::I32, l(is));
+        b.emit(Inst::BrIf(l(not), 1));
+        let ten = b.bin64(BinOp::Mul, l(mant), i64c(10));
+        let d = b.un(UnOp::ExtendU, ValTy::I32, l(d));
+        b.assign(mant, Expr::Bin(BinOp::Add, ValTy::I64, l(ten), l(d)));
+        b.if_(l(point), |b| {
+            b.assign(scale, Expr::Bin(BinOp::Sub, ValTy::I32, l(scale), i32c(1)))
+        });
+        b.assign(i, Expr::Bin(BinOp::Add, ValTy::I32, l(i), i32c(1)));
+        b.emit(Inst::Br(0));
+    });
+    // An exponent: `e`, a sign, digits.
+    let more = b.bin32(BinOp::LtS, l(i), l(n));
+    b.if_(l(more), |b| {
+        let at = b.bin32(BinOp::Add, l(p), l(i));
+        let c = b.load(MemTy::U8, l(at), 0);
+        let lower = b.bin32(BinOp::Or, l(c), i32c(0x20));
+        let e = b.bin32(BinOp::Eq, l(lower), i32c(i32::from(b'e')));
+        b.if_(l(e), |b| {
+            b.assign(i, Expr::Bin(BinOp::Add, ValTy::I32, l(i), i32c(1)));
+            let rest = b.bin32(BinOp::Sub, l(n), l(i));
+            let start = b.bin32(BinOp::Add, l(p), l(i));
+            let exp = b.call_fn(TEXT_INT, vec![l(start), l(rest)], &[ValTy::I64])[0];
+            let plus = b.load(MemTy::U8, l(start), 0);
+            let plus = b.bin32(BinOp::Eq, l(plus), i32c(i32::from(b'+')));
+            b.if_(l(plus), |b| {
+                let s1 = b.bin32(BinOp::Add, l(start), i32c(1));
+                let r1 = b.bin32(BinOp::Sub, l(rest), i32c(1));
+                let x = b.call_fn(TEXT_INT, vec![l(s1), l(r1)], &[ValTy::I64])[0];
+                b.assign(exp, Expr::Op(l(x)));
+            });
+            let exp = b.un(UnOp::Wrap, ValTy::I64, l(exp));
+            b.assign(scale, Expr::Bin(BinOp::Add, ValTy::I32, l(scale), l(exp)));
+        });
+    });
+    let v = b.un(UnOp::I64ToF64, ValTy::I64, l(mant));
+    let pow = b.set(ValTy::F64, Expr::Op(Operand::F64(1.0f64.to_bits())));
+    let k = b.set(ValTy::I32, Expr::Op(l(scale)));
+    let down = b.bin32(BinOp::LtS, l(k), i32c(0));
+    b.if_(l(down), |b| b.assign(k, Expr::Bin(BinOp::Sub, ValTy::I32, i32c(0), l(k))));
+    b.loop_(|b| {
+        let done = b.bin32(BinOp::LeS, l(k), i32c(0));
+        b.emit(Inst::BrIf(l(done), 1));
+        b.assign(
+            pow,
+            Expr::Bin(BinOp::Mul, ValTy::F64, l(pow), Operand::F64(10.0f64.to_bits())),
+        );
+        b.assign(k, Expr::Bin(BinOp::Sub, ValTy::I32, l(k), i32c(1)));
+        b.emit(Inst::Br(0));
+    });
+    let out = b.set(ValTy::F64, Expr::Op(l(v)));
+    b.if_else(
+        l(down),
+        |b| b.assign(out, Expr::Bin(BinOp::DivS, ValTy::F64, l(v), l(pow))),
+        |b| b.assign(out, Expr::Bin(BinOp::Mul, ValTy::F64, l(v), l(pow))),
+    );
+    b.if_(l(neg), |b| b.assign(out, Expr::Un(UnOp::FNeg, ValTy::F64, l(out))));
+    b.ret(vec![l(out)]);
+    b.finish()
+}
+
+impl Glue<'_> {
+    /// The context a run of a block's code is given: a table holding, at the
+    /// block's place, a frame of its settings, read once here for the runs it is
+    /// handed to (`kind-settings.of`) [B1]. 0 for a block with no settings: its
+    /// code reads no frame.
+    pub(crate) fn block_ctx(
+        &self,
+        m: &mut Module,
+        b: &mut FnBuilder,
+        frames: &[crate::glue::Frame<'_>],
+        component: usize,
+    ) -> Result<Operand, String> {
+        let c = frames[component].component;
+        if c.settings.is_empty() || !self.settings_read.contains(&component) {
+            return Ok(i32c(0));
+        }
+        let name = block_settings_name(&c.name);
+        if m.function(&name).is_none() {
+            let f = self.block_settings_fn(m, &frames[component], component)?;
+            m.functions.push(f);
+        }
+        Ok(l(b.call_fn(&name, vec![], &[ValTy::I32])[0]))
+    }
+
+    /// [`block_settings_name`]: `kind-settings.of("manifold:block", key)`, a
+    /// postcard list of each declared setting's name and its value as RON text,
+    /// in the order the mod declared them, defaults filled. Each value is read as
+    /// its setting's type into the block's frame, at the setting's slot.
+    fn block_settings_fn(
+        &self,
+        m: &mut Module,
+        frame: &crate::glue::Frame<'_>,
+        component: usize,
+    ) -> Result<Function, String> {
+        let c = frame.component;
+        let key = c
+            .block
+            .as_ref()
+            .and_then(|b| b.def.as_ref())
+            .map(|d| d.key.clone())
+            .ok_or_else(|| format!("the block `{}` has no definition", c.name))?;
+        let iface = format!("manifold:storage/kind-settings@{}", self.resolved.version);
+        let (of, sig) = self.import(m, &iface, "of")?;
+        let ret = self.types.result_of(&iface, "of")?;
+        let (opt_po, _) = self.types.option_payload(&ret)?;
+        let (reg, reg_len) = Self::text(m, BLOCK_REGISTRY);
+        let (key_at, key_len) = Self::text(m, &key);
+        let (none, none_len) = Self::text(
+            m,
+            &format!("the game gives `{}` no settings: its mod declares none for its kind", c.name),
+        );
+        let (odd, odd_len) = Self::text(
+            m,
+            &format!("the game's settings for `{}` are not the ones its script declares", c.name),
+        );
+        if m.function(TEXT_INT).is_none() {
+            m.functions.push(text_int_fn());
+        }
+        if m.function(TEXT_FLOAT).is_none() {
+            m.functions.push(text_float_fn());
+        }
+        let mut b = FnBuilder::new(block_settings_name(&c.name), vec![], vec![ValTy::I32]);
+        let rp = Self::alloc(&mut b, self.types.size(&ret).max(16), 8);
+        let args = vec![reg, reg_len, key_at, key_len, l(rp)];
+        self.checked(&sig, &args, &b)?;
+        b.emit(Inst::Call {
+            callee: of,
+            args,
+            results: vec![],
+        });
+        let some = b.load(MemTy::U8, l(rp), 0);
+        let missing = b.un(UnOp::Eqz, ValTy::I32, l(some));
+        b.if_(l(missing), |b| {
+            b.call_fn(FAIL_HERE, vec![none.clone(), none_len.clone()], &[]);
+        });
+        let ptr = b.load(MemTy::I32, l(rp), opt_po);
+        let p = b.set(ValTy::I32, Expr::Op(l(ptr)));
+        let count = read_varint32(&mut b, p);
+        let wrong = b.bin32(BinOp::Ne, l(count), i32c(c.settings.len() as i32));
+        b.if_(l(wrong), |b| {
+            b.call_fn(FAIL_HERE, vec![odd.clone(), odd_len.clone()], &[]);
+        });
+        let fr = Self::alloc(&mut b, frame.layout.size.max(8), 8);
+        let ctx_at = patina_ir::lower::ctx_offset(component as u16);
+        let ctx = Self::alloc(&mut b, ctx_at + 8, 8);
+        b.store(MemTy::I32, l(ctx), ctx_at, l(fr));
+        for (i, s) in c.settings.iter().enumerate() {
+            // (name, value): the name is the declaration's, in its order.
+            let n = read_varint32(&mut b, p);
+            b.assign(p, Expr::Bin(BinOp::Add, ValTy::I32, l(p), l(n)));
+            let vl = read_varint32(&mut b, p);
+            let vp = b.set(ValTy::I32, Expr::Op(l(p)));
+            b.assign(p, Expr::Bin(BinOp::Add, ValTy::I32, l(p), l(vl)));
+            let slot = frame.layout.setting(i);
+            match patina_ir::frame::stored(s.ty) {
+                patina_ir::frame::Stored::I64 => {
+                    let v = b.call_fn(TEXT_INT, vec![l(vp), l(vl)], &[ValTy::I64])[0];
+                    b.store(MemTy::I64, l(fr), slot.offset, l(v));
+                }
+                patina_ir::frame::Stored::F64 => {
+                    let v = b.call_fn(TEXT_FLOAT, vec![l(vp), l(vl)], &[ValTy::F64])[0];
+                    b.store(MemTy::F64, l(fr), slot.offset, l(v));
+                }
+                patina_ir::frame::Stored::I32 if s.ty == patina_sema::Ty::Bool => {
+                    let c0 = b.load(MemTy::U8, l(vp), 0);
+                    let t = b.bin32(BinOp::Eq, l(c0), i32c(i32::from(b't')));
+                    b.store(MemTy::I32, l(fr), slot.offset, l(t));
+                }
+                patina_ir::frame::Stored::Bytes => {
+                    // A key or a string, written in quotes.
+                    let (at, len) = (
+                        b.set(ValTy::I32, Expr::Op(l(vp))),
+                        b.set(ValTy::I32, Expr::Op(l(vl))),
+                    );
+                    let c0 = b.load(MemTy::U8, l(vp), 0);
+                    let quoted = b.bin32(BinOp::Eq, l(c0), i32c(i32::from(b'"')));
+                    b.if_(l(quoted), |b| {
+                        b.assign(at, Expr::Bin(BinOp::Add, ValTy::I32, l(at), i32c(1)));
+                        b.assign(len, Expr::Bin(BinOp::Sub, ValTy::I32, l(len), i32c(2)));
+                    });
+                    b.store(MemTy::I32, l(fr), slot.offset, l(at));
+                    b.store(MemTy::I32, l(fr), slot.offset + 4, l(len));
+                }
+                _ => {
+                    return Err(format!(
+                        "`{}`'s setting `{}` is of a type a block's kind settings don't carry in this compiler",
+                        c.name, s.name
+                    ));
+                }
+            }
+        }
+        b.ret(vec![l(ctx)]);
+        Ok(b.finish())
+    }
+}
+
+/// A setting's default as RON text, as a kind's settings carry it.
+pub fn ron_text(c: &patina_sema::items::Const) -> String {
+    use patina_sema::items::Const;
+    match c {
+        Const::Int(n) => n.to_string(),
+        Const::Bool(b) => b.to_string(),
+        Const::Float(bits) => format!("{:?}", f64::from_bits(*bits)),
+        Const::Str(s) | Const::Asset(s) => format!("{s:?}"),
+        _ => String::new(),
     }
 }

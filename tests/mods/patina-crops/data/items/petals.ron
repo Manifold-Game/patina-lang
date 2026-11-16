@@ -1,0 +1,4 @@
+// What a picked nightbloom gives.
+[
+    ItemKind(id: "patina-crops:night_petal", components: { "manifold:max_stack": 16 }),
+]

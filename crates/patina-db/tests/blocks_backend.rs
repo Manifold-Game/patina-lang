@@ -923,6 +923,13 @@ fn bloom_host(stage: u32) -> Scripted {
         Ok(vec![])
     });
     h.on("manifold:core/host-events#handled", |_, _| Ok(vec![]));
+    // The bloom's kind settings: `[("grow_time", "480.0")]`, as RON text.
+    h.on("manifold:storage/kind-settings#of", |cx, args| {
+        let rp = args[4].i32() as u32;
+        let settings = [varint(1), text_bytes("grow_time"), text_bytes("480.0")].concat();
+        cx.list_at(rp, 1, 4, &settings);
+        Ok(vec![])
+    });
     h
 }
 
@@ -1315,4 +1322,64 @@ fn a_found_block_kept_across_a_wait_is_called_by_its_cell() {
             Val::I32(2001),
         ]
     );
+}
+
+/// A block's setting is its kind's, read with `kind-settings.of` for the runs it
+/// is handed to: a data patch reaches the running script [B1].
+#[test]
+fn a_blocks_setting_is_read_from_its_kind() {
+    let linked = bloom_mod(
+        "block Bloom {
+    let grow_time = 8min
+    let cap = 3
+
+    on every ~grow_time {
+        if block.stage < cap { block.stage = min(block.stage + 1, 4) }
+    }
+}
+",
+    );
+    let event = [
+        varint(28),
+        text_bytes(TIMER_KEY),
+        varint(1),
+        cell_bytes([5, 64, -3]),
+        varint(1002),
+    ]
+    .concat();
+    let run = |cap: &'static str| {
+        let mut h = bloom_host(2);
+        // The kind's settings, in the order the mod declared them.
+        h.on("manifold:storage/kind-settings#of", move |cx, args| {
+            assert_eq!(cx.text(args[0], args[1]), "manifold:block");
+            assert_eq!(cx.text(args[2], args[3]), "m:bloom");
+            let rp = args[4].i32() as u32;
+            let settings = [
+                varint(2),
+                text_bytes("grow_time"),
+                text_bytes("480.0"),
+                text_bytes("cap"),
+                text_bytes(cap),
+            ]
+            .concat();
+            cx.list_at(rp, 1, 4, &settings);
+            Ok(vec![])
+        });
+        let records = [varint(1), varint(1), event.clone()].concat();
+        h.on("manifold:core/host-events#take-events", move |cx, args| {
+            let rp = args[0].i32() as u32;
+            let at = cx.alloc(&records);
+            cx.u32(rp, at);
+            cx.u32(rp + 4, records.len() as u32);
+            Ok(vec![])
+        });
+        let mut m = Machine::new(&linked.pir, h);
+        m.call(patina_manifold::blocks::SYSTEM_BLOCKS_FN, &[Val::I32(1)])
+            .unwrap();
+        assert!(m.host.failing.is_empty(), "{:?}", m.host.failing);
+        set(&m).len()
+    };
+    // At stage 2: a cap of 3 lets it grow; one the kind sets to 2 doesn't.
+    assert_eq!(run("3"), 1, "grown");
+    assert_eq!(run("2"), 0, "held by the kind's setting");
 }

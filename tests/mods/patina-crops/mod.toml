@@ -1,0 +1,28 @@
+# Rung 11's crops (blocks): the nightbloom of examples/scripts/06-crops, as the
+# example writes it (scripts/nightbloom.pta), with this mod's keys. Its blocks are
+# in the engine's form under assets/blocks: the nightbloom (its `stage`, usable,
+# and a `grow_time` of a second, so a test sees it grow), and water and grass,
+# which stand in for the base library's. Its petal is an item kind of its own.
+# scripts/ticker.pta is for the tests alone.
+[package]
+id = "patina-crops"
+name = "patina-crops"
+display_name = "Patina Crops"
+version = "0.1.0"
+sdk = "0.2"
+side = "both"
+kind = "game-module"
+wasm = "patina_crops.component.wasm"
+data_format = 1
+
+[assets]
+dir = "assets"
+
+# Changing a bloom's stage writes a block value that is not its type's default
+# (`build.state`); picking mints petals (`item.give`).
+[permissions]
+uses = ["build.state", "item.give"]
+
+# Patina modules keep nothing in their own memory between calls.
+[runtime]
+memory = "scratch"

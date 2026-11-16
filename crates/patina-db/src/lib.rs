@@ -1325,6 +1325,22 @@ impl Db {
             effects,
             access,
             wide_things: names.wide_things,
+            settings_read: bodies
+                .iter()
+                .filter(|(_, _, body, _)| {
+                    let mut reads = false;
+                    patina_sema::thir::walk(&body.stmts, &mut |n| {
+                        if let patina_sema::thir::Node::Expr(e) = n
+                            && matches!(e.kind, patina_sema::thir::ExprKind::Setting(_))
+                        {
+                            reads = true;
+                        }
+                        !reads
+                    });
+                    reads
+                })
+                .map(|(ci, _, _, _)| *ci)
+                .collect(),
         };
         match self.backend.link(&input) {
             Ok(mut linked) => {

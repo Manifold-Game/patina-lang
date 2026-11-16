@@ -1,0 +1,7 @@
+// Stands in for the base library's water: only `near` reads it.
+Block(
+    name: "patina-crops:water",
+    is_solid: true,
+    render_pass: Opaque,
+    textures: All("patina-crops:block/water"),
+)

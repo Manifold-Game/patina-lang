@@ -1,0 +1,14 @@
+// The example's nightbloom (examples/scripts/06-crops/nightbloom.block.ron) in
+// the engine's form: its stage, usable, and a grow_time of a second for the
+// tests (the example's script says 8min; the definition's value wins).
+Block(
+    name: "patina-crops:nightbloom",
+    is_solid: false,
+    render_pass: Cutout,
+    textures: All("patina-crops:block/nightbloom"),
+    properties: [
+        (name: "stage", kind: Int(min: 0, max: 4), default: 0),
+    ],
+    settings: { "grow_time": 1.0 },
+    traits: { "manifold:usable": true },
+)

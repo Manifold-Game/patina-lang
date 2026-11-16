@@ -112,6 +112,9 @@ pub struct LinkInput<'a> {
     /// The mod's things are wide (`patina_ir::lower::wide_things`): as its bodies
     /// were lowered.
     pub wide_things: bool,
+    /// The holders (by index) whose code reads a setting while it runs: a block
+    /// among them reads its kind settings for its runs [B1].
+    pub settings_read: std::collections::BTreeSet<usize>,
 }
 
 /// A linked module: the component and what goes with it.
@@ -400,6 +403,7 @@ impl Backend {
             input.amounts.to_vec(),
         );
         glue.pred_global = pred_global;
+        glue.settings_read = input.settings_read.clone();
         glue.blocks = input
             .components
             .iter()
@@ -1119,6 +1123,7 @@ impl Backend {
                 .map(|d| d.key.clone())
                 .ok_or_else(|| format!("the block `{}` has no definition", c.name))?;
             let mut r = blocks::BlockRuns {
+                component: ci,
                 key: key.clone(),
                 on_use: None,
                 timers: Vec::new(),
@@ -1160,7 +1165,7 @@ impl Backend {
             block_runs.push(r);
         }
         if !block_runs.is_empty() {
-            for f in glue.block_system(&mut m, &block_runs)? {
+            for f in glue.block_system(&mut m, &block_runs, &frames)? {
                 if f.name == blocks::SYSTEM_BLOCKS_FN {
                     system_fns.push(f.name.clone());
                 }
@@ -1740,7 +1745,7 @@ impl Backend {
             let id = offers::function_id(input.mod_id, &o.func.qualified);
             // A block type's: called on one of its cells, through its own export.
             let f = if o.comp.is_block() {
-                let f = glue.block_offer_entry(&mut m, o, input.prelude)?;
+                let f = glue.block_offer_entry(&mut m, o, input.prelude, &frames)?;
                 block_offer_entries.push((id, f.name.clone()));
                 f
             } else {
@@ -1874,6 +1879,18 @@ impl Backend {
                     .collect::<Vec<_>>(),
                 timers: &timer_decls,
                 block_timers: &block_timer_decls,
+                block_kinds: &input
+                    .components
+                    .iter()
+                    .enumerate()
+                    .filter(|(ci, c)| {
+                        c.is_block() && !c.settings.is_empty() && input.settings_read.contains(ci)
+                    })
+                    .filter_map(|(ci, c)| {
+                        let def = c.block.as_ref()?.def.as_ref()?;
+                        Some((def.key.clone(), ci))
+                    })
+                    .collect::<Vec<_>>(),
                 block_catch_ups: &block_catch_ups,
                 block_events: &block_events,
                 timer_system: (!timer_decls.is_empty()).then_some(timers::SYSTEM_TIMERS),

@@ -1,0 +1,7 @@
+// The blocks the crops declare, as asset paths under assets/.
+[
+    "blocks/nightbloom.ron",
+    "blocks/water.ron",
+    "blocks/grass.ron",
+    "blocks/ticker.ron",
+]

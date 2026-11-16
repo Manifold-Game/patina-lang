@@ -502,6 +502,9 @@ pub struct DeclInput<'a> {
     pub timer_system: Option<&'a str>,
     /// The mod's block timers (`ScriptDecls.block_timers`) [B4].
     pub block_timers: &'a [BlockTimerDecl],
+    /// The mod's block types with settings, each by its key and its index among
+    /// the holders: their kind settings (`ScriptDecls.kind_settings`) [B1].
+    pub block_kinds: &'a [(String, usize)],
     /// The block types with a catch-up handler, by key [B5].
     pub block_catch_ups: &'a [String],
     /// The block events each type is heard for: its key and the kinds' bits (8,
@@ -982,6 +985,26 @@ pub fn encode(bundle: &HostBundle, input: &DeclInput<'_>) -> Result<Vec<u8>, Str
                                 ("block_type", Value::str(t.block_type.clone())),
                                 ("form", timer_form(t.form)),
                                 ("values", Value::List(Vec::new())),
+                            ])
+                        })),
+                    ),
+                    (
+                        "kind_settings",
+                        Value::list(input.block_kinds.iter().map(|(key, ci)| {
+                            let c = &input.components[*ci];
+                            Value::record([
+                                ("registry", Value::str("manifold:block")),
+                                ("kind", Value::str(key.clone())),
+                                (
+                                    "settings",
+                                    Value::list(c.settings.iter().enumerate().map(|(i, s)| {
+                                        Value::record([
+                                            ("name", Value::str(s.name.clone())),
+                                            ("meta", setting_meta(c, i, input)),
+                                            ("value", Value::str(crate::blocks::ron_text(&s.init))),
+                                        ])
+                                    })),
+                                ),
                             ])
                         })),
                     ),
