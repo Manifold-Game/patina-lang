@@ -111,7 +111,10 @@ language rules are in [decisions](decisions.md); these are the compiler's side o
   maybe-nothing, assignment only, no world access. A component's `upgrade` runs once per
   part, with that part's old shape; all parts share one persist version.
 - **Messages** take whole text with `{@action}` arguments (the `text-bytes` payload).
-- **Brain hooks** are named `mod:name` in brain files. Hooks and motion steps are a mod's
+- **Brain hooks** are named bare in brain files when they are the brain's own mod's
+  (`Script("shininess")`, or `Script("Magpie.shininess")` when two components have the
+  name), and `mod:name` when they are another mod's [H2; engine ask E5: a bare name
+  links in the mod whose data declared the brain]. Hooks and motion steps are a mod's
   callable functions with the fixed signatures `host.json` lists, so a base pack can
   provide them to other mods; the engine calls them as itself.
 - **Calls between mods** (engine spec `2026-11-09-mod-calls-design.md`: owner-run calls)
