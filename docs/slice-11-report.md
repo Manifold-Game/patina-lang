@@ -147,8 +147,13 @@ One run at `bd4d7f1` on `bc0cc1761`, the lease alone, and again on `4e9c3f626`
   185,867 and 1,877,552 at 1, 100 and 1,000 in reach: 2.2 to 2.4% over rung 9's, the
   same in three runs alone), but its engine time is 6 to 10% over rung 9's time pins
   (2,554 to 2,566 µs at 1,000 against 2,365), close enough that one row crossed its
-  check (a tenth and 3 µs) in the whole run. The search now reads offering cells by
-  chunk as well as entities. Those pins are the orchestrator's to re-set.
+  check (a tenth and 3 µs) in the whole run. The search builds a found thing per
+  entity now (handle, position, distance, offer, lasting): +0.2 µs and 40 fuel an
+  entity. Decided 2026-11-16: the fuel pins stay; the time pins are re-set to the
+  highest of the three runs (10.0, 253.1 and 2,565.8 µs), the check unchanged, with
+  the cause in the test's comment (rung 9's were measured unpinned). Run again at
+  release, pinned: 4 of 4 pass (`bench_across` 9.9, 261.7 and 2,636.1 µs, against
+  checks of 14.0, 281.4 and 2,825.4).
 
 **End to end**, on `bc0cc1761`:
 
@@ -293,6 +298,12 @@ in this rung.
    property of a second type costs 807 bytes to read and 1,276 to write. One helper
    taking the slot's cache would make that about 100 each: about 700 and 1,150 saved
    for each further type and property.
+4. **Where `offering-near`'s cost an entity goes.** Against `entity.offering`, rung
+   9's search across mods costs 40 fuel and 0.2 µs more for each entity it finds
+   (1,877,552 against 1,837,512 fuel, 2,566 against 2,365 µs at 1,000): the engine
+   builds a found thing per entity (the tick's handle table, the distance) and the
+   caller reads 88-byte rows where it read 24. To measure, split between the two,
+   before deciding what to cut.
 
 ## 7. Load, measured
 
@@ -462,4 +473,5 @@ at the line · `7f99efa` the block system on 27 to 29 · `9f7262a` `set_block`'s
 `50076e6` a thing's width · `ddef6af` bytes · `d8146a8` the nightbloom end to end, kind
 settings · `20432d1` event 26 · `cb0c43f` the rest of stage 8 · `3bfb1a0` ladder ·
 `7dd8c8d` load, gated; fmt · `7f3d171` the amount words, a setting from data ·
-`bd4d7f1` fmt · this report and `docs/limits.md`.
+`bd4d7f1` fmt · `5992633` this report and `docs/limits.md` · the last, `bench_across`'s
+time pins re-set.

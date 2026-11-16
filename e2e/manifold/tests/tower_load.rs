@@ -493,6 +493,13 @@ fn firing_of(kind: Kind, near: usize, ticks: u32, count: usize) -> Firing {
 /// 125,046 and 190.2; 23,074 and 80.1; 534,046 and 634.9; 24,156 and 83.9; 865,883
 /// and 685.6. Across mods 6,697, 227,847 and 2,269,309; a spawn 5,698; a range
 /// 8,092.)
+///
+/// These figures were measured unpinned (rung 9). Rung 11 re-set `bench_across`'s
+/// times, not its fuel: the search moved to `offering-near` (rung 11 E7), which
+/// builds a found thing per entity (handle, position, distance, offer, lasting):
+/// +0.2 us an entity; measured pinned to Zen 5 CPUs 0-3, three runs, 2026-11-16.
+/// They were 9.1, 233.8 and 2,365.3 us; each is now the highest of the three runs.
+/// The fuel, 3,357, 185,867 and 1,877,552 on the new path, is within its tenth.
 const PINNED: &[(&str, usize, f64, f64)] = &[
     ("bench_timer", 100, 900.0, 4.0),
     ("bench_find", 100, 3336.0, 13.0),
@@ -508,9 +515,9 @@ const PINNED: &[(&str, usize, f64, f64)] = &[
     ("bench_strongest", 1000, 530753.0, 629.7),
     ("bench_shoot", 1000, 20867.0, 82.5),
     ("bench_splash", 1000, 862566.0, 646.3),
-    ("bench_across", 1, 3277.0, 9.1),
-    ("bench_across", 100, 181827.0, 233.8),
-    ("bench_across", 1000, 1837512.0, 2365.3),
+    ("bench_across", 1, 3277.0, 10.0),
+    ("bench_across", 100, 181827.0, 253.1),
+    ("bench_across", 1000, 1837512.0, 2565.8),
     ("bench_spawn", 0, 2581.0, 8.2),
     ("bench_range", 0, 4916.0, 3.9),
 ];
