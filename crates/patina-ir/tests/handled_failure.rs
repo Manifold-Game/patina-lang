@@ -79,6 +79,13 @@ fn a_failed_put_undoes_the_take_in_its_argument() {
     );
     assert_eq!(names(&log), UNDONE);
     assert_eq!(log[4].1, [Val::I32(0)]);
+    // And with `if let`, whose `else` is the failure.
+    let (log, _) = run(
+        "if let done = nest.put(beak.take()) { } else { return }",
+        "",
+    );
+    assert_eq!(names(&log), UNDONE);
+    assert_eq!(log[4].1, [Val::I32(0)]);
 }
 
 /// A function of the mod that fails, and one that changes `seen` and gives it.

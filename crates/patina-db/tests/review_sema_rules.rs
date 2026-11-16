@@ -661,9 +661,10 @@ fn s12_an_unknown_need_that_is_used_is_still_one_error() {
 }
 
 #[test]
-fn s12_if_let_over_a_call_that_can_fail_is_one_error() {
+fn s12_if_let_over_a_call_that_can_fail_takes_its_success() {
     // It was "the failure must be handled" and "this is always an int": two
-    // errors, neither saying that decisions A1 allows it and it isn't built.
+    // errors, neither saying that decisions A1 allows it. Since rung 12 it is
+    // built: the success is bound, and `else` is the failure.
     let Some(o) = probe(
         "component C1 {
     needs lib: Lib
@@ -676,15 +677,23 @@ fn s12_if_let_over_a_call_that_can_fail_is_one_error() {
     ) else {
         return;
     };
+    o.clean();
+    // The success's type, when written, is the call's.
+    let Some(o) = probe(
+        "component C1 {
+    needs lib: Lib
+    var n = 0
+    on use(user: Player) {
+        if let v: bool = lib.risky(1) { n = 1 } else { n = 2 }
+    }
+}
+",
+    ) else {
+        return;
+    };
     let e = o.only();
-    assert_eq!(
-        (e.code, e.line, e.token.as_str()),
-        ("P0910", 5, "lib.risky(1)")
-    );
-    assert_eq!(
-        e.message,
-        "`if let` over a call that can fail isn't built in this compiler yet"
-    );
+    assert_eq!((e.code, e.token.as_str()), ("P0711", "bool"));
+    assert_eq!(e.message, "the success is an int, so this can't be a bool");
 }
 
 #[test]

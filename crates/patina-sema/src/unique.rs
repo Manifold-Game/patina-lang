@@ -842,6 +842,32 @@ impl Pass<'_> {
     }
 
     /// The flow where the call that took `taken` failed: what it took is back.
+    /// How many ways the call `e` can fail: its error's cases. None for anything
+    /// that is not a call that can fail.
+    fn failure_cases(&self, e: &Expr) -> Option<usize> {
+        let fails = match &e.kind {
+            ExprKind::Call { fails, .. } | ExprKind::RemoteCall { fails, .. } => *fails,
+            ExprKind::HostCall { binding, .. } => {
+                self.cx.prelude.binding(*binding).and_then(|m| m.fails)
+            }
+            ExprKind::AmountVar {
+                op: AmountOp::Split,
+                ..
+            } => self.cx.prelude.host_ty("AmountError"),
+            _ => None,
+        }?;
+        match fails {
+            Ty::Enum(i) => self
+                .cx
+                .prelude
+                .enums
+                .get(usize::from(i))
+                .map(|e| e.cases.len()),
+            Ty::Payload(p) => Some(p.cases.len()),
+            _ => None,
+        }
+    }
+
     fn given_back(&self, taken: &[((LocalId, Vec<usize>), State)]) -> Option<Flow> {
         let mut f = self.flow.clone()?;
         for (k, st) in taken {
@@ -1372,10 +1398,29 @@ impl Pass<'_> {
                 let taken: Vec<_> = self.took.drain(mark..).collect();
                 let ok = self.flow.clone();
                 let failed = self.given_back(&taken);
+                // `else` is what the arms before it leave: the failures not named
+                // when the success has an arm, the success alone when every failure
+                // is named, and either when neither.
+                let has_ok = arms.iter().any(|a| matches!(a.pat, Pat::Ok(_)));
+                let named: BTreeSet<u16> = arms
+                    .iter()
+                    .filter_map(|a| match a.pat {
+                        Pat::Case(c) | Pat::CaseOf { case: c, .. } => Some(c),
+                        _ => None,
+                    })
+                    .collect();
+                let otherwise = if has_ok {
+                    failed.clone()
+                } else if self.failure_cases(scrutinee) == Some(named.len()) {
+                    ok.clone()
+                } else {
+                    merge(ok.clone(), failed.clone())
+                };
                 let mut out: Option<Flow> = None;
                 for arm in arms {
                     self.flow = match arm.pat {
-                        Pat::Case(_) | Pat::CaseOf { .. } | Pat::Else => failed.clone(),
+                        Pat::Case(_) | Pat::CaseOf { .. } => failed.clone(),
+                        Pat::Else => otherwise.clone(),
                         Pat::Ok(_) | Pat::Player(_) => ok.clone(),
                     };
                     self.scopes.push(Vec::new());

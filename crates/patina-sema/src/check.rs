@@ -1733,7 +1733,9 @@ impl Cx<'_> {
             }
             None => error_expr(range),
         });
-        let value = self.not_failing(value);
+        if self.fails_of(&value).is_some() {
+            return self.if_let_failing(i, name, value, range);
+        }
         let (local, with) = self.if_let_binding(i, name, &value, range);
         if let (ExprKind::Local(source), Some(n)) = (&value.kind, name) {
             self.unwrapping.push((*source, n.text.clone()));
@@ -1754,24 +1756,75 @@ impl Cx<'_> {
         }
     }
 
-    /// The value of an `if let`, which is not yet a call that can fail: decisions A1
-    /// has `if let` take the success and `else` the failure, and that isn't built.
-    fn not_failing(&mut self, value: Box<Expr>) -> Box<Expr> {
-        if self.fails_of(&value).is_none() {
-            return value;
+    /// `if let x = call() { … } else { … }` over a call that can fail [A1]: the
+    /// success is bound and the first block runs; on a failure, the `else` block.
+    /// It is the `match` it means, a success arm and `else`, so it is lowered and
+    /// followed as one: the call and its arguments are one nested run, undone
+    /// together when it fails (A2 as amended by rung 12's open question 2).
+    fn if_let_failing(
+        &mut self,
+        i: ast::IfStmt<'_>,
+        name: Option<&SyntaxToken>,
+        value: Box<Expr>,
+        range: TextRange,
+    ) -> Stmt {
+        let success = value.ty;
+        if let Some(t) = i.let_type() {
+            if let Some(declared) = self.type_ref(t)
+                && !declared.is_error()
+                && !success.is_error()
+                && declared != success
+            {
+                let (w, h) = (self.a(success), self.a(declared));
+                self.report(diag(|| {
+                    Diagnostic::error(
+                        "P0711",
+                        t.range(),
+                        format!("the success is {w}, so this can't be {h}"),
+                    )
+                }));
+            }
+            if let Some(w) = t.with().first() {
+                let at = w.range;
+                self.report(diag(|| {
+                    Diagnostic::error(
+                        "P0910",
+                        at,
+                        "a call's success isn't narrowed by what it has: `with` is for a value that might be `none`",
+                    )
+                }));
+            }
         }
-        let range = value.range;
-        self.report(diag(|| {
-            Diagnostic::error(
-                "P0910",
-                range,
-                "`if let` over a call that can fail isn't built in this compiler yet",
-            )
-            .help(
-                "`match` it instead: its success is an arm (`v: int => …`), and so is each failure",
-            )
-        }));
-        Box::new(error_expr(range))
+        self.scopes.push(Vec::new());
+        let local = match name {
+            Some(n) => {
+                self.local_name(n);
+                self.declare(&n.text, success, false, n.range, None)
+            }
+            None => self.declare("_", success, false, range, None),
+        };
+        let then = i.then_block().map(|b| self.block(b)).unwrap_or_default();
+        self.scopes.pop();
+        let otherwise = self.else_stmts(i.else_branch());
+        Stmt::Expr(Expr {
+            kind: ExprKind::Match {
+                scrutinee: value,
+                arms: vec![
+                    Arm {
+                        pat: Pat::Ok(Some(local)),
+                        stmts: then,
+                        value: None,
+                    },
+                    Arm {
+                        pat: Pat::Else,
+                        stmts: otherwise,
+                        value: None,
+                    },
+                ],
+            },
+            ty: Ty::Unit,
+            range,
+        })
     }
 
     /// The name an `if let` binds, in a scope of its own (left open for the block),

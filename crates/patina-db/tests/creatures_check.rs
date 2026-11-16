@@ -1079,13 +1079,49 @@ fn a_failed_put_gives_the_take_back() {
         assert_eq!(e[0].0, "P0706", "{body}");
         assert!(e[0].1.starts_with("`stack` would vanish here"), "{e:#?}");
     }
-    // `if let` over a call that can fail isn't built: refused where it is written.
-    let e = handing("if let x = nest.put(beak.take()) { }\n        return .done");
-    assert!(
-        e.iter().any(
-            |(_, m)| m == "`if let` over a call that can fail isn't built in this compiler yet"
+    // `if let` takes the success, and `else` the failure [A1]: the same rule.
+    assert_eq!(
+        handing(
+            "if let done = nest.put(beak.take()) { } else { return .failed(.full) }\n        return .done"
         ),
-        "{e:#?}"
+        []
+    );
+    let e = handing(
+        "let stack = beak.take()\n        if let done = nest.put(stack) { } else { return .failed(.full) }\n        return .done",
+    );
+    assert_eq!(e.len(), 1, "{e:#?}");
+    assert_eq!(e[0].0, "P0706");
+    assert!(e[0].1.starts_with("`stack` would vanish here"), "{e:#?}");
+    // Handed on in `else`, where the failed put gave it back, it is fine.
+    assert_eq!(
+        handing(
+            "let stack = beak.take()\n        if let done = nest.put(stack) { } else { nest.put_or_drop(stack) }\n        return .done"
+        ),
+        []
+    );
+}
+
+/// `else` in a `match` over a call that can fail is what the arms before it leave:
+/// with every failure named, it is the success, and what the call took is gone.
+#[test]
+fn else_after_every_failure_is_the_success() {
+    assert_eq!(
+        handing(
+            "let stack = beak.take()\n        match nest.put(stack) {\n            .full => { nest.put_or_drop(stack) }\n            else => { }\n        }\n        return .done"
+        ),
+        []
+    );
+    // In it the stack is the put's: handing it on again is an error.
+    let e = handing(
+        "let stack = beak.take()\n        match nest.put(stack) {\n            .full => { nest.put_or_drop(stack) }\n            else => { nest.put_or_drop(stack) }\n        }\n        return .done",
+    );
+    assert_eq!(e.len(), 1, "{e:#?}");
+    assert_eq!(
+        e[0],
+        (
+            "P0721",
+            "`stack` was handed over above, so it can't be used here.".to_string()
+        )
     );
 }
 
