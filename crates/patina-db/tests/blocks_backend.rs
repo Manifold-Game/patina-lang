@@ -1,8 +1,9 @@
-//! Rung 11, stage 5, what needs no change to the engine: `random(in:)`,
-//! `ItemStack.mint` and a stack's `burn` link onto the engine's functions
-//! (`world-time.random`, `amounts.mint-stack`, `amounts.burn`), each only where it
-//! is used [T4, B7]. Against Manifold's real host bundle; without an engine it
-//! fails (`review_driver_support/engine.rs`).
+//! Rung 11, stage 5: `random(in:)`, `ItemStack.mint`, a stack's `burn` and
+//! `player.receive` link onto the engine's functions (`world-time.random`,
+//! `amounts.mint-stack`, `amounts.burn`, `amounts.receive`), each only where it is
+//! used [T4, B7]; a block's properties and `near` run against a scripted engine
+//! (`block-values`, `world-edit.count-near`) [B2, B6]. Against Manifold's real host
+//! bundle; without an engine it fails (`review_driver_support/engine.rs`).
 
 use std::sync::Arc;
 
@@ -67,7 +68,418 @@ fn a_mod_that_draws_and_mints_nothing_asks_nothing_new() {
 }
 ",
     );
-    for not in ["#random", "#mint-stack", "#burn"] {
+    for not in [
+        "#random",
+        "#mint-stack",
+        "#burn",
+        "#receive",
+        "#count-near",
+        "#prop-slot",
+        "#with-prop",
+        "#set-block",
+    ] {
         assert!(!got.iter().any(|i| i.ends_with(not)), "{not} in {got:#?}");
     }
+}
+
+#[test]
+fn a_gift_goes_by_the_delivery_rule() {
+    let got = imports(
+        "component Gift {
+    on use(player: Player) {
+        player.receive(ItemStack.mint(@test:petal, count: 2, reason: \"gift\"))
+    }
+}
+",
+    );
+    assert!(
+        got.iter().any(|i| i.contains("item/amounts") && i.ends_with("#receive")),
+        "{got:#?}"
+    );
+    // Not placed by hand: the engine's rule decides where the items go.
+    assert!(!got.iter().any(|i| i.ends_with("#place")), "{got:#?}");
+}
+
+// ---- A block's glue, run against a scripted engine ----------------------------------
+//
+// The block handler system comes with the engine's block events 27 to 29, and until
+// then the build refuses a block (P0472). So these lower a block's instructions
+// with the real host's WIT and run them in the interpreter, the cell record laid
+// out as the handler system will lay it (`patina_manifold::blocks`). The engine's
+// block values here: the bloom is type 7, and a value is 1000 + 2 × stage's index
+// + lit; `stage` runs from 1 to 5, slot 3; `lit` is a bool, slot 4. Water is type
+// 21, grass 22, and only water is near the cell.
+
+use patina_interp::scripted::{Cx, Scripted};
+use patina_interp::{Machine, Trap, Val};
+use patina_ir::build::{FnBuilder, i32c, i64c, l};
+use patina_ir::{BinOp, Inst, Module, Operand, ValTy, WorldInst};
+use patina_manifold::blocks::{
+    CELL_SPACE_HIGH, CELL_SPACE_LOW, CELL_TYPE, CELL_VALUE, CELL_X, CELL_Y, CELL_Z,
+};
+use patina_manifold::bindings::Lowering;
+
+/// Where the test lays the run's cell record: above the guest's heap, below the
+/// scripted host's own memory.
+const CELL: u32 = 2 << 20;
+const BLOOM: u32 = 7;
+const WATER: u32 = 21;
+
+/// The module: test functions over a block's instructions, lowered onto the host.
+fn block_module() -> (Module, patina_ir::GlobalId) {
+    let backend = engine::backend()
+        .expect("an engine checkout: PATINA_MANIFOLD_ENGINE, or one linked at engine/");
+    let binding = |want: fn(&Lowering) -> bool| {
+        *backend
+            .resolved
+            .lowerings
+            .iter()
+            .find(|(_, l)| want(l))
+            .expect("the prelude binds it")
+            .0
+    };
+    let near = binding(|l| matches!(l, Lowering::BlockNear));
+    let receive = binding(|l| matches!(l, Lowering::PlayerReceive));
+    let mut m = Module::new();
+    m.functions.extend(patina_ir::runtime::functions());
+    let bundle = m.global(0);
+    let world = |op: WorldInst, args: Vec<Operand>, results| Inst::World { op, args, results };
+    let stage = || WorldInst::GetProp {
+        name: "stage".into(),
+    };
+    let set_stage = || WorldInst::SetProp {
+        name: "stage".into(),
+    };
+
+    let mut b = FnBuilder::new("t.stage", vec![], vec![ValTy::I64]);
+    let s = b.local(ValTy::I64);
+    b.emit(world(stage(), vec![], vec![s]));
+    b.ret(vec![l(s)]);
+    m.functions.push(b.finish());
+
+    let mut b = FnBuilder::new("t.grow", vec![], vec![]);
+    let s = b.local(ValTy::I64);
+    b.emit(world(stage(), vec![], vec![s]));
+    let next = b.bin64(BinOp::Add, l(s), i64c(1));
+    b.emit(world(set_stage(), vec![l(next)], vec![]));
+    b.ret(vec![]);
+    m.functions.push(b.finish());
+
+    let mut b = FnBuilder::new("t.set_stage", vec![ValTy::I64], vec![]);
+    let v = b.param(0);
+    b.emit(world(set_stage(), vec![l(v)], vec![]));
+    b.ret(vec![]);
+    m.functions.push(b.finish());
+
+    let mut b = FnBuilder::new("t.lit", vec![], vec![ValTy::I32]);
+    let x = b.local(ValTy::I32);
+    b.emit(world(WorldInst::GetProp { name: "lit".into() }, vec![], vec![x]));
+    b.ret(vec![l(x)]);
+    m.functions.push(b.finish());
+
+    let mut b = FnBuilder::new("t.light", vec![], vec![]);
+    b.emit(world(
+        WorldInst::SetProp { name: "lit".into() },
+        vec![i32c(1)],
+        vec![],
+    ));
+    b.ret(vec![]);
+    m.functions.push(b.finish());
+
+    for (name, key) in [("t.near_water", "m:water"), ("t.near_grass", "m:grass")] {
+        let key_at = m.data(key.as_bytes().to_vec());
+        let mut b = FnBuilder::new(name, vec![ValTy::I64], vec![ValTy::I32]);
+        let found = b.local(ValTy::I32);
+        b.emit(Inst::HostCall {
+            binding: near,
+            args: vec![Operand::Data(key_at), i32c(key.len() as i32), l(b.param(0))],
+            results: vec![found],
+        });
+        b.ret(vec![l(found)]);
+        m.functions.push(b.finish());
+    }
+
+    let mut params = vec![ValTy::I64; 5];
+    params.extend([ValTy::I32, ValTy::I32, ValTy::I32, ValTy::I64]);
+    let mut b = FnBuilder::new("t.give", params, vec![]);
+    let args = (0..9).map(|i| l(b.param(i))).collect();
+    b.emit(Inst::HostCall {
+        binding: receive,
+        args,
+        results: vec![],
+    });
+    b.ret(vec![]);
+    m.functions.push(b.finish());
+
+    let glue = patina_manifold::glue::Glue::new(
+        &backend.bundle,
+        &backend.resolve,
+        &backend.resolved,
+        "m",
+        bundle,
+        Vec::new(),
+    );
+    glue.lower_host(&mut m).expect("it lowers onto the host");
+    let cell = (*glue.cell.borrow()).expect("a block's code has a cell");
+    let refused = patina_manifold::glue_ext::fail_refused_fn(&mut m);
+    m.functions.push(refused);
+    m.functions.push(patina_manifold::glue_ext::fail_joined_fn());
+    patina_wasm::assemble(&m, "test").expect("it assembles into a valid module");
+    (m, cell)
+}
+
+fn word(cx: &Cx<'_>, at: u32) -> u32 {
+    u32::from_le_bytes(cx.mem.read(at, 4).unwrap().try_into().unwrap())
+}
+
+/// The engine's block values, block search and delivery, as the WIT lays out
+/// their answers.
+fn engine_host() -> Scripted {
+    let mut h = Scripted::new();
+    // `result<prop-info, value-error>`: the slot at 4, the kind's case at 8, an
+    // int's range at 12 and 16, the default at 20.
+    h.on("manifold:world/block-values#prop-slot", |cx, args| {
+        let rp = args[3].i32() as u32;
+        match (args[0].i32() as u32, cx.text(args[1], args[2]).as_str()) {
+            (BLOOM, "stage") => {
+                cx.u8(rp, 0);
+                cx.u32(rp + 4, 3);
+                cx.u8(rp + 8, 0);
+                cx.u32(rp + 12, 1);
+                cx.u32(rp + 16, 5);
+            }
+            (BLOOM, "lit") => {
+                cx.u8(rp, 0);
+                cx.u32(rp + 4, 4);
+                cx.u8(rp + 8, 1);
+            }
+            // `unknown-prop`.
+            _ => {
+                cx.u8(rp, 1);
+                cx.u8(rp + 4, 2);
+            }
+        }
+        Ok(vec![])
+    });
+    h.on("manifold:world/block-values#prop", |cx, args| {
+        let (value, slot, rp) = (args[0].i32() as u32, args[1].i32(), args[2].i32() as u32);
+        let i = if slot == 3 {
+            (value - 1000) / 2
+        } else {
+            (value - 1000) % 2
+        };
+        cx.u8(rp, 0);
+        cx.u32(rp + 4, i);
+        Ok(vec![])
+    });
+    h.on("manifold:world/block-values#with-prop", |cx, args| {
+        let (value, slot, index) = (args[0].i32() as u32, args[1].i32(), args[2].i32() as u32);
+        let rp = args[3].i32() as u32;
+        let (stage, lit) = ((value - 1000) / 2, (value - 1000) % 2);
+        let new = match slot {
+            3 if index <= 4 => Some(1000 + 2 * index + lit),
+            4 => Some(1000 + 2 * stage + index),
+            _ => None,
+        };
+        match new {
+            Some(v) => {
+                cx.u8(rp, 0);
+                cx.u32(rp + 4, v);
+            }
+            // `out-of-range`.
+            None => {
+                cx.u8(rp, 1);
+                cx.u8(rp + 4, 4);
+            }
+        }
+        Ok(vec![])
+    });
+    h.on("manifold:world/world-edit#set-block", |cx, args| {
+        cx.u8(args[10].i32() as u32, 0);
+        Ok(vec![])
+    });
+    // `result<option<u32>, query-error>`: whether there is one at 4, the id at 8.
+    h.on("manifold:entity/entity#asset-id", |cx, args| {
+        let rp = args[4].i32() as u32;
+        cx.u8(rp, 0);
+        let id = match cx.text(args[2], args[3]).as_str() {
+            "m:water" => Some(WATER),
+            "m:grass" => Some(22),
+            _ => None,
+        };
+        cx.u8(rp + 4, u8::from(id.is_some()));
+        cx.u32(rp + 8, id.unwrap_or(0));
+        Ok(vec![])
+    });
+    // `result<near-count, edit-error>`: found at 4.
+    h.on("manifold:world/world-edit#count-near", |cx, args| {
+        let ty = word(cx, args[7].i32() as u32);
+        let rp = args[10].i32() as u32;
+        cx.u8(rp, 0);
+        cx.u32(rp + 4, u32::from(ty == WATER));
+        cx.u32(rp + 8, 0);
+        Ok(vec![])
+    });
+    h.on("manifold:item/amounts#receive", |cx, args| {
+        cx.u8(args[3].i32() as u32, 0);
+        Ok(vec![])
+    });
+    h
+}
+
+/// A machine over the module, its run's cell a bloom at stage 3, unlit.
+fn bloom_run(m: &Module, cell: patina_ir::GlobalId) -> Machine<'_, Scripted> {
+    let mut run = Machine::new(m, engine_host());
+    run.globals[cell.0 as usize] = CELL as i32;
+    run.mem.ensure(CELL + 64);
+    let mut record = vec![0u8; 36];
+    record[CELL_SPACE_HIGH as usize..][..8].copy_from_slice(&0x1111u64.to_le_bytes());
+    record[CELL_SPACE_LOW as usize..][..8].copy_from_slice(&0x2222u64.to_le_bytes());
+    for (at, v) in [(CELL_X, 5i32), (CELL_Y, 64), (CELL_Z, -3)] {
+        record[at as usize..][..4].copy_from_slice(&v.to_le_bytes());
+    }
+    record[CELL_VALUE as usize..][..4].copy_from_slice(&1004u32.to_le_bytes());
+    record[CELL_TYPE as usize..][..4].copy_from_slice(&BLOOM.to_le_bytes());
+    run.mem.write(CELL, &record).unwrap();
+    run
+}
+
+fn asked(run: &Machine<'_, Scripted>, name: &str) -> Vec<Vec<Val>> {
+    let name = format!("#{name}");
+    run.host
+        .log
+        .iter()
+        .filter(|a| a.name.ends_with(&name))
+        .map(|a| a.args.clone())
+        .collect()
+}
+
+fn failed(run: &Machine<'_, Scripted>, out: Result<Vec<Val>, Trap>) -> String {
+    assert!(out.is_err(), "the run should fail");
+    run.host.failing.join(" / ")
+}
+
+#[test]
+fn a_property_is_read_and_set_through_its_slot() {
+    let (m, cell) = block_module();
+    let mut run = bloom_run(&m, cell);
+    // A whole number is its index plus the lowest value.
+    assert_eq!(run.call("t.stage", &[]).unwrap(), [Val::I64(3)]);
+    // A write: the value with the property changed, set as the mod, in the cell's
+    // world and place; the run then reads what it wrote.
+    run.call("t.grow", &[]).unwrap();
+    let with = asked(&run, "with-prop");
+    assert_eq!(with[0][..3], [Val::I32(1004), Val::I32(3), Val::I32(3)]);
+    let set = asked(&run, "set-block");
+    assert_eq!(set.len(), 1);
+    assert_eq!(
+        set[0][..10],
+        [
+            Val::I32(1),
+            Val::I64(0),
+            Val::I64(0),
+            Val::I64(0),
+            Val::I64(0x1111),
+            Val::I64(0x2222),
+            Val::I32(5),
+            Val::I32(64),
+            Val::I32(-3),
+            Val::I32(1006),
+        ],
+        "mod-self (the actor's second case), the space, the place, the new value"
+    );
+    assert_eq!(run.call("t.stage", &[]).unwrap(), [Val::I64(4)]);
+    // What the cell holds already is no edit.
+    run.call("t.set_stage", &[Val::I64(4)]).unwrap();
+    assert_eq!(asked(&run, "set-block").len(), 1);
+    // A bool is its index, an `i32`.
+    assert_eq!(run.call("t.lit", &[]).unwrap(), [Val::I32(0)]);
+    run.call("t.light", &[]).unwrap();
+    assert_eq!(asked(&run, "set-block")[1][9], Val::I32(1007));
+    assert_eq!(run.call("t.lit", &[]).unwrap(), [Val::I32(1)]);
+    // Each property's slot is asked for once for the block's type.
+    let slots = asked(&run, "prop-slot");
+    assert_eq!(slots.len(), 2, "{slots:?}");
+    // A cell of another type asks again.
+    run.mem.write(CELL + CELL_TYPE, &8u32.to_le_bytes()).unwrap();
+    let out = run.call("t.stage", &[]);
+    assert_eq!(asked(&run, "prop-slot").len(), 3);
+    assert!(
+        failed(&run, out).contains("the game's block definitions no longer give this block `stage`"),
+        "{:?}",
+        run.host.failing
+    );
+}
+
+#[test]
+fn a_property_set_outside_its_range_fails_in_words() {
+    let (m, cell) = block_module();
+    let mut run = bloom_run(&m, cell);
+    let out = run.call("t.set_stage", &[Val::I64(0)]);
+    assert_eq!(
+        failed(&run, out),
+        "`stage` was set below the lowest value the block's definition gives it"
+    );
+    let mut run = bloom_run(&m, cell);
+    let out = run.call("t.set_stage", &[Val::I64(9)]);
+    let said = failed(&run, out);
+    assert!(
+        said.contains("`stage` was set past the last value the block's definition gives it"),
+        "{said}"
+    );
+    assert!(asked(&run, "set-block").is_empty());
+}
+
+#[test]
+fn near_asks_the_engine_once_and_stops_at_the_first() {
+    let (m, cell) = block_module();
+    let mut run = bloom_run(&m, cell);
+    assert_eq!(run.call("t.near_water", &[Val::I64(4)]).unwrap(), [Val::I32(1)]);
+    let ids = asked(&run, "asset-id");
+    let key = |run: &Machine<'_, Scripted>, p: Val, n: Val| {
+        String::from_utf8(run.mem.read(p.i32() as u32, n.i32() as u32).unwrap().to_vec()).unwrap()
+    };
+    assert_eq!(key(&run, ids[0][0], ids[0][1]), "manifold:block");
+    assert_eq!(key(&run, ids[0][2], ids[0][3]), "m:water");
+    let near = asked(&run, "count-near");
+    // The cell's world and place, the radius, `types` (the first case) of one
+    // type, and the first found is enough.
+    assert_eq!(
+        near[0][..6],
+        [
+            Val::I64(0x1111),
+            Val::I64(0x2222),
+            Val::I32(5),
+            Val::I32(64),
+            Val::I32(-3),
+            Val::I32(4)
+        ]
+    );
+    assert_eq!(near[0][6], Val::I32(0));
+    assert_eq!(near[0][8..10], [Val::I32(1), Val::I32(1)]);
+    assert_eq!(run.call("t.near_grass", &[Val::I64(16)]).unwrap(), [Val::I32(0)]);
+    // Past what the engine looks at, in words (a setting the game changed: the
+    // checker holds a number in the code to 1 to 16).
+    let out = run.call("t.near_water", &[Val::I64(17)]);
+    assert_eq!(failed(&run, out), "`near` looks from 1 to 16 blocks away");
+}
+
+#[test]
+fn a_reward_is_received_and_nothing_is_no_call() {
+    let (m, cell) = block_module();
+    let mut run = bloom_run(&m, cell);
+    let player = [Val::I64(9), Val::I64(0xAB), Val::I64(0xCD), Val::I64(1), Val::I64(2)];
+    let stack = |held: i32| [Val::I32(held), Val::I32(0), Val::I32(0), Val::I64(2)];
+    let mut args = player.to_vec();
+    args.extend(stack(0));
+    run.call("t.give", &args).unwrap();
+    assert!(asked(&run, "receive").is_empty());
+    let mut args = player.to_vec();
+    args.extend(stack(5));
+    run.call("t.give", &args).unwrap();
+    // The held stack to the player's lasting id.
+    assert_eq!(
+        asked(&run, "receive")[0][..3],
+        [Val::I32(5), Val::I64(0xAB), Val::I64(0xCD)]
+    );
 }

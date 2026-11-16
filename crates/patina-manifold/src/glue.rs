@@ -62,6 +62,9 @@ pub struct Glue<'a> {
     /// The run's draws so far (`random`), when the mod draws: two draws at one
     /// place in one run differ by it, and each run starts it again [T4].
     pub draws: std::cell::RefCell<Option<patina_ir::GlobalId>>,
+    /// The address of a block's run's cell record ([`crate::blocks`]), when the
+    /// mod has a block's code that needs it.
+    pub cell: std::cell::RefCell<Option<patina_ir::GlobalId>>,
 }
 
 /// What [`Glue::lower_host`] found the module uses.
@@ -77,6 +80,9 @@ pub struct Used {
     pub fault: bool,
     /// A draw from the world's seed [T4].
     pub random: bool,
+    /// A block's properties read and set: the name, whether it is a bool, and
+    /// whether it is set [B2].
+    pub props: BTreeSet<(String, bool, bool)>,
 }
 
 /// Which event a dispatch handles.
@@ -208,6 +214,7 @@ impl<'a> Glue<'a> {
             emits: Default::default(),
             timers: None,
             draws: Default::default(),
+            cell: Default::default(),
         }
     }
 
@@ -567,7 +574,7 @@ impl<'a> Glue<'a> {
         let mut functions = std::mem::take(&mut m.functions);
         for f in &mut functions {
             let body = std::mem::take(&mut f.body);
-            f.body = self.rewrite(body, m, &mut needed, &mut used)?;
+            f.body = self.rewrite(body, m, &mut needed, &mut used, &f.locals)?;
         }
         m.functions = functions;
         let add = |m: &mut Module, f: Function| {
@@ -706,7 +713,34 @@ impl<'a> Glue<'a> {
                 }
                 Lowering::StopMotion { func } => self.motion_stop_fn(m, func)?,
                 Lowering::MakeNoise { func } => self.make_noise_fn(m, func)?,
+                Lowering::BlockNear => {
+                    used.fail = true;
+                    self.near_fn(m)?
+                }
+                Lowering::PlayerReceive => {
+                    used.fail = true;
+                    self.receive_fn(m)?
+                }
                 _ => continue,
+            };
+            add(m, f);
+        }
+        // A block's properties: each one's slot, found once for each block type,
+        // and a read or a write of it where the code has one [B2].
+        let props = std::mem::take(&mut used.props);
+        if !props.is_empty() {
+            used.fail = true;
+        }
+        let slots: BTreeSet<(&str, bool)> = props.iter().map(|(n, b, _)| (n.as_str(), *b)).collect();
+        for (name, boolean) in slots {
+            let f = self.prop_slot_fn(m, name, boolean)?;
+            add(m, f);
+        }
+        for (name, boolean, write) in &props {
+            let f = if *write {
+                self.prop_set_fn(m, name, *boolean)?
+            } else {
+                self.prop_get_fn(m, name, *boolean)?
             };
             add(m, f);
         }
@@ -770,12 +804,14 @@ impl<'a> Glue<'a> {
     /// deep at the parser's limit), so the walk keeps its place in a stack of its
     /// own, not the thread's: how deep code nests costs no stack here. Every
     /// instruction that holds no others is rewritten by [`Self::rewrite_flat`].
+    /// `locals` are the function's locals' types.
     fn rewrite(
         &self,
         body: Vec<Inst>,
         m: &mut Module,
         needed: &mut BTreeSet<patina_host::BindingId>,
         used: &mut Used,
+        locals: &[ValTy],
     ) -> Result<Vec<Inst>, String> {
         /// What the instructions being rewritten become when they are done.
         enum Wrap {
@@ -815,7 +851,7 @@ impl<'a> Glue<'a> {
                     then,
                     otherwise,
                 }) => stack.push(level(then, Wrap::Then { cond, otherwise })),
-                Some(other) => self.rewrite_flat(other, &mut top.out, m, needed, used)?,
+                Some(other) => self.rewrite_flat(other, &mut top.out, m, needed, used, locals)?,
                 None => {
                     let done = stack.pop().expect("it was the top");
                     let inst = match done.wrap {
@@ -857,6 +893,7 @@ impl<'a> Glue<'a> {
         m: &mut Module,
         needed: &mut BTreeSet<patina_host::BindingId>,
         used: &mut Used,
+        locals: &[ValTy],
     ) -> Result<(), String> {
         {
             match i {
@@ -1100,16 +1137,25 @@ impl<'a> Glue<'a> {
                             let a = vec![args[0].clone(), args[4].clone(), args[5].clone()];
                             out.push(call(crate::glue_ext::AMOUNT_BURN, a, results));
                         }
-                        // Built once the engine has a block's values (E1), its user
-                        // (E2), its world (E3), a block search (E4) and delivery
-                        // (E5); the build refuses a block until then.
+                        // `block.near(kind, within:)`: the block is no value (its
+                        // cell is the run's); the kind's key, then how far.
+                        Lowering::BlockNear => {
+                            needed.insert(binding);
+                            out.push(call(crate::blocks::NEAR, args, results));
+                        }
+                        // The player's five values, then the stack's four.
+                        Lowering::PlayerReceive => {
+                            needed.insert(binding);
+                            out.push(call(crate::blocks::RECEIVE, args, results));
+                        }
+                        // Built with the block handler system, which fills the
+                        // run's cell and knows who caused the run (host events 27
+                        // to 29); the build refuses a block until then.
                         Lowering::BlockPosition
-                        | Lowering::BlockNear
                         | Lowering::BlockAt
                         | Lowering::IsEmpty
                         | Lowering::SetBlock
-                        | Lowering::IsNight
-                        | Lowering::PlayerReceive => {
+                        | Lowering::IsNight => {
                             return Err(format!(
                                 "`{lowering:?}` is not built by the Manifold backend yet (rung 11, stage 5)"
                             ));
@@ -1189,11 +1235,41 @@ impl<'a> Glue<'a> {
                     a.extend(args);
                     out.push(crate::glue_ext::call(crate::world::RANDOM, a, results));
                 }
-                // A block's properties are built once the engine reads and changes
-                // them for a mod (E1); the build refuses a block until then.
-                Inst::World { op, .. } => {
-                    return Err(format!(
-                        "`{op:?}` is not built by the Manifold backend yet: it waits on the engine's block values (E1)"
+                // A property of the run's block, read or set through its slot
+                // [B2, E1]: a bool is carried as an `i32`, a whole number as an
+                // `i64`.
+                Inst::World {
+                    op: patina_ir::WorldInst::GetProp { name },
+                    args: _,
+                    results,
+                } => {
+                    let boolean = results
+                        .first()
+                        .is_some_and(|r| locals.get(r.0 as usize) == Some(&ValTy::I32));
+                    self.cell_global(m);
+                    used.props.insert((name.clone(), boolean, false));
+                    out.push(crate::glue_ext::call(
+                        &crate::blocks::prop_fn(&name, boolean, false),
+                        vec![],
+                        results,
+                    ));
+                }
+                Inst::World {
+                    op: patina_ir::WorldInst::SetProp { name },
+                    args,
+                    results,
+                } => {
+                    let boolean = match args.first() {
+                        Some(Operand::Local(x)) => locals.get(x.0 as usize) == Some(&ValTy::I32),
+                        Some(Operand::I32(_)) => true,
+                        _ => false,
+                    };
+                    self.cell_global(m);
+                    used.props.insert((name.clone(), boolean, true));
+                    out.push(crate::glue_ext::call(
+                        &crate::blocks::prop_fn(&name, boolean, true),
+                        args,
+                        results,
                     ));
                 }
                 Inst::Emit {

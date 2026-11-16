@@ -3788,6 +3788,9 @@ impl Cx<'_> {
                 let Some(args) = call.filter(|_| member.kind == MemberKind::Fn) else {
                     return self.host_value(receiver, member, n, call, range);
                 };
+                if member.target.as_deref() == Some("guest:block.near") {
+                    self.near_within(args);
+                }
                 let (names, defaults) = host_params(&member);
                 let checked = self.args_with(&member.name, &names, &defaults, args, range);
                 let fails = member.fails.is_some();
@@ -7160,6 +7163,29 @@ impl Cx<'_> {
             }
             self.settings_only(c, "its chance");
         }
+    }
+
+    /// `block.near(@kind, within: 4)`: how far is a number or one of the block's
+    /// settings, from 1 to 16 blocks, the farthest the engine looks [B6, E4].
+    fn near_within(&mut self, args: &[ast::Arg<'_>]) {
+        let given = args
+            .iter()
+            .find(|a| a.label().is_some_and(|l| l.text == "within"))
+            .or_else(|| args.get(1).filter(|a| a.label().is_none()))
+            .and_then(|a| a.value());
+        let Some(v) = given else {
+            return;
+        };
+        let said = match crate::blocks::number(v, self.component) {
+            Some(x) if x.fract() != 0.0 || (1.0..=16.0).contains(&x) => return,
+            Some(x) => format!("`near` looks from 1 to 16 blocks away, and this is {x}"),
+            None => "`near` looks a fixed distance: a number from 1 to 16, or one of the block's settings".to_string(),
+        };
+        let at = v.range();
+        self.report(diag(|| {
+            Diagnostic::error("P0476", at, said)
+                .help("as in `block.near(@base:water, within: 4)`")
+        }));
     }
 
     /// What a block's timer is set from may use only the block's settings and

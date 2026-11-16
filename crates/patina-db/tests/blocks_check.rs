@@ -436,3 +436,30 @@ fn an_item_never_given_vanishes_where_nothing_can_give_it() {
     let d = diagnostics(&[("bloom.pta", &burned)], &[("bloom.ron", BLOOM_DEF)]);
     only_not_built(&d);
 }
+
+/// A bloom that asks whether water is near, `within` as written.
+fn near(within: &str) -> Vec<Diagnostic> {
+    bloom(&format!(
+        "    let grow_time = 8min\n    let reach = 4\n\n    on every ~grow_time {{\n        let n = 3\n        if block.near(@m:water, within: {within}) {{ return }}\n        if n == 2 {{ return }}\n    }}"
+    ))
+}
+
+#[test]
+fn near_looks_a_fixed_distance_from_1_to_16() {
+    // A number, or one of the block's settings.
+    only_not_built(&near("4"));
+    only_not_built(&near("reach"));
+    for (within, said) in [
+        ("20", "`near` looks from 1 to 16 blocks away, and this is 20"),
+        ("0", "`near` looks from 1 to 16 blocks away, and this is 0"),
+        (
+            "n",
+            "`near` looks a fixed distance: a number from 1 to 16, or one of the block's settings",
+        ),
+    ] {
+        let d = near(within);
+        let e: Vec<_> = d.iter().filter(|d| d.code == "P0476").collect();
+        assert_eq!(e.len(), 1, "{d:#?}");
+        assert_eq!(e[0].message, said);
+    }
+}

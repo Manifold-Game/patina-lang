@@ -388,7 +388,7 @@ pub fn timer_form(
 
 /// A number, a quantity in seconds, a setting's value (its definition's, else its
 /// default) or arithmetic of them.
-fn number(e: ast::Expr<'_>, sig: &ComponentSig) -> Option<f64> {
+pub(crate) fn number(e: ast::Expr<'_>, sig: &ComponentSig) -> Option<f64> {
     match e.kind() {
         ExprKind::Literal(t) => match t.kind {
             // A count of ticks: how long one is is the world's to say.
