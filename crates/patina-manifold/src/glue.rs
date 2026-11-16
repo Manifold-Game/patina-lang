@@ -62,6 +62,9 @@ pub struct Glue<'a> {
     /// The run's draws so far (`random`), when the mod draws: two draws at one
     /// place in one run differ by it, and each run starts it again [T4].
     pub draws: std::cell::RefCell<Option<patina_ir::GlobalId>>,
+    /// The creature members' glue the mod calls, each with its memory's shape
+    /// ([`crate::creature`]).
+    pub creature_fns: std::cell::RefCell<BTreeSet<(crate::creature::Member, String)>>,
     /// The address of a block's run's cell record ([`crate::blocks`]), when the
     /// mod has a block's code that needs it.
     pub cell: std::cell::RefCell<Option<patina_ir::GlobalId>>,
@@ -218,6 +221,7 @@ impl<'a> Glue<'a> {
             emits: Default::default(),
             timers: None,
             draws: Default::default(),
+            creature_fns: Default::default(),
             cell: Default::default(),
             blocks: BTreeSet::new(),
             settings_read: BTreeSet::new(),
@@ -588,6 +592,13 @@ impl<'a> Glue<'a> {
                 m.functions.push(f);
             }
         };
+        // The creature members' glue the mod calls.
+        let creature: Vec<(crate::creature::Member, String)> =
+            self.creature_fns.borrow().iter().cloned().collect();
+        for (member, shape) in creature {
+            let f = self.creature_fn(m, member, &shape)?;
+            add(m, f);
+        }
         for binding in needed {
             let f = match &self.resolved.lowerings[&binding] {
                 Lowering::Tell { iface, func } => self.tell(m, iface, func)?,
@@ -939,6 +950,35 @@ impl<'a> Glue<'a> {
                         }
                     };
                     match lowering {
+                        // A creature's member [H6]: a memory's glue is one per
+                        // shape of value, which the call's values say.
+                        Lowering::Creature(member) => {
+                            use crate::creature::{Member, shape_of};
+                            let ty_of = |o: &Operand| match o {
+                                Operand::Local(x) => locals[x.0 as usize],
+                                Operand::I64(_) => ValTy::I64,
+                                Operand::F64(_) => ValTy::F64,
+                                Operand::F32(_) => ValTy::F32,
+                                _ => ValTy::I32,
+                            };
+                            let shape = match member {
+                                Member::Recall => {
+                                    let tys: Vec<ValTy> =
+                                        results[1..].iter().map(|r| locals[r.0 as usize]).collect();
+                                    shape_of(&tys)
+                                }
+                                Member::Remember => {
+                                    let tys: Vec<ValTy> =
+                                        args[4..args.len() - 2].iter().map(ty_of).collect();
+                                    shape_of(&tys)
+                                }
+                                _ => "",
+                            };
+                            self.creature_fns
+                                .borrow_mut()
+                                .insert((*member, shape.to_string()));
+                            out.push(call(&member.name(shape), args, results));
+                        }
                         // A player: peer, durable id, body; then the text.
                         Lowering::Tell { .. } => {
                             needed.insert(binding);

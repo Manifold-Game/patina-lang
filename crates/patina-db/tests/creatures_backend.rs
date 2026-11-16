@@ -428,3 +428,62 @@ fn an_agent_without_the_component_is_told_in_words() {
         ["the bird's brain names `weigh`, but this creature has no `Bird`"]
     );
 }
+
+// ---- The magpie --------------------------------------------------------------------
+
+const FOLDER: &str = "examples/scripts/07-creature-hook";
+
+fn magpie(backend: &Arc<Backend>) -> patina_db::Build {
+    let mut a: Assets = assets();
+    for name in ["magpie.brain.ron", "magpie.memories.ron"] {
+        let text = read(&format!("{FOLDER}/{name}"));
+        a.add_brain_data(patina_manifold::brain_defs::read(
+            name,
+            &text,
+            &backend.slots,
+        ));
+    }
+    patina_manifold::brain_defs::add_engine_kinds(&mut a);
+    build_with(
+        backend,
+        &[("magpie.pta", &read(&format!("{FOLDER}/magpie.pta")))],
+        a,
+    )
+}
+
+#[test]
+fn the_magpie_compiles_with_every_member_built() {
+    let Some(backend) = backend() else { return };
+    let b = magpie(&backend);
+    // Nothing it names is unavailable on this host any more.
+    let said: Vec<String> = b
+        .diagnostics
+        .iter()
+        .map(|d| format!("{} {}", d.code, d.message))
+        .collect();
+    assert!(said.is_empty(), "{said:#?}");
+    let linked = linked(b);
+    let decls = declared(&backend, &linked);
+    let mut names: Vec<String> = items(at(&decls, "script.brain_hooks"))
+        .iter()
+        .map(|r| text(at(r, "name")).to_string())
+        .collect();
+    names.sort();
+    assert_eq!(names, ["hide_treasure", "nest", "shininess"]);
+    // It calls the engine's creature functions, and no task system.
+    for import in [
+        "manifold:entity/brain@",
+        "manifold:item/amounts@",
+        "manifold:entity/model-pose@",
+    ] {
+        assert!(
+            linked
+                .pir
+                .imports
+                .iter()
+                .any(|i| i.module.starts_with(import)),
+            "{import}"
+        );
+    }
+    assert!(linked.pir.function("patina.sys.tasks").is_none());
+}

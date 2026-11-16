@@ -196,6 +196,8 @@ pub enum Lowering {
     ItemGive,
     /// This host has nothing for it: the call fails the run.
     Missing,
+    /// One of a creature's members [H6, `crate::creature`].
+    Creature(crate::creature::Member),
 }
 
 /// The host facts the backend lowers onto, read from the bundle.
@@ -269,26 +271,21 @@ pub struct Resolved {
     pub pending: Vec<BindingId>,
 }
 
-/// The targets the prelude names for rung 12's creatures that this backend
-/// doesn't build yet (rung 12, stage 5), each with what its code will call:
-/// whether the host admits that in `read` mode. A target here whose host member
-/// the description has is classed by the description; the others are the engine
-/// job's asks, classed as the ask states (E6: the carry, read, put down and taken
-/// journaled; E7: a drop read, in `read` mode; E8: a play, journaled).
-const PENDING: &[(&str, bool)] = &[
-    ("Brain.recall", true),
-    ("Brain.remember", false),
-    ("Brain.forget", false),
-    ("guest:drop.kind", true),
-    ("guest:drop.count", true),
-    ("guest:drop.dropped_by", true),
-    ("guest:carrier.held", true),
-    ("guest:carrier.take", false),
-    ("guest:carrier.drop", false),
-    ("guest:container.put", false),
-    ("guest:container.put_or_drop", false),
-    ("guest:face", false),
-    ("guest:play", false),
+/// What the compiled code of rung 12's creature members calls ([`crate::creature`]):
+/// each `guest:` target and the host function behind it, by which code that
+/// computes only may call it or not [H3]. (`Brain.recall`, `remember` and
+/// `forget` name the host's members themselves.)
+const CREATURE_CALLS: &[(&str, &str)] = &[
+    ("guest:drop.kind", "manifold:item/amounts#read-drop"),
+    ("guest:drop.count", "manifold:item/amounts#read-drop"),
+    ("guest:drop.dropped_by", "manifold:item/amounts#read-drop"),
+    ("guest:carrier.held", "manifold:entity/brain#carried"),
+    ("guest:carrier.take", "manifold:item/amounts#take-carried"),
+    ("guest:carrier.drop", "manifold:entity/brain#put-down"),
+    ("guest:container.put", "manifold:item/amounts#place"),
+    ("guest:container.put_or_drop", "manifold:item/amounts#place"),
+    ("guest:face", "manifold:entity/brain#hold-look"),
+    ("guest:play", "manifold:entity/model-pose#play"),
 ];
 
 /// Whether code that computes only may call what the compiled code makes for a
@@ -331,10 +328,10 @@ fn guest_reads(target: &str, read_mode: &dyn Fn(&str) -> bool) -> bool {
         | "guest:block.near"
         | "guest:world.block_at"
         | "guest:world.is_empty" => true,
-        t => PENDING
+        t => CREATURE_CALLS
             .iter()
             .find(|(p, _)| *p == t)
-            .is_some_and(|(_, r)| *r),
+            .is_some_and(|(_, f)| read_mode(f)),
     }
 }
 
@@ -420,7 +417,7 @@ pub fn resolve(bundle: &HostBundle, prelude: &HostPrelude) -> Result<Resolved, S
     let mut predicted = BTreeMap::new();
     let mut lowerings = BTreeMap::new();
     let mut reads = BTreeMap::new();
-    let mut pending = Vec::new();
+    let pending = Vec::new();
     // Whether the host admits a function in `read` mode [H3].
     let read_mode = |function: &str| {
         d.kinds
@@ -490,10 +487,9 @@ pub fn resolve(bundle: &HostBundle, prelude: &HostPrelude) -> Result<Resolved, S
         predicted.insert(m.id, p);
         let lowering = match m.target.as_deref() {
             None => Lowering::Missing,
-            // Named, built in stage 5: unavailable until then.
-            Some(t) if PENDING.iter().any(|(p, _)| *p == t) => {
-                pending.push(m.id);
-                Lowering::Missing
+            // A creature's member [H6].
+            Some(t) if crate::creature::Member::of_target(t).is_some() => {
+                Lowering::Creature(crate::creature::Member::of_target(t).expect("a member"))
             }
             // A creature's brain and carry are the entity that has them.
             Some("guest:brain" | "guest:carrier") => Lowering::Model,

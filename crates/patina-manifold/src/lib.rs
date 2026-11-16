@@ -14,6 +14,7 @@ pub mod blocks;
 pub mod brain_defs;
 pub mod calling;
 pub mod codec;
+pub mod creature;
 pub mod decls;
 pub mod frames;
 pub use patina_wasm::ship;
@@ -778,6 +779,13 @@ impl Backend {
                         m.functions.push(f);
                     }
                 }
+            }
+        }
+        // And for what else the code turns back into a key (a drop's kind, [H6]).
+        for registry in calling::called_with_prefix(&m, "patina.host.asset_key.") {
+            if m.function(&glue_ext::asset_key_name(&registry)).is_none() {
+                let f = glue.asset_key(&mut m, &registry, false)?;
+                m.functions.push(f);
             }
         }
         // Saving and restoring frames, for calls that can fail.
