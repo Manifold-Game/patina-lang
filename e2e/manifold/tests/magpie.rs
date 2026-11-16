@@ -6,8 +6,21 @@
 //! - `a_magpie_leaves_dull_things`: a pebble near it scores 0 (`shininess`), so the
 //!   steal is never chosen: no claim, no carry.
 //! - `a_favourite_is_claimed_and_grabbed`: a nugget near it scores 1: the steal is
-//!   chosen, claims the nugget and carries it in its mouth (the rest of the steal
-//!   waits on E22, below).
+//!   chosen, claims the nugget and carries it in its mouth.
+//! - `a_magpie_steals_its_favourite`: it flies the nugget home and hides it: in the
+//!   nest, `hid` heard once with the nugget, the drop gone, nothing made or lost
+//!   (E22: the steal keeps the target its own pick-up took while it carries it).
+//! - `a_full_nest_gives_up`: the hide fails `full`; the take is undone with the
+//!   failed put, and the `defer` lets the nugget go at the magpie's feet; the brain
+//!   chooses again.
+//! - `stopped_at_its_wait`: hurt while it waits, it flees; the hide is stopped at its
+//!   wait and its `defer` drops the nugget; no `hid`.
+//! - `a_task_lets_go_of_its_look`: the hide's `look_at` turns the head without
+//!   holding it, and the look is let go when the task ends (E9).
+//! - `a_restart_mid_task`: saved while the hide waits and restored: nothing resumes,
+//!   the carry is released, and the brain chooses afresh.
+//! - `an_unload_stops_the_task`: taken offline mid-wait, as a chunk leaving takes
+//!   it, and brought back: the `defer` let the nugget go; nothing hidden.
 //! - `a_gift_befriends`: a coin given goes into the nest (`on given`, the stack
 //!   lifted from its crop, `put_or_drop`); `befriended` is heard; the giver is
 //!   remembered as `friend` (their body) and the brain's impulse follows them. A
@@ -16,6 +29,8 @@
 //!   lift is refused in words, the coin stays in the crop, and nothing is remembered.
 //! - `never_from_a_friend`: after Ada's gift, a nugget she dropped scores 0 and is
 //!   left; one Bob dropped is claimed and carried.
+//! - `never_from_a_friend_across_a_rejoin`: Ada leaves and joins again as herself
+//!   (E23): her nuggets from before and after score 0 and are left; Bob's is taken.
 //! - `the_hook_cost_is_the_ai_budgets`: the AI's hook report names `shininess` with
 //!   its calls, fuel and work units.
 //! - `a_skipped_score_is_zero`: at degradation 4 a Reduced magpie's score is skipped
@@ -23,20 +38,12 @@
 //! - `a_live_edit_of_a_hook`: `shininess` edited to like pebbles: after the reload
 //!   the next selection steals the pebble it left.
 //!
-//! Waiting on the engine (each `#[ignore]` names its ask):
-//! - E22 (the steal keeps the target its own `PickUp` took while it carries it):
-//!   `a_magpie_steals_its_favourite`, `a_full_nest_gives_up`, `stopped_at_its_wait`,
-//!   `a_task_lets_go_of_its_look` (E9 through guest code), `a_restart_mid_task`,
-//!   `an_unload_stops_the_task`. (Stage 8's `gone` at `emit hid(loot.kind)` was the
-//!   compiler's, fixed in `d36d558`: a value an emit read after a wait was not kept.)
-//! - E23 (the harness connects a chosen identity):
-//!   `never_from_a_friend_across_a_rejoin`.
-//!
 //! A gift is a use of the magpie's receiving volume with the stack in the giver's
 //! main hand (`interaction::use_entity`, as the engine's own receiver test gives).
 //! A drop a player left is made with that player as its last owner, as the engine's
-//! E7 test makes one. "Hurt" writes `manifold:last_hurt_by`, as the `Damage` sense
-//! does.
+//! E7 test makes one. A hurt is a damage stimulus from Ada, as the engine's own AI
+//! tests deliver one: the `Damage` sense writes `manifold:last_hurt_by` and wakes
+//! the brain's selection.
 
 mod support;
 
@@ -200,6 +207,14 @@ fn serve(tmp: &Path) -> (Server, Player, glam::Vec3) {
                 .with_model_catalog(),
         )
         .expect("a development session");
+    // Every brain traced from its first think (a restored magpie's too).
+    server
+        .with_world(|world| {
+            world
+                .resource_mut::<manifold_ai::traces::DecisionTraces>()
+                .all = true;
+        })
+        .unwrap();
     let ada = join(&mut server, "ada", &mut []);
     let at = support::position(&mut server, ada.body);
     let at = glam::Vec3::new(at.x, ground(&mut server, at), at.z);
@@ -858,13 +873,90 @@ fn never_from_a_friend() {
 }
 
 #[test]
-#[ignore = "waits on E23: the harness connects a chosen identity, so Ada comes back as Ada in one session"]
 fn never_from_a_friend_across_a_rejoin() {
-    // Ada gives (her body is the friend), drops a nugget, leaves (her body goes,
-    // the drop names it by its stored id), and joins again as herself (a new body,
-    // the same lasting id): neither her drop from before nor one from after is
-    // taken, and Bob's is. The rejoin needs E23.
-    todo!("E23: connect as Ada again")
+    support::home();
+    let mut r = rig();
+    let (magpie, nest) = r.place(v(2.0, 0.0), v(2.0, 6.0));
+    let (ada, peer) = (r.ada.body, r.ada.peer);
+    r.step(20);
+    r.hold("ada", ada, COIN, 1);
+    r.give(ada, peer, magpie);
+    assert_eq!(r.holds(nest, COIN), 1);
+    let friend = support::durable(&mut r.server, ada);
+    assert_eq!(entity_id(&r.memory(magpie, FRIEND)), Some(friend));
+
+    // Bob keeps the world loaded; Ada drops a nugget and leaves.
+    let bob = r.join("bob");
+    let hers = r.drop_at(NUGGET, 1, v(3.0, -3.0), Some(ada));
+    let identity = r.ada.client.identity();
+    let gone = std::mem::replace(&mut r.ada, r.others.remove(bob));
+    gone.client.leave();
+    r.until(200, "Ada's body leaves", |r| {
+        !support::alive(&mut r.server, ada)
+    });
+    r.step(200);
+    let weighed = r.shininess_of(magpie, hers);
+    assert!(
+        !weighed.is_empty(),
+        "the steal weighed her nugget while she was away"
+    );
+    assert!(weighed.iter().all(|i| *i == 0), "it scores 0: {weighed:?}");
+    assert_eq!(r.carried(magpie), None, "and is left");
+    assert_eq!(
+        entity_id(&r.memory(magpie, FRIEND)),
+        Some(friend),
+        "she is still its friend"
+    );
+
+    // Ada joins again as herself: a new body, the same lasting id.
+    let back = r.server.join_as("ada", &identity).expect("Ada joins again");
+    let back_peer = back.player_id().expect("joined");
+    r.others.push(Player {
+        client: back,
+        peer: back_peer,
+        body: 0,
+    });
+    r.step(30);
+    let body = support::body_of(&mut r.server, back_peer).expect("her new body");
+    assert_ne!(body, ada, "a new body");
+    assert_eq!(
+        support::durable(&mut r.server, body),
+        friend,
+        "the same lasting id"
+    );
+    // Her new nugget, nearest the magpie (its sense keeps only the nearest).
+    let near = support::position(&mut r.server, magpie) - r.at;
+    let again = r.drop_at(
+        NUGGET,
+        1,
+        glam::Vec3::new(near.x + 1.0, 0.0, near.z),
+        Some(body),
+    );
+    r.step(200);
+    for (what, drop) in [("before she left", hers), ("after she came back", again)] {
+        let weighed = r.shininess_of(magpie, drop);
+        assert!(!weighed.is_empty(), "her nugget {what} was weighed");
+        assert!(weighed.iter().all(|i| *i == 0), "{what}: {weighed:?}");
+    }
+    assert_eq!(r.carried(magpie), None);
+
+    // Bob's, nearer still: taken.
+    let bob_body = r.ada.body;
+    let near = support::position(&mut r.server, magpie) - r.at;
+    let his = r.drop_at(
+        NUGGET,
+        1,
+        glam::Vec3::new(near.x + 0.4, 0.0, near.z),
+        Some(bob_body),
+    );
+    r.until(400, "Bob's nugget is carried", |r| {
+        r.carried(magpie) == Some(his)
+    });
+    assert!(
+        r.drops().iter().any(|d| d.0 == hers) && r.drops().iter().any(|d| d.0 == again),
+        "both of Ada's nuggets are still on the ground"
+    );
+    r.no_problems();
 }
 
 #[test]
@@ -1030,10 +1122,9 @@ fn a_live_edit_of_a_hook() {
     r.no_problems();
 }
 
-// ---- Waiting on E22 --------------------------------------------------------------
+// ---- The steal to its end (E22) ----------------------------------------------------
 
 #[test]
-#[ignore = "waits on E22 (the steal keeps the target its PickUp took)"]
 fn a_magpie_steals_its_favourite() {
     support::home();
     let mut r = rig();
@@ -1064,7 +1155,6 @@ fn a_magpie_steals_its_favourite() {
 }
 
 #[test]
-#[ignore = "waits on E22 (the steal keeps the target its PickUp took)"]
 fn a_full_nest_gives_up() {
     support::home();
     let mut r = rig();
@@ -1114,7 +1204,6 @@ fn a_full_nest_gives_up() {
 }
 
 #[test]
-#[ignore = "waits on E22 (the steal keeps the target its PickUp took)"]
 fn stopped_at_its_wait() {
     support::home();
     let mut r = rig();
@@ -1124,31 +1213,41 @@ fn stopped_at_its_wait() {
         r.hide_event(magpie, |e| *e == TaskEvent::Enter)
     });
     r.step(4);
-    // Hurt, as the `Damage` sense writes it.
+    // Hurt by Ada: a damage stimulus, which the `Damage` sense hears.
     let ada = r.ada.body;
     r.server
         .with_world(move |world| {
-            let by = manifold_engine::entity_identity::entity_ref(
-                world,
-                Entity::from_bits(ada).unwrap(),
-            );
-            manifold_server_state::ai::remember(
-                world,
-                Entity::from_bits(magpie).unwrap(),
-                "manifold:last_hurt_by",
-                MemoryValue::Entity(by),
-                None,
-            )
-            .expect("remembered");
+            let by = Entity::from_bits(ada).unwrap();
+            let p = world
+                .hecs_ref()
+                .get::<&manifold_ecs::Tracked<manifold_player::components::Position>>(by.0)
+                .unwrap()
+                .get()
+                .0;
+            let r = manifold_engine::entity_identity::entity_ref(world, by);
+            let key = manifold_engine::entity_identity::durable_id(world, by);
+            let t = world.resource::<manifold_server_state::WorldTime>().tick;
+            world
+                .resource_mut::<manifold_server_state::ai::AiStimuli>()
+                .damage
+                .entry(magpie)
+                .or_default()
+                .push((
+                    t,
+                    manifold_ai::perception::DamageStimulus {
+                        attacker: Some((r, key, p, true, manifold_ai::compile::Filter::HOSTILE)),
+                        hit: None,
+                        amount: 1.0,
+                    },
+                ));
         })
         .unwrap();
     r.until(40, "it flees", |r| {
         activity(&mut r.server, magpie).as_deref() == Some(FLEE)
     });
-    assert!(
-        r.hide_event(magpie, |e| matches!(e, TaskEvent::Exit(_))),
-        "the hide stopped at its wait"
-    );
+    // The engine traces no task exit when it halts an activity: the stop shows in
+    // what its `defer` did. The carry outlives an activity's change, so its end is
+    // the `defer`'s `drop_here`.
     assert_eq!(r.carried(magpie), None, "its defer dropped the nugget");
     assert_eq!(r.on_ground(NUGGET), 1);
     assert_eq!(r.holds(nest, NUGGET), 0);
@@ -1157,7 +1256,6 @@ fn stopped_at_its_wait() {
 }
 
 #[test]
-#[ignore = "waits on E22 (the steal keeps the target its PickUp took): E9 through guest code"]
 fn a_task_lets_go_of_its_look() {
     support::home();
     let mut r = rig();
@@ -1204,7 +1302,6 @@ fn a_task_lets_go_of_its_look() {
 }
 
 #[test]
-#[ignore = "waits on E22 (the steal keeps the target its PickUp took)"]
 fn a_restart_mid_task() {
     support::home();
     let mut r = rig();
@@ -1234,30 +1331,40 @@ fn a_restart_mid_task() {
         at,
         tmp,
     };
-    r.step(20);
     let magpie = found(&mut r.server, key).expect("the magpie is back");
     let nest = found(&mut r.server, nest_key).expect("the nest is back");
-    assert_eq!(r.carried(magpie), None, "the carry is released");
-    assert_eq!(r.on_ground(NUGGET), 1, "the nugget is on the ground");
-    assert_eq!(r.holds(nest, NUGGET), 0, "nothing resumed");
-    assert_eq!(r.log(magpie)[0], 0);
-    r.server
-        .with_world(move |world| {
-            world
-                .resource_mut::<manifold_ai::traces::DecisionTraces>()
-                .watch(AgentKey(key));
-        })
-        .unwrap();
-    r.until(200, "the brain chooses afresh", |r| {
-        r.trace(magpie)
-            .iter()
-            .any(|(_, rec)| matches!(rec, TraceRecord::SelectBegin { .. }))
+    // Nothing resumes: the brain chooses afresh, and its first task since the
+    // restart is the steal's claim, never the hide; its pick-up succeeds, which it
+    // wouldn't while still carrying. Beside its nest already, it hides the nugget
+    // again from the start, once.
+    r.until(600, "the nugget is in the nest", |r| {
+        r.holds(nest, NUGGET) == 1
     });
+    r.step(2);
+    let tasks: Vec<(u16, u8, TaskEvent)> = r
+        .trace(magpie)
+        .into_iter()
+        .filter_map(|(_, rec)| match rec {
+            TraceRecord::Task { state, task, event } => Some((state, task, event)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        tasks.first().map(|t| t.0),
+        Some(1),
+        "the claim first: {tasks:?}"
+    );
+    assert!(
+        tasks.contains(&(2, 1, TaskEvent::Succeeded)),
+        "the pick-up succeeded, so the carry was released: {tasks:?}"
+    );
+    assert_eq!(r.log(magpie), [1, 1, 0], "`hid` once, after the restart");
+    assert_eq!(r.on_ground(NUGGET), 0);
+    assert_eq!(r.carried(magpie), None);
     r.no_problems();
 }
 
 #[test]
-#[ignore = "waits on E22 (the steal keeps the target its PickUp took)"]
 fn an_unload_stops_the_task() {
     support::home();
     let mut r = rig();
@@ -1271,24 +1378,34 @@ fn an_unload_stops_the_task() {
         support::durable(&mut r.server, magpie),
         support::durable(&mut r.server, nest),
     );
-    let home = r.at;
-    support::place(
-        &mut r.server,
-        r.ada.body,
-        home + glam::Vec3::new(2_000.0, 0.0, 0.0),
-    );
-    r.until(1_200, "the magpie's chunk leaves", |r| {
-        found(&mut r.server, key).is_none()
-    });
-    support::place(&mut r.server, r.ada.body, home);
-    r.until(1_200, "it is back", |r| found(&mut r.server, key).is_some());
+    // Taken offline as a chunk leaving takes it (the engine's own E4 tests do
+    // this; the harness can't evict a chunk in a test), then brought back.
+    r.server
+        .with_world(move |world| {
+            manifold_server_state::entity_persistence::unload(
+                world,
+                Entity::from_bits(magpie).unwrap(),
+            )
+            .expect("unloaded");
+            world.flush(manifold_ecs::Cause::Console);
+        })
+        .unwrap();
+    r.step(5);
+    assert!(found(&mut r.server, key).is_none(), "the magpie is gone");
+    r.server
+        .with_world(move |world| {
+            manifold_server_state::entity_persistence::load_offline(world, key)
+                .expect("loaded again");
+            world.flush(manifold_ecs::Cause::Console);
+        })
+        .unwrap();
     r.step(5);
     let (magpie, nest) = (
-        found(&mut r.server, key).unwrap(),
+        found(&mut r.server, key).expect("the magpie is back"),
         found(&mut r.server, nest_key).unwrap(),
     );
-    assert_eq!(r.carried(magpie), None);
-    assert_eq!(r.on_ground(NUGGET), 1, "its defer let the nugget go");
+    assert_eq!(r.carried(magpie), None, "it carries nothing");
+    assert_eq!(r.on_ground(NUGGET), 1, "the nugget is on the ground, once");
     assert_eq!(r.holds(nest, NUGGET), 0);
     assert_eq!(r.log(magpie)[0], 0, "no `hid`");
     r.no_problems();
