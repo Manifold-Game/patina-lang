@@ -1,11 +1,11 @@
 # Limits: what a script meets today
 
 What this compiler and this engine do not do yet, where a creator would expect them
-to, and what a script meets at the engine's limits. As of rung 10 (the auction house),
-against the engine at `14f4618ae2` (with its container layouts, held stacks' kinds,
-cells that follow a renamed var, and a run's item ops checked at the call). Each line says what happens, so that nothing here is
-a surprise found in play. The slice reports say why; `docs/slice-10-report.md` is the
-latest.
+to, and what a script meets at the engine's limits. As of rung 11 (blocks), against
+the engine at `4e9c3f626` (with its block values, block timers, catch-ups, block
+tasks, blocks offering traits, and a run's block edits checked at the call). Each line
+says what happens, so that nothing here is a surprise found in play. The slice reports
+say why; `docs/slice-11-report.md` is the latest.
 
 ## Who owns an entity
 
@@ -228,7 +228,7 @@ Limits are for each mod, each tick:
 
 - `now()` is the real time, the same for the whole tick; a `Moment` plus or minus a
   time that would pass the largest or the smallest moment is held there. Not built: a
-  `Moment` in text, a `Moment` setting, `world.clock`.
+  `Moment` in text, a `Moment` setting, `world.clock` beyond `is_night` (rung 11).
 - A player kept in a map is their id. Comparing two never looks them up; telling
   them, or reaching their components or their bag, finds them first. One who is away
   is still who they are: `online` is false, and their bag and purse can't be reached.
@@ -239,3 +239,35 @@ Limits are for each mod, each tick:
   `[permissions] uses` in its `mod.toml`: a block whose properties aren't its type's
   defaults needs it. Without it the run fails at the line, in the engine's words. The
   compiler does not check a mod's `uses` when it builds.
+- **`world.set_block` in a run a player caused** (a block's `on use`) acts as that
+  player: the mod needs `build.act-as-player`, and the player's own rights and the
+  protections they pass are checked. In any other run it acts as the mod.
+- **In the game a block's stages look the same:** a definition gives one look and one
+  light to every state of a type until the engine draws states apart (E14). A
+  nightbloom grows, but a player sees it only by using it.
+- **A block's timer is taken when the mod loads.** Its interval comes from the
+  definition's setting (else the script's default) as it was then: a data patch of
+  `grow_time`, or a live edit that changes how often a timer runs or takes one away,
+  is felt after a restart (E10). The edit is warned (P0970) and saved. A live edit of
+  the timer's code is felt at its next run.
+- **A block's other settings are its kind's**, read when its code runs, so a change
+  to them in data reaches the code without building the mod again.
+- **A failed run of a block** fails its batch: the engine hands a mod a timer's runs of
+  one tick (or a type's catch-ups) as one record, and a run that fails drops that
+  record, so the other cells in it don't run that tick. The failure is said in words.
+  (Each run undone alone and said once with a count, as entity timers are, waits on
+  the engine.)
+- **A block's event** (`emit thawed()`) is heard in the next tick by its type's own
+  handlers on that cell. If the cell has changed by then, the handler runs on what it
+  holds, and reading a property its new type lacks fails the run.
+- **A trait search in a region** (`world.all(Freezable, within: 6m, of: …)`) finds
+  the blocks that offer the trait as well as entities, nearest first, in any region
+  a search may take (up to 256 m). A block of a type no loaded mod offers the trait
+  on is not found. A search everywhere finds entities only.
+- **`block.near`** looks from 1 to 16 blocks away; a cell not loaded is not near.
+- **`world.is_empty(p)`** is false for a place not loaded; `world.block_at(p)` is none.
+- **Under a large garden** (measured, `docs/slice-11-report.md` section 7): 99,200
+  blooms at the example's 8 minutes cost about 10,000 fuel a tick (0.01% of a mod's
+  100 million); at a 5-second mean, about 500 runs a tick, 650,000 fuel a tick, and
+  every run on time with its edits applied in its tick. A world's runs past 4,096 in a
+  tick wait for the next (the engine counts them late).
