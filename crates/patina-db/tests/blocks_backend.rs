@@ -516,9 +516,19 @@ fn a_reward_is_received_and_nothing_is_no_call() {
 #[test]
 fn a_refused_reward_says_the_engines_words() {
     let (m, cell) = block_module();
-    let player = [Val::I64(9), Val::I64(0xAB), Val::I64(0xCD), Val::I64(1), Val::I64(2)];
+    let player = [
+        Val::I64(9),
+        Val::I64(0xAB),
+        Val::I64(0xCD),
+        Val::I64(1),
+        Val::I64(2),
+    ];
     for (case, code, said) in [
-        (7u8, "unknown-target", "the amount call failed: unknown-target"),
+        (
+            7u8,
+            "unknown-target",
+            "the amount call failed: unknown-target",
+        ),
         (
             5,
             "no access",
@@ -527,15 +537,16 @@ fn a_refused_reward_says_the_engines_words() {
     ] {
         let mut run = bloom_run(&m, cell);
         // `result<_, amount-error>`: the case at 8, its words at 16 and 20.
-        run.host.on("manifold:item/amounts#receive", move |cx, args| {
-            let rp = args[3].i32() as u32;
-            let at = cx.alloc(code.as_bytes());
-            cx.u8(rp, 1);
-            cx.u8(rp + 8, case);
-            cx.u32(rp + 16, at);
-            cx.u32(rp + 20, code.len() as u32);
-            Ok(vec![])
-        });
+        run.host
+            .on("manifold:item/amounts#receive", move |cx, args| {
+                let rp = args[3].i32() as u32;
+                let at = cx.alloc(code.as_bytes());
+                cx.u8(rp, 1);
+                cx.u8(rp + 8, case);
+                cx.u32(rp + 16, at);
+                cx.u32(rp + 20, code.len() as u32);
+                Ok(vec![])
+            });
         let mut args = player.to_vec();
         args.extend([Val::I32(5), Val::I32(0), Val::I32(0), Val::I64(2)]);
         let out = run.call("t.give", &args);

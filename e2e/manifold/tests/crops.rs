@@ -803,12 +803,20 @@ fn a_setting_changed_in_data_reaches_the_built_script() {
     r.put(bloom, BLOOM);
     r.grow(bloom);
     assert!(!r.time_of_day(0.5), "noon is day");
-    assert_eq!(r.setting("petal"), None, "the definition sets no petal: the script's");
+    assert_eq!(
+        r.setting("petal"),
+        None,
+        "the definition sets no petal: the script's"
+    );
 
     // The definition in the session's folder edited, as a creator edits data: its
     // `petal` is dew now. The mod is not built again: its component is the one
     // built with the definition as it was.
-    let def = r.tmp.path().join(CROPS).join("assets/blocks/nightbloom.ron");
+    let def = r
+        .tmp
+        .path()
+        .join(CROPS)
+        .join("assets/blocks/nightbloom.ron");
     let text = std::fs::read_to_string(&def).unwrap();
     let edited = text.replace(
         "settings: { \"grow_time\": 1.0 }",
@@ -834,7 +842,10 @@ fn a_setting_changed_in_data_reaches_the_built_script() {
     let problems = support::notices(&mut r.server);
     assert_eq!(r.stage(bloom), 1, "picked: {problems:#?}");
     let dew = r.held(DEW);
-    assert!((2..=4).contains(&dew), "2 to 4 of the kind the data names: {dew}");
+    assert!(
+        (2..=4).contains(&dew),
+        "2 to 4 of the kind the data names: {dew}"
+    );
     assert_eq!(r.petals(), 0, "none of the script's default");
     r.no_problems();
     r.server.shutdown().unwrap();

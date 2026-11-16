@@ -705,9 +705,13 @@ impl Glue<'_> {
         let busy = self.types.case(&err, "busy")?;
         let mut reasons = Vec::new();
         let texted = |name: &str| {
-            self.types.cases(&err).unwrap_or_default().iter().any(|(case, carries)| {
-                case == name && carries.as_ref().is_some_and(|t| self.types.is_string(t))
-            })
+            self.types
+                .cases(&err)
+                .unwrap_or_default()
+                .iter()
+                .any(|(case, carries)| {
+                    case == name && carries.as_ref().is_some_and(|t| self.types.is_string(t))
+                })
         };
         for (name, words) in [
             ("kind-mismatch", "the amounts are of different kinds"),
