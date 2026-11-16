@@ -18,6 +18,7 @@
 //! | a var that holds items or coins removed, or its component removed | sends them to lost-and-found (E9) | error `P0975` (Q10): they can't leave the mod's hands [A6] |
 //! | a var that holds items or coins moved to another audience, or changed so it starts again | leaves them in cells no entry names | error `P0975` (Q10) |
 //! | a var that holds items or coins renamed with `was` | moves its cells with it (E9) | applies live |
+//! | a block's timer whose interval changed, or one taken away | keeps the timer it took at load (E10) | warning `P0970` at the timer or the block |
 //!
 //! Everything else applies live: new vars start at their starting value, `was`
 //! names carry values over, safe widenings convert, an `upgrade` runs on each copy.
@@ -111,6 +112,21 @@ pub struct ReloadShape {
     /// component built before this compiler wrote the line): either way there is
     /// nothing a later save could be said to take away.
     pub offers: Vec<String>,
+    /// Each block timer, by its name (`Bloom.every ~grow_time`): how it runs, as
+    /// the engine was told it at load [B4].
+    pub block_timers: BTreeMap<String, String>,
+}
+
+/// How a block's timer runs, as a word with no spaces: `memoryless:480`.
+fn timer_form(t: patina_sema::items::BlockTimer) -> String {
+    use patina_sema::items::BlockTimer as T;
+    let s = |bits: u64| f64::from_bits(bits);
+    match t {
+        T::Exact(x) => format!("exact:{}", s(x)),
+        T::Memoryless(x) => format!("memoryless:{}", s(x)),
+        T::Chance { step, chance } => format!("chance:{}:{}", s(step), s(chance)),
+        T::Range(lo, hi) => format!("range:{}:{}", s(lo), s(hi)),
+    }
 }
 
 impl ReloadShape {
@@ -136,6 +152,11 @@ impl ReloadShape {
             if c.is_component() {
                 out.components
                     .insert(snake(&c.name), (c.name.clone(), c.file.clone()));
+            }
+            for h in &c.handlers {
+                if let Some(t) = h.block_timer {
+                    out.block_timers.insert(h.qualified.clone(), timer_form(t));
+                }
             }
             for p in parts(c) {
                 let declared = kinds.get(&p.local_id);
@@ -201,8 +222,9 @@ impl ReloadShape {
         out
     }
 
+    /// Whether it says nothing of what a game runs: no part, and no block timer.
     pub fn is_empty(&self) -> bool {
-        self.parts.is_empty()
+        self.parts.is_empty() && self.block_timers.is_empty()
     }
 
     /// The shape as the text a component carries ([`SECTION`]): a header line, then
@@ -226,6 +248,10 @@ impl ReloadShape {
         }
         for (base, (name, file)) in &self.components {
             let _ = writeln!(out, "component {base} {name} {file}");
+        }
+        // A block timer's name may hold spaces: it comes last.
+        for (name, form) in &self.block_timers {
+            let _ = writeln!(out, "timer {form} {name}");
         }
         for (id, part) in &self.parts {
             let sent = match part.replicated {
@@ -270,6 +296,10 @@ impl ReloadShape {
                 "uses" => out.uses = Some(words(rest)),
                 "amounts" => out.amounts = Some(words(rest)),
                 "offers" => out.offers = words(rest),
+                "timer" => {
+                    let (form, name) = rest.split_once(' ')?;
+                    out.block_timers.insert(name.to_string(), form.to_string());
+                }
                 "component" => {
                     let mut it = rest.splitn(3, ' ');
                     let (base, name) = (it.next()?, it.next()?);
@@ -431,6 +461,47 @@ pub fn check(
         Diagnostic::warning("P0970", range, format!("this edit needs a restart: {what}"))
             .help("the running game keeps the code it has until it restarts; the edit is saved and applies then")
     };
+    // A block's timers are the engine's, taken when the mod loads: until a
+    // restart (E10), a changed one runs as it did and one taken away goes on
+    // running [B4].
+    for (name, form) in &before.block_timers {
+        let block = name.split('.').next().unwrap_or_default();
+        let holder = components.iter().find(|c| c.is_block() && c.name == block);
+        match after.block_timers.get(name) {
+            Some(now) if now != form => {
+                let at = holder.and_then(|c| {
+                    c.handlers
+                        .iter()
+                        .find(|h| h.qualified == *name)
+                        .map(|h| (h.event_range, c.file.as_str()))
+                });
+                if let Some((range, file)) = at {
+                    out.push(
+                        restart(
+                            range,
+                            format!(
+                                "`{name}` runs as it did: the engine takes a block's timers when the mod loads"
+                            ),
+                        )
+                        .in_file(file),
+                    );
+                }
+            }
+            None => {
+                let d = restart(
+                    holder.map_or(Default::default(), |c| c.name_range),
+                    format!(
+                        "`{name}` goes on running: the engine takes a block's timers when the mod loads, and keeps them"
+                    ),
+                );
+                out.push(match holder {
+                    Some(c) => d.in_file(&c.file),
+                    None => d,
+                });
+            }
+            Some(_) => {}
+        }
+    }
     for c in components.iter().filter(|c| c.is_component()) {
         let base = snake(&c.name);
         let known = before.parts.contains_key(&base);
@@ -898,5 +969,97 @@ mod tests {
             ReloadShape::from_text("patina-reload-shape 1\nwhat\n"),
             None
         );
+    }
+
+    /// Names for a shape with no type of the host's in it.
+    struct Plain;
+    impl patina_sema::Names for Plain {
+        fn host_type_name(&self, _: u16) -> String {
+            "?".into()
+        }
+        fn enum_name(&self, _: u16) -> String {
+            "?".into()
+        }
+        fn component_name(&self, _: u16) -> String {
+            "?".into()
+        }
+        fn amount_name(&self, _: u16) -> String {
+            "?".into()
+        }
+    }
+
+    /// The block `Bloom`'s components, its timers written as `timers`.
+    fn bloom(timers: &str, grow_time: &str) -> Vec<ComponentSig> {
+        use patina_sema::blocks::{BlockDef, PropDef, PropKind};
+        let src = format!(
+            "block Bloom {{
+    let grow_time = {grow_time}
+{timers}}}
+"
+        );
+        let mut assets = patina_sema::Assets::default();
+        assets.add_block(BlockDef {
+            key: "t:bloom".into(),
+            file: "bloom.ron".into(),
+            key_range: Default::default(),
+            properties: vec![PropDef {
+                name: "stage".into(),
+                kind: PropKind::Int { min: 0, max: 4 },
+                default: "0".into(),
+                range: Default::default(),
+            }],
+            add_at: None,
+            has_properties: true,
+            needs_comma: false,
+            settings: vec![],
+            traits: vec![],
+        });
+        let t = patina_interp::front::typed(&src, &assets);
+        let errors: Vec<_> = t.diagnostics.iter().filter(|d| d.is_error()).collect();
+        assert!(errors.is_empty(), "{errors:#?}");
+        t.components
+    }
+
+    fn shape(components: &[ComponentSig]) -> ReloadShape {
+        ReloadShape::of(components, &Plain, &[], &[], &BTreeMap::new(), &[], &[])
+    }
+
+    #[test]
+    fn a_block_timer_is_kept_until_a_restart() {
+        let both = "    on every ~grow_time {
+        return
+    }
+    on every 2s {
+        return
+    }
+";
+        let before = shape(&bloom(both, "8min"));
+        assert_eq!(
+            before.block_timers.get("Bloom.every ~grow_time").map(String::as_str),
+            Some("memoryless:480")
+        );
+        // The forms go with the component and read back.
+        assert_eq!(ReloadShape::from_text(&before.to_text()), Some(before.clone()));
+        // The same code: nothing to say.
+        let same = bloom(both, "8min");
+        assert!(check(&before, &shape(&same), &same, &Plain, &[], &BTreeMap::new()).is_empty());
+        // The setting's default changed, and the exact timer went: the engine keeps
+        // both as they were until a restart (E10).
+        let one = "    on every ~grow_time {
+        return
+    }
+";
+        let after = bloom(one, "10min");
+        let said = check(&before, &shape(&after), &after, &Plain, &[], &BTreeMap::new());
+        let messages: Vec<&str> = said.iter().map(|d| d.message.as_str()).collect();
+        assert_eq!(
+            messages,
+            [
+                "this edit needs a restart: `Bloom.every 2s` goes on running: the engine takes a block's timers when the mod loads, and keeps them",
+                "this edit needs a restart: `Bloom.every ~grow_time` runs as it did: the engine takes a block's timers when the mod loads",
+            ],
+            "{said:#?}"
+        );
+        assert!(said.iter().all(|d| d.code == "P0970" && d.file == "scripts/t.pta"));
     }
 }
