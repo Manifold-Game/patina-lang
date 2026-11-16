@@ -13,9 +13,12 @@
 //! | [`CELL_X`], [`CELL_Y`], [`CELL_Z`] | the position | `s32` each |
 //! | [`CELL_VALUE`] | the cell's value, as the run has it | `u32` |
 //! | [`CELL_TYPE`] | the block's type, its asset id under `manifold:block` | `u32` |
+//! | [`CELL_BY`] | 1 when a player caused the run (a use), else 0 | `u32` |
+//! | [`CELL_PEER`], [`CELL_PLAYER_HIGH`], [`CELL_PLAYER_LOW`] | that player's connection and durable id | `u64` each |
 //!
 //! A write to a property sets the cell and the record's value, so the run reads
-//! back what it wrote.
+//! back what it wrote. `world.set_block` in a run a player caused acts as that
+//! player; in any other, as the mod [B6].
 
 use patina_ir::build::{FnBuilder, i32c, i64c, l};
 use patina_ir::lower::flat;
@@ -32,8 +35,12 @@ pub const CELL_Y: u32 = 20;
 pub const CELL_Z: u32 = 24;
 pub const CELL_VALUE: u32 = 28;
 pub const CELL_TYPE: u32 = 32;
+pub const CELL_BY: u32 = 36;
+pub const CELL_PEER: u32 = 40;
+pub const CELL_PLAYER_HIGH: u32 = 48;
+pub const CELL_PLAYER_LOW: u32 = 56;
 /// The record's size in bytes.
-pub const CELL_SIZE: u32 = 36;
+pub const CELL_SIZE: u32 = 64;
 
 /// `(kind, len, within) -> bool`: whether a block of the kind is within `within`
 /// blocks of the run's cell along each axis, the cell left out [B6].
@@ -461,6 +468,7 @@ impl Glue<'_> {
         let value = b.load(MemTy::I32, l(rp), po);
         b.store(MemTy::I32, l(rec), CELL_VALUE, l(value));
         b.store(MemTy::I32, l(rec), CELL_TYPE, ty);
+        b.store(MemTy::I32, l(rec), CELL_BY, i32c(0));
         b.emit(Inst::SetGlobal(g, l(rec)));
         Ok(before)
     }
@@ -940,8 +948,9 @@ impl Glue<'_> {
     }
 
     /// [`SET_BLOCK`]: the type's default value (`entity.asset-id`, then
-    /// `block-values.default-value`) set at the place as the mod, checked at the
-    /// call and drafted. `unloaded`, `protected(reason)` and `busy` are the
+    /// `block-values.default-value`) set at the place, checked at the call and
+    /// drafted: as the player who caused the run (a use; the mod then needs
+    /// `build.act-as-player`), else as the mod [B6]. `unloaded`, `protected(reason)` and `busy` are the
     /// script's `EditError`; any other refusal fails the run.
     pub fn set_block_fn(&self, m: &mut Module) -> Result<Function, String> {
         let entity_if = format!("manifold:entity/entity@{}", self.resolved.version);
@@ -965,7 +974,9 @@ impl Glue<'_> {
             .collect::<Result<_, String>>()?;
         let actor = self.types.param_of(&edit, "set-block", "actor")?;
         let mod_self = self.types.case(&actor, "mod-self")?;
+        let player_case = self.types.case(&actor, "player")?;
         let actor_flat = self.types.flat(&actor)?;
+        let cell = self.cell_global(m);
         let (reg, reg_len) = Self::text(m, BLOCK_REGISTRY);
         let (lacks, lacks_len) = Self::text(m, "the game has no block of the type `set_block` names");
         let mut b = FnBuilder::new(
@@ -999,7 +1010,25 @@ impl Glue<'_> {
         let (vp, vpo) = self.value_call(m, &mut b, "default-value", vec![l(ty)], "type")?;
         let value = b.load(MemTy::I32, l(vp), vpo);
         let (hi, lo) = self.run_space(m, &mut b);
-        let mut args = fill(vec![i32c(mod_self as i32)], &actor_flat);
+        // `actor`: the player who caused the run, else the mod.
+        let who = b.set(ValTy::I32, Expr::Op(i32c(mod_self as i32)));
+        let peer = b.set(ValTy::I64, Expr::Op(i64c(0)));
+        let (ph, pl) = (
+            b.set(ValTy::I64, Expr::Op(i64c(0))),
+            b.set(ValTy::I64, Expr::Op(i64c(0))),
+        );
+        let c = b.set(ValTy::I32, Expr::Op(Operand::Global(cell)));
+        b.if_(l(c), |b| {
+            let by = b.load(MemTy::I32, l(c), CELL_BY);
+            b.if_(l(by), |b| {
+                b.assign(who, Expr::Op(i32c(player_case as i32)));
+                for (to, at) in [(peer, CELL_PEER), (ph, CELL_PLAYER_HIGH), (pl, CELL_PLAYER_LOW)] {
+                    let v = b.load(MemTy::I64, l(c), at);
+                    b.assign(to, Expr::Op(l(v)));
+                }
+            });
+        });
+        let mut args = fill(vec![l(who), l(peer), l(ph), l(pl)], &actor_flat);
         args.extend([l(hi), l(lo)]);
         for v in place {
             args.push(l(b.un(UnOp::Wrap, ValTy::I64, l(v))));
@@ -1147,6 +1176,7 @@ impl Glue<'_> {
         cell: [Local; 5],
         ty: Local,
         values: Vec<Operand>,
+        by: Option<[Local; 3]>,
     ) -> Result<(), String> {
         b.emit(Inst::Call {
             callee: enter.clone(),
@@ -1158,6 +1188,15 @@ impl Glue<'_> {
             b.emit(Inst::SetGlobal(g, i32c(0)));
         }
         let before = self.enter_cell(m, b, cell, l(ty))?;
+        // The player who caused it: whom `set_block` acts as.
+        if let Some([peer, hi, lo]) = by {
+            let g = self.cell_global(m);
+            let rec = b.set(ValTy::I32, Expr::Op(Operand::Global(g)));
+            b.store(MemTy::I32, l(rec), CELL_BY, i32c(1));
+            b.store(MemTy::I64, l(rec), CELL_PEER, l(peer));
+            b.store(MemTy::I64, l(rec), CELL_PLAYER_HIGH, l(hi));
+            b.store(MemTy::I64, l(rec), CELL_PLAYER_LOW, l(lo));
+        }
         let subject = cell_subject(b, cell);
         let mut args = vec![i32c(0), i64c(0), l(subject)];
         args.extend(values);
@@ -1313,7 +1352,7 @@ impl Glue<'_> {
                                     };
                                     if let Err(e) = self.run_block_handler(
                                         m, b, &enter, &leave, &h.qualified, label, cell, ty,
-                                        player,
+                                        player, Some([peer, hi, lo]),
                                     ) {
                                         failure = Err(e);
                                     }
@@ -1348,7 +1387,7 @@ impl Glue<'_> {
                                         read_varint(b, p);
                                         if let Err(e) = self.run_block_handler(
                                             m, b, &enter, &leave, function, *label, cell, id,
-                                            vec![],
+                                            vec![], None,
                                         ) {
                                             failure = Err(e);
                                         }
@@ -1418,7 +1457,7 @@ impl Glue<'_> {
                                         .collect();
                                     if let Err(e) = self.run_block_handler(
                                         m, b, &enter, &leave, &h.qualified, label, cell, id,
-                                        values,
+                                        values, None,
                                     ) {
                                         failure = Err(e);
                                     }

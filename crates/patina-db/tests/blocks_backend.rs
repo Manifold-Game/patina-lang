@@ -114,7 +114,7 @@ use patina_interp::{Machine, Trap, Val};
 use patina_ir::build::{FnBuilder, i32c, i64c, l};
 use patina_ir::{BinOp, Inst, Module, Operand, ValTy, WorldInst};
 use patina_manifold::blocks::{
-    CELL_SPACE_HIGH, CELL_SPACE_LOW, CELL_TYPE, CELL_VALUE, CELL_X, CELL_Y, CELL_Z,
+    CELL_SIZE, CELL_SPACE_HIGH, CELL_SPACE_LOW, CELL_TYPE, CELL_VALUE, CELL_X, CELL_Y, CELL_Z,
 };
 use patina_manifold::bindings::Lowering;
 
@@ -331,7 +331,7 @@ fn bloom_run(m: &Module, cell: patina_ir::GlobalId) -> Machine<'_, Scripted> {
     let mut run = Machine::new(m, engine_host());
     run.globals[cell.0 as usize] = CELL as i32;
     run.mem.ensure(CELL + 64);
-    let mut record = vec![0u8; 36];
+    let mut record = vec![0u8; CELL_SIZE as usize];
     record[CELL_SPACE_HIGH as usize..][..8].copy_from_slice(&0x1111u64.to_le_bytes());
     record[CELL_SPACE_LOW as usize..][..8].copy_from_slice(&0x2222u64.to_le_bytes());
     for (at, v) in [(CELL_X, 5i32), (CELL_Y, 64), (CELL_Z, -3)] {
@@ -818,6 +818,11 @@ const BLOOM_HANDLERS_DEF: &str = r#"Block(
 const TIMER_KEY: &str = "m:Bloom.every ~grow_time";
 
 fn bloom_handlers() -> patina_manifold::Linked {
+    bloom_mod(BLOOM_HANDLERS)
+}
+
+/// The mod `m` of the bloom script `src`, against the bloom's definition.
+fn bloom_mod(src: &str) -> patina_manifold::Linked {
     let backend = engine::backend()
         .expect("an engine checkout: PATINA_MANIFOLD_ENGINE, or one linked at engine/");
     let mut db = Db::new(Arc::clone(&backend));
@@ -826,7 +831,7 @@ fn bloom_handlers() -> patina_manifold::Linked {
         patina_manifold::block_defs::read("bloom.ron", BLOOM_HANDLERS_DEF).expect("a definition"),
     );
     db.set_assets(assets);
-    db.set_file("scripts/bloom.pta", BLOOM_HANDLERS.to_string());
+    db.set_file("scripts/bloom.pta", src.to_string());
     let built = db.build("m", &Default::default());
     let errors: Vec<_> = built.diagnostics.iter().filter(|d| d.is_error()).collect();
     assert!(errors.is_empty(), "{errors:#?}");
@@ -909,6 +914,12 @@ fn bloom_host(stage: u32) -> Scripted {
         let rp = args[10].i32() as u32;
         cx.u8(rp, 0);
         cx.u32(rp + 4, 1);
+        Ok(vec![])
+    });
+    h.on("manifold:world/block-values#default-value", |cx, args| {
+        let rp = args[1].i32() as u32;
+        cx.u8(rp, 0);
+        cx.u32(rp + 4, 1000);
         Ok(vec![])
     });
     h.on("manifold:core/host-events#handled", |_, _| Ok(vec![]));
@@ -1013,5 +1024,63 @@ fn a_catch_up_hears_its_timers_missed_runs() {
     assert_eq!(
         set(&run),
         [([Val::I32(5), Val::I32(64), Val::I32(-3)], Val::I32(1001))]
+    );
+}
+
+/// `world.set_block` acts as the player who caused the run (a use), and as the
+/// mod in any other run [B6].
+#[test]
+fn set_block_acts_as_whoever_caused_the_run() {
+    let linked = bloom_mod(
+        "block Bloom {
+    let grow_time = 8min
+
+    on every ~grow_time {
+        world.set_block(block.position.above, to: @m:bloom) ?? return
+    }
+
+    on use(player: Player) {
+        world.set_block(block.position.above, to: @m:bloom) ?? return
+    }
+}
+",
+    );
+    let actor = |run: &Machine<'_, Scripted>| {
+        let a = asked(run, "set-block");
+        assert_eq!(a.len(), 1);
+        // The cell above, set to the type's default value.
+        assert_eq!(a[0][6..10], [Val::I32(5), Val::I32(65), Val::I32(-3), Val::I32(1000)]);
+        a[0][..4].to_vec()
+    };
+    let timer = [
+        varint(28),
+        text_bytes(TIMER_KEY),
+        varint(1),
+        cell_bytes([5, 64, -3]),
+        varint(1000),
+    ]
+    .concat();
+    // `actor` is `player(player-ref)` (case 0) or `mod-self` (case 1).
+    assert_eq!(actor(&heard(&linked, 0, timer))[0], Val::I32(1), "the mod");
+    let used = [
+        varint(27),
+        cell_bytes([5, 64, -3]),
+        varint(1000),
+        varint(3),
+        varint(9),
+        [0x0Au8; 8].iter().chain([0x0Bu8; 8].iter()).copied().collect(),
+        varint(70),
+        varint(700),
+    ]
+    .concat();
+    assert_eq!(
+        actor(&heard(&linked, 0, used)),
+        [
+            Val::I32(0),
+            Val::I64(9),
+            Val::I64(0x0A0A_0A0A_0A0A_0A0A),
+            Val::I64(0x0B0B_0B0B_0B0B_0B0B),
+        ],
+        "the player who used it"
     );
 }
