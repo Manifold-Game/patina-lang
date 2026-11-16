@@ -135,6 +135,8 @@ mod tests {
             client: None,
             offers: vec![],
             block: None,
+            brains: vec![],
+            hooks: vec![],
         }
     }
 

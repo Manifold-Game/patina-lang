@@ -3793,6 +3793,11 @@ impl Cx<'_> {
                 if member.target.as_deref() == Some("guest:block.near") {
                     self.near_within(args);
                 }
+                // A brain's memory, typed by its kind [H6].
+                let Some(member) = self.memory_member(member, args) else {
+                    self.args_alone(Some(args));
+                    return error_expr(range);
+                };
                 let (names, defaults) = host_params(&member);
                 let checked = self.args_with(&member.name, &names, &defaults, args, range);
                 let fails = member.fails.is_some();
@@ -4980,6 +4985,107 @@ impl Cx<'_> {
         MemberOf::Unknown
     }
 
+    /// `brain.recall(@k)`, `brain.remember(@k, value: v, for: t)` and
+    /// `brain.forget(@k)`, typed by the kind data declares: `member` with its
+    /// value's type the kind's [H6]. Any other member as it is. None, reported,
+    /// when the kind is not written out, is one the creature's brain doesn't list,
+    /// or is of a type this compiler doesn't read.
+    fn memory_member(
+        &mut self,
+        member: Box<crate::prelude::HostMember>,
+        args: &[ast::Arg<'_>],
+    ) -> Option<Box<crate::prelude::HostMember>> {
+        let brain_ty = self.cx.prelude.ty("Brain");
+        if brain_ty != Some(member.receiver)
+            || !matches!(member.name.as_str(), "recall" | "remember" | "forget")
+        {
+            return Some(member);
+        }
+        let first = args.first().and_then(|a| a.value())?;
+        let AK::Literal(t) = first.kind() else {
+            let at = first.range();
+            self.report(diag(|| {
+                Diagnostic::error(
+                    "P0489",
+                    at,
+                    "a memory's kind is written out here, so its type is known: `@game:friend`",
+                )
+            }));
+            return None;
+        };
+        if t.kind != SyntaxKind::Asset {
+            // Not a kind at all: the argument's own check says so.
+            return Some(member);
+        }
+        let key = t.text.trim_start_matches('@');
+        let (assets, component) = (self.cx.assets, self.component);
+        let Some(kind) = assets.memory_kind(key) else {
+            // No such kind: the argument's own check says so.
+            return Some(member);
+        };
+        // The creature's brains: those that name one of the component's members
+        // [open question 9]. With none, any kind the mod declares.
+        let brains: Vec<&crate::brains::BrainDef> = assets
+            .brains()
+            .filter(|b| component.brains.contains(&b.key))
+            .collect();
+        if let Some(b) = brains.first()
+            && !brains
+                .iter()
+                .any(|b| b.memories.iter().any(|(m, _)| m == key))
+        {
+            let creature = b.key.rsplit(':').next().unwrap_or(&b.key).replace('_', " ");
+            let (file, at) = (b.file_name().to_string(), t.range);
+            self.report(diag(|| {
+                Diagnostic::error(
+                    "P0487",
+                    at,
+                    format!("the {creature}'s brain ({file}) doesn't remember `{key}`: add it to its `memories`"),
+                )
+            }));
+            return None;
+        }
+        use crate::brains::MemoryType as M;
+        let value = match &kind.value {
+            M::Entity => Some(Ty::Entity),
+            M::Position => self.cx.prelude.ty("Vec3"),
+            M::Flag => Some(Ty::Bool),
+            M::Int => Some(Ty::Int),
+            M::Number => Some(Ty::Float),
+            M::Tick | M::Tag | M::EntityList(_) | M::Unknown(_) => None,
+        };
+        let Some(value) = value else {
+            let what = match &kind.value {
+                M::Tick => "a tick".to_string(),
+                M::Tag => "a tag".to_string(),
+                M::EntityList(_) => "a list of entities".to_string(),
+                M::Unknown(n) => format!("`{n}`"),
+                _ => String::new(),
+            };
+            let at = t.range;
+            self.report(diag(|| {
+                Diagnostic::error(
+                    "P0488",
+                    at,
+                    format!("`{key}` remembers {what}, which this compiler can't read or write yet"),
+                )
+                .help("a memory of an entity, a place, a flag, an int or a number works")
+            }));
+            return None;
+        };
+        let mut member = member;
+        match member.name.as_str() {
+            "recall" => member.result = Ty::opt(value),
+            "remember" => {
+                if let Some(p) = member.params.get_mut(1) {
+                    p.ty = value;
+                }
+            }
+            _ => {}
+        }
+        Some(member)
+    }
+
     /// The host binding `member` on `receiver`, with its checked arguments.
     fn host_call_of(
         &mut self,
@@ -5469,9 +5575,17 @@ impl Cx<'_> {
             return error_expr(range);
         };
         let fields = p.cases[case].1.clone();
+        // What the case's values default to: `.failed` is `.failed(.other)` [H4].
+        let defaults = self.cx.prelude.case_defaults(ty, case);
+        let all_default = defaults.len() == fields.len() && defaults.iter().all(Option::is_some);
         let args = match args {
-            Some(a) => self.args(&n.text, &fields, a, range),
+            Some(a) => self.args_with(&n.text, &fields, &defaults, a, range),
             None if fields.is_empty() => Vec::new(),
+            None if all_default => fields
+                .iter()
+                .zip(&defaults)
+                .filter_map(|((_, t), d)| d.as_ref().map(|d| const_expr(d, *t, n.range)))
+                .collect(),
             None => {
                 self.report(diag(|| {
                     Diagnostic::error(
@@ -7443,6 +7557,13 @@ impl Cx<'_> {
         let block = self.cx.prelude.asset_type("block");
         let comparable = |t: Ty| {
             block.is_some_and(|b| t == b || matches!(t, Ty::Opt(inner) if *inner == b))
+                // An asset by its key: `drop.kind == favourite` [H2].
+                || matches!(t, Ty::Host(h) if h.repr == crate::ty::Repr::Asset)
+                // Two entities are the same entity by their lasting ids, and one
+                // that may be missing is that entity only when it is there
+                // (`drop.dropped_by == friend`) [H6].
+                || matches!(t, Ty::Entity)
+                || matches!(t, Ty::Opt(inner) if *inner == Ty::Entity)
                 || matches!(
                     t,
                     Ty::Int

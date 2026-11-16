@@ -249,8 +249,13 @@ fn component(c: &ComponentSig, s: &mut Sides) {
         client,
         offers,
         block,
+        brains,
+        hooks,
     } = c;
     s.what(&(name, file, holder, client.is_some(), up.is_some()));
+    // What brain files name of it: which brains are its, and each hook's place
+    // and shape [H2].
+    s.what(&(brains, hooks));
     // A block's definition: what it declares, and where each part is written.
     if let Some(b) = block {
         s.place(&b.keyword);
@@ -342,6 +347,8 @@ pub fn host(prelude: &HostPrelude) -> Key {
         clashes: _,
         shadowed: _,
         host_enums: _,
+        // Hashed with the payloads they belong to ([`types`]).
+        case_defaults: _,
     } = prelude;
     // These hold no source positions of the mod, and their `Debug` text names every
     // field they have.
@@ -370,6 +377,7 @@ pub fn types(prelude: &HostPrelude, host: Key, s: &mut Sides) {
         clashes,
         shadowed,
         host_enums: _,
+        case_defaults,
     } = prelude;
     // Whose the mod is, what it depends on, and whose each type is: a body's check
     // names them and resolves by them.
@@ -383,7 +391,7 @@ pub fn types(prelude: &HostPrelude, host: Key, s: &mut Sides) {
         events.len(),
         globals.len(),
     ));
-    s.what(&(enums.len(), structs.len(), traits.len(), payloads));
+    s.what(&(enums.len(), structs.len(), traits.len(), payloads, case_defaults));
     for e in enums {
         let EnumSig {
             name,

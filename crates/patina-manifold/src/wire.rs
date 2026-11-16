@@ -11,7 +11,9 @@
 //! id as two varints.
 //!
 //! Only what a `pub` trait's functions may take and give is here
-//! (`HostPrelude::crosses`); the checker refuses the rest where it is written.
+//! (`HostPrelude::crosses`), and what a component's event may carry besides
+//! (`HostPrelude::carries`: an asset, as its key's text, and a player); the
+//! checker refuses the rest where it is written.
 
 use patina_ir::build::{FnBuilder, i32c, i64c, l};
 use patina_ir::lower::flat;
@@ -50,7 +52,13 @@ pub fn room(ty: Ty, vals: &[Local], k: &mut usize, texts: &mut Vec<Local>) -> i3
             *k += 1;
             5
         }
+        // Text, and an asset by its key [H2].
         Ty::Str => {
+            texts.push(vals[*k + 1]);
+            *k += 2;
+            10
+        }
+        Ty::Host(h) if h.repr == Repr::Asset => {
             texts.push(vals[*k + 1]);
             *k += 2;
             10
@@ -58,6 +66,12 @@ pub fn room(ty: Ty, vals: &[Local], k: &mut usize, texts: &mut Vec<Local>) -> i3
         Ty::Entity => {
             *k += 2;
             20
+        }
+        // A player: their peer, lasting id (high, low), and body (handle, lasting
+        // id), five varints. Only a component's event carries one [H2].
+        Ty::Player => {
+            *k += 5;
+            50
         }
         Ty::Struct(s) => s.fields.iter().map(|(_, t)| room(*t, vals, k, texts)).sum(),
         Ty::Payload(p) => {
@@ -124,10 +138,17 @@ pub fn encode(b: &mut FnBuilder, ty: Ty, vals: &[Local], k: &mut usize, p: Local
             b.assign(p, Expr::Bin(BinOp::Add, ValTy::I32, l(p), l(n)));
             *k += 2;
         }
+        Ty::Host(h) if h.repr == Repr::Asset => encode(b, Ty::Str, vals, k, p),
         Ty::Entity => {
             put_varint(b, p, l(vals[*k]));
             put_varint(b, p, l(vals[*k + 1]));
             *k += 2;
+        }
+        Ty::Player => {
+            for i in 0..5 {
+                put_varint(b, p, l(vals[*k + i]));
+            }
+            *k += 5;
         }
         Ty::Struct(s) => {
             for (_, t) in &s.fields {
@@ -207,12 +228,20 @@ pub fn decode(b: &mut FnBuilder, ty: Ty, outs: &[Local], k: &mut usize, p: Local
             b.assign(p, Expr::Bin(BinOp::Add, ValTy::I32, l(p), l(outs[*k + 1])));
             *k += 2;
         }
+        Ty::Host(h) if h.repr == Repr::Asset => decode(b, Ty::Str, outs, k, p),
         Ty::Entity => {
             let handle = read_varint(b, p);
             b.assign(outs[*k], Expr::Op(l(handle)));
             let id = read_varint(b, p);
             b.assign(outs[*k + 1], Expr::Op(l(id)));
             *k += 2;
+        }
+        Ty::Player => {
+            for i in 0..5 {
+                let v = read_varint(b, p);
+                b.assign(outs[*k + i], Expr::Op(l(v)));
+            }
+            *k += 5;
         }
         Ty::Struct(s) => {
             for (_, t) in &s.fields {

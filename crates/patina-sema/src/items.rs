@@ -560,6 +560,13 @@ pub struct ComponentSig {
     pub offers: Vec<(u16, TextRange)>,
     /// A block type's: its definition [B1, B2]. `None` for anything else.
     pub block: Option<BlockSig>,
+    /// The mod's brains that name one of its members, by key [H2]: what its
+    /// `brain.recall` and `remember` are checked against. Set for the whole mod by
+    /// [`crate::brains::check_mod`].
+    pub brains: Vec<String>,
+    /// Each place a brain file names one of its members, in the files' order [H2].
+    /// Set for the whole mod by [`crate::brains::check_mod`].
+    pub hooks: Vec<crate::brains::HookUse>,
 }
 
 impl ComponentSig {
@@ -1297,6 +1304,8 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
             block: comp
                 .block
                 .map(|b| crate::blocks::block_sig(b, name, cx, &mut out.diagnostics)),
+            brains: Vec::new(),
+            hooks: Vec::new(),
         };
         // What it says it offers [X3]. A trait's events are the offerer's own.
         for t in comp.traits.iter().copied() {
@@ -1439,7 +1448,7 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
                             };
                             let ty = ty.unwrap_or(Ty::Error);
                             // What an event carries is sent as a call's values are.
-                            if !cx.prelude.crosses(ty) || ty == Ty::Unit {
+                            if !cx.prelude.carries(ty) || ty == Ty::Unit {
                                 out.diagnostics.push(Diagnostic::error(
                                     "P0511",
                                     p.ty().map_or(pn.range, |t| t.range()),
@@ -1798,6 +1807,8 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
             client: None,
             offers: Vec::new(),
             block: None,
+            brains: Vec::new(),
+            hooks: Vec::new(),
         };
         let me = holder.self_ty().unwrap_or(Ty::Error);
         let mut named: Vec<(String, TextRange)> = members
@@ -2454,7 +2465,7 @@ pub fn trait_waits(
 }
 
 /// A type's name with the prelude's names, for messages.
-fn type_name(prelude: &HostPrelude, ty: Ty) -> String {
+pub(crate) fn type_name(prelude: &HostPrelude, ty: Ty) -> String {
     struct N<'a>(&'a HostPrelude);
     impl crate::ty::Names for N<'_> {
         fn host_type_name(&self, id: u16) -> String {

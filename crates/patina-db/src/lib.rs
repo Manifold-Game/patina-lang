@@ -720,6 +720,12 @@ impl Db {
         for (file, d) in patina_sema::items::check_mod(&prelude, &components, &amount_ranges) {
             diagnostics.push(d.in_file(&file));
         }
+        // The mod's brain files against its components, both ways: each
+        // `Script("…")` names something of the shape its place needs, and each
+        // component learns its brains and hooks [H2].
+        for (file, d) in patina_sema::brains::check_mod(&prelude, &self.assets, &mut components) {
+            diagnostics.push(d.in_file(&file));
+        }
         // Bodies: checked per handler and function, reused when neither the body nor
         // the mod's signatures changed.
         // Which functions wait: theirs and their callers' [M3].

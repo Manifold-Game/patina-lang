@@ -192,6 +192,11 @@ pub struct HostPrelude {
     /// How many of [`Self::enums`] are the host's own: the mod's and its
     /// dependencies' come after them. None until a mod's types are declared.
     pub host_enums: Option<usize>,
+    /// The defaults of the values a case carries, where any has one: the enum (a
+    /// [`Ty::Payload`]), the case, and each value's default in order (`enum
+    /// Outcome { done, failed(reason: Fail = .other) }`, so `.failed` is
+    /// `.failed(.other)`) [H4].
+    pub case_defaults: Vec<(Ty, u16, Vec<Option<crate::items::Const>>)>,
 }
 
 impl HostPrelude {
@@ -208,6 +213,16 @@ impl HostPrelude {
 
     pub fn event(&self, name: &str) -> Option<&HostEventSig> {
         self.events.iter().find(|e| e.name == name)
+    }
+
+    /// The defaults of the values case `case` of enum `ty` carries, one for each
+    /// (none where a value has no default).
+    pub fn case_defaults(&self, ty: Ty, case: usize) -> Vec<Option<crate::items::Const>> {
+        self.case_defaults
+            .iter()
+            .find(|(t, c, _)| *t == ty && usize::from(*c) == case)
+            .map(|(_, _, d)| d.clone())
+            .unwrap_or_default()
     }
 
     /// The member `name` of `receiver`; a `Player` also has its body's (`Entity`)
@@ -401,6 +416,13 @@ impl HostPrelude {
             Ty::Host(h) => h.repr == Repr::Point,
             _ => false,
         }
+    }
+
+    /// Whether a component's event can carry a value of `ty` in this compiler:
+    /// what [`Self::crosses`], and an asset (its key) or a player besides
+    /// (`event hid(kind: Item)`, `event befriended(player: Player)`) [H2].
+    pub fn carries(&self, ty: Ty) -> bool {
+        self.crosses(ty) || ty == Ty::Player || matches!(ty, Ty::Host(h) if h.repr == Repr::Asset)
     }
 
     /// The asset type of asset kind `kind` (`item` to `Item`).
@@ -915,6 +937,8 @@ pub fn declare_types_from(
             match item {
                 Pending::Payload(file, e) => {
                     let mut cases: Vec<(String, Vec<(String, Ty)>)> = Vec::new();
+                    // Each case's values' defaults, where it gives any [H4].
+                    let mut defaults: Vec<(u16, Vec<Option<crate::items::Const>>)> = Vec::new();
                     let mut ok = true;
                     let mut found = Vec::new();
                     let owner = e.name().map(|n| n.text.clone()).unwrap_or_default();
@@ -926,14 +950,23 @@ pub fn declare_types_from(
                             continue;
                         }
                         let mut fields = Vec::new();
+                        let mut given = Vec::new();
                         for prm in c.params() {
                             let Some(pn) = prm.name() else { continue };
                             match resolve(prelude, prm.ty()) {
-                                Some(ty) => fields.push((pn.text.clone(), ty)),
+                                Some(ty) => {
+                                    given.push(prm.default().and_then(|d| {
+                                        field_default(d, &pn.text, ty, prelude, &mut found)
+                                    }));
+                                    fields.push((pn.text.clone(), ty));
+                                }
                                 None => ok = false,
                             }
                         }
                         if let Some(n) = c.name() {
+                            if given.iter().any(Option::is_some) {
+                                defaults.push((cases.len() as u16, given));
+                            }
                             cases.push((n.text.clone(), fields));
                         }
                     }
@@ -941,10 +974,16 @@ pub fn declare_types_from(
                         diags.extend(found.into_iter().map(|d| (file.to_string(), d)));
                     }
                     match (ok, e.name()) {
-                        (true, Some(n)) => prelude.payloads.push(Ty::payload(PayloadTy {
-                            name: n.text.clone(),
-                            cases,
-                        })),
+                        (true, Some(n)) => {
+                            let ty = Ty::payload(PayloadTy {
+                                name: n.text.clone(),
+                                cases,
+                            });
+                            prelude.payloads.push(ty);
+                            for (case, given) in defaults {
+                                prelude.case_defaults.push((ty, case, given));
+                            }
+                        }
                         (true, None) => {}
                         (false, _) => left.push(item),
                     }

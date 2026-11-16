@@ -4248,6 +4248,19 @@ impl Lw<'_> {
                 same
             }];
         }
+        // Two entities: the same entity when their lasting ids are (a handle is
+        // only this run's name for it) [H6].
+        if aty == Ty::Entity && bty == Ty::Entity {
+            let same = self.set(
+                ValTy::I32,
+                Expr::Bin(BinOp::Eq, ValTy::I64, av[1].clone(), bv[1].clone()),
+            );
+            return vec![if op == TB::Ne {
+                self.set(ValTy::I32, Expr::Un(UnOp::Eqz, ValTy::I32, same))
+            } else {
+                same
+            }];
+        }
         if aty.is_floating() || bty.is_floating() {
             // Floats and quantities: no overflow to check (they go to infinity).
             let o = cmp.unwrap_or(match op {

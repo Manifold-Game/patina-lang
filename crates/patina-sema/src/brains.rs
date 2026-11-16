@@ -161,3 +161,507 @@ impl TreeDef {
         file_name(&self.file)
     }
 }
+
+// ---- Checked both ways [H2] -------------------------------------------------------
+
+use crate::diag::Diagnostic;
+use crate::items::{Assets, ComponentSig, a_type, closest, type_name};
+use crate::prelude::HostPrelude;
+use crate::ty::{Repr, Ty};
+
+/// The member of a component a brain file names [H2].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum HookMember {
+    Fn(usize),
+    Setting(usize),
+    Var(usize),
+}
+
+/// What a hook at a place is given, from the brain: its activity's target, or the
+/// context's.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Candidate {
+    /// Nothing: the activity has no targets, or the place gives the candidates.
+    None,
+    /// An entity.
+    Entity,
+    /// A drop an `Items` sense noticed: an `ItemDrop`, or any `Entity`.
+    Drop,
+}
+
+/// One place a brain file names a member of a component [H2].
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct HookUse {
+    /// The name as the brain file writes it: `shininess`, `Magpie.shininess`.
+    pub written: String,
+    pub member: HookMember,
+    pub shape: SlotShape,
+    /// The brain file, as the mod names it.
+    pub file: String,
+    /// The brain it serves, by key; none for a state tree no brain of the mod runs.
+    pub brain: Option<String>,
+    pub candidate: Candidate,
+}
+
+impl HookUse {
+    /// The brain file's name without its folders, as messages name it.
+    pub fn file_name(&self) -> &str {
+        file_name(&self.file)
+    }
+}
+
+/// One `Script("…")`, with what its file says around it.
+struct Place<'a> {
+    slot: &'a Slot,
+    file: &'a str,
+    /// The brains it serves: its own, or those whose activities run its tree.
+    brains: Vec<String>,
+    candidate: Candidate,
+    /// It is an activity's `targets`: it gives the candidates, entities only.
+    gives_candidates: bool,
+}
+
+/// What an activity's hooks are given: the activity's target, from where its
+/// candidates come.
+fn candidate_of(b: &BrainDef, a: &ActivityDef) -> Candidate {
+    match &a.targets {
+        TargetSource::None => Candidate::None,
+        TargetSource::Memory(k) if b.drop_memories.contains(k) => Candidate::Drop,
+        _ => Candidate::Entity,
+    }
+}
+
+/// Two activities run one tree: what both give.
+fn merge(a: Candidate, b: Candidate) -> Candidate {
+    match (a, b) {
+        (x, y) if x == y => x,
+        (Candidate::None, _) | (_, Candidate::None) => Candidate::None,
+        _ => Candidate::Entity,
+    }
+}
+
+/// How a place is named in a message, and what it needs.
+fn place_words(shape: SlotShape, gives_candidates: bool) -> (&'static str, &'static str) {
+    match shape {
+        SlotShape::Score => ("a consideration's input", "a consideration needs a number"),
+        SlotShape::Condition => ("a condition", "a condition needs a `bool`"),
+        SlotShape::Target if gives_candidates => (
+            "an activity's targets",
+            "an activity's targets are entities",
+        ),
+        SlotShape::Target => ("a target", "a target needs an entity or a place"),
+        SlotShape::Task => ("a task", "a task needs a function that returns `Outcome`"),
+        SlotShape::Event => ("an event", "an event is one the component declares"),
+    }
+}
+
+/// Whether `ty` is something a target hook can give: an entity (or something that
+/// is one: a player's body, a placed thing, an entity of the host's) or a place,
+/// or a `?` of one. An activity's candidates are entities only.
+fn targetable(ty: Ty, entities_only: bool) -> bool {
+    let ty = ty.inner().unwrap_or(ty);
+    match ty {
+        Ty::Entity | Ty::Player => true,
+        Ty::Host(h) => match h.repr {
+            Repr::Entity | Repr::Placed => true,
+            Repr::Point => !entities_only,
+            _ => false,
+        },
+        _ => false,
+    }
+}
+
+/// The shape a function giving `ret` would fit, if any.
+fn shape_of_result(ret: Ty, outcome: Option<Ty>) -> Option<SlotShape> {
+    match ret {
+        Ty::Int | Ty::Float => Some(SlotShape::Score),
+        Ty::Bool => Some(SlotShape::Condition),
+        t if Some(t) == outcome => Some(SlotShape::Task),
+        t if targetable(t, false) => Some(SlotShape::Target),
+        _ => None,
+    }
+}
+
+/// What a name a brain file writes stands for.
+enum Found {
+    /// A member of the mod's component `ci`.
+    Member(usize, HookMember),
+    /// An error, said already.
+    Reported,
+}
+
+/// The member `name` of component `c`, if it has one a brain can name.
+fn member_of(c: &ComponentSig, name: &str) -> Option<HookMember> {
+    c.func(name)
+        .filter(|(_, f)| own_fn(f))
+        .map(|(i, _)| HookMember::Fn(i))
+        .or_else(|| c.setting(name).map(|(i, _)| HookMember::Setting(i)))
+        .or_else(|| c.var(name).map(|(i, _)| HookMember::Var(i)))
+}
+
+/// A function the component's own source writes (not one the build makes).
+fn own_fn(f: &crate::items::FnSig) -> bool {
+    f.getter.is_none() && f.held.is_none() && f.default_of.is_none() && f.of_handler.is_none()
+}
+
+/// Every name of `c` a brain can name.
+fn names_of(c: &ComponentSig) -> impl Iterator<Item = &str> {
+    c.fns
+        .iter()
+        .filter(|f| own_fn(f))
+        .map(|f| f.name.as_str())
+        .chain(c.settings.iter().map(|s| s.name.as_str()))
+        .chain(c.vars.iter().map(|v| v.name.as_str()))
+}
+
+const BOTH_WAYS: &str = "Brain files are checked against the scripts they name, both ways.";
+
+/// What `place`'s name stands for, among the mod's components (`comps`, by index
+/// in the mod's list); an error at the name when it is nothing a script of the mod
+/// has.
+fn resolve(
+    place: &Place<'_>,
+    prelude: &HostPrelude,
+    components: &[ComponentSig],
+    comps: &[usize],
+    out: &mut Vec<(String, Diagnostic)>,
+) -> Found {
+    let written = place.slot.name.as_str();
+    let at = place.slot.range;
+    let mut say = |d: Diagnostic| out.push((place.file.to_string(), d.in_file(place.file)));
+    // Left out of this compiler, with words [open question 14].
+    if place.slot.shape == SlotShape::Event {
+        say(Diagnostic::error(
+            "P0484",
+            at,
+            format!("a brain hearing a script's event (`{written}`) isn't built in this compiler yet"),
+        )
+        .help("remember something instead: `brain.remember(@game:kind, value: …)` wakes the creature, and its impulses react to it"));
+        return Found::Reported;
+    }
+    if written.starts_with("world.") {
+        say(Diagnostic::error(
+            "P0484",
+            at,
+            format!("a world component's hook (`{written}`) isn't built in this compiler yet"),
+        )
+        .help("name a function of one of this mod's components"));
+        return Found::Reported;
+    }
+    // Another mod's function [X4].
+    if let Some((module, name)) = written.split_once(':') {
+        let d = if prelude.deps.iter().any(|d| d == module) {
+            Diagnostic::error(
+                "P0483",
+                at,
+                format!("naming another mod's function from a brain file (`{written}`) isn't checked in this compiler yet"),
+            )
+            .help(format!(
+                "a mod's surface lists no functions yet; name a function of this mod's own: `Script(\"{name}\")`"
+            ))
+        } else {
+            Diagnostic::error("P0483", at, format!("this mod doesn't depend on `{module}`")).help(
+                format!(
+                    "add `{module}` under `[deps]` in mod.toml, or name a function of this mod's own: `Script(\"{name}\")`"
+                ),
+            )
+        };
+        say(d);
+        return Found::Reported;
+    }
+    // `Magpie.shininess`: always accepted.
+    if let Some((comp, name)) = written.split_once('.') {
+        let Some(&ci) = comps.iter().find(|&&ci| components[ci].name == comp) else {
+            let close = closest(comp, comps.iter().map(|&ci| components[ci].name.as_str()));
+            let d = Diagnostic::error("P0480", at, format!("this mod has no component `{comp}`"));
+            say(match close {
+                Some(c) => d.help(format!("Did you mean `{c}`? {BOTH_WAYS}")),
+                None => d.help(BOTH_WAYS),
+            });
+            return Found::Reported;
+        };
+        let c = &components[ci];
+        if let Some(m) = member_of(c, name) {
+            return Found::Member(ci, m);
+        }
+        let d = Diagnostic::error("P0480", at, format!("`{comp}` has no `{name}`"));
+        say(match closest(name, names_of(c)) {
+            Some(close) => d
+                .help(format!("Did you mean `{close}`? {BOTH_WAYS}"))
+                .fix(format!("Use {comp}.{close}"), at, format!("{comp}.{close}")),
+            None => d.help(BOTH_WAYS),
+        });
+        return Found::Reported;
+    }
+    let found: Vec<(usize, HookMember)> = comps
+        .iter()
+        .filter_map(|&ci| member_of(&components[ci], written).map(|m| (ci, m)))
+        .collect();
+    match found.as_slice() {
+        [one] => Found::Member(one.0, one.1),
+        [] => {
+            // The closest name of any component, and the script that has it.
+            let all: Vec<(&str, &str)> = comps
+                .iter()
+                .flat_map(|&ci| {
+                    let c = &components[ci];
+                    names_of(c).map(move |n| (n, c.file.as_str()))
+                })
+                .collect();
+            let best = closest(written, all.iter().map(|(n, _)| *n))
+                .and_then(|close| all.iter().find(|(n, _)| *n == close).copied());
+            say(match best {
+                Some((close, script)) => Diagnostic::error(
+                    "P0480",
+                    at,
+                    format!("{} has no `{written}`.", file_name(script)),
+                )
+                .help(format!("Did you mean `{close}`? {BOTH_WAYS}"))
+                .fix(format!("Use {close}"), at, close.to_string()),
+                None => Diagnostic::error(
+                    "P0480",
+                    at,
+                    format!("no script of this mod has `{written}`."),
+                )
+                .help(BOTH_WAYS),
+            });
+            Found::Reported
+        }
+        [first, second, ..] => {
+            let (a, b) = (&components[first.0].name, &components[second.0].name);
+            say(Diagnostic::error(
+                "P0481",
+                at,
+                format!("`{written}` is on both `{a}` and `{b}`: write `Script(\"{a}.{written}\")`"),
+            )
+            .fix(format!("Use {a}.{written}"), at, format!("{a}.{written}")));
+            Found::Reported
+        }
+    }
+}
+
+/// Whether member `m` of `c` fits `place`'s shape: an error at the brain file's name
+/// when it is the wrong kind of thing, or at the script when its signature is
+/// wrong. True when the hook is recorded.
+fn fits(
+    place: &Place<'_>,
+    c: &ComponentSig,
+    m: HookMember,
+    prelude: &HostPrelude,
+    out: &mut Vec<(String, Diagnostic)>,
+) -> bool {
+    let shape = place.slot.shape;
+    let written = place.slot.name.as_str();
+    let outcome = prelude.ty("Outcome");
+    let (where_, need) = place_words(shape, place.gives_candidates);
+    let wrong = |is: String, out: &mut Vec<(String, Diagnostic)>| {
+        out.push((
+            place.file.to_string(),
+            Diagnostic::error(
+                "P0482",
+                place.slot.range,
+                format!("`{written}` {is}, but here it is {where_}: {need}."),
+            )
+            .in_file(place.file),
+        ));
+        false
+    };
+    let f = match m {
+        HookMember::Fn(fi) => &c.fns[fi],
+        HookMember::Setting(si) => {
+            let ty = c.settings[si].ty;
+            if ty.is_error() {
+                return false;
+            }
+            if shape == SlotShape::Target && targetable(ty, place.gives_candidates) {
+                return true;
+            }
+            return wrong("is a setting".into(), out);
+        }
+        HookMember::Var(vi) => {
+            let ty = c.vars[vi].ty;
+            if ty.is_error() {
+                return false;
+            }
+            if shape == SlotShape::Target && targetable(ty, place.gives_candidates) {
+                return true;
+            }
+            return wrong("is a `var`".into(), out);
+        }
+    };
+    // A type already reported where it is written.
+    if f.ret.is_error() || f.params.iter().any(|p| p.ty.is_error()) {
+        return false;
+    }
+    let ok = match shape {
+        SlotShape::Score => matches!(f.ret, Ty::Int | Ty::Float) || f.ret.is_quantity(),
+        SlotShape::Condition => f.ret == Ty::Bool,
+        SlotShape::Target => targetable(f.ret, place.gives_candidates),
+        SlotShape::Task => Some(f.ret) == outcome,
+        SlotShape::Event => false,
+    };
+    if !ok {
+        let is = if f.ret == Ty::Unit {
+            "gives nothing back".to_string()
+        } else {
+            let mut is = format!("returns `{}`", type_name(prelude, f.ret));
+            if let Some(other) = shape_of_result(f.ret, outcome).filter(|s| *s != shape) {
+                is.push_str(&format!(", so it is {}", other.a()));
+            }
+            is
+        };
+        return wrong(is, out);
+    }
+    let script = |d: Diagnostic| (c.file.clone(), d.in_file(&c.file));
+    let brain_file = file_name(place.file);
+    let what = shape.a();
+    // A score is a plain number [H3].
+    if shape == SlotShape::Score && f.ret.is_quantity() {
+        out.push(script(
+            Diagnostic::error(
+                "P0485",
+                f.ret_range,
+                format!(
+                    "`{}` is a consideration ({brain_file}): a score is a plain number, and this is {}",
+                    f.name,
+                    a_type(prelude, f.ret)
+                ),
+            )
+            .help("make it plain first: `distance / 1m`"),
+        ));
+        return false;
+    }
+    // What it is given: nothing, or the place's candidate.
+    if let Some(extra) = f.params.get(1) {
+        out.push(script(Diagnostic::error(
+            "P0486",
+            extra.name_range,
+            format!(
+                "`{}` is {what} ({brain_file}): the brain gives it one value at most, its target",
+                f.name
+            ),
+        )));
+        return false;
+    }
+    if let Some(p) = f.params.first() {
+        let given = if place.gives_candidates {
+            Candidate::None
+        } else {
+            place.candidate
+        };
+        let drop = prelude.ty("ItemDrop");
+        let fine = match given {
+            Candidate::None => false,
+            Candidate::Entity => p.ty == Ty::Entity,
+            Candidate::Drop => p.ty == Ty::Entity || Some(p.ty) == drop,
+        };
+        if !fine {
+            let why = match given {
+                Candidate::None if place.gives_candidates => {
+                    "it gives the activity's targets, so it takes nothing".to_string()
+                }
+                Candidate::None => "its activity has no targets, so it takes nothing".to_string(),
+                Candidate::Entity => format!(
+                    "it is given its target, an `Entity`, and this is {}",
+                    a_type(prelude, p.ty)
+                ),
+                Candidate::Drop => format!(
+                    "it is given the drop its brain noticed, an `ItemDrop` or an `Entity`, and this is {}",
+                    a_type(prelude, p.ty)
+                ),
+            };
+            out.push(script(Diagnostic::error(
+                "P0486",
+                p.name_range,
+                format!("`{}` is {what} ({brain_file}): {why}", f.name),
+            )));
+            return false;
+        }
+    }
+    true
+}
+
+/// Every `Script("…")` of the mod's brain files against its components, both ways
+/// [H2]: each name is something a component has, of the shape its place needs.
+/// Each component learns the brains that name it and its hooks.
+pub fn check_mod(
+    prelude: &HostPrelude,
+    assets: &Assets,
+    components: &mut [ComponentSig],
+) -> Vec<(String, Diagnostic)> {
+    let mut out = Vec::new();
+    let brains: Vec<&BrainDef> = assets.brains().collect();
+    let trees: Vec<&TreeDef> = assets.trees().collect();
+    if brains.is_empty() && trees.is_empty() {
+        return out;
+    }
+    let mut places: Vec<Place<'_>> = Vec::new();
+    for b in &brains {
+        for slot in &b.slots {
+            let activity = slot.activity.as_deref().and_then(|id| b.activity(id));
+            places.push(Place {
+                slot,
+                file: &b.file,
+                brains: vec![b.key.clone()],
+                candidate: activity.map_or(Candidate::None, |a| candidate_of(b, a)),
+                gives_candidates: slot.shape == SlotShape::Target && activity.is_some(),
+            });
+        }
+    }
+    for t in &trees {
+        let mut runs = Vec::new();
+        let mut candidate: Option<Candidate> = None;
+        for b in &brains {
+            for a in b.activities.iter().filter(|a| a.tree == t.key) {
+                if !runs.contains(&b.key) {
+                    runs.push(b.key.clone());
+                }
+                let c = candidate_of(b, a);
+                candidate = Some(candidate.map_or(c, |had| merge(had, c)));
+            }
+        }
+        for slot in &t.slots {
+            places.push(Place {
+                slot,
+                file: &t.file,
+                brains: runs.clone(),
+                // A tree no brain of the mod runs: any entity.
+                candidate: candidate.unwrap_or(Candidate::Entity),
+                gives_candidates: false,
+            });
+        }
+    }
+    let comps: Vec<usize> = (0..components.len())
+        .filter(|&i| components[i].is_component())
+        .collect();
+    let mut found: Vec<(usize, HookUse, Vec<String>)> = Vec::new();
+    for place in &places {
+        let Found::Member(ci, m) = resolve(place, prelude, components, &comps, &mut out) else {
+            continue;
+        };
+        if fits(place, &components[ci], m, prelude, &mut out) {
+            found.push((
+                ci,
+                HookUse {
+                    written: place.slot.name.clone(),
+                    member: m,
+                    shape: place.slot.shape,
+                    file: place.file.to_string(),
+                    brain: place.brains.first().cloned(),
+                    candidate: place.candidate,
+                },
+                place.brains.clone(),
+            ));
+        }
+    }
+    for (ci, hook, brains) in found {
+        let c = &mut components[ci];
+        for b in brains {
+            if !c.brains.contains(&b) {
+                c.brains.push(b);
+            }
+        }
+        c.hooks.push(hook);
+    }
+    out
+}
