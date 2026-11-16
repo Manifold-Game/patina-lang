@@ -435,3 +435,78 @@ host fn ItemStack.mint(kind: Item, count: int, reason: string) -> ItemStack = "g
 host fn Player.receive(stack: ItemStack) = "guest:player.receive"
 // End the items on purpose, into a named sink of the economy report [B7].
 host fn ItemStack.burn(reason: string) = "guest:stack.burn"
+
+// ---- Creatures [H1 to H7] -------------------------------------------------------------
+// (Last, so every binding above keeps its place.) A creature's brain is data: its
+// senses, memories, activities and state trees. A brain file names script code with
+// `Script("name")`, and the checker holds each such function to its place's shape.
+
+// A kind of memory a brain keeps, declared in data (`MemoryKind(id: …, value: …)`):
+// `@game:friend` [H6].
+host type Memory: asset(memory)
+// A play of a creature's animation graph, by its name there: `@game:magpie_tuck`.
+host type Animation: asset(animation)
+
+// The creature's brain [H6]. Scripts talk to it through memories.
+host type Brain: entity
+host let Entity.Brain: Brain
+// What the brain remembers of `kind`, typed by the kind (an `Entity` kind gives an
+// `Entity?`): none when it remembers nothing.
+host fn Brain.recall(kind: Memory) -> Entity?
+// Remember `value` as `kind`, typed by the kind, for as long as the kind says unless
+// `for:` says otherwise. Writing one wakes the creature, and is its brain's memory
+// event: impulses and transitions on it react.
+host fn Brain.remember(kind: Memory, value: Entity, for: time? = none)
+// Forget what the brain remembers of `kind`.
+host fn Brain.forget(kind: Memory)
+
+// An item lying in the world: a drop a creature notices, carries or steals.
+host type ItemDrop: entity
+// What sort of items it is.
+host let ItemDrop.kind: Item
+// How many.
+host let ItemDrop.count: int
+// What it came from: the player whose bag it left (their body, while they are away
+// too), else the entity that made it, else none.
+host let ItemDrop.dropped_by: Entity?
+
+// The base library's Carrier, standing in over the engine's own carry (a brain's
+// `PickUp`): what a creature holds in its mouth.
+host type Carrier: entity
+host let Entity.Carrier: Carrier
+// The drop it carries: none when it carries nothing.
+host let Carrier.held: ItemDrop?
+// Take the items it carries: they are the run's to hand on, and the drop is gone
+// when the run succeeds. Carrying nothing fails the run.
+host fn Carrier.take() -> ItemStack
+// Let go of what it carries, at its feet.
+host fn Carrier.drop_here()
+
+// A placed thing with a container a setting points at: `let nest: Container`.
+host type Container: placed
+// Where it is: its feet, in its world.
+host let Container.position: Vec3
+// Why a put failed: the items don't fit.
+enum PutError { full }
+// Put the items into its container. When they don't fit it fails, and they are
+// still yours.
+host fn Container.put(stack: ItemStack) fails PutError
+// Put the items into its container, and what doesn't fit on the ground beside it.
+host fn Container.put_or_drop(stack: ItemStack)
+
+// Turn the entity to look at a place.
+host fn Entity.look_at(at: Vec3)
+// Play a play of the entity's animation graph once. It doesn't wait.
+host fn Entity.play_animation(play: Animation)
+
+// Why a creature's step failed: the engine's fail codes, as its brain's trace says.
+enum Fail { unreachable, no_path, target_lost, target_gone, timeout, not_ready, out_of_range, no_line_of_sight, interrupted, no_animation, reservation_lost, taken, full, owner_gone, owner_farther, cornered, other, denied, token_lost, no_slot, hook_unavailable, out_of_fuel, blocked }
+// How a creature's step ended [H4]: done, or failed with a reason (`other` when
+// none is given), which the brain's trace keeps; a failure makes the brain choose
+// again.
+enum Outcome { done, failed(reason: Fail = .other) }
+
+// Someone gave the entity items, through its receiver: they are the handler's to
+// hand on (they arrived in its own container; a handler that does not take them
+// leaves them there).
+host event given(stack: ItemStack, by: Entity)
