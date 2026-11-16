@@ -4,12 +4,17 @@
 //! map keeps where its rows are and how many there are; none (0) is an empty map
 //! no row was ever put in.
 //!
-//! Eight bytes before the rows say how many rows there is room for and whether a
-//! loop is reading them ([`HEADER`]). A change is made in place when the rows are
-//! not being read and there is room; else it is made in new rows (the old ones stay
-//! as they were for the loop that reads them), with room to grow. So a loop over
-//! the map reads the rows it began with, whatever its body does to the map, and a
-//! run that changes the map many times copies it rarely.
+//! Sixteen bytes before the rows say how many rows there is room for, whether a loop
+//! is reading them, and, for rows decoded from a part, which row is the first a run
+//! changed and where each decoded row's bytes are ([`HEADER`]). A change is made in
+//! place when the rows are not being read and there is room; else it is made in new
+//! rows (the old ones stay as they were for the loop that reads them), with room to
+//! grow. So a loop over the map reads the rows it began with, whatever its body does
+//! to the map, and a run that changes the map many times copies it rarely.
+//!
+//! Writing the map back into its part, the rows before the first changed one are
+//! the bytes they were decoded from, copied: a run that adds an entry encodes that
+//! entry alone, and one that takes one out encodes the rows after it.
 //!
 //! These functions are in a module only when its code calls them ([`used`]): a
 //! mod with no map carries none of them.
@@ -19,9 +24,17 @@ use std::collections::BTreeSet;
 use crate::build::{FnBuilder, i32c, l};
 use crate::{BinOp, Callee, Expr, Function, Inst, MemTy, ValTy, runtime};
 
-/// The bytes before a map's rows: how many rows there is room for (`u32`), then
-/// whether a loop reads them (`u32`, 1 when one does).
-pub const HEADER: i32 = 8;
+/// The bytes before a map's rows: how many rows there is room for ([`CAP_AT`]),
+/// whether a loop reads them ([`READ_AT`], 1 when one does), the first row a run
+/// changed since they were decoded ([`LOW_AT`]), and where the decoded rows' bytes
+/// are ([`TABLE_AT`]: the address of each row's first byte in the part the run
+/// started from, and one past the last; 0 for rows not decoded from a part). Each a
+/// `u32`, from the header's start (`rows - HEADER`).
+pub const HEADER: i32 = 16;
+pub const CAP_AT: u32 = 0;
+pub const READ_AT: u32 = 4;
+pub const LOW_AT: u32 = 8;
+pub const TABLE_AT: u32 = 12;
 
 /// `find(rows, n, stride, key) -> at`: the row whose key is `key`, or -1.
 pub const FIND: &str = "patina.map.find";
@@ -113,8 +126,8 @@ fn room() -> Function {
     let some = b.bin32(BinOp::Ne, l(rows), i32c(0));
     b.if_(l(some), |b| {
         let at = b.bin32(BinOp::Sub, l(rows), i32c(HEADER));
-        let cap = b.load(MemTy::I32, l(at), 0);
-        let read = b.load(MemTy::I32, l(at), 4);
+        let cap = b.load(MemTy::I32, l(at), CAP_AT);
+        let read = b.load(MemTy::I32, l(at), READ_AT);
         let fits = b.bin32(BinOp::GeU, l(cap), l(want));
         let free = b.un(crate::UnOp::Eqz, ValTy::I32, l(read));
         let both = b.bin32(BinOp::And, l(fits), l(free));
@@ -128,8 +141,19 @@ fn room() -> Function {
     let bytes = b.bin32(BinOp::Mul, l(cap), l(stride));
     let size = b.bin32(BinOp::Add, l(bytes), i32c(HEADER));
     let base = b.call_fn(runtime::ALLOC, vec![l(size), i32c(8)], &[ValTy::I32])[0];
-    b.store(MemTy::I32, l(base), 0, l(cap));
-    b.store(MemTy::I32, l(base), 4, i32c(0));
+    b.store(MemTy::I32, l(base), CAP_AT, l(cap));
+    b.store(MemTy::I32, l(base), READ_AT, i32c(0));
+    // The new rows are the old ones moved: what was decoded, and what changed, stay
+    // known. Rows from nothing were never decoded.
+    b.store(MemTy::I32, l(base), LOW_AT, i32c(0));
+    b.store(MemTy::I32, l(base), TABLE_AT, i32c(0));
+    b.if_(l(some), |b| {
+        let old = b.bin32(BinOp::Sub, l(rows), i32c(HEADER));
+        let low = b.load(MemTy::I32, l(old), LOW_AT);
+        let table = b.load(MemTy::I32, l(old), TABLE_AT);
+        b.store(MemTy::I32, l(base), LOW_AT, l(low));
+        b.store(MemTy::I32, l(base), TABLE_AT, l(table));
+    });
     let new = b.bin32(BinOp::Add, l(base), i32c(HEADER));
     let used = b.bin32(BinOp::Mul, l(n), l(stride));
     b.emit(Inst::Copy {
@@ -149,6 +173,8 @@ fn cut() -> Function {
     );
     let (rows, n, stride, at) = (b.param(0), b.param(1), b.param(2), b.param(3));
     let own = b.call_fn(ROOM, vec![l(rows), l(n), l(stride), i32c(0)], &[ValTy::I32])[0];
+    // From row `at` on, the rows are not the ones decoded.
+    changed_from(&mut b, own, at);
     // The rows after it, one place down (`memory.copy` moves overlapping bytes).
     let before = b.bin32(BinOp::Mul, l(at), l(stride));
     let to = b.bin32(BinOp::Add, l(own), l(before));
@@ -163,6 +189,15 @@ fn cut() -> Function {
     });
     b.ret(vec![l(own)]);
     b.finish()
+}
+
+/// Note that `rows`' row `at` and those after it are not as they were decoded
+/// ([`LOW_AT`]).
+pub fn changed_from(b: &mut FnBuilder, rows: crate::Local, at: crate::Local) {
+    let header = b.bin32(BinOp::Sub, l(rows), i32c(HEADER));
+    let low = b.load(MemTy::I32, l(header), LOW_AT);
+    let lower = b.bin32(BinOp::LtU, l(at), l(low));
+    b.if_(l(lower), |b| b.store(MemTy::I32, l(header), LOW_AT, l(at)));
 }
 
 fn column() -> Function {

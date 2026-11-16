@@ -540,14 +540,29 @@ impl Backend {
                     patina_ir::Operand::Data(m.data(short.as_bytes().to_vec())),
                     patina_ir::Operand::I32(short.len() as i32),
                 );
-                m.functions.push(codec::part_decoder(
+                let mut decoder = codec::part_decoder(
                     &glue::decode_name(input.mod_id, part),
                     fr.component,
                     part,
                     &fr.layout,
                     &|ty| self.asset_glue(ty),
                     short,
-                ));
+                );
+                // A part that holds a map is read whole at every run: its varints
+                // are read by the reader with no loop.
+                if part
+                    .vars
+                    .iter()
+                    .any(|&i| !part.settings && matches!(fr.component.vars[i].ty, Ty::Map(_)))
+                {
+                    codec::rename_calls(
+                        &mut decoder.body,
+                        codec::VARINT_READ,
+                        codec::VARINT_READ_ROWS,
+                    );
+                    glue::add_once(&mut m, codec::varint_read_rows());
+                }
+                m.functions.push(decoder);
                 if !part.settings {
                     m.functions.push(codec::part_encoder(
                         &glue::encode_name(input.mod_id, part),

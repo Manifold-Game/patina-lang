@@ -14,6 +14,9 @@ use patina_sema::{ComponentSig, Ty};
 use crate::decls::Part;
 
 pub const VARINT_READ: &str = "patina.pc.varint_read";
+/// [`VARINT_READ`] written out a byte at a time: what the decoder of a part that
+/// holds a map calls ([`varint_read_rows`]).
+pub const VARINT_READ_ROWS: &str = "patina.pc.varint_read_rows";
 pub const VARINT_WRITE: &str = "patina.pc.varint_write";
 /// `patina.pc.unknown()`: the host sent a kind of value this compiler's host
 /// description does not have; say so, then the run fails.
@@ -61,6 +64,66 @@ pub fn varint_read() -> Function {
     });
     b.ret(vec![l(v), l(p)]);
     b.finish()
+}
+
+/// [`VARINT_READ_ROWS`]: [`varint_read`] with no loop, each of the ten bytes a
+/// `u64` may take read at its own offset, the value given back at the byte that
+/// ends it. A map is read whole at every run of its component, a row's ids and
+/// moments are many bytes each, and a loop's own bookkeeping was most of a byte's
+/// cost; a part with no map keeps the smaller loop.
+pub fn varint_read_rows() -> Function {
+    let mut b = FnBuilder::new(
+        VARINT_READ_ROWS,
+        vec![ValTy::I32],
+        vec![ValTy::I64, ValTy::I32],
+    );
+    let p = b.param(0);
+    let v = b.set(ValTy::I64, patina_ir::Expr::Op(i64c(0)));
+    for k in 0..10u32 {
+        let byte = b.load(MemTy::U8, l(p), k);
+        let low = b.bin32(BinOp::And, l(byte), i32c(0x7f));
+        let low64 = b.un(UnOp::ExtendU, ValTy::I32, l(low));
+        let part = match k {
+            0 => low64,
+            _ => b.bin64(BinOp::Shl, l(low64), i64c(7 * i64::from(k))),
+        };
+        b.assign(
+            v,
+            patina_ir::Expr::Bin(BinOp::Or, ValTy::I64, l(v), l(part)),
+        );
+        // A `u64` is at most ten bytes: the tenth ends it whatever it says.
+        if k < 9 {
+            let high = b.bin32(BinOp::And, l(byte), i32c(0x80));
+            let last = b.un(UnOp::Eqz, ValTy::I32, l(high));
+            b.if_(l(last), |b| {
+                let next = b.bin32(BinOp::Add, l(p), i32c(k as i32 + 1));
+                b.ret(vec![l(v), l(next)]);
+            });
+        }
+    }
+    let next = b.bin32(BinOp::Add, l(p), i32c(10));
+    b.ret(vec![l(v), l(next)]);
+    b.finish()
+}
+
+/// Each call of `from` in `body`, the nested ones too, made a call of `to`.
+pub fn rename_calls(body: &mut [Inst], from: &str, to: &str) {
+    for inst in body {
+        match inst {
+            Inst::Call {
+                callee: patina_ir::Callee::Func(name),
+                ..
+            } if name == from => *name = to.to_string(),
+            Inst::Block(list) | Inst::Loop(list) => rename_calls(list, from, to),
+            Inst::If {
+                then, otherwise, ..
+            } => {
+                rename_calls(then, from, to);
+                rename_calls(otherwise, from, to);
+            }
+            _ => {}
+        }
+    }
 }
 
 /// `varint_write(p, value) -> next`.
@@ -530,19 +593,32 @@ fn write_zigzag(b: &mut FnBuilder, p: Local, v: Local) {
 /// value's cells, as [`patina_ir::maps`] reads them [A5]. The var's slot holds
 /// where they are and how many.
 pub fn decode_map(b: &mut FnBuilder, value: Ty, p: Local, f: Local, offset: u32) {
+    use patina_ir::maps::{CAP_AT, HEADER, LOW_AT, READ_AT, TABLE_AT};
     let stride = patina_ir::lower::map_stride(value) as i32;
     let n = read_varint32(b, p);
-    // The rows, after their header: room for as many as there are, and no loop
-    // reading them ([`patina_ir::maps::HEADER`]).
+    // The rows, after their header: room for as many as there are, no loop reading
+    // them, none changed, and where each row's bytes are, so that writing the map
+    // back copies the rows a run did not change ([`patina_ir::maps`]).
     let bytes = b.bin32(BinOp::Mul, l(n), i32c(stride));
-    let size = b.bin32(BinOp::Add, l(bytes), i32c(patina_ir::maps::HEADER));
+    let size = b.bin32(BinOp::Add, l(bytes), i32c(HEADER));
     let base = b.call_fn(runtime::ALLOC, vec![l(size), i32c(8)], &[ValTy::I32])[0];
-    b.store(MemTy::I32, l(base), 0, l(n));
-    b.store(MemTy::I32, l(base), 4, i32c(0));
-    let rows = b.bin32(BinOp::Add, l(base), i32c(patina_ir::maps::HEADER));
+    let ends = b.bin32(BinOp::Add, l(n), i32c(1));
+    let ends = b.bin32(BinOp::Mul, l(ends), i32c(4));
+    let table = b.call_fn(runtime::ALLOC, vec![l(ends), i32c(4)], &[ValTy::I32])[0];
+    b.store(MemTy::I32, l(base), CAP_AT, l(n));
+    b.store(MemTy::I32, l(base), READ_AT, i32c(0));
+    b.store(MemTy::I32, l(base), LOW_AT, l(n));
+    b.store(MemTy::I32, l(base), TABLE_AT, l(table));
+    let rows = b.bin32(BinOp::Add, l(base), i32c(HEADER));
     let row = b.set(ValTy::I32, patina_ir::Expr::Op(l(rows)));
     let i = b.set(ValTy::I32, patina_ir::Expr::Op(i32c(0)));
+    let mark = b.set(ValTy::I32, patina_ir::Expr::Op(l(table)));
     b.loop_(|b| {
+        b.store(MemTy::I32, l(mark), 0, l(p));
+        b.assign(
+            mark,
+            patina_ir::Expr::Bin(BinOp::Add, ValTy::I32, l(mark), i32c(4)),
+        );
         let done = b.bin32(BinOp::GeS, l(i), l(n));
         b.emit(Inst::BrIf(l(done), 1));
         let mut k = 0;
@@ -617,6 +693,7 @@ fn stack_kind(ty: Ty) -> Option<usize> {
 
 /// A map's rows as the engine's `List` of `{ key, value }` records [A5].
 pub fn encode_map(b: &mut FnBuilder, value: Ty, p: Local, f: Local, offset: u32) {
+    use patina_ir::maps::{HEADER, LOW_AT, TABLE_AT};
     let stride = patina_ir::lower::map_stride(value) as i32;
     let rows = b.load(MemTy::I32, l(f), offset);
     let n = b.load(MemTy::I32, l(f), offset + 4);
@@ -625,6 +702,39 @@ pub fn encode_map(b: &mut FnBuilder, value: Ty, p: Local, f: Local, offset: u32)
     b.assign(p, patina_ir::Expr::Op(l(next)));
     let row = b.set(ValTy::I32, patina_ir::Expr::Op(l(rows)));
     let i = b.set(ValTy::I32, patina_ir::Expr::Op(i32c(0)));
+    // The rows before the first one the run changed are the bytes they were decoded
+    // from ([`patina_ir::maps`]).
+    let some = b.bin32(BinOp::Ne, l(rows), i32c(0));
+    b.if_(l(some), |b| {
+        let header = b.bin32(BinOp::Sub, l(rows), i32c(HEADER));
+        let table = b.load(MemTy::I32, l(header), TABLE_AT);
+        let low = b.load(MemTy::I32, l(header), LOW_AT);
+        let decoded = b.bin32(BinOp::Ne, l(table), i32c(0));
+        let kept = b.bin32(BinOp::Ne, l(low), i32c(0));
+        let both = b.bin32(BinOp::And, l(decoded), l(kept));
+        b.if_(l(both), |b| {
+            let from = b.load(MemTy::I32, l(table), 0);
+            let last = b.bin32(BinOp::Mul, l(low), i32c(4));
+            let last = b.bin32(BinOp::Add, l(table), l(last));
+            let to = b.load(MemTy::I32, l(last), 0);
+            let len = b.bin32(BinOp::Sub, l(to), l(from));
+            b.emit(Inst::Copy {
+                dst: l(p),
+                src: l(from),
+                len: l(len),
+            });
+            b.assign(
+                p,
+                patina_ir::Expr::Bin(BinOp::Add, ValTy::I32, l(p), l(len)),
+            );
+            b.assign(i, patina_ir::Expr::Op(l(low)));
+            let skipped = b.bin32(BinOp::Mul, l(low), i32c(stride));
+            b.assign(
+                row,
+                patina_ir::Expr::Bin(BinOp::Add, ValTy::I32, l(row), l(skipped)),
+            );
+        });
+    });
     b.loop_(|b| {
         let done = b.bin32(BinOp::GeS, l(i), l(n));
         b.emit(Inst::BrIf(l(done), 1));

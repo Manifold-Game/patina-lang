@@ -1175,9 +1175,45 @@ impl Lw<'_> {
         // Its own row, or one after the others.
         let index = self.temp(ValTy::I32);
         self.emit_if(
-            there,
+            there.clone(),
             vec![Inst::Set(index, Expr::Op(at))],
             vec![Inst::Set(index, Expr::Op(n.clone()))],
+        );
+        // A row put in place of another is not the one decoded ([`crate::maps`]).
+        let header = self.set(
+            ValTy::I32,
+            Expr::Bin(
+                BinOp::Sub,
+                ValTy::I32,
+                Operand::Local(new),
+                Operand::I32(crate::maps::HEADER),
+            ),
+        );
+        let low = self.set(
+            ValTy::I32,
+            Expr::Load {
+                ty: MemTy::I32,
+                addr: header.clone(),
+                offset: crate::maps::LOW_AT,
+            },
+        );
+        let lower = self.set(
+            ValTy::I32,
+            Expr::Bin(BinOp::LtU, ValTy::I32, Operand::Local(index), low),
+        );
+        let both = self.set(
+            ValTy::I32,
+            Expr::Bin(BinOp::And, ValTy::I32, there.clone(), lower),
+        );
+        self.emit_if(
+            both,
+            vec![Inst::Store {
+                ty: MemTy::I32,
+                addr: header,
+                offset: crate::maps::LOW_AT,
+                value: Operand::Local(index),
+            }],
+            vec![],
         );
         let row = self.row_at(Operand::Local(new), Operand::Local(index), stride);
         self.emit(Inst::Store {
@@ -1217,7 +1253,7 @@ impl Lw<'_> {
                 BinOp::Sub,
                 ValTy::I32,
                 rows.clone(),
-                Operand::I32(crate::maps::HEADER - 4),
+                Operand::I32(crate::maps::HEADER - crate::maps::READ_AT as i32),
             ),
         );
         self.emit_if(
@@ -1862,8 +1898,39 @@ impl Lw<'_> {
                         }
                     }
                 }
+                self.mark_written(i);
             }
         }
+    }
+
+    /// In a component with a map var, var `var` is marked written, so its part is
+    /// written back ([`crate::frame::FrameLayout::dirty`]).
+    fn mark_written(&mut self, var: usize) {
+        let Some(at) = self.layout.dirty else { return };
+        let frame = Operand::Local(self.frame);
+        let was = self.set(
+            ValTy::I64,
+            Expr::Load {
+                ty: MemTy::I64,
+                addr: frame.clone(),
+                offset: at,
+            },
+        );
+        let now = self.set(
+            ValTy::I64,
+            Expr::Bin(
+                BinOp::Or,
+                ValTy::I64,
+                was,
+                Operand::I64(crate::frame::FrameLayout::dirty_bit(var) as i64),
+            ),
+        );
+        self.emit(Inst::Store {
+            ty: MemTy::I64,
+            addr: frame,
+            offset: at,
+            value: now,
+        });
     }
 
     /// A var's or setting's value from the frame.

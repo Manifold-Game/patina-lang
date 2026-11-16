@@ -550,6 +550,23 @@ impl Glue<'_> {
                         let kept = b.bin32(BinOp::GeU, l(has), i32c(UNREAD));
                         b.un(UnOp::Eqz, ValTy::I32, l(kept))
                     });
+                    // In a component with a map, a part none of whose vars the run
+                    // wrote is as it was: not encoded to see (the whole map).
+                    let tracked = match fr.layout.dirty {
+                        Some(d) => {
+                            let mask = part.vars.iter().fold(0u64, |m, &v| {
+                                m | patina_ir::frame::FrameLayout::dirty_bit(v)
+                            });
+                            let word = b.load(MemTy::I64, l(frame), d);
+                            let hit = b.bin64(BinOp::And, l(word), i64c(mask as i64));
+                            let wrote = b.bin64(BinOp::Ne, l(hit), i64c(0));
+                            Some(match tracked {
+                                Some(t) => b.bin32(BinOp::And, l(t), l(wrote)),
+                                None => wrote,
+                            })
+                        }
+                        None => tracked,
+                    };
                     let mut inner = Ok(());
                     Self::when(b, tracked, |b| {
                         let ptr = b.load(MemTy::I32, l(ctx), at + 4);

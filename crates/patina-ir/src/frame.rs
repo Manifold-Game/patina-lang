@@ -4,6 +4,12 @@
 //! Every slot is eight bytes: an int is an `i64`, a float or quantity an `f64`, a bool
 //! or enum case an `i32`, a string, asset key or part name its pointer and length as
 //! two `i32`s. Vars come first, then settings.
+//!
+//! A component with a map var has one more slot at the end: which vars the run has
+//! written ([`FrameLayout::dirty`]), a bit a var (`1 << (var % 64)`). Writing a part
+//! back re-encodes it to see whether it changed, which for a map is the whole map; a
+//! part none of whose vars was written is left as it is instead. A bit is never
+//! cleared during a run, so a part can only be thought changed when it is not.
 
 use patina_sema::{ComponentSig, Ty};
 
@@ -21,6 +27,8 @@ pub struct FrameLayout {
     /// How many of the slots are vars; the settings follow.
     pub vars: usize,
     pub size: u32,
+    /// Where the vars the run wrote are marked, in a component with a map var.
+    pub dirty: Option<u32>,
 }
 
 impl FrameLayout {
@@ -29,6 +37,11 @@ impl FrameLayout {
     }
     pub fn setting(&self, i: usize) -> Slot {
         self.slots[self.vars + i]
+    }
+
+    /// A var's bit in [`Self::dirty`]'s word.
+    pub fn dirty_bit(var: usize) -> u64 {
+        1 << (var % 64)
     }
 }
 
@@ -97,9 +110,15 @@ pub fn layout(component: &ComponentSig) -> FrameLayout {
         });
         at += cells(s.ty) * SLOT;
     }
+    let dirty = component
+        .vars
+        .iter()
+        .any(|v| matches!(v.ty, Ty::Map(_)))
+        .then_some(at);
     FrameLayout {
-        size: at,
+        size: at + dirty.map_or(0, |_| SLOT),
         vars,
         slots,
+        dirty,
     }
 }

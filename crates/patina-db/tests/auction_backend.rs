@@ -119,6 +119,77 @@ fn a_maps_part_travels_as_its_rows() {
     assert_eq!(run.host().parts[&(4, part("tally"))], second);
 }
 
+const SHELF: &str = "component Shelf {
+    var rows: [int: int] = [:]
+    var step = 0
+
+    on use(other) {
+        step += 1
+        if step == 1 {
+            rows[1] = 10
+            rows[2] = 20
+            rows[3] = 30
+            rows[4] = 40
+        }
+        if step == 2 {
+            rows[5] = 50
+        }
+        if step == 3 {
+            rows[3] = 33
+        }
+        if step == 4 {
+            rows.remove(2)
+        }
+        if step == 5 {
+            let x = rows[4] ?? 0
+            rows[6] = x
+        }
+    }
+}
+";
+
+/// A map written back copies the bytes of the rows before the first one the run
+/// changed and encodes the rest ([`patina_ir::maps`]): each run here reads the part
+/// the one before wrote, and changes it at the end, in the middle, or not at all
+/// before adding.
+#[test]
+fn a_map_written_back_keeps_the_rows_a_run_did_not_change() {
+    let Some(backend) = backend() else { return };
+    let linked = linked(build(&backend, &[("shelf.pta", SHELF)]));
+    let decls = declared(&backend, &linked);
+    let mut h = Scripted::new();
+    h.parts
+        .insert((4, part("shelf")), default_of(&decls, "shelf"));
+    let mut run = Run::new(&linked, h);
+    let rows = |pairs: &[(i64, i64)], step: i64| {
+        let mut b = Bytes::default().uint(pairs.len() as u64);
+        for &(k, v) in pairs {
+            b = b.int(k).int(v);
+        }
+        b.int(step).done()
+    };
+    let expect = [
+        rows(&[(1, 10), (2, 20), (3, 30), (4, 40)], 1),
+        // Added after the others: the four decoded rows are copied.
+        rows(&[(1, 10), (2, 20), (3, 30), (4, 40), (5, 50)], 2),
+        // Put in place of the third: the two before it are copied.
+        rows(&[(1, 10), (2, 20), (3, 33), (4, 40), (5, 50)], 3),
+        // The second taken out: the first is copied, the rest move down.
+        rows(&[(1, 10), (3, 33), (4, 40), (5, 50)], 4),
+        // Read, then one added.
+        rows(&[(1, 10), (3, 33), (4, 40), (5, 50), (6, 40)], 5),
+    ];
+    for (i, want) in expect.iter().enumerate() {
+        run.dispatch("Shelf", "use", (4, 40), (5, 50)).unwrap();
+        assert_eq!(
+            &run.host().parts[&(4, part("shelf"))],
+            want,
+            "after run {}",
+            i + 1
+        );
+    }
+}
+
 const STALL: &str = "enum Side { bid, ask }
 
 component Stall {
