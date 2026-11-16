@@ -16,12 +16,15 @@
 //!   its `thawed` once (the test mod's `on thawed` counts in its cell's `thaws`).
 //! - `a_broken_conveyor_drops_its_thaw`: broken while frozen, the cell's task is
 //!   cancelled: nothing runs on the empty cell, and nothing is said.
+//! - `a_frozen_conveyor_survives_a_restart`: the waiting thaw is saved with the
+//!   chunk, and thaws the conveyor after a restart.
 //! - `a_mod_without_build_state_fails_its_run_at_the_line`: setting a block's
 //!   property needs `build.state`; without it the engine refuses the edit at the
 //!   call, and the run fails there, in words, at the line, with no alarm.
 
 mod support;
 
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use manifold_mod_test::{ModTest, Presser, PresserOptions, ServeOptions, Server};
@@ -47,7 +50,9 @@ struct Rig {
     presser: Presser,
     /// Where the caster stands.
     at: glam::Vec3,
-    _tmp: tempfile::TempDir,
+    /// The built mods' folders: the caster's and the conveyor's.
+    dirs: (PathBuf, PathBuf),
+    tmp: tempfile::TempDir,
 }
 
 /// The session. Without `build_state`, the conveyor mod's copy lists no
@@ -81,9 +86,8 @@ fn rig(build_state: bool) -> Rig {
         built.size
     );
 
-    let players = tmp.path().join(PACK);
     player_pack(
-        &players,
+        &tmp.path().join(PACK),
         PACK,
         &[
             "patina-nova:frost_nova",
@@ -97,17 +101,33 @@ fn rig(build_state: bool) -> Rig {
         ],
         true,
     );
-    let booted = ModTest::at(&nova_dir)
-        .with_dev_mod(&standins)
-        .with_dev_mod(&belt_dir)
-        .with_dev_mod(&players)
+    let (server, presser, at) = serve(tmp.path(), &nova_dir, &belt_dir);
+    Rig {
+        nova,
+        belt,
+        server,
+        presser,
+        at,
+        dirs: (nova_dir, belt_dir),
+        tmp,
+    }
+}
+
+/// Serve the built mods, the world saved under `tmp`, and join the caster: the
+/// server, the caster, and where they stand.
+fn serve(tmp: &Path, nova_dir: &Path, belt_dir: &Path) -> (Server, Presser, glam::Vec3) {
+    let booted = ModTest::at(nova_dir)
+        .with_dev_mod(repo().join("tests/mods/base-standins"))
+        .with_dev_mod(belt_dir)
+        .with_dev_mod(tmp.join(PACK))
         .boot()
         .expect("the mods boot");
     let mut server = booted
         .serve_with(
             ServeOptions::default()
                 .development()
-                .fill_block(&format!("{PACK}:floor")),
+                .saves_in(tmp.join("saves"))
+                .fill_block(format!("{PACK}:floor")),
         )
         .expect("a development session");
     let mut presser = server
@@ -127,17 +147,35 @@ fn rig(build_state: bool) -> Rig {
     presser.take_cues();
     let body = support::body_of(&mut server, player).expect("the caster's body");
     let at = support::position(&mut server, body);
-    Rig {
-        nova,
-        belt,
-        server,
-        presser,
-        at,
-        _tmp: tmp,
-    }
+    (server, presser, at)
 }
 
 impl Rig {
+    /// Save the world, stop the server and start it again on the save.
+    fn restart(self) -> Rig {
+        let Rig {
+            nova,
+            belt,
+            server,
+            presser,
+            dirs,
+            tmp,
+            ..
+        } = self;
+        drop(presser);
+        server.shutdown().unwrap();
+        let (server, presser, at) = serve(tmp.path(), &dirs.0, &dirs.1);
+        Rig {
+            nova,
+            belt,
+            server,
+            presser,
+            at,
+            dirs,
+            tmp,
+        }
+    }
+
     fn step(&mut self, ticks: u32) {
         self.server
             .step_with_pressers(&mut [], &mut [&mut self.presser], ticks)
@@ -253,6 +291,27 @@ fn a_broken_conveyor_drops_its_thaw() {
         "nothing ran on the empty cell: {:?}",
         r.server.block_at(near).unwrap()
     );
+    r.no_problems();
+    r.server.shutdown().unwrap();
+}
+
+#[test]
+fn a_frozen_conveyor_survives_a_restart() {
+    let mut r = rig(true);
+    let near = r.cell(2);
+    r.put(near);
+    r.press(NOVA);
+    assert_eq!(r.frozen(near).as_deref(), Some("true"), "frozen");
+    r.no_problems();
+
+    // Restarted with the thaw still waiting: it is saved with the chunk.
+    let mut r = r.restart();
+    assert_eq!(r.frozen(near).as_deref(), Some("true"), "still frozen");
+    let rate = support::tick_rate(&mut r.server);
+    r.step(6 * rate);
+    assert_eq!(r.frozen(near).as_deref(), Some("false"), "thawed after it");
+    r.step(rate);
+    assert_eq!(r.prop(near, "thaws").as_deref(), Some("1"), "heard once");
     r.no_problems();
     r.server.shutdown().unwrap();
 }

@@ -19,6 +19,9 @@
 //!   `max` and `min` (`lister.pta`)
 //! - `what_rung_10_added_runs`: a map's operations, `count(test)`, a moment, a player
 //!   kept in a map and compared, failing with values, `?? continue` (`ledger.pta`)
+//! - `what_rung_11_added_runs`: a place's arithmetic, `random(in:)`, `random_offset`,
+//!   `world.clock.is_night`, `world.block_at`, `world.is_empty`, in a block's use
+//!   (`plot.pta`)
 
 mod support;
 
@@ -787,6 +790,79 @@ fn what_rung_10_added_runs() {
             1,   // the player kept in the map is the one who used it
             103, // `.too_few(3)`, matched
             30,  // `?? continue` skipped the turn that failed
+        ]
+    );
+    w.no_problems();
+    w.server.shutdown().unwrap();
+}
+
+/// Rung 11: what a block adds, each run once in the engine (`plot.pta`), in a
+/// plot's use: each of its properties holds what one thing gave.
+#[test]
+fn what_rung_11_added_runs() {
+    use manifold_world::{BlockPos, BlockRegistry, WorldSpaceId};
+    const PLOT: &str = "patina-probes:plot";
+    let mut w = world(&[]);
+    let at = [
+        w.at.x.floor() as i32 + 2,
+        w.at.y.floor() as i32,
+        w.at.z.floor() as i32,
+    ];
+    w.server.set_block(at, PLOT).unwrap();
+    w.step(2);
+    assert_eq!(w.server.block_at(at).unwrap().as_deref(), Some(PLOT));
+    let user = w.user;
+    let id = support::durable(&mut w.server, user);
+    let peer = w.ada.player_id().unwrap();
+    let heard = w
+        .server
+        .with_world(move |world| {
+            let pos = BlockPos::new(at[0], at[1], at[2]);
+            let value =
+                manifold_server_state::script_edit::block_at(world, WorldSpaceId::DEFAULT, pos)
+                    .expect("the plot");
+            manifold_server_state::block_events::queue_use(
+                world,
+                WorldSpaceId::DEFAULT,
+                pos,
+                value,
+                (user, id),
+                peer,
+            )
+        })
+        .unwrap();
+    assert!(heard, "the plot's use is heard");
+    w.step(4);
+    let props: Vec<Option<String>> = w
+        .server
+        .with_world(move |world| {
+            let registry = {
+                let resources = world.resources_ref();
+                std::sync::Arc::clone(&*resources.get::<std::sync::Arc<BlockRegistry>>())
+            };
+            let value = manifold_server_state::script_edit::block_at(
+                world,
+                WorldSpaceId::DEFAULT,
+                BlockPos::new(at[0], at[1], at[2]),
+            )
+            .expect("the plot");
+            ["rise", "drawn", "offset", "night", "own", "clear"]
+                .iter()
+                .map(|name| registry.prop_text(value, name))
+                .collect()
+        })
+        .unwrap();
+    let props: Vec<&str> = props.iter().map(|p| p.as_deref().unwrap_or("?")).collect();
+    let drawn: i64 = props[1].parse().unwrap();
+    assert!((2..=4).contains(&drawn), "`random(in: 2..4)`: {drawn}");
+    assert_eq!(
+        [props[0], props[2], props[3], props[4], props[5]],
+        [
+            "1",     // `here.above.y == here.y + 1`
+            "true",  // `here + random_offset(within: 1)` is within 1
+            "false", // no night in a world with no sky
+            "true",  // `world.block_at(here)` is the plot
+            "true",  // `world.is_empty(here.above)`
         ]
     );
     w.no_problems();

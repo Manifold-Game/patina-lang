@@ -1,0 +1,4 @@
+// The blocks the probes declare, as asset paths under assets/.
+[
+    "blocks/plot.ron",
+]

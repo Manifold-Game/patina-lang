@@ -6,10 +6,28 @@
 //! - `a_bloom_grows_at_night_near_water`: at night a bloom near water rises
 //!   stage by stage, never past 4; one far from water stays where it is.
 //! - `a_bloom_stands_still_by_day`: by day nothing grows, near water or not.
-//! - `picking_a_grown_bloom_resets_it`: a use at stage 4 mints petals, gives them
-//!   to the player and sets stage 1, with no problem.
+//! - `a_grown_bloom_spreads_onto_grass`: at 4, new blooms appear only on empty
+//!   cells above grass.
+//! - `a_spread_into_a_claim_is_left_alone`: with a protection over every cell it
+//!   could spread to, the engine refuses each `set_block` as `.protected`, the
+//!   script's `?? return` takes it, and nothing changes or is said.
+//! - `picking_a_grown_bloom_gives_petals`: a use at stage 4 gives 2 to 4 petals,
+//!   minted as "nightbloom picked", and sets stage 1; below 4 a use changes
+//!   nothing. Nothing is made or lost: the petals minted are the petals in the bag.
+//! - `petals_overflow_at_the_feet`: with the bag full, a pick's petals land at the
+//!   player's feet (E5), and all of them are still somewhere.
 //! - `a_pick_and_a_growth_in_one_tick`: a use and a timer run write one cell in
 //!   one tick (E18): both apply, and neither is refused as busy.
+//! - `a_bloom_catches_up`: the server off for ten seconds, with the world's
+//!   `manifold:offline-credit` set: when its chunk comes back the bloom has
+//!   caught up, `min(stage + missed div 2, 4)`. (Stage 0's other route, the
+//!   player going far off, needs the chunk saved before it may leave, and the
+//!   harness saves once an hour.)
+//! - `a_restart_keeps_the_blooms`: stages are kept by a save and a restart, and
+//!   the timer carries on after it.
+//! - `a_live_edit_reaches_the_next_run`: a body edit applies at the next run; an
+//!   interval edit is said to need a restart (P0970), since the engine takes a
+//!   block's timers when the mod loads (E10, on the engine's later list).
 //!
 //! A use is queued as the engine's use of a usable block queues one
 //! (`block_events::queue_use`); the time of day is set on the world's clock. The
@@ -19,22 +37,54 @@
 
 mod support;
 
+use std::path::Path;
 use std::sync::Arc;
 
+use manifold_ecs::Entity;
 use manifold_mod_test::{ModTest, Presser, PresserOptions, ServeOptions, Server};
 use manifold_world::{BlockPos, BlockRegistry, WorldSpaceId};
-use support::{Session, copy_sources, player_pack};
+use support::{Session, copy_sources, player_pack, reload};
 
 const CROPS: &str = "patina-crops";
 const PACK: &str = "patina-e2e-crops";
 const BLOOM: &str = "patina-crops:nightbloom";
 const WATER: &str = "patina-crops:water";
+const GRASS: &str = "patina-crops:grass";
 const TICKER: &str = "patina-crops:ticker";
+const PETAL: &str = "patina-crops:night_petal";
+/// The player's bag: one slot, which any mod may put into (a pick's `receive`).
+const POUCH: &str = "patina-e2e-crops:pouch";
+const POUCH_LAYOUT: &str = r#"[
+    ContainerLayout(
+        id: "patina-e2e-crops:pouch",
+        hosts: [Entity],
+        audience: Owner,
+        acl: Entries([
+            (principal: Owner, allow: [View, Deposit, Withdraw, Manage]),
+            (principal: Anyone, allow: [Deposit]),
+        ]),
+        sections: [
+            Section(name: "pouch", topology: List(1)),
+        ],
+        aliases: {},
+    ),
+]
+"#;
+/// The ground a `receive` spills onto (E5): the world's drop archetype, as a
+/// game's content names one (the base library's is not in the engine repo).
+const DROP: &str = r#"Archetype(id: "patina-e2e-crops:item_drop", persistence: Saved,
+    spatial_layers: ["patina-e2e-crops:item"], bounds_radius: 0.25,
+    components: { "manifold-sim:position": () })
+"#;
+const DROP_LAYER: &str = "SpatialLayer(id: \"patina-e2e-crops:item\")\n";
+const DROP_CONFIG: &str = r#"[ Patch(target: "manifold:config", ops: [
+    Set(path: ["drop_archetype"], value: Some("patina-e2e-crops:item_drop")),
+]) ]
+"#;
 /// Latency, in harness steps (ticks), each way a server message waits.
 const LATENCY: u32 = 6;
 
 struct Rig {
-    #[allow(dead_code)]
     crops: Session,
     server: Server,
     presser: Presser,
@@ -43,7 +93,7 @@ struct Rig {
     body: (u64, u64),
     /// Where they stand.
     at: glam::Vec3,
-    _tmp: tempfile::TempDir,
+    tmp: tempfile::TempDir,
 }
 
 fn rig() -> Rig {
@@ -64,17 +114,43 @@ fn rig() -> Rig {
     for line in shapes.lines().filter(|l| l.starts_with("timer ")) {
         eprintln!("declared: {line}");
     }
-    let players = tmp.path().join(PACK);
-    player_pack(&players, PACK, &[], true);
-    let booted = ModTest::at(&dir)
-        .with_dev_mod(&players)
+    let pack = tmp.path().join(PACK);
+    player_pack(
+        &pack,
+        PACK,
+        &[&format!("\"manifold-item:container\": (layout: \"{POUCH}\")")],
+        true,
+    );
+    support::write(&pack, "data/container_layouts/pouch.ron", POUCH_LAYOUT);
+    support::write(&pack, "data/archetypes/item_drop.ron", DROP);
+    support::write(&pack, "data/spatial-layers/item.ron", DROP_LAYER);
+    support::write(&pack, "data/gameplay/config.update.ron", DROP_CONFIG);
+    let (server, presser, peer, body, at) = serve(tmp.path());
+    Rig {
+        crops,
+        server,
+        presser,
+        peer,
+        body,
+        at,
+        tmp,
+    }
+}
+
+/// Serve the mod built under `tmp`, its world saved under it too, and join a
+/// player, in a world with days and nights: the server, the player, their
+/// connection, body and lasting id, and where they stand.
+fn serve(tmp: &Path) -> (Server, Presser, u64, (u64, u64), glam::Vec3) {
+    let booted = ModTest::at(tmp.join(CROPS))
+        .with_dev_mod(tmp.join(PACK))
         .boot()
         .expect("the mods boot");
     let mut server = booted
         .serve_with(
             ServeOptions::default()
                 .development()
-                .fill_block(&format!("{PACK}:floor")),
+                .saves_in(tmp.join("saves"))
+                .fill_block(format!("{PACK}:floor")),
         )
         .expect("a development session");
     let mut presser = server
@@ -108,15 +184,7 @@ fn rig() -> Rig {
     let body = support::body_of(&mut server, peer).expect("the player's body");
     let id = support::durable(&mut server, body);
     let at = support::position(&mut server, body);
-    Rig {
-        crops,
-        server,
-        presser,
-        peer,
-        body: (body, id),
-        at,
-        _tmp: tmp,
-    }
+    (server, presser, peer, (body, id), at)
 }
 
 impl Rig {
@@ -126,13 +194,47 @@ impl Rig {
             .unwrap();
     }
 
-    /// The cell `dx` blocks along x from the player's feet.
-    fn cell(&self, dx: i32) -> [i32; 3] {
+    /// Save the world, stop the server and start it again on the save.
+    fn restart(self) -> Rig {
+        self.restart_after(std::time::Duration::ZERO)
+    }
+
+    /// [`Self::restart`], the server off for `off`.
+    fn restart_after(self, off: std::time::Duration) -> Rig {
+        let Rig {
+            crops,
+            server,
+            presser,
+            tmp,
+            ..
+        } = self;
+        drop(presser);
+        server.shutdown().unwrap();
+        std::thread::sleep(off);
+        let (server, presser, peer, body, at) = serve(tmp.path());
+        Rig {
+            crops,
+            server,
+            presser,
+            peer,
+            body,
+            at,
+            tmp,
+        }
+    }
+
+    /// The cell `dx` blocks along x and `dz` along z from the player's feet.
+    fn cell_at(&self, dx: i32, dz: i32) -> [i32; 3] {
         [
             self.at.x.floor() as i32 + dx,
             self.at.y.floor() as i32,
-            self.at.z.floor() as i32,
+            self.at.z.floor() as i32 + dz,
         ]
+    }
+
+    /// The cell `dx` blocks along x from the player's feet.
+    fn cell(&self, dx: i32) -> [i32; 3] {
+        self.cell_at(dx, 0)
     }
 
     fn put(&mut self, pos: [i32; 3], name: &str) {
@@ -164,6 +266,19 @@ impl Rig {
         text.parse().unwrap()
     }
 
+    /// Step a second at a time until the bloom at `pos` is at stage 4, at most a
+    /// minute.
+    fn grow(&mut self, pos: [i32; 3]) {
+        let rate = support::tick_rate(&mut self.server);
+        for _ in 0..60 {
+            if self.stage(pos) == 4 {
+                return;
+            }
+            self.step(rate);
+        }
+        assert_eq!(self.stage(pos), 4, "fully grown");
+    }
+
     /// Midnight (0) or noon (0.5), on the world's clock; whether the sun then says
     /// it is night.
     fn time_of_day(&mut self, fraction: f64) -> bool {
@@ -177,7 +292,6 @@ impl Rig {
         self.server
             .with_world(|world| {
                 let sun = manifold_server_state::world_clock::sun_state(world, WorldSpaceId::DEFAULT);
-                eprintln!("the sun: {:?}", sun.phase);
                 sun.phase == manifold_engine::world::DayPhase::Night
             })
             .unwrap()
@@ -207,6 +321,56 @@ impl Rig {
             })
             .unwrap();
         assert!(heard, "a handler hears the use");
+    }
+
+    /// How many petals the player's bag holds.
+    fn petals(&mut self) -> u64 {
+        let body = self.body.0;
+        self.server
+            .with_world(move |world| {
+                manifold_server_state::items::query::count_on(
+                    world,
+                    Entity::from_bits(body).unwrap(),
+                    PETAL,
+                    &manifold_item::ops::SectionSel::All,
+                )
+            })
+            .unwrap()
+            .unwrap_or(0)
+    }
+
+    /// Every entry of the item ledger not yet written to the store, as text.
+    fn ledger(&mut self) -> Vec<String> {
+        self.server
+            .with_world(|world| {
+                world
+                    .resource::<manifold_server_state::items::ItemLedger>()
+                    .entries()
+                    .map(|e| format!("{:?}", e.body))
+                    .collect()
+            })
+            .unwrap()
+    }
+
+    /// The item ledger's mints not yet written to the store: each one's kind, its
+    /// count, and its reason as the ledger says it.
+    fn minted(&mut self) -> Vec<(String, u64, String)> {
+        self.server
+            .with_world(|world| {
+                let ledger = world.resource::<manifold_server_state::items::ItemLedger>();
+                ledger
+                    .entries()
+                    .filter_map(|e| match &e.body {
+                        manifold_item::ledger::LedgerBody::Mint { item, source, .. } => Some((
+                            item.kind.to_string(),
+                            item.count,
+                            format!("{source:?}"),
+                        )),
+                        _ => None,
+                    })
+                    .collect()
+            })
+            .unwrap()
     }
 
     fn no_problems(&mut self) {
@@ -252,24 +416,199 @@ fn a_bloom_stands_still_by_day() {
 }
 
 #[test]
-fn picking_a_grown_bloom_resets_it() {
+fn a_grown_bloom_spreads_onto_grass() {
+    let mut r = rig();
+    assert!(r.time_of_day(0.0), "the world has night");
+    let (bloom, water) = (r.cell_at(1, 0), r.cell_at(1, -3));
+    // Grass under the cells beside the bloom on one side of it (z 0 to 2); the
+    // floor everywhere else.
+    for dx in -1..=3 {
+        for dz in 0..=2 {
+            let [x, y, z] = r.cell_at(dx, dz);
+            r.server.set_block([x, y - 1, z], GRASS).unwrap();
+        }
+    }
+    r.put(water, WATER);
+    r.put(bloom, BLOOM);
+    r.grow(bloom);
+    let rate = support::tick_rate(&mut r.server);
+    let mut blooms = Vec::new();
+    for _ in 0..40 {
+        r.step(rate);
+        blooms.clear();
+        for dx in -5..=7 {
+            for dz in -6..=6 {
+                let pos = r.cell_at(dx, dz);
+                if pos != bloom && r.server.block_at(pos).unwrap().as_deref() == Some(BLOOM) {
+                    blooms.push(pos);
+                }
+            }
+        }
+        if blooms.len() >= 2 {
+            break;
+        }
+    }
+    assert!(!blooms.is_empty(), "it spread");
+    for [x, y, z] in blooms {
+        assert_eq!(
+            r.server.block_at([x, y - 1, z]).unwrap().as_deref(),
+            Some(GRASS),
+            "a new bloom at {:?} stands on grass",
+            [x, y, z]
+        );
+    }
+    r.no_problems();
+    r.server.shutdown().unwrap();
+}
+
+#[test]
+fn a_spread_into_a_claim_is_left_alone() {
+    let mut r = rig();
+    assert!(r.time_of_day(0.0), "the world has night");
+    let (bloom, water) = (r.cell_at(1, 0), r.cell_at(1, -3));
+    for dx in -1..=3 {
+        for dz in 0..=2 {
+            let [x, y, z] = r.cell_at(dx, dz);
+            r.server.set_block([x, y - 1, z], GRASS).unwrap();
+        }
+    }
+    r.put(water, WATER);
+    r.put(bloom, BLOOM);
+    // Another mod's claim over every cell above the grass but the bloom's own.
+    let [x, y, z] = bloom;
+    let boxes = [
+        ([x - 2, y, z], [x - 1, y, z]),
+        ([x + 1, y, z], [x + 2, y, z]),
+        ([x - 2, y, z + 1], [x + 2, y, z + 2]),
+    ];
+    r.server
+        .with_world(move |world| {
+            use manifold_mod_types::contract::{BlockBox, BlockPos as Cell, VolumeRef};
+            use manifold_server_state::protections::Protections;
+            let cell = |p: [i32; 3]| Cell {
+                x: p[0],
+                y: p[1],
+                z: p[2],
+            };
+            let claim = manifold_wasm_host_core::capability::protections::GuestProtection {
+                volume: VolumeRef::World(*WorldSpaceId::DEFAULT.as_bytes()),
+                boxes: boxes
+                    .iter()
+                    .map(|(a, b)| BlockBox::new(cell(*a), cell(*b)))
+                    .collect(),
+                node: "patina-e2e-crops.claim".into(),
+                reason: manifold_l10n_types::LocalizedText {
+                    key: "patina-e2e-crops.claim".into(),
+                    args: Vec::new(),
+                },
+            };
+            if !world.contains_resource::<Protections>() {
+                world.insert_resource(Protections::default());
+            }
+            world
+                .resource_mut::<Protections>()
+                .set("patina-e2e-crops", vec![claim], |_| true)
+                .unwrap();
+        })
+        .unwrap();
+    r.grow(bloom);
+    let rate = support::tick_rate(&mut r.server);
+    r.step(20 * rate);
+    for dx in -3..=5 {
+        for dz in -1..=3 {
+            let pos = r.cell_at(dx, dz);
+            if pos != bloom {
+                assert_ne!(
+                    r.server.block_at(pos).unwrap().as_deref(),
+                    Some(BLOOM),
+                    "no bloom in the claim, at {pos:?}"
+                );
+            }
+        }
+    }
+    assert_eq!(r.stage(bloom), 4, "the bloom itself is untouched");
+    r.no_problems();
+    r.server.shutdown().unwrap();
+}
+
+#[test]
+fn picking_a_grown_bloom_gives_petals() {
+    let mut r = rig();
+    assert!(r.time_of_day(0.0), "the world has night");
+    let (bloom, water, young) = (r.cell(1), r.cell(3), r.cell(-8));
+    r.put(water, WATER);
+    r.put(bloom, BLOOM);
+    r.put(young, BLOOM);
+    r.grow(bloom);
+    // By day nothing grows, so what a pick does is all that changes.
+    assert!(!r.time_of_day(0.5), "noon is day");
+    assert_eq!((r.petals(), r.minted().len()), (0, 0), "none yet");
+
+    // Below 4, a use changes nothing.
+    assert_eq!(r.stage(young), 0);
+    r.use_block(young);
+    r.step(4);
+    assert_eq!((r.stage(young), r.petals()), (0, 0), "a young bloom gives nothing");
+
+    r.use_block(bloom);
+    r.step(4);
+    let problems = support::notices(&mut r.server);
+    assert_eq!(r.stage(bloom), 1, "picked: {problems:#?}");
+    let petals = r.petals();
+    assert!((2..=4).contains(&petals), "2 to 4 petals: {petals}");
+    let minted = r.minted();
+    assert_eq!(minted.len(), 1, "one mint: {minted:#?}");
+    let (kind, count, reason) = &minted[0];
+    assert_eq!((kind.as_str(), *count), (PETAL, petals), "nothing made or lost");
+    assert!(reason.contains("nightbloom picked"), "{reason}");
+    r.no_problems();
+    r.server.shutdown().unwrap();
+}
+
+#[test]
+fn petals_overflow_at_the_feet() {
     let mut r = rig();
     assert!(r.time_of_day(0.0), "the world has night");
     let (bloom, water) = (r.cell(1), r.cell(3));
     r.put(water, WATER);
     r.put(bloom, BLOOM);
-    let rate = support::tick_rate(&mut r.server);
-    for _ in 0..120 {
-        if r.stage(bloom) == 4 {
-            break;
-        }
-        r.step(rate);
-    }
-    assert_eq!(r.stage(bloom), 4, "fully grown");
+    r.grow(bloom);
+    assert!(!r.time_of_day(0.5), "noon is day");
+    // The bag's one slot full: a stack of 16, the most a petal stacks to.
+    r.server
+        .with_world(|world| manifold_server_state::items::probe::give(world, "Picker", PETAL, 16))
+        .unwrap()
+        .expect("the bag fills");
+    r.step(2);
+    assert_eq!(r.petals(), 16, "the bag is full");
+    let before = r.ledger().len();
+
     r.use_block(bloom);
     r.step(4);
-    let problems = support::notices(&mut r.server);
-    assert_eq!(r.stage(bloom), 1, "picked: {problems:#?}");
+    assert_eq!(r.stage(bloom), 1, "picked");
+    assert_eq!(r.petals(), 16, "no room in the bag");
+    let picked = r
+        .minted()
+        .into_iter()
+        .filter(|m| m.2.contains("nightbloom picked"))
+        .map(|m| m.1)
+        .sum::<u64>();
+    assert!((2..=4).contains(&picked), "2 to 4 petals: {picked}");
+    // Where they went, as the ledger names each place.
+    let after = r.ledger();
+    for e in &after[before..] {
+        eprintln!("ledger: {e}");
+    }
+    let landed: Vec<&String> = after[before..]
+        .iter()
+        .filter(|e| e.contains("Ground"))
+        .collect();
+    assert_eq!(landed.len(), 1, "one landing on the ground: {:#?}", &after[before..]);
+    assert!(
+        landed[0].contains(&format!("count: {picked}")),
+        "all {picked} at the player's feet: {}",
+        landed[0]
+    );
     r.no_problems();
     r.server.shutdown().unwrap();
 }
@@ -287,5 +626,118 @@ fn a_pick_and_a_growth_in_one_tick() {
     let count: i64 = r.prop(ticker, "count").expect("a ticker").parse().unwrap();
     assert!(count <= 1, "the use applied, and the run with it: {count}");
     r.no_problems();
+    r.server.shutdown().unwrap();
+}
+
+#[test]
+fn a_bloom_catches_up() {
+    let mut r = rig();
+    // By day, so it does not grow while it is here: what it gains, it gains by
+    // its catch-up.
+    assert!(!r.time_of_day(0.5), "noon is day");
+    let (bloom, water) = (r.cell(1), r.cell(3));
+    r.put(water, WATER);
+    r.put(bloom, BLOOM);
+    let rate = support::tick_rate(&mut r.server);
+    r.step(2 * rate);
+    assert_eq!(r.stage(bloom), 0);
+    // The world credits blocks with the time the server was off, up to an hour.
+    r.server
+        .with_world(|world| {
+            use manifold_engine::world::{GameRules, RuleScope, RuleValue};
+            world
+                .resource_mut::<GameRules>()
+                .set(RuleScope::World, GameRules::OFFLINE_CREDIT, RuleValue::Int(1))
+                .unwrap();
+        })
+        .unwrap();
+    r.step(2);
+    r.no_problems();
+
+    // Ten seconds off: about ten missed runs of a timer a second on average.
+    let mut r = r.restart_after(std::time::Duration::from_secs(10));
+    let stage = r.stage(bloom);
+    eprintln!("after its catch-up the bloom is at stage {stage}");
+    assert!(
+        (1..=4).contains(&stage),
+        "caught up by half its missed runs: {stage}"
+    );
+    r.no_problems();
+    r.server.shutdown().unwrap();
+}
+
+#[test]
+fn a_restart_keeps_the_blooms() {
+    let mut r = rig();
+    assert!(r.time_of_day(0.0), "the world has night");
+    let (bloom, water) = (r.cell(1), r.cell(3));
+    r.put(water, WATER);
+    r.put(bloom, BLOOM);
+    let rate = support::tick_rate(&mut r.server);
+    for _ in 0..60 {
+        if r.stage(bloom) >= 1 {
+            break;
+        }
+        r.step(rate);
+    }
+    // Held still by day, so the save has a stage that stays.
+    assert!(!r.time_of_day(0.5), "noon is day");
+    let before = r.stage(bloom);
+    assert!((1..4).contains(&before), "partly grown: {before}");
+    r.no_problems();
+
+    let mut r = r.restart();
+    assert_eq!(
+        r.server.block_at(bloom).unwrap().as_deref(),
+        Some(BLOOM),
+        "the bloom is where it was"
+    );
+    assert_eq!(r.stage(bloom), before, "its stage kept");
+    // Its timer carries on: at night it grows on.
+    assert!(r.time_of_day(0.0), "the world has night");
+    r.grow(bloom);
+    r.no_problems();
+    r.server.shutdown().unwrap();
+}
+
+#[test]
+fn a_live_edit_reaches_the_next_run() {
+    let mut r = rig();
+    assert!(r.time_of_day(0.0), "the world has night");
+    let (bloom, water) = (r.cell(1), r.cell(3));
+    r.put(water, WATER);
+    r.put(bloom, BLOOM);
+
+    // A body edit: a pick leaves the bloom at stage 2.
+    let text = r.crops.file("nightbloom.pta");
+    let edited = text.replace("        block.stage = 1\n", "        block.stage = 2\n");
+    assert_ne!(edited, text);
+    let saved = r.crops.save("nightbloom.pta", &edited).expect("it compiles");
+    assert!(
+        !saved.warnings.iter().any(|w| w.contains("P0970")),
+        "a body edit needs no restart: {:#?}",
+        saved.warnings
+    );
+    reload::reloaded_with(&mut r.server, &mut [], CROPS);
+    r.grow(bloom);
+    assert!(!r.time_of_day(0.5), "noon is day");
+    r.use_block(bloom);
+    r.step(4);
+    assert_eq!(r.stage(bloom), 2, "the edited pick");
+    r.no_problems();
+
+    // An interval edit: said to need a restart, since the engine takes a block's
+    // timers when the mod loads (E10).
+    let every = edited.replace("on every ~grow_time", "on every grow_time");
+    assert_ne!(every, edited);
+    let saved = r.crops.save("nightbloom.pta", &every).expect("it compiles");
+    assert!(
+        saved
+            .warnings
+            .iter()
+            .any(|w| w.contains("P0970") && w.contains("needs a restart")),
+        "{:#?}",
+        saved.warnings
+    );
     r.server.shutdown().unwrap();
 }

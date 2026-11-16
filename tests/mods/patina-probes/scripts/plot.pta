@@ -1,0 +1,26 @@
+// Rung 11: what a block adds, each run once in the engine: a place's
+// arithmetic, `random(in:)`, `random_offset`, `world.clock.is_night`,
+// `world.block_at` and `world.is_empty`. Each property holds what one of them
+// gave (probes_server.rs::what_rung_11_added_runs).
+
+block Plot {
+    on use(player: Player) {
+        let here = block.position
+        // A place and the one above it: one apart.
+        if here.above.y == here.y + 1 { block.rise = 1 }
+        block.drawn = random(in: 2..4)
+        // A place moved by an offset within 1 is at most 1 away on each axis.
+        let spot = here + random_offset(within: 1)
+        if spot.x >= here.x - 1 {
+            if spot.x <= here.x + 1 {
+                if spot.y >= here.y - 1 {
+                    if spot.y <= here.y + 1 { block.offset = true }
+                }
+            }
+        }
+        // The probes' world has no sky: no night in it.
+        block.night = world.clock.is_night
+        block.own = world.block_at(here) == @patina-probes:plot
+        block.clear = world.is_empty(here.above)
+    }
+}

@@ -32,6 +32,10 @@ manifold-server-state = { path = "../../engine/crates/manifold-server-state" }
 manifold-world = { path = "../../engine/crates/manifold-world" }
 # Only to read how many items of a kind a bag holds (`items::query::count_on`).
 manifold-item = { path = "../../engine/crates/manifold-item" }
+# Only to set a protection over cells in rung 11's crops test (`Protections::set`
+# takes a box and a reason of these crates' types).
+manifold-mod-types = { path = "../../engine/crates/manifold-mod-types" }
+manifold-l10n-types = { path = "../../engine/crates/manifold-l10n-types" }
 manifold-gameplay = { path = "../../engine/crates/manifold-gameplay" }
 manifold-ai = { path = "../../engine/crates/manifold-ai" }
 manifold-player = { path = "../../engine/crates/manifold-player" }

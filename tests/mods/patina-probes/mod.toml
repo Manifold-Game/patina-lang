@@ -14,14 +14,19 @@ kind = "game-module"
 wasm = "patina_probes.component.wasm"
 data_format = 1
 
+# `plot.pta`'s block is in the engine's form under assets/blocks.
+[assets]
+dir = "assets"
+
 # Its sounds are the base library's, which stands in here as base-standins: a mod
 # names its own assets and its dependencies'.
 [deps]
 base-standins = "^0.1"
 
-# `vanisher.pta` removes an entity that is not this mod's.
+# `vanisher.pta` removes an entity that is not this mod's; `plot.pta` changes its
+# block's properties (`build.state`).
 [permissions]
-uses = ["entity.others"]
+uses = ["entity.others", "build.state"]
 
 # Patina modules keep nothing in their own memory between calls (and a mod with
 # predicted handlers must not).
