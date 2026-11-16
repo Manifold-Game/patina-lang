@@ -30,8 +30,7 @@
 //! - `stealing`: 1, 100 and 1,000 magpies around one player, each with a nest of its
 //!   own and nuggets in reach, over the window: the hooks' calls by name, their fuel
 //!   and work units (gated), the nuggets hidden, the think step and a tick's step.
-//!   It waits on an engine ask: a magpie carrying its nugget home can be switched to
-//!   another nugget that scores the same, and is then stuck.
+//!   While one carries, its steal's other targets are not candidates (E24).
 //!
 //! Run it one test at a time (`--test-threads 1`), at release, pinned.
 
@@ -71,9 +70,13 @@ const RUNS: [(&str, u64); 7] = [
     ("a stop at the wait (its defer)", 3_735),
     ("a score call (shininess, the favourite)", 3_374),
 ];
-/// The stealing case over the window, as measured: magpies, the hooks' fuel,
-/// their work units.
-const STEALING: [(usize, u64, u64); 3] = [(1, 0, 0), (100, 0, 0), (1_000, 0, 0)];
+/// The stealing case over the window, as measured against `97dc000041` (two runs,
+/// the same): magpies, the hooks' fuel, their work units.
+const STEALING: [(usize, u64, u64); 3] = [
+    (1, 3_341_666, 5_316),
+    (100, 27_557_226, 43_263),
+    (1_000, 118_847_404, 182_671),
+];
 /// The idle case over the window, as measured: magpies, the hooks' fuel, their
 /// work units.
 const IDLE: [(usize, u64, u64); 3] = [
@@ -859,7 +862,6 @@ fn each_task_run() {
 }
 
 #[test]
-#[ignore = "waits on an engine ask: a steal carrying its target is replaced by a candidate that ties it (the keep ratio's draw), and the new steal's pick-up then fails `full` for good"]
 fn stealing() {
     support::home();
     for (n, fuel_gate, wu_gate) in STEALING {
@@ -925,6 +927,9 @@ fn stealing() {
             wall.as_secs_f64() * 1000.0 / ticks,
         );
         assert!(hidden > 0, "they steal");
+        if n <= 100 {
+            assert_eq!(hidden, count, "every nugget hidden in the window");
+        }
         gated(
             &format!("stealing {n}: the hooks' fuel over the window"),
             fuel,
