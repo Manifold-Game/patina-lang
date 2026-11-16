@@ -129,10 +129,26 @@ pick-up succeeds).
 
 ## 4. The done checks
 
-**(At E24's merge: the whole compiler suite, fmt, the ladder check, clippy, the whole
-end-to-end suite once, the gates of rungs 8 to 12 at release.)** Until then, each stage
-ran its touched crates and clippy; the end-to-end suite last ran whole at stage 5, 118 of
-118.
+One run at `2d77e9d` on `97dc000041`, the lease alone (`~/patina-logs/r12-final.log` on the
+laptop):
+
+- **fmt:** clean. The e2e workspace's own check lists five files of rungs 9 and 10
+  (`auction`, `auction_load`, `kept`, `tower_load`, `towers`), untouched by this rung, as
+  at rung 11's end.
+- **The compiler suite:** 786 passed, 0 failed, 0 ignored. (The spec counted 706 before
+  the rung.)
+- **The ladder:** holds, 21 / 18 / 31 / 17.
+- **Clippy over the workspace:** clean.
+- **The whole end-to-end suite:** 137 passed, 0 failed, 0 ignored. (118 before stage 8;
+  the stage 0 probe's two went, and magpie.rs's 15, magpie_load.rs's 5 and the jay came.)
+- **Clippy over the e2e workspace:** it fails on lints in six older test files (`freeze`,
+  `frost`, `koth`, `towers`, `counter`, `fields`). All but `counter.rs:46` were listed at
+  rung 11's end too. This rung's test files are clean. Not fixed here.
+- **At release, pinned:** rung 8's gates, rung 9's and rung 10's load tests, rung 11's and
+  rung 12's. Every gate holds. One run of rung 11's `a_stress_figure` failed
+  `support::watch`'s check that the presser compares its predictions within 20 steps.
+  Three reruns pass (alone, and with its target in order), with its counts as at rung 11's
+  end.
 
 **End to end** (`e2e/manifold/tests/magpie.rs`, `tests/mods/patina-magpie`):
 
@@ -453,4 +469,5 @@ words · `e7022af` the magpie end to end · `c368444` the jay · `bb5f606` the p
 `69c6543` load · `d36d558` a value an emit reads after a wait · `9305d7e` the waits ·
 `927c6db` these drafts · `2ef9584` `look_at` is the `face` op · `f232835` the steal to its
 end · `39337f1` each task run's fuel · `d229dfe` two gates re-set by the orchestrator ·
-**(and the rest at E24's merge)**.
+`77eac79` the drafts after E22 · `f63661e` no `entity.others` (E25) · `3bc3945` stealing,
+gated (E24) · `2d77e9d` the drafts after E24 · the last, this report's done checks.
