@@ -59,6 +59,11 @@ pub struct Backend {
     pub world_block_calls: WorldId,
     pub prelude: HostPrelude,
     pub resolved: Resolved,
+    /// Where a brain file may name script code, and each place's shape: the
+    /// host's table (E12).
+    pub slots: brain_defs::Slots,
+    /// The host's brain hook tables: its fail and exit codes (E10).
+    pub hooks: patina_host::description::BrainHooks,
 }
 
 /// The world every Patina mod targets: every import a game module may use, and the
@@ -320,7 +325,10 @@ impl Backend {
     }
 
     pub fn new(bundle: HostBundle) -> Result<Self, String> {
-        let mut prelude = bindings::prelude();
+        let hooks = bundle.description.brain_hooks.clone().ok_or(
+            "this engine's host description lists no brain hook tables (`exports.brain_hooks`: E10, E12)",
+        )?;
+        let mut prelude = bindings::prelude(&hooks.fail_codes);
         let resolved = bindings::resolve(&bundle, &prelude)?;
         // What predicted code may do with each binding [P3].
         for (id, p) in &resolved.predicted {
@@ -366,6 +374,8 @@ impl Backend {
             world_block_calls,
             prelude,
             resolved,
+            slots: brain_defs::Slots::of(&hooks),
+            hooks,
         })
     }
 

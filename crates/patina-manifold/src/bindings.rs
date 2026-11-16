@@ -20,10 +20,22 @@ use patina_sema::prelude::Predicted;
 pub const PRELUDE: &str = include_str!("../prelude/manifold.pta");
 
 /// What the checker sees: the prelude, read.
-pub fn prelude() -> HostPrelude {
-    let (p, diags) = patina_sema::prelude::read(PRELUDE);
+pub fn prelude(fail_codes: &[String]) -> HostPrelude {
+    let (p, diags) = patina_sema::prelude::read(&prelude_text(fail_codes));
     debug_assert!(diags.is_empty(), "the Manifold prelude: {diags:?}");
     p
+}
+
+/// What stands in the prelude's text for the host's fail codes.
+pub const FAIL_CODES: &str = "enum Fail { host_fail_codes }";
+
+/// The prelude's text with `Fail`'s cases the host's fail codes, in code order
+/// (`exports.brain_hooks.fail_codes`, E10): the compiler keeps no list of its own.
+pub fn prelude_text(fail_codes: &[String]) -> String {
+    PRELUDE.replace(
+        FAIL_CODES,
+        &format!("enum Fail {{ {} }}", fail_codes.join(", ")),
+    )
 }
 
 /// How one binding becomes host calls.

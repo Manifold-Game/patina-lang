@@ -85,6 +85,38 @@ pub struct HostDescription {
     /// (`assets_predicted`). `None` when the description has no such table: an
     /// engine from before it, where only the server resolves any.
     pub assets_predicted: Option<BTreeMap<String, bool>>,
+    /// What the host says of brain hooks (`exports.brain_hooks`, E10, E12); `None`
+    /// from a host that publishes no tables.
+    pub brain_hooks: Option<BrainHooks>,
+}
+
+/// The host's tables for brain hooks [H2, H4]: where a brain file may name script
+/// code and the shape each place expects, and the codes a task's failure and its
+/// stop are numbered by. The compiler keeps no list of its own.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct BrainHooks {
+    /// The fail codes' names, in code order (`full` is 12).
+    pub fail_codes: Vec<String>,
+    /// Why a task stops (`ExitCode`), in code order.
+    pub exit_codes: Vec<String>,
+    /// Each place a `Script(…)` may stand: its path in the brain's schema
+    /// (`Task.MoveTo.target`, `Cond.All`) and the shape it expects (`score`,
+    /// `condition`, `target`, `task`, `event`).
+    pub slots: Vec<(Vec<String>, String)>,
+}
+
+/// Names of a code table (`[{ "code": 0, "name": "…" }, …]`), in code order.
+fn code_names(j: &Json) -> Vec<String> {
+    let mut rows: Vec<(u64, String)> = j
+        .as_array()
+        .map(|a| {
+            a.iter()
+                .filter_map(|r| Some((r["code"].as_u64()?, r["name"].as_str()?.to_string())))
+                .collect()
+        })
+        .unwrap_or_default();
+    rows.sort();
+    rows.into_iter().map(|(_, n)| n).collect()
 }
 
 impl HostDescription {
@@ -152,6 +184,32 @@ impl HostDescription {
                     .map(|(kind, on)| (kind.clone(), on.as_bool().unwrap_or(false)))
                     .collect(),
             );
+        }
+        let hooks = &j["exports"]["brain_hooks"];
+        if hooks["fail_codes"].is_array() || hooks["slots"].is_array() {
+            let slots = hooks["slots"]
+                .as_array()
+                .map(|a| {
+                    a.iter()
+                        .flat_map(|row| {
+                            let shape = row["shape"].as_str().unwrap_or("").to_string();
+                            row["at"]
+                                .as_array()
+                                .into_iter()
+                                .flatten()
+                                .filter_map(|at| at.as_str())
+                                .map(move |at| {
+                                    (at.split('.').map(str::to_string).collect(), shape.clone())
+                                })
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            out.brain_hooks = Some(BrainHooks {
+                fail_codes: code_names(&hooks["fail_codes"]),
+                exit_codes: code_names(&hooks["exit_codes"]),
+                slots,
+            });
         }
         if let Some(features) = j["features"].as_object() {
             for (name, on) in features {

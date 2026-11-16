@@ -28,7 +28,11 @@ fn db(backend: &Arc<Backend>, scripts: &[(&str, &str)], data: &[(&str, &str)]) -
     let mut db = Db::new(Arc::clone(backend));
     let mut assets = Assets::parse(&read("examples/assets.txt"));
     for (file, text) in data {
-        assets.add_brain_data(patina_manifold::brain_defs::read(file, text));
+        assets.add_brain_data(patina_manifold::brain_defs::read(
+            file,
+            text,
+            &backend.slots,
+        ));
     }
     patina_manifold::brain_defs::add_engine_kinds(&mut assets);
     db.set_assets(assets);
@@ -498,75 +502,42 @@ fn failed_is_failed_other() {
 }
 
 /// The prelude's `Fail` is the engine's fail codes, each case's number its code
-/// [H4]. The engine publishes them in `host.json` with E10; until then the prelude
-/// spells them by hand, and this reads the engine's own `FailCode` instead, so the
-/// hand list fails here the moment the two disagree (`docs/limits.md`).
+/// [H4]: the host's table (`exports.brain_hooks.fail_codes`, E10), put in the
+/// prelude when the backend reads it. The compiler keeps no list of its own.
 #[test]
 fn fail_is_the_engines_fail_codes() {
     let engine = engine::engine().expect("an engine checkout");
-    let prelude = read("crates/patina-manifold/prelude/manifold.pta");
-    let ours: Vec<String> = prelude
-        .lines()
-        .find_map(|l| l.strip_prefix("enum Fail {"))
-        .expect("the prelude's `enum Fail`")
-        .trim_end_matches('}')
-        .split(',')
-        .map(|c| c.trim().to_string())
-        .collect();
+    let Some(backend) = backend() else { return };
+    let fail = backend.prelude.ty("Fail").expect("the prelude's `Fail`");
+    let patina_sema::Ty::Enum(i) = fail else {
+        panic!("`Fail` is a plain enum");
+    };
+    let ours = backend.prelude.enums[usize::from(i)].cases.clone();
     let host: serde_json::Value = serde_json::from_str(
         &std::fs::read_to_string(engine.join("crates/manifold-wasm-abi/wit/host.json")).unwrap(),
     )
     .unwrap();
-    let theirs: Vec<String> = match host["exports"]["brain_hooks"]["fail_codes"].as_array() {
-        // E10's table: by code.
-        Some(table) => {
-            let mut rows: Vec<(u64, String)> = table
-                .iter()
-                .map(|r| {
-                    (
-                        r["code"].as_u64().unwrap(),
-                        r["name"].as_str().unwrap().into(),
-                    )
-                })
-                .collect();
-            rows.sort();
-            assert!(
-                rows.iter()
-                    .enumerate()
-                    .all(|(i, (code, _))| *code == i as u64),
-                "the codes run from 0 with no gap: {rows:?}"
-            );
-            rows.into_iter().map(|(_, n)| n).collect()
-        }
-        // Until E10: the enum, in its order, snake case.
-        None => {
-            let src = std::fs::read_to_string(engine.join("crates/manifold-ai/src/api/trace.rs"))
-                .unwrap();
-            let body = src
-                .split_once("pub enum FailCode {")
-                .expect("the engine's `FailCode`")
-                .1
-                .split_once('}')
-                .unwrap()
-                .0;
-            body.lines()
-                .map(str::trim)
-                .filter(|l| !l.is_empty() && !l.starts_with("//"))
-                .map(|l| {
-                    let name = l.trim_end_matches(',');
-                    let mut out = String::new();
-                    for (i, c) in name.chars().enumerate() {
-                        if c.is_ascii_uppercase() && i > 0 {
-                            out.push('_');
-                        }
-                        out.push(c.to_ascii_lowercase());
-                    }
-                    out
-                })
-                .collect()
-        }
-    };
+    let mut rows: Vec<(u64, String)> = host["exports"]["brain_hooks"]["fail_codes"]
+        .as_array()
+        .expect("E10's table")
+        .iter()
+        .map(|r| {
+            (
+                r["code"].as_u64().unwrap(),
+                r["name"].as_str().unwrap().into(),
+            )
+        })
+        .collect();
+    rows.sort();
+    assert!(
+        rows.iter()
+            .enumerate()
+            .all(|(i, (code, _))| *code == i as u64),
+        "the codes run from 0 with no gap: {rows:?}"
+    );
+    let theirs: Vec<String> = rows.into_iter().map(|(_, n)| n).collect();
     assert_eq!(ours, theirs);
+    assert!(ours.iter().any(|c| c == "full") && ours.iter().any(|c| c == "other"));
 }
 
 #[test]

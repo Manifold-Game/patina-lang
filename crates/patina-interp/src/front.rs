@@ -15,8 +15,35 @@ use patina_sema::{
 };
 use patina_syntax::{LineIndex, TextRange, ast, parse_file};
 
-/// The Manifold host's prelude, as the backend reads it.
+/// The Manifold host's prelude, as the backend reads it: `Fail`'s cases are the
+/// host's fail codes, put in place of [`FAIL_CODES`] ([`prelude_text`]).
 pub const PRELUDE: &str = include_str!("../../patina-manifold/prelude/manifold.pta");
+
+/// What stands in the prelude's text for the host's fail codes (as the backend's
+/// `bindings::FAIL_CODES`).
+pub const FAIL_CODES: &str = "enum Fail { host_fail_codes }";
+
+/// The prelude with `Fail`'s cases `fail_codes`, in code order: the host's
+/// (`exports.brain_hooks.fail_codes`). A world given none knows `other` alone.
+pub fn prelude_text(fail_codes: &[String]) -> String {
+    let cases = if fail_codes.is_empty() {
+        "other".to_string()
+    } else {
+        fail_codes.join(", ")
+    };
+    PRELUDE.replace(FAIL_CODES, &format!("enum Fail {{ {cases} }}"))
+}
+
+thread_local! {
+    /// The fail codes the next scripts are checked with ([`with_fail_codes`]).
+    static CODES: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Check the scripts this thread checks from now with the host's fail codes
+/// `codes`, in code order (a test hands over the engine's `host.json`'s).
+pub fn with_fail_codes(codes: &[String]) {
+    CODES.with(|c| *c.borrow_mut() = codes.to_vec());
+}
 
 /// The assets a test's script may name: one `kind key` a line.
 pub const ASSETS: &str = "action test:act\nitem test:key\nsound test:thud\ntag test:tag/marked\n";
@@ -186,7 +213,8 @@ pub struct Typed {
 /// The front end's stages: the parser, the items and the checker.
 pub fn typed(src: &str, assets: &Assets) -> Typed {
     const FILE: &str = "scripts/t.pta";
-    let (mut prelude, prelude_diags) = patina_sema::prelude::read(PRELUDE);
+    let text = CODES.with(|c| prelude_text(&c.borrow()));
+    let (mut prelude, prelude_diags) = patina_sema::prelude::read(&text);
     assert!(
         prelude_diags.iter().all(|d| !d.is_error()),
         "the prelude: {prelude_diags:?}"

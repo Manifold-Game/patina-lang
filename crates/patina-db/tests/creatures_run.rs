@@ -3,7 +3,9 @@
 //! a task paused with its frames and its wake, resumed early and when due, stopped
 //! at its wait with its `defer`s run, and the example's magpie: it steals, hides its
 //! treasure, gives up at a full nest, stops at its wait, and takes a gift. The
-//! engine's side is a scripted creature ([`Creature`]); no engine is needed.
+//! engine's side is a scripted creature ([`Creature`]); the engine's checkout gives
+//! only its host description's tables: where a brain file may name script code,
+//! and the fail codes.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -14,6 +16,9 @@ use patina_interp::front::{Compiled, check_with, render};
 use patina_interp::world::{ENTITY_ID, Given, HANDLE, PLAYER, Target, TaskStep, World};
 use patina_sema::Assets;
 
+#[path = "review_driver_support/engine.rs"]
+mod engine;
+
 fn root() -> std::path::PathBuf {
     std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
@@ -23,16 +28,22 @@ fn read(rel: &str) -> String {
 }
 
 /// `src` checked and lowered against the example corpus's catalog and the brain
-/// files `data` (name, text).
-fn compile(src: &str, data: &[(&str, &str)]) -> Compiled {
+/// files `data` (name, text), with the host's places and fail codes.
+fn compile(src: &str, data: &[(&str, &str)]) -> Option<Compiled> {
+    let backend = engine::backend()?;
+    patina_interp::front::with_fail_codes(&backend.hooks.fail_codes);
     let mut assets = Assets::parse(&read("examples/assets.txt"));
     for (file, text) in data {
-        assets.add_brain_data(patina_manifold::brain_defs::read(file, text));
+        assets.add_brain_data(patina_manifold::brain_defs::read(
+            file,
+            text,
+            &backend.slots,
+        ));
     }
     patina_manifold::brain_defs::add_engine_kinds(&mut assets);
     let checked = check_with(src, &assets);
     match checked.compiled {
-        Some(c) => c,
+        Some(c) => Some(c),
         None => panic!(
             "the script has errors:\n{}",
             render(src, &checked.diagnostics)
@@ -122,7 +133,7 @@ const BIRD: &str = "component Bird {
 }
 ";
 
-fn bird() -> Compiled {
+fn bird() -> Option<Compiled> {
     compile(
         BIRD,
         &[
@@ -134,7 +145,7 @@ fn bird() -> Compiled {
 
 #[test]
 fn each_shape_has_its_entry() {
-    let c = bird();
+    let Some(c) = bird() else { return };
     let mut w = World::new(&c);
     let creature = Creature::install(&mut w);
     creature.borrow_mut().drops.push(Drop {
@@ -184,7 +195,7 @@ fn each_shape_has_its_entry() {
 
 #[test]
 fn a_task_waits_with_its_frames_and_its_wake() {
-    let c = bird();
+    let Some(c) = bird() else { return };
     let mut w = World::new(&c);
     Creature::install(&mut w);
     let fetch = body(&c, "Bird.fetch");
@@ -231,7 +242,7 @@ fn a_task_waits_with_its_frames_and_its_wake() {
 
 #[test]
 fn a_stopped_task_runs_its_defers_innermost_first() {
-    let c = bird();
+    let Some(c) = bird() else { return };
     let mut w = World::new(&c);
     Creature::install(&mut w);
     let nap = body(&c, "Bird.nap");
@@ -261,7 +272,7 @@ const NEST: i64 = 900;
 const NEST_ID: i64 = 9000;
 const NUGGET: (i64, i64) = (501, 5001);
 
-fn magpie() -> Compiled {
+fn magpie() -> Option<Compiled> {
     let brain = read(&format!("{FOLDER}/magpie.brain.ron"));
     let memories = read(&format!("{FOLDER}/magpie.memories.ron"));
     compile(
@@ -320,7 +331,7 @@ fn carrying(creature: &Rc<RefCell<Creature>>) {
 
 #[test]
 fn the_magpie_weighs_what_it_sees() {
-    let c = magpie();
+    let Some(c) = magpie() else { return };
     let (mut w, creature) = magpie_world(&c, 4);
     assert_eq!(shininess(&mut w, &c, 501), 1.0, "its favourite");
     assert_eq!(shininess(&mut w, &c, 502), 0.6, "one it likes");
@@ -344,7 +355,7 @@ fn the_magpie_weighs_what_it_sees() {
 
 #[test]
 fn the_magpie_hides_its_treasure() {
-    let c = magpie();
+    let Some(c) = magpie() else { return };
     let (mut w, creature) = magpie_world(&c, 4);
     carrying(&creature);
     let hide = body(&c, "Magpie.hide_treasure");
@@ -368,7 +379,7 @@ fn the_magpie_hides_its_treasure() {
 
 #[test]
 fn a_full_nest_gives_up_and_drops_it_at_its_feet() {
-    let c = magpie();
+    let Some(c) = magpie() else { return };
     let (mut w, creature) = magpie_world(&c, 0);
     carrying(&creature);
     let hide = body(&c, "Magpie.hide_treasure");
@@ -391,7 +402,7 @@ fn a_full_nest_gives_up_and_drops_it_at_its_feet() {
 
 #[test]
 fn stopped_at_its_wait_it_lets_go() {
-    let c = magpie();
+    let Some(c) = magpie() else { return };
     let (mut w, creature) = magpie_world(&c, 4);
     carrying(&creature);
     let hide = body(&c, "Magpie.hide_treasure");
@@ -408,7 +419,7 @@ fn stopped_at_its_wait_it_lets_go() {
 
 #[test]
 fn a_gift_befriends() {
-    let c = magpie();
+    let Some(c) = magpie() else { return };
     for (room, nest, ground) in [(4, 1, 0), (0, 0, 1)] {
         let (mut w, creature) = magpie_world(&c, room);
         // The engine lifts the given stack from the creature's slot: the run

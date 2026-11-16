@@ -500,7 +500,9 @@ host fn Entity.look_at(at: Vec3) = "guest:face"
 host fn Entity.play_animation(play: Animation) = "guest:play"
 
 // Why a creature's step failed: the engine's fail codes, as its brain's trace says.
-enum Fail { unreachable, no_path, target_lost, target_gone, timeout, not_ready, out_of_range, no_line_of_sight, interrupted, no_animation, reservation_lost, taken, full, owner_gone, owner_farther, cornered, other, denied, token_lost, no_slot, hook_unavailable, out_of_fuel, blocked }
+// The host lists them (`exports.brain_hooks.fail_codes`, E10), and its cases are
+// that list, in code order: whoever reads this prelude puts them in its place.
+enum Fail { host_fail_codes }
 // How a creature's step ended [H4]: done, or failed with a reason (`other` when
 // none is given), which the brain's trace keeps; a failure makes the brain choose
 // again.

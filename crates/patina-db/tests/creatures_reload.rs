@@ -30,12 +30,17 @@ fn read(rel: &str) -> String {
     std::fs::read_to_string(root().join(rel)).unwrap_or_else(|e| panic!("{rel}: {e}"))
 }
 
-/// The example's catalog, with the magpie's brain and memory files.
-fn assets() -> Assets {
+/// The example's catalog, with the magpie's brain and memory files read by the
+/// host's places.
+fn assets(backend: &Backend) -> Assets {
     let mut assets = Assets::parse(&read("examples/assets.txt"));
     for name in ["magpie.brain.ron", "magpie.memories.ron"] {
         let text = read(&format!("{FOLDER}/{name}"));
-        assets.add_brain_data(patina_manifold::brain_defs::read(name, &text));
+        assets.add_brain_data(patina_manifold::brain_defs::read(
+            name,
+            &text,
+            &backend.slots,
+        ));
     }
     patina_manifold::brain_defs::add_engine_kinds(&mut assets);
     assets
@@ -54,7 +59,7 @@ struct Session {
 impl Session {
     fn new(backend: &Arc<Backend>) -> Self {
         let mut db = Db::new(Arc::clone(backend));
-        db.set_assets(assets());
+        db.set_assets(assets(backend));
         Session {
             db,
             ledger: ShapeLedger::default(),
@@ -128,8 +133,9 @@ fn a_hook_edit_applies_live() {
 
 // ---- A task waiting while its code changes --------------------------------------
 
-fn compile(src: &str) -> Compiled {
-    let checked = check_with(src, &assets());
+fn compile(backend: &Backend, src: &str) -> Compiled {
+    patina_interp::front::with_fail_codes(&backend.hooks.fail_codes);
+    let checked = check_with(src, &assets(backend));
     match checked.compiled {
         Some(c) => c,
         None => panic!("{}", render(src, &checked.diagnostics)),
@@ -189,11 +195,12 @@ fn reloaded(new: &Compiled) -> (World<'_>, std::rc::Rc<std::cell::RefCell<Creatu
 
 #[test]
 fn a_task_carries_on_when_its_wait_is_still_there() {
+    let Some(backend) = backend() else { return };
     let src = magpie();
-    let old = compile(&src);
+    let old = compile(&backend, &src);
     let (frames, wake) = paused_on(&old);
     // An edit that leaves the wait and what it keeps as they were: the score's.
-    let new = compile(&src.replace("return 0.6", "return 0.7"));
+    let new = compile(&backend, &src.replace("return 0.6", "return 0.7"));
     let (mut w, creature) = reloaded(&new);
     w.m.host.now = wake;
     let hide = qualified(&new, "Magpie.hide_treasure");
@@ -204,8 +211,9 @@ fn a_task_carries_on_when_its_wait_is_still_there() {
 
 #[test]
 fn a_task_whose_wait_changed_fails_and_says_why() {
+    let Some(backend) = backend() else { return };
     let src = magpie();
-    let old = compile(&src);
+    let old = compile(&backend, &src);
     let (frames, wake) = paused_on(&old);
     for edited in [
         // The wait itself.
@@ -216,7 +224,7 @@ fn a_task_whose_wait_changed_fails_and_says_why() {
             "        let home = nest.position\n        wait 0.6s\n        entity.look_at(home)\n",
         ),
     ] {
-        let new = compile(&edited);
+        let new = compile(&backend, &edited);
         let hide = qualified(&new, "Magpie.hide_treasure");
         let (mut w, creature) = reloaded(&new);
         w.m.host.now = wake;

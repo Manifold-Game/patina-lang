@@ -13,9 +13,11 @@
 //! of `Brain(…)`, `StateTree(…)` and `MemoryKind(…)` values, alone or in lists.
 //!
 //! **Where a `Script` stands** says its shape, as the engine's brain compiler
-//! reads it (its schema, `manifold-ai/src/file_schema.rs`): the field the value
-//! is given to, or the constructor around it. Until the host description lists
-//! these places (E12), this table is the compiler's own ([`shape_of_field`]).
+//! reads it: the field the value is given to, or the constructor around it. The
+//! host description lists these places and their shapes (`exports.brain_hooks.
+//! slots`, E12), by their path in the brain's schema (`Consideration.input`,
+//! `Task.MoveTo.target`, `Cond.All`): [`Slots`]. The compiler keeps no list of its
+//! own.
 
 use patina_sema::brains::{
     ActivityDef, BrainData, BrainDef, MemoryKindDef, MemoryType, Slot, SlotShape, TargetSource,
@@ -53,27 +55,63 @@ pub fn is_brain_file(path: &str) -> bool {
         .any(|d| path.starts_with(d))
 }
 
-/// The shape a `Script` given to field `field` stands for, or `None` for a place
-/// the engine takes no script.
-pub fn shape_of_field(field: &str) -> Option<SlotShape> {
-    Some(match field {
-        // `Consideration.input`.
-        "input" => SlotShape::Score,
-        // `Activity.targets`, and a task's binding (`MoveTo.target`,
-        // `PickUp.item`, `ClaimSlot.object`, `SetMemory.value`, `FollowPath.path`).
-        "targets" | "target" | "item" | "object" | "value" | "path" => SlotShape::Target,
-        // `State.enter`, `Group.enter`, `Transition.guard`, `invariants`,
-        // a behaviour's `start` and `keep`, an impulse's `when`, a dynamic rank's
-        // `cases`.
-        "enter" | "guard" | "invariants" | "start" | "keep" | "when" | "cases" => {
-            SlotShape::Condition
-        }
-        // An item of a state's `tasks`.
-        "tasks" => SlotShape::Task,
-        // A behaviour's `interrupt_on` (a list of events).
-        "interrupt_on" => SlotShape::Event,
-        _ => return None,
-    })
+/// Where a `Script` may stand in a brain file and the shape each place expects,
+/// as the host lists them (`exports.brain_hooks.slots`, E12): each place by its
+/// path in the brain's schema. A path ends in a field (`Consideration.input`; a
+/// variant before it, `Task.MoveTo.target`, is the constructor the field belongs
+/// to) or in a constructor a script stands inside (`Cond.All`, `Trigger.Event`).
+/// A brain file writes a struct's fields without its type's name, so a path of a
+/// type and a field matches that field in any value.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Slots {
+    places: Vec<(Vec<String>, SlotShape)>,
+}
+
+fn capitalized(s: &str) -> bool {
+    s.starts_with(|c: char| c.is_ascii_uppercase())
+}
+
+impl Slots {
+    /// The host's table. A place of a shape this compiler doesn't know is left out.
+    pub fn of(hooks: &patina_host::description::BrainHooks) -> Slots {
+        let places = hooks
+            .slots
+            .iter()
+            .filter_map(|(path, shape)| {
+                let shape = match shape.as_str() {
+                    "score" => SlotShape::Score,
+                    "condition" => SlotShape::Condition,
+                    "target" => SlotShape::Target,
+                    "task" => SlotShape::Task,
+                    "event" => SlotShape::Event,
+                    _ => return None,
+                };
+                Some((path.clone(), shape))
+            })
+            .collect();
+        Slots { places }
+    }
+
+    /// The shape of a `Script` standing inside constructor `ctor`.
+    fn in_ctor(&self, ctor: &str) -> Option<SlotShape> {
+        self.places
+            .iter()
+            .find(|(p, _)| p.len() >= 2 && p.last().is_some_and(|l| l == ctor) && capitalized(ctor))
+            .map(|(_, s)| *s)
+    }
+
+    /// The shape of a `Script` given to field `field` of a value built with
+    /// constructor `ctor` (none for a bare tuple).
+    fn at_field(&self, field: &str, ctor: Option<&str>) -> Option<SlotShape> {
+        let named = |p: &&(Vec<String>, SlotShape)| p.0.last().is_some_and(|l| l == field);
+        // A variant's field first: `Task.MoveTo.target` when the value is a `MoveTo`.
+        self.places
+            .iter()
+            .filter(named)
+            .find(|(p, _)| p.len() == 3 && ctor == Some(p[1].as_str()))
+            .or_else(|| self.places.iter().filter(named).find(|(p, _)| p.len() == 2))
+            .map(|(_, s)| *s)
+    }
 }
 
 fn range(t: &Token) -> TextRange {
@@ -92,7 +130,7 @@ struct Frame {
 }
 
 /// Every `Script("…")` in `toks[span]`, with its shape and its name's token.
-fn scripts(toks: &[Token], span: std::ops::Range<usize>) -> Vec<(usize, SlotShape)> {
+fn scripts(toks: &[Token], span: std::ops::Range<usize>, slots: &Slots) -> Vec<(usize, SlotShape)> {
     let mut out = Vec::new();
     let mut stack: Vec<Frame> = Vec::new();
     let mut i = span.start;
@@ -132,7 +170,7 @@ fn scripts(toks: &[Token], span: std::ops::Range<usize>) -> Vec<(usize, SlotShap
                     && toks.get(i + 1).is_some_and(|n| n.punct('('))
                     && toks.get(i + 2).is_some_and(|n| n.text().is_some()) =>
             {
-                if let Some(shape) = shape_here(&stack) {
+                if let Some(shape) = shape_here(&stack, slots) {
                     out.push((i + 2, shape));
                 }
             }
@@ -143,30 +181,34 @@ fn scripts(toks: &[Token], span: std::ops::Range<usize>) -> Vec<(usize, SlotShap
     out
 }
 
-/// The shape of a `Script` standing where `stack` is open.
-fn shape_here(stack: &[Frame]) -> Option<SlotShape> {
-    // Inside `Event([…])`: an event, whatever the field.
-    if stack.iter().any(|f| f.ctor.as_deref() == Some("Event")) {
-        return Some(SlotShape::Event);
-    }
-    // Inside a condition's own `All`, `Any` or `Not`, out to the nearest field.
+/// The shape of a `Script` standing where `stack` is open, by the host's places.
+fn shape_here(stack: &[Frame], slots: &Slots) -> Option<SlotShape> {
+    // Inside a constructor that is a place (`All(…)`, `Event(…)`), out to the
+    // nearest field.
     for f in stack.iter().rev() {
-        if matches!(f.ctor.as_deref(), Some("All" | "Any" | "Not")) {
-            return Some(SlotShape::Condition);
+        if let Some(shape) = f.ctor.as_deref().and_then(|c| slots.in_ctor(c)) {
+            return Some(shape);
         }
         if f.field.is_some() {
             break;
         }
     }
     // The field it is given to: the innermost one, through `Some(…)`, lists and
-    // tuples.
-    let mut field = stack.last().and_then(|f| f.field.clone());
-    let mut at = stack.len();
-    while field.is_none() && at > 0 {
-        at -= 1;
-        field = stack[at].field_at_open.clone();
-    }
-    shape_of_field(&field?)
+    // tuples, and the constructor of the value the field is in.
+    let top = stack.last()?;
+    let (field, ctor) = match &top.field {
+        Some(f) => (f.clone(), top.ctor.clone()),
+        None => {
+            let mut at = stack.len() - 1;
+            loop {
+                if let Some(f) = &stack[at].field_at_open {
+                    break (f.clone(), stack[at.checked_sub(1)?].ctor.clone());
+                }
+                at = at.checked_sub(1)?;
+            }
+        }
+    };
+    slots.at_field(&field, ctor.as_deref())
 }
 
 /// The index just past the bracketed value whose opening bracket is `toks[at]`.
@@ -254,8 +296,9 @@ fn list_strings(toks: &[Token], at: usize) -> Vec<(String, TextRange)> {
         .collect()
 }
 
-/// Everything in one brain file (`file`, as the mod names it).
-pub fn read(file: &str, text: &str) -> BrainData {
+/// Everything in one brain file (`file`, as the mod names it), its `Script`s'
+/// places read by the host's table.
+pub fn read(file: &str, text: &str, places: &Slots) -> BrainData {
     let toks = ron::tokens(text);
     let mut data = BrainData::default();
     for (name, at, end) in entries(&toks) {
@@ -268,9 +311,9 @@ pub fn read(file: &str, text: &str) -> BrainData {
         match name.as_str() {
             "Brain" => data
                 .brains
-                .push(brain(file, &toks, open, end, key, key_range)),
+                .push(brain(file, &toks, open, end, key, key_range, places)),
             "StateTree" => {
-                let slots = scripts(&toks, open..end)
+                let slots = scripts(&toks, open..end, places)
                     .into_iter()
                     .map(|(i, shape)| slot(&toks, i, shape, None))
                     .collect();
@@ -348,6 +391,7 @@ fn brain(
     end: usize,
     key: String,
     key_range: TextRange,
+    places: &Slots,
 ) -> BrainDef {
     let memories = field_at(toks, open, end, "memories")
         .map(|at| list_strings(toks, at))
@@ -410,7 +454,7 @@ fn brain(
         }
         search = close_of(toks, at);
     }
-    let slots = scripts(toks, open..end)
+    let slots = scripts(toks, open..end, places)
         .into_iter()
         .map(|(i, shape)| {
             let activity = spans
@@ -441,6 +485,30 @@ mod tests {
 
     fn at(text: &str, r: TextRange) -> &str {
         &text[r.start as usize..r.end as usize]
+    }
+
+    /// The host's places, from the engine's `host.json` (`PATINA_MANIFOLD_ENGINE`,
+    /// or the checkout linked at `engine/`). With neither the test fails;
+    /// `PATINA_SKIP_ENGINE_TESTS=1` skips it.
+    fn slots() -> Option<Slots> {
+        let engine = std::env::var_os("PATINA_MANIFOLD_ENGINE")
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(|| {
+                std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../engine")
+            });
+        let path = engine.join("crates/manifold-wasm-abi/wit/host.json");
+        let Ok(text) = std::fs::read_to_string(&path) else {
+            if std::env::var_os("PATINA_SKIP_ENGINE_TESTS").is_some_and(|v| v == "1") {
+                return None;
+            }
+            panic!("no engine at {}", path.display());
+        };
+        let d = patina_host::HostDescription::parse(&text).expect("host.json");
+        Some(Slots::of(&d.brain_hooks.expect("the brain hook tables")))
+    }
+
+    fn read(file: &str, text: &str) -> BrainData {
+        super::read(file, text, &slots().expect("an engine"))
     }
 
     #[test]

@@ -219,7 +219,8 @@ fn brain_files(folder: &Path, id: &str, first: &str) -> Vec<(String, String)> {
 /// The first key a data file declares (a brain's, a state tree's or a memory
 /// kind's): what a `.ron` mistake is matched to the file it stands in for by.
 fn first_key(name: &str, text: &str) -> Option<String> {
-    let d = patina_manifold::brain_defs::read(name, text);
+    // Keys alone: no place is read.
+    let d = patina_manifold::brain_defs::read(name, text, &Default::default());
     d.brains
         .first()
         .map(|b| (b.key.clone(), b.key_range.start))
@@ -592,6 +593,8 @@ pub fn run(root: &Path, files: &[PathBuf], backend: Option<&Arc<Backend>>) -> La
             .unwrap_or_default();
         // A `.ron` mistake stands in for the brain file declaring its first key:
         // `swap` is that file's name, and the mistake's name and text.
+        // Where a brain file may name script code: the host's places (E12).
+        let places = &backend.slots;
         let assets_with = |id: &str, swap: Option<(&str, &str, &str)>| {
             let mut own = assets.clone();
             for def in block_defs(folder, id, &first) {
@@ -600,9 +603,11 @@ pub fn run(root: &Path, files: &[PathBuf], backend: Option<&Arc<Backend>>) -> La
             for (name, text) in brain_files(folder, id, &first) {
                 match swap {
                     Some((out, mistake, src)) if out == name => {
-                        own.add_brain_data(patina_manifold::brain_defs::read(mistake, src));
+                        own.add_brain_data(patina_manifold::brain_defs::read(mistake, src, places));
                     }
-                    _ => own.add_brain_data(patina_manifold::brain_defs::read(&name, &text)),
+                    _ => {
+                        own.add_brain_data(patina_manifold::brain_defs::read(&name, &text, places))
+                    }
                 }
             }
             patina_manifold::brain_defs::add_engine_kinds(&mut own);

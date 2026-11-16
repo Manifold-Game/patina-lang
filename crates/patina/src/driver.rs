@@ -413,7 +413,8 @@ impl Session {
                 // and trees are what its hooks are checked against; any mod's memory
                 // kinds type `brain.recall`.
                 if patina_manifold::brain_defs::is_brain_file(&in_mod) {
-                    let mut data = patina_manifold::brain_defs::read(&in_mod, &text);
+                    let mut data =
+                        patina_manifold::brain_defs::read(&in_mod, &text, &self.db.backend.slots);
                     if k != 0 {
                         data.brains.clear();
                         data.trees.clear();
