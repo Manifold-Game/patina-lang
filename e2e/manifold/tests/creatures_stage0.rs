@@ -40,6 +40,7 @@ const BRAIN: &str = r#"Brain(
     ],
     memories: ["patina-e2e-magpie:shiny_drop", "patina-e2e-magpie:friend", "manifold:last_hurt_by"],
     lod: Some("patina-e2e-magpie:ambient"),
+    awareness: Some("patina-e2e-magpie:creature"),
     presentation_activities: ["idle", "carry"],
     kind: Some(Full(keep_ratio: 0.9, {FALLBACK_KEY}
         impulses: [(on: Event([Memory("patina-e2e-magpie:friend")]),
@@ -116,6 +117,20 @@ const MEMORIES: &str = r#"[
 const LOD: &str = r#"LodProfile(id: "patina-e2e-magpie:ambient", full_radius: 48.0,
     reduced_radius: 128.0, demote_after: 5.0, dormant: true, combat_hold: 10.0)"#;
 
+/// A brain with senses names an awareness profile; the corpus's names none.
+const AWARENESS: &str = r#"AwarenessProfile(
+    id: "patina-e2e-magpie:creature",
+    promote: { Suspicious: 0.20, Alert: 0.50, Engaged: 0.90 },
+    demote_margin: 0.10,
+    reaction: { Suspicious: 0.30, Alert: 0.60, Engaged: 0.25 },
+    reaction_jitter: 0.20,
+    hold: 4.0,
+    decay_per_s: 0.08,
+    forget_after: 30.0,
+    engage_requires: [Sight, Touch, Damage],
+    give_up: 15.0,
+)"#;
+
 const NAV_CLASS: &str = r#"NavClass(id: "patina-e2e-magpie:walker", width: 0.98, height: 0.98,
     medium: Walk(step: 0.5, jump: 1.0, max_drop: 3, gap: 1, can_swim: true, can_climb: true))"#;
 
@@ -169,6 +184,7 @@ fn pack(dir: &Path, brains: &str) {
     write(dir, "data/state_trees/magpie.ron", TREES);
     write(dir, "data/memories/magpie.ron", MEMORIES);
     write(dir, "data/ai_lod/ambient.ron", LOD);
+    write(dir, "data/awareness/creature.ron", AWARENESS);
     write(dir, "data/nav_classes/walker.ron", NAV_CLASS);
     write(dir, "data/locomotion/magpie.ron", LOCOMOTION);
     write(dir, "data/archetypes/magpie.ron", ARCHETYPES);
@@ -374,7 +390,12 @@ fn state(server: &mut Server, agent: u64) -> (Option<String>, String) {
 #[test]
 fn the_corpus_brain_is_refused() {
     support::home();
-    let corpus = format!("[\n{CORPUS_BRAIN},\n]\n");
+    // The engine-form idle brain beside it, so only the corpus brain's own faults show.
+    let both = brains();
+    let idle = &both[both
+        .find("Brain(\n    id: \"patina-e2e-magpie:magpie_idle\"")
+        .expect("the idle brain")..];
+    let corpus = format!("[\n{CORPUS_BRAIN},\n{idle}");
     match boot(&corpus) {
         Err(why) => println!("corpus form: refused at boot: {why}"),
         Ok(mut rig) => {
