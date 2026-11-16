@@ -1145,6 +1145,10 @@ pub struct BlockRuns<'a> {
     pub timers: Vec<(String, String, u32)>,
     /// `on catch_up(missed:, away:)`, and its label.
     pub catch_up: Option<(&'a patina_sema::HandlerSig, u32)>,
+    /// Each `on <event>` of an event the block raises on its cells (`emit`): the
+    /// handler, its label, and the event's key as the engine says it
+    /// (`<mod>:<block>.<event>`) [E8].
+    pub events: Vec<(&'a patina_sema::HandlerSig, u32, String)>,
 }
 
 impl Glue<'_> {
@@ -1270,7 +1274,9 @@ impl Glue<'_> {
     /// - 28, `BlockTimerRuns`: one timer's runs this tick: its `on every` on each
     ///   cell [B4];
     /// - 29, `BlockCatchUps`: a type's cells whose chunk came back: its
-    ///   `on catch_up`, with its timer's missed runs and the time away [B5].
+    ///   `on catch_up`, with its timer's missed runs and the time away [B5];
+    /// - 26, `BlockScriptEvent`: an event the mod raised on a cell (`emit` in a
+    ///   block): the type's own `on <event>`, with the event's values [E8].
     ///
     /// Each record is a nested run (`journal`), marked handled after its last
     /// cell. Any other record is passed over.
@@ -1301,6 +1307,10 @@ impl Glue<'_> {
         let timer_keys: Vec<Vec<(Operand, Operand)>> = runs
             .iter()
             .map(|r| r.timers.iter().map(|(k, _, _)| Self::text(m, k)).collect())
+            .collect();
+        let event_keys: Vec<Vec<(Operand, Operand)>> = runs
+            .iter()
+            .map(|r| r.events.iter().map(|(_, _, k)| Self::text(m, k)).collect())
             .collect();
 
         let schemas = &self.bundle.schemas;
@@ -1416,6 +1426,60 @@ impl Glue<'_> {
                                 });
                             }
                         });
+                    });
+                }
+                // 26: `BlockScriptEvent { space, pos, block_type, key, args, public }`:
+                // heard by the handlers of the type that held the cell when it was
+                // raised.
+                if runs.iter().any(|r| !r.events.is_empty()) {
+                    let raised = is(b, 26);
+                    b.if_(l(raised), |b| {
+                        let cell = read_owner_cell(b, p);
+                        let ty = read_varint32(b, p);
+                        let (kp, kn) = text_at(b, p);
+                        let (vp, _) = text_at(b, p);
+                        for (k, r) in runs.iter().enumerate() {
+                            for (e, (h, label, _)) in r.events.iter().enumerate() {
+                                let this = same(b, kp, kn, &event_keys[k][e]);
+                                b.if_(l(this), |b| {
+                                    let id = match self.block_type_id(m, b, &r.key) {
+                                        Ok(id) => id,
+                                        Err(e) => {
+                                            failure = Err(e);
+                                            return;
+                                        }
+                                    };
+                                    let ours = b.bin32(BinOp::Eq, l(ty), l(id));
+                                    b.if_(l(ours), |b| {
+                                        let ctx = match self.block_ctx(m, b, frames, r.component) {
+                                            Ok(ctx) => ctx,
+                                            Err(e) => {
+                                                failure = Err(e);
+                                                return;
+                                            }
+                                        };
+                                        // Its values, read from their bytes in the
+                                        // handler's order.
+                                        let q = b.set(ValTy::I32, Expr::Op(l(vp)));
+                                        let mut values = Vec::new();
+                                        for param in &h.params {
+                                            let outs: Vec<Local> = patina_ir::lower::flat(param.ty)
+                                                .into_iter()
+                                                .map(|t| b.local(t))
+                                                .collect();
+                                            crate::wire::decode(b, param.ty, &outs, &mut 0, q);
+                                            values.extend(outs.into_iter().map(l));
+                                        }
+                                        if let Err(e) = self.run_block_handler(
+                                            m, b, &enter, &leave, &h.qualified, *label, cell, ty,
+                                            values, None, ctx,
+                                        ) {
+                                            failure = Err(e);
+                                        }
+                                    });
+                                });
+                            }
+                        }
                     });
                 }
                 // 28: `BlockTimerRuns { timer, runs: [{ space, pos, value }] }`.

@@ -15,4 +15,9 @@ block Conveyor: Freezable {
         block.frozen = false
         emit thawed()
     }
+
+    // For the tests alone: the thaws this conveyor heard, counted in its cell.
+    on thawed {
+        if block.thaws < 3 { block.thaws += 1 }
+    }
 }

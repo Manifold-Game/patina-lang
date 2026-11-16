@@ -1007,6 +1007,48 @@ fn a_use_runs_the_used_types_handler() {
     );
 }
 
+/// An event a block raises on its cell (`emit`) is heard by its type's own
+/// handler, on that cell, with the event's values (26) [E8].
+#[test]
+fn a_blocks_own_event_is_heard_on_its_cell() {
+    let linked = bloom_mod(
+        "block Bloom {
+    event ripe(by: int)
+
+    on use(player: Player) {
+        emit ripe(3)
+    }
+
+    on ripe(by: int) {
+        block.stage = min(max(by, 0), 4)
+    }
+}
+",
+    );
+    // 26: `BlockScriptEvent { space, pos, block_type, key, args, public }`.
+    let event = |key: &str, ty: u32| {
+        [
+            varint(26),
+            cell_bytes([5, 64, -3]),
+            varint(u64::from(ty)),
+            text_bytes(key),
+            // `ripe(3)`: its values as a call writes them, 3 zigzagged.
+            varint(1),
+            varint(6),
+            vec![0],
+        ]
+        .concat()
+    };
+    let run = heard(&linked, 1, event("m:bloom.ripe", BLOOM));
+    assert_eq!(
+        set(&run),
+        [([Val::I32(5), Val::I32(64), Val::I32(-3)], Val::I32(1003))]
+    );
+    // Another event's key, or a cell no longer a bloom's: nothing runs.
+    assert!(set(&heard(&linked, 1, event("m:bloom.wilted", BLOOM))).is_empty());
+    assert!(set(&heard(&linked, 1, event("m:bloom.ripe", WATER))).is_empty());
+}
+
 #[test]
 fn a_catch_up_hears_its_timers_missed_runs() {
     let linked = bloom_handlers();

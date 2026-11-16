@@ -437,6 +437,10 @@ impl Backend {
         // for anything.
         let mut dispatches: Vec<UseDispatch<'_>> = Vec::new();
         for (ci, c) in input.components.iter().enumerate() {
+            // A block's handlers are heard by the block system (below).
+            if c.is_block() {
+                continue;
+            }
             for (hi, h) in c.handlers.iter().enumerate() {
                 let event = match &h.script {
                     Some((comp, ev)) => {
@@ -1128,6 +1132,7 @@ impl Backend {
                 on_use: None,
                 timers: Vec::new(),
                 catch_up: None,
+                events: Vec::new(),
             };
             for (hi, h) in c.handlers.iter().enumerate() {
                 let label = labels
@@ -1160,6 +1165,20 @@ impl Backend {
                 } else if h.event == "catch_up" {
                     r.catch_up = Some((h, label));
                     block_catch_ups.push(key.clone());
+                } else if let Some((comp, ev)) = &h.script {
+                    // An event of its own, raised on its cells [E8]. Another
+                    // holder's is never raised on a cell of this type.
+                    if *comp != c.name {
+                        return Err(format!(
+                            "`{}` hears `{comp}.{ev}`: a block hears only the events it raises on its own cells",
+                            h.qualified
+                        ));
+                    }
+                    r.events.push((
+                        h,
+                        label,
+                        format!("{}:{}.{ev}", input.mod_id, decls::snake(comp)),
+                    ));
                 }
             }
             block_runs.push(r);
@@ -1187,6 +1206,9 @@ impl Backend {
             }
             if block_runs.iter().any(|r| r.catch_up.is_some()) {
                 bits |= 1 << 29;
+            }
+            if block_runs.iter().any(|r| !r.events.is_empty()) {
+                bits |= 1 << 26;
             }
             handlers.push(HandlerDecl {
                 system: blocks::SYSTEM_BLOCKS.into(),

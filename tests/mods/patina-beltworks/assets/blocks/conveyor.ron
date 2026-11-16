@@ -9,5 +9,7 @@ Block(
     textures: All("beltworks:block/conveyor"),
     properties: [
         (name: "frozen", kind: Bool, default: false),
+        // For the tests alone: how many thaws scripts/conveyor.pta heard.
+        (name: "thaws", kind: Int(min: 0, max: 3), default: 0),
     ],
 )

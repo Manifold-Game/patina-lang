@@ -12,15 +12,13 @@
 //!
 //! - `the_nova_freezes_a_conveyor_block`: a press freezes the conveyor in range
 //!   (its cell's `frozen`) and not one out of range; after the duration the
-//!   conveyor's own task, owned by its cell, thaws it.
+//!   conveyor's own task, owned by its cell, thaws it, and the conveyor hears
+//!   its `thawed` once (the test mod's `on thawed` counts in its cell's `thaws`).
+//! - `a_broken_conveyor_drops_its_thaw`: broken while frozen, the cell's task is
+//!   cancelled: nothing runs on the empty cell, and nothing is said.
 //! - `a_mod_without_build_state_fails_its_run_at_the_line`: setting a block's
 //!   property needs `build.state`; without it the engine refuses the edit at the
 //!   call, and the run fails there, in words, at the line, with no alarm.
-//!
-//! Not here yet, each waiting on the engine:
-//! - hearing `thawed`: a block's handlers wait on host events 27 to 29 (E2, E3);
-//! - a found thing kept past the tick, and the direct path for a mod's own offers:
-//!   E7's `found-thing` fields (`offer`, `lasting`).
 
 mod support;
 
@@ -177,6 +175,11 @@ impl Rig {
 
     /// The conveyor at `pos`'s `frozen`, as the engine says it.
     fn frozen(&mut self, pos: [i32; 3]) -> Option<String> {
+        self.prop(pos, "frozen")
+    }
+
+    /// Property `name` of the cell at `pos`, as the engine says it.
+    fn prop(&mut self, pos: [i32; 3], name: &'static str) -> Option<String> {
         self.server
             .with_world(move |world| {
                 let registry = {
@@ -188,7 +191,7 @@ impl Rig {
                     WorldSpaceId::DEFAULT,
                     BlockPos::new(pos[0], pos[1], pos[2]),
                 )?;
-                registry.prop_text(value, "frozen")
+                registry.prop_text(value, name)
             })
             .unwrap()
     }
@@ -225,6 +228,31 @@ fn the_nova_freezes_a_conveyor_block() {
     let rate = support::tick_rate(&mut r.server);
     r.step(5 * rate + 10);
     assert_eq!(r.frozen(near).as_deref(), Some("false"), "thawed");
+    // And its `thawed`, raised on the cell, is heard by the conveyor, once.
+    r.step(rate);
+    assert_eq!(r.prop(near, "thaws").as_deref(), Some("1"), "heard once");
+    assert_eq!(r.prop(far, "thaws").as_deref(), Some("0"), "never frozen");
+    r.no_problems();
+    r.server.shutdown().unwrap();
+}
+
+#[test]
+fn a_broken_conveyor_drops_its_thaw() {
+    let mut r = rig(true);
+    let near = r.cell(2);
+    r.put(near);
+    r.press(NOVA);
+    assert_eq!(r.frozen(near).as_deref(), Some("true"), "frozen");
+    // Broken while frozen: the cell is no conveyor, so its task is cancelled.
+    r.server.set_block(near, manifold_world::block::AIR_NAME).unwrap();
+    r.step(2);
+    let rate = support::tick_rate(&mut r.server);
+    r.step(6 * rate);
+    assert!(
+        r.server.block_at(near).unwrap().is_none_or(|b| b != CONVEYOR),
+        "nothing ran on the empty cell: {:?}",
+        r.server.block_at(near).unwrap()
+    );
     r.no_problems();
     r.server.shutdown().unwrap();
 }
