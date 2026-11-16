@@ -33,7 +33,7 @@ component Magpie {
 
     on given(stack: ItemStack, by: Player) {
         nest.put_or_drop(stack)
-        brain.remember(@game:friend, by)   // the brain's follow_friend impulse reacts to this
+        brain.remember(@game:friend, value: by)   // the brain's follow_friend impulse reacts to this
         emit befriended(by)                // for other scripts: a quest, an achievement
     }
 

@@ -480,13 +480,10 @@ fn a_components_event_carries_an_item_and_a_player() {
 
 #[test]
 fn the_magpie_checks_but_for_what_waits() {
-    // Waiting, each named: the list setting (asked) and remember's label (asked).
+    // Waiting: the list setting (decided A, built next).
     let src = read(&format!("{FOLDER}/magpie.pta"));
     assert_eq!(
         example_errors(&src),
-        [
-            "scripts/magpie.pta:10:25 P0409 a setting's default must be a value written out in this compiler",
-            "scripts/magpie.pta:36:38 P0315 This argument needs its label.",
-        ]
+        ["scripts/magpie.pta:10:25 P0409 a setting's default must be a value written out in this compiler"]
     );
 }
