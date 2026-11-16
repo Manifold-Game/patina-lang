@@ -221,6 +221,11 @@ pub fn typed(src: &str, assets: &Assets) -> Typed {
     for (_, d) in patina_sema::items::check_mod(&prelude, &components, &amount_ranges) {
         diagnostics.push(d);
     }
+    // The brain files the assets carry, against the script: each component learns
+    // its hooks [H2].
+    for (_, d) in patina_sema::brains::check_mod(&prelude, assets, &mut components, &[]) {
+        diagnostics.push(d);
+    }
     patina_sema::items::mark_waits(&mut components);
 
     let mut bodies: Vec<(usize, TypedBody, bool)> = Vec::new();
@@ -286,6 +291,11 @@ pub fn typed(src: &str, assets: &Assets) -> Typed {
             diagnostics.extend(checked.diagnostics);
             bodies.push((ci, checked.body, resumable));
         }
+    }
+    // What the compiler makes for a target a brain names that is a setting or a
+    // `var` [H2].
+    for (ci, body) in patina_sema::brains::target_getters(&components) {
+        bodies.push((ci, body, false));
     }
     Typed {
         src: src.to_string(),

@@ -17,6 +17,7 @@
 //! This crate is a second reading of what PIR means. The engine's end-to-end tests are
 //! the first; where the two disagree, this one is wrong.
 
+pub mod creature;
 pub mod front;
 pub mod scripted;
 pub mod world;

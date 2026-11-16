@@ -374,12 +374,20 @@ impl Host for Stub {
             }
             Inst::Amount { op, .. } => self.amount(mem, op, args),
             Inst::World { op, .. } => self.world_op(op, args, results),
+            // A nested run's marks: a scripted host that keeps state of its own
+            // hears them too, so a failed run undoes what it did there [A2].
             Inst::RunBegin => {
                 self.event("run_begin", args);
+                if let Some(h) = self.hook.as_mut() {
+                    h("run_begin", args, mem);
+                }
                 Ok(vec![])
             }
             Inst::RunEnd { .. } => {
                 self.event("run_end", args);
+                if let Some(h) = self.hook.as_mut() {
+                    h("run_end", args, mem);
+                }
                 Ok(vec![])
             }
             other => Err(Trap::Host(format!("no stub for {other:?}"))),
@@ -934,6 +942,193 @@ impl Compiled {
             Ty::Host(h) => self.prelude.type_name(h.id),
             Ty::Unit => "world".into(),
             other => other.to_string(),
+        }
+    }
+}
+
+// ---- A brain's hooks [H2 to H5] ----------------------------------------------------
+
+/// What a brain gives a hook: nothing, or an entity (the drop a score weighs, the
+/// activity's target), by its handle and lasting id.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Given {
+    Nothing,
+    Entity(i64, i64),
+}
+
+/// A target hook's answer, as the engine takes it (`HookTargetWire`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Target {
+    None,
+    Entity(i64),
+    Position([f64; 3]),
+}
+
+/// A brain task after its start or a resume (the engine's `TaskPollWire`).
+#[derive(Clone, Debug, PartialEq)]
+pub enum TaskStep {
+    /// Paused at a wait: the frames the engine keeps for it (outermost first) and
+    /// the tick it wakes at.
+    Running {
+        frames: Vec<FrameRec>,
+        wake: i64,
+    },
+    Done,
+    /// `.failed(reason)`: the fail code, the case's number in `Fail`.
+    Failed(u16),
+}
+
+impl World<'_> {
+    /// What hook `qualified` is given: the entity, when the function takes one.
+    fn given(&self, qualified: &str, given: Given) -> Vec<Val> {
+        let takes = !self.mod_.body(qualified).typed.params.is_empty();
+        match given {
+            Given::Entity(h, id) if takes => vec![Val::I64(h), Val::I64(id)],
+            _ => vec![],
+        }
+    }
+
+    /// A score [H3]: its number, a whole one made a float.
+    pub fn score(&mut self, qualified: &str, given: Given) -> Result<f64, Trap> {
+        let args = self.given(qualified, given);
+        let out = self.call(qualified, &args)?;
+        Ok(match out[0] {
+            Val::I64(n) => n as f64,
+            v => v.f64(),
+        })
+    }
+
+    pub fn condition(&mut self, qualified: &str, given: Given) -> Result<bool, Trap> {
+        let args = self.given(qualified, given);
+        Ok(self.call(qualified, &args)?[0].i32() != 0)
+    }
+
+    /// A target [H2]: a function's, or a setting's or `var`'s through the function
+    /// the compiler makes for it (named as its member: `Magpie.nest`).
+    pub fn target(&mut self, qualified: &str, given: Given) -> Result<Target, Trap> {
+        let args = self.given(qualified, given);
+        let ty = self.mod_.body(qualified).typed.ret;
+        let out = self.call(qualified, &args)?;
+        Ok(self.target_of(ty, &out))
+    }
+
+    fn target_of(&mut self, ty: Ty, v: &[Val]) -> Target {
+        use patina_sema::Repr;
+        match ty {
+            Ty::Opt(t) if !t.has_niche() => {
+                if v[0].i32() == 0 {
+                    Target::None
+                } else {
+                    self.target_of(*t, &v[1..])
+                }
+            }
+            Ty::Opt(t) => self.target_of(*t, v),
+            // A player is their body.
+            Ty::Player => Target::Entity(v[3].i64()),
+            Ty::Host(h) if h.repr == Repr::Point => {
+                Target::Position([v[0].f64(), v[1].f64(), v[2].f64()])
+            }
+            // A placed thing, by its lasting id: its entity now.
+            Ty::Host(h) if h.repr == Repr::Placed => match v[0].i64() {
+                0 => Target::None,
+                ENTITY_ID => Target::Entity(HANDLE),
+                id => match self.m.host.again.as_mut().and_then(|f| f(id)) {
+                    Some(handle) => Target::Entity(handle),
+                    None => Target::None,
+                },
+            },
+            _ => match v[0].i64() {
+                0 => Target::None,
+                h => Target::Entity(h),
+            },
+        }
+    }
+
+    /// Start task `qualified` [H4]: it runs to its first wait, or to its end.
+    pub fn task_start(&mut self, qualified: &str, given: Given) -> Result<TaskStep, Trap> {
+        let h = &mut self.m.host;
+        h.frames_in.clear();
+        h.cursor = 0;
+        h.frames_out.clear();
+        h.cancelling = false;
+        h.wake = (-1, 0);
+        let args = self.given(qualified, given);
+        let out = self.call(qualified, &args)?;
+        self.task_answer(qualified, &out)
+    }
+
+    /// Resume a task paused at a wait with the frames it handed back, as the engine
+    /// does at its wake. Asked before its wake, it answers that it is still waiting,
+    /// with the same frames, and runs nothing.
+    pub fn task_resume(
+        &mut self,
+        qualified: &str,
+        frames: &[FrameRec],
+        wake: i64,
+    ) -> Result<TaskStep, Trap> {
+        if self.m.host.now < wake {
+            return Ok(TaskStep::Running {
+                frames: frames.to_vec(),
+                wake,
+            });
+        }
+        let out = self.resume_frames(qualified, frames, false)?;
+        self.task_answer(qualified, &out)
+    }
+
+    /// Stop a task at its wait [H5]: its `defer`s run, innermost first, and it
+    /// makes no change but theirs. Whether it unwound (status 2).
+    pub fn task_stop(&mut self, qualified: &str, frames: &[FrameRec]) -> Result<bool, Trap> {
+        let out = self.resume_frames(qualified, frames, true)?;
+        Ok(out.first() == Some(&Val::I32(2)))
+    }
+
+    fn resume_frames(
+        &mut self,
+        qualified: &str,
+        frames: &[FrameRec],
+        cancelling: bool,
+    ) -> Result<Vec<Val>, Trap> {
+        let f = &self.mod_.body(qualified).lowered.function;
+        let h = &mut self.m.host;
+        h.frames_in = frames.to_vec();
+        h.cursor = 0;
+        h.frames_out.clear();
+        h.cancelling = cancelling;
+        h.wake = (-1, 0);
+        let mut args = vec![
+            Val::I32(h.ctx as i32),
+            Val::I64(HANDLE),
+            Val::I64(ENTITY_ID),
+        ];
+        args.extend(
+            f.params[3..f.params.len() - 1]
+                .iter()
+                .map(|t| Val::zero(*t)),
+        );
+        args.push(Val::I32(1));
+        self.m.call(qualified, &args)
+    }
+
+    /// What a task's call gave, as the engine takes it: paused with its frames,
+    /// or ended with its `Outcome` (`done` is case 0, `failed(reason)` case 1).
+    fn task_answer(&mut self, qualified: &str, out: &[Val]) -> Result<TaskStep, Trap> {
+        let resumable = self.mod_.body(qualified).resumable;
+        let (status, outcome) = match resumable {
+            true => (out[0].i32(), &out[1..]),
+            false => (0, out),
+        };
+        let h = &mut self.m.host;
+        match status {
+            1 => Ok(TaskStep::Running {
+                frames: h.frames_out.drain(..).rev().collect(),
+                wake: h.wake.0,
+            }),
+            0 if outcome[0].i32() == 0 => Ok(TaskStep::Done),
+            0 => Ok(TaskStep::Failed(outcome[1].i32() as u16)),
+            other => Err(Trap::Host(format!(
+                "a task's call answered status {other}: only a stop unwinds it"
+            ))),
         }
     }
 }

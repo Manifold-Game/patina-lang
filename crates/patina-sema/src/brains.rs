@@ -905,3 +905,61 @@ pub fn check_mod(
     }
     out
 }
+
+// ---- What the compiler makes for a hook --------------------------------------------
+
+/// The functions the compiler makes for the targets a brain names that are a
+/// setting or a `var` [H2, 1.4]: `Script("nest")` answers the setting's value, read
+/// when the brain asks. Each is component `ci`'s, named as a function of it would be
+/// (`Magpie.nest`: a component's members have one name each), takes nothing, and
+/// gives the member's value.
+pub fn target_getters(components: &[ComponentSig]) -> Vec<(usize, crate::thir::TypedBody)> {
+    use crate::thir::{BodyKind, Expr, ExprKind, Stmt, TypedBody};
+    let mut out = Vec::new();
+    for (ci, c) in components.iter().enumerate() {
+        let mut made: Vec<&str> = Vec::new();
+        for h in &c.hooks {
+            let (name, ty, kind) = match h.member {
+                HookMember::Setting(si) => {
+                    let s = &c.settings[si];
+                    (s.name.as_str(), s.ty, ExprKind::Setting(si))
+                }
+                HookMember::Var(vi) => {
+                    let v = &c.vars[vi];
+                    (v.name.as_str(), v.ty, ExprKind::Var(vi))
+                }
+                HookMember::Fn(_) => continue,
+            };
+            if made.contains(&name) {
+                continue;
+            }
+            made.push(name);
+            let at = c.name_range;
+            out.push((
+                ci,
+                TypedBody {
+                    qualified: format!("{}.{name}", c.name),
+                    component: c.name.clone(),
+                    component_index: ci as u16,
+                    kind: BodyKind::Fn,
+                    event: String::new(),
+                    locals: Vec::new(),
+                    params: Vec::new(),
+                    ret: ty,
+                    fails: None,
+                    stmts: vec![Stmt::Return {
+                        value: Some(Expr {
+                            kind,
+                            ty,
+                            range: at,
+                        }),
+                        range: at,
+                    }],
+                    range: at,
+                    header: at,
+                },
+            ));
+        }
+    }
+    out
+}
