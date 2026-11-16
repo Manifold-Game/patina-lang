@@ -27,6 +27,10 @@ use crate::codec::VARINT_WRITE;
 use crate::glue::Glue;
 use crate::glue_ext::{CallWords, FAIL_HERE, Gives};
 
+/// What a run that meets a carried drop with no lasting id says.
+pub const NO_LASTING_ID: &str =
+    "the drop the creature carries has no lasting id, so a script can't hold it";
+
 /// One of the creature's members, as the backend lowers it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Member {
@@ -163,8 +167,10 @@ impl Glue<'_> {
         Ok((rp, po))
     }
 
-    /// The lasting id of entity `handle`, 0 when it has none (a drop may not).
-    fn id_or_zero(
+    /// The lasting id of the drop with handle `handle`, which the creature carries.
+    /// A drop with none fails the run in words: a made-up id would compare wrong
+    /// with nothing to say why.
+    fn carried_id(
         &self,
         m: &mut Module,
         b: &mut FnBuilder,
@@ -186,16 +192,16 @@ impl Glue<'_> {
             args,
             results: vec![],
         });
-        let id = b.set(ValTy::I64, Expr::Op(i64c(0)));
         let failed = b.load(MemTy::U8, l(rr), 0);
         let some = b.load(MemTy::U8, l(rr), rpo);
         let ok = b.un(UnOp::Eqz, ValTy::I32, l(failed));
         let has = b.bin32(BinOp::And, l(ok), l(some));
-        b.if_(l(has), |b| {
-            let v = b.load(MemTy::I64, l(rr), rpo + ropo + id_off);
-            b.assign(id, Expr::Op(l(v)));
+        let none = b.un(UnOp::Eqz, ValTy::I32, l(has));
+        let (wp, wl) = Self::text(m, NO_LASTING_ID);
+        b.if_(l(none), |b| {
+            b.call_fn(FAIL_HERE, vec![wp.clone(), wl.clone()], &[]);
         });
-        Ok(id)
+        Ok(b.load(MemTy::I64, l(rr), rpo + ropo + id_off))
     }
 
     /// The entity of the placed thing with lasting id `id` now: its handle, or the
@@ -481,7 +487,7 @@ impl Glue<'_> {
                 let none = b.un(UnOp::Eqz, ValTy::I32, l(some));
                 b.if_(l(none), |b| b.ret(vec![i32c(0), i64c(0), i64c(0)]));
                 let h = b.load(MemTy::I64, l(rp), opo);
-                let id = self.id_or_zero(m, &mut b, h)?;
+                let id = self.carried_id(m, &mut b, h)?;
                 b.ret(vec![i32c(1), l(h), l(id)]);
                 b.finish()
             }

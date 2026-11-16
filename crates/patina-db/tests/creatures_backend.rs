@@ -843,3 +843,41 @@ fn the_magpies_score_reads_the_drop_and_its_memory() {
         );
     }
 }
+
+/// A carried drop with no lasting id fails the run in words: a made-up id would
+/// compare wrong with nothing to say why.
+#[test]
+fn a_carried_drop_with_no_lasting_id_fails_in_words() {
+    let Some(backend) = backend() else { return };
+    let linked = crow(&backend);
+    let mut h = crow_host(&backend, &linked, true);
+    h.on("manifold:entity/entity#ref-of", |cx, args| {
+        let rp = args[1].i32() as u32;
+        cx.u8(rp, 0);
+        cx.u8(rp + 8, 0);
+        Ok(vec![])
+    });
+    let mut run = Run::new(&linked, h);
+    let args = call_wire(None, 100);
+    run.m.mem.ensure(INPUT + args.len() as u32 + 8);
+    run.m.mem.write(INPUT, &args).unwrap();
+    let out = run.call(
+        "patina.hook.Crow.stash#start",
+        &[
+            Val::I32(1),
+            Val::I32(INPUT as i32),
+            Val::I32(args.len() as i32),
+        ],
+    );
+    assert!(out.is_err(), "{out:?}");
+    assert_eq!(
+        run.m.host.failing,
+        [patina_manifold::creature::NO_LASTING_ID]
+    );
+    assert!(
+        run.m
+            .host
+            .asked("manifold:item/amounts#take-carried")
+            .is_empty()
+    );
+}
