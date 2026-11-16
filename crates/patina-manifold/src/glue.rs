@@ -2069,10 +2069,10 @@ impl<'a> Glue<'a> {
         let ix64 = b.un(UnOp::ExtendU, ValTy::I32, l(index));
         w(&mut b, l(ix64));
         let len = b.bin32(BinOp::Sub, l(q), l(buf));
+        // The engine names what refused it after these words: a node the mod's
+        // `uses` lacks (`item.edit`), or the container's access list.
         let words = crate::glue_ext::CallWords {
-            not_permitted: Some(
-                "the creature's container doesn't let this mod take what it was given (its layout's access list)",
-            ),
+            not_permitted: Some("the mod may not take what the creature was given"),
             ..crate::glue_ext::CallWords::default()
         };
         let held = self.amount_call_with(
