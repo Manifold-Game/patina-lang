@@ -371,6 +371,8 @@ not listed here is still open.
   disbands are drafted like block edits: the run sees its own changes at once, and a
   failed run undoes them. A team created in a run can't be used by that run; it exists
   once the run succeeds [M6; agreed with the script-host-access engine spec, 2026-11-10].
+- `if let x: T with C = v` narrows a player or an entity that is always there to one
+  that carries `C` [decided under the owner's delegation, 2026-11-15].
 
 ## Networking and UI
 
@@ -425,6 +427,14 @@ not listed here is still open.
   handler serves both alike, with the player taken from the connection and the same
   checks. Client code sends one with `requests.send(…)` [A7, P6; agreed with the
   script-host-access engine spec, 2026-11-10].
+- A request's sender with no written type is a `Player`. A string a request carries is
+  at most 256 bytes. A screen sends an int or a case as `U16`/`U32` and a float as `F32`.
+  A request whose values do not decode is dropped and marked handled. Its warning in the
+  script log is the engine's to add, beside "a problem a mod can report without failing
+  its run" (not built yet) [decided under the owner's delegation, 2026-11-15].
+- `player.online` says whether the player is connected. A player kept in a var or a map
+  row is kept by id and found when their body is needed
+  [decided under the owner's delegation, 2026-11-15].
 - Messages use one verb, `tell`, called on anything that has players: a player, a team, the
   world or a zone. `as:` picks the style: `.chat` (the default), `.title`, `.subtitle`,
   `.hint`, or one the experience adds. The engine delivers the message only to the players
@@ -605,6 +615,33 @@ not listed here is still open.
   2's purse holds `balance: Coins` with `earn`, `deposit` and `withdraw`; its cap is gone,
   because conserved coins can't vanish [O7; `.busy` and failing at the call agreed with
   the script-host-access engine spec, 2026-11-10].
+- Every item and amount op a run makes is checked at its call against what this tick's
+  earlier runs did and what the run itself did, and it applies with the run: an op
+  accepted at the call is never refused later. So "another run is holding that amount"
+  (`.busy`) means a run that has not finished, which today is only a run the engine
+  starts inside another one; two buyers paying the same seller in one tick both succeed.
+  Reads (a slot, a count, room for a stack, a cell, a value) see those same drafts. A
+  run makes at most 4,096 item and amount ops; the next one fails the run at the call
+  [decided under the owner's delegation with the items-for-auction engine spec,
+  2026-11-15].
+- `split` of a value the run holds can't fail: it gives the new value, and asking for
+  more than it holds fails the run at the line, with both numbers ("`payment` holds 50
+  coins and can't give 51"). `split` of a `var` keeps `fails AmountError`
+  [decided by the owner, 2026-11-15].
+- None of an amount is a value of its own: a mint, a take or a split of 0 gives it at
+  once, and a put, burn or merge of it does nothing, so a 5% fee on 9 coins can't fail
+  the run. Merging into it fails the run [decided under the owner's delegation,
+  2026-11-15].
+- A creator's function parameter of a unique type takes what it is given, always: the
+  body must hand it on, on every path, or it "would vanish". The mode is never worked
+  out from the body, since then editing a `pub fn`'s body could change what another mod
+  compiled against. `look` is the prelude's word only; a creator's `look` comes, written
+  out, when an example needs one [decided under the owner's delegation, 2026-11-15].
+- A unique value the run holds can't be held across a `wait` (P0724): a wait ends the
+  run. A unique part of a struct is named by its path (`sold.item`), each place once.
+  A value given on only one branch "might vanish" at the way out. In this compiler an
+  amount can't be a struct's field yet [decided under the owner's delegation,
+  2026-11-15].
 
 ## Lists
 
@@ -642,7 +679,31 @@ not listed here is still open.
 - Keys can be numbers, text, enums, players, teams or entities. An entity key drops out when
   the entity despawns; players persist while offline.
 - A synced map sends only the entries that changed. A map setting is an editable table in
-  the inspector.
+  the inspector. (Not built yet: until the engine can send a map entry by entry (E4), a
+  synced map is sent whole, and `docs/limits.md` says so [2026-11-15].)
+- A map is stored as the engine's list of `{ key, value }` records in the order added.
+  That is its final saved form, not a stopgap: the shape ledger names it a map, and the
+  reload check treats it as one. Setting a key that is there keeps its place. A change to
+  a map is made in place, or in new rows while a loop is reading it
+  [decided under the owner's delegation, 2026-11-15].
+- A unique value in a map (an item stack, coins) is kept in the entry's own cell, named
+  after the var and the key (`listings/7`); the row shows a stack's kind and count, and
+  coins as 0. Putting a unique value where the entry already holds one fails the run at
+  the line ("already holds coins: putting more there would lose them"). An entry whose
+  cell holds less than its row shows fails the run that takes it out, in its own words.
+  An entity holds at most 256 cells (each amount it holds, each map entry's item or
+  coins); the 257th put fails the run at the line, in words that name map entries
+  [decided under the owner's delegation, 2026-11-15].
+- `remove(k)` may stand alone as a statement. A run that runs out of memory over its
+  maps says so in words; a mod with no maps pays nothing for that
+  [decided under the owner's delegation, 2026-11-15].
+- A run writes back only what it changed: a part none of whose vars the run wrote is
+  left as it is, and a map is written back from its first changed row. Map parts are
+  read with a faster reader, and only a mod with maps carries it [built at the owner's
+  request and kept by the owner, 2026-11-15].
+- In this compiler a map's keys are `int` only, and a map is read by its keys, not used
+  as a value (P0920): it can't be copied, passed, returned or held in a struct. Each of
+  these is refused with words [decided under the owner's delegation, 2026-11-15].
 
 ## Counting
 
@@ -1368,6 +1429,14 @@ not listed here is still open.
   script is empty or gone waits a second. A build that could not read or write a file
   says so once and is tried again each second
   [decided under the owner's delegation, 2026-11-13].
+- A var that holds items or coins can't be removed. Removing it, or its component, is a
+  build error (P0975) that says what would be lost ("Empty it in one release, remove it
+  in the next"), and the refused save is not written. The same holds for an edit whose
+  rows the engine could not convert, for a move between `var` and `sync var`, and for a
+  change that makes it start again or stop holding them. Renaming it with `was` is
+  allowed, because the engine moves its cells with it
+  [decided by the owner, 2026-11-15; the rename and the other edits under the owner's
+  delegation, 2026-11-15].
 
 ## Items
 
@@ -1390,6 +1459,15 @@ not listed here is still open.
   compiler reports a predicted item var write with a fix that wraps it. Items can offer
   traits. Looks, icon, grip and stack size stay data [O6; item vars in predicted code
   agreed with the script-host-predicted engine spec, 2026-11-09].
+- `inventory.take(slot)` lifts a slot's stack; the engine gives the bag's layout and the
+  kind of what was lifted. `inventory.give(stack)` puts the stack in the bag and fails
+  `BagFull` when the engine says it does not fit, with the stack kept by the run. It has
+  no room check of its own: `has_room_for(stack)` sees this tick's earlier runs, so the
+  two agree within a tick. A bag that refuses the mod fails the run in words
+  [decided under the owner's delegation, 2026-11-15].
+- `Item.name` is `text` (C11). In this compiler it shows the kind's key; once C11 is
+  built, each reader sees the item's name in their own language, with no change to any
+  script [decided under the owner's delegation, 2026-11-15].
 
 ## Gameplay patterns
 
