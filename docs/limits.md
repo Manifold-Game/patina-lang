@@ -233,3 +233,9 @@ Limits are for each mod, each tick:
   them, or reaching their components or their bag, finds them first. One who is away
   is still who they are: `online` is false, and their bag and purse can't be reached.
 
+## Blocks
+
+- A mod that changes a block's properties (`block.stage = 2`) needs `build.state` in
+  `[permissions] uses` in its `mod.toml`: a block whose properties aren't its type's
+  defaults needs it. Without it the run fails at the line, in the engine's words. The
+  compiler does not check a mod's `uses` when it builds.
