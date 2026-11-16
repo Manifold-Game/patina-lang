@@ -311,21 +311,29 @@ Not run.
 ## 6. Costs: bytes
 
 Measured in `crates/patina-db/tests/auction_house.rs`, a shipped mod (a component
-without its names), against `0725a3d95`; the budgets are the orchestrator's (Q15).
+without its names), against `0725a3d95`, and held there to the orchestrator's gates (Q15;
+`specs/rung-10.answers.md`, "Byte gates at the rung's end"), asserted as "at most".
 
-| What | First use | A further one | The spec expected |
-|---|---|---|---|
-| a map of struct rows (set, get, remove, loop, values) | 3,225 | 1,948 | 2,000 to 3,500; 800 to 1,500 |
-| a further `m[k] = v` | 296 | | 40 to 150 |
-| `count(test)` | 313 | | about 110 and the closure |
-| player equality (against an int compare) | 12 | | about 20 |
-| a request handler | 2,042 | 467 | 800 to 1,200; 200 to 400 |
-| `take(slot)` | 2,461 | | 900 |
-| `give(stack)` | 1,074 | | 500 |
-| `has_room_for(stack)` | 1,335 | | 300 |
-| `now()` and moment arithmetic (against an int) | 254 | | about 80 |
-| failing with values (against a plain enum) | 11 | 24 a `fail` | 40 and 20 a `fail` |
-| the example with its purse and mail, shipped | 45,342 (55,876 with names) | | 45,000 to 60,000 |
+| What | First use | A further one | Gate, first / further | The spec expected |
+|---|---|---|---|---|
+| a map of struct rows (set, get, remove, loop, values) | 3,225 | 1,948 | 3,547 / 2,142, re-set: the marks of written vars, the header's two fields and the unchanged-rows copy, and the second varint reader, only in mods with maps | 2,000 to 3,500; 800 to 1,500 |
+| a further `m[k] = v` | 296 | | 325, re-set: the marks of written vars, the header's two fields and the unchanged-rows copy, and the second varint reader, only in mods with maps | 40 to 150 |
+| `count(test)` | 313 | | 323 | about 110 and the closure |
+| player equality (against an int compare) | 12 | | 13 | about 20 |
+| a request handler | 2,042 | 467 | 2,246 / 513, re-set: one decoder shared by every handler | 800 to 1,200; 200 to 400 |
+| `take(slot)` | 2,461 | | 2,708 | 900 |
+| `give(stack)` | 1,074 | | 1,164 | 500 |
+| `has_room_for(stack)` | 1,335 | | 1,449 | 300 |
+| `now()` and moment arithmetic (against an int) | 254 | | 279 | about 80 |
+| failing with values (against a plain enum) | 11 | 24 a `fail` | 12 / 26 | 40 and 20 a `fail` |
+| the example with its purse and mail, shipped | 45,342 (55,876 with names) | | 48,183 | 45,000 to 60,000 |
+
+The gates that rose past stage 7's, each for its cause, re-set by the orchestrator: a
+request handler's first use (the one decoder of both forms, shared by every handler: a
+further one fell from 729 to 467); a map's first use (the words for a run out of memory,
+then the three cuts to a map's runs of section 2: about 870 bytes more for 2.5 to 4.7
+times less fuel at 250 listings), and with the cuts a further map and a further
+`m[k] = v`.
 
 A map's run being cheaper (section 2) cost a map's first use 873 bytes (2,352 before),
 a further map 279 and a further `m[k] = v` 48: the marks of written vars, the header's

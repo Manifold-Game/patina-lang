@@ -1,9 +1,9 @@
 //! Rung 10's bytes: what the first and a further use of each new thing adds to a
 //! shipped mod (a component without its names), and what the example's mod is, as
 //! the ladder builds it. Printed as a table for the report
-//! (`docs/slice-10-report.md`); the budgets are the orchestrator's to set from it
-//! (Q15). "Nothing unused costs a byte" is asserted in `rung10_bytes.rs`,
-//! `freeze_backend.rs` and `grapple.rs`.
+//! (`docs/slice-10-report.md`), and held to the orchestrator's gates ([`GATES`],
+//! [`EXAMPLE_GATE`]; Q15). "Nothing unused costs a byte" is asserted in
+//! `rung10_bytes.rs`, `freeze_backend.rs` and `grapple.rs`.
 
 mod review_sema_support;
 
@@ -97,6 +97,45 @@ const CARRIES_TWO: &str = "    pub fn carried(k: int) -> int fails Carried {
         return k
     }
 ";
+
+/// The orchestrator's gates (`specs/rung-10.answers.md`, "Byte gates at the rung's
+/// end"): each thing's first use and a further one, in bytes of a shipped mod, at
+/// most (0: none is measured). Beside each, what it measured when the gates were
+/// asserted (`0dcddca`, engine `14f4618ae2`).
+const GATES: &[(&str, i64, i64)] = &[
+    // 3,225 / 1,948
+    (
+        "a map of struct rows (set, get, remove, loop, values)",
+        3_547,
+        2_142,
+    ),
+    // 296
+    ("a further `m[k] = v`", 325, 0),
+    // 313
+    ("`count(test)`", 323, 0),
+    // 12
+    ("player equality (against an int compare)", 13, 0),
+    // 2,042 / 467
+    ("a request handler", 2_246, 513),
+    // 254
+    ("`now()` and moment arithmetic (against an int)", 279, 0),
+    // 11 / 24
+    (
+        "a function that fails with values (against a plain enum)",
+        12,
+        26,
+    ),
+    // 2,461
+    ("`take(slot)` (against a map of stacks)", 2_708, 0),
+    // 1,074
+    ("`give(stack)` (the same)", 1_164, 0),
+    // 1,335
+    ("`has_room_for(stack)` (the same)", 1_449, 0),
+];
+
+/// The example with its purse and mail, shipped, at most (the orchestrator's gate;
+/// 45,342 measured when it was asserted, `0dcddca`).
+const EXAMPLE_GATE: i64 = 48_183;
 
 #[test]
 fn what_each_new_thing_costs_in_bytes() {
@@ -206,6 +245,22 @@ fn what_each_new_thing_costs_in_bytes() {
     for (what, first, further) in &rows {
         eprintln!("| {what} | {first} | {further} |");
     }
+    // Each held to its gate; every one over it named at once.
+    let mut over = Vec::new();
+    for (what, first, further) in &rows {
+        let Some((_, gate, gate_further)) = GATES.iter().find(|(name, ..)| name == what) else {
+            panic!("{what} has no gate");
+        };
+        if first > gate {
+            over.push(format!("{what}: {first} over its gate of {gate}"));
+        }
+        if further > gate_further {
+            over.push(format!(
+                "{what}, a further one: {further} over its gate of {gate_further}"
+            ));
+        }
+    }
+    assert!(over.is_empty(), "over the gates: {over:#?}");
 }
 
 /// The example with the stand-ins the ladder builds it with: the coin purse and
@@ -227,6 +282,10 @@ fn what_the_examples_mod_is() {
     let (purse_alone, _) = bytes(&all[1..2]).expect("an engine");
     eprintln!(
         "== rung 10: the auction house with its stand-ins: {with_names} B, shipped {shipped} B =="
+    );
+    assert!(
+        shipped <= EXAMPLE_GATE,
+        "the example's mod, shipped: {shipped} over its gate of {EXAMPLE_GATE}"
     );
     eprintln!(
         "the purse alone {purse_alone} B shipped; the mail adds {} B; the house adds {} B",
