@@ -45,6 +45,14 @@ use crate::frames::Touch;
 use crate::glue::{Frame, Glue};
 use crate::tasks::{FRAME, STATE_SIZE, begin_resume, read_stack, zero_op};
 
+/// `state(now, frames, count, cancelled) -> where pushed frames go`: the task
+/// runtime's state for a task's call, shared by a mod's task hooks.
+const HOOK_STATE: &str = "patina.hook.state";
+/// `answer(prefix, status, case, reason) -> (bytes, len)`: a task's answer.
+const HOOK_ANSWER: &str = "patina.hook.answer";
+/// `fit(frames, count) -> bool`: whether a task's frames are at waits this code has.
+const HOOK_FIT: &str = "patina.hook.fit";
+
 /// One hook a mod declares.
 pub struct Hook<'a> {
     /// The component's index in the mod.
@@ -266,12 +274,29 @@ struct Call {
     now: Local,
 }
 
-/// Read a `HookCallWire` at `p`, advancing it, for a call on `bundle`.
-fn read_call(b: &mut FnBuilder, p: Local, bundle: Local) -> Call {
-    let agent = read_varint(b, p);
-    let agent_id = read_varint(b, p);
-    read_varint32(b, p);
-    let target_tag = read_varint32(b, p);
+/// `read_call(at) -> (agent, agent_id, target's case, target, now, after)`: a
+/// `HookCallWire` read, shared by a mod's hook entries.
+const READ_CALL: &str = "patina.hook.read_call";
+
+/// [`READ_CALL`].
+fn read_call_fn() -> Function {
+    let mut b = FnBuilder::new(
+        READ_CALL,
+        vec![ValTy::I32],
+        vec![
+            ValTy::I64,
+            ValTy::I64,
+            ValTy::I32,
+            ValTy::I64,
+            ValTy::I64,
+            ValTy::I32,
+        ],
+    );
+    let p = b.set(ValTy::I32, Expr::Op(l(b.param(0))));
+    let agent = read_varint(&mut b, p);
+    let agent_id = read_varint(&mut b, p);
+    read_varint32(&mut b, p);
+    let target_tag = read_varint32(&mut b, p);
     let target = b.set(ValTy::I64, Expr::Op(i64c(0)));
     let is_entity = b.bin32(BinOp::Eq, l(target_tag), i32c(1));
     b.if_(l(is_entity), |b| {
@@ -282,16 +307,45 @@ fn read_call(b: &mut FnBuilder, p: Local, bundle: Local) -> Call {
     b.if_(l(is_point), |b| {
         b.assign(p, Expr::Bin(BinOp::Add, ValTy::I32, l(p), i32c(24)));
     });
-    let now = read_varint(b, p);
-    read_varint(b, p);
-    read_varint32(b, p);
+    let now = read_varint(&mut b, p);
+    read_varint(&mut b, p);
+    read_varint32(&mut b, p);
+    b.ret(vec![
+        l(agent),
+        l(agent_id),
+        l(target_tag),
+        l(target),
+        l(now),
+        l(p),
+    ]);
+    b.finish()
+}
+
+/// Read a `HookCallWire` at `p`, advancing it, for a call on `bundle`.
+fn read_call(m: &mut Module, b: &mut FnBuilder, p: Local, bundle: Local) -> Call {
+    if m.function(READ_CALL).is_none() {
+        m.functions.push(read_call_fn());
+    }
+    let r = b.call_fn(
+        READ_CALL,
+        vec![l(p)],
+        &[
+            ValTy::I64,
+            ValTy::I64,
+            ValTy::I32,
+            ValTy::I64,
+            ValTy::I64,
+            ValTy::I32,
+        ],
+    );
+    b.assign(p, Expr::Op(l(r[5])));
     Call {
         bundle,
-        agent,
-        agent_id,
-        target_tag,
-        target,
-        now,
+        agent: r[0],
+        agent_id: r[1],
+        target_tag: r[2],
+        target: r[3],
+        now: r[4],
     }
 }
 
@@ -494,7 +548,7 @@ impl Glue<'_> {
         b.emit(Inst::SetGlobal(self.bundle_global, l(bundle)));
         self.no_timer_runs(&mut b);
         let p = b.set(ValTy::I32, Expr::Op(l(args)));
-        let call = read_call(&mut b, p, bundle);
+        let call = read_call(m, &mut b, p, bundle);
         let (ctx, args) = self.hook_open(m, &mut b, h, cx, &call, true)?;
         let r = b.call_fn(&h.qualified, args, &patina_ir::lower::flat(h.ret));
         // Code that only works things out changes nothing [H3]; what a hook a
@@ -530,33 +584,50 @@ impl Glue<'_> {
         Ok(b.finish())
     }
 
-    /// The task runtime's state for a task's call: its frames (none for a start),
-    /// the tick, the world's rate. Gives where the frames its pausing calls push go.
-    fn task_state(
-        &self,
-        m: &mut Module,
-        b: &mut FnBuilder,
-        cx: &EntryCx<'_, '_>,
-        now: Local,
-        stack: Option<(Local, Local)>,
-        cancelled: bool,
-    ) -> Result<Local, String> {
+    /// The functions a mod's task hooks share, made once: the task runtime's state
+    /// for a call ([`HOOK_STATE`]), a task's answer ([`HOOK_ANSWER`]) and whether
+    /// its frames fit this code ([`HOOK_FIT`]).
+    fn task_shared(&self, m: &mut Module, cx: &EntryCx<'_, '_>) -> Result<(), String> {
+        if m.function(HOOK_STATE).is_some() {
+            return Ok(());
+        }
+        // `state(now, frames, count, cancelled) -> where pushed frames go`: its
+        // frames (none for a start), the tick, the world's rate.
         let time = format!("manifold:world/world-time@{}", self.resolved.version);
         let (rate, _) = self.import(m, &time, "tick-rate")?;
-        let s = Self::alloc(b, STATE_SIZE as u32, 8);
-        b.emit(Inst::SetGlobal(cx.state, l(s)));
-        b.store(MemTy::I64, l(s), 40, l(now));
+        let mut b = FnBuilder::new(
+            HOOK_STATE,
+            vec![ValTy::I64, ValTy::I32, ValTy::I32, ValTy::I32],
+            vec![ValTy::I32],
+        );
+        let (now, inp, n, c) = (b.param(0), b.param(1), b.param(2), b.param(3));
+        let st = Self::alloc(&mut b, STATE_SIZE as u32, 8);
+        b.emit(Inst::SetGlobal(cx.state, l(st)));
+        b.store(MemTy::I64, l(st), 40, l(now));
         let r = b.call(rate, vec![], &[ValTy::I32])[0];
-        b.store(MemTy::I32, l(s), 48, l(r));
-        let (inp, n) = match stack {
-            Some(x) => x,
-            None => (
-                b.set(ValTy::I32, Expr::Op(i32c(0))),
-                b.set(ValTy::I32, Expr::Op(i32c(0))),
-            ),
-        };
-        let c = b.set(ValTy::I32, Expr::Op(i32c(i32::from(cancelled))));
-        Ok(begin_resume(b, s, inp, n, c))
+        b.store(MemTy::I32, l(st), 48, l(r));
+        let outp = begin_resume(&mut b, st, inp, n, c);
+        b.ret(vec![l(outp)]);
+        m.functions.push(b.finish());
+        // `answer(prefix, status, case, reason) -> (bytes, len)`.
+        let mut b = FnBuilder::new(
+            HOOK_ANSWER,
+            vec![ValTy::I32; 4],
+            vec![ValTy::I32, ValTy::I32],
+        );
+        let (prefix, status, case, reason) = (b.param(0), b.param(1), b.param(2), b.param(3));
+        let st = b.set(ValTy::I32, Expr::Op(Operand::Global(cx.state)));
+        let outp = b.load(MemTy::I32, l(st), 12);
+        let (out, len) = Self::task_answer(&mut b, l(prefix), cx.state, status, case, reason, outp);
+        b.ret(vec![l(out), l(len)]);
+        m.functions.push(b.finish());
+        // `fit(frames, count) -> bool`.
+        let mut b = FnBuilder::new(HOOK_FIT, vec![ValTy::I32, ValTy::I32], vec![ValTy::I32]);
+        let (inp, n) = (b.param(0), b.param(1));
+        let fit = Self::frames_fit(m, &mut b, cx, inp, n);
+        b.ret(vec![l(fit)]);
+        m.functions.push(b.finish());
+        Ok(())
     }
 
     /// Call the task's function: fresh (a start) or resuming its frames. Gives
@@ -601,7 +672,7 @@ impl Glue<'_> {
     /// `Outcome`. Its bytes and length.
     fn task_answer(
         b: &mut FnBuilder,
-        prefix: i32,
+        prefix: Operand,
         state: GlobalId,
         status: Local,
         case: Local,
@@ -623,7 +694,7 @@ impl Glue<'_> {
                     &[ValTy::I32],
                 )[0];
                 let q = b.set(ValTy::I32, Expr::Op(l(buf)));
-                put_u8(b, q, i32c(prefix));
+                put_u8(b, q, prefix.clone());
                 put_u8(b, q, i32c(0));
                 let blen64 = b.un(UnOp::ExtendU, ValTy::I32, l(blen));
                 put_varint(b, q, l(blen64));
@@ -641,7 +712,7 @@ impl Glue<'_> {
             |b| {
                 let buf = Self::alloc(b, 16, 8);
                 let q = b.set(ValTy::I32, Expr::Op(l(buf)));
-                put_u8(b, q, i32c(prefix));
+                put_u8(b, q, prefix.clone());
                 let failed = b.bin32(BinOp::Ne, l(case), i32c(0));
                 b.if_else(
                     l(failed),
@@ -792,13 +863,22 @@ impl Glue<'_> {
         b.emit(Inst::SetGlobal(self.bundle_global, l(bundle)));
         self.no_timer_runs(&mut b);
         let p = b.set(ValTy::I32, Expr::Op(l(args)));
-        let call = read_call(&mut b, p, bundle);
+        let call = read_call(m, &mut b, p, bundle);
+        self.task_shared(m, cx)?;
         if part == Part::Start {
-            let outp = self.task_state(m, &mut b, cx, call.now, None, false)?;
+            b.call_fn(
+                HOOK_STATE,
+                vec![l(call.now), i32c(0), i32c(0), i32c(0)],
+                &[ValTy::I32],
+            );
             let (ctx, args) = self.hook_open(m, &mut b, h, cx, &call, true)?;
             let (status, case, reason) = self.task_call(&mut b, h, cx, ctx, args, false);
-            let (out, len) = Self::task_answer(&mut b, 6, cx.state, status, case, reason, outp);
-            b.ret(vec![l(out), l(len)]);
+            let r = b.call_fn(
+                HOOK_ANSWER,
+                vec![i32c(6), l(status), l(case), l(reason)],
+                &[ValTy::I32, ValTy::I32],
+            );
+            b.ret(vec![l(r[0]), l(r[1])]);
             return Ok(b.finish());
         }
         // A resume's or a stop's frames, as the task handed them back: the wake
@@ -810,7 +890,7 @@ impl Glue<'_> {
         // Frames this code doesn't have (code reloaded under a waiting task) run
         // nothing: the task fails `other` (a stop: it stops), and the problem says
         // why.
-        let fit = Self::frames_fit(m, &mut b, cx, inp, nframes);
+        let fit = b.call_fn(HOOK_FIT, vec![l(inp), l(nframes)], &[ValTy::I32])[0];
         let unfit = b.un(UnOp::Eqz, ValTy::I32, l(fit));
         let words = format!(
             "`{}` was waiting when its code changed, at a wait the new code doesn't have as it was: it fails (`other`), and the brain chooses again; its `defer`s don't run",
@@ -860,14 +940,16 @@ impl Glue<'_> {
                 b.ret(vec![l(buf), l(len)]);
             });
         }
-        let outp = self.task_state(
-            m,
-            &mut b,
-            cx,
-            call.now,
-            Some((inp, nframes)),
-            part == Part::Stop,
-        )?;
+        b.call_fn(
+            HOOK_STATE,
+            vec![
+                l(call.now),
+                l(inp),
+                l(nframes),
+                i32c(i32::from(part == Part::Stop)),
+            ],
+            &[ValTy::I32],
+        );
         let (ctx, args_v) = self.hook_open(m, &mut b, h, cx, &call, false)?;
         let (status, case, reason) = self.task_call(&mut b, h, cx, ctx, args_v, true);
         if part == Part::Stop {
@@ -876,8 +958,12 @@ impl Glue<'_> {
             b.ret(vec![l(buf), i32c(1)]);
             return Ok(b.finish());
         }
-        let (out, len) = Self::task_answer(&mut b, 7, cx.state, status, case, reason, outp);
-        b.ret(vec![l(out), l(len)]);
+        let r = b.call_fn(
+            HOOK_ANSWER,
+            vec![i32c(7), l(status), l(case), l(reason)],
+            &[ValTy::I32, ValTy::I32],
+        );
+        b.ret(vec![l(r[0]), l(r[1])]);
         Ok(b.finish())
     }
 }
