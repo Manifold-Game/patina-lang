@@ -21,7 +21,7 @@ use patina_ir::build::{FnBuilder, i32c, i64c, l};
 use patina_ir::lower::flat;
 use patina_ir::{BinOp, Expr, Function, Inst, Local, MemTy, Module, Operand, UnOp, ValTy};
 
-use crate::codec::VARINT_WRITE;
+use crate::codec::{VARINT_WRITE, read_varint, read_varint32};
 use crate::glue::{Glue, fill};
 use crate::glue_ext::{CallWords, FAIL_HERE, Gives};
 
@@ -781,3 +781,668 @@ const EDIT_WORDS: [(&str, &str); 7] = [
     ("invalid-value", "the game has no such block"),
     ("actor-unknown", "the player is not connected"),
 ];
+
+/// `() -> (x, y, z)`: where the run's block is [B6].
+pub const POSITION: &str = "patina.block.position";
+/// `(x, y, z) -> Block?`: the type at a place, through this tick's drafts [B6].
+pub const BLOCK_AT: &str = "patina.world.block_at";
+/// `(x, y, z) -> bool`: whether a place holds nothing (air) [B6].
+pub const IS_EMPTY: &str = "patina.world.is_empty";
+/// `(x, y, z, key, len) -> (status, reason, len)`: a block of a type put at a
+/// place; status -1, or `EditError`'s case [B6].
+pub const SET_BLOCK: &str = "patina.world.set_block";
+/// `() -> bool`: whether the sun is down in the run's world [A8].
+pub const IS_NIGHT: &str = "patina.clock.is_night";
+
+impl Glue<'_> {
+    /// The run's world: its cell's, or this world (`{0, 0}`) outside a block's run.
+    fn run_space(&self, m: &mut Module, b: &mut FnBuilder) -> (Local, Local) {
+        let g = self.cell_global(m);
+        let c = b.set(ValTy::I32, Expr::Op(Operand::Global(g)));
+        let (hi, lo) = (
+            b.set(ValTy::I64, Expr::Op(i64c(0))),
+            b.set(ValTy::I64, Expr::Op(i64c(0))),
+        );
+        b.if_(l(c), |b| {
+            let h = b.load(MemTy::I64, l(c), CELL_SPACE_HIGH);
+            let w = b.load(MemTy::I64, l(c), CELL_SPACE_LOW);
+            b.assign(hi, Expr::Op(l(h)));
+            b.assign(lo, Expr::Op(l(w)));
+        });
+        (hi, lo)
+    }
+
+    /// `world-edit.block-at` of the place `(x, y, z)` (whole numbers, as a place's
+    /// parts are) in the run's world. Gives whether the cell was read (not
+    /// unloaded, in an open world) and its value; any other refusal fails the
+    /// run.
+    fn read_cell(
+        &self,
+        m: &mut Module,
+        b: &mut FnBuilder,
+        place: [Local; 3],
+    ) -> Result<(Local, Local), String> {
+        let (hi, lo) = self.run_space(m, b);
+        let edit = self.edit_if();
+        let (block_at, sig) = self.import(m, &edit, "block-at")?;
+        let ret = self.types.result_of(&edit, "block-at")?;
+        let (po, _, err) = self.types.result_payload(&ret)?;
+        let err = err.ok_or("`world-edit.block-at` gives no error")?;
+        let quiet = [
+            self.types.case(&err, "unloaded")?,
+            self.types.case(&err, "unknown-space")?,
+        ];
+        let rp = Self::alloc(b, self.types.size(&ret).max(16), 8);
+        let mut args = vec![l(hi), l(lo)];
+        for v in place {
+            args.push(l(b.un(UnOp::Wrap, ValTy::I64, l(v))));
+        }
+        args.push(l(rp));
+        self.checked_read(&sig, &args, b)?;
+        b.emit(Inst::Call {
+            callee: block_at,
+            args,
+            results: vec![],
+        });
+        let read = b.set(ValTy::I32, Expr::Op(i32c(1)));
+        let failed = b.load(MemTy::U8, l(rp), 0);
+        b.if_(l(failed), |b| {
+            let case = b.load(MemTy::U8, l(rp), po);
+            for q in quiet {
+                let is = b.bin32(BinOp::Eq, l(case), i32c(q as i32));
+                b.if_(l(is), |b| b.assign(read, Expr::Op(i32c(0))));
+            }
+        });
+        // What isn't loaded, or is in no open world, is read as nothing; any other
+        // refusal is the run's failure.
+        let refused = b.bin32(BinOp::And, l(failed), l(read));
+        let mut said = Ok(());
+        b.if_(l(refused), |b| {
+            said = self.refuse_saying(b, m, &ret, rp, "the block was not read", &[], &EDIT_WORDS);
+        });
+        said?;
+        let value = b.set(ValTy::I32, Expr::Op(i32c(0)));
+        b.if_(l(read), |b| {
+            let v = b.load(MemTy::I32, l(rp), po);
+            b.assign(value, Expr::Op(l(v)));
+        });
+        Ok((read, value))
+    }
+
+    /// [`POSITION`]: the run's cell's place.
+    pub fn position_of_block_fn(&self, m: &mut Module) -> Result<Function, String> {
+        let g = self.cell_global(m);
+        let mut b = FnBuilder::new(POSITION, vec![], vec![ValTy::I64; 3]);
+        let c = b.set(ValTy::I32, Expr::Op(Operand::Global(g)));
+        let mut out = Vec::new();
+        for at in [CELL_X, CELL_Y, CELL_Z] {
+            let v = b.load(MemTy::I32, l(c), at);
+            out.push(l(b.un(UnOp::ExtendS, ValTy::I32, l(v))));
+        }
+        b.ret(out);
+        Ok(b.finish())
+    }
+
+    /// [`BLOCK_AT`]: the cell's value, its type (`block-values.type-of`) and the
+    /// type's key (`entity.asset-key` under `manifold:block`); none where nothing
+    /// was read.
+    pub fn block_at_fn(&self, m: &mut Module) -> Result<Function, String> {
+        let entity_if = format!("manifold:entity/entity@{}", self.resolved.version);
+        let (asset_key, key_sig) = self.import(m, &entity_if, "asset-key")?;
+        let key_ret = self.types.result_of(&entity_if, "asset-key")?;
+        let (kpo, kok, _) = self.types.result_payload(&key_ret)?;
+        let (some_po, _) = self
+            .types
+            .option_payload(&kok.ok_or("asset-key gives nothing")?)?;
+        let (reg, reg_len) = Self::text(m, BLOCK_REGISTRY);
+        let (lacks, lacks_len) = Self::text(m, "the game has no key for the block there");
+        let mut b = FnBuilder::new(
+            BLOCK_AT,
+            vec![ValTy::I64; 3],
+            vec![ValTy::I32, ValTy::I32, ValTy::I32],
+        );
+        let place = [b.param(0), b.param(1), b.param(2)];
+        let (read, value) = self.read_cell(m, &mut b, place)?;
+        let none = b.un(UnOp::Eqz, ValTy::I32, l(read));
+        b.if_(l(none), |b| b.ret(vec![i32c(0), i32c(0), i32c(0)]));
+        let (tp, tpo) = self.value_call(m, &mut b, "type-of", vec![l(value)], "type")?;
+        let ty = b.load(MemTy::I32, l(tp), tpo);
+        let kp = Self::alloc(&mut b, self.types.size(&key_ret).max(16), 8);
+        let args = vec![reg, reg_len, l(ty), l(kp)];
+        self.checked_read(&key_sig, &args, &b)?;
+        b.emit(Inst::Call {
+            callee: asset_key,
+            args,
+            results: vec![],
+        });
+        self.refuse_unless_ok(&mut b, m, &key_ret, kp, "the block's type was not named")?;
+        let some = b.load(MemTy::U8, l(kp), kpo);
+        let missing = b.un(UnOp::Eqz, ValTy::I32, l(some));
+        b.if_(l(missing), |b| {
+            b.call_fn(FAIL_HERE, vec![lacks.clone(), lacks_len.clone()], &[]);
+        });
+        let p = b.load(MemTy::I32, l(kp), kpo + some_po);
+        let n = b.load(MemTy::I32, l(kp), kpo + some_po + 4);
+        b.ret(vec![i32c(1), l(p), l(n)]);
+        Ok(b.finish())
+    }
+
+    /// [`IS_EMPTY`]: whether the cell holds air (value 0). What isn't loaded isn't
+    /// empty.
+    pub fn is_empty_fn(&self, m: &mut Module) -> Result<Function, String> {
+        let mut b = FnBuilder::new(IS_EMPTY, vec![ValTy::I64; 3], vec![ValTy::I32]);
+        let place = [b.param(0), b.param(1), b.param(2)];
+        let (read, value) = self.read_cell(m, &mut b, place)?;
+        let air = b.un(UnOp::Eqz, ValTy::I32, l(value));
+        let empty = b.bin32(BinOp::And, l(read), l(air));
+        b.ret(vec![l(empty)]);
+        Ok(b.finish())
+    }
+
+    /// [`SET_BLOCK`]: the type's default value (`entity.asset-id`, then
+    /// `block-values.default-value`) set at the place as the mod, checked at the
+    /// call and drafted. `unloaded`, `protected(reason)` and `busy` are the
+    /// script's `EditError`; any other refusal fails the run.
+    pub fn set_block_fn(&self, m: &mut Module) -> Result<Function, String> {
+        let entity_if = format!("manifold:entity/entity@{}", self.resolved.version);
+        let (asset_id, id_sig) = self.import(m, &entity_if, "asset-id")?;
+        let id_ret = self.types.result_of(&entity_if, "asset-id")?;
+        let (id_po, id_ok, _) = self.types.result_payload(&id_ret)?;
+        let (some_po, _) = self
+            .types
+            .option_payload(&id_ok.ok_or("`entity.asset-id` gives nothing")?)?;
+        let edit = self.edit_if();
+        let (set_block, sig) = self.import(m, &edit, "set-block")?;
+        let ret = self.types.result_of(&edit, "set-block")?;
+        let (po, _, err) = self.types.result_payload(&ret)?;
+        let err = err.ok_or("`world-edit.set-block` gives no error")?;
+        let words_at = po + self.types.variant_payload(&err)?;
+        // The engine's cases the script names, as the script's `EditError` numbers
+        // them: unloaded 0, protected 1, busy 2.
+        let own: Vec<(u32, i32)> = [("unloaded", 0), ("protected", 1), ("busy", 2)]
+            .iter()
+            .map(|(name, k)| Ok((self.types.case(&err, name)?, *k)))
+            .collect::<Result<_, String>>()?;
+        let actor = self.types.param_of(&edit, "set-block", "actor")?;
+        let mod_self = self.types.case(&actor, "mod-self")?;
+        let actor_flat = self.types.flat(&actor)?;
+        let (reg, reg_len) = Self::text(m, BLOCK_REGISTRY);
+        let (lacks, lacks_len) = Self::text(m, "the game has no block of the type `set_block` names");
+        let mut b = FnBuilder::new(
+            SET_BLOCK,
+            vec![
+                ValTy::I64,
+                ValTy::I64,
+                ValTy::I64,
+                ValTy::I32,
+                ValTy::I32,
+            ],
+            vec![ValTy::I32, ValTy::I32, ValTy::I32],
+        );
+        let place = [b.param(0), b.param(1), b.param(2)];
+        let (key, key_len) = (b.param(3), b.param(4));
+        let ip = Self::alloc(&mut b, self.types.size(&id_ret).max(16), 8);
+        let args = vec![reg, reg_len, l(key), l(key_len), l(ip)];
+        self.checked_read(&id_sig, &args, &b)?;
+        b.emit(Inst::Call {
+            callee: asset_id,
+            args,
+            results: vec![],
+        });
+        self.refuse_unless_ok(&mut b, m, &id_ret, ip, "the type `set_block` names was not looked up")?;
+        let some = b.load(MemTy::U8, l(ip), id_po);
+        let none = b.un(UnOp::Eqz, ValTy::I32, l(some));
+        b.if_(l(none), |b| {
+            b.call_fn(FAIL_HERE, vec![lacks.clone(), lacks_len.clone()], &[]);
+        });
+        let ty = b.load(MemTy::I32, l(ip), id_po + some_po);
+        let (vp, vpo) = self.value_call(m, &mut b, "default-value", vec![l(ty)], "type")?;
+        let value = b.load(MemTy::I32, l(vp), vpo);
+        let (hi, lo) = self.run_space(m, &mut b);
+        let mut args = fill(vec![i32c(mod_self as i32)], &actor_flat);
+        args.extend([l(hi), l(lo)]);
+        for v in place {
+            args.push(l(b.un(UnOp::Wrap, ValTy::I64, l(v))));
+        }
+        args.push(l(value));
+        let rp = Self::alloc(&mut b, self.types.size(&ret).max(16), 8);
+        args.push(l(rp));
+        self.checked_read(&sig, &args, &b)?;
+        b.emit(Inst::Call {
+            callee: set_block,
+            args,
+            results: vec![],
+        });
+        let failed = b.load(MemTy::U8, l(rp), 0);
+        b.if_(l(failed), |b| {
+            let case = b.load(MemTy::U8, l(rp), po);
+            for (engine, k) in &own {
+                let is = b.bin32(BinOp::Eq, l(case), i32c(*engine as i32));
+                b.if_(l(is), |b| {
+                    // `protected` carries the engine's words; the others nothing.
+                    let (p, n) = if *k == 1 {
+                        (
+                            l(b.load(MemTy::I32, l(rp), words_at)),
+                            l(b.load(MemTy::I32, l(rp), words_at + 4)),
+                        )
+                    } else {
+                        (i32c(0), i32c(0))
+                    };
+                    b.ret(vec![i32c(*k), p, n]);
+                });
+            }
+        });
+        self.refuse_saying(&mut b, m, &ret, rp, "the block was not set", &[], &EDIT_WORDS)?;
+        b.ret(vec![i32c(-1), i32c(0), i32c(0)]);
+        Ok(b.finish())
+    }
+
+    /// [`IS_NIGHT`]: `world-time.sun-of` the run's world: its `is-night`; false in a
+    /// world with no day.
+    pub fn is_night_fn(&self, m: &mut Module) -> Result<Function, String> {
+        let iface = format!("manifold:world/world-time@{}", self.resolved.version);
+        let (sun_of, sig) = self.import(m, &iface, "sun-of")?;
+        let ret = self.types.result_of(&iface, "sun-of")?;
+        let (spo, sun) = self.types.option_payload(&ret)?;
+        let (night_at, _) = self.types.field(&sun, "is-night")?;
+        let mut b = FnBuilder::new(IS_NIGHT, vec![], vec![ValTy::I32]);
+        let (hi, lo) = self.run_space(m, &mut b);
+        let rp = Self::alloc(&mut b, self.types.size(&ret).max(16), 8);
+        let args = vec![l(hi), l(lo), l(rp)];
+        self.checked(&sig, &args, &b)?;
+        b.emit(Inst::Call {
+            callee: sun_of,
+            args,
+            results: vec![],
+        });
+        let some = b.load(MemTy::U8, l(rp), 0);
+        let night = b.set(ValTy::I32, Expr::Op(i32c(0)));
+        b.if_(l(some), |b| {
+            let n = b.load(MemTy::U8, l(rp), spo + night_at);
+            b.assign(night, Expr::Op(l(n)));
+        });
+        b.ret(vec![l(night)]);
+        Ok(b.finish())
+    }
+}
+
+/// The system that runs a mod's block handlers.
+pub const SYSTEM_BLOCKS: &str = "block_events";
+/// Its function.
+pub const SYSTEM_BLOCKS_FN: &str = "patina.sys.blocks";
+
+/// One block type's handlers, as the block handler system runs them.
+pub struct BlockRuns<'a> {
+    /// The type's key (`game:nightbloom`).
+    pub key: String,
+    /// `on use(player: Player)`, and its label.
+    pub on_use: Option<(&'a patina_sema::HandlerSig, u32)>,
+    /// Each `on every`: its timer's key (`<mod>:<name>`), the function its code
+    /// is (`…#run`), and its label.
+    pub timers: Vec<(String, String, u32)>,
+    /// `on catch_up(missed:, away:)`, and its label.
+    pub catch_up: Option<(&'a patina_sema::HandlerSig, u32)>,
+}
+
+impl Glue<'_> {
+    /// The asset id of the block type `key` (its type): asked once and kept in
+    /// `kept` (-1 until then).
+    fn block_type_id(
+        &self,
+        m: &mut Module,
+        b: &mut FnBuilder,
+        key: &(Operand, Operand),
+        kept: patina_ir::GlobalId,
+    ) -> Result<Local, String> {
+        let entity_if = format!("manifold:entity/entity@{}", self.resolved.version);
+        let (asset_id, sig) = self.import(m, &entity_if, "asset-id")?;
+        let ret = self.types.result_of(&entity_if, "asset-id")?;
+        let (po, ok, _) = self.types.result_payload(&ret)?;
+        let (some_po, _) = self
+            .types
+            .option_payload(&ok.ok_or("`entity.asset-id` gives nothing")?)?;
+        let (reg, reg_len) = Self::text(m, BLOCK_REGISTRY);
+        let id = b.set(ValTy::I32, Expr::Op(Operand::Global(kept)));
+        let unknown = b.bin32(BinOp::Eq, l(id), i32c(-1));
+        let mut said = Ok(());
+        b.if_(l(unknown), |b| {
+            let rp = Self::alloc(b, self.types.size(&ret).max(16), 8);
+            let args = vec![reg, reg_len, key.0.clone(), key.1.clone(), l(rp)];
+            if let Err(e) = self.checked_read(&sig, &args, b) {
+                said = Err(e);
+            }
+            b.emit(Inst::Call {
+                callee: asset_id,
+                args,
+                results: vec![],
+            });
+            if let Err(e) = self.refuse_unless_ok(b, m, &ret, rp, "a block type was not looked up") {
+                said = Err(e);
+            }
+            // A type the game lacks is no type the engine runs code for: -2.
+            let some = b.load(MemTy::U8, l(rp), po);
+            b.assign(id, Expr::Op(i32c(-2)));
+            b.if_(l(some), |b| {
+                let v = b.load(MemTy::I32, l(rp), po + some_po);
+                b.assign(id, Expr::Op(l(v)));
+            });
+            b.emit(Inst::SetGlobal(kept, l(id)));
+        });
+        said?;
+        Ok(id)
+    }
+
+    /// One handler of a block's, on `cell` of type `ty`: the cell entered, the
+    /// handler's code (`function`) called with its values, the cell left [B1, B4,
+    /// B5].
+    #[allow(clippy::too_many_arguments)]
+    fn run_block_handler(
+        &self,
+        m: &mut Module,
+        b: &mut FnBuilder,
+        enter: &patina_ir::Callee,
+        leave: &patina_ir::Callee,
+        function: &str,
+        label: u32,
+        cell: [Local; 5],
+        ty: Local,
+        values: Vec<Operand>,
+    ) -> Result<(), String> {
+        b.emit(Inst::Call {
+            callee: enter.clone(),
+            args: vec![i32c(label as i32), i64c(0)],
+            results: vec![],
+        });
+        // Each run draws afresh [T4].
+        if let Some(g) = *self.draws.borrow() {
+            b.emit(Inst::SetGlobal(g, i32c(0)));
+        }
+        let before = self.enter_cell(m, b, cell, l(ty))?;
+        let subject = cell_subject(b, cell);
+        let mut args = vec![i32c(0), i64c(0), l(subject)];
+        args.extend(values);
+        b.call_fn(function, args, &[]);
+        let g = self.cell_global(m);
+        b.emit(Inst::SetGlobal(g, l(before)));
+        b.emit(Inst::Call {
+            callee: leave.clone(),
+            args: vec![i64c(0)],
+            results: vec![],
+        });
+        Ok(())
+    }
+
+    /// [`SYSTEM_BLOCKS_FN`]`(bundle)`: the block handler system. It takes the mod's
+    /// host events and runs, for each, the handlers of the block type it is about,
+    /// one cell at a time with the cell as `block`:
+    ///
+    /// - 27, `BlockEvent`: a player used a cell (`what` is `used`): the type's
+    ///   `on use`, with the player [B1];
+    /// - 28, `BlockTimerRuns`: one timer's runs this tick: its `on every` on each
+    ///   cell [B4];
+    /// - 29, `BlockCatchUps`: a type's cells whose chunk came back: its
+    ///   `on catch_up`, with its timer's missed runs and the time away [B5].
+    ///
+    /// Each record is a nested run (`journal`), marked handled after its last
+    /// cell. Any other record is passed over.
+    pub fn block_system(
+        &self,
+        m: &mut Module,
+        runs: &[BlockRuns<'_>],
+    ) -> Result<Vec<Function>, String> {
+        let v = &self.resolved.version;
+        let host_events = format!("manifold:core/host-events@{v}");
+        let journal = format!("manifold:core/journal@{v}");
+        let diag = format!("manifold:core/diagnostics@{v}");
+        let time = format!("manifold:world/world-time@{v}");
+        let (take, take_sig) = self.import(m, &host_events, "take-events")?;
+        let (handled, _) = self.import(m, &host_events, "handled")?;
+        let (begin, _) = self.import(m, &journal, "begin")?;
+        let (commit, _) = self.import(m, &journal, "commit")?;
+        let (enter, _) = self.import(m, &diag, "enter")?;
+        let (leave, _) = self.import(m, &diag, "leave")?;
+        let catch_ups = runs.iter().any(|r| r.catch_up.is_some());
+        let rate = if catch_ups {
+            Some(self.import(m, &time, "tick-rate")?.0)
+        } else {
+            None
+        };
+        let kept: Vec<patina_ir::GlobalId> = runs.iter().map(|_| m.global(-1)).collect();
+        let keys: Vec<(Operand, Operand)> = runs.iter().map(|r| Self::text(m, &r.key)).collect();
+        let timer_keys: Vec<Vec<(Operand, Operand)>> = runs
+            .iter()
+            .map(|r| r.timers.iter().map(|(k, _, _)| Self::text(m, k)).collect())
+            .collect();
+
+        let schemas = &self.bundle.schemas;
+        let record = schemas.fields("HostEventRecord")?.to_vec();
+        let mut skips = crate::codec::Skips::new(schemas);
+        skips.wanted.insert("HostEvent".into());
+        let mut b = FnBuilder::new(SYSTEM_BLOCKS_FN, vec![ValTy::I32], vec![]);
+        let handle = b.param(0);
+        b.emit(Inst::SetGlobal(self.bundle_global, l(handle)));
+        self.no_timer_runs(&mut b);
+        if self.logs_refusals {
+            b.call_fn(crate::glue_ext::LOG_REFUSALS, vec![], &[]);
+        }
+        let te = Self::alloc(&mut b, 8, 4);
+        let args = vec![l(te)];
+        self.checked(&take_sig, &args, &b)?;
+        b.emit(Inst::Call {
+            callee: take,
+            args,
+            results: vec![],
+        });
+        let ptr = b.load(MemTy::I32, l(te), 0);
+        let len = b.load(MemTy::I32, l(te), 4);
+        let empty = b.un(UnOp::Eqz, ValTy::I32, l(len));
+        b.if_(l(empty), |b| b.ret(vec![]));
+        let p = b.set(ValTy::I32, Expr::Op(l(ptr)));
+        let count = read_varint32(&mut b, p);
+        let i = b.set(ValTy::I32, Expr::Op(i32c(0)));
+        // A string at `p` (advancing it): where its bytes are, and how many.
+        let text_at = |b: &mut FnBuilder, p: Local| {
+            let n = read_varint32(b, p);
+            let at = b.set(ValTy::I32, Expr::Op(l(p)));
+            b.assign(p, Expr::Bin(BinOp::Add, ValTy::I32, l(p), l(n)));
+            (at, n)
+        };
+        let same = |b: &mut FnBuilder, at: Local, n: Local, key: &(Operand, Operand)| {
+            b.call_fn(
+                patina_ir::runtime::STR_EQ,
+                vec![l(at), l(n), key.0.clone(), key.1.clone()],
+                &[ValTy::I32],
+            )[0]
+        };
+        let mut failure: Result<(), String> = Ok(());
+        b.loop_(|b| {
+            let done = b.bin32(BinOp::GeS, l(i), l(count));
+            b.emit(Inst::BrIf(l(done), 1));
+            b.call(begin.clone(), vec![], &[ValTy::I32]);
+            for f in &record {
+                if f.name != "event" {
+                    skips.skip(b, &f.ty, p);
+                    continue;
+                }
+                // Where the next record starts, whatever this one is.
+                let at = b.set(ValTy::I32, Expr::Op(l(p)));
+                let next = b.call_fn(
+                    &crate::codec::skip_name("HostEvent"),
+                    vec![l(at)],
+                    &[ValTy::I32],
+                )[0];
+                let tag = read_varint32(b, p);
+                let is = |b: &mut FnBuilder, k: i32| b.bin32(BinOp::Eq, l(tag), i32c(k));
+                // 27: `BlockEvent { space, pos, value, what }`; a use is `what` 3:
+                // `{ peer, player, body, body_id }`.
+                if runs.iter().any(|r| r.on_use.is_some()) {
+                    let used = is(b, 27);
+                    b.if_(l(used), |b| {
+                        let cell = read_owner_cell(b, p);
+                        let value = read_varint32(b, p);
+                        let what = read_varint32(b, p);
+                        let use_ = b.bin32(BinOp::Eq, l(what), i32c(3));
+                        b.if_(l(use_), |b| {
+                            let peer = read_varint(b, p);
+                            let hi = crate::requests::read_be64(b, p);
+                            let lo = crate::requests::read_be64(b, p);
+                            let body = read_varint(b, p);
+                            let body_id = read_varint(b, p);
+                            let ty = match self.value_call(m, b, "type-of", vec![l(value)], "type") {
+                                Ok((tp, tpo)) => b.load(MemTy::I32, l(tp), tpo),
+                                Err(e) => {
+                                    failure = Err(e);
+                                    return;
+                                }
+                            };
+                            for (k, r) in runs.iter().enumerate() {
+                                let Some((h, label)) = r.on_use else { continue };
+                                let id = match self.block_type_id(m, b, &keys[k], kept[k]) {
+                                    Ok(id) => id,
+                                    Err(e) => {
+                                        failure = Err(e);
+                                        return;
+                                    }
+                                };
+                                let ours = b.bin32(BinOp::Eq, l(ty), l(id));
+                                b.if_(l(ours), |b| {
+                                    let player = if h.params.is_empty() {
+                                        vec![]
+                                    } else {
+                                        vec![l(peer), l(hi), l(lo), l(body), l(body_id)]
+                                    };
+                                    if let Err(e) = self.run_block_handler(
+                                        m, b, &enter, &leave, &h.qualified, label, cell, ty,
+                                        player,
+                                    ) {
+                                        failure = Err(e);
+                                    }
+                                });
+                            }
+                        });
+                    });
+                }
+                // 28: `BlockTimerRuns { timer, runs: [{ space, pos, value }] }`.
+                if runs.iter().any(|r| !r.timers.is_empty()) {
+                    let timed = is(b, 28);
+                    b.if_(l(timed), |b| {
+                        let (name, n) = text_at(b, p);
+                        for (k, r) in runs.iter().enumerate() {
+                            for (t, (_, function, label)) in r.timers.iter().enumerate() {
+                                let this = same(b, name, n, &timer_keys[k][t]);
+                                b.if_(l(this), |b| {
+                                    let id = match self.block_type_id(m, b, &keys[k], kept[k]) {
+                                        Ok(id) => id,
+                                        Err(e) => {
+                                            failure = Err(e);
+                                            return;
+                                        }
+                                    };
+                                    let cells = read_varint32(b, p);
+                                    let j = b.set(ValTy::I32, Expr::Op(i32c(0)));
+                                    b.loop_(|b| {
+                                        let done = b.bin32(BinOp::GeS, l(j), l(cells));
+                                        b.emit(Inst::BrIf(l(done), 1));
+                                        b.assign(j, Expr::Bin(BinOp::Add, ValTy::I32, l(j), i32c(1)));
+                                        let cell = read_owner_cell(b, p);
+                                        read_varint(b, p);
+                                        if let Err(e) = self.run_block_handler(
+                                            m, b, &enter, &leave, function, *label, cell, id,
+                                            vec![],
+                                        ) {
+                                            failure = Err(e);
+                                        }
+                                        b.emit(Inst::Br(0));
+                                    });
+                                });
+                            }
+                        }
+                    });
+                }
+                // 29: `BlockCatchUps { block_type, calls: [{ space, pos, value,
+                // away, missed: [(timer, runs)] }] }`.
+                if let Some(rate) = &rate {
+                    let caught = is(b, 29);
+                    b.if_(l(caught), |b| {
+                        let (name, n) = text_at(b, p);
+                        for (k, r) in runs.iter().enumerate() {
+                            let Some((h, label)) = r.catch_up else { continue };
+                            let this = same(b, name, n, &keys[k]);
+                            b.if_(l(this), |b| {
+                                let id = match self.block_type_id(m, b, &keys[k], kept[k]) {
+                                    Ok(id) => id,
+                                    Err(e) => {
+                                        failure = Err(e);
+                                        return;
+                                    }
+                                };
+                                let per_second = b.call(rate.clone(), vec![], &[ValTy::I32])[0];
+                                let per_second = b.un(UnOp::ExtendU, ValTy::I32, l(per_second));
+                                let per_second = b.un(UnOp::I64ToF64, ValTy::I64, l(per_second));
+                                let calls = read_varint32(b, p);
+                                let j = b.set(ValTy::I32, Expr::Op(i32c(0)));
+                                b.loop_(|b| {
+                                    let done = b.bin32(BinOp::GeS, l(j), l(calls));
+                                    b.emit(Inst::BrIf(l(done), 1));
+                                    b.assign(j, Expr::Bin(BinOp::Add, ValTy::I32, l(j), i32c(1)));
+                                    let cell = read_owner_cell(b, p);
+                                    read_varint(b, p);
+                                    let away = read_varint(b, p);
+                                    // Its own timer's missed runs, by the timer's key.
+                                    let missed = b.set(ValTy::I64, Expr::Op(i64c(0)));
+                                    let timers = read_varint32(b, p);
+                                    let t = b.set(ValTy::I32, Expr::Op(i32c(0)));
+                                    b.loop_(|b| {
+                                        let done = b.bin32(BinOp::GeS, l(t), l(timers));
+                                        b.emit(Inst::BrIf(l(done), 1));
+                                        b.assign(t, Expr::Bin(BinOp::Add, ValTy::I32, l(t), i32c(1)));
+                                        let (tn, tl) = text_at(b, p);
+                                        let runs_missed = read_varint(b, p);
+                                        if let Some(own) = timer_keys[k].first() {
+                                            let mine = same(b, tn, tl, own);
+                                            b.if_(l(mine), |b| {
+                                                b.assign(missed, Expr::Op(l(runs_missed)))
+                                            });
+                                        }
+                                        b.emit(Inst::Br(0));
+                                    });
+                                    let ticks = b.un(UnOp::I64ToF64, ValTy::I64, l(away));
+                                    let secs = b.set(
+                                        ValTy::F64,
+                                        Expr::Bin(BinOp::DivS, ValTy::F64, l(ticks), l(per_second)),
+                                    );
+                                    let values: Vec<Operand> = h
+                                        .params
+                                        .iter()
+                                        .map(|p| if p.name == "away" { l(secs) } else { l(missed) })
+                                        .collect();
+                                    if let Err(e) = self.run_block_handler(
+                                        m, b, &enter, &leave, &h.qualified, label, cell, id,
+                                        values,
+                                    ) {
+                                        failure = Err(e);
+                                    }
+                                    b.emit(Inst::Br(0));
+                                });
+                            });
+                        }
+                    });
+                }
+                b.assign(p, Expr::Op(l(next)));
+            }
+            b.emit(Inst::Call {
+                callee: handled.clone(),
+                args: vec![i32c(1)],
+                results: vec![],
+            });
+            b.call(commit.clone(), vec![], &[ValTy::I32]);
+            b.assign(i, Expr::Bin(BinOp::Add, ValTy::I32, l(i), i32c(1)));
+            b.emit(Inst::Br(0));
+        });
+        failure?;
+        b.ret(vec![]);
+        let mut out = skips.finish()?;
+        out.push(b.finish());
+        Ok(out)
+    }
+}

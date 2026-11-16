@@ -724,6 +724,20 @@ impl<'a> Glue<'a> {
                     used.fail = true;
                     self.receive_fn(m)?
                 }
+                Lowering::BlockPosition => self.position_of_block_fn(m)?,
+                Lowering::BlockAt => {
+                    used.fail = true;
+                    self.block_at_fn(m)?
+                }
+                Lowering::IsEmpty => {
+                    used.fail = true;
+                    self.is_empty_fn(m)?
+                }
+                Lowering::SetBlock => {
+                    used.fail = true;
+                    self.set_block_fn(m)?
+                }
+                Lowering::IsNight => self.is_night_fn(m)?,
                 _ => continue,
             };
             add(m, f);
@@ -1151,17 +1165,23 @@ impl<'a> Glue<'a> {
                             needed.insert(binding);
                             out.push(call(crate::blocks::RECEIVE, args, results));
                         }
-                        // Built with the block handler system, which fills the
-                        // run's cell and knows who caused the run (host events 27
-                        // to 29); the build refuses a block until then.
+                        // The run's block, and the world it is in: `block` and
+                        // `world` carry no values, so the arguments are the place
+                        // (and the type), each to its glue [B6, A8].
                         Lowering::BlockPosition
                         | Lowering::BlockAt
                         | Lowering::IsEmpty
                         | Lowering::SetBlock
                         | Lowering::IsNight => {
-                            return Err(format!(
-                                "`{lowering:?}` is not built by the Manifold backend yet (rung 11, stage 5)"
-                            ));
+                            needed.insert(binding);
+                            let name = match lowering {
+                                Lowering::BlockPosition => crate::blocks::POSITION,
+                                Lowering::BlockAt => crate::blocks::BLOCK_AT,
+                                Lowering::IsEmpty => crate::blocks::IS_EMPTY,
+                                Lowering::SetBlock => crate::blocks::SET_BLOCK,
+                                _ => crate::blocks::IS_NIGHT,
+                            };
+                            out.push(call(name, args, results));
                         }
                     }
                 }

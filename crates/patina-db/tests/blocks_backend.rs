@@ -102,10 +102,9 @@ fn a_gift_goes_by_the_delivery_rule() {
 
 // ---- A block's glue, run against a scripted engine ----------------------------------
 //
-// The block handler system comes with the engine's block events 27 to 29, and until
-// then the build refuses a block (P0472). So these lower a block's instructions
-// with the real host's WIT and run them in the interpreter, the cell record laid
-// out as the handler system will lay it (`patina_manifold::blocks`). The engine's
+// These lower a block's instructions with the real host's WIT and run them in the
+// interpreter, the cell record laid out as the block handler system and a block's
+// call lay it (`patina_manifold::blocks`). The engine's
 // block values here: the bloom is type 7, and a value is 1000 + 2 × stage's index
 // + lit; `stage` runs from 1 to 5, slot 3; `lit` is a bool, slot 4. Water is type
 // 21, grass 22, and only water is near the cell.
@@ -785,4 +784,234 @@ fn freezing_a_conveyor_sets_its_cell_and_its_thaw_waits_on_the_cell() {
     );
     assert_eq!(bytes(&run, raised[0][5], raised[0][6]), b"conveyor.thawed");
     assert_eq!(asked(&run, "finish").len(), 1, "it ends");
+}
+
+// ---- The block handler system: host events 27 to 29 [B1, B4, B5] -----------------
+//
+// A bloom whose timer grows it at night near water, whose use resets it, and whose
+// catch-up adds half the runs it missed. The engine's values here: the bloom is
+// type 7, a value is 1000 + stage; water is type 21 and near every cell.
+
+const BLOOM_HANDLERS: &str = "block Bloom {
+    let grow_time = 8min
+
+    on every ~grow_time {
+        if !world.clock.is_night { return }
+        if !block.near(@m:water, within: 4) { return }
+        if block.stage < 4 { block.stage += 1 }
+    }
+
+    on use(player: Player) {
+        block.stage = 0
+    }
+
+    on catch_up(missed: int, away: time) {
+        block.stage = min(block.stage + missed div 2, 4)
+    }
+}
+";
+const BLOOM_HANDLERS_DEF: &str = r#"Block(
+    name: "m:bloom",
+    properties: [(name: "stage", kind: Int(min: 0, max: 4), default: 0)],
+    traits: { "manifold:usable": true },
+)"#;
+const TIMER_KEY: &str = "m:Bloom.every ~grow_time";
+
+fn bloom_handlers() -> patina_manifold::Linked {
+    let backend = engine::backend()
+        .expect("an engine checkout: PATINA_MANIFOLD_ENGINE, or one linked at engine/");
+    let mut db = Db::new(Arc::clone(&backend));
+    let mut assets = Assets::parse("block m:water\n");
+    assets.add_block(
+        patina_manifold::block_defs::read("bloom.ron", BLOOM_HANDLERS_DEF).expect("a definition"),
+    );
+    db.set_assets(assets);
+    db.set_file("scripts/bloom.pta", BLOOM_HANDLERS.to_string());
+    let built = db.build("m", &Default::default());
+    let errors: Vec<_> = built.diagnostics.iter().filter(|d| d.is_error()).collect();
+    assert!(errors.is_empty(), "{errors:#?}");
+    built.linked.expect("it links")
+}
+
+/// A cell in a record: the world's 16 bytes, the place's three zigzag numbers.
+fn cell_bytes(pos: [i32; 3]) -> Vec<u8> {
+    let mut out = [&0x1111u64.to_be_bytes()[..], &0x2222u64.to_be_bytes()[..]].concat();
+    for v in pos {
+        out.extend(varint(((v << 1) ^ (v >> 31)) as u32 as u64));
+    }
+    out
+}
+
+fn text_bytes(s: &str) -> Vec<u8> {
+    [varint(s.len() as u64), s.as_bytes().to_vec()].concat()
+}
+
+/// The engine's answers for the bloom, `stage` the cell's stage.
+fn bloom_host(stage: u32) -> Scripted {
+    let mut h = Scripted::new();
+    h.on("manifold:world/world-edit#block-at", move |cx, args| {
+        let rp = args[5].i32() as u32;
+        cx.u8(rp, 0);
+        cx.u32(rp + 4, 1000 + stage);
+        Ok(vec![])
+    });
+    h.on("manifold:world/block-values#type-of", |cx, args| {
+        let rp = args[1].i32() as u32;
+        cx.u8(rp, 0);
+        cx.u32(rp + 4, BLOOM);
+        Ok(vec![])
+    });
+    h.on("manifold:entity/entity#asset-id", |cx, args| {
+        let rp = args[4].i32() as u32;
+        let id = match cx.text(args[2], args[3]).as_str() {
+            "m:bloom" => BLOOM,
+            "m:water" => WATER,
+            other => panic!("asked for {other}"),
+        };
+        cx.u8(rp, 0);
+        cx.u8(rp + 4, 1);
+        cx.u32(rp + 8, id);
+        Ok(vec![])
+    });
+    h.on("manifold:world/block-values#prop-slot", |cx, args| {
+        let rp = args[3].i32() as u32;
+        cx.u8(rp, 0);
+        cx.u32(rp + 4, 3);
+        cx.u8(rp + 8, 0);
+        cx.u32(rp + 12, 0);
+        cx.u32(rp + 16, 4);
+        Ok(vec![])
+    });
+    h.on("manifold:world/block-values#prop", |cx, args| {
+        let rp = args[2].i32() as u32;
+        cx.u8(rp, 0);
+        cx.u32(rp + 4, args[0].i32() as u32 - 1000);
+        Ok(vec![])
+    });
+    h.on("manifold:world/block-values#with-prop", |cx, args| {
+        let rp = args[3].i32() as u32;
+        cx.u8(rp, 0);
+        cx.u32(rp + 4, 1000 + args[2].i32() as u32);
+        Ok(vec![])
+    });
+    h.on("manifold:world/world-edit#set-block", |cx, args| {
+        cx.u8(args[10].i32() as u32, 0);
+        Ok(vec![])
+    });
+    // `option<sun>`: night.
+    h.on("manifold:world/world-time#sun-of", |cx, args| {
+        let rp = args[2].i32() as u32;
+        cx.u8(rp, 1);
+        cx.u8(rp + 8, 1);
+        Ok(vec![])
+    });
+    h.on("manifold:world/world-edit#count-near", |cx, args| {
+        let rp = args[10].i32() as u32;
+        cx.u8(rp, 0);
+        cx.u32(rp + 4, 1);
+        Ok(vec![])
+    });
+    h.on("manifold:core/host-events#handled", |_, _| Ok(vec![]));
+    h
+}
+
+/// The block system's run over one record (`tick`, then `event`).
+fn heard(linked: &patina_manifold::Linked, stage: u32, event: Vec<u8>) -> Machine<'_, Scripted> {
+    let mut h = bloom_host(stage);
+    let records = [varint(1), varint(1), event].concat();
+    h.on("manifold:core/host-events#take-events", move |cx, args| {
+        let rp = args[0].i32() as u32;
+        let at = cx.alloc(&records);
+        cx.u32(rp, at);
+        cx.u32(rp + 4, records.len() as u32);
+        Ok(vec![])
+    });
+    let mut run = Machine::new(&linked.pir, h);
+    run.call(patina_manifold::blocks::SYSTEM_BLOCKS_FN, &[Val::I32(1)])
+        .unwrap();
+    assert!(run.host.failing.is_empty(), "{:?}", run.host.failing);
+    run
+}
+
+/// The value each `set-block` set, and where.
+fn set(run: &Machine<'_, Scripted>) -> Vec<([Val; 3], Val)> {
+    asked(run, "set-block")
+        .into_iter()
+        .map(|a| ([a[6], a[7], a[8]], a[9]))
+        .collect()
+}
+
+#[test]
+fn a_timer_run_grows_each_cell_it_names() {
+    let linked = bloom_handlers();
+    // 28: `BlockTimerRuns { timer, runs: [two cells] }`.
+    let event = [
+        varint(28),
+        text_bytes(TIMER_KEY),
+        varint(2),
+        cell_bytes([5, 64, -3]),
+        varint(1002),
+        cell_bytes([6, 64, -3]),
+        varint(1002),
+    ]
+    .concat();
+    let run = heard(&linked, 2, event);
+    assert_eq!(
+        set(&run),
+        [
+            ([Val::I32(5), Val::I32(64), Val::I32(-3)], Val::I32(1003)),
+            ([Val::I32(6), Val::I32(64), Val::I32(-3)], Val::I32(1003)),
+        ]
+    );
+    assert_eq!(asked(&run, "handled").len(), 1);
+}
+
+#[test]
+fn a_use_runs_the_used_types_handler() {
+    let linked = bloom_handlers();
+    // 27: `BlockEvent { space, pos, value, what: used { peer, player, body,
+    // body_id } }`.
+    let event = [
+        varint(27),
+        cell_bytes([5, 64, -3]),
+        varint(1004),
+        varint(3),
+        varint(9),
+        vec![0xAB; 16],
+        varint(70),
+        varint(700),
+    ]
+    .concat();
+    let run = heard(&linked, 4, event);
+    assert_eq!(
+        set(&run),
+        [([Val::I32(5), Val::I32(64), Val::I32(-3)], Val::I32(1000))]
+    );
+}
+
+#[test]
+fn a_catch_up_hears_its_timers_missed_runs() {
+    let linked = bloom_handlers();
+    // 29: `BlockCatchUps { block_type, calls: [{ space, pos, value, away,
+    // missed: [(timer, runs)] }] }`: 3 missed of its own timer, 99 of another.
+    let event = [
+        varint(29),
+        text_bytes("m:bloom"),
+        varint(1),
+        cell_bytes([5, 64, -3]),
+        varint(1000),
+        varint(2400),
+        varint(2),
+        text_bytes("other:Mod.every 1s"),
+        varint(99),
+        text_bytes(TIMER_KEY),
+        varint(3),
+    ]
+    .concat();
+    let run = heard(&linked, 0, event);
+    // min(0 + 3 div 2, 4)
+    assert_eq!(
+        set(&run),
+        [([Val::I32(5), Val::I32(64), Val::I32(-3)], Val::I32(1001))]
+    );
 }

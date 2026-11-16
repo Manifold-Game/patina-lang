@@ -1136,25 +1136,6 @@ impl Db {
                 );
             }
         }
-        // A block's event handlers check, but are not built yet: they wait on the
-        // engine's block events with whole ids (host events 27 to 29). A block
-        // with functions alone is built. Said of the mod, not of a script, since
-        // nothing in the script is wrong.
-        if !diagnostics.iter().any(Diagnostic::is_error) {
-            for c in components
-                .iter()
-                .filter(|c| c.is_block() && !c.handlers.is_empty())
-            {
-                diagnostics.push(Diagnostic::error(
-                    "P0472",
-                    patina_syntax::TextRange::default(),
-                    format!(
-                        "`{}` is a block with event handlers, which this compiler checks but does not build yet",
-                        c.name
-                    ),
-                ));
-            }
-        }
         if diagnostics.iter().any(Diagnostic::is_error) {
             return Build {
                 diagnostics,

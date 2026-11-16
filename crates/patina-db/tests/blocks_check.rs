@@ -70,14 +70,10 @@ fn at<'s>(src: &'s str, d: &Diagnostic) -> &'s str {
     &src[d.range.start as usize..d.range.end as usize]
 }
 
-/// What a mod with only clean blocks says: at most that a block's handlers
-/// aren't built yet, and nothing about any script.
+/// What a mod with only clean blocks says: nothing that stops its build.
 fn only_not_built(d: &[Diagnostic]) {
     let e = errors(d);
-    assert!(
-        e.iter().all(|(code, _)| *code == "P0472"),
-        "{e:#?}"
-    );
+    assert!(e.is_empty(), "{e:#?}");
 }
 
 #[test]
@@ -116,25 +112,17 @@ fn a_block_checks_against_its_definition() {
     // a block does here checks.
     let e = errors(&d);
     assert!(
-        e.iter()
-            .all(|(code, m)| *code == "P0472" || m.contains("nightbloom_not_a_key")),
+        e.iter().all(|(_, m)| m.contains("nightbloom_not_a_key")),
         "{e:#?}"
     );
 }
 
 #[test]
-fn a_clean_block_is_checked_and_not_built_yet() {
+fn a_clean_block_with_handlers_is_built() {
     let d = bloom(
         "    let grow_time = 8min\n\n    on use(player: Player) {\n        block.stage = 1\n    }",
     );
     only_not_built(&d);
-    let not_built = d.iter().find(|d| d.code == "P0472").unwrap();
-    assert_eq!(
-        not_built.message,
-        "`Bloom` is a block with event handlers, which this compiler checks but does not build yet"
-    );
-    // Said of the mod, not of a script: nothing in the script is wrong.
-    assert!(not_built.file.is_empty());
 }
 
 #[test]
@@ -339,16 +327,12 @@ fn a_property_is_kept_in_its_range() {
         "        if block.stage != 0 { block.stage -= 1 }",
     ] {
         let d = timer(body);
-        assert!(
-            errors(&d).iter().all(|(c, _)| *c == "P0472"),
-            "{body}\n{:#?}",
-            errors(&d)
-        );
+        assert!(errors(&d).is_empty(), "{body}\n{:#?}", errors(&d));
     }
     let d = bloom(
         "    let grow_time = 8min\n\n    on every ~grow_time {\n        return\n    }\n\n    on catch_up(missed: int, away: time) {\n        block.stage = min(block.stage + missed div 2, 4)\n    }",
     );
-    assert!(errors(&d).iter().all(|(c, _)| *c == "P0472"), "{d:#?}");
+    assert!(errors(&d).is_empty(), "{d:#?}");
 }
 
 #[test]

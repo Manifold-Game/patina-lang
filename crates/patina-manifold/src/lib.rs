@@ -404,7 +404,7 @@ impl Backend {
         if input
             .components
             .iter()
-            .any(|c| c.fns.iter().any(|f| f.timer.is_some()))
+            .any(|c| !c.is_block() && c.fns.iter().any(|f| f.timer.is_some()))
         {
             glue.timers = Some(timers::TimerState::new(&mut m));
         }
@@ -1040,6 +1040,95 @@ impl Backend {
                 scope: None,
             });
         }
+        // A block type's handlers [B1, B4, B5]: one system hears the mod's block
+        // events (a use, 27), its timers' runs (28) and its catch-ups (29), each
+        // type's by its key.
+        let mut block_runs: Vec<blocks::BlockRuns<'_>> = Vec::new();
+        let mut block_timer_decls: Vec<decls::BlockTimerDecl> = Vec::new();
+        let mut block_catch_ups: Vec<String> = Vec::new();
+        let mut block_events: Vec<(String, u8)> = Vec::new();
+        for (ci, c) in input.components.iter().enumerate() {
+            if !c.is_block() || c.handlers.is_empty() {
+                continue;
+            }
+            let key = c
+                .block
+                .as_ref()
+                .and_then(|b| b.def.as_ref())
+                .map(|d| d.key.clone())
+                .ok_or_else(|| format!("the block `{}` has no definition", c.name))?;
+            let mut r = blocks::BlockRuns {
+                key: key.clone(),
+                on_use: None,
+                timers: Vec::new(),
+                catch_up: None,
+            };
+            for (hi, h) in c.handlers.iter().enumerate() {
+                let label = labels
+                    .get(&(ci, BodyRef::Handler(hi)))
+                    .copied()
+                    .unwrap_or(0);
+                if h.every.is_some() {
+                    // Its code is the timer's function.
+                    let Some((fi, f)) = c.fns.iter().enumerate().find(|(_, f)| f.timer == Some(hi))
+                    else {
+                        continue;
+                    };
+                    let form = h.block_timer.ok_or_else(|| {
+                        format!("`{}` has no form the engine runs", h.qualified)
+                    })?;
+                    let label = labels.get(&(ci, BodyRef::Fn(fi))).copied().unwrap_or(0);
+                    r.timers.push((
+                        format!("{}:{}", input.mod_id, h.qualified),
+                        f.qualified.clone(),
+                        label,
+                    ));
+                    block_timer_decls.push(decls::BlockTimerDecl {
+                        name: h.qualified.clone(),
+                        block_type: key.clone(),
+                        form,
+                    });
+                } else if h.event == "use" {
+                    r.on_use = Some((h, label));
+                    block_events.push((key.clone(), 8));
+                } else if h.event == "catch_up" {
+                    r.catch_up = Some((h, label));
+                    block_catch_ups.push(key.clone());
+                }
+            }
+            block_runs.push(r);
+        }
+        if !block_runs.is_empty() {
+            for f in glue.block_system(&mut m, &block_runs)? {
+                if f.name == blocks::SYSTEM_BLOCKS_FN {
+                    system_fns.push(f.name.clone());
+                }
+                glue::add_once(&mut m, f);
+            }
+            systems.push(SystemDecl {
+                name: blocks::SYSTEM_BLOCKS.into(),
+                read_set: vec![],
+                write_set: vec![],
+                components: all_parts.clone(),
+                writes: all_writes.clone(),
+            });
+            let mut bits = 0u32;
+            if block_runs.iter().any(|r| r.on_use.is_some()) {
+                bits |= 1 << 27;
+            }
+            if block_runs.iter().any(|r| !r.timers.is_empty()) {
+                bits |= 1 << 28;
+            }
+            if block_runs.iter().any(|r| r.catch_up.is_some()) {
+                bits |= 1 << 29;
+            }
+            handlers.push(HandlerDecl {
+                system: blocks::SYSTEM_BLOCKS.into(),
+                entity_kinds: 0,
+                host_kinds: bits,
+                scope: None,
+            });
+        }
         // Clients' requests [A7]: one function each, run from the entity system.
         let mut requests: Vec<requests::RequestDispatch<'_>> = Vec::new();
         for (ci, c) in input.components.iter().enumerate() {
@@ -1178,6 +1267,10 @@ impl Backend {
         if glue.timers.is_some() {
             let mut all: Vec<timers::Timer> = Vec::new();
             for (ci, c) in input.components.iter().enumerate() {
+                // A block's timers are the engine's block timers [B4].
+                if c.is_block() {
+                    continue;
+                }
                 for f in &c.fns {
                     let (Some(hi), Some(run)) = (f.timer, m.function(&f.qualified)) else {
                         continue;
@@ -1719,6 +1812,9 @@ impl Backend {
                     })
                     .collect::<Vec<_>>(),
                 timers: &timer_decls,
+                block_timers: &block_timer_decls,
+                block_catch_ups: &block_catch_ups,
+                block_events: &block_events,
                 timer_system: (!timer_decls.is_empty()).then_some(timers::SYSTEM_TIMERS),
             },
         )?;

@@ -500,6 +500,40 @@ pub struct DeclInput<'a> {
     /// The system that runs the due ones (`ScriptDecls.timer_system`), if the mod
     /// has any.
     pub timer_system: Option<&'a str>,
+    /// The mod's block timers (`ScriptDecls.block_timers`) [B4].
+    pub block_timers: &'a [BlockTimerDecl],
+    /// The block types with a catch-up handler, by key [B5].
+    pub block_catch_ups: &'a [String],
+    /// The block events each type is heard for: its key and the kinds' bits (8,
+    /// used) [B1].
+    pub block_events: &'a [(String, u8)],
+}
+
+/// One block timer, as the engine runs it (`BlockTimerDecl`) [B4].
+pub struct BlockTimerDecl {
+    /// Its name within the mod (`Nightbloom.every ~grow_time`).
+    pub name: String,
+    /// Its block type's key.
+    pub block_type: String,
+    pub form: patina_sema::items::BlockTimer,
+}
+
+/// A block timer's form, in seconds (`TimerFormWire`).
+fn timer_form(t: patina_sema::items::BlockTimer) -> Value {
+    use patina_sema::items::BlockTimer as T;
+    let s = |bits: u64| Value::F32(f64::from_bits(bits) as f32);
+    match t {
+        T::Exact(x) => Value::variant("Exact", Value::record([("every_secs", s(x))])),
+        T::Memoryless(x) => Value::variant("Memoryless", Value::record([("mean_secs", s(x))])),
+        T::Chance { step, chance } => Value::variant(
+            "Chance",
+            Value::record([("step_secs", s(step)), ("chance", s(chance))]),
+        ),
+        T::Range(lo, hi) => Value::variant(
+            "Range",
+            Value::record([("min_secs", s(lo)), ("max_secs", s(hi))]),
+        ),
+    }
 }
 
 /// A request clients may send to a component (`RequestDecl`) [A7]: at the
@@ -940,6 +974,30 @@ pub fn encode(bundle: &HostBundle, input: &DeclInput<'_>) -> Result<Vec<u8>, Str
             Value::some(Value::record(script_fields(
                 vec![
                     ("handlers", Value::List(handlers)),
+                    (
+                        "block_timers",
+                        Value::list(input.block_timers.iter().map(|t| {
+                            Value::record([
+                                ("name", Value::str(t.name.clone())),
+                                ("block_type", Value::str(t.block_type.clone())),
+                                ("form", timer_form(t.form)),
+                                ("values", Value::List(Vec::new())),
+                            ])
+                        })),
+                    ),
+                    (
+                        "block_catch_ups",
+                        Value::list(input.block_catch_ups.iter().map(|k| Value::str(k.clone()))),
+                    ),
+                    (
+                        "block_events",
+                        Value::list(input.block_events.iter().map(|(k, kinds)| {
+                            Value::record([
+                                ("block_type", Value::str(k.clone())),
+                                ("kinds", Value::Uint(u64::from(*kinds))),
+                            ])
+                        })),
+                    ),
                     ("parts", Value::List(part_decls)),
                     ("field_roles", Value::List(roles)),
                     (
