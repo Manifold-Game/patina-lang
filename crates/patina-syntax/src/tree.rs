@@ -70,6 +70,11 @@ pub enum SyntaxKind {
     // ---- nodes ----
     SourceFile,
     Component,
+    /// `block Nightbloom { … }`: behaviour for a type of block [B1]. Its members are
+    /// read as a component's; the checker says which a block may have.
+    BlockItem,
+    /// `, chance: 0.05` after an `on every` interval: a roll each time [B4].
+    ChanceClause,
     /// `sync var clicks = 0` (state) or `var` alone.
     VarMember,
     /// `sync`, `sync(owner)`.

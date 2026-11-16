@@ -1122,6 +1122,16 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
             public: a.is_pub(),
         });
     }
+    // A block [B1] parses; what it means is checked from the next stage of rung 11.
+    // Until then it is refused, so nothing passes for a block the checker never read.
+    for b in sf.blocks() {
+        let at = b.name().or(b.keyword()).map_or(b.range(), |t| t.range);
+        out.diagnostics.push(Diagnostic::error(
+            "P0450",
+            at,
+            "a `block` isn't built in this compiler yet",
+        ));
+    }
     for comp in sf.components() {
         let Some(name) = comp.name() else { continue };
         type_name_check("component", name, &mut out.diagnostics);
@@ -3636,6 +3646,17 @@ fn handler_sig(
     {
         if let Some(p) = h.predicted() {
             diags.push(predicted_on_wrong_event(p.range, &event_name));
+        }
+        // `~` and `chance:` are a block's timers' [B4]; an entity's run exactly.
+        if let Some(at) = h.every_random().map(|t| t.range).or(h.chance_range()) {
+            diags.push(
+                Diagnostic::error(
+                    "P0451",
+                    at,
+                    "a component's `on every` runs exactly: `~` and `chance:` are for a block's timers",
+                )
+                .help("write how often it runs: `on every 8min`"),
+            );
         }
         let text = site_words(how_often.0);
         return Some(HandlerSig {

@@ -26,6 +26,7 @@ macro_rules! view {
 
 view!(SourceFile, SourceFile);
 view!(Component, Component);
+view!(BlockItem, BlockItem);
 view!(VarMember, VarMember);
 view!(UpgradeMember, UpgradeMember);
 view!(SettingMember, SettingMember);
@@ -72,6 +73,10 @@ fn name_token(node: &SyntaxNode) -> Option<&SyntaxToken> {
 impl<'a> SourceFile<'a> {
     pub fn components(self) -> impl Iterator<Item = Component<'a>> {
         self.0.nodes().filter_map(Component::cast)
+    }
+    /// `block Nightbloom { … }` [B1].
+    pub fn blocks(self) -> impl Iterator<Item = BlockItem<'a>> {
+        self.0.nodes().filter_map(BlockItem::cast)
     }
     pub fn enums(self) -> impl Iterator<Item = EnumItem<'a>> {
         self.0.nodes().filter_map(EnumItem::cast)
@@ -522,16 +527,46 @@ impl<'a> Component<'a> {
         trait_names(self.0)
     }
     pub fn members(self) -> impl Iterator<Item = Member<'a>> {
-        self.0.nodes().filter_map(|n| match n.kind {
-            K::VarMember => Some(Member::Var(VarMember(n))),
-            K::SettingMember => Some(Member::Setting(SettingMember(n))),
-            K::Handler => Some(Member::Handler(Handler(n))),
-            K::NeedsMember => Some(Member::Needs(NeedsMember(n))),
-            K::EventMember => Some(Member::Event(EventMember(n))),
-            K::FnMember => Some(Member::Fn(FnMember(n))),
-            K::UpgradeMember => Some(Member::Upgrade(UpgradeMember(n))),
-            _ => None,
-        })
+        members_of(self.0)
+    }
+}
+
+/// A component's or a block's members, in order.
+fn members_of(node: &SyntaxNode) -> impl Iterator<Item = Member<'_>> {
+    node.nodes().filter_map(|n| match n.kind {
+        K::VarMember => Some(Member::Var(VarMember(n))),
+        K::SettingMember => Some(Member::Setting(SettingMember(n))),
+        K::Handler => Some(Member::Handler(Handler(n))),
+        K::NeedsMember => Some(Member::Needs(NeedsMember(n))),
+        K::EventMember => Some(Member::Event(EventMember(n))),
+        K::FnMember => Some(Member::Fn(FnMember(n))),
+        K::UpgradeMember => Some(Member::Upgrade(UpgradeMember(n))),
+        _ => None,
+    })
+}
+
+impl<'a> BlockItem<'a> {
+    pub fn name(self) -> Option<&'a SyntaxToken> {
+        name_token(self.0)
+    }
+    /// The `block` word, where what is said of the item as a whole points.
+    pub fn keyword(self) -> Option<&'a SyntaxToken> {
+        self.0.token_text("block")
+    }
+    /// A word written before `block` (`pub`, `client`), which a block can't take.
+    pub fn modifier(self) -> Option<&'a SyntaxToken> {
+        self.0
+            .tokens()
+            .take_while(|t| t.text != "block")
+            .find(|t| t.kind == K::Ident)
+    }
+    pub fn traits(self) -> Vec<&'a SyntaxToken> {
+        trait_names(self.0)
+    }
+    /// Its members, read as a component's are: the checker says which a block may
+    /// have (`var` is not one) [B2].
+    pub fn members(self) -> impl Iterator<Item = Member<'a>> {
+        members_of(self.0)
     }
 }
 
@@ -630,6 +665,21 @@ impl<'a> Handler<'a> {
     /// How often an `on every` handler runs: the expression after `every` [T5].
     pub fn interval(self) -> Option<Expr<'a>> {
         self.0.nodes().find_map(Expr::cast)
+    }
+    /// `~` in `on every ~8min`: a chance every tick that averages the interval [B4].
+    pub fn every_random(self) -> Option<&'a SyntaxToken> {
+        self.0.token_text("~")
+    }
+    /// The chance of `on every 20t, chance: 0.05` [B4].
+    pub fn chance(self) -> Option<Expr<'a>> {
+        self.0
+            .node(K::ChanceClause)?
+            .nodes()
+            .find_map(Expr::cast)
+    }
+    /// The whole `, chance: …` clause.
+    pub fn chance_range(self) -> Option<TextRange> {
+        self.0.node(K::ChanceClause).map(|n| n.range)
     }
     /// The first keyword (`predicted` or `on`): where a handler's header starts.
     pub fn keyword(self) -> Option<&'a SyntaxToken> {

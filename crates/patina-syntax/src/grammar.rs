@@ -642,7 +642,11 @@ impl Parser {
                         && p.peek_nth(1).is_some_and(|t| t.text == word))
             };
             if modified(self, "component") {
-                self.component();
+                self.component(K::Component);
+            } else if modified(self, "block") {
+                // `block Nightbloom { … }` [B1], read as a component is. `block` is
+                // no keyword: inside a block's code it is the block a run is about.
+                self.component(K::BlockItem);
             } else if modified(self, "struct") {
                 self.struct_item();
             } else if modified(self, "trait") {
@@ -676,8 +680,9 @@ impl Parser {
         }
     }
 
-    fn component(&mut self) {
-        self.start(K::Component);
+    /// A component, or a block (`kind`): the same members either way.
+    fn component(&mut self, kind: K) {
+        self.start(kind);
         self.eat("pub");
         self.eat("client");
         self.bump();
@@ -1082,15 +1087,27 @@ impl Parser {
         // `predicted on press(@game:cast)` [P2].
         self.eat("predicted");
         self.bump();
-        // `on every 0.5s`, `on every 1 / fire_rate`: a timer, and how often [T5].
+        // `on every 0.5s`, `on every 1 / fire_rate`: a timer, and how often [T5]. On a
+        // block also `on every ~8min` (the same small chance every tick, averaging
+        // that), `on every 20t, chance: 0.05` and `on every 6min..10min` [B4].
         if self.at("every") && self.peek_nth(1).is_none_or(|t| t.text != ".") {
             self.start(K::EventRef);
             self.bump();
             self.finish();
+            self.eat("~");
             if self.at("{") {
                 self.error_here("expected how often after `every`, such as `0.5s`");
             } else {
                 self.expr();
+            }
+            if self.at(",") && self.peek_nth(1).is_some_and(|t| t.text == "chance") {
+                self.start(K::ChanceClause);
+                self.bump();
+                self.bump();
+                if self.expect(":") {
+                    self.expr();
+                }
+                self.finish();
             }
             if self.at("{") {
                 self.block();
