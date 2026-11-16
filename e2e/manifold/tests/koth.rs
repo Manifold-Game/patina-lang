@@ -232,9 +232,11 @@ fn place(server: &mut Server, entity: u64, at: glam::Vec3) {
         .unwrap();
 }
 
-/// The paused calls of the mod: each task's frames, as (function, site, layout,
-/// locals' size).
-fn tasks(server: &mut Server) -> Vec<(u64, Vec<(u32, u32, u64, usize)>)> {
+/// A paused frame: its function, site, layout and locals' size.
+type Frame = (u32, u32, u64, usize);
+
+/// The paused calls of the mod: each task's id and frames.
+fn tasks(server: &mut Server) -> Vec<(u64, Vec<Frame>)> {
     server
         .with_world(|world| {
             manifold_server_state::guest_tasks::records(world)
@@ -355,10 +357,8 @@ fn the_round_end_to_end() {
 
     // 1. Two players: the second's join starts the rounds.
     let mut ada = server.join("ada").expect("ada joins");
-    let mut found = Vec::new();
     for _ in 0..400 {
-        found = bodies(&mut server);
-        if !found.is_empty() {
+        if !bodies(&mut server).is_empty() {
             break;
         }
         server.step_with(&mut [&mut ada], 1).unwrap();

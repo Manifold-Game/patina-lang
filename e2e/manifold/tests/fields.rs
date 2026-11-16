@@ -275,8 +275,11 @@ fn place(server: &mut Server, entity: u64, at: glam::Vec3) {
         .unwrap();
 }
 
-/// The mod's paused calls: each task's id and frames (function, site, layout).
-fn tasks(server: &mut Server) -> Vec<(u64, Vec<(u32, u32, u64)>)> {
+/// A paused frame: its function, site and layout.
+type Frame = (u32, u32, u64);
+
+/// The mod's paused calls: each task's id and frames.
+fn tasks(server: &mut Server) -> Vec<(u64, Vec<Frame>)> {
     server
         .with_world(|world| {
             manifold_server_state::guest_tasks::records(world)

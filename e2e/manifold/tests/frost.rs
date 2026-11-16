@@ -311,7 +311,7 @@ fn a_cast_is_predicted_at_once_and_kept() {
         1,
         "the server cast it too"
     );
-    assert_eq!(shown_casts(&mut presser), 1);
+    assert_eq!(shown_casts(&presser), 1);
     // A kept prediction leaves the presser's books a while after its answer (the
     // answer itself is back in 8 ticks, as the undone cast below shows): 36 ticks
     // here, and never before the round trip.

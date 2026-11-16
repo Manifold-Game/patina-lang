@@ -37,13 +37,12 @@ fn line_of(src: &str, needle: &str) -> u32 {
 fn body(server: &mut Server) -> Option<u64> {
     server
         .with_world(|world| {
-            let found = world
+            world
                 .hecs_ref()
                 .query::<&manifold_server_state::ControlledBy>()
                 .iter()
                 .map(|(e, _)| Entity(e).to_bits())
-                .next();
-            found
+                .next()
         })
         .unwrap()
 }

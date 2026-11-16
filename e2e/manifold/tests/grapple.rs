@@ -368,7 +368,7 @@ fn a_grapple_is_predicted_pulls_and_ends_in_agreement() {
                 .resource::<manifold_wasm_host_core::diagnostics::ScriptCosts>()
                 .entries(Some(MOD_ID))
                 .iter()
-                .map(|r| (r.name.to_string(), u64::from(r.stats.calls)))
+                .map(|r| (r.name.to_string(), r.stats.calls))
                 .collect::<Vec<_>>()
         })
         .unwrap();

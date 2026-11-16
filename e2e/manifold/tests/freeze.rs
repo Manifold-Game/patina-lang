@@ -205,7 +205,7 @@ fn rig(with: With<'_>) -> Rig {
         .serve_with(
             ServeOptions::default()
                 .development()
-                .fill_block(&format!("{PACK}:floor")),
+                .fill_block(format!("{PACK}:floor")),
         )
         .expect("a development session");
     let mut presser = server
@@ -925,7 +925,7 @@ fn costs(server: &mut Server, module: &'static str) -> Vec<(String, u64, u64, u6
                 .map(|r| {
                     (
                         r.name.to_string(),
-                        u64::from(r.stats.calls),
+                        r.stats.calls,
                         r.stats.fuel,
                         r.stats.self_fuel,
                         r.stats.wall_us,

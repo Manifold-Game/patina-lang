@@ -756,7 +756,7 @@ fn a_towers_timer_after_a_restart() {
     );
 
     let mut r = r.restart();
-    let tower = by_id(&mut r.server, tower_id).expect("the tower was saved");
+    by_id(&mut r.server, tower_id).expect("the tower was saved");
     let target = by_id(&mut r.server, target_id).expect("the target was saved");
     let loaded = r.health(target).expect("the target");
     assert!(loaded <= before, "{loaded} after {before}");
@@ -1218,9 +1218,12 @@ fn a_failed_shot_does_not_stop_a_tower() {
     r.server.shutdown().unwrap();
 }
 
-/// The warnings a mod's code logged, as the feed has them: each one's tick, its
-/// words, and the line and column it is said at.
-fn warnings(server: &mut Server) -> Vec<(u64, String, Option<(u32, u32)>)> {
+/// A warning a mod's code logged, as the feed has it: its tick, its words, and
+/// the line and column it is said at.
+type Warning = (u64, String, Option<(u32, u32)>);
+
+/// The warnings a mod's code logged, as the feed has them.
+fn warnings(server: &mut Server) -> Vec<Warning> {
     use manifold_wasm_host_core::diagnostics::{FeedRecord, ScriptFeedLog};
     server
         .with_world(|world| {
