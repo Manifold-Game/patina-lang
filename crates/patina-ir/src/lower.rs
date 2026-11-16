@@ -93,6 +93,9 @@ pub struct Names {
     /// caller's frame table: their code reaches further, but only to some of the
     /// mod's components (`patina_sema::access::Access::guard_reads_frames`).
     pub framed_guards: std::collections::BTreeSet<String>,
+    /// The host's members that only read (the host admits them in `read` mode
+    /// [H3]): a call of one does nothing a failed call's nested run must undo.
+    pub reads: std::collections::BTreeSet<patina_host::BindingId>,
 }
 
 /// A member of the host's the compiled code works out itself ([`Names::pure`]).
@@ -186,6 +189,11 @@ impl Names {
             // Told by whoever knows what each function reaches: none, until then.
             framed_guards: Default::default(),
             wide_things: false,
+            reads: prelude
+                .all_members()
+                .filter(|m| m.reads)
+                .map(|m| m.id)
+                .collect(),
         }
     }
 
@@ -3265,6 +3273,15 @@ impl Lw<'_> {
         else {
             unreachable!("`expr_host_call` lowers its own kind")
         };
+        // A call that can fail and its arguments are one nested run: when it
+        // fails, what they did is undone with it [A2, open question 2 of rung 12].
+        let fails = self.names.fails_of(*binding);
+        let nested = fails.is_some()
+            && self.names.pure_of(*binding).is_none()
+            && (self.works(receiver) || args.iter().any(|a| self.works(a)));
+        if nested {
+            self.emit(Inst::RunBegin);
+        }
         let r = self.expr(receiver);
         if let Some(p) = self.names.pure_of(*binding) {
             return self.pure(p, r, args, e);
@@ -3274,7 +3291,7 @@ impl Lw<'_> {
             flat_args.extend(self.expr(a));
         }
         // A host function that can fail gives its status first [A1].
-        let results: Vec<Local> = flat_result(e.ty, self.names.fails_of(*binding))
+        let results: Vec<Local> = flat_result(e.ty, fails)
             .into_iter()
             .map(|t| self.temp(t))
             .collect();
@@ -3285,6 +3302,18 @@ impl Lw<'_> {
             args: flat_args,
             results: results.clone(),
         });
+        if nested {
+            let ok = self.set(
+                ValTy::I32,
+                Expr::Bin(
+                    BinOp::Eq,
+                    ValTy::I32,
+                    Operand::Local(results[0]),
+                    Operand::I32(-1),
+                ),
+            );
+            self.emit(Inst::RunEnd { ok });
+        }
         results.into_iter().map(Operand::Local).collect()
     }
 
@@ -3354,6 +3383,10 @@ impl Lw<'_> {
         else {
             unreachable!("`expr_call` lowers its own kind")
         };
+        // A call that can fail and its arguments are one nested run [A2, open
+        // question 2 of rung 12].
+        let opened =
+            (fails.is_some() && args.iter().any(|a| self.works(a))).then(|| self.open_nested(true));
         let mut flat_args = vec![
             Operand::Local(CTX),
             Operand::Local(SELF_HANDLE),
@@ -3362,12 +3395,13 @@ impl Lw<'_> {
         for a in args {
             flat_args.extend(self.expr(a));
         }
-        self.call_fn(
+        self.call_fn_in(
             Callee::Func(qualified.clone()),
             flat_args,
             e.ty,
             *fails,
             true,
+            opened,
         )
     }
 
@@ -3382,6 +3416,12 @@ impl Lw<'_> {
         else {
             unreachable!("`expr_remote_call` lowers its own kind")
         };
+        // A call that can fail and its arguments are one nested run [A2, open
+        // question 2 of rung 12]: what the arguments did to this run's frames is
+        // put back when it fails.
+        let opened = (fails.is_some()
+            && (self.works(entity) || args.iter().any(|a| self.works(a))))
+        .then(|| self.open_nested(true));
         let mut flat_args = self.expr(entity);
         for a in args {
             flat_args.extend(self.expr(a));
@@ -3401,14 +3441,18 @@ impl Lw<'_> {
             guard_args.insert(0, Operand::Local(CTX));
         }
         let guarded = self.frames_guard(crate::remote_guard(qualified), guard_args);
-        let out = self.call_fn(
+        let out = self.call_fn_in(
             Callee::Func(crate::remote_entry(qualified)),
             flat_args,
             e.ty,
             *fails,
             false,
+            opened,
         );
         self.frames_unguard(guarded);
+        if let Some(saved) = opened {
+            self.restore_if_failed(&out, saved);
+        }
         out
     }
 
@@ -4022,6 +4066,100 @@ impl Lw<'_> {
         fails: Option<Ty>,
         frames: bool,
     ) -> Vec<Operand> {
+        self.call_fn_in(callee, args, ret, fails, frames, None)
+    }
+
+    /// Whether working out `e` may do something a failed call's nested run must
+    /// undo: a call of the mod's, a host member that does more than read, an
+    /// amount moved, a map's entry taken out, a task started [A2, open question 2
+    /// of rung 12]. A value, a local, a read: nothing.
+    fn works(&self, e: &TE) -> bool {
+        let does = match &e.kind {
+            TK::Call { .. }
+            | TK::RemoteCall { .. }
+            | TK::TraitCall { .. }
+            | TK::Start { .. }
+            | TK::Wait(_)
+            | TK::Mint { .. } => true,
+            TK::HostCall { binding, .. } => {
+                self.names.pure_of(*binding).is_none() && !self.names.reads.contains(binding)
+            }
+            TK::AmountVar { op, .. } | TK::AmountHeld { op, .. } => *op != AmountOp::Value,
+            TK::MapKey { op, .. } => *op == patina_sema::thir::MapOp::Remove,
+            _ => false,
+        };
+        if does {
+            return true;
+        }
+        let (mut exprs, mut lists) = (Vec::new(), Vec::new());
+        patina_sema::thir::children(e, &mut |x| exprs.push(x), &mut |l| lists.push(l));
+        exprs.iter().any(|x| self.works(x))
+            || lists.iter().any(|l| l.iter().any(|s| self.stmt_works(s)))
+    }
+
+    /// Whether a statement inside an argument (a closure's, a value `if`'s) may
+    /// do work ([`Self::works`]).
+    fn stmt_works(&self, s: &patina_sema::thir::Stmt) -> bool {
+        let mut found = false;
+        patina_sema::thir::walk(std::slice::from_ref(s), &mut |n| {
+            match n {
+                patina_sema::thir::Node::Stmt(
+                    patina_sema::thir::Stmt::Assign { .. }
+                    | patina_sema::thir::Stmt::MapSet { .. }
+                    | patina_sema::thir::Stmt::Emit { .. },
+                ) => found = true,
+                patina_sema::thir::Node::Expr(x) => found = found || self.works(x),
+                _ => {}
+            }
+            !found
+        });
+        found
+    }
+
+    /// Open a nested run before a failing call's arguments are worked out, with
+    /// the run's frames saved first when `frames` ([`Self::call_fn_in`] ends it).
+    fn open_nested(&mut self, frames: bool) -> Local {
+        let saved = self.temp(ValTy::I32);
+        if frames {
+            self.emit(Inst::Call {
+                callee: Callee::Func(crate::SAVE_FRAMES.into()),
+                args: vec![Operand::Local(CTX)],
+                results: vec![saved],
+            });
+        }
+        self.emit(Inst::RunBegin);
+        saved
+    }
+
+    /// The run's frames put back as they were when `saved` was taken, when the
+    /// call whose results are `out` failed.
+    fn restore_if_failed(&mut self, out: &[Operand], saved: Local) {
+        let failed = self.set(
+            ValTy::I32,
+            Expr::Bin(BinOp::Ne, ValTy::I32, out[0].clone(), Operand::I32(-1)),
+        );
+        self.emit_if(
+            failed,
+            vec![Inst::Call {
+                callee: Callee::Func(crate::RESTORE_FRAMES.into()),
+                args: vec![Operand::Local(CTX), Operand::Local(saved)],
+                results: vec![],
+            }],
+            vec![],
+        );
+    }
+
+    /// [`Self::call_fn`], in a nested run already opened (`opened`: the frames
+    /// saved before it) when its arguments did work [A2].
+    fn call_fn_in(
+        &mut self,
+        callee: Callee,
+        args: Vec<Operand>,
+        ret: Ty,
+        fails: Option<Ty>,
+        frames: bool,
+        opened: Option<Local>,
+    ) -> Vec<Operand> {
         let results: Vec<Local> = flat_result(ret, fails)
             .into_iter()
             .map(|t| self.temp(t))
@@ -4034,15 +4172,21 @@ impl Lw<'_> {
             });
             return results.into_iter().map(Operand::Local).collect();
         }
-        let saved = self.temp(ValTy::I32);
-        if frames {
-            self.emit(Inst::Call {
-                callee: Callee::Func(crate::SAVE_FRAMES.into()),
-                args: vec![Operand::Local(CTX)],
-                results: vec![saved],
-            });
-        }
-        self.emit(Inst::RunBegin);
+        let saved = match opened {
+            Some(saved) => saved,
+            None => {
+                let saved = self.temp(ValTy::I32);
+                if frames {
+                    self.emit(Inst::Call {
+                        callee: Callee::Func(crate::SAVE_FRAMES.into()),
+                        args: vec![Operand::Local(CTX)],
+                        results: vec![saved],
+                    });
+                }
+                self.emit(Inst::RunBegin);
+                saved
+            }
+        };
         self.emit(Inst::Call {
             callee,
             args,

@@ -121,6 +121,7 @@ pub fn check_body(cx: CheckCx<'_>, component: usize, body: BodySyntax<'_>) -> Ch
         loops: 0,
         server_loops: 0,
         map_ok: false,
+        task: None,
     };
     // An `on every` timer's code [T5]: checked as the function it is, then given
     // its end (how long the interval is now).
@@ -165,6 +166,12 @@ pub fn check_body(cx: CheckCx<'_>, component: usize, body: BodySyntax<'_>) -> Ch
             c.ret = sig.ret;
             c.fails = sig.fails;
             c.kind = BodyKind::Fn;
+            if comp.hooks.iter().any(|h| {
+                h.shape == crate::brains::SlotShape::Task
+                    && h.member == crate::brains::HookMember::Fn(i)
+            }) {
+                c.task = Some(sig.name.clone());
+            }
             (
                 &sig.params,
                 f.body(),
@@ -251,10 +258,15 @@ pub fn check_body(cx: CheckCx<'_>, component: usize, body: BodySyntax<'_>) -> Ch
             }
             None => {
                 let at = block.map_or(syntax_range, |b| TextRange::empty(b.range().end - 1));
-                c.diags.push(
-                    Diagnostic::error("P0319", at, format!("this function must give back {want}"))
-                        .help("end it with `return` and the value"),
-                );
+                c.diags.push(match &c.task {
+                    Some(name) => task_way_out(name, at),
+                    None => Diagnostic::error(
+                        "P0319",
+                        at,
+                        format!("this function must give back {want}"),
+                    )
+                    .help("end it with `return` and the value"),
+                });
             }
         }
     }
@@ -433,6 +445,9 @@ struct Cx<'a> {
     /// The next expression checked is where a map may stand: what it is asked of,
     /// an entry's key, or the map a loop goes over [A5]. Taken by [`Self::expr`].
     map_ok: bool,
+    /// The function is one a brain names as a task [H4]: its name. Every way out
+    /// says how it went.
+    task: Option<String>,
 }
 
 /// A diagnostic, built out of line: the steps of building one are temporaries, and in
@@ -1131,12 +1146,18 @@ impl Cx<'_> {
             }
             (None, BodyKind::Fn) if self.ret != Ty::Unit && !self.ret.is_error() => {
                 let want = self.a(self.ret);
-                self.report(diag(|| {
-                    Diagnostic::error(
+                let task = self.task.clone();
+                self.report(diag(|| match task.as_deref() {
+                    Some(name) => task_way_out(name, range).fix(
+                        "Return .failed",
+                        TextRange::empty(range.end),
+                        " .failed",
+                    ),
+                    None => Diagnostic::error(
                         "P0319",
                         range,
                         format!("this function must give back {want}"),
-                    )
+                    ),
                 }));
             }
             _ => {}
@@ -5630,7 +5651,7 @@ impl Cx<'_> {
     /// A host member with no target on this host: a warning now, a failed run when it
     /// is called.
     fn missing(&mut self, member: &crate::prelude::HostMember, at: TextRange) -> Option<String> {
-        if member.target.is_some() {
+        if member.target.is_some() && !member.pending {
             return None;
         }
         let reason = format!("`{}` isn't available on this host yet", member.name);
@@ -8738,6 +8759,17 @@ fn statement_range(node: &patina_syntax::SyntaxNode) -> TextRange {
 /// adds to a struct [A4].
 fn computes_only(holder: Holder) -> bool {
     matches!(holder, Holder::Struct(_) | Holder::Extend(Ty::Struct(_)))
+}
+
+/// A way out of a task that doesn't say how it went: a bare `return`, or the end
+/// of its body [H4].
+fn task_way_out(name: &str, at: TextRange) -> Diagnostic {
+    Diagnostic::error(
+        "P0493",
+        at,
+        format!("`{name}` is a task: every way out says how it went."),
+    )
+    .help("Return `.done` or `.failed`, so the brain knows whether to carry on or choose again.")
 }
 
 /// What a struct's function may not do [A4]: it computes from its values, so it

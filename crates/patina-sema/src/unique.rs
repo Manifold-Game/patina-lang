@@ -18,7 +18,11 @@
 //! - **A look** comes from `m[k]`, a loop's value over a map and a map's `values`:
 //!   its parts can be read, never handed over.
 //! - **`fail` is a way out that holds nothing**: a failed call is undone [A2], so
-//!   what it held goes back. A call that takes a value and fails gives it back.
+//!   what it held goes back. A failure that is handled (`??`, `match`) undoes the
+//!   call together with what its arguments did, one nested run (A2 as amended by
+//!   rung 12's open question 2): what they took goes back where it came from, and a
+//!   value they made is gone. So `nest.put(beak.take()) ?? return` holds nothing on
+//!   the way out, and `nest.put(stack) ?? return` still holds `stack`.
 //! - **A wait ends the run**, and what a run holds must be handed on before it
 //!   ends: nothing is held across a wait.
 

@@ -1206,6 +1206,24 @@ impl Db {
             patina_sema::predict::check(&components, &prelude, mod_id, &ins, &texts)
         };
         diagnostics.extend(predicted_diags);
+        // A brain's hooks: a score, a condition and a target compute only; a task
+        // neither waits until something is true nor starts a task [H3, H4].
+        let hooks = {
+            let ins: Vec<patina_sema::hooks::BodyIn<'_>> = bodies
+                .iter()
+                .filter_map(|(ci, which, body, file)| match which {
+                    BodyRef::Fn(fi) => Some(patina_sema::hooks::BodyIn {
+                        component: *ci,
+                        func: *fi,
+                        body,
+                        file,
+                    }),
+                    _ => None,
+                })
+                .collect();
+            patina_sema::hooks::check(&components, &prelude, &ins, &texts)
+        };
+        diagnostics.extend(hooks.diagnostics);
         // In each file, in source order.
         diagnostics.sort_by(|a, b| {
             (a.file.as_str(), a.range.start).cmp(&(b.file.as_str(), b.range.start))

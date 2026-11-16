@@ -326,6 +326,14 @@ impl Backend {
         for (id, p) in &resolved.predicted {
             prelude.set_predicted(*id, *p);
         }
+        // What code that computes only may call [H3], and what is named but not
+        // built yet.
+        for (id, r) in &resolved.reads {
+            prelude.set_reads(*id, *r);
+        }
+        for id in &resolved.pending {
+            prelude.set_pending(*id);
+        }
         // And which asset settings it may read outside `server { }`, when the host
         // says: a host that says nothing gets no new rule.
         if resolved.assets_told {

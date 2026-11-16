@@ -449,55 +449,55 @@ host type Animation: asset(animation)
 
 // The creature's brain [H6]. Scripts talk to it through memories.
 host type Brain: entity
-host let Entity.Brain: Brain
+host let Entity.Brain: Brain = "guest:brain"
 // What the brain remembers of `kind`, typed by the kind (an `Entity` kind gives an
 // `Entity?`): none when it remembers nothing.
-host fn Brain.recall(kind: Memory) -> Entity?
+host fn Brain.recall(kind: Memory) -> Entity? = "Brain.recall"
 // Remember `value` as `kind`, typed by the kind, for as long as the kind says unless
 // `for:` says otherwise. Writing one wakes the creature, and is its brain's memory
 // event: impulses and transitions on it react.
-host fn Brain.remember(kind: Memory, value: Entity, for: time? = none)
+host fn Brain.remember(kind: Memory, value: Entity, for: time? = none) = "Brain.remember"
 // Forget what the brain remembers of `kind`.
-host fn Brain.forget(kind: Memory)
+host fn Brain.forget(kind: Memory) = "Brain.forget"
 
 // An item lying in the world: a drop a creature notices, carries or steals.
 host type ItemDrop: entity
 // What sort of items it is.
-host let ItemDrop.kind: Item
+host let ItemDrop.kind: Item = "guest:drop.kind"
 // How many.
-host let ItemDrop.count: int
+host let ItemDrop.count: int = "guest:drop.count"
 // What it came from: the player whose bag it left (their body, while they are away
 // too), else the entity that made it, else none.
-host let ItemDrop.dropped_by: Entity?
+host let ItemDrop.dropped_by: Entity? = "guest:drop.dropped_by"
 
 // The base library's Carrier, standing in over the engine's own carry (a brain's
 // `PickUp`): what a creature holds in its mouth.
 host type Carrier: entity
-host let Entity.Carrier: Carrier
+host let Entity.Carrier: Carrier = "guest:carrier"
 // The drop it carries: none when it carries nothing.
-host let Carrier.held: ItemDrop?
+host let Carrier.held: ItemDrop? = "guest:carrier.held"
 // Take the items it carries: they are the run's to hand on, and the drop is gone
 // when the run succeeds. Carrying nothing fails the run.
-host fn Carrier.take() -> ItemStack
+host fn Carrier.take() -> ItemStack = "guest:carrier.take"
 // Let go of what it carries, at its feet.
-host fn Carrier.drop_here()
+host fn Carrier.drop_here() = "guest:carrier.drop"
 
 // A placed thing with a container a setting points at: `let nest: Container`.
 host type Container: placed
 // Where it is: its feet, in its world.
-host let Container.position: Vec3
+host let Container.position: Vec3 = "guest:placed.position"
 // Why a put failed: the items don't fit.
 enum PutError { full }
 // Put the items into its container. When they don't fit it fails, and they are
 // still yours.
-host fn Container.put(stack: ItemStack) fails PutError
+host fn Container.put(stack: ItemStack) fails PutError = "guest:container.put"
 // Put the items into its container, and what doesn't fit on the ground beside it.
-host fn Container.put_or_drop(stack: ItemStack)
+host fn Container.put_or_drop(stack: ItemStack) = "guest:container.put_or_drop"
 
 // Turn the entity to look at a place.
-host fn Entity.look_at(at: Vec3)
+host fn Entity.look_at(at: Vec3) = "guest:face"
 // Play a play of the entity's animation graph once. It doesn't wait.
-host fn Entity.play_animation(play: Animation)
+host fn Entity.play_animation(play: Animation) = "guest:play"
 
 // Why a creature's step failed: the engine's fail codes, as its brain's trace says.
 enum Fail { unreachable, no_path, target_lost, target_gone, timeout, not_ready, out_of_range, no_line_of_sight, interrupted, no_animation, reservation_lost, taken, full, owner_gone, owner_farther, cornered, other, denied, token_lost, no_slot, hook_unavailable, out_of_fuel, blocked }

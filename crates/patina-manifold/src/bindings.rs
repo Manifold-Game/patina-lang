@@ -249,6 +249,81 @@ pub struct Resolved {
     /// `predicted` column (and, for what the backend makes in the guest, from what
     /// it calls) [P3].
     pub predicted: BTreeMap<BindingId, Predicted>,
+    /// Whether code that computes only (a brain's score, condition or target)
+    /// may call each binding: the host admits what it calls in `read` mode [H3].
+    pub reads: BTreeMap<BindingId, bool>,
+    /// The bindings whose targets the prelude names but this backend doesn't
+    /// build yet: unavailable where they are used, as a member with no target.
+    pub pending: Vec<BindingId>,
+}
+
+/// The targets the prelude names for rung 12's creatures that this backend
+/// doesn't build yet (rung 12, stage 5), each with what its code will call:
+/// whether the host admits that in `read` mode. A target here whose host member
+/// the description has is classed by the description; the others are the engine
+/// job's asks, classed as the ask states (E6: the carry, read, put down and taken
+/// journaled; E7: a drop read, in `read` mode; E8: a play, journaled).
+const PENDING: &[(&str, bool)] = &[
+    ("Brain.recall", true),
+    ("Brain.remember", false),
+    ("Brain.forget", false),
+    ("guest:drop.kind", true),
+    ("guest:drop.count", true),
+    ("guest:drop.dropped_by", true),
+    ("guest:carrier.held", true),
+    ("guest:carrier.take", false),
+    ("guest:carrier.drop", false),
+    ("guest:container.put", false),
+    ("guest:container.put_or_drop", false),
+    ("guest:face", false),
+    ("guest:play", false),
+];
+
+/// Whether code that computes only may call what the compiled code makes for a
+/// `guest:` target [H3]: it counts as the host functions it calls, and `read_mode`
+/// says whether the host admits one in `read` mode. A target this table doesn't
+/// know counts as a change.
+fn guest_reads(target: &str, read_mode: &dyn Fn(&str) -> bool) -> bool {
+    match target {
+        // Worked out by the compiled code, or a value the run already has: a
+        // handle, its own entity, the press's aim.
+        "guest:world"
+        | "guest:world.players"
+        | "guest:side"
+        | "guest:aim"
+        | "guest:hit.point"
+        | "guest:hit.entity"
+        | "guest:hit.distance"
+        | "guest:model"
+        | "guest:motion"
+        | "guest:part"
+        | "guest:inventory"
+        | "guest:world.carrier"
+        | "guest:path.follower"
+        | "guest:brain"
+        | "guest:carrier"
+        | "guest:stack.kind"
+        | "guest:stack.count"
+        | "guest:block.position"
+        | "guest:entity.pending" => true,
+        "guest:players.count" => read_mode("manifold:entity/entity#players-in"),
+        "guest:position" | "guest:placed.position" | "guest:owner" | "guest:player.online" => {
+            read_mode("manifold:entity/entity#read-entities")
+        }
+        "guest:now" | "guest:clock.is_night" => read_mode("manifold:world/world-time#now-ms"),
+        "guest:path.progress" => read_mode("manifold:entity/brain#path-progress"),
+        "guest:item.name"
+        | "guest:inventory.room_for"
+        | "guest:timer.runs"
+        | "guest:zone.only_team"
+        | "guest:block.near"
+        | "guest:world.block_at"
+        | "guest:world.is_empty" => true,
+        t => PENDING
+            .iter()
+            .find(|(p, _)| *p == t)
+            .is_some_and(|(_, r)| *r),
+    }
 }
 
 fn split_function(function: &str, version: &str) -> Result<(String, String), String> {
@@ -332,7 +407,34 @@ pub fn resolve(bundle: &HostBundle, prelude: &HostPrelude) -> Result<Resolved, S
     };
     let mut predicted = BTreeMap::new();
     let mut lowerings = BTreeMap::new();
+    let mut reads = BTreeMap::new();
+    let mut pending = Vec::new();
+    // Whether the host admits a function in `read` mode [H3].
+    let read_mode = |function: &str| {
+        d.kinds
+            .values()
+            .flat_map(|k| k.members.values())
+            .find(|m| m.function == function)
+            .is_some_and(|m| m.call_modes.iter().any(|c| c == "read"))
+    };
     for m in prelude.all_members() {
+        // What code that computes only may call [H3]: a host member as the host
+        // says, what the guest makes as what it calls; a draw from the world's
+        // seed never (its answer depends on when it is asked), nor a member no
+        // host builds.
+        let r = match m.target.as_deref() {
+            None => false,
+            Some("guest:world.random_offset") => false,
+            Some(t) if patina_ir::lower::Pure::of_target(t).is_some() => true,
+            Some(t) if t.starts_with("guest:") => guest_reads(t, &read_mode),
+            Some(t) => match t.split_once('.') {
+                Some((kind, name)) => d
+                    .member(kind, name)
+                    .is_ok_and(|x| x.call_modes.iter().any(|c| c == "read")),
+                None => false,
+            },
+        };
+        reads.insert(m.id, r);
         // What predicted code may do with it [P3]: the host's word for a host
         // member (the engine keeps that word honest: a function only the server
         // answers is `server`); for what the guest makes, what it reaches.
@@ -376,6 +478,13 @@ pub fn resolve(bundle: &HostBundle, prelude: &HostPrelude) -> Result<Resolved, S
         predicted.insert(m.id, p);
         let lowering = match m.target.as_deref() {
             None => Lowering::Missing,
+            // Named, built in stage 5: unavailable until then.
+            Some(t) if PENDING.iter().any(|(p, _)| *p == t) => {
+                pending.push(m.id);
+                Lowering::Missing
+            }
+            // A creature's brain and carry are the entity that has them.
+            Some("guest:brain" | "guest:carrier") => Lowering::Model,
             Some("guest:world" | "guest:world.players" | "guest:side") => Lowering::Unit,
             Some("guest:players.count") => Lowering::PlayersCount {
                 func: split_function("manifold:entity/entity#players-in", &version)?,
@@ -633,6 +742,8 @@ pub fn resolve(bundle: &HostBundle, prelude: &HostPrelude) -> Result<Resolved, S
             .find(|e| e.target.as_deref() == Some("guest:motion.ended"))
             .map(|e| e.id),
         predicted,
+        reads,
+        pending,
         interacted_bit: interacted.bit,
         interacted_variant: variant.index,
         entity_record_variant,

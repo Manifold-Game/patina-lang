@@ -84,6 +84,15 @@ pub struct HostMember {
     pub predicted: Predicted,
     /// What a `host fn` fails with: `fails BagFull` [A1].
     pub fails: Option<Ty>,
+    /// Code that computes only (a brain's score, condition or target [H3]) may
+    /// call it: the host admits it in `read` mode. Said by the backend, from the
+    /// host description's call modes; false until then, so a member no host
+    /// describes counts as a change.
+    pub reads: bool,
+    /// Its target is named, but this host's backend doesn't build it yet: it is
+    /// unavailable, as a member with no target is (a warning where it is used, a
+    /// failed run when it is called). Said by the backend.
+    pub pending: bool,
 }
 
 /// A `host event`: what a component's `on` handler hears.
@@ -272,6 +281,24 @@ impl HostPrelude {
         for m in self.members.iter_mut().chain(self.globals.iter_mut()) {
             if m.id == id {
                 m.predicted = p;
+            }
+        }
+    }
+
+    /// Say whether code that computes only may call binding `id` [H3].
+    pub fn set_reads(&mut self, id: BindingId, reads: bool) {
+        for m in self.members.iter_mut().chain(self.globals.iter_mut()) {
+            if m.id == id {
+                m.reads = reads;
+            }
+        }
+    }
+
+    /// Say that binding `id`'s target is not built by this host's backend yet.
+    pub fn set_pending(&mut self, id: BindingId) {
+        for m in self.members.iter_mut().chain(self.globals.iter_mut()) {
+            if m.id == id {
+                m.pending = true;
             }
         }
     }
@@ -627,6 +654,8 @@ pub fn read(src: &str) -> (HostPrelude, Vec<Diagnostic>) {
                 doc,
                 predicted: Predicted::Server,
                 fails: None,
+                reads: false,
+                pending: false,
             });
             continue;
         }
@@ -666,6 +695,8 @@ pub fn read(src: &str) -> (HostPrelude, Vec<Diagnostic>) {
             doc,
             predicted: Predicted::Server,
             fails,
+            reads: false,
+            pending: false,
         });
     }
     // Everything declared so far is the host's own: a mod's types come after.

@@ -7,6 +7,7 @@ pub mod blocks;
 pub mod brains;
 pub mod check;
 pub mod diag;
+pub mod hooks;
 pub mod interface;
 pub mod items;
 pub mod predict;

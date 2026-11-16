@@ -9,6 +9,7 @@ use std::sync::Arc;
 use patina_db::Db;
 use patina_manifold::Backend;
 use patina_sema::{Assets, Diagnostic, Severity};
+use patina_syntax::TextRange;
 
 #[path = "review_driver_support/engine.rs"]
 mod engine;
@@ -435,11 +436,12 @@ fn a_hooks_signature_is_the_scripts_error() {
 
 // ---- Memories [H6] ---------------------------------------------------------------
 
-/// A bird whose `idle` score runs `line` first.
+/// A bird whose task `go` runs `line` first: a task may write memories, where a
+/// score only computes [H3].
 fn bird_doing(line: &str) -> Vec<(&'static str, String)> {
     let body = FITTING.replace(
-        "fn idle() -> float { return 0.1 }",
-        &format!("fn idle() -> float {{\n        {line}\n        return 0.1\n    }}"),
+        "fn go(drop: Entity) -> Outcome { return .done }",
+        &format!("fn go(drop: Entity) -> Outcome {{\n        {line}\n        return .done\n    }}"),
     );
     coded(&bird(&body, NAMES).2)
 }
@@ -447,7 +449,7 @@ fn bird_doing(line: &str) -> Vec<(&'static str, String)> {
 #[test]
 fn recall_and_remember_are_typed_by_the_kind() {
     for ok in [
-        "if let pal = brain.recall(@m:pal) { if pal == entity { return 1.0 } }",
+        "if let pal = brain.recall(@m:pal) { if pal == entity { return .done } }",
         "if let p = brain.recall(@m:spot) { let q: Vec3 = p }",
         "let n: int? = brain.recall(@m:count)",
         "brain.remember(@m:pal, value: entity)",
@@ -570,8 +572,8 @@ fn fail_is_the_engines_fail_codes() {
 #[test]
 fn entities_and_items_compare() {
     for line in [
-        "if brain.recall(@m:pal) == entity { return 1.0 }",
-        "if @base:diamond == @base:glass_bead { return 1.0 }",
+        "if brain.recall(@m:pal) == entity { return .done }",
+        "if @base:diamond == @base:glass_bead { return .done }",
     ] {
         assert_eq!(bird_doing(line), [], "{line}");
     }
@@ -648,4 +650,441 @@ fn a_gift_named_must_be_handed_on() {
 fn the_magpie_checks() {
     let src = read(&format!("{FOLDER}/magpie.pta"));
     assert_eq!(example_errors(&src), Vec::<String>::new());
+}
+
+// ---- Stage 3: what a hook may do [H3, H4] -----------------------------------------
+
+const COMPUTES: &str = "`score` is a consideration (bird.brain.ron), so it can only work things out, not change anything.";
+const OFTEN: &str = "often several times a second, and its answer must not depend on how often. Do this in a task instead.";
+
+/// A bird whose `score` runs `line` first, beside `extra` members.
+fn scoring(line: &str, extra: &str) -> (String, Vec<Diagnostic>) {
+    let members = format!(
+        "{extra}
+    let home: Marker
+    fn score(drop: ItemDrop) -> float {{
+        {line}
+        return 0.5
+    }}
+    fn idle() -> float {{ return 0.1 }}
+    fn go(drop: Entity) -> Outcome {{ return .done }}"
+    );
+    let (src, _, d) = bird(&members, NAMES);
+    (src, d)
+}
+
+/// The one error of `d`, and the text it points at in `src`.
+fn the_error<'s>(src: &'s str, d: &[Diagnostic]) -> (&'s str, Diagnostic) {
+    let errors: Vec<&Diagnostic> = d.iter().filter(|d| d.is_error()).collect();
+    assert_eq!(errors.len(), 1, "{:#?}", coded(d));
+    (at(src, errors[0]), errors[0].clone())
+}
+
+fn line_of(src: &str, needle: &str) -> u32 {
+    let at = src.find(needle).unwrap_or_else(|| panic!("no `{needle}`"));
+    patina_syntax::LineIndex::new(src).line_col(at as u32).line
+}
+
+#[test]
+fn a_score_changes_nothing() {
+    // Each kind of change, at the change itself [H3].
+    for (line, extra, token) in [
+        ("seen += 1", "var seen = 0", "seen"),
+        (
+            "emit spotted(drop.kind)",
+            "event spotted(kind: Item)",
+            "emit spotted(drop.kind)",
+        ),
+        ("start fly()", "fn fly() { wait 1s }", "start fly()"),
+        ("wait 1s", "", "wait 1s"),
+        // A journaled host member, and a kept one: `read` mode admits neither.
+        ("entity.play_sound(@base:door_creak)", "", "play_sound"),
+        (
+            "entity.play_cue(@base:door_creak, at: entity.position)",
+            "",
+            "play_cue",
+        ),
+        // The brain's own memory, written.
+        ("brain.forget(@m:pal)", "", "forget"),
+        // The carry: a stack let go of.
+        ("beak.drop_here()", "needs beak: Carrier", "drop_here"),
+    ] {
+        let (src, d) = scoring(line, extra);
+        let (text, e) = the_error(&src, &d);
+        assert_eq!((e.code, text), ("P0491", token), "{line}");
+        assert_eq!(e.message, COMPUTES, "{line}");
+        assert_eq!(
+            e.help.as_deref(),
+            Some(format!("It runs for every drop the bird sees, {OFTEN}").as_str()),
+            "{line}"
+        );
+        assert_eq!(e.fixes[0].title, "Remove the change", "{line}");
+    }
+}
+
+#[test]
+fn random_is_refused_for_its_own_reason() {
+    let (src, d) = scoring("let n = random(in: 1..3)", "");
+    let (text, e) = the_error(&src, &d);
+    assert_eq!((e.code, text), ("P0491", "random(in: 1..3)"));
+    assert_eq!(e.message, COMPUTES);
+    assert_eq!(
+        e.help.as_deref(),
+        Some(
+            "`random` answers differently each time it is asked, so what the bird chooses would depend on when it asks. Do this in a task instead."
+        )
+    );
+    // Not the whole statement: no fix takes the `let` away.
+    assert!(e.fixes.is_empty());
+}
+
+#[test]
+fn a_score_reads_what_it_likes() {
+    // Settings, vars, lists, memories, the drop, other functions that only read,
+    // and functions that call each other round.
+    let (_, d) = scoring(
+        "if liked.contains(drop.kind) && seen > 0 && brain.recall(@m:pal) == none && even(2) { return 1.0 }",
+        "let liked: [Item] = [@base:diamond]
+    var seen = 0
+    fn even(n: int) -> bool {
+        if n == 0 { return true }
+        return odd(n - 1)
+    }
+    fn odd(n: int) -> bool {
+        if n == 0 { return false }
+        return even(n - 1)
+    }",
+    );
+    assert_eq!(coded(&d), []);
+}
+
+#[test]
+fn a_change_through_a_call_is_said_at_the_call() {
+    let (src, d) = scoring("tidy()", "var seen = 0\n    fn tidy() { seen += 1 }");
+    let (text, e) = the_error(&src, &d);
+    assert_eq!((e.code, text), ("P0491", "tidy"));
+    assert_eq!(e.message, COMPUTES);
+    let line = line_of(&src, "seen += 1");
+    assert_eq!(
+        e.help,
+        Some(format!(
+            "`tidy` changes `seen` (bird.pta line {line}). It runs for every drop the bird sees, {OFTEN}"
+        ))
+    );
+    // Two calls down: the function that changes is named, and the way to it.
+    let (src, d) = scoring(
+        "let n = tally()",
+        "var seen = 0
+    fn tally() -> int { count(); return seen }
+    fn count() { seen += 1 }",
+    );
+    let (text, e) = the_error(&src, &d);
+    assert_eq!(text, "tally");
+    let line = line_of(&src, "seen += 1");
+    assert_eq!(
+        e.help,
+        Some(format!(
+            "`tally` calls `count`, which changes `seen` (bird.pta line {line}). It runs for every drop the bird sees, {OFTEN}"
+        ))
+    );
+    // The first change in source order wins.
+    let (src, d) = scoring(
+        "tidy()\n        seen += 1",
+        "var seen = 0\n    fn tidy() { seen += 1 }",
+    );
+    assert_eq!(the_error(&src, &d).0, "tidy");
+}
+
+#[test]
+fn removing_the_change_leaves_a_score_that_checks() {
+    let (src, d) = scoring("seen += 1", "var seen = 0");
+    let (_, e) = the_error(&src, &d);
+    let fix = &e.fixes[0].edits[0];
+    let mut fixed = src.clone();
+    fixed.replace_range(
+        fix.range.start as usize..fix.range.end as usize,
+        &fix.insert,
+    );
+    assert!(!fixed.contains("seen += 1"), "{fixed}");
+    let brain = bird_brain("score", "idle", "home", "go");
+    let d = diagnostics(
+        &[("bird.pta", &fixed)],
+        &[
+            ("bird.brain.ron", &brain),
+            ("bird.memories.ron", BIRD_MEMORIES),
+        ],
+    );
+    assert_eq!(coded(&d), []);
+}
+
+#[test]
+fn a_target_and_a_score_with_nothing_to_score_say_when_they_run() {
+    let body = "var seen = 0
+    fn score(drop: ItemDrop) -> float { return 0.5 }
+    fn idle() -> float {
+        seen += 1
+        return 0.1
+    }
+    fn home(drop: Entity) -> Entity {
+        seen += 2
+        return drop
+    }
+    fn go(drop: Entity) -> Outcome { return .done }";
+    let (src, _, d) = bird(body, NAMES);
+    let errors: Vec<&Diagnostic> = d.iter().filter(|d| d.is_error()).collect();
+    assert_eq!(errors.len(), 2, "{:#?}", coded(&d));
+    let idle = errors
+        .iter()
+        .find(|e| at(&src, e) == "seen" && e.message.contains("`idle`"));
+    let idle = idle.expect("idle's error");
+    assert_eq!(
+        idle.message,
+        "`idle` is a consideration (bird.brain.ron), so it can only work things out, not change anything."
+    );
+    assert_eq!(
+        idle.help,
+        Some(format!("It runs whenever the bird chooses, {OFTEN}"))
+    );
+    let home = errors
+        .iter()
+        .find(|e| e.message.contains("`home`"))
+        .expect("home's error");
+    assert_eq!(
+        home.message,
+        "`home` is a target (bird.brain.ron), so it can only work things out, not change anything."
+    );
+    assert_eq!(
+        home.help,
+        Some(format!(
+            "It runs whenever the bird looks for its target, {OFTEN}"
+        ))
+    );
+}
+
+#[test]
+fn g1_is_said_word_for_word() {
+    let g1 = read(&format!("{FOLDER}/mistakes/g1.pta"));
+    let data = example_data();
+    let data = borrowed(&data);
+    let d = diagnostics(&[("magpie.pta", &g1)], &data);
+    let e = d.iter().find(|d| d.is_error()).expect("an error");
+    assert_eq!(
+        patina_syntax::LineIndex::new(&g1)
+            .line_col(e.range.start)
+            .line,
+        18
+    );
+    assert_eq!(at(&g1, e), "drop_here");
+    assert_eq!(
+        e.message,
+        "`shininess` is a consideration (magpie.brain.ron), so it can only work things out, not change anything."
+    );
+    assert_eq!(
+        e.help.as_deref(),
+        Some(
+            "It runs for every drop the magpie sees, often several times a second, and its answer must not depend on how often. Do this in a task instead."
+        )
+    );
+    let fix = &e.fixes[0];
+    assert_eq!(fix.title, "Remove the change");
+    let mut fixed = g1.clone();
+    let edit = &fix.edits[0];
+    fixed.replace_range(
+        edit.range.start as usize..edit.range.end as usize,
+        &edit.insert,
+    );
+    assert!(
+        fixed.contains("if liked.contains(drop.kind) { return 0.6 }"),
+        "{fixed}"
+    );
+    assert_eq!(example_errors(&fixed), Vec::<String>::new());
+}
+
+// ---- A task [H4] ------------------------------------------------------------------
+
+/// A bird whose task `go` is `body`, beside `extra` members.
+fn tasking(body: &str, extra: &str) -> (String, Vec<Diagnostic>) {
+    let members = format!(
+        "{extra}
+    let home: Marker
+    fn score(drop: ItemDrop) -> float {{ return 0.5 }}
+    fn idle() -> float {{ return 0.1 }}
+    fn go(drop: Entity) -> Outcome {{
+        {body}
+    }}"
+    );
+    let (src, _, d) = bird(&members, NAMES);
+    (src, d)
+}
+
+#[test]
+fn a_task_waits_for_a_time_or_a_call() {
+    let (_, d) = tasking(
+        "wait 1s\n        fly()\n        return .done",
+        "fn fly() { wait 2s }",
+    );
+    assert_eq!(coded(&d), []);
+    let (src, d) = tasking(
+        "wait until ready\n        return .done",
+        "var ready = false",
+    );
+    let (text, e) = the_error(&src, &d);
+    assert_eq!((e.code, text), ("P0492", "wait until ready"));
+    assert_eq!(
+        e.message,
+        "`go` is a task (bird.brain.ron), and a task can't `wait until` in this compiler"
+    );
+    assert_eq!(
+        e.help.as_deref(),
+        Some(
+            "A waiting task wakes only when its wait is over. Wait a while and look again: `while !ready { wait 0.25s }`."
+        )
+    );
+    // Through a call: at the call.
+    let (src, d) = tasking(
+        "settle()\n        return .done",
+        "var ready = false\n    fn settle() { wait until ready }",
+    );
+    let (text, e) = the_error(&src, &d);
+    assert_eq!(text, "settle");
+    let line = line_of(&src, "wait until ready");
+    assert_eq!(
+        e.help,
+        Some(format!(
+            "`settle` waits until something is true (bird.pta line {line}). A waiting task wakes only when its wait is over. Wait a while and look again: `while !ready {{ wait 0.25s }}`."
+        ))
+    );
+}
+
+#[test]
+fn a_task_starts_no_task() {
+    let (src, d) = tasking("start fly()\n        return .done", "fn fly() { wait 2s }");
+    let (text, e) = the_error(&src, &d);
+    assert_eq!((e.code, text), ("P0492", "start fly()"));
+    assert_eq!(
+        e.message,
+        "`go` is a task (bird.brain.ron), and a task belongs to the brain: it can't start one of its own"
+    );
+    assert_eq!(
+        e.help.as_deref(),
+        Some(
+            "Call the function instead: the task waits for it, and the brain stops both together."
+        )
+    );
+}
+
+#[test]
+fn every_way_out_of_a_task_says_how_it_went() {
+    let (src, d) = tasking("if drop == entity { return }\n        return .done", "");
+    let (text, e) = the_error(&src, &d);
+    assert_eq!((e.code, text), ("P0493", "return"));
+    assert_eq!(e.message, "`go` is a task: every way out says how it went.");
+    assert_eq!(
+        e.help.as_deref(),
+        Some(
+            "Return `.done` or `.failed`, so the brain knows whether to carry on or choose again."
+        )
+    );
+    let fix = &e.fixes[0];
+    assert_eq!(fix.title, "Return .failed");
+    assert_eq!(fix.edits[0].insert, " .failed");
+    assert_eq!(fix.edits[0].range, TextRange::empty(e.range.end));
+    // Reaching the end: at the closing brace.
+    let (src, d) = tasking("if drop == entity { return .done }", "");
+    let (_, e) = the_error(&src, &d);
+    assert_eq!(e.code, "P0493");
+    assert_eq!(
+        &src[e.range.start as usize..e.range.start as usize + 1],
+        "}"
+    );
+    // A function the brain doesn't name keeps the words every function has.
+    let (_, d) = tasking(
+        "return .done",
+        "fn other() -> Outcome {\n        if true { return }\n        return .done\n    }",
+    );
+    assert_eq!(
+        coded(&d),
+        [(
+            "P0319",
+            "this function must give back an Outcome".to_string()
+        )]
+    );
+}
+
+#[test]
+fn g2_is_said_word_for_word() {
+    let g2 = read(&format!("{FOLDER}/mistakes/g2.pta"));
+    let data = example_data();
+    let data = borrowed(&data);
+    let d = diagnostics(&[("magpie.pta", &g2)], &data);
+    let e = d.iter().find(|d| d.is_error()).expect("an error");
+    assert_eq!(
+        patina_syntax::LineIndex::new(&g2)
+            .line_col(e.range.start)
+            .line,
+        25
+    );
+    assert_eq!(at(&g2, e), "return");
+    assert_eq!(
+        e.message,
+        "`hide_treasure` is a task: every way out says how it went."
+    );
+    assert_eq!(
+        e.help.as_deref(),
+        Some(
+            "Return `.done` or `.failed`, so the brain knows whether to carry on or choose again."
+        )
+    );
+    let fix = &e.fixes[0];
+    assert_eq!(fix.title, "Return .failed");
+    let mut fixed = g2.clone();
+    let edit = &fix.edits[0];
+    fixed.replace_range(
+        edit.range.start as usize..edit.range.end as usize,
+        &edit.insert,
+    );
+    assert!(fixed.contains("let loot = beak.held ?? return .failed\n"));
+    assert_eq!(example_errors(&fixed), Vec::<String>::new());
+}
+
+// ---- A handled failure undoes its arguments' work [A2, open question 2] ----------
+
+/// A bird whose task hands its beak's stack to a nest with `body`.
+fn handing(body: &str) -> Vec<(&'static str, String)> {
+    coded(&tasking(body, "needs beak: Carrier\n    let nest: Container").1)
+}
+
+#[test]
+fn a_failed_put_gives_the_take_back() {
+    // The take is the call's argument: a failed put undoes both, and nothing is
+    // held on the way out.
+    assert_eq!(
+        handing("nest.put(beak.take()) ?? return .failed(.full)\n        return .done"),
+        []
+    );
+    assert_eq!(
+        handing(
+            "match nest.put(beak.take()) {\n            .full => { return .failed(.full) }\n            else => { }\n        }\n        return .done"
+        ),
+        []
+    );
+    // A stack taken before the call is still held when it fails: leaving then
+    // would lose it.
+    for body in [
+        "let stack = beak.take()\n        nest.put(stack) ?? return .failed(.full)\n        return .done",
+        "let stack = beak.take()\n        match nest.put(stack) {\n            .full => { return .failed(.full) }\n            else => { }\n        }\n        return .done",
+    ] {
+        let e = handing(body);
+        assert_eq!(e.len(), 1, "{body}: {e:#?}");
+        assert_eq!(e[0].0, "P0706", "{body}");
+        assert!(e[0].1.starts_with("`stack` would vanish here"), "{e:#?}");
+    }
+    // `if let` over a call that can fail isn't built: refused where it is written.
+    let e = handing("if let x = nest.put(beak.take()) { }\n        return .done");
+    assert!(
+        e.iter().any(
+            |(_, m)| m == "`if let` over a call that can fail isn't built in this compiler yet"
+        ),
+        "{e:#?}"
+    );
 }
