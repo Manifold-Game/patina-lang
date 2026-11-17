@@ -2,9 +2,9 @@
 //! of each new thing adds to a shipped mod (a component without its names). Printed
 //! as a table for the report, and held to the gates ([`GATES`], [`DATA_GATES`]).
 //! A trait field's switch and a request carrying a record are measured against a
-//! mod that reads its data already, so the `data-kinds` import is in both and
-//! neither row rests on E1. The rows that need the engine's asks wait for them: a
-//! data kind's read (`data-kinds`, E1) and the questbook's mod (`Coins`, E7).
+//! mod that reads its data already, so the `data-kinds` import is in both. A data
+//! kind's read itself goes through host.json's `Data` members (E1, engine
+//! `243a56ed20`). The questbook's mod waits on `Coins` (E7).
 
 mod review_sema_support;
 
@@ -321,6 +321,18 @@ fn data_probe(two: bool, members: &str, each: &str) -> i64 {
     bytes(&[("scripts/p.pta", &src)]).expect("an engine").0
 }
 
+/// [`data_probe`] with a struct more in the kind's tree: each quest's place.
+fn data_probe_with_place() -> i64 {
+    let types = data_types(false).replace(
+        "pub struct Quest {\n    id: string\n    tasks: [TaskEntry]\n}",
+        "pub struct MapAt {\n    x: int\n    y: int\n}\n\npub struct Quest {\n    id: string\n    at: MapAt\n    tasks: [TaskEntry]\n}",
+    );
+    let src = format!(
+        "{types}component Probe {{\n    var n = 0\n    on use(by: Player) {{\n        for c in data.all(Chapter) {{\n            for q in c.quests {{\n                n += q.at.x\n                for t in q.tasks {{\n                    n += 1\n                }}\n            }}\n        }}\n    }}\n}}\n"
+    );
+    bytes(&[("scripts/p.pta", &src)]).expect("an engine").0
+}
+
 /// The gates of the rows measured against a mod that reads its data (measured +
 /// 10%, rounded down), with what each measured beside it.
 const DATA_GATES: &[(&str, i64, i64)] = &[
@@ -335,6 +347,12 @@ const DATA_GATES: &[(&str, i64, i64)] = &[
         "a request with a record by id and an optional (more than one with a string)",
         856,
         0,
+    ),
+    // 1,581 / 234 (engine 243a56ed20)
+    (
+        "a data kind read (`Data.entries` and its decoder; a further struct)",
+        1_739,
+        257,
     ),
 ];
 
@@ -372,6 +390,22 @@ fn what_reading_data_adds_in_bytes() {
         "a request with a record by id and an optional (more than one with a string)",
         record - plain,
         0,
+    ));
+
+    // A kind's read itself (`Data.entries` and the kind's decoder), against the
+    // same mod reading nothing; a further struct in the kind's tree (a quest's
+    // place on the map), read the same way.
+    let unread = {
+        let src = format!(
+            "{}component Probe {{\n    var n = 0\n    on use(by: Player) {{\n        n += 1\n    }}\n}}\n",
+            data_types(false)
+        );
+        bytes(&[("scripts/p.pta", &src)]).expect("an engine").0
+    };
+    rows.push((
+        "a data kind read (`Data.entries` and its decoder; a further struct)",
+        read - unread,
+        data_probe_with_place() - read,
     ));
 
     eprintln!("== rung 13: against a mod that reads its data, in bytes ==");
