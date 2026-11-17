@@ -2616,6 +2616,40 @@ impl Cx<'_> {
         self.expr(inner, expected)
     }
 
+    /// An asset the prelude names (`Party` is `base:party`): an asset literal, when
+    /// the mod can name the key.
+    fn named_asset(&mut self, t: &SyntaxToken, key: &str, range: TextRange) -> Expr {
+        let Some(g) = self.cx.prelude.global(&t.text) else {
+            return error_expr(range);
+        };
+        let ty = g.result;
+        let kind = match ty {
+            Ty::Host(h) => self.cx.prelude.types[h.id as usize]
+                .asset_kind
+                .clone()
+                .unwrap_or_default(),
+            _ => String::new(),
+        };
+        if !self.cx.assets.has(key, &kind) {
+            let name = t.text.clone();
+            let key = key.to_string();
+            self.report(diag(|| {
+                Diagnostic::error(
+                    "P0219",
+                    t.range,
+                    format!("`{name}` is the {kind} `{key}`, which this mod's assets don't have"),
+                )
+                .help(format!("depend on the mod that declares `{key}`"))
+            }));
+            return error_expr(range);
+        }
+        Expr {
+            kind: ExprKind::Asset(key.to_string()),
+            ty,
+            range,
+        }
+    }
+
     fn asset_lit(&mut self, t: &SyntaxToken, expected: Option<Ty>, range: TextRange) -> Expr {
         let icx = ItemCx {
             prelude: self.cx.prelude,
@@ -3884,6 +3918,16 @@ impl Cx<'_> {
                 ty: Ty::None,
                 range,
             };
+        }
+        // An asset the prelude names (`Party`): its key, as if written `@base:party`.
+        if let Some(key) = self
+            .cx
+            .prelude
+            .global(&t.text)
+            .and_then(|g| g.target.as_deref()?.strip_prefix("guest:asset:"))
+            .map(str::to_string)
+        {
+            return self.named_asset(t, &key, range);
         }
         // A value the host names on its own: `world`, `Side`.
         if let Some(g) = self.cx.prelude.global(&t.text).cloned() {

@@ -3,7 +3,7 @@
 // `none` (and the flag is then taken), by 1 when it read a team.
 
 component Flag {
-    sync var holder: Team? = none
+    sync var holder: MatchSide? = none
     sync var seen = 0
 
     on use(by: Player) {

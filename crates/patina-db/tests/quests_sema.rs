@@ -310,3 +310,57 @@ component C1 {
         "and not the has's"
     );
 }
+
+// ---- stage 2: team kinds, `Party`, a setting that may be `none`, `player.team` -----
+
+#[test]
+fn a_setting_that_may_be_none_and_a_players_party() {
+    let Some(o) = probe(
+        "component Q1 {
+    let shared_by: TeamKind? = Party
+    let plain: TeamKind? = none
+    var n = 0
+    on use(user: Player) {
+        if let kind = shared_by {
+            if let team = user.team(kind) { n += 1 }
+        }
+        if let k = plain { n += 2 }
+    }
+}
+",
+    ) else {
+        return;
+    };
+    o.clean();
+}
+
+#[test]
+fn a_kind_the_mod_cannot_name() {
+    let Some(o) = probe(
+        "component Q2 {
+    var n = 0
+    on use(user: Player) {
+        if let team = user.team(@game:nope) { n += 1 }
+    }
+}
+",
+    ) else {
+        return;
+    };
+    let e = o.only();
+    assert_eq!(e.code, "P0601");
+}
+
+#[test]
+fn a_placed_setting_still_has_a_value() {
+    let Some(o) = probe(
+        "component Q3 {
+    let hill: Zone?
+    var n = 0
+}
+",
+    ) else {
+        return;
+    };
+    assert_eq!(o.codes(), ["P0414"]);
+}

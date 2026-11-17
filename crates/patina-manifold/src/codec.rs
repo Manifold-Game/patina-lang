@@ -957,6 +957,15 @@ pub fn decode_cells(b: &mut FnBuilder, ty: Ty, p: Local, f: Local, offset: u32, 
             b.store(MemTy::I64, l(f), at(*k + 3), l(v));
             *k += 4;
         }
+        // Text or a key, in a cell format (an optional setting's): where its bytes
+        // are in what was read, and how many [rung 13].
+        t if patina_ir::frame::text_like(t) => {
+            let n = read_varint32(b, p);
+            b.store(MemTy::I32, l(f), at(*k), l(p));
+            b.store(MemTy::I32, l(f), at(*k + 1), l(n));
+            advance(b, p, l(n));
+            *k += 2;
+        }
         Ty::Bool => {
             let v = b.load(MemTy::U8, l(p), 0);
             advance(b, p, i32c(1));
@@ -1097,6 +1106,20 @@ pub fn encode_cells(b: &mut FnBuilder, ty: Ty, p: Local, f: Local, offset: u32, 
             let count = b.load(MemTy::I64, l(f), at(*k + 3));
             write_zigzag(b, p, count);
             *k += 4;
+        }
+        t if patina_ir::frame::text_like(t) => {
+            let ptr = b.load(MemTy::I32, l(f), at(*k));
+            let n = b.load(MemTy::I32, l(f), at(*k + 1));
+            let n64 = b.un(UnOp::ExtendU, ValTy::I32, l(n));
+            let next = b.call_fn(VARINT_WRITE, vec![l(p), l(n64)], &[ValTy::I32])[0];
+            b.assign(p, patina_ir::Expr::Op(l(next)));
+            b.emit(Inst::Copy {
+                dst: l(p),
+                src: l(ptr),
+                len: l(n),
+            });
+            advance(b, p, l(n));
+            *k += 2;
         }
         Ty::Bool => {
             let v = b.load(MemTy::I32, l(f), at(*k));

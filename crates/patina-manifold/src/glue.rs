@@ -673,6 +673,7 @@ impl<'a> Glue<'a> {
                 Lowering::TimerRuns => self.timer_runs_fn()?,
                 Lowering::PlacedPosition
                 | Lowering::WorldCarrier
+                | Lowering::TeamOf
                 | Lowering::PathFollow
                 | Lowering::PathProgress => {
                     used.fail = true;
@@ -1114,6 +1115,7 @@ impl<'a> Glue<'a> {
                         }
                         Lowering::PlacedPosition
                         | Lowering::WorldCarrier
+                        | Lowering::TeamOf
                         | Lowering::PathFollow
                         | Lowering::PathProgress => {
                             needed.insert(binding);

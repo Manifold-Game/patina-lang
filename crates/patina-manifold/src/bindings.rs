@@ -132,6 +132,9 @@ pub enum Lowering {
     Owner,
     /// `world.carrier`: the entity a world's components are on.
     WorldCarrier,
+    /// `player.team(kind)`: the engine's `teams.team-of`, the team's lasting id or
+    /// 0 [M6; rung 13].
+    TeamOf,
     /// `follower.follow(path)`: the engine's `brain.follow-path`.
     PathFollow,
     /// `follower.progress`: the engine's `brain.path-progress`.
@@ -325,6 +328,8 @@ fn guest_reads(target: &str, read_mode: &dyn Fn(&str) -> bool) -> bool {
             read_mode("manifold:entity/entity#read-entities")
         }
         "guest:now" | "guest:clock.is_night" => read_mode("manifold:world/world-time#now-ms"),
+        // An asset the prelude names (`Party`): the checker writes its key.
+        t if t.starts_with("guest:asset:") => true,
         "guest:inventory.count" => {
             read_mode("manifold:item/containers#containers-of")
                 && read_mode("manifold:item/containers#count")
@@ -469,6 +474,7 @@ pub fn resolve(bundle: &HostBundle, prelude: &HostPrelude) -> Result<Resolved, S
                 | "guest:motion"
                 | "guest:part",
             ) => Predicted::Read,
+            Some(t) if t.starts_with("guest:asset:") => Predicted::Read,
             Some(t)
                 if patina_ir::lower::Pure::of_target(t).is_some()
                     && t != "guest:world.random_offset" =>
@@ -573,6 +579,7 @@ pub fn resolve(bundle: &HostBundle, prelude: &HostPrelude) -> Result<Resolved, S
             Some("guest:entity.pending") => Lowering::Pending,
             Some("guest:owner") => Lowering::Owner,
             Some("guest:world.carrier") => Lowering::WorldCarrier,
+            Some("Player.team_of") => Lowering::TeamOf,
             // A follower is the entity that has it.
             Some("guest:path.follower") => Lowering::Model,
             Some("guest:path.follow") => Lowering::PathFollow,
@@ -645,6 +652,9 @@ pub fn resolve(bundle: &HostBundle, prelude: &HostPrelude) -> Result<Resolved, S
                     eases,
                 }
             }
+            // `host let Party: TeamKind = "guest:asset:base:party"`: the checker
+            // writes the key as an asset literal, so nothing is lowered.
+            Some(t) if t.starts_with("guest:asset:") => Lowering::Unit,
             Some(other) => {
                 return Err(format!(
                     "the prelude's `{}` names `{other}`, which this backend cannot lower",

@@ -579,13 +579,15 @@ fn s12_a_member_whose_declaration_failed_is_one_error() {
 #[test]
 fn s12_what_is_not_built_says_so_where_it_is_written() {
     // `let x: int? = 5` was taken as an int; `b: int = 2` dropped its default and
-    // the call was told it "needs its `b`".
+    // the call was told it "needs its `b`". Since rung 13 a setting that may be
+    // `none` is built for a value written out; one of a placed thing is not.
     let Some(o) = probe(
         "component D2 {
     let x: int? = 5
+    let spot: Zone?
     var n = 0
     fn add(a: int, b: int = 2) -> int { return a + b }
-    on use(user: Player) { n = add(1, b: 2) + x }
+    on use(user: Player) { n = add(1, b: 2) + (x ?? 0) }
 }
 ",
     ) else {
@@ -594,14 +596,14 @@ fn s12_what_is_not_built_says_so_where_it_is_written() {
     assert_eq!(
         seen(&o),
         [
-            ("P0414", 2, "int?".to_string()),
-            ("P0911", 4, "2".to_string())
+            ("P0414", 3, "Zone?".to_string()),
+            ("P0911", 5, "2".to_string())
         ]
     );
     let e = o.errors();
     assert_eq!(
         e[0].message,
-        "a setting that may be `none` isn't built in this compiler yet"
+        "a setting that may be `none` holds a value written out in this compiler"
     );
     assert_eq!(
         e[1].message,

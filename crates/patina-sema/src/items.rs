@@ -3246,22 +3246,29 @@ fn setting_sig(
             return list_setting_type(t, cx, diags);
         }
         let tn = t.name()?;
-        // `let shared_by: TeamKind? = Party`: taken as its type without the `?`.
-        if t.optional() {
-            diags.push(
-                Diagnostic::error(
-                    "P0414",
-                    t.range(),
-                    "a setting that may be `none` isn't built in this compiler yet",
-                )
-                .help(format!(
-                    "leave out the `?`: `{}` then always has a value",
-                    name.text
-                )),
-            );
-        }
         match cx.prelude.ty(&tn.text) {
+            // `let shared_by: TeamKind? = Party`: a setting that may be `none`, for a
+            // value written out (a number, an asset, an enum case) [rung 13].
+            Some(ty)
+                if t.optional()
+                    && !matches!(ty, Ty::Host(h) if h.repr != crate::ty::Repr::Asset) =>
+            {
+                Some(Ty::opt(ty))
+            }
             Some(ty) => {
+                if t.optional() {
+                    diags.push(
+                        Diagnostic::error(
+                            "P0414",
+                            t.range(),
+                            "a setting that may be `none` holds a value written out in this compiler",
+                        )
+                        .help(format!(
+                            "leave out the `?`: `{}` then always has a value",
+                            name.text
+                        )),
+                    );
+                }
                 if matches!(ty, Ty::Host(h) if h.repr == crate::ty::Repr::Placed) {
                     named = Some((tn.text.clone(), tn.range));
                 }
@@ -3419,6 +3426,22 @@ fn setting_value(
         }
         ExprKind::Paren(Some(inner)) => setting_value(inner, want, cx, diags),
         ExprKind::List(items) => list_value(e, items, want, cx, diags),
+        // An asset the prelude names: `Party` is `base:party` [rung 13].
+        ExprKind::Name(t)
+            if cx
+                .prelude
+                .global(&t.text)
+                .and_then(|g| g.target.as_deref())
+                .is_some_and(|x| x.starts_with("guest:asset:")) =>
+        {
+            let g = cx.prelude.global(&t.text)?;
+            let key = g
+                .target
+                .as_deref()?
+                .strip_prefix("guest:asset:")?
+                .to_string();
+            Some((Const::Asset(key), g.result, false))
+        }
         _ => match written(e, want, cx.prelude, diags) {
             Written::Value(c, ty, _) => {
                 let zero = c == Const::Int(0) || c == Const::float(0.0);

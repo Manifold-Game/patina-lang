@@ -74,12 +74,21 @@ pub fn stored(ty: Ty) -> Stored {
         Ty::Opt(t) if matches!(stored(*t), Stored::Cells(_)) => {
             Stored::Cells(crate::lower::flat(ty).len() as u32)
         }
+        // A key or text that may be missing (`let shared_by: TeamKind? = Party`):
+        // whether it is there, then its bytes [rung 13].
+        Ty::Opt(t) if text_like(*t) => Stored::Cells(crate::lower::flat(ty).len() as u32),
         Ty::Opt(t) => stored(*t),
         Ty::Float | Ty::Angle | Ty::Time | Ty::Distance | Ty::Speed | Ty::Rate => Stored::F64,
         Ty::Bool | Ty::Enum(_) => Stored::I32,
 
         _ => Stored::Bytes,
     }
+}
+
+/// Text or an asset's key: carried as where its bytes are and how many.
+pub fn text_like(ty: Ty) -> bool {
+    matches!(ty, Ty::Str | Ty::Text)
+        || matches!(ty, Ty::Host(h) if h.repr == patina_sema::Repr::Asset)
 }
 
 /// The cells a slot of type `ty` takes.

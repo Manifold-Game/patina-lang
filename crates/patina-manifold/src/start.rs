@@ -58,6 +58,9 @@ fn of_operand(o: &Operand) -> Cell {
 pub fn cells(ty: Ty, c: &Const) -> Result<Vec<Cell>, String> {
     Ok(match (ty, c) {
         // `none`: the value the type never takes, or a tag of 0 and zeros.
+        (Ty::Opt(t), Const::None) if patina_ir::frame::text_like(*t) => {
+            vec![Cell::I32(0), Cell::Text(String::new())]
+        }
         (Ty::Opt(_), Const::None) => none_of(ty).iter().map(of_operand).collect(),
         (Ty::Opt(inner), c) if inner.has_niche() => cells(*inner, c)?,
         (Ty::Opt(inner), c) => {
@@ -160,12 +163,40 @@ pub fn encode(ty: Ty, cells: &[Cell], out: &mut Vec<u8>) -> Result<(), String> {
     Ok(())
 }
 
+/// How many cells a value of type `ty` takes in a starting value: its flat values,
+/// but one for text or a key ([`Cell::Text`]).
+fn cell_width(ty: Ty) -> usize {
+    match ty {
+        t if patina_ir::frame::text_like(t) => 1,
+        Ty::Struct(s) => s.fields.iter().map(|(_, t)| cell_width(*t)).sum(),
+        Ty::Payload(p) => {
+            1 + p
+                .cases
+                .iter()
+                .flat_map(|(_, f)| f.iter().map(|(_, t)| cell_width(*t)))
+                .sum::<usize>()
+        }
+        Ty::Opt(t) if t.has_niche() => cell_width(*t),
+        Ty::Opt(t) => 1 + cell_width(*t),
+        t => flat(t).len(),
+    }
+}
+
 /// `codec::encode_cells`, at compile time: the value of type `ty` in `cells` from
 /// cell `*k`.
 fn encode_cells(ty: Ty, cells: &[Cell], k: &mut usize, out: &mut Vec<u8>) -> Result<(), String> {
     let short = || format!("the starting value of a {ty:?} ends early: {cells:?}");
-    let width = |t: Ty| flat(t).len();
+    let width = cell_width;
     match ty {
+        // Text or a key: one cell, its length then its bytes [rung 13].
+        t if patina_ir::frame::text_like(t) => {
+            let Some(Cell::Text(s)) = cells.get(*k) else {
+                return Err(short());
+            };
+            write_varint(s.len() as u64, out);
+            out.extend_from_slice(s.as_bytes());
+            *k += 1;
+        }
         Ty::Struct(s) => {
             for (_, t) in &s.fields {
                 encode_cells(*t, cells, k, out)?;

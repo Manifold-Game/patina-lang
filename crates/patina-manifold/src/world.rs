@@ -16,6 +16,9 @@ pub const SPAWN: &str = "patina.host.spawn";
 pub const PLACED_POSITION: &str = "patina.host.placed.position";
 /// `() -> (handle, lasting id)`.
 pub const WORLD_CARRIER: &str = "patina.host.world.carrier";
+/// `(peer, high, low, body, body id, kind, len) -> team`: the team of `kind` the
+/// player is on, by its lasting id; 0 when none.
+pub const TEAM_OF: &str = "patina.host.team.of";
 /// `(handle, lasting id, path's lasting id)`.
 pub const PATH_FOLLOW: &str = "patina.host.path.follow";
 /// `(handle, lasting id) -> progress`.
@@ -44,6 +47,7 @@ pub fn name_of(l: &Lowering) -> &'static str {
         Lowering::Spawn => SPAWN,
         Lowering::PlacedPosition => PLACED_POSITION,
         Lowering::WorldCarrier => WORLD_CARRIER,
+        Lowering::TeamOf => TEAM_OF,
         Lowering::PathFollow => PATH_FOLLOW,
         Lowering::PathProgress => PATH_PROGRESS,
         _ => "patina.host.world.none",
@@ -168,6 +172,7 @@ impl Glue<'_> {
         match l {
             Lowering::PlacedPosition => self.placed_position_fn(m),
             Lowering::WorldCarrier => self.world_carrier_fn(m),
+            Lowering::TeamOf => self.team_of_fn(m),
             Lowering::PathFollow => self.path_follow_fn(m),
             Lowering::PathProgress => self.path_progress_fn(m),
             Lowering::Spawn => self.spawn_fn(m, false),
@@ -429,6 +434,42 @@ impl Glue<'_> {
             &[ValTy::F64, ValTy::F64, ValTy::F64],
         );
         b.ret(at.into_iter().map(l).collect());
+        Ok(b.finish())
+    }
+
+    /// [`TEAM_OF`]: `teams.team-of` for the player's lasting id and the kind's key.
+    fn team_of_fn(&self, m: &mut Module) -> Result<Function, String> {
+        let teams = format!("manifold:entity/teams@{}", self.resolved.version);
+        let (callee, sig) = self.import(m, &teams, "team-of")?;
+        let ret = self.types.result_of(&teams, "team-of")?;
+        let (po, _) = self.types.option_payload(&ret)?;
+        let mut b = FnBuilder::new(
+            TEAM_OF,
+            vec![
+                ValTy::I64,
+                ValTy::I64,
+                ValTy::I64,
+                ValTy::I64,
+                ValTy::I64,
+                ValTy::I32,
+                ValTy::I32,
+            ],
+            vec![ValTy::I64],
+        );
+        let (hi, lo, key, len) = (b.param(1), b.param(2), b.param(5), b.param(6));
+        let rp = Self::alloc(&mut b, self.types.size(&ret).max(16), 8);
+        let args = vec![l(hi), l(lo), l(key), l(len), l(rp)];
+        self.checked_read(&sig, &args, &b)?;
+        b.emit(Inst::Call {
+            callee,
+            args,
+            results: vec![],
+        });
+        let has = b.load(MemTy::U8, l(rp), 0);
+        let none = b.un(UnOp::Eqz, ValTy::I32, l(has));
+        b.if_(l(none), |b| b.ret(vec![i64c(0)]));
+        let id = b.load(MemTy::I64, l(rp), po);
+        b.ret(vec![l(id)]);
         Ok(b.finish())
     }
 

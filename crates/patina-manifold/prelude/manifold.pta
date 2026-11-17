@@ -265,17 +265,35 @@ host fn Draw.rope(from: Vec3, to: Vec3, sag: float)
 // Blue, a player's side following the order players joined in, and a zone that is
 // the 6 m cube around the placed thing a setting points at.
 
-// A side of a match.
-enum Team { red, blue }
+// A side of a match: king of the hill's two sides. A stand-in; `Team` is the
+// engine's team (below) [M6; rung 13].
+enum MatchSide { red, blue }
 
-// A kind of team; the base library's are components on teams [M6].
-host type TeamKind: unit
+// The kind the match's sides are: a stand-in, carried as nothing.
+host type SideKind: unit
 
 // The match's sides, Red and Blue.
-host let Side: TeamKind = "guest:side"
+host let Side: SideKind = "guest:side"
 
 // A placed thing a setting points at, as an area of the world [M1].
 host type Zone: placed
+
+// ---- Teams [M6; rung 13] -----------------------------------------------------------
+// A team is a group of players with components of its own, held by the engine; a
+// player can be on several, one of each kind at most where the kind says so.
+
+// A kind of team, by its key (`manifold:team-kind`): the base library's `Party`.
+host type TeamKind: asset(team_kind)
+
+// A team, by its lasting id: safe to keep, and the team's own entity holds its
+// components.
+host type Team: placed
+
+// The base library's party: players who share their quests' progress.
+host let Party: TeamKind = "guest:asset:base:party"
+
+// The team of `kind` the player is on, if any.
+host fn Player.team(kind: TeamKind) -> Team? = "Player.team_of"
 
 // ---- Placed things and prefabs [M1, T1] --------------------------------------------
 
@@ -324,7 +342,7 @@ host let World.carrier: Entity = "guest:world.carrier"
 
 // The team every player standing in the zone is on, when there is at least one and
 // they all share one.
-host fn Zone.only_team(kind: TeamKind) -> Team? = "guest:zone.only_team"
+host fn Zone.only_team(kind: SideKind) -> MatchSide? = "guest:zone.only_team"
 
 // The base library's PathFollower, standing in over the engine's own follower
 // (`manifold-nav:path-follower`): an entity that walks a placed path, moved by the

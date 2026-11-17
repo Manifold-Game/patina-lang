@@ -13,6 +13,7 @@ duel 1  -
 duel--public 1 score:int,hits:int I64;I64
 flag 1  -
 flag--public 1 holder:Team?,seen:int Option(Enum(red|blue));I64
+flag--public 2 holder:MatchSide?,seen:int Option(Enum(red|blue));I64
 herald 1  -
 herald--public 1 casts:int,heard:int,ticked:int I64;I64;I64
 hoard 1 running:Task? I64

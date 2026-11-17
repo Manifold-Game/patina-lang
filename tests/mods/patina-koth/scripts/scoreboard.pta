@@ -12,21 +12,21 @@ component Scoreboard {
         blue = 0
     }
 
-    pub fn award(points: int, to: Team) {
+    pub fn award(points: int, to: MatchSide) {
         match to {
             .red => { red += points }
             .blue => { blue += points }
         }
     }
 
-    pub fn of(team: Team) -> int {
+    pub fn of(team: MatchSide) -> int {
         return match team {
             .red => red
             .blue => blue
         }
     }
 
-    pub fn leader() -> Team? {
+    pub fn leader() -> MatchSide? {
         if red > blue { return .red }
         if blue > red { return .blue }
         return none
