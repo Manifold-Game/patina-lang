@@ -708,6 +708,54 @@ impl Backend {
                 }
             }
         }
+        // What a data record holds, decoded where a trait call or a read names it:
+        // each struct's decoder and each trait's skip function, until none is
+        // called that isn't there [Q2; rung 13].
+        loop {
+            let have: std::collections::BTreeSet<String> =
+                m.functions.iter().map(|f| f.name.clone()).collect();
+            let mut wanted: std::collections::BTreeSet<String> = Default::default();
+            for f in &m.functions {
+                each_inst(&f.body, &mut |i| {
+                    if let patina_ir::Inst::Call {
+                        callee: patina_ir::Callee::Func(n),
+                        ..
+                    } = i
+                        && (n.starts_with(patina_ir::DATA_DECODE)
+                            || n.starts_with(codec::DATA_SKIP))
+                        && !have.contains(n)
+                    {
+                        wanted.insert(n.clone());
+                    }
+                });
+            }
+            if wanted.is_empty() {
+                break;
+            }
+            for n in wanted {
+                if let Some(sname) = n.strip_prefix(patina_ir::DATA_DECODE) {
+                    let s = input
+                        .prelude
+                        .structs
+                        .iter()
+                        .find(|s| s.name == sname)
+                        .ok_or_else(|| format!("no struct `{sname}` to decode"))?;
+                    m.functions.push(codec::data_decoder(sname, s.ty));
+                } else if let Some(t) = n.strip_prefix(codec::DATA_SKIP) {
+                    let t: u16 = t.parse().map_err(|_| format!("`{n}` names no trait"))?;
+                    let offers: Vec<(String, patina_sema::Ty)> = input
+                        .prelude
+                        .structs
+                        .iter()
+                        .filter(|s| !s.file.is_empty() && !input.prelude.is_foreign(&s.name))
+                        .filter(|s| s.traits.contains(&t))
+                        .map(|s| (s.name.clone(), s.ty))
+                        .collect();
+                    let f = codec::data_skipper(t, &offers, &mut m);
+                    m.functions.push(f);
+                }
+            }
+        }
         // A var that holds an entity: found again as its part is read.
         if m.functions
             .iter()

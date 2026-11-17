@@ -5071,6 +5071,11 @@ impl Cx<'_> {
         if let Ty::Thing(t) = receiver.ty {
             return self.thing_member(t, n, called);
         }
+        // A struct a data record holds where a trait is wanted (`task.kind`): what
+        // the trait promises, called on the struct's own function [Q2; rung 13].
+        if let Ty::Trait(t) = receiver.ty {
+            return self.trait_value_member(t, n, called);
+        }
         if let Ty::List(_) = receiver.ty {
             return self.list_member(n, called);
         }
@@ -5154,6 +5159,45 @@ impl Cx<'_> {
 
     /// What `thing.n` is, for a thing that offers trait `t`: only what the trait
     /// promises can be called, plus `.entity` and `.position` [X3].
+    /// What `value.n` is, for a value that is any struct offering trait `t`: only a
+    /// function the trait promises, called [Q2].
+    fn trait_value_member(&mut self, t: u16, n: &SyntaxToken, called: bool) -> MemberOf {
+        let tr = &self.cx.prelude.traits[t as usize];
+        if let Some(mi) = tr.fns.iter().position(|f| f.name == n.text) {
+            if called {
+                return MemberOf::TraitFn(t, mi);
+            }
+            self.report(diag(|| {
+                Diagnostic::error(
+                    "P0212",
+                    n.range,
+                    format!("`{}` is a function: call it with `( )`", n.text),
+                )
+            }));
+            return MemberOf::Unknown;
+        }
+        let (name, fns) = (
+            tr.name.clone(),
+            tr.fns
+                .iter()
+                .map(|f| format!("`{}`", f.name))
+                .collect::<Vec<_>>(),
+        );
+        self.report(diag(|| {
+            Diagnostic::error("P0438", n.range, format!("A `{name}` has no `{}`.", n.text)).help(
+                if fns.is_empty() {
+                    format!("`{name}` promises no functions.")
+                } else {
+                    format!(
+                        "You can only call what `{name}` promises: {}.",
+                        fns.join(", ")
+                    )
+                },
+            )
+        }));
+        MemberOf::Unknown
+    }
+
     fn thing_member(&mut self, t: u16, n: &SyntaxToken, called: bool) -> MemberOf {
         let tr = &self.cx.prelude.traits[t as usize];
         let promised = tr.fns.iter().position(|f| f.name == n.text);

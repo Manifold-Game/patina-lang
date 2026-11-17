@@ -809,6 +809,66 @@ pub fn encode_map(b: &mut FnBuilder, value: Ty, p: Local, f: Local, offset: u32)
 /// Read a value of type `ty` (postcard) at `p` into the cells of `f` from cell `*k`
 /// of the slot at `offset`: a place's three floats, a struct's fields in order, an
 /// optional's tag byte and value, an enum's case and that case's values [A4, F1].
+/// `patina.data.skip.<trait>(name, len, p) -> p`: past the fields of the struct a
+/// trait field names, read as that struct (a name the mod doesn't know fails the
+/// run) [Q2; rung 13].
+pub const DATA_SKIP: &str = "patina.data.skip.";
+
+/// `patina.data.decode.<Struct>(bytes, len, cells)` ([`patina_ir::DATA_DECODE`]):
+/// a struct's canonical bytes into its cells, one a flat value.
+pub fn data_decoder(name: &str, ty: Ty) -> Function {
+    let mut b = FnBuilder::new(
+        format!("{}{name}", patina_ir::DATA_DECODE),
+        vec![ValTy::I32, ValTy::I32, ValTy::I32],
+        vec![],
+    );
+    let (bytes, cells) = (b.param(0), b.param(2));
+    let p = b.set(ValTy::I32, patina_ir::Expr::Op(l(bytes)));
+    let mut k = 0;
+    decode_cells(&mut b, ty, p, cells, 0, &mut k);
+    b.finish()
+}
+
+/// [`DATA_SKIP`] for trait `t`: `offers` are the mod's structs offering it. Each
+/// is read into scratch cells, only to find where it ends.
+pub fn data_skipper(t: u16, offers: &[(String, Ty)], m: &mut patina_ir::Module) -> Function {
+    let mut b = FnBuilder::new(
+        format!("{DATA_SKIP}{t}"),
+        vec![ValTy::I32, ValTy::I32, ValTy::I32],
+        vec![ValTy::I32],
+    );
+    let (name, nlen, start) = (b.param(0), b.param(1), b.param(2));
+    let p = b.set(ValTy::I32, patina_ir::Expr::Op(l(start)));
+    for (sname, sty) in offers {
+        let d = m.data(sname.as_bytes().to_vec());
+        let eq = b.call_fn(
+            runtime::STR_EQ,
+            vec![l(name), l(nlen), Operand::Data(d), i32c(sname.len() as i32)],
+            &[ValTy::I32],
+        )[0];
+        let width = patina_ir::lower::flat(*sty).len().max(1) as i32;
+        b.if_(l(eq), |b| {
+            let scratch = b.call_fn(
+                runtime::ALLOC,
+                vec![i32c(8 * width), i32c(8)],
+                &[ValTy::I32],
+            )[0];
+            let mut k = 0;
+            decode_cells(b, *sty, p, scratch, 0, &mut k);
+            b.ret(vec![l(p)]);
+        });
+    }
+    let why = "a data record holds a struct this mod doesn't know";
+    let d = m.data(why.as_bytes().to_vec());
+    b.call_fn(
+        crate::glue_ext::FAIL_HERE,
+        vec![Operand::Data(d), i32c(why.len() as i32)],
+        &[],
+    );
+    b.ret(vec![l(p)]);
+    b.finish()
+}
+
 pub fn decode_cells(b: &mut FnBuilder, ty: Ty, p: Local, f: Local, offset: u32, k: &mut u32) {
     use patina_ir::frame::SLOT;
     let at = |k: u32| offset + SLOT * k;
@@ -955,6 +1015,51 @@ pub fn decode_cells(b: &mut FnBuilder, ty: Ty, p: Local, f: Local, offset: u32, 
             let neg = b.bin64(BinOp::Sub, i64c(0), l(low));
             let v = b.bin64(BinOp::Xor, l(half), l(neg));
             b.store(MemTy::I64, l(f), at(*k + 3), l(v));
+            *k += 4;
+        }
+        // A list a data record holds: its items in memory, each as a list keeps
+        // its items (eight bytes a flat value), and how many [Q2; rung 13].
+        Ty::List(item) => {
+            let n = read_varint32(b, p);
+            let stride = patina_ir::lower::list_stride(*item);
+            let size = b.bin32(BinOp::Mul, l(n), i32c(stride as i32));
+            let base = b.call_fn(runtime::ALLOC, vec![l(size), i32c(8)], &[ValTy::I32])[0];
+            let i = b.set(ValTy::I32, patina_ir::Expr::Op(i32c(0)));
+            b.loop_(|b| {
+                let done = b.bin32(BinOp::GeS, l(i), l(n));
+                b.emit(Inst::BrIf(l(done), 1));
+                let at_i = b.bin32(BinOp::Mul, l(i), i32c(stride as i32));
+                let item_base = b.bin32(BinOp::Add, l(base), l(at_i));
+                let mut kk = 0;
+                decode_cells(b, *item, p, item_base, 0, &mut kk);
+                b.assign(
+                    i,
+                    patina_ir::Expr::Bin(BinOp::Add, ValTy::I32, l(i), i32c(1)),
+                );
+                b.emit(Inst::Br(0));
+            });
+            b.store(MemTy::I32, l(f), at(*k), l(base));
+            b.store(MemTy::I32, l(f), at(*k + 1), l(n));
+            *k += 2;
+        }
+        // Any struct offering a trait: its name, then where its fields' bytes are
+        // and how many, found by the trait's skip function (`patina.data.skip.<t>`).
+        Ty::Trait(t) => {
+            let nlen = read_varint32(b, p);
+            b.store(MemTy::I32, l(f), at(*k), l(p));
+            b.store(MemTy::I32, l(f), at(*k + 1), l(nlen));
+            let name = b.set(ValTy::I32, patina_ir::Expr::Op(l(p)));
+            advance(b, p, l(nlen));
+            let start = b.set(ValTy::I32, patina_ir::Expr::Op(l(p)));
+            let next = b.call_fn(
+                &format!("{}{t}", DATA_SKIP),
+                vec![l(name), l(nlen), l(p)],
+                &[ValTy::I32],
+            )[0];
+            b.assign(p, patina_ir::Expr::Op(l(next)));
+            let len = b.bin32(BinOp::Sub, l(p), l(start));
+            b.store(MemTy::I32, l(f), at(*k + 2), l(start));
+            b.store(MemTy::I32, l(f), at(*k + 3), l(len));
             *k += 4;
         }
         // Text or a key, in a cell format (an optional setting's): where its bytes

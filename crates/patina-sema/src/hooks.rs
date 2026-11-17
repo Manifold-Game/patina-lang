@@ -191,6 +191,21 @@ fn events(b: &BodyIn<'_>, components: &[ComponentSig], prelude: &HostPrelude) ->
                             c.name, c.fns[*func].name
                         )))
                     }
+                    // On a data record's struct (`task.kind.counts(…)`): the struct's
+                    // own function, which computes only unless the trait says it
+                    // acts [rung 13, questions 1 and 2].
+                    ExprKind::TraitCall {
+                        thing,
+                        trait_id,
+                        method,
+                        name: f,
+                        ..
+                    } if matches!(thing.ty, crate::ty::Ty::Trait(_)) => prelude
+                        .traits
+                        .get(*trait_id as usize)
+                        .and_then(|t| t.fns.get(*method))
+                        .filter(|tf| tf.acts)
+                        .map(|_| Act::Change(format!("calls `{f}`, which acts"))),
                     ExprKind::TraitCall { name: f, .. } => {
                         Some(Act::Change(format!("calls `{f}` through a trait")))
                     }

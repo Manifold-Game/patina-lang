@@ -508,6 +508,10 @@ pub fn query_component_entry(name: &str) -> String {
 /// `(found, peer, id high, id low)` of the connected player whose body an entity
 /// (by its handle) is. The host backend provides it.
 pub const PLAYER_OF: &str = "patina.host.find_player";
+/// `patina.data.decode.<Struct>(bytes, len, cells)`: a struct a data record holds,
+/// decoded from its canonical bytes into eight-byte cells, one a flat value (the
+/// backend makes one for each struct a trait call names) [Q2; rung 13].
+pub const DATA_DECODE: &str = "patina.data.decode.";
 /// A thing in a list: its entity's handle and lasting id, and the type id of the
 /// component on it that offers the trait, eight bytes each.
 pub const THING_BYTES: u32 = 24;

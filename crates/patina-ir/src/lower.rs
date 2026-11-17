@@ -96,6 +96,10 @@ pub struct Names {
     /// The host's members that only read (the host admits them in `read` mode
     /// [H3]): a call of one does nothing a failed call's nested run must undo.
     pub reads: std::collections::BTreeSet<patina_host::BindingId>,
+    /// By trait: the mod's own structs that offer it (name and type), what a data
+    /// record's trait field may hold, and the trait's functions' names [Q2].
+    pub trait_offers: Vec<Vec<(String, Ty)>>,
+    pub trait_fns: Vec<Vec<String>>,
 }
 
 /// A member of the host's the compiled code works out itself ([`Names::pure`]).
@@ -193,6 +197,22 @@ impl Names {
                 .all_members()
                 .filter(|m| m.reads)
                 .map(|m| m.id)
+                .collect(),
+            trait_offers: (0..prelude.traits.len() as u16)
+                .map(|t| {
+                    prelude
+                        .structs
+                        .iter()
+                        .filter(|s| !s.file.is_empty() && !prelude.is_foreign(&s.name))
+                        .filter(|s| s.traits.contains(&t))
+                        .map(|s| (s.name.clone(), s.ty))
+                        .collect()
+                })
+                .collect(),
+            trait_fns: prelude
+                .traits
+                .iter()
+                .map(|t| t.fns.iter().map(|f| f.name.clone()).collect())
                 .collect(),
         }
     }
@@ -2784,6 +2804,9 @@ impl Lw<'_> {
         else {
             unreachable!("`expr_trait_call` lowers its own kind")
         };
+        if let Ty::Trait(t) = thing.ty {
+            return self.expr_trait_value_call(e, t);
+        }
         let mut flat_args = self.expr(thing);
         for a in args {
             flat_args.extend(self.expr(a));
@@ -2805,6 +2828,109 @@ impl Lw<'_> {
         );
         self.frames_unguard(guarded);
         out
+    }
+
+    /// A call through a trait on a struct a data record holds (`task.kind.counts(…)`):
+    /// the struct named in the value is one of the mod's offering the trait; its
+    /// fields are decoded from the value's bytes (`patina.data.decode.<Struct>`)
+    /// and its own function is called, the value as `self` [Q2; rung 13]. A name
+    /// the mod doesn't know fails the run in words.
+    fn expr_trait_value_call(&mut self, e: &TE, t: u16) -> Vec<Operand> {
+        let TK::TraitCall {
+            thing,
+            method,
+            args,
+            ..
+        } = &e.kind
+        else {
+            unreachable!("`expr_trait_value_call` lowers a trait call")
+        };
+        let v = self.expr(thing);
+        let held: Vec<Local> = v
+            .into_iter()
+            .map(|x| {
+                let l = self.temp(ValTy::I32);
+                self.emit(Inst::Set(l, Expr::Op(x)));
+                l
+            })
+            .collect();
+        let mut arg_vals = Vec::new();
+        for a in args {
+            let tys = flat(a.ty);
+            for (x, ty) in self.expr(a).into_iter().zip(tys) {
+                let l = self.temp(ty);
+                self.emit(Inst::Set(l, Expr::Op(x)));
+                arg_vals.push(Operand::Local(l));
+            }
+        }
+        let outs: Vec<Local> = flat(e.ty).into_iter().map(|t| self.temp(t)).collect();
+        let taken = self.temp(ValTy::I32);
+        self.emit(Inst::Set(taken, Expr::Op(Operand::I32(0))));
+        let fname = self.names.trait_fns[t as usize][*method].clone();
+        let offers = self.names.trait_offers[t as usize].clone();
+        for (sname, sty) in offers {
+            let (d, n) = self.words(&sname);
+            let eq = self.temp(ValTy::I32);
+            self.emit(Inst::Call {
+                callee: Callee::Func(crate::runtime::STR_EQ.into()),
+                args: vec![Operand::Local(held[0]), Operand::Local(held[1]), d, n],
+                results: vec![eq],
+            });
+            self.out.push(Vec::new());
+            let width = flat(sty).len();
+            let cells = self.temp(ValTy::I32);
+            self.emit(Inst::Call {
+                callee: Callee::Func(crate::runtime::ALLOC.into()),
+                args: vec![Operand::I32((8 * width.max(1)) as i32), Operand::I32(8)],
+                results: vec![cells],
+            });
+            self.emit(Inst::Call {
+                callee: Callee::Func(format!("{}{sname}", crate::DATA_DECODE)),
+                args: vec![
+                    Operand::Local(held[2]),
+                    Operand::Local(held[3]),
+                    Operand::Local(cells),
+                ],
+                results: vec![],
+            });
+            let mut call_args = vec![
+                Operand::Local(CTX),
+                Operand::Local(SELF_HANDLE),
+                Operand::Local(SELF_ID),
+            ];
+            for (k, vt) in flat(sty).into_iter().enumerate() {
+                let (mt, rt) = cell_of(vt);
+                let x = self.set(
+                    rt,
+                    Expr::Load {
+                        ty: mt,
+                        addr: Operand::Local(cells),
+                        offset: (8 * k) as u32,
+                    },
+                );
+                call_args.push(x);
+            }
+            call_args.extend(arg_vals.iter().cloned());
+            self.emit(Inst::Call {
+                callee: Callee::Func(format!("{sname}.{fname}")),
+                args: call_args,
+                results: outs.clone(),
+            });
+            self.emit(Inst::Set(taken, Expr::Op(Operand::I32(1))));
+            let body = self.out.pop().expect("the branch");
+            self.emit_if(Operand::Local(eq), body, vec![]);
+        }
+        let missing = self.set(
+            ValTy::I32,
+            Expr::Un(UnOp::Eqz, ValTy::I32, Operand::Local(taken)),
+        );
+        let tname = self.names.traits[t as usize].clone();
+        self.fault_if(
+            missing,
+            format!("this `{tname}` is a struct the mod doesn't know"),
+            e.range,
+        );
+        outs.into_iter().map(Operand::Local).collect()
     }
 
     /// What a `match` chooses its arm by, and the values its arms may take, from

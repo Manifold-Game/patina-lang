@@ -446,3 +446,55 @@ fn a_realm_event_no_component_declares() {
         ("P0501", "there is no event `realm.happend`")
     );
 }
+
+// ---- stage 2: what a run reads of data: lists, and calls through a trait ----------
+
+const DATA_TYPES: &str = "pub enum Seen { picked(kind: Item, amount: int), other }
+pub trait Kind {
+    fn goal() -> int => 1
+    fn counts(what: Seen) -> int
+}
+pub struct Collect: Kind {
+    item: Item
+    count: int = 1
+    fn goal() -> int => count
+    fn counts(what: Seen) -> int => match what {
+        .picked(kind, amount) where kind == item => amount
+        else => 0
+    }
+}
+pub struct Entry {
+    id: string
+    kind: Kind
+}
+pub struct Quest {
+    id: string
+    steps: [Entry]
+}
+";
+
+#[test]
+fn a_run_reads_a_data_records_lists_and_calls_through_its_traits() {
+    let Some(o) = probe(&format!(
+        "{DATA_TYPES}component Book {{
+    var n = 0
+    fn total(quest: Quest, what: Seen) -> int {{
+        var sum = 0
+        for step in quest.steps {{
+            sum += step.kind.counts(what)
+            if step.kind.goal() > 3 {{ sum += 1 }}
+        }}
+        return sum + quest.steps.count
+    }}
+}}
+"
+    )) else {
+        return;
+    };
+    let got: Vec<(u32, String, &str, String)> = o
+        .errors()
+        .into_iter()
+        .map(|e| (e.line, e.token, e.code, e.message))
+        .collect();
+    assert!(got.is_empty(), "{got:#?}");
+}
