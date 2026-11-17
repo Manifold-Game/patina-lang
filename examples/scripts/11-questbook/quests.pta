@@ -1,0 +1,48 @@
+// The base library's questbook data (Q1, Q2): one `.quest.ron` per chapter in the
+// mod's `data/quests/`, each a `Chapter`. Quests are data; kinds of task and reward
+// are code (tasks.pta, rewards.pta), and any mod can add more.
+
+pub data Chapter in "quests/"
+
+pub struct Chapter {
+    id: string                       // the chapter's key: `game:harvest`
+    title: string
+    icon: Item
+    order: int = 0
+    quests: [Quest]
+}
+
+// Where a quest sits on the studio's quest map.
+pub struct MapAt {
+    x: int
+    y: int
+}
+
+pub enum Visible { always, when_open, when_done }
+
+pub struct Quest {
+    id: string
+    title: string
+    at: MapAt
+    requires: [ref Quest] = []       // every one of them done
+    requires_any: [ref Quest] = []   // one of them done
+    visible: Visible = .always
+    optional: bool = false
+    tasks: [TaskEntry]
+    rewards: [Reward] = []
+}
+
+// `Task` is the language's word for a paused call, so a quest's task is an entry.
+pub struct TaskEntry {
+    id: string
+    kind: QuestTask
+}
+
+pub struct Reward {
+    id: string
+    kind: QuestReward
+}
+
+// What happened to a player, as the questbook hears it (Q3). A mod counts its own
+// progress with `.reported`, through `realm.report(player, key, amount:)`.
+pub enum Happened { picked_up(kind: Item, amount: int), killed(victim: Archetype), reported(key: string, amount: int) }

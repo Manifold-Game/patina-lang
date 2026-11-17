@@ -3,6 +3,7 @@
 
 pub trait QuestTask {
     fn goal() -> int => 1
+    /// The questbook keeps the progress. It's asked for every open quest each time something happens, so it must not change anything itself.
     fn counts(what: Happened) -> int        // how much this adds
     fn on_open(player: Player) -> int => 0  // credit for what they already have
 }

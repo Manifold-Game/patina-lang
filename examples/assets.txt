@@ -11,6 +11,10 @@ item base:gold_nugget
 item base:glass_bead
 item base:diamond
 item game:night_petal
+item base:wheat_seeds
+item base:bread
+item game:moon_lantern
+item game:wheat
 
 # Sounds
 sound base:door_creak
@@ -46,6 +50,8 @@ prefab game:oak_small
 prefab game:birch
 prefab game:goblin
 prefab game:brute
+# Another mod's creature a chapter names [rung 13]: an archetype is a prefab's kind.
+prefab frostcraft:ice_golem
 
 # Input actions
 action game:grapple
@@ -65,3 +71,6 @@ action frostcraft:nova
 # The base library's components every player's body carries (base-player's
 # `base:player`), so a `Player` needs no `with` for them [C2].
 player_component base:effects
+
+# Team kinds [rung 13]: the base library's party.
+team_kind base:party

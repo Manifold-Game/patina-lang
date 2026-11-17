@@ -1,5 +1,5 @@
 {
-  "line": 16,
+  "line": 17,
   "token": "seen",
   "message": "`counts` only works things out: the questbook keeps the progress.",
   "help": "It's asked for every open quest each time something happens, so it must not change anything itself.",
