@@ -138,6 +138,8 @@ pub struct Stub {
     /// The block a block's code runs for [B2].
     pub cell: Cell,
     bindings: HashMap<BindingId, String>,
+    /// The lines `print` wrote, each with its level (0 info, 1 warn, 2 error).
+    pub printed: Vec<(u8, String)>,
 }
 
 fn alloc(heap: &mut u32, mem: &mut Memory, size: u32, align: u32) -> u32 {
@@ -330,6 +332,14 @@ impl Host for Stub {
             }
             lower::SERVER_END | lower::UPGRADE_MARK => {
                 self.event(name.clone(), args);
+                vals(vec![])
+            }
+            // `print(…)`: the line, at its level.
+            n if n.starts_with(patina_ir::PRINT) => {
+                let level = n[patina_ir::PRINT.len()..].parse().unwrap_or(0);
+                let text = mem.read(args[0].i32() as u32, args[1].i32() as u32)?;
+                self.printed
+                    .push((level, String::from_utf8_lossy(text).into_owned()));
                 vals(vec![])
             }
             n if n.starts_with("patina.has.") => {
@@ -573,6 +583,7 @@ impl<'m> World<'m> {
             amounts: Amounts::default(),
             cell: Cell::default(),
             bindings,
+            printed: Vec::new(),
         };
         let mut m = Machine::new(&c.module, stub);
         m.host.heap = m.heap_base();

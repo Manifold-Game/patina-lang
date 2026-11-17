@@ -518,6 +518,9 @@ pub const DATA_ALL: &str = "patina.data.all.";
 /// `patina.data.revision.<k>() -> revision`: [`DATA_ALL`]'s kind's revision, as
 /// `data-kinds.revision` gives it [rung 13].
 pub const DATA_REVISION: &str = "patina.data.revision.";
+/// `patina.print.<level>(text, len, site)`: a line in the script log, at level 0
+/// (info), 1 (warn) or 2 (error), with the print's site.
+pub const PRINT: &str = "patina.print.";
 /// `patina.add.<c>(handle, id)`: the mod's component `c` (by index) added to the
 /// entity with its starting values when the entity has none (the backend makes one
 /// for each component code adds) [rung 13].

@@ -2367,15 +2367,8 @@ impl Lw<'_> {
             // `[]`: no rows yet.
             TK::EmptyList => vec![Operand::I32(0), Operand::I32(0)],
             TK::ListAdd { local, item } => self.expr_list_add(*local, item),
-            TK::AddComponent { entity, component } => {
-                let v = self.expr(entity);
-                self.emit(Inst::Call {
-                    callee: Callee::Func(format!("{}{component}", crate::ADD_COMPONENT)),
-                    args: v,
-                    results: vec![],
-                });
-                vec![]
-            }
+            TK::Print { level, text } => self.expr_print(*level, text, e.range),
+            TK::AddComponent { entity, component } => self.expr_add(entity, *component),
             TK::PlacedEntity(p) => self.expr_placed_entity(p),
             TK::HostCall {
                 missing: Some(..), ..
@@ -3374,6 +3367,34 @@ impl Lw<'_> {
             results: vec![ptr, n],
         });
         vec![Operand::Local(ptr), Operand::Local(n)]
+    }
+
+    /// `print(…)` at `level`: the text, with the print's site (out of line, as
+    /// every arm with locals of its own: [`Self::expr`] is on every level's path).
+    #[inline(never)]
+    fn expr_print(&mut self, level: u8, text: &TE, at: TextRange) -> Vec<Operand> {
+        let mut args = self.expr(text);
+        let pos = self.pos(at);
+        self.sites.push(pos);
+        args.push(Operand::I32(self.sites.len() as i32 - 1));
+        self.emit(Inst::Call {
+            callee: Callee::Func(format!("{}{level}", crate::PRINT)),
+            args,
+            results: vec![],
+        });
+        vec![]
+    }
+
+    /// `entity.add(C)`: the backend's add for component `c` [rung 13].
+    #[inline(never)]
+    fn expr_add(&mut self, entity: &TE, c: u16) -> Vec<Operand> {
+        let args = self.expr(entity);
+        self.emit(Inst::Call {
+            callee: Callee::Func(format!("{}{c}", crate::ADD_COMPONENT)),
+            args,
+            results: vec![],
+        });
+        vec![]
     }
 
     /// `out.add(q)`: a list one row longer, the old rows copied and `q` written

@@ -828,6 +828,25 @@ impl Backend {
                 .components
                 .iter()
                 .any(|c| !c.hooks.is_empty() || (c.public && c.fns.iter().any(|f| f.public)));
+        // `print`, at each level code writes at.
+        let mut levels: std::collections::BTreeSet<u8> = Default::default();
+        for f in &m.functions {
+            each_inst(&f.body, &mut |i| {
+                if let patina_ir::Inst::Call {
+                    callee: patina_ir::Callee::Func(n),
+                    ..
+                } = i
+                    && let Some(level) = n.strip_prefix(patina_ir::PRINT)
+                    && let Ok(level) = level.parse::<u8>()
+                {
+                    levels.insert(level);
+                }
+            });
+        }
+        for level in levels {
+            let f = glue.print_fn(&mut m, level)?;
+            m.functions.push(f);
+        }
         // Components code adds: each one's parts, inserted with their starting
         // bytes [rung 13].
         let mut added: std::collections::BTreeSet<usize> = Default::default();

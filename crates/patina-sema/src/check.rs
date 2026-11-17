@@ -551,6 +551,8 @@ enum Callee<'a> {
     OwnFn(&'a SyntaxToken),
     /// Any other bare name in a component.
     Own(&'a SyntaxToken),
+    /// `print(…)` (0), `print.warn(…)` (1), `print.error(…)` (2).
+    Print(u8, &'a SyntaxToken),
     /// Not something this compiler calls.
     Other,
 }
@@ -1234,6 +1236,7 @@ impl Cx<'_> {
                 | ExprKind::TraitCall { .. }
                 | ExprKind::ListAdd { .. }
                 | ExprKind::AddComponent { .. }
+                | ExprKind::Print { .. }
                 | ExprKind::AmountVar { .. }
                 | ExprKind::AmountHeld { .. }
                 | ExprKind::Try(_)
@@ -4162,6 +4165,41 @@ impl Cx<'_> {
         Some(k)
     }
 
+    /// `print(…)`: one line of text in the script log, with its file and line, at
+    /// the level asked (debugging decisions, 2026-11-09).
+    #[inline(never)]
+    fn print_call(
+        &mut self,
+        level: u8,
+        t: &SyntaxToken,
+        args: &[ast::Arg<'_>],
+        range: TextRange,
+    ) -> Expr {
+        let value = match args {
+            [a] if a.label().is_none() => a.value(),
+            _ => None,
+        };
+        let Some(v) = value else {
+            let name = if level == 0 { "print" } else { t.text.as_str() };
+            let msg = format!("`{name}` takes one text to write: `print(\"{{count}} left\")`");
+            self.report(diag(|| Diagnostic::error("P0221", range, msg)));
+            self.args_alone(Some(args));
+            return error_expr(range);
+        };
+        let text = self.expr(v, Some(Ty::Text));
+        if !matches!(text.ty, Ty::Text | Ty::Str) && !text.ty.is_error() {
+            self.expect(&text, Ty::Text, "what `print` writes");
+        }
+        Expr {
+            kind: ExprKind::Print {
+                level,
+                text: Box::new(text),
+            },
+            ty: Ty::Unit,
+            range,
+        }
+    }
+
     /// `team.add(QuestProgress)`: the mod's own component added to an entity, a
     /// player's body or a placed thing's entity, with its starting values, when it
     /// has none. Only a component's own mod adds it (C3), and one with settings
@@ -6988,6 +7026,7 @@ impl Cx<'_> {
             Callee::HolderOwn(t) => self.holder_own_call(t, args, range, how),
             Callee::OwnFn(t) => self.component_call(self.comp_index, t, Some(args), range, how),
             Callee::Own(t) => self.own_call(t, args, range, how),
+            Callee::Print(level, t) => self.print_call(level, t, args, range),
             Callee::Other => {
                 self.report(diag(|| {
                     Diagnostic::error(
@@ -7019,6 +7058,15 @@ impl Cx<'_> {
                 && matches!(self.cx.prelude.ty(&t.text), Some(Ty::Payload(_)))) =>
             {
                 Callee::Case(base, n)
+            }
+            // `print.warn(…)`, `print.error(…)` (debugging decisions, 2026-11-09).
+            AK::Field {
+                base: Some(base),
+                name: Some(n),
+            } if matches!(base.kind(), AK::Name(t) if t.text == "print" && self.lookup("print").is_none())
+                && matches!(n.text.as_str(), "warn" | "error") =>
+            {
+                Callee::Print(if n.text == "warn" { 1 } else { 2 }, n)
             }
             // `ItemStack.mint(…)`: made by the type itself [B7].
             AK::Field {
@@ -7054,6 +7102,13 @@ impl Cx<'_> {
             }
             // `.keep(velocity)`: a case with values, of the enum the context wants.
             AK::DotCase(Some(n)) => Callee::DotCase(n),
+            AK::Name(t)
+                if t.text == "print"
+                    && self.lookup("print").is_none()
+                    && self.component.func("print").is_none() =>
+            {
+                Callee::Print(0, t)
+            }
             // A struct's or extended type's own function, or one of the type's.
             AK::Name(t) if !self.component.runs() => Callee::HolderOwn(t),
             AK::Name(t) if self.component.func(&t.text).is_some() => Callee::OwnFn(t),

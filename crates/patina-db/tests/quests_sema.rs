@@ -716,3 +716,42 @@ fn only_a_components_own_mod_adds_it() {
         )]
     );
 }
+
+// ---- stage 6: `print` (debugging decisions, 2026-11-09) ------------------------------
+
+#[test]
+fn print_takes_one_text() {
+    let Some(o) = probe(
+        "component Q8 {
+    var n = 0
+    on use(user: Player) {
+        print(\"used {n}\")
+        print.warn(\"twice\", 2)
+        print()
+    }
+}
+",
+    ) else {
+        return;
+    };
+    let got: Vec<(u32, &str, String)> = o
+        .errors()
+        .into_iter()
+        .map(|e| (e.line, e.code, e.message))
+        .collect();
+    assert_eq!(
+        got,
+        [
+            (
+                5,
+                "P0221",
+                "`warn` takes one text to write: `print(\"{count} left\")`".to_string()
+            ),
+            (
+                6,
+                "P0221",
+                "`print` takes one text to write: `print(\"{count} left\")`".to_string()
+            ),
+        ]
+    );
+}

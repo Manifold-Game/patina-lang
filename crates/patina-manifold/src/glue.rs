@@ -1579,6 +1579,46 @@ impl<'a> Glue<'a> {
         Ok(b.finish())
     }
 
+    /// [`patina_ir::PRINT`] at `level` (0 info, 1 warn, 2 error): the text to
+    /// `diagnostics.log` at that level, at the print's site.
+    pub fn print_fn(&self, m: &mut Module, level: u8) -> Result<Function, String> {
+        let iface = self.iface("manifold:core/diagnostics");
+        let (callee, sig) = self.import(m, &iface, "log")?;
+        let levels = self.types.param_of(&iface, "log", "level")?;
+        let case = self.types.case(
+            &levels,
+            ["info", "warn", "error"][usize::from(level.min(2))],
+        )?;
+        let at = self.types.param_of(&iface, "log", "at")?;
+        let mapped = self.types.case(&at, "mapped")?;
+        let mut b = FnBuilder::new(
+            format!("{}{level}", patina_ir::PRINT),
+            vec![ValTy::I32, ValTy::I32, ValTy::I32],
+            vec![],
+        );
+        // level; message; at: mapped(site).
+        let mut args = vec![
+            i32c(case as i32),
+            l(b.param(0)),
+            l(b.param(1)),
+            i32c(mapped as i32),
+            l(b.param(2)),
+        ];
+        args.extend(
+            sig.params[args.len().min(sig.params.len())..]
+                .iter()
+                .map(|t| zero(*t)),
+        );
+        self.checked(&sig, &args, &b)?;
+        b.emit(Inst::Call {
+            callee,
+            args,
+            results: vec![],
+        });
+        b.ret(vec![]);
+        Ok(b.finish())
+    }
+
     /// `find_player(body) -> (found, peer, hi, lo)`: the connected player whose body
     /// is `body`.
     fn find_player(&self, m: &mut Module) -> Result<Function, String> {

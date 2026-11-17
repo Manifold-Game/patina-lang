@@ -180,3 +180,46 @@ fn a_map_keyed_by_strings_travels_as_its_rows() {
         .done();
     assert_eq!(run.host().parts[&(4, part("counts"))], second);
 }
+
+const SAYS: &str = "component Says {
+    var n = 0
+
+    on use(other) {
+        n += 1
+        print.warn(\"used {n} times\")
+    }
+}
+";
+
+#[test]
+fn print_is_a_log_line_at_its_level_and_site() {
+    let Some(backend) = backend() else { return };
+    let linked = linked(build(&backend, &[("says.pta", SAYS)]));
+    let decls = declared(&backend, &linked);
+    let t = patina_wasm::abi::Types::new(&backend.resolve);
+    let iface = format!("manifold:core/diagnostics@{}", backend.resolved.version);
+    let levels = t.param_of(&iface, "log", "level").unwrap();
+    let warn = t.case(&levels, "warn").unwrap() as i32;
+    let at = t.param_of(&iface, "log", "at").unwrap();
+    let mapped = t.case(&at, "mapped").unwrap() as i32;
+    let lines = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let mut h = Scripted::new();
+    h.parts
+        .insert((4, part("says")), default_of(&decls, "says"));
+    let seen = std::rc::Rc::clone(&lines);
+    h.on("manifold:core/diagnostics#log", move |cx, args| {
+        seen.borrow_mut()
+            .push((args[0].i32(), cx.text(args[1], args[2]), args[3].i32()));
+        Ok(vec![])
+    });
+    let mut run = Run::new(&linked, h);
+    run.dispatch("Says", "use", (4, 40), (5, 50)).unwrap();
+    run.dispatch("Says", "use", (4, 40), (5, 50)).unwrap();
+    assert_eq!(
+        lines.borrow().as_slice(),
+        [
+            (warn, "used 1 times".to_string(), mapped),
+            (warn, "used 2 times".to_string(), mapped)
+        ]
+    );
+}

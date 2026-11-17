@@ -1281,7 +1281,7 @@ impl Pass<'_> {
                 self.args(args, None);
                 fresh(e.ty)
             }
-            ExprKind::AddComponent { entity, .. } => {
+            ExprKind::AddComponent { entity, .. } | ExprKind::Print { text: entity, .. } => {
                 let v = self.value(entity);
                 self.read(&v, None);
                 Val::Plain
