@@ -2492,11 +2492,26 @@ pub fn check_traits(
 
 /// The functions a component leaves to its traits' defaults, added to it as its own
 /// [X3]: the trait's code, compiled into each offerer that did not write the
-/// function. Run once every file's items are known and before anything reads the
-/// components' functions.
+/// function. A struct offering a trait too: a call through the trait on a data
+/// value reaches its default as it reaches the struct's own [rung 13]. Run once
+/// every file's items are known and before anything reads the components'
+/// functions.
 pub fn offered_defaults(prelude: &HostPrelude, components: &mut [ComponentSig]) {
-    for c in components.iter_mut().filter(|c| c.runs()) {
-        for &(t, at) in &c.offers.clone() {
+    for c in components
+        .iter_mut()
+        .filter(|c| c.runs() || matches!(c.holder, Holder::Struct(_)))
+    {
+        // A struct's traits are the prelude's record of it.
+        let offers = match c.holder {
+            Holder::Struct(ty) => prelude
+                .structs
+                .iter()
+                .find(|s| s.ty == ty)
+                .map(|s| s.traits.iter().map(|t| (*t, s.name_range)).collect())
+                .unwrap_or_default(),
+            _ => c.offers.clone(),
+        };
+        for &(t, at) in &offers {
             let Some(tr) = prelude.traits.get(t as usize) else {
                 continue;
             };
@@ -2507,17 +2522,22 @@ pub fn offered_defaults(prelude: &HostPrelude, components: &mut [ComponentSig]) 
                     continue;
                 }
                 let qualified = format!("{}.{}", c.name, tf.name);
+                // A struct's function is handed the struct first, as `self`.
+                let me = match c.holder {
+                    Holder::Struct(ty) => Some(("self".to_string(), ty)),
+                    _ => None,
+                };
                 c.fns.push(FnSig {
                     name: tf.name.clone(),
                     name_range: at,
                     public: false,
-                    params: tf
-                        .params
-                        .iter()
+                    params: me
+                        .into_iter()
+                        .chain(tf.params.iter().cloned())
                         .map(|(n, ty)| HandlerParam {
-                            name: n.clone(),
+                            name: n,
                             name_range: at,
-                            ty: *ty,
+                            ty,
                             filter: None,
                             with: Vec::new(),
                             with_at: at.end,
