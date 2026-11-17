@@ -14,11 +14,13 @@ pub component QuestProgress {
     // players when it completed), and who has.
     sync(owner) var eligible: [string: Moment] = [:]
     sync(owner) var claimed: [string: Moment] = [:]
+    // A done quest's eligible players who haven't claimed yet, by how many.
+    var unclaimed: [string: int] = [:]
 
     // The open quests. A holder new to the questbook starts with every quest that
     // requires nothing open.
     pub fn open_quests() -> [Quest] {
-        if open.count == 0 && done.count == 0 { open_ready() }
+        if open.count == 0 && done.count == 0 { open_ready() } else { follow_edits() }
         var out: [Quest] = []
         for chapter in data.all(Chapter) {
             for quest in chapter.quests {
@@ -43,12 +45,15 @@ pub component QuestProgress {
     }
 
     pub fn can_claim(quest: Quest, by: Player) -> bool {
+        follow_edits()
         let key: string = "{quest.id}/{by.id}"
         return done.contains(quest.id) && eligible.contains(key) && !claimed.contains(key)
     }
 
     pub fn mark_claimed(quest: Quest, by: Player) {
         claimed["{quest.id}/{by.id}"] = now()
+        let left = (unclaimed[quest.id] ?? 1) - 1
+        if left > 0 { unclaimed[quest.id] = left } else { unclaimed.remove(quest.id) }
     }
 
     // Done: its counts are dropped, the holder's players now may claim it, and the
@@ -58,7 +63,56 @@ pub component QuestProgress {
         for t in quest.tasks { counts.remove("{quest.id}/{t.id}") }
         let at = now()
         done[quest.id] = at
-        for p in entity.players { eligible["{quest.id}/{p.id}"] = at }
+        var players = 0
+        for p in entity.players {
+            eligible["{quest.id}/{p.id}"] = at
+            players += 1
+        }
+        if players > 0 { unclaimed[quest.id] = players }
+        open_ready()
+    }
+
+    // After an edit to the chapters (Q7): progress is keyed by ids, so retitling,
+    // moving and reordering change nothing; a removed quest's open state and counts
+    // go, with a warning when some of its rewards were never claimed; a removed
+    // task's count goes; a lowered goal completes what is already past it; a raised
+    // goal or an added task leaves a done quest done. Once per revision.
+    fn follow_edits() {
+        let revision = data.revision(Chapter)
+        var stale = false
+        for _, at in open {
+            if at != revision { stale = true }
+        }
+        if !stale { return }
+        var quests: [string] = []
+        var tasks: [string] = []
+        for chapter in data.all(Chapter) {
+            for quest in chapter.quests {
+                quests.add(quest.id)
+                for t in quest.tasks { tasks.add("{quest.id}/{t.id}") }
+            }
+        }
+        for id in open.keys {
+            if !quests.contains(id) { open.remove(id) }
+        }
+        for key in counts.keys {
+            if !tasks.contains(key) { counts.remove(key) }
+        }
+        for id, left in unclaimed {
+            if !quests.contains(id) {
+                print.warn("the quest `{id}` was removed with {left} of its rewards unclaimed")
+                unclaimed.remove(id)
+            }
+        }
+        for chapter in data.all(Chapter) {
+            for quest in chapter.quests {
+                if !open.contains(quest.id) { continue }
+                open[quest.id] = revision
+                if !quest.tasks.any(t => (counts["{quest.id}/{t.id}"] ?? 0) < t.kind.goal()) {
+                    complete(quest)
+                }
+            }
+        }
         open_ready()
     }
 

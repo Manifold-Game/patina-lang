@@ -63,50 +63,69 @@ const CHAPTER: &str = "Chapter(
 )
 ";
 
-/// The chapter's canonical bytes, as the engine's data stage freezes them: the
-/// root's fields but its `id` (the entry's key), defaults filled in, a trait's
-/// value its struct's name and fields.
-fn chapter_bytes() -> Vec<u8> {
-    let task = |b: Bytes, id: &str, kind: &str, key: &str, count: i64| {
-        b.text(id).text(kind).text(key).int(count)
-    };
-    let b = Bytes::default()
+/// A quest as a chapter's bytes hold it: its id, title, `requires`, tasks (id, kind,
+/// the item or creature, count) and rewards (id, item, count).
+#[derive(Clone)]
+struct Q {
+    id: &'static str,
+    title: &'static str,
+    requires: Vec<&'static str>,
+    tasks: Vec<(&'static str, &'static str, &'static str, i64)>,
+    rewards: Vec<(&'static str, &'static str, i64)>,
+}
+
+/// The example's two quests, `Coins` left out (E7).
+fn harvest() -> Vec<Q> {
+    vec![
+        Q {
+            id: "first_seeds",
+            title: "Seeds of Change",
+            requires: vec![],
+            tasks: vec![("seeds", "Collect", "base:wheat_seeds", 16)],
+            rewards: vec![("bread", "base:bread", 4)],
+        },
+        Q {
+            id: "night_gardener",
+            title: "Night Gardener",
+            requires: vec!["first_seeds"],
+            tasks: vec![
+                ("petals", "Collect", "game:night_petal", 8),
+                ("golem", "Kill", "frostcraft:ice_golem", 1),
+            ],
+            rewards: vec![("lantern", "game:moon_lantern", 1)],
+        },
+    ]
+}
+
+/// A chapter's canonical bytes, as the engine's data stage freezes them: the root's
+/// fields but its `id` (the entry's key), defaults filled in, a trait's value its
+/// struct's name and fields. Every quest at `(0, 0)`, visible, not optional.
+fn chapter(quests: &[Q]) -> Vec<u8> {
+    let mut b = Bytes::default()
         .text("The First Harvest")
         .text("game:wheat")
         .int(0)
-        .uint(2);
-    // first_seeds: at (0, 0), no requires, visible .always, not optional.
-    let b = b.text("first_seeds").text("Seeds of Change").int(0).int(0);
-    let b = b.uint(0).uint(0).uint(0).byte(0).uint(1);
-    let b = task(b, "seeds", "Collect", "base:wheat_seeds", 16);
-    let b = b
-        .uint(1)
-        .text("bread")
-        .text("Items")
-        .text("base:bread")
-        .int(4);
-    // night_gardener: at (2, 0), requires first_seeds.
-    let b = b
-        .text("night_gardener")
-        .text("Night Gardener")
-        .int(2)
-        .int(0);
-    let b = b
-        .uint(1)
-        .text("first_seeds")
-        .uint(0)
-        .uint(0)
-        .byte(0)
-        .uint(2);
-    let b = task(b, "petals", "Collect", "game:night_petal", 8);
-    let b = task(b, "golem", "Kill", "frostcraft:ice_golem", 1);
-    let b = b
-        .uint(1)
-        .text("lantern")
-        .text("Items")
-        .text("game:moon_lantern")
-        .int(1);
+        .uint(quests.len() as u64);
+    for q in quests {
+        b = b.text(q.id).text(q.title).int(0).int(0);
+        b = b.uint(q.requires.len() as u64);
+        for r in &q.requires {
+            b = b.text(r);
+        }
+        b = b.uint(0).uint(0).byte(0).uint(q.tasks.len() as u64);
+        for (id, kind, key, count) in &q.tasks {
+            b = b.text(id).text(kind).text(key).int(*count);
+        }
+        b = b.uint(q.rewards.len() as u64);
+        for (id, item, count) in &q.rewards {
+            b = b.text(id).text("Items").text(item).int(*count);
+        }
+    }
     b.done()
+}
+
+fn chapter_bytes() -> Vec<u8> {
+    chapter(&harvest())
 }
 
 fn questbook(backend: &Arc<patina_manifold::Backend>) -> patina_manifold::Linked {
@@ -161,6 +180,8 @@ struct World {
     /// Stacks minted (kind, count, reason) and received (held, by whom).
     minted: Vec<(String, u32, String)>,
     received: Vec<(u32, u64, u64)>,
+    /// What `print.warn` wrote.
+    warnings: Vec<String>,
     /// The bag a `containers-of` asked about, for the `count` after it.
     asked_bag: u64,
 }
@@ -354,6 +375,19 @@ fn engine(h: &mut Scripted, backend: &patina_manifold::Backend, world: Rc<RefCel
             .unwrap_or(0);
         cx.u8(rp, 0);
         cx.u64(rp + cpo, held);
+        Ok(vec![])
+    });
+
+    // The script log: what `print.warn` writes.
+    let levels = t
+        .param_of(&iface("core/diagnostics"), "log", "level")
+        .unwrap();
+    let warn = t.case(&levels, "warn").unwrap() as i32;
+    let w = Rc::clone(&world);
+    h.on("manifold:core/diagnostics#log", move |cx, args| {
+        if args[0].i32() == warn {
+            w.borrow_mut().warnings.push(cx.text(args[1], args[2]));
+        }
         Ok(vec![])
     });
 
@@ -802,4 +836,193 @@ fn a_report_is_raised_on_the_realms_carrier() {
         raised.borrow().as_slice(),
         [(CARRIER.1, "happenings.happened".to_string(), values)]
     );
+}
+
+// ---- stage 6: data edits (spec 1.14) and reloads ---------------------------------------
+
+/// Anne alone, her body carrying her book, at revision 3 of the example's chapter.
+fn alone<'m>(
+    backend: &patina_manifold::Backend,
+    linked: &'m patina_manifold::Linked,
+    decls: &patina_host::Value,
+) -> (Rc<RefCell<World>>, Run<'m>) {
+    let world = Rc::new(RefCell::new(World {
+        now_ms: 1_000,
+        revision: 3,
+        chapters: vec![("game:harvest".into(), chapter_bytes())],
+        players: vec![ANNE],
+        handles: [(ANNE.body_id, ANNE.body), (CARRIER.1, CARRIER.0)].into(),
+        ..World::default()
+    }));
+    let mut h = Scripted::new();
+    engine(&mut h, backend, Rc::clone(&world));
+    give(&mut h, decls, CARRIER.0, "questbook");
+    give(&mut h, decls, ANNE.body, "quest_progress");
+    (world, Run::new(linked, h))
+}
+
+/// A data edit: the chapter's quests are now `quests`, at the next revision.
+fn edit(world: &Rc<RefCell<World>>, quests: &[Q]) {
+    let mut w = world.borrow_mut();
+    w.chapters = vec![("game:harvest".into(), chapter(quests))];
+    w.revision += 1;
+}
+
+/// A happening the chapter has no task for: what makes Anne's book look again.
+fn nudge(run: &mut Run<'_>) {
+    happened(run, ANNE, Seen::Picked("base:bread", 1));
+}
+
+const FIRST: &str = "game:harvest/first_seeds";
+const NEXT: &str = "game:harvest/night_gardener";
+
+#[test]
+fn retitled_moved_and_reordered_quests_keep_their_progress() {
+    let Some(backend) = backend() else { return };
+    let linked = questbook(&backend);
+    let decls = declared(&backend, &linked);
+    let (world, mut run) = alone(&backend, &linked, &decls);
+    happened(&mut run, ANNE, Seen::Picked("base:wheat_seeds", 10));
+    // Retitled, and the two quests in the other order.
+    let mut quests = harvest();
+    quests[0].title = "The Seeds";
+    quests.reverse();
+    edit(&world, &quests);
+    happened(&mut run, ANNE, Seen::Picked("base:wheat_seeds", 1));
+    // The count goes on; the quest is marked as seen at revision 4.
+    let want = rows(Bytes::default(), &[(FIRST, 4)]);
+    let want = rows(want, &[("game:harvest/first_seeds/seeds", 11)]);
+    let want = rows(rows(rows(want, &[]), &[]), &[]).done();
+    assert_eq!(progress(&mut run, ANNE.body), want);
+}
+
+#[test]
+fn a_lowered_goal_completes_what_is_past_it() {
+    let Some(backend) = backend() else { return };
+    let linked = questbook(&backend);
+    let decls = declared(&backend, &linked);
+    let (world, mut run) = alone(&backend, &linked, &decls);
+    happened(&mut run, ANNE, Seen::Picked("base:wheat_seeds", 10));
+    let mut quests = harvest();
+    quests[0].tasks[0].3 = 8;
+    edit(&world, &quests);
+    world.borrow_mut().now_ms = 2_000;
+    nudge(&mut run);
+    // Past the new goal: done, Anne eligible, and the next quest open.
+    let anne = format!("{FIRST}/{}", ANNE.id());
+    let want = rows(Bytes::default(), &[(NEXT, 4)]);
+    let want = rows(want, &[]);
+    let want = rows(want, &[(FIRST, 2_000)]);
+    let want = rows(want, &[(anne.as_str(), 2_000)]);
+    let want = rows(want, &[]).done();
+    assert_eq!(progress(&mut run, ANNE.body), want);
+}
+
+#[test]
+fn a_raised_goal_or_an_added_task_leaves_a_done_quest_done() {
+    let Some(backend) = backend() else { return };
+    let linked = questbook(&backend);
+    let decls = declared(&backend, &linked);
+    let (world, mut run) = alone(&backend, &linked, &decls);
+    happened(&mut run, ANNE, Seen::Picked("base:wheat_seeds", 16));
+    let before = progress(&mut run, ANNE.body);
+    let mut quests = harvest();
+    quests[0].tasks[0].3 = 32;
+    quests[0].tasks.push(("more", "Collect", "base:bread", 2));
+    edit(&world, &quests);
+    nudge(&mut run);
+    // Done stays done; the open quest is as it was, at the new revision.
+    let anne = format!("{FIRST}/{}", ANNE.id());
+    let want = rows(Bytes::default(), &[(NEXT, 4)]);
+    let want = rows(want, &[]);
+    let want = rows(want, &[(FIRST, 1_000)]);
+    let want = rows(want, &[(anne.as_str(), 1_000)]);
+    let want = rows(want, &[]).done();
+    assert_ne!(before, want, "the open quest's revision moved");
+    assert_eq!(progress(&mut run, ANNE.body), want);
+}
+
+#[test]
+fn a_removed_tasks_count_is_dropped() {
+    let Some(backend) = backend() else { return };
+    let linked = questbook(&backend);
+    let decls = declared(&backend, &linked);
+    let (world, mut run) = alone(&backend, &linked, &decls);
+    happened(&mut run, ANNE, Seen::Picked("base:wheat_seeds", 16));
+    happened(&mut run, ANNE, Seen::Picked("game:night_petal", 3));
+    // The petals task removed; the golem still to kill.
+    let mut quests = harvest();
+    quests[1].tasks.remove(0);
+    edit(&world, &quests);
+    nudge(&mut run);
+    let anne = format!("{FIRST}/{}", ANNE.id());
+    let want = rows(Bytes::default(), &[(NEXT, 4)]);
+    let want = rows(want, &[]);
+    let want = rows(want, &[(FIRST, 1_000)]);
+    let want = rows(want, &[(anne.as_str(), 1_000)]);
+    let want = rows(want, &[]).done();
+    assert_eq!(progress(&mut run, ANNE.body), want);
+}
+
+#[test]
+fn a_removed_quest_is_dropped_and_its_unclaimed_rewards_warned_about_once() {
+    let Some(backend) = backend() else { return };
+    let linked = questbook(&backend);
+    let decls = declared(&backend, &linked);
+    let (world, mut run) = alone(&backend, &linked, &decls);
+    happened(&mut run, ANNE, Seen::Picked("base:wheat_seeds", 16));
+    happened(&mut run, ANNE, Seen::Picked("game:night_petal", 3));
+    // Both quests removed, and one that requires nothing added.
+    edit(
+        &world,
+        &[Q {
+            id: "fresh",
+            title: "Fresh",
+            requires: vec![],
+            tasks: vec![("t", "Collect", "game:wheat", 2)],
+            rewards: vec![],
+        }],
+    );
+    nudge(&mut run);
+    nudge(&mut run);
+    assert_eq!(
+        world.borrow().warnings,
+        [format!(
+            "the quest `{FIRST}` was removed with 1 of its rewards unclaimed"
+        )]
+    );
+    // The open quest and its counts gone; what was done and who may claim kept.
+    let anne = format!("{FIRST}/{}", ANNE.id());
+    let want = rows(Bytes::default(), &[("game:harvest/fresh", 4)]);
+    let want = rows(want, &[]);
+    let want = rows(want, &[(FIRST, 1_000)]);
+    let want = rows(want, &[(anne.as_str(), 1_000)]);
+    let want = rows(want, &[]).done();
+    assert_eq!(progress(&mut run, ANNE.body), want);
+}
+
+#[test]
+fn progress_is_saved_and_read_back_after_a_reload() {
+    let Some(backend) = backend() else { return };
+    let linked = questbook(&backend);
+    let decls = declared(&backend, &linked);
+    let (world, mut run) = alone(&backend, &linked, &decls);
+    happened(&mut run, ANNE, Seen::Picked("base:wheat_seeds", 10));
+    // What the entities carry, as a save holds it.
+    let saved = run.host().parts.clone();
+    // The questbook built again (a code reload, or the server restarted).
+    let again = questbook(&backend);
+    let mut h = Scripted::new();
+    engine(&mut h, &backend, Rc::clone(&world));
+    h.parts = saved;
+    let mut run = Run::new(&again, h);
+    world.borrow_mut().now_ms = 2_000;
+    happened(&mut run, ANNE, Seen::Picked("base:wheat_seeds", 6));
+    let anne = format!("{FIRST}/{}", ANNE.id());
+    let want = rows(Bytes::default(), &[(NEXT, 3)]);
+    let want = rows(want, &[]);
+    let want = rows(want, &[(FIRST, 2_000)]);
+    let want = rows(want, &[(anne.as_str(), 2_000)]);
+    let want = rows(want, &[]).done();
+    assert_eq!(progress(&mut run, ANNE.body), want);
 }
