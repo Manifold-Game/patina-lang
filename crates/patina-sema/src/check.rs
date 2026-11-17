@@ -572,6 +572,8 @@ enum MemberOf {
     Host(Box<crate::prelude::HostMember>),
     /// `world.all(…)`: a query [T1].
     Query,
+    /// `data.all(Chapter)`: every entry of a kind of data the mod declares [Q2].
+    DataAll,
     /// A function a trait promises, on a thing that offers it: the trait and the
     /// function's index in it [X3].
     TraitFn(u16, usize),
@@ -4017,6 +4019,7 @@ impl Cx<'_> {
                 e
             }
             MemberOf::Query => self.query(n, call.unwrap_or(&[]), range),
+            MemberOf::DataAll => self.data_all(n, call.unwrap_or(&[]), range),
             // Each in a function of its own: `member` is a level of every nested
             // call, and holds only what it needs across one (call K).
             MemberOf::TraitFn(t, mi) => self.trait_call(receiver, t, mi, call, range),
@@ -4071,6 +4074,52 @@ impl Cx<'_> {
     /// `world.all(What)`, `world.all(What, within: distance, of: place)`: what is
     /// looked for is a trait (things of any mod that offer it) or a component of
     /// the mod, and is a type, never a value.
+    /// `data.all(Chapter)`: every entry of the kind whose files are `Chapter`s, as
+    /// a list, in key order [Q2; rung 13].
+    fn data_all(&mut self, n: &SyntaxToken, args: &[ast::Arg<'_>], range: TextRange) -> Expr {
+        let named = match args {
+            [a] if a.label().is_none() => match a.value().map(|v| v.kind()) {
+                Some(AK::Name(t)) => Some(t),
+                _ => None,
+            },
+            _ => None,
+        };
+        let Some(t) = named else {
+            self.report(diag(|| {
+                Diagnostic::error(
+                    "P0912",
+                    n.range,
+                    "`data.all` takes the struct a kind of data's files are",
+                )
+                .help("as in `data.all(Chapter)`, for `pub data Chapter in \"quests/\"`")
+            }));
+            return error_expr(range);
+        };
+        let prelude = self.cx.prelude;
+        let Some(k) = prelude
+            .data_kinds
+            .iter()
+            .position(|k| prelude.structs[k.root as usize].name == t.text)
+        else {
+            let name = t.text.clone();
+            self.report(diag(|| {
+                Diagnostic::error(
+                    "P0912",
+                    t.range,
+                    format!("`{name}` is no kind of data this mod declares"),
+                )
+                .help(format!("declare it: `pub data {name} in \"<folder>/\"`"))
+            }));
+            return error_expr(range);
+        };
+        let root = prelude.structs[prelude.data_kinds[k].root as usize].ty;
+        Expr {
+            kind: ExprKind::DataAll { kind: k as u16 },
+            ty: Ty::list(root),
+            range,
+        }
+    }
+
     fn query(&mut self, n: &SyntaxToken, args: &[ast::Arg<'_>], range: TextRange) -> Expr {
         let what = match args.first().and_then(|a| a.value()) {
             Some(first) => self.query_of(first),
@@ -5050,6 +5099,17 @@ impl Cx<'_> {
                 .is_some_and(|w| w.result == receiver.ty)
         {
             return MemberOf::Query;
+        }
+        // `data.all(Chapter)` [Q2].
+        if called
+            && n.text == "all"
+            && self
+                .cx
+                .prelude
+                .global("data")
+                .is_some_and(|w| w.result == receiver.ty)
+        {
+            return MemberOf::DataAll;
         }
         // `world.count(…)`.
         if called

@@ -1439,6 +1439,9 @@ pub struct DataKindSig {
     pub name: String,
     /// The folder under `data/`, without slashes at either end (`quests`).
     pub dir: String,
+    /// The engine's registry, `<namespace>:<name>`: the mod's key namespace (its id
+    /// unless its `mod.toml` names one; the build sets it).
+    pub registry: String,
     /// The struct each file is, by index in [`HostPrelude::structs`].
     pub root: u16,
     pub public: bool,
@@ -1542,7 +1545,9 @@ fn data_kinds<'a>(
                 ));
                 continue;
             }
+            let registry = format!("{}:{name}", prelude.module);
             prelude.data_kinds.push(DataKindSig {
+                registry,
                 name,
                 dir,
                 root: root as u16,

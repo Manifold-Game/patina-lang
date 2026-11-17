@@ -478,6 +478,90 @@ impl Glue<'_> {
         Ok(b.finish())
     }
 
+    /// [`patina_ir::DATA_ALL`] for kind `k`: `data-kinds.entries(registry)`, each
+    /// entry's canonical bytes decoded as `root` into a list's items (eight bytes a
+    /// flat value), its `id` field the entry's key. A kind the engine doesn't load
+    /// fails the run in words [Q2; rung 13].
+    pub fn data_all_fn(
+        &self,
+        m: &mut Module,
+        k: usize,
+        registry: &str,
+        root: &patina_sema::prelude::StructSig,
+    ) -> Result<Function, String> {
+        let iface = format!("manifold:storage/data-kinds@{}", self.resolved.version);
+        let (entries, sig) = self.import(m, &iface, "entries")?;
+        let ret = self.types.result_of(&iface, "entries")?;
+        let (po, ok, _) = self.types.result_payload(&ret)?;
+        let list = ok.ok_or("entries gives nothing")?;
+        let entry = self.types.list_element(&list)?;
+        let entry_size = self.types.size(&entry);
+        let (key_off, _) = self.types.field(&entry, "key")?;
+        let (bytes_off, _) = self.types.field(&entry, "bytes")?;
+        let stride = patina_ir::lower::list_stride(root.ty);
+
+        let mut b = FnBuilder::new(
+            format!("{}{k}", patina_ir::DATA_ALL),
+            vec![],
+            vec![ValTy::I32, ValTy::I32],
+        );
+        let d = m.data(registry.as_bytes().to_vec());
+        let rp = Self::alloc(&mut b, self.types.size(&ret).max(16), 8);
+        let args = vec![Operand::Data(d), i32c(registry.len() as i32), l(rp)];
+        self.checked_read(&sig, &args, &b)?;
+        b.emit(Inst::Call {
+            callee: entries,
+            args,
+            results: vec![],
+        });
+        let failed = b.load(MemTy::U8, l(rp), 0);
+        let why = format!("the mod's data `{registry}` can't be read here");
+        let wd = m.data(why.as_bytes().to_vec());
+        b.if_(l(failed), |b| {
+            b.call_fn(
+                crate::glue_ext::FAIL_HERE,
+                vec![Operand::Data(wd), i32c(why.len() as i32)],
+                &[],
+            );
+        });
+        let ptr = b.load(MemTy::I32, l(rp), po);
+        let n = b.load(MemTy::I32, l(rp), po + 4);
+        let size = b.bin32(BinOp::Mul, l(n), i32c(stride as i32));
+        let base = b.call_fn(
+            patina_ir::runtime::ALLOC,
+            vec![l(size), i32c(8)],
+            &[ValTy::I32],
+        )[0];
+        let i = b.set(ValTy::I32, Expr::Op(i32c(0)));
+        let fields = root.shape().fields.clone();
+        b.loop_(|b| {
+            let done = b.bin32(BinOp::GeS, l(i), l(n));
+            b.emit(Inst::BrIf(l(done), 1));
+            let at = b.bin32(BinOp::Mul, l(i), i32c(entry_size as i32));
+            let e = b.bin32(BinOp::Add, l(ptr), l(at));
+            let at_item = b.bin32(BinOp::Mul, l(i), i32c(stride as i32));
+            let item = b.bin32(BinOp::Add, l(base), l(at_item));
+            let p = b.load(MemTy::I32, l(e), bytes_off);
+            let mut kc = 0u32;
+            for (name, ty) in &fields {
+                if name == "id" && *ty == patina_sema::Ty::Str {
+                    // The entry's key: not in its bytes.
+                    let kp = b.load(MemTy::I32, l(e), key_off);
+                    let kn = b.load(MemTy::I32, l(e), key_off + 4);
+                    b.store(MemTy::I32, l(item), 8 * kc, l(kp));
+                    b.store(MemTy::I32, l(item), 8 * (kc + 1), l(kn));
+                    kc += 2;
+                } else {
+                    crate::codec::decode_cells(b, *ty, p, item, 0, &mut kc);
+                }
+            }
+            b.assign(i, Expr::Bin(BinOp::Add, ValTy::I32, l(i), i32c(1)));
+            b.emit(Inst::Br(0));
+        });
+        b.ret(vec![l(base), l(n)]);
+        Ok(b.finish())
+    }
+
     /// [`PLAYER_REALM`]: `realm-of-player`, then that realm's `scope-carrier` and
     /// its lasting id. A player in no realm (gone), or a realm with no carrier,
     /// fails the run in words.

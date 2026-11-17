@@ -344,3 +344,60 @@ fn a_struct_from_data_is_not_written_in_code() {
         "a `TaskEntry` comes from data in this compiler: code reads one, and can't write one"
     );
 }
+
+#[test]
+fn a_run_reads_every_entry_of_a_kind() {
+    let backend = match backend() {
+        Some(b) => b,
+        None => return,
+    };
+    let mut db = Db::new(backend);
+    db.set_assets(assets());
+    db.set_file("scripts/quests.pta", TYPES.to_string());
+    db.set_file(
+        "scripts/reader.pta",
+        "component Reader {
+    var quests = 0
+    var tasks = 0
+    on use(user: Player) {
+        for c in data.all(Chapter) {
+            for q in c.quests {
+                quests += 1
+                tasks += q.tasks.count
+            }
+        }
+    }
+}
+"
+        .to_string(),
+    );
+    db.set_data(
+        "quests/harvest.ron",
+        read(&format!("{FOLDER}/harvest.quest.ron")),
+    );
+    let build = db.build("game", &Default::default());
+    let o = Out { db, build };
+    o.clean();
+    let pir = o.pir("Reader.use");
+    assert!(pir.contains("patina.data.all.0"), "{pir}");
+}
+
+#[test]
+fn data_all_names_a_kind() {
+    let backend = match backend() {
+        Some(b) => b,
+        None => return,
+    };
+    let mut db = Db::new(backend);
+    db.set_assets(assets());
+    db.set_file("scripts/quests.pta", TYPES.to_string());
+    db.set_file(
+        "scripts/reader.pta",
+        "component Reader {\n    var n = 0\n    on use(user: Player) {\n        for q in data.all(Quest) { n += 1 }\n    }\n}\n".to_string(),
+    );
+    let build = db.build("game", &Default::default());
+    let o = Out { db, build };
+    let e = o.only();
+    assert_eq!((e.code, e.token.as_str()), ("P0912", "Quest"));
+    assert_eq!(e.message, "`Quest` is no kind of data this mod declares");
+}

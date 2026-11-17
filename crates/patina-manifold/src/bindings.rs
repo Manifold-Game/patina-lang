@@ -309,6 +309,7 @@ fn guest_reads(target: &str, read_mode: &dyn Fn(&str) -> bool) -> bool {
         "guest:world"
         | "guest:world.players"
         | "guest:side"
+        | "guest:data"
         | "guest:aim"
         | "guest:hit.point"
         | "guest:hit.entity"
@@ -514,7 +515,9 @@ pub fn resolve(bundle: &HostBundle, prelude: &HostPrelude) -> Result<Resolved, S
             }
             // A creature's brain and carry are the entity that has them.
             Some("guest:brain" | "guest:carrier") => Lowering::Model,
-            Some("guest:world" | "guest:world.players" | "guest:side") => Lowering::Unit,
+            Some("guest:world" | "guest:world.players" | "guest:side" | "guest:data") => {
+                Lowering::Unit
+            }
             Some("guest:players.count") => Lowering::PlayersCount {
                 func: split_function("manifold:entity/entity#players-in", &version)?,
             },

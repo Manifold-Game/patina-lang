@@ -127,6 +127,11 @@ pub enum ExprKind {
     /// A placed thing or a team where an `Entity` is wanted: the entity its lasting
     /// id names, or one that is gone [rung 13].
     PlacedEntity(Box<Expr>),
+    /// `data.all(Chapter)`: every entry of the mod's kind of data `kind` (by index
+    /// in the prelude's data kinds), in key order [Q2; rung 13].
+    DataAll {
+        kind: u16,
+    },
     Binary(BinOp, Box<Expr>, Box<Expr>),
     Unary(UnOp, Box<Expr>),
     /// A host binding on a receiver: `by.tell("Hi")`, `player.inventory`.
@@ -435,6 +440,7 @@ impl Clone for ExprKind {
             },
             K::BodyOf(x) => K::BodyOf(x.clone()),
             K::PlacedEntity(x) => K::PlacedEntity(x.clone()),
+            K::DataAll { kind } => K::DataAll { kind: *kind },
             K::Binary(op, a, b) => K::Binary(*op, a.clone(), b.clone()),
             K::Unary(op, x) => K::Unary(*op, x.clone()),
             K::None => K::None,
@@ -1310,6 +1316,7 @@ pub fn children<'e>(e: &'e Expr, ex: &mut dyn FnMut(&'e Expr), st: &mut dyn FnMu
         | ExprKind::Var(_)
         | ExprKind::Setting(_)
         | ExprKind::SelfEntity
+        | ExprKind::DataAll { .. }
         | ExprKind::Need(_)
         | ExprKind::NeedVar { .. }
         | ExprKind::None

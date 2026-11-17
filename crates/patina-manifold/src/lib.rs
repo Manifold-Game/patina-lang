@@ -722,6 +722,7 @@ impl Backend {
                         ..
                     } = i
                         && (n.starts_with(patina_ir::DATA_DECODE)
+                            || n.starts_with(patina_ir::DATA_ALL)
                             || n.starts_with(codec::DATA_SKIP))
                         && !have.contains(n)
                     {
@@ -733,7 +734,17 @@ impl Backend {
                 break;
             }
             for n in wanted {
-                if let Some(sname) = n.strip_prefix(patina_ir::DATA_DECODE) {
+                if let Some(k) = n.strip_prefix(patina_ir::DATA_ALL) {
+                    let k: usize = k.parse().map_err(|_| format!("`{n}` names no kind"))?;
+                    let kind = input
+                        .prelude
+                        .data_kinds
+                        .get(k)
+                        .ok_or_else(|| format!("`{n}` names no kind"))?;
+                    let root = &input.prelude.structs[kind.root as usize];
+                    let f = glue.data_all_fn(&mut m, k, &kind.registry, root)?;
+                    m.functions.push(f);
+                } else if let Some(sname) = n.strip_prefix(patina_ir::DATA_DECODE) {
                     let s = input
                         .prelude
                         .structs

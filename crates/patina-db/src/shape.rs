@@ -419,12 +419,13 @@ pub fn types(prelude: &HostPrelude, host: Key, s: &mut Sides) {
         let DataKindSig {
             name,
             dir,
+            registry,
             root,
             public,
             file,
             range,
         } = k;
-        s.what(&(name, dir, root, public, file));
+        s.what(&(name, dir, registry, root, public, file));
         s.place(range);
     }
     for e in enums {

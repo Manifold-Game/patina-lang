@@ -1682,6 +1682,7 @@ impl Pass<'_> {
             | ExprKind::Var(_)
             | ExprKind::Setting(_)
             | ExprKind::SelfEntity
+            | ExprKind::DataAll { .. }
             | ExprKind::Need(_)
             | ExprKind::NeedVar { .. }
             | ExprKind::OldField(_)

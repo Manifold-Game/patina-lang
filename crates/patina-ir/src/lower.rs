@@ -2344,19 +2344,8 @@ impl Lw<'_> {
             TK::Unary(..) => self.expr_unary(e),
             TK::Binary(op, a, b) => self.binary(*op, a, b, e.range),
             TK::BodyOf(..) => self.expr_body_of(e),
-            TK::PlacedEntity(p) => {
-                // Its lasting id; the entity it names in this run, or one gone.
-                let v = self.expr(p);
-                let id = self.temp(ValTy::I64);
-                self.emit(Inst::Set(id, Expr::Op(v[0].clone())));
-                let handle = self.temp(ValTy::I64);
-                self.emit(Inst::Call {
-                    callee: Callee::Func(task_rt::VAR_FOUND.into()),
-                    args: vec![Operand::I64(task_rt::GONE), Operand::Local(id)],
-                    results: vec![handle],
-                });
-                vec![Operand::Local(handle), Operand::Local(id)]
-            }
+            TK::DataAll { kind } => self.expr_data_all(*kind),
+            TK::PlacedEntity(p) => self.expr_placed_entity(p),
             TK::HostCall {
                 missing: Some(..), ..
             } => self.expr_host_call_missing(e),
@@ -3340,6 +3329,36 @@ impl Lw<'_> {
                 vec![self.set(ValTy::I32, Expr::Un(UnOp::Eqz, ValTy::I32, v[0].clone()))]
             }
         }
+    }
+
+    /// Every entry of a kind of data: the backend's glue reads and decodes them
+    /// (`patina.data.all.<kind>`), a list in this run's memory [Q2].
+    #[inline(never)]
+    fn expr_data_all(&mut self, kind: u16) -> Vec<Operand> {
+        let ptr = self.temp(ValTy::I32);
+        let n = self.temp(ValTy::I32);
+        self.emit(Inst::Call {
+            callee: Callee::Func(format!("{}{kind}", crate::DATA_ALL)),
+            args: vec![],
+            results: vec![ptr, n],
+        });
+        vec![Operand::Local(ptr), Operand::Local(n)]
+    }
+
+    /// A placed thing or a team where an entity is wanted: its lasting id, and the
+    /// entity it names in this run, or one gone.
+    #[inline(never)]
+    fn expr_placed_entity(&mut self, p: &TE) -> Vec<Operand> {
+        let v = self.expr(p);
+        let id = self.temp(ValTy::I64);
+        self.emit(Inst::Set(id, Expr::Op(v[0].clone())));
+        let handle = self.temp(ValTy::I64);
+        self.emit(Inst::Call {
+            callee: Callee::Func(task_rt::VAR_FOUND.into()),
+            args: vec![Operand::I64(task_rt::GONE), Operand::Local(id)],
+            results: vec![handle],
+        });
+        vec![Operand::Local(handle), Operand::Local(id)]
     }
 
     fn expr_body_of(&mut self, e: &TE) -> Vec<Operand> {

@@ -90,6 +90,10 @@ host fn Entity.despawn() = "Entity.despawn"
 host type World: unit
 host let world: World = "guest:world"
 
+// The kinds of data file the mod declares, read: `data.all(Chapter)` [Q2; rung 13].
+host type Data: unit
+host let data: Data = "guest:data"
+
 // The players in the world.
 host type Players: unit
 host let World.players: Players = "guest:world.players"

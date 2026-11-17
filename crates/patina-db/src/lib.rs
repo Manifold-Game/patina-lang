@@ -793,6 +793,12 @@ impl Db {
                 patina_sema::brains::surface_fns(&prelude, module, text, &parse.tree)
             })
             .collect();
+        // A kind's registry is in the mod's key namespace [Q2].
+        if let Some(ns) = &self.namespace {
+            for k in &mut prelude.data_kinds {
+                k.registry = format!("{ns}:{}", k.name);
+            }
+        }
         // The files of the kinds of data the scripts declare, checked against the
         // mod's structs [Q2, Q6].
         let namespace = self.namespace.clone().unwrap_or_else(|| mod_id.to_string());
