@@ -664,7 +664,10 @@ fn an_entity_kept_is_found_again() {
     let now = by_id(&mut r.server, dummy_id).expect("the dummy was saved");
     let keeper = by_id(&mut r.server, keeper_id).expect("the keeper was saved");
     let carrier = carrying(&mut r.server, "patina-towers:watch").expect("the world's carrier");
-    assert_ne!(now, dummy, "the test wants the dummy's handle to have changed");
+    assert_ne!(
+        now, dummy,
+        "the test wants the dummy's handle to have changed"
+    );
     assert_eq!(r.health(now), Some(10));
 
     // A save keeps both paused calls: the world carrier's, and the keeper's, which
@@ -775,7 +778,10 @@ fn a_towers_timer_after_a_restart() {
     r.no_problems();
     eprintln!("after the restart the tower shot at ticks {shots:?}");
     assert!(shots.len() >= 5, "{shots:?}");
-    assert!(shots[0] <= interval, "its next shot was already due: {shots:?}");
+    assert!(
+        shots[0] <= interval,
+        "its next shot was already due: {shots:?}"
+    );
     for pair in shots.windows(2) {
         assert_eq!(pair[1] - pair[0], interval, "{shots:?}");
     }
@@ -858,7 +864,9 @@ fn timers_start_apart_and_keep_time() {
         .collect();
     r.server.step(2).unwrap();
     // All twenty on one tick.
-    let towers: Vec<u64> = (0..N).map(|i| r.put_own("sniper", across(i), 6.0)).collect();
+    let towers: Vec<u64> = (0..N)
+        .map(|i| r.put_own("sniper", across(i), 6.0))
+        .collect();
     let rate = support::tick_rate(&mut r.server);
     let interval = rate / 2;
     let mut shots: Vec<Vec<u32>> = vec![Vec::new(); N];
@@ -880,10 +888,7 @@ fn timers_start_apart_and_keep_time() {
     };
     watch(&mut r, interval * 4 + 6, &mut shots);
     r.no_problems();
-    let firsts: Vec<u32> = shots
-        .iter()
-        .map(|s| *s.first().expect("it shot"))
-        .collect();
+    let firsts: Vec<u32> = shots.iter().map(|s| *s.first().expect("it shot")).collect();
     let mut places: Vec<u32> = firsts.iter().map(|t| t % interval).collect();
     places.sort_unstable();
     places.dedup();
@@ -893,7 +898,11 @@ fn timers_start_apart_and_keep_time() {
     );
     for (i, s) in shots.iter().enumerate() {
         assert!(s.len() >= 4, "tower {i} shot {} times", s.len());
-        assert!(s[0] <= interval + 4, "tower {i}'s first shot at tick {}", s[0]);
+        assert!(
+            s[0] <= interval + 4,
+            "tower {i}'s first shot at tick {}",
+            s[0]
+        );
         for pair in s.windows(2) {
             assert_eq!(pair[1] - pair[0], interval, "tower {i}: {s:?}");
         }
@@ -917,7 +926,9 @@ fn timers_start_apart_and_keep_time() {
     r.no_problems();
     let after: Vec<u32> = shots[0][before - 1..].to_vec();
     let gaps: Vec<u32> = after.windows(2).map(|p| p[1] - p[0]).collect();
-    eprintln!("tower 0 after `fire_rate` went from 2/s to 4/s: the gaps between its shots {gaps:?}");
+    eprintln!(
+        "tower 0 after `fire_rate` went from 2/s to 4/s: the gaps between its shots {gaps:?}"
+    );
     assert_eq!(gaps[0], interval, "the shot already waited for: {gaps:?}");
     assert!(gaps.len() >= 4, "{gaps:?}");
     assert!(
@@ -992,7 +1003,10 @@ fn an_enemy_dies_and_pays() {
     r.server.step(rate * 2).unwrap();
     r.no_problems();
     assert_eq!(owner_of(&mut r.server, unowned), Some(Owner::World));
-    assert!(!support::alive(&mut r.server, second), "the second goblin is gone");
+    assert!(
+        !support::alive(&mut r.server, second),
+        "the second goblin is gone"
+    );
     assert_eq!(
         support::first_int(&mut r.server, body, PURSE),
         5,
@@ -1150,10 +1164,7 @@ fn failures(server: &mut Server) -> u32 {
 fn a_failed_shot_does_not_stop_a_tower() {
     // An enemy with no Health, nearer the tower than a sturdy one: the tower picks
     // it, and its `hurt` has nothing to land on.
-    let mut r = rig(&[
-        enemy_data("hollow", None),
-        enemy_data("sturdy", Some(1000)),
-    ]);
+    let mut r = rig(&[enemy_data("hollow", None), enemy_data("sturdy", Some(1000))]);
     let hollow = r.put_own("hollow", 1.0, 4.0);
     let sturdy = r.put_own("sturdy", 3.0, 4.0);
     r.server.step(2).unwrap();
@@ -1543,7 +1554,8 @@ fn a_prefab_setting_is_held_to_what_it_carries() {
             .with_world(move |world| {
                 let templates = std::sync::Arc::clone(
                     &world
-                        .resource::<std::sync::Arc<manifold_engine::archetype::ArchetypeTemplates>>(),
+                        .resource::<std::sync::Arc<manifold_engine::archetype::ArchetypeTemplates>>(
+                        ),
                 );
                 let id = templates.id(prefab).expect("the prefab");
                 let batch = manifold_server_state::settings::SettingsBatch {
@@ -1653,7 +1665,11 @@ fn a_tower_built_by_a_player_is_theirs() {
         notices[0].contains("Builder") && notices[0].contains("scripts/builder.pta"),
         "{notices:#?}"
     );
-    assert_eq!(count(&mut r.server, "patina-towers:tower"), 0, "nothing was built");
+    assert_eq!(
+        count(&mut r.server, "patina-towers:tower"),
+        0,
+        "nothing was built"
+    );
     assert_eq!(
         support::first_int(&mut r.server, builder, BUILT),
         0,

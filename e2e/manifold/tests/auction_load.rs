@@ -28,7 +28,11 @@ const MOD: &str = "patina-auction";
 const BENCH: &str = include_str!("auction_load_bench.pta");
 
 fn profile() -> &'static str {
-    if cfg!(debug_assertions) { "dev" } else { "release" }
+    if cfg!(debug_assertions) {
+        "dev"
+    } else {
+        "release"
+    }
 }
 
 fn zigzag(n: i64, out: &mut Vec<u8>) {
@@ -98,7 +102,10 @@ impl Run {
         player_pack(
             &players,
             "patina-e2e-player",
-            &["patina-auction:coin_purse", "patina-auction:coin_purse--owner"],
+            &[
+                "patina-auction:coin_purse",
+                "patina-auction:coin_purse--owner",
+            ],
             true,
         );
         let booted = ModTest::at(&dir)
@@ -193,8 +200,7 @@ impl Run {
         let label = label.to_string();
         self.server
             .with_world(move |world| {
-                let costs =
-                    world.resource::<manifold_wasm_host_core::diagnostics::ScriptCosts>();
+                let costs = world.resource::<manifold_wasm_host_core::diagnostics::ScriptCosts>();
                 costs
                     .labels(Some(MOD))
                     .iter()
@@ -221,12 +227,21 @@ impl Run {
 
     /// One run of `component`'s `name` with `values`, alone in the ledger's window:
     /// its fuel, and the wall time of the tick it ran in.
-    fn measure(&mut self, component: &'static str, name: &'static str, values: Vec<u8>) -> (u64, u128) {
+    fn measure(
+        &mut self,
+        component: &'static str,
+        name: &'static str,
+        values: Vec<u8>,
+    ) -> (u64, u128) {
         let label = format!("{}.request {name}", title(component));
         let quiet = self.window() + 1;
         self.server.step_with(&mut [&mut self.ada], quiet).unwrap();
         self.sent = 0;
-        assert_eq!(self.cost(&label).calls, 0, "`{label}` has the window to itself");
+        assert_eq!(
+            self.cost(&label).calls,
+            0,
+            "`{label}` has the window to itself"
+        );
         self.submit(component, name, values);
         for _ in 0..3 {
             let t = std::time::Instant::now();
@@ -244,7 +259,11 @@ impl Run {
     /// How many entries the map in `component`'s part holds: its first field's
     /// length.
     fn entries(&mut self, component: &str) -> (u64, usize) {
-        let bytes = support::part(&mut self.server, self.ledger, &format!("patina-auction:{component}"));
+        let bytes = support::part(
+            &mut self.server,
+            self.ledger,
+            &format!("patina-auction:{component}"),
+        );
         (support::varint(&bytes, &mut 0), bytes.len())
     }
 
@@ -371,7 +390,10 @@ fn an_int_map_as_it_grows() {
 #[test]
 fn where_a_map_meets_its_first_limit() {
     let mut r = Run::boot();
-    eprintln!("== rung 10: a map grown to its first limit ({}) ==", profile());
+    eprintln!(
+        "== rung 10: a map grown to its first limit ({}) ==",
+        profile()
+    );
     let mut held = 0i64;
     for upto in [
         10_000i64, 20_000, 40_000, 60_000, 80_000, 100_000, 120_000, 140_000, 160_000, 200_000,

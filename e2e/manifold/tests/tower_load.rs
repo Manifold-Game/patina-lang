@@ -585,7 +585,10 @@ fn what_each_step_of_a_firing_costs() {
         alone.fuel
     );
     // Across mods: one thing in reach is one call; N are N.
-    for near in [1, 100].into_iter().chain(sizes.iter().copied().filter(|n| *n > 100)) {
+    for near in [1, 100]
+        .into_iter()
+        .chain(sizes.iter().copied().filter(|n| *n > 100))
+    {
         let f = firing(ACROSS, near, ticks);
         eprintln!(
             "[{p}] {near} of another mod's in reach, {}: {:.0} fuel, {:.1} us by the engine's ledger, {:.1} us of the tick",
@@ -874,7 +877,9 @@ fn a_hundred_towers_on_one_tick() {
             said = failed;
         }
         let notices = support::notices(&mut r.server);
-        eprintln!("[{p}] {TOWERS} towers told to find on one tick, {near} enemies in reach of each:");
+        eprintln!(
+            "[{p}] {TOWERS} towers told to find on one tick, {near} enemies in reach of each:"
+        );
         for (tick, found, failed) in &by_tick {
             let whole = found.iter().filter(|n| **n == near as i64).count();
             let short = found
@@ -908,11 +913,7 @@ fn a_hundred_towers_on_one_tick() {
             // and the timers stop there for the tick. When the engine refuses a
             // find it cannot answer in full, `short` is 0.
             let whole = first.iter().filter(|n| **n == near as i64).count();
-            let short: Vec<i64> = first
-                .iter()
-                .copied()
-                .filter(|n| *n < near as i64)
-                .collect();
+            let short: Vec<i64> = first.iter().copied().filter(|n| *n < near as i64).collect();
             assert_eq!(whole, (ROWS_A_TICK / (near as i64 + 1)) as usize);
             assert_eq!(
                 short,

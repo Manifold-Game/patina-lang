@@ -65,7 +65,11 @@ const STALL: &str = r#"Archetype(id: "patina-auction:stall", persistence: Saved,
 "#;
 
 fn profile() -> &'static str {
-    if cfg!(debug_assertions) { "dev" } else { "release" }
+    if cfg!(debug_assertions) {
+        "dev"
+    } else {
+        "release"
+    }
 }
 
 /// The connection and the durable id of the player whose body `body` is.
@@ -256,8 +260,9 @@ impl Game {
         let layout = match slots {
             None => "patina-auction:satchel",
             Some(n) => {
-                let satchel = std::fs::read_to_string(dir.join("data/container_layouts/satchel.ron"))
-                    .expect("the satchel's layout");
+                let satchel =
+                    std::fs::read_to_string(dir.join("data/container_layouts/satchel.ron"))
+                        .expect("the satchel's layout");
                 let hold = satchel
                     .replace("patina-auction:satchel", "patina-auction:hold")
                     .replace("List(6)", &format!("List({n})"));
@@ -448,7 +453,13 @@ impl Game {
 
     /// `name` sends `component`'s request `req` with `bytes`, at most five of a
     /// kind a second.
-    fn send(&mut self, name: &'static str, component: &'static str, req: &'static str, bytes: Vec<u8>) {
+    fn send(
+        &mut self,
+        name: &'static str,
+        component: &'static str,
+        req: &'static str,
+        bytes: Vec<u8>,
+    ) {
         let n = self.sent.entry((name, req)).or_default();
         if *n == 5 {
             let second = self.second;
@@ -461,7 +472,13 @@ impl Game {
     }
 
     /// [`Game::send`] with ints, then a few ticks for it to run.
-    fn ask(&mut self, name: &'static str, component: &'static str, req: &'static str, values: &[i64]) {
+    fn ask(
+        &mut self,
+        name: &'static str,
+        component: &'static str,
+        req: &'static str,
+        values: &[i64],
+    ) {
         self.send(name, component, req, ints(values));
         self.step(4);
     }
@@ -480,14 +497,22 @@ impl Game {
     /// field's length.
     fn listings(&mut self) -> u64 {
         let stall = self.stall();
-        support::part_or_none(&mut self.server, stall, "patina-auction:auction_house--public")
-            .map_or(0, |b| support::varint(&b, &mut 0))
+        support::part_or_none(
+            &mut self.server,
+            stall,
+            "patina-auction:auction_house--public",
+        )
+        .map_or(0, |b| support::varint(&b, &mut 0))
     }
 
     /// The public part's bytes: the listings as the engine keeps them.
     fn listings_part(&mut self) -> Vec<u8> {
         let stall = self.stall();
-        support::part(&mut self.server, stall, "patina-auction:auction_house--public")
+        support::part(
+            &mut self.server,
+            stall,
+            "patina-auction:auction_house--public",
+        )
     }
 
     /// `name` lists `count` of `kind` from their bag's first slot at `price`.
@@ -525,10 +550,19 @@ fn listed(kind: &str, price: i64) -> String {
 fn a_player_lists_an_item() {
     let mut g = Game::boot();
     g.sell("ada", APPLE, 5, 30);
-    assert_eq!(g.told("ada", &listed(APPLE, 30)), 1, "{:#?}", g.client("ada").messages());
+    assert_eq!(
+        g.told("ada", &listed(APPLE, 30)),
+        1,
+        "{:#?}",
+        g.client("ada").messages()
+    );
     assert_eq!(g.holds("ada", APPLE), 0, "the slot is empty");
     assert_eq!(g.listings(), 1);
-    assert_eq!(in_cells(&mut g.server, APPLE), 5, "the listing's cell holds the stack");
+    assert_eq!(
+        in_cells(&mut g.server, APPLE),
+        5,
+        "the listing's cell holds the stack"
+    );
     // A request whose values are not the handler's runs nothing.
     give(&mut g.server, "ada", APPLE, 2);
     g.step(2);
@@ -560,8 +594,17 @@ fn a_tampered_sell_changes_nothing() {
     assert_eq!(g.listings(), 10, "the map is as it was");
     // An eleventh.
     g.ask("ada", HOUSE, "sell", &[0, 5]);
-    assert_eq!(g.told("ada", "You already have 10 listings."), 1, "{:#?}", g.client("ada").messages());
-    assert_eq!(g.holds("ada", APPLE), 3, "the eleventh's items stay in the bag");
+    assert_eq!(
+        g.told("ada", "You already have 10 listings."),
+        1,
+        "{:#?}",
+        g.client("ada").messages()
+    );
+    assert_eq!(
+        g.holds("ada", APPLE),
+        3,
+        "the eleventh's items stay in the bag"
+    );
     assert_eq!(g.listings(), 10);
     let problems = g.problems();
     assert!(problems.is_empty(), "{problems:#?}");
@@ -574,7 +617,12 @@ fn a_buyer_buys() {
     g.coins("bo", 100);
     assert_eq!(g.balance("bo"), 100);
     g.ask("bo", HOUSE, "buy", &[1]);
-    assert_eq!(g.told("bo", &format!("You bought {APPLE}.")), 1, "{:#?}", g.client("bo").messages());
+    assert_eq!(
+        g.told("bo", &format!("You bought {APPLE}.")),
+        1,
+        "{:#?}",
+        g.client("bo").messages()
+    );
     assert_eq!(g.holds("bo", APPLE), 5, "the apples are in his bag");
     assert_eq!(g.balance("bo"), 70);
     assert_eq!(g.balance("ada"), 28, "paid at once, less the fee");
@@ -624,7 +672,12 @@ fn each_failed_purchase_says_why_and_changes_nothing() {
     g.step(3);
     assert_eq!(g.holds("bo", PEBBLE), 6 * 64);
     g.ask("bo", HOUSE, "buy", &[1]);
-    assert_eq!(g.told("bo", "Make room in your bag first."), 1, "{:#?}", g.client("bo").messages());
+    assert_eq!(
+        g.told("bo", "Make room in your bag first."),
+        1,
+        "{:#?}",
+        g.client("bo").messages()
+    );
     unchanged(&mut g, 100, 6 * 64);
     let problems = g.problems();
     assert!(problems.is_empty(), "{problems:#?}");
@@ -675,7 +728,11 @@ fn a_listing_expires_and_goes_home() {
     a_day_later(&mut g.server);
     g.a_minute();
     assert_eq!(g.listings(), 0, "the timer took it out");
-    assert_eq!(in_cells(&mut g.server, APPLE), 4, "the apples wait in the mail");
+    assert_eq!(
+        in_cells(&mut g.server, APPLE),
+        4,
+        "the apples wait in the mail"
+    );
     let mut g = g.restart();
     let second = g.second;
     g.step(second * 6);
@@ -691,7 +748,11 @@ fn a_listing_expires_and_goes_home() {
     g.a_minute();
     assert_eq!(g.listings(), 0, "the timer took it out");
     assert_eq!(g.holds("cy", APPLE), 0, "no room in her bag");
-    assert_eq!(in_cells(&mut g.server, APPLE), 2, "the apples wait in the mail");
+    assert_eq!(
+        in_cells(&mut g.server, APPLE),
+        2,
+        "the apples wait in the mail"
+    );
     let problems = g.problems();
     assert!(problems.is_empty(), "{problems:#?}");
 }
@@ -703,7 +764,12 @@ fn an_offline_seller_is_paid_when_they_come_back() {
     g.leave("ada");
     g.coins("bo", 100);
     g.ask("bo", HOUSE, "buy", &[1]);
-    assert_eq!(g.told("bo", &format!("You bought {APPLE}.")), 1, "{:#?}", g.client("bo").messages());
+    assert_eq!(
+        g.told("bo", &format!("You bought {APPLE}.")),
+        1,
+        "{:#?}",
+        g.client("bo").messages()
+    );
     assert_eq!(g.balance("bo"), 70);
     // Saved, stopped, started again; Ada comes back with the others.
     let mut g = g.restart();
@@ -721,7 +787,10 @@ fn a_restart_keeps_the_house() {
     g.sell("ada", APPLE, 5, 30);
     g.sell("ada", PEBBLE, 3, 9);
     let part = g.listings_part();
-    let (apples, pebbles) = (in_cells(&mut g.server, APPLE), in_cells(&mut g.server, PEBBLE));
+    let (apples, pebbles) = (
+        in_cells(&mut g.server, APPLE),
+        in_cells(&mut g.server, PEBBLE),
+    );
     assert_eq!((apples, pebbles), (5, 3));
     let mut g = g.restart();
     assert_eq!(g.listings_part(), part, "the listings as they were");
@@ -746,7 +815,10 @@ fn a_live_edit_keeps_the_listings() {
     let house = g.session.file("auction_house.pta");
     let edited = house
         .replace("You bought {kind.name}.", "Bought {kind.name}.")
-        .replace("    ends_at: Moment\n", "    ends_at: Moment\n    note: int\n")
+        .replace(
+            "    ends_at: Moment\n",
+            "    ends_at: Moment\n    note: int\n",
+        )
         .replace(
             "ends_at: now() + listing_time,\n",
             "ends_at: now() + listing_time,\n            note: 0,\n",
@@ -763,7 +835,12 @@ fn a_live_edit_keeps_the_listings() {
     assert_eq!(in_cells(&mut g.server, APPLE), 5);
     g.coins("bo", 100);
     g.ask("bo", HOUSE, "buy", &[1]);
-    assert_eq!(g.told("bo", &format!("Bought {APPLE}.")), 1, "{:#?}", g.client("bo").messages());
+    assert_eq!(
+        g.told("bo", &format!("Bought {APPLE}.")),
+        1,
+        "{:#?}",
+        g.client("bo").messages()
+    );
     assert_eq!(g.holds("bo", APPLE), 5, "its item with it");
     let problems = g.problems();
     assert!(problems.is_empty(), "{problems:#?}");
@@ -837,7 +914,11 @@ fn nothing_is_made_or_lost() {
     a_day_later(&mut g.server);
     g.a_minute();
     assert_eq!(g.listings(), 0);
-    assert_eq!(in_cells(&mut g.server, APPLE), 2, "Cy's apples wait in the mail: her bag is full");
+    assert_eq!(
+        in_cells(&mut g.server, APPLE),
+        2,
+        "Cy's apples wait in the mail: her bag is full"
+    );
     check(&mut g, 7, 6 * 64, faucet, burned, "after the rest expired");
     let problems = g.problems();
     assert!(problems.is_empty(), "{problems:#?}");
@@ -871,9 +952,16 @@ fn a_place_that_does_not_fit_after_its_check() {
     let problems = g.problems();
     assert_eq!((bought, full), (1, 1), "{:#?}", g.client("bo").messages());
     assert_eq!(apples, 16, "one stack in the bag");
-    assert_eq!((cells, listings), (16, 1), "the other's listing and cell stay");
+    assert_eq!(
+        (cells, listings),
+        (16, 1),
+        "the other's listing and cell stay"
+    );
     assert_eq!(bo, 90, "paid once");
-    assert_eq!(ada, 9, "the seller paid once, less the fee (5% of 10, a half, rounds up)");
+    assert_eq!(
+        ada, 9,
+        "the seller paid once, less the fee (5% of 10, a half, rounds up)"
+    );
     assert!(problems.is_empty(), "{problems:#?}");
 }
 
@@ -890,7 +978,14 @@ fn ledger(server: &mut Server) -> Ledger {
                 .resource::<manifold_wasm_host_core::diagnostics::ScriptCosts>()
                 .labels(Some(MOD_ID))
                 .iter()
-                .map(|r| (r.name.to_string(), r.stats.calls, r.stats.fuel, r.stats.fuel_max))
+                .map(|r| {
+                    (
+                        r.name.to_string(),
+                        r.stats.calls,
+                        r.stats.fuel,
+                        r.stats.fuel_max,
+                    )
+                })
                 .collect()
         })
         .unwrap()
@@ -924,7 +1019,12 @@ impl Game {
     /// One `name` run of the house's request `req`, alone in the cost window:
     /// its fuel, the fuel of each other label that ran with it, and the wall time
     /// of the tick it ran in.
-    fn measure(&mut self, name: &'static str, req: &'static str, values: &[i64]) -> (u64, Ledger, u128) {
+    fn measure(
+        &mut self,
+        name: &'static str,
+        req: &'static str,
+        values: &[i64],
+    ) -> (u64, Ledger, u128) {
         self.quiet();
         self.send(name, HOUSE, req, ints(values));
         let label = format!("AuctionHouse.request {req}");
@@ -956,7 +1056,6 @@ impl Game {
         None
     }
 }
-
 
 impl Game {
     /// Every listing's time is up: step until the house's timer has taken them out
@@ -1035,7 +1134,10 @@ fn the_house_under_load_and_its_257th_listing() {
         |s| s.replace("let max_per_seller = 10", "let max_per_seller = 1000"),
         Some(32),
     );
-    eprintln!("== rung 10: the auction house under load ({}) ==", profile());
+    eprintln!(
+        "== rung 10: the auction house under load ({}) ==",
+        profile()
+    );
     g.coins("bo", 1000);
     assert_eq!(g.balance("bo"), 1000);
     let mut held = 0u64;
@@ -1113,7 +1215,11 @@ fn the_house_under_load_and_its_257th_listing() {
     // line, saying so, and nothing of it happens.
     assert!(told.is_empty(), "the seller is told nothing: {told:?}");
     assert_eq!(listings, 256);
-    assert_eq!((bag_now, cells_now), (bag + 1, cells), "her apple stays with her");
+    assert_eq!(
+        (bag_now, cells_now),
+        (bag + 1, cells),
+        "her apple stays with her"
+    );
     assert!(
         problems
             .iter()

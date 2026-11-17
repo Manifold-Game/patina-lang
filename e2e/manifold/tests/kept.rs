@@ -152,7 +152,11 @@ fn an_entity_kept_across_a_wait_survives_a_restart() {
             break;
         }
     }
-    assert_eq!(watch(&mut server), (1, 0), "the watch holds what was looked at");
+    assert_eq!(
+        watch(&mut server),
+        (1, 0),
+        "the watch holds what was looked at"
+    );
     assert!(support::alive(&mut server, dummy));
     assert!(
         support::problems(&mut server).is_empty(),
@@ -165,7 +169,10 @@ fn an_entity_kept_across_a_wait_survives_a_restart() {
     server.shutdown().unwrap();
     let (mut server, _ada, _) = serve(tmp.path());
     let now = by_id(&mut server, dummy_id).expect("the dummy was saved");
-    assert_ne!(now, dummy, "the test wants the dummy's handle to have changed");
+    assert_ne!(
+        now, dummy,
+        "the test wants the dummy's handle to have changed"
+    );
     assert_eq!(watch(&mut server), (1, 0), "the watch was saved as it was");
     let old_handle_is_now = server
         .with_world(move |world| {
