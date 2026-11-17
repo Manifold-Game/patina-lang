@@ -71,8 +71,7 @@ fn with_hook(client: &str) -> String {
     format!("{HOOK}\n{client}")
 }
 
-/// Reading its settings and a need's `sync` var, drawing, a local sound: no error but
-/// the build's own refusal (client code isn't built yet).
+/// Reading its settings and a need's `sync` var, drawing, a local sound: no error.
 #[test]
 fn client_code_reads_what_its_machine_has_and_draws() {
     let Some(backend) = backend() else { return };
@@ -95,7 +94,7 @@ fn client_code_reads_what_its_machine_has_and_draws() {
 "#,
         ),
     );
-    assert_eq!(got, [("P0851".to_string(), "Look".to_string())]);
+    assert_eq!(got, []);
 }
 
 #[test]

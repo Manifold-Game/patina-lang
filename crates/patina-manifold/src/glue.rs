@@ -28,7 +28,7 @@ const FIND_PLAYER: &str = "patina.host.find_player";
 /// lifted from where it landed [H6].
 const GIVEN_LIFT: &str = "patina.host.given.lift";
 const TELL: &str = "patina.host.player.tell";
-const FAULT: &str = "patina.host.fault";
+pub(crate) const FAULT: &str = "patina.host.fault";
 const INVENTORY_HAS: &str = "patina.host.inventory.has";
 const INVENTORY_COUNT: &str = "patina.host.inventory.count";
 const TURN_PART: &str = "patina.host.part.turn";
@@ -69,6 +69,9 @@ pub struct Glue<'a> {
     /// The run's draws so far (`random`), when the mod draws: two draws at one
     /// place in one run differ by it, and each run starts it again [T4].
     pub draws: std::cell::RefCell<Option<patina_ir::GlobalId>>,
+    /// What the client frame system and client code share ([`crate::client`]), made
+    /// when the mod has client code [P6; rung 14].
+    pub client: std::cell::RefCell<Option<crate::client::ClientState>>,
     /// The creature members' glue the mod calls, each with its memory's shape
     /// ([`crate::creature`]).
     pub creature_fns: std::cell::RefCell<BTreeSet<(crate::creature::Member, String)>>,
@@ -248,6 +251,7 @@ impl<'a> Glue<'a> {
             emits: Default::default(),
             timers: None,
             draws: Default::default(),
+            client: Default::default(),
             creature_fns: Default::default(),
             cell: Default::default(),
             blocks: BTreeSet::new(),
@@ -282,7 +286,7 @@ impl<'a> Glue<'a> {
         *self.sum_at.borrow_mut().get_or_insert_with(|| m.global(0))
     }
 
-    fn iface(&self, name: &str) -> String {
+    pub(crate) fn iface(&self, name: &str) -> String {
         format!("{name}@{}", self.resolved.version)
     }
 
@@ -1271,13 +1275,28 @@ impl<'a> Glue<'a> {
                                 binding.0
                             ));
                         }
-                        // Client code's members are built in its frame system, never
-                        // reached from server code (the checker refuses them there).
+                        // Client code's own members [P6; rung 14]: the frame being
+                        // drawn is nothing; a shape goes in the frame's buffer; a
+                        // socket is asked of the pose drawn this frame (the
+                        // entity's handle and the key; its lasting id is not used).
                         Lowering::Client(member) => {
-                            return Err(format!(
-                                "binding {} is client code's ({member:?}) and reached server code",
-                                binding.0
-                            ));
+                            use crate::bindings::ClientMember as C;
+                            needed.insert(binding);
+                            match member {
+                                C::Draw => {}
+                                C::Rope => out.push(call(crate::client::ROPE, args, results)),
+                                C::Line => out.push(call(crate::client::LINE, args, results)),
+                                C::Ring => out.push(call(crate::client::RING, args, results)),
+                                C::Socket => {
+                                    let a: Vec<Operand> = args
+                                        .iter()
+                                        .enumerate()
+                                        .filter(|(k, _)| *k != 1)
+                                        .map(|(_, a)| a.clone())
+                                        .collect();
+                                    out.push(call(crate::client::SOCKET, a, results));
+                                }
+                            }
                         }
                         Lowering::Lowered => {
                             return Err(format!(
@@ -3135,6 +3154,7 @@ impl<'a> Glue<'a> {
         m: &mut Module,
         declarations: Vec<u8>,
         systems: &[&str],
+        client: &[&str],
     ) -> Result<(), String> {
         let v = &self.resolved.version;
         let lifecycle = format!("manifold:core/plugin-lifecycle@{v}");
@@ -3161,6 +3181,19 @@ impl<'a> Glue<'a> {
             sig.params.clone(),
             sig.results.clone(),
         );
+        // A mod with client systems keeps the side it was started on: the context's
+        // last byte (`StartContext`'s `side`, 1 for a client) [P6; rung 14].
+        let side = (!client.is_empty()).then(|| self.client_state(m).side);
+        if let Some(side) = side {
+            let (ptr, len) = (b.param(0), b.param(1));
+            let last = b.bin32(BinOp::Add, l(ptr), l(len));
+            let last = b.bin32(BinOp::Sub, l(last), i32c(1));
+            let some = b.bin32(BinOp::GtS, l(len), i32c(0));
+            b.if_(l(some), |b| {
+                let s = b.load(MemTy::U8, l(last), 0);
+                b.emit(Inst::SetGlobal(side, l(s)));
+            });
+        }
         let rp = Self::alloc(&mut b, self.types.size(&ret).max(4), 8);
         b.store(MemTy::U8, l(rp), 0, i32c(0));
         b.ret(vec![l(rp)]);
@@ -3174,11 +3207,25 @@ impl<'a> Glue<'a> {
             sig.results.clone(),
         );
         let (id, handle) = (b.param(0), b.param(1));
-        for (k, name) in systems.iter().enumerate() {
-            let is = b.bin32(BinOp::Eq, l(id), i32c(k as i32));
-            b.if_(l(is), |b| {
-                b.call_fn(name, vec![l(handle)], &[]);
-            });
+        let dispatch = |b: &mut FnBuilder, systems: &[&str]| {
+            for (k, name) in systems.iter().enumerate() {
+                let is = b.bin32(BinOp::Eq, l(id), i32c(k as i32));
+                b.if_(l(is), |b| {
+                    b.call_fn(name, vec![l(handle)], &[]);
+                });
+            }
+        };
+        match side {
+            // Each side numbers its own manifest's systems from 0.
+            Some(side) => {
+                let on_client = b.set(ValTy::I32, Expr::Op(Operand::Global(side)));
+                b.if_else(
+                    l(on_client),
+                    |b| dispatch(b, client),
+                    |b| dispatch(b, systems),
+                );
+            }
+            None => dispatch(&mut b, systems),
         }
         // The bundle is lent for the call: the guest gives the borrow back before it
         // returns, as the canonical ABI requires.

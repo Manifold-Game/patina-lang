@@ -304,10 +304,9 @@ fn q3_client_code_changes_only_looks() {
     assert_eq!(fix, "Draw the rope");
 }
 
-/// The rope checks (client code reading what it needs, drawing), and the build says
-/// client code isn't built yet.
+/// The rope builds (rung 14): client code reading what it needs and drawing.
 #[test]
-fn the_rope_checks_but_is_not_built_yet() {
+fn the_rope_builds() {
     let Some(backend) = backend() else { return };
     let mut d = db(&backend, &grapple());
     d.set_file(
@@ -316,12 +315,8 @@ fn the_rope_checks_but_is_not_built_yet() {
     );
     let b = d.build("game", &Default::default());
     let errors: Vec<_> = b.diagnostics.iter().filter(|d| d.is_error()).collect();
-    assert_eq!(errors.len(), 1, "{errors:?}");
-    assert_eq!(errors[0].code, "P0851");
-    assert_eq!(
-        errors[0].message,
-        "`GrappleRope` is client code, which this compiler checks but does not build yet"
-    );
+    assert!(errors.is_empty(), "{errors:?}");
+    assert!(b.linked.is_some());
 }
 
 /// What a motion costs in code (printed for the report): each function's body in

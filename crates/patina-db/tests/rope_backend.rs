@@ -1,0 +1,336 @@
+//! Rung 14, stage 3: client code compiled (`specs/rung-14.md` 1.1 to 1.5). The
+//! grapple's folder builds with its rope; the declarations' client side holds one
+//! `ClientFrame` system; the linked module, started on a client and run in the
+//! interpreter against a scripted host, draws what the engine's `draw-frame` takes.
+
+mod review_backend_support;
+
+use std::cell::RefCell;
+use std::rc::Rc;
+
+use patina_interp::Val;
+use patina_interp::scripted::Scripted;
+use patina_wasm::abi::Types;
+use review_backend_support::*;
+
+fn grapple_files() -> Vec<(&'static str, String)> {
+    vec![
+        (
+            "grapple.pta",
+            read("examples/scripts/08-grapple/grapple.pta"),
+        ),
+        (
+            "grapple_rope.pta",
+            read("examples/scripts/08-grapple/grapple_rope.pta"),
+        ),
+        (
+            "pull.pta",
+            read("tests/mods/patina-grapple/scripts/pull.pta"),
+        ),
+        (
+            "cooldown.pta",
+            read("tests/mods/patina-grapple/scripts/cooldown.pta"),
+        ),
+    ]
+}
+
+fn built(
+    backend: &std::sync::Arc<patina_manifold::Backend>,
+    files: &[(&str, String)],
+) -> patina_manifold::Linked {
+    let files: Vec<(&str, &str)> = files.iter().map(|(p, t)| (*p, t.as_str())).collect();
+    linked(build(backend, &files))
+}
+
+fn systems_of<'v>(decls: &'v patina_host::Value, side: &str) -> Vec<&'v patina_host::Value> {
+    items(at(decls, side))
+        .iter()
+        .flat_map(|m| items(at(m, "systems")).iter())
+        .collect()
+}
+
+fn replication(decls: &patina_host::Value, local: &str) -> String {
+    for manifest in items(at(decls, "server")) {
+        for c in items(at(manifest, "components")) {
+            if text(at(c, "local_id")) == local {
+                return format!("{:?}", at(c, "replication"));
+            }
+        }
+    }
+    panic!("no part `{local}`")
+}
+
+#[test]
+fn the_rope_builds_with_one_client_frame_system() {
+    let Some(backend) = backend() else { return };
+    let linked = built(&backend, &grapple_files());
+    let decls = declared(&backend, &linked);
+    let client = systems_of(&decls, "client");
+    assert_eq!(client.len(), 1, "one frame system: {client:?}");
+    assert_eq!(text(at(client[0], "name")), "patina_frame");
+    assert_eq!(
+        format!("{:?}", at(client[0], "schedule")),
+        "Variant(\"ClientFrame\", None)"
+    );
+    let reads: Vec<u64> = items(at(client[0], "read_components"))
+        .iter()
+        .map(uint)
+        .collect();
+    for local in ["grapple_rope", "grapple_rope--settings", "grapple--public"] {
+        assert!(
+            reads.contains(&part(local)),
+            "it reads `{local}`: {reads:?}"
+        );
+    }
+    assert!(items(at(client[0], "write_components")).is_empty());
+    assert!(
+        items(at(client[0], "read_set")).is_empty(),
+        "no `dt`, no frame clock"
+    );
+    assert!(
+        systems_of(&decls, "server")
+            .iter()
+            .all(|s| text(at(s, "name")) != "patina_frame"),
+        "the server runs no client code"
+    );
+    // Only the shape it draws has an encoder.
+    assert!(linked.pir.function("patina.draw.rope").is_some());
+    for unused in ["patina.draw.line", "patina.draw.ring"] {
+        assert!(linked.pir.function(unused).is_none(), "`{unused}`");
+    }
+    // The rope is on every machine that sees the body: its part and its settings.
+    for local in ["grapple_rope", "grapple_rope--settings"] {
+        assert!(
+            replication(&decls, local).contains("Replicated"),
+            "`{local}`"
+        );
+    }
+}
+
+/// What a client's frame asks of the engine, answered: the entities carrying the
+/// rope's part, `hand_r` of the drawn pose, and `draw-frame`, whose bytes are kept.
+struct Client {
+    drawn: Rc<RefCell<Vec<Vec<u8>>>>,
+    logged: Rc<RefCell<usize>>,
+}
+
+const HAND: [f64; 3] = [1.0, 17.5, 0.25];
+
+fn client(h: &mut Scripted, backend: &patina_manifold::Backend, carriers: Vec<u64>) -> Client {
+    let t = Types::new(&backend.resolve);
+    let v = backend.resolved.version.clone();
+    h.on(
+        "manifold:ecs/resource-bundle#[method]resource-bundle-handle.query-entities",
+        move |cx, args| {
+            let rp = args[args.len() - 1].i32() as u32;
+            let bytes: Vec<u8> = carriers.iter().flat_map(|e| e.to_le_bytes()).collect();
+            let p = cx.alloc(&bytes);
+            cx.u32(rp, p);
+            cx.u32(rp + 4, carriers.len() as u32);
+            Ok(vec![])
+        },
+    );
+    let ret = t
+        .result_of(&format!("manifold:entity/model-pose@{v}"), "frame-of")
+        .unwrap();
+    let (po, answer, _) = t.result_payload(&ret).unwrap();
+    let (pose_at, _) = t.option_payload(&answer.unwrap()).unwrap();
+    h.on("manifold:entity/model-pose#frame-of", move |cx, args| {
+        let rp = args[args.len() - 1].i32() as u32;
+        cx.u8(rp, 0);
+        cx.u8(rp + po, 1);
+        for (k, x) in HAND.iter().enumerate() {
+            cx.u64(rp + po + pose_at + 8 * k as u32, x.to_bits());
+        }
+        Ok(vec![])
+    });
+    let drawn: Rc<RefCell<Vec<Vec<u8>>>> = Rc::default();
+    let into = Rc::clone(&drawn);
+    h.on(
+        "manifold:render/world-overlay#draw-frame",
+        move |cx, args| {
+            into.borrow_mut().push(cx.bytes(args[0], args[1]));
+            ok(cx, args)
+        },
+    );
+    let logged: Rc<RefCell<usize>> = Rc::default();
+    let n = Rc::clone(&logged);
+    h.on("manifold:core/diagnostics#log", move |_, _| {
+        *n.borrow_mut() += 1;
+        Ok(vec![])
+    });
+    Client { drawn, logged }
+}
+
+/// The engine's start of the client instance, then one frame: `run-system` of the
+/// client's system 0.
+fn frame(run: &mut Run<'_>) {
+    const AT: u32 = 3 << 20;
+    run.m.mem.ensure(AT + 16);
+    run.m.mem.write(AT, &[1, 1]).unwrap();
+    run.call("patina.export.start", &[Val::I32(AT as i32), Val::I32(2)])
+        .unwrap();
+    run.call("patina.export.run_system", &[Val::I32(0), Val::I32(1)])
+        .unwrap();
+    run.call("patina.rt.post", &[Val::I32(0)]).unwrap();
+}
+
+/// Postcard of one shape as the engine's `FrameShape` reads it.
+struct Shape(Vec<u8>);
+
+impl Shape {
+    fn new(backend: &patina_manifold::Backend, kind: &str) -> Shape {
+        Shape(vec![idx(backend, "FrameShape", kind)])
+    }
+    fn at(mut self, backend: &patina_manifold::Backend, p: [f64; 3]) -> Shape {
+        self.0.push(idx(backend, "FramePoint", "At"));
+        for x in p {
+            self.0.extend(x.to_le_bytes());
+        }
+        self
+    }
+    fn f32(mut self, x: f32) -> Shape {
+        self.0.extend(x.to_le_bytes());
+        self
+    }
+    fn byte(mut self, b: u8) -> Shape {
+        self.0.push(b);
+        self
+    }
+    /// The fixed style: sRGB `#c89b5a`, no fill, 2 px, tested against depth.
+    fn style(mut self, backend: &patina_manifold::Backend) -> Vec<u8> {
+        self.0.push(idx(backend, "Color", "Srgba8"));
+        self.0.extend([0xc8, 0x9b, 0x5a, 0xff, 0]);
+        self.0.extend(2.0f32.to_le_bytes());
+        self.0.push(idx(backend, "DepthMode", "Occluded"));
+        self.0
+    }
+}
+
+fn idx(backend: &patina_manifold::Backend, ty: &str, name: &str) -> u8 {
+    backend.bundle.schemas.variant(ty, name).unwrap().index as u8
+}
+
+fn frame_of(shapes: &[Vec<u8>]) -> Vec<u8> {
+    let mut out = vec![shapes.len() as u8];
+    for s in shapes {
+        out.extend(s);
+    }
+    out
+}
+
+fn anchored(at: [f64; 3]) -> Vec<u8> {
+    let mut b = vec![1];
+    for x in at {
+        b.extend(x.to_le_bytes());
+    }
+    b
+}
+
+#[test]
+fn a_frame_draws_the_rope_from_the_hand_to_the_anchor() {
+    let Some(backend) = backend() else { return };
+    let linked = built(&backend, &grapple_files());
+    let decls = declared(&backend, &linked);
+    const BODY: u64 = 4;
+    let mut h = Scripted::new();
+    fresh(&mut h, &decls, BODY, true);
+    h.parts
+        .insert((BODY, part("grapple--public")), anchored([4.0, 3.0, 6.0]));
+    let c = client(&mut h, &backend, vec![BODY]);
+    let mut run = Run::new(&linked, h);
+    frame(&mut run);
+    let rope = Shape::new(&backend, "Rope")
+        .at(&backend, HAND)
+        .at(&backend, [4.0, 3.0, 6.0])
+        .f32(0.15)
+        .byte(16)
+        .style(&backend);
+    assert_eq!(*c.drawn.borrow(), [frame_of(&[rope])]);
+    assert!(
+        run.m.host.asked("manifold:entity/entity#ref-of").is_empty(),
+        "client code asks nothing of the server's"
+    );
+}
+
+#[test]
+fn no_anchor_draws_nothing_and_asks_nothing() {
+    let Some(backend) = backend() else { return };
+    let linked = built(&backend, &grapple_files());
+    let decls = declared(&backend, &linked);
+    const BODY: u64 = 4;
+    let mut h = Scripted::new();
+    fresh(&mut h, &decls, BODY, true);
+    let c = client(&mut h, &backend, vec![BODY]);
+    let mut run = Run::new(&linked, h);
+    frame(&mut run);
+    assert!(c.drawn.borrow().is_empty(), "no shape, no call");
+    assert!(
+        run.m
+            .host
+            .asked("manifold:entity/model-pose#frame-of")
+            .is_empty()
+    );
+}
+
+const FAULTY: &str = "component Hook {
+    sync var at: Vec3? = none
+    sync var d = 1
+}
+
+client component Look {
+    needs hook: Hook
+
+    on frame(dt: time) {
+        if let p = hook.at {
+            let s = 6 % hook.d
+            draw.ring(at: p, normal: p, radius: 60m/s * dt)
+        }
+    }
+}
+";
+
+/// Two bodies: one's `on frame` faults (`%` by zero), the other's draws. The
+/// fault says its reason in this machine's log and drops only its own shapes; `dt`
+/// comes from the frame clock.
+#[test]
+fn a_fault_in_one_entity_drops_its_shapes_only() {
+    let Some(backend) = backend() else { return };
+    let linked = built(&backend, &[("look.pta", FAULTY.to_string())]);
+    let decls = declared(&backend, &linked);
+    let mut h = Scripted::new();
+    for (e, d) in [(4u64, 0i64), (5, 2)] {
+        fresh(&mut h, &decls, e, true);
+        let mut public = anchored([1.0, 2.0, 3.0]);
+        varint(zigzag(d), &mut public);
+        h.parts.insert((e, part("hook--public")), public);
+    }
+    h.on(
+        "manifold:ecs/resource-bundle#[method]resource-bundle-handle.read-resource",
+        |cx, args| {
+            let rp = args[args.len() - 1].i32() as u32;
+            let mut clock = (1.0f32 / 60.0).to_le_bytes().to_vec();
+            clock.extend(0f64.to_le_bytes());
+            clock.push(9);
+            cx.list_at(rp, 1, 4, &clock);
+            Ok(vec![])
+        },
+    );
+    let c = client(&mut h, &backend, vec![4, 5]);
+    let mut run = Run::new(&linked, h);
+    frame(&mut run);
+    let ring = Shape::new(&backend, "Ring")
+        .at(&backend, [1.0, 2.0, 3.0])
+        .f32(1.0)
+        .f32(2.0)
+        .f32(3.0)
+        .f32((60.0 * f64::from(1.0f32 / 60.0)) as f32)
+        .byte(32)
+        .style(&backend);
+    assert_eq!(
+        *c.drawn.borrow(),
+        [frame_of(&[ring])],
+        "the second body's ring"
+    );
+    assert_eq!(*c.logged.borrow(), 1, "the first body's fault, in the log");
+}

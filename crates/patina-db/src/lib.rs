@@ -1436,23 +1436,6 @@ impl Db {
             }
         }
 
-        // Client code checks, but is not built yet [P6]: a build says so (rung 14
-        // builds it).
-        if !self.check_only && !diagnostics.iter().any(Diagnostic::is_error) {
-            for c in components.iter().filter(|c| c.client.is_some()) {
-                diagnostics.push(
-                    Diagnostic::error(
-                        "P0851",
-                        c.name_range,
-                        format!(
-                            "`{}` is client code, which this compiler checks but does not build yet",
-                            c.name
-                        ),
-                    )
-                    .in_file(&c.file),
-                );
-            }
-        }
         if self.check_only || diagnostics.iter().any(Diagnostic::is_error) {
             return Build {
                 diagnostics,

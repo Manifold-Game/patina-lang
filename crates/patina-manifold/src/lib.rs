@@ -13,6 +13,7 @@ pub mod block_defs;
 pub mod blocks;
 pub mod brain_defs;
 pub mod calling;
+pub mod client;
 pub mod codec;
 pub mod creature;
 pub mod data_kinds;
@@ -919,6 +920,46 @@ impl Backend {
             .map(str::to_string)
             .collect();
         glue.lower_host(&mut m)?;
+        // Client code [P6; rung 14]: the shapes' encoders and the sockets its code
+        // calls, each only when it does, and its faults returning instead of trapping.
+        let client_names: Vec<String> = input
+            .components
+            .iter()
+            .filter(|c| c.client.is_some() && c.foreign.is_none() && c.is_component())
+            .map(|c| c.name.clone())
+            .collect();
+        if !client_names.is_empty() {
+            let any = |m: &patina_ir::Module, name: &str| {
+                m.functions.iter().any(|f| calls(&f.body, name))
+            };
+            let draws = [client::ROPE, client::LINE, client::RING];
+            if draws.iter().any(|d| any(&m, d)) {
+                let sh = glue.shapes()?;
+                if any(&m, client::ROPE) {
+                    let f = glue.rope_fn(&mut m, &sh);
+                    m.functions.push(f);
+                }
+                if any(&m, client::LINE) {
+                    let f = glue.line_fn(&mut m, &sh);
+                    m.functions.push(f);
+                }
+                if any(&m, client::RING) {
+                    let f = glue.ring_fn(&mut m, &sh);
+                    m.functions.push(f);
+                }
+            }
+            if any(&m, client::SOCKET) {
+                let f = glue.socket_fn(&mut m)?;
+                m.functions.push(f);
+            }
+            let st = glue.client_state(&mut m);
+            if client::client_faults(&mut m, st, &client_names)
+                && m.function(&format!("{}2", patina_ir::PRINT)).is_none()
+            {
+                let f = glue.print_fn(&mut m, 2)?;
+                m.functions.push(f);
+            }
+        }
         // An event that carries values is raised by a function of its own.
         let emitted: Vec<(String, String)> = glue.emits.borrow().iter().cloned().collect();
         for (component, event) in &emitted {
@@ -2306,6 +2347,55 @@ impl Backend {
         }
         // The loads of some of a component's parts that the entries above asked
         // for.
+        // Client code's one frame system [P6; rung 14].
+        let frame_runs: Vec<client::FrameRun<'_>> = input
+            .components
+            .iter()
+            .enumerate()
+            .filter(|(_, c)| c.client.is_some() && c.foreign.is_none() && c.is_component())
+            .flat_map(|(ci, c)| {
+                c.handlers
+                    .iter()
+                    .filter(|h| h.event == "frame")
+                    .map(move |h| (ci, h))
+            })
+            .map(|(ci, h)| client::FrameRun {
+                component: ci,
+                handler: h,
+                reach: reach(input.components, ci),
+            })
+            .collect();
+        let mut client_systems = Vec::new();
+        let mut client_fns: Vec<String> = Vec::new();
+        if !frame_runs.is_empty() {
+            let dt = frame_runs.iter().any(|r| !r.handler.params.is_empty());
+            let sys = glue.frame_system(&mut m, &frame_runs, &frames, dt)?;
+            client_fns.push(sys.name.clone());
+            m.functions.push(sys);
+            let mut read: Vec<u64> = Vec::new();
+            for r in &frame_runs {
+                for &c in &r.reach {
+                    for p in &frames[c].parts {
+                        if decls::part_replicates(&input.components[c], p, &replicated) {
+                            read.push(type_id(&p.key(input.mod_id)));
+                        }
+                    }
+                }
+            }
+            read.sort_unstable();
+            read.dedup();
+            client_systems.push(SystemDecl {
+                name: client::SYSTEM_FRAME.into(),
+                read_set: if dt {
+                    vec![type_id(client::FRAME_CLOCK)]
+                } else {
+                    vec![]
+                },
+                write_set: vec![],
+                components: read,
+                writes: vec![],
+            });
+        }
         for f in glue.loads_asked_for(&mut m, &frames)? {
             m.functions.push(f);
         }
@@ -2370,6 +2460,7 @@ impl Backend {
                 components: input.components,
                 prelude: input.prelude,
                 systems: &systems,
+                client_systems: &client_systems,
                 handlers: &handlers,
                 task_system: task_runs.then_some(tasks::SYSTEM_TASKS),
                 wait_sites: &wait_sites,
@@ -2415,7 +2506,8 @@ impl Backend {
             },
         )?;
         let names: Vec<&str> = system_fns.iter().map(String::as_str).collect();
-        glue.exports(&mut m, declarations.clone(), &names)?;
+        let client_names: Vec<&str> = client_fns.iter().map(String::as_str).collect();
+        glue.exports(&mut m, declarations.clone(), &names, &client_names)?;
         // The map functions the code calls, and no others.
         let maps = patina_ir::maps::used(&m.functions);
         m.functions.extend(maps);

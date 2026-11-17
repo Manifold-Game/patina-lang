@@ -275,7 +275,10 @@ fn field_kind(ty: Ty, prelude: &HostPrelude, registries: &BTreeMap<String, Strin
 /// encoded from it and the reload check compares it (the engine changes who a part
 /// is sent to only at a start).
 pub fn part_replicates(c: &ComponentSig, part: &Part, replicated_settings: &[String]) -> bool {
-    part.audience != Audience::Server
+    // A client component is on every machine that sees its entity: its part says it
+    // is there, and its settings go with it [P6; rung 14].
+    c.client.is_some()
+        || part.audience != Audience::Server
         || (part.settings && replicated_settings.contains(&snake(&c.name)))
 }
 
@@ -513,6 +516,8 @@ pub struct DeclInput<'a> {
     pub components: &'a [ComponentSig],
     pub prelude: &'a HostPrelude,
     pub systems: &'a [SystemDecl],
+    /// The client side's systems: client code's frame system [P6; rung 14].
+    pub client_systems: &'a [SystemDecl],
     pub handlers: &'a [HandlerDecl],
     /// Each part's persist version, by part local id.
     pub persist: &'a dyn Fn(&str) -> u16,
@@ -906,6 +911,31 @@ pub fn encode(bundle: &HostBundle, input: &DeclInput<'_>) -> Result<Vec<u8>, Str
             ]));
         }
     }
+    let system = |s: &SystemDecl, schedule: &str| {
+        let ids = |v: &[u64]| Value::list(v.iter().map(|x| Value::Uint(*x)));
+        Value::record([
+            ("name", Value::str(s.name.clone())),
+            ("schedule", Value::unit(schedule)),
+            ("read_set", ids(&s.read_set)),
+            ("write_set", ids(&s.write_set)),
+            ("read_components", ids(&s.components)),
+            ("write_components", ids(&s.writes)),
+            // Brains' domains are the server tick's.
+            (
+                "domains",
+                if schedule == "ServerTick" {
+                    domains(input.brains)
+                } else {
+                    Value::List(vec![])
+                },
+            ),
+        ])
+    };
+    let client_systems: Vec<Value> = input
+        .client_systems
+        .iter()
+        .map(|s| system(s, "ClientFrame"))
+        .collect();
     let systems: Vec<Value> = input
         .systems
         .iter()
@@ -1004,7 +1034,7 @@ pub fn encode(bundle: &HostBundle, input: &DeclInput<'_>) -> Result<Vec<u8>, Str
         ),
         ("shared", Value::list([manifest(vec![])])),
         ("server", Value::list([manifest(systems)])),
-        ("client", Value::list([manifest(vec![])])),
+        ("client", Value::list([manifest(client_systems)])),
         (
             "permissions",
             Value::record([(

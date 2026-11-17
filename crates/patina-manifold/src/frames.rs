@@ -117,6 +117,20 @@ impl Touch {
         }
     }
 
+    /// What a client frame run touches [P6; rung 14]: every part of its component
+    /// and of what it needs (the ones this machine does not have read as absent),
+    /// and it writes nothing.
+    pub fn client(frames: &[Frame<'_>], reach: &[usize]) -> Touch {
+        let mut t = Touch {
+            loads: vec![0; frames.len()],
+            writes: vec![0; frames.len()],
+        };
+        for &c in reach {
+            t.loads[c] = u32::MAX;
+        }
+        t
+    }
+
     /// What a function with summary `access` touches. A part it may change is
     /// read too: a part is written whole.
     pub fn of(frames: &[Frame<'_>], access: &patina_sema::access::Access) -> Touch {
