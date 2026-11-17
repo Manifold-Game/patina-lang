@@ -1,0 +1,13 @@
+# Rung 14, stage 0: a skeleton client component (src/lib.rs). Test-only.
+[package]
+id = "patina-rope-skeleton"
+name = "patina-rope-skeleton"
+display_name = "Patina rope skeleton"
+version = "0.1.0"
+sdk = "0.2"
+side = "both"
+kind = "game-module"
+wasm = "patina_rope_skeleton.component.wasm"
+
+[runtime]
+memory = "scratch"

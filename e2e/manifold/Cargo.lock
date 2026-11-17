@@ -5814,12 +5814,14 @@ dependencies = [
  "manifold-mod-test",
  "manifold-mod-types",
  "manifold-model-fixture-gen",
+ "manifold-modloader",
  "manifold-nav",
  "manifold-net-protocol",
  "manifold-paths",
  "manifold-player",
  "manifold-server",
  "manifold-server-state",
+ "manifold-wasm-host",
  "manifold-wasm-host-core",
  "manifold-world",
  "patina",
@@ -5828,6 +5830,8 @@ dependencies = [
  "patina-manifold",
  "patina-sema",
  "patina-syntax",
+ "postcard",
+ "serde",
  "tempfile",
 ]
 

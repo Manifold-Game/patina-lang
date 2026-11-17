@@ -51,6 +51,13 @@ glam = { version = "0.29", default-features = false, features = ["serde"] }
 manifold-wasm-host-core = { path = "../../engine/crates/manifold-wasm-host-core" }
 manifold-net-protocol = { path = "../../engine/crates/manifold-net-protocol" }
 tempfile = "3"
+# Rung 14, stage 0: a client orchestrator over the presser's world, as the native host
+# loads its own copy of the session's modules (`ModOrchestrator::load_client_set`), and
+# the skeleton's contract summary written by the engine's own reader.
+manifold-wasm-host = { path = "../../engine/crates/manifold-wasm-host" }
+manifold-modloader = { path = "../../engine/crates/manifold-modloader" }
+serde = { version = "1", features = ["derive"] }
+postcard = { version = "1", default-features = false, features = ["use-std"] }
 # The system's data folder, as `manifold-paths` finds it: the support refuses to run
 # against the player's real Manifold folder.
 directories = "5"
