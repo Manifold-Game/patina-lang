@@ -223,3 +223,32 @@ fn print_is_a_log_line_at_its_level_and_site() {
         ]
     );
 }
+
+const CAPPED: &str = "component Capped {
+    let cap: int? = 3
+    let floor: int? = none
+    var n = 0
+
+    on use(other) {
+        if let c = cap { n += c }
+        if let f = floor { n += 100 }
+    }
+}
+";
+
+/// An optional number setting is its tag and its value in the frame and in the part
+/// (a defect found by the stage 7 bytes rows: it was kept as a bare number).
+#[test]
+fn an_optional_number_setting_is_read_as_written() {
+    let Some(backend) = backend() else { return };
+    let linked = linked(build(&backend, &[("capped.pta", CAPPED)]));
+    let decls = declared(&backend, &linked);
+    let mut h = Scripted::new();
+    fresh(&mut h, &decls, 4, false);
+    let mut run = Run::new(&linked, h);
+    run.dispatch("Capped", "use", (4, 40), (5, 50)).unwrap();
+    assert_eq!(
+        run.host().parts[&(4, part("capped"))],
+        Bytes::default().int(3).done()
+    );
+}

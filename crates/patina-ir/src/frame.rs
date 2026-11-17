@@ -74,10 +74,10 @@ pub fn stored(ty: Ty) -> Stored {
         Ty::Opt(t) if matches!(stored(*t), Stored::Cells(_)) => {
             Stored::Cells(crate::lower::flat(ty).len() as u32)
         }
-        // A key or text that may be missing (`let shared_by: TeamKind? = Party`):
-        // whether it is there, then its bytes [rung 13].
-        Ty::Opt(t) if text_like(*t) => Stored::Cells(crate::lower::flat(ty).len() as u32),
-        Ty::Opt(t) => stored(*t),
+        // A key, text or number that may be missing (`let shared_by: TeamKind? =
+        // Party`, `let cap: int? = 3`): whether it is there, then its value
+        // [rung 13]. (Before optional settings no var could hold one.)
+        Ty::Opt(_) => Stored::Cells(crate::lower::flat(ty).len() as u32),
         Ty::Float | Ty::Angle | Ty::Time | Ty::Distance | Ty::Speed | Ty::Rate => Stored::F64,
         Ty::Bool | Ty::Enum(_) => Stored::I32,
 
