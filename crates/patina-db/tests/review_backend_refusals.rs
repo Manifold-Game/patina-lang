@@ -48,23 +48,15 @@ fn counter(h: &mut Scripted, name: &str) {
     );
 }
 
-/// `entity.players`: one player, whose body is [`USER`].
-fn one_player(h: &mut Scripted) {
-    h.on("manifold:entity/entity#players", |cx, args| {
-        let rp = args[0].i32() as u32;
-        // player-entry { player: { peer, id: { high, low } }, body: option<{ entity, id }> }
-        let mut entry = Vec::new();
-        for v in [9u64, 1, 2] {
-            entry.extend_from_slice(&v.to_le_bytes());
-        }
-        entry.extend_from_slice(&1u64.to_le_bytes());
-        entry.extend_from_slice(&USER.0.to_le_bytes());
-        entry.extend_from_slice(&USER.1.to_le_bytes());
-        let at = cx.alloc(&entry);
-        cx.u8(rp, 0);
-        cx.u32(rp + 4, at);
-        cx.u32(rp + 8, 1);
-        Ok(vec![])
+/// `entity.players` and the direct lookups: one player, whose body is [`USER`].
+fn one_player(h: &mut Scripted, backend: &patina_manifold::Backend) {
+    players_mocks(h, backend, || {
+        vec![Connected {
+            peer: 9,
+            high: 1,
+            low: 2,
+            body: Some(USER),
+        }]
     });
 }
 
@@ -88,7 +80,7 @@ fn bk8_a_refused_tell_fails_the_run() {
     // The control: a host that takes the message.
     let mut h = Scripted::new();
     counter(&mut h, "greeter");
-    one_player(&mut h);
+    one_player(&mut h, &backend);
     h.on("manifold:entity/messages#tell", ok);
     let mut run = Run::new(&linked, h);
     run.dispatch("Greeter", "use", POST, USER).unwrap();
@@ -98,7 +90,7 @@ fn bk8_a_refused_tell_fails_the_run() {
     // `message-error::not-permitted` is case 2.
     let mut h = Scripted::new();
     counter(&mut h, "greeter");
-    one_player(&mut h);
+    one_player(&mut h, &backend);
     h.on("manifold:entity/messages#tell", refuse(4, 2));
     let mut run = Run::new(&linked, h);
     let out = run.dispatch("Greeter", "use", POST, USER);
@@ -565,7 +557,7 @@ fn a_refused_tell_names_the_engines_reason() {
     for code in ["unknown-style", "too-long", "not-a-team"] {
         let mut h = Scripted::new();
         counter(&mut h, "greeter");
-        one_player(&mut h);
+        one_player(&mut h, &backend);
         h.on("manifold:entity/messages#tell", message_refused_as(code));
         let mut run = Run::new(&linked, h);
         let out = run.dispatch("Greeter", "use", POST, USER);

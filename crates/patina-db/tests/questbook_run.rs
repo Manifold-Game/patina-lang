@@ -293,44 +293,19 @@ fn engine(h: &mut Scripted, backend: &patina_manifold::Backend, world: Rc<RefCel
         Ok(vec![])
     });
 
-    // The connected players.
-    let ret = t.result_of(&iface("entity/entity"), "players").unwrap();
-    let (ppo, ok, _) = t.result_payload(&ret).unwrap();
-    let entry = t.list_element(&ok.unwrap()).unwrap();
-    let psize = size(entry);
-    let (player_off, pref) = t.field(&entry, "player").unwrap();
-    let (peer_off, _) = t.field(&pref, "peer").unwrap();
-    let (id_off, pid) = t.field(&pref, "id").unwrap();
-    let (hi_off, _) = t.field(&pid, "high").unwrap();
-    let (lo_off, _) = t.field(&pid, "low").unwrap();
-    let (body_off, body) = t.field(&entry, "body").unwrap();
-    let (bpo, eref) = t.option_payload(&body).unwrap();
-    let (ent_off, _) = t.field(&eref, "entity").unwrap();
-    let (eid_off, _) = t.field(&eref, "id").unwrap();
+    // The connected players, and one found directly (E13).
     let w = Rc::clone(&world);
-    h.on("manifold:entity/entity#players", move |cx, args| {
-        let rp = args[0].i32() as u32;
-        let all = w.borrow().players.clone();
-        let mut table = vec![0u8; psize as usize * all.len()];
-        for (i, p) in all.iter().enumerate() {
-            let at = i * psize as usize;
-            for (off, v) in [
-                (player_off + peer_off, p.peer),
-                (player_off + id_off + hi_off, p.high),
-                (player_off + id_off + lo_off, p.low),
-                (body_off + bpo + ent_off, p.body),
-                (body_off + bpo + eid_off, p.body_id),
-            ] {
-                let o = at + off as usize;
-                table[o..o + 8].copy_from_slice(&v.to_le_bytes());
-            }
-            table[at + body_off as usize] = 1;
-        }
-        let at = cx.alloc(&table);
-        cx.u8(rp, 0);
-        cx.u32(rp + ppo, at);
-        cx.u32(rp + ppo + 4, all.len() as u32);
-        Ok(vec![])
+    players_mocks(h, backend, move || {
+        w.borrow()
+            .players
+            .iter()
+            .map(|p| Connected {
+                peer: p.peer,
+                high: p.high,
+                low: p.low,
+                body: Some((p.body, p.body_id)),
+            })
+            .collect()
     });
 
     // Teams: a player's team of a kind, and a team's members.

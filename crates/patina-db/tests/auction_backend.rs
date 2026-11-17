@@ -249,13 +249,7 @@ fn a_request_is_declared_and_its_values_decoded_in_either_form() {
     h.parts
         .insert((4, part("stall")), default_of(&decls, "stall"));
     // Nobody is connected: the sender has no body, and needs none.
-    h.on("manifold:entity/entity#players", |cx, args| {
-        let rp = args[0].i32() as u32;
-        cx.u8(rp, 0);
-        cx.u32(rp + 4, 0);
-        cx.u32(rp + 8, 0);
-        Ok(vec![])
-    });
+    players_mocks(&mut h, &backend, Vec::new);
     let mut run = Run::new(&linked, h);
     // Client code: postcard in order, 5, `.ask`, true.
     add(

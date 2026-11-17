@@ -84,5 +84,48 @@ fn the_coin_mod_and_the_towers_are_as_they_were() {
         return;
     };
     eprintln!("patina-coin {coin}, patina-towers {towers}");
-    assert_eq!((coin, towers), (32_754, 72_901));
+    // From engine `07155eef37` (E13): a player found directly, not in the list of
+    // everyone connected. The coin mod 16 bytes less; the towers 285 more, since
+    // their two lookups (a body's player, a kept player by lasting id) shared one
+    // `players` import and now import `player-of` and `player-by-id`: the trade
+    // for lookups constant in the players connected. Re-set by the orchestrator,
+    // 2026-11-17 (32,754 and 72,901 before).
+    assert_eq!((coin, towers), (32_738, 73_186));
+}
+
+/// E13 (feature `player_lookup`): a mod built against an engine that finds one
+/// player directly carries none of the old scan. The choice is made when the
+/// module is built, from the host's features: the towers (a body's player, and a
+/// kept player by lasting id) import `player-of` and `player-by-id`, and no
+/// `players` list of everyone connected.
+#[test]
+fn a_player_is_found_directly_with_no_list_of_everyone() {
+    use wasmparser::{Parser, Payload, TypeRef};
+    let Some(backend) = backend() else { return };
+    assert!(
+        backend.resolved.player_lookup,
+        "the engine has E13's lookups"
+    );
+    let name = "patina-towers";
+    let mut s = Session::new(&backend, name, assets(&[name, "test-patina"]));
+    let b = s.save(&scripts(name));
+    let linked = b.linked.as_ref().expect("the towers link");
+    let mut entity = Vec::new();
+    for p in Parser::new(0).parse_all(&linked.core) {
+        if let Payload::ImportSection(r) = p.unwrap() {
+            for i in r.into_imports() {
+                let i = i.unwrap();
+                if i.module.starts_with("manifold:entity/entity")
+                    && matches!(i.ty, TypeRef::Func(_))
+                {
+                    entity.push(i.name.to_string());
+                }
+            }
+        }
+    }
+    eprintln!("the towers' entity imports: {entity:?}");
+    assert!(!entity.iter().any(|n| n == "players"), "{entity:?}");
+    for direct in ["player-of", "player-by-id"] {
+        assert!(entity.iter().any(|n| n == direct), "{direct}: {entity:?}");
+    }
 }

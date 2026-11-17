@@ -64,10 +64,11 @@ const RUNS: [(&str, u64); 6] = [
         1_482,
     ),
 ];
-/// The load over the window, as measured: players, the mod's fuel. 1 and 100
-/// against `bd77444565` (100: 106,922,649 and 106,934,254 in two boots, the larger
-/// here); 1,000 against `09fcd5bd34` (E12), one boot of 29,875 runs.
-const LOAD: [(usize, u64); 3] = [(1, 1_041_467), (100, 106_934_254), (1_000, 1_436_889_511)];
+/// The load over the window, as measured: players, the mod's fuel. 1 against
+/// `bd77444565` (1,046,567 on `07155eef37`: E10's default asks the party, within
+/// its gate, which only ratchets down); 100 and 1,000 against `07155eef37`, a body's
+/// player found directly (E13), one boot each.
+const LOAD: [(usize, u64); 3] = [(1, 1_041_467), (100, 103_446_398), (1_000, 1_033_604_421)];
 
 fn profile() -> &'static str {
     if cfg!(debug_assertions) {
@@ -384,6 +385,8 @@ fn players_picking_up() {
             "",
         ),
     ]);
+    // Each row's fuel a pickup: flat in the players connected (E13's direct lookups).
+    let mut each: Vec<(usize, f64)> = Vec::new();
     for (n, measured) in LOAD {
         // A thousand players' server takes a quarter of an hour at release: the
         // row runs there, where the gates are run, and not in the suite at dev.
@@ -493,6 +496,9 @@ fn players_picking_up() {
         );
         assert_eq!(counted as u64, drops, "every drop picked up and counted");
         assert_eq!(runs, drops, "a run a pickup");
+        let per = fuel as f64 / runs as f64;
+        eprintln!("players {n}: {per:.0} fuel a pickup");
+        each.push((n, per));
         gated(
             &format!("{n} players: the mod's fuel over the window"),
             fuel,
@@ -502,5 +508,19 @@ fn players_picking_up() {
         assert!(problems.is_empty(), "{problems:#?}");
         drop(ps);
         r.server.shutdown().unwrap();
+    }
+    // A pickup costs the same however many are connected: 1,000 players' within 3%
+    // of 100's (where 1,000 ran: at release).
+    let at = |n: usize| each.iter().find(|(m, _)| *m == n).map(|(_, p)| *p);
+    if let (Some(hundred), Some(thousand)) = (at(100), at(1_000)) {
+        let off = (thousand - hundred).abs() / hundred;
+        eprintln!(
+            "a pickup at 1,000 players against 100: {:+.2}%",
+            100.0 * (thousand - hundred) / hundred
+        );
+        assert!(
+            off <= 0.03,
+            "a pickup's fuel grows with the players connected: {hundred:.0} at 100, {thousand:.0} at 1,000"
+        );
     }
 }

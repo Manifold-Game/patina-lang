@@ -464,6 +464,62 @@ impl Glue<'_> {
         format!("manifold:entity/entity@{}", self.resolved.version)
     }
 
+    /// One player found directly (E13, [`crate::bindings::Resolved::player_lookup`]):
+    /// `entity.<func>(args) -> result<option<player-entry>>`. Whether one was found,
+    /// where their entry is, and where its fields are in it.
+    pub(crate) fn player_entry(
+        &self,
+        m: &mut Module,
+        b: &mut FnBuilder,
+        func: &str,
+        args: Vec<Operand>,
+    ) -> Result<(Local, Local, EntryAt), String> {
+        let iface = self.entity_iface();
+        let (callee, sig) = self.import(m, &iface, func)?;
+        let ret = self.types.result_of(&iface, func)?;
+        let (po, ok, _) = self.types.result_payload(&ret)?;
+        let (opt_po, entry) = self
+            .types
+            .option_payload(&ok.ok_or_else(|| format!("{func} gives nothing"))?)?;
+        let at = self.entry_at(&entry)?;
+        let rp = Self::alloc(b, self.types.size(&ret).max(16), 8);
+        let mut args = args;
+        args.push(l(rp));
+        self.checked_read(&sig, &args, b)?;
+        b.emit(Inst::Call {
+            callee,
+            args,
+            results: vec![],
+        });
+        let bad = b.load(MemTy::U8, l(rp), 0);
+        let ok = b.un(UnOp::Eqz, ValTy::I32, l(bad));
+        let some = b.load(MemTy::U8, l(rp), po);
+        let found = b.bin32(BinOp::And, l(ok), l(some));
+        let e = b.bin32(BinOp::Add, l(rp), i32c((po + opt_po) as i32));
+        Ok((found, e, at))
+    }
+
+    /// Where a `player-entry`'s fields are.
+    pub(crate) fn entry_at(&self, entry: &wit_parser::Type) -> Result<EntryAt, String> {
+        let (player_off, player_ref) = self.types.field(entry, "player")?;
+        let (peer_off, _) = self.types.field(&player_ref, "peer")?;
+        let (id_off, player_id) = self.types.field(&player_ref, "id")?;
+        let (hi_off, _) = self.types.field(&player_id, "high")?;
+        let (lo_off, _) = self.types.field(&player_id, "low")?;
+        let (body_off, body) = self.types.field(entry, "body")?;
+        let (body_po, entity_ref) = self.types.option_payload(&body)?;
+        let (entity_off, _) = self.types.field(&entity_ref, "entity")?;
+        let (eid_off, _) = self.types.field(&entity_ref, "id")?;
+        Ok(EntryAt {
+            peer: player_off + peer_off,
+            high: player_off + id_off + hi_off,
+            low: player_off + id_off + lo_off,
+            has_body: body_off,
+            body: body_off + body_po + entity_off,
+            body_id: body_off + body_po + eid_off,
+        })
+    }
+
     fn brain_iface(&self) -> String {
         format!("manifold:entity/brain@{}", self.resolved.version)
     }
@@ -532,7 +588,6 @@ impl Glue<'_> {
         let (mhi, _) = self.types.field(&pid, "high")?;
         let (mlo, _) = self.types.field(&pid, "low")?;
         let iface = self.entity_iface();
-        let (players, players_sig) = self.import(m, &iface, "players")?;
         let pret = self.types.result_of(&iface, "players")?;
         let (ppo, pok, _) = self.types.result_payload(&pret)?;
         let entry = self
@@ -605,6 +660,32 @@ impl Glue<'_> {
             b.ret(vec![l(out), l(n)]);
         });
         // No team: the connected player whose body it is, if any.
+        if self.resolved.player_lookup {
+            let handle = b.param(0);
+            let (found, e, at) = self.player_entry(m, &mut b, "player-of", vec![l(handle)])?;
+            b.if_(l(found), |b| {
+                let out = b.call_fn(
+                    patina_ir::runtime::ALLOC,
+                    vec![i32c(row), i32c(8)],
+                    &[ValTy::I32],
+                )[0];
+                let (ent, eid) = body_of_entry(b, e, at);
+                let vals = [
+                    b.load(MemTy::I64, l(e), at.peer),
+                    b.load(MemTy::I64, l(e), at.high),
+                    b.load(MemTy::I64, l(e), at.low),
+                    ent,
+                    eid,
+                ];
+                for (k, v) in vals.into_iter().enumerate() {
+                    b.store(MemTy::I64, l(out), 8 * k as u32, l(v));
+                }
+                b.ret(vec![l(out), i32c(1)]);
+            });
+            b.ret(vec![i32c(0), i32c(0)]);
+            return Ok(b.finish());
+        }
+        let (players, players_sig) = self.import(m, &iface, "players")?;
         let pp = Self::alloc(&mut b, self.types.size(&pret).max(4), 8);
         let args = vec![l(pp)];
         self.checked_read(&players_sig, &args, &b)?;
@@ -659,7 +740,6 @@ impl Glue<'_> {
     pub fn player_again_fn(&self, m: &mut Module) -> Result<Function, String> {
         use patina_ir::lower::task_rt;
         let iface = self.entity_iface();
-        let (callee, sig) = self.import(m, &iface, "players")?;
         let ret = self.types.result_of(&iface, "players")?;
         let (po, ok, _) = self.types.result_payload(&ret)?;
         let list = ok.ok_or("players returns no list")?;
@@ -681,6 +761,18 @@ impl Glue<'_> {
         );
         let (high, low) = (b.param(0), b.param(1));
         let left = vec![i64c(0), i64c(task_rt::GONE), i64c(0)];
+        if self.resolved.player_lookup {
+            let (found, e, at) =
+                self.player_entry(m, &mut b, "player-by-id", vec![l(high), l(low)])?;
+            let none = b.un(UnOp::Eqz, ValTy::I32, l(found));
+            let gone = left.clone();
+            b.if_(l(none), |b| b.ret(gone));
+            let peer = b.load(MemTy::I64, l(e), at.peer);
+            let (ent, eid) = body_of_entry(&mut b, e, at);
+            b.ret(vec![l(peer), l(ent), l(eid)]);
+            return Ok(b.finish());
+        }
+        let (callee, sig) = self.import(m, &iface, "players")?;
         let rp = Self::alloc(&mut b, self.types.size(&ret).max(4), 8);
         let args = vec![l(rp)];
         self.checked_read(&sig, &args, &b)?;
@@ -1350,4 +1442,31 @@ impl Glue<'_> {
         b.ret(vec![i64c(0), l(id)]);
         Ok(b.finish())
     }
+}
+
+/// Where a `player-entry`'s fields are, from its start: the player's peer and
+/// lasting id's halves, whether they have a body, and its handle and lasting id.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct EntryAt {
+    pub peer: u32,
+    pub high: u32,
+    pub low: u32,
+    pub has_body: u32,
+    pub body: u32,
+    pub body_id: u32,
+}
+
+/// A found player's body from their entry at `e`: its handle and lasting id, or
+/// (0, 0) when they have none.
+pub(crate) fn body_of_entry(b: &mut FnBuilder, e: Local, at: EntryAt) -> (Local, Local) {
+    let has = b.load(MemTy::U8, l(e), at.has_body);
+    let ent = b.set(ValTy::I64, Expr::Op(i64c(0)));
+    let eid = b.set(ValTy::I64, Expr::Op(i64c(0)));
+    b.if_(l(has), |b| {
+        let x = b.load(MemTy::I64, l(e), at.body);
+        let y = b.load(MemTy::I64, l(e), at.body_id);
+        b.assign(ent, Expr::Op(l(x)));
+        b.assign(eid, Expr::Op(l(y)));
+    });
+    (ent, eid)
 }

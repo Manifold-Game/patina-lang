@@ -511,17 +511,13 @@ fn magpie_host(backend: &Backend, linked: &Linked) -> Scripted {
         cx.u64(rp + 16, 9);
         Ok(vec![])
     });
-    h.on("manifold:entity/entity#players", |cx, args| {
-        let rp = args[0].i32() as u32;
-        let mut entry = Vec::new();
-        for v in [3u64, 1, 2, 1, BY.0, BY.1] {
-            entry.extend_from_slice(&v.to_le_bytes());
-        }
-        let at = cx.alloc(&entry);
-        cx.u8(rp, 0);
-        cx.u32(rp + 4, at);
-        cx.u32(rp + 8, 1);
-        Ok(vec![])
+    players_mocks(&mut h, backend, || {
+        vec![Connected {
+            peer: 3,
+            high: 1,
+            low: 2,
+            body: Some(BY),
+        }]
     });
     // A lifted stack is held value 5.
     h.on("manifold:item/amounts#lift", |cx, args| {

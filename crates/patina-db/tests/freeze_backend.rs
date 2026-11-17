@@ -1868,15 +1868,22 @@ fn what_a_mods_bytes_are() {
     // it declares: the nova no longer carries a case for each of the engine's 31
     // (41,081 and 31,697 before, 41,174 and 31,790 against engine `ff43d974f7`).
     // Re-set by the orchestrator for that cause, 2026-11-17.
+    //
+    // From engine `07155eef37` (E13, feature `player_lookup`) a player is found by
+    // the host directly, by body, lasting id or connection, not in the list of
+    // everyone connected: 31 bytes less, 39 shipped (37,177 and 28,051 before).
+    // Re-set by the orchestrator, 2026-11-17.
     assert_eq!(
         (nova.component.len(), shipped(&nova)),
-        (37_177, 28_051),
+        (37_146, 28_012),
         "patina-nova"
     );
     // The belt likewise (31,034 and 23,484 before).
+    // The belt from E13 as the nova: 31 bytes less, 39 shipped (27,129 and 19,837
+    // before).
     assert_eq!(
         (belt.component.len(), shipped(&belt)),
-        (27_129, 19_837),
+        (27_098, 19_798),
         "patina-belt"
     );
     gate("patina-nova, shipped", shipped(&nova), 33_500);

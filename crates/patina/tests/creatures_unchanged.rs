@@ -66,17 +66,22 @@ fn mods_without_creatures_are_what_main_builds() {
 
 /// What each builds against the same engine: what `main` (`be904c2`) built, less
 /// what the decoder fix of rung 13 (`05d12b8`: a mod walks only the host events it
-/// declares) took off every mod that hears one. A pin only ratchets down (the
-/// orchestrator's rule, 2026-11-17). Main's: nova 41,081 / 31,691, belt 31,034 /
+/// declares) took off every mod that hears one, then E13's direct player lookups
+/// (engine `07155eef37`, feature `player_lookup`): nova and belt 31 bytes less (39
+/// shipped), coin 16 (24), towers 285 more (104 shipped) and auction 38 (7), since
+/// a mod using two lookups now imports two functions where one `players` served
+/// both, the trade for lookups constant in the players connected; grapple, crops
+/// and beltworks use none. A pin only ratchets down; the two that grew were re-set
+/// by the orchestrator, 2026-11-17. Main's: nova 41,081 / 31,691, belt 31,034 /
 /// 23,478, grapple 29,408 / 22,151, towers 76,908 / 63,425, coin 36,685 / 27,979,
 /// auction 57,767 / 47,050, crops 39,932 / 31,955, beltworks 38,000 / 29,355.
 const MAIN: [(&str, (usize, usize)); 8] = [
-    ("patina-nova", (37_177, 28_045)),
-    ("patina-belt", (27_129, 19_831)),
+    ("patina-nova", (37_146, 28_006)),
+    ("patina-belt", (27_098, 19_792)),
     ("patina-grapple", (29_408, 22_151)),
-    ("patina-towers", (72_980, 59_764)),
-    ("patina-coin", (32_781, 24_332)),
-    ("patina-auction", (53_946, 43_465)),
+    ("patina-towers", (73_265, 59_868)),
+    ("patina-coin", (32_765, 24_308)),
+    ("patina-auction", (53_984, 43_472)),
     ("patina-crops", (37_190, 29_330)),
     ("patina-beltworks", (34_299, 25_886)),
 ];

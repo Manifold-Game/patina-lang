@@ -303,6 +303,11 @@ pub struct Resolved {
     /// `Data.revision`, feature `data_kinds`): none for a host without them
     /// [Q2; rung 13, E1].
     pub data_kinds: Option<DataFns>,
+    /// The host finds one player directly, by body, lasting id or connection
+    /// (`entity.player-of`, `player-by-id`, `player-by-peer`, feature
+    /// `player_lookup`, E13). Without it, a player is found in `entity.players`'
+    /// list of everyone connected [rung 13].
+    pub player_lookup: bool,
 }
 
 /// The functions behind a mod's kinds of data ([`Resolved::data_kinds`]).
@@ -850,6 +855,7 @@ pub fn resolve(bundle: &HostBundle, prelude: &HostPrelude) -> Result<Resolved, S
     };
     Ok(Resolved {
         data_kinds,
+        player_lookup: d.features.get("player_lookup") == Some(&true),
         version,
         spawned,
         arrived,

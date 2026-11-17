@@ -430,3 +430,102 @@ impl Classes {
         }
     }
 }
+
+/// A connected player as the engine lists them: their connection, their lasting
+/// id's halves, and their body (handle, lasting id) when they have one.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Connected {
+    pub peer: u64,
+    pub high: u64,
+    pub low: u64,
+    pub body: Option<(u64, u64)>,
+}
+
+/// `entity.players` over what `players` gives each time, and the engine's
+/// direct lookups of one player (E13: `player-of` a body, `player-by-id`,
+/// `player-by-peer`) over the same, each laid out by the engine's WIT.
+pub fn players_mocks(
+    h: &mut Scripted,
+    backend: &Backend,
+    players: impl Fn() -> Vec<Connected> + Clone + 'static,
+) {
+    use patina_wasm::abi::Types;
+    let t = Types::new(&backend.resolve);
+    let iface = format!("manifold:entity/entity@{}", backend.resolved.version);
+    let ret = t.result_of(&iface, "players").unwrap();
+    let (ppo, ok, _) = t.result_payload(&ret).unwrap();
+    let entry = t.list_element(&ok.unwrap()).unwrap();
+    let size = t.size(&entry) as usize;
+    let (player_off, player_ref) = t.field(&entry, "player").unwrap();
+    let (peer_off, _) = t.field(&player_ref, "peer").unwrap();
+    let (id_off, pid) = t.field(&player_ref, "id").unwrap();
+    let (hi_off, _) = t.field(&pid, "high").unwrap();
+    let (lo_off, _) = t.field(&pid, "low").unwrap();
+    let (body_off, body) = t.field(&entry, "body").unwrap();
+    let (bpo, eref) = t.option_payload(&body).unwrap();
+    let (ent_off, _) = t.field(&eref, "entity").unwrap();
+    let (eid_off, _) = t.field(&eref, "id").unwrap();
+    // One entry's bytes.
+    let bytes = move |p: &Connected| {
+        let mut e = vec![0u8; size];
+        let mut put = |off: u32, v: u64| {
+            e[off as usize..off as usize + 8].copy_from_slice(&v.to_le_bytes());
+        };
+        put(player_off + peer_off, p.peer);
+        put(player_off + id_off + hi_off, p.high);
+        put(player_off + id_off + lo_off, p.low);
+        if let Some((ent, eid)) = p.body {
+            put(body_off + bpo + ent_off, ent);
+            put(body_off + bpo + eid_off, eid);
+        }
+        e[body_off as usize] = u8::from(p.body.is_some());
+        e
+    };
+    let all = players.clone();
+    h.on("manifold:entity/entity#players", move |cx, args| {
+        let rp = args[0].i32() as u32;
+        let list = all();
+        let table: Vec<u8> = list.iter().flat_map(&bytes).collect();
+        let at = cx.alloc(&table);
+        cx.u8(rp, 0);
+        cx.u32(rp + ppo, at);
+        cx.u32(rp + ppo + 4, list.len() as u32);
+        Ok(vec![])
+    });
+    // `result<option<player-entry>, query-error>`: the entry where the option's
+    // payload is.
+    let one = t.result_of(&iface, "player-of").unwrap();
+    let (opo, ook, _) = t.result_payload(&one).unwrap();
+    let (epo, _) = t.option_payload(&ook.unwrap()).unwrap();
+    type Pick = fn(&Connected, &[Val]) -> bool;
+    let lookups: [(&str, Pick); 3] = [
+        ("player-of", |p, a| {
+            p.body.is_some_and(|(e, _)| e == a[0].i64() as u64)
+        }),
+        ("player-by-id", |p, a| {
+            p.high == a[0].i64() as u64 && p.low == a[1].i64() as u64
+        }),
+        ("player-by-peer", |p, a| p.peer == a[0].i64() as u64),
+    ];
+    for (func, pick) in lookups {
+        let all = players.clone();
+        h.on(
+            &format!("manifold:entity/entity#{func}"),
+            move |cx, args| {
+                let rp = args[args.len() - 1].i32() as u32;
+                cx.u8(rp, 0);
+                match all().iter().find(|p| pick(p, args)) {
+                    Some(p) => {
+                        let e = bytes(p);
+                        cx.u8(rp + opo, 1);
+                        let at = rp + opo + epo;
+                        cx.mem.ensure(at + e.len() as u32 + 8);
+                        cx.mem.write(at, &e).expect("mapped");
+                    }
+                    None => cx.u8(rp + opo, 0),
+                }
+                Ok(vec![])
+            },
+        );
+    }
+}

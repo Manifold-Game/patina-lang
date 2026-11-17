@@ -1677,7 +1677,6 @@ impl<'a> Glue<'a> {
     /// is `body`.
     fn find_player(&self, m: &mut Module) -> Result<Function, String> {
         let iface = self.iface("manifold:entity/entity");
-        let (callee, sig) = self.import(m, &iface, "players")?;
         let ret = self.types.result_of(&iface, "players")?;
         let (po, ok, _) = self.types.result_payload(&ret)?;
         let list = ok.ok_or("players returns no list")?;
@@ -1698,6 +1697,18 @@ impl<'a> Glue<'a> {
             vec![ValTy::I32, ValTy::I64, ValTy::I64, ValTy::I64],
         );
         let user = b.param(0);
+        // One lookup by body when the host has it (E13); else everyone's list.
+        if self.resolved.player_lookup {
+            let (found, e, at) = self.player_entry(m, &mut b, "player-of", vec![l(user)])?;
+            let none = b.un(UnOp::Eqz, ValTy::I32, l(found));
+            b.if_(l(none), |b| b.ret(vec![i32c(0), i64c(0), i64c(0), i64c(0)]));
+            let peer = b.load(MemTy::I64, l(e), at.peer);
+            let hi = b.load(MemTy::I64, l(e), at.high);
+            let lo = b.load(MemTy::I64, l(e), at.low);
+            b.ret(vec![i32c(1), l(peer), l(hi), l(lo)]);
+            return Ok(b.finish());
+        }
+        let (callee, sig) = self.import(m, &iface, "players")?;
         let rp = Self::alloc(&mut b, self.types.size(&ret).max(4), 8);
         let args = vec![l(rp)];
         self.checked_read(&sig, &args, &b)?;
