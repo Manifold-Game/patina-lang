@@ -22,6 +22,7 @@ pub enum Visible { always, when_open, when_done }
 
 pub struct Quest {
     id: string
+    was: [string] = []               // ids it had before: its progress follows
     title: string
     at: MapAt
     requires: [ref Quest] = []       // every one of them done

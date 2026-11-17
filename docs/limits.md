@@ -152,6 +152,9 @@ Limits are for each mod, each tick:
   text, for a key that joins it with something else. A map that holds items or coins
   has `int` keys (its entries' cells are named by the key): "a map that holds items
   or coins has int keys in this compiler".
+- A map's value may be a `string`, or a struct with `string` fields
+  (`counts: [string: Tally]`, `struct Tally { count: int, kind: string }`); a struct
+  nested in that struct may not hold one.
 - A map lives in a component's `var` (or `sync var`) and nowhere else, and starts
   empty, `[:]`, with its type written. It can't be copied, passed, given back, written
   out with entries, kept in a struct, or hold a map or a list.
@@ -235,6 +238,19 @@ Limits are for each mod, each tick:
   value so that one entry can't be carried over (a case taken out of an enum in it)
   resets the whole map in the engine, and the items it held stay in cells no entry
   names.
+
+## Quests
+
+- A data record's trait value written in a `string` is its struct's name
+  (`"{task.kind}"` is `"Collect"`); in text it is refused, since a struct's name is no
+  words for players. The questbook keeps each task's count beside that name, so a
+  struct renamed in code resets the counts of its tasks (a `was` for struct names is
+  later).
+- A quest renamed in its chapter keeps its progress only when it lists the ids it had
+  (`was: ["first_seeds"]`); the questbook follows them at the first happening or
+  claim after the edit. Tasks have no `was`: a renamed task starts again.
+- A removed quest's unclaimed rewards are warned about once, in the script log
+  (`print.warn`).
 
 ## Requests
 

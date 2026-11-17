@@ -704,11 +704,17 @@ fn map_size(b: &mut FnBuilder, (key, value): (Ty, Ty), f: Local, offset: u32) ->
     let per = b.bin32(BinOp::Mul, l(n), i32c(key_bytes + 11 * cells));
     let size = b.bin32(BinOp::Add, l(per), i32c(5));
     let kw = patina_ir::lower::key_width(key);
-    // Text in the row: a string key's length, and a stack's kind's.
+    // Text in the row: a string key's length, a stack's kind's, and each string's
+    // in the value.
     let lens: Vec<u32> = (key == Ty::Str)
         .then_some(8)
         .into_iter()
         .chain(stack_kind(value).map(|at| kw + 8 * (at as u32 + 2)))
+        .chain(
+            strings_in(value)
+                .into_iter()
+                .map(|at| kw + 8 * (at as u32 + 1)),
+        )
         .collect();
     if !lens.is_empty() {
         let stride = patina_ir::lower::map_stride(key, value) as i32;
@@ -737,6 +743,26 @@ fn map_size(b: &mut FnBuilder, (key, value): (Ty, Ty), f: Local, offset: u32) ->
         });
     }
     size
+}
+
+/// Where each string is among a value's flat values: a string itself, or a struct's
+/// string fields [rung 13, after stage 6].
+fn strings_in(ty: Ty) -> Vec<usize> {
+    match ty {
+        Ty::Str => vec![0],
+        Ty::Struct(s) => {
+            let mut at = 0;
+            let mut out = Vec::new();
+            for (_, t) in &s.fields {
+                if *t == Ty::Str {
+                    out.push(at);
+                }
+                at += patina_ir::lower::flat(*t).len();
+            }
+            out
+        }
+        _ => Vec::new(),
+    }
 }
 
 /// Where a stack is among a value's flat values, when the value holds one.

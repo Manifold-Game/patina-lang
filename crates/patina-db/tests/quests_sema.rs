@@ -755,3 +755,43 @@ fn print_takes_one_text() {
         ]
     );
 }
+
+// ---- after stage 6: a trait value's struct name, strings in map values ----------------
+
+#[test]
+fn a_trait_value_in_a_string_is_its_structs_name_and_not_in_text() {
+    let Some(o) = probe(&format!(
+        "{DATA_TYPES}pub struct Tally {{
+    count: int
+    kind: string
+}}
+component Book {{
+    var counts: [string: Tally] = [:]
+    var names: [string: string] = [:]
+    fn note(quest: Quest, by: Player) {{
+        for step in quest.steps {{
+            let kind: string = \"{{step.kind}}\"
+            counts[\"{{quest.id}}/{{step.id}}\"] = Tally(count: 1, kind: kind)
+            names[step.id] = kind
+            by.tell(\"counted for {{step.kind}}\")
+        }}
+    }}
+}}
+"
+    )) else {
+        return;
+    };
+    let got: Vec<(&str, String)> = o
+        .errors()
+        .into_iter()
+        .map(|e| (e.code, e.message))
+        .collect();
+    assert_eq!(
+        got,
+        [(
+            "P0328",
+            "a struct's name is no words for players: it goes in a `string`, not in text"
+                .to_string()
+        )]
+    );
+}

@@ -8910,10 +8910,11 @@ impl Cx<'_> {
             return plain_text(pieces, expected, range);
         }
         let mut parts = Vec::with_capacity(pieces.len());
+        let string = expected == Some(Ty::Str);
         for p in pieces {
             match p {
                 ast::StrPart::Text(s) => parts.push(InterpPart::Lit(s)),
-                ast::StrPart::Interp { range, src } => self.piece(src, range, &mut parts),
+                ast::StrPart::Interp { range, src } => self.piece(src, range, string, &mut parts),
             }
         }
         text_of(parts, expected, range)
@@ -8921,14 +8922,14 @@ impl Cx<'_> {
 
     /// One `{…}` of a text: parsed where it stands (its ranges are the file's, and
     /// it nests on from the text it is in) and checked as any expression.
-    fn piece(&mut self, src: &str, at: TextRange, parts: &mut Vec<InterpPart>) {
+    fn piece(&mut self, src: &str, at: TextRange, string: bool, parts: &mut Vec<InterpPart>) {
         let parse = Box::new(patina_syntax::parse_expr_at(src, at.start, self.depth));
         self.syntax_errors(&parse.errors);
         let Some(e) = parse.tree.nodes().find_map(ast::Expr::cast) else {
             return;
         };
         let x = Box::new(self.expr(e, None));
-        let x = self.shown(x);
+        let x = self.shown(x, string);
         parts.push(InterpPart::Value(x));
     }
 
@@ -8941,10 +8942,32 @@ impl Cx<'_> {
     }
 
     /// A value as it stands in text: an int or text as it is, an enum's case by
-    /// its name.
-    fn shown(&mut self, x: Box<Expr>) -> Expr {
+    /// its name; in a `string`, a data record's trait value by its struct's name
+    /// (`"{task.kind}"` is `"Collect"`), the value's identity in the data's own form
+    /// [rung 13, after stage 6].
+    fn shown(&mut self, x: Box<Expr>, string: bool) -> Expr {
         match x.ty {
             Ty::Int | Ty::Str | Ty::Text | Ty::Error => *x,
+            Ty::Trait(_) if string => {
+                let range = x.range;
+                Expr {
+                    kind: ExprKind::TraitName(x),
+                    ty: Ty::Str,
+                    range,
+                }
+            }
+            Ty::Trait(_) => {
+                let range = x.range;
+                self.report(diag(|| {
+                    Diagnostic::error(
+                        "P0328",
+                        range,
+                        "a struct's name is no words for players: it goes in a `string`, not in text",
+                    )
+                    .help("as in `let kind: string = \"{task.kind}\"`")
+                }));
+                *x
+            }
             Ty::Enum(_) => {
                 let range = x.range;
                 Expr {

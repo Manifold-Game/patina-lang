@@ -2882,7 +2882,8 @@ fn var_type_ok(ty: Ty) -> bool {
 /// its key, and a key has one cell [A5, A6].
 fn map_value_ok(ty: Ty) -> bool {
     let field_ok = |t: Ty| match t {
-        Ty::Player | Ty::Amount(_) => true,
+        // A string, in a map's value or a record kept in one [rung 13, after stage 6].
+        Ty::Player | Ty::Amount(_) | Ty::Str => true,
         Ty::Host(h) if h.repr == crate::ty::Repr::Stack => true,
         other => record_field_ok(other),
     };

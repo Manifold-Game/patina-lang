@@ -2395,6 +2395,7 @@ impl Lw<'_> {
             TK::None => none_of(e.ty),
             TK::OptChain { .. } => self.expr_opt_chain(e),
             TK::EnumName(..) => self.expr_enum_name(e),
+            TK::TraitName(x) => self.expr_trait_name(x),
             TK::Interp(parts) => self.interp(parts),
             TK::Start { .. } => self.expr_start(e),
             TK::Wait(..) => self.expr_wait(e),
@@ -3383,6 +3384,15 @@ impl Lw<'_> {
             results: vec![],
         });
         vec![]
+    }
+
+    /// A data record's trait value in a `string`: its struct's name, the value's
+    /// first two flat values [rung 13, after stage 6].
+    #[inline(never)]
+    fn expr_trait_name(&mut self, x: &TE) -> Vec<Operand> {
+        let mut v = self.expr(x);
+        v.truncate(2);
+        v
     }
 
     /// `entity.add(C)`: the backend's add for component `c` [rung 13].

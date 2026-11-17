@@ -68,6 +68,7 @@ const CHAPTER: &str = "Chapter(
 #[derive(Clone)]
 struct Q {
     id: &'static str,
+    was: Vec<&'static str>,
     title: &'static str,
     requires: Vec<&'static str>,
     tasks: Vec<(&'static str, &'static str, &'static str, i64)>,
@@ -79,6 +80,7 @@ fn harvest() -> Vec<Q> {
     vec![
         Q {
             id: "first_seeds",
+            was: vec![],
             title: "Seeds of Change",
             requires: vec![],
             tasks: vec![("seeds", "Collect", "base:wheat_seeds", 16)],
@@ -86,6 +88,7 @@ fn harvest() -> Vec<Q> {
         },
         Q {
             id: "night_gardener",
+            was: vec![],
             title: "Night Gardener",
             requires: vec!["first_seeds"],
             tasks: vec![
@@ -107,7 +110,11 @@ fn chapter(quests: &[Q]) -> Vec<u8> {
         .int(0)
         .uint(quests.len() as u64);
     for q in quests {
-        b = b.text(q.id).text(q.title).int(0).int(0);
+        b = b.text(q.id).uint(q.was.len() as u64);
+        for w in &q.was {
+            b = b.text(w);
+        }
+        b = b.text(q.title).int(0).int(0);
         b = b.uint(q.requires.len() as u64);
         for r in &q.requires {
             b = b.text(r);
@@ -482,6 +489,15 @@ fn progress(run: &mut Run<'_>, entity: u64) -> Vec<u8> {
     run.host().parts[&(entity, part("quest_progress--owner"))].clone()
 }
 
+/// The counts' rows: each key, then its `Tally`, the count and the kind's name.
+fn tallies(b: Bytes, rows: &[(&str, i64, &str)]) -> Bytes {
+    let mut b = b.uint(rows.len() as u64);
+    for (k, n, kind) in rows {
+        b = b.text(k).int(*n).text(kind);
+    }
+    b
+}
+
 /// A map's rows as the part holds them.
 fn rows(b: Bytes, rows: &[(&str, i64)]) -> Bytes {
     let mut b = b.uint(rows.len() as u64);
@@ -518,7 +534,7 @@ fn a_player_collects_completes_and_opens_the_next() {
     happened(&mut run, ANNE, Seen::Picked("base:wheat_seeds", 10));
     let first = "game:harvest/first_seeds";
     let want = rows(Bytes::default(), &[(first, 3)]);
-    let want = rows(want, &[("game:harvest/first_seeds/seeds", 10)]);
+    let want = tallies(want, &[("game:harvest/first_seeds/seeds", 10, "Collect")]);
     let want = rows(want, &[]);
     let want = rows(want, &[]);
     let want = rows(want, &[]).done();
@@ -531,7 +547,10 @@ fn a_player_collects_completes_and_opens_the_next() {
     let next = "game:harvest/night_gardener";
     let eligible = format!("{first}/{}", ANNE.id());
     let want = rows(Bytes::default(), &[(next, 3)]);
-    let want = rows(want, &[("game:harvest/night_gardener/petals", 3)]);
+    let want = tallies(
+        want,
+        &[("game:harvest/night_gardener/petals", 3, "Collect")],
+    );
     let want = rows(want, &[(first, 2_000)]);
     let want = rows(want, &[(eligible.as_str(), 2_000)]);
     let want = rows(want, &[]).done();
@@ -891,7 +910,7 @@ fn retitled_moved_and_reordered_quests_keep_their_progress() {
     happened(&mut run, ANNE, Seen::Picked("base:wheat_seeds", 1));
     // The count goes on; the quest is marked as seen at revision 4.
     let want = rows(Bytes::default(), &[(FIRST, 4)]);
-    let want = rows(want, &[("game:harvest/first_seeds/seeds", 11)]);
+    let want = tallies(want, &[("game:harvest/first_seeds/seeds", 11, "Collect")]);
     let want = rows(rows(rows(want, &[]), &[]), &[]).done();
     assert_eq!(progress(&mut run, ANNE.body), want);
 }
@@ -977,6 +996,7 @@ fn a_removed_quest_is_dropped_and_its_unclaimed_rewards_warned_about_once() {
         &world,
         &[Q {
             id: "fresh",
+            was: vec![],
             title: "Fresh",
             requires: vec![],
             tasks: vec![("t", "Collect", "game:wheat", 2)],
@@ -1025,4 +1045,75 @@ fn progress_is_saved_and_read_back_after_a_reload() {
     let want = rows(want, &[(anne.as_str(), 2_000)]);
     let want = rows(want, &[]).done();
     assert_eq!(progress(&mut run, ANNE.body), want);
+}
+
+#[test]
+fn a_tasks_changed_kind_starts_its_count_again() {
+    let Some(backend) = backend() else { return };
+    let linked = questbook(&backend);
+    let decls = declared(&backend, &linked);
+    let (world, mut run) = alone(&backend, &linked, &decls);
+    happened(&mut run, ANNE, Seen::Picked("base:wheat_seeds", 16));
+    happened(&mut run, ANNE, Seen::Picked("game:night_petal", 3));
+    // The petals are a kill now.
+    let mut quests = harvest();
+    quests[1].tasks[0] = ("petals", "Kill", "frostcraft:ice_golem", 8);
+    edit(&world, &quests);
+    nudge(&mut run);
+    let anne = format!("{FIRST}/{}", ANNE.id());
+    let want = rows(Bytes::default(), &[(NEXT, 4)]);
+    let want = rows(want, &[]);
+    let want = rows(want, &[(FIRST, 1_000)]);
+    let want = rows(want, &[(anne.as_str(), 1_000)]);
+    let want = rows(want, &[]).done();
+    assert_eq!(progress(&mut run, ANNE.body), want);
+    // Counted again for the kill, from nothing.
+    happened(&mut run, ANNE, Seen::Killed("frostcraft:ice_golem"));
+    let want = rows(Bytes::default(), &[(NEXT, 4)]);
+    let want = tallies(
+        want,
+        &[
+            ("game:harvest/night_gardener/petals", 1, "Kill"),
+            ("game:harvest/night_gardener/golem", 1, "Kill"),
+        ],
+    );
+    let want = rows(want, &[(FIRST, 1_000)]);
+    let want = rows(want, &[(anne.as_str(), 1_000)]);
+    let want = rows(want, &[]).done();
+    assert_eq!(progress(&mut run, ANNE.body), want);
+}
+
+#[test]
+fn a_renamed_quest_keeps_its_progress_through_was() {
+    let Some(backend) = backend() else { return };
+    let linked = questbook(&backend);
+    let decls = declared(&backend, &linked);
+    let (world, mut run) = alone(&backend, &linked, &decls);
+    // `first_seeds` done, its reward unclaimed; `night_gardener` open with petals.
+    happened(&mut run, ANNE, Seen::Picked("base:wheat_seeds", 16));
+    happened(&mut run, ANNE, Seen::Picked("game:night_petal", 3));
+    // Both renamed, each with the id it had before.
+    let mut quests = harvest();
+    quests[0].id = "sowing";
+    quests[0].was = vec!["first_seeds"];
+    quests[1].id = "moonlit";
+    quests[1].was = vec!["night_gardener"];
+    quests[1].requires = vec!["sowing"];
+    edit(&world, &quests);
+    nudge(&mut run);
+    let sowing = "game:harvest/sowing";
+    let moonlit = "game:harvest/moonlit";
+    let anne = format!("{FIRST}/{}", ANNE.id());
+    let want = rows(Bytes::default(), &[(moonlit, 4)]);
+    let want = tallies(want, &[("game:harvest/moonlit/petals", 3, "Collect")]);
+    let want = rows(want, &[(sowing, 1_000)]);
+    // Who may claim stays under the old id, which the book reads as an alias.
+    let want = rows(want, &[(anne.as_str(), 1_000)]);
+    let want = rows(want, &[]).done();
+    assert_eq!(progress(&mut run, ANNE.body), want);
+    // Anne claims the renamed quest once.
+    world.borrow_mut().now_ms = 5_000;
+    claim(&mut run, ANNE, sowing);
+    claim(&mut run, ANNE, sowing);
+    assert_eq!(world.borrow().received, [(1, ANNE.high, ANNE.low)]);
 }

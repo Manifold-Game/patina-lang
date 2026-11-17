@@ -199,6 +199,9 @@ pub enum ExprKind {
     },
     /// An enum value's case name, as players read it: `winner.name`.
     EnumName(Box<Expr>),
+    /// A data record's trait value in a `string`: its struct's name (`"Collect"`)
+    /// [rung 13, after stage 6].
+    TraitName(Box<Expr>),
     /// `"{n} left"`: text with values in it [C11].
     Interp(Vec<InterpPart>),
     /// `wait …`: the run pauses here [M2, O4].
@@ -484,6 +487,7 @@ impl Clone for ExprKind {
             K::Unary(op, x) => K::Unary(*op, x.clone()),
             K::None => K::None,
             K::EnumName(x) => K::EnumName(x.clone()),
+            K::TraitName(x) => K::TraitName(x.clone()),
             K::Interp(parts) => K::Interp(parts.clone()),
             K::Wait(w) => K::Wait(w.clone()),
             K::Try(x) => K::Try(x.clone()),
@@ -1232,6 +1236,7 @@ pub fn children<'e>(e: &'e Expr, ex: &mut dyn FnMut(&'e Expr), st: &mut dyn FnMu
         | ExprKind::BodyOf(a)
         | ExprKind::PlacedEntity(a)
         | ExprKind::EnumName(a)
+        | ExprKind::TraitName(a)
         | ExprKind::Try(a)
         | ExprKind::ToInt(_, a)
         | ExprKind::ToFloat(a)
@@ -1517,7 +1522,7 @@ fn map_expr(e: &mut Expr, f: &dyn Fn(TextRange) -> TextRange) {
             map_expr(value, f);
             map_expr(then, f);
         }
-        ExprKind::EnumName(x) => map_expr(x, f),
+        ExprKind::EnumName(x) | ExprKind::TraitName(x) => map_expr(x, f),
         ExprKind::Interp(parts) => {
             for p in parts {
                 if let InterpPart::Value(x) = p {
