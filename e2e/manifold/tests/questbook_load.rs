@@ -20,7 +20,7 @@
 //!   of two tasks, each picking up a drop every 2 s (staggered), one realm, no
 //!   parties, over 2,400 ticks: `happened` runs a tick, the mod's fuel over the
 //!   window (gated) and a tick, and its wall time a tick (printed). Players stand
-//!   on a square grid five metres apart.
+//!   on a square grid five metres apart. The 1,000 row runs at release only.
 //!
 //! Run it one test at a time (`--test-threads 1`), at release, pinned.
 
@@ -385,6 +385,12 @@ fn players_picking_up() {
         ),
     ]);
     for (n, measured) in LOAD {
+        // A thousand players' server takes a quarter of an hour at release: the
+        // row runs there, where the gates are run, and not in the suite at dev.
+        if n >= 1_000 && cfg!(debug_assertions) {
+            eprintln!("players {n}: measured at release only");
+            continue;
+        }
         let mut r = rig(Setup {
             chapter: Some(load),
             ..Setup::default()
