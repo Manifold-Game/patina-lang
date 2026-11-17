@@ -107,6 +107,7 @@ pub fn check_body(cx: CheckCx<'_>, component: usize, body: BodySyntax<'_>) -> Ch
         statement: false,
         depth: 0,
         in_defer: false,
+        name_wants: None,
         old: None,
         old_ok: false,
         predicted: false,
@@ -410,6 +411,10 @@ struct Cx<'a> {
     depth: usize,
     /// Inside a `defer`: nothing there may wait [H5].
     in_defer: bool,
+    /// The type wanted where a bare name is being checked, handed to
+    /// [`Self::name`] through here: an argument more would grow every
+    /// expression's frame (call K) [rung 13].
+    name_wants: Option<Ty>,
     /// In an `upgrade(old)`: the old record's name [O5].
     old: Option<String>,
     /// The next `old.x` is the value of an `if let` or the left of `??`, where a
@@ -2536,7 +2541,10 @@ impl Cx<'_> {
         // function of their own, so this one's frame stays small (call K).
         let mut out = match e.kind() {
             AK::Literal(t) => self.literal_expr(t, expected, range),
-            AK::Name(t) => self.name(t, range),
+            AK::Name(t) => {
+                self.name_wants = expected;
+                self.name(t, range)
+            }
             AK::Paren(inner) => self.paren(inner, expected, range, how),
             AK::Binary { lhs, op, rhs } if op.text != "??" => {
                 self.operator(lhs, op, rhs, range, expected)
@@ -2629,38 +2637,28 @@ impl Cx<'_> {
         self.expr(inner, expected)
     }
 
-    /// An asset the prelude names (`Party` is `base:party`): an asset literal, when
-    /// the mod can name the key.
-    fn named_asset(&mut self, t: &SyntaxToken, key: &str, range: TextRange) -> Expr {
-        let Some(g) = self.cx.prelude.global(&t.text) else {
-            return error_expr(range);
-        };
-        let ty = g.result;
-        let kind = match ty {
-            Ty::Host(h) => self.cx.prelude.types[h.id as usize]
-                .asset_kind
-                .clone()
-                .unwrap_or_default(),
-            _ => String::new(),
-        };
-        if !self.cx.assets.has(key, &kind) {
-            let name = t.text.clone();
-            let key = key.to_string();
-            self.report(diag(|| {
-                Diagnostic::error(
-                    "P0219",
-                    t.range,
-                    format!("`{name}` is the {kind} `{key}`, which this mod's assets don't have"),
-                )
-                .help(format!("depend on the mod that declares `{key}`"))
-            }));
-            return error_expr(range);
+    /// A team's component named where a `TeamKind` is wanted: its kind's key, as if
+    /// written `@game:party`, when the mod's data declares it [M6; rung 13].
+    /// Out of line: [`Self::name`] is on every expression's path.
+    #[inline(never)]
+    fn team_kind_named(
+        &mut self,
+        t: &SyntaxToken,
+        expected: Option<Ty>,
+        range: TextRange,
+    ) -> Option<Expr> {
+        let ty = crate::items::team_kind(self.cx.prelude, expected?)?;
+        let key = self.cx.prelude.component_keys.get(&t.text)?.clone();
+        if !self.cx.assets.has(&key, "team_kind") {
+            let d = crate::items::no_team_kind(t, &key);
+            self.report(diag(|| d));
+            return Some(error_expr(range));
         }
-        Expr {
-            kind: ExprKind::Asset(key.to_string()),
+        Some(Expr {
+            kind: ExprKind::Asset(key),
             ty,
             range,
-        }
+        })
     }
 
     fn asset_lit(&mut self, t: &SyntaxToken, expected: Option<Ty>, range: TextRange) -> Expr {
@@ -3793,7 +3791,10 @@ impl Cx<'_> {
         }
     }
 
+    /// Out of line: inlined, its locals would sit in every expression's frame.
+    #[inline(never)]
     fn name(&mut self, t: &SyntaxToken, range: TextRange) -> Expr {
+        let expected = self.name_wants.take();
         if self.old.as_deref() == Some(t.text.as_str()) && self.lookup(&t.text).is_none() {
             self.report(diag(|| {
                 Diagnostic::error(
@@ -3932,15 +3933,13 @@ impl Cx<'_> {
                 range,
             };
         }
-        // An asset the prelude names (`Party`): its key, as if written `@base:party`.
-        if let Some(key) = self
-            .cx
-            .prelude
-            .global(&t.text)
-            .and_then(|g| g.target.as_deref()?.strip_prefix("guest:asset:"))
-            .map(str::to_string)
+        // A team's component where a `TeamKind` is wanted: its kind, keyed like the
+        // component (`player.team(Party)`) [M6; rung 13].
+        if expected.is_some()
+            && self.cx.prelude.component_keys.contains_key(&t.text)
+            && let Some(e) = self.team_kind_named(t, expected, range)
         {
-            return self.named_asset(t, &key, range);
+            return e;
         }
         // A value the host names on its own: `world`, `Side`.
         if let Some(g) = self.cx.prelude.global(&t.text).cloned() {

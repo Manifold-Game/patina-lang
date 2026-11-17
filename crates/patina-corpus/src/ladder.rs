@@ -292,10 +292,13 @@ struct Standins {
     purse: Option<String>,
     /// The questbook's stream of what happened to players [rung 13].
     happenings: Option<String>,
+    /// The party team's component, whose key names its kind [rung 13].
+    party: Option<String>,
 }
 
 const MAIL: &str = "tests/mods/patina-auction/scripts/mail.pta";
 const HAPPENINGS: &str = "tests/mods/patina-quests/scripts/happenings.pta";
+const PARTY: &str = "tests/mods/patina-quests/scripts/party.pta";
 const PURSE: &str = "tests/mods/patina-coin/scripts/coin_purse.pta";
 
 const SCOREBOARD: &str = "tests/mods/patina-koth/scripts/scoreboard.pta";
@@ -329,6 +332,7 @@ impl Standins {
             mail: read(MAIL),
             purse: read(PURSE),
             happenings: read(HAPPENINGS),
+            party: read(PARTY),
             towers: TOWERS
                 .iter()
                 .filter_map(|(component, file)| {
@@ -443,6 +447,15 @@ fn build_mod(
     {
         db.set_file("scripts/base__happenings.pta", text.clone());
         used.insert(HAPPENINGS.to_string());
+    }
+    // The party: when a script names it, and none declares it.
+    let wants_party = scripts.iter().any(|(_, t)| t.contains("Party"));
+    if wants_party
+        && !declares("Party")
+        && let Some(text) = &standins.party
+    {
+        db.set_file("scripts/base__party.pta", text.clone());
+        used.insert(PARTY.to_string());
     }
     let wants_pull = scripts
         .iter()

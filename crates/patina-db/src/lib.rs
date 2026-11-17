@@ -802,6 +802,28 @@ impl Db {
         // The files of the kinds of data the scripts declare, checked against the
         // mod's structs [Q2, Q6].
         let namespace = self.namespace.clone().unwrap_or_else(|| mod_id.to_string());
+        // Each component's key, in its mod's key namespace: a team kind's entry is
+        // keyed like its component [M6; rung 13].
+        for (_, module, _, parse) in &surfaces {
+            if let Some(sf) = patina_syntax::ast::SourceFile::cast(&parse.tree) {
+                for c in sf.components() {
+                    if let Some(n) = c.name() {
+                        let key = format!("{module}:{}", patina_sema::predict::snake(&n.text));
+                        prelude.component_keys.insert(n.text.clone(), key);
+                    }
+                }
+            }
+        }
+        for (_, _, parse) in &parses {
+            if let Some(sf) = patina_syntax::ast::SourceFile::cast(&parse.tree) {
+                for c in sf.components() {
+                    if let Some(n) = c.name() {
+                        let key = format!("{namespace}:{}", patina_sema::predict::snake(&n.text));
+                        prelude.component_keys.insert(n.text.clone(), key);
+                    }
+                }
+            }
+        }
         diagnostics.extend(
             patina_sema::data::check(&prelude, &self.assets, &self.data, &namespace).diagnostics,
         );

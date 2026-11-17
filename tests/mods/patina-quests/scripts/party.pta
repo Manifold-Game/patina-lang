@@ -1,0 +1,10 @@
+// Stand-in for the base library's `Party` (rung 13, spec 1.10; M6) until
+// `manifold-base` has it: the team component whose key names the party team kind
+// (its `manifold:team-kind` entry, keyed like it). A questbook shared by parties
+// keeps a party's progress on the team's entity. A new party starting with its
+// founder's progress joins it with the team's events (stage 8).
+
+component Party {
+    // When the party was founded, in milliseconds; 0 until it is.
+    var founded = 0
+}

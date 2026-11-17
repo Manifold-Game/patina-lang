@@ -228,6 +228,11 @@ pub struct HostPrelude {
     pub case_defaults: Vec<(Ty, u16, Vec<Option<crate::items::Const>>)>,
     /// The kinds of data file the mod declares [Q2].
     pub data_kinds: Vec<DataKindSig>,
+    /// Each component the mod's code can name (its own and its dependencies'), by
+    /// name, and its key (`game:party`): a team's kind is a component, and its
+    /// `manifold:team-kind` entry is keyed like it, so a component named where a
+    /// `TeamKind` is wanted is that key [M6; rung 13].
+    pub component_keys: std::collections::BTreeMap<String, String>,
 }
 
 impl HostPrelude {

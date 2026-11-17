@@ -72,5 +72,7 @@ action frostcraft:nova
 # `base:player`), so a `Player` needs no `with` for them [C2].
 player_component base:effects
 
-# Team kinds [rung 13]: the base library's party.
-team_kind base:party
+# Team kinds [rung 13]: the base library's party, keyed like its component. While
+# the `Party` stand-in is built into the corpus's mod, its key is in the corpus's
+# own namespace.
+team_kind game:party

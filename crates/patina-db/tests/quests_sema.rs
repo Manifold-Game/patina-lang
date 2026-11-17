@@ -316,7 +316,10 @@ component C1 {
 #[test]
 fn a_setting_that_may_be_none_and_a_players_party() {
     let Some(o) = probe(
-        "component Q1 {
+        "component Party {
+    var founded = 0
+}
+component Q1 {
     let shared_by: TeamKind? = Party
     let plain: TeamKind? = none
     var n = 0
@@ -332,6 +335,38 @@ fn a_setting_that_may_be_none_and_a_players_party() {
         return;
     };
     o.clean();
+}
+
+#[test]
+fn a_component_is_a_teams_kind_only_where_the_data_declares_it() {
+    let Some(o) = probe(
+        "component Guild {
+    var n = 0
+}
+component Q5 {
+    let shared_by: TeamKind? = Guild
+    var n = 0
+    on use(user: Player) {
+        if let team = user.team(Guild) { n += 1 }
+    }
+}
+",
+    ) else {
+        return;
+    };
+    let got: Vec<(u32, String, &str, String)> = o
+        .errors()
+        .into_iter()
+        .map(|e| (e.line, e.token, e.code, e.message))
+        .collect();
+    let said = "`Guild` is a team's kind only where the data declares the team kind `game:guild`";
+    assert_eq!(
+        got,
+        [
+            (5, "Guild".to_string(), "P0219", said.to_string()),
+            (8, "Guild".to_string(), "P0219", said.to_string()),
+        ]
+    );
 }
 
 #[test]
@@ -370,7 +405,10 @@ fn a_placed_setting_still_has_a_value() {
 #[test]
 fn a_holder_is_a_players_body_or_a_teams_entity() {
     let Some(o) = probe(
-        "component Book {
+        "component Party {
+    var founded = 0
+}
+component Book {
     var count = 0
     pub fn bump() { count += 1 }
 }

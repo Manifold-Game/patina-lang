@@ -3519,21 +3519,19 @@ fn setting_value(
         }
         ExprKind::Paren(Some(inner)) => setting_value(inner, want, cx, diags),
         ExprKind::List(items) => list_value(e, items, want, cx, diags),
-        // An asset the prelude names: `Party` is `base:party` [rung 13].
+        // A team's component where a `TeamKind` is wanted: its kind, keyed like
+        // the component (`Party` is `game:party`) [M6; rung 13].
         ExprKind::Name(t)
-            if cx
-                .prelude
-                .global(&t.text)
-                .and_then(|g| g.target.as_deref())
-                .is_some_and(|x| x.starts_with("guest:asset:")) =>
+            if want.and_then(|w| team_kind(cx.prelude, w)).is_some()
+                && cx.prelude.component_keys.contains_key(&t.text) =>
         {
-            let g = cx.prelude.global(&t.text)?;
-            let key = g
-                .target
-                .as_deref()?
-                .strip_prefix("guest:asset:")?
-                .to_string();
-            Some((Const::Asset(key), g.result, false))
+            let ty = want.and_then(|w| team_kind(cx.prelude, w))?;
+            let key = cx.prelude.component_keys[&t.text].clone();
+            if !cx.assets.has(&key, "team_kind") {
+                diags.push(no_team_kind(t, &key));
+                return None;
+            }
+            Some((Const::Asset(key), ty, false))
         }
         _ => match written(e, want, cx.prelude, diags) {
             Written::Value(c, ty, _) => {
@@ -3555,6 +3553,43 @@ fn setting_value(
             Written::Not => not_constant(e, diags),
         },
     }
+}
+
+/// The `TeamKind` type `ty` is, or holds as an optional: what a team's
+/// component names where it is wanted [M6; rung 13].
+pub(crate) fn team_kind(prelude: &HostPrelude, ty: Ty) -> Option<Ty> {
+    let inner = match ty {
+        Ty::Opt(t) => *t,
+        t => t,
+    };
+    match inner {
+        Ty::Host(h)
+            if prelude
+                .types
+                .get(h.id as usize)
+                .and_then(|t| t.asset_kind.as_deref())
+                == Some("team_kind") =>
+        {
+            Some(inner)
+        }
+        _ => None,
+    }
+}
+
+/// A component named as a team's kind whose entry the mod's data doesn't declare.
+pub(crate) fn no_team_kind(name: &SyntaxToken, key: &str) -> Diagnostic {
+    let file = key.split_once(':').map_or(key, |(_, n)| n);
+    Diagnostic::error(
+        "P0219",
+        name.range,
+        format!(
+            "`{}` is a team's kind only where the data declares the team kind `{key}`",
+            name.text
+        ),
+    )
+    .help(format!(
+        "a team's kind is its component, keyed like it: declare `data/team_kinds/{file}.ron` with `id: \"{key}\"`"
+    ))
 }
 
 fn not_constant<T>(e: ast::Expr<'_>, diags: &mut Vec<Diagnostic>) -> Option<T> {

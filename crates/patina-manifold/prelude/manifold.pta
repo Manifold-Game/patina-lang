@@ -286,15 +286,14 @@ host type Zone: placed
 // A team is a group of players with components of its own, held by the engine; a
 // player can be on several, one of each kind at most where the kind says so.
 
-// A kind of team, by its key (`manifold:team-kind`): the base library's `Party`.
+// A kind of team, by its key (`manifold:team-kind`). A team's kind is its component:
+// a component named where a `TeamKind` is wanted is its key (`Party` is
+// `<its mod>:party`), declared in the mod's `data/team_kinds/` [M6; rung 13].
 host type TeamKind: asset(team_kind)
 
 // A team, by its lasting id: safe to keep, and the team's own entity holds its
 // components.
 host type Team: placed
-
-// The base library's party: players who share their quests' progress.
-host let Party: TeamKind = "guest:asset:base:party"
 
 // The team of `kind` the player is on, if any.
 host fn Player.team(kind: TeamKind) -> Team? = "Player.team_of"

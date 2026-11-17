@@ -366,6 +366,7 @@ pub fn host(prelude: &HostPrelude) -> Key {
         case_defaults: _,
         // A mod's own ([`types`]).
         data_kinds: _,
+        component_keys: _,
     } = prelude;
     // These hold no source positions of the mod, and their `Debug` text names every
     // field they have.
@@ -396,10 +397,19 @@ pub fn types(prelude: &HostPrelude, host: Key, s: &mut Sides) {
         host_enums: _,
         case_defaults,
         data_kinds,
+        component_keys,
     } = prelude;
     // Whose the mod is, what it depends on, and whose each type is: a body's check
     // names them and resolves by them.
-    s.what(&(module, deps, origins, publics, clashes, shadowed));
+    s.what(&(
+        module,
+        deps,
+        origins,
+        publics,
+        clashes,
+        shadowed,
+        component_keys,
+    ));
     // A mod's files add only enums, structs, traits and enums with values; the rest
     // is the host's, hashed once. Their lengths say so if that ever changes.
     s.what(&(
