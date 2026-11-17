@@ -28,7 +28,8 @@ without saying so) and u2 (quests that require each other in a circle).
 - **Bytes** are gated (section 6). **Fuel** is gated per run and over a load window
   (section 7). Several rows are over the spec's guesses, each with its reason; the largest
   is a `happened` run's chapter decode, which the spec named as the term to watch.
-- **1,000 players** wait on the test harness (`Identity::seeded` takes a `u8`).
+- **1,000 players** wait on E12: the test harness joins at most 256 distinct players
+  (`Identity::seeded` takes a `u8`).
 - **The in-game run: not run.**
 
 The work is on `rung/13-questbook` (the laptop's `patina-lang-rung8`), built against the
@@ -52,7 +53,7 @@ was never written to. `docs/decisions.md` is not edited: the calls made are in s
 | E9 | a run's write to a component it inserted the same run is lost (writes applied before inserts) | open: the engine's stage 5 |
 | E10 | an `Option` field can't take a data default (`shared_by: TeamKind? = Party` is none at run time) | open: the engine's stage 5 |
 | E11 | `teams.members` of a non-team answers `Ok([])` where the contract says `gone` | open: the engine's stage 5 |
-| (none yet) | the harness joins at most 256 distinct players (`Identity::seeded(u8)`): the 1,000-player load row | not asked |
+| E12 | the harness joins at most 256 distinct players (`Identity::seeded(u8)`): the 1,000-player load row | open: the engine's stage 5 |
 
 E2 (tuples in the data schema) was refused: Patina has no tuple type.
 
@@ -188,7 +189,7 @@ realm, no parties, over 2,400 ticks. Every drop was picked up and counted once.
 |---|---|---|---|---|---|
 | 1 | 0.0125 | 1,041,467 (1,145,613) | 434 | 1.3–1.5 µs | 100–250 |
 | 100 | 1.245 | 106,934,254 (117,627,679) | 44,552 | 115–117 µs | 12,000–30,000 |
-| 1,000 | | waits on the harness | | | 120,000–300,000 |
+| 1,000 | | waits on E12 | | | 120,000–300,000 |
 
 A pickup costs about 35,000 fuel in all: the body's `picked_up` (1,862) and the realm's
 `happened` run. The run decodes the chapter's quests each time (no cache this rung, as
@@ -245,12 +246,31 @@ decided; these are mine.
 
 - Parties end to end (E9, E10). `player_left` on a realm component (the realm is gone by
   then).
-- A decoded chapter cached per `revision` (decided: not this rung; the numbers above say
-  what it would save).
+- **A decoded chapter cached per `revision`** (polish, decided 2026-11-17; the current
+  gates stand). A `happened` run decodes every quest of every chapter, and each `counts`
+  call decodes its task's struct, every time. What was measured (section 7):
+
+  | Run | Fuel |
+  |---|---|
+  | 1 open quest of 1 task, nothing counts | 6,080 |
+  | a further task: its `counts` call and guard | 1,269 |
+  | 5 open quests of 2 tasks, one counts | 37,066 |
+  | a pickup at load (3 open quests of 2 tasks), the body's run included | about 35,000 |
+  | 100 players, a tick | 44,552 |
+
+  **An estimate, not measured.** Past the first quest and its nine further `counts` calls
+  (9 × 1,269), the four further quests of the 5-quest run cost about 19,600, or about 4,900
+  each: their records decoded and found open. Most of that is decoding, as is most of a
+  `counts` call's 1,269 (the spec guessed 150 to 400 without it). With quests and task
+  structs kept decoded per `revision`, a further quest would cost a few hundred and a
+  `counts` call about 300 to 400, putting the 5-quest run near 11,000 to 13,000 and a
+  pickup at load near 12,000 to 15,000: about a third of today, in line with the spec's
+  "by half or more". It needs a module's memory kept between runs (the mods run with scratch
+  memory today; question 8: no cache this rung), and should be measured when it is built.
 - `@key` for a struct's name (`was` for struct names), crafting facts, zone entries, block
   edits as happenings (E-later-2), loot rolls and mail (E-later-3), a dependency's struct in
   a trait field (E-later-1).
-- The 1,000-player load row (the harness's identities).
+- The 1,000-player load row (E12).
 
 ## 11. The base library
 
