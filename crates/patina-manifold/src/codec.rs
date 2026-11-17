@@ -434,6 +434,30 @@ pub fn part_decoder(
             decode_list(&mut b, *item, asset_glue(*item), p, f, slot.offset);
             continue;
         }
+        // An asset that may be missing: whether it is there, then its dense id,
+        // whose key the host gives (the engine's `Option(AssetRef)`) [rung 13]. Its
+        // cells are the tag, the key's data and its length.
+        if let Ty::Opt(inner) = ty
+            && let Some(glue) = asset_glue(*inner)
+        {
+            use patina_ir::frame::SLOT;
+            let tag = b.load(MemTy::U8, l(p), 0);
+            advance(&mut b, p, i32c(1));
+            for k in 0..3 {
+                b.store(MemTy::I32, l(f), slot.offset + SLOT * k, i32c(0));
+            }
+            b.if_(l(tag), |b| {
+                let id = read_varint32(b, p);
+                let key = b.call_fn(&glue, vec![l(id)], &[ValTy::I32, ValTy::I32]);
+                // No key: none.
+                b.if_(l(key[1]), |b| {
+                    b.store(MemTy::I32, l(f), slot.offset, i32c(1));
+                    b.store(MemTy::I32, l(f), slot.offset + SLOT, l(key[0]));
+                    b.store(MemTy::I32, l(f), slot.offset + 2 * SLOT, l(key[1]));
+                });
+            });
+            continue;
+        }
         // A place, a struct, an optional that says whether it is there, an
         // optional enum: the cell format.
         if crate::start::in_cells(ty) {

@@ -416,6 +416,31 @@ fn engine(h: &mut Scripted, backend: &patina_manifold::Backend, world: Rc<RefCel
         Ok(vec![])
     });
 
+    // An asset setting's key, by its dense id: the questbook's `shared_by` is the
+    // party's team kind, id 0 here.
+    let ret = t.result_of(&iface("entity/entity"), "asset-key").unwrap();
+    let (kpo, ok, _) = t.result_payload(&ret).unwrap();
+    let (kopo, _) = t.option_payload(&ok.unwrap()).unwrap();
+    h.on("manifold:entity/entity#asset-key", move |cx, args| {
+        let registry = cx.text(args[0], args[1]);
+        let key = match (registry.as_str(), args[2].i32()) {
+            ("manifold:team-kind", 0) => Some("game:party"),
+            _ => None,
+        };
+        let rp = args[args.len() - 1].i32() as u32;
+        cx.u8(rp, 0);
+        match key {
+            Some(k) => {
+                let at = cx.alloc(k.as_bytes());
+                cx.u8(rp + kpo, 1);
+                cx.u32(rp + kpo + kopo, at);
+                cx.u32(rp + kpo + kopo + 4, k.len() as u32);
+            }
+            None => cx.u8(rp + kpo, 0),
+        }
+        Ok(vec![])
+    });
+
     // Items: minted with a reason, and received by a player.
     let ret = t.result_of(&iface("item/amounts"), "mint-stack").unwrap();
     let (spo, _, _) = t.result_payload(&ret).unwrap();

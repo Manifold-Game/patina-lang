@@ -325,6 +325,17 @@ pub fn default_bytes(
             out.push(0);
             continue;
         }
+        // One that may be missing: `none`, or there with no reference yet, its key
+        // in [`default_data`] [rung 13].
+        if let Ty::Opt(t) = ty
+            && asset_registry(*t, prelude, registries).is_some()
+        {
+            match init {
+                Const::Asset(_) => out.extend([1, 0]),
+                _ => out.push(0),
+            }
+            continue;
+        }
         let cells = crate::start::cells(ty, init).map_err(|e| format!("`{name}`: {e}"))?;
         crate::start::encode(ty, &cells, &mut out).map_err(|e| format!("`{name}`: {e}"))?;
     }
@@ -344,6 +355,12 @@ pub fn default_data(
         let (name, ty, init) = part.member(c, i);
         if let (Some(r), Const::Asset(key)) = (asset_registry(ty, prelude, registries), init) {
             fields.push(format!("{name}: \"{}\"", host_key(r, key)));
+        }
+        // One that may be missing, written [rung 13].
+        if let (Ty::Opt(t), Const::Asset(key)) = (ty, init)
+            && let Some(r) = asset_registry(*t, prelude, registries)
+        {
+            fields.push(format!("{name}: Some(\"{}\")", host_key(r, key)));
         }
         // A list of assets, each by key: the whole list (E21) [T3].
         if let (Some(r), Const::List(items)) = (

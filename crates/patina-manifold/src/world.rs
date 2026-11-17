@@ -565,8 +565,14 @@ impl Glue<'_> {
             args,
             results: vec![],
         });
+        // A team with members gives them. No members (the engine answers so for
+        // an entity that is no team, a body too) gives what the body lookup below
+        // gives: a body's player, or nobody.
         let bad = b.load(MemTy::U8, l(rp), 0);
-        let team = b.un(UnOp::Eqz, ValTy::I32, l(bad));
+        let ok = b.un(UnOp::Eqz, ValTy::I32, l(bad));
+        let count = b.load(MemTy::I32, l(rp), mpo + 4);
+        let some = b.bin32(BinOp::GtS, l(count), i32c(0));
+        let team = b.bin32(BinOp::And, l(ok), l(some));
         b.if_(l(team), |b| {
             let ptr = b.load(MemTy::I32, l(rp), mpo);
             let n = b.load(MemTy::I32, l(rp), mpo + 4);

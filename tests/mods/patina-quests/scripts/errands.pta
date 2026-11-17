@@ -1,0 +1,15 @@
+// A task kind of this mod's own (rung 13): what another mod reports through
+// `realm.report(player, key, amount:)`. Mods add task kinds the same way; one
+// declared in another mod waits on a dependency's struct in a trait field
+// (E-later-1).
+
+pub struct Report: QuestTask {
+    key: string
+    count: int = 1
+
+    fn goal() -> int => count
+    fn counts(what: Happened) -> int => match what {
+        .reported(k, amount) where k == key => amount
+        else => 0
+    }
+}

@@ -1,17 +1,30 @@
 # Rung 13's mod (docs/slice-13-report.md): the questbook of
-# examples/scripts/11-questbook. For now it holds the stand-ins the ladder builds
-# the folder with (`Happenings`, the stream the questbook hears); the questbook's
-# scripts, its chapter and its end-to-end tests join it in stage 8.
+# examples/scripts/11-questbook, with the stand-ins of the base content it names
+# (`Happenings`, the stream it hears; `Party`, the party's team component) and a
+# task kind of its own (`Report`, errands.pta). Its scripts are the example's and
+# these; its chapters are the example's (`harvest.quest.ron`, under
+# `data/quests/` when it is built) and `data/quests/errands.ron`. The
+# end-to-end tests (e2e/manifold/tests/questbook.rs) assemble it so. Its id is
+# the corpus's namespace, so its components and its data keys are `game:` alike.
 [package]
-id = "patina-quests"
-name = "patina-quests"
+id = "game"
+name = "game"
 display_name = "Patina Quests"
 version = "0.1.0"
 sdk = "0.2"
 side = "both"
 kind = "game-module"
-wasm = "patina_quests.component.wasm"
+wasm = "game.component.wasm"
 data_format = 1
+
+# The currency a `Coins` reward mints into the player's purse.
+[deps]
+patina-quests-gold = "*"
+
+# Minting the currency by its owner's grant; minting and handing items to a
+# player; counting what a player holds.
+[permissions]
+uses = ["item.mint-granted", "item.give", "container.access"]
 
 # Patina modules keep nothing in their own memory between calls.
 [runtime]
