@@ -64,14 +64,19 @@ fn mods_without_creatures_are_what_main_builds() {
     assert_eq!(got, MAIN);
 }
 
-/// What `main` (`be904c2`) builds of each, against the same engine.
+/// What each builds against the same engine: what `main` (`be904c2`) built, less
+/// what the decoder fix of rung 13 (`05d12b8`: a mod walks only the host events it
+/// declares) took off every mod that hears one. A pin only ratchets down (the
+/// orchestrator's rule, 2026-11-17). Main's: nova 41,081 / 31,691, belt 31,034 /
+/// 23,478, grapple 29,408 / 22,151, towers 76,908 / 63,425, coin 36,685 / 27,979,
+/// auction 57,767 / 47,050, crops 39,932 / 31,955, beltworks 38,000 / 29,355.
 const MAIN: [(&str, (usize, usize)); 8] = [
-    ("patina-nova", (41_081, 31_691)),
-    ("patina-belt", (31_034, 23_478)),
+    ("patina-nova", (37_177, 28_045)),
+    ("patina-belt", (27_129, 19_831)),
     ("patina-grapple", (29_408, 22_151)),
-    ("patina-towers", (76_908, 63_425)),
-    ("patina-coin", (36_685, 27_979)),
-    ("patina-auction", (57_767, 47_050)),
-    ("patina-crops", (39_932, 31_955)),
-    ("patina-beltworks", (38_000, 29_355)),
+    ("patina-towers", (72_980, 59_764)),
+    ("patina-coin", (32_781, 24_332)),
+    ("patina-auction", (53_946, 43_465)),
+    ("patina-crops", (37_190, 29_330)),
+    ("patina-beltworks", (34_299, 25_886)),
 ];

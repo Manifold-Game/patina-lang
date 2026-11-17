@@ -229,7 +229,7 @@ fn rig() -> (tempfile::TempDir, Server) {
         .with_dev_mod(&pack)
         .boot()
         .expect("the mods boot");
-    let mut server = booted
+    let server = booted
         .serve_with(
             ServeOptions::default()
                 .development()
