@@ -70,10 +70,12 @@ pub enum Lowering {
     Model,
     /// A model's part: the entity and the part's name.
     Part,
-    /// Whether any of an entity's containers holds a kind of item.
+    /// Whether any of an entity's containers holds a kind of item, or (`sum`) how
+    /// many of it they hold in all.
     InventoryHas {
         containers_of: (String, String),
         count: (String, String),
+        sum: bool,
     },
     /// An entity op `TurnPart`, submitted as the mod, its time in ticks.
     TurnPart {
@@ -323,6 +325,10 @@ fn guest_reads(target: &str, read_mode: &dyn Fn(&str) -> bool) -> bool {
             read_mode("manifold:entity/entity#read-entities")
         }
         "guest:now" | "guest:clock.is_night" => read_mode("manifold:world/world-time#now-ms"),
+        "guest:inventory.count" => {
+            read_mode("manifold:item/containers#containers-of")
+                && read_mode("manifold:item/containers#count")
+        }
         "guest:path.progress" => read_mode("manifold:entity/brain#path-progress"),
         "guest:item.name"
         | "guest:inventory.room_for"
@@ -591,6 +597,12 @@ pub fn resolve(bundle: &HostBundle, prelude: &HostPrelude) -> Result<Resolved, S
             Some("Inventory.count") => Lowering::InventoryHas {
                 containers_of: member_fn("Inventory", "of")?,
                 count: member_fn("Inventory", "count")?,
+                sum: false,
+            },
+            Some("guest:inventory.count") => Lowering::InventoryHas {
+                containers_of: member_fn("Inventory", "of")?,
+                count: member_fn("Inventory", "count")?,
+                sum: true,
             },
             Some("Entity.play_sound") => Lowering::PlaySound {
                 emit: member_fn("Entity", "play_sound")?,

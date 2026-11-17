@@ -269,3 +269,44 @@ component A6 { var n = 0 }
         "It's asked for every open quest each time something happens, so it must not change anything itself."
     );
 }
+
+// ---- stage 2: `Inventory.count` --------------------------------------------------
+
+#[test]
+fn an_inventory_counts_a_kind_of_item() {
+    let Some(o) = probe(
+        "pub trait Credit {
+    fn on_open(player: Player) -> int => 0
+}
+struct Collect: Credit {
+    item: Item
+    fn on_open(player: Player) -> int => player.inventory.count(item)
+}
+component C1 {
+    var n = 0
+    on use(user: Player) {
+        n = Collect(item: @base:bread).on_open(player: user) + user.inventory.count(@base:diamond)
+    }
+}
+",
+    ) else {
+        return;
+    };
+    o.clean();
+    let linked = o.build.linked.as_ref().unwrap();
+    let pir: String = linked
+        .pir
+        .functions
+        .iter()
+        .map(patina_ir::print::function)
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(
+        pir.contains("patina.host.inventory.count"),
+        "the count's glue is called"
+    );
+    assert!(
+        !pir.contains("patina.host.inventory.has"),
+        "and not the has's"
+    );
+}

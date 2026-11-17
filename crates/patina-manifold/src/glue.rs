@@ -30,6 +30,7 @@ const GIVEN_LIFT: &str = "patina.host.given.lift";
 const TELL: &str = "patina.host.player.tell";
 const FAULT: &str = "patina.host.fault";
 const INVENTORY_HAS: &str = "patina.host.inventory.has";
+const INVENTORY_COUNT: &str = "patina.host.inventory.count";
 const TURN_PART: &str = "patina.host.part.turn";
 const PLAY_SOUND: &str = "patina.host.entity.play_sound";
 pub(crate) const POST: &str = "patina.rt.post";
@@ -328,12 +329,14 @@ impl<'a> Glue<'a> {
     // ---- host bindings ---------------------------------------------------------------
 
     /// `patina.host.inventory.has(handle, id, key, len) -> bool`: whether any container
-    /// the entity carries holds an item of kind `key`.
+    /// the entity carries holds an item of kind `key`. With `sum`,
+    /// `patina.host.inventory.count(…) -> i64`: how many they hold in all.
     fn inventory_has(
         &self,
         m: &mut Module,
         containers_of: &(String, String),
         count: &(String, String),
+        sum: bool,
     ) -> Result<Function, String> {
         let (of_callee, of_sig) = self.import(m, &containers_of.0, &containers_of.1)?;
         let (count_callee, count_sig) = self.import(m, &count.0, &count.1)?;
@@ -354,9 +357,9 @@ impl<'a> Glue<'a> {
         let (count_po, _, _) = self.types.result_payload(&count_ret)?;
 
         let mut b = FnBuilder::new(
-            INVENTORY_HAS,
+            if sum { INVENTORY_COUNT } else { INVENTORY_HAS },
             vec![ValTy::I64, ValTy::I64, ValTy::I32, ValTy::I32],
-            vec![ValTy::I32],
+            vec![if sum { ValTy::I64 } else { ValTy::I32 }],
         );
         let (handle, id, key, len) = (b.param(0), b.param(1), b.param(2), b.param(3));
         let rp = Self::alloc(&mut b, 8, 4);
@@ -371,6 +374,7 @@ impl<'a> Glue<'a> {
         let n = b.load(MemTy::I32, l(rp), 4);
         let cr = Self::alloc(&mut b, self.types.size(&count_ret).max(16), 8);
         let i = b.set(ValTy::I32, Expr::Op(i32c(0)));
+        let total = sum.then(|| b.set(ValTy::I64, Expr::Op(i64c(0))));
         let mut failure = Ok(());
         b.loop_(|b| {
             let done = b.bin32(BinOp::GeS, l(i), l(n));
@@ -411,14 +415,22 @@ impl<'a> Glue<'a> {
                 let ok = b.un(UnOp::Eqz, ValTy::I32, l(failed));
                 b.if_(l(ok), |b| {
                     let c = b.load(MemTy::I64, l(cr), count_po);
-                    let some = b.bin64(BinOp::Ne, l(c), i64c(0));
-                    b.if_(l(some), |b| b.ret(vec![i32c(1)]));
+                    match total {
+                        Some(t) => b.assign(t, Expr::Bin(BinOp::Add, ValTy::I64, l(t), l(c))),
+                        None => {
+                            let some = b.bin64(BinOp::Ne, l(c), i64c(0));
+                            b.if_(l(some), |b| b.ret(vec![i32c(1)]));
+                        }
+                    }
                 });
             });
             b.emit(Inst::Br(0));
         });
         failure?;
-        b.ret(vec![i32c(0)]);
+        match total {
+            Some(t) => b.ret(vec![l(t)]),
+            None => b.ret(vec![i32c(0)]),
+        }
         Ok(b.finish())
     }
 
@@ -613,7 +625,8 @@ impl<'a> Glue<'a> {
                 Lowering::InventoryHas {
                     containers_of,
                     count,
-                } => self.inventory_has(m, containers_of, count)?,
+                    sum,
+                } => self.inventory_has(m, containers_of, count, *sum)?,
                 Lowering::TurnPart {
                     submit,
                     tick_rate,
@@ -996,9 +1009,10 @@ impl<'a> Glue<'a> {
                         }
                         Lowering::Inventory => copy(out, &args[3..5], &results),
                         Lowering::Model | Lowering::Part => copy(out, &args, &results),
-                        Lowering::InventoryHas { .. } => {
+                        Lowering::InventoryHas { sum, .. } => {
                             needed.insert(binding);
-                            out.push(call(INVENTORY_HAS, args, results));
+                            let name = if *sum { INVENTORY_COUNT } else { INVENTORY_HAS };
+                            out.push(call(name, args, results));
                         }
                         Lowering::TurnPart { .. } => {
                             needed.insert(binding);

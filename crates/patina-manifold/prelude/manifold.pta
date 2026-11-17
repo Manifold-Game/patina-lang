@@ -56,6 +56,10 @@ host fn Player.entity_within(range: distance) -> Entity? = "Player.aim"
 // Whether the inventory holds at least one of `item`.
 host fn Inventory.has(item: Item) -> bool = "Inventory.count"
 
+// How many of `item` the inventory holds, in every container the entity carries: a
+// quest crediting what a player already has [Q3, rung 13].
+host fn Inventory.count(item: Item) -> int = "guest:inventory.count"
+
 // The entity's model.
 host let Entity.model: Model = "guest:model"
 
