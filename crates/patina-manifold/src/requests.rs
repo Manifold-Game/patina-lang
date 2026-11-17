@@ -12,6 +12,7 @@ use patina_host::schema::{Field, Prim, Ty as STy};
 use patina_ir::build::{FnBuilder, i32c, i64c, l};
 use patina_ir::lower::task_rt;
 use patina_ir::{BinOp, Expr, Function, Inst, Local, MemTy, Module, Operand, UnOp, ValTy, runtime};
+use patina_sema::items::Const;
 use patina_sema::{HandlerSig, Ty};
 
 use crate::codec::{Skips, read_varint, read_varint32};
@@ -49,14 +50,20 @@ pub fn request_name(frame: &Frame<'_>, name: &str) -> String {
 pub fn max_bytes(h: &HandlerSig) -> u32 {
     let (mut client, mut screen) = (0u32, 5u32);
     for p in h.params.iter().skip(1) {
-        let (c, s) = match p.ty {
+        // An optional's tag byte, from client code.
+        let (inner, tag) = match p.ty {
+            Ty::Opt(t) => (*t, 1),
+            t => (t, 0),
+        };
+        let (c, s) = match inner {
             Ty::Int => (10, 6),
             Ty::Float => (8, 5),
             Ty::Bool => (1, 2),
-            Ty::Str => (5 + STRING_BYTES, 6 + STRING_BYTES),
+            // A record is sent as its full id.
+            Ty::Str | Ty::Struct(_) => (5 + STRING_BYTES, 6 + STRING_BYTES),
             _ => (5, 6),
         };
-        client += c;
+        client += c + tag;
         screen += s;
     }
     client.max(screen)
@@ -76,10 +83,15 @@ fn and(b: &mut FnBuilder, ok: Local, cond: Local) {
 /// `values(at, n, screen, kinds, count, out) -> ok`: a request's values, decoded
 /// and checked by one function for every request of the mod. `kinds` is the
 /// handler's table: a `u32` a value, its kind ([`INT`], [`FLOAT`], [`BOOL`],
-/// [`STR`], [`CASE`]) with, for a case, how many cases its enum has above it.
-/// Each value goes to sixteen bytes of `out`: a number or a case at the start, a
-/// string's address there and its length eight bytes on. Not ok when the bytes are
-/// not exactly those values, in either form.
+/// [`STR`], [`CASE`]), [`OPTIONAL`] and [`DEFAULTED`] when it is so, and, for a
+/// case, how many cases its enum has above it. Each value goes to sixteen bytes of
+/// `out`: a number or a case at the start, a string's address there and its length
+/// eight bytes on, and at twelve [`GIVEN`] when it was sent and [`SOME`] when it
+/// is an optional's value. Client code sends an optional as a tag byte and then
+/// the value when there is one; a screen sends only values there are. A value with
+/// a default may be left out, with every one after it: client code's bytes end
+/// there, a screen's list does. Not ok when the bytes are not exactly those values,
+/// in either form [rung 13].
 pub const VALUES: &str = "patina.request.values";
 
 /// A value's kind in a handler's table.
@@ -88,25 +100,39 @@ pub const FLOAT: u32 = 1;
 pub const BOOL: u32 = 2;
 pub const STR: u32 = 3;
 pub const CASE: u32 = 4;
+/// The value is an optional [rung 13].
+pub const OPTIONAL: u32 = 0x10;
+/// The value may be left out [rung 13].
+pub const DEFAULTED: u32 = 0x20;
+/// In a value's flags: it was sent, and an optional's is there.
+pub const GIVEN: u32 = 1;
+pub const SOME: u32 = 2;
 
 /// A handler's table for [`VALUES`]: a `u32` a value.
 pub fn kinds(r: &RequestDispatch<'_>) -> Vec<u8> {
     let mut out = Vec::new();
     for (p, cases) in r.handler.params.iter().skip(1).zip(&r.cases) {
-        let kind = match p.ty {
+        let (inner, optional) = match p.ty {
+            Ty::Opt(t) => (*t, OPTIONAL),
+            t => (t, 0),
+        };
+        let kind = match inner {
             Ty::Int => INT,
             Ty::Float => FLOAT,
             Ty::Bool => BOOL,
-            Ty::Str => STR,
+            // A record: its full id.
+            Ty::Str | Ty::Struct(_) => STR,
             _ => CASE | (cases << 8),
         };
-        out.extend_from_slice(&kind.to_le_bytes());
+        let defaulted = if p.default.is_some() { DEFAULTED } else { 0 };
+        out.extend_from_slice(&(kind | optional | defaulted).to_le_bytes());
     }
     out
 }
 
-/// [`VALUES`].
-pub fn values_fn() -> Function {
+/// [`VALUES`]. `full` when a request of the mod carries an optional, a default or
+/// a record ([`full`]): every other mod's is as it was before rung 13, byte for byte.
+pub fn values_fn(full: bool) -> Function {
     let mut b = FnBuilder::new(VALUES, vec![ValTy::I32; 6], vec![ValTy::I32]);
     let (at, n, screen, kinds, count, out) = (
         b.param(0),
@@ -119,11 +145,23 @@ pub fn values_fn() -> Function {
     let p = b.set(ValTy::I32, Expr::Op(l(at)));
     let end = b.bin32(BinOp::Add, l(at), l(n));
     let ok = b.set(ValTy::I32, Expr::Op(i32c(1)));
-    // A screen's: a list as long as the handler's values.
+    // A screen's: a list as long as the handler's values, or, when some may be
+    // left out, no longer.
+    let sent = if full {
+        Some(b.set(ValTy::I32, Expr::Op(i32c(0))))
+    } else {
+        None
+    };
     b.if_(l(screen), |b| {
         let c = read_varint32(b, p);
-        let same = b.bin32(BinOp::Eq, l(c), l(count));
-        and(b, ok, same);
+        let fits = match sent {
+            Some(s) => {
+                b.assign(s, Expr::Op(l(c)));
+                b.bin32(BinOp::GeU, l(count), l(c))
+            }
+            None => b.bin32(BinOp::Eq, l(c), l(count)),
+        };
+        and(b, ok, fits);
     });
     let i = b.set(ValTy::I32, Expr::Op(i32c(0)));
     let slot = b.set(ValTy::I32, Expr::Op(l(out)));
@@ -132,93 +170,150 @@ pub fn values_fn() -> Function {
         let done = b.bin32(BinOp::GeS, l(i), l(count));
         b.emit(Inst::BrIf(l(done), 1));
         let word = b.load(MemTy::I32, l(table), 0);
-        let kind = b.bin32(BinOp::And, l(word), i32c(0xff));
+        let kind = b.bin32(BinOp::And, l(word), i32c(if full { 0x0f } else { 0xff }));
         let cases = b.bin32(BinOp::ShrU, l(word), i32c(8));
         let is = |b: &mut FnBuilder, k: u32| b.bin32(BinOp::Eq, l(kind), i32c(k as i32));
-        // A screen sends each value with its kind: the one the handler wants.
-        b.if_(l(screen), |b| {
-            let tag = read_varint32(b, p);
-            let tag_is = |b: &mut FnBuilder, t: i32| b.bin32(BinOp::Eq, l(tag), i32c(t));
-            let whole = {
-                let a = tag_is(b, SCREEN_U16);
-                let c = tag_is(b, SCREEN_U32);
-                b.bin32(BinOp::Or, l(a), l(c))
-            };
-            let float = tag_is(b, SCREEN_F32);
-            let boolean = tag_is(b, SCREEN_BOOL);
-            let string = tag_is(b, SCREEN_STR);
-            let fits = b.set(ValTy::I32, Expr::Op(l(whole)));
+        let read = |b: &mut FnBuilder| {
+            // A screen sends each value with its kind: the one the handler wants.
+            b.if_(l(screen), |b| {
+                let tag = read_varint32(b, p);
+                let tag_is = |b: &mut FnBuilder, t: i32| b.bin32(BinOp::Eq, l(tag), i32c(t));
+                let whole = {
+                    let a = tag_is(b, SCREEN_U16);
+                    let c = tag_is(b, SCREEN_U32);
+                    b.bin32(BinOp::Or, l(a), l(c))
+                };
+                let float = tag_is(b, SCREEN_F32);
+                let boolean = tag_is(b, SCREEN_BOOL);
+                let string = tag_is(b, SCREEN_STR);
+                let fits = b.set(ValTy::I32, Expr::Op(l(whole)));
+                let k_float = is(b, FLOAT);
+                b.if_(l(k_float), |b| b.assign(fits, Expr::Op(l(float))));
+                let k_bool = is(b, BOOL);
+                b.if_(l(k_bool), |b| b.assign(fits, Expr::Op(l(boolean))));
+                let k_str = is(b, STR);
+                b.if_(l(k_str), |b| b.assign(fits, Expr::Op(l(string))));
+                and(b, ok, fits);
+            });
+            let k_int = is(b, INT);
             let k_float = is(b, FLOAT);
-            b.if_(l(k_float), |b| b.assign(fits, Expr::Op(l(float))));
             let k_bool = is(b, BOOL);
-            b.if_(l(k_bool), |b| b.assign(fits, Expr::Op(l(boolean))));
             let k_str = is(b, STR);
-            b.if_(l(k_str), |b| b.assign(fits, Expr::Op(l(string))));
-            and(b, ok, fits);
-        });
-        let k_int = is(b, INT);
-        let k_float = is(b, FLOAT);
-        let k_bool = is(b, BOOL);
-        let k_str = is(b, STR);
-        let k_case = is(b, CASE);
-        b.if_(l(k_int), |b| {
-            let u = read_varint(b, p);
-            // Client code's are zigzag; a screen's `U16` and `U32` are not.
-            b.if_else(
-                l(screen),
-                |b| b.store(MemTy::I64, l(slot), 0, l(u)),
-                |b| {
-                    let half = b.bin64(BinOp::ShrU, l(u), i64c(1));
-                    let low = b.bin64(BinOp::And, l(u), i64c(1));
-                    let neg = b.bin64(BinOp::Sub, i64c(0), l(low));
-                    let v = b.bin64(BinOp::Xor, l(half), l(neg));
-                    b.store(MemTy::I64, l(slot), 0, l(v));
-                },
-            );
-        });
-        b.if_(l(k_float), |b| {
-            b.if_else(
-                l(screen),
-                |b| {
-                    let bits = b.load(MemTy::I32, l(p), 0);
-                    let v = b.un(UnOp::F32BitsToF64, ValTy::I32, l(bits));
-                    b.store(MemTy::F64, l(slot), 0, l(v));
-                    b.assign(p, Expr::Bin(BinOp::Add, ValTy::I32, l(p), i32c(4)));
-                },
-                |b| {
-                    let v = b.load(MemTy::F64, l(p), 0);
-                    b.store(MemTy::F64, l(slot), 0, l(v));
-                    b.assign(p, Expr::Bin(BinOp::Add, ValTy::I32, l(p), i32c(8)));
-                },
-            );
-        });
-        b.if_(l(k_bool), |b| {
-            let v = b.load(MemTy::U8, l(p), 0);
-            let bit = b.bin32(BinOp::GeU, i32c(1), l(v));
-            and(b, ok, bit);
-            b.store(MemTy::I32, l(slot), 0, l(v));
-            b.assign(p, Expr::Bin(BinOp::Add, ValTy::I32, l(p), i32c(1)));
-        });
-        b.if_(l(k_str), |b| {
-            let n = read_varint32(b, p);
-            let room = b.bin32(BinOp::Sub, l(end), l(p));
-            let fits = b.bin32(BinOp::GeU, l(room), l(n));
-            and(b, ok, fits);
-            b.store(MemTy::I32, l(slot), 0, l(p));
-            b.store(MemTy::I32, l(slot), 8, l(n));
-            b.if_else(
-                l(fits),
-                |b| b.assign(p, Expr::Bin(BinOp::Add, ValTy::I32, l(p), l(n))),
-                |b| b.assign(p, Expr::Op(l(end))),
-            );
-        });
-        b.if_(l(k_case), |b| {
-            let u = read_varint(b, p);
-            let v = b.un(UnOp::Wrap, ValTy::I64, l(u));
-            let case = b.bin32(BinOp::LtU, l(v), l(cases));
-            and(b, ok, case);
-            b.store(MemTy::I32, l(slot), 0, l(v));
-        });
+            let k_case = is(b, CASE);
+            b.if_(l(k_int), |b| {
+                let u = read_varint(b, p);
+                // Client code's are zigzag; a screen's `U16` and `U32` are not.
+                b.if_else(
+                    l(screen),
+                    |b| b.store(MemTy::I64, l(slot), 0, l(u)),
+                    |b| {
+                        let half = b.bin64(BinOp::ShrU, l(u), i64c(1));
+                        let low = b.bin64(BinOp::And, l(u), i64c(1));
+                        let neg = b.bin64(BinOp::Sub, i64c(0), l(low));
+                        let v = b.bin64(BinOp::Xor, l(half), l(neg));
+                        b.store(MemTy::I64, l(slot), 0, l(v));
+                    },
+                );
+            });
+            b.if_(l(k_float), |b| {
+                b.if_else(
+                    l(screen),
+                    |b| {
+                        let bits = b.load(MemTy::I32, l(p), 0);
+                        let v = b.un(UnOp::F32BitsToF64, ValTy::I32, l(bits));
+                        b.store(MemTy::F64, l(slot), 0, l(v));
+                        b.assign(p, Expr::Bin(BinOp::Add, ValTy::I32, l(p), i32c(4)));
+                    },
+                    |b| {
+                        let v = b.load(MemTy::F64, l(p), 0);
+                        b.store(MemTy::F64, l(slot), 0, l(v));
+                        b.assign(p, Expr::Bin(BinOp::Add, ValTy::I32, l(p), i32c(8)));
+                    },
+                );
+            });
+            b.if_(l(k_bool), |b| {
+                let v = b.load(MemTy::U8, l(p), 0);
+                let bit = b.bin32(BinOp::GeU, i32c(1), l(v));
+                and(b, ok, bit);
+                b.store(MemTy::I32, l(slot), 0, l(v));
+                b.assign(p, Expr::Bin(BinOp::Add, ValTy::I32, l(p), i32c(1)));
+            });
+            b.if_(l(k_str), |b| {
+                let n = read_varint32(b, p);
+                let room = b.bin32(BinOp::Sub, l(end), l(p));
+                let fits = b.bin32(BinOp::GeU, l(room), l(n));
+                and(b, ok, fits);
+                b.store(MemTy::I32, l(slot), 0, l(p));
+                b.store(MemTy::I32, l(slot), 8, l(n));
+                b.if_else(
+                    l(fits),
+                    |b| b.assign(p, Expr::Bin(BinOp::Add, ValTy::I32, l(p), l(n))),
+                    |b| b.assign(p, Expr::Op(l(end))),
+                );
+            });
+            b.if_(l(k_case), |b| {
+                let u = read_varint(b, p);
+                let v = b.un(UnOp::Wrap, ValTy::I64, l(u));
+                let case = b.bin32(BinOp::LtU, l(v), l(cases));
+                and(b, ok, case);
+                b.store(MemTy::I32, l(slot), 0, l(v));
+            });
+        };
+        match sent {
+            None => read(b),
+            Some(sent) => {
+                let optional = b.bin32(BinOp::And, l(word), i32c(OPTIONAL as i32));
+                let optional = b.bin32(BinOp::Ne, l(optional), i32c(0));
+                let defaulted = b.bin32(BinOp::And, l(word), i32c(DEFAULTED as i32));
+                b.store(MemTy::I32, l(slot), 12, i32c(0));
+                // Sent: in a screen's list, or before client code's bytes end.
+                let listed = b.bin32(BinOp::LtS, l(i), l(sent));
+                let left = b.bin32(BinOp::LtU, l(p), l(end));
+                let more = b.set(ValTy::I32, Expr::Op(l(left)));
+                b.if_(l(screen), |b| b.assign(more, Expr::Op(l(listed))));
+                b.if_else(
+                    l(more),
+                    |b| {
+                        let tagged = b.un(UnOp::Eqz, ValTy::I32, l(screen));
+                        let tagged = b.bin32(BinOp::And, l(tagged), l(optional));
+                        b.if_else(
+                            l(tagged),
+                            |b| {
+                                // Client code's optional: 0 none, 1 and the value.
+                                let tag = b.load(MemTy::U8, l(p), 0);
+                                b.assign(p, Expr::Bin(BinOp::Add, ValTy::I32, l(p), i32c(1)));
+                                let bit = b.bin32(BinOp::GeU, i32c(1), l(tag));
+                                and(b, ok, bit);
+                                b.if_else(
+                                    l(tag),
+                                    |b| {
+                                        read(b);
+                                        b.store(
+                                            MemTy::I32,
+                                            l(slot),
+                                            12,
+                                            i32c((GIVEN | SOME) as i32),
+                                        );
+                                    },
+                                    |b| b.store(MemTy::I32, l(slot), 12, i32c(GIVEN as i32)),
+                                );
+                            },
+                            |b| {
+                                read(b);
+                                let some = b.bin32(BinOp::Mul, l(optional), i32c(SOME as i32));
+                                let flags = b.bin32(BinOp::Or, l(some), i32c(GIVEN as i32));
+                                b.store(MemTy::I32, l(slot), 12, l(flags));
+                            },
+                        );
+                    },
+                    // Left out: only a value with a default may be.
+                    |b| {
+                        let may = b.bin32(BinOp::Ne, l(defaulted), i32c(0));
+                        and(b, ok, may);
+                    },
+                );
+            }
+        }
         let within = b.bin32(BinOp::GeU, l(end), l(p));
         and(b, ok, within);
         b.assign(slot, Expr::Bin(BinOp::Add, ValTy::I32, l(slot), i32c(16)));
@@ -230,6 +325,47 @@ pub fn values_fn() -> Function {
     and(&mut b, ok, all);
     b.ret(vec![l(ok)]);
     b.finish()
+}
+
+/// Whether a mod's requests need [`values_fn`]'s fuller form: one carries an
+/// optional, a default or a record [rung 13].
+pub fn full(requests: &[RequestDispatch<'_>]) -> bool {
+    requests.iter().any(|r| {
+        r.handler
+            .params
+            .iter()
+            .skip(1)
+            .any(|p| p.default.is_some() || matches!(p.ty, Ty::Opt(_) | Ty::Struct(_)))
+    })
+}
+
+/// A plain value a request carries, from its sixteen bytes at `out + at`, in
+/// locals a default may replace: a number or a case, or a string's two.
+fn plain_value(b: &mut FnBuilder, ty: Ty, out: Local, at: u32) -> Vec<Local> {
+    match ty {
+        Ty::Int => vec![b.load(MemTy::I64, l(out), at)],
+        Ty::Float => vec![b.load(MemTy::F64, l(out), at)],
+        Ty::Str => vec![
+            b.load(MemTy::I32, l(out), at),
+            b.load(MemTy::I32, l(out), at + 8),
+        ],
+        _ => vec![b.load(MemTy::I32, l(out), at)],
+    }
+}
+
+/// A request value's default as the values it is [rung 13].
+fn const_value(m: &mut Module, c: &Const) -> Vec<Operand> {
+    match c {
+        Const::Int(n) => vec![Operand::I64(*n)],
+        Const::Float(bits) => vec![Operand::F64(*bits)],
+        Const::Bool(v) => vec![i32c(i32::from(*v))],
+        Const::Str(s) => {
+            let d = m.data(s.as_bytes().to_vec());
+            vec![Operand::Data(d), i32c(s.len() as i32)]
+        }
+        Const::Enum(_, case) => vec![i32c(i32::from(*case))],
+        _ => vec![],
+    }
 }
 
 /// Eight bytes at `p` as a big-endian `u64` (a durable id's half), advancing it.
@@ -328,16 +464,78 @@ impl Glue<'_> {
         b.if_(l(bad), |b| b.ret(vec![]));
         // Each value from its sixteen bytes.
         let mut outs: Vec<Local> = Vec::new();
-        for (k, ty) in tys.iter().enumerate() {
+        let params: Vec<&patina_sema::items::HandlerParam> =
+            r.handler.params.iter().skip(1).collect();
+        for (k, (ty, p)) in tys.iter().zip(params).enumerate() {
             let at = 16 * k as u32;
             match ty {
-                Ty::Int => outs.push(b.load(MemTy::I64, l(out), at)),
-                Ty::Float => outs.push(b.load(MemTy::F64, l(out), at)),
-                Ty::Str => {
-                    outs.push(b.load(MemTy::I32, l(out), at));
-                    outs.push(b.load(MemTy::I32, l(out), at + 8));
+                // A record: found by the id sent, or the request is dropped
+                // [rung 13, spec 1.11].
+                Ty::Struct(s) => {
+                    let ptr = b.load(MemTy::I32, l(out), at);
+                    let len = b.load(MemTy::I32, l(out), at + 8);
+                    let found = b.call_fn(
+                        &format!("{}{}", crate::world::DATA_FIND, s.name),
+                        vec![l(ptr), l(len)],
+                        &[ValTy::I32; 2],
+                    );
+                    let missing = b.un(UnOp::Eqz, ValTy::I32, l(found[0]));
+                    b.if_(l(missing), |b| b.ret(vec![]));
+                    for (c, vt) in patina_ir::lower::flat(*ty).into_iter().enumerate() {
+                        let mem = match vt {
+                            ValTy::I32 => MemTy::I32,
+                            ValTy::I64 => MemTy::I64,
+                            _ => MemTy::F64,
+                        };
+                        outs.push(b.load(mem, l(found[1]), 8 * c as u32));
+                    }
                 }
-                _ => outs.push(b.load(MemTy::I32, l(out), at)),
+                Ty::Opt(inner) => {
+                    let inner: Ty = **inner;
+                    let v = plain_value(&mut b, inner, out, at);
+                    let flags = b.load(MemTy::I32, l(out), at + 12);
+                    let some = b.bin32(BinOp::And, l(flags), i32c(SOME as i32));
+                    let some = b.bin32(BinOp::Ne, l(some), i32c(0));
+                    // Left out with a value as its default: that value.
+                    if let Some(d) = p.default.as_ref().filter(|d| **d != Const::None) {
+                        let given = b.bin32(BinOp::And, l(flags), i32c(GIVEN as i32));
+                        let left = b.un(UnOp::Eqz, ValTy::I32, l(given));
+                        let dv = const_value(m, d);
+                        b.if_(l(left), |b| {
+                            b.assign(some, Expr::Op(i32c(1)));
+                            for (x, y) in v.iter().zip(&dv) {
+                                b.assign(*x, Expr::Op(y.clone()));
+                            }
+                        });
+                    }
+                    if inner.has_niche() {
+                        // An enum: its case, or -1 for none.
+                        let none = patina_ir::lower::none_of(*ty);
+                        for (x, n) in v.iter().zip(none) {
+                            let none = b.un(UnOp::Eqz, ValTy::I32, l(some));
+                            b.if_(l(none), |b| b.assign(*x, Expr::Op(n)));
+                            outs.push(*x);
+                        }
+                    } else {
+                        outs.push(some);
+                        outs.extend(v);
+                    }
+                }
+                _ => {
+                    let v = plain_value(&mut b, *ty, out, at);
+                    if let Some(d) = &p.default {
+                        let flags = b.load(MemTy::I32, l(out), at + 12);
+                        let given = b.bin32(BinOp::And, l(flags), i32c(GIVEN as i32));
+                        let left = b.un(UnOp::Eqz, ValTy::I32, l(given));
+                        let dv = const_value(m, d);
+                        b.if_(l(left), |b| {
+                            for (x, y) in v.iter().zip(&dv) {
+                                b.assign(*x, Expr::Op(y.clone()));
+                            }
+                        });
+                    }
+                    outs.extend(v);
+                }
             }
         }
         b.call(begin, vec![], &[ValTy::I32]);

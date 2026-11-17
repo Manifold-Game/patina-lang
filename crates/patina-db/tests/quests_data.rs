@@ -221,6 +221,15 @@ fn each_mistake_in_a_record_at_its_place() {
             ),
         ),
         (
+            "(id: \"b/c\", title: \"B\", at: (x: 1, y: 0), tasks: []),",
+            (
+                7,
+                "b/c",
+                "P0620",
+                "an id can't hold `/`: it joins an entry's key to a record's id",
+            ),
+        ),
+        (
             "(id: \"b\", title: \"B\", at: (x: 1, y: 0), tasks: [(id: \"t\", kind: Collect(item: \"base:bread\")), (id: \"t\", kind: Collect(item: \"base:bread\"))]),",
             (
                 7,
@@ -524,4 +533,84 @@ fn a_run_reads_the_kinds_revision_and_an_entitys_players() {
     assert!(names("revision"), "imports data-kinds.revision");
     assert!(names("manifold:entity/teams"), "imports teams");
     assert!(names("members"), "imports teams.members");
+    // The quests' ids and `ref`s made full as the chapters are read.
+    assert!(names("patina.data.full_id"), "makes ids full");
+}
+
+/// The mod's quests with one more script.
+fn with_script(text: &str) -> Option<Out> {
+    let backend = backend()?;
+    let mut db = Db::new(backend);
+    db.set_assets(assets());
+    db.set_file("scripts/quests.pta", TYPES.to_string());
+    db.set_file("scripts/claims.pta", text.to_string());
+    let build = db.build("game", &Default::default());
+    Some(Out { db, build })
+}
+
+#[test]
+fn a_request_carries_a_record_an_optional_and_a_default() {
+    let Some(o) = with_script(
+        "component Claims {
+    var claimed = 0
+    on request claim(player: Player, quest: Quest, choice: int? = none, times: int = 1) {
+        if let c = choice { claimed += c }
+        claimed += quest.tasks.count * times
+    }
+}
+",
+    ) else {
+        return;
+    };
+    assert!(errors(&o).is_empty(), "{:#?}", errors(&o));
+    let linked = o.build.linked.as_ref().expect("it links");
+    let names = |n: &str| linked.core.windows(n.len()).any(|w| w == n.as_bytes());
+    // The quest found by its id among the chapters' quests.
+    assert!(names("patina.data.find.Quest"));
+    assert!(names("patina.data.all.0"));
+}
+
+#[test]
+fn what_a_request_cannot_carry() {
+    let Some(o) = with_script(
+        "component Claims {
+    var n = 0
+    on request a(player: Player, task: TaskEntry) { n += 1 }
+    on request b(player: Player, x: int = 1, y: int) { n += y }
+    on request c(player: Player, quest: Quest = \"q\") { n += 1 }
+    on request d(player: Player, x: int = true) { n += x }
+}
+",
+    ) else {
+        return;
+    };
+    assert_eq!(
+        errors(&o),
+        [
+            (
+                3,
+                "TaskEntry".to_string(),
+                "P0512",
+                "a request's values are numbers, bools, strings, enum cases, optionals of those, and data records in this compiler".to_string()
+            ),
+            (
+                4,
+                "y".to_string(),
+                "P0512",
+                "`y` comes after a value with a default, so it needs one too: values are sent in order".to_string()
+            ),
+            (
+                5,
+                "\"q\"".to_string(),
+                "P0512",
+                "a record a request carries takes no default: it is found by the id sent".to_string()
+            ),
+            (
+                6,
+                "true".to_string(),
+                "P0512",
+                "a request's default is an int written out".to_string()
+            ),
+        ]
+    );
 }

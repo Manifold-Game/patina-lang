@@ -230,9 +230,16 @@ Limits are for each mod, each tick:
 
 - `on request name(player: Player, …)`: who sent it first, then the values it carries,
   each an `int`, `float`, `bool`, `string` (256 bytes at most) or a case of an enum
-  whose cases carry nothing.
-- A request whose values are not the handler's (a wrong kind, too few, too many) is
-  dropped, and nothing says so yet.
+  whose cases carry nothing, or one of those with `?`, or a record of a kind of data.
+- A record is sent as its id, found in its kind's entries: a root's id is its entry's
+  key, a record directly in an entry `<entry key>/<id>` (`game:harvest/first_seeds`).
+  A record type found in no kind, deeper than that, or in two places is not carried.
+- A value may have a default (`choice: int? = none`, `times: int = 1`), and the
+  sender may leave it out, with every one after it: client code's bytes end there,
+  a screen's list does. Every value after one with a default has one. A record has
+  none.
+- A request whose values are not the handler's (a wrong kind, too few, too many), or
+  whose record is not found, is dropped, and nothing says so yet.
 - A player may send each request 5 times a second; one sent from too far from the
   entity is refused by the engine.
 - Not built: requests sent by client code this compiler builds, and screens.

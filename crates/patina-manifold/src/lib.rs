@@ -145,6 +145,85 @@ pub struct Linked {
     pub replicated_parts: Vec<String>,
 }
 
+/// Each struct's decoder, each trait's skip function, each kind's reads and each
+/// record's finder that a function of `m` calls, until none is called that isn't
+/// there [Q2; rung 13].
+fn data_fns(
+    m: &mut Module,
+    glue: &Glue<'_>,
+    prelude: &patina_sema::HostPrelude,
+) -> Result<(), String> {
+    loop {
+        let have: std::collections::BTreeSet<String> =
+            m.functions.iter().map(|f| f.name.clone()).collect();
+        let mut wanted: std::collections::BTreeSet<String> = Default::default();
+        for f in &m.functions {
+            each_inst(&f.body, &mut |i| {
+                if let patina_ir::Inst::Call {
+                    callee: patina_ir::Callee::Func(n),
+                    ..
+                } = i
+                    && (n.starts_with(patina_ir::DATA_DECODE)
+                        || n.starts_with(patina_ir::DATA_ALL)
+                        || n.starts_with(patina_ir::DATA_REVISION)
+                        || n.starts_with(world::DATA_FIND)
+                        || n.starts_with(codec::DATA_SKIP))
+                    && !have.contains(n)
+                {
+                    wanted.insert(n.clone());
+                }
+            });
+        }
+        if wanted.is_empty() {
+            break;
+        }
+        for n in wanted {
+            if let Some(k) = n.strip_prefix(patina_ir::DATA_ALL) {
+                let k: usize = k.parse().map_err(|_| format!("`{n}` names no kind"))?;
+                let kind = prelude
+                    .data_kinds
+                    .get(k)
+                    .ok_or_else(|| format!("`{n}` names no kind"))?;
+                let f = glue.data_all_fn(m, k, &kind.registry, prelude)?;
+                // Ids made full, when the kind's records have any to make.
+                if calls(&f.body, world::FULL_ID) && m.function(world::FULL_ID).is_none() {
+                    m.functions.push(world::full_id_fn());
+                }
+                m.functions.push(f);
+            } else if let Some(k) = n.strip_prefix(patina_ir::DATA_REVISION) {
+                let k: usize = k.parse().map_err(|_| format!("`{n}` names no kind"))?;
+                let kind = prelude
+                    .data_kinds
+                    .get(k)
+                    .ok_or_else(|| format!("`{n}` names no kind"))?;
+                let f = glue.data_revision_fn(m, k, &kind.registry)?;
+                m.functions.push(f);
+            } else if let Some(sname) = n.strip_prefix(world::DATA_FIND) {
+                m.functions.push(world::data_find_fn(prelude, sname)?);
+            } else if let Some(sname) = n.strip_prefix(patina_ir::DATA_DECODE) {
+                let s = prelude
+                    .structs
+                    .iter()
+                    .find(|s| s.name == sname)
+                    .ok_or_else(|| format!("no struct `{sname}` to decode"))?;
+                m.functions.push(codec::data_decoder(sname, s.ty));
+            } else if let Some(t) = n.strip_prefix(codec::DATA_SKIP) {
+                let t: u16 = t.parse().map_err(|_| format!("`{n}` names no trait"))?;
+                let offers: Vec<(String, patina_sema::Ty)> = prelude
+                    .structs
+                    .iter()
+                    .filter(|s| !s.file.is_empty() && !prelude.is_foreign(&s.name))
+                    .filter(|s| s.traits.contains(&t))
+                    .map(|s| (s.name.clone(), s.ty))
+                    .collect();
+                let f = codec::data_skipper(t, &offers, m);
+                m.functions.push(f);
+            }
+        }
+    }
+    Ok(())
+}
+
 /// The components a run on component `c` reaches: itself, then what it needs, and
 /// what those need.
 fn reach(components: &[ComponentSig], c: usize) -> Vec<usize> {
@@ -708,75 +787,9 @@ impl Backend {
                 }
             }
         }
-        // What a data record holds, decoded where a trait call or a read names it:
-        // each struct's decoder and each trait's skip function, until none is
-        // called that isn't there [Q2; rung 13].
-        loop {
-            let have: std::collections::BTreeSet<String> =
-                m.functions.iter().map(|f| f.name.clone()).collect();
-            let mut wanted: std::collections::BTreeSet<String> = Default::default();
-            for f in &m.functions {
-                each_inst(&f.body, &mut |i| {
-                    if let patina_ir::Inst::Call {
-                        callee: patina_ir::Callee::Func(n),
-                        ..
-                    } = i
-                        && (n.starts_with(patina_ir::DATA_DECODE)
-                            || n.starts_with(patina_ir::DATA_ALL)
-                            || n.starts_with(patina_ir::DATA_REVISION)
-                            || n.starts_with(codec::DATA_SKIP))
-                        && !have.contains(n)
-                    {
-                        wanted.insert(n.clone());
-                    }
-                });
-            }
-            if wanted.is_empty() {
-                break;
-            }
-            for n in wanted {
-                if let Some(k) = n.strip_prefix(patina_ir::DATA_ALL) {
-                    let k: usize = k.parse().map_err(|_| format!("`{n}` names no kind"))?;
-                    let kind = input
-                        .prelude
-                        .data_kinds
-                        .get(k)
-                        .ok_or_else(|| format!("`{n}` names no kind"))?;
-                    let root = &input.prelude.structs[kind.root as usize];
-                    let f = glue.data_all_fn(&mut m, k, &kind.registry, root)?;
-                    m.functions.push(f);
-                } else if let Some(k) = n.strip_prefix(patina_ir::DATA_REVISION) {
-                    let k: usize = k.parse().map_err(|_| format!("`{n}` names no kind"))?;
-                    let kind = input
-                        .prelude
-                        .data_kinds
-                        .get(k)
-                        .ok_or_else(|| format!("`{n}` names no kind"))?;
-                    let f = glue.data_revision_fn(&mut m, k, &kind.registry)?;
-                    m.functions.push(f);
-                } else if let Some(sname) = n.strip_prefix(patina_ir::DATA_DECODE) {
-                    let s = input
-                        .prelude
-                        .structs
-                        .iter()
-                        .find(|s| s.name == sname)
-                        .ok_or_else(|| format!("no struct `{sname}` to decode"))?;
-                    m.functions.push(codec::data_decoder(sname, s.ty));
-                } else if let Some(t) = n.strip_prefix(codec::DATA_SKIP) {
-                    let t: u16 = t.parse().map_err(|_| format!("`{n}` names no trait"))?;
-                    let offers: Vec<(String, patina_sema::Ty)> = input
-                        .prelude
-                        .structs
-                        .iter()
-                        .filter(|s| !s.file.is_empty() && !input.prelude.is_foreign(&s.name))
-                        .filter(|s| s.traits.contains(&t))
-                        .map(|s| (s.name.clone(), s.ty))
-                        .collect();
-                    let f = codec::data_skipper(t, &offers, &mut m);
-                    m.functions.push(f);
-                }
-            }
-        }
+        // What a data record holds, decoded where a trait call or a read names it
+        // [Q2; rung 13]; again once requests are made, which find records.
+        data_fns(&mut m, &glue, input.prelude)?;
         // A var that holds an entity: found again as its part is read.
         if m.functions
             .iter()
@@ -1402,6 +1415,7 @@ impl Backend {
                     .skip(1)
                     .map(|p| match p.ty {
                         Ty::Enum(e) => input.prelude.enums[e as usize].cases.len() as u32,
+                        Ty::Opt(&Ty::Enum(e)) => input.prelude.enums[e as usize].cases.len() as u32,
                         _ => 0,
                     })
                     .collect();
@@ -1419,7 +1433,9 @@ impl Backend {
                 let f = glue.request_fn(&mut m, r, &frames)?;
                 m.functions.push(f);
             }
-            m.functions.push(requests::values_fn());
+            m.functions.push(requests::values_fn(requests::full(&requests)));
+            // A record a request carries is found in its kind's entries [rung 13].
+            data_fns(&mut m, &glue, input.prelude)?;
             if m.function(patina_ir::lower::task_rt::PLAYER_AGAIN)
                 .is_none()
             {

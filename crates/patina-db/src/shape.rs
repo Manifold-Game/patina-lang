@@ -96,8 +96,9 @@ fn param(p: &HandlerParam, s: &mut Sides) {
         filter,
         with,
         with_at,
+        default,
     } = p;
-    s.what(&(name, ty, filter, with));
+    s.what(&(name, ty, filter, with, default));
     s.place(&(name_range, with_at));
 }
 

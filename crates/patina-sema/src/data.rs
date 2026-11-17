@@ -610,6 +610,15 @@ impl Cx<'_> {
             Some((_, _, v)) => {
                 match &v.value {
                     Value::Str(id) => match id.split_once(':') {
+                        // `/` joins an entry's key to a record's id [rung 13].
+                        Some((ns, rest)) if ns == module && rest.contains('/') => {
+                            self.err(
+                                "P0620",
+                                v.inner(),
+                                "an id can't hold `/`: it joins an entry's key to a record's id",
+                            );
+                            None
+                        }
                         Some((ns, rest)) if ns == module && !rest.is_empty() => Some(id.clone()),
                         _ => {
                             self.err(
@@ -705,6 +714,15 @@ impl Cx<'_> {
             self.err("P0613", at, format!("`{sname}` needs `{fname}`"));
         }
         self.depth -= 1;
+        if let Some((id, range)) = &id
+            && id.contains('/')
+        {
+            self.err(
+                "P0620",
+                *range,
+                "an id can't hold `/`: it joins an entry's key to a record's id",
+            );
+        }
         if let Some((id, range)) = id {
             self.recs.push(Rec {
                 ty: sig.name.clone(),

@@ -335,7 +335,7 @@ component Stall {
     );
     assert_eq!(
         e[1].3,
-        "a request's values are numbers, bools, strings and enum cases in this compiler"
+        "a request's values are numbers, bools, strings, enum cases, optionals of those, and data records in this compiler"
     );
     assert_eq!(e[3].3, "a request's value says what it is: `n: int`");
 }

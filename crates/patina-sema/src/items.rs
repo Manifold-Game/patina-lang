@@ -345,6 +345,8 @@ pub struct HandlerParam {
     pub with: Vec<String>,
     /// Where a `with` clause would go: the end of the written type, or of the name.
     pub with_at: u32,
+    /// A request's value the sender may leave out: what it is then [rung 13].
+    pub default: Option<Const>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -893,6 +895,7 @@ pub fn held_calls(
             filter: None,
             with: Vec::new(),
             with_at: at.end,
+            default: None,
         };
         let mut all = vec![param("on#".to_string(), Ty::Entity)];
         all.extend(params.into_iter().map(|(n, ty)| param(n, ty)));
@@ -1095,6 +1098,7 @@ pub fn event_values(components: &mut [ComponentSig]) -> Vec<(String, Diagnostic)
                         filter: None,
                         with: Vec::new(),
                         with_at: at.end,
+                        default: None,
                     },
                 );
             }
@@ -1868,6 +1872,7 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
                         filter: None,
                         with: Vec::new(),
                         with_at: fs.name_range.end,
+                        default: None,
                     },
                 );
                 if let Some(first) = sig.fns.iter().find(|x| x.name == fs.name) {
@@ -2516,6 +2521,7 @@ pub fn offered_defaults(prelude: &HostPrelude, components: &mut [ComponentSig]) 
                             filter: None,
                             with: Vec::new(),
                             with_at: at.end,
+                            default: None,
                         })
                         .collect(),
                     ret: tf.ret,
@@ -4003,6 +4009,7 @@ fn fn_sig(
                 })
                 .unwrap_or_default(),
             with_at: p.ty().map_or(pname.range.end, |t| t.range().end),
+            default: None,
         });
     }
     let ret = f
@@ -4226,6 +4233,7 @@ fn handler_sig(
                     .map(|t| t.with().iter().map(|w| w.text.clone()).collect())
                     .unwrap_or_default(),
                 with_at: p.ty().map_or(pn.range.end, |t| t.range().end),
+                default: None,
             });
         }
         if let Some(p) = h.predicted() {
@@ -4409,6 +4417,7 @@ fn handler_sig(
             filter,
             with,
             with_at,
+            default: None,
         });
     }
     let predicted = h.predicted().map(|t| t.range);
@@ -4495,6 +4504,84 @@ fn handler_sig(
     })
 }
 
+/// A value a request carries as it is: a number, a bool, a string or an enum case
+/// [A7].
+fn request_plain(ty: Ty) -> bool {
+    matches!(ty, Ty::Int | Ty::Float | Ty::Bool | Ty::Str | Ty::Enum(_))
+}
+
+/// Where a record a request carries is found [rung 13, spec 1.11]: a kind's root,
+/// whose id is its entry's key, or a record directly in one (a field, or a list
+/// field, of the root), whose full id is `<entry key>/<id>`. The kind, and the
+/// root's field (none for the root itself). One place only: a record found in two
+/// would say neither.
+pub fn request_record(prelude: &HostPrelude, ty: Ty) -> Option<(usize, Option<usize>)> {
+    let sig = prelude.structs.iter().find(|s| s.ty == ty)?;
+    if !sig
+        .shape()
+        .fields
+        .iter()
+        .any(|(n, t)| n == "id" && *t == Ty::Str)
+    {
+        return None;
+    }
+    let mut found = Vec::new();
+    for (k, kind) in prelude.data_kinds.iter().enumerate() {
+        let root = &prelude.structs[kind.root as usize];
+        if root.ty == ty {
+            found.push((k, None));
+        }
+        for (f, (_, t)) in root.shape().fields.iter().enumerate() {
+            if *t == ty || *t == Ty::list(ty) {
+                found.push((k, Some(f)));
+            }
+        }
+    }
+    match found.as_slice() {
+        [one] => Some(*one),
+        _ => None,
+    }
+}
+
+/// A request value's default, written out: of its type, or `none` for one that
+/// may be none. A record has none: it is found by what is sent.
+fn request_default(
+    d: ast::Expr<'_>,
+    ty: Ty,
+    cx: &ItemCx<'_>,
+    diags: &mut Vec<Diagnostic>,
+) -> Option<Const> {
+    if let Ty::Struct(_) = ty {
+        diags.push(Diagnostic::error(
+            "P0512",
+            d.range(),
+            "a record a request carries takes no default: it is found by the id sent",
+        ));
+        return None;
+    }
+    let inner = match ty {
+        Ty::Opt(t) => *t,
+        t => t,
+    };
+    match written(d, Some(ty), cx.prelude, diags) {
+        Written::Value(c, t, _) if t == ty || t == inner || (t == Ty::None && ty != inner) => {
+            Some(c)
+        }
+        Written::Reported => None,
+        _ => {
+            diags.push(Diagnostic::error(
+                "P0512",
+                d.range(),
+                format!(
+                    "a request's default is {} written out",
+                    a_type(cx.prelude, ty)
+                ),
+            ));
+            None
+        }
+    }
+}
+
 /// `on request sell(player: Player, slot: int, price: int)` [A7]: who sent it
 /// first, then the values it carries, each of a kind a request can carry. What a
 /// request carries is not checked by the engine: the handler's code decodes it, and
@@ -4536,15 +4623,20 @@ fn request_sig(
                 diags.push(request_sender(&name.text, at));
                 Ty::Error
             }
-            (_, Some(t @ (Ty::Int | Ty::Float | Ty::Bool | Ty::Str | Ty::Enum(_)))) => t,
+            (_, Some(t)) if request_plain(t) => t,
+            // One that may be left out or sent as none [rung 13].
+            (_, Some(t @ Ty::Opt(inner))) if request_plain(*inner) => t,
+            // A data record, sent as its full id and found in its kind's entries
+            // [rung 13, spec 1.11].
+            (_, Some(t @ Ty::Struct(_))) if request_record(cx.prelude, t).is_some() => t,
             (_, Some(_)) => {
                 diags.push(
                     Diagnostic::error(
                         "P0512",
                         at,
-                        "a request's values are numbers, bools, strings and enum cases in this compiler",
+                        "a request's values are numbers, bools, strings, enum cases, optionals of those, and data records in this compiler",
                     )
-                    .help("`int`, `float`, `bool`, `string`, or an enum whose cases carry nothing"),
+                    .help("`int`, `float`, `bool`, `string`, an enum whose cases carry nothing, one of those with `?`, or a record of a kind of data, sent by its id"),
                 );
                 Ty::Error
             }
@@ -4557,6 +4649,38 @@ fn request_sig(
                 Ty::Error
             }
         };
+        // A default: what a value left out is. Every value after one with a
+        // default has one too: values are sent in order [rung 13].
+        let default = match (p.default(), i) {
+            (Some(d), 0) => {
+                diags.push(Diagnostic::error(
+                    "P0512",
+                    d.range(),
+                    "the sender is always there: it takes no default",
+                ));
+                None
+            }
+            (Some(_), _) if ty.is_error() => None,
+            (Some(d), _) => request_default(d, ty, cx, diags),
+            (None, _) => None,
+        };
+        if default.is_none()
+            && p.default().is_none()
+            && i > 0
+            && params.iter().skip(1).any(|q: &HandlerParam| q.default.is_some())
+        {
+            diags.push(
+                Diagnostic::error(
+                    "P0512",
+                    pn.range,
+                    format!(
+                        "`{}` comes after a value with a default, so it needs one too: values are sent in order",
+                        pn.text
+                    ),
+                )
+                .help("put the values with defaults last"),
+            );
+        }
         params.push(HandlerParam {
             name: pn.text.clone(),
             name_range: pn.range,
@@ -4567,6 +4691,7 @@ fn request_sig(
                 .map(|t| t.with().iter().map(|w| w.text.clone()).collect())
                 .unwrap_or_default(),
             with_at: p.ty().map_or(pn.range.end, |t| t.range().end),
+            default,
         });
     }
     if params.is_empty() {

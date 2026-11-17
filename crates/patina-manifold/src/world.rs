@@ -92,6 +92,203 @@ pub fn player_id_fn() -> Function {
 /// none [M6; rung 13].
 pub const ENTITY_PLAYERS: &str = "patina.entity.players";
 
+/// `patina.data.find.<Struct>(id, len) -> (found, at)`: the record of a kind of
+/// data whose id in a run is `id` (a root's is its entry's key, one directly in it
+/// `<entry key>/<id>`), as eight-byte cells at `at`; found 0 when none is
+/// [rung 13, spec 1.11].
+pub const DATA_FIND: &str = "patina.data.find.";
+
+/// [`DATA_FIND`] for struct `name`: its kind's entries read with
+/// [`patina_ir::DATA_ALL`], and each record that could be it asked its id.
+pub fn data_find_fn(prelude: &patina_sema::HostPrelude, name: &str) -> Result<Function, String> {
+    use patina_ir::lower::{flat, list_stride};
+    let sig = prelude
+        .structs
+        .iter()
+        .find(|s| s.name == name)
+        .ok_or_else(|| format!("no struct `{name}` to find"))?;
+    let (k, field) = patina_sema::items::request_record(prelude, sig.ty)
+        .ok_or_else(|| format!("`{name}` is found in no one kind of data"))?;
+    let root = &prelude.structs[prelude.data_kinds[k].root as usize];
+    // The cell a field starts at, among a struct's flat values.
+    let cell = |s: &patina_sema::prelude::StructSig, f: usize| -> u32 {
+        s.shape().fields[..f]
+            .iter()
+            .map(|(_, t)| flat(*t).len() as u32)
+            .sum()
+    };
+    let id_field = sig
+        .shape()
+        .fields
+        .iter()
+        .position(|(n, _)| n == "id")
+        .ok_or_else(|| format!("`{name}` has no id"))?;
+    let id_at = 8 * cell(sig, id_field);
+    let mut b = FnBuilder::new(
+        format!("{DATA_FIND}{name}"),
+        vec![ValTy::I32, ValTy::I32],
+        vec![ValTy::I32, ValTy::I32],
+    );
+    let (ptr, len) = (b.param(0), b.param(1));
+    let all = b.call_fn(&format!("{}{k}", patina_ir::DATA_ALL), vec![], &[ValTy::I32; 2]);
+    // The record at `r`, when its id is the one sent.
+    let ask = |b: &mut FnBuilder, r: Local| {
+        let p = b.load(MemTy::I32, l(r), id_at);
+        let n = b.load(MemTy::I32, l(r), id_at + 8);
+        let same = b.call_fn(
+            patina_ir::runtime::STR_EQ,
+            vec![l(p), l(n), l(ptr), l(len)],
+            &[ValTy::I32],
+        )[0];
+        b.if_(l(same), |b| b.ret(vec![i32c(1), l(r)]));
+    };
+    let rows = |b: &mut FnBuilder, at: Local, n: Local, stride: u32, f: &dyn Fn(&mut FnBuilder, Local)| {
+        let i = b.set(ValTy::I32, Expr::Op(i32c(0)));
+        let row = b.set(ValTy::I32, Expr::Op(l(at)));
+        b.loop_(|b| {
+            let done = b.bin32(BinOp::GeS, l(i), l(n));
+            b.emit(Inst::BrIf(l(done), 1));
+            f(b, row);
+            b.assign(row, Expr::Bin(BinOp::Add, ValTy::I32, l(row), i32c(stride as i32)));
+            b.assign(i, Expr::Bin(BinOp::Add, ValTy::I32, l(i), i32c(1)));
+            b.emit(Inst::Br(0));
+        });
+    };
+    let in_root = field.map(|f| (8 * cell(root, f), root.shape().fields[f].1));
+    rows(&mut b, all[0], all[1], list_stride(root.ty), &|b, row| match in_root {
+        None => ask(b, row),
+        Some((off, patina_sema::Ty::List(_))) => {
+            let at = b.load(MemTy::I32, l(row), off);
+            let n = b.load(MemTy::I32, l(row), off + 8);
+            rows(b, at, n, list_stride(sig.ty), &|b, r| ask(b, r));
+        }
+        Some((off, _)) => {
+            let r = b.bin32(BinOp::Add, l(row), i32c(off as i32));
+            ask(b, r);
+        }
+    });
+    b.ret(vec![i32c(0), i32c(0)]);
+    Ok(b.finish())
+}
+
+/// `(key, key_len, id, len) -> (id, len)`: a record's id in a run, its entry's
+/// key and `/` before it (`game:harvest/first_seeds`); an id that has a `/`
+/// already (a `ref` written in full) as it is [rung 13].
+pub const FULL_ID: &str = "patina.data.full_id";
+
+/// [`FULL_ID`].
+pub fn full_id_fn() -> Function {
+    let mut b = FnBuilder::new(FULL_ID, vec![ValTy::I32; 4], vec![ValTy::I32, ValTy::I32]);
+    let (kp, kn, p, n) = (b.param(0), b.param(1), b.param(2), b.param(3));
+    let i = b.set(ValTy::I32, Expr::Op(i32c(0)));
+    b.loop_(|b| {
+        let done = b.bin32(BinOp::GeS, l(i), l(n));
+        b.emit(Inst::BrIf(l(done), 1));
+        let at = b.bin32(BinOp::Add, l(p), l(i));
+        let c = b.load(MemTy::U8, l(at), 0);
+        let slash = b.bin32(BinOp::Eq, l(c), i32c(i32::from(b'/')));
+        b.if_(l(slash), |b| b.ret(vec![l(p), l(n)]));
+        b.assign(i, Expr::Bin(BinOp::Add, ValTy::I32, l(i), i32c(1)));
+        b.emit(Inst::Br(0));
+    });
+    let head = b.bin32(BinOp::Add, l(kn), i32c(1));
+    let size = b.bin32(BinOp::Add, l(head), l(n));
+    let buf = b.call_fn(
+        patina_ir::runtime::ALLOC,
+        vec![l(size), i32c(1)],
+        &[ValTy::I32],
+    )[0];
+    b.emit(Inst::Copy {
+        dst: l(buf),
+        src: l(kp),
+        len: l(kn),
+    });
+    let at = b.bin32(BinOp::Add, l(buf), l(kn));
+    b.store(MemTy::U8, l(at), 0, i32c(i32::from(b'/')));
+    let at = b.bin32(BinOp::Add, l(buf), l(head));
+    b.emit(Inst::Copy {
+        dst: l(at),
+        src: l(p),
+        len: l(n),
+    });
+    b.ret(vec![l(buf), l(size)]);
+    b.finish()
+}
+
+/// A run's ids are full [rung 13]: in the record at `at` (a struct `sig`, eight
+/// bytes a flat value), the `ref`s to records (not to a whole entry, whose key is
+/// its id) and, below the entry's root, its own `id`, each through [`FULL_ID`]
+/// with the entry's key; a root also does this to the records directly in it.
+fn full_ids(
+    b: &mut FnBuilder,
+    prelude: &patina_sema::HostPrelude,
+    sig: &patina_sema::prelude::StructSig,
+    at: Local,
+    key: (Local, Local),
+    root: bool,
+) {
+    use patina_sema::Ty;
+    let flat = patina_ir::lower::flat;
+    let roots: Vec<&str> = prelude
+        .data_kinds
+        .iter()
+        .map(|k| prelude.structs[k.root as usize].name.as_str())
+        .collect();
+    let full = |b: &mut FnBuilder, cell: Local, off: u32| {
+        let p = b.load(MemTy::I32, l(cell), off);
+        let n = b.load(MemTy::I32, l(cell), off + 8);
+        let made = b.call_fn(FULL_ID, vec![l(key.0), l(key.1), l(p), l(n)], &[ValTy::I32; 2]);
+        b.store(MemTy::I32, l(cell), off, l(made[0]));
+        b.store(MemTy::I32, l(cell), off + 8, l(made[1]));
+    };
+    let each = |b: &mut FnBuilder, list: Local, off: u32, stride: u32, f: &dyn Fn(&mut FnBuilder, Local)| {
+        let rows = b.load(MemTy::I32, l(list), off);
+        let n = b.load(MemTy::I32, l(list), off + 8);
+        let i = b.set(ValTy::I32, Expr::Op(i32c(0)));
+        let row = b.set(ValTy::I32, Expr::Op(l(rows)));
+        b.loop_(|b| {
+            let done = b.bin32(BinOp::GeS, l(i), l(n));
+            b.emit(Inst::BrIf(l(done), 1));
+            f(b, row);
+            b.assign(row, Expr::Bin(BinOp::Add, ValTy::I32, l(row), i32c(stride as i32)));
+            b.assign(i, Expr::Bin(BinOp::Add, ValTy::I32, l(i), i32c(1)));
+            b.emit(Inst::Br(0));
+        });
+    };
+    let mut c = 0u32;
+    for (i, (name, ty)) in sig.shape().fields.iter().enumerate() {
+        let off = 8 * c;
+        c += flat(*ty).len() as u32;
+        let to_record = sig
+            .refs
+            .get(i)
+            .cloned()
+            .flatten()
+            .is_some_and(|t| !roots.contains(&t.as_str()));
+        match *ty {
+            Ty::Str if (name == "id" && !root) || to_record => full(b, at, off),
+            Ty::List(&Ty::Str) if to_record => {
+                each(b, at, off, 16, &|b, row| full(b, row, 0));
+            }
+            Ty::List(&inner @ Ty::Struct(_)) if root => {
+                if let Some(rec) = prelude.structs.iter().find(|s| s.ty == inner) {
+                    let stride = patina_ir::lower::list_stride(inner);
+                    each(b, at, off, stride, &|b, row| {
+                        full_ids(b, prelude, rec, row, key, false)
+                    });
+                }
+            }
+            Ty::Struct(_) if root => {
+                if let Some(rec) = prelude.structs.iter().find(|s| s.ty == *ty) {
+                    let inner = b.bin32(BinOp::Add, l(at), i32c(off as i32));
+                    full_ids(b, prelude, rec, inner, key, false);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
 /// The function a lowering of this module's is called by.
 pub fn name_of(l: &Lowering) -> &'static str {
     match l {
@@ -679,16 +876,18 @@ impl Glue<'_> {
     }
 
     /// [`patina_ir::DATA_ALL`] for kind `k`: `data-kinds.entries(registry)`, each
-    /// entry's canonical bytes decoded as `root` into a list's items (eight bytes a
-    /// flat value), its `id` field the entry's key. A kind the engine doesn't load
-    /// fails the run in words [Q2; rung 13].
+    /// entry's canonical bytes decoded as its root into a list's items (eight bytes
+    /// a flat value), its `id` field the entry's key, and the ids of the records
+    /// directly in it, and its `ref`s, made full ([`full_ids`]). A kind the engine
+    /// doesn't load fails the run in words [Q2; rung 13].
     pub fn data_all_fn(
         &self,
         m: &mut Module,
         k: usize,
         registry: &str,
-        root: &patina_sema::prelude::StructSig,
+        prelude: &patina_sema::HostPrelude,
     ) -> Result<Function, String> {
+        let root = &prelude.structs[prelude.data_kinds[k].root as usize];
         let iface = format!("manifold:storage/data-kinds@{}", self.resolved.version);
         let (entries, sig) = self.import(m, &iface, "entries")?;
         let ret = self.types.result_of(&iface, "entries")?;
@@ -755,6 +954,9 @@ impl Glue<'_> {
                     crate::codec::decode_cells(b, *ty, p, item, 0, &mut kc);
                 }
             }
+            let kp = b.load(MemTy::I32, l(e), key_off);
+            let kn = b.load(MemTy::I32, l(e), key_off + 4);
+            full_ids(b, prelude, root, item, (kp, kn), true);
             b.assign(i, Expr::Bin(BinOp::Add, ValTy::I32, l(i), i32c(1)));
             b.emit(Inst::Br(0));
         });
