@@ -975,6 +975,7 @@ impl Glue<'_> {
         let (carrier, carrier_sig) = self.import(m, &spaces, "scope-carrier")?;
         let scope = self.types.param_of(&spaces, "scope-carrier", "scope")?;
         let world_case = self.types.case(&scope, "world")?;
+        let realm_case = self.types.case(&scope, "realm")?;
         let scope_flat = self.types.flat(&scope)?;
         let carrier_ret = self.types.result_of(&spaces, "scope-carrier")?;
         let (cpo, _) = self.types.option_payload(&carrier_ret)?;
@@ -1025,6 +1026,12 @@ impl Glue<'_> {
             v.dedup();
             v
         };
+        // A player came into a realm (E6): heard on that realm's carrier.
+        let entered = schemas
+            .variant("HostEvent", "PlayerEnteredRealm")
+            .ok()
+            .map(|v| v.index)
+            .filter(|e| variants.contains(e));
         b.loop_(|b| {
             let done = b.bin32(BinOp::GeS, l(i), l(count));
             b.emit(Inst::BrIf(l(done), 1));
@@ -1045,66 +1052,160 @@ impl Glue<'_> {
                 b.if_else(
                     l(ours),
                     |b| {
-                        // `PlayerJoined { peer, player: [u8; 16], space }`.
-                        let peer = read_varint(b, p);
-                        b.assign(p, Expr::Bin(BinOp::Add, ValTy::I32, l(p), i32c(16)));
-                        let space = read_varint(b, p);
-                        let high = b.set(ValTy::I64, Expr::Op(i64c(0)));
-                        let rt = b.bin64(BinOp::Ne, l(space), i64c(0));
-                        b.if_(l(rt), |b| b.assign(high, Expr::Op(i64c(1))));
-                        let cr = Self::alloc(b, self.types.size(&carrier_ret).max(16), 8);
-                        let mut args = fill(
-                            vec![i32c(world_case as i32), l(high), l(space)],
-                            &scope_flat,
-                        );
-                        args.push(l(cr));
-                        if let Err(e) = self.checked_read(&carrier_sig, &args, b) {
-                            inner = Err(e);
-                        }
-                        b.emit(Inst::Call {
-                            callee: carrier.clone(),
-                            args,
-                            results: vec![],
+                        // A realm entry: built only where a handler hears one.
+                        let joined_guard = entered.map(|ev| {
+                            let is_entered = b.bin32(BinOp::Eq, l(tag), i32c(ev as i32));
+                            b.if_(l(is_entered), |b| {
+                                // `PlayerEnteredRealm { peer, player: [u8; 16], from, to }`:
+                                // the player by their lasting id, on the carrier of the
+                                // realm they came into.
+                                let peer = read_varint(b, p);
+                                let high = crate::requests::read_be64(b, p);
+                                let low = crate::requests::read_be64(b, p);
+                                let from = read_varint32(b, p);
+                                b.assign(p, Expr::Bin(BinOp::Add, ValTy::I32, l(p), l(from)));
+                                let to = read_varint32(b, p);
+                                let to_at = b.set(ValTy::I32, Expr::Op(l(p)));
+                                b.assign(p, Expr::Bin(BinOp::Add, ValTy::I32, l(p), l(to)));
+                                let cr = Self::alloc(b, self.types.size(&carrier_ret).max(16), 8);
+                                // The scope's payload slots are shared with `world`'s
+                                // id: a slot the cases join to `i64` takes the name widened.
+                                let wide = |b: &mut FnBuilder, x: Local, at: usize| -> Operand {
+                                    if scope_flat.get(at) == Some(&ValTy::I64) {
+                                        l(b.un(UnOp::ExtendU, ValTy::I32, l(x)))
+                                    } else {
+                                        l(x)
+                                    }
+                                };
+                                let (to_ptr, to_len) = (wide(b, to_at, 1), wide(b, to, 2));
+                                let mut args = fill(
+                                    vec![i32c(realm_case as i32), to_ptr, to_len],
+                                    &scope_flat,
+                                );
+                                args.push(l(cr));
+                                if let Err(e) = self.checked_read(&carrier_sig, &args, b) {
+                                    inner = Err(e);
+                                }
+                                b.emit(Inst::Call {
+                                    callee: carrier.clone(),
+                                    args,
+                                    results: vec![],
+                                });
+                                let has = b.load(MemTy::U8, l(cr), 0);
+                                b.if_(l(has), |b| {
+                                    let target = b.load(MemTy::I64, l(cr), cpo);
+                                    let rr = Self::alloc(b, self.types.size(&ref_ret).max(16), 8);
+                                    let args = vec![l(target), l(rr)];
+                                    if let Err(e) = self.checked_read(&ref_sig, &args, b) {
+                                        inner = Err(e);
+                                    }
+                                    b.emit(Inst::Call {
+                                        callee: ref_of.clone(),
+                                        args,
+                                        results: vec![],
+                                    });
+                                    let tid = b.load(MemTy::I64, l(rr), rpo + ropt_po + rid_off);
+                                    let found = b.call_fn(
+                                        FIND_BODY,
+                                        vec![l(peer)],
+                                        &[
+                                            ValTy::I32,
+                                            ValTy::I64,
+                                            ValTy::I64,
+                                            ValTy::I64,
+                                            ValTy::I64,
+                                        ],
+                                    );
+                                    for d in
+                                        dispatches.iter().filter(|d| Some(d.variant) == entered)
+                                    {
+                                        b.call_fn(
+                                            &world_dispatch_name(&frames[d.component], d),
+                                            vec![
+                                                l(handle),
+                                                l(target),
+                                                l(tid),
+                                                l(peer),
+                                                l(high),
+                                                l(low),
+                                                l(found[3]),
+                                                l(found[4]),
+                                            ],
+                                            &[],
+                                        );
+                                    }
+                                });
+                            });
+                            b.un(UnOp::Eqz, ValTy::I32, l(is_entered))
                         });
-                        let has = b.load(MemTy::U8, l(cr), 0);
-                        b.if_(l(has), |b| {
-                            let target = b.load(MemTy::I64, l(cr), cpo);
-                            let rr = Self::alloc(b, self.types.size(&ref_ret).max(16), 8);
-                            let args = vec![l(target), l(rr)];
-                            if let Err(e) = self.checked_read(&ref_sig, &args, b) {
+                        let mut joined = |b: &mut FnBuilder| {
+                            // `PlayerJoined { peer, player: [u8; 16], space }`.
+                            let peer = read_varint(b, p);
+                            b.assign(p, Expr::Bin(BinOp::Add, ValTy::I32, l(p), i32c(16)));
+                            let space = read_varint(b, p);
+                            let high = b.set(ValTy::I64, Expr::Op(i64c(0)));
+                            let rt = b.bin64(BinOp::Ne, l(space), i64c(0));
+                            b.if_(l(rt), |b| b.assign(high, Expr::Op(i64c(1))));
+                            let cr = Self::alloc(b, self.types.size(&carrier_ret).max(16), 8);
+                            let mut args = fill(
+                                vec![i32c(world_case as i32), l(high), l(space)],
+                                &scope_flat,
+                            );
+                            args.push(l(cr));
+                            if let Err(e) = self.checked_read(&carrier_sig, &args, b) {
                                 inner = Err(e);
                             }
                             b.emit(Inst::Call {
-                                callee: ref_of.clone(),
+                                callee: carrier.clone(),
                                 args,
                                 results: vec![],
                             });
-                            let tid = b.load(MemTy::I64, l(rr), rpo + ropt_po + rid_off);
-                            let found = b.call_fn(
-                                FIND_BODY,
-                                vec![l(peer)],
-                                &[ValTy::I32, ValTy::I64, ValTy::I64, ValTy::I64, ValTy::I64],
-                            );
-                            for d in dispatches {
-                                let is = b.bin32(BinOp::Eq, l(tag), i32c(d.variant as i32));
-                                b.if_(l(is), |b| {
-                                    b.call_fn(
-                                        &world_dispatch_name(&frames[d.component], d),
-                                        vec![
-                                            l(handle),
-                                            l(target),
-                                            l(tid),
-                                            l(peer),
-                                            l(found[1]),
-                                            l(found[2]),
-                                            l(found[3]),
-                                            l(found[4]),
-                                        ],
-                                        &[],
-                                    );
+                            let has = b.load(MemTy::U8, l(cr), 0);
+                            b.if_(l(has), |b| {
+                                let target = b.load(MemTy::I64, l(cr), cpo);
+                                let rr = Self::alloc(b, self.types.size(&ref_ret).max(16), 8);
+                                let args = vec![l(target), l(rr)];
+                                if let Err(e) = self.checked_read(&ref_sig, &args, b) {
+                                    inner = Err(e);
+                                }
+                                b.emit(Inst::Call {
+                                    callee: ref_of.clone(),
+                                    args,
+                                    results: vec![],
                                 });
+                                let tid = b.load(MemTy::I64, l(rr), rpo + ropt_po + rid_off);
+                                let found = b.call_fn(
+                                    FIND_BODY,
+                                    vec![l(peer)],
+                                    &[ValTy::I32, ValTy::I64, ValTy::I64, ValTy::I64, ValTy::I64],
+                                );
+                                for d in dispatches.iter().filter(|d| Some(d.variant) != entered) {
+                                    let is = b.bin32(BinOp::Eq, l(tag), i32c(d.variant as i32));
+                                    b.if_(l(is), |b| {
+                                        b.call_fn(
+                                            &world_dispatch_name(&frames[d.component], d),
+                                            vec![
+                                                l(handle),
+                                                l(target),
+                                                l(tid),
+                                                l(peer),
+                                                l(found[1]),
+                                                l(found[2]),
+                                                l(found[3]),
+                                                l(found[4]),
+                                            ],
+                                            &[],
+                                        );
+                                    });
+                                }
+                            });
+                        };
+                        match joined_guard {
+                            Some(g) => {
+                                b.if_(l(g), joined);
                             }
-                        });
+                            None => joined(b),
+                        }
                     },
                     |b| {
                         let r = b.call_fn(

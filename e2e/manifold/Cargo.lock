@@ -3931,6 +3931,7 @@ dependencies = [
  "manifold-host-core",
  "manifold-identity",
  "manifold-input",
+ "manifold-item",
  "manifold-mod-archive",
  "manifold-modloader",
  "manifold-net",

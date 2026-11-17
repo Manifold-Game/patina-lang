@@ -1224,11 +1224,11 @@ fn pickup_batch(
     out.done()
 }
 
-#[test]
-fn the_entity_system_hands_a_pickup_to_the_bodys_stream() {
-    let Some(backend) = backend() else { return };
-    let linked = questbook(&backend);
-    let decls = declared(&backend, &linked);
+/// The entity system run once on `batch`, the questbook's stream on Anne's body
+/// and the realm's carrier: what was raised.
+fn entity_system(backend: &Arc<patina_manifold::Backend>, batch: Vec<u8>) -> Raised {
+    let linked = questbook(backend);
+    let decls = declared(backend, &linked);
     let world = Rc::new(RefCell::new(World {
         players: vec![ANNE],
         handles: [(ANNE.body_id, ANNE.body), (CARRIER.1, CARRIER.0)].into(),
@@ -1236,11 +1236,10 @@ fn the_entity_system_hands_a_pickup_to_the_bodys_stream() {
     }));
     let raised = Rc::new(RefCell::new(Vec::new()));
     let mut h = Scripted::new();
-    engine(&mut h, &backend, Rc::clone(&world));
-    realm(&mut h, &backend, Rc::clone(&raised));
+    engine(&mut h, backend, Rc::clone(&world));
+    realm(&mut h, backend, Rc::clone(&raised));
     give(&mut h, &decls, CARRIER.0, "happenings");
     give(&mut h, &decls, ANNE.body, "happenings");
-    let batch = pickup_batch(&backend, ANNE, (9, 90), "base:wheat_seeds", 5);
     h.on("manifold:core/host-events#take-events", move |cx, args| {
         let rp = args[args.len() - 1].i32() as u32;
         let at = cx.alloc(&batch);
@@ -1265,6 +1264,14 @@ fn the_entity_system_hands_a_pickup_to_the_bodys_stream() {
     let mut run = Run::new(&linked, h);
     run.call("patina.sys.entity", &[Val::I32(1)]).unwrap();
     run.call("patina.rt.post", &[Val::I32(0)]).unwrap();
+    raised
+}
+
+#[test]
+fn the_entity_system_hands_a_pickup_to_the_bodys_stream() {
+    let Some(backend) = backend() else { return };
+    let batch = pickup_batch(&backend, ANNE, (9, 90), "base:wheat_seeds", 5);
+    let raised = entity_system(&backend, batch);
     let values = Bytes::default()
         .uint(ANNE.peer)
         .uint(ANNE.high)
@@ -1278,5 +1285,177 @@ fn the_entity_system_hands_a_pickup_to_the_bodys_stream() {
     assert_eq!(
         raised.borrow().as_slice(),
         [(CARRIER.1, "happenings.happened".to_string(), values)]
+    );
+}
+
+/// A lasting id's sixteen bytes, as the engine carries it: high, then low, each
+/// big-endian.
+fn lasting(p: Player) -> [u8; 16] {
+    let mut id = [0; 16];
+    id[..8].copy_from_slice(&p.high.to_be_bytes());
+    id[8..].copy_from_slice(&p.low.to_be_bytes());
+    id
+}
+
+/// The engine's `Killed` record (E3), as the entity system takes it: `killer`'s
+/// body killed the victim, of the archetype `kind` if it has one.
+fn kill_batch(
+    backend: &patina_manifold::Backend,
+    killer: Player,
+    victim: (u64, u64),
+    kind: Option<&str>,
+) -> Vec<u8> {
+    let s = &backend.bundle.schemas;
+    let entity = s.variant("HostEvent", "Entity").unwrap().index as u64;
+    let killed = s.variant("EntityEvent", "Killed").unwrap().index as u64;
+    let mut event = Bytes::default()
+        .uint(killed)
+        .uint(killer.body)
+        .uint(killer.body_id)
+        .uint(victim.0)
+        .uint(victim.1);
+    event = match kind {
+        Some(k) => event.byte(1).text(k),
+        None => event.byte(0),
+    };
+    event = event.byte(1);
+    event.0.extend_from_slice(&lasting(killer));
+    let event = event.uint(3).float(1.5).float(64.0).float(-2.25).done();
+    let mut out = Bytes::default()
+        .uint(1)
+        .uint(1)
+        .uint(entity)
+        .uint(event.len() as u64);
+    out.0.extend_from_slice(&event);
+    out.done()
+}
+
+#[test]
+fn the_entity_system_hands_a_kill_to_the_killers_stream() {
+    let Some(backend) = backend() else { return };
+    let batch = kill_batch(&backend, ANNE, (9, 90), Some("frostcraft:ice_golem"));
+    let raised = entity_system(&backend, batch);
+    // On the carrier: Anne, then `.killed("frostcraft:ice_golem")`.
+    let values = Bytes::default()
+        .uint(ANNE.peer)
+        .uint(ANNE.high)
+        .uint(ANNE.low)
+        .uint(ANNE.body)
+        .uint(ANNE.body_id)
+        .uint(1)
+        .text("frostcraft:ice_golem")
+        .done();
+    assert_eq!(
+        raised.borrow().as_slice(),
+        [(CARRIER.1, "happenings.happened".to_string(), values)]
+    );
+}
+
+#[test]
+fn a_kill_of_no_archetype_tells_nothing() {
+    let Some(backend) = backend() else { return };
+    let batch = kill_batch(&backend, ANNE, (9, 90), None);
+    let raised = entity_system(&backend, batch);
+    assert_eq!(raised.borrow().as_slice(), []);
+}
+
+#[test]
+fn a_player_entering_a_realm_is_heard_on_its_carrier() {
+    let Some(backend) = backend() else { return };
+    let mut db = Db::new(Arc::clone(&backend));
+    db.set_file(
+        "scripts/door.pta",
+        "component Door {
+    pub event came(player: Player)
+    on player_entered_realm(player: Player) { emit came(player) }
+}
+"
+        .to_string(),
+    );
+    let linked = linked(db.build(MOD, &Default::default()));
+    let decls = declared(&backend, &linked);
+    // The world system declares bit 30 (E6), and not bit 8.
+    let handlers = items(at(&decls, "script.handlers"));
+    let world_kinds: Vec<u64> = handlers
+        .iter()
+        .filter(|h| text(at(h, "system")).contains("world"))
+        .map(|h| uint(at(h, "kinds")))
+        .collect();
+    assert_eq!(world_kinds, [1 << 30], "{handlers:?}");
+    let world = Rc::new(RefCell::new(World {
+        players: vec![ANNE],
+        handles: [(ANNE.body_id, ANNE.body), (CARRIER.1, CARRIER.0)].into(),
+        ..World::default()
+    }));
+    let raised = Rc::new(RefCell::new(Vec::new()));
+    let mut h = Scripted::new();
+    engine(&mut h, &backend, Rc::clone(&world));
+    realm(&mut h, &backend, Rc::clone(&raised));
+    give(&mut h, &decls, CARRIER.0, "door");
+    // The carrier asked for: the realm Anne came into, by name.
+    let asked = Rc::new(RefCell::new(Vec::new()));
+    let t = Types::new(&backend.resolve);
+    let spaces = format!("manifold:world/world-spaces@{}", backend.resolved.version);
+    let scope = t.param_of(&spaces, "scope-carrier", "scope").unwrap();
+    let realm_case = t.case(&scope, "realm").unwrap() as i32;
+    let (cpo, _) = t
+        .option_payload(&t.result_of(&spaces, "scope-carrier").unwrap())
+        .unwrap();
+    let seen = Rc::clone(&asked);
+    h.on(
+        "manifold:world/world-spaces#scope-carrier",
+        move |cx, args| {
+            // A slot the scope's cases join to `i64` carries the name widened.
+            let narrow = |v: Val| match v {
+                Val::I64(x) => Val::I32(x as i32),
+                v => v,
+            };
+            let name = cx.text(narrow(args[1]), narrow(args[2]));
+            seen.borrow_mut().push((args[0].i32(), name));
+            let rp = args[args.len() - 1].i32() as u32;
+            cx.u8(rp, 1);
+            cx.u64(rp + cpo, CARRIER.0);
+            Ok(vec![])
+        },
+    );
+    // `PlayerEnteredRealm { peer, player, from, to }`, as the world system takes it.
+    let entered = backend
+        .bundle
+        .schemas
+        .variant("HostEvent", "PlayerEnteredRealm")
+        .unwrap()
+        .index as u64;
+    let mut record = Bytes::default()
+        .uint(1)
+        .uint(1)
+        .uint(entered)
+        .uint(ANNE.peer);
+    record.0.extend_from_slice(&lasting(ANNE));
+    let batch = record.text("lobby").text("realm").done();
+    h.on("manifold:core/host-events#take-events", move |cx, args| {
+        let rp = args[args.len() - 1].i32() as u32;
+        let at = cx.alloc(&batch);
+        cx.u32(rp, at);
+        cx.u32(rp + 4, batch.len() as u32);
+        Ok(vec![])
+    });
+    h.on("manifold:core/host-events#handled", |_, _| Ok(vec![]));
+    let mut run = Run::new(&linked, h);
+    run.call("patina.sys.world", &[Val::I32(1)]).unwrap();
+    run.call("patina.rt.post", &[Val::I32(0)]).unwrap();
+    assert_eq!(
+        asked.borrow().as_slice(),
+        [(realm_case, "realm".to_string())]
+    );
+    let values = Bytes::default()
+        .uint(ANNE.peer)
+        .uint(ANNE.high)
+        .uint(ANNE.low)
+        .uint(ANNE.body)
+        .uint(ANNE.body_id)
+        .done();
+    assert_eq!(
+        raised.borrow().as_slice(),
+        [(CARRIER.1, "door.came".to_string(), values)]
     );
 }

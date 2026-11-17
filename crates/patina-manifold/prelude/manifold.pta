@@ -116,6 +116,10 @@ host event player_joined(player: Player) = "World.player_joined"
 // A player left the world: they left the game, went to another world, or died.
 host event player_left(player: Player) = "World.player_left"
 
+// A player came into a realm: heard by the realm's components, on its carrier
+// [O8; rung 13].
+host event player_entered_realm(player: Player) = "World.player_entered_realm"
+
 // The component's code came back without one of its paused calls: a reload or a
 // release changed where the call waited (or the fields it ran over), so the call
 // could not carry on and was dropped. Restart what it was doing [M4].
@@ -555,7 +559,11 @@ enum Outcome { done, failed(reason: Fail = .other) }
 host event given(stack: ItemStack, by: Entity) = "Entity.given"
 
 // The entity's item collector took a drop off the ground (a player's body walking
-// over it): the drop's kind and how many it held. Heard on the picker's entity
-// [rung 13, spec 1.9; fact 20]. Until E5 the count is the drop's, which a full bag
-// may not all have taken.
+// over it): the drop's kind and how many it took. Heard on the picker's entity
+// [rung 13, spec 1.9; fact 20].
 host event picked_up(item: Item, count: int) = "Entity.picked_up"
+
+// Something this entity's hit killed: the victim's kind (its archetype; none for a
+// thing of no archetype). Heard on the killer's side, by the components of the
+// killing hit's owner (a player's body) [rung 13, spec 1.9].
+host event killed(kind: Archetype?) = "Entity.killed"

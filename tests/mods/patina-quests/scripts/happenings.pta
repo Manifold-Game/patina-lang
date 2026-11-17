@@ -3,7 +3,8 @@
 // raises `happened`, which the realm's components hear (`on realm.happened`);
 // another mod counts its own progress through `report` (X4). On each player's body
 // (the player archetype's patch) it hears the engine's pickups and passes them to
-// the player's realm. Kills join with E3; a pickup's count is the drop's until E5.
+// the player's realm, with the count the body took (E5), and what its hits killed
+// (E3: heard on the killer's side only, so a kill by someone else is not told).
 
 component Happenings {
     pub event happened(player: Player, what: Happened)
@@ -21,6 +22,16 @@ component Happenings {
     on picked_up(item: Item, count: int) {
         for p in entity.players {
             p.realm.Happenings.tell(p, what: .picked_up(item, amount: count))
+        }
+    }
+
+    // On a body: what its hit killed, told to its player's realm. A thing of no
+    // archetype has no kind for a task to name, so nothing is told.
+    on killed(kind: Archetype?) {
+        if let victim = kind {
+            for p in entity.players {
+                p.realm.Happenings.tell(p, what: .killed(victim))
+            }
         }
     }
 }

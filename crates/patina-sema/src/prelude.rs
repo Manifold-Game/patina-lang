@@ -494,6 +494,15 @@ impl HostPrelude {
     }
 
     /// The asset type of asset kind `kind` (`item` to `Item`).
+    /// The asset kind a type names (`prefab` for `Prefab` and `Archetype`).
+    pub fn kind_of_asset_type(&self, ty: Ty) -> Option<&str> {
+        let Ty::Host(h) = ty else { return None };
+        if h.repr != Repr::Asset {
+            return None;
+        }
+        self.types.get(h.id as usize)?.asset_kind.as_deref()
+    }
+
     pub fn asset_type(&self, kind: &str) -> Option<Ty> {
         let i = self
             .types

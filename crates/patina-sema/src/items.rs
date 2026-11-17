@@ -3640,10 +3640,16 @@ pub fn asset(
         diags.push(d);
         return None;
     };
+    // A kind several types name (`Prefab`, `Archetype`) is the one wanted, if one
+    // is: `victim == @game:golem` compares like with like.
+    let wanted = want.map(|w| w.inner().unwrap_or(w));
     let typed: Vec<(&str, Ty)> = cx
         .assets
         .kinds_of(&key)
-        .filter_map(|k| cx.prelude.asset_type(k).map(|ty| (k, ty)))
+        .filter_map(|k| {
+            let named = wanted.filter(|w| cx.prelude.kind_of_asset_type(*w) == Some(k));
+            named.or_else(|| cx.prelude.asset_type(k)).map(|ty| (k, ty))
+        })
         .collect();
     // A mod names its own assets and its dependencies' (decisions X1): one that
     // only a mod it does not depend on declares is an error where it is named.
@@ -3677,7 +3683,6 @@ pub fn asset(
             Some((Const::Asset(key), *ty))
         }
         several => {
-            let wanted = want.map(|w| w.inner().unwrap_or(w));
             if let Some((kind, ty)) = several.iter().find(|(_, ty)| Some(*ty) == wanted) {
                 theirs(kind);
                 return Some((Const::Asset(key), *ty));
@@ -4438,9 +4443,14 @@ fn handler_sig(
             .map(|t| t.with().iter().map(|w| w.text.clone()).collect())
             .unwrap_or_default();
         let with_at = p.ty().map_or(pname.range.end, |t| t.range().end);
-        let (ty, filter) = match p.ty().and_then(|t| t.name()) {
+        // The type as written, its `?` with it: a value the event may not have is
+        // written `T?` (`on killed(kind: Archetype?)`).
+        let (ty, filter) = match p.ty().and_then(|t| t.name().map(|n| (t, n))) {
             None => (base, None),
-            Some(tn) => match prelude.ty(&tn.text) {
+            Some((t, tn)) => match prelude
+                .ty(&tn.text)
+                .map(|x| if t.optional() { Ty::opt(x) } else { x })
+            {
                 Some(t) if t == base => (base, None),
                 Some(Ty::Player) if base == Ty::Entity => (Ty::Player, Some(Ty::Player)),
                 Some(t) => {

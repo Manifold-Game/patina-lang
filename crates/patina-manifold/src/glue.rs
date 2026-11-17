@@ -113,6 +113,9 @@ pub enum DispatchEvent {
     Given,
     /// The entity picked a drop up (`on picked_up`) [rung 13, spec 1.9].
     PickedUp,
+    /// The entity's hit killed something (`on killed`), heard on the killer's
+    /// side (E3) [rung 13, spec 1.9].
+    Killed,
 }
 
 impl DispatchEvent {
@@ -1762,6 +1765,12 @@ impl<'a> Glue<'a> {
             }
             _ => None,
         };
+        let killed = match self.resolved.killed_event {
+            Some(_) if dispatches.iter().any(|d| d.event == DispatchEvent::Killed) => {
+                Some(entity_fields("Killed")?)
+            }
+            _ => None,
+        };
         let script_fields = match self.resolved.script_event {
             Some(_) => {
                 let v = schemas.variant("HostEvent", "ScriptEvent")?.clone();
@@ -1893,6 +1902,16 @@ impl<'a> Glue<'a> {
                             if let Err(e) = self.picked_up_event(
                                 b, fields, p, handle, dispatches, frames, &mut skips,
                             ) {
+                                failure = Err(e);
+                            }
+                        });
+                    }
+                    if let Some((killed_index, fields)) = &killed {
+                        let is = b.bin32(BinOp::Eq, l(ed), i32c(*killed_index as i32));
+                        b.if_(l(is), |b| {
+                            if let Err(e) = self
+                                .killed_event(b, fields, p, handle, dispatches, frames, &mut skips)
+                            {
                                 failure = Err(e);
                             }
                         });
@@ -2182,6 +2201,80 @@ impl<'a> Glue<'a> {
                     l(item.0),
                     l(item.1),
                     l(count),
+                ],
+                &[],
+            );
+        }
+        Ok(())
+    }
+
+    /// An `EntityEvent::Killed` record at `p`: the killer (whose components hear
+    /// it), the victim (skipped) and the victim's archetype key, `none` when it has
+    /// none; the rest skipped. Each component's `killed` dispatch run on the killer
+    /// (E3) [rung 13, spec 1.9].
+    #[allow(clippy::too_many_arguments)]
+    fn killed_event(
+        &self,
+        b: &mut FnBuilder,
+        fields: &[patina_host::schema::Field],
+        p: Local,
+        handle: Local,
+        dispatches: &[UseDispatch<'_>],
+        frames: &[Frame<'_>],
+        skips: &mut Skips<'_>,
+    ) -> Result<(), String> {
+        let (mut killer, mut kind) = (None, None);
+        for f in fields {
+            match (f.name.as_str(), &f.ty) {
+                ("killer", STy::Ref(r)) => {
+                    let mut pair = (None, None);
+                    for rf in self.bundle.schemas.fields(r)? {
+                        match (rf.name.as_str(), &rf.ty) {
+                            ("entity", STy::Prim(Prim::U64)) => pair.0 = Some(read_varint(b, p)),
+                            ("id", STy::Prim(Prim::U64)) => pair.1 = Some(read_varint(b, p)),
+                            _ => skips.skip(b, &rf.ty, p),
+                        }
+                    }
+                    killer = Some((
+                        pair.0.ok_or("an entity reference without its handle")?,
+                        pair.1.ok_or("an entity reference without its id")?,
+                    ));
+                }
+                // `Option<String>`: a tag, then the key's length and bytes.
+                ("archetype", STy::Option(_)) => {
+                    let tag = b.load(MemTy::U8, l(p), 0);
+                    b.assign(p, Expr::Bin(BinOp::Add, ValTy::I32, l(p), i32c(1)));
+                    let at = b.set(ValTy::I32, Expr::Op(i32c(0)));
+                    let n = b.set(ValTy::I32, Expr::Op(i32c(0)));
+                    b.if_(l(tag), |b| {
+                        let len = read_varint32(b, p);
+                        b.assign(at, Expr::Op(l(p)));
+                        b.assign(n, Expr::Op(l(len)));
+                        b.assign(p, Expr::Bin(BinOp::Add, ValTy::I32, l(p), l(len)));
+                    });
+                    kind = Some((tag, at, n));
+                }
+                _ => skips.skip(b, &f.ty, p),
+            }
+        }
+        let (Some(killer), Some(kind)) = (killer, kind) else {
+            return Err("a kill's event lacks its killer or the victim's kind".into());
+        };
+        for d in dispatches
+            .iter()
+            .filter(|d| d.event == DispatchEvent::Killed)
+        {
+            b.call_fn(
+                &dispatch_name(&frames[d.component], &d.event),
+                vec![
+                    l(handle),
+                    l(killer.0),
+                    l(killer.1),
+                    i64c(0),
+                    i64c(0),
+                    l(kind.0),
+                    l(kind.1),
+                    l(kind.2),
                 ],
                 &[],
             );
@@ -2622,7 +2715,7 @@ impl<'a> Glue<'a> {
             m.functions.push(f);
         }
         let name = dispatch_name(&frames[d.component], &d.event);
-        let picked = d.event == DispatchEvent::PickedUp;
+        let picked = matches!(d.event, DispatchEvent::PickedUp | DispatchEvent::Killed);
         let mut b = if given {
             // The gift: its giver, then its items' key and count and where they
             // are (the section's name and the slot).
@@ -2630,7 +2723,8 @@ impl<'a> Glue<'a> {
             params.extend([ValTy::I32; 6]);
             FnBuilder::new(name, params, vec![])
         } else if picked {
-            // The pickup: no other entity; the item's key and the count.
+            // The pickup: no other entity; the item's key and the count. The kill:
+            // the victim's kind, whether there is one and its key.
             let mut params = vec![ValTy::I32, ValTy::I64, ValTy::I64, ValTy::I64, ValTy::I64];
             params.extend([ValTy::I32; 3]);
             FnBuilder::new(name, params, vec![])
@@ -2740,6 +2834,8 @@ impl<'a> Glue<'a> {
                     let count = b.un(UnOp::ExtendU, ValTy::I32, l(b.param(7)));
                     vec![l(b.param(5)), l(b.param(6)), l(count)]
                 }
+                // The victim's kind: an `Archetype?`, its tag then its key.
+                DispatchEvent::Killed => vec![l(b.param(5)), l(b.param(6)), l(b.param(7))],
                 // A script event's values: read from their bytes (`user` is where
                 // they are), each into its flat values, in the handler's order. The
                 // raiser of a placed thing's event goes first.
@@ -2967,6 +3063,7 @@ pub fn dispatch_name(frame: &Frame<'_>, event: &DispatchEvent) -> String {
         DispatchEvent::Arrived => format!("patina.dispatch.{c}.arrived"),
         DispatchEvent::Given => format!("patina.dispatch.{c}.given"),
         DispatchEvent::PickedUp => format!("patina.dispatch.{c}.picked_up"),
+        DispatchEvent::Killed => format!("patina.dispatch.{c}.killed"),
     }
 }
 

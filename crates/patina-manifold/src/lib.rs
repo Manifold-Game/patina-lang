@@ -596,6 +596,9 @@ impl Backend {
                     None if self.resolved.picked_up_event.map(|g| g.0) == Some(h.event_id) => {
                         DispatchEvent::PickedUp
                     }
+                    None if self.resolved.killed_event.map(|g| g.0) == Some(h.event_id) => {
+                        DispatchEvent::Killed
+                    }
                     // A press without `predicted` is server code: its handler
                     // hears the event its relay raises (below).
                     None if self.server_press(h) => {
@@ -1558,6 +1561,10 @@ impl Backend {
                         None => 0,
                     },
                     DispatchEvent::PickedUp => match self.resolved.picked_up_event {
+                        Some(g) => 1 << g.1,
+                        None => 0,
+                    },
+                    DispatchEvent::Killed => match self.resolved.killed_event {
                         Some(g) => 1 << g.1,
                         None => 0,
                     },

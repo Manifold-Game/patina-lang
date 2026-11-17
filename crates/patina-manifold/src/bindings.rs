@@ -251,6 +251,9 @@ pub struct Resolved {
     /// The prelude's `picked_up` event [rung 13, spec 1.9], with its entity-channel
     /// bit and its `EntityEvent::PickedUp` variant.
     pub picked_up_event: Option<(BindingId, u32, u32)>,
+    /// The prelude's `killed` event, heard on the killer's side (E3) [rung 13, spec
+    /// 1.9], with its entity-channel bit and its `EntityEvent::Killed` variant.
+    pub killed_event: Option<(BindingId, u32, u32)>,
     /// `HostEvent::ScriptEvent`'s variant index and its kind bit: how a declared
     /// handler hears the mod's own events.
     pub script_event: Option<u32>,
@@ -736,6 +739,23 @@ pub fn resolve(bundle: &HostBundle, prelude: &HostPrelude) -> Result<Resolved, S
         }
         None => None,
     };
+    // A kill, heard on the killer's side (E3) [rung 13, spec 1.9].
+    let killed_event = match prelude.event("killed") {
+        Some(g) => {
+            let target = g.target.as_deref().unwrap_or_default();
+            let (kind, name) = target
+                .split_once('.')
+                .ok_or_else(|| format!("the `killed` event names `{target}`, not a host event"))?;
+            let ev = d.event(kind, name)?;
+            let variant = ev.payload.rsplit("::").next().unwrap_or(&ev.payload);
+            Some((
+                g.id,
+                ev.bit,
+                bundle.schemas.variant("EntityEvent", variant)?.index,
+            ))
+        }
+        None => None,
+    };
     // A drop was picked up, heard on the picker [rung 13, spec 1.9].
     let picked_up_event = match prelude.event("picked_up") {
         Some(g) => {
@@ -821,6 +841,7 @@ pub fn resolve(bundle: &HostBundle, prelude: &HostPrelude) -> Result<Resolved, S
         touch_event,
         given_event,
         picked_up_event,
+        killed_event,
         script_event,
         request_event,
         asset_registries: d.assets.clone(),

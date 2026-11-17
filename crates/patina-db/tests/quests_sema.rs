@@ -485,6 +485,67 @@ fn a_realm_event_no_component_declares() {
     );
 }
 
+// ---- stage 5: kills (E3) ---------------------------------------------------------
+
+#[test]
+fn a_kill_names_the_victims_kind_if_it_has_one() {
+    // The event gives an `Archetype?`: the handler writes it so, or leaves it to
+    // the event.
+    for handler in ["on killed(kind: Archetype?) { }", "on killed(kind) { }"] {
+        let Some(o) = probe(&format!("component Hunter {{\n    {handler}\n}}\n")) else {
+            return;
+        };
+        assert!(o.errors().is_empty(), "{handler}: {:?}", o.errors());
+    }
+    let Some(o) = probe("component Hunter {\n    on killed(kind: Archetype) { }\n}\n") else {
+        return;
+    };
+    let e = o.only();
+    assert_eq!(
+        (e.code, e.message.as_str()),
+        (
+            "P0503",
+            "`killed`'s kind is an Archetype?, so it can't be an Archetype"
+        )
+    );
+}
+
+#[test]
+fn a_key_is_the_kind_it_is_compared_with() {
+    // `Prefab` and `Archetype` name the same kind of asset: a key compared with
+    // either is that one, and a key with no type wanted is a `Prefab`.
+    let Some(o) = probe(
+        "component Hunter {
+    var goblins = 0
+    on killed(kind: Archetype?) {
+        if let victim = kind {
+            if victim == @game:goblin { goblins += 1 }
+        }
+        let spawned: Prefab = @game:goblin
+        let named: Archetype = @game:goblin
+        let plain = @game:goblin
+        if plain == spawned && named == named { goblins += 1 }
+    }
+}
+",
+    ) else {
+        return;
+    };
+    assert!(o.errors().is_empty(), "{:?}", o.errors());
+    let Some(o) = probe(
+        "component Hunter {
+    on killed(kind: Archetype?) {
+        let spawned: Prefab = @game:goblin
+        if let victim = kind { if victim == spawned { } }
+    }
+}
+",
+    ) else {
+        return;
+    };
+    assert_eq!(o.only().code, "P0312", "two types, kept apart");
+}
+
 // ---- stage 2: what a run reads of data: lists, and calls through a trait ----------
 
 const DATA_TYPES: &str = "pub enum Seen { picked(kind: Item, amount: int), other }
