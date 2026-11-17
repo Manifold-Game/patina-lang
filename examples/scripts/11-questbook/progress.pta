@@ -56,15 +56,7 @@ pub component QuestProgress {
     pub fn can_claim(quest: Quest, by: Player) -> bool {
         follow_edits()
         let key: string = "{quest.id}/{by.id}"
-        var may = eligible.contains(key)
-        var has = claimed.contains(key)
-        // Under an id the quest had before.
-        for was in ids_before(quest) {
-            let old: string = "{was}/{by.id}"
-            if eligible.contains(old) { may = true }
-            if claimed.contains(old) { has = true }
-        }
-        return done.contains(quest.id) && may && !has
+        return done.contains(quest.id) && eligible.contains(key) && !claimed.contains(key)
     }
 
     pub fn mark_claimed(quest: Quest, by: Player) {
@@ -79,19 +71,6 @@ pub component QuestProgress {
             if t.kind == "{task.kind}" { return t.count }
         }
         return 0
-    }
-
-    // The full ids a quest had before (`was`), in its chapter.
-    fn ids_before(quest: Quest) -> [string] {
-        var out: [string] = []
-        for chapter in data.all(Chapter) {
-            for q in chapter.quests {
-                if q.id == quest.id {
-                    for old in q.was { out.add("{chapter.id}/{old}") }
-                }
-            }
-        }
-        return out
     }
 
     // Done: its counts are dropped, the holder's players now may claim it, and the
@@ -111,7 +90,8 @@ pub component QuestProgress {
     }
 
     // After an edit to the chapters (Q7), once per revision: a renamed quest's
-    // progress follows it from its old ids; a removed quest's open state and counts
+    // progress, and who may claim it and who has, follow it from its old ids; a
+    // removed quest's open state and counts
     // go, with a warning when some of its rewards were never claimed; a removed
     // task's count goes, and so does one counted for a kind the task no longer is;
     // a lowered goal completes what is already past it; a raised goal or an added
@@ -133,6 +113,17 @@ pub component QuestProgress {
                     if let left = unclaimed.remove(was) { unclaimed[quest.id] = left }
                     for t in quest.tasks {
                         if let c = counts.remove("{was}/{t.id}") { counts["{quest.id}/{t.id}"] = c }
+                    }
+                    // Who may claim it, and who has, by player.
+                    for key in eligible.keys {
+                        if let who = key.after("{was}/") {
+                            if let at = eligible.remove(key) { eligible["{quest.id}/{who}"] = at }
+                        }
+                    }
+                    for key in claimed.keys {
+                        if let who = key.after("{was}/") {
+                            if let at = claimed.remove(key) { claimed["{quest.id}/{who}"] = at }
+                        }
                     }
                 }
             }

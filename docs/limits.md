@@ -239,6 +239,12 @@ Limits are for each mod, each tick:
   resets the whole map in the engine, and the items it held stay in cells no entry
   names.
 
+## Strings
+
+- A `string` has `starts_with(prefix)` and `after(prefix)`, the rest after `prefix` or
+  `none` when it doesn't start with it (`if let who = key.after("{quest}/")`). No
+  length, index or slice.
+
 ## Quests
 
 - A data record's trait value written in a `string` is its struct's name
@@ -247,8 +253,9 @@ Limits are for each mod, each tick:
   struct renamed in code resets the counts of its tasks (a `was` for struct names is
   later).
 - A quest renamed in its chapter keeps its progress only when it lists the ids it had
-  (`was: ["first_seeds"]`); the questbook follows them at the first happening or
-  claim after the edit. Tasks have no `was`: a renamed task starts again.
+  (`was: ["first_seeds"]`); the questbook moves it, and who may claim it and who has,
+  at the first happening or claim after the edit. Tasks have no `was`: a renamed task
+  starts again.
 - A removed quest's unclaimed rewards are warned about once, in the script log
   (`print.warn`).
 

@@ -588,6 +588,8 @@ enum MemberOf {
     /// `team.add(QuestProgress)` on an entity, a player or a placed thing
     /// [rung 13].
     AddComponent,
+    /// `s.starts_with(p)`, `s.after(p)` on a `string` [rung 13].
+    StrPrefix(bool),
     /// A function a trait promises, on a thing that offers it: the trait and the
     /// function's index in it [X3].
     TraitFn(u16, usize),
@@ -4039,7 +4041,10 @@ impl Cx<'_> {
             MemberOf::DataAll => self.data_all(n, call.unwrap_or(&[]), range),
             MemberOf::DataRevision => self.data_revision(n, call.unwrap_or(&[]), range),
             MemberOf::ListAdd => self.list_add(receiver, call.unwrap_or(&[]), range),
-            MemberOf::AddComponent => self.add_component(receiver, call.unwrap_or(&[]), range),
+            // One call site for both (call K: each arm's call grows this frame).
+            m @ (MemberOf::AddComponent | MemberOf::StrPrefix(_)) => {
+                self.rung13_member(m, n, receiver, call.unwrap_or(&[]), range)
+            }
             // Each in a function of its own: `member` is a level of every nested
             // call, and holds only what it needs across one (call K).
             MemberOf::TraitFn(t, mi) => self.trait_call(receiver, t, mi, call, range),
@@ -4163,6 +4168,64 @@ impl Cx<'_> {
             return None;
         };
         Some(k)
+    }
+
+    /// [`MemberOf::AddComponent`] and [`MemberOf::StrPrefix`], out of [`Self::member`]'s
+    /// frame.
+    #[inline(never)]
+    fn rung13_member(
+        &mut self,
+        m: MemberOf,
+        n: &SyntaxToken,
+        receiver: Box<Expr>,
+        args: &[ast::Arg<'_>],
+        range: TextRange,
+    ) -> Expr {
+        match m {
+            MemberOf::StrPrefix(after) => self.str_prefix(after, n, receiver, args, range),
+            _ => self.add_component(receiver, args, range),
+        }
+    }
+
+    /// `key.starts_with(prefix)`, a `bool`, and `key.after(prefix)`, the rest of
+    /// `key` after `prefix` or `none` when it doesn't start with it: ordinary string
+    /// functions (decided after stage 6, 2026-11-16).
+    #[inline(never)]
+    fn str_prefix(
+        &mut self,
+        after: bool,
+        n: &SyntaxToken,
+        receiver: Box<Expr>,
+        args: &[ast::Arg<'_>],
+        range: TextRange,
+    ) -> Expr {
+        let value = match args {
+            [a] if a.label().is_none() => a.value(),
+            _ => None,
+        };
+        let Some(v) = value else {
+            let name = n.text.clone();
+            self.report(diag(|| {
+                Diagnostic::error(
+                    "P0222",
+                    range,
+                    format!("`{name}` takes the string it looks for: `key.{name}(\"{{quest}}/\")`"),
+                )
+            }));
+            self.args_alone(Some(args));
+            return error_expr(range);
+        };
+        let prefix = self.expr(v, Some(Ty::Str));
+        self.expect(&prefix, Ty::Str, "the prefix");
+        Expr {
+            kind: ExprKind::StrPrefix {
+                after,
+                s: receiver,
+                prefix: Box::new(prefix),
+            },
+            ty: if after { Ty::opt(Ty::Str) } else { Ty::Bool },
+            range,
+        }
     }
 
     /// `print(…)`: one line of text in the script log, with its file and line, at
@@ -5313,6 +5376,10 @@ impl Cx<'_> {
         // A needed component's function: `hinge.toggle()`.
         if let Ty::Component(ci) = receiver.ty {
             return MemberOf::Component(ci);
+        }
+        // `key.starts_with(p)`, `key.after(p)`: a string's prefix [rung 13].
+        if called && receiver.ty == Ty::Str && matches!(n.text.as_str(), "starts_with" | "after") {
+            return MemberOf::StrPrefix(n.text == "after");
         }
         // `team.add(QuestProgress)`: a component of the mod's added [rung 13].
         if called

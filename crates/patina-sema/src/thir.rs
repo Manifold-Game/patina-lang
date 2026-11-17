@@ -139,6 +139,13 @@ pub enum ExprKind {
     },
     /// `[]` where a list is wanted: a list a run builds starts empty [rung 13].
     EmptyList,
+    /// `s.starts_with(p)` (a `bool`) and `s.after(p)` (the rest after `p`, a
+    /// `string?`, `none` when `s` doesn't start with it) [rung 13, after stage 6].
+    StrPrefix {
+        after: bool,
+        s: Box<Expr>,
+        prefix: Box<Expr>,
+    },
     /// `print(…)`, `print.warn(…)`, `print.error(…)`: a line in the script log at
     /// level 0, 1 or 2 (debugging decisions, 2026-11-09).
     Print {
@@ -471,6 +478,11 @@ impl Clone for ExprKind {
             K::DataAll { kind } => K::DataAll { kind: *kind },
             K::DataRevision { kind } => K::DataRevision { kind: *kind },
             K::EmptyList => K::EmptyList,
+            K::StrPrefix { after, s, prefix } => K::StrPrefix {
+                after: *after,
+                s: s.clone(),
+                prefix: prefix.clone(),
+            },
             K::Print { level, text } => K::Print {
                 level: *level,
                 text: text.clone(),
@@ -1281,6 +1293,10 @@ pub fn children<'e>(e: &'e Expr, ex: &mut dyn FnMut(&'e Expr), st: &mut dyn FnMu
         }
         ExprKind::AddComponent { entity, .. } => ex(entity),
         ExprKind::Print { text, .. } => ex(text),
+        ExprKind::StrPrefix { s, prefix, .. } => {
+            ex(s);
+            ex(prefix);
+        }
         ExprKind::AmountHeld { target, args, .. } => {
             ex(target);
             args.iter().for_each(&mut *ex);
@@ -1510,6 +1526,10 @@ fn map_expr(e: &mut Expr, f: &dyn Fn(TextRange) -> TextRange) {
         ExprKind::ListAdd { item, .. } => map_expr(item, f),
         ExprKind::AddComponent { entity, .. } => map_expr(entity, f),
         ExprKind::Print { text, .. } => map_expr(text, f),
+        ExprKind::StrPrefix { s, prefix, .. } => {
+            map_expr(s, f);
+            map_expr(prefix, f);
+        }
         ExprKind::Call { args, .. }
         | ExprKind::AmountVar { args, .. }
         | ExprKind::Start { args, .. }

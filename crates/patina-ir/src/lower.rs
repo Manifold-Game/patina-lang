@@ -2368,6 +2368,7 @@ impl Lw<'_> {
             TK::EmptyList => vec![Operand::I32(0), Operand::I32(0)],
             TK::ListAdd { local, item } => self.expr_list_add(*local, item),
             TK::Print { level, text } => self.expr_print(*level, text, e.range),
+            TK::StrPrefix { after, s, prefix } => self.expr_str_prefix(*after, s, prefix),
             TK::AddComponent { entity, component } => self.expr_add(entity, *component),
             TK::PlacedEntity(p) => self.expr_placed_entity(p),
             TK::HostCall {
@@ -3393,6 +3394,58 @@ impl Lw<'_> {
         let mut v = self.expr(x);
         v.truncate(2);
         v
+    }
+
+    /// `s.starts_with(p)`: `p` no longer than `s` and the same as its start; and
+    /// `s.after(p)`: then the rest of `s`, else `none` [rung 13, after stage 6].
+    #[inline(never)]
+    fn expr_str_prefix(&mut self, after: bool, s: &TE, prefix: &TE) -> Vec<Operand> {
+        let sv = self.expr(s);
+        let pv = self.expr(prefix);
+        let (sp, sl, pp, pl) = (sv[0].clone(), sv[1].clone(), pv[0].clone(), pv[1].clone());
+        let yes = self.temp(ValTy::I32);
+        self.emit(Inst::Set(yes, Expr::Op(Operand::I32(0))));
+        let fits = self.set(
+            ValTy::I32,
+            Expr::Bin(BinOp::GeU, ValTy::I32, sl.clone(), pl.clone()),
+        );
+        let eq = self.temp(ValTy::I32);
+        self.emit_if(
+            fits,
+            vec![
+                Inst::Call {
+                    callee: Callee::Func(crate::runtime::STR_EQ.into()),
+                    args: vec![sp.clone(), pl.clone(), pp, pl.clone()],
+                    results: vec![eq],
+                },
+                Inst::Set(yes, Expr::Op(Operand::Local(eq))),
+            ],
+            vec![],
+        );
+        if !after {
+            return vec![Operand::Local(yes)];
+        }
+        let rest = self.set(
+            ValTy::I32,
+            Expr::Bin(BinOp::Add, ValTy::I32, sp, pl.clone()),
+        );
+        let left = self.set(ValTy::I32, Expr::Bin(BinOp::Sub, ValTy::I32, sl, pl));
+        let (ptr, len) = (self.temp(ValTy::I32), self.temp(ValTy::I32));
+        self.emit(Inst::Set(ptr, Expr::Op(Operand::I32(0))));
+        self.emit(Inst::Set(len, Expr::Op(Operand::I32(0))));
+        self.emit_if(
+            Operand::Local(yes),
+            vec![
+                Inst::Set(ptr, Expr::Op(rest)),
+                Inst::Set(len, Expr::Op(left)),
+            ],
+            vec![],
+        );
+        vec![
+            Operand::Local(yes),
+            Operand::Local(ptr),
+            Operand::Local(len),
+        ]
     }
 
     /// `entity.add(C)`: the backend's add for component `c` [rung 13].

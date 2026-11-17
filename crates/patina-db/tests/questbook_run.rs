@@ -1103,11 +1103,12 @@ fn a_renamed_quest_keeps_its_progress_through_was() {
     nudge(&mut run);
     let sowing = "game:harvest/sowing";
     let moonlit = "game:harvest/moonlit";
-    let anne = format!("{FIRST}/{}", ANNE.id());
+    let anne = format!("{sowing}/{}", ANNE.id());
     let want = rows(Bytes::default(), &[(moonlit, 4)]);
     let want = tallies(want, &[("game:harvest/moonlit/petals", 3, "Collect")]);
     let want = rows(want, &[(sowing, 1_000)]);
-    // Who may claim stays under the old id, which the book reads as an alias.
+    // Who may claim moved to the new id: a reader of `eligible` there sees what was
+    // recorded before the rename.
     let want = rows(want, &[(anne.as_str(), 1_000)]);
     let want = rows(want, &[]).done();
     assert_eq!(progress(&mut run, ANNE.body), want);
@@ -1116,4 +1117,22 @@ fn a_renamed_quest_keeps_its_progress_through_was() {
     claim(&mut run, ANNE, sowing);
     claim(&mut run, ANNE, sowing);
     assert_eq!(world.borrow().received, [(1, ANNE.high, ANNE.low)]);
+
+    // Renamed again: her claim moves with it, so the quest under its newest id is
+    // claimed already.
+    quests[0].id = "planting";
+    quests[0].was = vec!["sowing"];
+    quests[1].requires = vec!["planting"];
+    edit(&world, &quests);
+    nudge(&mut run);
+    let planting = "game:harvest/planting";
+    let anne = format!("{planting}/{}", ANNE.id());
+    let want = rows(Bytes::default(), &[(moonlit, 5)]);
+    let want = tallies(want, &[("game:harvest/moonlit/petals", 3, "Collect")]);
+    let want = rows(want, &[(planting, 1_000)]);
+    let want = rows(want, &[(anne.as_str(), 1_000)]);
+    let want = rows(want, &[(anne.as_str(), 5_000)]).done();
+    assert_eq!(progress(&mut run, ANNE.body), want);
+    claim(&mut run, ANNE, planting);
+    assert_eq!(world.borrow().received.len(), 1);
 }

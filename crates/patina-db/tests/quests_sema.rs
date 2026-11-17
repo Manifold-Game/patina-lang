@@ -795,3 +795,24 @@ component Book {{
         )]
     );
 }
+
+#[test]
+fn a_strings_prefix_functions_take_the_prefix() {
+    let Some(o) = probe(
+        "component Q9 {
+    var n = 0
+    on use(user: Player) {
+        let key: string = \"a/{n}\"
+        if key.starts_with(\"a/\") { n += 1 }
+        if let rest = key.after(\"a/\") { n += 2 }
+        if key.starts_with() { n += 3 }
+        if let rest = key.after(3) { n += 4 }
+    }
+}
+",
+    ) else {
+        return;
+    };
+    let got: Vec<(u32, &str)> = o.errors().into_iter().map(|e| (e.line, e.code)).collect();
+    assert_eq!(got, [(7, "P0222"), (8, "P0301")]);
+}
