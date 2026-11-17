@@ -228,6 +228,12 @@ fn own(b: &BodyIn<'_>) -> (Access, Calls, Calls) {
                     a.reaches = true;
                     a.elsewhere_any = true;
                 }
+                // `team.add(QuestProgress)`: the component's parts on another
+                // entity [rung 13].
+                ExprKind::AddComponent { component, .. } => {
+                    a.reaches = true;
+                    a.elsewhere.insert(*component);
+                }
                 // Not modelled exactly: see the module's note. An amount's call
                 // runs no code of a mod's: what it touches is the run's own.
                 ExprKind::Mint { .. }

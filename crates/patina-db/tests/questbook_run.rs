@@ -629,14 +629,30 @@ fn a_partys_progress_is_the_teams_and_every_member_may_claim() {
     engine(&mut h, &backend, Rc::clone(&world));
     give(&mut h, &decls, CARRIER.0, "questbook");
     give(&mut h, &decls, ANNE.body, "quest_progress");
-    // The team's entity carries the party and the questbook's progress. How a
-    // holder comes to carry `QuestProgress` is the orchestrator's to decide.
+    // The team's entity carries its kind's component; the questbook adds its
+    // progress there (`team.add(QuestProgress)`).
     give(&mut h, &decls, PARTY.0, "party");
-    give(&mut h, &decls, PARTY.0, "quest_progress");
     let mut run = Run::new(&linked, h);
     let alone = progress(&mut run, ANNE.body);
+    assert!(
+        !run.host()
+            .parts
+            .contains_key(&(PARTY.0, part("quest_progress--owner")))
+    );
 
     happened(&mut run, ANNE, Seen::Picked("base:wheat_seeds", 16));
+    // Added, once: each of its parts inserted on the team's entity.
+    let inserted: Vec<u64> = run
+        .host()
+        .writes
+        .iter()
+        .filter(|w| w.insert && w.entity == PARTY.0)
+        .map(|w| w.type_id)
+        .collect();
+    assert!(
+        inserted.contains(&part("quest_progress--owner")),
+        "{inserted:?}"
+    );
     let first = "game:harvest/first_seeds";
     let next = "game:harvest/night_gardener";
     let anne = format!("{first}/{}", ANNE.id());

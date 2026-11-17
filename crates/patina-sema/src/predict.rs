@@ -529,6 +529,18 @@ impl Pass<'_> {
                 );
             }
             ExprKind::Start { .. } => (w.found)(Op::Start, at, w.in_server, w.stmt),
+            // A component added: the server's to do [rung 13].
+            ExprKind::AddComponent { .. } => (w.found)(
+                Op::Host {
+                    name: "add".into(),
+                    class: Predicted::Server,
+                    target: None,
+                    key: None,
+                },
+                at,
+                w.in_server,
+                w.stmt,
+            ),
             ExprKind::Query { .. } => (w.found)(Op::Query, at, w.in_server, w.stmt),
             ExprKind::TraitCall { name, .. } => {
                 (w.found)(Op::Trait(name.clone()), at, w.in_server, w.stmt)

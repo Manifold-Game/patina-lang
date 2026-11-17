@@ -98,6 +98,16 @@ Limits are for each mod, each tick:
   under `[permissions] uses` in the mod's `mod.toml`; without it the run fails at the
   spawn and says so.
 
+## Adding a component
+
+- `x.add(C)` adds the mod's own component `C` to an entity, a player's body or a
+  placed thing's (a team's) entity, with its starting values, and does nothing when
+  it has one. It is saved and synced like the entity's other components, and a run
+  that fails adds nothing. Another mod's component is refused ("only `Party`'s own mod
+  adds it"): only a component's own mod changes it.
+- A component with settings is placed by data, where its settings are set: `add`
+  refuses it in this compiler. Nothing removes a component (no `remove`).
+
 ## What is kept
 
 - An entity kept across a `wait` or in a `var` (`var target: Entity? = none`) is kept

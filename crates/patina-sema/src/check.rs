@@ -583,6 +583,9 @@ enum MemberOf {
     DataRevision,
     /// `out.add(q)` on a list a run keeps in a `var` local [rung 13].
     ListAdd,
+    /// `team.add(QuestProgress)` on an entity, a player or a placed thing
+    /// [rung 13].
+    AddComponent,
     /// A function a trait promises, on a thing that offers it: the trait and the
     /// function's index in it [X3].
     TraitFn(u16, usize),
@@ -1230,6 +1233,7 @@ impl Cx<'_> {
                 | ExprKind::RemoteCall { .. }
                 | ExprKind::TraitCall { .. }
                 | ExprKind::ListAdd { .. }
+                | ExprKind::AddComponent { .. }
                 | ExprKind::AmountVar { .. }
                 | ExprKind::AmountHeld { .. }
                 | ExprKind::Try(_)
@@ -4032,6 +4036,7 @@ impl Cx<'_> {
             MemberOf::DataAll => self.data_all(n, call.unwrap_or(&[]), range),
             MemberOf::DataRevision => self.data_revision(n, call.unwrap_or(&[]), range),
             MemberOf::ListAdd => self.list_add(receiver, call.unwrap_or(&[]), range),
+            MemberOf::AddComponent => self.add_component(receiver, call.unwrap_or(&[]), range),
             // Each in a function of its own: `member` is a level of every nested
             // call, and holds only what it needs across one (call K).
             MemberOf::TraitFn(t, mi) => self.trait_call(receiver, t, mi, call, range),
@@ -4155,6 +4160,97 @@ impl Cx<'_> {
             return None;
         };
         Some(k)
+    }
+
+    /// `team.add(QuestProgress)`: the mod's own component added to an entity, a
+    /// player's body or a placed thing's entity, with its starting values, when it
+    /// has none. Only a component's own mod adds it (C3), and one with settings
+    /// is placed by data [rung 13].
+    #[inline(never)]
+    fn add_component(
+        &mut self,
+        receiver: Box<Expr>,
+        args: &[ast::Arg<'_>],
+        range: TextRange,
+    ) -> Expr {
+        let named = match args {
+            [a] if a.label().is_none() => match a.value().map(|v| v.kind()) {
+                Some(AK::Name(t)) => Some(t.clone()),
+                _ => None,
+            },
+            _ => None,
+        };
+        let say = |me: &mut Self, at: TextRange, msg: String, help: Option<&str>| {
+            me.report(diag(|| {
+                let d = Diagnostic::error("P0220", at, msg);
+                match help {
+                    Some(h) => d.help(h),
+                    None => d,
+                }
+            }));
+            error_expr(range)
+        };
+        let Some(t) = named else {
+            return say(
+                self,
+                range,
+                "`add` takes one of this mod's components, by its name".into(),
+                Some("as in `team.add(QuestProgress)`"),
+            );
+        };
+        let prelude = self.cx.prelude;
+        let found = self
+            .cx
+            .components
+            .iter()
+            .position(|c| c.is_component() && c.name == t.text);
+        let ci = match found {
+            Some(ci) if !prelude.is_foreign(&t.text) => ci,
+            _ if prelude.component_keys.contains_key(&t.text) => {
+                // Its key's namespace is its mod's.
+                let owner = prelude.component_keys[&t.text]
+                    .split_once(':')
+                    .map_or("another mod", |(m, _)| m)
+                    .to_string();
+                return say(
+                    self,
+                    t.range,
+                    format!(
+                        "only `{}`'s own mod adds it, and `{}` is {owner}'s",
+                        t.text, t.text
+                    ),
+                    Some("call a function of its mod that adds it"),
+                );
+            }
+            _ => {
+                return say(
+                    self,
+                    t.range,
+                    format!("there is no component `{}` in this mod", t.text),
+                    None,
+                );
+            }
+        };
+        if !self.cx.components[ci].settings.is_empty() {
+            return say(
+                self,
+                t.range,
+                format!(
+                    "`{}` has settings, which are set where it is placed: `add` takes a component without settings in this compiler",
+                    t.text
+                ),
+                None,
+            );
+        }
+        let entity = body_of(*receiver, Ty::Entity);
+        Expr {
+            kind: ExprKind::AddComponent {
+                entity: Box::new(entity),
+                component: ci as u16,
+            },
+            ty: Ty::Unit,
+            range,
+        }
     }
 
     /// `out.add(q)`: `q` added to the end of the list in `var` local `out`.
@@ -5179,6 +5275,14 @@ impl Cx<'_> {
         // A needed component's function: `hinge.toggle()`.
         if let Ty::Component(ci) = receiver.ty {
             return MemberOf::Component(ci);
+        }
+        // `team.add(QuestProgress)`: a component of the mod's added [rung 13].
+        if called
+            && n.text == "add"
+            && (matches!(receiver.ty, Ty::Entity | Ty::Player)
+                || matches!(receiver.ty, Ty::Host(h) if h.repr == crate::ty::Repr::Placed))
+        {
+            return MemberOf::AddComponent;
         }
         // `world.all(…)`.
         if called
@@ -9256,6 +9360,7 @@ fn upgrade_rules(body: &[Stmt], comp: &ComponentSig, diags: &mut Vec<Diagnostic>
             Node::Expr(e) => match &e.kind {
                 ExprKind::HostCall { .. }
                 | ExprKind::RemoteCall { .. }
+                | ExprKind::AddComponent { .. }
                 | ExprKind::OptChain { .. } => (e.range, "call the host"),
                 ExprKind::Call { .. } => (e.range, "call the component's functions"),
                 ExprKind::Start { .. } => (e.range, "start a task"),

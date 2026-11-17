@@ -518,6 +518,10 @@ pub const DATA_ALL: &str = "patina.data.all.";
 /// `patina.data.revision.<k>() -> revision`: [`DATA_ALL`]'s kind's revision, as
 /// `data-kinds.revision` gives it [rung 13].
 pub const DATA_REVISION: &str = "patina.data.revision.";
+/// `patina.add.<c>(handle, id)`: the mod's component `c` (by index) added to the
+/// entity with its starting values when the entity has none (the backend makes one
+/// for each component code adds) [rung 13].
+pub const ADD_COMPONENT: &str = "patina.add.";
 /// A thing in a list: its entity's handle and lasting id, and the type id of the
 /// component on it that offers the trait, eight bytes each.
 pub const THING_BYTES: u32 = 24;

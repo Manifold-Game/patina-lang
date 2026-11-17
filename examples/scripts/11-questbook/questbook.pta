@@ -24,7 +24,10 @@ component Questbook {
 
     fn holder_for(player: Player) -> Holder {
         if let kind = shared_by {
-            if let team = player.team(kind) { return team }
+            if let team = player.team(kind) {
+                team.add(QuestProgress)      // a party's progress is on its team
+                return team
+            }
         }
         return player
     }

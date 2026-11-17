@@ -774,6 +774,48 @@ impl Glue<'_> {
         ctx
     }
 
+    /// [`patina_ir::ADD_COMPONENT`] for component `c`: when the entity doesn't carry
+    /// it, each of its parts inserted with its declared starting bytes (`parts`:
+    /// each part's type id and bytes). The run's journal undoes it with the rest
+    /// [rung 13].
+    pub fn add_fn(
+        &self,
+        m: &mut Module,
+        c: usize,
+        parts: &[(u64, Vec<u8>)],
+    ) -> Result<Function, String> {
+        const INSERT: &str = "[method]resource-bundle-handle.insert-entity-component";
+        let iface = self.bundle_if();
+        let (insert_c, insert_sig) = self.import(m, &iface, INSERT)?;
+        let mut b = FnBuilder::new(
+            format!("{}{c}", patina_ir::ADD_COMPONENT),
+            vec![ValTy::I64, ValTy::I64],
+            vec![],
+        );
+        let entity = b.param(0);
+        let bundle = b.set(ValTy::I32, Expr::Op(Operand::Global(self.bundle_global)));
+        let has = b.call_fn(&carries_name(c), vec![l(bundle), l(entity)], &[ValTy::I32])[0];
+        b.if_(l(has), |b| b.ret(vec![]));
+        for (type_id, bytes) in parts {
+            let d = m.data(bytes.clone());
+            let args = vec![
+                l(bundle),
+                l(entity),
+                i64c(*type_id as i64),
+                Operand::Data(d),
+                i32c(bytes.len() as i32),
+            ];
+            self.checked(&insert_sig, &args, &b)?;
+            b.emit(Inst::Call {
+                callee: insert_c.clone(),
+                args,
+                results: vec![],
+            });
+        }
+        b.ret(vec![]);
+        Ok(b.finish())
+    }
+
     /// Whether `entity` carries component `c`.
     pub(crate) fn carries(
         &self,

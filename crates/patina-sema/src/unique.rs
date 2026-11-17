@@ -1281,6 +1281,11 @@ impl Pass<'_> {
                 self.args(args, None);
                 fresh(e.ty)
             }
+            ExprKind::AddComponent { entity, .. } => {
+                let v = self.value(entity);
+                self.read(&v, None);
+                Val::Plain
+            }
             // `out.add(q)`: the item goes into the list the run keeps.
             ExprKind::ListAdd { item, .. } => {
                 let v = self.value(item);

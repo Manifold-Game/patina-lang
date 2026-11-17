@@ -828,6 +828,33 @@ impl Backend {
                 .components
                 .iter()
                 .any(|c| !c.hooks.is_empty() || (c.public && c.fns.iter().any(|f| f.public)));
+        // Components code adds: each one's parts, inserted with their starting
+        // bytes [rung 13].
+        let mut added: std::collections::BTreeSet<usize> = Default::default();
+        for f in &m.functions {
+            each_inst(&f.body, &mut |i| {
+                if let patina_ir::Inst::Call {
+                    callee: patina_ir::Callee::Func(n),
+                    ..
+                } = i
+                    && let Some(c) = n.strip_prefix(patina_ir::ADD_COMPONENT)
+                    && let Ok(c) = c.parse::<usize>()
+                {
+                    added.insert(c);
+                }
+            });
+        }
+        for c in added {
+            let comp = &input.components[c];
+            let mut parts = Vec::new();
+            for p in &frames[c].parts {
+                let bytes =
+                    decls::default_bytes(comp, p, input.prelude, &self.resolved.asset_registries)?;
+                parts.push((type_id(&p.key(input.mod_id)), bytes));
+            }
+            let f = glue.add_fn(&mut m, c, &parts)?;
+            m.functions.push(f);
+        }
         for f in glue.frame_fns(&mut m, &frames, &late_settings)? {
             m.functions.push(f);
         }

@@ -139,6 +139,12 @@ pub enum ExprKind {
     },
     /// `[]` where a list is wanted: a list a run builds starts empty [rung 13].
     EmptyList,
+    /// `entity.add(C)`: the mod's own component `component` added to the entity
+    /// with its starting values, when the entity has none [rung 13].
+    AddComponent {
+        entity: Box<Expr>,
+        component: u16,
+    },
     /// `out.add(q)`: an item added to the end of a list a run keeps in a `var`
     /// local [rung 13].
     ListAdd {
@@ -456,6 +462,10 @@ impl Clone for ExprKind {
             K::DataAll { kind } => K::DataAll { kind: *kind },
             K::DataRevision { kind } => K::DataRevision { kind: *kind },
             K::EmptyList => K::EmptyList,
+            K::AddComponent { entity, component } => K::AddComponent {
+                entity: entity.clone(),
+                component: *component,
+            },
             K::ListAdd { local, item } => K::ListAdd {
                 local: *local,
                 item: item.clone(),
@@ -1254,6 +1264,7 @@ pub fn children<'e>(e: &'e Expr, ex: &mut dyn FnMut(&'e Expr), st: &mut dyn FnMu
             ex(entity);
             args.iter().for_each(&mut *ex);
         }
+        ExprKind::AddComponent { entity, .. } => ex(entity),
         ExprKind::AmountHeld { target, args, .. } => {
             ex(target);
             args.iter().for_each(&mut *ex);
@@ -1481,6 +1492,7 @@ fn map_expr(e: &mut Expr, f: &dyn Fn(TextRange) -> TextRange) {
             args.iter_mut().for_each(|a| map_expr(a, f));
         }
         ExprKind::ListAdd { item, .. } => map_expr(item, f),
+        ExprKind::AddComponent { entity, .. } => map_expr(entity, f),
         ExprKind::Call { args, .. }
         | ExprKind::AmountVar { args, .. }
         | ExprKind::Start { args, .. }

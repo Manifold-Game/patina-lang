@@ -623,3 +623,96 @@ component Book {
         ]
     );
 }
+
+// ---- stage 4: a component added to an entity ----------------------------------------
+
+#[test]
+fn a_mod_adds_its_own_component_without_settings() {
+    let Some(o) = probe(
+        "component Progress {
+    sync(owner) var n = 0
+}
+component Placed {
+    let size = 3
+    var n = 0
+}
+component Q6 {
+    var n = 0
+    on use(user: Player) {
+        user.add(Progress)
+        user.add(Placed)
+        user.add(Nothing)
+        user.add(@base:bread)
+    }
+}
+",
+    ) else {
+        return;
+    };
+    let got: Vec<(u32, String, &str, String)> = o
+        .errors()
+        .into_iter()
+        .map(|e| (e.line, e.token, e.code, e.message))
+        .collect();
+    assert_eq!(
+        got,
+        [
+            (
+                12,
+                "Placed".to_string(),
+                "P0220",
+                "`Placed` has settings, which are set where it is placed: `add` takes a component without settings in this compiler".to_string()
+            ),
+            (
+                13,
+                "Nothing".to_string(),
+                "P0220",
+                "there is no component `Nothing` in this mod".to_string()
+            ),
+            (
+                14,
+                "user.add(@base:bread)".to_string(),
+                "P0220",
+                "`add` takes one of this mod's components, by its name".to_string()
+            ),
+        ]
+    );
+}
+
+#[test]
+fn only_a_components_own_mod_adds_it() {
+    use std::sync::Arc;
+    let Some(backend) = review_sema_support::backend() else {
+        return;
+    };
+    let mut base = patina_db::Db::new(Arc::clone(&backend));
+    base.set_assets(review_sema_support::assets());
+    base.set_file(
+        "scripts/party.pta",
+        "pub component Party {\n    var founded = 0\n    pub fn found() { founded = 1 }\n}\n"
+            .to_string(),
+    );
+    let surface = base.interface("base");
+    let mut db = patina_db::Db::new(Arc::clone(&backend));
+    db.set_assets(review_sema_support::assets());
+    db.set_interfaces(vec![surface]);
+    db.set_file(
+        "scripts/q.pta",
+        "component Q7 {\n    var n = 0\n    on use(user: Player) { user.add(Party) }\n}\n"
+            .to_string(),
+    );
+    let b = db.build("game", &Default::default());
+    let errors: Vec<(&str, String)> = b
+        .diagnostics
+        .iter()
+        .filter(|d| d.is_error())
+        .map(|d| (d.code, d.message.clone()))
+        .collect();
+    assert_eq!(
+        errors,
+        [(
+            "P0220",
+            "only `Party`'s own mod adds it, and `Party` is base's".to_string()
+        )]
+    );
+}

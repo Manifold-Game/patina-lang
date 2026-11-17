@@ -2367,6 +2367,15 @@ impl Lw<'_> {
             // `[]`: no rows yet.
             TK::EmptyList => vec![Operand::I32(0), Operand::I32(0)],
             TK::ListAdd { local, item } => self.expr_list_add(*local, item),
+            TK::AddComponent { entity, component } => {
+                let v = self.expr(entity);
+                self.emit(Inst::Call {
+                    callee: Callee::Func(format!("{}{component}", crate::ADD_COMPONENT)),
+                    args: v,
+                    results: vec![],
+                });
+                vec![]
+            }
             TK::PlacedEntity(p) => self.expr_placed_entity(p),
             TK::HostCall {
                 missing: Some(..), ..

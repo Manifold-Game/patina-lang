@@ -210,6 +210,10 @@ fn events(b: &BodyIn<'_>, components: &[ComponentSig], prelude: &HostPrelude) ->
                         Some(Act::Change(format!("calls `{f}` through a trait")))
                     }
                     ExprKind::Mint { .. } => Some(Act::Change("makes an amount".into())),
+                    ExprKind::AddComponent { component, .. } => Some(Act::Change(format!(
+                        "adds `{}`",
+                        components[*component as usize].name
+                    ))),
                     ExprKind::AmountVar { op, .. } | ExprKind::AmountHeld { op, .. }
                         if *op != AmountOp::Value =>
                     {
