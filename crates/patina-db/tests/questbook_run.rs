@@ -523,8 +523,18 @@ enum Seen<'a> {
     Killed(&'a str),
 }
 
-/// `happened(player, what)` heard by the questbook on the carrier.
-fn happened(run: &mut Run<'_>, p: Player, what: Seen<'_>) {
+/// `happened(player, what)` heard by the questbook on the carrier. A pickup is in
+/// the player's bag by then, as the engine has it.
+fn happened(run: &mut Run<'_>, world: &Rc<RefCell<World>>, p: Player, what: Seen<'_>) {
+    if let Seen::Picked(kind, amount) = what {
+        *world
+            .borrow_mut()
+            .bags
+            .entry(p.body)
+            .or_default()
+            .entry(kind.to_string())
+            .or_default() += amount as u64;
+    }
     let b = Bytes::default()
         .uint(p.peer)
         .uint(p.high)
@@ -600,7 +610,7 @@ fn a_player_collects_completes_and_opens_the_next() {
     let mut run = Run::new(&linked, h);
 
     // The first pickup opens what requires nothing and counts towards it.
-    happened(&mut run, ANNE, Seen::Picked("base:wheat_seeds", 10));
+    happened(&mut run, &world, ANNE, Seen::Picked("base:wheat_seeds", 10));
     let first = "game:harvest/first_seeds";
     let want = rows(Bytes::default(), &[(first, 3)]);
     let want = tallies(want, &[("game:harvest/first_seeds/seeds", 10, "Collect")]);
@@ -612,7 +622,7 @@ fn a_player_collects_completes_and_opens_the_next() {
     // The goal reached: done, Anne may claim it, and the next opens with the
     // petals she already has.
     world.borrow_mut().now_ms = 2_000;
-    happened(&mut run, ANNE, Seen::Picked("base:wheat_seeds", 7));
+    happened(&mut run, &world, ANNE, Seen::Picked("base:wheat_seeds", 7));
     let next = "game:harvest/night_gardener";
     let eligible = format!("{first}/{}", ANNE.id());
     let want = rows(Bytes::default(), &[(next, 3)]);
@@ -627,8 +637,8 @@ fn a_player_collects_completes_and_opens_the_next() {
 
     // A kill and the rest of the petals complete it.
     world.borrow_mut().now_ms = 3_000;
-    happened(&mut run, ANNE, Seen::Killed("frostcraft:ice_golem"));
-    happened(&mut run, ANNE, Seen::Picked("game:night_petal", 5));
+    happened(&mut run, &world, ANNE, Seen::Killed("frostcraft:ice_golem"));
+    happened(&mut run, &world, ANNE, Seen::Picked("game:night_petal", 5));
     let second = format!("{next}/{}", ANNE.id());
     let want = rows(Bytes::default(), &[]);
     let want = rows(want, &[]);
@@ -692,7 +702,7 @@ fn a_player_claims_a_done_quest_once() {
     claim(&mut run, ANNE, "game:harvest/no_such_quest");
     assert!(world.borrow().minted.is_empty());
 
-    happened(&mut run, ANNE, Seen::Picked("base:wheat_seeds", 16));
+    happened(&mut run, &world, ANNE, Seen::Picked("base:wheat_seeds", 16));
     world.borrow_mut().now_ms = 5_000;
     claim(&mut run, ANNE, first);
     // The bread, minted with the quest as the reason and handed to Anne.
@@ -740,9 +750,9 @@ fn a_coins_reward_is_minted_into_the_players_purse() {
     realm(&mut h, &backend, Rc::clone(&raised));
     let mut run = Run::new(&linked, h);
     let next = "game:harvest/night_gardener";
-    happened(&mut run, ANNE, Seen::Picked("base:wheat_seeds", 16));
-    happened(&mut run, ANNE, Seen::Picked("game:night_petal", 8));
-    happened(&mut run, ANNE, Seen::Killed("frostcraft:ice_golem"));
+    happened(&mut run, &world, ANNE, Seen::Picked("base:wheat_seeds", 16));
+    happened(&mut run, &world, ANNE, Seen::Picked("game:night_petal", 8));
+    happened(&mut run, &world, ANNE, Seen::Killed("frostcraft:ice_golem"));
     claim(&mut run, ANNE, next);
     let world = world.borrow();
     assert_eq!(
@@ -810,7 +820,7 @@ fn a_partys_progress_is_the_teams_and_every_member_may_claim() {
             .contains_key(&(PARTY.0, part("quest_progress--owner")))
     );
 
-    happened(&mut run, ANNE, Seen::Picked("base:wheat_seeds", 16));
+    happened(&mut run, &world, ANNE, Seen::Picked("base:wheat_seeds", 16));
     // Added, once: each of its parts inserted on the team's entity.
     let inserted: Vec<u64> = run
         .host()
@@ -1023,12 +1033,64 @@ fn edit(world: &Rc<RefCell<World>>, quests: &[Q]) {
 }
 
 /// A happening the chapter has no task for: what makes Anne's book look again.
-fn nudge(run: &mut Run<'_>) {
-    happened(run, ANNE, Seen::Picked("base:bread", 1));
+fn nudge(run: &mut Run<'_>, world: &Rc<RefCell<World>>) {
+    happened(run, world, ANNE, Seen::Picked("base:bread", 1));
 }
 
 const FIRST: &str = "game:harvest/first_seeds";
 const NEXT: &str = "game:harvest/night_gardener";
+
+#[test]
+fn a_new_books_first_happening_counts_and_credits_nothing() {
+    let Some(backend) = backend() else { return };
+    let linked = questbook(&backend);
+    let decls = declared(&backend, &linked);
+    let (world, mut run) = alone(&backend, &linked, &decls);
+    // Five seeds held, three picked up: the quest opens on that pickup and counts
+    // it, and what was held before isn't credited (only a completion's openings
+    // credit, 1.10).
+    world
+        .borrow_mut()
+        .bags
+        .insert(ANNE.body, [("base:wheat_seeds".to_string(), 5)].into());
+    happened(&mut run, &world, ANNE, Seen::Picked("base:wheat_seeds", 3));
+    let want = rows(Bytes::default(), &[(FIRST, 3)]);
+    let want = tallies(want, &[("game:harvest/first_seeds/seeds", 3, "Collect")]);
+    let want = rows(rows(rows(want, &[]), &[]), &[]).done();
+    assert_eq!(progress(&mut run, ANNE.body), want);
+    happened(&mut run, &world, ANNE, Seen::Picked("base:wheat_seeds", 2));
+    let want = rows(Bytes::default(), &[(FIRST, 3)]);
+    let want = tallies(want, &[("game:harvest/first_seeds/seeds", 5, "Collect")]);
+    let want = rows(rows(rows(want, &[]), &[]), &[]).done();
+    assert_eq!(progress(&mut run, ANNE.body), want);
+}
+
+#[test]
+fn a_quest_a_completion_opens_that_its_credit_covers_is_done_at_once() {
+    let Some(backend) = backend() else { return };
+    let linked = questbook(&backend);
+    let decls = declared(&backend, &linked);
+    let (world, mut run) = alone(&backend, &linked, &decls);
+    // Night Gardener asks only for the eight petals Anne already holds: the
+    // sixteenth seed completes the first, the next opens with its credit, and is
+    // done with it. The seeds aren't counted for it.
+    let mut quests = harvest();
+    quests[1].tasks.retain(|t| t.0 == "petals");
+    edit(&world, &quests);
+    world
+        .borrow_mut()
+        .bags
+        .insert(ANNE.body, [("game:night_petal".to_string(), 8)].into());
+    happened(&mut run, &world, ANNE, Seen::Picked("base:wheat_seeds", 16));
+    let first = format!("{FIRST}/{}", ANNE.id());
+    let next = format!("{NEXT}/{}", ANNE.id());
+    let want = rows(Bytes::default(), &[]);
+    let want = tallies(want, &[]);
+    let want = rows(want, &[(FIRST, 1_000), (NEXT, 1_000)]);
+    let want = rows(want, &[(first.as_str(), 1_000), (next.as_str(), 1_000)]);
+    let want = rows(want, &[]).done();
+    assert_eq!(progress(&mut run, ANNE.body), want);
+}
 
 #[test]
 fn retitled_moved_and_reordered_quests_keep_their_progress() {
@@ -1036,13 +1098,13 @@ fn retitled_moved_and_reordered_quests_keep_their_progress() {
     let linked = questbook(&backend);
     let decls = declared(&backend, &linked);
     let (world, mut run) = alone(&backend, &linked, &decls);
-    happened(&mut run, ANNE, Seen::Picked("base:wheat_seeds", 10));
+    happened(&mut run, &world, ANNE, Seen::Picked("base:wheat_seeds", 10));
     // Retitled, and the two quests in the other order.
     let mut quests = harvest();
     quests[0].title = "The Seeds";
     quests.reverse();
     edit(&world, &quests);
-    happened(&mut run, ANNE, Seen::Picked("base:wheat_seeds", 1));
+    happened(&mut run, &world, ANNE, Seen::Picked("base:wheat_seeds", 1));
     // The count goes on; the quest is marked as seen at revision 4.
     let want = rows(Bytes::default(), &[(FIRST, 4)]);
     let want = tallies(want, &[("game:harvest/first_seeds/seeds", 11, "Collect")]);
@@ -1056,12 +1118,12 @@ fn a_lowered_goal_completes_what_is_past_it() {
     let linked = questbook(&backend);
     let decls = declared(&backend, &linked);
     let (world, mut run) = alone(&backend, &linked, &decls);
-    happened(&mut run, ANNE, Seen::Picked("base:wheat_seeds", 10));
+    happened(&mut run, &world, ANNE, Seen::Picked("base:wheat_seeds", 10));
     let mut quests = harvest();
     quests[0].tasks[0].3 = 8;
     edit(&world, &quests);
     world.borrow_mut().now_ms = 2_000;
-    nudge(&mut run);
+    nudge(&mut run, &world);
     // Past the new goal: done, Anne eligible, and the next quest open.
     let anne = format!("{FIRST}/{}", ANNE.id());
     let want = rows(Bytes::default(), &[(NEXT, 4)]);
@@ -1078,13 +1140,13 @@ fn a_raised_goal_or_an_added_task_leaves_a_done_quest_done() {
     let linked = questbook(&backend);
     let decls = declared(&backend, &linked);
     let (world, mut run) = alone(&backend, &linked, &decls);
-    happened(&mut run, ANNE, Seen::Picked("base:wheat_seeds", 16));
+    happened(&mut run, &world, ANNE, Seen::Picked("base:wheat_seeds", 16));
     let before = progress(&mut run, ANNE.body);
     let mut quests = harvest();
     quests[0].tasks[0].3 = 32;
     quests[0].tasks.push(("more", "Collect", "base:bread", 2));
     edit(&world, &quests);
-    nudge(&mut run);
+    nudge(&mut run, &world);
     // Done stays done; the open quest is as it was, at the new revision.
     let anne = format!("{FIRST}/{}", ANNE.id());
     let want = rows(Bytes::default(), &[(NEXT, 4)]);
@@ -1102,13 +1164,13 @@ fn a_removed_tasks_count_is_dropped() {
     let linked = questbook(&backend);
     let decls = declared(&backend, &linked);
     let (world, mut run) = alone(&backend, &linked, &decls);
-    happened(&mut run, ANNE, Seen::Picked("base:wheat_seeds", 16));
-    happened(&mut run, ANNE, Seen::Picked("game:night_petal", 3));
+    happened(&mut run, &world, ANNE, Seen::Picked("base:wheat_seeds", 16));
+    happened(&mut run, &world, ANNE, Seen::Picked("game:night_petal", 3));
     // The petals task removed; the golem still to kill.
     let mut quests = harvest();
     quests[1].tasks.remove(0);
     edit(&world, &quests);
-    nudge(&mut run);
+    nudge(&mut run, &world);
     let anne = format!("{FIRST}/{}", ANNE.id());
     let want = rows(Bytes::default(), &[(NEXT, 4)]);
     let want = rows(want, &[]);
@@ -1124,8 +1186,8 @@ fn a_removed_quest_is_dropped_and_its_unclaimed_rewards_warned_about_once() {
     let linked = questbook(&backend);
     let decls = declared(&backend, &linked);
     let (world, mut run) = alone(&backend, &linked, &decls);
-    happened(&mut run, ANNE, Seen::Picked("base:wheat_seeds", 16));
-    happened(&mut run, ANNE, Seen::Picked("game:night_petal", 3));
+    happened(&mut run, &world, ANNE, Seen::Picked("base:wheat_seeds", 16));
+    happened(&mut run, &world, ANNE, Seen::Picked("game:night_petal", 3));
     // Both quests removed, and one that requires nothing added.
     edit(
         &world,
@@ -1138,8 +1200,8 @@ fn a_removed_quest_is_dropped_and_its_unclaimed_rewards_warned_about_once() {
             rewards: vec![],
         }],
     );
-    nudge(&mut run);
-    nudge(&mut run);
+    nudge(&mut run, &world);
+    nudge(&mut run, &world);
     assert_eq!(
         world.borrow().warnings,
         [format!(
@@ -1162,7 +1224,7 @@ fn progress_is_saved_and_read_back_after_a_reload() {
     let linked = questbook(&backend);
     let decls = declared(&backend, &linked);
     let (world, mut run) = alone(&backend, &linked, &decls);
-    happened(&mut run, ANNE, Seen::Picked("base:wheat_seeds", 10));
+    happened(&mut run, &world, ANNE, Seen::Picked("base:wheat_seeds", 10));
     // What the entities carry, as a save holds it.
     let saved = run.host().parts.clone();
     // The questbook built again (a code reload, or the server restarted).
@@ -1172,7 +1234,7 @@ fn progress_is_saved_and_read_back_after_a_reload() {
     h.parts = saved;
     let mut run = Run::new(&again, h);
     world.borrow_mut().now_ms = 2_000;
-    happened(&mut run, ANNE, Seen::Picked("base:wheat_seeds", 6));
+    happened(&mut run, &world, ANNE, Seen::Picked("base:wheat_seeds", 6));
     let anne = format!("{FIRST}/{}", ANNE.id());
     let want = rows(Bytes::default(), &[(NEXT, 3)]);
     let want = rows(want, &[]);
@@ -1188,13 +1250,13 @@ fn a_tasks_changed_kind_starts_its_count_again() {
     let linked = questbook(&backend);
     let decls = declared(&backend, &linked);
     let (world, mut run) = alone(&backend, &linked, &decls);
-    happened(&mut run, ANNE, Seen::Picked("base:wheat_seeds", 16));
-    happened(&mut run, ANNE, Seen::Picked("game:night_petal", 3));
+    happened(&mut run, &world, ANNE, Seen::Picked("base:wheat_seeds", 16));
+    happened(&mut run, &world, ANNE, Seen::Picked("game:night_petal", 3));
     // The petals are a kill now.
     let mut quests = harvest();
     quests[1].tasks[0] = ("petals", "Kill", "frostcraft:ice_golem", 8);
     edit(&world, &quests);
-    nudge(&mut run);
+    nudge(&mut run, &world);
     let anne = format!("{FIRST}/{}", ANNE.id());
     let want = rows(Bytes::default(), &[(NEXT, 4)]);
     let want = rows(want, &[]);
@@ -1203,7 +1265,7 @@ fn a_tasks_changed_kind_starts_its_count_again() {
     let want = rows(want, &[]).done();
     assert_eq!(progress(&mut run, ANNE.body), want);
     // Counted again for the kill, from nothing.
-    happened(&mut run, ANNE, Seen::Killed("frostcraft:ice_golem"));
+    happened(&mut run, &world, ANNE, Seen::Killed("frostcraft:ice_golem"));
     let want = rows(Bytes::default(), &[(NEXT, 4)]);
     let want = tallies(
         want,
@@ -1225,8 +1287,8 @@ fn a_renamed_quest_keeps_its_progress_through_was() {
     let decls = declared(&backend, &linked);
     let (world, mut run) = alone(&backend, &linked, &decls);
     // `first_seeds` done, its reward unclaimed; `night_gardener` open with petals.
-    happened(&mut run, ANNE, Seen::Picked("base:wheat_seeds", 16));
-    happened(&mut run, ANNE, Seen::Picked("game:night_petal", 3));
+    happened(&mut run, &world, ANNE, Seen::Picked("base:wheat_seeds", 16));
+    happened(&mut run, &world, ANNE, Seen::Picked("game:night_petal", 3));
     // Both renamed, each with the id it had before.
     let mut quests = harvest();
     quests[0].id = "sowing";
@@ -1235,7 +1297,7 @@ fn a_renamed_quest_keeps_its_progress_through_was() {
     quests[1].was = vec!["night_gardener"];
     quests[1].requires = vec!["sowing"];
     edit(&world, &quests);
-    nudge(&mut run);
+    nudge(&mut run, &world);
     let sowing = "game:harvest/sowing";
     let moonlit = "game:harvest/moonlit";
     let anne = format!("{sowing}/{}", ANNE.id());
@@ -1259,7 +1321,7 @@ fn a_renamed_quest_keeps_its_progress_through_was() {
     quests[0].was = vec!["sowing"];
     quests[1].requires = vec!["planting"];
     edit(&world, &quests);
-    nudge(&mut run);
+    nudge(&mut run, &world);
     let planting = "game:harvest/planting";
     let anne = format!("{planting}/{}", ANNE.id());
     let want = rows(Bytes::default(), &[(moonlit, 5)]);
@@ -1693,10 +1755,10 @@ fn a_partys_founder_brings_their_progress_and_who_joins_later_does_not() {
     let mut run = Run::new(&linked, h);
 
     // On her own, Anne completes the first quest; Cara starts it.
-    happened(&mut run, ANNE, Seen::Picked("base:wheat_seeds", 10));
+    happened(&mut run, &world, ANNE, Seen::Picked("base:wheat_seeds", 10));
     world.borrow_mut().now_ms = 2_000;
-    happened(&mut run, ANNE, Seen::Picked("base:wheat_seeds", 7));
-    happened(&mut run, CARA, Seen::Picked("base:wheat_seeds", 4));
+    happened(&mut run, &world, ANNE, Seen::Picked("base:wheat_seeds", 7));
+    happened(&mut run, &world, CARA, Seen::Picked("base:wheat_seeds", 4));
     let anne_alone = progress(&mut run, ANNE.body);
     let cara_alone = progress(&mut run, CARA.body);
 
@@ -1740,11 +1802,12 @@ fn a_partys_founder_brings_their_progress_and_who_joins_later_does_not() {
     {
         let mut w = world.borrow_mut();
         w.teams.insert(PARTY.1, vec![(CARA.high, CARA.low)]);
-        w.team_of.remove(&(ANNE.high, ANNE.low, "game:party".into()));
+        w.team_of
+            .remove(&(ANNE.high, ANNE.low, "game:party".into()));
     }
     assert_eq!(progress(&mut run, ANNE.body), anne_alone);
     world.borrow_mut().now_ms = 3_000;
-    happened(&mut run, ANNE, Seen::Killed("frostcraft:ice_golem"));
+    happened(&mut run, &world, ANNE, Seen::Killed("frostcraft:ice_golem"));
     assert_ne!(progress(&mut run, ANNE.body), anne_alone);
     assert_eq!(progress(&mut run, PARTY.0), want);
 }

@@ -291,12 +291,12 @@ impl HostPrelude {
                 // is one by its lasting id [M1, M6]: what an entity has, they have.
                 (receiver == Ty::Player
                     || matches!(receiver, Ty::Host(h) if h.repr == crate::ty::Repr::Placed))
-                    .then(|| {
-                        self.members
-                            .iter()
-                            .find(|m| m.receiver == Ty::Entity && m.name == name)
-                    })
-                    .flatten()
+                .then(|| {
+                    self.members
+                        .iter()
+                        .find(|m| m.receiver == Ty::Entity && m.name == name)
+                })
+                .flatten()
             })
     }
 
