@@ -67,6 +67,11 @@ impl Interface {
             for e in sf.enums().filter(|e| e.is_pub()) {
                 items.push((e.range().start, slice(e.syntax()).to_string()));
             }
+            // A `pub` amount type: a dependent names it, mints it where the owner
+            // grants that, and passes it to the owner's functions [X4; rung 13].
+            for a in sf.amounts().filter(|a| a.is_pub()) {
+                items.push((a.syntax().range.start, slice(a.syntax()).to_string()));
+            }
             for t in sf.traits().filter(|t| t.is_pub()) {
                 items.push((t.range().start, slice(t.syntax()).to_string()));
             }

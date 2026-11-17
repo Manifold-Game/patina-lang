@@ -548,6 +548,53 @@ fn a_key_is_the_kind_it_is_compared_with() {
     assert_eq!(o.only().code, "P0312", "two types, kept apart");
 }
 
+// ---- stage 5: a raise that sums (E4) ---------------------------------------------
+
+#[test]
+fn a_cases_value_may_sum() {
+    let Some(o) = probe(
+        "pub enum Got { picked(kind: Item, sum amount: int), lost, told(sum: int) }
+component Stream {
+    pub event got(who: Player, what: Got)
+    fn tell(who: Player, sum: int) { emit got(who, what: .told(sum)) }
+}
+",
+    ) else {
+        return;
+    };
+    assert!(o.errors().is_empty(), "{:?}", o.errors());
+}
+
+#[test]
+fn what_a_sum_may_be() {
+    for (src, code, words) in [
+        (
+            "enum Got { picked(sum kind: Item) }\n",
+            "P0494",
+            "`kind` is summed, so it is an int: equal raises in a tick add it up",
+        ),
+        (
+            "enum Got { picked(sum a: int, sum b: int) }\n",
+            "P0495",
+            "`picked` sums `a` already: a case sums one value, which equal raises in a tick add up",
+        ),
+        (
+            "component Stream {\n    fn tell(sum n: int) { }\n}\n",
+            "P0496",
+            "`sum` goes on a value of an enum's case, which equal raises in a tick add up",
+        ),
+        (
+            "enum Got { picked(sum n: int) }\ncomponent Stream {\n    pub event got(a: Got, b: Got)\n}\n",
+            "P0497",
+            "`got` carries `a` already, whose cases sum a value: a raise sums one",
+        ),
+    ] {
+        let Some(o) = probe(src) else { return };
+        let e = o.only();
+        assert_eq!((e.code, e.message.as_str()), (code, words), "{src}");
+    }
+}
+
 // ---- stage 2: what a run reads of data: lists, and calls through a trait ----------
 
 const DATA_TYPES: &str = "pub enum Seen { picked(kind: Item, amount: int), other }

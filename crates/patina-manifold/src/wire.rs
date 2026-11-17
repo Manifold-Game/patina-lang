@@ -91,6 +91,11 @@ pub fn room(ty: Ty, vals: &[Local], k: &mut usize, texts: &mut Vec<Local>) -> i3
             *k += 3;
             24
         }
+        // A unique value: the handle the run holds it by [X4; rung 13].
+        Ty::Amount(_) => {
+            *k += 1;
+            5
+        }
         other => {
             *k += flat(other).len();
             0
@@ -182,6 +187,13 @@ pub fn encode(b: &mut FnBuilder, ty: Ty, vals: &[Local], k: &mut usize, p: Local
             }
             advance(b, p, 24);
             *k += 3;
+        }
+        // A unique value: the handle the run holds it by, a varint, which the
+        // callee holds from then on [X4; rung 13].
+        Ty::Amount(_) => {
+            let wide = b.un(UnOp::ExtendU, ValTy::I32, l(vals[*k]));
+            put_varint(b, p, l(wide));
+            *k += 1;
         }
         // Nothing else crosses (the checker's rule); nothing is written for it.
         other => *k += flat(other).len(),
@@ -276,7 +288,115 @@ pub fn decode(b: &mut FnBuilder, ty: Ty, outs: &[Local], k: &mut usize, p: Local
             advance(b, p, 24);
             *k += 3;
         }
+        Ty::Amount(_) => {
+            let v = read_varint(b, p);
+            b.assign(outs[*k], Expr::Un(UnOp::Wrap, ValTy::I64, l(v)));
+            *k += 1;
+        }
         other => *k += flat(other).len(),
+    }
+}
+
+/// Each case's summed value, by its place among the case's values (`None`: the
+/// case sums nothing): `picked_up(kind: Item, sum amount: int)` sums its second
+/// [rung 13, E4].
+pub type CaseSums = [Option<usize>];
+
+/// [`encode`] of an enum value whose cases may sum, leaving the summed value out:
+/// a summed raise carries it apart from the bytes, and equal bytes merge. Returns
+/// whether the value's case sums and the summed value (0 when it doesn't).
+pub fn encode_summed(
+    b: &mut FnBuilder,
+    ty: Ty,
+    vals: &[Local],
+    k: &mut usize,
+    p: Local,
+    sums: &CaseSums,
+) -> (Local, Local) {
+    let summed = b.set(ValTy::I32, Expr::Op(i32c(0)));
+    let sum = b.set(ValTy::I64, Expr::Op(i64c(0)));
+    let Ty::Payload(pl) = ty else {
+        encode(b, ty, vals, k, p);
+        return (summed, sum);
+    };
+    let case = vals[*k];
+    *k += 1;
+    let case64 = b.un(UnOp::ExtendU, ValTy::I32, l(case));
+    put_varint(b, p, l(case64));
+    for (ci, (_, fields)) in pl.cases.iter().enumerate() {
+        let start = *k;
+        let width: usize = fields.iter().map(|(_, t)| flat(*t).len()).sum();
+        let summed_field = sums.get(ci).copied().flatten();
+        if width > 0 {
+            let is = b.bin32(BinOp::Eq, l(case), i32c(ci as i32));
+            b.if_(l(is), |b| {
+                let mut inner = start;
+                for (fi, (_, t)) in fields.iter().enumerate() {
+                    if Some(fi) == summed_field {
+                        b.assign(summed, Expr::Op(i32c(1)));
+                        b.assign(sum, Expr::Op(l(vals[inner])));
+                        inner += 1;
+                        continue;
+                    }
+                    encode(b, *t, vals, &mut inner, p);
+                }
+            });
+        }
+        *k = start + width;
+    }
+    (summed, sum)
+}
+
+/// [`decode`] of an enum value whose cases may sum: when `at` is not 0 the record
+/// was summed, its total the `i64` at `at`, and the bytes lack the summed value,
+/// which takes the total.
+pub fn decode_summed(
+    b: &mut FnBuilder,
+    ty: Ty,
+    outs: &[Local],
+    k: &mut usize,
+    p: Local,
+    sums: &CaseSums,
+    at: Local,
+) {
+    let Ty::Payload(pl) = ty else {
+        decode(b, ty, outs, k, p);
+        return;
+    };
+    let v = read_varint(b, p);
+    let case = outs[*k];
+    b.assign(case, Expr::Un(UnOp::Wrap, ValTy::I64, l(v)));
+    *k += 1;
+    for (ci, (_, fields)) in pl.cases.iter().enumerate() {
+        let start = *k;
+        let width: usize = fields.iter().map(|(_, t)| flat(*t).len()).sum();
+        let summed_field = sums.get(ci).copied().flatten();
+        if width > 0 {
+            let is = b.bin32(BinOp::Eq, l(case), i32c(ci as i32));
+            b.if_(l(is), |b| {
+                let mut inner = start;
+                for (fi, (_, t)) in fields.iter().enumerate() {
+                    if Some(fi) == summed_field {
+                        let out = outs[inner];
+                        b.if_else(
+                            l(at),
+                            |b| {
+                                let total = b.load(MemTy::I64, l(at), 0);
+                                b.assign(out, Expr::Op(l(total)));
+                            },
+                            |b| {
+                                let mut one = inner;
+                                decode(b, *t, outs, &mut one, p);
+                            },
+                        );
+                        inner += 1;
+                        continue;
+                    }
+                    decode(b, *t, outs, &mut inner, p);
+                }
+            });
+        }
+        *k = start + width;
     }
 }
 

@@ -579,6 +579,10 @@ pub struct ComponentSig {
     /// `pub component`: another mod's brain file may name its `pub` functions
     /// [X4, H2].
     pub public: bool,
+    /// A dependency's `pub component`, by that mod's id, as its surface declares it:
+    /// its `pub` functions' signatures, which the mod's code calls on another
+    /// entity through the host (X4). None for the mod's own.
+    pub foreign: Option<String>,
 }
 
 impl ComponentSig {
@@ -1210,11 +1214,35 @@ fn body_calls(body: &SyntaxNode) -> (bool, Vec<(Option<String>, String)>) {
 }
 
 /// The item tree and signatures of one parsed file.
+/// `sum` goes on an enum case's value, which a raise sums (`picked_up(kind: Item,
+/// sum amount: int)`), and nowhere else [rung 13, E4].
+fn sum_outside_cases(node: &SyntaxNode, in_case: bool, diags: &mut Vec<Diagnostic>) {
+    use patina_syntax::SyntaxKind as K;
+    let in_case = in_case || node.kind == K::EnumCase;
+    for child in node.nodes() {
+        if !in_case
+            && let Some(p) = ast::Param::cast(child)
+            && let Some(word) = p.sum()
+        {
+            diags.push(
+                Diagnostic::error(
+                    "P0496",
+                    word.range,
+                    "`sum` goes on a value of an enum's case, which equal raises in a tick add up",
+                )
+                .help("take `sum` off; write it in the enum: `picked_up(kind: Item, sum amount: int)`"),
+            );
+        }
+        sum_outside_cases(child, in_case, diags);
+    }
+}
+
 pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
     let mut out = FileItems::default();
     let Some(sf) = ast::SourceFile::cast(tree) else {
         return out;
     };
+    sum_outside_cases(tree, false, &mut out.diagnostics);
     // Types are Capitalized and values lowercase, everywhere a name is declared
     // [C8]: the types and what they hold here, a component's members below, a
     // body's locals in the checker.
@@ -1326,6 +1354,7 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
             brains: Vec::new(),
             hooks: Vec::new(),
             public: comp.public,
+            foreign: None,
         };
         // What it says it offers [X3]. A trait's events are the offerer's own.
         for t in comp.traits.iter().copied() {
@@ -1477,6 +1506,24 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
                                         a_type(cx.prelude, ty)
                                     ),
                                 ));
+                            }
+                            // A raise sums one value at most: one carried value
+                            // may be an enum with a case that sums [rung 13, E4].
+                            if cx.prelude.sums(ty)
+                                && let Some((first, _)) =
+                                    params.iter().find(|(_, t)| cx.prelude.sums(*t))
+                            {
+                                out.diagnostics.push(
+                                    Diagnostic::error(
+                                        "P0497",
+                                        pn.range,
+                                        format!(
+                                            "`{}` carries `{first}` already, whose cases sum a value: a raise sums one",
+                                            nm.text
+                                        ),
+                                    )
+                                    .help("carry one value whose cases say `sum`"),
+                                );
                             }
                             params.push((pn.text.clone(), ty));
                         }
@@ -1832,6 +1879,7 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
             brains: Vec::new(),
             hooks: Vec::new(),
             public: false,
+            foreign: None,
         };
         let me = holder.self_ty().unwrap_or(Ty::Error);
         let mut named: Vec<(String, TextRange)> = members
@@ -2116,10 +2164,11 @@ fn needs_and_events(
     components: &[ComponentSig],
 ) -> Vec<(String, Diagnostic)> {
     let mut out = Vec::new();
+    // The mod's own: a dependency's is named only on another entity [X4].
     let real = |name: &str| {
         components
             .iter()
-            .find(|c| c.is_component() && c.name == name)
+            .find(|c| c.is_component() && c.foreign.is_none() && c.name == name)
     };
     for c in components {
         // What a setting's thing must carry is a component of the mod; so is the
@@ -2157,6 +2206,28 @@ fn needs_and_events(
         }
         for n in &c.needs {
             if real(&n.component).is_some() || host_part(prelude, &n.component) {
+                continue;
+            }
+            if let Some(module) = components
+                .iter()
+                .find(|x| x.name == n.component)
+                .and_then(|x| x.foreign.as_deref())
+            {
+                out.push((
+                    c.file.clone(),
+                    Diagnostic::error(
+                        "P0223",
+                        n.component_range,
+                        format!(
+                            "`{}` is `{module}`'s: a component needs only its own mod's",
+                            n.component
+                        ),
+                    )
+                    .help(format!(
+                        "call it on the entity instead: `entity.{}.…` with `with {}`",
+                        n.component, n.component
+                    )),
+                ));
                 continue;
             }
             let known = components

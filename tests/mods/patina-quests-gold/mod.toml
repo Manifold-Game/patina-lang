@@ -1,0 +1,18 @@
+# Rung 13's stand-in for the experience's currency (docs/slice-13-report.md): an
+# amount and the purse a player carries it in. It grants the questbook minting
+# (`data/declarations/mint_grants.ron`), so a quest's `Coins` reward mints the
+# currency straight into the purse.
+[package]
+id = "patina-quests-gold"
+name = "patina-quests-gold"
+display_name = "Patina Quests Gold"
+version = "0.1.0"
+sdk = "0.2"
+side = "both"
+kind = "game-module"
+wasm = "patina_quests_gold.component.wasm"
+data_format = 1
+
+# Patina modules keep nothing in their own memory between calls.
+[runtime]
+memory = "scratch"

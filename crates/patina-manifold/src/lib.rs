@@ -36,6 +36,7 @@ pub mod timers;
 pub mod upgrade;
 pub mod wire;
 pub mod world;
+pub mod xcalls;
 
 use patina_host::HostBundle;
 use patina_ir::lower::Lowered;
@@ -113,6 +114,12 @@ pub struct LinkInput<'a> {
     pub uses: &'a [String],
     /// The mod's amount types (`pub amount Coins`), by index.
     pub amounts: &'a [String],
+    /// The amount types of `amounts` that are a dependency's, by index, each with
+    /// its mod [X4; rung 13]. The rest are the mod's own.
+    pub amount_owners: &'a [(usize, String)],
+    /// The dependencies' `pub` components the mod's code calls through the host,
+    /// their functions named `<mod>::<Component>.<fn>` [X4; rung 13].
+    pub foreign: &'a [ComponentSig],
     /// The host prelude with the mod's own enums after its own.
     pub prelude: &'a HostPrelude,
     /// Where predicted handlers' code makes the effects the engine compares (the
@@ -534,6 +541,19 @@ impl Backend {
         );
         glue.pred_global = pred_global;
         glue.settings_read = input.settings_read.clone();
+        glue.case_sums = input.prelude.case_sums.clone();
+        glue.amount_owners = input.amount_owners.to_vec();
+        // The mod's events that carry a value whose case sums [rung 13, E4].
+        glue.summed_keys = input
+            .components
+            .iter()
+            .flat_map(|c| {
+                c.events
+                    .iter()
+                    .filter(|e| e.params.iter().any(|(_, t)| input.prelude.sums(*t)))
+                    .map(move |e| format!("{}:{}.{}", input.mod_id, decls::snake(&c.name), e.name))
+            })
+            .collect();
         glue.blocks = input
             .components
             .iter()
@@ -905,6 +925,10 @@ impl Backend {
             let f = glue.emit_with(&mut m)?;
             m.functions.push(f);
         }
+        if calling::calls(&m, glue_ext::EMIT_SUMMED) {
+            let f = glue.emit_summed(&mut m)?;
+            m.functions.push(f);
+        }
         // A block's events are raised on its cell [E8].
         if calling::calls(&m, blocks::EMIT_BLOCK) {
             let f = glue.emit_block_fn(&mut m)?;
@@ -970,6 +994,37 @@ impl Backend {
                     _ => calling::remote_guard_fn(&guard, access.is_some_and(|a| !a.reaches)),
                 });
             }
+        }
+        // A dependency's function called on another entity goes through the host,
+        // by its id, the component's type and its signature [X4; rung 13].
+        let mut function_calls: Vec<(u64, String, u64)> = Vec::new();
+        {
+            let key = |a: u16| glue.amount_key(&format!("#{a}")).unwrap_or_default();
+            for c in input.foreign {
+                for f in &c.fns {
+                    let entry = patina_ir::remote_entry(&f.qualified);
+                    if m.function(&entry).is_some() || !calling::calls(&m, &entry) {
+                        continue;
+                    }
+                    let e = glue.foreign_entry(c, f)?;
+                    m.functions.push(e);
+                    // It may come back into this mod: the run's frames go to the
+                    // host around it.
+                    let guard = patina_ir::remote_guard(&f.qualified);
+                    if calling::calls(&m, &guard) {
+                        m.functions.push(calling::remote_guard_fn(&guard, false));
+                    }
+                    function_calls.push((
+                        xcalls::function_id(&f.qualified),
+                        f.qualified.clone(),
+                        xcalls::signature(input.prelude, f, &key),
+                    ));
+                }
+            }
+        }
+        if !function_calls.is_empty() {
+            let f = glue.xcall_fn(&mut m)?;
+            m.functions.push(f);
         }
         if glue.logs_refusals {
             for f in glue.log_refusals(&mut m)? {
@@ -1171,6 +1226,18 @@ impl Backend {
                 }
                 if !part.settings && !all_writes.contains(&id) {
                     all_writes.push(id);
+                }
+            }
+        }
+        // What the mod's code asks of a dependency's components on an entity
+        // (`with CoinPurse`): read through the bundle by the component's type
+        // [X4; rung 13].
+        for c in input.foreign {
+            let name = patina_ir::lower::has_component(&c.name);
+            if m.functions.iter().any(|f| calls(&f.body, &name)) {
+                let id = xcalls::component_type(c.foreign.as_deref().unwrap_or_default(), &c.name);
+                if !all_parts.contains(&id) {
+                    all_parts.push(id);
                 }
             }
         }
@@ -1574,6 +1641,13 @@ impl Backend {
                             .script_event
                             .ok_or("this engine delivers no script events to handlers")?;
                         host_kinds |= 1 << bit;
+                        // Its raises may arrive summed [rung 13, E4].
+                        if glue.summed_keys.contains(key) {
+                            let summed = self.resolved.script_event_summed.ok_or(
+                                "this engine has no summed raises (feature `summed_raises`)",
+                            )?;
+                            host_kinds |= 1 << summed;
+                        }
                         if !scope.script_events.contains(key) {
                             scope.script_events.push(key.clone());
                         }
@@ -1948,6 +2022,13 @@ impl Backend {
                 m.functions.push(f);
             }
         }
+        for c in input.foreign {
+            let name = patina_ir::lower::has_component(&c.name);
+            if m.function(&name).is_none() && m.functions.iter().any(|f| calls(&f.body, &name)) {
+                let f = glue.foreign_has_fn(&mut m, c)?;
+                m.functions.push(f);
+            }
+        }
         // What the mod's components offer to other mods [X3]: each function a
         // `pub` trait promises is one the host runs for another mod's call, by the
         // trait function's id.
@@ -2068,6 +2149,56 @@ impl Backend {
                 ),
                 function: id,
             });
+        }
+        // The `pub fn`s of the mod's own `pub` components: what a dependent's code
+        // calls on an entity, through the host, by the function's id [X4; rung 13].
+        // One a trait's offer runs already is declared once.
+        {
+            let key = |a: u16| glue.amount_key(&format!("#{a}")).unwrap_or_default();
+            for (ci, c) in input.components.iter().enumerate() {
+                if !c.is_component() || !c.public {
+                    continue;
+                }
+                for (fi, f) in c.fns.iter().enumerate() {
+                    let id = offers::function_id(input.mod_id, &f.qualified);
+                    if !xcalls::callable(input.prelude, f) || functions.iter().any(|d| d.id == id) {
+                        continue;
+                    }
+                    let access = input.access.get(&(ci, BodyRef::Fn(fi)));
+                    let creach = reach(input.components, ci);
+                    let e = glue.component_fn_entry(&mut m, &frames, &creach, f, access)?;
+                    offer_entries.push((id, e.name.clone()));
+                    m.functions.push(e);
+                    let (reads, writes) = match access {
+                        Some(a) if !a.reaches && !a.everything => {
+                            let touch = frames::Touch::of(&frames, a);
+                            let (mut reads, mut writes) = (Vec::new(), Vec::new());
+                            for &c in &creach {
+                                for (k, part) in frames[c].parts.iter().enumerate() {
+                                    let id = type_id(&part.key(input.mod_id));
+                                    if k == 0 || touch.loads[c] & (1 << k) != 0 {
+                                        reads.push(id);
+                                    }
+                                    if touch.writes[c] & (1 << k) != 0 {
+                                        writes.push(id);
+                                    }
+                                }
+                            }
+                            (reads, writes)
+                        }
+                        _ => (all_parts.clone(), all_writes.clone()),
+                    };
+                    functions.push(decls::FunctionDecl {
+                        id,
+                        name: offers::function_name(input.mod_id, &f.qualified),
+                        signature: xcalls::signature(input.prelude, f, &key),
+                        reads,
+                        writes,
+                        predicted: false,
+                        domains: true,
+                    });
+                }
+            }
         }
         // A creature's hooks [H2 to H5]: each an entry the engine calls through
         // `plugin-calls`, declared with what it reads and writes (E1).
@@ -2221,12 +2352,14 @@ impl Backend {
                 persist: input.persist,
                 uses: input.uses,
                 amounts: input.amounts,
+                amount_owners: input.amount_owners,
                 asset_registries: &self.resolved.asset_registries,
                 upgrades: &upgrade_decls,
                 functions: &functions,
                 offers: &offer_decls,
                 traits: &trait_decls,
                 method_calls: &method_calls,
+                function_calls: &function_calls,
                 predicted: &pred_decls,
                 replicated_settings: &replicated,
                 motion_kinds: &motion_kinds,
@@ -2286,10 +2419,19 @@ impl Backend {
             .collect();
         Ok(Linked {
             replicated_parts,
-            data_files: decls::amount_kind_files(input.mod_id, input.amounts)
-                .into_iter()
-                .chain(data_kinds::file(input.prelude))
-                .collect(),
+            data_files: decls::amount_kind_files(
+                input.mod_id,
+                &input
+                    .amounts
+                    .iter()
+                    .enumerate()
+                    .filter(|(i, _)| !input.amount_owners.iter().any(|(at, _)| at == i))
+                    .map(|(_, a)| a.clone())
+                    .collect::<Vec<_>>(),
+            )
+            .into_iter()
+            .chain(data_kinds::file(input.prelude))
+            .collect(),
             component,
             core: core.bytes,
             declarations,

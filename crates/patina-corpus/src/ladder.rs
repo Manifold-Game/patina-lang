@@ -294,12 +294,16 @@ struct Standins {
     happenings: Option<String>,
     /// The party team's component, whose key names its kind [rung 13].
     party: Option<String>,
+    /// The experience's currency and the purse it goes into, which a quest's
+    /// `Coins` reward mints into [rung 13].
+    gold: Option<String>,
 }
 
 const MAIL: &str = "tests/mods/patina-auction/scripts/mail.pta";
 const HAPPENINGS: &str = "tests/mods/patina-quests/scripts/happenings.pta";
 const PARTY: &str = "tests/mods/patina-quests/scripts/party.pta";
 const PURSE: &str = "tests/mods/patina-coin/scripts/coin_purse.pta";
+const GOLD: &str = "tests/mods/patina-quests-gold/scripts/gold.pta";
 
 const SCOREBOARD: &str = "tests/mods/patina-koth/scripts/scoreboard.pta";
 const PULL: &str = "tests/mods/patina-grapple/scripts/pull.pta";
@@ -333,6 +337,7 @@ impl Standins {
             purse: read(PURSE),
             happenings: read(HAPPENINGS),
             party: read(PARTY),
+            gold: read(GOLD),
             towers: TOWERS
                 .iter()
                 .filter_map(|(component, file)| {
@@ -436,6 +441,17 @@ fn build_mod(
     {
         db.set_file("scripts/base__purse.pta", text.clone());
         used.insert(PURSE.to_string());
+    }
+    // The currency a quest's reward mints into its purse: when a script mints
+    // it, and none declares it [rung 13].
+    let wants_gold = scripts.iter().any(|(_, t)| t.contains("Gold.mint("));
+    if wants_gold
+        && !scripts.iter().any(|(_, t)| t.contains("amount Gold"))
+        && !declares("CoinPurse")
+        && let Some(text) = &standins.gold
+    {
+        db.set_file("scripts/base__gold.pta", text.clone());
+        used.insert(GOLD.to_string());
     }
     // The questbook's stream: when a script hears it, and none declares it.
     let wants_happenings = scripts
@@ -670,8 +686,16 @@ pub fn run(root: &Path, files: &[PathBuf], backend: Option<&Arc<Backend>>) -> La
         // `swap` is that file's name, and the mistake's name and text.
         // Where a brain file may name script code: the host's places (E12).
         let places = &backend.slots;
+        // What the folder's experience declares besides the corpus's catalog: its
+        // own `assets.txt`, as its mods' data would (rung 13: the questbook's
+        // players carry the currency's purse).
+        let folder_assets =
+            Assets::parse(&std::fs::read_to_string(folder.join("assets.txt")).unwrap_or_default());
         let assets_with = |id: &str, swap: Option<(&str, &str, &str)>| {
             let mut own = assets.clone();
+            for (key, kind) in folder_assets.iter() {
+                own.add(kind, key);
+            }
             for def in block_defs(folder, id, &first) {
                 own.add_block(def);
             }

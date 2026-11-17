@@ -1,0 +1,5 @@
+// The mods that may mint this mod's amount kinds (quests for rung 13, E7): the
+// questbook mints `Coins` rewards straight into a player's purse.
+[
+    (kind: "patina-quests-gold:gold", minters: ["patina-quests"]),
+]

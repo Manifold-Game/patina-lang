@@ -76,6 +76,18 @@ pub struct Glue<'a> {
     pub blocks: BTreeSet<String>,
     /// The holders (by index) whose code reads a setting while it runs.
     pub settings_read: BTreeSet<usize>,
+    /// Each enum case's summed value: the enum, the case, the value's place
+    /// (`HostPrelude::case_sums`) [rung 13, E4].
+    pub case_sums: Vec<(Ty, u16, u16)>,
+    /// Where a summed record's total is while its handlers run (0: the record
+    /// being handled is not summed), made the first time a handler can hear one.
+    pub sum_at: std::cell::RefCell<Option<patina_ir::GlobalId>>,
+    /// The mod's script events (by full key) that carry a value whose case sums:
+    /// their raises may arrive summed (`ScriptEventSummed`, E4).
+    pub summed_keys: BTreeSet<String>,
+    /// The amount types of [`Self::amounts`] that are a dependency's, by index,
+    /// each with its mod [X4; rung 13].
+    pub amount_owners: Vec<(usize, String)>,
 }
 
 /// What [`Glue::lower_host`] found the module uses.
@@ -236,7 +248,34 @@ impl<'a> Glue<'a> {
             cell: Default::default(),
             blocks: BTreeSet::new(),
             settings_read: BTreeSet::new(),
+            case_sums: Vec::new(),
+            sum_at: Default::default(),
+            summed_keys: BTreeSet::new(),
+            amount_owners: Vec::new(),
         }
+    }
+
+    /// Each case's summed value of enum `ty`, when some case of it sums one.
+    pub fn sums_of(&self, ty: Ty) -> Option<Vec<Option<usize>>> {
+        let Ty::Payload(pl) = ty else { return None };
+        if !self.case_sums.iter().any(|(t, ..)| *t == ty) {
+            return None;
+        }
+        Some(
+            (0..pl.cases.len())
+                .map(|ci| {
+                    self.case_sums
+                        .iter()
+                        .find(|(t, c, _)| *t == ty && usize::from(*c) == ci)
+                        .map(|(_, _, f)| usize::from(*f))
+                })
+                .collect(),
+        )
+    }
+
+    /// [`Self::sum_at`], made on first use.
+    pub(crate) fn sum_global(&self, m: &mut Module) -> patina_ir::GlobalId {
+        *self.sum_at.borrow_mut().get_or_insert_with(|| m.global(0))
     }
 
     fn iface(&self, name: &str) -> String {
@@ -846,8 +885,9 @@ impl<'a> Glue<'a> {
         Ok(())
     }
 
-    /// The registry key of the mod's amount type `#i`: `<mod>:<amount_in_snake>`.
-    fn amount_key(&self, kind: &str) -> Result<String, String> {
+    /// The registry key of the mod's amount type `#i`: `<mod>:<amount_in_snake>`,
+    /// a dependency's under that mod's id [X4].
+    pub(crate) fn amount_key(&self, kind: &str) -> Result<String, String> {
         let i: usize = kind
             .strip_prefix('#')
             .and_then(|n| n.parse().ok())
@@ -856,7 +896,12 @@ impl<'a> Glue<'a> {
             .amounts
             .get(i)
             .ok_or_else(|| format!("the mod has no amount #{i}"))?;
-        Ok(format!("{}:{}", self.mod_id, crate::decls::snake(name)))
+        let owner = self
+            .amount_owners
+            .iter()
+            .find(|(at, _)| *at == i)
+            .map_or(self.mod_id, |(_, m)| m.as_str());
+        Ok(format!("{owner}:{}", crate::decls::snake(name)))
     }
 
     /// Host instructions to calls: bindings to their glue, faults to `failing` then a
@@ -1781,6 +1826,22 @@ impl<'a> Glue<'a> {
             }
             None => None,
         };
+        // A tick's summed raises of an event whose value's case sums, as one
+        // record (`ScriptEventSummed`, E4): heard where such an event is.
+        let summed_fields = match self.resolved.script_event_summed {
+            Some(_)
+                if dispatches
+                    .iter()
+                    .any(|d| d.event.key().is_some_and(|k| self.summed_keys.contains(k))) =>
+            {
+                let v = schemas.variant("HostEvent", "ScriptEventSummed")?.clone();
+                match &v.payload {
+                    Payload::Struct(f) => Some((f.clone(), self.sum_global(m))),
+                    _ => return Err("`HostEvent::ScriptEventSummed` carries no fields".into()),
+                }
+            }
+            _ => None,
+        };
         let mut keys: Vec<(String, patina_ir::DataId)> = Vec::new();
         for d in dispatches {
             if let Some(k) = d.event.key()
@@ -1855,6 +1916,15 @@ impl<'a> Glue<'a> {
                     neither = b.bin32(BinOp::And, l(neither), l(not));
                     is
                 });
+                let is_summed = match (&summed_fields, self.resolved.script_event_summed) {
+                    (Some(_), Some(sv)) => {
+                        let is = b.bin32(BinOp::Eq, l(d), i32c(sv as i32));
+                        let not = b.un(UnOp::Eqz, ValTy::I32, l(is));
+                        neither = b.bin32(BinOp::And, l(neither), l(not));
+                        Some(is)
+                    }
+                    _ => None,
+                };
                 b.if_(l(is_entity), |b| {
                     // `Entity { event }`: the bytes are a postcard `EntityEvent`.
                     let n = read_varint32(b, p);
@@ -1938,12 +2008,29 @@ impl<'a> Glue<'a> {
                 b.if_(l(script_only), |b| {
                     if let Some(fields) = &script_fields
                         && let Err(e) = self.script_event(
-                            b, fields, p, handle, dispatches, frames, &mut skips, &keys,
+                            b, fields, p, handle, dispatches, frames, &mut skips, &keys, None,
                         )
                     {
                         failure = Err(e);
                     }
                 });
+                if let (Some(is), Some((fields, g))) = (is_summed, &summed_fields) {
+                    b.if_(l(is), |b| {
+                        if let Err(e) = self.script_event(
+                            b,
+                            fields,
+                            p,
+                            handle,
+                            dispatches,
+                            frames,
+                            &mut skips,
+                            &keys,
+                            Some(*g),
+                        ) {
+                            failure = Err(e);
+                        }
+                    });
+                }
                 if let (Some(is), Some((_, fields))) = (is_request, &request) {
                     b.if_(l(is), |b| {
                         if let Err(e) = self.request_record(
@@ -2404,7 +2491,9 @@ impl<'a> Glue<'a> {
     }
 
     /// A `ScriptEvent { entity, id, key, args, public }`: to every component that
-    /// handles the event of that key, on that entity.
+    /// handles the event of that key, on that entity. With `summed`, a
+    /// `ScriptEventSummed` (its `sum` and `raises` too): while its handlers run,
+    /// the global holds where the total is, which the summed value takes [E4].
     #[allow(clippy::too_many_arguments)]
     fn script_event(
         &self,
@@ -2416,8 +2505,9 @@ impl<'a> Glue<'a> {
         frames: &[Frame<'_>],
         skips: &mut Skips<'_>,
         keys: &[(String, patina_ir::DataId)],
+        summed: Option<patina_ir::GlobalId>,
     ) -> Result<(), String> {
-        let (mut entity, mut id, mut key) = (None, None, None);
+        let (mut entity, mut id, mut key, mut total) = (None, None, None, None);
         // The event's values, as their bytes: where they are and how many. Read
         // only in a mod with a handler that is given some.
         let wanted = dispatches.iter().any(|d| {
@@ -2444,9 +2534,28 @@ impl<'a> Glue<'a> {
                     b.assign(p, Expr::Bin(BinOp::Add, ValTy::I32, l(p), l(n)));
                     values = Some((at, n));
                 }
+                // The total, an `i64` (a zigzag varint), kept where the handlers'
+                // decoding finds it.
+                "sum" if summed.is_some() => {
+                    let u = read_varint(b, p);
+                    let half = b.bin64(BinOp::ShrU, l(u), i64c(1));
+                    let low = b.bin64(BinOp::And, l(u), i64c(1));
+                    let mask = b.bin64(BinOp::Sub, i64c(0), l(low));
+                    let v = b.bin64(BinOp::Xor, l(half), l(mask));
+                    let cell = b.call_fn(runtime::ALLOC, vec![i32c(8), i32c(8)], &[ValTy::I32])[0];
+                    b.store(MemTy::I64, l(cell), 0, l(v));
+                    total = Some(cell);
+                }
                 _ => skips.skip(b, &f.ty, p),
             }
         }
+        let total = match (summed, total) {
+            (Some(g), Some(cell)) => Some((g, cell)),
+            (Some(_), None) => {
+                return Err("`HostEvent::ScriptEventSummed` lacks its sum".into());
+            }
+            _ => None,
+        };
         // A dispatch takes them where another event's other entity goes.
         let (vp, vn) = match values {
             Some((at, n)) => (
@@ -2458,10 +2567,17 @@ impl<'a> Glue<'a> {
         let (Some(entity), Some(id), Some((kp, kn))) = (entity, id, key) else {
             return Err("`HostEvent::ScriptEvent` lacks its entity, id or key".into());
         };
+        if let Some((g, cell)) = total {
+            b.emit(Inst::SetGlobal(g, l(cell)));
+        }
         for d in dispatches {
             let Some(full) = d.event.key() else {
                 continue;
             };
+            // Only an event whose value's case sums is raised summed.
+            if total.is_some() && !self.summed_keys.contains(full) {
+                continue;
+            }
             let Some((_, data)) = keys.iter().find(|(k, _)| k == full) else {
                 continue;
             };
@@ -2478,6 +2594,9 @@ impl<'a> Glue<'a> {
                     &[],
                 );
             });
+        }
+        if let Some((g, _)) = total {
+            b.emit(Inst::SetGlobal(g, i32c(0)));
         }
         Ok(())
     }
@@ -2624,9 +2743,26 @@ impl<'a> Glue<'a> {
         }
         let buf = b.call_fn(runtime::ALLOC, vec![l(size), i32c(8)], &[ValTy::I32])[0];
         let q = b.set(ValTy::I32, Expr::Op(l(buf)));
+        // A value whose case sums goes by a summed raise, its summed value apart
+        // from the bytes [rung 13, E4]. A block's raise has no summed form.
+        let summing = match component.is_block() {
+            true => None,
+            false => event
+                .params
+                .iter()
+                .position(|(_, t)| self.sums_of(*t).is_some()),
+        };
+        let mut summed = None;
         let mut k = 0;
-        for (_, ty) in &event.params {
-            crate::wire::encode(&mut b, *ty, &locals, &mut k, q);
+        for (i, (_, ty)) in event.params.iter().enumerate() {
+            match self.sums_of(*ty).filter(|_| Some(i) == summing) {
+                Some(sums) => {
+                    summed = Some(crate::wire::encode_summed(
+                        &mut b, *ty, &locals, &mut k, q, &sums,
+                    ));
+                }
+                None => crate::wire::encode(&mut b, *ty, &locals, &mut k, q),
+            }
         }
         let len = b.bin32(BinOp::Sub, l(q), l(buf));
         let key = format!("{}.{}", crate::decls::snake(&component.name), event.name);
@@ -2647,18 +2783,33 @@ impl<'a> Glue<'a> {
             b.ret(vec![]);
             return b.finish();
         }
-        b.call_fn(
-            crate::glue_ext::EMIT_WITH,
-            vec![
-                l(b.param(0)),
-                Operand::Data(d),
-                i32c(key.len() as i32),
-                l(b.param(1)),
-                l(buf),
-                l(len),
-            ],
-            &[],
-        );
+        let args = vec![
+            l(b.param(0)),
+            Operand::Data(d),
+            i32c(key.len() as i32),
+            l(b.param(1)),
+            l(buf),
+            l(len),
+        ];
+        match summed {
+            Some((is, sum)) => {
+                let plain = args.clone();
+                b.if_else(
+                    l(is),
+                    |b| {
+                        let mut args = args;
+                        args.push(l(sum));
+                        b.call_fn(crate::glue_ext::EMIT_SUMMED, args, &[]);
+                    },
+                    |b| {
+                        b.call_fn(crate::glue_ext::EMIT_WITH, plain, &[]);
+                    },
+                );
+            }
+            None => {
+                b.call_fn(crate::glue_ext::EMIT_WITH, args, &[]);
+            }
+        }
         b.ret(vec![]);
         b.finish()
     }
@@ -2849,7 +3000,20 @@ impl<'a> Glue<'a> {
                                 .into_iter()
                                 .map(|t| b.local(t))
                                 .collect();
-                            crate::wire::decode(&mut b, param.ty, &outs, &mut 0, p);
+                            // A summed record's total stands for its summed value.
+                            let summing = self.sums_of(param.ty).filter(|_| {
+                                d.event.key().is_some_and(|k| self.summed_keys.contains(k))
+                            });
+                            match summing {
+                                Some(sums) => {
+                                    let g = self.sum_global(m);
+                                    let at = b.set(ValTy::I32, Expr::Op(Operand::Global(g)));
+                                    crate::wire::decode_summed(
+                                        &mut b, param.ty, &outs, &mut 0, p, &sums, at,
+                                    );
+                                }
+                                None => crate::wire::decode(&mut b, param.ty, &outs, &mut 0, p),
+                            }
                             args.extend(outs.into_iter().map(l));
                         }
                     }

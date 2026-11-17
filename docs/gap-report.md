@@ -6,13 +6,13 @@ design fragment, and lists what doesn't fit.
 
 | | Parse | Don't parse |
 |---|---|---|
-| Example scripts (must parse) | 25 | 0 |
+| Example scripts (must parse) | 28 | 0 |
 | Decided fragments (should parse) | 103 | 11 |
 | Proposed fragments | 0 | 0 |
 | Rejected fragments (needn't parse) | 136 | 59 |
 | Mistake files (syntax mistakes shouldn't parse) | 34 | 0 |
 
-13 data files (`.ron`, `.toml`) aren't Patina and were skipped.
+15 data files (`.ron`, `.toml`) aren't Patina and were skipped.
 
 ## Example scripts that don't parse
 
@@ -203,34 +203,35 @@ How often each grammar construct appears in the example scripts and in decided f
 
 | Construct | Scripts | Fragments |
 |---|---|---|
-| `enum.case_values` | 1 | 3 |
-| `expr.add` | 6 | 6 |
-| `expr.and` | 1 | 1 |
+| `enum.case_values` | 4 | 3 |
+| `expr.add` | 8 | 6 |
+| `expr.and` | 4 | 1 |
 | `expr.asset` | 42 | 31 |
-| `expr.call` | 167 | 168 |
+| `expr.call` | 235 | 168 |
 | `expr.clock_time` | 0 | 1 |
-| `expr.closure` | 3 | 3 |
-| `expr.compare` | 26 | 21 |
+| `expr.closure` | 6 | 3 |
+| `expr.compare` | 36 | 21 |
 | `expr.div` | 2 | 4 |
-| `expr.empty_map` | 1 | 1 |
-| `expr.enum_shorthand` | 34 | 28 |
+| `expr.empty_map` | 7 | 1 |
+| `expr.enum_shorthand` | 35 | 28 |
 | `expr.in` | 0 | 1 |
-| `expr.index` | 3 | 6 |
-| `expr.interpolation` | 9 | 4 |
-| `expr.labelled_arg` | 76 | 77 |
-| `expr.list` | 4 | 6 |
+| `expr.index` | 21 | 6 |
+| `expr.interpolation` | 31 | 4 |
+| `expr.labelled_arg` | 90 | 78 |
+| `expr.list` | 11 | 6 |
 | `expr.match` | 6 | 7 |
 | `expr.mul` | 7 | 8 |
 | `expr.optional_member` | 3 | 6 |
-| `expr.or` | 1 | 1 |
-| `expr.or_else` | 11 | 13 |
+| `expr.or` | 2 | 1 |
+| `expr.or_else` | 12 | 13 |
 | `expr.or_else_control` | 11 | 10 |
 | `expr.quantity` | 40 | 45 |
 | `expr.range` | 4 | 6 |
 | `expr.range_word` | 0 | 3 |
 | `expr.start` | 2 | 3 |
 | `expr.try` | 1 | 1 |
-| `expr.unary` | 12 | 9 |
+| `expr.unary` | 22 | 9 |
+| `fn.acts` | 3 | 0 |
 | `fn.arrow_body` | 10 | 4 |
 | `fn.fails` | 2 | 2 |
 | `fragment.ellipsis` | 0 | 78 |
@@ -246,26 +247,28 @@ How often each grammar construct appears in the example scripts and in decided f
 | `item.block` | 2 | 4 |
 | `item.brush` | 2 | 1 |
 | `item.client_component` | 1 | 4 |
-| `item.component` | 18 | 10 |
-| `item.enum` | 3 | 3 |
+| `item.component` | 19 | 10 |
+| `item.data` | 1 | 0 |
+| `item.enum` | 5 | 3 |
 | `item.extend` | 0 | 1 |
 | `item.gizmo` | 1 | 2 |
 | `item.import` | 0 | 2 |
-| `item.offers_trait` | 3 | 4 |
-| `item.struct` | 3 | 3 |
-| `item.trait` | 2 | 2 |
+| `item.offers_trait` | 5 | 4 |
+| `item.struct` | 11 | 3 |
+| `item.trait` | 3 | 2 |
 | `item.type_alias` | 0 | 3 |
 | `match.where` | 2 | 2 |
 | `member.event` | 6 | 6 |
-| `member.fn` | 36 | 23 |
+| `member.fn` | 48 | 23 |
 | `member.needs` | 13 | 8 |
 | `member.no_starting_value` | 5 | 3 |
 | `member.setting` | 56 | 54 |
-| `member.state` | 11 | 27 |
-| `member.sync` | 8 | 11 |
+| `member.state` | 18 | 27 |
+| `member.sync` | 13 | 11 |
 | `member.sync_event` | 0 | 1 |
-| `member.sync_scoped` | 1 | 6 |
+| `member.sync_scoped` | 6 | 6 |
 | `param.default` | 1 | 1 |
+| `param.sum` | 2 | 0 |
 | `param.variadic` | 0 | 1 |
 | `pattern.enum_case` | 13 | 5 |
 | `pattern.labelled` | 0 | 1 |
@@ -273,27 +276,28 @@ How often each grammar construct appears in the example scripts and in decided f
 | `pattern.type_with` | 0 | 1 |
 | `pattern.typed` | 4 | 6 |
 | `semicolon` | 1 | 0 |
-| `stmt.assign` | 25 | 17 |
-| `stmt.break_continue` | 3 | 2 |
+| `stmt.assign` | 43 | 17 |
+| `stmt.break_continue` | 7 | 2 |
 | `stmt.defer` | 1 | 1 |
 | `stmt.emit` | 7 | 1 |
 | `stmt.fail` | 7 | 7 |
-| `stmt.for` | 10 | 11 |
-| `stmt.for_pair` | 1 | 1 |
+| `stmt.for` | 32 | 11 |
+| `stmt.for_pair` | 2 | 1 |
 | `stmt.for_type_filter` | 0 | 1 |
-| `stmt.if` | 47 | 25 |
-| `stmt.if_let` | 11 | 5 |
-| `stmt.local` | 25 | 3 |
-| `stmt.return` | 33 | 18 |
+| `stmt.if` | 76 | 25 |
+| `stmt.if_let` | 21 | 5 |
+| `stmt.local` | 38 | 3 |
+| `stmt.return` | 41 | 18 |
 | `stmt.server_block` | 2 | 2 |
 | `stmt.while` | 2 | 1 |
-| `struct.field_default` | 2 | 1 |
-| `trait.signature` | 2 | 2 |
-| `type.list` | 3 | 3 |
-| `type.map` | 1 | 1 |
-| `type.optional` | 5 | 9 |
+| `struct.field_default` | 10 | 1 |
+| `trait.signature` | 3 | 2 |
+| `type.list` | 13 | 3 |
+| `type.map` | 7 | 1 |
+| `type.optional` | 8 | 9 |
 | `type.range` | 2 | 7 |
 | `type.range_step` | 0 | 4 |
+| `type.ref` | 2 | 0 |
 | `type.with` | 8 | 7 |
 | `wait.at_most` | 0 | 2 |
 | `wait.until` | 1 | 2 |

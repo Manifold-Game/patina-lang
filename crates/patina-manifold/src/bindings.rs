@@ -257,6 +257,10 @@ pub struct Resolved {
     /// `HostEvent::ScriptEvent`'s variant index and its kind bit: how a declared
     /// handler hears the mod's own events.
     pub script_event: Option<u32>,
+    /// `HostEvent::ScriptEventSummed`'s variant index, which is its bit (31): a
+    /// tick's summed raises of one event on one entity, as one record [rung 13,
+    /// E4].
+    pub script_event_summed: Option<u32>,
     /// `HostEvent::Request`'s variant index and its kind bit: how a declared
     /// handler hears a client's request [A7].
     pub request_event: Option<u32>,
@@ -799,6 +803,11 @@ pub fn resolve(bundle: &HostBundle, prelude: &HostPrelude) -> Result<Resolved, S
         .variant("HostEvent", "ScriptEvent")
         .ok()
         .map(|v| v.index);
+    let script_event_summed = bundle
+        .schemas
+        .variant("HostEvent", "ScriptEventSummed")
+        .ok()
+        .map(|v| v.index);
     let request_event = bundle
         .schemas
         .variant("HostEvent", "Request")
@@ -843,6 +852,7 @@ pub fn resolve(bundle: &HostBundle, prelude: &HostPrelude) -> Result<Resolved, S
         picked_up_event,
         killed_event,
         script_event,
+        script_event_summed,
         request_event,
         asset_registries: d.assets.clone(),
         server_assets: d

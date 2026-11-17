@@ -239,6 +239,32 @@ Limits are for each mod, each tick:
   resets the whole map in the engine, and the items it held stay in cells no entry
   names.
 
+## Calls between mods
+
+- A dependency's `pub component` and its `pub fn`s are named as the mod's own are:
+  `p.CoinPurse.deposit(coins)`, with `with CoinPurse` where the entity might lack it.
+  The call goes through the host and runs as the dependency's mod, under its
+  permissions; what it is handed (an amount too) is its own from then on, and can't be
+  used after the call.
+- A dependency's function that can fail (`fails`), or that waits, can't be called
+  from another mod yet: "`withdraw` is `cash`'s, and another mod can't call it in this
+  compiler: it can fail, and a failure doesn't cross between mods yet". Nor can one
+  that takes or gives a list, a map, a text, a `T?` or a trait's value.
+- A dependency's component is named on another entity only: not in `needs`, and its
+  `pub var`s aren't read from another mod yet.
+- A dependency's `pub amount` is minted only where its owner grants it (its
+  `data/declarations/mint_grants.ron`) and the mod lists `item.mint-granted` under
+  `[permissions] uses`; without the node the build is refused (P0472).
+
+## Raises that sum
+
+- `sum` goes on one `int` value of an enum's case (`picked_up(kind: Item, sum amount:
+  int)`). A raise whose value's case sums is merged with the tick's equal raises on the
+  same entity, and the handler hears their total once; a case without one is raised as
+  it is. Only a value the event carries itself sums, not one inside a struct or a list,
+  and one event carries at most one value whose cases sum. A block's raise has no summed
+  form: it is raised as it is.
+
 ## Strings
 
 - A `string` has `starts_with(prefix)` and `after(prefix)`, the rest after `prefix` or

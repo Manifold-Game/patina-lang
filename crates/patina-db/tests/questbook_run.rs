@@ -18,22 +18,20 @@ use patina_interp::scripted::Scripted;
 use patina_wasm::abi::Types;
 use review_backend_support::*;
 
-/// The questbook's scripts, with the stand-ins the ladder builds it with. Rewards
-/// are `Items` only: `Coins` waits on E7.
+/// The questbook's scripts, with the stand-ins the ladder builds it with: the
+/// currency and its purse in the same mod, as the ladder has them.
 fn scripts() -> Vec<(String, String)> {
     let ex = |f: &str| read(&format!("examples/scripts/11-questbook/{f}"));
-    let rewards = ex("rewards.pta");
-    let items_only = rewards
-        .split("// Coins of the experience's currency")
-        .next()
-        .unwrap()
-        .to_string();
     vec![
         ("questbook.pta".into(), ex("questbook.pta")),
         ("quests.pta".into(), ex("quests.pta")),
         ("tasks.pta".into(), ex("tasks.pta")),
         ("progress.pta".into(), ex("progress.pta")),
-        ("rewards.pta".into(), items_only),
+        ("rewards.pta".into(), ex("rewards.pta")),
+        (
+            "gold.pta".into(),
+            read("tests/mods/patina-quests-gold/scripts/gold.pta"),
+        ),
         (
             "happenings.pta".into(),
             read("tests/mods/patina-quests/scripts/happenings.pta"),
@@ -45,7 +43,7 @@ fn scripts() -> Vec<(String, String)> {
     ]
 }
 
-/// The example's chapter, its `Coins` reward left out (E7).
+/// The example's chapter.
 const CHAPTER: &str = "Chapter(
     id: \"game:harvest\",
     title: \"The First Harvest\",
@@ -58,7 +56,8 @@ const CHAPTER: &str = "Chapter(
          requires: [\"first_seeds\"],
          tasks: [(id: \"petals\", kind: Collect(item: \"game:night_petal\", count: 8)),
                  (id: \"golem\", kind: Kill(creature: \"frostcraft:ice_golem\", count: 1))],
-         rewards: [(id: \"lantern\", kind: Items(item: \"game:moon_lantern\", count: 1))]),
+         rewards: [(id: \"lantern\", kind: Items(item: \"game:moon_lantern\", count: 1)),
+                   (id: \"coins\", kind: Coins(amount: 50))]),
     ],
 )
 ";
@@ -95,7 +94,7 @@ fn harvest() -> Vec<Q> {
                 ("petals", "Collect", "game:night_petal", 8),
                 ("golem", "Kill", "frostcraft:ice_golem", 1),
             ],
-            rewards: vec![("lantern", "game:moon_lantern", 1)],
+            rewards: vec![("lantern", "game:moon_lantern", 1), ("coins", "", 50)],
         },
     ]
 }
@@ -125,7 +124,11 @@ fn chapter(quests: &[Q]) -> Vec<u8> {
         }
         b = b.uint(q.rewards.len() as u64);
         for (id, item, count) in &q.rewards {
-            b = b.text(id).text("Items").text(item).int(*count);
+            // No item: the currency's `Coins(amount:)`.
+            b = match *item {
+                "" => b.text(id).text("Coins").int(*count),
+                _ => b.text(id).text("Items").text(item).int(*count),
+            };
         }
     }
     b.done()
@@ -135,9 +138,20 @@ fn chapter_bytes() -> Vec<u8> {
     chapter(&harvest())
 }
 
+/// The corpus's assets with the questbook folder's own: every player carries the
+/// currency's purse.
+fn questbook_assets() -> patina_sema::Assets {
+    let mut a = assets();
+    let folder = patina_sema::Assets::parse(&read("examples/scripts/11-questbook/assets.txt"));
+    for (key, kind) in folder.iter() {
+        a.add(kind, key);
+    }
+    a
+}
+
 fn questbook(backend: &Arc<patina_manifold::Backend>) -> patina_manifold::Linked {
     let mut db = Db::new(Arc::clone(backend));
-    db.set_assets(assets());
+    db.set_assets(questbook_assets());
     for (path, text) in scripts() {
         db.set_file(&format!("scripts/{path}"), text);
     }
@@ -187,6 +201,10 @@ struct World {
     /// Stacks minted (kind, count, reason) and received (held, by whom).
     minted: Vec<(String, u32, String)>,
     received: Vec<(u32, u64, u64)>,
+    /// Amounts minted (kind, count, reason), and each held value put in a cell
+    /// (held, the cell's component and path).
+    coined: Vec<(String, u64, String)>,
+    put: Vec<(u32, String, String)>,
     /// What `print.warn` wrote.
     warnings: Vec<String>,
     /// The bag a `containers-of` asked about, for the `count` after it.
@@ -411,6 +429,32 @@ fn engine(h: &mut Scripted, backend: &patina_manifold::Backend, world: Rc<RefCel
         world.minted.push((kind, count, reason));
         cx.u8(rp, 0);
         cx.u32(rp + spo, world.minted.len() as u32);
+        Ok(vec![])
+    });
+    // Amounts: minted with a reason, and put in a cell. Their held values
+    // follow the stacks'.
+    let ret = t.result_of(&iface("item/amounts"), "mint").unwrap();
+    let (apo, _, _) = t.result_payload(&ret).unwrap();
+    let w = Rc::clone(&world);
+    h.on("manifold:item/amounts#mint", move |cx, args| {
+        let kind = cx.text(args[0], args[1]);
+        let count = args[2].i64() as u64;
+        let reason = cx.text(args[3], args[4]);
+        let rp = args[5].i32() as u32;
+        let mut world = w.borrow_mut();
+        world.coined.push((kind, count, reason));
+        cx.u8(rp, 0);
+        cx.u32(rp + apo, 100 + world.coined.len() as u32);
+        Ok(vec![])
+    });
+    let w = Rc::clone(&world);
+    h.on("manifold:item/amounts#put", move |cx, args| {
+        let held = args[0].i32() as u32;
+        let component = cx.text(args[2], args[3]);
+        let path = cx.text(args[4], args[5]);
+        w.borrow_mut().put.push((held, component, path));
+        let rp = args[args.len() - 1].i32() as u32;
+        cx.u8(rp, 0);
         Ok(vec![])
     });
     let w = Rc::clone(&world);
@@ -646,6 +690,54 @@ fn a_player_claims_a_done_quest_once() {
     assert_eq!(progress(&mut run, ANNE.body), want);
 }
 
+/// A `Coins` reward: the questbook mints the currency (its own here, as the
+/// ladder builds it; a dependency's by grant in the e2e) into the purse every
+/// player carries.
+#[test]
+fn a_coins_reward_is_minted_into_the_players_purse() {
+    let Some(backend) = backend() else { return };
+    let linked = questbook(&backend);
+    let decls = declared(&backend, &linked);
+    let world = Rc::new(RefCell::new(World {
+        now_ms: 1_000,
+        revision: 3,
+        chapters: vec![("game:harvest".into(), chapter_bytes())],
+        players: vec![ANNE],
+        handles: [(ANNE.body_id, ANNE.body), (CARRIER.1, CARRIER.0)].into(),
+        ..World::default()
+    }));
+    let mut h = Scripted::new();
+    engine(&mut h, &backend, Rc::clone(&world));
+    give(&mut h, &decls, CARRIER.0, "questbook");
+    give(&mut h, &decls, ANNE.body, "quest_progress");
+    give(&mut h, &decls, ANNE.body, "coin_purse");
+    let raised = Rc::new(RefCell::new(Vec::new()));
+    realm(&mut h, &backend, Rc::clone(&raised));
+    let mut run = Run::new(&linked, h);
+    let next = "game:harvest/night_gardener";
+    happened(&mut run, ANNE, Seen::Picked("base:wheat_seeds", 16));
+    happened(&mut run, ANNE, Seen::Picked("game:night_petal", 8));
+    happened(&mut run, ANNE, Seen::Killed("frostcraft:ice_golem"));
+    claim(&mut run, ANNE, next);
+    let world = world.borrow();
+    assert_eq!(
+        world.minted,
+        [(
+            "game:moon_lantern".to_string(),
+            1,
+            "quest reward".to_string()
+        )]
+    );
+    assert_eq!(
+        world.coined,
+        [("game:gold".to_string(), 50, "quest reward".to_string())]
+    );
+    // The 50 minted, held as 101, put in Anne's purse.
+    assert_eq!(world.put.len(), 1, "{:?}", world.put);
+    assert_eq!(world.put[0].0, 101);
+    assert!(world.put[0].1.contains("coin_purse"), "{:?}", world.put);
+}
+
 const BOB: Player = Player {
     peer: 0,
     high: 0x1111_2222_3333_4444,
@@ -785,12 +877,27 @@ fn realm(h: &mut Scripted, backend: &patina_manifold::Backend, raised: Raised) {
         cx.u64(rp + po + opo + id_off, id);
         Ok(vec![])
     });
+    let summed = Rc::clone(&raised);
     h.on("manifold:entity/messages#raise", move |cx, args| {
         let event = cx.text(args[1], args[2]);
         let values = cx.bytes(args[3], args[4]);
         raised
             .borrow_mut()
             .push((args[0].i64() as u64, event, values));
+        let rp = args[args.len() - 1].i32() as u32;
+        cx.u8(rp, 0);
+        Ok(vec![])
+    });
+    // A summed raise: its event named with the total it carries apart (E4).
+    h.on("manifold:entity/messages#raise-summed", move |cx, args| {
+        let event = cx.text(args[1], args[2]);
+        let values = cx.bytes(args[3], args[4]);
+        let sum = args[5].i64();
+        summed.borrow_mut().push((
+            args[0].i64() as u64,
+            format!("{event} summed {sum}"),
+            values,
+        ));
         let rp = args[args.len() - 1].i32() as u32;
         cx.u8(rp, 0);
         Ok(vec![])
@@ -840,7 +947,7 @@ fn a_report_is_raised_on_the_realms_carrier() {
     run.dispatch("Reporter", "use", (2, 20), (ANNE.body, ANNE.body_id))
         .unwrap();
     // On the carrier, by its lasting id, as `<component>.<event>` (the raising
-    // mod's own): Anne, then `.reported("visits", amount: 2)`.
+    // mod's own): Anne, then `.reported("visits")`, its amount, 2, summed apart.
     let values = Bytes::default()
         .uint(ANNE.peer)
         .uint(ANNE.high)
@@ -849,11 +956,14 @@ fn a_report_is_raised_on_the_realms_carrier() {
         .uint(ANNE.body_id)
         .uint(2)
         .text("visits")
-        .int(2)
         .done();
     assert_eq!(
         raised.borrow().as_slice(),
-        [(CARRIER.1, "happenings.happened".to_string(), values)]
+        [(
+            CARRIER.1,
+            "happenings.happened summed 2".to_string(),
+            values
+        )]
     );
 }
 
@@ -1176,7 +1286,7 @@ fn a_pickup_on_a_body_is_raised_on_the_realms_carrier() {
     )
     .unwrap();
     run.call("patina.rt.post", &[Val::I32(0)]).unwrap();
-    // On the carrier: Anne, then `.picked_up("base:wheat_seeds", amount: 7)`.
+    // On the carrier: Anne, then `.picked_up("base:wheat_seeds")`, the 7 apart.
     let values = Bytes::default()
         .uint(ANNE.peer)
         .uint(ANNE.high)
@@ -1185,11 +1295,14 @@ fn a_pickup_on_a_body_is_raised_on_the_realms_carrier() {
         .uint(ANNE.body_id)
         .uint(0)
         .text("base:wheat_seeds")
-        .int(7)
         .done();
     assert_eq!(
         raised.borrow().as_slice(),
-        [(CARRIER.1, "happenings.happened".to_string(), values)]
+        [(
+            CARRIER.1,
+            "happenings.happened summed 7".to_string(),
+            values
+        )]
     );
 }
 
@@ -1228,7 +1341,23 @@ fn pickup_batch(
 /// and the realm's carrier: what was raised.
 fn entity_system(backend: &Arc<patina_manifold::Backend>, batch: Vec<u8>) -> Raised {
     let linked = questbook(backend);
-    let decls = declared(backend, &linked);
+    entity_system_of(
+        backend,
+        &linked,
+        &[(CARRIER.0, "happenings"), (ANNE.body, "happenings")],
+        batch,
+    )
+}
+
+/// The entity system of `linked` run once on `batch`, each entity of `gives`
+/// carrying its component: what was raised.
+fn entity_system_of(
+    backend: &Arc<patina_manifold::Backend>,
+    linked: &patina_manifold::Linked,
+    gives: &[(u64, &str)],
+    batch: Vec<u8>,
+) -> Raised {
+    let decls = declared(backend, linked);
     let world = Rc::new(RefCell::new(World {
         players: vec![ANNE],
         handles: [(ANNE.body_id, ANNE.body), (CARRIER.1, CARRIER.0)].into(),
@@ -1238,8 +1367,9 @@ fn entity_system(backend: &Arc<patina_manifold::Backend>, batch: Vec<u8>) -> Rai
     let mut h = Scripted::new();
     engine(&mut h, backend, Rc::clone(&world));
     realm(&mut h, backend, Rc::clone(&raised));
-    give(&mut h, &decls, CARRIER.0, "happenings");
-    give(&mut h, &decls, ANNE.body, "happenings");
+    for (entity, local) in gives {
+        give(&mut h, &decls, *entity, local);
+    }
     h.on("manifold:core/host-events#take-events", move |cx, args| {
         let rp = args[args.len() - 1].i32() as u32;
         let at = cx.alloc(&batch);
@@ -1261,7 +1391,7 @@ fn entity_system(backend: &Arc<patina_manifold::Backend>, batch: Vec<u8>) -> Rai
             Ok(vec![])
         });
     }
-    let mut run = Run::new(&linked, h);
+    let mut run = Run::new(linked, h);
     run.call("patina.sys.entity", &[Val::I32(1)]).unwrap();
     run.call("patina.rt.post", &[Val::I32(0)]).unwrap();
     raised
@@ -1280,11 +1410,14 @@ fn the_entity_system_hands_a_pickup_to_the_bodys_stream() {
         .uint(ANNE.body_id)
         .uint(0)
         .text("base:wheat_seeds")
-        .int(5)
         .done();
     assert_eq!(
         raised.borrow().as_slice(),
-        [(CARRIER.1, "happenings.happened".to_string(), values)]
+        [(
+            CARRIER.1,
+            "happenings.happened summed 5".to_string(),
+            values
+        )]
     );
 }
 
@@ -1457,5 +1590,172 @@ fn a_player_entering_a_realm_is_heard_on_its_carrier() {
     assert_eq!(
         raised.borrow().as_slice(),
         [(CARRIER.1, "door.came".to_string(), values)]
+    );
+}
+
+// ---- stage 5: summed raises (E4) ----------------------------------------------------
+
+/// A mod whose event carries a value whose case sums: a use raises a pickup of 4
+/// and a loss; hearing it, the counter says what it heard.
+const COUNTER: &str = "pub enum Got { picked(kind: Item, sum amount: int), lost }
+
+component Counter {
+    pub event got(what: Got)
+    pub event seen(amount: int)
+    pub event lost()
+
+    on use(user: Player) {
+        emit got(.picked(@base:wheat_seeds, amount: 4))
+        emit got(.lost)
+    }
+
+    on got(what: Got) {
+        match what {
+            .picked(kind, amount) => { emit seen(amount) }
+            .lost => { emit lost() }
+        }
+    }
+}
+";
+
+fn counter(backend: &Arc<patina_manifold::Backend>) -> patina_manifold::Linked {
+    linked(build(backend, &[("counter.pta", COUNTER)]))
+}
+
+/// [`COUNTER`] without its raises: it only hears `got`, so it imports no summed
+/// raise.
+fn hearer(backend: &Arc<patina_manifold::Backend>) -> patina_manifold::Linked {
+    let text = COUNTER.replace(
+        "        emit got(.picked(@base:wheat_seeds, amount: 4))\n        emit got(.lost)\n",
+        "",
+    );
+    assert_ne!(text, COUNTER);
+    linked(build(backend, &[("counter.pta", &text)]))
+}
+
+#[test]
+fn a_case_that_sums_is_raised_summed_and_one_that_doesnt_plainly() {
+    let Some(backend) = backend() else { return };
+    let linked = counter(&backend);
+    let decls = declared(&backend, &linked);
+    let world = Rc::new(RefCell::new(World {
+        players: vec![ANNE],
+        handles: [(ANNE.body_id, ANNE.body)].into(),
+        ..World::default()
+    }));
+    let raised = Rc::new(RefCell::new(Vec::new()));
+    let mut h = Scripted::new();
+    engine(&mut h, &backend, Rc::clone(&world));
+    realm(&mut h, &backend, Rc::clone(&raised));
+    give(&mut h, &decls, 2, "counter");
+    let mut run = Run::new(&linked, h);
+    run.dispatch("Counter", "use", (2, 20), (ANNE.body, ANNE.body_id))
+        .unwrap();
+    // `.picked`: its kind in the bytes, its amount apart; `.lost` raised plainly.
+    let picked = Bytes::default().uint(0).text("base:wheat_seeds").done();
+    let lost = Bytes::default().uint(1).done();
+    assert_eq!(
+        raised.borrow().as_slice(),
+        [
+            (20, "counter.got summed 4".to_string(), picked),
+            (20, "counter.got".to_string(), lost),
+        ]
+    );
+    // The entity system hears both forms of `got` (bits 25 and 31).
+    let handlers = items(at(&decls, "script.handlers"));
+    let kinds: Vec<u64> = handlers.iter().map(|h| uint(at(h, "kinds"))).collect();
+    assert!(
+        kinds
+            .iter()
+            .any(|k| k & (1 << 25) != 0 && k & (1 << 31) != 0),
+        "{handlers:?}"
+    );
+}
+
+/// A `HostEvent::ScriptEventSummed`: the event `key` on `entity`, its `args`,
+/// and the total of `raises` raises.
+fn summed_record(entity: (u64, u64), key: &str, args: &[u8], sum: i64, raises: u64) -> Bytes {
+    let mut b = Bytes::default()
+        .uint(31)
+        .uint(entity.0)
+        .uint(entity.1)
+        .text(key)
+        .uint(args.len() as u64);
+    b.0.extend_from_slice(args);
+    b.byte(0).int(sum).uint(raises)
+}
+
+/// A `HostEvent::ScriptEvent`, as [`summed_record`] without the total.
+fn script_record(
+    backend: &patina_manifold::Backend,
+    entity: (u64, u64),
+    key: &str,
+    args: &[u8],
+) -> Bytes {
+    let v = backend
+        .bundle
+        .schemas
+        .variant("HostEvent", "ScriptEvent")
+        .unwrap()
+        .index as u64;
+    let mut b = Bytes::default()
+        .uint(v)
+        .uint(entity.0)
+        .uint(entity.1)
+        .text(key)
+        .uint(args.len() as u64);
+    b.0.extend_from_slice(args);
+    b.byte(0)
+}
+
+#[test]
+fn a_summed_record_hands_its_total_to_the_summed_value() {
+    let Some(backend) = backend() else { return };
+    assert_eq!(
+        backend
+            .bundle
+            .schemas
+            .variant("HostEvent", "ScriptEventSummed")
+            .unwrap()
+            .index,
+        31
+    );
+    let linked = hearer(&backend);
+    // Three raises merged, 9 in all; then a plain record of 5, which the
+    // summed record's total must not reach; then a loss.
+    let picked = Bytes::default().uint(0).text("base:wheat_seeds").done();
+    let plain = Bytes::default()
+        .uint(0)
+        .text("base:wheat_seeds")
+        .int(5)
+        .done();
+    let lost = Bytes::default().uint(1).done();
+    let key = "game:counter.got";
+    // Each record: its tick, then the event.
+    let mut batch = Bytes::default().uint(3);
+    for record in [
+        summed_record((2, 20), key, &picked, 9, 3),
+        script_record(&backend, (2, 20), key, &plain),
+        script_record(&backend, (2, 20), key, &lost),
+    ] {
+        batch = batch.uint(1);
+        batch.0.extend_from_slice(&record.done());
+    }
+    let raised = entity_system_of(&backend, &linked, &[(2, "counter")], batch.done());
+    assert_eq!(
+        raised.borrow().as_slice(),
+        [
+            (
+                20,
+                "counter.seen".to_string(),
+                Bytes::default().int(9).done()
+            ),
+            (
+                20,
+                "counter.seen".to_string(),
+                Bytes::default().int(5).done()
+            ),
+            (20, "counter.lost".to_string(), Vec::new()),
+        ]
     );
 }

@@ -1213,6 +1213,11 @@ impl Parser {
                 continue;
             }
             self.start(K::Param);
+            // `sum amount: int`: a case's field a raise sums [rung 13, E4]. A word
+            // only before a name: `sum: int` is a value called `sum`.
+            if self.at("sum") && self.peek_nth(1).is_some_and(|t| t.kind == K::Ident) {
+                self.bump();
+            }
             self.name();
             if self.eat(":") {
                 // `stack: look ItemStack`: the host function only reads it, so the

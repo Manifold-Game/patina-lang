@@ -138,6 +138,7 @@ mod tests {
             brains: vec![],
             hooks: vec![],
             public: false,
+            foreign: None,
         }
     }
 

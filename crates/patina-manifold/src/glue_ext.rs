@@ -119,6 +119,9 @@ pub const EMIT: &str = "patina.host.emit";
 /// `emit_with(subject, key, len, public, values, len)`: [`EMIT`] for an event that
 /// carries values, as their bytes.
 pub const EMIT_WITH: &str = "patina.host.emit_with";
+/// `emit_summed(subject, key, len, public, args, args_len, sum)`:
+/// `messages.raise-summed` on the entity [rung 13, E4].
+pub const EMIT_SUMMED: &str = "patina.host.emit_summed";
 pub const RUN_BEGIN: &str = "patina.host.run_begin";
 pub const RUN_END: &str = "patina.host.run_end";
 pub const LOG_REFUSALS: &str = "patina.host.log_refusals";
@@ -581,6 +584,50 @@ impl Glue<'_> {
             l(b.param(2)),
             l(b.param(4)),
             l(b.param(5)),
+            l(b.param(3)),
+            l(rp),
+        ];
+        self.checked_read(&sig, &args, &b)?;
+        b.emit(Inst::Call {
+            callee,
+            args,
+            results: vec![],
+        });
+        self.refuse_unless_ok(&mut b, m, &ret, rp, "the event was not raised")?;
+        b.ret(vec![]);
+        Ok(b.finish())
+    }
+
+    /// [`EMIT_SUMMED`]: `messages.raise-summed` on the entity: a tick's raises of
+    /// the event on it with equal values arrive as one, `sum` their total
+    /// [rung 13, E4].
+    pub fn emit_summed(&self, m: &mut Module) -> Result<Function, String> {
+        let iface = format!("manifold:entity/messages@{}", self.resolved.version);
+        let (callee, sig) = self.import(m, &iface, "raise-summed").map_err(|e| {
+            format!("this engine has no summed raises (feature `summed_raises`): {e}")
+        })?;
+        let ret = self.types.result_of(&iface, "raise-summed")?;
+        let mut b = FnBuilder::new(
+            EMIT_SUMMED,
+            vec![
+                ValTy::I64,
+                ValTy::I32,
+                ValTy::I32,
+                ValTy::I32,
+                ValTy::I32,
+                ValTy::I32,
+                ValTy::I64,
+            ],
+            vec![],
+        );
+        let rp = Self::alloc(&mut b, self.types.size(&ret).max(16), 8);
+        let args = vec![
+            l(b.param(0)),
+            l(b.param(1)),
+            l(b.param(2)),
+            l(b.param(4)),
+            l(b.param(5)),
+            l(b.param(6)),
             l(b.param(3)),
             l(rp),
         ];

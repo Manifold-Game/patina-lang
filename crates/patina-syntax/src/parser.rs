@@ -77,7 +77,6 @@ const RESERVED: &[&str] = &[
     "extend",
     "upgrade",
     "fails",
-    "was",
     "with",
     "where",
 ];
@@ -595,6 +594,12 @@ impl<'t> Parser<'t> {
                 return Ok(());
             }
             if !self.ellipsis() {
+                // `sum amount: int`: a case's value a raise sums [rung 13, E4]. A
+                // word only before a name: `sum: int` is a value called `sum`.
+                if self.at("sum") && self.peek_at(1).kind == Kind::Word {
+                    self.bump();
+                    self.feature("param.sum");
+                }
                 self.word()?;
                 self.expect(":")?;
                 if self.eat("..") {

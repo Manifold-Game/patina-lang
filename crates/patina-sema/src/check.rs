@@ -4306,7 +4306,11 @@ impl Cx<'_> {
             .iter()
             .position(|c| c.is_component() && c.name == t.text);
         let ci = match found {
-            Some(ci) if !prelude.is_foreign(&t.text) => ci,
+            Some(ci)
+                if !prelude.is_foreign(&t.text) && self.cx.components[ci].foreign.is_none() =>
+            {
+                ci
+            }
             _ if prelude.component_keys.contains_key(&t.text) => {
                 // Its key's namespace is its mod's.
                 let owner = prelude.component_keys[&t.text]
@@ -4538,7 +4542,7 @@ impl Cx<'_> {
             .cx
             .components
             .iter()
-            .position(|c| c.name == name.text && c.is_component())
+            .position(|c| c.name == name.text && c.is_component() && c.foreign.is_none())
         {
             return Some(QueryOf::Component(c as u16));
         }
@@ -5464,7 +5468,7 @@ impl Cx<'_> {
                 .cx
                 .components
                 .iter()
-                .position(|c| c.name == n.text && c.is_component())
+                .position(|c| c.name == n.text && c.is_component() && c.foreign.is_none())
         {
             return MemberOf::WorldComponent(ci as u16);
         }
@@ -6401,6 +6405,25 @@ impl Cx<'_> {
                     "P0214",
                     n.range,
                     format!("`{}` is private to `{c}`", n.text),
+                )
+            }));
+        }
+        // A dependency's: called through the host, which carries only what crosses
+        // [X4; rung 13].
+        if let Some(module) = self.cx.components[ci as usize].foreign.clone()
+            && let Some(why) = self
+                .cx
+                .prelude
+                .not_callable(&self.cx.components[ci as usize].fns[func])
+        {
+            self.report(diag(|| {
+                Diagnostic::error(
+                    "P0215",
+                    n.range,
+                    format!(
+                        "`{}` is `{module}`'s, and another mod can't call it in this compiler: {why}",
+                        n.text
+                    ),
                 )
             }));
         }

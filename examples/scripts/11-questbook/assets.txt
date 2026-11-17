@@ -1,0 +1,4 @@
+# What the questbook's experience declares besides the corpus's catalog
+# (`examples/assets.txt`): every player's body carries the currency's purse, which
+# the currency's mod adds to the player archetype. A `Coins` reward deposits into it.
+player_component base:coin_purse

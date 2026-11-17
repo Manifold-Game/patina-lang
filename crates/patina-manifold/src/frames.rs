@@ -243,6 +243,20 @@ impl Glue<'_> {
         entity: Operand,
         part: &Part,
     ) -> Result<(Local, Local, Local), String> {
+        self.read_type(b, m, bundle, entity, type_id(&part.key(self.mod_id)))
+    }
+
+    /// Read the component of type `ty` (a part of the mod's, or a dependency's
+    /// component's base part) of `entity` from `bundle`: whether it is there, and
+    /// its bytes [X4].
+    pub(crate) fn read_type(
+        &self,
+        b: &mut FnBuilder,
+        m: &mut Module,
+        bundle: Operand,
+        entity: Operand,
+        ty: u64,
+    ) -> Result<(Local, Local, Local), String> {
         const READ: &str = "[method]resource-bundle-handle.read-entity-component";
         let iface = self.bundle_if();
         let (read_c, read_sig) = self.import(m, &iface, READ)?;
@@ -252,12 +266,7 @@ impl Glue<'_> {
         // part, since each answer is taken out before anything else is asked. (A
         // place from the call's heap cost each read an allocation.)
         let r = Self::answer_area(m, self.types.size(&opt).max(4));
-        let args = vec![
-            bundle,
-            entity,
-            i64c(type_id(&part.key(self.mod_id)) as i64),
-            r.clone(),
-        ];
+        let args = vec![bundle, entity, i64c(ty as i64), r.clone()];
         self.checked(&read_sig, &args, b)?;
         b.emit(Inst::Call {
             callee: read_c,

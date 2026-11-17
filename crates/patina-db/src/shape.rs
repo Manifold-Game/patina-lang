@@ -263,8 +263,9 @@ fn component(c: &ComponentSig, s: &mut Sides) {
         brains,
         hooks,
         public,
+        foreign,
     } = c;
-    s.what(&(name, file, holder, client.is_some(), up.is_some()));
+    s.what(&(name, file, holder, client.is_some(), up.is_some(), foreign));
     // What brain files name of it: which brains are its, and each hook's place
     // and shape [H2].
     s.what(&(brains, hooks, public));
@@ -364,6 +365,7 @@ pub fn host(prelude: &HostPrelude) -> Key {
         host_enums: _,
         // Hashed with the payloads they belong to ([`types`]).
         case_defaults: _,
+        case_sums: _,
         // A mod's own ([`types`]).
         data_kinds: _,
         component_keys: _,
@@ -396,6 +398,7 @@ pub fn types(prelude: &HostPrelude, host: Key, s: &mut Sides) {
         shadowed,
         host_enums: _,
         case_defaults,
+        case_sums,
         data_kinds,
         component_keys,
     } = prelude;
@@ -425,6 +428,7 @@ pub fn types(prelude: &HostPrelude, host: Key, s: &mut Sides) {
         traits.len(),
         payloads,
         case_defaults,
+        case_sums,
     ));
     for k in data_kinds {
         let DataKindSig {

@@ -503,6 +503,9 @@ pub struct DeclInput<'a> {
     pub uses: &'a [String],
     /// The mod's amount types, by index.
     pub amounts: &'a [String],
+    /// The amount types of `amounts` that are a dependency's, by index, each with
+    /// its mod [X4; rung 13].
+    pub amount_owners: &'a [(usize, String)],
     /// Each asset type's registry, from the host description.
     pub asset_registries: &'a BTreeMap<String, String>,
     /// The system that resumes the mod's paused calls, if it has any.
@@ -522,6 +525,10 @@ pub struct DeclInput<'a> {
     /// by id (`CallRef::Method`): every system and every offered function of the
     /// mod may reach them, so the host stages what their offerers read [X3].
     pub method_calls: &'a [u64],
+    /// The dependencies' functions the mod's code calls by component, each by its
+    /// id, name and signature (`CallRef::Function`, and `CallDecls.uses`): reached
+    /// as [`Self::method_calls`] are [X4; rung 13].
+    pub function_calls: &'a [(u64, String, u64)],
     /// The predicted handlers (`ScriptDecls.predicted_handlers`) [P2].
     pub predicted: &'a [PredictedDecl],
     /// The components (snake case) whose settings part reaches the players'
@@ -852,10 +859,15 @@ pub fn encode(bundle: &HostBundle, input: &DeclInput<'_>) -> Result<Vec<u8>, Str
             if !p.settings {
                 for &i in &p.vars {
                     if let Ty::Amount(a) = c.vars[i].ty {
+                        let owner = input
+                            .amount_owners
+                            .iter()
+                            .find(|(at, _)| *at == a as usize)
+                            .map_or(input.mod_id, |(_, m)| m.as_str());
                         let kind = input
                             .amounts
                             .get(a as usize)
-                            .map(|n| format!("{}:{}", input.mod_id, snake(n)))
+                            .map(|n| format!("{owner}:{}", snake(n)))
                             .unwrap_or_default();
                         roles.push(Value::record([
                             ("component", Value::str(p.local_id.clone())),
@@ -1177,15 +1189,24 @@ pub fn encode(bundle: &HostBundle, input: &DeclInput<'_>) -> Result<Vec<u8>, Str
         ),
         (
             "calls",
-            if input.functions.is_empty() && input.method_calls.is_empty() {
+            if input.functions.is_empty()
+                && input.method_calls.is_empty()
+                && input.function_calls.is_empty()
+            {
                 Value::Option(None)
             } else {
                 let methods = || {
                     Value::list(
                         input
-                            .method_calls
+                            .function_calls
                             .iter()
-                            .map(|id| Value::variant("Method", Value::Uint(*id))),
+                            .map(|(id, ..)| Value::variant("Function", Value::Uint(*id)))
+                            .chain(
+                                input
+                                    .method_calls
+                                    .iter()
+                                    .map(|id| Value::variant("Method", Value::Uint(*id))),
+                            ),
                     )
                 };
                 Value::some(Value::record([
@@ -1224,7 +1245,10 @@ pub fn encode(bundle: &HostBundle, input: &DeclInput<'_>) -> Result<Vec<u8>, Str
                             input
                                 .systems
                                 .iter()
-                                .filter(|_| !input.method_calls.is_empty())
+                                .filter(|_| {
+                                    !input.method_calls.is_empty()
+                                        || !input.function_calls.is_empty()
+                                })
                                 .map(|s| {
                                     Value::record([
                                         ("system", Value::str(s.name.clone())),
@@ -1240,6 +1264,18 @@ pub fn encode(bundle: &HostBundle, input: &DeclInput<'_>) -> Result<Vec<u8>, Str
                                 ("component", Value::Uint(o.component)),
                                 ("method", Value::Uint(o.method)),
                                 ("function", Value::Uint(o.function)),
+                            ])
+                        })),
+                    ),
+                    // What it was built against: the host refuses it at load when
+                    // one is gone or its signature changed.
+                    (
+                        "uses",
+                        Value::list(input.function_calls.iter().map(|(id, name, sig)| {
+                            Value::record([
+                                ("function", Value::Uint(*id)),
+                                ("name", Value::str(name.clone())),
+                                ("signature", Value::Uint(*sig)),
                             ])
                         })),
                     ),

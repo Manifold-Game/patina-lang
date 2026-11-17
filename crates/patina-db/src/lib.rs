@@ -766,6 +766,18 @@ impl Db {
                 (i.path(), i.module, i.text, parse)
             })
             .collect();
+        // A dependency's `pub amount`s, after the mod's own: the mod's code names
+        // them, mints one where its owner grants that, and hands them to the
+        // owner's functions [X4; rung 13]. Each with its mod.
+        let mut amount_owners: Vec<(usize, String)> = Vec::new();
+        for (_, module, _, parse) in &surfaces {
+            for a in patina_sema::items::amounts_of(&parse.tree) {
+                if !amounts.contains(&a) {
+                    amount_owners.push((amounts.len(), module.clone()));
+                    amounts.push(a);
+                }
+            }
+        }
         {
             use patina_sema::prelude::TypeFile;
             let trees: Vec<TypeFile<'_>> = surfaces
@@ -866,6 +878,29 @@ impl Db {
                 components.push(c.clone());
             }
             parsed.push((path.clone(), text, parse));
+        }
+        // A dependency's `pub` components, as its surface declares them: their
+        // `pub` functions, which the mod's code calls on another entity through the
+        // host [X4; rung 13]. After the mod's own, each flagged as its mod's and
+        // its functions named `<mod>::<Component>.<fn>`. They have no code here.
+        let own_components = components.len();
+        for (path, module, text, parse) in &surfaces {
+            let items = self.file_items(path, text, parse, &amounts, &prelude, types_shape);
+            for c in items
+                .components
+                .iter()
+                .filter(|c| c.is_component() && c.public)
+            {
+                if components.iter().any(|x| x.name == c.name) {
+                    continue;
+                }
+                let mut c = c.clone();
+                c.foreign = Some(module.clone());
+                for f in &mut c.fns {
+                    f.qualified = format!("{module}::{}", f.qualified);
+                }
+                components.push(c);
+            }
         }
         // The dependencies' surfaces come after the mod's own files: a default's
         // code is in one, and its lines are that file's.
@@ -1028,6 +1063,10 @@ impl Db {
         // What the database's own check found (`set_verify`).
         let mut stale: Vec<Diagnostic> = Vec::new();
         for (ci, comp) in components.iter().enumerate() {
+            // A dependency's: its code is its own mod's.
+            if comp.foreign.is_some() {
+                continue;
+            }
             let Some((_, text, parse)) = parsed.iter().find(|(p, ..)| *p == comp.file) else {
                 continue;
             };
@@ -1353,6 +1392,38 @@ impl Db {
             diagnostics.extend(screens::check(path, text, mod_id, &components));
         }
 
+        // Minting a dependency's amount takes its owner's grant, which the mod asks
+        // for in its `uses` [E7; rung 13]. The grant itself is the owner's data,
+        // which the engine checks at load and at the mint.
+        if !self.uses.iter().any(|u| u == "item.mint-granted") {
+            for (_, _, body, file) in &bodies {
+                patina_sema::thir::walk(&body.stmts, &mut |node| {
+                    if let patina_sema::thir::Node::Expr(e) = node
+                        && let patina_sema::thir::ExprKind::Mint { amount, .. } = &e.kind
+                        && let Some((_, owner)) = amount_owners
+                            .iter()
+                            .find(|(i, _)| *i == usize::from(*amount))
+                    {
+                        let name = &amounts[usize::from(*amount)];
+                        diagnostics.push(
+                            Diagnostic::error(
+                                "P0472",
+                                e.range,
+                                format!(
+                                    "`{name}` is `{owner}`'s: minting it takes `item.mint-granted` under `[permissions] uses` in mod.toml"
+                                ),
+                            )
+                            .help(format!(
+                                "and `{owner}` names this mod in its `data/declarations/mint_grants.ron`"
+                            ))
+                            .in_file(file),
+                        );
+                    }
+                    true
+                });
+            }
+        }
+
         // Client code checks, but is not built yet [P6].
         if !diagnostics.iter().any(Diagnostic::is_error) {
             for c in components.iter().filter(|c| c.client.is_some()) {
@@ -1377,6 +1448,10 @@ impl Db {
                 ledger,
             };
         }
+
+        // From here on the components are the mod's own: a dependency's go to the
+        // backend apart, as what the mod calls through the host [X4; rung 13].
+        let foreign = components.split_off(own_components);
 
         // Lowering, per body, reused when the body and its place are the same.
         let files: Vec<SourceFile> = parsed
@@ -1554,6 +1629,8 @@ impl Db {
             persist: &persist,
             uses: &self.uses,
             amounts: &amounts,
+            amount_owners: &amount_owners,
+            foreign: &foreign,
             prelude: &prelude,
             effects,
             access,

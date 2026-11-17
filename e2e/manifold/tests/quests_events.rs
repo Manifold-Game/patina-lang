@@ -27,13 +27,32 @@ data_format = 1
 memory = "scratch"
 "#;
 
-const SCRIPT: &str = r#"// On every body: what the engine says it took and what its hits killed.
+const SCRIPT: &str = r#"// What a body took, raised on it: a tick's pickups of one kind arrive as one, their
+// amounts summed (E4).
+pub enum Got { picked(kind: Item, sum amount: int), other }
+
+// On every body: what the engine says it took and what its hits killed.
 component Tally {
     var taken = 0
     var kills = 0
     var golems = 0
+    var heard = 0
+    var total = 0
 
-    on picked_up(item: Item, count: int) { taken += count }
+    pub event got(what: Got)
+
+    on picked_up(item: Item, count: int) {
+        taken += count
+        emit got(.picked(item, amount: count))
+    }
+
+    on got(what: Got) {
+        heard += 1
+        match what {
+            .picked(kind, amount) => { total += amount }
+            .other => { }
+        }
+    }
 
     on killed(kind: Archetype?) {
         kills += 1
@@ -55,9 +74,9 @@ component Door {
 }
 "#;
 
-/// Three to a stack, so a pouch of one slot takes three of a drop of five.
-const SEED: &str =
-    "[ ItemKind(id: \"patina-qev:seed\", components: { \"manifold:max_stack\": 3 }) ]\n";
+/// Three to a stack, so a pouch of one slot takes three of a drop of five. A petal
+/// stacks to 64.
+const SEED: &str = "[\n    ItemKind(id: \"patina-qev:seed\", components: { \"manifold:max_stack\": 3 }),\n    ItemKind(id: \"patina-qev:petal\", components: { \"manifold:max_stack\": 64 }),\n]\n";
 
 const STATS: &str = r#"[
     Stat(id: "patina-qev:max_health", base: 20.0, min: 1.0, max: 1000.0),
@@ -155,11 +174,11 @@ fn realm_carrier(server: &mut Server, realm: &'static str) -> Option<u64> {
         .unwrap()
 }
 
-/// The body's `Tally`: taken, kills, golems.
-fn tally(server: &mut Server, body: u64) -> [i64; 3] {
+/// The body's `Tally`: taken, kills, golems, `got`s heard, their total.
+fn tally(server: &mut Server, body: u64) -> [i64; 5] {
     let bytes = support::part(server, body, &format!("{MOD}:tally"));
     let mut at = 0;
-    [0; 3].map(|_| support::int_at(&bytes, &mut at))
+    [0; 5].map(|_| support::int_at(&bytes, &mut at))
 }
 
 /// A lasting id as `player.id` writes it.
@@ -175,8 +194,8 @@ fn uuid_text(id: [u8; 16]) -> String {
     )
 }
 
-#[test]
-fn a_body_hears_its_pickups_and_kills_and_a_realm_who_came_in() {
+/// The probe mod and the players' pack, built, booted and served.
+fn rig() -> (tempfile::TempDir, Server) {
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path().join(MOD);
     write(&dir, "mod.toml", MANIFEST);
@@ -218,6 +237,47 @@ fn a_body_hears_its_pickups_and_kills_and_a_realm_who_came_in() {
                 .fill_block(format!("{PACK}:floor")),
         )
         .expect("a development session");
+    (tmp, server)
+}
+
+/// E4 through the engine: two drops taken in one tick are two pickups, raised
+/// summed with equal values but their amounts; the body hears them as one, with
+/// their total.
+#[test]
+fn a_ticks_pickups_are_heard_as_one() {
+    let (_tmp, mut server) = rig();
+    let (mut ada, _, _, body) = join(&mut server, "ada");
+    server.step_with(&mut [&mut ada], 5).unwrap();
+    let at = support::position(&mut server, body);
+    server
+        .drop_items("patina-qev:petal", 2, [at.x + 1.0, at.y, at.z])
+        .unwrap();
+    server
+        .drop_items("patina-qev:petal", 4, [at.x - 1.0, at.y, at.z])
+        .unwrap();
+    let mut seen = [0; 5];
+    for _ in 0..300 {
+        server.step_with(&mut [&mut ada], 1).unwrap();
+        seen = tally(&mut server, body);
+        if seen[0] >= 6 {
+            break;
+        }
+    }
+    server.step_with(&mut [&mut ada], 5).unwrap();
+    let seen = tally(&mut server, body).max(seen);
+    eprintln!(
+        "summed: taken {}, `got` heard {} times, total {}",
+        seen[0], seen[3], seen[4]
+    );
+    eprintln!("summed: problems: {:?}", support::notices(&mut server));
+    server.shutdown().unwrap();
+    assert_eq!(seen[0], 6, "both drops taken");
+    assert_eq!((seen[3], seen[4]), (1, 6), "one `got`, with their total");
+}
+
+#[test]
+fn a_body_hears_its_pickups_and_kills_and_a_realm_who_came_in() {
+    let (_tmp, mut server) = rig();
     let (mut ada, peer, uuid, body) = join(&mut server, "ada");
     server.step_with(&mut [&mut ada], 5).unwrap();
     let at = support::position(&mut server, body);
@@ -251,7 +311,7 @@ fn a_body_hears_its_pickups_and_kills_and_a_realm_who_came_in() {
     let golem = support::spawn(&mut server, "patina-qev:golem", at + glam::Vec3::X * 2.0);
     let golem = support::durable(&mut server, golem);
     server.kill_as(golem, &ada).unwrap();
-    let mut heard = [0; 3];
+    let mut heard = [0; 5];
     for _ in 0..20 {
         server.step_with(&mut [&mut ada], 1).unwrap();
         heard = tally(&mut server, body);
@@ -308,7 +368,7 @@ fn a_body_hears_its_pickups_and_kills_and_a_realm_who_came_in() {
     assert_eq!(held, Some(3), "the pouch holds one stack of three");
     assert_eq!(taken, 3);
     // E3: one kill, the golem's kind named.
-    assert_eq!(&heard[1..], [1, 1]);
+    assert_eq!(&heard[1..3], [1, 1]);
     // E6: Ada, by her lasting id, on the dungeons' carrier.
     assert_eq!(came, 1);
     assert_eq!(who, uuid_text(uuid));

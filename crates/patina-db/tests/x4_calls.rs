@@ -1,0 +1,484 @@
+//! Rung 13: calls between mods by component [X4]. A dependency's `pub` component's
+//! `pub fn`, called on another entity, with a dependency's amount minted by grant
+//! and handed over: what the checker says, and what each side declares to the
+//! host. Fails without an engine.
+
+mod review_backend_support;
+
+use std::sync::Arc;
+
+use patina_db::Db;
+use patina_manifold::Backend;
+use review_backend_support::*;
+
+/// The currency's mod: its amount, and a purse other mods deposit into.
+const CASH: &str = "pub amount Gold
+
+pub component CoinPurse {
+    sync(owner) var balance: Gold = Gold.zero
+
+    pub fn deposit(coins: Gold) {
+        balance.merge(coins)
+    }
+
+    pub fn withdraw(amount: int) -> Gold fails AmountError {
+        let taken = try balance.split(amount)
+        return taken
+    }
+
+    var tips = 0
+    pub fn tip(n: int) { tips += n }
+    pub fn thank(n: int) { tips += 2 * n }
+}
+";
+
+/// A mod that pays a player from its own mint of the currency.
+const PAYER: &str = "component Payer {
+    on use(user: Player) {
+        if let p: Player with CoinPurse = user {
+            p.CoinPurse.deposit(Gold.mint(3, reason: \"quest reward\"))
+        }
+    }
+}
+";
+
+fn cash(backend: &Arc<Backend>) -> (Db, patina_sema::Interface) {
+    let mut db = Db::new(Arc::clone(backend));
+    db.set_assets(assets());
+    db.set_file("scripts/cash.pta", CASH.to_string());
+    let b = db.build("cash", &Default::default());
+    let errors: Vec<_> = b.diagnostics.iter().filter(|d| d.is_error()).collect();
+    assert!(errors.is_empty(), "the currency builds: {errors:#?}");
+    let surface = db.interface("cash");
+    (db, surface)
+}
+
+fn payer(backend: &Arc<Backend>, text: &str, uses: &[&str]) -> patina_db::Build {
+    let (_, surface) = cash(backend);
+    let mut db = Db::new(Arc::clone(backend));
+    db.set_assets(assets());
+    db.set_uses(uses.iter().map(|u| u.to_string()).collect());
+    db.set_file("scripts/payer.pta", text.to_string());
+    db.set_interfaces(vec![surface]);
+    db.build(MOD, &Default::default())
+}
+
+fn errors(b: &patina_db::Build) -> Vec<(&'static str, String)> {
+    b.diagnostics
+        .iter()
+        .filter(|d| d.is_error())
+        .map(|d| (d.code, d.message.clone()))
+        .collect()
+}
+
+#[test]
+fn the_surface_carries_the_amount_and_the_purse() {
+    let Some(backend) = backend() else { return };
+    let (_, surface) = cash(&backend);
+    assert!(surface.text.contains("pub amount Gold"), "{}", surface.text);
+    assert!(
+        surface.text.contains("pub fn deposit(coins: Gold)"),
+        "{}",
+        surface.text
+    );
+}
+
+#[test]
+fn a_dependents_call_checks_and_builds() {
+    let Some(backend) = backend() else { return };
+    let b = payer(&backend, PAYER, &["item.mint-granted"]);
+    assert_eq!(errors(&b), []);
+    assert!(b.linked.is_some());
+}
+
+#[test]
+fn minting_a_dependencys_amount_asks_for_the_grant() {
+    let Some(backend) = backend() else { return };
+    let b = payer(&backend, PAYER, &[]);
+    assert_eq!(
+        errors(&b),
+        [(
+            "P0472",
+            "`Gold` is `cash`'s: minting it takes `item.mint-granted` under `[permissions] uses` in mod.toml"
+                .to_string()
+        )]
+    );
+}
+
+#[test]
+fn what_is_handed_over_is_gone() {
+    let Some(backend) = backend() else { return };
+    let b = payer(
+        &backend,
+        "component Payer {
+    on use(user: Player with CoinPurse) {
+        let coins = Gold.mint(3, reason: \"quest reward\")
+        user.CoinPurse.deposit(coins)
+        user.CoinPurse.deposit(coins)
+    }
+}
+",
+        &["item.mint-granted"],
+    );
+    let found = errors(&b);
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert!(found[0].1.contains("coins"), "{found:?}");
+}
+
+#[test]
+fn a_dependencys_function_that_can_fail_is_not_called_yet() {
+    let Some(backend) = backend() else { return };
+    let b = payer(
+        &backend,
+        "component Payer {
+    on use(user: Player with CoinPurse) {
+        let g = user.CoinPurse.withdraw(2) ?? return
+        user.CoinPurse.deposit(g)
+    }
+}
+",
+        &["item.mint-granted"],
+    );
+    let found = errors(&b);
+    assert!(
+        found.iter().any(|(c, m)| *c == "P0215"
+            && m == "`withdraw` is `cash`'s, and another mod can't call it in this compiler: it can fail, and a failure doesn't cross between mods yet"),
+        "{found:?}"
+    );
+}
+
+#[test]
+fn a_dependencys_component_is_named_on_another_entity_only() {
+    let Some(backend) = backend() else { return };
+    for (src, code) in [
+        (
+            "component Payer {\n    needs purse: CoinPurse\n}\n",
+            "P0223",
+        ),
+        (
+            "component Payer {\n    on use(user: Entity) {\n        user.add(CoinPurse)\n    }\n}\n",
+            "P0405",
+        ),
+    ] {
+        let b = payer(&backend, src, &[]);
+        let found = errors(&b);
+        assert!(!found.is_empty(), "{src}");
+        if code != "P0405" {
+            assert_eq!(found[0].0, code, "{src}: {found:?}");
+        }
+    }
+}
+
+/// The function each side names: the caller's use of it is the callee's offer of
+/// it, by id, name and signature.
+#[test]
+fn caller_and_callee_agree_on_the_function() {
+    let Some(backend) = backend() else { return };
+    let (mut db, _) = cash(&backend);
+    let callee = db
+        .build("cash", &Default::default())
+        .linked
+        .expect("it links");
+    let offered = declared(&backend, &callee);
+    let functions = items(at(&offered, "calls.functions"));
+    let deposit = functions
+        .iter()
+        .find(|f| text(at(f, "name")) == "cash::CoinPurse.deposit")
+        .unwrap_or_else(|| panic!("the purse offers deposit: {functions:?}"));
+    // A function that can fail is not offered.
+    assert!(
+        functions
+            .iter()
+            .all(|f| text(at(f, "name")) != "cash::CoinPurse.withdraw")
+    );
+    let caller = linked(payer(&backend, PAYER, &["item.mint-granted"]));
+    let declared_by_caller = declared(&backend, &caller);
+    let uses = items(at(&declared_by_caller, "calls.uses"));
+    assert_eq!(uses.len(), 1, "{uses:?}");
+    assert_eq!(text(at(&uses[0], "name")), "cash::CoinPurse.deposit");
+    assert_eq!(uint(at(&uses[0], "function")), uint(at(deposit, "id")));
+    assert_eq!(
+        uint(at(&uses[0], "signature")),
+        uint(at(deposit, "signature"))
+    );
+    // Each of its systems may call it.
+    for s in items(at(&declared_by_caller, "calls.systems")) {
+        assert!(
+            format!("{:?}", at(s, "calls")).contains("Function"),
+            "{s:?}"
+        );
+    }
+}
+
+/// A mod with no call between mods declares no call: nothing of this costs it.
+#[test]
+fn a_mod_with_no_call_between_mods_declares_none() {
+    let Some(backend) = backend() else { return };
+    let b = payer(
+        &backend,
+        "component Payer {\n    var n = 0\n    on use(user: Player) { n += 1 }\n}\n",
+        &[],
+    );
+    let declared = declared(&backend, &linked(b));
+    assert!(
+        matches!(at(&declared, "calls"), patina_host::Value::Option(None)),
+        "{:?}",
+        at(&declared, "calls")
+    );
+}
+
+/// The caller's code, run against a scripted host: an entity carrying the purse
+/// gets the minted coins through `calls.call` on its component, by the function's
+/// id, the held value's handle in the bytes.
+#[test]
+fn the_call_goes_through_the_host_by_component() {
+    use patina_interp::scripted::Scripted;
+    use patina_wasm::abi::Types;
+    use std::cell::RefCell;
+    use std::rc::Rc;
+    let Some(backend) = backend() else { return };
+    let caller = linked(payer(
+        &backend,
+        "component Payer {
+    on use(user: Entity) {
+        if let p: Entity with CoinPurse = user {
+            p.CoinPurse.deposit(Gold.mint(3, reason: \"quest reward\"))
+        }
+    }
+}
+",
+        &["item.mint-granted"],
+    ));
+    let decls = declared(&backend, &caller);
+    let t = Types::new(&backend.resolve);
+    let v = &backend.resolved.version;
+    let amounts = format!("manifold:item/amounts@{v}");
+    let (mint_po, _, _) = t
+        .result_payload(&t.result_of(&amounts, "mint").unwrap())
+        .unwrap();
+    let calls = format!("manifold:interop/calls@{v}");
+    let (call_po, _, _) = t
+        .result_payload(&t.result_of(&calls, "call").unwrap())
+        .unwrap();
+    let component_case = t
+        .case(&t.param_of(&calls, "call", "target").unwrap(), "component")
+        .unwrap();
+    let minted = Rc::new(RefCell::new(Vec::new()));
+    let called = Rc::new(RefCell::new(Vec::new()));
+    let mut h = Scripted::new();
+    // The payer on entity 2; the purse (cash's) on entity 4.
+    h.parts
+        .insert((2, part("payer")), default_of(&decls, "payer"));
+    let purse = patina_manifold::xcalls::component_type("cash", "CoinPurse");
+    h.parts.insert((4, purse), Vec::new());
+    let m = Rc::clone(&minted);
+    h.on("manifold:item/amounts#mint", move |cx, args| {
+        m.borrow_mut().push((
+            cx.text(args[0], args[1]),
+            args[2].i64(),
+            cx.text(args[3], args[4]),
+        ));
+        let rp = args[args.len() - 1].i32() as u32;
+        cx.u8(rp, 0);
+        cx.u32(rp + mint_po, 7);
+        Ok(vec![])
+    });
+    let c = Rc::clone(&called);
+    h.on("manifold:interop/calls#call", move |cx, args| {
+        c.borrow_mut().push((
+            args[0].i32(),
+            args[1].i64() as u64,
+            args[2].i64() as u64,
+            args[3].i64() as u64,
+            cx.bytes(args[4], args[5]),
+        ));
+        let rp = args[args.len() - 1].i32() as u32;
+        cx.u8(rp, 0);
+        cx.u32(rp + call_po, 0);
+        cx.u32(rp + call_po + 4, 0);
+        Ok(vec![])
+    });
+    let mut run = Run::new(&caller, h);
+    run.dispatch("Payer", "use", (2, 20), (4, 40)).unwrap();
+    assert_eq!(
+        minted.borrow().as_slice(),
+        [("cash:gold".to_string(), 3, "quest reward".to_string())]
+    );
+    assert_eq!(
+        called.borrow().as_slice(),
+        [(
+            component_case as i32,
+            4,
+            purse,
+            patina_manifold::xcalls::function_id("cash::CoinPurse.deposit"),
+            vec![7]
+        )]
+    );
+    // An entity without the purse is not paid: nothing minted, nothing called.
+    let mut h = Scripted::new();
+    h.parts
+        .insert((2, part("payer")), default_of(&decls, "payer"));
+    h.on("manifold:item/amounts#mint", |_, _| {
+        panic!("nothing is minted")
+    });
+    h.on("manifold:interop/calls#call", |_, _| {
+        panic!("nothing is called")
+    });
+    let mut run = Run::new(&caller, h);
+    run.dispatch("Payer", "use", (2, 20), (5, 50)).unwrap();
+}
+
+/// The callee's entry, as the host runs it for a dependent's call: the held value
+/// in the call's bytes is the one its function merges into the purse.
+#[test]
+fn the_callee_takes_the_held_value_from_the_bytes() {
+    use patina_interp::Val;
+    use patina_interp::scripted::Scripted;
+    use std::cell::RefCell;
+    use std::rc::Rc;
+    let Some(backend) = backend() else { return };
+    let (mut db, _) = cash(&backend);
+    let callee = db
+        .build("cash", &Default::default())
+        .linked
+        .expect("it links");
+    let decls = declared(&backend, &callee);
+    let asked = Rc::new(RefCell::new(Vec::new()));
+    let mut h = Scripted::new();
+    let manifest = &items(at(&decls, "server"))[0];
+    for c in items(at(manifest, "components")) {
+        let id = text(at(c, "local_id")).to_string();
+        h.parts.insert(
+            (4, patina_manifold::decls::type_id(&format!("cash:{id}"))),
+            default_of(&decls, &id),
+        );
+    }
+    let a = Rc::clone(&asked);
+    h.on("manifold:entity/entity#ref-of", move |cx, args| {
+        let rp = args[1].i32() as u32;
+        cx.u8(rp, 0);
+        cx.u8(rp + 8, 1);
+        cx.u64(rp + 16, 4);
+        cx.u64(rp + 24, 40);
+        Ok(vec![])
+    });
+    for import in ["manifold:item/amounts#put", "manifold:item/amounts#merge"] {
+        let a = Rc::clone(&a);
+        h.on(import, move |cx, args| {
+            a.borrow_mut().push((
+                import,
+                args.iter().map(|v| format!("{v:?}")).collect::<Vec<_>>(),
+            ));
+            let rp = args[args.len() - 1].i32() as u32;
+            cx.u8(rp, 0);
+            Ok(vec![])
+        });
+    }
+    let mut run = Run::new(&callee, h);
+    const AT: u32 = 3 << 20;
+    run.m.mem.ensure(AT + 8);
+    run.m.mem.write(AT, &[7]).unwrap();
+    run.call(
+        "patina.offer.CoinPurse.deposit",
+        &[Val::I32(1), Val::I64(4), Val::I32(AT as i32), Val::I32(1)],
+    )
+    .unwrap();
+    let asked = asked.borrow();
+    assert_eq!(asked.len(), 1, "{asked:?}");
+    assert!(
+        asked[0].1.iter().any(|v| v == "I32(7)"),
+        "the held value 7 is put: {asked:?}"
+    );
+}
+
+/// A built mod's shipped bytes: its component without the two names sections, as
+/// rung 8's costs are measured (`freeze_backend.rs`).
+fn shipped(linked: &patina_manifold::Linked) -> i64 {
+    use wasmparser::{Parser, Payload};
+    let mut names = 0;
+    for p in Parser::new(0).parse_all(&linked.core) {
+        if let Payload::CustomSection(c) = p.unwrap()
+            && c.name() == "name"
+        {
+            names += c.range().len();
+        }
+    }
+    let mut depth = 0u32;
+    for p in Parser::new(0).parse_all(&linked.component) {
+        match p.unwrap() {
+            Payload::Version { .. } => depth += 1,
+            Payload::End(_) => depth -= 1,
+            Payload::CustomSection(c) if depth == 1 && c.name() == "component-name" => {
+                names += c.range().len()
+            }
+            _ => {}
+        }
+    }
+    (linked.component.len() - names) as i64
+}
+
+/// What a call between mods by component costs in bytes, beside rung 8's call
+/// through a trait (its first 2,300, a second function 250): the caller's first
+/// call and a second function called, and the callee's offer of its `pub fn`s.
+/// Gated at the measurement and a tenth (the orchestrator's rule, 2026-11-17).
+#[test]
+fn what_a_call_between_mods_costs_in_bytes() {
+    let Some(backend) = backend() else { return };
+    let payer_with = |body: &str| {
+        linked(payer(
+            &backend,
+            &format!(
+                "component Payer {{\n    var n = 0\n    on use(user: Entity with CoinPurse) {{\n        n += 1\n{body}    }}\n}}\n"
+            ),
+            &[],
+        ))
+    };
+    let none = shipped(&payer_with(""));
+    let one = shipped(&payer_with("        user.CoinPurse.tip(1)\n"));
+    let two = shipped(&payer_with(
+        "        user.CoinPurse.tip(1)\n        user.CoinPurse.thank(1)\n",
+    ));
+    let offering = {
+        let (mut db, _) = cash(&backend);
+        shipped(
+            &db.build("cash", &Default::default())
+                .linked
+                .expect("it links"),
+        )
+    };
+    let plain = {
+        let mut db = Db::new(Arc::clone(&backend));
+        db.set_assets(assets());
+        db.set_file(
+            "scripts/cash.pta",
+            CASH.replace("pub component CoinPurse", "component CoinPurse"),
+        );
+        shipped(
+            &db.build("cash", &Default::default())
+                .linked
+                .expect("it links"),
+        )
+    };
+    let first = one - none;
+    let second = two - one;
+    let offer = offering - plain;
+    eprintln!("bytes: the caller's first call between mods {first} (a trait's 2,300)");
+    eprintln!("bytes: a second function called {second} (a trait's 250)");
+    eprintln!("bytes: a component's `pub fn`s offered (deposit, tip, thank) {offer}");
+    assert!(
+        first > 0 && second > 0 && second <= first,
+        "{first} then {second}"
+    );
+    // Measured 1,110, 186 and 2,716 (2026-11-17, engine 13a6cd5f48).
+    for (what, measured, gate) in [
+        ("the caller's first call between mods", first, 1_221),
+        ("a second function called", second, 204),
+        ("a component's three `pub fn`s offered", offer, 2_987),
+    ] {
+        eprintln!("gate: {what}: {measured} (gate {gate})");
+        assert!(
+            measured <= gate,
+            "{what}: {measured} B is over its gate of {gate}"
+        );
+    }
+}

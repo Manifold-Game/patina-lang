@@ -45,5 +45,6 @@ pub struct Reward {
 }
 
 // What happened to a player, as the questbook hears it (Q3). A mod counts its own
-// progress with `.reported`, through `realm.report(player, key, amount:)`.
-pub enum Happened { picked_up(kind: Item, amount: int), killed(victim: Archetype), reported(key: string, amount: int) }
+// progress with `.reported`, through `realm.report(player, key, amount:)`. A tick's
+// equal pickups or reports for one player arrive as one, their amounts summed.
+pub enum Happened { picked_up(kind: Item, sum amount: int), killed(victim: Archetype), reported(key: string, sum amount: int) }

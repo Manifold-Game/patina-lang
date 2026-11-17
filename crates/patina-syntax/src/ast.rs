@@ -764,6 +764,11 @@ impl<'a> Param<'a> {
     pub fn look(self) -> Option<&'a SyntaxToken> {
         self.0.token_text("look")
     }
+    /// `sum` before its name: an enum case's field a raise sums
+    /// (`picked_up(kind: Item, sum amount: int)`) [rung 13, E4].
+    pub fn sum(self) -> Option<&'a SyntaxToken> {
+        self.0.token_text("sum")
+    }
     /// Its default: `as: Style = .chat`.
     pub fn default(self) -> Option<Expr<'a>> {
         self.0.nodes().find_map(Expr::cast)

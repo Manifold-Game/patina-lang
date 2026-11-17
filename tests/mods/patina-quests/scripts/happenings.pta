@@ -6,7 +6,7 @@
 // the player's realm, with the count the body took (E5), and what its hits killed
 // (E3: heard on the killer's side only, so a kill by someone else is not told).
 
-component Happenings {
+pub component Happenings {
     pub event happened(player: Player, what: Happened)
 
     pub fn report(player: Player, key: string, amount: int) {

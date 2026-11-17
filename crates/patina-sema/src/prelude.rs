@@ -226,6 +226,10 @@ pub struct HostPrelude {
     /// Outcome { done, failed(reason: Fail = .other) }`, so `.failed` is
     /// `.failed(.other)`) [H4].
     pub case_defaults: Vec<(Ty, u16, Vec<Option<crate::items::Const>>)>,
+    /// Each enum case's value a raise sums (`picked_up(kind: Item, sum amount:
+    /// int)`): the enum, the case and the value's place among the case's [rung 13,
+    /// E4].
+    pub case_sums: Vec<(Ty, u16, u16)>,
     /// The kinds of data file the mod declares [Q2].
     pub data_kinds: Vec<DataKindSig>,
     /// Each component the mod's code can name (its own and its dependencies'), by
@@ -255,6 +259,19 @@ impl HostPrelude {
 
     /// The defaults of the values case `case` of enum `ty` carries, one for each
     /// (none where a value has no default).
+    /// The value case `case` of enum `ty` sums, if it has one [rung 13, E4].
+    pub fn case_sum(&self, ty: Ty, case: usize) -> Option<usize> {
+        self.case_sums
+            .iter()
+            .find(|(t, c, _)| *t == ty && usize::from(*c) == case)
+            .map(|(_, _, f)| usize::from(*f))
+    }
+
+    /// Whether some case of enum `ty` sums a value: a raise of it may go summed.
+    pub fn sums(&self, ty: Ty) -> bool {
+        self.case_sums.iter().any(|(t, ..)| *t == ty)
+    }
+
     pub fn case_defaults(&self, ty: Ty, case: usize) -> Vec<Option<crate::items::Const>> {
         self.case_defaults
             .iter()
@@ -472,6 +489,32 @@ impl HostPrelude {
             Ty::Host(h) => h.repr == Repr::Point,
             _ => false,
         }
+    }
+
+    /// What a `pub fn` of a `pub` component may take and give in a call from
+    /// another mod [X4; rung 13]: what crosses, a player, an asset by its key, and
+    /// a unique amount, which the callee holds from then on.
+    pub fn travels(&self, ty: Ty) -> bool {
+        self.crosses(ty)
+            || ty == Ty::Player
+            || matches!(ty, Ty::Amount(_))
+            || matches!(ty, Ty::Host(h) if h.repr == Repr::Asset)
+    }
+
+    /// Why another mod can't call `f`, a `pub fn` of a `pub` component, if it
+    /// can't [X4; rung 13].
+    pub fn not_callable(&self, f: &crate::items::FnSig) -> Option<String> {
+        if f.fails.is_some() {
+            return Some("it can fail, and a failure doesn't cross between mods yet".into());
+        }
+        if f.waits {
+            return Some("it waits".into());
+        }
+        if let Some(p) = f.params.iter().find(|p| !self.travels(p.ty)) {
+            return Some(format!("`{}` can't cross between mods", p.name));
+        }
+        (!self.travels(f.ret) && f.ret != Ty::Unit)
+            .then(|| "what it gives back can't cross between mods".to_string())
     }
 
     /// Whether a component's event can carry a value of `ty` in this compiler:
@@ -1049,6 +1092,8 @@ pub fn declare_types_from(
                     let mut cases: Vec<(String, Vec<(String, Ty)>)> = Vec::new();
                     // Each case's values' defaults, where it gives any [H4].
                     let mut defaults: Vec<(u16, Vec<Option<crate::items::Const>>)> = Vec::new();
+                    // Each case's summed value, where it has one [rung 13, E4].
+                    let mut sums: Vec<(u16, u16)> = Vec::new();
                     let mut ok = true;
                     let mut found = Vec::new();
                     let owner = e.name().map(|n| n.text.clone()).unwrap_or_default();
@@ -1061,6 +1106,7 @@ pub fn declare_types_from(
                         }
                         let mut fields = Vec::new();
                         let mut given = Vec::new();
+                        let mut summed: Option<(u16, &patina_syntax::SyntaxToken)> = None;
                         for prm in c.params() {
                             let Some(pn) = prm.name() else { continue };
                             match resolve(prelude, prm.ty()) {
@@ -1068,6 +1114,18 @@ pub fn declare_types_from(
                                     given.push(prm.default().and_then(|d| {
                                         field_default(d, &pn.text, ty, prelude, &mut found)
                                     }));
+                                    if prm.sum().is_some() {
+                                        if let Some(d) = case_sum_mistake(
+                                            c.name().map_or("", |n| n.text.as_str()),
+                                            pn,
+                                            ty,
+                                            summed.map(|(_, t)| t),
+                                        ) {
+                                            found.push(d);
+                                        } else {
+                                            summed = Some((fields.len() as u16, pn));
+                                        }
+                                    }
                                     fields.push((pn.text.clone(), ty));
                                 }
                                 None => ok = false,
@@ -1076,6 +1134,9 @@ pub fn declare_types_from(
                         if let Some(n) = c.name() {
                             if given.iter().any(Option::is_some) {
                                 defaults.push((cases.len() as u16, given));
+                            }
+                            if let Some((f, _)) = summed {
+                                sums.push((cases.len() as u16, f));
                             }
                             cases.push((n.text.clone(), fields));
                         }
@@ -1092,6 +1153,9 @@ pub fn declare_types_from(
                             prelude.payloads.push(ty);
                             for (case, given) in defaults {
                                 prelude.case_defaults.push((ty, case, given));
+                            }
+                            for (case, field) in sums {
+                                prelude.case_sums.push((ty, case, field));
                             }
                         }
                         (true, None) => {}
@@ -1680,6 +1744,43 @@ fn default_uses(
 /// [`crate::items::written`]), and of the field's type. A mistake in it is reported
 /// here, where it is written, so a struct built without the field never holds a
 /// value of another type.
+/// What is wrong with `sum` on value `name` of case `case`, if anything: a summed
+/// value is a whole number, and a case sums one [rung 13, E4].
+fn case_sum_mistake(
+    case: &str,
+    name: &patina_syntax::SyntaxToken,
+    ty: Ty,
+    earlier: Option<&patina_syntax::SyntaxToken>,
+) -> Option<Diagnostic> {
+    if let Some(first) = earlier {
+        return Some(
+            Diagnostic::error(
+                "P0495",
+                name.range,
+                format!(
+                    "`{case}` sums `{}` already: a case sums one value, which equal raises in a tick add up",
+                    first.text
+                ),
+            )
+            .help(format!("take `sum` off `{}` or `{}`", first.text, name.text)),
+        );
+    }
+    (ty != Ty::Int).then(|| {
+        Diagnostic::error(
+            "P0494",
+            name.range,
+            format!(
+                "`{}` is summed, so it is an int: equal raises in a tick add it up",
+                name.text
+            ),
+        )
+        .help(format!(
+            "write `sum {}: int`, or take `sum` off it",
+            name.text
+        ))
+    })
+}
+
 fn field_default(
     e: ast::Expr<'_>,
     field: &str,
