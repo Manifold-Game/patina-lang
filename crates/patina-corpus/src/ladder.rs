@@ -216,6 +216,46 @@ fn brain_files(folder: &Path, id: &str, first: &str) -> Vec<(String, String)> {
         .collect()
 }
 
+/// A folder's files of the kinds of data its scripts declare: `harvest.quest.ron` is
+/// `data/quests/harvest.ron` in the mod (the corpus names a file by its kind, whose
+/// folder is the kind's plural) [Q2]. As `(name, path under data/, text)`.
+fn data_kind_files(folder: &Path) -> Vec<(String, String, String)> {
+    let Ok(dir) = std::fs::read_dir(folder) else {
+        return Vec::new();
+    };
+    let mut out: Vec<(String, String, String)> = dir
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .filter_map(|p| {
+            let name = p.file_name()?.to_string_lossy().to_string();
+            let path = data_kind_name(&name).map(|(stem, kind)| format!("{kind}s/{stem}.ron"))?;
+            let text = std::fs::read_to_string(&p).ok()?;
+            Some((name, path, text))
+        })
+        .collect();
+    out.sort();
+    out
+}
+
+/// `harvest.quest.ron` as (`harvest`, `quest`); none for a block's or a brain's.
+fn data_kind_name(name: &str) -> Option<(&str, &str)> {
+    let base = name.strip_suffix(".ron")?;
+    let (stem, kind) = base.rsplit_once('.')?;
+    (!["block", "brain", "memories"].contains(&kind) && !stem.is_empty()).then_some((stem, kind))
+}
+
+/// The id a data file's root record has: what a `.ron` mistake of a kind of data is
+/// matched to the file it stands in for by.
+fn root_id(text: &str) -> Option<String> {
+    use patina_sema::data::Value;
+    let Value::Record { fields, .. } = patina_sema::data::read(text).ok()?.value else {
+        return None;
+    };
+    fields.into_iter().find_map(|(f, _, v)| match v.value {
+        Value::Str(s) if f == "id" => Some(s),
+        _ => None,
+    })
+}
+
 /// The first key a data file declares (a brain's, a state tree's or a memory
 /// kind's): what a `.ron` mistake is matched to the file it stands in for by.
 fn first_key(name: &str, text: &str) -> Option<String> {
@@ -299,11 +339,14 @@ impl Standins {
 /// of the mods it depends on, with the base library's stand-ins when the scripts
 /// name what the stand-ins give. Also the stand-ins used, and the mod's own
 /// surface, for the mods that depend on it.
+#[allow(clippy::too_many_arguments)] // reason: one mod of a folder, whole
 fn build_mod(
     backend: &Arc<Backend>,
     assets: &Assets,
     standins: &Standins,
     scripts: &[(String, String)],
+    data: &[(String, String)],
+    namespace: Option<&str>,
     id: &str,
     deps: &[Interface],
 ) -> (Build, BTreeSet<String>, Interface) {
@@ -311,8 +354,12 @@ fn build_mod(
     let mut used = BTreeSet::new();
     db.set_assets(assets.clone());
     db.set_interfaces(deps.to_vec());
+    db.set_namespace(namespace.map(str::to_string));
     for (path, text) in scripts {
         db.set_file(path, text.clone());
+    }
+    for (path, text) in data {
+        db.set_data(path, text.clone());
     }
     let wants_base = scripts
         .iter()
@@ -373,7 +420,7 @@ fn build_mod(
     let wants_purse = wants_mail
         || scripts
             .iter()
-            .any(|(_, t)| t.contains("CoinPurse.withdraw("));
+            .any(|(_, t)| t.contains("CoinPurse.withdraw(") || t.contains("CoinPurse.earn("));
     if wants_purse
         && !declares("CoinPurse")
         && !used.contains(&towers_standin("coin_purse"))
@@ -614,6 +661,19 @@ pub fn run(root: &Path, files: &[PathBuf], backend: Option<&Arc<Backend>>) -> La
             own
         };
         let assets_of = |id: &str| assets_with(id, None);
+        // The folder's data files, its first mod's: a folder of one mod names its
+        // keys `game:`, the corpus's own namespace.
+        let data_files = data_kind_files(folder);
+        let data_of = |id: &str| -> Vec<(String, String)> {
+            if id != first {
+                return Vec::new();
+            }
+            data_files
+                .iter()
+                .map(|(_, p, t)| (p.clone(), t.clone()))
+                .collect()
+        };
+        let namespace = |id: &str| (id == "ladder").then_some("game");
         for (id, deps, held) in &mods {
             let assets = assets_of(id);
             let texts: Vec<(String, String)> = held.iter().map(|&i| texts[i].clone()).collect();
@@ -624,7 +684,16 @@ pub fn run(root: &Path, files: &[PathBuf], backend: Option<&Arc<Backend>>) -> La
             let seen = seen_by(&surfaces, deps);
             // Rungs 2 and 4: the mod whole, or, where scripts are alternatives,
             // each in a mod of its own.
-            let (whole, with, surface) = build_mod(backend, &assets, &standins, &texts, id, &seen);
+            let (whole, with, surface) = build_mod(
+                backend,
+                &assets,
+                &standins,
+                &texts,
+                &data_of(id),
+                namespace(id),
+                id,
+                &seen,
+            );
             surfaces.insert(id.clone(), surface);
             used.extend(with);
             for (i, (path, (mod_path, src))) in scripts.iter().zip(&texts).enumerate() {
@@ -633,8 +702,16 @@ pub fn run(root: &Path, files: &[PathBuf], backend: Option<&Arc<Backend>>) -> La
                 let built = if alone.len() == texts.len() {
                     None
                 } else {
-                    let (built, with, _) =
-                        build_mod(backend, &assets, &standins, &alone, id, &seen);
+                    let (built, with, _) = build_mod(
+                        backend,
+                        &assets,
+                        &standins,
+                        &alone,
+                        &data_of(id),
+                        namespace(id),
+                        id,
+                        &seen,
+                    );
                     used.extend(with);
                     Some(built)
                 };
@@ -701,6 +778,17 @@ pub fn run(root: &Path, files: &[PathBuf], backend: Option<&Arc<Backend>>) -> La
                     })
                 })
                 .flatten();
+            // A mistake in a file of a kind of data stands in for the folder's file
+            // whose root has the same id [Q2].
+            let data_swap: Option<(String, String)> = (in_data && replaced.is_none())
+                .then(|| {
+                    let want = root_id(&src)?;
+                    data_files
+                        .iter()
+                        .find(|(_, _, t)| root_id(t).as_deref() == Some(want.as_str()))
+                        .map(|(n, p, _)| (n.clone(), p.clone()))
+                })
+                .flatten();
             let declares = components_of(&src);
             let shares = |t: &str| components_of(t).iter().any(|c| declares.contains(c));
             let (id, deps, held) = mods
@@ -723,7 +811,9 @@ pub fn run(root: &Path, files: &[PathBuf], backend: Option<&Arc<Backend>>) -> La
                 .filter(|(_, t)| in_data || !shares(t))
                 .cloned()
                 .collect();
-            let path = if in_data {
+            let path = if let Some((_, data_path)) = &data_swap {
+                format!("data/{data_path}")
+            } else if in_data {
                 mistake_name.clone()
             } else {
                 let path = "scripts/mistake.pta".to_string();
@@ -735,7 +825,24 @@ pub fn run(root: &Path, files: &[PathBuf], backend: Option<&Arc<Backend>>) -> La
                 Some((_, out)) => assets_with(id, Some((out.as_str(), &mistake_name, &src))),
                 None => assets_of(id),
             };
-            let (built, with, _) = build_mod(backend, &assets, &standins, &mod_texts, id, &seen);
+            let mut data = data_of(id);
+            if let Some((_, data_path)) = &data_swap {
+                for (p, t) in &mut data {
+                    if p == data_path {
+                        *t = src.clone();
+                    }
+                }
+            }
+            let (built, with, _) = build_mod(
+                backend,
+                &assets,
+                &standins,
+                &mod_texts,
+                &data,
+                namespace(id),
+                id,
+                &seen,
+            );
             used.extend(with);
             let Some(d) = first_error_in(&built.diagnostics, &path) else {
                 ladder.mistakes.fail.push((

@@ -5529,6 +5529,24 @@ impl Cx<'_> {
         args: &[ast::Arg<'_>],
         range: TextRange,
     ) -> Expr {
+        // A list, a trait's struct or a `ref` in it: only a data file gives one here.
+        if sig.from_data_only() {
+            for a in args {
+                if let Some(v) = a.value() {
+                    self.expr(v, None);
+                }
+            }
+            let sname = sig.name.clone();
+            self.report(diag(|| {
+                Diagnostic::error(
+                    "P0433",
+                    name.range,
+                    format!("a `{sname}` comes from data in this compiler: code reads one, and can't write one"),
+                )
+                .help("it holds a list, a trait's struct or a `ref`, which only a data file fills")
+            }));
+            return error_expr(range);
+        }
         let mut given: Vec<Option<Expr>> = Vec::new();
         given.resize_with(sig.shape().fields.len(), || None);
         // The fields in the order their values are written: the order they are

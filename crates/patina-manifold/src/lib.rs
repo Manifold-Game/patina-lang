@@ -15,6 +15,7 @@ pub mod brain_defs;
 pub mod calling;
 pub mod codec;
 pub mod creature;
+pub mod data_kinds;
 pub mod decls;
 pub mod frames;
 pub use patina_wasm::ship;
@@ -2139,7 +2140,10 @@ impl Backend {
             .collect();
         Ok(Linked {
             replicated_parts,
-            data_files: decls::amount_kind_files(input.mod_id, input.amounts),
+            data_files: decls::amount_kind_files(input.mod_id, input.amounts)
+                .into_iter()
+                .chain(data_kinds::file(input.prelude))
+                .collect(),
             component,
             core: core.bytes,
             declarations,

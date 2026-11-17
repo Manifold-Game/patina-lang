@@ -1,0 +1,346 @@
+//! Rung 13, stage 3: a kind of data file the scripts declare, checked like code
+//! [Q2, Q6]. The chapter of `examples/scripts/11-questbook` and its mistake `u2.ron`
+//! against the questbook's data structs (declared here without the code that
+//! later stages build), and each check's words.
+
+mod review_sema_support;
+use review_sema_support::{Out, Seen, assets, backend, read};
+
+use patina_db::Db;
+
+/// The questbook's data structs, as `quests.pta`, `tasks.pta` and `rewards.pta`
+/// declare them, without their functions.
+const TYPES: &str = "pub data Chapter in \"quests/\"
+
+pub struct Chapter {
+    id: string
+    title: string
+    icon: Item
+    order: int = 0
+    quests: [Quest]
+}
+
+pub struct MapAt {
+    x: int
+    y: int
+}
+
+pub enum Visible { always, when_open, when_done }
+
+pub struct Quest {
+    id: string
+    title: string
+    at: MapAt
+    requires: [ref Quest] = []
+    requires_any: [ref Quest] = []
+    visible: Visible = .always
+    optional: bool = false
+    tasks: [TaskEntry]
+    rewards: [Reward] = []
+}
+
+pub struct TaskEntry {
+    id: string
+    kind: QuestTask
+}
+
+pub struct Reward {
+    id: string
+    kind: QuestReward
+}
+
+pub trait QuestTask {
+    fn goal() -> int => 1
+}
+
+pub trait QuestReward {
+    fn worth() -> int => 1
+}
+
+pub struct Collect: QuestTask {
+    item: Item
+    count: int = 1
+}
+
+pub struct Kill: QuestTask {
+    creature: Archetype
+    count: int = 1
+}
+
+pub struct Items: QuestReward {
+    item: Item
+    count: int = 1
+}
+
+pub struct Coins: QuestReward {
+    amount: int
+}
+
+component Book {
+    var n = 0
+}
+";
+
+const FOLDER: &str = "examples/scripts/11-questbook";
+
+fn build(data: &[(&str, &str)]) -> Option<Out> {
+    let backend = backend()?;
+    let mut db = Db::new(backend);
+    db.set_assets(assets());
+    db.set_file("scripts/quests.pta", TYPES.to_string());
+    for (path, text) in data {
+        db.set_data(path, text.to_string());
+    }
+    let build = db.build("game", &Default::default());
+    Some(Out { db, build })
+}
+
+fn errors(o: &Out) -> Vec<(u32, String, &'static str, String)> {
+    o.errors()
+        .into_iter()
+        .map(|e: Seen| (e.line, e.token, e.code, e.message))
+        .collect()
+}
+
+#[test]
+fn the_harvest_chapter_checks_and_its_kind_is_declared() {
+    let Some(o) = build(&[(
+        "quests/harvest.ron",
+        &read(&format!("{FOLDER}/harvest.quest.ron")),
+    )]) else {
+        return;
+    };
+    o.clean();
+    let linked = o.build.linked.as_ref().unwrap();
+    let (path, schema) = linked
+        .data_files
+        .iter()
+        .find(|(p, _)| p == "data/declarations/data_kinds.ron")
+        .expect("the schema is written");
+    assert_eq!(path, "data/declarations/data_kinds.ron");
+    for line in [
+        "(name: \"chapter\", dir: \"quests\", root: \"Chapter\"),",
+        "Struct(name: \"Chapter\", fields: [",
+        "(name: \"icon\", ty: Key(\"manifold:item-kind\")),",
+        "(name: \"order\", ty: Int, default: Some(\"0\")),",
+        "(name: \"quests\", ty: List(Named(\"Quest\"))),",
+        "(name: \"requires\", ty: List(String), default: Some(\"[]\")),",
+        "(name: \"visible\", ty: Named(\"Visible\"), default: Some(\"always\")),",
+        "(name: \"kind\", ty: Trait(\"QuestTask\")),",
+        "Struct(name: \"Kill\", offers: [\"QuestTask\"], fields: [",
+        "(name: \"creature\", ty: Key(\"manifold:archetype\")),",
+        "Enum(name: \"Visible\", cases: [(name: \"always\"), (name: \"when_open\"), (name: \"when_done\")]),",
+        "Trait(name: \"QuestTask\"),",
+    ] {
+        assert!(schema.contains(line), "{line}\n---\n{schema}");
+    }
+    // A root's id is the entry's key, not a field.
+    let chapter = schema.split("Struct(name: \"Chapter\"").nth(1).unwrap();
+    let chapter = chapter.split("]),").next().unwrap();
+    assert!(!chapter.contains("\"id\""), "{chapter}");
+}
+
+#[test]
+fn u2_quests_that_require_each_other() {
+    let Some(o) = build(&[(
+        "quests/harvest.ron",
+        &read(&format!("{FOLDER}/mistakes/u2.ron")),
+    )]) else {
+        return;
+    };
+    let e = o.only();
+    assert_eq!(
+        (e.line, e.token.as_str(), e.code, e.message.as_str()),
+        (
+            9,
+            "night_gardener",
+            "P0619",
+            "first_seeds requires night_gardener, which requires first_seeds."
+        )
+    );
+    assert_eq!(
+        e.help,
+        "Quests can't depend on each other in a circle: neither could ever come first."
+    );
+    assert_eq!(e.file, "data/quests/harvest.ron");
+}
+
+const ONE: &str = "Chapter(
+    id: \"game:one\",
+    title: \"One\",
+    icon: \"game:wheat\",
+    quests: [
+        (id: \"a\", title: \"A\", at: (x: 0, y: 0), tasks: [(id: \"t\", kind: Collect(item: \"base:bread\"))]),
+        QUEST
+    ],
+)
+";
+
+fn with(quest: &str) -> String {
+    ONE.replace("QUEST", quest)
+}
+
+#[test]
+fn each_mistake_in_a_record_at_its_place() {
+    for (quest, want) in [
+        (
+            "(id: \"b\", title: \"B\", at: (x: 1, y: 0), tasks: [], reqires: [\"a\"]),",
+            (7, "reqires", "P0612", "`Quest` has no field `reqires`"),
+        ),
+        (
+            "(id: \"b\", title: \"B\", tasks: []),",
+            (7, "(", "P0613", "`Quest` needs `at`"),
+        ),
+        (
+            "(id: \"b\", title: 3, at: (x: 1, y: 0), tasks: []),",
+            (7, "3", "P0611", "`title` is text, as a string"),
+        ),
+        (
+            "(id: \"b\", title: \"B\", at: (x: 1, y: 0), tasks: [(id: \"t\", kind: Coins(amount: 2))]),",
+            (7, "Coins", "P0614", "`Coins` doesn't offer `QuestTask`"),
+        ),
+        (
+            "(id: \"b\", title: \"B\", at: (x: 1, y: 0), tasks: [(id: \"t\", kind: Colect(item: \"base:bread\"))]),",
+            (7, "Colect", "P0614", "there is no struct `Colect`"),
+        ),
+        (
+            "(id: \"b\", title: \"B\", at: (x: 1, y: 0), tasks: [(id: \"t\", kind: Collect(item: \"base:bred\"))]),",
+            (7, "base:bred", "P0615", "there is no item `base:bred`"),
+        ),
+        (
+            "(id: \"b\", title: \"B\", at: (x: 1, y: 0), tasks: [], requires: [\"aa\"]),",
+            (7, "aa", "P0618", "there is no quest `aa` in this chapter"),
+        ),
+        (
+            "(id: \"a\", title: \"B\", at: (x: 1, y: 0), tasks: []),",
+            (
+                7,
+                "a",
+                "P0617",
+                "two quests have the id `a` in this chapter",
+            ),
+        ),
+        (
+            "(id: \"b\", title: \"B\", at: (x: 1, y: 0), tasks: [(id: \"t\", kind: Collect(item: \"base:bread\")), (id: \"t\", kind: Collect(item: \"base:bread\"))]),",
+            (
+                7,
+                "t",
+                "P0617",
+                "two task entries have the id `t` in this quest",
+            ),
+        ),
+        (
+            "(id: \"b\", title: \"B\", at: (x: 1, y: 0), tasks: [], visible: when_shut),",
+            (7, "when_shut", "P0611", "`Visible` has no case `when_shut`"),
+        ),
+    ] {
+        let Some(o) = build(&[("quests/one.ron", &with(quest))]) else {
+            return;
+        };
+        let got = errors(&o);
+        assert_eq!(
+            got,
+            [(want.0, want.1.to_string(), want.2, want.3.to_string())],
+            "{quest}"
+        );
+    }
+}
+
+#[test]
+fn a_near_name_is_offered() {
+    let Some(o) = build(&[(
+        "quests/one.ron",
+        &with(
+            "(id: \"b\", title: \"B\", at: (x: 1, y: 0), tasks: [], requires: [\"aa\"], reqires: []),",
+        ),
+    )]) else {
+        return;
+    };
+    let helps: Vec<String> = o.errors().into_iter().map(|e| e.help).collect();
+    // In the order they are written.
+    assert_eq!(helps, ["did you mean `a`?", "did you mean `requires`?"]);
+}
+
+#[test]
+fn an_entry_is_in_its_mods_namespace() {
+    let Some(o) = build(&[(
+        "quests/one.ron",
+        &ONE.replace("game:one", "other:one").replace("QUEST", ""),
+    )]) else {
+        return;
+    };
+    assert_eq!(
+        errors(&o),
+        [(
+            2,
+            "other:one".to_string(),
+            "P0616",
+            "an entry's id is `game:<name>`, in this mod's own namespace".to_string()
+        )]
+    );
+}
+
+#[test]
+fn a_longer_circle_and_one_across_chapters() {
+    let three = "(id: \"b\", title: \"B\", at: (x: 1, y: 0), tasks: [], requires: [\"c\"]),
+        (id: \"c\", title: \"C\", at: (x: 2, y: 0), tasks: [], requires_any: [\"d\"]),
+        (id: \"d\", title: \"D\", at: (x: 3, y: 0), tasks: [], requires: [\"b\"]),";
+    let Some(o) = build(&[("quests/one.ron", &with(three))]) else {
+        return;
+    };
+    let e = o.only();
+    assert_eq!(
+        e.message,
+        "b requires c, which requires_any d, which requires b."
+    );
+    assert_eq!(
+        e.help,
+        "Quests can't depend on each other in a circle: none of them could ever come first."
+    );
+    // Across two chapters, by `<chapter>/<id>`.
+    let two = "Chapter(id: \"game:two\", title: \"Two\", icon: \"game:wheat\", quests: [
+        (id: \"z\", title: \"Z\", at: (x: 0, y: 0), tasks: [], requires: [\"game:one/b\"]),
+    ])";
+    let one =
+        with("(id: \"b\", title: \"B\", at: (x: 1, y: 0), tasks: [], requires: [\"game:two/z\"]),");
+    let Some(o) = build(&[("quests/one.ron", &one), ("quests/two.ron", two)]) else {
+        return;
+    };
+    let e = o.only();
+    assert_eq!((e.line, e.token.as_str()), (7, "game:two/z"));
+    assert_eq!(e.message, "b requires z, which requires b.");
+    // A missing one across chapters.
+    let one =
+        with("(id: \"b\", title: \"B\", at: (x: 1, y: 0), tasks: [], requires: [\"game:two/y\"]),");
+    let Some(o) = build(&[("quests/one.ron", &one), ("quests/two.ron", two)]) else {
+        return;
+    };
+    let e = o.errors();
+    assert_eq!(e[0].message, "there is no quest `y` in `game:two`");
+}
+
+#[test]
+fn a_struct_from_data_is_not_written_in_code() {
+    let backend = match backend() {
+        Some(b) => b,
+        None => return,
+    };
+    let mut db = Db::new(backend);
+    db.set_assets(assets());
+    db.set_file("scripts/quests.pta", TYPES.to_string());
+    db.set_file(
+        "scripts/x.pta",
+        "component X {\n    var n = 0\n    fn f() {\n        let t = TaskEntry(id: \"a\", kind: Collect(item: @base:bread))\n    }\n}\n".to_string(),
+    );
+    let build = db.build("game", &Default::default());
+    let o = Out { db, build };
+    let e = o.only();
+    assert_eq!(
+        (e.line, e.token.as_str(), e.code),
+        (4, "TaskEntry", "P0433")
+    );
+    assert_eq!(
+        e.message,
+        "a `TaskEntry` comes from data in this compiler: code reads one, and can't write one"
+    );
+}

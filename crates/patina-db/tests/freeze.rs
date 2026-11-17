@@ -651,7 +651,8 @@ component C {
 }
 
 /// What is `pub` is `pub` all the way down, and a `pub` trait's functions take and
-/// give only what can be handed to another mod.
+/// give only what can be handed to another mod: since rung 13 a player (its lasting
+/// id), an asset (its key) and a value that may be missing cross too.
 #[test]
 fn a_pub_signature_is_pub_all_the_way_down_and_crosses() {
     let Some(backend) = backend() else { return };
@@ -694,18 +695,6 @@ trait Inside {
                 5,
                 "text".to_string(),
                 "`text` can't cross between mods in this compiler yet.".to_string()
-            ),
-            (
-                "P0443",
-                6,
-                "Player".to_string(),
-                "`Player` can't cross between mods in this compiler yet.".to_string()
-            ),
-            (
-                "P0443",
-                7,
-                "int?".to_string(),
-                "`int?` can't cross between mods in this compiler yet.".to_string()
             ),
         ]
     );

@@ -287,6 +287,10 @@ host type Path: placed
 // whose things carry `Enemy`.
 host type Prefab: asset(prefab)
 
+// A kind of creature or thing, as the engine names it (`manifold:archetype`): what a
+// chapter's `Kill` names and a kill reports [rung 13]. The same keys as `Prefab`.
+host type Archetype: asset(prefab)
+
 // Where a placed thing is: its feet, in its world.
 host let Marker.position: Vec3 = "guest:placed.position"
 

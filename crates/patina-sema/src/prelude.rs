@@ -127,9 +127,25 @@ pub struct StructSig {
     /// The file it is declared in (empty for the prelude's) and its name's range.
     pub file: String,
     pub name_range: TextRange,
+    /// For each field that is a `ref` (or a list of them), the record type it names:
+    /// in a run the field is the record's id, a `string` [Q6].
+    pub refs: Vec<Option<String>>,
 }
 
 impl StructSig {
+    /// Whether it holds what only data can give it in this compiler: a list, a
+    /// trait's struct or a `ref`.
+    pub fn from_data_only(&self) -> bool {
+        self.refs.iter().any(Option::is_some)
+            || self.shape().fields.iter().any(|(_, t)| {
+                let t = match t {
+                    Ty::Opt(inner) => **inner,
+                    t => *t,
+                };
+                matches!(t, Ty::List(_) | Ty::Trait(_))
+            })
+    }
+
     pub fn shape(&self) -> &'static crate::ty::StructTy {
         match self.ty {
             Ty::Struct(s) => s,
@@ -206,6 +222,8 @@ pub struct HostPrelude {
     /// Outcome { done, failed(reason: Fail = .other) }`, so `.failed` is
     /// `.failed(.other)`) [H4].
     pub case_defaults: Vec<(Ty, u16, Vec<Option<crate::items::Const>>)>,
+    /// The kinds of data file the mod declares [Q2].
+    pub data_kinds: Vec<DataKindSig>,
 }
 
 impl HostPrelude {
@@ -451,6 +469,18 @@ impl HostPrelude {
     /// what [`Self::crosses`], and an asset (its key) or a player besides
     /// (`event hid(kind: Item)`, `event befriended(player: Player)`) [H2].
     pub fn carries(&self, ty: Ty) -> bool {
+        match ty {
+            // What a struct or a case holds is carried the same way.
+            Ty::Struct(s) => return s.fields.iter().all(|(_, t)| self.carries(*t)),
+            Ty::Payload(p) => {
+                return p
+                    .cases
+                    .iter()
+                    .all(|(_, fields)| fields.iter().all(|(_, t)| self.carries(*t)));
+            }
+            Ty::Opt(t) => return self.carries(*t),
+            _ => {}
+        }
         self.crosses(ty) || ty == Ty::Player || matches!(ty, Ty::Host(h) if h.repr == Repr::Asset)
     }
 
@@ -954,6 +984,31 @@ pub fn declare_types_from(
             }
         }
     }
+    // A struct's field may also be a list, a trait (any struct offering it, from
+    // data) or a `ref` (a record's id); a field naming a type not yet known waits.
+    fn resolve_field(p: &HostPrelude, t: Option<ast::TypeRef<'_>>) -> Option<(Ty, Option<String>)> {
+        let t = t?;
+        let wrap = |ty: Ty| if t.optional() { Ty::opt(ty) } else { ty };
+        if t.is_map() {
+            return None;
+        }
+        if t.is_list() {
+            let (inner, r) = resolve_field(p, t.item())?;
+            if matches!(inner, Ty::List(_) | Ty::Opt(_)) {
+                return None;
+            }
+            return Some((wrap(Ty::list(inner)), r));
+        }
+        let n = t.name()?;
+        if t.is_ref() {
+            return Some((wrap(Ty::Str), Some(n.text.clone())));
+        }
+        match p.ty(&n.text)? {
+            Ty::Trait(i) if !t.optional() => Some((Ty::Trait(i), None)),
+            Ty::Trait(_) => None,
+            ty => Some((wrap(ty), None)),
+        }
+    }
     fn resolve(p: &HostPrelude, t: Option<ast::TypeRef<'_>>) -> Option<Ty> {
         let t = t?;
         let n = t.name()?;
@@ -1026,6 +1081,7 @@ pub fn declare_types_from(
                     let mut defaults = Vec::new();
                     let mut broken = Vec::new();
                     let mut field_ranges = Vec::new();
+                    let mut refs = Vec::new();
                     let mut ok = true;
                     // Kept until the struct is declared: it may be read again once
                     // a type it names is known.
@@ -1040,8 +1096,8 @@ pub fn declare_types_from(
                             found.push(twice(fname, &owner));
                             continue;
                         }
-                        match resolve(prelude, f.ty()) {
-                            Some(ty) => {
+                        match resolve_field(prelude, f.ty()) {
+                            Some((ty, r)) => {
                                 let default = f.default().and_then(|d| {
                                     field_default(d, &fname.text, ty, prelude, &mut found)
                                 });
@@ -1049,6 +1105,7 @@ pub fn declare_types_from(
                                 defaults.push(default);
                                 field_ranges.push(f.ty().map_or(fname.range, |t| t.range()));
                                 fields.push((fname.text.clone(), ty));
+                                refs.push(r);
                             }
                             None => ok = false,
                         }
@@ -1072,6 +1129,7 @@ pub fn declare_types_from(
                                 public: s.is_pub(),
                                 file: file.to_string(),
                                 name_range: n.range,
+                                refs,
                             });
                         }
                         (true, None) => {}
@@ -1101,11 +1159,53 @@ pub fn declare_types_from(
                     .collect(),
             ),
         };
+        let is_struct = matches!(item, Pending::Struct(..));
         for t in types {
+            // What a list holds is what is looked for: `[Quest]` waits on `Quest`.
+            let mut t = t;
+            let mut lists = 0;
+            while let Some(inner) = t.filter(|t| t.is_list()).and_then(|t| t.item()) {
+                t = Some(inner);
+                lists += 1;
+            }
+            if let Some(m) = t.filter(|t| t.is_map()) {
+                diags.push((
+                    file.to_string(),
+                    Diagnostic::error(
+                        "P0201",
+                        m.range(),
+                        "a struct's field can't be a map in this compiler yet",
+                    ),
+                ));
+                break;
+            }
+            if is_struct
+                && lists > 1
+                && let Some(t) = t
+            {
+                {
+                    diags.push((
+                        file.to_string(),
+                        Diagnostic::error(
+                            "P0201",
+                            t.range(),
+                            "a struct's field can be a list, but not a list of lists, in this compiler",
+                        ),
+                    ));
+                    break;
+                }
+            }
+            if is_struct && t.is_some_and(|t| t.is_ref()) {
+                continue;
+            }
             let Some(n) = t.and_then(|t| t.name()) else {
                 continue;
             };
             let msg = match prelude.ty(&n.text) {
+                Some(Ty::Trait(_)) if is_struct => format!(
+                    "a field that may be missing can't be a trait in this compiler: `{}` names any struct that offers it",
+                    n.text
+                ),
                 Some(Ty::Trait(_)) => format!(
                     "a field can't be a trait in this compiler yet: name a struct that offers `{}`",
                     n.text
@@ -1298,7 +1398,9 @@ pub fn declare_types_from(
                         // A name that is no type is an error of its own.
                         None if !ty.is_list() => true,
                         None | Some(Ty::Trait(_)) => false,
-                        Some(found) => !ty.optional() && prelude.crosses(found),
+                        // A player crosses as its lasting id, an asset as its key, and
+                        // either may be missing (`T?`) [X4, rung 13].
+                        Some(found) => prelude.carries(found),
                     };
                     if !crosses {
                         diags.push((
@@ -1311,15 +1413,139 @@ pub fn declare_types_from(
                                     ty.syntax().text().trim()
                                 ),
                             )
-                            .help("A `pub` trait's functions take and give plain values, places, entities, enums, and structs of those."),
+                            .help("A `pub` trait's functions take and give plain values, places, entities, players, assets, enums, structs of those, and any of them that may be missing."),
                         ));
                     }
                 }
             }
         }
     }
+    data_kinds(prelude, files, &out, &mut diags);
     diags.retain(|(file, _)| origin_of(file).is_none());
     diags
+}
+
+/// A kind of data file the mod declares: `pub data Chapter in "quests/"` [Q2].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DataKindSig {
+    /// The kind's name in the engine's registry, `<mod>:<name>`: the root struct's
+    /// name in snake case (`chapter`).
+    pub name: String,
+    /// The folder under `data/`, without slashes at either end (`quests`).
+    pub dir: String,
+    /// The struct each file is, by index in [`HostPrelude::structs`].
+    pub root: u16,
+    pub public: bool,
+    pub file: String,
+    pub range: TextRange,
+}
+
+/// The mod's data kinds, into `prelude.data_kinds`; and the records each `ref`
+/// names: a struct of the mod with an `id`.
+fn data_kinds<'a>(
+    prelude: &mut HostPrelude,
+    files: &[(&'a str, &'a patina_syntax::SyntaxNode)],
+    out: &dyn Fn(&str, &patina_syntax::SyntaxToken) -> bool,
+    diags: &mut Vec<(String, Diagnostic)>,
+) {
+    let own = |p: &HostPrelude, name: &str| {
+        p.structs
+            .iter()
+            .position(|s| s.name == name && !s.file.is_empty() && !p.is_foreign(name))
+    };
+    // Each `ref`'s record.
+    let mut wrong = Vec::new();
+    for s in &prelude.structs {
+        for (i, r) in s.refs.iter().enumerate() {
+            let Some(target) = r else { continue };
+            let at = s.field_ranges.get(i).copied().unwrap_or(s.name_range);
+            let msg = match own(prelude, target) {
+                None => format!("there is no struct `{target}` in this mod for a `ref` to name"),
+                Some(t) if prelude.structs[t].shape().field("id").map(|f| f.1) != Some(Ty::Str) => {
+                    format!("`{target}` has no `id: string`: a `ref` names a record by its id")
+                }
+                Some(_) => continue,
+            };
+            wrong.push((s.file.clone(), Diagnostic::error("P0201", at, msg)));
+        }
+    }
+    diags.extend(wrong);
+    for (file, tree) in files {
+        let Some(sf) = ast::SourceFile::cast(tree) else {
+            continue;
+        };
+        for d in sf.data_kinds() {
+            let Some(n) = d.name() else { continue };
+            if out(file, n) {
+                continue;
+            }
+            let Some(root) = own(prelude, &n.text) else {
+                diags.push((
+                    file.to_string(),
+                    Diagnostic::error(
+                        "P0201",
+                        n.range,
+                        format!("there is no struct `{}` in this mod: each file of a kind of data is one", n.text),
+                    ),
+                ));
+                continue;
+            };
+            let written = d
+                .folder()
+                .map(patina_syntax::ast::string_value)
+                .unwrap_or_default();
+            let dir = written.trim_matches('/').to_string();
+            let fine = !dir.is_empty()
+                && dir.split('/').all(|part| {
+                    !part.is_empty()
+                        && part != "."
+                        && part != ".."
+                        && part.bytes().all(|b| {
+                            b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b'-'
+                        })
+                });
+            if !fine {
+                let at = d.folder().map_or(n.range, |t| t.range);
+                diags.push((
+                    file.to_string(),
+                    Diagnostic::error(
+                        "P0201",
+                        at,
+                        format!("`{written}` isn't a folder under `data/`"),
+                    )
+                    .help("name a folder in lowercase, as `\"quests/\"`"),
+                ));
+                continue;
+            }
+            let name = crate::predict::snake(&n.text);
+            if prelude
+                .data_kinds
+                .iter()
+                .any(|k| k.name == name || k.dir == dir)
+            {
+                diags.push((
+                    file.to_string(),
+                    Diagnostic::error(
+                        "P0404",
+                        n.range,
+                        format!(
+                            "a kind of data in `{dir}` or of `{}` is declared twice",
+                            n.text
+                        ),
+                    ),
+                ));
+                continue;
+            }
+            prelude.data_kinds.push(DataKindSig {
+                name,
+                dir,
+                root: root as u16,
+                public: d.is_pub(),
+                file: file.to_string(),
+                range: n.range,
+            });
+        }
+    }
 }
 
 /// The type names a written type holds: its own, its item's for a list, its key's
@@ -1433,6 +1659,14 @@ fn field_default(
     diags: &mut Vec<Diagnostic>,
 ) -> Option<crate::items::Const> {
     use crate::items::{Written, a_type, fit, written};
+    // A list field's default is a list written out, each item a value: `[]` [Q6].
+    if let (Ty::List(inner), ast::ExprKind::List(items)) = (ty, e.kind()) {
+        let mut out = Vec::with_capacity(items.len());
+        for item in items {
+            out.push(field_default(item, field, *inner, p, diags)?);
+        }
+        return Some(crate::items::Const::List(out));
+    }
     match written(e, Some(ty), p, diags) {
         Written::Value(c, vty, range) => match fit(c, vty, ty) {
             Some((c, _)) => Some(c),

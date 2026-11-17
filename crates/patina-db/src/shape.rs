@@ -21,7 +21,7 @@ use patina_sema::items::{
     ComponentSig, EventDecl, FnSig, HandlerParam, HandlerSig, NeedSig, SettingSig, UpgradeSig,
     VarSig,
 };
-use patina_sema::prelude::{EnumSig, StructSig, TraitFn, TraitSig};
+use patina_sema::prelude::{DataKindSig, EnumSig, StructSig, TraitFn, TraitSig};
 
 /// A cache key: 128 bits, so two different inputs sharing one is not a thing that
 /// happens.
@@ -300,8 +300,9 @@ fn strukt(x: &StructSig, s: &mut Sides) {
         public,
         file,
         name_range,
+        refs,
     } = x;
-    s.what(&(name, ty, defaults, broken, traits, public, file));
+    s.what(&(name, ty, defaults, broken, traits, public, file, refs));
     s.place(&(field_ranges, name_range));
 }
 
@@ -350,6 +351,8 @@ pub fn host(prelude: &HostPrelude) -> Key {
         host_enums: _,
         // Hashed with the payloads they belong to ([`types`]).
         case_defaults: _,
+        // A mod's own ([`types`]).
+        data_kinds: _,
     } = prelude;
     // These hold no source positions of the mod, and their `Debug` text names every
     // field they have.
@@ -379,6 +382,7 @@ pub fn types(prelude: &HostPrelude, host: Key, s: &mut Sides) {
         shadowed,
         host_enums: _,
         case_defaults,
+        data_kinds,
     } = prelude;
     // Whose the mod is, what it depends on, and whose each type is: a body's check
     // names them and resolves by them.
@@ -399,6 +403,18 @@ pub fn types(prelude: &HostPrelude, host: Key, s: &mut Sides) {
         payloads,
         case_defaults,
     ));
+    for k in data_kinds {
+        let DataKindSig {
+            name,
+            dir,
+            root,
+            public,
+            file,
+            range,
+        } = k;
+        s.what(&(name, dir, root, public, file));
+        s.place(range);
+    }
     for e in enums {
         let EnumSig {
             name,

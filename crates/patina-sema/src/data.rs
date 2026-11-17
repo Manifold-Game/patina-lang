@@ -1,0 +1,1094 @@
+//! Data files of a kind the mod declares: `pub data Chapter in "quests/"` [Q2, Q6].
+//!
+//! Every `.ron` file under `data/quests/` is one `Chapter`. The compiler checks each
+//! like code, against the mod's own structs, at the line and column of every
+//! mistake: values of the right type, every field the struct needs and none it
+//! hasn't, a trait's field filled by a struct of the mod that offers it, asset keys
+//! the catalog knows, and the entry's id in the mod's own namespace. Then what only
+//! the compiler knows: ids are unique per record type in an entry, each `ref` names a
+//! record, and records of one type don't name each other in a circle (u2).
+//!
+//! The engine checks the same files again at load against the schema the compiler
+//! writes (`data/declarations/data_kinds.ron`): the backstop for another mod's
+//! patches, which this checker does not see.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use patina_syntax::TextRange;
+
+use crate::Diagnostic;
+use crate::items::{Assets, closest};
+use crate::prelude::{HostPrelude, StructSig};
+use crate::ty::{Repr, Ty};
+
+/// A value of a data file, where it is written.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Node {
+    pub range: TextRange,
+    pub value: Value,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Value {
+    /// `Name(field: value, …)` or `(field: value, …)`.
+    Record {
+        name: Option<(String, TextRange)>,
+        fields: Vec<(String, TextRange, Node)>,
+    },
+    /// `Name(value, …)`: `Some(x)`.
+    Call {
+        name: (String, TextRange),
+        items: Vec<Node>,
+    },
+    /// `(a, b)`.
+    Tuple(Vec<Node>),
+    /// `[a, b]`.
+    List(Vec<Node>),
+    /// A string; its range covers the quotes.
+    Str(String),
+    Int(i64),
+    Float(f64),
+    /// `true`, `None`, a case.
+    Ident(String),
+}
+
+impl Node {
+    /// The text inside a string's quotes; the whole value for anything else.
+    pub fn inner(&self) -> TextRange {
+        match self.value {
+            Value::Str(_) if self.range.len() >= 2 => {
+                TextRange::new(self.range.start + 1, self.range.end - 1)
+            }
+            _ => self.range,
+        }
+    }
+}
+
+/// A mistake in a data file's text, where it is.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ReadError {
+    pub range: TextRange,
+    pub message: String,
+}
+
+/// Read a data file: one value, written as RON.
+pub fn read(text: &str) -> Result<Node, ReadError> {
+    let toks = tokens(text)?;
+    let mut r = Reader {
+        toks,
+        at: 0,
+        end: text.len() as u32,
+    };
+    let v = r.value()?;
+    if let Some(t) = r.toks.get(r.at) {
+        return Err(ReadError {
+            range: t.range,
+            message: format!("expected the end of the file, found {}", t.shown()),
+        });
+    }
+    Ok(v)
+}
+
+#[derive(Clone, Debug, PartialEq)]
+enum Tok {
+    Punct(char),
+    Ident(String),
+    Str(String),
+    Int(i64),
+    Float(f64),
+}
+
+#[derive(Clone, Debug)]
+struct Token {
+    tok: Tok,
+    range: TextRange,
+    text: String,
+}
+
+impl Token {
+    fn shown(&self) -> String {
+        format!("`{}`", self.text)
+    }
+}
+
+fn tokens(text: &str) -> Result<Vec<Token>, ReadError> {
+    let b = text.as_bytes();
+    let mut out = Vec::new();
+    let mut i = 0usize;
+    let range = |s: usize, e: usize| TextRange::new(s as u32, e as u32);
+    while i < b.len() {
+        let c = b[i];
+        if c.is_ascii_whitespace() {
+            i += 1;
+            continue;
+        }
+        if c == b'/' && b.get(i + 1) == Some(&b'/') {
+            while i < b.len() && b[i] != b'\n' {
+                i += 1;
+            }
+            continue;
+        }
+        if c == b'/' && b.get(i + 1) == Some(&b'*') {
+            let start = i;
+            i += 2;
+            while i + 1 < b.len() && !(b[i] == b'*' && b[i + 1] == b'/') {
+                i += 1;
+            }
+            if i + 1 >= b.len() {
+                return Err(ReadError {
+                    range: range(start, start + 2),
+                    message: "this comment is never closed".into(),
+                });
+            }
+            i += 2;
+            continue;
+        }
+        let start = i;
+        if c == b'"' {
+            let mut s = String::new();
+            i += 1;
+            loop {
+                let Some(&d) = b.get(i) else {
+                    return Err(ReadError {
+                        range: range(start, start + 1),
+                        message: "this string is never closed".into(),
+                    });
+                };
+                match d {
+                    b'"' => {
+                        i += 1;
+                        break;
+                    }
+                    b'\\' => {
+                        let e = b.get(i + 1).copied().unwrap_or(b'\\');
+                        s.push(match e {
+                            b'n' => '\n',
+                            b't' => '\t',
+                            other => other as char,
+                        });
+                        i += 2;
+                    }
+                    _ => {
+                        let ch = text[i..].chars().next().unwrap_or('?');
+                        s.push(ch);
+                        i += ch.len_utf8();
+                    }
+                }
+            }
+            out.push(Token {
+                tok: Tok::Str(s),
+                range: range(start, i),
+                text: text[start..i].to_string(),
+            });
+            continue;
+        }
+        if c.is_ascii_digit() || (c == b'-' && b.get(i + 1).is_some_and(u8::is_ascii_digit)) {
+            i += 1;
+            let mut float = false;
+            while i < b.len()
+                && (b[i].is_ascii_digit()
+                    || b[i] == b'_'
+                    || (b[i] == b'.' && b.get(i + 1).is_some_and(u8::is_ascii_digit))
+                    || ((b[i] == b'e' || b[i] == b'E') && float))
+            {
+                if b[i] == b'.' {
+                    float = true;
+                }
+                i += 1;
+            }
+            let written: String = text[start..i].chars().filter(|c| *c != '_').collect();
+            let tok = if float {
+                written.parse().map(Tok::Float).ok()
+            } else {
+                written.parse().map(Tok::Int).ok()
+            };
+            let Some(tok) = tok else {
+                return Err(ReadError {
+                    range: range(start, i),
+                    message: format!("`{}` isn't a number this file can hold", &text[start..i]),
+                });
+            };
+            out.push(Token {
+                tok,
+                range: range(start, i),
+                text: text[start..i].to_string(),
+            });
+            continue;
+        }
+        if c.is_ascii_alphabetic() || c == b'_' {
+            while i < b.len() && (b[i].is_ascii_alphanumeric() || b[i] == b'_') {
+                i += 1;
+            }
+            out.push(Token {
+                tok: Tok::Ident(text[start..i].to_string()),
+                range: range(start, i),
+                text: text[start..i].to_string(),
+            });
+            continue;
+        }
+        if "()[]{},:".contains(c as char) {
+            out.push(Token {
+                tok: Tok::Punct(c as char),
+                range: range(start, start + 1),
+                text: (c as char).to_string(),
+            });
+            i += 1;
+            continue;
+        }
+        let ch = text[i..].chars().next().unwrap_or('?');
+        return Err(ReadError {
+            range: range(start, start + ch.len_utf8()),
+            message: format!("`{ch}` can't be in a data file here"),
+        });
+    }
+    Ok(out)
+}
+
+struct Reader {
+    toks: Vec<Token>,
+    at: usize,
+    end: u32,
+}
+
+impl Reader {
+    fn peek(&self, n: usize) -> Option<&Tok> {
+        self.toks.get(self.at + n).map(|t| &t.tok)
+    }
+
+    fn here(&self) -> TextRange {
+        self.toks
+            .get(self.at)
+            .map_or(TextRange::new(self.end, self.end), |t| t.range)
+    }
+
+    fn found(&self) -> String {
+        self.toks
+            .get(self.at)
+            .map_or_else(|| "the end of the file".into(), Token::shown)
+    }
+
+    fn expect(&mut self, c: char, what: &str) -> Result<TextRange, ReadError> {
+        if self.peek(0) == Some(&Tok::Punct(c)) {
+            let r = self.here();
+            self.at += 1;
+            return Ok(r);
+        }
+        Err(ReadError {
+            range: self.here(),
+            message: format!("expected {what}, found {}", self.found()),
+        })
+    }
+
+    fn value(&mut self) -> Result<Node, ReadError> {
+        let start = self.here();
+        let Some(tok) = self.peek(0).cloned() else {
+            return Err(ReadError {
+                range: start,
+                message: "expected a value, found the end of the file".into(),
+            });
+        };
+        match tok {
+            Tok::Str(s) => {
+                self.at += 1;
+                Ok(Node {
+                    range: start,
+                    value: Value::Str(s),
+                })
+            }
+            Tok::Int(n) => {
+                self.at += 1;
+                Ok(Node {
+                    range: start,
+                    value: Value::Int(n),
+                })
+            }
+            Tok::Float(f) => {
+                self.at += 1;
+                Ok(Node {
+                    range: start,
+                    value: Value::Float(f),
+                })
+            }
+            Tok::Ident(name) => {
+                self.at += 1;
+                if self.peek(0) == Some(&Tok::Punct('(')) {
+                    self.parens(start, Some((name, start)))
+                } else {
+                    Ok(Node {
+                        range: start,
+                        value: Value::Ident(name),
+                    })
+                }
+            }
+            Tok::Punct('(') => self.parens(start, None),
+            Tok::Punct('[') => {
+                self.at += 1;
+                let mut items = Vec::new();
+                while self.peek(0) != Some(&Tok::Punct(']')) {
+                    items.push(self.value()?);
+                    if self.peek(0) != Some(&Tok::Punct(']')) {
+                        self.expect(',', "`,` or `]`")?;
+                    }
+                }
+                let end = self.expect(']', "`]`")?;
+                Ok(Node {
+                    range: start.cover(end),
+                    value: Value::List(items),
+                })
+            }
+            Tok::Punct('{') => Err(ReadError {
+                range: start,
+                message: "a map can't be written in a data file in this compiler".into(),
+            }),
+            Tok::Punct(_) => Err(ReadError {
+                range: start,
+                message: format!("expected a value, found {}", self.found()),
+            }),
+        }
+    }
+
+    /// `(…)` after a name or alone: fields when the first is `name:`, else values.
+    fn parens(
+        &mut self,
+        start: TextRange,
+        name: Option<(String, TextRange)>,
+    ) -> Result<Node, ReadError> {
+        self.expect('(', "`(`")?;
+        let fields = matches!(
+            (self.peek(0), self.peek(1)),
+            (Some(Tok::Ident(_)), Some(Tok::Punct(':')))
+        );
+        if fields {
+            let mut out: Vec<(String, TextRange, Node)> = Vec::new();
+            while self.peek(0) != Some(&Tok::Punct(')')) {
+                let Some(Tok::Ident(f)) = self.peek(0).cloned() else {
+                    return Err(ReadError {
+                        range: self.here(),
+                        message: format!("expected a field's name, found {}", self.found()),
+                    });
+                };
+                let frange = self.here();
+                self.at += 1;
+                self.expect(':', "`:` after the field's name")?;
+                let v = self.value()?;
+                out.push((f, frange, v));
+                if self.peek(0) != Some(&Tok::Punct(')')) {
+                    self.expect(',', "`,` or `)`")?;
+                }
+            }
+            let end = self.expect(')', "`)`")?;
+            return Ok(Node {
+                range: start.cover(end),
+                value: Value::Record { name, fields: out },
+            });
+        }
+        let mut items = Vec::new();
+        while self.peek(0) != Some(&Tok::Punct(')')) {
+            items.push(self.value()?);
+            if self.peek(0) != Some(&Tok::Punct(')')) {
+                self.expect(',', "`,` or `)`")?;
+            }
+        }
+        let end = self.expect(')', "`)`")?;
+        let range = start.cover(end);
+        Ok(match name {
+            // `Name()`: a record with every field left to its default.
+            Some(name) if items.is_empty() => Node {
+                range,
+                value: Value::Record {
+                    name: Some(name),
+                    fields: Vec::new(),
+                },
+            },
+            Some(name) => Node {
+                range,
+                value: Value::Call { name, items },
+            },
+            None => Node {
+                range,
+                value: Value::Tuple(items),
+            },
+        })
+    }
+}
+
+/// One entry of a data kind the build read: the kind, by index in the prelude's
+/// [`HostPrelude::data_kinds`], its key and its file.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DataEntry {
+    pub kind: usize,
+    pub key: String,
+    pub file: String,
+}
+
+/// What [`check`] found.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct DataCheck {
+    pub diagnostics: Vec<Diagnostic>,
+    pub entries: Vec<DataEntry>,
+}
+
+/// Whether `path` (under `data/`) is a file of the kind in `dir`: a `.ron` in it,
+/// not another mod's patch (`*.update.ron`, `*.final.ron`).
+pub fn is_entry_file(dir: &str, path: &str) -> bool {
+    path.strip_prefix(dir)
+        .and_then(|rest| rest.strip_prefix('/'))
+        .is_some_and(|rest| {
+            rest.ends_with(".ron")
+                && !rest.ends_with(".update.ron")
+                && !rest.ends_with(".final.ron")
+        })
+}
+
+/// A record with an id, as one entry holds it.
+struct Rec {
+    ty: String,
+    id: String,
+    range: TextRange,
+    /// How many records it is inside.
+    depth: usize,
+}
+
+fn plural(words: &str) -> String {
+    match words.strip_suffix('y') {
+        Some(stem) => format!("{stem}ies"),
+        None => format!("{words}s"),
+    }
+}
+
+/// A `ref` as written: in which record, which field, to what.
+struct RefUse {
+    file: String,
+    entry: String,
+    /// The entry's root struct, in words (`chapter`).
+    root: String,
+    from_ty: String,
+    from_id: Option<String>,
+    field: String,
+    target: String,
+    id: String,
+    range: TextRange,
+}
+
+struct Cx<'a> {
+    prelude: &'a HostPrelude,
+    assets: &'a Assets,
+    namespace: &'a str,
+    file: String,
+    entry: String,
+    root: String,
+    diags: Vec<Diagnostic>,
+    recs: Vec<Rec>,
+    refs: Vec<RefUse>,
+    /// How many records the value being read is inside.
+    depth: usize,
+}
+
+/// Check every file of every kind the mod declares. `files` are the mod's data
+/// files, by their path under `data/`; `namespace` is the one the mod declares its
+/// keys in (its id, or its `mod.toml`'s `namespace`).
+pub fn check(
+    prelude: &HostPrelude,
+    assets: &Assets,
+    files: &BTreeMap<String, String>,
+    namespace: &str,
+) -> DataCheck {
+    let mut out = DataCheck::default();
+    // Each entry's records, for the `ref`s that cross entries: by (entry key, type).
+    let mut ids: BTreeMap<(String, String), BTreeSet<String>> = BTreeMap::new();
+    let mut refs: Vec<RefUse> = Vec::new();
+    for (k, kind) in prelude.data_kinds.iter().enumerate() {
+        let root = &prelude.structs[kind.root as usize];
+        for (path, text) in files.iter().filter(|(p, _)| is_entry_file(&kind.dir, p)) {
+            let file = format!("data/{path}");
+            let node = match read(text) {
+                Ok(n) => n,
+                Err(e) => {
+                    out.diagnostics
+                        .push(Diagnostic::error("P0610", e.range, e.message).in_file(&file));
+                    continue;
+                }
+            };
+            let mut cx = Cx {
+                prelude,
+                assets,
+                namespace,
+                file: file.clone(),
+                entry: String::new(),
+                root: lower_words(&root.name),
+                diags: Vec::new(),
+                recs: Vec::new(),
+                refs: Vec::new(),
+                depth: 0,
+            };
+            if let Some(key) = cx.root(&node, root) {
+                cx.entry = key.clone();
+                for r in &mut cx.refs {
+                    r.entry = key.clone();
+                }
+                for r in &cx.recs {
+                    ids.entry((key.clone(), r.ty.clone()))
+                        .or_default()
+                        .insert(r.id.clone());
+                }
+                if out.entries.iter().any(|e| e.kind == k && e.key == key) {
+                    cx.diags.push(
+                        Diagnostic::error(
+                            "P0616",
+                            node.range,
+                            format!("two files of `{}` have the id `{key}`", kind.dir),
+                        )
+                        .in_file(&file),
+                    );
+                }
+                out.entries.push(DataEntry {
+                    kind: k,
+                    key,
+                    file: file.clone(),
+                });
+            }
+            out.diagnostics
+                .extend(cx.diags.into_iter().map(|d| d.in_file(&file)));
+            refs.extend(cx.refs);
+        }
+    }
+    resolve_refs(&ids, &refs, &mut out.diagnostics);
+    circles(&refs, &ids, &mut out.diagnostics);
+    out
+}
+
+fn lower_words(name: &str) -> String {
+    crate::predict::snake(name).replace('_', " ")
+}
+
+impl Cx<'_> {
+    fn err(
+        &mut self,
+        code: &'static str,
+        range: TextRange,
+        msg: impl Into<String>,
+    ) -> &mut Diagnostic {
+        self.diags.push(Diagnostic::error(code, range, msg));
+        self.diags.last_mut().expect("just pushed")
+    }
+
+    /// The entry's root: its `id` (the entry's key, `<mod>:<name>`), then its
+    /// struct's fields. The key, when the id is there and right.
+    fn root(&mut self, node: &Node, root: &StructSig) -> Option<String> {
+        let Value::Record { name, fields } = &node.value else {
+            self.err(
+                "P0611",
+                node.range,
+                format!("a file in this folder is one `{}(…)`", root.name),
+            );
+            return None;
+        };
+        if let Some((n, r)) = name
+            && *n != root.name
+        {
+            self.err(
+                "P0611",
+                *r,
+                format!(
+                    "a file in this folder is one `{}(…)`, and this is `{n}`",
+                    root.name
+                ),
+            );
+            return None;
+        }
+        let module = self.namespace.to_string();
+        let key = match fields.iter().find(|(f, _, _)| f == "id") {
+            None => {
+                let at = name.as_ref().map_or(node.range, |(_, r)| *r);
+                self.err(
+                    "P0613",
+                    at,
+                    format!("`{}` needs its `id`: `\"{module}:<name>\"`", root.name),
+                );
+                None
+            }
+            Some((_, _, v)) => {
+                match &v.value {
+                    Value::Str(id) => match id.split_once(':') {
+                        Some((ns, rest)) if ns == module && !rest.is_empty() => Some(id.clone()),
+                        _ => {
+                            self.err(
+                            "P0616",
+                            v.inner(),
+                            format!("an entry's id is `{module}:<name>`, in this mod's own namespace"),
+                        );
+                            None
+                        }
+                    },
+                    _ => {
+                        self.err(
+                            "P0611",
+                            v.range,
+                            "an entry's id is a string, `\"<mod>:<name>\"`",
+                        );
+                        None
+                    }
+                }
+            }
+        };
+        self.record(node, root, true);
+        key
+    }
+
+    /// A record of struct `sig`: every field it needs and none it hasn't.
+    fn record(&mut self, node: &Node, sig: &StructSig, root: bool) {
+        let fields: &[(String, TextRange, Node)] = match &node.value {
+            Value::Record { fields, .. } => fields,
+            Value::Ident(n) if *n == sig.name => &[],
+            _ => {
+                let want = sig.name.clone();
+                self.err(
+                    "P0611",
+                    node.range,
+                    format!("expected a `{want}`, written `{want}(…)` or `(…)`"),
+                );
+                return;
+            }
+        };
+        let shape = sig.shape();
+        let mut seen: Vec<&str> = Vec::new();
+        let mut id: Option<(String, TextRange)> = None;
+        self.depth += 1;
+        for (fname, frange, v) in fields {
+            if seen.contains(&fname.as_str()) {
+                self.err("P0612", *frange, format!("`{fname}` is written twice"));
+                continue;
+            }
+            seen.push(fname);
+            if root && fname == "id" && shape.field("id").is_none_or(|(_, t)| t == Ty::Str) {
+                // The entry's key: [`Self::root`] read it.
+                continue;
+            }
+            let Some((i, ty)) = shape.field(fname) else {
+                let near = closest(fname, shape.fields.iter().map(|(f, _)| f.as_str()))
+                    .map(str::to_string);
+                let sname = sig.name.clone();
+                let d = self.err(
+                    "P0612",
+                    *frange,
+                    format!("`{sname}` has no field `{fname}`"),
+                );
+                if let Some(c) = near {
+                    *d = d.clone().help(format!("did you mean `{c}`?"));
+                }
+                continue;
+            };
+            if fname == "id"
+                && ty == Ty::Str
+                && let Value::Str(s) = &v.value
+            {
+                id = Some((s.clone(), v.inner()));
+            }
+            let target = sig.refs.get(i).cloned().flatten();
+            self.value(v, ty, fname, target.as_deref(), sig);
+        }
+        for (i, (fname, ty)) in shape.fields.iter().enumerate() {
+            if seen.contains(&fname.as_str()) || (root && fname == "id") {
+                continue;
+            }
+            let has_default = sig.defaults.get(i).is_some_and(Option::is_some);
+            if has_default || matches!(ty, Ty::Opt(_)) {
+                continue;
+            }
+            let at = match &node.value {
+                Value::Record {
+                    name: Some((_, r)), ..
+                } => *r,
+                _ => TextRange::new(node.range.start, node.range.start + 1),
+            };
+            let sname = sig.name.clone();
+            self.err("P0613", at, format!("`{sname}` needs `{fname}`"));
+        }
+        self.depth -= 1;
+        if let Some((id, range)) = id {
+            self.recs.push(Rec {
+                ty: sig.name.clone(),
+                id: id.clone(),
+                range,
+                depth: self.depth + 1,
+            });
+            // The `ref`s written inside this record are from it.
+            for r in self
+                .refs
+                .iter_mut()
+                .filter(|r| r.from_ty == sig.name && r.from_id.is_none())
+            {
+                r.from_id = Some(id.clone());
+            }
+        }
+    }
+
+    fn value(&mut self, v: &Node, ty: Ty, field: &str, target: Option<&str>, owner: &StructSig) {
+        let wrong = |cx: &mut Self, want: &str| {
+            cx.err("P0611", v.range, format!("`{field}` is {want}"));
+        };
+        match ty {
+            Ty::Opt(inner) => match &v.value {
+                Value::Ident(n) if n == "None" => {}
+                Value::Call { name, items } if name.0 == "Some" && items.len() == 1 => {
+                    self.value(&items[0], *inner, field, target, owner);
+                }
+                _ => self.value(v, *inner, field, target, owner),
+            },
+            Ty::List(inner) => match &v.value {
+                Value::List(items) => {
+                    let from = self.recs.len();
+                    for item in items {
+                        self.value(item, *inner, field, target, owner);
+                    }
+                    self.siblings(from, &owner.name);
+                }
+                _ => wrong(self, "a list, `[…]`"),
+            },
+            Ty::Int => {
+                if !matches!(v.value, Value::Int(_)) {
+                    wrong(self, "a whole number");
+                }
+            }
+            Ty::Float => {
+                if !matches!(v.value, Value::Int(_) | Value::Float(_)) {
+                    wrong(self, "a number");
+                }
+            }
+            Ty::Bool => {
+                if !matches!(&v.value, Value::Ident(b) if b == "true" || b == "false") {
+                    wrong(self, "`true` or `false`");
+                }
+            }
+            Ty::Str | Ty::Text => match &v.value {
+                Value::Str(s) => {
+                    if let Some(t) = target {
+                        self.refs.push(RefUse {
+                            file: self.file.clone(),
+                            entry: self.entry.clone(),
+                            root: self.root.clone(),
+                            from_ty: owner.name.clone(),
+                            from_id: None,
+                            field: field.to_string(),
+                            target: t.to_string(),
+                            id: s.clone(),
+                            range: v.inner(),
+                        });
+                    }
+                }
+                _ if target.is_some() => wrong(self, "the id of a record, as a string"),
+                _ => wrong(self, "text, as a string"),
+            },
+            Ty::Host(h) if h.repr == Repr::Asset => {
+                let kind = self
+                    .prelude
+                    .types
+                    .get(h.id as usize)
+                    .and_then(|t| t.asset_kind.clone())
+                    .unwrap_or_default();
+                match &v.value {
+                    Value::Str(key) => {
+                        if !self.assets.has(key, &kind) {
+                            let near = closest(
+                                key,
+                                self.assets.keys().filter(|k| self.assets.has(k, &kind)),
+                            )
+                            .map(str::to_string);
+                            let d =
+                                self.err("P0615", v.inner(), format!("there is no {kind} `{key}`"));
+                            if let Some(c) = near {
+                                *d = d.clone().help(format!("did you mean `{c}`?"));
+                            }
+                        }
+                    }
+                    _ => wrong(self, &format!("the key of {kind}, as a string")),
+                }
+            }
+            Ty::Enum(e) => {
+                let cases = self.prelude.enums[e as usize].cases.clone();
+                match &v.value {
+                    Value::Ident(c) if cases.contains(c) => {}
+                    Value::Ident(c) => {
+                        let ename = self.prelude.enums[e as usize].name.clone();
+                        let near = closest(c, cases.iter().map(String::as_str)).map(str::to_string);
+                        let d = self.err("P0611", v.range, format!("`{ename}` has no case `{c}`"));
+                        if let Some(n) = near {
+                            *d = d.clone().help(format!("did you mean `{n}`?"));
+                        }
+                    }
+                    _ => wrong(self, "one of its cases, by name"),
+                }
+            }
+            Ty::Payload(p) => {
+                let (case, fields): (&str, &[(String, TextRange, Node)]) = match &v.value {
+                    Value::Ident(c) => (c, &[]),
+                    Value::Record {
+                        name: Some((c, _)),
+                        fields,
+                    } => (c, fields),
+                    _ => {
+                        wrong(self, "one of its cases, `case` or `case(value: …)`");
+                        return;
+                    }
+                };
+                let Some(ci) = p.cases.iter().position(|(c, _)| c == case) else {
+                    let near =
+                        closest(case, p.cases.iter().map(|(c, _)| c.as_str())).map(str::to_string);
+                    let pname = p.name.clone();
+                    let d = self.err("P0611", v.range, format!("`{pname}` has no case `{case}`"));
+                    if let Some(n) = near {
+                        *d = d.clone().help(format!("did you mean `{n}`?"));
+                    }
+                    return;
+                };
+                let defaults = self
+                    .prelude
+                    .case_defaults
+                    .iter()
+                    .find(|(t, c, _)| *t == ty && usize::from(*c) == ci)
+                    .map(|(_, _, d)| d.clone())
+                    .unwrap_or_default();
+                for (i, (vname, vty)) in p.cases[ci].1.iter().enumerate() {
+                    match fields.iter().find(|(f, _, _)| f == vname) {
+                        Some((_, _, x)) => self.value(x, *vty, vname, None, owner),
+                        None if defaults.get(i).is_some_and(Option::is_some) => {}
+                        None => {
+                            self.err("P0613", v.range, format!("`.{case}` needs `{vname}`"));
+                        }
+                    }
+                }
+                for (f, fr, _) in fields {
+                    if !p.cases[ci].1.iter().any(|(n, _)| n == f) {
+                        self.err("P0612", *fr, format!("`.{case}` has no value `{f}`"));
+                    }
+                }
+            }
+            Ty::Struct(s) => {
+                let Some(sig) = self.prelude.structs.iter().find(|x| x.ty == Ty::Struct(s)) else {
+                    return;
+                };
+                self.record(v, sig, false);
+            }
+            Ty::Trait(t) => {
+                let tname = self.prelude.traits[t as usize].name.clone();
+                let name = match &v.value {
+                    Value::Record {
+                        name: Some((n, r)), ..
+                    } => Some((n.clone(), *r)),
+                    Value::Ident(n) => Some((n.clone(), v.range)),
+                    _ => None,
+                };
+                let Some((n, r)) = name else {
+                    wrong(
+                        self,
+                        &format!("a struct that offers `{tname}`, written `Name(…)`"),
+                    );
+                    return;
+                };
+                let offering: Vec<&StructSig> = self
+                    .prelude
+                    .structs
+                    .iter()
+                    .filter(|x| !x.file.is_empty() && x.traits.contains(&t))
+                    .collect();
+                match self
+                    .prelude
+                    .structs
+                    .iter()
+                    .find(|x| x.name == n && !x.file.is_empty())
+                {
+                    Some(sig) if sig.traits.contains(&t) => self.record(v, sig, false),
+                    found => {
+                        let names: Vec<String> =
+                            offering.iter().map(|s| format!("`{}`", s.name)).collect();
+                        let near = closest(&n, offering.iter().map(|s| s.name.as_str()))
+                            .map(str::to_string);
+                        let msg = match found {
+                            Some(_) => format!("`{n}` doesn't offer `{tname}`"),
+                            None => format!("there is no struct `{n}`"),
+                        };
+                        let help = match near {
+                            Some(c) => format!("did you mean `{c}`?"),
+                            None if names.is_empty() => {
+                                format!("no struct of this mod offers `{tname}`")
+                            }
+                            None => format!(
+                                "`{field}` takes a struct that offers `{tname}`: {}",
+                                names.join(", ")
+                            ),
+                        };
+                        let d = self.err("P0614", r, msg);
+                        *d = d.clone().help(help);
+                    }
+                }
+            }
+            _ => {
+                let what = crate::items::a_type(self.prelude, ty);
+                self.err(
+                    "P0611",
+                    v.range,
+                    format!("`{field}` is {what}, which a data file can't hold in this compiler"),
+                );
+            }
+        }
+    }
+
+    /// The records a list just added (from `from` on, its own items only, not
+    /// what they hold): their ids unique among them, the second the mistake. A
+    /// quest's id is its chapter's, a task's its quest's [Q7].
+    fn siblings(&mut self, from: usize, parent: &str) {
+        let mut seen: BTreeSet<(String, String)> = BTreeSet::new();
+        let mut twice = Vec::new();
+        for r in &self.recs[from..] {
+            if r.depth != self.depth + 1 {
+                continue;
+            }
+            if !seen.insert((r.ty.clone(), r.id.clone())) {
+                twice.push((
+                    r.range,
+                    format!(
+                        "two {} have the id `{}` in this {}",
+                        plural(&lower_words(&r.ty)),
+                        r.id,
+                        lower_words(parent)
+                    ),
+                ));
+            }
+        }
+        for (range, msg) in twice {
+            self.err("P0617", range, msg);
+        }
+    }
+}
+
+/// Each `ref` names a record: in its own entry by id, or in another of the kind's
+/// entries as `<entry key>/<id>`.
+fn resolve_refs(
+    ids: &BTreeMap<(String, String), BTreeSet<String>>,
+    refs: &[RefUse],
+    diags: &mut Vec<Diagnostic>,
+) {
+    for r in refs {
+        let (entry, id) = match r.id.split_once('/') {
+            Some((e, id)) => (e.to_string(), id.to_string()),
+            None => (r.entry.clone(), r.id.clone()),
+        };
+        let known = ids.get(&(entry.clone(), r.target.clone()));
+        if known.is_some_and(|k| k.contains(&id)) {
+            continue;
+        }
+        let what = lower_words(&r.target);
+        let place = if entry == r.entry {
+            format!("in this {}", r.root)
+        } else {
+            format!("in `{entry}`")
+        };
+        let mut d = Diagnostic::error(
+            "P0618",
+            r.range,
+            format!("there is no {what} `{id}` {place}"),
+        );
+        if let Some(c) = known.and_then(|k| closest(&id, k.iter().map(String::as_str))) {
+            d = d.help(format!("did you mean `{c}`?"));
+        }
+        diags.push(d.in_file(&r.file));
+    }
+}
+
+/// Records of one type that name each other through their `ref`s in a circle: each
+/// waits on the next, so none could be first. Reported once a circle, at its first
+/// `ref` in file order, the circle said from there.
+fn circles(
+    refs: &[RefUse],
+    ids: &BTreeMap<(String, String), BTreeSet<String>>,
+    diags: &mut Vec<Diagnostic>,
+) {
+    // Edges between records of one type, in file order: (from, to, ref index).
+    type Rec = (String, String, String);
+    let node = |entry: &str, ty: &str, id: &str| -> Rec {
+        match id.split_once('/') {
+            Some((e, i)) => (e.to_string(), ty.to_string(), i.to_string()),
+            None => (entry.to_string(), ty.to_string(), id.to_string()),
+        }
+    };
+    let mut edges: Vec<(Rec, Rec, usize)> = Vec::new();
+    for (i, r) in refs.iter().enumerate() {
+        let Some(from) = &r.from_id else { continue };
+        if r.target != r.from_ty {
+            continue;
+        }
+        let to = node(&r.entry, &r.target, &r.id);
+        if !ids
+            .get(&(to.0.clone(), to.1.clone()))
+            .is_some_and(|k| k.contains(&to.2))
+        {
+            continue;
+        }
+        edges.push((node(&r.entry, &r.from_ty, from), to, i));
+    }
+    // The path from `a` to `b` along the edges, earliest edges first: the refs taken.
+    let path = |a: &Rec, b: &Rec| -> Option<Vec<usize>> {
+        let mut prev: BTreeMap<Rec, usize> = BTreeMap::new();
+        let mut queue = std::collections::VecDeque::from([a.clone()]);
+        let mut seen = BTreeSet::from([a.clone()]);
+        while let Some(x) = queue.pop_front() {
+            if x == *b {
+                let mut out = Vec::new();
+                let mut at = x;
+                while at != *a {
+                    let e = prev[&at];
+                    out.push(e);
+                    at = edges
+                        .iter()
+                        .find(|(_, _, i)| *i == e)
+                        .map(|(f, _, _)| f.clone())?;
+                }
+                out.reverse();
+                return Some(out);
+            }
+            for (f, t, i) in &edges {
+                if *f == x && seen.insert(t.clone()) {
+                    prev.insert(t.clone(), *i);
+                    queue.push_back(t.clone());
+                }
+            }
+        }
+        None
+    };
+    let mut done: BTreeSet<Rec> = BTreeSet::new();
+    for (from, to, i) in &edges {
+        if done.contains(from) {
+            continue;
+        }
+        let back = if from == to {
+            Some(Vec::new())
+        } else {
+            path(to, from)
+        };
+        let Some(back) = back else { continue };
+        let first = &refs[*i];
+        let mut words = format!("{} {} {}", from.2, first.field, to.2);
+        let mut on = vec![from.clone(), to.clone()];
+        for e in &back {
+            let r = &refs[*e];
+            let t = node(&r.entry, &r.target, &r.id);
+            words.push_str(&format!(", which {} {}", r.field, t.2));
+            on.push(t);
+        }
+        words.push('.');
+        let many = on.len() > 3;
+        let kind = lower_words(&first.from_ty);
+        let help = format!(
+            "{}{}s can't depend on each other in a circle: {} could ever come first.",
+            kind[..1].to_uppercase(),
+            &kind[1..],
+            if many { "none of them" } else { "neither" }
+        );
+        diags.push(
+            Diagnostic::error("P0619", first.range, words)
+                .help(help)
+                .in_file(&first.file),
+        );
+        done.extend(on);
+    }
+}

@@ -417,6 +417,12 @@ pub struct Db {
     files: BTreeMap<String, String>,
     /// Screen and HUD files by path (`assets/ui/hud/counter.ui.ron`).
     screens: BTreeMap<String, String>,
+    /// Data files of the kinds the scripts declare, by path under `data/`
+    /// (`quests/harvest.ron`) [Q2].
+    data: BTreeMap<String, String>,
+    /// The namespace the mod declares its keys in, when its `mod.toml` names one
+    /// other than its id.
+    namespace: Option<String>,
     parses: Cache<Parse>,
     items: Cache<FileItems>,
     checks: Cache<CheckedBody>,
@@ -464,6 +470,8 @@ impl Db {
             backend,
             files: BTreeMap::new(),
             screens: BTreeMap::new(),
+            data: BTreeMap::new(),
+            namespace: None,
             parses: Cache::new(),
             items: Cache::new(),
             checks: Cache::new(),
@@ -569,13 +577,34 @@ impl Db {
         self.screens.insert(path.to_string(), text);
     }
 
+    /// A data file, by its path under `data/` (`quests/harvest.ron`): checked when
+    /// it is in the folder of a kind the scripts declare [Q2].
+    pub fn set_data(&mut self, path: &str, text: String) {
+        self.data.insert(path.to_string(), text);
+    }
+
+    pub fn remove_data(&mut self, path: &str) {
+        self.data.remove(path);
+    }
+
+    /// The namespace the mod declares its keys in (`mod.toml`'s `namespace`), when
+    /// it is not the mod's id.
+    pub fn set_namespace(&mut self, namespace: Option<String>) {
+        self.namespace = namespace;
+    }
+
     pub fn remove_file(&mut self, path: &str) {
         self.files.remove(path);
         self.screens.remove(path);
     }
 
+    /// A script, or a data file by its path in the mod (`data/quests/harvest.ron`).
     pub fn file(&self, path: &str) -> Option<&str> {
-        self.files.get(path).map(String::as_str)
+        self.files.get(path).map(String::as_str).or_else(|| {
+            path.strip_prefix("data/")
+                .and_then(|p| self.data.get(p))
+                .map(String::as_str)
+        })
     }
 
     pub fn screen(&self, path: &str) -> Option<&str> {
@@ -758,6 +787,12 @@ impl Db {
                 patina_sema::brains::surface_fns(&prelude, module, text, &parse.tree)
             })
             .collect();
+        // The files of the kinds of data the scripts declare, checked against the
+        // mod's structs [Q2, Q6].
+        let namespace = self.namespace.clone().unwrap_or_else(|| mod_id.to_string());
+        diagnostics.extend(
+            patina_sema::data::check(&prelude, &self.assets, &self.data, &namespace).diagnostics,
+        );
         // The types every file sees, positions aside: what a file's items read.
         let types_shape = {
             let mut sides = Sides::default();
