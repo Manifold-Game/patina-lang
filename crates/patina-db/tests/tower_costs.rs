@@ -33,8 +33,9 @@ fn probe(settings: &str, members: &str, body: &str) -> String {
     )
 }
 
-/// A built mod's bytes: shipped (without the two names sections), and in all.
-fn bytes(files: &[(&str, &str)]) -> Option<(i64, i64)> {
+/// A built mod's bytes: shipped (without the two names sections), in all, and its
+/// core module's without its names.
+fn bytes(files: &[(&str, &str)]) -> Option<(i64, i64, i64)> {
     use wasmparser::{Parser, Payload};
     let o = build(files)?;
     o.clean();
@@ -47,6 +48,7 @@ fn bytes(files: &[(&str, &str)]) -> Option<(i64, i64)> {
             names += c.range().len();
         }
     }
+    let core = (linked.core.len() - names) as i64;
     let mut depth = 0u32;
     for p in Parser::new(0).parse_all(&linked.component) {
         match p.unwrap() {
@@ -59,7 +61,7 @@ fn bytes(files: &[(&str, &str)]) -> Option<(i64, i64)> {
         }
     }
     let all = linked.component.len();
-    Some(((all - names) as i64, all as i64))
+    Some(((all - names) as i64, all as i64, core))
 }
 
 /// A built mod by what its bytes are: each function of the core module by name,
@@ -141,8 +143,34 @@ fn grown(label: &str, a: &str, b: &str) {
     }
 }
 
-fn shipped(text: &str) -> Option<i64> {
-    bytes(&[("scripts/p.pta", text)]).map(|b| b.0)
+/// A build's shipped bytes, and its core module's without its names. Budgets are
+/// the shipped bytes; whether a second use costs no more is the core's, which a
+/// section's encoded length (two bytes, then three past 16,384) doesn't move.
+#[derive(Clone, Copy, Debug)]
+struct Measure {
+    shipped: i64,
+    core: i64,
+}
+
+impl std::ops::Sub for Measure {
+    type Output = Measure;
+    fn sub(self, o: Measure) -> Measure {
+        Measure {
+            shipped: self.shipped - o.shipped,
+            core: self.core - o.core,
+        }
+    }
+}
+
+impl std::fmt::Display for Measure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.shipped.fmt(f)
+    }
+}
+
+fn shipped(text: &str) -> Option<Measure> {
+    let (shipped, _, core) = bytes(&[("scripts/p.pta", text)])?;
+    Some(Measure { shipped, core })
 }
 
 #[test]
@@ -153,7 +181,7 @@ fn what_each_new_thing_costs_in_bytes() {
     let of = |settings: &str, members: &str, body: &str| {
         shipped(&probe(settings, members, body)).expect("an engine")
     };
-    let mut rows: Vec<(String, i64, i64)> = Vec::new();
+    let mut rows: Vec<(String, Measure, Measure)> = Vec::new();
 
     // Finding: `entity.nearby`, counted.
     let find = "        let foes = entity.nearby(Enemy, within: 5m)\n        n += foes.count\n";
@@ -325,8 +353,16 @@ fn what_each_new_thing_costs_in_bytes() {
     }
     // What is used once is paid for once: no second use costs more than the first.
     for (name, first, second) in &rows {
-        assert!(first > &0 && second > &0, "{name}: {first}, {second}");
-        assert!(second <= first, "{name}: {first} then {second}");
+        assert!(
+            first.shipped > 0 && second.shipped > 0,
+            "{name}: {first}, {second}"
+        );
+        assert!(
+            second.core <= first.core,
+            "{name}: {} then {} in the core",
+            first.core,
+            second.core
+        );
     }
     // The budgets (the orchestrator's, 2026-11-14, set from these measurements;
     // each already has its tenth of slack in it). A list function's is what it
@@ -334,7 +370,7 @@ fn what_each_new_thing_costs_in_bytes() {
     let row = |name: &str| {
         rows.iter()
             .find(|(n, ..)| n.starts_with(name))
-            .map(|(_, first, second)| (*first, *second))
+            .map(|(_, first, second)| (first.shipped, second.shipped))
             .unwrap_or_else(|| panic!("no row `{name}`"))
     };
     let wrapper = row("(an `if`").0;
@@ -395,7 +431,7 @@ fn what_the_examples_mod_is() {
         .iter()
         .map(|(p, t)| (p.as_str(), t.as_str()))
         .collect();
-    let Some((shipped, with_names)) = bytes(&all) else {
+    let Some((shipped, with_names, _)) = bytes(&all) else {
         return;
     };
     eprintln!(
@@ -407,7 +443,7 @@ fn what_the_examples_mod_is() {
         .filter(|(p, _)| p.contains("base__"))
         .copied()
         .collect();
-    let (alone, _) = bytes(&standins).expect("an engine");
+    let (alone, ..) = bytes(&standins).expect("an engine");
     eprintln!(
         "the stand-ins alone {alone} B shipped; the tower, the enemy and the waves add {} B",
         shipped - alone

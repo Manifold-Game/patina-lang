@@ -41,10 +41,14 @@ const TRAIT: &str = "pub trait Freezable {
 
 /// The shipped bytes of the mod `m` of `files`.
 fn shipped(files: &[(&str, &str)]) -> i64 {
-    use wasmparser::{Parser, Payload};
     let backend = engine::backend()
         .expect("an engine checkout: PATINA_MANIFOLD_ENGINE, or one linked at engine/");
-    let mut db = Db::new(Arc::clone(&backend));
+    shipped_with(&backend, files)
+}
+
+fn shipped_with(backend: &Arc<patina_manifold::Backend>, files: &[(&str, &str)]) -> i64 {
+    use wasmparser::{Parser, Payload};
+    let mut db = Db::new(Arc::clone(backend));
     let mut assets =
         Assets::parse("item m:petal\nitem m:night_petal\nblock m:water\nblock m:grass\n");
     for (file, text) in [
@@ -355,29 +359,34 @@ const GATES: &[(&str, i64)] = &[
     ("a property read, a further type", 887),      // measured 807 (stage 10)
     ("a property write, a further type", 1403),    // measured 1276 (stage 10)
     ("a block timer, further", 1084),              // measured 986
-    ("on catch_up", 1477),                         // measured 1343
-    ("a block's on use(player)", 2742),            // measured 2493
-    ("world.block_at, first", 2354),               // measured 2140
-    ("world.block_at, further", 79),               // measured 72
-    ("world.is_empty, first", 613),                // measured 558
-    ("world.is_empty, further", 39),               // measured 36
-    ("world.set_block, first", 2638),              // measured 2399
-    ("world.set_block, further", 71),              // measured 65
-    ("block.near, first", 1272),                   // measured 1157
-    ("block.near, further", 27),                   // measured 25
-    ("world.clock.is_night, first", 478),          // measured 435
-    ("world.clock.is_night, further", 19),         // measured 18
-    ("random(in:), first", 572),                   // measured 520
-    ("random(in:), further", 75),                  // measured 69
-    ("random_offset", 602),                        // measured 548
-    ("ItemStack.mint and player.receive", 1837),   // measured 1670
-    ("a block offering a trait", 4082),            // measured 3711
-    ("a task on a block", 8906),                   // measured 8097
-    ("an entity task, first", 4712),               // measured 4284 (stage 10)
+    // Re-set by the orchestrator, 2026-11-17: since rung 13 a block mod walks only
+    // the host events it declares, so the first catch-up and use pay for walking
+    // theirs, which every mod's shared walker held before. Each mod is smaller:
+    // 9,318, 10,949 and 12,350 bytes shipped (a timer only, with a catch-up, with a
+    // use), from 12,997, 14,348 and 15,492.
+    ("on catch_up", 1794),                       // measured 1631 (1343 before)
+    ("a block's on use(player)", 3335),          // measured 3032 (2493 before)
+    ("world.block_at, first", 2354),             // measured 2140
+    ("world.block_at, further", 79),             // measured 72
+    ("world.is_empty, first", 613),              // measured 558
+    ("world.is_empty, further", 39),             // measured 36
+    ("world.set_block, first", 2638),            // measured 2399
+    ("world.set_block, further", 71),            // measured 65
+    ("block.near, first", 1272),                 // measured 1157
+    ("block.near, further", 27),                 // measured 25
+    ("world.clock.is_night, first", 478),        // measured 435
+    ("world.clock.is_night, further", 19),       // measured 18
+    ("random(in:), first", 572),                 // measured 520
+    ("random(in:), further", 75),                // measured 69
+    ("random_offset", 602),                      // measured 548
+    ("ItemStack.mint and player.receive", 1837), // measured 1670
+    ("a block offering a trait", 4082),          // measured 3711
+    ("a task on a block", 8906),                 // measured 8097
+    ("an entity task, first", 4712),             // measured 4284 (stage 10)
     ("a task on a block, beside entity tasks", 4313), // measured 3921 (stage 10)
-    ("emit from a block", 992),                    // measured 902
-    ("the nightbloom's mod", 29656),               // measured 26960
-    ("the conveyor's mod", 23810),                 // measured 21646
+    ("emit from a block", 992),                  // measured 902
+    ("the nightbloom's mod", 29656),             // measured 26960
+    ("the conveyor's mod", 23810),               // measured 21646
 ];
 
 #[test]
@@ -397,4 +406,27 @@ fn what_blocks_cost_in_bytes() {
             "{what}: {bytes} bytes, over its gate of {gate}"
         );
     }
+}
+
+/// A block mod walks only the kinds of host event it declares (its uses, timers,
+/// catch-ups and raised events): the engine adding a kind moves none of its bytes
+/// (rung 13, after engine stage 2).
+#[test]
+fn a_block_mods_bytes_do_not_grow_with_the_engines_kinds_of_host_event() {
+    let (Some(real), Some(more)) = (engine::backend(), engine::with_more_host_events(8)) else {
+        return;
+    };
+    let bloom = bloom(
+        "",
+        "\n    on use(player: Player) {\n        return\n    }\n\n    on catch_up(missed: int, away: time) {\n        return\n    }\n",
+    );
+    let belt = belt(": Freezable", "        emit thawed()\n", "");
+    let files = [
+        ("bloom.pta", bloom.as_str()),
+        ("t.pta", TRAIT),
+        ("b.pta", belt.as_str()),
+    ];
+    let (a, b) = (shipped_with(&real, &files), shipped_with(&more, &files));
+    eprintln!("a block mod: {a} against the engine, {b} with eight more kinds");
+    assert_eq!(a, b);
 }

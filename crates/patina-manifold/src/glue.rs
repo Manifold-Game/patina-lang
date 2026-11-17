@@ -1835,7 +1835,6 @@ impl<'a> Glue<'a> {
                     skips.skip(b, &f.ty, p);
                     continue;
                 }
-                let at = b.set(ValTy::I32, Expr::Op(l(p)));
                 let d = read_varint32(b, p);
                 let is_entity = b.bin32(
                     BinOp::Eq,
@@ -1961,11 +1960,12 @@ impl<'a> Glue<'a> {
                         }
                     });
                 }
+                // The inbox holds only the kinds the system declares, each read
+                // above; another's payload can't be walked [rung 13].
                 b.if_(l(neither), |b| {
-                    let r = b.call_fn(&codec::skip_name("HostEvent"), vec![l(at)], &[ValTy::I32]);
-                    b.assign(p, Expr::Op(l(r[0])));
+                    b.call_fn(codec::UNKNOWN, vec![], &[]);
+                    b.emit(Inst::Trap);
                 });
-                skips.wanted.insert("HostEvent".into());
             }
             b.emit(Inst::Call {
                 callee: handled.clone(),

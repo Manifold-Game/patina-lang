@@ -21,7 +21,7 @@ pub mod sources;
 
 mod engine;
 #[allow(unused_imports)]
-pub use engine::{backend, engine, root};
+pub use engine::{backend, engine, root, with_more_host_events};
 
 pub fn read(rel: &str) -> String {
     std::fs::read_to_string(root().join(rel)).unwrap_or_else(|e| panic!("{rel}: {e}"))

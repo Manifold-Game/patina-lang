@@ -520,6 +520,8 @@ fn a_key_is_the_kind_it_is_compared_with() {
     on killed(kind: Archetype?) {
         if let victim = kind {
             if victim == @game:goblin { goblins += 1 }
+            if @game:goblin == victim { goblins += 1 }
+            if @game:goblin != victim { goblins -= 1 }
         }
         let spawned: Prefab = @game:goblin
         let named: Archetype = @game:goblin

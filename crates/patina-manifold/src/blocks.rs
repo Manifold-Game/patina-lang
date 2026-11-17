@@ -1370,6 +1370,18 @@ impl Glue<'_> {
         let record = schemas.fields("HostEventRecord")?.to_vec();
         let mut skips = crate::codec::Skips::new(schemas);
         skips.wanted.insert("HostEvent".into());
+        // Walked only for the kinds this system declares (`HostEvent` variants 26
+        // to 29, as `lib.rs` declares them): the inbox holds nothing else.
+        let declared: std::collections::BTreeSet<u32> = [
+            (26, runs.iter().any(|r| !r.events.is_empty())),
+            (27, runs.iter().any(|r| r.on_use.is_some())),
+            (28, runs.iter().any(|r| !r.timers.is_empty())),
+            (29, runs.iter().any(|r| r.catch_up.is_some())),
+        ]
+        .into_iter()
+        .filter_map(|(v, heard)| heard.then_some(v))
+        .collect();
+        skips.only.insert("HostEvent".into(), declared);
         let mut b = FnBuilder::new(SYSTEM_BLOCKS_FN, vec![ValTy::I32], vec![]);
         let handle = b.param(0);
         b.emit(Inst::SetGlobal(self.bundle_global, l(handle)));

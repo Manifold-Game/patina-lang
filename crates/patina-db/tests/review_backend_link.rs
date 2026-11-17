@@ -43,7 +43,9 @@ fn bk1_a_linked_module_names_each_function_once() {
     }
     let twice: Vec<_> = seen.iter().filter(|(_, n)| **n > 1).collect();
     assert!(twice.is_empty(), "defined more than once: {twice:?}");
-    assert!(seen.keys().any(|n| n.starts_with("patina.pc.skip.")));
+    // Both systems are there. (Since rung 13 neither walks a whole `HostEvent`:
+    // each reads only the kinds it declares, so no skip function is shared.)
+    assert!(seen.contains_key("patina.sys.world") && seen.contains_key("patina.sys.entity"));
 }
 
 /// BK1, the review's repro: a function named like an event its component handles

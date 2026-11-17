@@ -43,3 +43,32 @@ pub fn backend() -> Option<Arc<Backend>> {
     let bundle = HostBundle::read_manifold_checkout(&engine).expect("the host bundle");
     Some(Arc::new(Backend::new(bundle).expect("the backend")))
 }
+
+/// The engine's host bundle with `n` made-up `HostEvent` variants after its own,
+/// as an engine that adds kinds of host event would have: a mod's bytes must not
+/// move with them (rung 13, after engine stage 2).
+pub fn with_more_host_events(n: u32) -> Option<Arc<Backend>> {
+    use patina_host::schema::{Field, Payload, Prim, Ty, TypeDef, Variant};
+    let mut bundle = HostBundle::read_manifold_checkout(&engine()?).expect("the host bundle");
+    let Some(TypeDef::Enum(variants)) = bundle.schemas.types.get_mut("HostEvent") else {
+        panic!("`HostEvent` is an enum");
+    };
+    let next = variants.iter().map(|v| v.index).max().unwrap_or(0) + 1;
+    for i in 0..n {
+        variants.push(Variant {
+            name: format!("Imagined{i}"),
+            index: next + i,
+            payload: Payload::Struct(vec![
+                Field {
+                    name: "peer".into(),
+                    ty: Ty::Prim(Prim::U64),
+                },
+                Field {
+                    name: "what".into(),
+                    ty: Ty::Prim(Prim::String),
+                },
+            ]),
+        });
+    }
+    Some(Arc::new(Backend::new(bundle).expect("the backend")))
+}

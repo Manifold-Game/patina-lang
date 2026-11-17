@@ -1863,14 +1863,20 @@ fn what_a_mods_bytes_are() {
     // the component carries: rung 11's compiler at `56d2a54`, before it built on
     // those, gives the same bytes against engine `3767329359`. The nova offers the trait itself (its puddle), so it searches
     // as it did, and no code of either mod changed.
+    //
+    // From rung 13 (after engine stage 2) a mod walks only the kinds of host event
+    // it declares: the nova no longer carries a case for each of the engine's 31
+    // (41,081 and 31,697 before, 41,174 and 31,790 against engine `ff43d974f7`).
+    // Re-set by the orchestrator for that cause, 2026-11-17.
     assert_eq!(
         (nova.component.len(), shipped(&nova)),
-        (41_081, 31_697),
+        (37_177, 28_051),
         "patina-nova"
     );
+    // The belt likewise (31,034 and 23,484 before).
     assert_eq!(
         (belt.component.len(), shipped(&belt)),
-        (31_034, 23_484),
+        (27_129, 19_837),
         "patina-belt"
     );
     gate("patina-nova, shipped", shipped(&nova), 33_500);

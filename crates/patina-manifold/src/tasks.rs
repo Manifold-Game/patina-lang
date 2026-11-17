@@ -1041,7 +1041,6 @@ impl Glue<'_> {
                     skips.skip(b, &f.ty, p);
                     continue;
                 }
-                let at = b.set(ValTy::I32, Expr::Op(l(p)));
                 let tag = read_varint32(b, p);
                 let ours = b.set(ValTy::I32, Expr::Op(i32c(0)));
                 for &var in &variants {
@@ -1207,16 +1206,13 @@ impl Glue<'_> {
                             None => joined(b),
                         }
                     },
+                    // The inbox holds only the kinds the system declares, which it
+                    // reads above; another's payload can't be walked [rung 13].
                     |b| {
-                        let r = b.call_fn(
-                            &crate::codec::skip_name("HostEvent"),
-                            vec![l(at)],
-                            &[ValTy::I32],
-                        );
-                        b.assign(p, Expr::Op(l(r[0])));
+                        b.call_fn(crate::codec::UNKNOWN, vec![], &[]);
+                        b.emit(Inst::Trap);
                     },
                 );
-                skips.wanted.insert("HostEvent".into());
                 if let Err(e) = inner {
                     failure = Err(e);
                 }

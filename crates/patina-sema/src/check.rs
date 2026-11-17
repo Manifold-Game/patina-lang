@@ -8130,9 +8130,18 @@ impl Cx<'_> {
         range: TextRange,
         expected: Option<Ty>,
     ) -> Expr {
-        let a = Box::new(self.expr(lhs, left_wants(op)));
-        let want = self.right_wants(op, a.ty);
-        let b = Box::new(self.expr(rhs, want));
+        // `@game:golem == victim`: a key takes the type of what it is compared
+        // with, as on the right, so that side is checked first.
+        let key_first = matches!(op, BinOp::Eq | BinOp::Ne)
+            && matches!(lhs.kind(), AK::Literal(t) if t.kind == SyntaxKind::Asset);
+        let (a, b) = if key_first {
+            let b = Box::new(self.expr(rhs, None));
+            (Box::new(self.expr(lhs, Some(b.ty))), b)
+        } else {
+            let a = Box::new(self.expr(lhs, left_wants(op)));
+            let want = self.right_wants(op, a.ty);
+            (a, Box::new(self.expr(rhs, want)))
+        };
         match op {
             BinOp::And | BinOp::Or => self.logic(op, a, b, op_range, range),
             BinOp::Eq | BinOp::Ne => self.equality(op, a, b, op_range, range),

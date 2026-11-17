@@ -32,14 +32,26 @@
 //! answer has it (decisions, Failure: what was refused and the engine's reason).
 //! Before, those words were dropped. Re-set by the orchestrator for that cause,
 //! 2026-11-16. The towers make no amount call: as they were.
+//!
+//! In rung 13 (after engine stage 2) a mod walks only the kinds of host event it
+//! declares, so the engine adding a kind moves none of its bytes: the coin mod is
+//! 32,754 and the towers 72,901 (36,751 and 76,922 against engine `ff43d974f7`,
+//! whose kind 30 grew every mod by 93). Re-set by the orchestrator for that cause,
+//! 2026-11-17.
 //! Fails without an engine.
 
 mod review_driver_support;
-use review_driver_support::{Session, assets, backend, scripts};
+use std::sync::Arc;
+
+use patina_manifold::Backend;
+use review_driver_support::{Session, assets, backend, scripts, with_more_host_events};
 
 fn size(name: &str) -> Option<usize> {
-    let backend = backend()?;
-    let mut s = Session::new(&backend, name, assets(&[name, "test-patina"]));
+    Some(size_with(&backend()?, name))
+}
+
+fn size_with(backend: &Arc<Backend>, name: &str) -> usize {
+    let mut s = Session::new(backend, name, assets(&[name, "test-patina"]));
     let b = s.save(&scripts(name));
     let linked = b.linked.as_ref().unwrap_or_else(|| {
         panic!(
@@ -47,7 +59,23 @@ fn size(name: &str) -> Option<usize> {
             b.diagnostics.iter().map(|d| &d.message).collect::<Vec<_>>()
         )
     });
-    Some(linked.component.len())
+    linked.component.len()
+}
+
+/// A mod walks only the kinds of host event it declares it hears: the engine
+/// adding a kind moves no mod's bytes (rung 13, after engine stage 2). The coin
+/// mod and the towers hear entity events, the hill world events; a block's are in
+/// `blocks.rs`.
+#[test]
+fn a_mods_bytes_do_not_grow_with_the_engines_kinds_of_host_event() {
+    let (Some(real), Some(more)) = (backend(), with_more_host_events(8)) else {
+        return;
+    };
+    for name in ["patina-coin", "patina-towers", "patina-koth"] {
+        let (a, b) = (size_with(&real, name), size_with(&more, name));
+        eprintln!("{name}: {a} against the engine, {b} with eight more kinds");
+        assert_eq!(a, b, "{name}");
+    }
 }
 
 #[test]
@@ -56,5 +84,5 @@ fn the_coin_mod_and_the_towers_are_as_they_were() {
         return;
     };
     eprintln!("patina-coin {coin}, patina-towers {towers}");
-    assert_eq!((coin, towers), (36_658, 76_829));
+    assert_eq!((coin, towers), (32_754, 72_901));
 }

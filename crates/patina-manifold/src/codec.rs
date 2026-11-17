@@ -3,7 +3,7 @@
 //! any schema type (so an event batch can be walked past the events no handler
 //! wants), and a component part's encoder and decoder over the state frame.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use patina_host::schema::{Payload, Prim, Schemas, Ty as STy, TypeDef};
 use patina_ir::build::{FnBuilder, i32c, i64c, l};
@@ -187,6 +187,10 @@ pub struct Skips<'s> {
     schemas: &'s Schemas,
     pub wanted: BTreeSet<String>,
     pub done: BTreeSet<String>,
+    /// An enum walked only for some of its variants, by index: the ones the mod
+    /// declares it hears (`HostEvent`). Any other is unknown, so the engine adding
+    /// a variant moves no mod's bytes.
+    pub only: BTreeMap<String, BTreeSet<u32>>,
 }
 
 pub fn skip_name(ty: &str) -> String {
@@ -199,6 +203,7 @@ impl<'s> Skips<'s> {
             schemas,
             wanted: BTreeSet::new(),
             done: BTreeSet::new(),
+            only: BTreeMap::new(),
         }
     }
 
@@ -314,7 +319,11 @@ impl<'s> Skips<'s> {
             }
             TypeDef::Enum(variants) => {
                 let d = read_varint32(&mut b, p);
-                for v in &variants {
+                let only = self.only.get(name).cloned();
+                for v in variants
+                    .iter()
+                    .filter(|v| only.as_ref().is_none_or(|o| o.contains(&v.index)))
+                {
                     let is = b.bin32(BinOp::Eq, l(d), i32c(v.index as i32));
                     b.if_(l(is), |b| {
                         self.skip_payload(b, &v.payload, p);
