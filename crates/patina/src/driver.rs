@@ -76,6 +76,34 @@ pub fn package_of_mod_toml(text: &str) -> (Option<String>, Option<String>) {
     (id, wasm)
 }
 
+/// `[package]`'s `namespace` from a `mod.toml`'s text: the namespace the mod
+/// declares its keys in, when it is not the mod's id.
+pub fn namespace_of_mod_toml(text: &str) -> Option<String> {
+    let mut section = String::new();
+    for line in text.lines() {
+        let line = line.trim();
+        if line.starts_with('[') {
+            section = line.trim_matches(['[', ']']).to_string();
+            continue;
+        }
+        if section != "package" {
+            continue;
+        }
+        if let Some((k, v)) = line.split_once('=')
+            && k.trim() == "namespace"
+        {
+            let v = v.trim();
+            return Some(
+                match v.strip_prefix('"').and_then(|rest| rest.split_once('"')) {
+                    Some((quoted, _)) => quoted.to_string(),
+                    None => v.split('#').next().unwrap_or("").trim().to_string(),
+                },
+            );
+        }
+    }
+    None
+}
+
 /// `[deps]` of a `mod.toml`'s text: each dependency's id, and whether it is
 /// `optional = true`. An entry is `id = "^0.1"`, `id = { version = "^0.1", optional
 /// = true }`, or a table of its own (`[deps.id]`).
@@ -353,6 +381,7 @@ impl Session {
             .collect();
         self.db
             .set_uses(patina_manifold::package::uses_of_mod_toml(&text));
+        self.db.set_namespace(namespace_of_mod_toml(&text));
         Ok(())
     }
 
@@ -380,6 +409,9 @@ impl Session {
         // mod it does not depend on does (with that mod's id).
         let mut known: BTreeSet<(String, String)> = BTreeSet::new();
         let mut theirs: BTreeMap<(String, String), String> = BTreeMap::new();
+        // The mod's own data files, by path under `data/`: the files of the kinds
+        // its scripts declare are checked against them [Q2].
+        let mut own_data: BTreeMap<String, String> = BTreeMap::new();
         let dirs = std::iter::once(&self.m.dir).chain(&self.with);
         for (k, dir) in dirs.enumerate() {
             let stranger = if k == 0 {
@@ -407,6 +439,11 @@ impl Session {
                     }
                 };
                 let in_mod = rel(dir, &p);
+                if k == 0
+                    && let Some(under) = in_mod.strip_prefix("data/")
+                {
+                    own_data.insert(under.to_string(), text.clone());
+                }
                 let mut file = patina_sema::Assets::default();
                 patina_manifold::assets::add_data_file(&mut file, &in_mod, &text);
                 // Brains, state trees and memory kinds [H2, H6]: the mod's own brains
@@ -479,6 +516,7 @@ impl Session {
         }
         patina_manifold::assets::finish(&mut assets);
         self.db.set_assets(assets);
+        self.db.replace_data(own_data);
         notes
     }
 

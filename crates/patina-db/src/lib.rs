@@ -587,6 +587,12 @@ impl Db {
         self.data.remove(path);
     }
 
+    /// Every data file at once, by path under `data/`: what a build of a mod
+    /// folder reads afresh each time.
+    pub fn replace_data(&mut self, data: BTreeMap<String, String>) {
+        self.data = data;
+    }
+
     /// The namespace the mod declares its keys in (`mod.toml`'s `namespace`), when
     /// it is not the mod's id.
     pub fn set_namespace(&mut self, namespace: Option<String>) {
