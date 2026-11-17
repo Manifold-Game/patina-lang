@@ -574,6 +574,8 @@ enum MemberOf {
     Query,
     /// `data.all(Chapter)`: every entry of a kind of data the mod declares [Q2].
     DataAll,
+    /// `out.add(q)` on a list a run keeps in a `var` local [rung 13].
+    ListAdd,
     /// A function a trait promises, on a thing that offers it: the trait and the
     /// function's index in it [X3].
     TraitFn(u16, usize),
@@ -1220,6 +1222,7 @@ impl Cx<'_> {
                 | ExprKind::Call { .. }
                 | ExprKind::RemoteCall { .. }
                 | ExprKind::TraitCall { .. }
+                | ExprKind::ListAdd { .. }
                 | ExprKind::AmountVar { .. }
                 | ExprKind::AmountHeld { .. }
                 | ExprKind::Try(_)
@@ -2570,6 +2573,14 @@ impl Cx<'_> {
             AK::DotCase(name) => self.dot_case(name, expected, range),
             AK::Wait(w) => self.wait(w, expected, range, how.statement),
             AK::Start(inner) => self.start(inner, range),
+            // `var out: [Quest] = []`: a list a run builds starts empty [rung 13].
+            AK::List(items) if items.is_empty() && matches!(expected, Some(Ty::List(_))) => {
+                Expr {
+                    kind: ExprKind::EmptyList,
+                    ty: expected.unwrap_or(Ty::Error),
+                    range,
+                }
+            }
             AK::List(_) => self.list_expr(range),
             AK::OptField { name, .. } => self.opt_field(name, range),
             AK::Closure { .. } => {
@@ -4020,6 +4031,7 @@ impl Cx<'_> {
             }
             MemberOf::Query => self.query(n, call.unwrap_or(&[]), range),
             MemberOf::DataAll => self.data_all(n, call.unwrap_or(&[]), range),
+            MemberOf::ListAdd => self.list_add(receiver, call.unwrap_or(&[]), range),
             // Each in a function of its own: `member` is a level of every nested
             // call, and holds only what it needs across one (call K).
             MemberOf::TraitFn(t, mi) => self.trait_call(receiver, t, mi, call, range),
@@ -4116,6 +4128,59 @@ impl Cx<'_> {
         Expr {
             kind: ExprKind::DataAll { kind: k as u16 },
             ty: Ty::list(root),
+            range,
+        }
+    }
+
+    /// `out.add(q)`: `q` added to the end of the list in `var` local `out`.
+    #[inline(never)]
+    fn list_add(&mut self, list: Box<Expr>, args: &[ast::Arg<'_>], range: TextRange) -> Expr {
+        let Ty::List(item_ty) = list.ty else {
+            return error_expr(range);
+        };
+        let local = match list.kind {
+            ExprKind::Local(id) if self.locals[id.0 as usize].mutable => Some(id),
+            _ => None,
+        };
+        let value = match args {
+            [a] if a.label().is_none() => a.value(),
+            _ => None,
+        };
+        let (Some(local), Some(value)) = (local, value) else {
+            for a in args {
+                if let Some(v) = a.value() {
+                    self.expr(v, None);
+                }
+            }
+            self.report(diag(|| {
+                Diagnostic::error(
+                    "P0206",
+                    range,
+                    "`add` puts one item at the end of a list the run keeps in a `var`",
+                )
+                .help("as in `var out: [Quest] = []` then `out.add(quest)`")
+            }));
+            return error_expr(range);
+        };
+        let item = self.expr(value, Some(*item_ty));
+        self.expect(&item, *item_ty, "the item");
+        // An entity's row in a list is the host's shape: a run builds lists of values.
+        if matches!(*item_ty, Ty::Entity | Ty::Thing(_)) {
+            self.report(diag(|| {
+                Diagnostic::error(
+                    "P0206",
+                    range,
+                    "a list a run builds holds values, not entities, in this compiler",
+                )
+            }));
+            return error_expr(range);
+        }
+        Expr {
+            kind: ExprKind::ListAdd {
+                local,
+                item: Box::new(item),
+            },
+            ty: Ty::Unit,
             range,
         }
     }
@@ -4330,6 +4395,7 @@ impl Cx<'_> {
             "any" => Some((ListFn::Any, true)),
             "filter" => Some((ListFn::Filter, true)),
             "contains" => Some((ListFn::Contains, true)),
+            "add" if called => return MemberOf::ListAdd,
             _ => None,
         };
         match kind {

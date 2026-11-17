@@ -401,3 +401,43 @@ fn data_all_names_a_kind() {
     assert_eq!((e.code, e.token.as_str()), ("P0912", "Quest"));
     assert_eq!(e.message, "`Quest` is no kind of data this mod declares");
 }
+
+#[test]
+fn a_run_builds_a_list_and_returns_it() {
+    let backend = match backend() {
+        Some(b) => b,
+        None => return,
+    };
+    let mut db = Db::new(backend);
+    db.set_assets(assets());
+    db.set_file("scripts/quests.pta", TYPES.to_string());
+    db.set_file(
+        "scripts/reader.pta",
+        "component Reader {
+    var n = 0
+    fn first_quests() -> [Quest] {
+        var out: [Quest] = []
+        for c in data.all(Chapter) {
+            for q in c.quests {
+                if q.requires.count == 0 { out.add(q) }
+            }
+        }
+        return out
+    }
+    on use(user: Player) {
+        for q in first_quests() { n += q.tasks.count }
+    }
+}
+"
+        .to_string(),
+    );
+    let build = db.build("game", &Default::default());
+    let o = Out { db, build };
+    let got: Vec<(u32, String, &str, String)> = o
+        .errors()
+        .into_iter()
+        .map(|e| (e.line, e.token, e.code, e.message))
+        .collect();
+    assert!(got.is_empty(), "{got:#?}");
+    assert!(o.build.linked.is_some());
+}

@@ -132,6 +132,11 @@ pub enum ExprKind {
     DataAll {
         kind: u16,
     },
+    /// `[]` where a list is wanted: a list a run builds starts empty [rung 13].
+    EmptyList,
+    /// `out.add(q)`: an item added to the end of a list a run keeps in a `var`
+    /// local [rung 13].
+    ListAdd { local: LocalId, item: Box<Expr> },
     Binary(BinOp, Box<Expr>, Box<Expr>),
     Unary(UnOp, Box<Expr>),
     /// A host binding on a receiver: `by.tell("Hi")`, `player.inventory`.
@@ -441,6 +446,11 @@ impl Clone for ExprKind {
             K::BodyOf(x) => K::BodyOf(x.clone()),
             K::PlacedEntity(x) => K::PlacedEntity(x.clone()),
             K::DataAll { kind } => K::DataAll { kind: *kind },
+            K::EmptyList => K::EmptyList,
+            K::ListAdd { local, item } => K::ListAdd {
+                local: *local,
+                item: item.clone(),
+            },
             K::Binary(op, a, b) => K::Binary(*op, a.clone(), b.clone()),
             K::Unary(op, x) => K::Unary(*op, x.clone()),
             K::None => K::None,
@@ -1218,6 +1228,7 @@ pub fn children<'e>(e: &'e Expr, ex: &mut dyn FnMut(&'e Expr), st: &mut dyn FnMu
             ex(thing);
             args.iter().for_each(&mut *ex);
         }
+        ExprKind::ListAdd { item, .. } => ex(item),
         ExprKind::HostCall { receiver, args, .. } => {
             ex(receiver);
             args.iter().for_each(&mut *ex);
@@ -1317,6 +1328,7 @@ pub fn children<'e>(e: &'e Expr, ex: &mut dyn FnMut(&'e Expr), st: &mut dyn FnMu
         | ExprKind::Setting(_)
         | ExprKind::SelfEntity
         | ExprKind::DataAll { .. }
+        | ExprKind::EmptyList
         | ExprKind::Need(_)
         | ExprKind::NeedVar { .. }
         | ExprKind::None
@@ -1458,6 +1470,7 @@ fn map_expr(e: &mut Expr, f: &dyn Fn(TextRange) -> TextRange) {
             map_expr(receiver, f);
             args.iter_mut().for_each(|a| map_expr(a, f));
         }
+        ExprKind::ListAdd { item, .. } => map_expr(item, f),
         ExprKind::Call { args, .. }
         | ExprKind::AmountVar { args, .. }
         | ExprKind::Start { args, .. }

@@ -1281,6 +1281,16 @@ impl Pass<'_> {
                 self.args(args, None);
                 fresh(e.ty)
             }
+            // `out.add(q)`: the item goes into the list the run keeps.
+            ExprKind::ListAdd { item, .. } => {
+                let v = self.value(item);
+                if item.ty.is_unique() {
+                    self.take(v, None, item.range);
+                } else {
+                    self.read(&v, None);
+                }
+                Val::Plain
+            }
             ExprKind::Start { args, .. } => {
                 self.args(args, None);
                 Val::Plain
@@ -1683,6 +1693,7 @@ impl Pass<'_> {
             | ExprKind::Setting(_)
             | ExprKind::SelfEntity
             | ExprKind::DataAll { .. }
+            | ExprKind::EmptyList
             | ExprKind::Need(_)
             | ExprKind::NeedVar { .. }
             | ExprKind::OldField(_)

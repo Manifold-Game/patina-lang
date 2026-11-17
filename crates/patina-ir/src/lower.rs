@@ -2345,6 +2345,9 @@ impl Lw<'_> {
             TK::Binary(op, a, b) => self.binary(*op, a, b, e.range),
             TK::BodyOf(..) => self.expr_body_of(e),
             TK::DataAll { kind } => self.expr_data_all(*kind),
+            // `[]`: no rows yet.
+            TK::EmptyList => vec![Operand::I32(0), Operand::I32(0)],
+            TK::ListAdd { local, item } => self.expr_list_add(*local, item),
             TK::PlacedEntity(p) => self.expr_placed_entity(p),
             TK::HostCall {
                 missing: Some(..), ..
@@ -3343,6 +3346,48 @@ impl Lw<'_> {
             results: vec![ptr, n],
         });
         vec![Operand::Local(ptr), Operand::Local(n)]
+    }
+
+    /// `out.add(q)`: a list one row longer, the old rows copied and `q` written
+    /// after them, kept in `out`'s slots. Each add copies the list: a list a run
+    /// builds is short (a chapter's quests) [rung 13].
+    #[inline(never)]
+    fn expr_list_add(&mut self, local: LocalId, item: &TE) -> Vec<Operand> {
+        let vals = self.expr(item);
+        let slots = self.slots[local.0 as usize].clone();
+        let (ptr, n) = (slots[0], slots[1]);
+        let stride = list_stride(item.ty) as i32;
+        let more = self.set(
+            ValTy::I32,
+            Expr::Bin(BinOp::Add, ValTy::I32, Operand::Local(n), Operand::I32(1)),
+        );
+        let bytes = self.set(
+            ValTy::I32,
+            Expr::Bin(BinOp::Mul, ValTy::I32, more.clone(), Operand::I32(stride)),
+        );
+        let new = self.temp(ValTy::I32);
+        self.emit(Inst::Call {
+            callee: Callee::Func(crate::runtime::ALLOC.into()),
+            args: vec![bytes, Operand::I32(8)],
+            results: vec![new],
+        });
+        let old = self.set(
+            ValTy::I32,
+            Expr::Bin(BinOp::Mul, ValTy::I32, Operand::Local(n), Operand::I32(stride)),
+        );
+        self.emit(Inst::Copy {
+            dst: Operand::Local(new),
+            src: Operand::Local(ptr),
+            len: old.clone(),
+        });
+        let at = self.set(
+            ValTy::I32,
+            Expr::Bin(BinOp::Add, ValTy::I32, Operand::Local(new), old),
+        );
+        self.store_row(item.ty, at, 0, vals);
+        self.emit(Inst::Set(ptr, Expr::Op(Operand::Local(new))));
+        self.emit(Inst::Set(n, Expr::Op(more)));
+        vec![]
     }
 
     /// A placed thing or a team where an entity is wanted: its lasting id, and the

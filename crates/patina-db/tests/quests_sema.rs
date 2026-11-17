@@ -498,3 +498,47 @@ fn a_run_reads_a_data_records_lists_and_calls_through_its_traits() {
         .collect();
     assert!(got.is_empty(), "{got:#?}");
 }
+
+#[test]
+fn add_goes_on_a_list_the_run_keeps_in_a_var() {
+    let Some(o) = probe(
+        "struct Pair {
+    a: int
+}
+component Book {
+    var n = 0
+    fn build() -> int {
+        let kept: [Pair] = []
+        kept.add(Pair(a: 1))
+        var out: [Pair] = []
+        out.add(1)
+        return out.count
+    }
+}
+",
+    ) else {
+        return;
+    };
+    let got: Vec<(u32, String, &str, String)> = o
+        .errors()
+        .into_iter()
+        .map(|e| (e.line, e.token, e.code, e.message))
+        .collect();
+    assert_eq!(
+        got,
+        [
+            (
+                8,
+                "kept.add(Pair(a: 1))".to_string(),
+                "P0206",
+                "`add` puts one item at the end of a list the run keeps in a `var`".to_string()
+            ),
+            (
+                10,
+                "1".to_string(),
+                "P0301",
+                "the item must be a Pair, but this is an int".to_string()
+            ),
+        ]
+    );
+}
