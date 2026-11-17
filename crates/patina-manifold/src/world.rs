@@ -565,8 +565,8 @@ impl Glue<'_> {
             args,
             results: vec![],
         });
-        // A team with members gives them. No members (the engine answers so for
-        // an entity that is no team, a body too) gives what the body lookup below
+        // A team with members gives them. An entity that is no team (`gone`, E11;
+        // a body too), or a team with none, gives what the body lookup below
         // gives: a body's player, or nobody.
         let bad = b.load(MemTy::U8, l(rp), 0);
         let ok = b.un(UnOp::Eqz, ValTy::I32, l(bad));

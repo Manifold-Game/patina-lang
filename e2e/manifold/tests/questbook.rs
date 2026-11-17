@@ -166,7 +166,6 @@ fn a_failed_reward_undoes_the_whole_claim() {
 /// completed, an offline member too, once back; a player who joined after can't;
 /// leaving returns a player's own book, untouched.
 #[test]
-#[ignore = "waits on engine asks E9 (a write to a component inserted in the same run) and E10 (an Option field's data default)"]
 fn a_partys_progress_is_its_own() {
     let mut r = rig(Setup::default());
     let s = &mut r.server;
@@ -253,7 +252,20 @@ fn a_partys_progress_is_its_own() {
     })
     .unwrap()
     .unwrap();
-    step(s, &mut [&mut bo, &mut cy], 5);
+    step(s, &mut [&mut ada, &mut bo, &mut cy], 5);
+    let party = book(s, team_entity);
+    assert_eq!(
+        book(s, ada.body).counts,
+        own.counts,
+        "her own book, as she left it"
+    );
+    // Her pickup counts there now, and the party's book doesn't move.
+    pick_up(s, &mut ada, "base:wheat_seeds", &[1], 3);
+    let b = book(s, ada.body);
+    eprintln!("quests: Ada's own book after leaving {b:?}");
+    assert_eq!(b.counts.get(&format!("{FIRST}/seeds")), Some(&3), "{b:?}");
+    assert_eq!(book(s, team_entity).counts, party.counts);
+    assert_eq!(book(s, team_entity).done, party.done);
     eprintln!("quests: problems {:?}", support::notices(s));
     r.server.shutdown().unwrap();
 }
