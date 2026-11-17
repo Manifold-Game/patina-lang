@@ -578,12 +578,19 @@ not listed here is still open.
   field. A struct is saved and synced as part of whatever holds it, and a struct setting is
   a small form in the inspector.
 - A struct may have functions that compute from its fields, never ones that change it: if it
-  acts, it's a component.
+  acts, it's a component. The one exception is a trait function declared `acts`
+  (`fn give(to: Player, choice: int?) acts`), which may change the world. It runs inside the
+  caller's run, as the caller's mod, and is undone with it. Calling one from code that
+  computes only is a change. Every other struct function still computes only
+  [decided by the owner, 2026-11-16; amends A4 for trait functions marked `acts`].
 - A struct is a shape known when you write the code. A map is a collection whose keys come
   from the game.
 - A struct's functions read its fields by their bare names, and the whole value as `self`;
-  they compute only, so reading the world or the host from one is an error at the line
-  (the engine runs them in its compute-only mode as the backstop). A struct is carried as
+  they compute only, by H3's one rule: they may read anything (their fields, what they are
+  handed, the world, the host) and change nothing (the engine runs them in its compute-only
+  mode as the backstop). Failing is an answer, not a change. `random` is a change [decided
+  under the owner's delegation, 2026-11-16; replaces the 2026-11-11 text that made reading
+  the world from one an error, which conflicted with the owner's Q3]. A struct is carried as
   its fields' values, one after another, never by reference, so a struct can't hold
   itself. Fields may hold plain values, places, enum cases and other structs [decided under the owner's delegation, 2026-11-11].
 - An enum whose cases carry values (`enum Step { keep(velocity: Vec3), end(why:
@@ -680,6 +687,10 @@ not listed here is still open.
 - In this compiler a list comes only from a query (or is written out after
   `for … in`), and is only looped over or counted; a loop over a list holds no `wait`.
   Building, indexing, changing or keeping one is refused with words [decided under the owner's delegation, 2026-11-14].
+  Since 2026-11-16 a run may build a local list and return it (`var out: [Quest] = []`,
+  `out.add(q)`), and a data struct's list fields are read, looped, counted and searched.
+  Lists still can't be kept in a component's `var` or crossed to a task [decided under the
+  owner's delegation, 2026-11-16].
 - `entity.nearby(X, within: r)` is a list, nearest first, without the entity itself. A
   list is asked `count`, `first`, `last`, `max_by`, `min_by`, `any` and `filter`; on a
   tie `max_by` and `min_by` keep the earlier item. In this compiler a closure is written
@@ -724,6 +735,9 @@ not listed here is still open.
 - In this compiler a map's keys are `int` only, and a map is read by its keys, not used
   as a value (P0920): it can't be copied, passed, returned or held in a struct. Each of
   these is refused with words [decided under the owner's delegation, 2026-11-15].
+  Since 2026-11-16 a map's keys may also be `string` or `Player`, and its values, and the
+  records it holds, may hold `string`. A map that holds items or coins keeps `int` keys
+  [decided under the owner's delegation, 2026-11-16].
 
 ## Counting
 
@@ -1292,6 +1306,11 @@ not listed here is still open.
   Other mods read a `pub var` but never write it, calling a `pub fn` instead; `pub var`'s
   C3 meaning applies only inside its own mod. Public signatures must be public all the
   way down. Data keys stay addressable. The studio lists a mod's public surface [X4].
+  Built for a dependency's components in rung 13: its `pub` components, their `pub fn`
+  signatures (each marked when it computes only) and its `pub amount` kinds are on its
+  published surface. `with C` and `p.C.f(…)` call them through the engine's mod calls, and
+  held amounts move across the call, with a use after the move a compile error
+  [decided under the owner's delegation, 2026-11-17].
 - A call to another mod's `pub fn` runs as that mod: everything it does is that mod's
   doing, under its permissions. Unique values (amounts, stacks) pass across such calls
   freely. The call runs inside the caller's run and spends its fuel; a failure it reports
@@ -1506,6 +1525,50 @@ not listed here is still open.
   holder); a removed task's progress is dropped; a changed task kind resets that task; a
   removed quest warns about unclaimed rewards; Rename id records an alias. The studio
   previews an edit's effect on known progress before publishing [Q7].
+
+How rung 13 built these [decided under the owner's delegation, 2026-11-16 and 2026-11-17,
+except where marked]:
+- **Data kinds.** `pub data Chapter in "quests/"` writes the mod's `data_kinds.ron`, and the
+  engine loads, patches, checks and freezes the entries. The compiler checks every data file
+  first, at line and column. A `ref T` field names a record of the same kind by id (the
+  chapter's own, or `<chapter>/<id>`). A reference to nothing, a duplicate id, and a circle
+  of references are errors at the reference (`a requires b, which requires a.`). In a run,
+  ids are full (`<entry key>/<id>`), and an id written in data can't hold `/`. A trait-typed
+  field takes the declaring mod's structs offering it (the "and its dependencies" of Q2 waits
+  on the engine). A call on it is a compiled switch over those structs. A position in data is
+  a named struct (`at: (x: 0, y: 0)`): Patina has no tuples, and the engine's data has none.
+  Titles are `string` until C11 makes them `text`.
+- **A rule's words.** When a trait function computes only and someone changes something in
+  one, the error's reason is the first sentence of that function's doc comment, and the rest
+  is the help. That is how u1 says "the questbook keeps the progress": the library author
+  explains their own rule.
+- **The stream.** A `sum` field on an enum case (`picked_up(kind: Item, sum amount: int)`)
+  marks a raise the engine merges within a tick, so a tick's pickups of one kind arrive as one
+  record with their total. A case without one (`.killed`) is never merged. Kills are heard
+  on the killer's side (the engine's `killed`), and a pickup's count is what the picker
+  took.
+- **Holders.** A team is the engine's team (M6). `Party` is the base library's team
+  component, and a component that is a team kind is what `TeamKind` means. A mod adds its
+  own component at run time with `x.add(C)`: explicit, doing nothing if it's already there,
+  refused for another mod's component (C3), and undone with a failed run. Nothing is ever
+  created by reaching it. A new party adopts its founder's `open`, `counts` and `done` when
+  the founder joins (the engine's team events). `eligible` and `claimed` stay per player.
+- **Opening.** A holder's starting quests open and credit what the player holds when the
+  player arrives (`player_joined`, or `player_entered_realm` for a realm change), never in
+  the middle of a happening. After that a quest counts only happenings after it opened. A
+  quest that nothing is short of completes as it opens.
+- **Data edits.** A changed task kind resets that task's count: a trait value written in a
+  `string` is its struct's name (refused in `text`). A renamed id is the questbook's own
+  rule: `Quest` declares `was: [string]`, and the questbook moves the old ids' keys itself,
+  with `string.starts_with` and `string.after(prefix) -> string?`. The compiler gives `was` no
+  special meaning.
+- **Rewards.** `Coins` mints the experience's currency by its owner's grant
+  ([decided by the owner, 2026-11-16]: the owning mod names the mods that may mint it in
+  `data/declarations/mint_grants.ron`; the minter lists `item.mint-granted`; every granted
+  mint has a reason and shows as a `granted` faucet naming its minter). It deposits through
+  the purse's own function, a call into another mod (X4). A player without a purse fails the
+  claim in the engine's words, which is the experience's setup error, so there is no `fails`
+  on the trait.
 
 ## Saved state across versions
 
