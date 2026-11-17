@@ -102,8 +102,8 @@ The final run, at `e9ecf3d` against `bd77444565`, the lease alone:
   `creatures_unchanged`, which pinned what main built: this rung's decoder fix (`05d12b8`)
   took 2.7 to 3.9 KB off every mod that hears a host event, and that crate's tests were left
   out of the per-stage runs. Re-pinned to the lower values in `ac0b83a` (grapple, which hears
-  none, is main's byte for byte), then passing; the suite again at the final head: see the
-  end of this section.
+  none, is main's byte for byte), then passing. Again at `f388401` (this report's first
+  commit): 897 passed, 0 failed, 0 ignored, and the ladder holds.
 - **Clippy**: the workspace clean; `e2e/manifold` one unused `mut` (`quests_events.rs`),
   fixed in `ac0b83a`, then clean.
 - **The ladder check**: holds, 25 / 23 / 33 of 36 / 22.
