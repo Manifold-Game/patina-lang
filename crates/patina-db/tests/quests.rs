@@ -4,7 +4,7 @@
 //! A trait field's switch and a request carrying a record are measured against a
 //! mod that reads its data already, so the `data-kinds` import is in both. A data
 //! kind's read itself goes through host.json's `Data` members (E1, engine
-//! `243a56ed20`). The questbook's mod waits on `Coins` (E7).
+//! `243a56ed20`). The questbook's mod is measured as the end-to-end tests build it.
 
 mod review_sema_support;
 
@@ -431,4 +431,123 @@ fn what_reading_data_adds_in_bytes() {
         }
     }
     assert!(over.is_empty(), "over the gates: {over:#?}");
+}
+
+/// The questbook's mod as the end-to-end tests assemble it
+/// (`tests/mods/patina-quests`): the example's scripts with the test mod's
+/// stand-ins (`Happenings`, `Party`, `Report`), its data and the example's chapter,
+/// and the currency's mod a dependency. Shipped (without the names sections),
+/// against the spec's 45,000 to 70,000 and the magpie's 35,948.
+#[test]
+fn what_the_questbooks_mod_ships() {
+    use std::sync::Arc;
+    let Some(backend) = backend() else { return };
+    let mut gold = patina_db::Db::new(Arc::clone(&backend));
+    gold.set_assets(assets());
+    gold.set_file(
+        "scripts/gold.pta",
+        read("tests/mods/patina-quests-gold/scripts/gold.pta"),
+    );
+    let g = gold.build("patina-quests-gold", &Default::default());
+    let errors: Vec<_> = g.diagnostics.iter().filter(|d| d.is_error()).collect();
+    assert!(errors.is_empty(), "the currency builds: {errors:#?}");
+    let surface = gold.interface("patina-quests-gold");
+
+    let mut db = patina_db::Db::new(backend);
+    // Every player carries the purse and the book (the player pack's patch).
+    let mut a = assets();
+    a.add("player_component", "patina-quests-gold:coin_purse");
+    a.add("player_component", "game:quest_progress");
+    db.set_assets(a);
+    db.set_uses(
+        ["item.mint-granted", "item.give", "container.access"]
+            .iter()
+            .map(|u| u.to_string())
+            .collect(),
+    );
+    db.set_interfaces(vec![surface]);
+    let root = root();
+    let mut scripts = Vec::new();
+    for dir in [
+        "examples/scripts/11-questbook",
+        "tests/mods/patina-quests/scripts",
+    ] {
+        for e in std::fs::read_dir(root.join(dir)).unwrap().flatten() {
+            let p = e.path();
+            if p.extension().is_some_and(|x| x == "pta") {
+                scripts.push(p);
+            }
+        }
+    }
+    for p in &scripts {
+        let name = p.file_name().unwrap().to_string_lossy();
+        db.set_file(
+            &format!("scripts/{name}"),
+            std::fs::read_to_string(p).unwrap(),
+        );
+    }
+    let data = root.join("tests/mods/patina-quests/data");
+    let mut stack = vec![data.clone()];
+    while let Some(dir) = stack.pop() {
+        for e in std::fs::read_dir(&dir).unwrap().flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                stack.push(p);
+            } else if p.extension().is_some_and(|x| x == "ron") {
+                let rel = p
+                    .strip_prefix(&data)
+                    .unwrap()
+                    .to_string_lossy()
+                    .into_owned();
+                db.set_data(&rel, std::fs::read_to_string(&p).unwrap());
+            }
+        }
+    }
+    db.set_data(
+        "quests/harvest.ron",
+        read("examples/scripts/11-questbook/harvest.quest.ron"),
+    );
+    let b = db.build("game", &Default::default());
+    let errors: Vec<_> = b.diagnostics.iter().filter(|d| d.is_error()).collect();
+    assert!(errors.is_empty(), "the questbook builds: {errors:#?}");
+    let linked = b.linked.as_ref().expect("it links");
+    let shipped = shipped_of(linked);
+    eprintln!(
+        "bytes: the questbook's mod, shipped: {shipped} ({} in all; {} scripts)",
+        linked.component.len(),
+        scripts.len()
+    );
+    assert!(
+        shipped <= QUESTBOOK_GATE,
+        "{shipped} B is over its gate of {QUESTBOOK_GATE}"
+    );
+}
+
+/// The questbook's mod's gate, shipped bytes (measured + 10%, rounded down).
+/// Measured 71,676 (85,328 in all), 2026-11-17, engine `bd77444565`.
+const QUESTBOOK_GATE: i64 = 78_843;
+
+/// A linked mod's shipped bytes: without the two names sections.
+fn shipped_of(linked: &patina_manifold::Linked) -> i64 {
+    use wasmparser::{Parser, Payload};
+    let mut names = 0;
+    for p in Parser::new(0).parse_all(&linked.core) {
+        if let Payload::CustomSection(c) = p.unwrap()
+            && c.name() == "name"
+        {
+            names += c.range().len();
+        }
+    }
+    let mut depth = 0u32;
+    for p in Parser::new(0).parse_all(&linked.component) {
+        match p.unwrap() {
+            Payload::Version { .. } => depth += 1,
+            Payload::End(_) => depth -= 1,
+            Payload::CustomSection(c) if depth == 1 && c.name() == "component-name" => {
+                names += c.range().len()
+            }
+            _ => {}
+        }
+    }
+    (linked.component.len() - names) as i64
 }
