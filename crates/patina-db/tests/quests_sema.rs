@@ -364,3 +364,39 @@ fn a_placed_setting_still_has_a_value() {
     };
     assert_eq!(o.codes(), ["P0414"]);
 }
+
+// ---- stage 2: `Holder`, a player or a team --------------------------------------
+
+#[test]
+fn a_holder_is_a_players_body_or_a_teams_entity() {
+    let Some(o) = probe(
+        "component Book {
+    var count = 0
+    pub fn bump() { count += 1 }
+}
+component Q4 {
+    let shared_by: TeamKind? = Party
+    var n = 0
+    fn holder_for(player: Player) -> Holder {
+        if let kind = shared_by {
+            if let team = player.team(kind) { return team }
+        }
+        return player
+    }
+    on use(user: Player) {
+        let book = holder_for(user).Book
+        book.bump()
+    }
+}
+",
+    ) else {
+        return;
+    };
+    o.clean();
+    let pir = o.pir("Q4.holder_for");
+    assert!(
+        pir.contains("patina.var.entity.found"),
+        "a team is found by its lasting id\n{pir}"
+    );
+    assert!(pir.contains("patina.host.team.of"), "{pir}");
+}

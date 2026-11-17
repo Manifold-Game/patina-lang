@@ -407,7 +407,10 @@ impl Pass<'_> {
                 .prelude
                 .binding(*binding)
                 .is_some_and(|m| m.target.as_deref() == Some("guest:hit.entity")),
-            ExprKind::Some(x) | ExprKind::BodyOf(x) | ExprKind::Try(x) => self.is_the_hit(w, x),
+            ExprKind::Some(x)
+            | ExprKind::BodyOf(x)
+            | ExprKind::PlacedEntity(x)
+            | ExprKind::Try(x) => self.is_the_hit(w, x),
             ExprKind::OptOr { value, default } => {
                 self.is_the_hit(w, value) || self.is_the_hit(w, default)
             }
@@ -595,7 +598,7 @@ fn whose(receiver: &Expr, params: &[LocalId]) -> Whose {
             None => Whose::Other,
         },
         ExprKind::HostCall { receiver, .. } => whose(receiver, params),
-        ExprKind::BodyOf(x) => whose(x, params),
+        ExprKind::BodyOf(x) | ExprKind::PlacedEntity(x) => whose(x, params),
         _ => Whose::Other,
     }
 }

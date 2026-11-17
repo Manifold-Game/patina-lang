@@ -124,6 +124,9 @@ pub enum ExprKind {
     },
     /// A player's body: a `Player` where an `Entity` is wanted.
     BodyOf(Box<Expr>),
+    /// A placed thing or a team where an `Entity` is wanted: the entity its lasting
+    /// id names, or one that is gone [rung 13].
+    PlacedEntity(Box<Expr>),
     Binary(BinOp, Box<Expr>, Box<Expr>),
     Unary(UnOp, Box<Expr>),
     /// A host binding on a receiver: `by.tell("Hi")`, `player.inventory`.
@@ -431,6 +434,7 @@ impl Clone for ExprKind {
                 var: *var,
             },
             K::BodyOf(x) => K::BodyOf(x.clone()),
+            K::PlacedEntity(x) => K::PlacedEntity(x.clone()),
             K::Binary(op, a, b) => K::Binary(*op, a.clone(), b.clone()),
             K::Unary(op, x) => K::Unary(*op, x.clone()),
             K::None => K::None,
@@ -1181,6 +1185,7 @@ pub fn children<'e>(e: &'e Expr, ex: &mut dyn FnMut(&'e Expr), st: &mut dyn FnMu
         }
         ExprKind::Unary(_, a)
         | ExprKind::BodyOf(a)
+        | ExprKind::PlacedEntity(a)
         | ExprKind::EnumName(a)
         | ExprKind::Try(a)
         | ExprKind::ToInt(_, a)
@@ -1420,6 +1425,7 @@ fn map_expr(e: &mut Expr, f: &dyn Fn(TextRange) -> TextRange) {
         }
         ExprKind::Unary(_, a)
         | ExprKind::BodyOf(a)
+        | ExprKind::PlacedEntity(a)
         | ExprKind::ThingEntity(a)
         | ExprKind::Count(a)
         | ExprKind::MapKey { key: a, .. } => map_expr(a, f),

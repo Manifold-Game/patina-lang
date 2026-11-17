@@ -167,6 +167,9 @@ impl Ty {
             "Entity" => Ty::Entity,
             "Player" => Ty::Player,
             "Task" => Ty::Task,
+            // A player or a team: the entity that holds their components (the
+            // body, or the team's own) [Q4, rung 13].
+            "Holder" => Ty::Entity,
             _ => return None,
         })
     }
@@ -324,6 +327,8 @@ impl Ty {
             || self.is_error()
             || want.is_error()
             || (self == Ty::Player && want == Ty::Entity)
+            // A placed thing or a team is an entity by its lasting id [M1, M6].
+            || (matches!(self, Ty::Host(h) if h.repr == Repr::Placed) && want == Ty::Entity)
             || (self == Ty::None && matches!(want, Ty::Opt(_)))
             || want.inner().is_some_and(|w| self.fits(w))
     }

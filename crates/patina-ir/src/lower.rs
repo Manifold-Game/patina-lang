@@ -2324,6 +2324,19 @@ impl Lw<'_> {
             TK::Unary(..) => self.expr_unary(e),
             TK::Binary(op, a, b) => self.binary(*op, a, b, e.range),
             TK::BodyOf(..) => self.expr_body_of(e),
+            TK::PlacedEntity(p) => {
+                // Its lasting id; the entity it names in this run, or one gone.
+                let v = self.expr(p);
+                let id = self.temp(ValTy::I64);
+                self.emit(Inst::Set(id, Expr::Op(v[0].clone())));
+                let handle = self.temp(ValTy::I64);
+                self.emit(Inst::Call {
+                    callee: Callee::Func(task_rt::VAR_FOUND.into()),
+                    args: vec![Operand::I64(task_rt::GONE), Operand::Local(id)],
+                    results: vec![handle],
+                });
+                vec![Operand::Local(handle), Operand::Local(id)]
+            }
             TK::HostCall {
                 missing: Some(..), ..
             } => self.expr_host_call_missing(e),

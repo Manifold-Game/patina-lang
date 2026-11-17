@@ -381,7 +381,9 @@ impl Pass<'_> {
         match &receiver.kind {
             ExprKind::Local(id) => Some(the(&self.local(*id).name)),
             ExprKind::HostCall { receiver, .. } => self.whom(receiver),
-            ExprKind::Field { base, .. } | ExprKind::BodyOf(base) => self.whom(base),
+            ExprKind::Field { base, .. }
+            | ExprKind::BodyOf(base)
+            | ExprKind::PlacedEntity(base) => self.whom(base),
             _ => None,
         }
     }
@@ -1634,6 +1636,7 @@ impl Pass<'_> {
             }
             ExprKind::Unary(_, x)
             | ExprKind::BodyOf(x)
+            | ExprKind::PlacedEntity(x)
             | ExprKind::EnumName(x)
             | ExprKind::ToInt(_, x)
             | ExprKind::ToFloat(x)

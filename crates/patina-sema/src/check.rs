@@ -8870,8 +8870,17 @@ fn const_expr(c: &Const, ty: Ty, range: TextRange) -> Expr {
     Expr { kind, ty, range }
 }
 
-/// A `Player` where an `Entity` is wanted is its body.
+/// A `Player` where an `Entity` is wanted is its body; a placed thing or a team, the
+/// entity its lasting id names.
 fn body_of(e: Expr, want: Ty) -> Expr {
+    if matches!(e.ty, Ty::Host(h) if h.repr == crate::ty::Repr::Placed) && want == Ty::Entity {
+        let range = e.range;
+        return Expr {
+            kind: ExprKind::PlacedEntity(Box::new(e)),
+            ty: Ty::Entity,
+            range,
+        };
+    }
     if e.ty == Ty::Player && want == Ty::Entity {
         let range = e.range;
         return Expr {
@@ -9048,9 +9057,10 @@ fn upgrade_rules(body: &[Stmt], comp: &ComponentSig, diags: &mut Vec<Diagnostic>
                 ExprKind::Mint { .. }
                 | ExprKind::AmountVar { .. }
                 | ExprKind::AmountHeld { .. } => (e.range, "move amounts"),
-                ExprKind::SelfEntity | ExprKind::Need(_) | ExprKind::BodyOf(_) => {
-                    (e.range, "reach the entity")
-                }
+                ExprKind::SelfEntity
+                | ExprKind::Need(_)
+                | ExprKind::BodyOf(_)
+                | ExprKind::PlacedEntity(_) => (e.range, "reach the entity"),
                 _ => return true,
             },
             Node::Stmt(s) => match s {
