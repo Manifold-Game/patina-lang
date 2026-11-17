@@ -2216,6 +2216,66 @@ fn needs_and_events(
     out
 }
 
+/// The word a handler names the realm's events by: `on realm.happened`.
+pub const REALM: &str = "realm";
+
+/// `on realm.<event>`: the component of the mod that declares `<event>`, which a
+/// realm component raises on the realm's carrier, where the handler's component
+/// sits too [O8; rung 13]. One that no component declares, or that two do, is an
+/// error at the handler.
+pub fn realm_events(components: &mut [ComponentSig]) -> Vec<(String, Diagnostic)> {
+    let mut out = Vec::new();
+    let declared: Vec<(String, String)> = components
+        .iter()
+        .filter(|c| c.is_component())
+        .flat_map(|c| {
+            c.events
+                .iter()
+                .map(move |e| (c.name.clone(), e.name.clone()))
+        })
+        .collect();
+    for c in components.iter_mut() {
+        let file = c.file.clone();
+        for h in &mut c.handlers {
+            let Some((of, ev)) = &h.script else { continue };
+            if of != REALM {
+                continue;
+            }
+            let by: Vec<&String> = declared
+                .iter()
+                .filter(|(_, e)| e == ev)
+                .map(|(c, _)| c)
+                .collect();
+            match by.as_slice() {
+                [one] => h.script = Some(((*one).clone(), ev.clone())),
+                [] => out.push((
+                    file.clone(),
+                    Diagnostic::error(
+                        "P0501",
+                        h.event_range,
+                        format!("there is no event `realm.{ev}`"),
+                    )
+                    .help(format!(
+                        "a realm's events are its components': declare `event {ev}(…)` in one of this mod's realm components"
+                    )),
+                )),
+                many => out.push((
+                    file.clone(),
+                    Diagnostic::error(
+                        "P0501",
+                        h.event_range,
+                        format!(
+                            "`realm.{ev}` could be {}'s: name the realm's events once",
+                            many.iter().map(|c| format!("`{c}`")).collect::<Vec<_>>().join(" or ")
+                        ),
+                    ),
+                )),
+            }
+        }
+    }
+    out
+}
+
 /// Each struct and component of the mod offers its traits: every function a trait
 /// promises, with exactly its types, unless the trait gives a default [X3].
 pub fn check_traits(
@@ -4111,11 +4171,15 @@ fn handler_sig(
                 ev.text.clone(),
             )
         }),
-        [need, ev] => sig
+        [need, ev] if need.text != REALM => sig
             .needs
             .iter()
             .find(|n| n.name == need.text)
             .map(|n| (n.component.clone(), ev.text.clone())),
+        // `on realm.happened`: an event one of the mod's realm components raises on
+        // the realm, which [`realm_events`] finds once every component is known
+        // [O8, Q3; rung 13].
+        [r, ev] if r.text == REALM => Some((REALM.to_string(), ev.text.clone())),
         [ev] if prelude.event(&ev.text).is_none() && prelude.event(&event_name).is_none() => sig
             .events
             .iter()

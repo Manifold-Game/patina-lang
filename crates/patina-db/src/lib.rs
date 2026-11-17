@@ -849,6 +849,9 @@ impl Db {
         // What each component leaves to its traits' defaults is its own function,
         // with the trait's code [X3].
         patina_sema::items::offered_defaults(&prelude, &mut components);
+        for (file, d) in patina_sema::items::realm_events(&mut components) {
+            diagnostics.push(d.in_file(&file));
+        }
         // What another entity's code reads of a component's vars is a function of
         // that component [C3].
         patina_sema::items::remote_reads(

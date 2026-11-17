@@ -400,3 +400,49 @@ component Q4 {
     );
     assert!(pir.contains("patina.host.team.of"), "{pir}");
 }
+
+// ---- stage 2: the realm's events and the player's realm -------------------------
+
+#[test]
+fn a_realm_component_hears_the_realms_events() {
+    let Some(o) = probe(
+        "component Happenings {
+    pub event happened(player: Player, amount: int)
+    pub fn report(player: Player, amount: int) { emit happened(player, amount: amount) }
+}
+component Book {
+    var total = 0
+    on realm.happened(player: Player, amount: int) { total += amount }
+}
+component Gatherer {
+    var n = 0
+    on use(user: Player) {
+        user.realm.Happenings.report(user, amount: 2)
+    }
+}
+",
+    ) else {
+        return;
+    };
+    o.clean();
+    let pir = o.pir("Gatherer.use");
+    assert!(pir.contains("patina.host.player.realm"), "{pir}");
+}
+
+#[test]
+fn a_realm_event_no_component_declares() {
+    let Some(o) = probe(
+        "component Book {
+    var total = 0
+    on realm.happend(player: Player) { total += 1 }
+}
+",
+    ) else {
+        return;
+    };
+    let e = o.only();
+    assert_eq!(
+        (e.code, e.message.as_str()),
+        ("P0501", "there is no event `realm.happend`")
+    );
+}

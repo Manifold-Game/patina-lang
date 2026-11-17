@@ -19,6 +19,9 @@ pub const WORLD_CARRIER: &str = "patina.host.world.carrier";
 /// `(peer, high, low, body, body id, kind, len) -> team`: the team of `kind` the
 /// player is on, by its lasting id; 0 when none.
 pub const TEAM_OF: &str = "patina.host.team.of";
+/// `(peer, high, low, body, body id) -> (handle, id)`: the carrier of the player's
+/// realm.
+pub const PLAYER_REALM: &str = "patina.host.player.realm";
 /// `(handle, lasting id, path's lasting id)`.
 pub const PATH_FOLLOW: &str = "patina.host.path.follow";
 /// `(handle, lasting id) -> progress`.
@@ -48,6 +51,7 @@ pub fn name_of(l: &Lowering) -> &'static str {
         Lowering::PlacedPosition => PLACED_POSITION,
         Lowering::WorldCarrier => WORLD_CARRIER,
         Lowering::TeamOf => TEAM_OF,
+        Lowering::PlayerRealm => PLAYER_REALM,
         Lowering::PathFollow => PATH_FOLLOW,
         Lowering::PathProgress => PATH_PROGRESS,
         _ => "patina.host.world.none",
@@ -173,6 +177,7 @@ impl Glue<'_> {
             Lowering::PlacedPosition => self.placed_position_fn(m),
             Lowering::WorldCarrier => self.world_carrier_fn(m),
             Lowering::TeamOf => self.team_of_fn(m),
+            Lowering::PlayerRealm => self.player_realm_fn(m),
             Lowering::PathFollow => self.path_follow_fn(m),
             Lowering::PathProgress => self.path_progress_fn(m),
             Lowering::Spawn => self.spawn_fn(m, false),
@@ -470,6 +475,103 @@ impl Glue<'_> {
         b.if_(l(none), |b| b.ret(vec![i64c(0)]));
         let id = b.load(MemTy::I64, l(rp), po);
         b.ret(vec![l(id)]);
+        Ok(b.finish())
+    }
+
+    /// [`PLAYER_REALM`]: `realm-of-player`, then that realm's `scope-carrier` and
+    /// its lasting id. A player in no realm (gone), or a realm with no carrier,
+    /// fails the run in words.
+    fn player_realm_fn(&self, m: &mut Module) -> Result<Function, String> {
+        let entity = self.entity_iface();
+        let spaces = format!("manifold:world/world-spaces@{}", self.resolved.version);
+        let (of, of_sig) = self.import(m, &spaces, "realm-of-player")?;
+        let of_ret = self.types.result_of(&spaces, "realm-of-player")?;
+        let (opo, _) = self.types.option_payload(&of_ret)?;
+        let (carrier, carrier_sig) = self.import(m, &spaces, "scope-carrier")?;
+        let scope = self.types.param_of(&spaces, "scope-carrier", "scope")?;
+        let realm_case = self.types.case(&scope, "realm")?;
+        let scope_flat = self.types.flat(&scope)?;
+        let carrier_ret = self.types.result_of(&spaces, "scope-carrier")?;
+        let (cpo, _) = self.types.option_payload(&carrier_ret)?;
+        let (ref_of, ref_sig) = self.import(m, &entity, "ref-of")?;
+        let ref_ret = self.types.result_of(&entity, "ref-of")?;
+        let (rpo, rok, _) = self.types.result_payload(&ref_ret)?;
+        let (ropt_po, eref) = self
+            .types
+            .option_payload(&rok.ok_or("ref-of gives nothing")?)?;
+        let (rid_off, _) = self.types.field(&eref, "id")?;
+
+        let mut b = FnBuilder::new(
+            PLAYER_REALM,
+            vec![ValTy::I64; 5],
+            vec![ValTy::I64, ValTy::I64],
+        );
+        let peer = b.param(0);
+        let fail = |b: &mut FnBuilder, m: &mut Module, why: &str| {
+            let d = m.data(why.as_bytes().to_vec());
+            b.call_fn(
+                crate::glue_ext::FAIL_HERE,
+                vec![Operand::Data(d), i32c(why.len() as i32)],
+                &[],
+            );
+        };
+        let or = Self::alloc(&mut b, self.types.size(&of_ret).max(16), 8);
+        let args = vec![l(peer), l(or)];
+        self.checked_read(&of_sig, &args, &b)?;
+        b.emit(Inst::Call {
+            callee: of,
+            args,
+            results: vec![],
+        });
+        let has = b.load(MemTy::U8, l(or), 0);
+        let none = b.un(UnOp::Eqz, ValTy::I32, l(has));
+        b.if_(l(none), |b| {
+            fail(b, m, "the player is in no realm: they have left")
+        });
+        let ptr = b.load(MemTy::I32, l(or), opo);
+        let len = b.load(MemTy::I32, l(or), opo + 4);
+        let wide = |b: &mut FnBuilder, x: Local, t: ValTy| -> Operand {
+            if t == ValTy::I64 {
+                l(b.un(UnOp::ExtendU, ValTy::I32, l(x)))
+            } else {
+                l(x)
+            }
+        };
+        let p_op = wide(
+            &mut b,
+            ptr,
+            scope_flat.get(1).copied().unwrap_or(ValTy::I32),
+        );
+        let n_op = wide(
+            &mut b,
+            len,
+            scope_flat.get(2).copied().unwrap_or(ValTy::I32),
+        );
+        let cr = Self::alloc(&mut b, self.types.size(&carrier_ret).max(16), 8);
+        let mut args = fill(vec![i32c(realm_case as i32), p_op, n_op], &scope_flat);
+        args.push(l(cr));
+        self.checked_read(&carrier_sig, &args, &b)?;
+        b.emit(Inst::Call {
+            callee: carrier,
+            args,
+            results: vec![],
+        });
+        let has = b.load(MemTy::U8, l(cr), 0);
+        let none = b.un(UnOp::Eqz, ValTy::I32, l(has));
+        b.if_(l(none), |b| {
+            fail(b, m, "the player's realm has no components of its own")
+        });
+        let handle = b.load(MemTy::I64, l(cr), cpo);
+        let rr = Self::alloc(&mut b, self.types.size(&ref_ret).max(16), 8);
+        let args = vec![l(handle), l(rr)];
+        self.checked_read(&ref_sig, &args, &b)?;
+        b.emit(Inst::Call {
+            callee: ref_of,
+            args,
+            results: vec![],
+        });
+        let id = b.load(MemTy::I64, l(rr), rpo + ropt_po + rid_off);
+        b.ret(vec![l(handle), l(id)]);
         Ok(b.finish())
     }
 
