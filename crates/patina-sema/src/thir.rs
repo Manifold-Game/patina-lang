@@ -141,7 +141,10 @@ pub enum ExprKind {
     EmptyList,
     /// `out.add(q)`: an item added to the end of a list a run keeps in a `var`
     /// local [rung 13].
-    ListAdd { local: LocalId, item: Box<Expr> },
+    ListAdd {
+        local: LocalId,
+        item: Box<Expr>,
+    },
     Binary(BinOp, Box<Expr>, Box<Expr>),
     Unary(UnOp, Box<Expr>),
     /// A host binding on a receiver: `by.tell("Hi")`, `player.inventory`.

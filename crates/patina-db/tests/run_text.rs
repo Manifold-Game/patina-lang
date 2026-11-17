@@ -37,7 +37,10 @@ fn a_players_id_is_written_as_a_uuid_is() {
     let low = u64::from_be_bytes(bytes[8..].try_into().unwrap());
     assert_eq!(text(high, low), "01234567-89ab-cdef-fedc-ba9876543210");
     assert_eq!(text(0, 0), "00000000-0000-0000-0000-000000000000");
-    assert_eq!(text(u64::MAX, u64::MAX), "ffffffff-ffff-ffff-ffff-ffffffffffff");
+    assert_eq!(
+        text(u64::MAX, u64::MAX),
+        "ffffffff-ffff-ffff-ffff-ffffffffffff"
+    );
 }
 
 /// Rung 13: a run's ids are full. A record directly in an entry has its entry's
@@ -73,6 +76,9 @@ fn full(key: &str, id: &str) -> String {
 
 #[test]
 fn a_records_id_in_a_run_has_its_entrys_key() {
-    assert_eq!(full("game:harvest", "first_seeds"), "game:harvest/first_seeds");
+    assert_eq!(
+        full("game:harvest", "first_seeds"),
+        "game:harvest/first_seeds"
+    );
     assert_eq!(full("game:harvest", "game:winter/thaw"), "game:winter/thaw");
 }

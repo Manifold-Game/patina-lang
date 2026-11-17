@@ -2576,13 +2576,11 @@ impl Cx<'_> {
             AK::Wait(w) => self.wait(w, expected, range, how.statement),
             AK::Start(inner) => self.start(inner, range),
             // `var out: [Quest] = []`: a list a run builds starts empty [rung 13].
-            AK::List(items) if items.is_empty() && matches!(expected, Some(Ty::List(_))) => {
-                Expr {
-                    kind: ExprKind::EmptyList,
-                    ty: expected.unwrap_or(Ty::Error),
-                    range,
-                }
-            }
+            AK::List(items) if items.is_empty() && matches!(expected, Some(Ty::List(_))) => Expr {
+                kind: ExprKind::EmptyList,
+                ty: expected.unwrap_or(Ty::Error),
+                range,
+            },
             AK::List(_) => self.list_expr(range),
             AK::OptField { name, .. } => self.opt_field(name, range),
             AK::Closure { .. } => {

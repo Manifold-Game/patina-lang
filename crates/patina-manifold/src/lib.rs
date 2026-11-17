@@ -1433,7 +1433,8 @@ impl Backend {
                 let f = glue.request_fn(&mut m, r, &frames)?;
                 m.functions.push(f);
             }
-            m.functions.push(requests::values_fn(requests::full(&requests)));
+            m.functions
+                .push(requests::values_fn(requests::full(&requests)));
             // A record a request carries is found in its kind's entries [rung 13].
             data_fns(&mut m, &glue, input.prelude)?;
             if m.function(patina_ir::lower::task_rt::PLAYER_AGAIN)

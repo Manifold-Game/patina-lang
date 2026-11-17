@@ -343,7 +343,8 @@ fn guest_reads(target: &str, read_mode: &dyn Fn(&str) -> bool) -> bool {
                 && read_mode("manifold:world/world-spaces#scope-carrier")
         }
         "guest:entity.players" => {
-            read_mode("manifold:entity/teams#members") && read_mode("manifold:entity/entity#players")
+            read_mode("manifold:entity/teams#members")
+                && read_mode("manifold:entity/entity#players")
         }
         // An asset the prelude names (`Party`): the checker writes its key.
         t if t.starts_with("guest:asset:") => true,

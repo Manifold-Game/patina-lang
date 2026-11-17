@@ -3392,7 +3392,12 @@ impl Lw<'_> {
         });
         let old = self.set(
             ValTy::I32,
-            Expr::Bin(BinOp::Mul, ValTy::I32, Operand::Local(n), Operand::I32(stride)),
+            Expr::Bin(
+                BinOp::Mul,
+                ValTy::I32,
+                Operand::Local(n),
+                Operand::I32(stride),
+            ),
         );
         self.emit(Inst::Copy {
             dst: Operand::Local(new),

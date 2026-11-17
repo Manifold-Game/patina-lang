@@ -123,11 +123,7 @@ fn find() -> Function {
 
 /// A string key is its pointer and length, in the row's first two cells.
 fn find_text() -> Function {
-    let mut b = FnBuilder::new(
-        FIND_TEXT,
-        vec![ValTy::I32; 5],
-        vec![ValTy::I32],
-    );
+    let mut b = FnBuilder::new(FIND_TEXT, vec![ValTy::I32; 5], vec![ValTy::I32]);
     let (rows, n, stride) = (b.param(0), b.param(1), b.param(2));
     let (ptr, len) = (b.param(3), b.param(4));
     let i = b.set(ValTy::I32, Expr::Op(i32c(0)));

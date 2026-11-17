@@ -4667,7 +4667,10 @@ fn request_sig(
         if default.is_none()
             && p.default().is_none()
             && i > 0
-            && params.iter().skip(1).any(|q: &HandlerParam| q.default.is_some())
+            && params
+                .iter()
+                .skip(1)
+                .any(|q: &HandlerParam| q.default.is_some())
         {
             diags.push(
                 Diagnostic::error(

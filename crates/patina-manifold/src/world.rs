@@ -130,7 +130,11 @@ pub fn data_find_fn(prelude: &patina_sema::HostPrelude, name: &str) -> Result<Fu
         vec![ValTy::I32, ValTy::I32],
     );
     let (ptr, len) = (b.param(0), b.param(1));
-    let all = b.call_fn(&format!("{}{k}", patina_ir::DATA_ALL), vec![], &[ValTy::I32; 2]);
+    let all = b.call_fn(
+        &format!("{}{k}", patina_ir::DATA_ALL),
+        vec![],
+        &[ValTy::I32; 2],
+    );
     // The record at `r`, when its id is the one sent.
     let ask = |b: &mut FnBuilder, r: Local| {
         let p = b.load(MemTy::I32, l(r), id_at);
@@ -142,31 +146,41 @@ pub fn data_find_fn(prelude: &patina_sema::HostPrelude, name: &str) -> Result<Fu
         )[0];
         b.if_(l(same), |b| b.ret(vec![i32c(1), l(r)]));
     };
-    let rows = |b: &mut FnBuilder, at: Local, n: Local, stride: u32, f: &dyn Fn(&mut FnBuilder, Local)| {
-        let i = b.set(ValTy::I32, Expr::Op(i32c(0)));
-        let row = b.set(ValTy::I32, Expr::Op(l(at)));
-        b.loop_(|b| {
-            let done = b.bin32(BinOp::GeS, l(i), l(n));
-            b.emit(Inst::BrIf(l(done), 1));
-            f(b, row);
-            b.assign(row, Expr::Bin(BinOp::Add, ValTy::I32, l(row), i32c(stride as i32)));
-            b.assign(i, Expr::Bin(BinOp::Add, ValTy::I32, l(i), i32c(1)));
-            b.emit(Inst::Br(0));
-        });
-    };
+    let rows =
+        |b: &mut FnBuilder, at: Local, n: Local, stride: u32, f: &dyn Fn(&mut FnBuilder, Local)| {
+            let i = b.set(ValTy::I32, Expr::Op(i32c(0)));
+            let row = b.set(ValTy::I32, Expr::Op(l(at)));
+            b.loop_(|b| {
+                let done = b.bin32(BinOp::GeS, l(i), l(n));
+                b.emit(Inst::BrIf(l(done), 1));
+                f(b, row);
+                b.assign(
+                    row,
+                    Expr::Bin(BinOp::Add, ValTy::I32, l(row), i32c(stride as i32)),
+                );
+                b.assign(i, Expr::Bin(BinOp::Add, ValTy::I32, l(i), i32c(1)));
+                b.emit(Inst::Br(0));
+            });
+        };
     let in_root = field.map(|f| (8 * cell(root, f), root.shape().fields[f].1));
-    rows(&mut b, all[0], all[1], list_stride(root.ty), &|b, row| match in_root {
-        None => ask(b, row),
-        Some((off, patina_sema::Ty::List(_))) => {
-            let at = b.load(MemTy::I32, l(row), off);
-            let n = b.load(MemTy::I32, l(row), off + 8);
-            rows(b, at, n, list_stride(sig.ty), &|b, r| ask(b, r));
-        }
-        Some((off, _)) => {
-            let r = b.bin32(BinOp::Add, l(row), i32c(off as i32));
-            ask(b, r);
-        }
-    });
+    rows(
+        &mut b,
+        all[0],
+        all[1],
+        list_stride(root.ty),
+        &|b, row| match in_root {
+            None => ask(b, row),
+            Some((off, patina_sema::Ty::List(_))) => {
+                let at = b.load(MemTy::I32, l(row), off);
+                let n = b.load(MemTy::I32, l(row), off + 8);
+                rows(b, at, n, list_stride(sig.ty), &|b, r| ask(b, r));
+            }
+            Some((off, _)) => {
+                let r = b.bin32(BinOp::Add, l(row), i32c(off as i32));
+                ask(b, r);
+            }
+        },
+    );
     b.ret(vec![i32c(0), i32c(0)]);
     Ok(b.finish())
 }
@@ -237,11 +251,19 @@ fn full_ids(
     let full = |b: &mut FnBuilder, cell: Local, off: u32| {
         let p = b.load(MemTy::I32, l(cell), off);
         let n = b.load(MemTy::I32, l(cell), off + 8);
-        let made = b.call_fn(FULL_ID, vec![l(key.0), l(key.1), l(p), l(n)], &[ValTy::I32; 2]);
+        let made = b.call_fn(
+            FULL_ID,
+            vec![l(key.0), l(key.1), l(p), l(n)],
+            &[ValTy::I32; 2],
+        );
         b.store(MemTy::I32, l(cell), off, l(made[0]));
         b.store(MemTy::I32, l(cell), off + 8, l(made[1]));
     };
-    let each = |b: &mut FnBuilder, list: Local, off: u32, stride: u32, f: &dyn Fn(&mut FnBuilder, Local)| {
+    let each = |b: &mut FnBuilder,
+                list: Local,
+                off: u32,
+                stride: u32,
+                f: &dyn Fn(&mut FnBuilder, Local)| {
         let rows = b.load(MemTy::I32, l(list), off);
         let n = b.load(MemTy::I32, l(list), off + 8);
         let i = b.set(ValTy::I32, Expr::Op(i32c(0)));
@@ -250,7 +272,10 @@ fn full_ids(
             let done = b.bin32(BinOp::GeS, l(i), l(n));
             b.emit(Inst::BrIf(l(done), 1));
             f(b, row);
-            b.assign(row, Expr::Bin(BinOp::Add, ValTy::I32, l(row), i32c(stride as i32)));
+            b.assign(
+                row,
+                Expr::Bin(BinOp::Add, ValTy::I32, l(row), i32c(stride as i32)),
+            );
             b.assign(i, Expr::Bin(BinOp::Add, ValTy::I32, l(i), i32c(1)));
             b.emit(Inst::Br(0));
         });
@@ -559,11 +584,13 @@ impl Glue<'_> {
                 let e = b.bin32(BinOp::Add, l(ptr), l(at));
                 let hi = b.load(MemTy::I64, l(e), mhi);
                 let lo = b.load(MemTy::I64, l(e), mlo);
-                let found =
-                    b.call_fn(task_rt::PLAYER_AGAIN, vec![l(hi), l(lo)], &[ValTy::I64; 3]);
+                let found = b.call_fn(task_rt::PLAYER_AGAIN, vec![l(hi), l(lo)], &[ValTy::I64; 3]);
                 let at = b.bin32(BinOp::Mul, l(i), i32c(row));
                 let r = b.bin32(BinOp::Add, l(out), l(at));
-                for (k, v) in [found[0], hi, lo, found[1], found[2]].into_iter().enumerate() {
+                for (k, v) in [found[0], hi, lo, found[1], found[2]]
+                    .into_iter()
+                    .enumerate()
+                {
                     b.store(MemTy::I64, l(r), 8 * k as u32, l(v));
                 }
                 b.assign(i, Expr::Bin(BinOp::Add, ValTy::I32, l(i), i32c(1)));
