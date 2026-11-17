@@ -1,0 +1,789 @@
+//! Rung 13, stage 4: the questbook of `examples/scripts/11-questbook`, linked, run
+//! on the scripted host as the engine would run it. The host gains what the
+//! questbook asks of the engine: a kind of data's entries and revision, the
+//! connected players, teams and their members, a bag to count, the time, and
+//! items minted and received. Every answer is laid out by the engine's own WIT.
+//! Fails without an engine.
+
+mod review_backend_support;
+
+use std::cell::RefCell;
+use std::collections::BTreeMap;
+use std::rc::Rc;
+use std::sync::Arc;
+
+use patina_db::Db;
+use patina_interp::Val;
+use patina_interp::scripted::Scripted;
+use patina_wasm::abi::Types;
+use review_backend_support::*;
+
+/// The questbook's scripts, with the stand-ins the ladder builds it with. Rewards
+/// are `Items` only: `Coins` waits on E7.
+fn scripts() -> Vec<(String, String)> {
+    let ex = |f: &str| read(&format!("examples/scripts/11-questbook/{f}"));
+    let rewards = ex("rewards.pta");
+    let items_only = rewards
+        .split("// Coins of the experience's currency")
+        .next()
+        .unwrap()
+        .to_string();
+    vec![
+        ("questbook.pta".into(), ex("questbook.pta")),
+        ("quests.pta".into(), ex("quests.pta")),
+        ("tasks.pta".into(), ex("tasks.pta")),
+        ("progress.pta".into(), ex("progress.pta")),
+        ("rewards.pta".into(), items_only),
+        (
+            "happenings.pta".into(),
+            read("tests/mods/patina-quests/scripts/happenings.pta"),
+        ),
+        (
+            "party.pta".into(),
+            read("tests/mods/patina-quests/scripts/party.pta"),
+        ),
+    ]
+}
+
+/// The example's chapter, its `Coins` reward left out (E7).
+const CHAPTER: &str = "Chapter(
+    id: \"game:harvest\",
+    title: \"The First Harvest\",
+    icon: \"game:wheat\",
+    quests: [
+        (id: \"first_seeds\", title: \"Seeds of Change\", at: (x: 0, y: 0),
+         tasks: [(id: \"seeds\", kind: Collect(item: \"base:wheat_seeds\", count: 16))],
+         rewards: [(id: \"bread\", kind: Items(item: \"base:bread\", count: 4))]),
+        (id: \"night_gardener\", title: \"Night Gardener\", at: (x: 2, y: 0),
+         requires: [\"first_seeds\"],
+         tasks: [(id: \"petals\", kind: Collect(item: \"game:night_petal\", count: 8)),
+                 (id: \"golem\", kind: Kill(creature: \"frostcraft:ice_golem\", count: 1))],
+         rewards: [(id: \"lantern\", kind: Items(item: \"game:moon_lantern\", count: 1))]),
+    ],
+)
+";
+
+/// The chapter's canonical bytes, as the engine's data stage freezes them: the
+/// root's fields but its `id` (the entry's key), defaults filled in, a trait's
+/// value its struct's name and fields.
+fn chapter_bytes() -> Vec<u8> {
+    let task = |b: Bytes, id: &str, kind: &str, key: &str, count: i64| {
+        b.text(id).text(kind).text(key).int(count)
+    };
+    let b = Bytes::default()
+        .text("The First Harvest")
+        .text("game:wheat")
+        .int(0)
+        .uint(2);
+    // first_seeds: at (0, 0), no requires, visible .always, not optional.
+    let b = b.text("first_seeds").text("Seeds of Change").int(0).int(0);
+    let b = b.uint(0).uint(0).uint(0).byte(0).uint(1);
+    let b = task(b, "seeds", "Collect", "base:wheat_seeds", 16);
+    let b = b
+        .uint(1)
+        .text("bread")
+        .text("Items")
+        .text("base:bread")
+        .int(4);
+    // night_gardener: at (2, 0), requires first_seeds.
+    let b = b
+        .text("night_gardener")
+        .text("Night Gardener")
+        .int(2)
+        .int(0);
+    let b = b
+        .uint(1)
+        .text("first_seeds")
+        .uint(0)
+        .uint(0)
+        .byte(0)
+        .uint(2);
+    let b = task(b, "petals", "Collect", "game:night_petal", 8);
+    let b = task(b, "golem", "Kill", "frostcraft:ice_golem", 1);
+    let b = b
+        .uint(1)
+        .text("lantern")
+        .text("Items")
+        .text("game:moon_lantern")
+        .int(1);
+    b.done()
+}
+
+fn questbook(backend: &Arc<patina_manifold::Backend>) -> patina_manifold::Linked {
+    let mut db = Db::new(Arc::clone(backend));
+    db.set_assets(assets());
+    for (path, text) in scripts() {
+        db.set_file(&format!("scripts/{path}"), text);
+    }
+    db.set_data("data/quests/harvest.ron", CHAPTER.to_string());
+    linked(db.build(MOD, &Default::default()))
+}
+
+/// A connected player: their connection, lasting id and body.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Player {
+    peer: u64,
+    high: u64,
+    low: u64,
+    body: u64,
+    body_id: u64,
+}
+
+impl Player {
+    /// The text `player.id` gives: the lasting id as a UUID.
+    fn id(&self) -> String {
+        let h = format!("{:016x}{:016x}", self.high, self.low);
+        format!(
+            "{}-{}-{}-{}-{}",
+            &h[..8],
+            &h[8..12],
+            &h[12..16],
+            &h[16..20],
+            &h[20..]
+        )
+    }
+}
+
+/// What the engine holds for the questbook's run.
+#[derive(Default)]
+struct World {
+    now_ms: i64,
+    revision: u64,
+    chapters: Vec<(String, Vec<u8>)>,
+    players: Vec<Player>,
+    /// Each body's bag, by item kind.
+    bags: BTreeMap<u64, BTreeMap<String, u64>>,
+    /// Lasting id to handle, for what the run finds again.
+    handles: BTreeMap<u64, u64>,
+    /// A team's lasting id and its members' ids; and each player's team of a kind.
+    teams: BTreeMap<u64, Vec<(u64, u64)>>,
+    team_of: BTreeMap<(u64, u64, String), u64>,
+    /// Stacks minted (kind, count, reason) and received (held, by whom).
+    minted: Vec<(String, u32, String)>,
+    received: Vec<(u32, u64, u64)>,
+    /// The bag a `containers-of` asked about, for the `count` after it.
+    asked_bag: u64,
+}
+
+/// The engine's answers for the questbook's imports, against `world`.
+fn engine(h: &mut Scripted, backend: &patina_manifold::Backend, world: Rc<RefCell<World>>) {
+    let t = Types::new(&backend.resolve);
+    let v = &backend.resolved.version;
+    let size = |ty| t.layouts.size(&ty);
+    let iface = |p: &str| format!("manifold:{p}@{v}");
+
+    // data-kinds: every entry of a kind, and its revision.
+    let ret = t
+        .result_of(&iface("storage/data-kinds"), "entries")
+        .unwrap();
+    let (po, ok, _) = t.result_payload(&ret).unwrap();
+    let entry = t.list_element(&ok.unwrap()).unwrap();
+    let (esize, (key_off, _), (bytes_off, _)) = (
+        size(entry),
+        t.field(&entry, "key").unwrap(),
+        t.field(&entry, "bytes").unwrap(),
+    );
+    let w = Rc::clone(&world);
+    h.on("manifold:storage/data-kinds#entries", move |cx, args| {
+        let rp = args[2].i32() as u32;
+        let all = w.borrow().chapters.clone();
+        let mut table = vec![0u8; esize as usize * all.len()];
+        for (i, (key, bytes)) in all.iter().enumerate() {
+            let at = i * esize as usize;
+            let k = cx.alloc(key.as_bytes());
+            let b = cx.alloc(bytes);
+            for (off, v) in [
+                (key_off, k),
+                (key_off + 4, key.len() as u32),
+                (bytes_off, b),
+                (bytes_off + 4, bytes.len() as u32),
+            ] {
+                table[at + off as usize..at + off as usize + 4].copy_from_slice(&v.to_le_bytes());
+            }
+        }
+        let at = cx.alloc(&table);
+        cx.u8(rp, 0);
+        cx.u32(rp + po, at);
+        cx.u32(rp + po + 4, all.len() as u32);
+        Ok(vec![])
+    });
+    let w = Rc::clone(&world);
+    h.on("manifold:storage/data-kinds#revision", move |_, _| {
+        Ok(vec![Val::I64(w.borrow().revision as i64)])
+    });
+
+    // The time.
+    let w = Rc::clone(&world);
+    h.on("manifold:world/world-time#now-ms", move |_, _| {
+        Ok(vec![Val::I64(w.borrow().now_ms)])
+    });
+    h.on("manifold:world/world-time#tick", move |_, _| {
+        Ok(vec![Val::I64(1)])
+    });
+
+    // An entity found again by its lasting id.
+    let ret = t.result_of(&iface("entity/entity"), "resolve-id").unwrap();
+    let (po, ok, _) = t.result_payload(&ret).unwrap();
+    let (opo, _) = t.option_payload(&ok.unwrap()).unwrap();
+    let w = Rc::clone(&world);
+    h.on("manifold:entity/entity#resolve-id", move |cx, args| {
+        let id = args[0].i64() as u64;
+        let rp = args[1].i32() as u32;
+        cx.u8(rp, 0);
+        match w.borrow().handles.get(&id) {
+            Some(handle) => {
+                cx.u8(rp + po, 1);
+                cx.u64(rp + po + opo, *handle);
+            }
+            None => cx.u8(rp + po, 0),
+        }
+        Ok(vec![])
+    });
+
+    // The connected players.
+    let ret = t.result_of(&iface("entity/entity"), "players").unwrap();
+    let (ppo, ok, _) = t.result_payload(&ret).unwrap();
+    let entry = t.list_element(&ok.unwrap()).unwrap();
+    let psize = size(entry);
+    let (player_off, pref) = t.field(&entry, "player").unwrap();
+    let (peer_off, _) = t.field(&pref, "peer").unwrap();
+    let (id_off, pid) = t.field(&pref, "id").unwrap();
+    let (hi_off, _) = t.field(&pid, "high").unwrap();
+    let (lo_off, _) = t.field(&pid, "low").unwrap();
+    let (body_off, body) = t.field(&entry, "body").unwrap();
+    let (bpo, eref) = t.option_payload(&body).unwrap();
+    let (ent_off, _) = t.field(&eref, "entity").unwrap();
+    let (eid_off, _) = t.field(&eref, "id").unwrap();
+    let w = Rc::clone(&world);
+    h.on("manifold:entity/entity#players", move |cx, args| {
+        let rp = args[0].i32() as u32;
+        let all = w.borrow().players.clone();
+        let mut table = vec![0u8; psize as usize * all.len()];
+        for (i, p) in all.iter().enumerate() {
+            let at = i * psize as usize;
+            for (off, v) in [
+                (player_off + peer_off, p.peer),
+                (player_off + id_off + hi_off, p.high),
+                (player_off + id_off + lo_off, p.low),
+                (body_off + bpo + ent_off, p.body),
+                (body_off + bpo + eid_off, p.body_id),
+            ] {
+                let o = at + off as usize;
+                table[o..o + 8].copy_from_slice(&v.to_le_bytes());
+            }
+            table[at + body_off as usize] = 1;
+        }
+        let at = cx.alloc(&table);
+        cx.u8(rp, 0);
+        cx.u32(rp + ppo, at);
+        cx.u32(rp + ppo + 4, all.len() as u32);
+        Ok(vec![])
+    });
+
+    // Teams: a player's team of a kind, and a team's members.
+    let ret = t.result_of(&iface("entity/teams"), "team-of").unwrap();
+    let (topo, _) = t.option_payload(&ret).unwrap();
+    let w = Rc::clone(&world);
+    h.on("manifold:entity/teams#team-of", move |cx, args| {
+        let (high, low) = (args[0].i64() as u64, args[1].i64() as u64);
+        let kind = cx.text(args[2], args[3]);
+        let rp = args[4].i32() as u32;
+        match w.borrow().team_of.get(&(high, low, kind)) {
+            Some(team) => {
+                cx.u8(rp, 1);
+                cx.u64(rp + topo, *team);
+            }
+            None => cx.u8(rp, 0),
+        }
+        Ok(vec![])
+    });
+    let ret = t.result_of(&iface("entity/teams"), "members").unwrap();
+    let (mpo, _, _) = t.result_payload(&ret).unwrap();
+    let w = Rc::clone(&world);
+    h.on("manifold:entity/teams#members", move |cx, args| {
+        let team = args[0].i64() as u64;
+        let rp = args[1].i32() as u32;
+        match w.borrow().teams.get(&team) {
+            Some(members) => {
+                let mut table = Vec::new();
+                for (high, low) in members {
+                    table.extend_from_slice(&high.to_le_bytes());
+                    table.extend_from_slice(&low.to_le_bytes());
+                }
+                let at = cx.alloc(&table);
+                cx.u8(rp, 0);
+                cx.u32(rp + mpo, at);
+                cx.u32(rp + mpo + 4, members.len() as u32);
+            }
+            // No such team: `gone`.
+            None => {
+                cx.u8(rp, 1);
+                cx.u8(rp + mpo, 1);
+            }
+        }
+        Ok(vec![])
+    });
+
+    // A body's bag: one container, and a kind's count in it.
+    let ret = t
+        .result_of(&iface("item/containers"), "containers-of")
+        .unwrap();
+    let csize = size(t.list_element(&ret).unwrap());
+    let w = Rc::clone(&world);
+    h.on("manifold:item/containers#containers-of", move |cx, args| {
+        w.borrow_mut().asked_bag = args[0].i64() as u64;
+        let rp = args[args.len() - 1].i32() as u32;
+        let at = cx.alloc(&vec![0u8; csize as usize]);
+        cx.u32(rp, at);
+        cx.u32(rp + 4, 1);
+        Ok(vec![])
+    });
+    let ret = t.result_of(&iface("item/containers"), "count").unwrap();
+    let (cpo, _, _) = t.result_payload(&ret).unwrap();
+    let w = Rc::clone(&world);
+    h.on("manifold:item/containers#count", move |cx, args| {
+        let n = args.len();
+        let kind = cx.text(args[n - 3], args[n - 2]);
+        let rp = args[n - 1].i32() as u32;
+        let world = w.borrow();
+        let held = world
+            .bags
+            .get(&world.asked_bag)
+            .and_then(|b| b.get(&kind))
+            .copied()
+            .unwrap_or(0);
+        cx.u8(rp, 0);
+        cx.u64(rp + cpo, held);
+        Ok(vec![])
+    });
+
+    // Items: minted with a reason, and received by a player.
+    let ret = t.result_of(&iface("item/amounts"), "mint-stack").unwrap();
+    let (spo, _, _) = t.result_payload(&ret).unwrap();
+    let w = Rc::clone(&world);
+    h.on("manifold:item/amounts#mint-stack", move |cx, args| {
+        let kind = cx.text(args[0], args[1]);
+        let count = args[2].i32() as u32;
+        let reason = cx.text(args[5], args[6]);
+        let rp = args[7].i32() as u32;
+        let mut world = w.borrow_mut();
+        world.minted.push((kind, count, reason));
+        cx.u8(rp, 0);
+        cx.u32(rp + spo, world.minted.len() as u32);
+        Ok(vec![])
+    });
+    let w = Rc::clone(&world);
+    h.on("manifold:item/amounts#receive", move |cx, args| {
+        let held = args[0].i32() as u32;
+        let (high, low) = (args[1].i64() as u64, args[2].i64() as u64);
+        let rp = args[3].i32() as u32;
+        w.borrow_mut().received.push((held, high, low));
+        cx.u8(rp, 0);
+        Ok(vec![])
+    });
+}
+
+/// Give `entity` every part of the mod whose local id starts with `local`, at its
+/// declared default.
+fn give(h: &mut Scripted, decls: &patina_host::Value, entity: u64, local: &str) {
+    for manifest in items(at(decls, "server")) {
+        for c in items(at(manifest, "components")) {
+            let id = text(at(c, "local_id"));
+            if id == local || id.starts_with(&format!("{local}--")) {
+                h.parts.insert((entity, part(id)), default_of(decls, id));
+            }
+        }
+    }
+}
+
+/// The realm's carrier: the questbook's entity.
+const CARRIER: (u64, u64) = (1, 100);
+
+const ANNE: Player = Player {
+    peer: 7,
+    high: 0x0123_4567_89ab_cdef,
+    low: 0xfedc_ba98_7654_3210,
+    body: 4,
+    body_id: 40,
+};
+
+/// What happened to a player, as `Happenings` raises it on the realm's carrier.
+enum Seen<'a> {
+    Picked(&'a str, i64),
+    Killed(&'a str),
+}
+
+/// `happened(player, what)` heard by the questbook on the carrier.
+fn happened(run: &mut Run<'_>, p: Player, what: Seen<'_>) {
+    let b = Bytes::default()
+        .uint(p.peer)
+        .uint(p.high)
+        .uint(p.low)
+        .uint(p.body)
+        .uint(p.body_id);
+    let b = match what {
+        Seen::Picked(kind, amount) => b.uint(0).text(kind).int(amount),
+        Seen::Killed(kind) => b.uint(1).text(kind),
+    };
+    let bytes = b.done();
+    const AT: u32 = 3 << 20;
+    run.m.mem.ensure(AT + bytes.len() as u32 + 8);
+    run.m.mem.write(AT, &bytes).unwrap();
+    run.call(
+        "patina.dispatch.Questbook.on.game:happenings.happened",
+        &[
+            Val::I32(1),
+            Val::I64(CARRIER.0 as i64),
+            Val::I64(CARRIER.1 as i64),
+            Val::I64(i64::from(AT)),
+            Val::I64(0),
+        ],
+    )
+    .unwrap();
+    run.call("patina.rt.post", &[Val::I32(0)]).unwrap();
+}
+
+/// `QuestProgress`'s owner part on `entity`: its maps' rows, each a key and a value.
+fn progress(run: &mut Run<'_>, entity: u64) -> Vec<u8> {
+    run.host().parts[&(entity, part("quest_progress--owner"))].clone()
+}
+
+/// A map's rows as the part holds them.
+fn rows(b: Bytes, rows: &[(&str, i64)]) -> Bytes {
+    let mut b = b.uint(rows.len() as u64);
+    for (k, v) in rows {
+        b = b.text(k).int(*v);
+    }
+    b
+}
+
+#[test]
+fn a_player_collects_completes_and_opens_the_next() {
+    let Some(backend) = backend() else { return };
+    let linked = questbook(&backend);
+    let decls = declared(&backend, &linked);
+    let world = Rc::new(RefCell::new(World {
+        now_ms: 1_000,
+        revision: 3,
+        chapters: vec![("game:harvest".into(), chapter_bytes())],
+        players: vec![ANNE],
+        handles: [(ANNE.body_id, ANNE.body), (CARRIER.1, CARRIER.0)].into(),
+        ..World::default()
+    }));
+    world
+        .borrow_mut()
+        .bags
+        .insert(ANNE.body, [("game:night_petal".to_string(), 3)].into());
+    let mut h = Scripted::new();
+    engine(&mut h, &backend, Rc::clone(&world));
+    give(&mut h, &decls, CARRIER.0, "questbook");
+    give(&mut h, &decls, ANNE.body, "quest_progress");
+    let mut run = Run::new(&linked, h);
+
+    // The first pickup opens what requires nothing and counts towards it.
+    happened(&mut run, ANNE, Seen::Picked("base:wheat_seeds", 10));
+    let first = "game:harvest/first_seeds";
+    let want = rows(Bytes::default(), &[(first, 3)]);
+    let want = rows(want, &[("game:harvest/first_seeds/seeds", 10)]);
+    let want = rows(want, &[]);
+    let want = rows(want, &[]);
+    let want = rows(want, &[]).done();
+    assert_eq!(progress(&mut run, ANNE.body), want);
+
+    // The goal reached: done, Anne may claim it, and the next opens with the
+    // petals she already has.
+    world.borrow_mut().now_ms = 2_000;
+    happened(&mut run, ANNE, Seen::Picked("base:wheat_seeds", 7));
+    let next = "game:harvest/night_gardener";
+    let eligible = format!("{first}/{}", ANNE.id());
+    let want = rows(Bytes::default(), &[(next, 3)]);
+    let want = rows(want, &[("game:harvest/night_gardener/petals", 3)]);
+    let want = rows(want, &[(first, 2_000)]);
+    let want = rows(want, &[(eligible.as_str(), 2_000)]);
+    let want = rows(want, &[]).done();
+    assert_eq!(progress(&mut run, ANNE.body), want);
+
+    // A kill and the rest of the petals complete it.
+    world.borrow_mut().now_ms = 3_000;
+    happened(&mut run, ANNE, Seen::Killed("frostcraft:ice_golem"));
+    happened(&mut run, ANNE, Seen::Picked("game:night_petal", 5));
+    let second = format!("{next}/{}", ANNE.id());
+    let want = rows(Bytes::default(), &[]);
+    let want = rows(want, &[]);
+    let want = rows(want, &[(first, 2_000), (next, 3_000)]);
+    let want = rows(
+        want,
+        &[(eligible.as_str(), 2_000), (second.as_str(), 3_000)],
+    );
+    let want = rows(want, &[]).done();
+    assert_eq!(progress(&mut run, ANNE.body), want);
+}
+
+/// `claim(quest, choice)` from Anne's client: postcard, the quest's full id, and
+/// `choice` left out (its default is `none`).
+fn claim(run: &mut Run<'_>, p: Player, quest: &str) {
+    let bytes = Bytes::default().text(quest).done();
+    const AT: u32 = 3 << 20;
+    run.m.mem.ensure(AT + bytes.len() as u32 + 8);
+    run.m.mem.write(AT, &bytes).unwrap();
+    run.call(
+        "patina.request.Questbook.claim",
+        &[
+            Val::I32(1),
+            Val::I64(CARRIER.0 as i64),
+            Val::I64(CARRIER.1 as i64),
+            Val::I64(p.peer as i64),
+            Val::I64(p.high as i64),
+            Val::I64(p.low as i64),
+            Val::I32(AT as i32),
+            Val::I32(bytes.len() as i32),
+            Val::I32(0),
+        ],
+    )
+    .unwrap();
+    run.call("patina.rt.post", &[Val::I32(0)]).unwrap();
+}
+
+#[test]
+fn a_player_claims_a_done_quest_once() {
+    let Some(backend) = backend() else { return };
+    let linked = questbook(&backend);
+    let decls = declared(&backend, &linked);
+    let world = Rc::new(RefCell::new(World {
+        now_ms: 1_000,
+        revision: 3,
+        chapters: vec![("game:harvest".into(), chapter_bytes())],
+        players: vec![ANNE],
+        handles: [(ANNE.body_id, ANNE.body), (CARRIER.1, CARRIER.0)].into(),
+        ..World::default()
+    }));
+    let mut h = Scripted::new();
+    engine(&mut h, &backend, Rc::clone(&world));
+    give(&mut h, &decls, CARRIER.0, "questbook");
+    give(&mut h, &decls, ANNE.body, "quest_progress");
+    let mut run = Run::new(&linked, h);
+    let first = "game:harvest/first_seeds";
+    let next = "game:harvest/night_gardener";
+
+    // Not done yet: nothing to claim. An id no quest has: the request is dropped.
+    claim(&mut run, ANNE, first);
+    claim(&mut run, ANNE, "game:harvest/no_such_quest");
+    assert!(world.borrow().minted.is_empty());
+
+    happened(&mut run, ANNE, Seen::Picked("base:wheat_seeds", 16));
+    world.borrow_mut().now_ms = 5_000;
+    claim(&mut run, ANNE, first);
+    // The bread, minted with the quest as the reason and handed to Anne.
+    assert_eq!(
+        world.borrow().minted,
+        [("base:bread".to_string(), 4, "quest reward".to_string())]
+    );
+    assert_eq!(world.borrow().received, [(1, ANNE.high, ANNE.low)]);
+    let eligible = format!("{first}/{}", ANNE.id());
+    let want = rows(Bytes::default(), &[(next, 3)]);
+    let want = rows(want, &[]);
+    let want = rows(want, &[(first, 1_000)]);
+    let want = rows(want, &[(eligible.as_str(), 1_000)]);
+    let want = rows(want, &[(eligible.as_str(), 5_000)]).done();
+    assert_eq!(progress(&mut run, ANNE.body), want);
+
+    // Claimed once only.
+    claim(&mut run, ANNE, first);
+    assert_eq!(world.borrow().minted.len(), 1);
+    assert_eq!(progress(&mut run, ANNE.body), want);
+}
+
+const BOB: Player = Player {
+    peer: 0,
+    high: 0x1111_2222_3333_4444,
+    low: 0x5555_6666_7777_8888,
+    body: 0,
+    body_id: 0,
+};
+
+/// Anne's party: its lasting id and its entity's handle.
+const PARTY: (u64, u64) = (9, 900);
+
+#[test]
+fn a_partys_progress_is_the_teams_and_every_member_may_claim() {
+    let Some(backend) = backend() else { return };
+    let linked = questbook(&backend);
+    let decls = declared(&backend, &linked);
+    let world = Rc::new(RefCell::new(World {
+        now_ms: 1_000,
+        revision: 3,
+        chapters: vec![("game:harvest".into(), chapter_bytes())],
+        // Bob is away: a member, with no connection and no body.
+        players: vec![ANNE],
+        handles: [
+            (ANNE.body_id, ANNE.body),
+            (CARRIER.1, CARRIER.0),
+            (PARTY.1, PARTY.0),
+        ]
+        .into(),
+        teams: [(PARTY.1, vec![(ANNE.high, ANNE.low), (BOB.high, BOB.low)])].into(),
+        team_of: [((ANNE.high, ANNE.low, "game:party".to_string()), PARTY.1)].into(),
+        ..World::default()
+    }));
+    let mut h = Scripted::new();
+    engine(&mut h, &backend, Rc::clone(&world));
+    give(&mut h, &decls, CARRIER.0, "questbook");
+    give(&mut h, &decls, ANNE.body, "quest_progress");
+    // The team's entity carries the party and the questbook's progress. How a
+    // holder comes to carry `QuestProgress` is the orchestrator's to decide.
+    give(&mut h, &decls, PARTY.0, "party");
+    give(&mut h, &decls, PARTY.0, "quest_progress");
+    let mut run = Run::new(&linked, h);
+    let alone = progress(&mut run, ANNE.body);
+
+    happened(&mut run, ANNE, Seen::Picked("base:wheat_seeds", 16));
+    let first = "game:harvest/first_seeds";
+    let next = "game:harvest/night_gardener";
+    let anne = format!("{first}/{}", ANNE.id());
+    let bob = format!("{first}/{}", BOB.id());
+    let want = rows(Bytes::default(), &[(next, 3)]);
+    let want = rows(want, &[]);
+    let want = rows(want, &[(first, 1_000)]);
+    let want = rows(want, &[(anne.as_str(), 1_000), (bob.as_str(), 1_000)]);
+    let want = rows(want, &[]).done();
+    assert_eq!(progress(&mut run, PARTY.0), want);
+    // Anne's own progress is as it was: the party's is the team's.
+    assert_eq!(progress(&mut run, ANNE.body), alone);
+
+    // Anne claims for herself: the party's progress marks her claim, not Bob's.
+    claim(&mut run, ANNE, first);
+    assert_eq!(world.borrow().received, [(1, ANNE.high, ANNE.low)]);
+    let want = rows(Bytes::default(), &[(next, 3)]);
+    let want = rows(want, &[]);
+    let want = rows(want, &[(first, 1_000)]);
+    let want = rows(want, &[(anne.as_str(), 1_000), (bob.as_str(), 1_000)]);
+    let want = rows(want, &[(anne.as_str(), 1_000)]).done();
+    assert_eq!(progress(&mut run, PARTY.0), want);
+}
+
+/// The engine's realms: every player in one realm, `realm`, whose carrier is
+/// [`CARRIER`]; and what each `raise` raised (entity, event, its values' bytes).
+/// What `raise` raised: the entity's lasting id, the event and its values' bytes.
+type Raised = Rc<RefCell<Vec<(u64, String, Vec<u8>)>>>;
+
+fn realm(h: &mut Scripted, backend: &patina_manifold::Backend, raised: Raised) {
+    let t = Types::new(&backend.resolve);
+    let v = &backend.resolved.version;
+    let spaces = format!("manifold:world/world-spaces@{v}");
+    let (rpo, _) = t
+        .option_payload(&t.result_of(&spaces, "realm-of-player").unwrap())
+        .unwrap();
+    h.on(
+        "manifold:world/world-spaces#realm-of-player",
+        move |cx, args| {
+            let rp = args[args.len() - 1].i32() as u32;
+            let name = cx.alloc(b"realm");
+            cx.u8(rp, 1);
+            cx.u32(rp + rpo, name);
+            cx.u32(rp + rpo + 4, 5);
+            Ok(vec![])
+        },
+    );
+    let (cpo, _) = t
+        .option_payload(&t.result_of(&spaces, "scope-carrier").unwrap())
+        .unwrap();
+    h.on(
+        "manifold:world/world-spaces#scope-carrier",
+        move |cx, args| {
+            let rp = args[args.len() - 1].i32() as u32;
+            cx.u8(rp, 1);
+            cx.u64(rp + cpo, CARRIER.0);
+            Ok(vec![])
+        },
+    );
+    let entity = format!("manifold:entity/entity@{v}");
+    let ret = t.result_of(&entity, "ref-of").unwrap();
+    let (po, ok, _) = t.result_payload(&ret).unwrap();
+    let (opo, eref) = t.option_payload(&ok.unwrap()).unwrap();
+    let (ent_off, _) = t.field(&eref, "entity").unwrap();
+    let (id_off, _) = t.field(&eref, "id").unwrap();
+    h.on("manifold:entity/entity#ref-of", move |cx, args| {
+        let handle = args[0].i64() as u64;
+        let rp = args[1].i32() as u32;
+        let id = match handle {
+            h if h == CARRIER.0 => CARRIER.1,
+            h if h == ANNE.body => ANNE.body_id,
+            _ => 0,
+        };
+        cx.u8(rp, 0);
+        cx.u8(rp + po, 1);
+        cx.u64(rp + po + opo + ent_off, handle);
+        cx.u64(rp + po + opo + id_off, id);
+        Ok(vec![])
+    });
+    h.on("manifold:entity/messages#raise", move |cx, args| {
+        let event = cx.text(args[1], args[2]);
+        let values = cx.bytes(args[3], args[4]);
+        raised
+            .borrow_mut()
+            .push((args[0].i64() as u64, event, values));
+        let rp = args[args.len() - 1].i32() as u32;
+        cx.u8(rp, 0);
+        Ok(vec![])
+    });
+}
+
+#[test]
+fn a_report_is_raised_on_the_realms_carrier() {
+    let Some(backend) = backend() else { return };
+    let mut db = Db::new(Arc::clone(&backend));
+    db.set_assets(assets());
+    // `Happened`, as the questbook declares it.
+    let happened_enum = read("examples/scripts/11-questbook/quests.pta")
+        .lines()
+        .find(|l| l.starts_with("pub enum Happened"))
+        .unwrap()
+        .to_string();
+    db.set_file("scripts/happened.pta", happened_enum);
+    db.set_file(
+        "scripts/happenings.pta",
+        read("tests/mods/patina-quests/scripts/happenings.pta"),
+    );
+    db.set_file(
+        "scripts/reporter.pta",
+        "component Reporter {
+    on use(user: Player) {
+        user.realm.Happenings.report(user, key: \"visits\", amount: 2)
+    }
+}
+"
+        .to_string(),
+    );
+    let linked = linked(db.build(MOD, &Default::default()));
+    let decls = declared(&backend, &linked);
+    let world = Rc::new(RefCell::new(World {
+        players: vec![ANNE],
+        handles: [(ANNE.body_id, ANNE.body), (CARRIER.1, CARRIER.0)].into(),
+        ..World::default()
+    }));
+    let raised = Rc::new(RefCell::new(Vec::new()));
+    let mut h = Scripted::new();
+    engine(&mut h, &backend, Rc::clone(&world));
+    realm(&mut h, &backend, Rc::clone(&raised));
+    give(&mut h, &decls, CARRIER.0, "happenings");
+    give(&mut h, &decls, 2, "reporter");
+    let mut run = Run::new(&linked, h);
+    run.dispatch("Reporter", "use", (2, 20), (ANNE.body, ANNE.body_id))
+        .unwrap();
+    // On the carrier, by its lasting id, as `<component>.<event>` (the raising
+    // mod's own): Anne, then `.reported("visits", amount: 2)`.
+    let values = Bytes::default()
+        .uint(ANNE.peer)
+        .uint(ANNE.high)
+        .uint(ANNE.low)
+        .uint(ANNE.body)
+        .uint(ANNE.body_id)
+        .uint(2)
+        .text("visits")
+        .int(2)
+        .done();
+    assert_eq!(
+        raised.borrow().as_slice(),
+        [(CARRIER.1, "happenings.happened".to_string(), values)]
+    );
+}
