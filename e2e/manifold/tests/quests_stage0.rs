@@ -8,7 +8,8 @@
 //! - `a_team_component_reaches_its_members`: a `sync(owner)` part on a team's entity
 //!   is sent to the team's members and to nobody else.
 //! - `a_chapter_in_the_engine_form`: a chapter declared as the compiler will write the
-//!   schema loads, and its canonical bytes read as section 1.1 says.
+//!   schema loads, and its canonical bytes read as section 1.1 says. Waits on E8 (it
+//!   runs the data stage directly until then).
 
 mod support;
 
@@ -339,9 +340,12 @@ impl Bytes<'_> {
 
 #[test]
 fn a_chapter_in_the_engine_form() {
-    // A mod can't ship `data/declarations/data_kinds.ron` yet: the loader refuses
-    // it (E8). The data stage the loader feeds is run here directly, with the
-    // probe's files, as the engine's own `guest_kind_tests.rs` runs it.
+    // Waits on E8: a mod can't ship `data/declarations/data_kinds.ron` yet, since
+    // the loader refuses it. Until E8 merges, the data stage the loader feeds is run
+    // here directly, with the probe's files, as the engine's own
+    // `guest_kind_tests.rs` runs it: a test aid, not the engine's behaviour. Once
+    // it merges, the rig writes the files into the mod and this reads them back
+    // from the booted session.
     use manifold_engine::data::{DataSide, DataStage, ModData, register_engine_registries};
     let files: std::collections::BTreeMap<String, Vec<u8>> = [
         ("declarations/data_kinds.ron", DATA_KINDS),
