@@ -27,15 +27,15 @@ without saying so) and u2 (quests that require each other in a circle).
 - **Bytes** are gated (section 6). **Fuel** is gated per run and over a load window
   (section 7). Several rows are over the spec's guesses, each with its reason; the largest
   is a `happened` run's chapter decode, which the spec named as the term to watch.
-- **1,000 players** picking up are measured and gated (E12 let the harness join them). A
-  run there costs more than at 100: a body's `entity.players` lists every connected player
-  to find its own (on the later list).
+- **1,000 players** picking up are measured and gated (E12 let the harness join them), and
+  a pickup's fuel is flat in the players connected (E13: a player found directly, not in
+  the list of everyone): 34,621 at 100 players, 34,599 at 1,000.
 - **The in-game run: not run.**
 
 The work is on `rung/13-questbook` (the laptop's `patina-lang-rung8`), built against the
 engine at `9f274b2086` (stage 0), `243a56ed20` (E0, E1, E8), `ff43d974f7` (E3, E5, E6),
-`13a6cd5f48` (E4, E7), `bd77444565` (E4's signature) and `09fcd5bd34` (E9 to E12; the
-final head, `contract_hash` `d7e9db5043b38bdf`). All builds,
+`13a6cd5f48` (E4, E7), `bd77444565` (E4's signature), `09fcd5bd34` (E9 to E12) and
+`07155eef37` (E13; the final head, `contract_hash` `a2b196d7cc5f68f2`). All builds,
 tests and clippy ran on the laptop under the lease; nothing was pushed; the engine checkout
 was never written to. `docs/decisions.md` is not edited: the calls made are in section 9.
 
@@ -55,6 +55,7 @@ was never written to. `docs/decisions.md` is not edited: the calls made are in s
 | E10 | an `Option` field can't take a data default (`shared_by: TeamKind? = Party` is none at run time) | merged (`09fcd5bd34`) |
 | E11 | `teams.members` of a non-team answers `Ok([])` where the contract says `gone` | merged (`09fcd5bd34`) |
 | E12 | the harness joins at most 256 distinct players (`Identity::seeded(u8)`): the 1,000-player load row | merged (`09fcd5bd34`) |
+| E13 | one player found directly (`player-of` a body, `player-by-id`, `player-by-peer`), not in the list of everyone connected | merged (`07155eef37`) |
 
 E2 (tuples in the data schema) was refused: Patina has no tuple type.
 
@@ -114,6 +115,10 @@ The final run, at `e6f3ff9` against `09fcd5bd34`, the lease alone:
   700 / 800 / 1,500, within the tenth its check allows, as at rung 12's end. Rung 13's
   `happened` runs and claim read up to 284 more than when they were gated (section 7),
   each within its gate.
+- **Since then, for E13** (`5ad2b83`, on `07155eef37`): the touched crates (patina-manifold,
+  patina-db, patina, patina-corpus) 617 passed, 0 failed, clippy clean; the questbook e2e 6
+  of 6, the first guest calls through the three reads; `questbook_load.rs` at release,
+  pinned, every gate holding, and e2e clippy clean on it.
 
 End to end, `questbook.rs`: collecting (10 seeds in two stacks, one run, ten counted),
 completing and opening the next with the 3 petals held, a golem the player kills counted
@@ -168,6 +173,14 @@ Pins: the decoder fix shrank nova, coin and towers by about 3.9 KB each (re-pinn
 the two block first-use rows were re-gated with the orchestrator's word, every block mod's
 total smaller. Every other pin holds byte for byte.
 
+E13 (`5ad2b83`) moved the pins of every mod that looks a player up (component / shipped):
+nova and belt −31 / −39, coin −16 / −24, towers +285 / +104, auction +38 / +7; grapple,
+crops and beltworks use none. The towers' two lookups (a body's player, a kept player by
+lasting id) shared one `players` import and now import `player-of` and `player-by-id`, two
+function types in the component; the auction swaps `players` for `player-by-id`. The two
+that grew were re-pinned by the orchestrator: the trade for lookups constant in the players
+connected.
+
 ## 7. Load, measured
 
 `e2e/manifold/tests/questbook_load.rs`, at release, the test binary pinned to CPUs 0-3, the
@@ -196,19 +209,21 @@ go into its bytes as varints, whose length follows the boot's entity ids.
 
 **Load**: each player with 3 open quests of 2 tasks, a pickup each every 2 s (staggered), one
 realm, no parties, over 2,400 ticks, players on a square grid five metres apart. Every
-drop was picked up and counted once. 1 and 100 players were gated against `bd77444565`;
-1,000 against `09fcd5bd34`, a window of 29,875 runs taking 951 s (964 s in the final run).
+drop was picked up and counted once. 1 player was gated against `bd77444565` (it reads
+1,044,917 on `07155eef37`, within its gate, which only ratchets down); 100 and 1,000 against
+`07155eef37`, after E13. Before E13 the two read 106,934,254 and 1,436,889,511, the mod's
+wall time at 1,000 players 1.12 ms a tick: a body's player was found by scanning the list
+of everyone connected, about 14 fuel a player a pickup.
 
 | Players | `happened` runs a tick | The mod's fuel over the window (gate) | A tick | The mod's wall time a tick | Spec's guess (fuel a tick) |
 |---|---|---|---|---|---|
 | 1 | 0.0125 | 1,041,467 (1,145,613); 1,048,427 on `09fcd5bd34` | 434 | 1.1–1.6 µs | 100–250 |
-| 100 | 1.245 | 106,934,254 (117,627,679); 107,623,950 on `09fcd5bd34` | 44,552 | 115–129 µs | 12,000–30,000 |
-| 1,000 | 12.448 | 1,436,889,511 (1,580,578,462); 1,436,916,681 again | 598,704 | 1.12 ms | 120,000–300,000 |
+| 100 | 1.245 | 103,446,398 (113,791,037) | 43,103 | 114–126 µs | 12,000–30,000 |
+| 1,000 | 12.448 | 1,033,604,421 (1,136,964,863) | 430,669 | 283–285 µs | 120,000–300,000 |
 
-A pickup costs about 35,000 fuel in all at 100 players (the body's `picked_up`, 1,862, and
-the realm's `happened` run), and about 48,100 at 1,000: a body's `entity.players` lists
-every connected player to find its own, so every pickup grows with the players connected
-(about 14 fuel a player). The run decodes the chapter's quests each time (no cache this rung, as
+A pickup costs about 34,600 fuel in all (the body's `picked_up` and the realm's `happened`
+run): 34,831 at 1 player, 34,621 at 100 and 34,599 at 1,000, so 1,000 against 100 is
+−0.07%; the test asserts within 3%. The run decodes the chapter's quests each time (no cache this rung, as
 decided); that and a `counts` call's struct decode (1,269 against a guess of 150–400) are
 the terms over the guesses. A cache per `revision` is on the later list.
 
@@ -257,14 +272,15 @@ decided; these are mine.
     (`team.players.first`).
 22. `follow_edits` returns what it opened; a quest that opens during a happening counts from
     the next one (the orchestrator's rule, built so).
+23. A fourth lookup of the same kind, a handler's `Player` from the body that used it
+    (`FIND_PLAYER`), uses E13's `player-of` too. The old scans stay for an engine without
+    `player_lookup`, chosen when a mod is built.
+24. A load row's gate only ratchets down: the 1-player row, which reads 0.3% over its
+    measurement since E10's default asks the party, keeps its gate.
 
 ## 10. Not built, and the later list
 
 - `player_left` on a realm component (the realm is gone by then).
-- **A body's player found without listing every connected player.** `entity.players` on a
-  body scans the connected players' list for its own, which makes a pickup cost about 14
-  fuel more for each player connected (35,800 at 100, 48,100 at 1,000). A host call by
-  body, or a lookup kept for the run, would make it flat.
 - **A decoded chapter cached per `revision`** (polish, decided 2026-11-17; the current
   gates stand). A `happened` run decodes every quest of every chapter, and each `counts`
   call decodes its task's struct, every time. What was measured (section 7):
@@ -274,8 +290,8 @@ decided; these are mine.
   | 1 open quest of 1 task, nothing counts | 6,080 |
   | a further task: its `counts` call and guard | 1,269 |
   | 5 open quests of 2 tasks, one counts | 37,066 |
-  | a pickup at load (3 open quests of 2 tasks), the body's run included | about 35,000 |
-  | 100 players, a tick | 44,552 |
+  | a pickup at load (3 open quests of 2 tasks), the body's run included | about 34,600 |
+  | 100 players, a tick | 43,103 |
 
   **An estimate, not measured.** Past the first quest and its nine further `counts` calls
   (9 × 1,269), the four further quests of the 5-quest run cost about 19,600, or about 4,900
@@ -322,5 +338,5 @@ E1, E8, pickups heard · `b46769a` a data kind's read, gated · `0b981b0` E3, E5
 the questbook end to end · `a59d35c` a book opens on arrival · `96a334a` the questbook's mod,
 gated · `e9ecf3d` load, gated · `ac0b83a` the eight mods re-pinned down · `f388401`
 `32d8f19` `4a1d91f` this report · `c4b1446` the party test passes (E9, E10) · `54865fc` the
-1,000-player row, gated (E12) · `e6f3ff9` that row at release only · the last, this
-report's final run.
+1,000-player row, gated (E12) · `e6f3ff9` that row at release only · `5ad2b83` a player found
+directly (E13) · the last, this report after E13.
