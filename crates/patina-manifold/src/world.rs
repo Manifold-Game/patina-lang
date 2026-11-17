@@ -879,6 +879,13 @@ impl Glue<'_> {
         Ok(b.finish())
     }
 
+    /// The host's data functions, or why there are none.
+    fn data_fns(&self) -> Result<&crate::bindings::DataFns, String> {
+        self.resolved.data_kinds.as_ref().ok_or_else(|| {
+            "this engine loads no kinds of data: its host description has no `Data` members or no `data_kinds` feature (a mod with `pub data` needs an engine with them)".to_string()
+        })
+    }
+
     /// [`patina_ir::DATA_REVISION`] for kind `k`: `data-kinds.revision(registry)`
     /// [rung 13].
     pub fn data_revision_fn(
@@ -887,8 +894,8 @@ impl Glue<'_> {
         k: usize,
         registry: &str,
     ) -> Result<Function, String> {
-        let iface = format!("manifold:storage/data-kinds@{}", self.resolved.version);
-        let (revision, sig) = self.import(m, &iface, "revision")?;
+        let (iface, func) = self.data_fns()?.revision.clone();
+        let (revision, sig) = self.import(m, &iface, &func)?;
         let mut b = FnBuilder::new(
             format!("{}{k}", patina_ir::DATA_REVISION),
             vec![],
@@ -915,9 +922,9 @@ impl Glue<'_> {
         prelude: &patina_sema::HostPrelude,
     ) -> Result<Function, String> {
         let root = &prelude.structs[prelude.data_kinds[k].root as usize];
-        let iface = format!("manifold:storage/data-kinds@{}", self.resolved.version);
-        let (entries, sig) = self.import(m, &iface, "entries")?;
-        let ret = self.types.result_of(&iface, "entries")?;
+        let (iface, func) = self.data_fns()?.entries.clone();
+        let (entries, sig) = self.import(m, &iface, &func)?;
+        let ret = self.types.result_of(&iface, &func)?;
         let (po, ok, _) = self.types.result_payload(&ret)?;
         let list = ok.ok_or("entries gives nothing")?;
         let entry = self.types.list_element(&list)?;

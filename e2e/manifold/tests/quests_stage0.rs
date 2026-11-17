@@ -7,9 +7,9 @@
 //!   the handler raises on the carrier is heard by the carrier's component next tick.
 //! - `a_team_component_reaches_its_members`: a `sync(owner)` part on a team's entity
 //!   is sent to the team's members and to nobody else.
-//! - `a_chapter_in_the_engine_form`: a chapter declared as the compiler will write the
-//!   schema loads, and its canonical bytes read as section 1.1 says. Waits on E8 (it
-//!   runs the data stage directly until then).
+//! - `a_chapter_in_the_engine_form`: a chapter declared as the compiler writes the
+//!   schema boots with the mod through the real loader (E8), and its canonical bytes
+//!   in the served world read as section 1.1 says.
 
 mod support;
 
@@ -139,6 +139,8 @@ fn rig() -> Rig {
     write(&dir, "scripts/probe.pta", SCRIPT);
     write(&dir, "data/scope_components/realm.ron", REALM_COMPONENTS);
     write(&dir, "data/team_kinds/party.ron", PARTY);
+    write(&dir, "data/declarations/data_kinds.ron", DATA_KINDS);
+    write(&dir, "data/quests/harvest.ron", HARVEST);
     let mut session = Session::open(&dir, &[]);
     session
         .build()
@@ -340,33 +342,22 @@ impl Bytes<'_> {
 
 #[test]
 fn a_chapter_in_the_engine_form() {
-    // Waits on E8: a mod can't ship `data/declarations/data_kinds.ron` yet, since
-    // the loader refuses it. Until E8 merges, the data stage the loader feeds is run
-    // here directly, with the probe's files, as the engine's own
-    // `guest_kind_tests.rs` runs it: a test aid, not the engine's behaviour. Once
-    // it merges, the rig writes the files into the mod and this reads them back
-    // from the booted session.
-    use manifold_engine::data::{DataSide, DataStage, ModData, register_engine_registries};
-    let files: std::collections::BTreeMap<String, Vec<u8>> = [
-        ("declarations/data_kinds.ron", DATA_KINDS),
-        ("quests/harvest.ron", HARVEST),
-    ]
-    .into_iter()
-    .map(|(p, t)| (p.to_string(), t.as_bytes().to_vec()))
-    .collect();
-    let mut stage = DataStage::new();
-    register_engine_registries(&mut stage);
-    stage.add_mod(ModData::new(MOD, files));
-    let data = match stage.run(DataSide::Server).into_result() {
-        Ok(data) => data,
-        Err(errors) => panic!("the chapter loads: {errors}"),
-    };
-    let entries: Vec<(String, Vec<u8>)> = data
-        .guest_kind("patina-qprobe:chapter")
-        .expect("the kind is loaded")
-        .iter()
-        .map(|(_, key, e)| (key.to_string(), e.bytes.clone()))
-        .collect();
+    // The schema and the chapter are the mod's own files, loaded by the real loader
+    // with the mod (E8); read back from the served world.
+    let mut r = rig();
+    let entries = r
+        .server
+        .with_world(|world| {
+            let data = world.resource::<std::sync::Arc<manifold_engine::data::DataRegistries>>();
+            data.guest_kind("patina-qprobe:chapter").map(|kind| {
+                kind.iter()
+                    .map(|(_, key, e)| (key.to_string(), e.bytes.clone()))
+                    .collect::<Vec<_>>()
+            })
+        })
+        .unwrap()
+        .expect("the served world holds the chapter kind");
+    r.server.shutdown().unwrap();
     assert_eq!(entries.len(), 1);
     let (key, bytes) = &entries[0];
     eprintln!("stage 0: entry {key}, {} bytes: {bytes:02x?}", bytes.len());

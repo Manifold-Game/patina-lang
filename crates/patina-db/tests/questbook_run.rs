@@ -1136,3 +1136,147 @@ fn a_renamed_quest_keeps_its_progress_through_was() {
     claim(&mut run, ANNE, planting);
     assert_eq!(world.borrow().received.len(), 1);
 }
+
+// ---- stage 5: the stream hears the engine's pickups -------------------------------------
+
+#[test]
+fn a_pickup_on_a_body_is_raised_on_the_realms_carrier() {
+    let Some(backend) = backend() else { return };
+    let linked = questbook(&backend);
+    let decls = declared(&backend, &linked);
+    let world = Rc::new(RefCell::new(World {
+        players: vec![ANNE],
+        handles: [(ANNE.body_id, ANNE.body), (CARRIER.1, CARRIER.0)].into(),
+        ..World::default()
+    }));
+    let raised = Rc::new(RefCell::new(Vec::new()));
+    let mut h = Scripted::new();
+    engine(&mut h, &backend, Rc::clone(&world));
+    realm(&mut h, &backend, Rc::clone(&raised));
+    give(&mut h, &decls, CARRIER.0, "happenings");
+    give(&mut h, &decls, ANNE.body, "happenings");
+    let mut run = Run::new(&linked, h);
+    // The engine's `PickedUp` on Anne's body, as the entity system hands it on.
+    let item = b"base:wheat_seeds";
+    const AT: u32 = 3 << 20;
+    run.m.mem.ensure(AT + item.len() as u32 + 8);
+    run.m.mem.write(AT, item).unwrap();
+    run.call(
+        "patina.dispatch.Happenings.picked_up",
+        &[
+            Val::I32(1),
+            Val::I64(ANNE.body as i64),
+            Val::I64(ANNE.body_id as i64),
+            Val::I64(0),
+            Val::I64(0),
+            Val::I32(AT as i32),
+            Val::I32(item.len() as i32),
+            Val::I32(7),
+        ],
+    )
+    .unwrap();
+    run.call("patina.rt.post", &[Val::I32(0)]).unwrap();
+    // On the carrier: Anne, then `.picked_up("base:wheat_seeds", amount: 7)`.
+    let values = Bytes::default()
+        .uint(ANNE.peer)
+        .uint(ANNE.high)
+        .uint(ANNE.low)
+        .uint(ANNE.body)
+        .uint(ANNE.body_id)
+        .uint(0)
+        .text("base:wheat_seeds")
+        .int(7)
+        .done();
+    assert_eq!(
+        raised.borrow().as_slice(),
+        [(CARRIER.1, "happenings.happened".to_string(), values)]
+    );
+}
+
+/// The engine's `PickedUp` record, as `host-events.take-events` hands it to the
+/// entity system: the batch's count, then a record's tick and its
+/// `HostEvent::Entity` with the `EntityEvent` bytes.
+fn pickup_batch(
+    backend: &patina_manifold::Backend,
+    p: Player,
+    drop: (u64, u64),
+    item: &str,
+    count: u64,
+) -> Vec<u8> {
+    let s = &backend.bundle.schemas;
+    let entity = s.variant("HostEvent", "Entity").unwrap().index as u64;
+    let picked = s.variant("EntityEvent", "PickedUp").unwrap().index as u64;
+    let event = Bytes::default()
+        .uint(picked)
+        .uint(p.body)
+        .uint(p.body_id)
+        .uint(drop.0)
+        .uint(drop.1)
+        .text(item)
+        .uint(count)
+        .done();
+    let mut out = Bytes::default()
+        .uint(1)
+        .uint(1)
+        .uint(entity)
+        .uint(event.len() as u64);
+    out.0.extend_from_slice(&event);
+    out.done()
+}
+
+#[test]
+fn the_entity_system_hands_a_pickup_to_the_bodys_stream() {
+    let Some(backend) = backend() else { return };
+    let linked = questbook(&backend);
+    let decls = declared(&backend, &linked);
+    let world = Rc::new(RefCell::new(World {
+        players: vec![ANNE],
+        handles: [(ANNE.body_id, ANNE.body), (CARRIER.1, CARRIER.0)].into(),
+        ..World::default()
+    }));
+    let raised = Rc::new(RefCell::new(Vec::new()));
+    let mut h = Scripted::new();
+    engine(&mut h, &backend, Rc::clone(&world));
+    realm(&mut h, &backend, Rc::clone(&raised));
+    give(&mut h, &decls, CARRIER.0, "happenings");
+    give(&mut h, &decls, ANNE.body, "happenings");
+    let batch = pickup_batch(&backend, ANNE, (9, 90), "base:wheat_seeds", 5);
+    h.on("manifold:core/host-events#take-events", move |cx, args| {
+        let rp = args[args.len() - 1].i32() as u32;
+        let at = cx.alloc(&batch);
+        cx.u32(rp, at);
+        cx.u32(rp + 4, batch.len() as u32);
+        Ok(vec![])
+    });
+    h.on("manifold:core/host-events#handled", |_, _| Ok(vec![]));
+    for import in [
+        "manifold:entity/entity#take-results",
+        "manifold:core/tasks#take-due",
+        "manifold:core/tasks#take-lost",
+    ] {
+        h.on(import, |cx, args| {
+            let rp = args[args.len() - 1].i32() as u32;
+            let at = cx.alloc(&[0]);
+            cx.u32(rp, at);
+            cx.u32(rp + 4, 1);
+            Ok(vec![])
+        });
+    }
+    let mut run = Run::new(&linked, h);
+    run.call("patina.sys.entity", &[Val::I32(1)]).unwrap();
+    run.call("patina.rt.post", &[Val::I32(0)]).unwrap();
+    let values = Bytes::default()
+        .uint(ANNE.peer)
+        .uint(ANNE.high)
+        .uint(ANNE.low)
+        .uint(ANNE.body)
+        .uint(ANNE.body_id)
+        .uint(0)
+        .text("base:wheat_seeds")
+        .int(5)
+        .done();
+    assert_eq!(
+        raised.borrow().as_slice(),
+        [(CARRIER.1, "happenings.happened".to_string(), values)]
+    );
+}

@@ -111,6 +111,8 @@ pub enum DispatchEvent {
     Arrived,
     /// Someone gave the entity items, through its receiver (`on given`) [H6].
     Given,
+    /// The entity picked a drop up (`on picked_up`) [rung 13, spec 1.9].
+    PickedUp,
 }
 
 impl DispatchEvent {
@@ -1750,6 +1752,16 @@ impl<'a> Glue<'a> {
             }
             _ => None,
         };
+        let picked = match self.resolved.picked_up_event {
+            Some(_)
+                if dispatches
+                    .iter()
+                    .any(|d| d.event == DispatchEvent::PickedUp) =>
+            {
+                Some(entity_fields("PickedUp")?)
+            }
+            _ => None,
+        };
         let script_fields = match self.resolved.script_event {
             Some(_) => {
                 let v = schemas.variant("HostEvent", "ScriptEvent")?.clone();
@@ -1871,6 +1883,16 @@ impl<'a> Glue<'a> {
                             if let Err(e) = self
                                 .given_event(b, fields, p, handle, dispatches, frames, &mut skips)
                             {
+                                failure = Err(e);
+                            }
+                        });
+                    }
+                    if let Some((picked_index, fields)) = &picked {
+                        let is = b.bin32(BinOp::Eq, l(ed), i32c(*picked_index as i32));
+                        b.if_(l(is), |b| {
+                            if let Err(e) = self.picked_up_event(
+                                b, fields, p, handle, dispatches, frames, &mut skips,
+                            ) {
                                 failure = Err(e);
                             }
                         });
@@ -2094,6 +2116,72 @@ impl<'a> Glue<'a> {
                     l(section.0),
                     l(section.1),
                     l(index),
+                ],
+                &[],
+            );
+        }
+        Ok(())
+    }
+
+    /// An `EntityEvent::PickedUp` record at `p`: the picker (whose components hear
+    /// it), the drop (skipped), the item's key and the count; each component's
+    /// `picked_up` dispatch run on the picker [rung 13, spec 1.9].
+    #[allow(clippy::too_many_arguments)]
+    fn picked_up_event(
+        &self,
+        b: &mut FnBuilder,
+        fields: &[patina_host::schema::Field],
+        p: Local,
+        handle: Local,
+        dispatches: &[UseDispatch<'_>],
+        frames: &[Frame<'_>],
+        skips: &mut Skips<'_>,
+    ) -> Result<(), String> {
+        let (mut picker, mut item, mut count) = (None, None, None);
+        for f in fields {
+            match (f.name.as_str(), &f.ty) {
+                ("picker", STy::Ref(r)) => {
+                    let mut pair = (None, None);
+                    for rf in self.bundle.schemas.fields(r)? {
+                        match (rf.name.as_str(), &rf.ty) {
+                            ("entity", STy::Prim(Prim::U64)) => pair.0 = Some(read_varint(b, p)),
+                            ("id", STy::Prim(Prim::U64)) => pair.1 = Some(read_varint(b, p)),
+                            _ => skips.skip(b, &rf.ty, p),
+                        }
+                    }
+                    picker = Some((
+                        pair.0.ok_or("an entity reference without its handle")?,
+                        pair.1.ok_or("an entity reference without its id")?,
+                    ));
+                }
+                ("item", _) => {
+                    let n = read_varint32(b, p);
+                    let at = b.set(ValTy::I32, Expr::Op(l(p)));
+                    b.assign(p, Expr::Bin(BinOp::Add, ValTy::I32, l(p), l(n)));
+                    item = Some((at, n));
+                }
+                ("count", _) => count = Some(read_varint32(b, p)),
+                _ => skips.skip(b, &f.ty, p),
+            }
+        }
+        let (Some(picker), Some(item), Some(count)) = (picker, item, count) else {
+            return Err("a pickup's event lacks its picker, item or count".into());
+        };
+        for d in dispatches
+            .iter()
+            .filter(|d| d.event == DispatchEvent::PickedUp)
+        {
+            b.call_fn(
+                &dispatch_name(&frames[d.component], &d.event),
+                vec![
+                    l(handle),
+                    l(picker.0),
+                    l(picker.1),
+                    i64c(0),
+                    i64c(0),
+                    l(item.0),
+                    l(item.1),
+                    l(count),
                 ],
                 &[],
             );
@@ -2534,11 +2622,17 @@ impl<'a> Glue<'a> {
             m.functions.push(f);
         }
         let name = dispatch_name(&frames[d.component], &d.event);
+        let picked = d.event == DispatchEvent::PickedUp;
         let mut b = if given {
             // The gift: its giver, then its items' key and count and where they
             // are (the section's name and the slot).
             let mut params = vec![ValTy::I32, ValTy::I64, ValTy::I64, ValTy::I64, ValTy::I64];
             params.extend([ValTy::I32; 6]);
+            FnBuilder::new(name, params, vec![])
+        } else if picked {
+            // The pickup: no other entity; the item's key and the count.
+            let mut params = vec![ValTy::I32, ValTy::I64, ValTy::I64, ValTy::I64, ValTy::I64];
+            params.extend([ValTy::I32; 3]);
             FnBuilder::new(name, params, vec![])
         } else if from {
             FnBuilder::new(
@@ -2641,6 +2735,11 @@ impl<'a> Glue<'a> {
                 // The giver, when the handler names one.
                 DispatchEvent::Given if h.params.len() >= 2 => vec![l(user), l(user_id)],
                 DispatchEvent::Given => vec![],
+                // The item's key and the count.
+                DispatchEvent::PickedUp => {
+                    let count = b.un(UnOp::ExtendU, ValTy::I32, l(b.param(7)));
+                    vec![l(b.param(5)), l(b.param(6)), l(count)]
+                }
                 // A script event's values: read from their bytes (`user` is where
                 // they are), each into its flat values, in the handler's order. The
                 // raiser of a placed thing's event goes first.
@@ -2867,6 +2966,7 @@ pub fn dispatch_name(frame: &Frame<'_>, event: &DispatchEvent) -> String {
         DispatchEvent::From(k, setting) => format!("patina.dispatch.{c}.on.{k}.from.{setting}"),
         DispatchEvent::Arrived => format!("patina.dispatch.{c}.arrived"),
         DispatchEvent::Given => format!("patina.dispatch.{c}.given"),
+        DispatchEvent::PickedUp => format!("patina.dispatch.{c}.picked_up"),
     }
 }
 

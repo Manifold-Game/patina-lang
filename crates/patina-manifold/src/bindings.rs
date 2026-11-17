@@ -248,6 +248,9 @@ pub struct Resolved {
     /// The prelude's `given` event [H6, rung 12], with its entity-channel bit and
     /// its `EntityEvent::Given` variant.
     pub given_event: Option<(BindingId, u32, u32)>,
+    /// The prelude's `picked_up` event [rung 13, spec 1.9], with its entity-channel
+    /// bit and its `EntityEvent::PickedUp` variant.
+    pub picked_up_event: Option<(BindingId, u32, u32)>,
     /// `HostEvent::ScriptEvent`'s variant index and its kind bit: how a declared
     /// handler hears the mod's own events.
     pub script_event: Option<u32>,
@@ -285,6 +288,19 @@ pub struct Resolved {
     /// The bindings whose targets the prelude names but this backend doesn't
     /// build yet: unavailable where they are used, as a member with no target.
     pub pending: Vec<BindingId>,
+    /// The host's kinds of data, as its description lists them (`Data.entries`,
+    /// `Data.revision`, feature `data_kinds`): none for a host without them
+    /// [Q2; rung 13, E1].
+    pub data_kinds: Option<DataFns>,
+}
+
+/// The functions behind a mod's kinds of data ([`Resolved::data_kinds`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DataFns {
+    /// `Data.entries`: every entry of a kind, as (key, canonical bytes).
+    pub entries: (String, String),
+    /// `Data.revision`: a number that changes whenever the kind does.
+    pub revision: (String, String),
 }
 
 /// What the compiled code of rung 12's creature members calls ([`crate::creature`]):
@@ -720,6 +736,23 @@ pub fn resolve(bundle: &HostBundle, prelude: &HostPrelude) -> Result<Resolved, S
         }
         None => None,
     };
+    // A drop was picked up, heard on the picker [rung 13, spec 1.9].
+    let picked_up_event = match prelude.event("picked_up") {
+        Some(g) => {
+            let target = g.target.as_deref().unwrap_or_default();
+            let (kind, name) = target.split_once('.').ok_or_else(|| {
+                format!("the `picked_up` event names `{target}`, not a host event")
+            })?;
+            let ev = d.event(kind, name)?;
+            let variant = ev.payload.rsplit("::").next().unwrap_or(&ev.payload);
+            Some((
+                g.id,
+                ev.bit,
+                bundle.schemas.variant("EntityEvent", variant)?.index,
+            ))
+        }
+        None => None,
+    };
     // World events: on the host channel, as `HostEvent` records.
     let mut world_events = BTreeMap::new();
     for e in &prelude.events {
@@ -772,12 +805,22 @@ pub fn resolve(bundle: &HostBundle, prelude: &HostPrelude) -> Result<Resolved, S
                 .index;
             Some((e.id, bit, variant, kind))
         });
+    let data_kinds = if d.features.get("data_kinds") == Some(&true) {
+        match (any_fn("Data", "entries"), any_fn("Data", "revision")) {
+            (Ok(entries), Ok(revision)) => Some(DataFns { entries, revision }),
+            _ => None,
+        }
+    } else {
+        None
+    };
     Ok(Resolved {
+        data_kinds,
         version,
         spawned,
         arrived,
         touch_event,
         given_event,
+        picked_up_event,
         script_event,
         request_event,
         asset_registries: d.assets.clone(),

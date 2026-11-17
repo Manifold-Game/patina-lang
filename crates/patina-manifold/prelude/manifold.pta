@@ -553,3 +553,9 @@ enum Outcome { done, failed(reason: Fail = .other) }
 // hand on (they arrived in its own container; a handler that does not take them
 // leaves them there).
 host event given(stack: ItemStack, by: Entity) = "Entity.given"
+
+// The entity's item collector took a drop off the ground (a player's body walking
+// over it): the drop's kind and how many it held. Heard on the picker's entity
+// [rung 13, spec 1.9; fact 20]. Until E5 the count is the drop's, which a full bag
+// may not all have taken.
+host event picked_up(item: Item, count: int) = "Entity.picked_up"
