@@ -536,8 +536,10 @@ fn a_player_collects_kills_and_claims() {
     step(s, &mut [&mut ada, &mut bo], 5);
     // Three petals in Ada's bag: Night Gardener's credit when it opens.
     give(s, "ada", "game:night_petal", 3);
-    // A book is empty until its holder's first happening.
-    assert!(book(s, ada.body).open.is_empty());
+    // Ada's book opened when she arrived: what requires nothing, nothing counted.
+    let b = book(s, ada.body);
+    assert!(b.open.contains_key(FIRST), "{b:?}");
+    assert!(b.counts.is_empty(), "{b:?}");
 
     // Ten seeds in one tick, two stacks: one `happened`, ten counted.
     pick_up(s, &mut ada, "base:wheat_seeds", &[6, 4], 10);
@@ -673,7 +675,7 @@ fn a_failed_reward_undoes_the_whole_claim() {
 /// completed, an offline member too, once back; a player who joined after can't;
 /// leaving returns a player's own book, untouched.
 #[test]
-#[ignore = "waits on engine asks E-a (a write to a component inserted in the same run) and E-b (an Option field's data default), rung 13 stage 8"]
+#[ignore = "waits on engine asks E9 (a write to a component inserted in the same run) and E10 (an Option field's data default)"]
 fn a_partys_progress_is_its_own() {
     let mut r = rig(Setup::default());
     let s = &mut r.server;
@@ -784,7 +786,18 @@ fn a_restart_keeps_the_counts_and_a_lowered_goal_completes() {
     drop(ada);
     s.shutdown().unwrap();
 
-    // The same world again, the chapter's first goal lowered to eight.
+    // The same world again: every count kept.
+    let mut s = serve(&dirs, &saves);
+    let client = s.join_as("ada", &ada_id).expect("joins again");
+    let mut ada = arrive(&mut s, client);
+    step(&mut s, &mut [&mut ada], 5);
+    let after = book(&mut s, ada.body);
+    eprintln!("quests: after the restart {after:?}");
+    assert_eq!(after.counts, before.counts, "every count kept");
+    drop(ada);
+    s.shutdown().unwrap();
+
+    // Again, the chapter's first goal lowered to eight.
     write_quests(
         &dirs.quests,
         Setup {
@@ -804,14 +817,10 @@ fn a_restart_keeps_the_counts_and_a_lowered_goal_completes() {
     .build()
     .unwrap_or_else(|e| panic!("the questbook compiles again: {e:#?}"));
     let mut s = serve(&dirs, &saves);
-    let client = s.join_as("ada", &ada_id).expect("joins again");
+    let client = s.join_as("ada", &ada_id).expect("joins a third time");
     let mut ada = arrive(&mut s, client);
     step(&mut s, &mut [&mut ada], 5);
-    let after = book(&mut s, ada.body);
-    eprintln!("quests: after the restart {after:?}");
-    assert_eq!(after.counts, before.counts, "every count kept");
-    // The next happening follows the edit: ten is past eight.
-    pick_up(&mut s, &mut ada, "base:wheat_seeds", &[1], 11);
+    // Her arrival follows the edit: ten is past eight.
     let b = book(&mut s, ada.body);
     eprintln!("quests: after the edit {b:?}");
     assert!(b.done.contains_key(FIRST), "{b:?}");

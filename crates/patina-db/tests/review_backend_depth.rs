@@ -102,6 +102,7 @@ fn linked_pir(backend: &Backend, c: &Compiled) -> patina_ir::Module {
         access: Default::default(),
         wide_things: false,
         settings_read: Default::default(),
+        realm_listed: Default::default(),
     };
     backend.link(&input).unwrap_or_else(|e| panic!("{e}")).pir
 }
@@ -133,6 +134,7 @@ fn link(backend: &Backend, c: &Compiled) {
         access: Default::default(),
         wide_things: false,
         settings_read: Default::default(),
+        realm_listed: Default::default(),
     };
     let linked = backend.link(&input).unwrap_or_else(|e| panic!("{e}"));
     assert!(!linked.component.is_empty());

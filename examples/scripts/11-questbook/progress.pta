@@ -26,16 +26,22 @@ pub component QuestProgress {
     // The chapters' revision this book last followed; -1 before its first look.
     var seen = -1
 
-    // The open quests a happening counts for. A holder new to the questbook starts
-    // with every quest that requires nothing open, and they count the happening
-    // that opened them. A quest a completion opens credits what is already held
-    // instead, and counts from the next happening.
+    // A player arrives (joins, or comes into the realm): a book new to the
+    // questbook opens every quest that requires nothing, crediting what its
+    // players already hold (Q3), so the happenings after count once.
+    pub fn arrive() {
+        let _ = follow_edits()
+    }
+
+    // The open quests a happening counts for. A quest counts only happenings after
+    // it opened: one that opens here (a data edit made it ready, or the book never
+    // saw its player arrive) has its credit, and counts from the next.
     pub fn open_quests() -> [Quest] {
-        let credited = follow_edits()
+        let opened = follow_edits()
         var out: [Quest] = []
         for chapter in data.all(Chapter) {
             for quest in chapter.quests {
-                if open.contains(quest.id) && !credited.contains(quest.id) { out.add(quest) }
+                if open.contains(quest.id) && !opened.contains(quest.id) { out.add(quest) }
             }
         }
         return out
@@ -68,6 +74,7 @@ pub component QuestProgress {
         for id, at in open { party.QuestProgress.adopt_open(id, at: at) }
         for key, tally in counts { party.QuestProgress.adopt_count(key, tally: tally) }
         for id, at in done { party.QuestProgress.adopt_done(id, at: at) }
+        party.QuestProgress.arrive()
     }
     pub fn adopt_open(id: string, at: int) { open[id] = at }
     pub fn adopt_count(key: string, tally: Tally) { counts[key] = tally }
@@ -87,11 +94,10 @@ pub component QuestProgress {
         return 0
     }
 
-    // Done, and the quests waiting on it open, crediting what is held: what
-    // opened, by id.
+    // Done, and the quests waiting on it open: what opened, by id.
     fn complete(quest: Quest) -> [string] {
         close(quest)
-        return open_ready(crediting: true)
+        return open_ready()
     }
 
     // Done: its counts are dropped, and the holder's players now may claim it.
@@ -114,8 +120,7 @@ pub component QuestProgress {
     // go, with a warning when some of its rewards were never claimed; a removed
     // task's count goes, and so does one counted for a kind the task no longer is;
     // a lowered goal completes what is already past it; a raised goal or an added
-    // task leaves a done quest done; and quests now ready open, crediting nothing.
-    // What a completion here opened, crediting what is held, by id.
+    // task leaves a done quest done; and quests now ready open. What opened, by id.
     fn follow_edits() -> [string] {
         let revision = data.revision(Chapter)
         if revision == seen { return [] }
@@ -160,7 +165,7 @@ pub component QuestProgress {
                 unclaimed.remove(id)
             }
         }
-        var credited: [string] = []
+        var opened: [string] = []
         for chapter in data.all(Chapter) {
             for quest in chapter.quests {
                 if !open.contains(quest.id) { continue }
@@ -171,19 +176,19 @@ pub component QuestProgress {
                     }
                 }
                 if !quest.tasks.any(t => counted(quest, task: t) < t.kind.goal()) {
-                    for id in complete(quest) { credited.add(id) }
+                    for id in complete(quest) { opened.add(id) }
                 }
             }
         }
-        let _ = open_ready(crediting: false)
-        return credited
+        for id in open_ready() { opened.add(id) }
+        return opened
     }
 
     // Open every quest that isn't open or done and whose requirements are done:
-    // all of `requires`, and one of `requires_any` when it names any. `crediting`:
-    // each credits what the holder's players already have. One that nothing is
-    // short of is done at once, and may open more. What opened, by id.
-    fn open_ready(crediting: bool) -> [string] {
+    // all of `requires`, and one of `requires_any` when it names any. Each credits
+    // what the holder's players already have; one that nothing is short of is done
+    // at once, and may open more. What opened, by id.
+    fn open_ready() -> [string] {
         let revision = data.revision(Chapter)
         var opened: [string] = []
         var again = true
@@ -198,9 +203,7 @@ pub component QuestProgress {
                     }
                     open[quest.id] = revision
                     opened.add(quest.id)
-                    if crediting {
-                        for t in quest.tasks { credit(quest, task: t) }
-                    }
+                    for t in quest.tasks { credit(quest, task: t) }
                     if !quest.tasks.any(t => counted(quest, task: t) < t.kind.goal()) {
                         close(quest)
                         again = true

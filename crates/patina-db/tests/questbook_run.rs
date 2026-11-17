@@ -156,6 +156,11 @@ fn questbook(backend: &Arc<patina_manifold::Backend>) -> patina_manifold::Linked
         db.set_file(&format!("scripts/{path}"), text);
     }
     db.set_data("data/quests/harvest.ron", CHAPTER.to_string());
+    // The questbook is a realm component: it hears `player_joined` on the carrier.
+    db.set_data(
+        "scope_components/realm.ron",
+        read("tests/mods/patina-quests/data/scope_components/realm.ron"),
+    );
     linked(db.build(MOD, &Default::default()))
 }
 
@@ -209,6 +214,8 @@ struct World {
     warnings: Vec<String>,
     /// The bag a `containers-of` asked about, for the `count` after it.
     asked_bag: u64,
+    /// What `take-events` hands the world system next (`alone`'s runs).
+    events: Vec<u8>,
 }
 
 /// The engine's answers for the questbook's imports, against `world`.
@@ -1020,9 +1027,41 @@ fn alone<'m>(
     }));
     let mut h = Scripted::new();
     engine(&mut h, backend, Rc::clone(&world));
+    realm(&mut h, backend, Rc::new(RefCell::new(Vec::new())));
+    let events = Rc::clone(&world);
+    h.on("manifold:core/host-events#take-events", move |cx, args| {
+        let rp = args[args.len() - 1].i32() as u32;
+        let bytes = events.borrow().events.clone();
+        let at = cx.alloc(&bytes);
+        cx.u32(rp, at);
+        cx.u32(rp + 4, bytes.len() as u32);
+        Ok(vec![])
+    });
+    h.on("manifold:core/host-events#handled", |_, _| Ok(vec![]));
     give(&mut h, decls, CARRIER.0, "questbook");
     give(&mut h, decls, ANNE.body, "quest_progress");
     (world, Run::new(linked, h))
+}
+
+/// Anne joins: the engine's `PlayerJoined { peer, player, space }`, through the
+/// world system.
+fn arrive(run: &mut Run<'_>, world: &Rc<RefCell<World>>, backend: &patina_manifold::Backend) {
+    let joined = backend
+        .bundle
+        .schemas
+        .variant("HostEvent", "PlayerJoined")
+        .unwrap()
+        .index as u64;
+    let mut record = Bytes::default()
+        .uint(1)
+        .uint(1)
+        .uint(joined)
+        .uint(ANNE.peer);
+    record.0.extend_from_slice(&lasting(ANNE));
+    world.borrow_mut().events = record.uint(0).done();
+    run.call("patina.sys.world", &[Val::I32(1)]).unwrap();
+    run.call("patina.rt.post", &[Val::I32(0)]).unwrap();
+    world.borrow_mut().events = Vec::new();
 }
 
 /// A data edit: the chapter's quests are now `quests`, at the next revision.
@@ -1041,26 +1080,54 @@ const FIRST: &str = "game:harvest/first_seeds";
 const NEXT: &str = "game:harvest/night_gardener";
 
 #[test]
-fn a_new_books_first_happening_counts_and_credits_nothing() {
+fn a_player_arriving_with_seeds_is_credited_and_the_sixth_completes() {
     let Some(backend) = backend() else { return };
     let linked = questbook(&backend);
     let decls = declared(&backend, &linked);
     let (world, mut run) = alone(&backend, &linked, &decls);
-    // Five seeds held, three picked up: the quest opens on that pickup and counts
-    // it, and what was held before isn't credited (only a completion's openings
-    // credit, 1.10).
+    // Anne arrives holding ten seeds: her book opens with them (Q3).
     world
         .borrow_mut()
         .bags
-        .insert(ANNE.body, [("base:wheat_seeds".to_string(), 5)].into());
-    happened(&mut run, &world, ANNE, Seen::Picked("base:wheat_seeds", 3));
+        .insert(ANNE.body, [("base:wheat_seeds".to_string(), 10)].into());
+    arrive(&mut run, &world, &backend);
     let want = rows(Bytes::default(), &[(FIRST, 3)]);
-    let want = tallies(want, &[("game:harvest/first_seeds/seeds", 3, "Collect")]);
+    let want = tallies(want, &[("game:harvest/first_seeds/seeds", 10, "Collect")]);
     let want = rows(rows(rows(want, &[]), &[]), &[]).done();
     assert_eq!(progress(&mut run, ANNE.body), want);
-    happened(&mut run, &world, ANNE, Seen::Picked("base:wheat_seeds", 2));
+    // Five more: fifteen, counted once each, not done.
+    happened(&mut run, &world, ANNE, Seen::Picked("base:wheat_seeds", 5));
     let want = rows(Bytes::default(), &[(FIRST, 3)]);
-    let want = tallies(want, &[("game:harvest/first_seeds/seeds", 5, "Collect")]);
+    let want = tallies(want, &[("game:harvest/first_seeds/seeds", 15, "Collect")]);
+    let want = rows(rows(rows(want, &[]), &[]), &[]).done();
+    assert_eq!(progress(&mut run, ANNE.body), want);
+    // The sixth completes it.
+    happened(&mut run, &world, ANNE, Seen::Picked("base:wheat_seeds", 1));
+    let eligible = format!("{FIRST}/{}", ANNE.id());
+    let want = rows(Bytes::default(), &[(NEXT, 3)]);
+    let want = tallies(want, &[]);
+    let want = rows(want, &[(FIRST, 1_000)]);
+    let want = rows(want, &[(eligible.as_str(), 1_000)]);
+    let want = rows(want, &[]).done();
+    assert_eq!(progress(&mut run, ANNE.body), want);
+    // Arriving again (another realm, a rejoin) changes nothing.
+    arrive(&mut run, &world, &backend);
+    assert_eq!(progress(&mut run, ANNE.body), want);
+}
+
+#[test]
+fn a_first_kill_counts_once() {
+    let Some(backend) = backend() else { return };
+    let linked = questbook(&backend);
+    let decls = declared(&backend, &linked);
+    let (world, mut run) = alone(&backend, &linked, &decls);
+    let mut quests = harvest();
+    quests[0].tasks = vec![("golem", "Kill", "frostcraft:ice_golem", 2)];
+    edit(&world, &quests);
+    arrive(&mut run, &world, &backend);
+    happened(&mut run, &world, ANNE, Seen::Killed("frostcraft:ice_golem"));
+    let want = rows(Bytes::default(), &[(FIRST, 4)]);
+    let want = tallies(want, &[("game:harvest/first_seeds/golem", 1, "Kill")]);
     let want = rows(rows(rows(want, &[]), &[]), &[]).done();
     assert_eq!(progress(&mut run, ANNE.body), want);
 }
@@ -1081,6 +1148,7 @@ fn a_quest_a_completion_opens_that_its_credit_covers_is_done_at_once() {
         .borrow_mut()
         .bags
         .insert(ANNE.body, [("game:night_petal".to_string(), 8)].into());
+    arrive(&mut run, &world, &backend);
     happened(&mut run, &world, ANNE, Seen::Picked("base:wheat_seeds", 16));
     let first = format!("{FIRST}/{}", ANNE.id());
     let next = format!("{NEXT}/{}", ANNE.id());

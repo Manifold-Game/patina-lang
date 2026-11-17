@@ -15,6 +15,11 @@ component Questbook {
         }
     }
 
+    // A player arrives: their book opens what requires nothing, crediting what
+    // they already hold (Q3).
+    on player_joined(player: Player) { holder_for(player).QuestProgress.arrive() }
+    on player_entered_realm(player: Player) { holder_for(player).QuestProgress.arrive() }
+
     // A party forms: its founder's progress (their first join) is the party's (Q4).
     // Who joins later sees the party's; who leaves goes back to their own, untouched.
     on team_joined(team: Team, player: Player) {

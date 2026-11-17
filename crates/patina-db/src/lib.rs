@@ -1651,6 +1651,7 @@ impl Db {
                 })
                 .map(|(ci, _, _, _)| *ci)
                 .collect(),
+            realm_listed: patina_sema::data::realm_listed(&self.data),
         };
         match self.backend.link(&input) {
             Ok(mut linked) => {

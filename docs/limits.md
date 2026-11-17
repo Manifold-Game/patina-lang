@@ -284,6 +284,18 @@ Limits are for each mod, each tick:
   starts again.
 - A removed quest's unclaimed rewards are warned about once, in the script log
   (`print.warn`).
+- Who may claim a quest, and who has, stay each player's own: a party starts with its
+  founder's open quests, counts and completions, not their claims. While a player is
+  in a party, claims read the party's book, so quests they completed before joining
+  can be claimed only after they leave it.
+- A book opens its first quests when its player arrives (`player_joined`, or
+  `player_entered_realm` on a realm change), crediting what they hold; a quest counts
+  only happenings after it opened. A book that never saw its player arrive (the
+  questbook added while they were already here) opens at their first happening, which
+  that quest then doesn't count.
+- A realm component hears `player_joined` on the carrier of the realm the player is
+  in when the mod's data lists it for a realm's scope
+  (`data/scope_components/`); `player_left` stays the world's.
 
 ## Requests
 

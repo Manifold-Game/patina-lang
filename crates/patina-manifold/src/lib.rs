@@ -134,6 +134,9 @@ pub struct LinkInput<'a> {
     /// The holders (by index) whose code reads a setting while it runs: a block
     /// among them reads its kind settings for its runs [B1].
     pub settings_read: std::collections::BTreeSet<usize>,
+    /// The components the mod's data lists for a realm's scope, by key
+    /// (`game:questbook`; [`patina_sema::data::realm_listed`]) [O8; rung 13].
+    pub realm_listed: std::collections::BTreeSet<String>,
 }
 
 /// A linked module: the component and what goes with it.
@@ -904,6 +907,13 @@ impl Backend {
             m.functions.push(f);
         }
         glue.logs_refusals = self.uses_entity_ops(&m);
+        let own = format!("{}:", input.mod_id);
+        glue.realm_listed = input
+            .realm_listed
+            .iter()
+            .filter_map(|k| k.strip_prefix(&own))
+            .map(str::to_string)
+            .collect();
         glue.lower_host(&mut m)?;
         // An event that carries values is raised by a function of its own.
         let emitted: Vec<(String, String)> = glue.emits.borrow().iter().cloned().collect();

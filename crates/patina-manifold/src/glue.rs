@@ -47,6 +47,9 @@ pub struct Glue<'a> {
     pub amounts: Vec<String>,
     /// The handler system logs the entity ops the apply pass refused.
     pub logs_refusals: bool,
+    /// The mod's components its data lists for a realm's scope, by their snake
+    /// names: they hear `player_joined` on the player's realm's carrier [O8].
+    pub realm_listed: BTreeSet<String>,
     /// The global holding a predicted run's state block (0 outside one).
     pub pred_global: patina_ir::GlobalId,
     /// Whether any run of the mod reads only some of a component's parts
@@ -238,6 +241,7 @@ impl<'a> Glue<'a> {
             bundle_global,
             amounts,
             logs_refusals: false,
+            realm_listed: BTreeSet::new(),
             pred_global: bundle_global,
             part_states: false,
             some_loads: Default::default(),
