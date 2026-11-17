@@ -1,9 +1,10 @@
 //! Rung 13's bytes (`specs/rung-13.md`, section 4): what the first and a further use
 //! of each new thing adds to a shipped mod (a component without its names). Printed
-//! as a table for the report, and held to the gates ([`GATES`]). The rows that need
-//! the engine's asks wait for them: a data kind's read, a trait field's switch and a
-//! request carrying a record (`data-kinds`, E1), and the questbook's mod (`Coins`,
-//! E7).
+//! as a table for the report, and held to the gates ([`GATES`], [`DATA_GATES`]).
+//! A trait field's switch and a request carrying a record are measured against a
+//! mod that reads its data already, so the `data-kinds` import is in both and
+//! neither row rests on E1. The rows that need the engine's asks wait for them: a
+//! data kind's read (`data-kinds`, E1) and the questbook's mod (`Coins`, E7).
 
 mod review_sema_support;
 
@@ -257,6 +258,132 @@ fn what_each_new_thing_costs_in_bytes() {
     let mut over = Vec::new();
     for (what, first, further) in &rows {
         let Some((_, gate, gate_further)) = GATES.iter().find(|(name, ..)| name == what) else {
+            over.push(format!("{what} has no gate"));
+            continue;
+        };
+        if first > gate {
+            over.push(format!("{what}: {first} over its gate of {gate}"));
+        }
+        if further > gate_further {
+            over.push(format!(
+                "{what}, a further one: {further} over its gate of {gate_further}"
+            ));
+        }
+    }
+    assert!(over.is_empty(), "over the gates: {over:#?}");
+}
+
+/// A kind of data whose tasks offer a trait: `Collect`, and with `two` a second
+/// struct offering it (`Kill`, which leaves `goal` to the trait's default).
+fn data_types(two: bool) -> String {
+    let kill = if two {
+        "pub struct Kill: QuestTask {\n    count: int = 1\n}\n"
+    } else {
+        ""
+    };
+    format!(
+        "pub data Chapter in \"quests/\"
+
+pub struct Chapter {{
+    id: string
+    quests: [Quest]
+}}
+
+pub struct Quest {{
+    id: string
+    tasks: [TaskEntry]
+}}
+
+pub struct TaskEntry {{
+    id: string
+    kind: QuestTask
+}}
+
+pub trait QuestTask {{
+    fn goal() -> int => 1
+}}
+
+pub struct Collect: QuestTask {{
+    count: int = 1
+    fn goal() -> int => count
+}}
+{kill}"
+    )
+}
+
+/// The data-reading probe: `members`, and a `use` that reads every task of every
+/// chapter, doing `each` with `t` for each.
+fn data_probe(two: bool, members: &str, each: &str) -> i64 {
+    let src = format!(
+        "{}component Probe {{\n    var n = 0\n{members}    on use(by: Player) {{\n        for c in data.all(Chapter) {{\n            for q in c.quests {{\n                for t in q.tasks {{\n                    n += 1\n{each}                }}\n            }}\n        }}\n    }}\n}}\n",
+        data_types(two)
+    );
+    bytes(&[("scripts/p.pta", &src)]).expect("an engine").0
+}
+
+/// The gates of the rows measured against a mod that reads its data (measured +
+/// 10%, rounded down), with what each measured beside it.
+const DATA_GATES: &[(&str, i64, i64)] = &[
+    // 279 / 108
+    (
+        "a trait field's switch (a further case: a struct offering it)",
+        306,
+        118,
+    ),
+    // 779
+    (
+        "a request with a record by id and an optional (more than one with a string)",
+        856,
+        0,
+    ),
+];
+
+#[test]
+fn what_reading_data_adds_in_bytes() {
+    if build(&[("scripts/p.pta", &probe("", ""))]).is_none() {
+        return;
+    }
+    let mut rows: Vec<(&str, i64, i64)> = Vec::new();
+
+    // A call through the trait on a task's kind; a second struct offering it.
+    let read = data_probe(false, "", "");
+    let switched = data_probe(false, "", "                    n += t.kind.goal()\n");
+    let read_two = data_probe(true, "", "");
+    let switched_two = data_probe(true, "", "                    n += t.kind.goal()\n");
+    rows.push((
+        "a trait field's switch (a further case: a struct offering it)",
+        switched - read,
+        (switched_two - read_two) - (switched - read),
+    ));
+
+    // A request carrying a quest by its id, an optional and a default, against
+    // one carrying a string.
+    let plain = data_probe(
+        false,
+        "    on request claim(player: Player, quest: string) { n += 1 }\n",
+        "",
+    );
+    let record = data_probe(
+        false,
+        "    on request claim(player: Player, quest: Quest, choice: int? = none) { n += 1 }\n",
+        "",
+    );
+    rows.push((
+        "a request with a record by id and an optional (more than one with a string)",
+        record - plain,
+        0,
+    ));
+
+    eprintln!("== rung 13: against a mod that reads its data, in bytes ==");
+    eprintln!("| What | First use | A further one |");
+    eprintln!("|---|---|---|");
+    for (what, first, further) in &rows {
+        eprintln!("| {what} | {first} | {further} |");
+    }
+    let mut over = Vec::new();
+    for (what, first, further) in &rows {
+        let Some((_, gate, gate_further)) = DATA_GATES.iter().find(|(name, ..)| name == what)
+        else {
             over.push(format!("{what} has no gate"));
             continue;
         };
