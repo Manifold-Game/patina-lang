@@ -248,23 +248,33 @@ host event entity.motion.ended(why: MotionEnd) = "guest:motion.ended"
 
 // ---- Client code [P6] ---------------------------------------------------------------
 // Client components run on every machine that sees their entity and only change how
-// things look. This compiler checks them; it does not build them yet.
+// things look. Their `on frame` handlers run once per drawn frame on each of those
+// machines; what they draw lasts that frame.
 
 // A named attachment point on a model: `@base:hand_r`.
 host type Socket: asset(socket)
 
 // The frame being drawn: what client code draws into it lasts this frame only.
 host type Draw: unit
-host let draw: Draw
+host let draw: Draw = "guest:draw"
 
-// Every frame, on every machine that sees the entity: client code only.
-host event frame(dt: time)
+// Every frame, on every machine that sees the entity: client code only. `dt` is the
+// time since the last frame.
+host event frame(dt: time) = "guest:frame"
 
-// Where a socket of the entity's model is this frame.
-host fn Entity.socket(socket: Socket) -> Vec3
+// Where a socket of the entity's model is this frame, as it is drawn. Inside a
+// `draw.` call the line meets the socket exactly; a model without the socket gives
+// its root.
+host fn Entity.socket(socket: Socket) -> Vec3 = "guest:socket"
 
 // A rope from one place to another, sagging by a share of its length.
-host fn Draw.rope(from: Vec3, to: Vec3, sag: float)
+host fn Draw.rope(from: Vec3, to: Vec3, sag: float) = "guest:draw.rope"
+
+// A straight line from one place to another.
+host fn Draw.line(from: Vec3, to: Vec3) = "guest:draw.line"
+
+// A circle around a place, facing `normal`.
+host fn Draw.ring(at: Vec3, normal: Vec3, radius: distance) = "guest:draw.ring"
 
 // ---- Base library stand-ins -------------------------------------------------------
 // The base library is written in Patina, and is not written yet. Until it is, the

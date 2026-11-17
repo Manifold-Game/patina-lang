@@ -38,9 +38,40 @@ pub fn prelude_text(fail_codes: &[String]) -> String {
     )
 }
 
+/// What the backend makes for client code [P6; rung 14]: drawing into the frame and
+/// a socket of the entity's drawn model.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ClientMember {
+    /// `draw`: the frame being drawn.
+    Draw,
+    /// `draw.rope(from:, to:, sag:)`.
+    Rope,
+    /// `draw.line(from:, to:)`.
+    Line,
+    /// `draw.ring(at:, normal:, radius:)`.
+    Ring,
+    /// `entity.socket(@k)`.
+    Socket,
+}
+
+impl ClientMember {
+    pub fn of_target(target: &str) -> Option<Self> {
+        Some(match target {
+            "guest:draw" => Self::Draw,
+            "guest:draw.rope" => Self::Rope,
+            "guest:draw.line" => Self::Line,
+            "guest:draw.ring" => Self::Ring,
+            "guest:socket" => Self::Socket,
+            _ => return None,
+        })
+    }
+}
+
 /// How one binding becomes host calls.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Lowering {
+    /// Client code's own members [P6; rung 14].
+    Client(ClientMember),
     /// `messages.tell` to one player, the text as a `LocalizedText`.
     Tell {
         iface: String,
@@ -299,6 +330,10 @@ pub struct Resolved {
     /// The bindings whose targets the prelude names but this backend doesn't
     /// build yet: unavailable where they are used, as a member with no target.
     pub pending: Vec<BindingId>,
+    /// Whether client code may call each binding: a host member the host answers
+    /// on a player's machine (`sides` `client` or `both`), what the guest computes,
+    /// and what the backend makes for client code (drawing, sockets) [P6; rung 14].
+    pub client: BTreeMap<BindingId, bool>,
     /// The host's kinds of data, as its description lists them (`Data.entries`,
     /// `Data.revision`, feature `data_kinds`): none for a host without them
     /// [Q2; rung 13, E1].
@@ -479,6 +514,7 @@ pub fn resolve(bundle: &HostBundle, prelude: &HostPrelude) -> Result<Resolved, S
     let mut predicted = BTreeMap::new();
     let mut lowerings = BTreeMap::new();
     let mut reads = BTreeMap::new();
+    let mut client = BTreeMap::new();
     let pending = Vec::new();
     // Whether the host admits a function in `read` mode [H3].
     let read_mode = |function: &str| {
@@ -506,6 +542,24 @@ pub fn resolve(bundle: &HostBundle, prelude: &HostPrelude) -> Result<Resolved, S
             },
         };
         reads.insert(m.id, r);
+        // What client code may call [P6; rung 14]: the host's `sides` for a host
+        // member; for what the guest makes, what computes alone and what the backend
+        // makes for client code. Anything else the guest makes reaches the server's
+        // world, and is the server's.
+        let c = match m.target.as_deref() {
+            None => false,
+            Some(t) if ClientMember::of_target(t).is_some() => true,
+            Some("guest:world.random_offset") => false,
+            Some(t) if patina_ir::lower::Pure::of_target(t).is_some() => true,
+            Some(t) if t.starts_with("guest:") => false,
+            Some(t) => match t.split_once('.') {
+                Some((kind, name)) => d
+                    .member(kind, name)
+                    .is_ok_and(|x| x.sides == "client" || x.sides == "both"),
+                None => false,
+            },
+        };
+        client.insert(m.id, c);
         // What predicted code may do with it [P3]: the host's word for a host
         // member (the engine keeps that word honest: a function only the server
         // answers is `server`); for what the guest makes, what it reaches.
@@ -704,6 +758,9 @@ pub fn resolve(bundle: &HostBundle, prelude: &HostPrelude) -> Result<Resolved, S
                     eases,
                 }
             }
+            Some(t) if ClientMember::of_target(t).is_some() => {
+                Lowering::Client(ClientMember::of_target(t).expect("a member"))
+            }
             Some(other) => {
                 return Err(format!(
                     "the prelude's `{}` names `{other}`, which this backend cannot lower",
@@ -899,6 +956,7 @@ pub fn resolve(bundle: &HostBundle, prelude: &HostPrelude) -> Result<Resolved, S
         predicted,
         reads,
         pending,
+        client,
         interacted_bit: interacted.bit,
         interacted_variant: variant.index,
         entity_record_variant,

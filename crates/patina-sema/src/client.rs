@@ -1,0 +1,196 @@
+//! Client code (decisions, "Input and prediction": P6): what a `client component` may
+//! do, checked over typed bodies and over the mod's components.
+//!
+//! A client component runs on every machine that can see its entity and only changes
+//! how things look. Its code may read its settings, the synced vars of what it needs,
+//! its entity, the frame's `dt`, and draw, play local sounds and compute; it may not
+//! change game state or reach the server. The rules, each an error at its line:
+//!
+//! - a host binding the host does not answer on a player's machine (its `client`
+//!   flag, from the host description's sides) is the server's: P0854;
+//! - so are a call to a needed component's function, a function on another entity,
+//!   `emit`, `start`, `wait`, amounts and adding a component: P0854;
+//! - a client component's `var` isn't built yet (it waits for the engine's client-only
+//!   component writes, E5): P0857;
+//! - a server component can't need a client component: P0858;
+//! - outside client code, drawing and a model's drawn sockets are refused: P0860.
+//!
+//! Reading a need's var is checked where it is resolved (`check.rs`): a server-only
+//! var is P0856, a `sync(owner)` or `sync(viewers)` one P0855. A write to a need's var
+//! is q3's P0850.
+
+use patina_syntax::TextRange;
+
+use crate::diag::Diagnostic;
+use crate::items::ComponentSig;
+use crate::prelude::HostPrelude;
+use crate::thir::{ExprKind, Node, Stmt, TypedBody};
+
+/// One body of a component of the mod.
+pub struct BodyIn<'a> {
+    pub component: usize,
+    pub body: &'a TypedBody,
+    pub file: &'a str,
+}
+
+const LOOKS: &str = "Client code can only change how things look.";
+
+fn refuse(range: TextRange, help: String) -> Diagnostic {
+    Diagnostic::error("P0854", range, LOOKS).help(help)
+}
+
+/// The rules above, for the mod's own components and their bodies.
+pub fn check(
+    components: &[ComponentSig],
+    prelude: &HostPrelude,
+    bodies: &[BodyIn<'_>],
+) -> Vec<Diagnostic> {
+    let mut out = Vec::new();
+    let is_client = |name: &str| {
+        components
+            .iter()
+            .any(|c| c.name == name && c.client.is_some() && c.is_component())
+    };
+    for c in components
+        .iter()
+        .filter(|c| c.is_component() && c.foreign.is_none())
+    {
+        if c.client.is_some() {
+            for v in &c.vars {
+                out.push(
+                    Diagnostic::error(
+                        "P0857",
+                        v.name_range,
+                        "a client component's `var` isn't built in this compiler yet",
+                    )
+                    .help(format!(
+                        "keep `{}` in a local of `on frame` for now: a client component's own \
+                         state comes with the engine's client-only components",
+                        v.name
+                    ))
+                    .in_file(&c.file),
+                );
+            }
+        } else {
+            for n in c.needs.iter().filter(|n| is_client(&n.component)) {
+                out.push(
+                    Diagnostic::error(
+                        "P0858",
+                        n.component_range,
+                        format!(
+                            "`{}` is client code: a server component can't need it",
+                            n.component
+                        ),
+                    )
+                    .help(format!(
+                        "client code runs on players' machines only; have `{}` need `{}` instead",
+                        n.component, c.name
+                    ))
+                    .in_file(&c.file),
+                );
+            }
+        }
+    }
+    for b in bodies {
+        let Some(comp) = components.get(b.component) else {
+            continue;
+        };
+        if comp.client.is_none() {
+            // Drawing and a model's drawn sockets are client code's.
+            crate::thir::walk(&b.body.stmts, &mut |node| {
+                if let Node::Expr(e) = node
+                    && let ExprKind::HostCall { binding, .. } = &e.kind
+                    && let Some(m) = prelude.binding(*binding)
+                    && m.target
+                        .as_deref()
+                        .is_some_and(|t| t.starts_with("guest:draw") || t == "guest:socket")
+                {
+                    out.push(
+                        Diagnostic::error(
+                            "P0860",
+                            e.range,
+                            format!(
+                                "`{}` is client code's: it draws on players' machines",
+                                m.name
+                            ),
+                        )
+                        .help("put it in a `client component`'s `on frame`")
+                        .in_file(b.file),
+                    );
+                    return false;
+                }
+                true
+            });
+            continue;
+        }
+        crate::thir::walk(&b.body.stmts, &mut |node| {
+            let refused = match node {
+                Node::Expr(e) => match &e.kind {
+                    ExprKind::HostCall { binding, .. } => match prelude.binding(*binding) {
+                        Some(m) if !m.client => Some((
+                            e.range,
+                            format!(
+                                "`{}` is the server's: client code reads what this machine \
+                                     has and draws. To ask the server for something, send a \
+                                     `request` (A7).",
+                                m.name
+                            ),
+                        )),
+                        _ => None,
+                    },
+                    ExprKind::Call {
+                        component,
+                        qualified,
+                        ..
+                    } if usize::from(*component) != b.component => Some((
+                        e.range,
+                        format!(
+                            "`{qualified}` is server code: client code reads the synced vars of \
+                             what it needs, and never runs its functions."
+                        ),
+                    )),
+                    ExprKind::RemoteCall { qualified, .. } => Some((
+                        e.range,
+                        format!("`{qualified}` runs on another entity, on the server."),
+                    )),
+                    ExprKind::Start { qualified, .. } => Some((
+                        e.range,
+                        format!("`start {qualified}` runs a task on the server."),
+                    )),
+                    ExprKind::Wait(_) => Some((
+                        e.range,
+                        "`on frame` runs once a frame and can't `wait`: keep time with `dt`."
+                            .to_string(),
+                    )),
+                    ExprKind::Mint { .. }
+                    | ExprKind::AmountVar { .. }
+                    | ExprKind::AmountHeld { .. } => Some((
+                        e.range,
+                        "Amounts are the server's to make and move.".to_string(),
+                    )),
+                    ExprKind::AddComponent { .. } => {
+                        Some((e.range, "Adding a component is the server's.".to_string()))
+                    }
+                    _ => None,
+                },
+                Node::Stmt(s) => match s {
+                    Stmt::Emit { range, .. } => Some((
+                        *range,
+                        "An event is the server's to raise. To ask the server for something, \
+                         send a `request` (A7)."
+                            .to_string(),
+                    )),
+                    _ => None,
+                },
+            };
+            match refused {
+                Some((range, help)) => {
+                    out.push(refuse(range, help).in_file(b.file));
+                    false
+                }
+                None => true,
+            }
+        });
+    }
+    out
+}

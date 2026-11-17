@@ -6,6 +6,7 @@ pub mod access;
 pub mod blocks;
 pub mod brains;
 pub mod check;
+pub mod client;
 pub mod data;
 pub mod diag;
 pub mod hooks;

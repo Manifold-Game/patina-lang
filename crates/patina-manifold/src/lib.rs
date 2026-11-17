@@ -460,6 +460,10 @@ impl Backend {
         for id in &resolved.pending {
             prelude.set_pending(*id);
         }
+        // What client code may call [P6; rung 14].
+        for (id, c) in &resolved.client {
+            prelude.set_client(*id, *c);
+        }
         // And which asset settings it may read outside `server { }`, when the host
         // says: a host that says nothing gets no new rule.
         if resolved.assets_told {

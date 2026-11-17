@@ -1271,6 +1271,14 @@ impl<'a> Glue<'a> {
                                 binding.0
                             ));
                         }
+                        // Client code's members are built in its frame system, never
+                        // reached from server code (the checker refuses them there).
+                        Lowering::Client(member) => {
+                            return Err(format!(
+                                "binding {} is client code's ({member:?}) and reached server code",
+                                binding.0
+                            ));
+                        }
                         Lowering::Lowered => {
                             return Err(format!(
                                 "binding {} is worked out by the compiled code and should not reach the backend",

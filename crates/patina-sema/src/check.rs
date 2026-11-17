@@ -2337,6 +2337,24 @@ impl Cx<'_> {
     }
 
     fn unknown_name(&mut self, t: &SyntaxToken) {
+        // `me`, the player at this machine, is client code's [P6]; it waits for the
+        // engine to tell client code which player that is (rung 14, E4).
+        if t.text == "me" {
+            let client = self.component.client.is_some();
+            self.report(diag(|| {
+                Diagnostic::error(
+                    "P0859",
+                    t.range,
+                    "`me`, the player at this machine, isn't built in this compiler yet",
+                )
+                .help(if client {
+                    "it comes when the engine tells client code which player is here"
+                } else {
+                    "`me` is client code's: server code is handed the player (`by: Player`)"
+                })
+            }));
+            return;
+        }
         let mut names: Vec<String> = self
             .scopes
             .iter()
@@ -6660,17 +6678,51 @@ impl Cx<'_> {
         range: TextRange,
     ) -> Lookup {
         let comp = &self.cx.components[ci as usize];
-        // Client code reads the synced vars of what it needs [P6].
+        // Client code reads the synced vars of what it needs [P6]: the ones every
+        // machine that sees the entity has. A var only the server has, or only its
+        // owner's machine, is refused (rung 14).
         if call.is_none()
             && self.component.client.is_some()
             && let Some((var, v)) = comp.var(&n.text)
-            && v.audience != crate::items::Audience::Server
         {
-            return Lookup::Done(Box::new(Expr {
-                kind: ExprKind::NeedVar { component: ci, var },
-                ty: v.ty,
-                range,
-            }));
+            match v.audience {
+                crate::items::Audience::Public => {
+                    return Lookup::Done(Box::new(Expr {
+                        kind: ExprKind::NeedVar { component: ci, var },
+                        ty: v.ty,
+                        range,
+                    }));
+                }
+                crate::items::Audience::Server => {
+                    self.report(diag(|| {
+                        Diagnostic::error(
+                            "P0856",
+                            n.range,
+                            format!("`{}` is the server's: client code can't read it", n.text),
+                        )
+                        .help(format!(
+                            "client code reads what every machine that sees the entity has: make it `sync var {}` in `{}`",
+                            n.text, comp.name
+                        ))
+                    }));
+                }
+                _ => {
+                    self.report(diag(|| {
+                        Diagnostic::error(
+                            "P0855",
+                            n.range,
+                            format!(
+                                "`{}` reaches only some machines: client code can't read it yet",
+                                n.text
+                            ),
+                        )
+                        .help(
+                            "client code reads `sync` vars, which every machine that sees the entity has; reading one only its owner has waits for `me`",
+                        )
+                    }));
+                }
+            }
+            return Lookup::Done(Box::new(error_expr(range)));
         }
         // C3 lets any code read it; only a client component's reads are built.
         if call.is_none() && comp.var(&n.text).is_some() {

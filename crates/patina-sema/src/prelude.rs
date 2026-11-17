@@ -93,6 +93,11 @@ pub struct HostMember {
     /// unavailable, as a member with no target is (a warning where it is used, a
     /// failed run when it is called). Said by the backend.
     pub pending: bool,
+    /// Client code may call it: the host answers it on a player's machine (its
+    /// description's `sides` is `client` or `both`), or the guest makes it there.
+    /// Said by the backend; false until then, so a member no host describes is the
+    /// server's [P6; rung 14].
+    pub client: bool,
 }
 
 /// A `host event`: what a component's `on` handler hears.
@@ -337,6 +342,15 @@ impl HostPrelude {
         for m in self.members.iter_mut().chain(self.globals.iter_mut()) {
             if m.id == id {
                 m.reads = reads;
+            }
+        }
+    }
+
+    /// Say whether client code may call binding `id` [P6; rung 14].
+    pub fn set_client(&mut self, id: BindingId, client: bool) {
+        for m in self.members.iter_mut().chain(self.globals.iter_mut()) {
+            if m.id == id {
+                m.client = client;
             }
         }
     }
@@ -754,6 +768,7 @@ pub fn read(src: &str) -> (HostPrelude, Vec<Diagnostic>) {
                 fails: None,
                 reads: false,
                 pending: false,
+                client: false,
             });
             continue;
         }
@@ -795,6 +810,7 @@ pub fn read(src: &str) -> (HostPrelude, Vec<Diagnostic>) {
             fails,
             reads: false,
             pending: false,
+            client: false,
         });
     }
     // Everything declared so far is the host's own: a mod's types come after.

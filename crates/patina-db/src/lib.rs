@@ -1354,6 +1354,18 @@ impl Db {
             patina_sema::predict::check(&components, &prelude, mod_id, &ins, &texts)
         };
         diagnostics.extend(predicted_diags);
+        // Client code only changes how things look [P6; rung 14].
+        {
+            let ins: Vec<patina_sema::client::BodyIn<'_>> = bodies
+                .iter()
+                .map(|(ci, _, body, file)| patina_sema::client::BodyIn {
+                    component: *ci,
+                    body,
+                    file,
+                })
+                .collect();
+            diagnostics.extend(patina_sema::client::check(&components, &prelude, &ins));
+        }
         // A brain's hooks: a score, a condition and a target compute only; a task
         // neither waits until something is true nor starts a task [H3, H4].
         let hooks = {
@@ -1424,8 +1436,9 @@ impl Db {
             }
         }
 
-        // Client code checks, but is not built yet [P6].
-        if !diagnostics.iter().any(Diagnostic::is_error) {
+        // Client code checks, but is not built yet [P6]: a build says so (rung 14
+        // builds it).
+        if !self.check_only && !diagnostics.iter().any(Diagnostic::is_error) {
             for c in components.iter().filter(|c| c.client.is_some()) {
                 diagnostics.push(
                     Diagnostic::error(

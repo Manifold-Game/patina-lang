@@ -100,6 +100,9 @@ pub struct Names {
     /// record's trait field may hold, and the trait's functions' names [Q2].
     pub trait_offers: Vec<Vec<(String, Ty)>>,
     pub trait_fns: Vec<Vec<String>>,
+    /// The frames of the components client code needs, by component: client code
+    /// reads their synced vars in the run's frame table [P6; rung 14].
+    pub need_layouts: BTreeMap<u16, crate::frame::FrameLayout>,
 }
 
 /// A member of the host's the compiled code works out itself ([`Names::pure`]).
@@ -213,6 +216,15 @@ impl Names {
                 .traits
                 .iter()
                 .map(|t| t.fns.iter().map(|f| f.name.clone()).collect())
+                .collect(),
+            need_layouts: components
+                .iter()
+                .filter(|c| c.client.is_some())
+                .flat_map(|c| &c.needs)
+                .filter_map(|n| {
+                    let i = components.iter().position(|x| x.name == n.component)?;
+                    Some((i as u16, crate::frame::layout(&components[i])))
+                })
                 .collect(),
         }
     }
@@ -3315,12 +3327,30 @@ impl Lw<'_> {
             .collect()
     }
 
+    /// A needed component's synced var, read by client code [P6; rung 14]: from that
+    /// component's frame in the run's table, which the run decodes from the part the
+    /// entity carries, as a call to the needed component's function finds it.
     fn expr_need_var(&mut self, e: &TE) -> Vec<Operand> {
-        let TK::NeedVar { .. } = &e.kind else {
+        let TK::NeedVar { component, var } = &e.kind else {
             unreachable!("`expr_need_var` lowers its own kind")
         };
-        self.emit(Inst::Trap);
-        flat(e.ty).into_iter().map(zero_of).collect()
+        let Some(slot) = self.names.need_layouts.get(component).map(|l| l.var(*var)) else {
+            self.emit(Inst::Trap);
+            return flat(e.ty).into_iter().map(zero_of).collect();
+        };
+        let frame = self.temp(ValTy::I32);
+        self.emit(Inst::Set(
+            frame,
+            Expr::Load {
+                ty: MemTy::I32,
+                addr: Operand::Local(CTX),
+                offset: ctx_offset(*component),
+            },
+        ));
+        let own = std::mem::replace(&mut self.frame, frame);
+        let v = self.load_slot(slot);
+        self.frame = own;
+        v
     }
 
     fn expr_unary(&mut self, e: &TE) -> Vec<Operand> {
