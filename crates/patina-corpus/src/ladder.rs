@@ -290,9 +290,12 @@ struct Standins {
     /// The auction house's mail, and the coin purse it pays into.
     mail: Option<String>,
     purse: Option<String>,
+    /// The questbook's stream of what happened to players [rung 13].
+    happenings: Option<String>,
 }
 
 const MAIL: &str = "tests/mods/patina-auction/scripts/mail.pta";
+const HAPPENINGS: &str = "tests/mods/patina-quests/scripts/happenings.pta";
 const PURSE: &str = "tests/mods/patina-coin/scripts/coin_purse.pta";
 
 const SCOREBOARD: &str = "tests/mods/patina-koth/scripts/scoreboard.pta";
@@ -325,6 +328,7 @@ impl Standins {
             pull: read(PULL),
             mail: read(MAIL),
             purse: read(PURSE),
+            happenings: read(HAPPENINGS),
             towers: TOWERS
                 .iter()
                 .filter_map(|(component, file)| {
@@ -428,6 +432,17 @@ fn build_mod(
     {
         db.set_file("scripts/base__purse.pta", text.clone());
         used.insert(PURSE.to_string());
+    }
+    // The questbook's stream: when a script hears it, and none declares it.
+    let wants_happenings = scripts
+        .iter()
+        .any(|(_, t)| t.contains("realm.happened") || t.contains("Happenings"));
+    if wants_happenings
+        && !declares("Happenings")
+        && let Some(text) = &standins.happenings
+    {
+        db.set_file("scripts/base__happenings.pta", text.clone());
+        used.insert(HAPPENINGS.to_string());
     }
     let wants_pull = scripts
         .iter()

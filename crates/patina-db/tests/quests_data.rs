@@ -481,3 +481,47 @@ fn maps_keyed_by_strings_and_players_build() {
     assert!(got.is_empty(), "{got:#?}");
     assert!(o.build.linked.is_some());
 }
+
+#[test]
+fn a_run_reads_the_kinds_revision_and_an_entitys_players() {
+    let backend = match backend() {
+        Some(b) => b,
+        None => return,
+    };
+    let mut db = Db::new(backend);
+    db.set_assets(assets());
+    db.set_file("scripts/quests.pta", TYPES.to_string());
+    db.set_file(
+        "scripts/progress.pta",
+        "component Progress {
+    sync(owner) var open: [string: int] = [:]
+    sync(owner) var eligible: [string: Moment] = [:]
+    on use(user: Player) {
+        let revision = data.revision(Chapter)
+        for c in data.all(Chapter) {
+            for q in c.quests { open[q.id] = revision }
+        }
+        for p in entity.players {
+            if p.online { eligible[\"done/{p.id}\"] = now() }
+        }
+    }
+}
+"
+        .to_string(),
+    );
+    let build = db.build("game", &Default::default());
+    let o = Out { db, build };
+    let got: Vec<(u32, String, &str, String)> = o
+        .errors()
+        .into_iter()
+        .map(|e| (e.line, e.token, e.code, e.message))
+        .collect();
+    assert!(got.is_empty(), "{got:#?}");
+    let linked = o.build.linked.as_ref().expect("it links");
+    // The imports the two reads make.
+    let names = |n: &str| linked.core.windows(n.len()).any(|w| w == n.as_bytes());
+    assert!(names("manifold:storage/data-kinds"), "imports data-kinds");
+    assert!(names("revision"), "imports data-kinds.revision");
+    assert!(names("manifold:entity/teams"), "imports teams");
+    assert!(names("members"), "imports teams.members");
+}

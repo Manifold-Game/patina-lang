@@ -676,6 +676,7 @@ impl<'a> Glue<'a> {
                 | Lowering::WorldCarrier
                 | Lowering::TeamOf
                 | Lowering::PlayerRealm
+                | Lowering::EntityPlayers
                 | Lowering::PathFollow
                 | Lowering::PathProgress => {
                     used.fail = true;
@@ -1119,6 +1120,7 @@ impl<'a> Glue<'a> {
                         | Lowering::WorldCarrier
                         | Lowering::TeamOf
                         | Lowering::PlayerRealm
+                        | Lowering::EntityPlayers
                         | Lowering::PathFollow
                         | Lowering::PathProgress => {
                             needed.insert(binding);

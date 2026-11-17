@@ -86,6 +86,12 @@ pub fn player_id_fn() -> Function {
     b.finish()
 }
 
+/// `(handle, id) -> (list, n)`: the players an entity stands for, a list of
+/// `Player`s (five values each, found as they are now): a team's members in join
+/// order, those away included; else the connected player whose body it is; else
+/// none [M6; rung 13].
+pub const ENTITY_PLAYERS: &str = "patina.entity.players";
+
 /// The function a lowering of this module's is called by.
 pub fn name_of(l: &Lowering) -> &'static str {
     match l {
@@ -94,6 +100,7 @@ pub fn name_of(l: &Lowering) -> &'static str {
         Lowering::WorldCarrier => WORLD_CARRIER,
         Lowering::TeamOf => TEAM_OF,
         Lowering::PlayerRealm => PLAYER_REALM,
+        Lowering::EntityPlayers => ENTITY_PLAYERS,
         Lowering::PathFollow => PATH_FOLLOW,
         Lowering::PathProgress => PATH_PROGRESS,
         _ => "patina.host.world.none",
@@ -220,6 +227,7 @@ impl Glue<'_> {
             Lowering::WorldCarrier => self.world_carrier_fn(m),
             Lowering::TeamOf => self.team_of_fn(m),
             Lowering::PlayerRealm => self.player_realm_fn(m),
+            Lowering::EntityPlayers => self.entity_players_fn(m),
             Lowering::PathFollow => self.path_follow_fn(m),
             Lowering::PathProgress => self.path_progress_fn(m),
             Lowering::Spawn => self.spawn_fn(m, false),
@@ -284,6 +292,133 @@ impl Glue<'_> {
         b.if_(l(dead), |b| b.ret(vec![i64c(task_rt::GONE)]));
         let handle = b.load(MemTy::I64, l(rr), po + opt_po);
         b.ret(vec![l(handle)]);
+        Ok(b.finish())
+    }
+
+    /// [`ENTITY_PLAYERS`]: `teams.members` of the entity's lasting id; when it is
+    /// no team, `entity.players`' entry whose body it is.
+    fn entity_players_fn(&self, m: &mut Module) -> Result<Function, String> {
+        use patina_ir::lower::task_rt;
+        let teams = format!("manifold:entity/teams@{}", self.resolved.version);
+        let (members, members_sig) = self.import(m, &teams, "members")?;
+        let mret = self.types.result_of(&teams, "members")?;
+        let (mpo, mok, _) = self.types.result_payload(&mret)?;
+        let pid = self
+            .types
+            .list_element(&mok.ok_or("members gives nothing")?)?;
+        let pid_size = self.types.size(&pid) as i32;
+        let (mhi, _) = self.types.field(&pid, "high")?;
+        let (mlo, _) = self.types.field(&pid, "low")?;
+        let iface = self.entity_iface();
+        let (players, players_sig) = self.import(m, &iface, "players")?;
+        let pret = self.types.result_of(&iface, "players")?;
+        let (ppo, pok, _) = self.types.result_payload(&pret)?;
+        let entry = self
+            .types
+            .list_element(&pok.ok_or("players returns no list")?)?;
+        let entry_size = self.types.size(&entry) as i32;
+        let (player_off, player_ref) = self.types.field(&entry, "player")?;
+        let (peer_off, _) = self.types.field(&player_ref, "peer")?;
+        let (id_off, player_id) = self.types.field(&player_ref, "id")?;
+        let (hi_off, _) = self.types.field(&player_id, "high")?;
+        let (lo_off, _) = self.types.field(&player_id, "low")?;
+        let (body_off, body) = self.types.field(&entry, "body")?;
+        let (body_po, entity_ref) = self.types.option_payload(&body)?;
+        let (entity_off, _) = self.types.field(&entity_ref, "entity")?;
+        let (eid_off, _) = self.types.field(&entity_ref, "id")?;
+        // A player in a list: peer, id's halves, body's handle, body's lasting id.
+        let row = patina_ir::lower::list_stride(patina_sema::Ty::Player) as i32;
+
+        let mut b = FnBuilder::new(
+            ENTITY_PLAYERS,
+            vec![ValTy::I64, ValTy::I64],
+            vec![ValTy::I32, ValTy::I32],
+        );
+        let id = b.param(1);
+        let rp = Self::alloc(&mut b, self.types.size(&mret).max(16), 8);
+        let args = vec![l(id), l(rp)];
+        self.checked_read(&members_sig, &args, &b)?;
+        b.emit(Inst::Call {
+            callee: members,
+            args,
+            results: vec![],
+        });
+        let bad = b.load(MemTy::U8, l(rp), 0);
+        let team = b.un(UnOp::Eqz, ValTy::I32, l(bad));
+        b.if_(l(team), |b| {
+            let ptr = b.load(MemTy::I32, l(rp), mpo);
+            let n = b.load(MemTy::I32, l(rp), mpo + 4);
+            let bytes = b.bin32(BinOp::Mul, l(n), i32c(row));
+            let out = b.call_fn(
+                patina_ir::runtime::ALLOC,
+                vec![l(bytes), i32c(8)],
+                &[ValTy::I32],
+            )[0];
+            let i = b.set(ValTy::I32, Expr::Op(i32c(0)));
+            b.loop_(|b| {
+                let done = b.bin32(BinOp::GeS, l(i), l(n));
+                b.emit(Inst::BrIf(l(done), 1));
+                let at = b.bin32(BinOp::Mul, l(i), i32c(pid_size));
+                let e = b.bin32(BinOp::Add, l(ptr), l(at));
+                let hi = b.load(MemTy::I64, l(e), mhi);
+                let lo = b.load(MemTy::I64, l(e), mlo);
+                let found =
+                    b.call_fn(task_rt::PLAYER_AGAIN, vec![l(hi), l(lo)], &[ValTy::I64; 3]);
+                let at = b.bin32(BinOp::Mul, l(i), i32c(row));
+                let r = b.bin32(BinOp::Add, l(out), l(at));
+                for (k, v) in [found[0], hi, lo, found[1], found[2]].into_iter().enumerate() {
+                    b.store(MemTy::I64, l(r), 8 * k as u32, l(v));
+                }
+                b.assign(i, Expr::Bin(BinOp::Add, ValTy::I32, l(i), i32c(1)));
+                b.emit(Inst::Br(0));
+            });
+            b.ret(vec![l(out), l(n)]);
+        });
+        // No team: the connected player whose body it is, if any.
+        let pp = Self::alloc(&mut b, self.types.size(&pret).max(4), 8);
+        let args = vec![l(pp)];
+        self.checked_read(&players_sig, &args, &b)?;
+        b.emit(Inst::Call {
+            callee: players,
+            args,
+            results: vec![],
+        });
+        let failed = b.load(MemTy::U8, l(pp), 0);
+        b.if_(l(failed), |b| b.ret(vec![i32c(0), i32c(0)]));
+        let ptr = b.load(MemTy::I32, l(pp), ppo);
+        let n = b.load(MemTy::I32, l(pp), ppo + 4);
+        let i = b.set(ValTy::I32, Expr::Op(i32c(0)));
+        b.loop_(|b| {
+            let done = b.bin32(BinOp::GeS, l(i), l(n));
+            b.emit(Inst::BrIf(l(done), 1));
+            let at = b.bin32(BinOp::Mul, l(i), i32c(entry_size));
+            let e = b.bin32(BinOp::Add, l(ptr), l(at));
+            b.assign(i, Expr::Bin(BinOp::Add, ValTy::I32, l(i), i32c(1)));
+            let has = b.load(MemTy::U8, l(e), body_off);
+            let eid = b.load(MemTy::I64, l(e), body_off + body_po + eid_off);
+            let same = b.bin64(BinOp::Eq, l(eid), l(id));
+            let both = b.bin32(BinOp::And, l(has), l(same));
+            b.if_(l(both), |b| {
+                let out = b.call_fn(
+                    patina_ir::runtime::ALLOC,
+                    vec![i32c(row), i32c(8)],
+                    &[ValTy::I32],
+                )[0];
+                let vals = [
+                    b.load(MemTy::I64, l(e), player_off + peer_off),
+                    b.load(MemTy::I64, l(e), player_off + id_off + hi_off),
+                    b.load(MemTy::I64, l(e), player_off + id_off + lo_off),
+                    b.load(MemTy::I64, l(e), body_off + body_po + entity_off),
+                    eid,
+                ];
+                for (k, v) in vals.into_iter().enumerate() {
+                    b.store(MemTy::I64, l(out), 8 * k as u32, l(v));
+                }
+                b.ret(vec![l(out), i32c(1)]);
+            });
+            b.emit(Inst::Br(0));
+        });
+        b.ret(vec![i32c(0), i32c(0)]);
         Ok(b.finish())
     }
 
@@ -517,6 +652,29 @@ impl Glue<'_> {
         b.if_(l(none), |b| b.ret(vec![i64c(0)]));
         let id = b.load(MemTy::I64, l(rp), po);
         b.ret(vec![l(id)]);
+        Ok(b.finish())
+    }
+
+    /// [`patina_ir::DATA_REVISION`] for kind `k`: `data-kinds.revision(registry)`
+    /// [rung 13].
+    pub fn data_revision_fn(
+        &self,
+        m: &mut Module,
+        k: usize,
+        registry: &str,
+    ) -> Result<Function, String> {
+        let iface = format!("manifold:storage/data-kinds@{}", self.resolved.version);
+        let (revision, sig) = self.import(m, &iface, "revision")?;
+        let mut b = FnBuilder::new(
+            format!("{}{k}", patina_ir::DATA_REVISION),
+            vec![],
+            vec![ValTy::I64],
+        );
+        let d = m.data(registry.as_bytes().to_vec());
+        let args = vec![Operand::Data(d), i32c(registry.len() as i32)];
+        self.checked_read(&sig, &args, &b)?;
+        let r = b.call(revision, args, &[ValTy::I64])[0];
+        b.ret(vec![l(r)]);
         Ok(b.finish())
     }
 

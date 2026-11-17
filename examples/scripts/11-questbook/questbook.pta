@@ -10,7 +10,7 @@ component Questbook {
         for quest in book.open_quests() {
             for task in quest.tasks {
                 let gained = task.kind.counts(what)
-                if gained > 0 { book.advance(quest, task, by: gained) }
+                if gained > 0 { book.advance(quest, task: task, by: gained) }
             }
         }
     }

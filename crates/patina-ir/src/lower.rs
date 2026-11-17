@@ -2355,6 +2355,15 @@ impl Lw<'_> {
             TK::Binary(op, a, b) => self.binary(*op, a, b, e.range),
             TK::BodyOf(..) => self.expr_body_of(e),
             TK::DataAll { kind } => self.expr_data_all(*kind),
+            TK::DataRevision { kind } => {
+                let r = self.temp(ValTy::I64);
+                self.emit(Inst::Call {
+                    callee: Callee::Func(format!("{}{kind}", crate::DATA_REVISION)),
+                    args: vec![],
+                    results: vec![r],
+                });
+                vec![Operand::Local(r)]
+            }
             // `[]`: no rows yet.
             TK::EmptyList => vec![Operand::I32(0), Operand::I32(0)],
             TK::ListAdd { local, item } => self.expr_list_add(*local, item),

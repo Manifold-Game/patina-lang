@@ -1,0 +1,18 @@
+# Rung 13's mod (docs/slice-13-report.md): the questbook of
+# examples/scripts/11-questbook. For now it holds the stand-ins the ladder builds
+# the folder with (`Happenings`, the stream the questbook hears); the questbook's
+# scripts, its chapter and its end-to-end tests join it in stage 8.
+[package]
+id = "patina-quests"
+name = "patina-quests"
+display_name = "Patina Quests"
+version = "0.1.0"
+sdk = "0.2"
+side = "both"
+kind = "game-module"
+wasm = "patina_quests.component.wasm"
+data_format = 1
+
+# Patina modules keep nothing in their own memory between calls.
+[runtime]
+memory = "scratch"

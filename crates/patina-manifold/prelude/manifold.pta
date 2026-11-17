@@ -299,6 +299,10 @@ host let Party: TeamKind = "guest:asset:base:party"
 // The team of `kind` the player is on, if any.
 host fn Player.team(kind: TeamKind) -> Team? = "Player.team_of"
 
+// The players an entity stands for: a player's body, its player; a team's entity,
+// the team's members, those away included [M6; rung 13].
+host let Entity.players: [Player] = "guest:entity.players"
+
 // The realm the player is in, as the entity its realm components are on:
 // `player.realm.Happenings` [O8; rung 13].
 host let Player.realm: Entity = "guest:player.realm"

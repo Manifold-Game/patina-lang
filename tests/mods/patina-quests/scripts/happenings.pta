@@ -1,0 +1,13 @@
+// Stand-in for the base library's `Happenings` (rung 13, spec 1.9) until
+// `manifold-base` has it: the stream a questbook hears. On a realm's carrier it
+// raises `happened`, which the realm's components hear (`on realm.happened`);
+// another mod counts its own progress through `report` (X4). Hearing pickups and
+// kills on each player's body joins it with the engine's facts (E3, E5).
+
+component Happenings {
+    pub event happened(player: Player, what: Happened)
+
+    pub fn report(player: Player, key: string, amount: int) {
+        emit happened(player, what: .reported(key, amount: amount))
+    }
+}

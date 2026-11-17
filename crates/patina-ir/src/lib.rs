@@ -515,6 +515,9 @@ pub const DATA_DECODE: &str = "patina.data.decode.";
 /// `patina.data.all.<kind>() -> (items, count)`: every entry of the mod's kind of
 /// data `kind`, decoded, as a list (the backend makes one for each kind read).
 pub const DATA_ALL: &str = "patina.data.all.";
+/// `patina.data.revision.<k>() -> revision`: [`DATA_ALL`]'s kind's revision, as
+/// `data-kinds.revision` gives it [rung 13].
+pub const DATA_REVISION: &str = "patina.data.revision.";
 /// A thing in a list: its entity's handle and lasting id, and the type id of the
 /// component on it that offers the trait, eight bytes each.
 pub const THING_BYTES: u32 = 24;

@@ -574,6 +574,8 @@ enum MemberOf {
     Query,
     /// `data.all(Chapter)`: every entry of a kind of data the mod declares [Q2].
     DataAll,
+    /// `data.revision(Chapter)`: the kind's revision [rung 13].
+    DataRevision,
     /// `out.add(q)` on a list a run keeps in a `var` local [rung 13].
     ListAdd,
     /// A function a trait promises, on a thing that offers it: the trait and the
@@ -4031,6 +4033,7 @@ impl Cx<'_> {
             }
             MemberOf::Query => self.query(n, call.unwrap_or(&[]), range),
             MemberOf::DataAll => self.data_all(n, call.unwrap_or(&[]), range),
+            MemberOf::DataRevision => self.data_revision(n, call.unwrap_or(&[]), range),
             MemberOf::ListAdd => self.list_add(receiver, call.unwrap_or(&[]), range),
             // Each in a function of its own: `member` is a level of every nested
             // call, and holds only what it needs across one (call K).
@@ -4089,6 +4092,34 @@ impl Cx<'_> {
     /// `data.all(Chapter)`: every entry of the kind whose files are `Chapter`s, as
     /// a list, in key order [Q2; rung 13].
     fn data_all(&mut self, n: &SyntaxToken, args: &[ast::Arg<'_>], range: TextRange) -> Expr {
+        let Some(k) = self.data_kind(n, args, "all") else {
+            return error_expr(range);
+        };
+        let prelude = self.cx.prelude;
+        let root = prelude.structs[prelude.data_kinds[k].root as usize].ty;
+        Expr {
+            kind: ExprKind::DataAll { kind: k as u16 },
+            ty: Ty::list(root),
+            range,
+        }
+    }
+
+    /// `data.revision(Chapter)`: an `int` that changes whenever the kind's entries
+    /// or schema do, 0 for a kind the engine doesn't load [rung 13, spec 1.14].
+    fn data_revision(&mut self, n: &SyntaxToken, args: &[ast::Arg<'_>], range: TextRange) -> Expr {
+        let Some(k) = self.data_kind(n, args, "revision") else {
+            return error_expr(range);
+        };
+        Expr {
+            kind: ExprKind::DataRevision { kind: k as u16 },
+            ty: Ty::Int,
+            range,
+        }
+    }
+
+    /// The kind of data `data.<what>(Chapter)` names, by its index in the prelude.
+    #[inline(never)]
+    fn data_kind(&mut self, n: &SyntaxToken, args: &[ast::Arg<'_>], what: &str) -> Option<usize> {
         let named = match args {
             [a] if a.label().is_none() => match a.value().map(|v| v.kind()) {
                 Some(AK::Name(t)) => Some(t),
@@ -4101,11 +4132,13 @@ impl Cx<'_> {
                 Diagnostic::error(
                     "P0912",
                     n.range,
-                    "`data.all` takes the struct a kind of data's files are",
+                    format!("`data.{what}` takes the struct a kind of data's files are"),
                 )
-                .help("as in `data.all(Chapter)`, for `pub data Chapter in \"quests/\"`")
+                .help(format!(
+                    "as in `data.{what}(Chapter)`, for `pub data Chapter in \"quests/\"`"
+                ))
             }));
-            return error_expr(range);
+            return None;
         };
         let prelude = self.cx.prelude;
         let Some(k) = prelude
@@ -4122,14 +4155,9 @@ impl Cx<'_> {
                 )
                 .help(format!("declare it: `pub data {name} in \"<folder>/\"`"))
             }));
-            return error_expr(range);
+            return None;
         };
-        let root = prelude.structs[prelude.data_kinds[k].root as usize].ty;
-        Expr {
-            kind: ExprKind::DataAll { kind: k as u16 },
-            ty: Ty::list(root),
-            range,
-        }
+        Some(k)
     }
 
     /// `out.add(q)`: `q` added to the end of the list in `var` local `out`.
@@ -5165,6 +5193,17 @@ impl Cx<'_> {
                 .is_some_and(|w| w.result == receiver.ty)
         {
             return MemberOf::Query;
+        }
+        // `data.revision(Chapter)` [rung 13].
+        if called
+            && n.text == "revision"
+            && self
+                .cx
+                .prelude
+                .global("data")
+                .is_some_and(|w| w.result == receiver.ty)
+        {
+            return MemberOf::DataRevision;
         }
         // `data.all(Chapter)` [Q2].
         if called

@@ -137,6 +137,9 @@ pub enum Lowering {
     TeamOf,
     /// `player.realm`: the carrier of the player's realm, as an entity [O8].
     PlayerRealm,
+    /// `entity.players`: a team's members (`teams.members`), or the connected
+    /// player whose body it is [M6; rung 13].
+    EntityPlayers,
     /// `follower.follow(path)`: the engine's `brain.follow-path`.
     PathFollow,
     /// `follower.progress`: the engine's `brain.path-progress`.
@@ -338,6 +341,9 @@ fn guest_reads(target: &str, read_mode: &dyn Fn(&str) -> bool) -> bool {
         "guest:player.realm" => {
             read_mode("manifold:world/world-spaces#realm-of-player")
                 && read_mode("manifold:world/world-spaces#scope-carrier")
+        }
+        "guest:entity.players" => {
+            read_mode("manifold:entity/teams#members") && read_mode("manifold:entity/entity#players")
         }
         // An asset the prelude names (`Party`): the checker writes its key.
         t if t.starts_with("guest:asset:") => true,
@@ -595,6 +601,7 @@ pub fn resolve(bundle: &HostBundle, prelude: &HostPrelude) -> Result<Resolved, S
             Some("guest:world.carrier") => Lowering::WorldCarrier,
             Some("Player.team_of") => Lowering::TeamOf,
             Some("guest:player.realm") => Lowering::PlayerRealm,
+            Some("guest:entity.players") => Lowering::EntityPlayers,
             // A follower is the entity that has it.
             Some("guest:path.follower") => Lowering::Model,
             Some("guest:path.follow") => Lowering::PathFollow,

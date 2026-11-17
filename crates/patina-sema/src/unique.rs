@@ -1693,6 +1693,7 @@ impl Pass<'_> {
             | ExprKind::Setting(_)
             | ExprKind::SelfEntity
             | ExprKind::DataAll { .. }
+            | ExprKind::DataRevision { .. }
             | ExprKind::EmptyList
             | ExprKind::Need(_)
             | ExprKind::NeedVar { .. }

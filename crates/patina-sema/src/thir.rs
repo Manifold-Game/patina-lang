@@ -132,6 +132,11 @@ pub enum ExprKind {
     DataAll {
         kind: u16,
     },
+    /// `data.revision(Chapter)`: a number that changes whenever the kind's entries
+    /// or schema do [rung 13, spec 1.14].
+    DataRevision {
+        kind: u16,
+    },
     /// `[]` where a list is wanted: a list a run builds starts empty [rung 13].
     EmptyList,
     /// `out.add(q)`: an item added to the end of a list a run keeps in a `var`
@@ -446,6 +451,7 @@ impl Clone for ExprKind {
             K::BodyOf(x) => K::BodyOf(x.clone()),
             K::PlacedEntity(x) => K::PlacedEntity(x.clone()),
             K::DataAll { kind } => K::DataAll { kind: *kind },
+            K::DataRevision { kind } => K::DataRevision { kind: *kind },
             K::EmptyList => K::EmptyList,
             K::ListAdd { local, item } => K::ListAdd {
                 local: *local,
@@ -1328,6 +1334,7 @@ pub fn children<'e>(e: &'e Expr, ex: &mut dyn FnMut(&'e Expr), st: &mut dyn FnMu
         | ExprKind::Setting(_)
         | ExprKind::SelfEntity
         | ExprKind::DataAll { .. }
+        | ExprKind::DataRevision { .. }
         | ExprKind::EmptyList
         | ExprKind::Need(_)
         | ExprKind::NeedVar { .. }

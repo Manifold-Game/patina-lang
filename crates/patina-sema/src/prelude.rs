@@ -611,12 +611,16 @@ pub fn read(src: &str) -> (HostPrelude, Vec<Diagnostic>) {
         let doc = doc_above(src, item.range());
         let target = item.target();
         let ty_of = |t: Option<ast::TypeRef<'_>>, diags: &mut Vec<Diagnostic>| -> Ty {
+            // `[Player]`: a list of what the host names [rung 13].
+            let list = t.is_some_and(|t| t.is_list());
+            let t = if list { t.and_then(|t| t.item()) } else { t };
             let Some(n) = t.and_then(|t| t.name()) else {
                 return Ty::Unit;
             };
             let optional = t.is_some_and(|t| t.optional());
             p.ty(&n.text)
                 .map(|ty| if optional { Ty::opt(ty) } else { ty })
+                .map(|ty| if list { Ty::list(ty) } else { ty })
                 .unwrap_or_else(|| {
                     diags.push(Diagnostic::error(
                         "P0802",

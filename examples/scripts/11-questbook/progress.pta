@@ -1,0 +1,91 @@
+// The base library's quest progress (Q4): what a holder (a player's body, or their
+// party's team entity) has open, counted, done and claimed. `sync(owner)`: on a
+// team, its members see it. Progress is keyed by ids, never by place in a file, so
+// retitling or reordering quests changes nothing.
+
+pub component QuestProgress {
+    // A quest's full id (`game:harvest/first_seeds`) to the data revision it was
+    // opened at.
+    sync(owner) var open: [string: int] = [:]
+    // `<quest>/<task>` to the count so far, for open quests only.
+    sync(owner) var counts: [string: int] = [:]
+    sync(owner) var done: [string: Moment] = [:]
+    // `<quest>/<player id>`: who may claim a done quest's rewards (the holder's
+    // players when it completed), and who has.
+    sync(owner) var eligible: [string: Moment] = [:]
+    sync(owner) var claimed: [string: Moment] = [:]
+
+    // The open quests. A holder new to the questbook starts with every quest that
+    // requires nothing open.
+    pub fn open_quests() -> [Quest] {
+        if open.count == 0 && done.count == 0 { open_ready() }
+        var out: [Quest] = []
+        for chapter in data.all(Chapter) {
+            for quest in chapter.quests {
+                if open.contains(quest.id) { out.add(quest) }
+            }
+        }
+        return out
+    }
+
+    // Count `by` towards one task of an open quest; the quest completes when every
+    // task has reached its goal.
+    pub fn advance(quest: Quest, task: TaskEntry, by: int) {
+        if !open.contains(quest.id) { return }
+        let goal = task.kind.goal()
+        let so_far = counts["{quest.id}/{task.id}"] ?? 0
+        if so_far >= goal { return }
+        counts["{quest.id}/{task.id}"] = min(so_far + by, goal)
+        for t in quest.tasks {
+            if (counts["{quest.id}/{t.id}"] ?? 0) < t.kind.goal() { return }
+        }
+        complete(quest)
+    }
+
+    pub fn can_claim(quest: Quest, by: Player) -> bool {
+        let key: string = "{quest.id}/{by.id}"
+        return done.contains(quest.id) && eligible.contains(key) && !claimed.contains(key)
+    }
+
+    pub fn mark_claimed(quest: Quest, by: Player) {
+        claimed["{quest.id}/{by.id}"] = now()
+    }
+
+    // Done: its counts are dropped, the holder's players now may claim it, and the
+    // quests waiting on it open.
+    fn complete(quest: Quest) {
+        open.remove(quest.id)
+        for t in quest.tasks { counts.remove("{quest.id}/{t.id}") }
+        let at = now()
+        done[quest.id] = at
+        for p in entity.players { eligible["{quest.id}/{p.id}"] = at }
+        open_ready()
+    }
+
+    // Open every quest that isn't open or done and whose requirements are done:
+    // all of `requires`, and one of `requires_any` when it names any.
+    fn open_ready() {
+        let revision = data.revision(Chapter)
+        for chapter in data.all(Chapter) {
+            for quest in chapter.quests {
+                if open.contains(quest.id) || done.contains(quest.id) { continue }
+                if quest.requires.any(r => !done.contains(r)) { continue }
+                if quest.requires_any.count > 0 && !quest.requires_any.any(r => done.contains(r)) {
+                    continue
+                }
+                open[quest.id] = revision
+                for t in quest.tasks { credit(quest, task: t) }
+            }
+        }
+    }
+
+    // What a task's kind says the holder's players already have when it opens: the
+    // most any one of them has, up to the goal.
+    fn credit(quest: Quest, task: TaskEntry) {
+        var most = 0
+        for p in entity.players {
+            if p.online { most = max(most, task.kind.on_open(p)) }
+        }
+        if most > 0 { counts["{quest.id}/{task.id}"] = min(most, task.kind.goal()) }
+    }
+}
