@@ -137,6 +137,9 @@ pub enum SyntaxKind {
     DataItem,
     /// `ref` before a type: the id of a record of that type in the same data [Q6].
     RefMark,
+    /// `acts` after a function's signature: a trait's function, or a struct's
+    /// offering one, that may change the world [Q5, rung 13 question 2].
+    ActsMark,
     /// `with CoinPurse, Health` after a type [C2, T8].
     WithClause,
     /// `fails AmountError` after a function's result [A1].

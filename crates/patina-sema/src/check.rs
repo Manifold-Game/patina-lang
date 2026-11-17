@@ -99,6 +99,7 @@ pub fn check_body(cx: CheckCx<'_>, component: usize, body: BodySyntax<'_>) -> Ch
         withs: Vec::new(),
         copies: Vec::new(),
         continued: Vec::new(),
+        computes: None,
         handling: false,
         whole_numbers: None,
         counting: None,
@@ -166,6 +167,9 @@ pub fn check_body(cx: CheckCx<'_>, component: usize, body: BodySyntax<'_>) -> Ch
             c.ret = sig.ret;
             c.fails = sig.fails;
             c.kind = BodyKind::Fn;
+            if computes_only(comp.holder) && !sig.acts {
+                c.computes = Some(sig.name.clone());
+            }
             if comp.hooks.iter().any(|h| {
                 h.shape == crate::brains::SlotShape::Task
                     && h.member == crate::brains::HookMember::Fn(i)
@@ -276,9 +280,6 @@ pub fn check_body(cx: CheckCx<'_>, component: usize, body: BodySyntax<'_>) -> Ch
     if c.kind == BodyKind::Upgrade {
         upgrade_rules(&stmts, comp, &mut c.diags);
     }
-    if computes_only(comp.holder) {
-        compute_rules(&stmts, cx, &mut c.diags);
-    }
     // A block's properties kept in range [B2], on a body with no other error.
     let typed = !c.diags.iter().any(|d| d.is_error());
     if typed && comp.is_block() {
@@ -381,6 +382,9 @@ struct Cx<'a> {
     /// Where a `.case` on a line of its own was read as a field of the line above
     /// (reported): the branch it was meant to end says nothing more.
     continued: Vec<TextRange>,
+    /// The function, when it is a struct's that computes only (not `acts`) [H3]:
+    /// an assignment to anything but a local is a change, whatever the name.
+    computes: Option<String>,
     /// The next expression checked is handled (`try`, `??`, `match`): if it is a
     /// call that can fail, it may stand there. [`Self::expr`] takes this on entry
     /// and hands it to that call alone, so nothing written inside the call, or
@@ -2160,6 +2164,18 @@ impl Cx<'_> {
                     }));
                     return None;
                 }
+                // `seen += amount` in a struct's function: state it meant to keep,
+                // which it can't [H3, u1].
+                if let Some(fname) = self.computes.clone() {
+                    let d = crate::hooks::struct_change(
+                        self.cx.prelude,
+                        self.component.holder,
+                        &fname,
+                        t.range,
+                    );
+                    self.report(diag(|| d));
+                    return None;
+                }
                 self.unknown_name(t);
                 None
             }
@@ -3180,7 +3196,7 @@ impl Cx<'_> {
                 if statement {
                     arms.value_ty = None;
                 }
-                let value = self.arm_body(arm.body(), &mut arms.value_ty, &mut stmts);
+                let value = self.arm_body(arm.body(), &mut arms.value_ty, &mut stmts, !statement);
                 arms.arms.push(Arm {
                     pat,
                     guard,
@@ -3512,8 +3528,14 @@ impl Cx<'_> {
         body: Option<ast::ArmBody<'_>>,
         want: &mut Option<Ty>,
         stmts: &mut Vec<Stmt>,
+        value: bool,
     ) -> Option<Expr> {
         match body {
+            // A `match` used as a value gives each branch's last expression [O2]:
+            // `{ n += 1; n }`. A block that ends otherwise is statements, as before.
+            Some(ast::ArmBody::Block(b)) if value && ends_in_value(b) => {
+                return Some(self.arm_value_block(b, want, stmts));
+            }
             Some(ast::ArmBody::Block(b)) => *stmts = self.block(b),
             Some(ast::ArmBody::Return(r)) => self.arm_exit(AS::Return(r), stmts),
             Some(ast::ArmBody::Fail(f)) => self.arm_exit(AS::Fail(f), stmts),
@@ -3527,6 +3549,24 @@ impl Cx<'_> {
             None => {}
         }
         None
+    }
+
+    /// A block arm of a `match` used as a value: its statements, and its last
+    /// expression's value [O2]. Out of line, so a nested `match` costs the stack no
+    /// more than it did (review S6).
+    #[inline(never)]
+    fn arm_value_block(
+        &mut self,
+        b: ast::Block<'_>,
+        want: &mut Option<Ty>,
+        stmts: &mut Vec<Stmt>,
+    ) -> Expr {
+        let (st, v) = self.value_block(b, *want);
+        *stmts = st;
+        if want.is_none() && !matches!(v.ty, Ty::Error | Ty::Unit | Ty::None) {
+            *want = Some(v.ty);
+        }
+        v
     }
 
     /// An arm that is a way out: `=> return`, `=> fail .x`.
@@ -3847,9 +3887,6 @@ impl Cx<'_> {
         }
         // A value the host names on its own: `world`, `Side`.
         if let Some(g) = self.cx.prelude.global(&t.text).cloned() {
-            if self.computes_only(&g, t.range) {
-                return error_expr(range);
-            }
             let missing = self.missing(&g, t.range);
             return Expr {
                 kind: ExprKind::HostCall {
@@ -5068,9 +5105,6 @@ impl Cx<'_> {
             self.no_member(receiver, n, called);
             return MemberOf::Unknown;
         };
-        if self.computes_only(&member, n.range) {
-            return MemberOf::Unknown;
-        }
         MemberOf::Host(member)
     }
 
@@ -5417,26 +5451,6 @@ impl Cx<'_> {
             .components
             .iter()
             .position(|c| c.holder == holder && c.func(name).is_some())
-    }
-
-    /// A struct's code computes only: anything from the host other than its
-    /// values is an error there [A4, P4].
-    fn computes_only(&mut self, member: &crate::prelude::HostMember, at: TextRange) -> bool {
-        if !computes_only(self.component.holder) {
-            return false;
-        }
-        self.report(diag(|| {
-            Diagnostic::error(
-                "P0440",
-                at,
-                format!(
-                    "`{}` reads the world, and a struct's function computes only from its values",
-                    member.name
-                ),
-            )
-            .help("pass what it needs as a parameter, or do this in a component")
-        }));
-        true
     }
 
     /// `value.f(…)` for function `f` of holder `ci` (a struct's or an extended
@@ -8340,7 +8354,7 @@ impl Cx<'_> {
             if statement {
                 value_ty = None;
             }
-            let value = self.arm_body(arm.body(), &mut value_ty, &mut stmts);
+            let value = self.arm_body(arm.body(), &mut value_ty, &mut stmts, false);
             out.push(RaceArm {
                 trigger,
                 stmts,
@@ -8879,6 +8893,13 @@ fn statement_range(node: &patina_syntax::SyntaxNode) -> TextRange {
     }
 }
 
+/// Whether a block ends with a bare expression: its value, where it is used as one.
+fn ends_in_value(b: ast::Block<'_>) -> bool {
+    b.stmts()
+        .last()
+        .is_some_and(|s| matches!(s, AS::Expr(e) if e.expr().is_some()))
+}
+
 /// Whether a holder's functions compute only: a struct's, and those an `extend`
 /// adds to a struct [A4].
 fn computes_only(holder: Holder) -> bool {
@@ -8894,52 +8915,6 @@ fn task_way_out(name: &str, at: TextRange) -> Diagnostic {
         format!("`{name}` is a task: every way out says how it went."),
     )
     .help("Return `.done` or `.failed`, so the brain knows whether to carry on or choose again.")
-}
-
-/// What a struct's function may not do [A4]: it computes from its values, so it
-/// calls nothing that can act (a component's function, a function an `extend` adds
-/// to an entity or a host type, a function on another entity) and moves no amounts.
-/// The host's own members are refused where they are written (P0440); this covers
-/// what reaches the world through the mod's own code.
-fn compute_rules(body: &[Stmt], cx: CheckCx<'_>, diags: &mut Vec<Diagnostic>) {
-    crate::thir::walk(body, &mut |node| {
-        let Node::Expr(e) = node else { return true };
-        let what = match &e.kind {
-            ExprKind::Call {
-                component, func, ..
-            } => {
-                let callee = &cx.components[*component as usize];
-                if computes_only(callee.holder) {
-                    return true;
-                }
-                format!("`{}` may change or read the world", callee.fns[*func].name)
-            }
-            ExprKind::RemoteCall {
-                component, func, ..
-            } => {
-                let callee = &cx.components[*component as usize];
-                format!(
-                    "`{}.{}` runs on an entity",
-                    callee.name, callee.fns[*func].name
-                )
-            }
-            ExprKind::Mint { .. } | ExprKind::AmountVar { .. } | ExprKind::AmountHeld { .. } => {
-                "an amount is minted, moved and burned by components".to_string()
-            }
-            ExprKind::Start { .. } => "a task belongs to a component".to_string(),
-            _ => return true,
-        };
-        diags.push(
-            Diagnostic::error(
-                "P0442",
-                e.range,
-                format!("{what}, and a struct's function computes only from its values"),
-            )
-            .help("pass what it needs as a parameter, or do this in a component"),
-        );
-        // What is written inside it is checked all the same.
-        true
-    });
 }
 
 /// Text with no `{…}` in it: the text itself.

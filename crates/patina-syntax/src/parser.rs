@@ -566,6 +566,9 @@ impl<'t> Parser<'t> {
             self.feature("fn.fails");
             self.type_name()?;
         }
+        if self.eat("acts") {
+            self.feature("fn.acts");
+        }
         if self.at("{") {
             self.block()
         } else if self.eat("=>") {
@@ -672,6 +675,9 @@ impl<'t> Parser<'t> {
     fn ty(&mut self) -> R {
         if self.ellipsis() {
             return Ok(());
+        }
+        if self.eat("ref") {
+            self.feature("type.ref");
         }
         if self.eat("[") {
             self.ty()?;

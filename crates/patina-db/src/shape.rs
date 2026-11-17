@@ -180,12 +180,22 @@ fn function(f: &FnSig, s: &mut Sides) {
         of_handler,
         ret_range,
         wait_at,
+        acts,
         default_of,
         timer,
         getter,
         held,
     } = f;
-    s.what(&(name, public, ret, fails, mints, qualified, member_index));
+    s.what(&(
+        name,
+        public,
+        ret,
+        fails,
+        mints,
+        qualified,
+        member_index,
+        acts,
+    ));
     s.what(&(waits, waits_itself, calls, of_handler, params.len()));
     s.what(&(default_of, timer, getter, held));
     s.place(&(name_range, ret_range, wait_at));
@@ -324,8 +334,10 @@ fn trait_sig(t: &TraitSig, s: &mut Sides) {
             ret,
             fails,
             has_default,
+            acts,
+            doc,
         } = f;
-        s.what(&(name, params, ret, fails, has_default));
+        s.what(&(name, params, ret, fails, has_default, acts, doc));
     }
 }
 

@@ -443,6 +443,9 @@ pub struct FnSig {
     pub ret_range: TextRange,
     /// Its first `wait`, when its own code has one.
     pub wait_at: Option<TextRange>,
+    /// `acts`: a struct's function offering a trait's function that may change the
+    /// world [Q5]. Every other struct function computes only [H3].
+    pub acts: bool,
     /// A trait's default, which this component did not write itself [X3]: the
     /// trait whose function `name` gives the code.
     pub default_of: Option<DefaultOf>,
@@ -911,6 +914,7 @@ pub fn held_calls(
             of_handler: None,
             ret_range: at,
             wait_at: None,
+            acts: false,
             default_of: None,
             timer: None,
             getter: None,
@@ -990,6 +994,7 @@ pub fn remote_reads(files: &[&SyntaxNode], components: &mut [ComponentSig]) {
                 of_handler: None,
                 ret_range: at,
                 wait_at: None,
+                acts: false,
                 default_of: None,
                 timer: None,
                 getter: Some(got),
@@ -1547,6 +1552,7 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
                                 of_handler: Some(sig.handlers.len()),
                                 ret_range: hs.event_range,
                                 wait_at: None,
+                                acts: false,
                                 default_of: None,
                                 timer: Some(sig.handlers.len()),
                                 getter: None,
@@ -1595,6 +1601,7 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
                                     of_handler: Some(sig.handlers.len()),
                                     ret_range: hs.event_range,
                                     wait_at: first_wait(body.syntax()),
+                                    acts: false,
                                     default_of: None,
                                     timer: None,
                                     getter: None,
@@ -2278,7 +2285,7 @@ pub fn check_traits(
                         Some(e) => format!(" fails {}", type_name(prelude, e)),
                         None => String::new(),
                     }
-                );
+                ) + if tf.acts { " acts" } else { "" };
                 match found {
                     None if tf.has_default => {}
                     None => out.push((
@@ -2299,7 +2306,7 @@ pub fn check_traits(
                         // Exactly its types, and it fails with exactly what the
                         // trait says, or not at all [X3]: a caller written against
                         // the trait takes what the trait's function gives.
-                        if params != wanted || f.fails != tf.fails {
+                        if params != wanted || f.fails != tf.fails || f.acts != tf.acts {
                             out.push((
                                 s.file.to_string(),
                                 Diagnostic::error(
@@ -2346,6 +2353,51 @@ pub fn check_traits(
                     }
                 }
             }
+        }
+    }
+    // `acts` says a function offers a trait's function that may change the world:
+    // only a struct's function can, for a trait that says so [Q5]. (A trait's
+    // `acts` that the function leaves out is P0426 above.)
+    for c in components {
+        for f in c.fns.iter().filter(|f| f.acts && f.default_of.is_none()) {
+            let offers = match c.holder {
+                Holder::Struct(ty) => {
+                    prelude
+                        .structs
+                        .iter()
+                        .find(|s| s.ty == ty)
+                        .is_some_and(|s| {
+                            s.traits.iter().any(|t| {
+                                prelude.traits[*t as usize]
+                                    .fns
+                                    .iter()
+                                    .any(|tf| tf.name == f.name && tf.acts)
+                            })
+                        })
+                }
+                _ => false,
+            };
+            if offers {
+                continue;
+            }
+            let what = match c.holder {
+                Holder::Struct(_) => format!("`{}` offers no trait's function that acts", f.name),
+                _ => format!(
+                    "`{}` is a component's function, which may act already",
+                    f.name
+                ),
+            };
+            out.push((
+                c.file.clone(),
+                Diagnostic::error(
+                    "P0444",
+                    f.name_range,
+                    format!(
+                        "`acts` is for a struct's function that offers a trait's acting one: {what}"
+                    ),
+                )
+                .help("Remove `acts`. A struct's other functions only work things out."),
+            ));
         }
     }
     // What this compiler does not build of a trait a component offers.
@@ -2407,6 +2459,7 @@ pub fn offered_defaults(prelude: &HostPrelude, components: &mut [ComponentSig]) 
                         })
                         .collect(),
                     ret: tf.ret,
+                    acts: tf.acts,
                     fails: tf.fails,
                     mints: None,
                     qualified,
@@ -3893,6 +3946,7 @@ fn fn_sig(
         of_handler: None,
         ret_range: f.ret().map_or(name.range, |t| t.range()),
         wait_at: code.and_then(first_wait),
+        acts: f.acts(),
         default_of: None,
         timer: None,
         getter: None,

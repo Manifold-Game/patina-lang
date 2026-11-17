@@ -293,7 +293,7 @@ fn w12b_a_defer_does_not_return_or_fail() {
 #[test]
 fn s10_a_struct_s_function_reaches_the_world_through_nothing() {
     // The host's own members were refused; a function added to `Entity`, a
-    // component on an entity and an amount were not.
+    // component on an entity and an amount were not. Now each is a change.
     let Some(o) = probe(
         "pub amount Gems
 extend Entity {
@@ -323,23 +323,15 @@ component B10 {
     ) else {
         return;
     };
+    // Since rung 13 (question 1) a struct's function may read anything and change
+    // nothing, by H3's one rule: its first change is said, through what it calls.
+    assert_eq!(seen(&o), [("P0491", 13, "boom".to_string())]);
+    let e = &o.errors()[0];
     assert_eq!(
-        seen(&o),
-        [
-            ("P0442", 13, "who.boom()".to_string()),
-            ("P0442", 14, "who.Lib.bump()".to_string()),
-            (
-                "P0442",
-                15,
-                "Gems.mint(1, reason: \"from a struct\")".to_string()
-            ),
-            ("P0442", 16, "g.burn(reason: \"gone\")".to_string())
-        ]
+        e.message,
+        "`f` only works things out: a struct's function changes nothing."
     );
-    assert_eq!(
-        o.errors()[0].message,
-        "`boom` may change or read the world, and a struct's function computes only from its values"
-    );
+    assert!(e.help.starts_with("`boom` calls `despawn`"), "{}", e.help);
 }
 
 #[test]

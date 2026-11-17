@@ -164,6 +164,10 @@ pub struct TraitFn {
     pub fails: Option<Ty>,
     /// It has a default (`=> false`): an offerer may leave it out.
     pub has_default: bool,
+    /// `acts`: it may change the world; an offerer's function says so too [Q5].
+    pub acts: bool,
+    /// What its `///` lines say: why it computes only, for the error that says so.
+    pub doc: Option<String>,
 }
 
 /// A trait: what the types offering it promise [X3].
@@ -1251,6 +1255,8 @@ pub fn declare_types_from(
                     ret,
                     fails: f.fails().and_then(|t| resolve(prelude, Some(t))),
                     has_default: f.body().is_some() || f.arrow_value().is_some(),
+                    acts: f.acts(),
+                    doc: ast::doc_before(t.0, f.0),
                 });
             }
             let events = t

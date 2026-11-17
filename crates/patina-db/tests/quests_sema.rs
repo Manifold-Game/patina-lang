@@ -97,3 +97,175 @@ fn a_where_is_a_condition() {
     let e = o.only();
     assert_eq!((e.line, e.token.as_str()), (6, "k"));
 }
+
+// ---- stage 2: a struct's functions under H3's one rule, and `acts` -----------------
+
+const REWARD: &str = "pub trait Prize {
+    /// Prizes are given by the questbook. It hands one over when a quest is claimed.
+    fn worth() -> int
+    fn give(to: Player) acts
+}
+";
+
+#[test]
+fn a_struct_function_reads_anything_and_changes_nothing() {
+    // Reading the world is fine since rung 13 (question 1).
+    let Some(o) = probe(&format!(
+        "{REWARD}struct Bread: Prize {{
+    count: int = 1
+    fn worth() -> int => count * 2
+    fn give(to: Player) acts {{
+        to.receive(ItemStack.mint(@base:bread, count: count, reason: \"prize\"))
+    }}
+}}
+struct Peek {{
+    who: Player
+    fn holds() -> bool => who.inventory.has(@base:bread)
+}}
+component A1 {{
+    var n = 0
+    on use(user: Player) {{
+        Bread(count: 2).give(to: user)
+        if Peek(who: user).holds() {{ n += 1 }}
+    }}
+}}
+"
+    )) else {
+        return;
+    };
+    assert!(o.errors().is_empty(), "{:#?}", o.errors());
+}
+
+#[test]
+fn an_unmarked_struct_function_that_changes_something() {
+    let Some(o) = probe(&format!(
+        "{REWARD}struct Bread: Prize {{
+    count: int = 1
+    fn worth() -> int {{
+        world.tell(\"worth asked\")
+        return count
+    }}
+    fn give(to: Player) acts {{ }}
+}}
+component A2 {{ var n = 0 }}
+"
+    )) else {
+        return;
+    };
+    let e = o.only();
+    assert_eq!((e.code, e.line, e.token.as_str()), ("P0491", 9, "tell"));
+    assert_eq!(
+        e.message,
+        "`worth` only works things out: prizes are given by the questbook."
+    );
+    assert_eq!(e.help, "It hands one over when a quest is claimed.");
+}
+
+#[test]
+fn calling_one_that_acts_from_code_that_computes_only_is_a_change() {
+    let Some(o) = probe(&format!(
+        "{REWARD}struct Bread: Prize {{
+    count: int = 1
+    fn worth() -> int => count
+    fn give(to: Player) acts {{
+        to.receive(ItemStack.mint(@base:bread, count: count, reason: \"prize\"))
+    }}
+}}
+struct Basket {{
+    who: Player
+    fn total() -> int {{
+        Bread(count: 1).give(to: who)
+        return 1
+    }}
+}}
+component A3 {{ var n = 0 }}
+"
+    )) else {
+        return;
+    };
+    let e = o.only();
+    assert_eq!((e.code, e.line), ("P0491", 16));
+    assert_eq!(
+        e.message,
+        "`total` only works things out: a struct's function changes nothing."
+    );
+    assert!(e.help.starts_with("`give` calls `receive`"), "{}", e.help);
+}
+
+#[test]
+fn acts_is_as_the_trait_says() {
+    let Some(o) = probe(&format!(
+        "{REWARD}struct Bread: Prize {{
+    count: int = 1
+    fn worth() -> int => count
+    fn give(to: Player) {{ }}
+}}
+component A4 {{ var n = 0 }}
+"
+    )) else {
+        return;
+    };
+    let e = o.only();
+    assert_eq!((e.code, e.token.as_str()), ("P0426", "give"));
+    assert_eq!(
+        e.message,
+        "`give` must be exactly as `Prize` says: `fn give(to: Player) acts`"
+    );
+}
+
+#[test]
+fn acts_only_where_a_trait_acts() {
+    let Some(o) = probe(&format!(
+        "{REWARD}struct Bread: Prize {{
+    count: int = 1
+    fn worth() -> int => count
+    fn give(to: Player) acts {{ }}
+    fn more() acts {{ }}
+}}
+component A5 {{
+    var n = 0
+    fn bump() acts {{ n += 1 }}
+}}
+"
+    )) else {
+        return;
+    };
+    let got: Vec<(&str, String)> = o.errors().into_iter().map(|e| (e.code, e.token)).collect();
+    assert_eq!(
+        got,
+        [("P0444", "more".to_string()), ("P0444", "bump".to_string())]
+    );
+}
+
+#[test]
+fn u1_a_task_kind_that_keeps_its_own_count() {
+    let Some(o) = probe(
+        "pub enum Happened2 { picked_up(kind: int, amount: int), other }
+pub trait Kind {
+    fn goal() -> int => 1
+    /// The questbook keeps the progress. It's asked for every open quest each time something happens, so it must not change anything itself.
+    fn counts(what: Happened2) -> int
+}
+struct Collect: Kind {
+    item: int
+    fn counts(what: Happened2) -> int => match what {
+        .picked_up(kind, amount) where kind == item => { seen += amount; amount }
+        else => 0
+    }
+}
+component A6 { var n = 0 }
+",
+    ) else {
+        return;
+    };
+    let e = o.only();
+    assert_eq!((e.code, e.line, e.token.as_str()), ("P0491", 10, "seen"));
+    assert_eq!(
+        e.message,
+        "`counts` only works things out: the questbook keeps the progress."
+    );
+    assert_eq!(
+        e.help,
+        "It's asked for every open quest each time something happens, so it must not change anything itself."
+    );
+}

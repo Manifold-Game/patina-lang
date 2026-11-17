@@ -238,7 +238,8 @@ component Walker {
         (
             "        return length * count\n",
             "        world.tell(\"step\")\n        return length * count\n",
-            "`world` reads the world, and a struct's function computes only from its values",
+            // It may read the world; telling it something is a change [rung 13, Q1].
+            "`total` only works things out: a struct's function changes nothing.",
         ),
         (
             "struct Stride {",

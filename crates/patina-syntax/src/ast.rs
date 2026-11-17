@@ -500,6 +500,32 @@ impl<'a> FnMember<'a> {
     pub fn body(self) -> Option<Block<'a>> {
         self.0.nodes().find_map(Block::cast)
     }
+    /// `acts` after its signature: it may change the world [Q5].
+    pub fn acts(self) -> bool {
+        self.0.node(K::ActsMark).is_some()
+    }
+    /// The `acts` word, when it has one.
+    pub fn acts_range(self) -> Option<TextRange> {
+        self.0.node(K::ActsMark).map(|n| n.range)
+    }
+    /// What its `///` lines say, joined, when the tree keeps them inside it (see
+    /// [`doc_before`] for those its container holds).
+    pub fn doc(self) -> Option<String> {
+        let mut lines = Vec::new();
+        for c in &self.0.children {
+            match c {
+                crate::tree::SyntaxElement::Token(t) if t.kind == K::Comment => {
+                    if let Some(l) = t.text.strip_prefix("///") {
+                        lines.push(l.trim().to_string());
+                    }
+                }
+                crate::tree::SyntaxElement::Token(t)
+                    if t.kind.is_trivia() || t.kind == K::Newline => {}
+                _ => break,
+            }
+        }
+        (!lines.is_empty()).then(|| lines.join(" "))
+    }
     /// The value of a one-line function (`=> expr`).
     pub fn arrow_value(self) -> Option<Expr<'a>> {
         self.0.nodes().find_map(Expr::cast)
@@ -1336,4 +1362,29 @@ impl<'a> RaceArm<'a> {
         }
         None
     }
+}
+
+/// The `///` lines written right above `node` among `container`'s children (with
+/// only spaces and line ends between), joined; or those inside `node` itself.
+pub fn doc_before(container: &SyntaxNode, node: &SyntaxNode) -> Option<String> {
+    let mut lines: Vec<String> = Vec::new();
+    for c in &container.children {
+        match c {
+            crate::tree::SyntaxElement::Node(n) if std::ptr::eq(n, node) => {
+                if lines.is_empty() {
+                    return FnMember(node).doc();
+                }
+                return Some(lines.join(" "));
+            }
+            crate::tree::SyntaxElement::Token(t) if t.kind == K::Comment => {
+                match t.text.strip_prefix("///") {
+                    Some(l) => lines.push(l.trim().to_string()),
+                    None => lines.clear(),
+                }
+            }
+            crate::tree::SyntaxElement::Token(t) if t.kind.is_trivia() || t.kind == K::Newline => {}
+            _ => lines.clear(),
+        }
+    }
+    None
 }

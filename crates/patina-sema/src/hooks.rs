@@ -60,6 +60,8 @@ enum Act {
     Wait { until: bool },
     /// `start`.
     Start,
+    /// `fail`: a hook's answer can't be one; a struct's function's may [rung 13].
+    Fails,
     /// A call of the mod's function: component, function.
     Call(usize, usize),
 }
@@ -71,6 +73,9 @@ enum Rule {
     Computes,
     /// A task: no `wait until`, no `start`.
     Task,
+    /// A struct's function that does not act: it may read anything, fail and wait
+    /// (refused where it is written, P0815), and change nothing [rung 13, question 1].
+    Struct,
 }
 
 impl Rule {
@@ -78,6 +83,7 @@ impl Rule {
         match self {
             Rule::Computes => !matches!(act, Act::Call(..)),
             Rule::Task => matches!(act, Act::Wait { until: true } | Act::Start),
+            Rule::Struct => matches!(act, Act::Change(_) | Act::Random | Act::Start),
         }
     }
 }
@@ -101,6 +107,7 @@ impl Act {
             Act::Wait { until: true } => "waits until something is true".into(),
             Act::Wait { until: false } => "waits".into(),
             Act::Start => "starts a task".into(),
+            Act::Fails => "fails".into(),
             Act::Call(..) => String::new(),
         }
     }
@@ -142,7 +149,7 @@ fn events(b: &BodyIn<'_>, components: &[ComponentSig], prelude: &HostPrelude) ->
                     Stmt::Emit { name, range, .. } => {
                         Some((Act::Change(format!("emits `{name}`")), *range, *range))
                     }
-                    Stmt::Fail { range, .. } => Some((Act::Change("fails".into()), *range, *range)),
+                    Stmt::Fail { range, .. } => Some((Act::Fails, *range, *range)),
                     _ => None,
                 };
                 if let Some((act, at, stmt)) = found {
@@ -368,6 +375,55 @@ fn name_in(text: Option<&String>, at: TextRange, name: &str) -> TextRange {
 /// each task neither waits until something is true nor starts a task (module
 /// docs). `texts` are the mod's files, by path, for where a message points and
 /// what a fix removes.
+/// What a struct's function that changes something is told [H3; rung 13, question
+/// 1]: its trait's `///` lines say why it computes only (the first sentence the
+/// reason, the rest the help), when the function offers one that has them.
+pub fn struct_change(
+    prelude: &HostPrelude,
+    holder: crate::items::Holder,
+    fname: &str,
+    at: TextRange,
+) -> Diagnostic {
+    let doc = match holder {
+        crate::items::Holder::Struct(ty) => {
+            prelude.structs.iter().find(|s| s.ty == ty).and_then(|s| {
+                s.traits.iter().find_map(|t| {
+                    prelude.traits[*t as usize]
+                        .fns
+                        .iter()
+                        .find(|f| f.name == fname)
+                        .and_then(|f| f.doc.clone())
+                })
+            })
+        }
+        _ => None,
+    };
+    let (reason, help) = match doc {
+        Some(d) => {
+            let (first, rest) = match d.find(". ") {
+                Some(i) => (d[..=i].to_string(), d[i + 2..].trim().to_string()),
+                None => (d.clone(), String::new()),
+            };
+            let mut chars = first.chars();
+            let reason = match chars.next() {
+                Some(c) => c.to_lowercase().collect::<String>() + chars.as_str(),
+                None => String::new(),
+            };
+            (reason, rest)
+        }
+        None => (
+            "a struct's function changes nothing.".to_string(),
+            "Do this in a component, whose state it is.".to_string(),
+        ),
+    };
+    let d = Diagnostic::error(
+        "P0491",
+        at,
+        format!("`{fname}` only works things out: {reason}"),
+    );
+    if help.is_empty() { d } else { d.help(help) }
+}
+
 pub fn check(
     components: &[ComponentSig],
     prelude: &HostPrelude,
@@ -385,6 +441,7 @@ pub fn check(
         .collect();
     let changes = closure(&evs, &index, Rule::Computes);
     let task_bad = closure(&evs, &index, Rule::Task);
+    let struct_bad = closure(&evs, &index, Rule::Struct);
     let mut found = Found {
         computes_only: bodies
             .iter()
@@ -439,7 +496,7 @@ pub fn check(
                 continue;
             };
             let bad = match rule {
-                Rule::Computes => &changes,
+                Rule::Computes | Rule::Struct => &changes,
                 Rule::Task => &task_bad,
             };
             if !bad[j] || !told.insert((ci, fi, rule)) {
@@ -474,7 +531,7 @@ pub fn check(
             };
             let through = through.unwrap_or_default();
             let d = match rule {
-                Rule::Computes => {
+                Rule::Computes | Rule::Struct => {
                     let why = if e.act == Act::Random {
                         why_random(&h)
                     } else {
@@ -528,6 +585,52 @@ pub fn check(
                         ))
                     }
                 }
+            };
+            found.diagnostics.push(d.in_file(b.file));
+        }
+    }
+    // A struct's functions compute only, unless one acts [H3; rung 13, questions 1
+    // and 2]: they may read anything, and change nothing.
+    for (ci, c) in components.iter().enumerate() {
+        if !matches!(c.holder, crate::items::Holder::Struct(_)) {
+            continue;
+        }
+        for (fi, f) in c.fns.iter().enumerate() {
+            if f.acts || f.default_of.is_some() {
+                continue;
+            }
+            let Some(&j) = index.get(&(ci, fi)) else {
+                continue;
+            };
+            if !struct_bad[j] || !told.insert((ci, fi, Rule::Struct)) {
+                continue;
+            }
+            let Some(e) = first(&evs, &index, &struct_bad, Rule::Struct, j) else {
+                continue;
+            };
+            let b = &bodies[j];
+            let text = texts.get(b.file);
+            let at = match &e.name {
+                Some(n) => name_in(text, e.at, n),
+                None => e.at,
+            };
+            let through = match e.act {
+                Act::Call(cc, cf) => index.get(&(cc, cf)).map(|&k| {
+                    let (what, file, line) = chain(Rule::Struct, &struct_bad, k);
+                    format!(
+                        "`{}` {what} ({file} line {line}). ",
+                        components[cc].fns[cf].name
+                    )
+                }),
+                _ => None,
+            }
+            .unwrap_or_default();
+            let mut d = struct_change(prelude, c.holder, &f.name, at);
+            let help = format!("{through}{}", d.help.clone().unwrap_or_default());
+            d.help = (!help.is_empty()).then_some(help);
+            let d = match (e.whole, text) {
+                (Some(stmt), Some(t)) => d.fix("Remove the change", removal(t, stmt), ""),
+                _ => d,
             };
             found.diagnostics.push(d.in_file(b.file));
         }

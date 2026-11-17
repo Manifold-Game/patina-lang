@@ -916,6 +916,12 @@ impl Parser {
             self.type_ref();
             self.finish();
         }
+        // `fn give(to: Player) acts`: it may change the world [Q5].
+        if self.at("acts") {
+            self.start(K::ActsMark);
+            self.bump();
+            self.finish();
+        }
         if self.at("{") {
             self.block();
         } else if self.eat("=>") {
