@@ -20,21 +20,22 @@ without saying so) and u2 (quests that require each other in a circle).
 - **u1 and u2 pass**: each first error has its line, token and message exactly; u1's fix
   and u2's help and fix differ from what their `.expect.json` say. Every script of folder
   11 parses, checks and compiles.
-- **End to end** (section 4): five of the six tests of `e2e/manifold/tests/questbook.rs`
-  pass. The sixth, a party, waits on two engine defects found here (E9, E10), named on its
-  ignore.
+- **End to end** (section 4): all six tests of `e2e/manifold/tests/questbook.rs` pass,
+  the party's among them, once the engine fixed the two defects it found (E9, E10).
 - **Nothing unused costs a byte:** the pinned mods are byte for byte what they were, or
   smaller where a compiler defect this rung fixed shrank them (section 6).
 - **Bytes** are gated (section 6). **Fuel** is gated per run and over a load window
   (section 7). Several rows are over the spec's guesses, each with its reason; the largest
   is a `happened` run's chapter decode, which the spec named as the term to watch.
-- **1,000 players** wait on E12: the test harness joins at most 256 distinct players
-  (`Identity::seeded` takes a `u8`).
+- **1,000 players** picking up are measured and gated (E12 let the harness join them). A
+  run there costs more than at 100: a body's `entity.players` lists every connected player
+  to find its own (on the later list).
 - **The in-game run: not run.**
 
 The work is on `rung/13-questbook` (the laptop's `patina-lang-rung8`), built against the
 engine at `9f274b2086` (stage 0), `243a56ed20` (E0, E1, E8), `ff43d974f7` (E3, E5, E6),
-`13a6cd5f48` (E4, E7) and `bd77444565` (E4's signature; the final head). All builds,
+`13a6cd5f48` (E4, E7), `bd77444565` (E4's signature) and `09fcd5bd34` (E9 to E12; the
+final head, `contract_hash` `d7e9db5043b38bdf`). All builds,
 tests and clippy ran on the laptop under the lease; nothing was pushed; the engine checkout
 was never written to. `docs/decisions.md` is not edited: the calls made are in section 9.
 
@@ -50,10 +51,10 @@ was never written to. `docs/decisions.md` is not edited: the calls made are in s
 | E6 | a realm change carries the player's lasting id (`PlayerEnteredRealm`) | merged |
 | E7 | a currency's owner grants minting in data (`mint_grants.ron`, `item.mint-granted`) | merged |
 | E8 | the loader accepts `data/declarations/data_kinds.ron` | merged |
-| E9 | a run's write to a component it inserted the same run is lost (writes applied before inserts) | open: the engine's stage 5 |
-| E10 | an `Option` field can't take a data default (`shared_by: TeamKind? = Party` is none at run time) | open: the engine's stage 5 |
-| E11 | `teams.members` of a non-team answers `Ok([])` where the contract says `gone` | open: the engine's stage 5 |
-| E12 | the harness joins at most 256 distinct players (`Identity::seeded(u8)`): the 1,000-player load row | open: the engine's stage 5 |
+| E9 | a run's write to a component it inserted the same run is lost (writes applied before inserts) | merged (`09fcd5bd34`) |
+| E10 | an `Option` field can't take a data default (`shared_by: TeamKind? = Party` is none at run time) | merged (`09fcd5bd34`) |
+| E11 | `teams.members` of a non-team answers `Ok([])` where the contract says `gone` | merged (`09fcd5bd34`) |
+| E12 | the harness joins at most 256 distinct players (`Identity::seeded(u8)`): the 1,000-player load row | merged (`09fcd5bd34`) |
 
 E2 (tuples in the data schema) was refused: Patina has no tuple type.
 
@@ -96,22 +97,23 @@ short of is done as it opens; a quest counts only happenings after it opened),
 
 ## 4. The done checks
 
-The final run, at `e9ecf3d` against `bd77444565`, the lease alone:
+The final run, at `e6f3ff9` against `09fcd5bd34`, the lease alone:
 
 - **fmt**: clean, the workspace and `e2e/manifold`.
-- **The compiler suite**: 896 passed, 1 failed, 0 ignored. The one was
-  `creatures_unchanged`, which pinned what main built: this rung's decoder fix (`05d12b8`)
-  took 2.7 to 3.9 KB off every mod that hears a host event, and that crate's tests were left
-  out of the per-stage runs. Re-pinned to the lower values in `ac0b83a` (grapple, which hears
-  none, is main's byte for byte), then passing. Again at `f388401` (this report's first
-  commit): 897 passed, 0 failed, 0 ignored, and the ladder holds.
-- **Clippy**: the workspace clean; `e2e/manifold` one unused `mut` (`quests_events.rs`),
-  fixed in `ac0b83a`, then clean.
+- **The compiler suite**: 897 passed, 0 failed, 0 ignored. (The run before, at `e9ecf3d`,
+  had one failure: `creatures_unchanged`, which pinned what main built. This rung's decoder
+  fix, `05d12b8`, took 2.7 to 3.9 KB off every mod that hears a host event, and that
+  crate's tests had been left out of the per-stage runs. Re-pinned to the lower values in
+  `ac0b83a`; grapple, which hears none, is main's byte for byte.)
+- **Clippy**: clean, the workspace and `e2e/manifold`.
 - **The ladder check**: holds, 25 / 23 / 33 of 36 / 22.
-- **The whole e2e suite** (dev): 152 passed, 0 failed, 1 ignored (the party test).
-- **The gates of rungs 8 to 13 at release**, pinned: every one holds. Rung 8's call across
-  mods reads 732 / 788 / 1,520 against budgets of 700 / 800 / 1,500, within the tenth its
-  check allows, as at rung 12's end.
+- **The whole e2e suite** (dev): 153 passed, 0 failed, 0 ignored. The 1,000-player load row
+  runs at release only (`e6f3ff9`: at dev its server ran past half an hour).
+- **The gates of rungs 8 to 13 at release**, pinned: every one holds, the 1,000-player
+  row's among them. Rung 8's call across mods reads 732 / 788 / 1,520 against budgets of
+  700 / 800 / 1,500, within the tenth its check allows, as at rung 12's end. Rung 13's
+  `happened` runs and claim read up to 284 more than when they were gated (section 7),
+  each within its gate.
 
 End to end, `questbook.rs`: collecting (10 seeds in two stacks, one run, ten counted),
 completing and opening the next with the 3 petals held, a golem the player kills counted
@@ -119,7 +121,10 @@ once and another player's not, the claims (4 bread; the lantern and 50 gold; a s
 nothing; a player who did nothing nothing); a report from another mod counted once and
 completing; a claim the bag can't hold (the bread on the ground, the coins in the purse); a
 failed reward undoing the claim (no bread, no mark); a restart keeping every count, then a
-lowered goal completing on arrival. The party test is ignored, naming E9 and E10.
+lowered goal completing on arrival; a party, which starts with its founder's progress (her
+two seeds, nothing eligible), completes with a member's pickup, can't be claimed by a
+player who joined after, can by an offline member once back, and gives its founder her
+own book back, as she left it, when she leaves.
 
 Scripted (`questbook_run.rs`, 24 tests): among them, arriving holding 10 seeds then picking
 up 6 completes the 16-seed quest at the sixth; a first kill counts once; a quest a
@@ -166,33 +171,44 @@ total smaller. Every other pin holds byte for byte.
 ## 7. Load, measured
 
 `e2e/manifold/tests/questbook_load.rs`, at release, the test binary pinned to CPUs 0-3, the
-lease alone, engine `bd77444565`. Fuel from the engine's cost ledger, each run with the
+lease alone; gated against engine `bd77444565`, and read again on `09fcd5bd34`. Fuel from the engine's cost ledger, each run with the
 ledger's window to itself. Times are the wall time of the system run that held the handler
 (it includes the run's set-up), printed, not gated.
 
-| Run | Fuel | Gate | Time | Spec's guess |
-|---|---|---|---|---|
-| A `happened` run, 1 open quest of 1 task, nothing counts | 6,080 | 6,688 | 179–238 µs | 4,000–9,000, 10–25 µs |
-| A `counts` call (a `Collect`) and its guard | 1,269 | 1,395 | | 150–400 |
-| A `happened` run, 5 open quests of 2 tasks, one counts | 37,066 | 40,772 | 191–202 µs | 12,000–30,000, 25–60 µs |
-| A run that completes a quest and opens the next | 32,277 | 35,504 | 223–255 µs | 15,000–35,000, 40–80 µs |
-| A claim, two rewards (items; coins through the currency's mod) | 13,158 | 14,473 | 228–354 µs | 10,000–25,000, 40–100 µs |
-| A call between mods (`realm.report`, against the same request without it) | 1,459–1,482 | 1,630 | 30 µs | rung 8's call through a trait: 2,008 |
+| Run | Fuel | On `09fcd5bd34` | Gate | Time | Spec's guess |
+|---|---|---|---|---|---|
+| A `happened` run, 1 open quest of 1 task, nothing counts | 6,080 | 6,364 | 6,688 | 179–238 µs | 4,000–9,000, 10–25 µs |
+| A `counts` call (a `Collect`) and its guard | 1,269 | 1,269 | 1,395 | | 150–400 |
+| A `happened` run, 5 open quests of 2 tasks, one counts | 37,066 | 37,350 | 40,772 | 191–202 µs | 12,000–30,000, 25–60 µs |
+| A run that completes a quest and opens the next | 32,277 | 32,387 | 35,504 | 223–255 µs | 15,000–35,000, 40–80 µs |
+| A claim, two rewards (items; coins through the currency's mod) | 13,158 | 13,442 | 14,473 | 228–354 µs | 10,000–25,000, 40–100 µs |
+| A call between mods (`realm.report`, against the same request without it) | 1,459–1,482 | 1,459 | 1,630 | 30 µs | rung 8's call through a trait: 2,008 |
+
+On `09fcd5bd34` a `happened` run and a claim cost 284 more: the questbook's `shared_by`
+now has its default, `Party` (E10), so `holder_for` asks the player's party
+(`player.team`), which it skipped while the engine lost the default. A completion reads
+only 110 more; that difference isn't traced (a completion also calls `entity.players`,
+whose answer for a body changed with E11). The
+gates set against `bd77444565` stand, each new reading within its own.
 
 Every run's fuel is the same in two boots but the call between mods': the player's handles
 go into its bytes as varints, whose length follows the boot's entity ids.
 
 **Load**: each player with 3 open quests of 2 tasks, a pickup each every 2 s (staggered), one
-realm, no parties, over 2,400 ticks. Every drop was picked up and counted once.
+realm, no parties, over 2,400 ticks, players on a square grid five metres apart. Every
+drop was picked up and counted once. 1 and 100 players were gated against `bd77444565`;
+1,000 against `09fcd5bd34`, a window of 29,875 runs taking 951 s (964 s in the final run).
 
 | Players | `happened` runs a tick | The mod's fuel over the window (gate) | A tick | The mod's wall time a tick | Spec's guess (fuel a tick) |
 |---|---|---|---|---|---|
-| 1 | 0.0125 | 1,041,467 (1,145,613) | 434 | 1.3–1.5 µs | 100–250 |
-| 100 | 1.245 | 106,934,254 (117,627,679) | 44,552 | 115–117 µs | 12,000–30,000 |
-| 1,000 | | waits on E12 | | | 120,000–300,000 |
+| 1 | 0.0125 | 1,041,467 (1,145,613); 1,048,427 on `09fcd5bd34` | 434 | 1.1–1.6 µs | 100–250 |
+| 100 | 1.245 | 106,934,254 (117,627,679); 107,623,950 on `09fcd5bd34` | 44,552 | 115–129 µs | 12,000–30,000 |
+| 1,000 | 12.448 | 1,436,889,511 (1,580,578,462); 1,436,916,681 again | 598,704 | 1.12 ms | 120,000–300,000 |
 
-A pickup costs about 35,000 fuel in all: the body's `picked_up` (1,862) and the realm's
-`happened` run. The run decodes the chapter's quests each time (no cache this rung, as
+A pickup costs about 35,000 fuel in all at 100 players (the body's `picked_up`, 1,862, and
+the realm's `happened` run), and about 48,100 at 1,000: a body's `entity.players` lists
+every connected player to find its own, so every pickup grows with the players connected
+(about 14 fuel a player). The run decodes the chapter's quests each time (no cache this rung, as
 decided); that and a `counts` call's struct decode (1,269 against a guess of 150–400) are
 the terms over the guesses. A cache per `revision` is on the later list.
 
@@ -232,7 +248,7 @@ decided; these are mine.
 17. The questbook's test mod's id is `game` (a mod may declare only its own namespace, or
     one its id extends); its errands add a task kind of its own, `Report`.
 18. An optional asset setting (`TeamKind?`) is kept as its tag and the key; its default goes
-    as data (waiting on E10 to be applied).
+    as data (applied since E10).
 19. A realm component is one the mod's data lists in a realm's scope
     (`data/scope_components/`); only `player_joined` reads it this rung.
 20. Team events are heard on the carrier of the realm the player is in; a player who isn't
@@ -244,8 +260,11 @@ decided; these are mine.
 
 ## 10. Not built, and the later list
 
-- Parties end to end (E9, E10). `player_left` on a realm component (the realm is gone by
-  then).
+- `player_left` on a realm component (the realm is gone by then).
+- **A body's player found without listing every connected player.** `entity.players` on a
+  body scans the connected players' list for its own, which makes a pickup cost about 14
+  fuel more for each player connected (35,800 at 100, 48,100 at 1,000). A host call by
+  body, or a lookup kept for the run, would make it flat.
 - **A decoded chapter cached per `revision`** (polish, decided 2026-11-17; the current
   gates stand). A `happened` run decodes every quest of every chapter, and each `counts`
   call decodes its task's struct, every time. What was measured (section 7):
@@ -270,7 +289,6 @@ decided; these are mine.
 - `@key` for a struct's name (`was` for struct names), crafting facts, zone entries, block
   edits as happenings (E-later-2), loot rolls and mail (E-later-3), a dependency's struct in
   a trait field (E-later-1).
-- The 1,000-player load row (E12).
 
 ## 11. The base library
 
@@ -302,5 +320,7 @@ E1, E8, pickups heard · `b46769a` a data kind's read, gated · `0b981b0` E3, E5
 `05d12b8` a mod walks only the host events it declares · `a54d9db` E4, X4, `Coins` ·
 `e262346` the questbook's first boot · `ea48897` team events, a party's founder · `163cfec`
 the questbook end to end · `a59d35c` a book opens on arrival · `96a334a` the questbook's mod,
-gated · `e9ecf3d` load, gated · `ac0b83a` the eight mods re-pinned down · the last, this
-report.
+gated · `e9ecf3d` load, gated · `ac0b83a` the eight mods re-pinned down · `f388401`
+`32d8f19` `4a1d91f` this report · `c4b1446` the party test passes (E9, E10) · `54865fc` the
+1,000-player row, gated (E12) · `e6f3ff9` that row at release only · the last, this
+report's final run.
