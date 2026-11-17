@@ -16,11 +16,11 @@
 //!   of two rewards (items, and coins minted into the purse through the currency's
 //!   mod); and a call between mods (the reporter's `realm.report`, against the
 //!   same request without it), beside rung 8's call through a trait.
-//! - `players_picking_up`: 1 and 100 players, each with three open quests of two
-//!   tasks, each picking up a drop every 2 s (staggered), one realm, no parties,
-//!   over 2,400 ticks: `happened` runs a tick, the mod's fuel over the window
-//!   (gated) and a tick, and its wall time a tick (printed). 1,000 players waits
-//!   on the harness: `Server::join` seeds identities from a `u8`.
+//! - `players_picking_up`: 1, 100 and 1,000 players, each with three open quests
+//!   of two tasks, each picking up a drop every 2 s (staggered), one realm, no
+//!   parties, over 2,400 ticks: `happened` runs a tick, the mod's fuel over the
+//!   window (gated) and a tick, and its wall time a tick (printed). Players stand
+//!   on a square grid five metres apart.
 //!
 //! Run it one test at a time (`--test-threads 1`), at release, pinned.
 
@@ -64,9 +64,10 @@ const RUNS: [(&str, u64); 6] = [
         1_482,
     ),
 ];
-/// The load over the window, as measured against `bd77444565`: players, the mod's
-/// fuel (100 players: 106,922,649 and 106,934,254 in two boots, the larger here).
-const LOAD: [(usize, u64); 2] = [(1, 1_041_467), (100, 106_934_254)];
+/// The load over the window, as measured: players, the mod's fuel. 1 and 100
+/// against `bd77444565` (100: 106,922,649 and 106,934,254 in two boots, the larger
+/// here); 1,000 against `09fcd5bd34` (E12), one boot of 29,875 runs.
+const LOAD: [(usize, u64); 3] = [(1, 1_041_467), (100, 106_934_254), (1_000, 1_436_889_511)];
 
 fn profile() -> &'static str {
     if cfg!(debug_assertions) {
@@ -389,13 +390,26 @@ fn players_picking_up() {
             ..Setup::default()
         });
         let s = &mut r.server;
-        let mut ps: Vec<P> = (0..n).map(|i| join(s, &format!("p{i}"))).collect();
+        // Joined one by one; what the server sends the others meanwhile is
+        // drained, so a thousand idle links hold nothing.
+        let mut ps: Vec<P> = Vec::with_capacity(n);
+        for i in 0..n {
+            ps.push(join(s, &format!("p{i}")));
+            if i % 25 == 24 {
+                for p in &mut ps {
+                    p.client.discard();
+                }
+            }
+        }
         // A grid five metres apart, on the floor (a body spawns above it and
         // falls): each takes only the drops at its own feet.
         s.step(40).unwrap();
         let origin = support::position(s, ps[0].body);
         let at: Vec<glam::Vec3> = (0..n)
-            .map(|i| origin + glam::Vec3::new((i % 10) as f32 * 5.0, 0.0, (i / 10) as f32 * 5.0))
+            .map(|i| {
+                let side = (n as f64).sqrt().ceil() as usize;
+                origin + glam::Vec3::new((i % side) as f32 * 5.0, 0.0, (i / side) as f32 * 5.0)
+            })
             .collect();
         for (p, a) in ps.iter().zip(&at) {
             support::place(s, p.body, *a);
@@ -420,6 +434,11 @@ fn players_picking_up() {
                 }
             }
             s.step(1).unwrap();
+            if (t + 1) % 40 == 0 {
+                for p in &mut ps {
+                    p.client.discard();
+                }
+            }
             if (t + 1) % w == 0 {
                 let (_, f, us) = entries(s, "game");
                 let happened: u64 = labels(s)
