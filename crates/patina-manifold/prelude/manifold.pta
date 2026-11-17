@@ -397,6 +397,10 @@ host fn Inventory.give(stack: ItemStack) fails BagFull = "guest:inventory.give"
 // and their bag. A player who is away is still who they are.
 host let Player.online: bool = "guest:player.online"
 
+// The player's lasting id as text, the same in every session and world: a key
+// for what a mod keeps per player (`"{quest.id}/{player.id}"`) [rung 13].
+host let Player.id: string = "guest:player.id"
+
 // The real-world time: the same for the whole tick, recorded for replays, and it
 // goes on while the server is off [A8]. Written `now()`.
 host fn World.now() -> Moment = "guest:now"

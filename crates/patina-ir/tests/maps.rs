@@ -252,7 +252,7 @@ fn errors(src: &str) -> Vec<(&'static str, u32, String)> {
 fn what_a_map_is_not() {
     let e = errors(
         "component M {
-    var a: [string: int] = [:]
+    var a: [float: int] = [:]
     var b: [int: int] = [1: 2]
     var c: [int: int] = [:]
     pub fn f() {
@@ -279,7 +279,7 @@ fn what_a_map_is_not() {
     );
     assert_eq!(
         e[0].2,
-        "a map's keys can only be ints in this compiler yet, and this is a string"
+        "a map's keys are ints, strings or players in this compiler, and this is a float"
     );
     assert_eq!(e[1].2, "a map starts empty in this compiler: `[:]`");
     assert_eq!(

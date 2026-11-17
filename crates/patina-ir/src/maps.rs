@@ -1,6 +1,7 @@
 //! A map's entries in this run's memory [A5]: rows of one width side by side, in
-//! the order they were put in. A row is its key (an `i64`) and then its value's
-//! flat values, eight bytes each ([`crate::lower::map_stride`]). A var holding a
+//! the order they were put in. A row is its key's flat values (an int's one, a
+//! string's pointer and length, a player's five) and then its value's, eight bytes
+//! each ([`crate::lower::map_stride`]). A var holding a
 //! map keeps where its rows are and how many there are; none (0) is an empty map
 //! no row was ever put in.
 //!
@@ -38,6 +39,12 @@ pub const TABLE_AT: u32 = 12;
 
 /// `find(rows, n, stride, key) -> at`: the row whose key is `key`, or -1.
 pub const FIND: &str = "patina.map.find";
+/// `find_text(rows, n, stride, ptr, len) -> at`: the row whose string key has
+/// these bytes, or -1 [rung 13].
+pub const FIND_TEXT: &str = "patina.map.find_text";
+/// `find_player(rows, n, stride, high, low) -> at`: the row whose player key has
+/// this lasting id, or -1 [rung 13].
+pub const FIND_PLAYER: &str = "patina.map.find_player";
 /// `room(rows, n, stride, extra) -> rows`: the rows, this run's to change in
 /// place, with room for `extra` more after them: the same rows when they are,
 /// else new ones holding them.
@@ -51,7 +58,7 @@ pub const COLUMN: &str = "patina.map.column";
 
 /// Every map function.
 pub fn functions() -> Vec<Function> {
-    vec![find(), room(), cut(), column()]
+    vec![find(), find_text(), find_player(), room(), cut(), column()]
 }
 
 /// The map functions that `fns` call, for a module to carry: those named, and
@@ -105,6 +112,64 @@ fn find() -> Function {
         b.emit(Inst::BrIf(l(done), 1));
         let k = b.load(MemTy::I64, l(at), 0);
         let same = b.bin64(BinOp::Eq, l(k), l(key));
+        b.if_(l(same), |b| b.ret(vec![l(i)]));
+        b.assign(at, Expr::Bin(BinOp::Add, ValTy::I32, l(at), l(stride)));
+        b.assign(i, Expr::Bin(BinOp::Add, ValTy::I32, l(i), i32c(1)));
+        b.emit(Inst::Br(0));
+    });
+    b.ret(vec![i32c(-1)]);
+    b.finish()
+}
+
+/// A string key is its pointer and length, in the row's first two cells.
+fn find_text() -> Function {
+    let mut b = FnBuilder::new(
+        FIND_TEXT,
+        vec![ValTy::I32; 5],
+        vec![ValTy::I32],
+    );
+    let (rows, n, stride) = (b.param(0), b.param(1), b.param(2));
+    let (ptr, len) = (b.param(3), b.param(4));
+    let i = b.set(ValTy::I32, Expr::Op(i32c(0)));
+    let at = b.set(ValTy::I32, Expr::Op(l(rows)));
+    b.loop_(|b| {
+        let done = b.bin32(BinOp::GeS, l(i), l(n));
+        b.emit(Inst::BrIf(l(done), 1));
+        let kp = b.load(MemTy::I32, l(at), 0);
+        let kl = b.load(MemTy::I32, l(at), 8);
+        let same = b.call_fn(
+            runtime::STR_EQ,
+            vec![l(kp), l(kl), l(ptr), l(len)],
+            &[ValTy::I32],
+        )[0];
+        b.if_(l(same), |b| b.ret(vec![l(i)]));
+        b.assign(at, Expr::Bin(BinOp::Add, ValTy::I32, l(at), l(stride)));
+        b.assign(i, Expr::Bin(BinOp::Add, ValTy::I32, l(i), i32c(1)));
+        b.emit(Inst::Br(0));
+    });
+    b.ret(vec![i32c(-1)]);
+    b.finish()
+}
+
+/// A player key is their five values; their lasting id is the second and third.
+fn find_player() -> Function {
+    let mut b = FnBuilder::new(
+        FIND_PLAYER,
+        vec![ValTy::I32, ValTy::I32, ValTy::I32, ValTy::I64, ValTy::I64],
+        vec![ValTy::I32],
+    );
+    let (rows, n, stride) = (b.param(0), b.param(1), b.param(2));
+    let (high, low) = (b.param(3), b.param(4));
+    let i = b.set(ValTy::I32, Expr::Op(i32c(0)));
+    let at = b.set(ValTy::I32, Expr::Op(l(rows)));
+    b.loop_(|b| {
+        let done = b.bin32(BinOp::GeS, l(i), l(n));
+        b.emit(Inst::BrIf(l(done), 1));
+        let h = b.load(MemTy::I64, l(at), 8);
+        let lo = b.load(MemTy::I64, l(at), 16);
+        let sh = b.bin64(BinOp::Eq, l(h), l(high));
+        let sl = b.bin64(BinOp::Eq, l(lo), l(low));
+        let same = b.bin32(BinOp::And, l(sh), l(sl));
         b.if_(l(same), |b| b.ret(vec![l(i)]));
         b.assign(at, Expr::Bin(BinOp::Add, ValTy::I32, l(at), l(stride)));
         b.assign(i, Expr::Bin(BinOp::Add, ValTy::I32, l(i), i32c(1)));

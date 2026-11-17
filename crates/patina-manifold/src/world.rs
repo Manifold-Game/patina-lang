@@ -44,6 +44,48 @@ pub const RANDOM: &str = "patina.world.random";
 /// kind from the experience, a held stack [B7].
 pub const STACK_MINT: &str = "patina.stack.mint";
 
+/// `(high, low) -> (ptr, len)`: a player's lasting id as the text of a UUID,
+/// `xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx`, lowercase: `high` is its first eight
+/// bytes, big-endian, as the engine's `player-id` says [rung 13].
+pub const PLAYER_ID: &str = "patina.player.id";
+
+/// [`PLAYER_ID`]: thirty-six bytes, each hex digit from the top of its half down,
+/// a dash before the ninth, thirteenth, seventeenth and twenty-first digit.
+pub fn player_id_fn() -> Function {
+    let mut b = FnBuilder::new(
+        PLAYER_ID,
+        vec![ValTy::I64, ValTy::I64],
+        vec![ValTy::I32, ValTy::I32],
+    );
+    let halves = [b.param(0), b.param(1)];
+    let buf = b.call_fn(
+        patina_ir::runtime::ALLOC,
+        vec![i32c(36), i32c(1)],
+        &[ValTy::I32],
+    )[0];
+    let mut at = 0u32;
+    for digit in 0..32u32 {
+        if matches!(digit, 8 | 12 | 16 | 20) {
+            b.store(MemTy::U8, l(buf), at, i32c(i32::from(b'-')));
+            at += 1;
+        }
+        let half = halves[(digit / 16) as usize];
+        let shift = 60 - 4 * i64::from(digit % 16);
+        let moved = b.bin64(BinOp::ShrU, l(half), i64c(shift));
+        let nib = b.bin64(BinOp::And, l(moved), i64c(15));
+        let nib = b.un(UnOp::Wrap, ValTy::I64, l(nib));
+        // `0`–`9`, then `a`–`f`: 39 more past nine.
+        let over = b.bin32(BinOp::GtS, l(nib), i32c(9));
+        let past = b.bin32(BinOp::Mul, l(over), i32c(39));
+        let ch = b.bin32(BinOp::Add, l(nib), i32c(48));
+        let ch = b.bin32(BinOp::Add, l(ch), l(past));
+        b.store(MemTy::U8, l(buf), at, l(ch));
+        at += 1;
+    }
+    b.ret(vec![l(buf), i32c(36)]);
+    b.finish()
+}
+
 /// The function a lowering of this module's is called by.
 pub fn name_of(l: &Lowering) -> &'static str {
     match l {

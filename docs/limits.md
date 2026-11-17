@@ -136,7 +136,12 @@ Limits are for each mod, each tick:
 
 ## Maps
 
-- A map's keys are `int`s: "a map's keys can only be ints in this compiler yet".
+- A map's keys are `int`s, `string`s or `Player`s: "a map's keys are ints, strings or
+  players in this compiler". A string key is found by its bytes (`"{quest}/{task}"`
+  made twice is one key), a player by their lasting id; `player.id` is that id as
+  text, for a key that joins it with something else. A map that holds items or coins
+  has `int` keys (its entries' cells are named by the key): "a map that holds items
+  or coins has int keys in this compiler".
 - A map lives in a component's `var` (or `sync var`) and nowhere else, and starts
   empty, `[:]`, with its type written. It can't be copied, passed, given back, written
   out with entries, kept in a struct, or hold a map or a list.

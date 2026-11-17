@@ -542,3 +542,46 @@ component Book {
         ]
     );
 }
+
+#[test]
+fn a_map_is_keyed_by_ints_strings_or_players() {
+    let Some(o) = probe(
+        "pub amount Coins
+component Book {
+    var done: [string: Moment] = [:]
+    var seen: [Player: int] = [:]
+    var bad: [float: int] = [:]
+    var held: [string: Coins] = [:]
+    on use(user: Player) {
+        seen[user] = (seen[user] ?? 0) + 1
+        done[\"first/{user.id}\"] = now()
+    }
+}
+",
+    ) else {
+        return;
+    };
+    let got: Vec<(u32, String, &str, String)> = o
+        .errors()
+        .into_iter()
+        .map(|e| (e.line, e.token, e.code, e.message))
+        .collect();
+    assert_eq!(
+        got,
+        [
+            (
+                5,
+                "float".to_string(),
+                "P0920",
+                "a map's keys are ints, strings or players in this compiler, and this is a float"
+                    .to_string()
+            ),
+            (
+                6,
+                "string".to_string(),
+                "P0920",
+                "a map that holds items or coins has int keys in this compiler".to_string()
+            ),
+        ]
+    );
+}

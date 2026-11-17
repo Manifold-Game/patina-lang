@@ -441,3 +441,43 @@ fn a_run_builds_a_list_and_returns_it() {
     assert!(got.is_empty(), "{got:#?}");
     assert!(o.build.linked.is_some());
 }
+
+#[test]
+fn maps_keyed_by_strings_and_players_build() {
+    let backend = match backend() {
+        Some(b) => b,
+        None => return,
+    };
+    let mut db = Db::new(backend);
+    db.set_assets(assets());
+    db.set_file(
+        "scripts/book.pta",
+        "component Book {
+    sync var done: [string: Moment] = [:]
+    var seen: [Player: int] = [:]
+    var n = 0
+    on use(user: Player) {
+        seen[user] = (seen[user] ?? 0) + 1
+        let key: string = \"first/{user.id}\"
+        if !done.contains(key) { done[key] = now() }
+        for p, times in seen {
+            if p.online { n += times }
+        }
+        for k in done.keys {
+            if k == key { n += 1 }
+        }
+    }
+}
+"
+        .to_string(),
+    );
+    let build = db.build("game", &Default::default());
+    let o = Out { db, build };
+    let got: Vec<(u32, String, &str, String)> = o
+        .errors()
+        .into_iter()
+        .map(|e| (e.line, e.token, e.code, e.message))
+        .collect();
+    assert!(got.is_empty(), "{got:#?}");
+    assert!(o.build.linked.is_some());
+}

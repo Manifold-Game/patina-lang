@@ -142,7 +142,7 @@ fn holds_player(ty: Ty) -> bool {
         Ty::Player => true,
         Ty::Opt(t) => holds_player(*t),
         Ty::Struct(s) => s.fields.iter().any(|(_, t)| holds_player(*t)),
-        Ty::Map(kv) => holds_player(kv.1),
+        Ty::Map(kv) => holds_player(kv.0) || holds_player(kv.1),
         _ => false,
     }
 }
@@ -389,10 +389,16 @@ pub fn list_stride(item: Ty) -> u32 {
     }
 }
 
-/// From one row of a map whose values are `value`s to the next: its key, then
-/// the value's flat values, eight bytes each ([`crate::maps`]).
-pub fn map_stride(value: Ty) -> u32 {
-    8 * (1 + flat(value).len() as u32)
+/// From one row of a map of `key`s to `value`s to the next: the key's flat values,
+/// then the value's, eight bytes each ([`crate::maps`]).
+pub fn map_stride(key: Ty, value: Ty) -> u32 {
+    key_width(key) + 8 * flat(value).len() as u32
+}
+
+/// Where a map row's value starts: after its key's flat values (an int's one, a
+/// string's two, a player's five) [A5; rung 13].
+pub fn key_width(key: Ty) -> u32 {
+    8 * flat(key).len() as u32
 }
 
 /// How a flat value is kept in an eight-byte cell of memory, and the value it
@@ -1132,15 +1138,15 @@ impl Lw<'_> {
         }
     }
 
-    /// A map var's value type, and where its rows are and how many [A5].
-    fn map_rows(&mut self, var: usize) -> (Ty, Operand, Operand) {
+    /// A map var's key and value types, and where its rows are and how many [A5].
+    fn map_rows(&mut self, var: usize) -> (Ty, Ty, Operand, Operand) {
         let slot = self.layout.var(var);
-        let value = match slot.ty {
-            Ty::Map(kv) => kv.1,
-            _ => Ty::Error,
+        let (key, value) = match slot.ty {
+            Ty::Map(kv) => *kv,
+            _ => (Ty::Int, Ty::Error),
         };
         let v = self.load_slot(slot);
-        (value, v[0].clone(), v[1].clone())
+        (key, value, v[0].clone(), v[1].clone())
     }
 
     /// Row `index` of rows `stride` bytes apart from `rows`.
@@ -1152,12 +1158,27 @@ impl Lw<'_> {
         self.set(ValTy::I32, Expr::Bin(BinOp::Add, ValTy::I32, rows, off))
     }
 
-    /// The row of `key` in a map's rows, or -1.
-    fn map_find(&mut self, rows: Operand, n: Operand, stride: u32, key: Operand) -> Operand {
+    /// The row of `key` in a map's rows, or -1: an int is the same int, a string
+    /// the same bytes, a player the same lasting id [rung 13].
+    fn map_find(
+        &mut self,
+        key_ty: Ty,
+        rows: Operand,
+        n: Operand,
+        stride: u32,
+        key: &[Operand],
+    ) -> Operand {
         let at = self.temp(ValTy::I32);
+        let (find, key) = match key_ty {
+            Ty::Str => (crate::maps::FIND_TEXT, key.get(..2)),
+            Ty::Player => (crate::maps::FIND_PLAYER, key.get(1..3)),
+            _ => (crate::maps::FIND, key.get(..1)),
+        };
+        let mut args = vec![rows, n, Operand::I32(stride as i32)];
+        args.extend(key.unwrap_or_default().iter().cloned());
         self.emit(Inst::Call {
-            callee: Callee::Func(crate::maps::FIND.into()),
-            args: vec![rows, n, Operand::I32(stride as i32), key],
+            callee: Callee::Func(find.into()),
+            args,
             results: vec![at],
         });
         Operand::Local(at)
@@ -1259,9 +1280,9 @@ impl Lw<'_> {
         let Some(k) = key.first().cloned() else {
             return;
         };
-        let (ty, rows, n) = self.map_rows(var);
-        let stride = map_stride(ty);
-        let at = self.map_find(rows.clone(), n.clone(), stride, k.clone());
+        let (key_ty, ty, rows, n) = self.map_rows(var);
+        let stride = map_stride(key_ty, ty);
+        let at = self.map_find(key_ty, rows.clone(), n.clone(), stride, &key);
         let there = self.set(
             ValTy::I32,
             Expr::Bin(BinOp::GeS, ValTy::I32, at.clone(), Operand::I32(0)),
@@ -1350,13 +1371,8 @@ impl Lw<'_> {
             vec![],
         );
         let row = self.row_at(Operand::Local(new), Operand::Local(index), stride);
-        self.emit(Inst::Store {
-            ty: MemTy::I64,
-            addr: row.clone(),
-            offset: 0,
-            value: k,
-        });
-        self.store_row(ty, row, 8, value);
+        self.store_row(key_ty, row.clone(), 0, key);
+        self.store_row(ty, row, key_width(key_ty), value);
         let count = self.set(ValTy::I32, Expr::Bin(BinOp::Add, ValTy::I32, n, extra));
         self.map_store(var, Operand::Local(new), count);
     }
@@ -1374,8 +1390,8 @@ impl Lw<'_> {
         else {
             unreachable!("`stmt_for_map` lowers its own kind")
         };
-        let (ty, rows, n) = self.map_rows(*var);
-        let stride = map_stride(ty);
+        let (key_ty, ty, rows, n) = self.map_rows(*var);
+        let stride = map_stride(key_ty, ty);
         // The loop reads these rows: a change while it does is made in new ones.
         let some = self.set(
             ValTy::I32,
@@ -1411,16 +1427,9 @@ impl Lw<'_> {
             Expr::Bin(BinOp::GeS, ValTy::I32, Operand::Local(i), n),
         );
         self.emit(Inst::BrIf(done, 1));
-        let k = self.set(
-            ValTy::I64,
-            Expr::Load {
-                ty: MemTy::I64,
-                addr: Operand::Local(at),
-                offset: 0,
-            },
-        );
-        self.bind(*key, vec![k]);
-        let vals = self.load_row(ty, Operand::Local(at), 8);
+        let k = self.load_row(key_ty, Operand::Local(at), 0);
+        self.bind(*key, k);
+        let vals = self.load_row(ty, Operand::Local(at), key_width(key_ty));
         self.bind(*value, vals);
         self.loop_body(body, labels);
         self.emit(Inst::Set(
@@ -1444,13 +1453,13 @@ impl Lw<'_> {
         let TK::MapKey { op, var, key } = &e.kind else {
             unreachable!("`expr_map_key` lowers its own kind")
         };
-        let k = self.expr(key);
-        let Some(k) = k.first().cloned() else {
+        let ks = self.expr(key);
+        let Some(k) = ks.first().cloned() else {
             return vec![];
         };
-        let (ty, rows, n) = self.map_rows(*var);
-        let stride = map_stride(ty);
-        let at = self.map_find(rows.clone(), n.clone(), stride, k.clone());
+        let (key_ty, ty, rows, n) = self.map_rows(*var);
+        let stride = map_stride(key_ty, ty);
+        let at = self.map_find(key_ty, rows.clone(), n.clone(), stride, &ks);
         let there = self.set(
             ValTy::I32,
             Expr::Bin(BinOp::GeS, ValTy::I32, at.clone(), Operand::I32(0)),
@@ -1465,7 +1474,7 @@ impl Lw<'_> {
         }
         self.out.push(Vec::new());
         let row = self.row_at(rows.clone(), at.clone(), stride);
-        let mut vals = self.load_row(ty, row, 8);
+        let mut vals = self.load_row(ty, row, key_width(key_ty));
         // Taken out, a value that is one of a kind comes out of the entry's cell:
         // the run holds it now [A5, A6].
         if *op == MapOp::Remove
@@ -1566,13 +1575,14 @@ impl Lw<'_> {
         let TK::MapAll { op, var } = &e.kind else {
             unreachable!("`expr_map_all` lowers its own kind")
         };
-        let (ty, rows, n) = self.map_rows(*var);
+        let (key_ty, ty, rows, n) = self.map_rows(*var);
+        let kw = key_width(key_ty);
         let (offset, width, out) = match op {
             MapAll::Count => {
                 return vec![self.set(ValTy::I64, Expr::Un(UnOp::ExtendU, ValTy::I32, n))];
             }
-            MapAll::Keys => (0, 8, list_stride(Ty::Int)),
-            MapAll::Values => (8, 8 * flat(ty).len() as u32, list_stride(ty)),
+            MapAll::Keys => (0, kw, list_stride(key_ty)),
+            MapAll::Values => (kw, 8 * flat(ty).len() as u32, list_stride(ty)),
         };
         let list = self.temp(ValTy::I32);
         self.emit(Inst::Call {
@@ -1580,8 +1590,8 @@ impl Lw<'_> {
             args: vec![
                 rows,
                 n.clone(),
-                Operand::I32(map_stride(ty) as i32),
-                Operand::I32(offset),
+                Operand::I32(map_stride(key_ty, ty) as i32),
+                Operand::I32(offset as i32),
                 Operand::I32(width as i32),
                 Operand::I32(out as i32),
             ],

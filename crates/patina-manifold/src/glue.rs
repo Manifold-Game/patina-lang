@@ -671,6 +671,7 @@ impl<'a> Glue<'a> {
                     self.zone_only_team(m)?
                 }
                 Lowering::TimerRuns => self.timer_runs_fn()?,
+                Lowering::PlayerId => crate::world::player_id_fn(),
                 Lowering::PlacedPosition
                 | Lowering::WorldCarrier
                 | Lowering::TeamOf
@@ -1122,6 +1123,15 @@ impl<'a> Glue<'a> {
                         | Lowering::PathProgress => {
                             needed.insert(binding);
                             out.push(call(crate::world::name_of(lowering), args, results));
+                        }
+                        // A player is their peer, id and body: the id's halves.
+                        Lowering::PlayerId => {
+                            needed.insert(binding);
+                            out.push(call(
+                                crate::world::PLAYER_ID,
+                                args.get(1..3).unwrap_or_default().to_vec(),
+                                results,
+                            ));
                         }
                         // The press's aim is the predicted run's: nothing to carry.
                         Lowering::Aim => {}

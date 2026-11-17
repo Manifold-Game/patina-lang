@@ -418,7 +418,7 @@ pub fn part_decoder(
             continue;
         }
         if let Ty::Map(kv) = ty {
-            decode_map(&mut b, kv.1, p, f, slot.offset);
+            decode_map(&mut b, *kv, p, f, slot.offset);
             continue;
         }
         if let Ty::List(item) = ty {
@@ -489,7 +489,7 @@ pub fn part_encoder(name: &str, c: &ComponentSig, part: &Part, frame: &FrameLayo
         let add = match stored(ty) {
             _ if matches!(ty, Ty::Map(_)) => {
                 let Ty::Map(kv) = ty else { unreachable!() };
-                l(map_size(&mut b, kv.1, f, slot.offset))
+                l(map_size(&mut b, *kv, f, slot.offset))
             }
             // A tag or a value per cell, at most ten bytes each.
             Stored::Cells(n) => i32c(11 * n as i32 + 2),
@@ -520,7 +520,7 @@ pub fn part_encoder(name: &str, c: &ComponentSig, part: &Part, frame: &FrameLayo
             continue;
         }
         if let Ty::Map(kv) = ty {
-            encode_map(&mut b, kv.1, p, f, slot.offset);
+            encode_map(&mut b, *kv, p, f, slot.offset);
             continue;
         }
         if crate::start::in_cells(ty) {
@@ -645,9 +645,9 @@ pub fn decode_list(
 /// they were added, into fixed-stride rows in this run's memory: the key, then the
 /// value's cells, as [`patina_ir::maps`] reads them [A5]. The var's slot holds
 /// where they are and how many.
-pub fn decode_map(b: &mut FnBuilder, value: Ty, p: Local, f: Local, offset: u32) {
+pub fn decode_map(b: &mut FnBuilder, (key, value): (Ty, Ty), p: Local, f: Local, offset: u32) {
     use patina_ir::maps::{CAP_AT, HEADER, LOW_AT, READ_AT, TABLE_AT};
-    let stride = patina_ir::lower::map_stride(value) as i32;
+    let stride = patina_ir::lower::map_stride(key, value) as i32;
     let n = read_varint32(b, p);
     // The rows, after their header: room for as many as there are, no loop reading
     // them, none changed, and where each row's bytes are, so that writing the map
@@ -675,7 +675,7 @@ pub fn decode_map(b: &mut FnBuilder, value: Ty, p: Local, f: Local, offset: u32)
         let done = b.bin32(BinOp::GeS, l(i), l(n));
         b.emit(Inst::BrIf(l(done), 1));
         let mut k = 0;
-        decode_cells(b, Ty::Int, p, row, 0, &mut k);
+        decode_cells(b, key, p, row, 0, &mut k);
         decode_cells(b, value, p, row, 0, &mut k);
         b.assign(
             row,
@@ -691,27 +691,40 @@ pub fn decode_map(b: &mut FnBuilder, value: Ty, p: Local, f: Local, offset: u32)
     b.store(MemTy::I32, l(f), offset + 4, l(n));
 }
 
-/// The most bytes a map's rows take as the engine's list: ten a key, eleven a
-/// cell, and a stack's kind as its key's bytes.
-fn map_size(b: &mut FnBuilder, value: Ty, f: Local, offset: u32) -> Local {
+/// The most bytes a map's rows take as the engine's list: ten an int key, eleven
+/// a cell, and the bytes of a string key and of a stack's kind.
+fn map_size(b: &mut FnBuilder, (key, value): (Ty, Ty), f: Local, offset: u32) -> Local {
     let n = b.load(MemTy::I32, l(f), offset + 4);
-    let cells = patina_ir::lower::flat(value).len() as i32;
-    let per = b.bin32(BinOp::Mul, l(n), i32c(10 + 11 * cells));
+    let flat = patina_ir::lower::flat;
+    let key_bytes = match key {
+        Ty::Int => 10,
+        other => 11 * flat(other).len() as i32,
+    };
+    let cells = flat(value).len() as i32;
+    let per = b.bin32(BinOp::Mul, l(n), i32c(key_bytes + 11 * cells));
     let size = b.bin32(BinOp::Add, l(per), i32c(5));
-    // A stack's kind is text in the row: its length too.
-    if let Some(at) = stack_kind(value) {
-        let stride = patina_ir::lower::map_stride(value) as i32;
+    let kw = patina_ir::lower::key_width(key);
+    // Text in the row: a string key's length, and a stack's kind's.
+    let lens: Vec<u32> = (key == Ty::Str)
+        .then_some(8)
+        .into_iter()
+        .chain(stack_kind(value).map(|at| kw + 8 * (at as u32 + 2)))
+        .collect();
+    if !lens.is_empty() {
+        let stride = patina_ir::lower::map_stride(key, value) as i32;
         let rows = b.load(MemTy::I32, l(f), offset);
         let row = b.set(ValTy::I32, patina_ir::Expr::Op(l(rows)));
         let i = b.set(ValTy::I32, patina_ir::Expr::Op(i32c(0)));
         b.loop_(|b| {
             let done = b.bin32(BinOp::GeS, l(i), l(n));
             b.emit(Inst::BrIf(l(done), 1));
-            let len = b.load(MemTy::I32, l(row), 8 * (1 + at as u32 + 2));
-            b.assign(
-                size,
-                patina_ir::Expr::Bin(BinOp::Add, ValTy::I32, l(size), l(len)),
-            );
+            for at in &lens {
+                let len = b.load(MemTy::I32, l(row), *at);
+                b.assign(
+                    size,
+                    patina_ir::Expr::Bin(BinOp::Add, ValTy::I32, l(size), l(len)),
+                );
+            }
             b.assign(
                 row,
                 patina_ir::Expr::Bin(BinOp::Add, ValTy::I32, l(row), i32c(stride)),
@@ -745,9 +758,9 @@ fn stack_kind(ty: Ty) -> Option<usize> {
 }
 
 /// A map's rows as the engine's `List` of `{ key, value }` records [A5].
-pub fn encode_map(b: &mut FnBuilder, value: Ty, p: Local, f: Local, offset: u32) {
+pub fn encode_map(b: &mut FnBuilder, (key, value): (Ty, Ty), p: Local, f: Local, offset: u32) {
     use patina_ir::maps::{HEADER, LOW_AT, TABLE_AT};
-    let stride = patina_ir::lower::map_stride(value) as i32;
+    let stride = patina_ir::lower::map_stride(key, value) as i32;
     let rows = b.load(MemTy::I32, l(f), offset);
     let n = b.load(MemTy::I32, l(f), offset + 4);
     let n64 = b.un(UnOp::ExtendU, ValTy::I32, l(n));
@@ -792,7 +805,7 @@ pub fn encode_map(b: &mut FnBuilder, value: Ty, p: Local, f: Local, offset: u32)
         let done = b.bin32(BinOp::GeS, l(i), l(n));
         b.emit(Inst::BrIf(l(done), 1));
         let mut k = 0;
-        encode_cells(b, Ty::Int, p, row, 0, &mut k);
+        encode_cells(b, key, p, row, 0, &mut k);
         encode_cells(b, value, p, row, 0, &mut k);
         b.assign(
             row,

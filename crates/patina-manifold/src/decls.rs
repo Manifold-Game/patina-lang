@@ -229,7 +229,7 @@ fn field_kind(ty: Ty, prelude: &HostPrelude, registries: &BTreeMap<String, Strin
         Ty::Map(kv) => Value::variant(
             "List",
             record_kind(
-                vec![("key".into(), Ty::Int), ("value".into(), kv.1)],
+                vec![("key".into(), kv.0), ("value".into(), kv.1)],
                 prelude,
                 registries,
             ),

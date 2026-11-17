@@ -2832,7 +2832,9 @@ fn var_type_ok(ty: Ty) -> bool {
         | Ty::Moment
         | Ty::Task => true,
         // A map of ints to what a map's value may be [A5].
-        Ty::Map(&(Ty::Int, v)) => map_value_ok(v),
+        // A map of ints, strings or players to what a map's value may be [A5;
+        // rung 13].
+        Ty::Map(&(k, v)) if map_key_ok(k) => map_value_ok(v),
         // A place, or a struct of plain values, that may be missing: saved and
         // synced as an optional record [A4, F1].
         Ty::Opt(t) => match *t {
@@ -2868,6 +2870,11 @@ fn map_value_ok(ty: Ty) -> bool {
         }
         other => field_ok(other),
     }
+}
+
+/// A map's key: an int, a string (`<quest>/<task>`) or a player [A5; rung 13].
+fn map_key_ok(ty: Ty) -> bool {
+    matches!(ty, Ty::Int | Ty::Str | Ty::Player)
 }
 
 /// A type a saved record's field may have: plain numbers, bools, enum cases and
@@ -3737,7 +3744,7 @@ pub fn written_type(
     diags: &mut Vec<Diagnostic>,
 ) -> Option<Ty> {
     let optional = |ty: Ty| if t.optional() { Ty::opt(ty) } else { ty };
-    // `[int: Listing]` [A5]. Its keys are ints in this compiler.
+    // `[int: Listing]` [A5]. Its keys are ints, strings or players [rung 13].
     if t.is_map() {
         let key_ref = t.item()?;
         let key = written_type(prelude, amounts, key_ref, diags)?;
@@ -3745,15 +3752,28 @@ pub fn written_type(
         if key.is_error() || value.is_error() {
             return Some(Ty::Error);
         }
-        if key != Ty::Int {
+        if !map_key_ok(key) {
             diags.push(Diagnostic::error(
                 "P0920",
                 key_ref.range(),
                 format!(
-                    "a map's keys can only be ints in this compiler yet, and this is {}",
+                    "a map's keys are ints, strings or players in this compiler, and this is {}",
                     a_type(prelude, key)
                 ),
             ));
+            return Some(Ty::Error);
+        }
+        // A one-of-a-kind value is kept in a cell named by its int key
+        // (`listings/7`) [A5, A6].
+        if key != Ty::Int && value.is_unique() {
+            diags.push(
+                Diagnostic::error(
+                    "P0920",
+                    key_ref.range(),
+                    "a map that holds items or coins has int keys in this compiler",
+                )
+                .help("key it by an int, and keep the text in the value"),
+            );
             return Some(Ty::Error);
         }
         return Some(optional(Ty::map(key, value)));

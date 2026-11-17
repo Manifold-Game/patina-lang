@@ -191,6 +191,9 @@ pub enum Lowering {
     },
     /// `player.online`: they have a connection, as they were found.
     PlayerOnline,
+    /// `player.id`: their lasting id as text, the engine's `PlayerUuid` written
+    /// as a UUID is: worked out from the values code holds [rung 13].
+    PlayerId,
     /// A stack's kind and count, and a kind's name for players (its key, until
     /// translation [C11]): read from the values code holds.
     StackKind,
@@ -324,6 +327,7 @@ fn guest_reads(target: &str, read_mode: &dyn Fn(&str) -> bool) -> bool {
         | "guest:carrier"
         | "guest:stack.kind"
         | "guest:stack.count"
+        | "guest:player.id"
         | "guest:block.position"
         | "guest:entity.pending" => true,
         "guest:players.count" => read_mode("manifold:entity/entity#players-in"),
@@ -576,6 +580,7 @@ pub fn resolve(bundle: &HostBundle, prelude: &HostPrelude) -> Result<Resolved, S
                 func: split_function("manifold:world/world-time#now-ms", &version)?,
             },
             Some("guest:player.online") => Lowering::PlayerOnline,
+            Some("guest:player.id") => Lowering::PlayerId,
             Some("guest:stack.kind") => Lowering::StackKind,
             Some("guest:stack.count") => Lowering::StackCount,
             Some("guest:item.name") => Lowering::ItemName,
