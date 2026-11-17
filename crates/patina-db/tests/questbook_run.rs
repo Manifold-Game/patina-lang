@@ -1618,6 +1618,137 @@ fn a_player_entering_a_realm_is_heard_on_its_carrier() {
     );
 }
 
+// ---- a party forms (Q4) -------------------------------------------------------------
+
+/// Cara: connected, with a book of her own.
+const CARA: Player = Player {
+    peer: 8,
+    high: 0x2222_3333_4444_5555,
+    low: 0x6666_7777_8888_9999,
+    body: 5,
+    body_id: 50,
+};
+
+/// `TeamJoined { team, player }` for `p`, as the world system takes it.
+fn joined_batch(backend: &patina_manifold::Backend, team: u64, p: Player) -> Vec<u8> {
+    let joined = backend
+        .bundle
+        .schemas
+        .variant("HostEvent", "TeamJoined")
+        .unwrap()
+        .index as u64;
+    let mut record = Bytes::default().uint(1).uint(1).uint(joined).uint(team);
+    record.0.extend_from_slice(&lasting(p));
+    record.done()
+}
+
+/// The world system run once, on what `take-events` hands it.
+fn world_system(run: &mut Run<'_>) {
+    run.call("patina.sys.world", &[Val::I32(1)]).unwrap();
+    run.call("patina.rt.post", &[Val::I32(0)]).unwrap();
+}
+
+#[test]
+fn a_partys_founder_brings_their_progress_and_who_joins_later_does_not() {
+    let Some(backend) = backend() else { return };
+    let linked = questbook(&backend);
+    let decls = declared(&backend, &linked);
+    let world = Rc::new(RefCell::new(World {
+        now_ms: 1_000,
+        revision: 3,
+        chapters: vec![("game:harvest".into(), chapter_bytes())],
+        players: vec![ANNE, CARA],
+        handles: [
+            (ANNE.body_id, ANNE.body),
+            (CARA.body_id, CARA.body),
+            (CARRIER.1, CARRIER.0),
+            (PARTY.1, PARTY.0),
+        ]
+        .into(),
+        ..World::default()
+    }));
+    world
+        .borrow_mut()
+        .bags
+        .insert(ANNE.body, [("game:night_petal".to_string(), 3)].into());
+    let raised = Rc::new(RefCell::new(Vec::new()));
+    let batch = Rc::new(RefCell::new(Vec::new()));
+    let mut h = Scripted::new();
+    engine(&mut h, &backend, Rc::clone(&world));
+    realm(&mut h, &backend, Rc::clone(&raised));
+    give(&mut h, &decls, CARRIER.0, "questbook");
+    give(&mut h, &decls, ANNE.body, "quest_progress");
+    give(&mut h, &decls, CARA.body, "quest_progress");
+    give(&mut h, &decls, PARTY.0, "party");
+    let events = Rc::clone(&batch);
+    h.on("manifold:core/host-events#take-events", move |cx, args| {
+        let rp = args[args.len() - 1].i32() as u32;
+        let bytes = events.borrow().clone();
+        let at = cx.alloc(&bytes);
+        cx.u32(rp, at);
+        cx.u32(rp + 4, bytes.len() as u32);
+        Ok(vec![])
+    });
+    h.on("manifold:core/host-events#handled", |_, _| Ok(vec![]));
+    let mut run = Run::new(&linked, h);
+
+    // On her own, Anne completes the first quest; Cara starts it.
+    happened(&mut run, ANNE, Seen::Picked("base:wheat_seeds", 10));
+    world.borrow_mut().now_ms = 2_000;
+    happened(&mut run, ANNE, Seen::Picked("base:wheat_seeds", 7));
+    happened(&mut run, CARA, Seen::Picked("base:wheat_seeds", 4));
+    let anne_alone = progress(&mut run, ANNE.body);
+    let cara_alone = progress(&mut run, CARA.body);
+
+    // Anne founds a party: its book is hers, what she has open, counted and done;
+    // who may claim, and who has, stay her own.
+    {
+        let mut w = world.borrow_mut();
+        w.teams.insert(PARTY.1, vec![(ANNE.high, ANNE.low)]);
+        w.team_of
+            .insert((ANNE.high, ANNE.low, "game:party".into()), PARTY.1);
+    }
+    *batch.borrow_mut() = joined_batch(&backend, PARTY.1, ANNE);
+    world_system(&mut run);
+    let first = "game:harvest/first_seeds";
+    let next = "game:harvest/night_gardener";
+    let want = rows(Bytes::default(), &[(next, 3)]);
+    let want = tallies(
+        want,
+        &[("game:harvest/night_gardener/petals", 3, "Collect")],
+    );
+    let want = rows(want, &[(first, 2_000)]);
+    let want = rows(want, &[]);
+    let want = rows(want, &[]).done();
+    assert_eq!(progress(&mut run, PARTY.0), want);
+    assert_eq!(progress(&mut run, ANNE.body), anne_alone);
+
+    // Cara joins: the party's book stays as it was, and hers is untouched.
+    {
+        let mut w = world.borrow_mut();
+        w.teams
+            .insert(PARTY.1, vec![(ANNE.high, ANNE.low), (CARA.high, CARA.low)]);
+        w.team_of
+            .insert((CARA.high, CARA.low, "game:party".into()), PARTY.1);
+    }
+    *batch.borrow_mut() = joined_batch(&backend, PARTY.1, CARA);
+    world_system(&mut run);
+    assert_eq!(progress(&mut run, PARTY.0), want);
+    assert_eq!(progress(&mut run, CARA.body), cara_alone);
+
+    // Anne leaves: she is back on her own book, as she left it.
+    {
+        let mut w = world.borrow_mut();
+        w.teams.insert(PARTY.1, vec![(CARA.high, CARA.low)]);
+        w.team_of.remove(&(ANNE.high, ANNE.low, "game:party".into()));
+    }
+    assert_eq!(progress(&mut run, ANNE.body), anne_alone);
+    world.borrow_mut().now_ms = 3_000;
+    happened(&mut run, ANNE, Seen::Killed("frostcraft:ice_golem"));
+    assert_ne!(progress(&mut run, ANNE.body), anne_alone);
+    assert_eq!(progress(&mut run, PARTY.0), want);
+}
+
 // ---- stage 5: summed raises (E4) ----------------------------------------------------
 
 /// A mod whose event carries a value whose case sums: a use raises a pickup of 4

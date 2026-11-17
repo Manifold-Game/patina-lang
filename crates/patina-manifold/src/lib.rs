@@ -1395,6 +1395,16 @@ impl Backend {
                 }
                 glue::add_once(&mut m, f);
             }
+            // A team's event finds its player again by their lasting id.
+            if m.function(patina_ir::lower::task_rt::PLAYER_AGAIN)
+                .is_none()
+                && m.functions
+                    .iter()
+                    .any(|f| calls(&f.body, patina_ir::lower::task_rt::PLAYER_AGAIN))
+            {
+                let f = glue.player_again_fn(&mut m)?;
+                m.functions.push(f);
+            }
             systems.push(SystemDecl {
                 name: tasks::SYSTEM_WORLD.into(),
                 read_set: vec![],

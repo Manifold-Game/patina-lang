@@ -15,6 +15,21 @@ component Questbook {
         }
     }
 
+    // A party forms: its founder's progress (their first join) is the party's (Q4).
+    // Who joins later sees the party's; who leaves goes back to their own, untouched.
+    on team_joined(team: Team, player: Player) {
+        if let kind = shared_by {
+            if let party = player.team(kind) {
+                if let founder = team.players.first {
+                    if party == team && founder.id == player.id {
+                        team.add(QuestProgress)
+                        player.QuestProgress.share_with(team)
+                    }
+                }
+            }
+        }
+    }
+
     on request claim(player: Player, quest: Quest, choice: int? = none) {
         let book = holder_for(player).QuestProgress
         if !book.can_claim(quest, by: player) { return }   // complete, eligible, not yet claimed

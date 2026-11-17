@@ -302,6 +302,11 @@ host type Team: placed
 // The team of `kind` the player is on, if any.
 host fn Player.team(kind: TeamKind) -> Team? = "Player.team_of"
 
+// A player joined a team, or left one: heard by the components of the carrier of
+// the realm the player is in (a player who isn't here is heard by none) [Q4; rung 13].
+host event team_joined(team: Team, player: Player) = "Team.joined"
+host event team_left(team: Team, player: Player) = "Team.left"
+
 // The players an entity stands for: a player's body, its player; a team's entity,
 // the team's members, those away included [M6; rung 13].
 host let Entity.players: [Player] = "guest:entity.players"

@@ -277,6 +277,10 @@ pub struct Resolved {
     /// The world events the prelude names (`player_joined`): each binding's
     /// `HostEvent` variant index and kind bit.
     pub world_events: BTreeMap<BindingId, (u32, u32)>,
+    /// The variants of [`Self::world_events`] that are a team's (`Team.joined`,
+    /// `Team.left`): the team, then the player by their lasting id, heard on the
+    /// carrier of the player's realm [Q4; rung 13].
+    pub team_events: std::collections::BTreeSet<u32>,
     /// The prelude's `load` event: a component's paused call was lost
     /// (`tasks.take-lost`) [M4].
     pub load_event: Option<BindingId>,
@@ -779,24 +783,26 @@ pub fn resolve(bundle: &HostBundle, prelude: &HostPrelude) -> Result<Resolved, S
     };
     // World events: on the host channel, as `HostEvent` records.
     let mut world_events = BTreeMap::new();
+    let mut team_events = std::collections::BTreeSet::new();
     for e in &prelude.events {
         let Some(target) = e.target.as_deref() else {
             continue;
         };
-        let Some(("World", name)) = target.split_once('.') else {
+        let Some((kind @ ("World" | "Team"), name)) = target.split_once('.') else {
             continue;
         };
-        let ev = d.event("World", name)?;
+        let ev = d.event(kind, name)?;
         let variant = ev
             .payload
             .rsplit("::")
             .next()
             .unwrap_or(&ev.payload)
             .to_string();
-        world_events.insert(
-            e.id,
-            (bundle.schemas.variant("HostEvent", &variant)?.index, ev.bit),
-        );
+        let index = bundle.schemas.variant("HostEvent", &variant)?.index;
+        world_events.insert(e.id, (index, ev.bit));
+        if kind == "Team" {
+            team_events.insert(index);
+        }
     }
     let script_event = bundle
         .schemas
@@ -863,6 +869,7 @@ pub fn resolve(bundle: &HostBundle, prelude: &HostPrelude) -> Result<Resolved, S
             .collect(),
         assets_told: d.assets_predicted.is_some(),
         world_events,
+        team_events,
         load_event: prelude
             .events
             .iter()

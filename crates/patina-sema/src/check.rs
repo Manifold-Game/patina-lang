@@ -8277,6 +8277,9 @@ impl Cx<'_> {
             // (`drop.dropped_by == friend`) [H6].
             || matches!(t, Ty::Entity)
             || matches!(t, Ty::Opt(inner) if *inner == Ty::Entity)
+            // Two placed things or teams: the same by their lasting ids
+            // (`party == team`) [M6; rung 13].
+            || matches!(t, Ty::Host(h) if h.repr == crate::ty::Repr::Placed)
             || matches!(
                 t,
                 Ty::Int

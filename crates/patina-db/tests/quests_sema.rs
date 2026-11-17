@@ -439,6 +439,37 @@ component Q4 {
     assert!(pir.contains("patina.host.team.of"), "{pir}");
 }
 
+#[test]
+fn a_team_joined_compares_teams_and_reads_its_players() {
+    let Some(o) = probe(
+        "component Party {
+    var founded = 0
+}
+component Q4 {
+    let shared_by: TeamKind? = Party
+    var n = 0
+    on team_joined(team: Team, player: Player) {
+        if let kind = shared_by {
+            if let party = player.team(kind) {
+                if let founder = team.players.first {
+                    if party == team && founder.id == player.id { n += 1 }
+                }
+            }
+        }
+    }
+}
+",
+    ) else {
+        return;
+    };
+    o.clean();
+    // Two teams are one by their lasting ids: one comparison of two longs.
+    let pir = o.pir("Q4.team_joined");
+    assert!(pir.contains("Eq.I64"), "{pir}");
+    // What an entity has, a team has: its players, read from the team's entity.
+    assert!(pir.contains("patina.entity.players"), "{pir}");
+}
+
 // ---- stage 2: the realm's events and the player's realm -------------------------
 
 #[test]

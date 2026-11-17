@@ -1032,6 +1032,22 @@ impl Glue<'_> {
             .ok()
             .map(|v| v.index)
             .filter(|e| variants.contains(e));
+        // A player joined or left a team: heard on the carrier of the realm the
+        // player is in [Q4; rung 13].
+        let teams: Vec<u32> = variants
+            .iter()
+            .copied()
+            .filter(|v| self.resolved.team_events.contains(v))
+            .collect();
+        let realm_of = match teams.is_empty() {
+            true => None,
+            false => {
+                let (of, of_sig) = self.import(m, &spaces, "realm-of-player")?;
+                let of_ret = self.types.result_of(&spaces, "realm-of-player")?;
+                let (opo, _) = self.types.option_payload(&of_ret)?;
+                Some((of, of_sig, of_ret, opo))
+            }
+        };
         b.loop_(|b| {
             let done = b.bin32(BinOp::GeS, l(i), l(count));
             b.emit(Inst::BrIf(l(done), 1));
@@ -1137,6 +1153,129 @@ impl Glue<'_> {
                             });
                             b.un(UnOp::Eqz, ValTy::I32, l(is_entered))
                         });
+                        // A team's: built only where a handler hears one.
+                        let team_guard = realm_of.as_ref().map(|(of, of_sig, of_ret, opo)| {
+                            let is_team = b.set(ValTy::I32, Expr::Op(i32c(0)));
+                            for &tv in &teams {
+                                let is = b.bin32(BinOp::Eq, l(tag), i32c(tv as i32));
+                                b.assign(
+                                    is_team,
+                                    Expr::Bin(BinOp::Or, ValTy::I32, l(is_team), l(is)),
+                                );
+                            }
+                            b.if_(l(is_team), |b| {
+                                // `TeamJoined { team, player: [u8; 16] }`, and `TeamLeft`.
+                                let team = read_varint(b, p);
+                                let high = crate::requests::read_be64(b, p);
+                                let low = crate::requests::read_be64(b, p);
+                                let found = b.call_fn(
+                                    patina_ir::lower::task_rt::PLAYER_AGAIN,
+                                    vec![l(high), l(low)],
+                                    &[ValTy::I64; 3],
+                                );
+                                // A player who isn't here is in no realm.
+                                let here = b.bin64(BinOp::Ne, l(found[0]), i64c(0));
+                                b.if_(l(here), |b| {
+                                    let or = Self::alloc(b, self.types.size(of_ret).max(16), 8);
+                                    let args = vec![l(found[0]), l(or)];
+                                    if let Err(e) = self.checked_read(of_sig, &args, b) {
+                                        inner = Err(e);
+                                    }
+                                    b.emit(Inst::Call {
+                                        callee: of.clone(),
+                                        args,
+                                        results: vec![],
+                                    });
+                                    let has = b.load(MemTy::U8, l(or), 0);
+                                    b.if_(l(has), |b| {
+                                        let ptr = b.load(MemTy::I32, l(or), *opo);
+                                        let len = b.load(MemTy::I32, l(or), *opo + 4);
+                                        let wide =
+                                            |b: &mut FnBuilder, x: Local, at: usize| -> Operand {
+                                                if scope_flat.get(at) == Some(&ValTy::I64) {
+                                                    l(b.un(UnOp::ExtendU, ValTy::I32, l(x)))
+                                                } else {
+                                                    l(x)
+                                                }
+                                            };
+                                        let (rp, rn) = (wide(b, ptr, 1), wide(b, len, 2));
+                                        let cr = Self::alloc(
+                                            b,
+                                            self.types.size(&carrier_ret).max(16),
+                                            8,
+                                        );
+                                        let mut args = fill(
+                                            vec![i32c(realm_case as i32), rp, rn],
+                                            &scope_flat,
+                                        );
+                                        args.push(l(cr));
+                                        if let Err(e) = self.checked_read(&carrier_sig, &args, b) {
+                                            inner = Err(e);
+                                        }
+                                        b.emit(Inst::Call {
+                                            callee: carrier.clone(),
+                                            args,
+                                            results: vec![],
+                                        });
+                                        let has = b.load(MemTy::U8, l(cr), 0);
+                                        b.if_(l(has), |b| {
+                                            let target = b.load(MemTy::I64, l(cr), cpo);
+                                            let rr = Self::alloc(
+                                                b,
+                                                self.types.size(&ref_ret).max(16),
+                                                8,
+                                            );
+                                            let args = vec![l(target), l(rr)];
+                                            if let Err(e) = self.checked_read(&ref_sig, &args, b) {
+                                                inner = Err(e);
+                                            }
+                                            b.emit(Inst::Call {
+                                                callee: ref_of.clone(),
+                                                args,
+                                                results: vec![],
+                                            });
+                                            let tid =
+                                                b.load(MemTy::I64, l(rr), rpo + ropt_po + rid_off);
+                                            for d in dispatches
+                                                .iter()
+                                                .filter(|d| teams.contains(&d.variant))
+                                            {
+                                                let is = b.bin32(
+                                                    BinOp::Eq,
+                                                    l(tag),
+                                                    i32c(d.variant as i32),
+                                                );
+                                                b.if_(l(is), |b| {
+                                                    b.call_fn(
+                                                        &world_dispatch_name(
+                                                            &frames[d.component],
+                                                            d,
+                                                        ),
+                                                        vec![
+                                                            l(handle),
+                                                            l(target),
+                                                            l(tid),
+                                                            l(team),
+                                                            l(found[0]),
+                                                            l(high),
+                                                            l(low),
+                                                            l(found[1]),
+                                                            l(found[2]),
+                                                        ],
+                                                        &[],
+                                                    );
+                                                });
+                                            }
+                                        });
+                                    });
+                                });
+                            });
+                            b.un(UnOp::Eqz, ValTy::I32, l(is_team))
+                        });
+                        let joined_guard = match (joined_guard, team_guard) {
+                            (Some(a), Some(t)) => Some(b.bin32(BinOp::And, l(a), l(t))),
+                            (a, t) => a.or(t),
+                        };
                         let mut joined = |b: &mut FnBuilder| {
                             // `PlayerJoined { peer, player: [u8; 16], space }`.
                             let peer = read_varint(b, p);
@@ -1178,7 +1317,9 @@ impl Glue<'_> {
                                     vec![l(peer)],
                                     &[ValTy::I32, ValTy::I64, ValTy::I64, ValTy::I64, ValTy::I64],
                                 );
-                                for d in dispatches.iter().filter(|d| Some(d.variant) != entered) {
+                                for d in dispatches.iter().filter(|d| {
+                                    Some(d.variant) != entered && !teams.contains(&d.variant)
+                                }) {
                                     let is = b.bin32(BinOp::Eq, l(tag), i32c(d.variant as i32));
                                     b.if_(l(is), |b| {
                                         b.call_fn(
@@ -1248,22 +1389,18 @@ impl Glue<'_> {
         let (commit, _) = self.import(m, &journal, "commit")?;
         let (enter, _) = self.import(m, &diag, "enter")?;
         let (leave, _) = self.import(m, &diag, "leave")?;
-        let mut b = FnBuilder::new(
-            world_dispatch_name(&frames[d.component], d),
-            vec![
-                ValTy::I32,
-                ValTy::I64,
-                ValTy::I64,
-                ValTy::I64,
-                ValTy::I64,
-                ValTy::I64,
-                ValTy::I64,
-                ValTy::I64,
-            ],
-            vec![],
-        );
+        // A team's event carries the team before the player [Q4; rung 13].
+        let team = self.resolved.team_events.contains(&d.variant);
+        let mut params = vec![ValTy::I32, ValTy::I64, ValTy::I64];
+        params.extend([ValTy::I64; 5]);
+        if team {
+            params.push(ValTy::I64);
+        }
+        let mut b = FnBuilder::new(world_dispatch_name(&frames[d.component], d), params, vec![]);
         let (handle, target, tid) = (b.param(0), b.param(1), b.param(2));
-        let player: Vec<Operand> = (3..8).map(|k| l(b.param(k))).collect();
+        let first = if team { 4 } else { 3 };
+        let player: Vec<Operand> = (first..first + 5).map(|k| l(b.param(k))).collect();
+        let team_value = team.then(|| l(b.param(3)));
         for &c in &d.reach {
             let present = self.carries(&mut b, frames, c, l(handle), l(target));
             let absent = b.un(UnOp::Eqz, ValTy::I32, l(present));
@@ -1277,8 +1414,18 @@ impl Glue<'_> {
         });
         let ctx = self.open_frames(&mut b, frames, &d.reach, l(handle), l(target));
         let mut args = vec![l(ctx), l(target), l(tid)];
-        if !d.handler.params.is_empty() {
-            args.extend(player);
+        match team_value {
+            // The team, then the player, as the handler names them.
+            Some(t) => {
+                if !d.handler.params.is_empty() {
+                    args.push(t);
+                }
+                if d.handler.params.len() >= 2 {
+                    args.extend(player);
+                }
+            }
+            None if !d.handler.params.is_empty() => args.extend(player),
+            None => {}
         }
         b.call_fn(&d.handler.qualified, args, &[]);
         Self::flush_frames(&mut b, ctx);

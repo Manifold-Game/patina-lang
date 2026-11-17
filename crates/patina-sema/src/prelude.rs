@@ -287,7 +287,10 @@ impl HostPrelude {
             .iter()
             .find(|m| m.receiver == receiver && m.name == name)
             .or_else(|| {
-                (receiver == Ty::Player)
+                // A player is an entity (its body), and a placed thing or a team
+                // is one by its lasting id [M1, M6]: what an entity has, they have.
+                (receiver == Ty::Player
+                    || matches!(receiver, Ty::Host(h) if h.repr == crate::ty::Repr::Placed))
                     .then(|| {
                         self.members
                             .iter()

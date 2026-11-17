@@ -59,6 +59,18 @@ pub component QuestProgress {
         return done.contains(quest.id) && eligible.contains(key) && !claimed.contains(key)
     }
 
+    // A party's book starts as its founder's (Q4): what this book has open, counted
+    // and done, handed to the party's, row by row. Who may claim, and who has, stay
+    // each player's own.
+    pub fn share_with(party: Entity with QuestProgress) {
+        for id, at in open { party.QuestProgress.adopt_open(id, at: at) }
+        for key, tally in counts { party.QuestProgress.adopt_count(key, tally: tally) }
+        for id, at in done { party.QuestProgress.adopt_done(id, at: at) }
+    }
+    pub fn adopt_open(id: string, at: int) { open[id] = at }
+    pub fn adopt_count(key: string, tally: Tally) { counts[key] = tally }
+    pub fn adopt_done(id: string, at: Moment) { done[id] = at }
+
     pub fn mark_claimed(quest: Quest, by: Player) {
         claimed["{quest.id}/{by.id}"] = now()
         let left = (unclaimed[quest.id] ?? 1) - 1
