@@ -4084,6 +4084,7 @@ dependencies = [
  "manifold-item",
  "manifold-mod-archive",
  "manifold-model",
+ "manifold-model-fixture-gen",
  "manifold-modloader",
  "manifold-net",
  "manifold-player",

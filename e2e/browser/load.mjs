@@ -30,7 +30,8 @@ if (!engine || mods.length === 0) {
 const E2E = join(engine, 'crates/manifold-host-web/e2e');
 const { launchChromium } = await import(pathToFileURL(join(E2E, 'browser-platform.mjs')));
 const { BUNDLES, requireBundle } = await import(pathToFileURL(join(E2E, 'bundle.mjs')));
-requireBundle(BUNDLES.anyGame);
+// The no-game bundle (build-bundle.sh): the page bakes no game, as a join's does.
+requireBundle(BUNDLES.noGame);
 
 const PORT = Number(process.env.PROBE_PORT || 8133);
 const LOAD_TIMEOUT_MS = 90000;

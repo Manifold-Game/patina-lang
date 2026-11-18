@@ -12,8 +12,10 @@
 set -u
 cd "$(dirname "$0")" || exit 2
 
-# rung | cargo test's target | the gate's test, where its file holds other tests. A
-# test that measures and only prints is here too: it runs at release, or not at all.
+# rung | cargo test's target | the gate's test, where its file holds other tests |
+# `unpinned` for a gate that measures nothing and needs the machine's cores (pages
+# rendering on SwiftShader). A test that measures and only prints is here too: it runs
+# at release, or not at all.
 GATES=(
     "8|--test freeze|the_cost_of_a_call_across_mods"
     "9|--test tower_load|"
@@ -25,8 +27,9 @@ GATES=(
     "12|--test magpie_load|"
     "13|--test questbook_load|"
     "14|--test rope_load|"
-    # Needs the engine's web bundle (e2e/browser/build-bundle.sh) and Node.
+    # Need what e2e/browser/build-bundle.sh builds, and Node.
     "15|--test browser_load|"
+    "15|--test browser_grapple||unpinned"
 )
 
 export CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER="taskset -c ${RELEASE_GATES_CPUS:-0-3}"
@@ -42,13 +45,15 @@ for gate in "${GATES[@]}"; do
     if [ -n "${1:-}" ] && [[ "$gate" != *"$1"* ]]; then
         continue
     fi
-    IFS='|' read -r rung target name <<<"$gate"
+    IFS='|' read -r rung target name pin <<<"$gate"
     exact=()
     [ -n "$name" ] && exact=(--exact)
+    unpin=()
+    [ "$pin" = unpinned ] && unpin=(env -u CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER)
     echo "== release gate, rung $rung: $target${name:+ $name} $(date +%H:%M)"
     # $target is two words (`--test <file>`) and $name one or none.
     # shellcheck disable=SC2086
-    if ! cargo test --release --no-fail-fast $target $name -- \
+    if ! "${unpin[@]}" cargo test --release --no-fail-fast $target $name -- \
         --ignored --nocapture --test-threads 1 "${exact[@]}"; then
         failed+=("rung $rung: $target${name:+ $name}")
     fi

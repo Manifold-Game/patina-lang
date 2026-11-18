@@ -73,9 +73,15 @@ missing client artifact; and a presser predicts the grapple and draws its rope f
 published `.mod` installed in a session. It needs Node with the pinned jco and
 Playwright's Chromium, as the engine's publish does. `tests/browser_load.rs` loads the
 published `.mod`s through the browser client's own delivered-mod path in headless,
-muted Chromium (`e2e/browser/load.mjs`), cold and from the cached glue; a release gate,
-it needs the engine's web bundle, built from the linked engine by
-`e2e/browser/build-bundle.sh`.
+muted Chromium (`e2e/browser/load.mjs`), cold and from the cached glue.
+`tests/browser_grapple.rs` runs the grapple and its rope in the browser host
+(`e2e/browser/grapple.mjs`, through the engine's own test browser): the engine's harness
+host with the published mods installed, and headless, muted pages on the no-game page
+that join it; one session predicts the press with nothing undone or diverged, another
+(pages rendering on SwiftShader, so a model is posed) draws the rope from the presser's
+posed hand to the anchor on the presser's page and an observer's, and none after release.
+Both are release gates; they need what `e2e/browser/build-bundle.sh` builds from the
+linked engine (the no-game web bundle, the harness host and the host game's mods).
 
 `tests/support` is shared by all of them: a test mod's sources copied to a temp folder
 and built there by the real driver (`patina::driver`, with verify mode on), readers of
