@@ -115,6 +115,11 @@ fn each_example_mod_publishes_with_its_browser_form() {
             r.unmodeled, example.unmodeled,
             "{id}: the cases not compared"
         );
+        // Published with them only by the allowance, which the receipt records.
+        assert_eq!(
+            r.uncompared_allowed, example.allow_uncompared,
+            "{id}: the allowance"
+        );
         // What each case ran on the Wasmtime side, for the report: the gate's world
         // has no geometry, so a trace there meets nothing.
         let wasm = std::fs::read_dir(&dir)
@@ -288,6 +293,7 @@ fn every_case_of_the_examples_is_compared_and_runs() {
         let (_, published, dir) = publish(tmp.path(), example);
         let r = &published.receipt;
         assert!(r.unmodeled.is_empty(), "{}: {:?}", example.id, r.unmodeled);
+        assert!(!r.uncompared_allowed, "{}: no allowance", example.id);
         assert_eq!(
             r.matched_cases,
             r.server_cases + r.client_cases + r.predicted_cases + 2,

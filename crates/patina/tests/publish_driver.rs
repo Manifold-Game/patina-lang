@@ -247,8 +247,12 @@ fn the_packers_process_is_asked_as_cargo_runs_it() {
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
         path
     };
-    let packs = CargoMod(script("packs", 0));
-    let refuses = CargoMod(script("refuses", 1));
+    let packs = CargoMod::at(script("packs", 0));
+    let refuses = CargoMod::at(script("refuses", 1));
+    let allowing = CargoMod {
+        allow_uncompared: true,
+        ..CargoMod::at(script("allows", 0))
+    };
 
     assert_eq!(packs.sdk().as_deref(), Ok("0.2"));
     assert_eq!(
@@ -261,6 +265,14 @@ fn the_packers_process_is_asked_as_cargo_runs_it() {
         std::fs::read_to_string(dir.join("packs.argv")).unwrap(),
         "mod --version\nmod publish --manifest m/mod.toml --component m/c.wasm\n"
     );
+    // The allowance is the packer's own flag.
+    allowing
+        .publish(Path::new("m/mod.toml"), Path::new("m/c.wasm"))
+        .unwrap();
+    assert_eq!(
+        std::fs::read_to_string(dir.join("allows.argv")).unwrap(),
+        "mod publish --manifest m/mod.toml --component m/c.wasm --allow-uncompared\n"
+    );
     assert_eq!(
         refuses.publish(Path::new("m/mod.toml"), Path::new("m/c.wasm")),
         Err(vec![
@@ -269,7 +281,7 @@ fn the_packers_process_is_asked_as_cargo_runs_it() {
             "a line on stderr".to_string(),
         ])
     );
-    let missing = CargoMod(dir.join("no-such-cargo-mod"));
+    let missing = CargoMod::at(dir.join("no-such-cargo-mod"));
     let e = missing.sdk().unwrap_err();
     assert!(
         e.starts_with(&format!("{} could not be run: ", missing.name())),

@@ -16,6 +16,8 @@ use crate::support::{Session, copy_sources, repo};
 /// The engine's packer, in-process: E1's library call.
 #[derive(Default)]
 pub struct EnginePacker {
+    /// Publish though the gate could not compare a case (`--allow-uncompared`).
+    pub allow_uncompared: bool,
     pub published: RefCell<Option<Published>>,
 }
 
@@ -31,6 +33,7 @@ impl Packer for EnginePacker {
             out: None,
             provenance: None,
             assets_validated: false,
+            allow_uncompared: self.allow_uncompared,
         })
         .map_err(|e| {
             format!("{e:#}")
@@ -63,6 +66,9 @@ pub struct Example {
     pub cases: (u32, u32, u32, u32),
     /// The cases its browser half could not compare, each `case: import`.
     pub unmodeled: &'static [&'static str],
+    /// Published with them (`--allow-uncompared`), until the engine's E7 lets the
+    /// gate compare them: the rung does not close with an allowance.
+    pub allow_uncompared: bool,
 }
 
 /// The examples with predicted or client code (rung 15's question 7).
@@ -79,6 +85,7 @@ pub const EXAMPLES: &[Example] = &[
             "Grapple.on press(@patina-grapple:grapple): manifold:entity/entity#trace",
             "Spotter.on press(@patina-grapple:spot): manifold:entity/entity#trace",
         ],
+        allow_uncompared: true,
     },
     Example {
         id: "patina-frost",
@@ -86,6 +93,7 @@ pub const EXAMPLES: &[Example] = &[
         // No system; the cast, predicted, matched; an unknown system a side.
         cases: (0, 0, 1, 3),
         unmodeled: &[],
+        allow_uncompared: false,
     },
 ];
 
@@ -106,7 +114,10 @@ pub fn publish(
         std::fs::copy(&from, dir.join("scripts").join(from.file_name().unwrap())).unwrap();
     }
     let mut session = Session::open(&dir, &[standins()]);
-    let packer = EnginePacker::default();
+    let packer = EnginePacker {
+        allow_uncompared: example.allow_uncompared,
+        ..EnginePacker::default()
+    };
     let started = std::time::Instant::now();
     let p = session.driver.publish(&packer).expect("the packer runs");
     for line in &p.packer {

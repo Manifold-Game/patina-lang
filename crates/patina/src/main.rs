@@ -4,7 +4,7 @@
 //! patina build <mod folder> [--engine <engine checkout>] [--with <mod folder>]... [--emit pir]
 //! patina check <mod folder> [--engine <engine checkout>] [--with <mod folder>]...
 //! patina watch <mod folder> [--engine <engine checkout>] [--with <mod folder>]...
-//! patina publish <mod folder> [--engine <engine checkout>] [--with <mod folder>]... [--cargo-mod <path>]
+//! patina publish <mod folder> [--engine <engine checkout>] [--with <mod folder>]... [--cargo-mod <path>] [--allow-uncompared]
 //! ```
 //!
 //! The assets a script names (`@test:brass_key`) are the mod's own and those of the
@@ -21,6 +21,8 @@
 //! `publish` builds as `build --ship` does, then has the engine's packer make the
 //! delivery `<id>.mod` beside `mod.toml`, with its browser form: `cargo mod publish` of
 //! the installed `cargo-mod` (or the one `--cargo-mod` names), for the host bundle's SDK.
+//! The packer refuses a mod whose parity gate could not compare a case unless
+//! `--allow-uncompared` is given, which the published receipt records.
 //!
 //! The host bundle comes from an engine checkout: `--engine`, or the
 //! `PATINA_MANIFOLD_ENGINE` environment variable.
@@ -38,7 +40,7 @@ use patina::publish::CargoMod;
 
 fn usage() -> ! {
     eprintln!(
-        "usage: patina build|check|watch|publish <mod folder> [--engine <engine checkout>] [--with <mod folder>]... [--emit pir] [--ship] [--cargo-mod <path>]"
+        "usage: patina build|check|watch|publish <mod folder> [--engine <engine checkout>] [--with <mod folder>]... [--emit pir] [--ship] [--cargo-mod <path>] [--allow-uncompared]"
     );
     std::process::exit(2)
 }
@@ -72,6 +74,7 @@ fn run() -> Result<i32, String> {
     let mut emit_pir = false;
     let mut ship = false;
     let mut cargo_mod = None;
+    let mut allow_uncompared = false;
     let mut with: Vec<PathBuf> = Vec::new();
     let mut it = args.iter().skip(1);
     while let Some(a) = it.next() {
@@ -86,6 +89,7 @@ fn run() -> Result<i32, String> {
             "--cargo-mod" if cmd == "publish" => {
                 cargo_mod = Some(it.next().map(PathBuf::from).unwrap_or_else(|| usage()))
             }
+            "--allow-uncompared" if cmd == "publish" => allow_uncompared = true,
             other if dir.is_none() => dir = Some(PathBuf::from(other)),
             _ => usage(),
         }
@@ -115,7 +119,8 @@ fn run() -> Result<i32, String> {
             1
         }),
         "publish" => {
-            let packer = cargo_mod.map_or_else(CargoMod::installed, CargoMod);
+            let mut packer = cargo_mod.map_or_else(CargoMod::installed, CargoMod::at);
+            packer.allow_uncompared = allow_uncompared;
             let published = session.publish(&packer)?;
             report(&published.build);
             for line in &published.packer {

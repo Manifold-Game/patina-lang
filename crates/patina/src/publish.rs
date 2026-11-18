@@ -31,16 +31,29 @@ pub trait Packer {
 /// The engine's `cargo-mod`, run as `cargo` runs it (`cargo-mod mod …`):
 /// `cargo mod --version` names its SDK, and `cargo mod publish --manifest <mod.toml>
 /// --component <component>` packs a component built elsewhere (the engine's E1).
-pub struct CargoMod(pub PathBuf);
+pub struct CargoMod {
+    pub path: PathBuf,
+    /// Publish though the parity gate could not compare a case
+    /// (`--allow-uncompared`): the receipt records it.
+    pub allow_uncompared: bool,
+}
 
 impl CargoMod {
+    /// The one at `path`.
+    pub fn at(path: impl Into<PathBuf>) -> Self {
+        CargoMod {
+            path: path.into(),
+            allow_uncompared: false,
+        }
+    }
+
     /// The one on the `PATH`, as `cargo mod` finds it.
     pub fn installed() -> Self {
-        CargoMod(PathBuf::from("cargo-mod"))
+        Self::at("cargo-mod")
     }
 
     fn command(&self) -> Command {
-        let mut c = Command::new(&self.0);
+        let mut c = Command::new(&self.path);
         c.arg("mod");
         c
     }
@@ -83,6 +96,7 @@ impl Packer for CargoMod {
             .arg(manifest)
             .arg("--component")
             .arg(component)
+            .args(self.allow_uncompared.then_some("--allow-uncompared"))
             .output()
             .map_err(|e| vec![format!("{} could not be run: {e}", self.name())])?;
         let said = lines(&out);
@@ -99,7 +113,7 @@ impl Packer for CargoMod {
     }
 
     fn name(&self) -> String {
-        self.0.to_string_lossy().replace('\\', "/")
+        self.path.to_string_lossy().replace('\\', "/")
     }
 }
 
