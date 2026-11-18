@@ -20,9 +20,15 @@ pub trait Packer {
     fn sdk(&self) -> Result<String, String>;
 
     /// Pack the mod whose `mod.toml` is `manifest`, with the component at `component`,
-    /// into `<id>.mod` beside the manifest. What it said, a line each; or, when it
-    /// refused (having written no archive), what it said of why.
-    fn publish(&self, manifest: &Path, component: &Path) -> Result<Vec<String>, Vec<String>>;
+    /// into `<id>.mod` beside the manifest; `deps` are the folders of the mods it was
+    /// built with, which the packer's parity gate loads beside it. What it said, a line
+    /// each; or, when it refused (having written no archive), what it said of why.
+    fn publish(
+        &self,
+        manifest: &Path,
+        component: &Path,
+        deps: &[PathBuf],
+    ) -> Result<Vec<String>, Vec<String>>;
 
     /// How a message names it.
     fn name(&self) -> String;
@@ -30,7 +36,8 @@ pub trait Packer {
 
 /// The engine's `cargo-mod`, run as `cargo` runs it (`cargo-mod mod …`):
 /// `cargo mod --version` names its SDK, and `cargo mod publish --manifest <mod.toml>
-/// --component <component>` packs a component built elsewhere (the engine's E1).
+/// --component <component> [--dep <folder>]...` packs a component built elsewhere (the
+/// engine's E1), its parity gate loading each `--dep` beside it (E7).
 pub struct CargoMod {
     pub path: PathBuf,
     /// Publish though the parity gate could not compare a case
@@ -88,7 +95,12 @@ impl Packer for CargoMod {
         sdk_of(&said).ok_or_else(|| format!("`{} mod --version` names no SDK: {said}", self.name()))
     }
 
-    fn publish(&self, manifest: &Path, component: &Path) -> Result<Vec<String>, Vec<String>> {
+    fn publish(
+        &self,
+        manifest: &Path,
+        component: &Path,
+        deps: &[PathBuf],
+    ) -> Result<Vec<String>, Vec<String>> {
         let out = self
             .command()
             .arg("publish")
@@ -97,6 +109,10 @@ impl Packer for CargoMod {
             .arg("--component")
             .arg(component)
             .args(self.allow_uncompared.then_some("--allow-uncompared"))
+            .args(
+                deps.iter()
+                    .flat_map(|d| [std::ffi::OsStr::new("--dep"), d.as_os_str()]),
+            )
             .output()
             .map_err(|e| vec![format!("{} could not be run: {e}", self.name())])?;
         let said = lines(&out);

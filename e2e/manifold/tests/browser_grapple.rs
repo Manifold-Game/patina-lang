@@ -9,7 +9,7 @@
 //! root.
 //!
 //! What it stages: the grapple with its rope, published by `patina publish` through
-//! the engine's packer (with the uncompared allowance until the engine's E7); the base
+//! the engine's packer, every parity case compared; the base
 //! stand-ins; and `patina-e2e-browser`, a data pack whose body every player joins as
 //! (it depends on the host game, whose designation it replaces), carrying the grapple
 //! and the rope, and the engine's fixture stand-in model with a `hand_r` socket off

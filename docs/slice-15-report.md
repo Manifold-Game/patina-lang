@@ -1,7 +1,8 @@
 # Slice 15: Patina in the browser
 
-DRAFT: stages 0 to 5 are built; stage 6 waits on the engine's E3 and E4, stage 7 (the
-costs) on its E7. Sections 6 and 7 are blank until then, and so is the rung's full run.
+DRAFT: stages 0 to 5 are built, and the engine's E7 followed up; stage 6 waits on the
+engine's E3 and E4, stage 7 (the costs) on its E4. Sections 6 and 7 are blank until
+then, and so is the rung's full run.
 
 The fifteenth rung of the ladder adds no example: it gives every example with predicted
 or client code a browser form, and runs it in a browser player's client. The examples
@@ -13,7 +14,10 @@ are the grapple with its rope (08-grapple: a predicted press, a client component
 - **`patina publish`** builds a mod to ship and has the engine's own packer make its
   delivery `.mod`, with its browser form: the declarations checked, the contract summary
   derived, the browser bundle transpiled with the pinned jco, the Wasmtime/jco parity gate
-  run in Chromium, the archive packed. Both examples publish.
+  run in Chromium, the archive packed. Both examples publish, **every parity case
+  compared** (the grapple's six: the rope's frame, three predicted handlers, an unknown
+  system a side; the frost staff's three), each press running past its first lookup on
+  the gate's stage, with no allowance.
 - **The browser loads them** through its own delivered-mod path (the server's browser
   artifact, the summary checked against the component, the glue generated in the page),
   cold and from the cached glue.
@@ -23,13 +27,12 @@ are the grapple with its rope (08-grapple: a predicted press, a client component
 - **Nothing unused costs a byte**: a mod that declares no system no longer exports
   `plugin-systems` (the frost staff, the grapple without its rope: 667 bytes less each,
   shipped); every mod with a system is byte for byte what it was.
-- **Not yet**: the parity gate does not compare the grapple's press (the engine's E7); a
-  development session does not reach a browser player (E3, E4); the costs (stage 7). **The
-  in-game run: not run.**
+- **Not yet**: a development session does not reach a browser player (E3, E4); the costs
+  (stage 7). **The in-game run: not run.**
 
 The work is on `rung/15-browser` (the laptop's `patina-lang-rung8`), built against the
-engine at `583b1dac54` (stages 0 to 2), `a020c9bc22` (E1), `4b50af8f8b` (E2) and
-`dd994ae195` (group 3 and E5). Every build, test and clippy ran on the laptop under the
+engine at `583b1dac54` (stages 0 to 2), `a020c9bc22` (E1), `4b50af8f8b` (E2),
+`dd994ae195` (group 3 and E5) and `e4c2c439c3` (E7). Every build, test and clippy ran on the laptop under the
 lease, each job after the power check; nothing was pushed; the engine checkout was never
 written to (the browser bundle and host are built in an export of the engine's tree).
 `docs/decisions.md` is not edited: the calls made are in section 9.
@@ -44,13 +47,14 @@ written to (the browser bundle and host are built in an export of the engine's t
 | E5 | a browser a test drives and reads: `canary-mp-host` in a development session, the engine's test browser, the page's read hooks; with D2 (bounded reaction records) and a browser defect found on the way (the frame's resources installed natively only, so pages refused every `draw-frame`) | merged (`dd994ae195`) |
 | E3 | dev mods reach browser players | asked |
 | E4 | the browser applies a code reload (D1) | asked |
-| E7 | the gate's world runs a case's logic: the mod's data registries, a floor and a wall so traces hit, the browser half modelling `entity#trace`, the mod's dependencies loaded | asked |
+| E7 | the gate's world runs a case's logic on a stage of its own (stage "1"): the mod's and its dependencies' data (`PublishInput::deps`, `--dep`), a floor and a wall a trace meets, the browser half answering every import from the Wasmtime side's record | merged (`e4c2c439c3`) |
 | E6 | the native `.mod` carries the publisher's jco bundle, which no client runs | the final list |
 | (none) | a socket read before its model is posed answers the body's root, not none | the final list |
 
 ## 2. The compiler
 
-- **`patina publish <mod folder> [--cargo-mod <path>] [--allow-uncompared]`**
+- **`patina publish <mod folder> [--cargo-mod <path>] [--allow-uncompared]`** (neither
+  example needs the allowance)
   (`crates/patina/src/publish.rs`, `Session::publish`): asks the packer its SDK
   (`cargo mod --version`) and refuses one of another SDK than the host bundle's, or one
   that can't say (the laptop's installed cargo-mod predates `--version`), before anything is
@@ -59,8 +63,10 @@ written to (the browser bundle and host are built in an export of the engine's t
   one it wrote this time. A build that doesn't compile reaches no packer; a packer that
   refuses publishes nothing, its lines saying why.
 - **The packer is a process** (`CargoMod`, `cargo-mod mod publish --manifest … --component …`):
-  the compiler's workspace never builds the engine. `Packer` is the seam the driver's tests
-  stand in for; the e2e tests call E1's library call behind it, in-process.
+  the compiler's workspace never builds the engine. It is handed the session's `--with`
+  folders, the mods the build named, as `--dep`s for its gate's stage (E7). `Packer` is
+  the seam the driver's tests stand in for; the e2e tests call E1's library call behind
+  it, in-process.
 - **No `plugin-systems` for a mod without a system** (`patina-manifold`): its worlds are a
   package of their own (`patina:no-systems`), so every other mod's bytes stay.
 
@@ -78,9 +84,10 @@ What this session ran, each under the lease after the power check:
   byte (`~/patina-logs/r15-pins.sh`): the four mods with no system shrink by 667 bytes
   shipped, every other is the same. The grapple's two pins re-pinned downward and three
   first-use gates re-set by the orchestrator (`5311518`).
-- **`tests/publish.rs`** (`test-fast`): 2 passed, 1 ignored (the goal test, waiting on E7).
+- **`tests/publish.rs`** (`test-fast`): 3 passed, the goal test among them since E7.
 - **`tests/browser_load.rs`** (a release gate): both published mods load, cold and warm.
-- **`tests/browser_grapple.rs`** (a release gate, unpinned): passed three times running.
+- **`tests/browser_grapple.rs`** (a release gate, unpinned): passed each run (three at
+  `dd994ae195`, one after the support move, one at `e4c2c439c3`).
 - **`tests/browser_dev.rs`** (stage 6): written and compiled; ignored until E3 and E4.
 - **The rung's full run**: not yet.
 
@@ -88,9 +95,10 @@ End to end:
 
 - `publish.rs`: each example's `.mod` holds its shipped component and the summary the engine
   derived, which says what the build's `contract.toml` says, with the component's and the
-  declarations' hashes; the gate's receipt names the component, its cases and the cases it
-  did not compare (the grapple's press and the spotter's, at `entity#trace`), and the
-  allowance it was published with; the server derives a browser artifact for each and warns
+  declarations' hashes; the gate's receipt names the component, its stage ("1") and its
+  cases, every one compared, with no allowance; on the Wasmtime side each press runs past
+  its first lookup and records what it does; the server derives a browser artifact for
+  each and warns
   of no missing client artifact; a native player predicts the grapple and draws its rope
   from the published `.mod` installed in a session.
 - `browser_load.rs`: through the browser's delivered-mod path, each `.mod` loads cold (one
@@ -153,9 +161,6 @@ Unchanged: the rung adds no example and no mistake.
 ## 10. Not built, and the later list
 
 - E3 and E4: browser players in a development session (stage 6 waits on them).
-- E7: the gate compares the grapple's press; then `patina publish` passes its session's
-  dependency folders to the packer, the allowance goes, and the goal test runs. The rung
-  does not close with an allowance.
 - E6 (the final list): the native `.mod` carries the jco bundle no client runs.
 - The final list: a socket read before its model is posed should answer none.
 - A machine without npm's cache fetches jco and Playwright on its first publish.
@@ -172,5 +177,6 @@ right hand's socket `hand_r`.
 `patina publish` · `5311518` stage 2, no `plugin-systems` without a system · `31b5c6f`
 stage 3, the examples published through E1 · `0b9f739` stage 4, the browser load; stage
 0's probe retired · `14d0927` the receipt's cases since E2 · `a8ca1e6` the e2e lock ·
-`03e417e` `--allow-uncompared` · `0f21717` stage 5, the browser run · the last: stage 6's
-test (waiting on E3 and E4) and this draft.
+`03e417e` `--allow-uncompared` · `0f21717` stage 5, the browser run · `a06c8cc` stage
+6's test (waiting on E3 and E4) · `8e66ae2` this draft · the last: E7's follow-up (the
+dependency folders to the packer, no allowance, the goal test running).

@@ -13,11 +13,10 @@ use patina::publish::Packer;
 
 use crate::support::{Session, copy_sources, repo};
 
-/// The engine's packer, in-process: E1's library call.
+/// The engine's packer, in-process: E1's library call. No allowance: every case of
+/// the examples is compared (the engine's E7).
 #[derive(Default)]
 pub struct EnginePacker {
-    /// Publish though the gate could not compare a case (`--allow-uncompared`).
-    pub allow_uncompared: bool,
     pub published: RefCell<Option<Published>>,
 }
 
@@ -26,14 +25,20 @@ impl Packer for EnginePacker {
         Ok(cargo_mod::sdk::SDK_VERSION.to_string())
     }
 
-    fn publish(&self, manifest: &Path, component: &Path) -> Result<Vec<String>, Vec<String>> {
+    fn publish(
+        &self,
+        manifest: &Path,
+        component: &Path,
+        deps: &[PathBuf],
+    ) -> Result<Vec<String>, Vec<String>> {
         let published = publish_component(&PublishInput {
             manifest,
             component,
             out: None,
             provenance: None,
             assets_validated: false,
-            allow_uncompared: self.allow_uncompared,
+            allow_uncompared: false,
+            deps,
         })
         .map_err(|e| {
             format!("{e:#}")
@@ -60,15 +65,10 @@ impl Packer for EnginePacker {
 pub struct Example {
     pub id: &'static str,
     pub extra: &'static [&'static str],
-    /// The parity gate's cases (fixture format 4, the engine's E2): server systems,
+    /// The parity gate's cases (the engine's E2, on E7's stage): server systems,
     /// client systems, predicted handlers, and all it matched (an unknown system a
-    /// side among them).
+    /// side among them): every case.
     pub cases: (u32, u32, u32, u32),
-    /// The cases its browser half could not compare, each `case: import`.
-    pub unmodeled: &'static [&'static str],
-    /// Published with them (`--allow-uncompared`), until the engine's E7 lets the
-    /// gate compare them: the rung does not close with an allowance.
-    pub allow_uncompared: bool,
 }
 
 /// The examples with predicted or client code (rung 15's question 7).
@@ -76,24 +76,15 @@ pub const EXAMPLES: &[Example] = &[
     Example {
         id: "patina-grapple",
         extra: &["examples/scripts/08-grapple/grapple_rope.pta"],
-        // The rope's frame system; three predicted handlers (the grapple's press,
-        // the spotter's, the motion's end), of which the end is matched: the two
-        // presses trace from the holder's aim, which the browser half doesn't model
-        // yet; an unknown system a side.
-        cases: (0, 1, 3, 4),
-        unmodeled: &[
-            "Grapple.on press(@patina-grapple:grapple): manifold:entity/entity#trace",
-            "Spotter.on press(@patina-grapple:spot): manifold:entity/entity#trace",
-        ],
-        allow_uncompared: true,
+        // The rope's frame system; three predicted handlers (the grapple's press, the
+        // spotter's, the motion's end); an unknown system a side.
+        cases: (0, 1, 3, 6),
     },
     Example {
         id: "patina-frost",
         extra: &[],
-        // No system; the cast, predicted, matched; an unknown system a side.
+        // No system; the cast, predicted; an unknown system a side.
         cases: (0, 0, 1, 3),
-        unmodeled: &[],
-        allow_uncompared: false,
     },
 ];
 
@@ -114,10 +105,7 @@ pub fn publish(
         std::fs::copy(&from, dir.join("scripts").join(from.file_name().unwrap())).unwrap();
     }
     let mut session = Session::open(&dir, &[standins()]);
-    let packer = EnginePacker {
-        allow_uncompared: example.allow_uncompared,
-        ..EnginePacker::default()
-    };
+    let packer = EnginePacker::default();
     let started = std::time::Instant::now();
     let p = session.driver.publish(&packer).expect("the packer runs");
     for line in &p.packer {

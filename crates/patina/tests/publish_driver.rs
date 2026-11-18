@@ -32,6 +32,8 @@ struct FakePacker {
     write: bool,
     /// Each publish asked of it: the manifest, the component and its bytes then.
     asked: RefCell<Vec<(PathBuf, PathBuf, Vec<u8>)>>,
+    /// The dependency folders each publish was handed.
+    deps: RefCell<Vec<Vec<PathBuf>>>,
 }
 
 impl FakePacker {
@@ -42,6 +44,7 @@ impl FakePacker {
             refuse: None,
             write: true,
             asked: RefCell::new(Vec::new()),
+            deps: RefCell::new(Vec::new()),
         }
     }
 }
@@ -51,7 +54,13 @@ impl Packer for FakePacker {
         self.sdk.clone()
     }
 
-    fn publish(&self, manifest: &Path, component: &Path) -> Result<Vec<String>, Vec<String>> {
+    fn publish(
+        &self,
+        manifest: &Path,
+        component: &Path,
+        deps: &[PathBuf],
+    ) -> Result<Vec<String>, Vec<String>> {
+        self.deps.borrow_mut().push(deps.to_vec());
         let bytes = self
             .disk
             .get(component)
@@ -102,6 +111,11 @@ fn a_publish_builds_to_ship_and_its_archive_is_the_packers() {
     let (manifest, component, bytes) = &asked[0];
     assert_eq!(manifest, Path::new("mod/mod.toml"));
     assert_eq!(component, Path::new("mod/patina_frost.component.wasm"));
+    // Handed the mods it was built with, for its parity gate's stage.
+    assert_eq!(
+        *packer.deps.borrow(),
+        [vec![PathBuf::from("with/base-standins")]]
+    );
     // Handed the component as it is shipped: without its names.
     assert_eq!(
         &patina_manifold::ship::without_names(bytes).unwrap(),
@@ -256,7 +270,7 @@ fn the_packers_process_is_asked_as_cargo_runs_it() {
 
     assert_eq!(packs.sdk().as_deref(), Ok("0.2"));
     assert_eq!(
-        packs.publish(Path::new("m/mod.toml"), Path::new("m/c.wasm")),
+        packs.publish(Path::new("m/mod.toml"), Path::new("m/c.wasm"), &[]),
         Ok(vec![
             "cargo-mod: parity PASS — 3 cases (0 server, 1 client)".to_string()
         ])
@@ -265,16 +279,20 @@ fn the_packers_process_is_asked_as_cargo_runs_it() {
         std::fs::read_to_string(dir.join("packs.argv")).unwrap(),
         "mod --version\nmod publish --manifest m/mod.toml --component m/c.wasm\n"
     );
-    // The allowance is the packer's own flag.
     allowing
-        .publish(Path::new("m/mod.toml"), Path::new("m/c.wasm"))
+        .publish(
+            Path::new("m/mod.toml"),
+            Path::new("m/c.wasm"),
+            &[PathBuf::from("d/one"), PathBuf::from("d/two")],
+        )
         .unwrap();
+    // The allowance is the packer's own flag; each dependency folder a `--dep`.
     assert_eq!(
         std::fs::read_to_string(dir.join("allows.argv")).unwrap(),
-        "mod publish --manifest m/mod.toml --component m/c.wasm --allow-uncompared\n"
+        "mod publish --manifest m/mod.toml --component m/c.wasm --allow-uncompared --dep d/one --dep d/two\n"
     );
     assert_eq!(
-        refuses.publish(Path::new("m/mod.toml"), Path::new("m/c.wasm")),
+        refuses.publish(Path::new("m/mod.toml"), Path::new("m/c.wasm"), &[]),
         Err(vec![
             "npm notice run npx".to_string(),
             "cargo-mod: parity PASS — 3 cases (0 server, 1 client)".to_string(),

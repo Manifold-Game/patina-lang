@@ -20,10 +20,11 @@
 //!   the rope to the anchor, from the packed component.
 //!
 //! Since the engine's E2 the gate runs each predicted handler and frame system too,
-//! in a world of its own (no geometry, data registries or input actions). Two of the
-//! grapple's cases are not compared yet: its press and the spotter's trace from the
-//! holder's aim, which the gate's browser half doesn't model
-//! (`every_case_of_the_examples_is_compared` waits on it).
+//! and since its E7 on a stage of its own: the mod's and its dependencies' data (the
+//! packer is handed the session's dependency folders), a floor and a wall, the
+//! browser half answering from the Wasmtime side's record. Every case of both
+//! examples is compared, with no allowance, and each press runs past its first
+//! lookup (`every_case_of_the_examples_is_compared_and_runs`).
 
 mod publish_support;
 mod support;
@@ -95,12 +96,15 @@ fn each_example_mod_publishes_with_its_browser_form() {
         .unwrap();
         assert_eq!(packed, published.summary);
 
-        // The gate's receipt names this component, the pinned tools and its cases:
-        // since the engine's E2 each predicted handler and frame system is a case.
+        // The gate's receipt names this component, the pinned tools, the stage its
+        // world cases ran on and its cases: since the engine's E2 each predicted
+        // handler and frame system is a case, and since its E7 every one is compared,
+        // with no allowance.
         let r = &published.receipt;
         assert_eq!(r.source_sha256, hash);
         assert_eq!(r.jco_version, cargo_mod::publish::jco_pin());
         assert_eq!(r.fixture_format, 4);
+        assert_eq!(r.stage.as_deref(), Some("1"), "{id}: the gate's stage");
         assert_eq!(
             (
                 r.server_cases,
@@ -111,25 +115,26 @@ fn each_example_mod_publishes_with_its_browser_form() {
             example.cases,
             "{id}: the gate's cases"
         );
-        assert_eq!(
-            r.unmodeled, example.unmodeled,
-            "{id}: the cases not compared"
+        assert!(
+            r.unmodeled.is_empty(),
+            "{id}: not compared: {:?}",
+            r.unmodeled
         );
-        // Published with them only by the allowance, which the receipt records.
-        assert_eq!(
-            r.uncompared_allowed, example.allow_uncompared,
-            "{id}: the allowance"
-        );
-        // What each case ran on the Wasmtime side, for the report: the gate's world
-        // has no geometry, so a trace there meets nothing.
+        assert!(!r.uncompared_allowed, "{id}: no allowance");
+        // What each case ran on the Wasmtime side, for the report.
         let wasm = std::fs::read_dir(&dir)
             .unwrap()
             .map(|e| e.unwrap().path())
             .find(|p| p.to_string_lossy().ends_with(".component.wasm"))
             .unwrap();
         let entry = format!("{}.js", wasm.file_stem().unwrap().to_string_lossy());
-        let native =
-            cargo_mod::parity::build_native_gate(&wasm, &dir.join("mod.toml"), &entry).unwrap();
+        let native = cargo_mod::parity::build_native_gate_with(
+            &wasm,
+            &dir.join("mod.toml"),
+            &entry,
+            &[standins()],
+        )
+        .unwrap();
         for c in &native.results {
             eprintln!(
                 "gate case: {id}: {} -> {} {:?}",
@@ -278,15 +283,14 @@ fn a_presser_predicts_and_draws_from_the_published_grapple() {
     assert_eq!(ropes, 1, "the rope, drawn by the packed component");
 }
 
-/// The goal: every case of both examples compared, and each predicted press run past
-/// its first world lookup, recording what it does (its cue, cooldown, motion). Today
-/// the grapple's and the spotter's presses return at their aim trace (the gate's world
-/// has no geometry) and the browser half doesn't model that trace, and the frost
-/// staff's cast is refused at its first asset key (the gate's world holds no data
-/// registries). Waits on the engine: the gate's world answering traces and asset keys,
-/// and its browser half `manifold:entity/entity#trace`.
+/// Every case of both examples compared, and each predicted press run past its first
+/// world lookup, recording what it does (its cue, cooldown, motion): since the
+/// engine's E7 the gate's stage holds the mod's and its dependencies' data, a floor
+/// and a wall a trace meets, and its browser half answers every import from the
+/// Wasmtime side's record. (Before it, the grapple's and the spotter's presses
+/// returned at their aim trace, uncompared, and the frost staff's cast was refused
+/// at its first asset key.)
 #[test]
-#[ignore = "waits on the engine: the gate's world answering traces and asset keys, its browser half modelling manifold:entity/entity#trace"]
 fn every_case_of_the_examples_is_compared_and_runs() {
     let tmp = tempfile::tempdir().unwrap();
     for example in EXAMPLES {
@@ -306,8 +310,13 @@ fn every_case_of_the_examples_is_compared_and_runs() {
             .find(|p| p.to_string_lossy().ends_with(".component.wasm"))
             .unwrap();
         let entry = format!("{}.js", wasm.file_stem().unwrap().to_string_lossy());
-        let native =
-            cargo_mod::parity::build_native_gate(&wasm, &dir.join("mod.toml"), &entry).unwrap();
+        let native = cargo_mod::parity::build_native_gate_with(
+            &wasm,
+            &dir.join("mod.toml"),
+            &entry,
+            &[standins()],
+        )
+        .unwrap();
         for c in native
             .results
             .iter()

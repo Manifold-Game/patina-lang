@@ -750,7 +750,8 @@ impl Session {
     /// that can't be run. The build is `build --ship`'s, written to the folder as that
     /// writes it; one that does not compile is handed to no packer. A packer that
     /// refuses leaves no archive of this build (a `.mod` an earlier publish wrote stays
-    /// as it was), and its lines say why.
+    /// as it was), and its lines say why. The packer is handed the session's `--with`
+    /// folders, the mods it was built with, for its parity gate's stage.
     pub fn publish(&mut self, packer: &dyn Packer) -> Result<Publication, String> {
         let version = &self.db.backend.resolved.version;
         let want = publish::track_of(version).ok_or_else(|| {
@@ -785,7 +786,13 @@ impl Session {
         let archive = self.archive_path();
         let before = self.disk.stamp(&archive);
         let manifest = self.m.dir.join("mod.toml");
-        let (summary, lines, archive) = match packer.publish(&manifest, &self.component_path()) {
+        // The mods it was built with are the ones its parity gate loads beside it.
+        let deps = self.with.clone();
+        let (summary, lines, archive) = match packer.publish(
+            &manifest,
+            &self.component_path(),
+            &deps,
+        ) {
             Err(lines) => (
                 format!("patina: the engine's packer refused {id}; nothing published"),
                 lines,

@@ -355,9 +355,10 @@ Limits are for each mod, each tick:
   its SDK (an old install), is refused before anything is built. Publishing needs
   what the engine's packer needs: Node, the pinned jco and Playwright's Chromium.
 - The packer proves the mod runs alike in Wasmtime and in the browser (its parity
-  gate) and refuses the `.mod` when it doesn't. A case the gate can't compare yet
-  also refuses it, unless `patina publish … --allow-uncompared`, which the `.mod`
-  records. Today the grapple's press is such a case (its aim's trace).
+  gate: every system, every predicted handler, on a stage of its own with the mod's
+  and the `--with` mods' data, a floor and a wall) and refuses the `.mod` when it
+  doesn't. A case the gate can't compare also refuses it, unless `patina publish …
+  --allow-uncompared`, which the `.mod` records; neither example needs it.
 - A published mod's predicted code and client code run in a browser player's client
   as in a native one's: the press predicted at once and kept, the rope drawn from the
   player's hand, on the presser's screen and on others'.
