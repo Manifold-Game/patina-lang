@@ -224,14 +224,15 @@ client component GrappleRope {
 ";
 
 /// The rope's `on frame` in the interpreter: nothing drawn while the grapple has no
-/// anchor; a rope from the hand to the anchor, with the setting's sag, once it has
-/// one; nothing again once it lets go.
+/// anchor; once it has one, a rope from the hand's socket (an end the engine finds
+/// when it draws, so nothing is asked here) to the anchor, with the setting's sag;
+/// nothing again once it lets go.
 #[test]
 fn the_rope_draws_while_the_grapple_is_anchored() {
     use std::cell::RefCell;
     use std::rc::Rc;
 
-    use patina_interp::Val::F64;
+    use patina_interp::Val::{self, F64, I32};
     use patina_interp::world::World;
 
     let checked = patina_interp::front::check_with(RUN, &Assets::parse("socket base:hand_r\n"));
@@ -243,22 +244,14 @@ fn the_rope_draws_while_the_grapple_is_anchored() {
     let into = Rc::clone(&asked);
     w.m.host.hook = Some(Box::new(move |name, _args, _mem| {
         into.borrow_mut().push(name.to_string());
-        (name == "Entity.socket").then(|| vec![F64(1.0), F64(17.5), F64(0.25)])
+        None
     }));
-    let draws = |w: &World<'_>| -> Vec<Vec<f64>> {
+    let draws = |w: &World<'_>| -> Vec<Vec<Val>> {
         w.m.host
             .log
             .iter()
             .filter(|e| e.name == "host:Draw.rope")
-            .map(|e| {
-                e.args
-                    .iter()
-                    .filter_map(|v| match v {
-                        F64(x) => Some(*x),
-                        _ => None,
-                    })
-                    .collect()
-            })
+            .map(|e| e.args.clone())
             .collect()
     };
     w.call("GrappleRope.frame", &[]).unwrap();
@@ -267,10 +260,22 @@ fn the_rope_draws_while_the_grapple_is_anchored() {
     w.call("Grapple.hook", &[F64(4.0), F64(3.0), F64(6.0)])
         .unwrap();
     w.call("GrappleRope.frame", &[]).unwrap();
+    let drawn = draws(&w);
+    assert_eq!(drawn.len(), 1);
+    let args = &drawn[0];
+    assert_eq!(args.len(), 15, "two ends of seven values, then the sag");
+    assert_eq!(args[0], I32(1), "the first end is a socket");
+    assert_eq!(args[6], I32(6), "named `hand_r`");
     assert_eq!(
-        draws(&w),
-        [vec![1.0, 17.5, 0.25, 4.0, 3.0, 6.0, 0.15]],
-        "from the hand to the anchor, sagging by the setting"
+        args[7..11],
+        [I32(0), F64(4.0), F64(3.0), F64(6.0)],
+        "the second is the anchor"
+    );
+    assert_eq!(args[14], F64(0.15), "the setting's sag");
+    assert!(
+        !asked.borrow().iter().any(|n| n == "Entity.socket"),
+        "the hand is found when the frame is drawn: {:?}",
+        asked.borrow()
     );
 
     w.call("Grapple.free", &[]).unwrap();

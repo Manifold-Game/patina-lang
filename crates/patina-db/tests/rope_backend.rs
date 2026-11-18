@@ -94,8 +94,13 @@ fn the_rope_builds_with_one_client_frame_system() {
         "the server runs no client code"
     );
     // Only the shape it draws has an encoder.
-    assert!(linked.pir.function("patina.draw.rope").is_some());
-    for unused in ["patina.draw.line", "patina.draw.ring"] {
+    // The rope's encoder, its first end a socket and its second a place.
+    assert!(linked.pir.function("patina.draw.rope.sa:hand_r").is_some());
+    for unused in [
+        "patina.draw.rope.aa",
+        "patina.draw.line.aa",
+        "patina.draw.ring.a",
+    ] {
         assert!(linked.pir.function(unused).is_none(), "`{unused}`");
     }
     // The rope is on every machine that sees the body: its part and its settings.
@@ -189,6 +194,15 @@ impl Shape {
         }
         self
     }
+    /// `FramePoint::Socket`: the entity (LEB128), the socket's name, no offset.
+    fn socket(mut self, backend: &patina_manifold::Backend, entity: u64, name: &str) -> Shape {
+        self.0.push(idx(backend, "FramePoint", "Socket"));
+        varint(entity, &mut self.0);
+        varint(name.len() as u64, &mut self.0);
+        self.0.extend(name.as_bytes());
+        self.0.extend([0u8; 12]);
+        self
+    }
     fn f32(mut self, x: f32) -> Shape {
         self.0.extend(x.to_le_bytes());
         self
@@ -241,12 +255,19 @@ fn a_frame_draws_the_rope_from_the_hand_to_the_anchor() {
     let mut run = Run::new(&linked, h);
     frame(&mut run);
     let rope = Shape::new(&backend, "Rope")
-        .at(&backend, HAND)
+        .socket(&backend, BODY, "hand_r")
         .at(&backend, [4.0, 3.0, 6.0])
         .f32(0.15)
         .byte(16)
         .style(&backend);
     assert_eq!(*c.drawn.borrow(), [frame_of(&[rope])]);
+    assert!(
+        run.m
+            .host
+            .asked("manifold:entity/model-pose#frame-of")
+            .is_empty(),
+        "the hand is the engine's to find when it draws"
+    );
     assert!(
         run.m.host.asked("manifold:entity/entity#ref-of").is_empty(),
         "client code asks nothing of the server's"
@@ -332,5 +353,52 @@ fn a_fault_in_one_entity_drops_its_shapes_only() {
         [frame_of(&[ring])],
         "the second body's ring"
     );
-    assert_eq!(*c.logged.borrow(), 1, "the first body's fault, in the log");
+    // The first body's problem, with its line, waits on the engine's way for client
+    // code to report one without failing its run (E8): nothing is logged meanwhile.
+    assert_eq!(*c.logged.borrow(), 0);
+}
+
+/// A socket used as a value (not a `draw.` call's end) is asked of the pose drawn
+/// this frame (`model-pose.frame-of`), and the line starts there.
+#[test]
+fn a_socket_as_a_value_is_asked_of_the_drawn_pose() {
+    let Some(backend) = backend() else { return };
+    const HELD: &str = "component Hook {
+    sync var at: Vec3? = none
+}
+
+client component Look {
+    needs hook: Hook
+
+    on frame {
+        if let p = hook.at {
+            let hand = entity.socket(@base:hand_r)
+            draw.line(from: hand, to: p)
+        }
+    }
+}
+";
+    let linked = built(&backend, &[("look.pta", HELD.to_string())]);
+    let decls = declared(&backend, &linked);
+    const BODY: u64 = 4;
+    let mut h = Scripted::new();
+    fresh(&mut h, &decls, BODY, true);
+    h.parts
+        .insert((BODY, part("hook--public")), anchored([4.0, 3.0, 6.0]));
+    let c = client(&mut h, &backend, vec![BODY]);
+    let mut run = Run::new(&linked, h);
+    frame(&mut run);
+    let line = Shape::new(&backend, "Line")
+        .at(&backend, HAND)
+        .at(&backend, [4.0, 3.0, 6.0])
+        .style(&backend);
+    assert_eq!(*c.drawn.borrow(), [frame_of(&[line])]);
+    assert_eq!(
+        run.m
+            .host
+            .asked("manifold:entity/model-pose#frame-of")
+            .len(),
+        1,
+        "the socket, found at once"
+    );
 }

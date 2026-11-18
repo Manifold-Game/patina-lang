@@ -932,19 +932,43 @@ impl Backend {
             let any = |m: &patina_ir::Module, name: &str| {
                 m.functions.iter().any(|f| calls(&f.body, name))
             };
-            let draws = [client::ROPE, client::LINE, client::RING];
-            if draws.iter().any(|d| any(&m, d)) {
+            // Each drawing call's encoder, by its ends and its sockets' names
+            // (`patina.draw.rope.sa:hand_r`), and the frame's buffer sized for the
+            // largest of them.
+            let mut asked: std::collections::BTreeSet<String> = Default::default();
+            for f in &m.functions {
+                each_inst(&f.body, &mut |i| {
+                    if let patina_ir::Inst::Call {
+                        callee: patina_ir::Callee::Func(n),
+                        ..
+                    } = i
+                        && Glue::encoder_of(n).is_some()
+                    {
+                        asked.insert(n.clone());
+                    }
+                });
+            }
+            if !asked.is_empty() {
                 let sh = glue.shapes()?;
-                if any(&m, client::ROPE) {
-                    let f = glue.rope_fn(&mut m, &sh);
-                    m.functions.push(f);
-                }
-                if any(&m, client::LINE) {
-                    let f = glue.line_fn(&mut m, &sh);
-                    m.functions.push(f);
-                }
-                if any(&m, client::RING) {
-                    let f = glue.ring_fn(&mut m, &sh);
+                let most = asked
+                    .iter()
+                    .filter_map(|n| Glue::encoder_of(n))
+                    .map(|(base, combo, names)| Glue::shape_size(&sh, base, &combo, &names))
+                    .max()
+                    .unwrap_or(0);
+                for n in &asked {
+                    let Some((base, combo, _)) = Glue::encoder_of(n) else {
+                        continue;
+                    };
+                    let f = if !combo.contains('s') {
+                        match base {
+                            client::ROPE => glue.rope_fn(&mut m, &sh, most),
+                            client::LINE => glue.line_fn(&mut m, &sh, most),
+                            _ => glue.ring_fn(&mut m, &sh, most),
+                        }
+                    } else {
+                        glue.anchored_fn(&mut m, &sh, n, most)?
+                    };
                     m.functions.push(f);
                 }
             }
@@ -953,12 +977,7 @@ impl Backend {
                 m.functions.push(f);
             }
             let st = glue.client_state(&mut m);
-            if client::client_faults(&mut m, st, &client_names)
-                && m.function(&format!("{}2", patina_ir::PRINT)).is_none()
-            {
-                let f = glue.print_fn(&mut m, 2)?;
-                m.functions.push(f);
-            }
+            client::client_faults(&mut m, st, &client_names);
         }
         // An event that carries values is raised by a function of its own.
         let emitted: Vec<(String, String)> = glue.emits.borrow().iter().cloned().collect();

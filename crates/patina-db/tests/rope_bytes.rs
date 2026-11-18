@@ -67,18 +67,19 @@ const GATES: &[(&str, i64, i64)] = &[
         1_886,
         623,
     ),
-    // 455 / 28
-    ("`draw.rope`", 500, 30),
-    // 404 / 19
-    ("`draw.line`", 444, 20),
-    // 453 / 28
-    ("`draw.ring`", 498, 30),
-    // 862 / 16
-    ("`entity.socket` (in a rope)", 948, 17),
+    // 407 / 28
+    ("`draw.rope`", 447, 30),
+    // 356 / 19
+    ("`draw.line`", 391, 20),
+    // 405 / 28
+    ("`draw.ring`", 445, 30),
+    // 40 / -4: a socket end, over a place end (the engine finds the socket when it
+    // draws; the call passes the entity alone)
+    ("`entity.socket` (in a rope)", 44, 0),
     // 374 / 0
     ("`dt`", 411, 0),
-    // 3,805 (19,197 without the rope, 23,002 with it)
-    ("the grapple's mod with its rope", 4_185, 0),
+    // 2,989 (19,197 without the rope, 22,186 with it)
+    ("the grapple's mod with its rope", 3_287, 0),
 ];
 
 #[test]

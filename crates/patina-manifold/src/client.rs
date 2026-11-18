@@ -8,19 +8,22 @@
 //!   with the entity's frames opened (nothing is written back: client code changes
 //!   nothing the frames hold). One `world-overlay.draw-frame` call at the end carries
 //!   every shape: a mod's second call in a frame would replace its first (D1).
-//! - **A fault in one entity's `on frame`** says its reason in this machine's script
-//!   log at its line, ends that entity's run, and drops the shapes it added; the
-//!   other entities draw (answer 11). Its code returns instead of trapping
-//!   ([`ClientState::faulted`]).
+//! - **A fault in one entity's `on frame`** ends that entity's run and drops the
+//!   shapes it added; the other entities draw (answer 11). Its code returns instead
+//!   of trapping ([`ClientState::faulted`]). Its problem in this machine's script
+//!   log, with its line, waits on the engine's way to report one without failing
+//!   the run (E8).
 //! - **Shapes** are encoded as the engine's `FrameShape` (postcard), each kind's
 //!   encoder only when the mod draws that kind, into one buffer a frame takes from
 //!   the call's heap on its first shape. At most [`MOST_SHAPES`] a frame (the
 //!   engine's budget): the ones past it are left out, so a crowd draws its first
 //!   2,048 rather than none. A shape with a value that is not finite is left out
 //!   (the engine would refuse the frame's call whole).
-//! - **`entity.socket(@base:hand_r)`** is `model-pose.frame-of` of the key's name
-//!   (`hand_r`) in the pose drawn this frame, the root's place when the model has
-//!   no such socket, and the origin when the entity is not drawn.
+//! - **`entity.socket(@base:hand_r)`** written as a `draw.` call's end is that
+//!   socket (`FramePoint::Socket`: the entity and the key's name, `hand_r`), which
+//!   the engine finds against the pose it draws: no call here. Used as a value, it
+//!   is `model-pose.frame-of` of the pose drawn this frame, the root's place when the
+//!   model has no such socket, and the origin when the entity is not drawn.
 //! - **`dt`** is `manifold:frame_clock`'s `dt_secs`, read once a frame when a
 //!   handler takes it.
 
@@ -91,6 +94,14 @@ pub struct FrameRun<'a> {
     pub reach: Vec<usize>,
 }
 
+/// The encoder of a drawing call whose ends are all places: `{base}.aa`.
+pub(crate) fn plain(base: &str) -> String {
+    match base {
+        RING => format!("{base}.a"),
+        _ => format!("{base}.aa"),
+    }
+}
+
 fn g(id: GlobalId) -> Expr {
     Expr::Op(Operand::Global(id))
 }
@@ -103,6 +114,7 @@ pub struct Shapes {
     pub line: u8,
     pub ring: u8,
     pub at: u8,
+    pub socket: u8,
     pub style: Vec<u8>,
 }
 
@@ -146,6 +158,7 @@ impl Glue<'_> {
             &["centre", "normal", "radius", "segments", "style"],
         )?;
         let at = fields("FramePoint", "At", &[])?;
+        let socket = fields("FramePoint", "Socket", &["entity", "socket", "offset"])?;
         let names: Vec<&str> = s.fields("Style")?.iter().map(|f| f.name.as_str()).collect();
         if names != ["edge", "fill", "width_px", "depth"] {
             return Err(format!(
@@ -163,6 +176,7 @@ impl Glue<'_> {
             line,
             ring,
             at,
+            socket,
             style,
         })
     }
@@ -229,28 +243,22 @@ impl Glue<'_> {
         b.store(MemTy::I32, l(at), off, l(bits));
     }
 
-    fn style_at(b: &mut FnBuilder, at: patina_ir::Local, off: u32, style: &[u8]) {
-        for (k, byte) in style.iter().enumerate() {
-            b.store(MemTy::U8, l(at), off + k as u32, i32c(i32::from(*byte)));
-        }
-    }
-
     /// [`ROPE`]: kind, `At(from)`, `At(to)`, sag (`f32`), 16 segments, the style.
-    pub(crate) fn rope_fn(&self, m: &mut Module, sh: &Shapes) -> Function {
+    pub(crate) fn rope_fn(&self, m: &mut Module, sh: &Shapes, most: i32) -> Function {
         let st = self.client_state(m);
-        let mut b = FnBuilder::new(ROPE, vec![ValTy::F64; 7], vec![]);
+        let mut b = FnBuilder::new(plain(ROPE), vec![ValTy::F64; 7], vec![]);
         let v: Vec<_> = (0..7).map(|i| b.param(i)).collect();
         let size = 1 + 25 + 25 + 4 + 1 + sh.style.len() as i32;
         let ok = Self::finite(&mut b, &v);
         b.if_(l(ok), |b| {
-            let at = self.shape_at(b, st, size);
+            let at = self.shape_at(b, st, most);
             b.if_(l(at), |b| {
                 b.store(MemTy::U8, l(at), 0, i32c(i32::from(sh.rope)));
                 Self::point(b, at, 1, sh.at, &v[0..3]);
                 Self::point(b, at, 26, sh.at, &v[3..6]);
                 Self::f32_at(b, at, 51, l(v[6]));
                 b.store(MemTy::U8, l(at), 55, i32c(ROPE_SEGMENTS));
-                Self::style_at(b, at, 56, &sh.style);
+                Self::const_bytes(b, at, 56, &sh.style);
                 Self::shape_in(b, st, size);
             });
         });
@@ -259,19 +267,19 @@ impl Glue<'_> {
     }
 
     /// [`LINE`]: kind, `At(from)`, `At(to)`, the style.
-    pub(crate) fn line_fn(&self, m: &mut Module, sh: &Shapes) -> Function {
+    pub(crate) fn line_fn(&self, m: &mut Module, sh: &Shapes, most: i32) -> Function {
         let st = self.client_state(m);
-        let mut b = FnBuilder::new(LINE, vec![ValTy::F64; 6], vec![]);
+        let mut b = FnBuilder::new(plain(LINE), vec![ValTy::F64; 6], vec![]);
         let v: Vec<_> = (0..6).map(|i| b.param(i)).collect();
         let size = 1 + 25 + 25 + sh.style.len() as i32;
         let ok = Self::finite(&mut b, &v);
         b.if_(l(ok), |b| {
-            let at = self.shape_at(b, st, size);
+            let at = self.shape_at(b, st, most);
             b.if_(l(at), |b| {
                 b.store(MemTy::U8, l(at), 0, i32c(i32::from(sh.line)));
                 Self::point(b, at, 1, sh.at, &v[0..3]);
                 Self::point(b, at, 26, sh.at, &v[3..6]);
-                Self::style_at(b, at, 51, &sh.style);
+                Self::const_bytes(b, at, 51, &sh.style);
                 Self::shape_in(b, st, size);
             });
         });
@@ -281,14 +289,14 @@ impl Glue<'_> {
 
     /// [`RING`]: kind, `At(centre)`, the normal (`[f32; 3]`), the radius (`f32`),
     /// 32 segments, the style.
-    pub(crate) fn ring_fn(&self, m: &mut Module, sh: &Shapes) -> Function {
+    pub(crate) fn ring_fn(&self, m: &mut Module, sh: &Shapes, most: i32) -> Function {
         let st = self.client_state(m);
-        let mut b = FnBuilder::new(RING, vec![ValTy::F64; 7], vec![]);
+        let mut b = FnBuilder::new(plain(RING), vec![ValTy::F64; 7], vec![]);
         let v: Vec<_> = (0..7).map(|i| b.param(i)).collect();
         let size = 1 + 25 + 12 + 4 + 1 + sh.style.len() as i32;
         let ok = Self::finite(&mut b, &v);
         b.if_(l(ok), |b| {
-            let at = self.shape_at(b, st, size);
+            let at = self.shape_at(b, st, most);
             b.if_(l(at), |b| {
                 b.store(MemTy::U8, l(at), 0, i32c(i32::from(sh.ring)));
                 Self::point(b, at, 1, sh.at, &v[0..3]);
@@ -297,12 +305,259 @@ impl Glue<'_> {
                 }
                 Self::f32_at(b, at, 38, l(v[6]));
                 b.store(MemTy::U8, l(at), 42, i32c(RING_SEGMENTS));
-                Self::style_at(b, at, 43, &sh.style);
+                Self::const_bytes(b, at, 43, &sh.style);
                 Self::shape_in(b, st, size);
             });
         });
         b.ret(vec![]);
         b.finish()
+    }
+
+    /// A drawing call's encoder and arguments: the ends that are places pass the
+    /// place, the ones anchored at a socket the entity, and the encoder is named by
+    /// its ends and its sockets' names (`patina.draw.rope.sa:hand_r`: the first end the
+    /// socket `hand_r`, the second a place), each name a constant of the call.
+    pub(crate) fn draw_call(
+        &self,
+        m: &Module,
+        member: crate::bindings::ClientMember,
+        args: Vec<Operand>,
+    ) -> Result<(String, Vec<Operand>), String> {
+        use crate::bindings::ClientMember as C;
+        let (base, ends) = match member {
+            C::Rope => (ROPE, 2),
+            C::Line => (LINE, 2),
+            C::Ring => (RING, 1),
+            other => return Err(format!("{other:?} draws nothing")),
+        };
+        if args.len() < 7 * ends {
+            return Err(format!("`{base}` is given {} values", args.len()));
+        }
+        let mut combo = String::new();
+        let mut names = Vec::new();
+        let mut out = Vec::new();
+        for k in 0..ends {
+            let end = &args[7 * k..7 * k + 7];
+            if end[0] == i32c(1) {
+                let Operand::Data(d) = end[5] else {
+                    return Err(format!("`{base}`'s socket is not named by a constant"));
+                };
+                let name = m
+                    .data
+                    .get(d.0 as usize)
+                    .and_then(|b| String::from_utf8(b.clone()).ok())
+                    .ok_or_else(|| format!("`{base}`'s socket name is not text"))?;
+                combo.push('s');
+                names.push(name);
+                out.push(end[4].clone());
+            } else {
+                combo.push('a');
+                out.extend_from_slice(&end[1..4]);
+            }
+        }
+        out.extend_from_slice(&args[7 * ends..]);
+        let name = if names.is_empty() {
+            format!("{base}.{combo}")
+        } else {
+            format!("{base}.{combo}:{}", names.join(","))
+        };
+        Ok((name, out))
+    }
+
+    /// An encoder's name taken apart: its kind, its ends, its sockets' names.
+    pub(crate) fn encoder_of(name: &str) -> Option<(&'static str, String, Vec<String>)> {
+        let base = [ROPE, LINE, RING]
+            .into_iter()
+            .find(|b| name.strip_prefix(b).is_some_and(|r| r.starts_with('.')))?;
+        let rest = &name[base.len() + 1..];
+        let (combo, names) = match rest.split_once(':') {
+            Some((c, n)) => (c.to_string(), n.split(',').map(str::to_string).collect()),
+            None => (rest.to_string(), Vec::new()),
+        };
+        Some((base, combo, names))
+    }
+
+    /// The bytes a socket end writes after its entity: the name's length (LEB128),
+    /// the name, and no offset.
+    fn socket_tail(name: &str) -> Vec<u8> {
+        let mut out = Vec::new();
+        let mut n = name.len();
+        loop {
+            let low = (n & 0x7f) as u8;
+            n >>= 7;
+            out.push(if n == 0 { low } else { low | 0x80 });
+            if n == 0 {
+                break;
+            }
+        }
+        out.extend(name.as_bytes());
+        out.extend([0u8; 12]);
+        out
+    }
+
+    /// The largest shape an encoder writes: a socket's entity is at most ten bytes.
+    pub(crate) fn shape_size(sh: &Shapes, base: &str, combo: &str, names: &[String]) -> i32 {
+        let style = sh.style.len() as i32;
+        let tail = match base {
+            ROPE => 4 + 1,
+            RING => 12 + 4 + 1,
+            _ => 0,
+        };
+        let mut sockets = names.iter();
+        let ends: i32 = combo
+            .chars()
+            .map(|c| match c {
+                's' => {
+                    let name = sockets.next().map_or("", String::as_str);
+                    1 + 10 + Self::socket_tail(name).len() as i32
+                }
+                _ => 25,
+            })
+            .sum();
+        1 + ends + tail + style
+    }
+
+    /// Store `bytes` at `base + off`: eight at a time, then one at a time.
+    fn const_bytes(b: &mut FnBuilder, base: patina_ir::Local, off: u32, bytes: &[u8]) {
+        let mut k = 0;
+        while k + 8 <= bytes.len() {
+            let v = i64::from_le_bytes(bytes[k..k + 8].try_into().expect("eight bytes"));
+            b.store(MemTy::I64, l(base), off + k as u32, Operand::I64(v));
+            k += 8;
+        }
+        while k < bytes.len() {
+            b.store(
+                MemTy::U8,
+                l(base),
+                off + k as u32,
+                i32c(i32::from(bytes[k])),
+            );
+            k += 1;
+        }
+    }
+
+    /// A drawing call's encoder with an end anchored at a socket (`FramePoint::Socket`:
+    /// the entity, the socket's name, no offset). Everything is written at a fixed
+    /// place but a socket's entity (LEB128), after which the places count from where
+    /// it ended.
+    pub(crate) fn anchored_fn(
+        &self,
+        m: &mut Module,
+        sh: &Shapes,
+        name: &str,
+        most: i32,
+    ) -> Result<Function, String> {
+        let (base, combo, names) =
+            Self::encoder_of(name).ok_or_else(|| format!("`{name}` is no encoder"))?;
+        let st = self.client_state(m);
+        let mut params = Vec::new();
+        for c in combo.chars() {
+            if c == 's' {
+                params.push(ValTy::I64);
+            } else {
+                params.extend([ValTy::F64; 3]);
+            }
+        }
+        let tail = match base {
+            ROPE => 1,
+            RING => 4,
+            _ => 0,
+        };
+        params.extend(std::iter::repeat_n(ValTy::F64, tail));
+        let mut b = FnBuilder::new(name, params.clone(), vec![]);
+        let vals: Vec<_> = (0..params.len()).map(|i| b.param(i)).collect();
+        let floats: Vec<_> = vals
+            .iter()
+            .zip(&params)
+            .filter(|(_, t)| **t == ValTy::F64)
+            .map(|(v, _)| *v)
+            .collect();
+        let ok = Self::finite(&mut b, &floats);
+        let kind = match base {
+            ROPE => sh.rope,
+            RING => sh.ring,
+            _ => sh.line,
+        };
+        b.if_(l(ok), |b| {
+            let at = self.shape_at(b, st, most);
+            b.if_(l(at), |b| {
+                let here = b.set(ValTy::I32, Expr::Op(l(at)));
+                let mut off: u32 = 0;
+                b.store(MemTy::U8, l(here), off, i32c(i32::from(kind)));
+                off += 1;
+                let mut k = 0;
+                let mut sockets = names.iter();
+                for c in combo.chars() {
+                    if c == 's' {
+                        let entity = vals[k];
+                        k += 1;
+                        b.store(MemTy::U8, l(here), off, i32c(i32::from(sh.socket)));
+                        off += 1;
+                        // The entity, a LEB128 `u64`; the places count from its end.
+                        b.assign(
+                            here,
+                            Expr::Bin(BinOp::Add, ValTy::I32, l(here), i32c(off as i32)),
+                        );
+                        off = 0;
+                        let v = b.set(ValTy::I64, Expr::Op(l(entity)));
+                        b.loop_(|b| {
+                            let low = b.set(
+                                ValTy::I64,
+                                Expr::Bin(BinOp::And, ValTy::I64, l(v), Operand::I64(0x7f)),
+                            );
+                            b.assign(v, Expr::Bin(BinOp::ShrU, ValTy::I64, l(v), Operand::I64(7)));
+                            let more = b.set(
+                                ValTy::I32,
+                                Expr::Bin(BinOp::Ne, ValTy::I64, l(v), Operand::I64(0)),
+                            );
+                            let low = b.un(UnOp::Wrap, ValTy::I64, l(low));
+                            let flag = b.bin32(BinOp::Shl, l(more), i32c(7));
+                            let byte = b.bin32(BinOp::Or, l(low), l(flag));
+                            b.store(MemTy::U8, l(here), 0, l(byte));
+                            b.assign(here, Expr::Bin(BinOp::Add, ValTy::I32, l(here), i32c(1)));
+                            b.emit(Inst::BrIf(l(more), 0));
+                        });
+                        let rest = Self::socket_tail(sockets.next().map_or("", String::as_str));
+                        Self::const_bytes(b, here, off, &rest);
+                        off += rest.len() as u32;
+                    } else {
+                        b.store(MemTy::U8, l(here), off, i32c(i32::from(sh.at)));
+                        for j in 0..3 {
+                            b.store(MemTy::F64, l(here), off + 1 + 8 * j as u32, l(vals[k + j]));
+                        }
+                        k += 3;
+                        off += 25;
+                    }
+                }
+                match base {
+                    ROPE => {
+                        Self::f32_at(b, here, off, l(vals[k]));
+                        b.store(MemTy::U8, l(here), off + 4, i32c(ROPE_SEGMENTS));
+                        off += 5;
+                    }
+                    RING => {
+                        for j in 0..4 {
+                            Self::f32_at(b, here, off + 4 * j as u32, l(vals[k + j]));
+                        }
+                        b.store(MemTy::U8, l(here), off + 16, i32c(RING_SEGMENTS));
+                        off += 17;
+                    }
+                    _ => {}
+                }
+                Self::const_bytes(b, here, off, &sh.style);
+                off += sh.style.len() as u32;
+                let end = b.bin32(BinOp::Add, l(here), i32c(off as i32));
+                let size = b.bin32(BinOp::Sub, l(end), l(at));
+                let len = b.set(ValTy::I32, g(st.len));
+                let len = b.bin32(BinOp::Add, l(len), l(size));
+                b.emit(Inst::SetGlobal(st.len, l(len)));
+                let count = b.set(ValTy::I32, g(st.count));
+                let count = b.bin32(BinOp::Add, l(count), i32c(1));
+                b.emit(Inst::SetGlobal(st.count, l(count)));
+            });
+        });
+        b.ret(vec![]);
+        Ok(b.finish())
     }
 
     /// [`SOCKET`]`(entity, key, len) -> x y z`: where the socket named by the key's
@@ -564,8 +819,7 @@ impl Glue<'_> {
 
 /// Client code's faults return instead of trapping (answer 11): in each function of
 /// a client component (named `<Component>.…`), a fault (the host's fault call, then
-/// a trap) says its reason at its site in this machine's script log, marks the run
-/// faulted and returns; a call to another of client code's functions returns at
+/// a trap) marks the run faulted and returns (its problem waits on E8); a call to another of client code's functions returns at
 /// once when the callee faulted. Run after the host instructions are lowered.
 pub(crate) fn client_faults(m: &mut Module, st: ClientState, client: &[String]) -> bool {
     let is_client = |name: &str| {
@@ -608,14 +862,10 @@ fn rewrite_faults(
             } if name == crate::glue::FAULT && matches!(it.peek(), Some(Inst::Trap)) => {
                 it.next();
                 *faults = true;
-                // reason, len, site, subject: the reason at the site, as an error.
-                let mut said = args;
-                said.truncate(3);
-                out.push(Inst::Call {
-                    callee: Callee::Func(format!("{}2", patina_ir::PRINT)),
-                    args: said,
-                    results: vec![],
-                });
+                // Its problem, with its line, waits on the engine's way for client
+                // code to report one without failing its run (E8); the reason is
+                // not said meanwhile.
+                let _ = args;
                 out.push(Inst::SetGlobal(st.faulted, i32c(1)));
                 out.push(Inst::Return(zeros(results)));
             }

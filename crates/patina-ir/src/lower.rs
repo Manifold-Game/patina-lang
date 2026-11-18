@@ -103,6 +103,11 @@ pub struct Names {
     /// The frames of the components client code needs, by component: client code
     /// reads their synced vars in the run's frame table [P6; rung 14].
     pub need_layouts: BTreeMap<u16, crate::frame::FrameLayout>,
+    /// Client code's drawing bindings, each with the arguments that are a shape's
+    /// ends (places it may anchor at a socket), and the binding of a model's
+    /// socket [P6; rung 14].
+    pub draw_points: Vec<(patina_host::BindingId, Vec<usize>)>,
+    pub socket: Option<patina_host::BindingId>,
 }
 
 /// A member of the host's the compiled code works out itself ([`Names::pure`]).
@@ -217,6 +222,21 @@ impl Names {
                 .iter()
                 .map(|t| t.fns.iter().map(|f| f.name.clone()).collect())
                 .collect(),
+            draw_points: prelude
+                .all_members()
+                .filter_map(|m| {
+                    let ends = match m.target.as_deref()? {
+                        "guest:draw.rope" | "guest:draw.line" => vec![0, 1],
+                        "guest:draw.ring" => vec![0],
+                        _ => return None,
+                    };
+                    Some((m.id, ends))
+                })
+                .collect(),
+            socket: prelude
+                .all_members()
+                .find(|m| m.target.as_deref() == Some("guest:socket"))
+                .map(|m| m.id),
             need_layouts: components
                 .iter()
                 .filter(|c| c.client.is_some())
@@ -3613,6 +3633,49 @@ impl Lw<'_> {
             .collect()
     }
 
+    /// One end of a shape client code draws, as seven values: whether it is a socket
+    /// (1) or a place (0); the place; the entity whose drawn model has the socket, and
+    /// the socket's name (the key's name: `hand_r` of `@base:hand_r`). An end written
+    /// `entity.socket(@k)` is that socket, found by the engine against the pose it
+    /// draws, with no call here; any other is the place it works out to.
+    fn draw_end(&mut self, a: &TE) -> Vec<Operand> {
+        if let TK::HostCall {
+            binding,
+            receiver,
+            args,
+            missing: None,
+        } = &a.kind
+            && Some(*binding) == self.names.socket
+            && let [key] = args.as_slice()
+            && let TK::Asset(k) = &key.kind
+        {
+            let entity = self.expr(receiver);
+            let name = k.rsplit_once(':').map_or(k.as_str(), |(_, n)| n);
+            let len = name.len() as i32;
+            let d = self.data(name.as_bytes().to_vec());
+            let zero = Operand::F64(0f64.to_bits());
+            return vec![
+                Operand::I32(1),
+                zero.clone(),
+                zero.clone(),
+                zero,
+                entity[0].clone(),
+                Operand::Data(d),
+                Operand::I32(len),
+            ];
+        }
+        let v = self.expr(a);
+        vec![
+            Operand::I32(0),
+            v[0].clone(),
+            v[1].clone(),
+            v[2].clone(),
+            Operand::I64(0),
+            Operand::I32(0),
+            Operand::I32(0),
+        ]
+    }
+
     fn expr_host_call(&mut self, e: &TE) -> Vec<Operand> {
         let TK::HostCall {
             binding,
@@ -3635,6 +3698,31 @@ impl Lw<'_> {
         let r = self.expr(receiver);
         if let Some(p) = self.names.pure_of(*binding) {
             return self.pure(p, r, args, e);
+        }
+        // A shape client code draws: each end is a place or a socket of a drawn
+        // model, which the engine finds when it draws the frame [P6; rung 14].
+        if let Some(ends) = self
+            .names
+            .draw_points
+            .iter()
+            .find(|(b, _)| b == binding)
+            .map(|(_, ends)| ends.clone())
+        {
+            let mut flat_args = r;
+            for (k, a) in args.iter().enumerate() {
+                if ends.contains(&k) {
+                    let end = self.draw_end(a);
+                    flat_args.extend(end);
+                } else {
+                    flat_args.extend(self.expr(a));
+                }
+            }
+            self.emit(Inst::HostCall {
+                binding: *binding,
+                args: flat_args,
+                results: vec![],
+            });
+            return vec![];
         }
         let mut flat_args = self.found_player(receiver.ty, r);
         for a in args {

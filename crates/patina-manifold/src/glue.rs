@@ -1284,9 +1284,10 @@ impl<'a> Glue<'a> {
                             needed.insert(binding);
                             match member {
                                 C::Draw => {}
-                                C::Rope => out.push(call(crate::client::ROPE, args, results)),
-                                C::Line => out.push(call(crate::client::LINE, args, results)),
-                                C::Ring => out.push(call(crate::client::RING, args, results)),
+                                C::Rope | C::Line | C::Ring => {
+                                    let (name, args) = self.draw_call(m, *member, args)?;
+                                    out.push(call(&name, args, results));
+                                }
                                 C::Socket => {
                                     let a: Vec<Operand> = args
                                         .iter()
