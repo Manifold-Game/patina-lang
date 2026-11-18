@@ -20,7 +20,7 @@ machine that sees the holder. Three mistakes: q1 to q3.
 - **The mistakes**: q1 to q3 give their first error's line, token and message exactly; q3's
   fix differs from its `.expect.json`, as decided (the wording is the author's).
 - **End to end** (section 4): 11 of the 12 tests of `e2e/manifold/tests/rope.rs` pass; one,
-  the presser's drawing after a code reload, is ignored on an observation not yet triaged
+  the presser's drawing after a code reload, waits on D5, a defect of the harness's presser
   (section 10).
 - **Nothing unused costs a byte:** every pinned mod is byte for byte what it was.
 - **Bytes** are gated (section 6). **Fuel and time** a frame at 1, 10 and 100 ropes in view
@@ -92,8 +92,10 @@ humanoid model's right hand).
 ## 4. The done checks
 
 The rung's full run (the whole e2e suite at `test-fast`, then every release gate) is
-`patina-verify … full`, run by the orchestrator at this rung's head; its results are not in
-this report. What this session ran, the lease alone each time:
+`patina-verify … full`, run by the orchestrator. At `e07bb35` its e2e suite read 142 passed,
+3 failed, 25 ignored: the three were `rope_stage0.rs`'s, whose probe mod was built by hand
+and isn't in a clean checkout. The probe is removed since (below); the run's other results
+are the orchestrator's to report. What this session ran, the lease alone each time:
 
 - **At `628271f`**: fmt clean (the workspace and `e2e/manifold`); **the compiler suite** 915
   passed, 0 failed, 0 ignored; **the ladder** holds (25 / 24 / 33 / 24); **clippy** clean over
@@ -124,9 +126,12 @@ view; a client var is untouched by a failed predicted run (a press whose predict
 divides by zero); a fault in one entity's `on frame` is a problem in that machine's log
 with its reason and line (`scripts/faulty.pta:7:17`), and the other entities draw.
 
-Stage 0 (`rope_stage0.rs`): a skeleton client component in the Rust SDK, through the
-engine's client path natively, and through the browser publish gate (jco 1.25.2, fetched
-with the owner's approval).
+Stage 0 (`ce2a6f9`): a skeleton client component in the Rust SDK
+(`probe-mods/rope-skeleton`, `rope_stage0.rs`), through the engine's client path natively,
+and through the browser publish gate (jco 1.25.2, fetched with the owner's approval). It
+printed and gated nothing, and needed its mod built by hand; with its findings settled (D1
+is E7, D2 is E2, and the viewer tests and `rope.rs` cover the rest) it is removed, as rung
+12 set for a stage 0 probe.
 
 ## 5. In the game
 
@@ -225,8 +230,6 @@ decided; these are mine.
    wrote a need's synced part it had only read, which the engine rightly refuses.
 9. q3's fix stays "differs".
 10. The e2e stand-ins name the socket `base:hand_r` in `assets.txt`.
-11. `towers.rs::what_idle_paused_calls_cost_a_tick` stays in the suite: it measures and
-    prints but gates nothing, so it isn't in `release-gates.sh`'s list.
 
 ## 10. Not built, and the later list
 
@@ -235,13 +238,13 @@ decided; these are mine.
 - **A client run reads only what its body touches** (polish): today it reads every part of
   its component and its needs; an entity walked with an empty `on frame` costs 774 fuel
   (section 7).
-- **The presser's drawing after a code reload** (`rope.rs`, ignored): after the rope's
-  script is reloaded, the presser's second hook is anchored on the server (the observer draws
-  it) but the presser still shows its cooldown running 75 ticks after a 1 s recharge, shows
-  no anchor and undoes nothing, so it draws nothing. Without a reload the same hook draws.
-  Not traced to the harness's presser or the client's path; not client code's, and not
-  worked around. Written up for triage in the session notes
-  (`rung-14-presser-reload-cooldown.md`).
+- **The presser's drawing after a code reload** (`rope.rs`, ignored, "waits on D5"):
+  triaged by the orchestrator as D5, a defect of the harness's presser, the reload
+  incidental. A presser that doesn't predict movement never ends a predicted motion and
+  never takes the server's `ActiveMotion`, so the second press replaces the pull still open
+  on its machine and the grapple's `motion.ended` reaction clears the anchor there. The
+  engine session fixes it in `manifold-mod-test`; the test is un-ignored when it merges, and
+  doesn't predict movement to get round it.
 - Seen, not traced: the all-frames write-back judged the need's public part changed on the
   client (call 8 avoids it; the cause is unknown).
 - Camera shake (`add-shake`), local effects, colours and widths, text and markers; requests
@@ -264,4 +267,6 @@ socket end is the engine's anchor; the fault log stand-in gone · `a5425a1` stag
 in the engine, `me` · `e2a064b` client vars (E5) and the reported fault (E8) · `57dba5e` the
 presser's own rope (D4) · `86d834c` stage 8, the load gated; a socket as a value gated ·
 `98a6c3b` `docs/limits.md` · `628271f` a reported fault's line asserted · `91e4a4f`
-verification speed (`test-fast`, `release-gates.sh`) · the last, this report.
+verification speed (`test-fast`, `release-gates.sh`) · `e07bb35` this report · the last:
+the presser test waits on D5, `towers.rs`'s idle-call cost is a release gate, stage 0's
+probe removed.

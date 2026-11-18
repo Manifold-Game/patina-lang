@@ -12,10 +12,12 @@
 set -u
 cd "$(dirname "$0")" || exit 2
 
-# rung | cargo test's target | the gate's test, where its file holds other tests
+# rung | cargo test's target | the gate's test, where its file holds other tests. A
+# test that measures and only prints is here too: it runs at release, or not at all.
 GATES=(
     "8|--test freeze|the_cost_of_a_call_across_mods"
     "9|--test tower_load|"
+    "9|--test towers|what_idle_paused_calls_cost_a_tick"
     "10|--test auction|the_house_under_load_and_its_257th_listing"
     "10|--test auction_load|"
     "11|--test crops_load|"

@@ -393,14 +393,14 @@ fn an_edit_to_on_frame_reaches_every_machine() {
     );
 }
 
-/// The presser's own drawing after the edit. Observed on engine `58f1705998`, to
-/// triage: after the reload the presser's machine predicts the second press against
-/// a cooldown it still shows running (`cooldown_ready` false 75 ticks after a 1 s
-/// recharge), while the server's has run out (it anchors, and the observer draws the
-/// rope); the presser shows no anchor and records nothing undone, so its frame
-/// (which runs the new code) has no rope to draw.
+/// The presser's own drawing after the edit. Waits on D5, a defect of the harness's
+/// presser (the reload is incidental): a presser that doesn't predict movement never
+/// ends a predicted motion and never takes the server's `ActiveMotion`, so the second
+/// press replaces the pull still open on its machine, and the grapple's
+/// `motion.ended` reaction clears the anchor there. The test doesn't predict movement
+/// to get round it.
 #[test]
-#[ignore = "observed: the presser predicts against a stale cooldown after a reload (to triage)"]
+#[ignore = "waits on D5"]
 fn the_pressers_drawing_after_a_reload() {
     let mut r = rig();
     r.hook(5);

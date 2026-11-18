@@ -308,6 +308,7 @@ fn tick_us(server: &mut Server, ticks: u32) -> f64 {
 }
 
 #[test]
+#[ignore = "release gate: run by e2e/manifold/release-gates.sh"]
 fn what_idle_paused_calls_cost_a_tick() {
     const ALL: usize = 1_000;
     let profile = if cfg!(debug_assertions) {

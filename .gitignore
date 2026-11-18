@@ -6,9 +6,3 @@ Thumbs.db
 /engine
 # The engine end-to-end crate's own lock and build.
 /e2e/manifold/target/
-# Rung 14 stage 0: the skeleton client mod's build output (cargo mod build).
-/e2e/manifold/probe-mods/*/target/
-/e2e/manifold/probe-mods/*/*.component.wasm
-/e2e/manifold/probe-mods/*/contract.toml
-/e2e/manifold/probe-mods/*/*.mod
-/e2e/manifold/probe-mods/*/provenance.toml
