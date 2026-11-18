@@ -659,8 +659,8 @@ client component Faulty {
 ";
 
 /// A fault in one body's `on frame` (`%` by zero, the presser's body with its setting
-/// at 0) is a problem in the observer's script log, with its reason; the observer's
-/// own body draws its mark (E8, answer 11).
+/// at 0) is a problem in the observer's script log, with its reason and its line; the
+/// observer's own body draws its mark (E8, answer 11).
 #[test]
 fn a_fault_in_on_frame_is_a_problem_in_that_machines_log() {
     let mut r = rig_with(
@@ -706,9 +706,9 @@ fn a_fault_in_on_frame_is_a_problem_in_that_machines_log() {
         .collect();
     eprintln!("the observer's problems: {problems:#?}");
     assert!(
-        problems
-            .iter()
-            .any(|p| p.contains("Reported") && p.contains("by zero")),
-        "the fault, reported: {problems:?}"
+        problems.iter().any(|p| p.contains("Reported")
+            && p.contains("by zero")
+            && p.contains("path: \"scripts/faulty.pta\", line: 7, column: 17")),
+        "the fault, reported at `6 % divisor`: {problems:?}"
     );
 }
