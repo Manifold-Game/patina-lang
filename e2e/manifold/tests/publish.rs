@@ -19,9 +19,11 @@
 //!   presser's machine at once and the server agrees, and the rope's `on frame` draws
 //!   the rope to the anchor, from the packed component.
 //!
-//! The gate runs declared systems only until the engine's E2: these mods' predicted
-//! handlers are in no case yet (the grapple's one real case is the rope's frame
-//! system; the frost staff declares none).
+//! Since the engine's E2 the gate runs each predicted handler and frame system too,
+//! in a world of its own (no geometry, data registries or input actions). Two of the
+//! grapple's cases are not compared yet: its press and the spotter's trace from the
+//! holder's aim, which the gate's browser half doesn't model
+//! (`every_case_of_the_examples_is_compared` waits on it).
 
 mod publish_support;
 mod support;
@@ -93,15 +95,42 @@ fn each_example_mod_publishes_with_its_browser_form() {
         .unwrap();
         assert_eq!(packed, published.summary);
 
-        // The gate's receipt names this component, the pinned tools and its cases.
+        // The gate's receipt names this component, the pinned tools and its cases:
+        // since the engine's E2 each predicted handler and frame system is a case.
         let r = &published.receipt;
         assert_eq!(r.source_sha256, hash);
         assert_eq!(r.jco_version, cargo_mod::publish::jco_pin());
+        assert_eq!(r.fixture_format, 4);
         assert_eq!(
-            (r.server_cases, r.client_cases, r.matched_cases),
+            (
+                r.server_cases,
+                r.client_cases,
+                r.predicted_cases,
+                r.matched_cases
+            ),
             example.cases,
             "{id}: the gate's cases"
         );
+        assert_eq!(
+            r.unmodeled, example.unmodeled,
+            "{id}: the cases not compared"
+        );
+        // What each case ran on the Wasmtime side, for the report: the gate's world
+        // has no geometry, so a trace there meets nothing.
+        let wasm = std::fs::read_dir(&dir)
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .find(|p| p.to_string_lossy().ends_with(".component.wasm"))
+            .unwrap();
+        let entry = format!("{}.js", wasm.file_stem().unwrap().to_string_lossy());
+        let native =
+            cargo_mod::parity::build_native_gate(&wasm, &dir.join("mod.toml"), &entry).unwrap();
+        for c in &native.results {
+            eprintln!(
+                "gate case: {id}: {} -> {} {:?}",
+                c.system_name, c.outcome, c.ops
+            );
+        }
 
         // What a server sends a browser: the component and the summary it loads by.
         let browser =
@@ -242,4 +271,50 @@ fn a_presser_predicts_and_draws_from_the_published_grapple() {
         .filter(|s| matches!(s.shape, FrameShape::Rope { .. }))
         .count();
     assert_eq!(ropes, 1, "the rope, drawn by the packed component");
+}
+
+/// The goal: every case of both examples compared, and each predicted press run past
+/// its first world lookup, recording what it does (its cue, cooldown, motion). Today
+/// the grapple's and the spotter's presses return at their aim trace (the gate's world
+/// has no geometry) and the browser half doesn't model that trace, and the frost
+/// staff's cast is refused at its first asset key (the gate's world holds no data
+/// registries). Waits on the engine: the gate's world answering traces and asset keys,
+/// and its browser half `manifold:entity/entity#trace`.
+#[test]
+#[ignore = "waits on the engine: the gate's world answering traces and asset keys, its browser half modelling manifold:entity/entity#trace"]
+fn every_case_of_the_examples_is_compared_and_runs() {
+    let tmp = tempfile::tempdir().unwrap();
+    for example in EXAMPLES {
+        let (_, published, dir) = publish(tmp.path(), example);
+        let r = &published.receipt;
+        assert!(r.unmodeled.is_empty(), "{}: {:?}", example.id, r.unmodeled);
+        assert_eq!(
+            r.matched_cases,
+            r.server_cases + r.client_cases + r.predicted_cases + 2,
+            "{}: every case matched",
+            example.id
+        );
+        let wasm = std::fs::read_dir(&dir)
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .find(|p| p.to_string_lossy().ends_with(".component.wasm"))
+            .unwrap();
+        let entry = format!("{}.js", wasm.file_stem().unwrap().to_string_lossy());
+        let native =
+            cargo_mod::parity::build_native_gate(&wasm, &dir.join("mod.toml"), &entry).unwrap();
+        for c in native
+            .results
+            .iter()
+            .filter(|c| c.system_name.contains(".on press("))
+        {
+            assert!(
+                c.outcome != "refused" && !c.ops.is_empty(),
+                "{}: {} ran to {} {:?}",
+                example.id,
+                c.system_name,
+                c.outcome,
+                c.ops
+            );
+        }
+    }
 }

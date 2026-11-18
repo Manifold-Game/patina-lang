@@ -57,8 +57,12 @@ impl Packer for EnginePacker {
 pub struct Example {
     pub id: &'static str,
     pub extra: &'static [&'static str],
-    /// The gate's cases until the engine's E2: server and client systems, all matched.
-    pub cases: (u32, u32, u32),
+    /// The parity gate's cases (fixture format 4, the engine's E2): server systems,
+    /// client systems, predicted handlers, and all it matched (an unknown system a
+    /// side among them).
+    pub cases: (u32, u32, u32, u32),
+    /// The cases its browser half could not compare, each `case: import`.
+    pub unmodeled: &'static [&'static str],
 }
 
 /// The examples with predicted or client code (rung 15's question 7).
@@ -66,14 +70,22 @@ pub const EXAMPLES: &[Example] = &[
     Example {
         id: "patina-grapple",
         extra: &["examples/scripts/08-grapple/grapple_rope.pta"],
-        // The rope's frame system; an unknown system a side.
-        cases: (0, 1, 3),
+        // The rope's frame system; three predicted handlers (the grapple's press,
+        // the spotter's, the motion's end), of which the end is matched: the two
+        // presses trace from the holder's aim, which the browser half doesn't model
+        // yet; an unknown system a side.
+        cases: (0, 1, 3, 4),
+        unmodeled: &[
+            "Grapple.on press(@patina-grapple:grapple): manifold:entity/entity#trace",
+            "Spotter.on press(@patina-grapple:spot): manifold:entity/entity#trace",
+        ],
     },
     Example {
         id: "patina-frost",
         extra: &[],
-        // No system: an unknown system a side.
-        cases: (0, 0, 2),
+        // No system; the cast, predicted, matched; an unknown system a side.
+        cases: (0, 0, 1, 3),
+        unmodeled: &[],
     },
 ];
 
