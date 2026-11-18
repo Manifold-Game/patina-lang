@@ -2337,24 +2337,6 @@ impl Cx<'_> {
     }
 
     fn unknown_name(&mut self, t: &SyntaxToken) {
-        // `me`, the player at this machine, is client code's [P6]; it waits for the
-        // engine to tell client code which player that is (rung 14, E4).
-        if t.text == "me" {
-            let client = self.component.client.is_some();
-            self.report(diag(|| {
-                Diagnostic::error(
-                    "P0859",
-                    t.range,
-                    "`me`, the player at this machine, isn't built in this compiler yet",
-                )
-                .help(if client {
-                    "it comes when the engine tells client code which player is here"
-                } else {
-                    "`me` is client code's: server code is handed the player (`by: Player`)"
-                })
-            }));
-            return;
-        }
         let mut names: Vec<String> = self
             .scopes
             .iter()

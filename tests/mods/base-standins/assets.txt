@@ -1,0 +1,4 @@
+# What the base library declares that these stand-ins can't: one `kind key` per line.
+# The rope's socket is base-humanoid's model's own (`hand_r`); a socket is a name in a
+# model (host.json's `model_names`), and these stand-ins carry no model.
+socket base:hand_r

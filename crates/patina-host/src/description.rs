@@ -88,6 +88,22 @@ pub struct HostDescription {
     /// What the host says of brain hooks (`exports.brain_hooks`, E10, E12); `None`
     /// from a host that publishes no tables.
     pub brain_hooks: Option<BrainHooks>,
+    /// The bridged resources a mod's system may read, by name (`frame_clock`):
+    /// empty from a host that publishes none (client for rung 14, E3).
+    pub resources: BTreeMap<String, Resource>,
+}
+
+/// A bridged resource a mod's system may read (`resources.frame_clock`).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Resource {
+    /// `manifold:frame_clock`.
+    pub key: String,
+    /// Its type id, as a system's `read_set` names it.
+    pub type_id: u64,
+    /// Its payload schema's name (`frame-clock`).
+    pub payload: String,
+    /// `client`, `server` or `both`.
+    pub sides: String,
 }
 
 /// The host's tables for brain hooks [H2, H4]: where a brain file may name script
@@ -127,6 +143,19 @@ impl HostDescription {
             contract_hash: j["contract_hash"].as_str().unwrap_or("").to_string(),
             ..Default::default()
         };
+        if let Some(resources) = j["resources"].as_object() {
+            for (name, r) in resources {
+                out.resources.insert(
+                    name.clone(),
+                    Resource {
+                        key: r["key"].as_str().unwrap_or("").to_string(),
+                        type_id: r["type_id"].as_u64().unwrap_or(0),
+                        payload: r["payload"].as_str().unwrap_or("").to_string(),
+                        sides: r["sides"].as_str().unwrap_or("").to_string(),
+                    },
+                );
+            }
+        }
         for (name, kind) in j["kinds"].as_object().ok_or("host.json: kinds")? {
             let mut k = Kind::default();
             if let Some(members) = kind["members"].as_object() {

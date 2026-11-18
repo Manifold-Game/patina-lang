@@ -48,13 +48,14 @@ pub const LINE: &str = "patina.draw.line";
 pub const RING: &str = "patina.draw.ring";
 /// `patina.client.socket(entity, key, len) -> x y z`.
 pub const SOCKET: &str = "patina.client.socket";
+/// `patina.client.me() -> (peer, high, low, body, body id)`: the player at this
+/// machine, from `manifold:local_player`.
+pub const ME: &str = "patina.client.me";
 /// The most shapes one mod draws in a frame (the engine's `MAX_FRAME_SHAPES`).
 pub const MOST_SHAPES: i32 = 2048;
 /// Segments of a rope and of a ring.
 const ROPE_SEGMENTS: i32 = 16;
 const RING_SEGMENTS: i32 = 32;
-/// The frame clock, a client resource.
-pub const FRAME_CLOCK: &str = "manifold:frame_clock";
 
 /// What the frame system and client code share, in globals.
 #[derive(Clone, Copy, Debug)]
@@ -119,6 +120,136 @@ pub struct Shapes {
 }
 
 impl Glue<'_> {
+    /// Host member `kind.name`'s function, as the host describes it: its interface
+    /// (with the contract's version) and its name (client for rung 14, E3).
+    fn host_fn(&self, kind: &str, name: &str) -> Result<(String, String), String> {
+        let f = &self.bundle.description.member(kind, name)?.function;
+        let (iface, func) = f
+            .split_once('#')
+            .ok_or_else(|| format!("`{kind}.{name}` names `{f}`, not a function"))?;
+        Ok((self.iface(iface), func.to_string()))
+    }
+
+    /// The frame clock as the host describes it: its type id, after checking its
+    /// first field is the `f32` `dt_secs` this compiler reads.
+    pub(crate) fn frame_clock(&self) -> Result<u64, String> {
+        let r = self
+            .bundle
+            .description
+            .resources
+            .get("frame_clock")
+            .ok_or("this engine publishes no frame clock (`resources.frame_clock`, E3)")?;
+        let shape = &self
+            .bundle
+            .schemas
+            .payloads
+            .get(&r.payload)
+            .ok_or_else(|| format!("the frame clock's payload `{}` has no schema", r.payload))?
+            .shape;
+        let first = match shape {
+            patina_host::schema::Ty::Ref(t) => self
+                .bundle
+                .schemas
+                .fields(t)?
+                .first()
+                .map(|f| (f.name.clone(), f.ty.clone())),
+            _ => None,
+        };
+        match first {
+            Some((name, patina_host::schema::Ty::Prim(patina_host::schema::Prim::F32)))
+                if name == "dt_secs" =>
+            {
+                Ok(r.type_id)
+            }
+            other => Err(format!(
+                "the frame clock starts with {other:?}, not `dt_secs: f32`, which this compiler reads"
+            )),
+        }
+    }
+
+    /// `manifold:local_player`'s type id, as the host describes it (E4).
+    pub(crate) fn local_player(&self) -> Result<u64, String> {
+        self.bundle
+            .description
+            .resources
+            .get("local_player")
+            .map(|r| r.type_id)
+            .ok_or_else(|| {
+                "this engine tells client code no local player (`resources.local_player`, E4): `me` isn't built against it"
+                    .to_string()
+            })
+    }
+
+    /// [`ME`]: the player at this machine as a `Player` (connection, lasting id's
+    /// high and low halves, body; the body's id is this machine's handle, as every
+    /// entity's is in client code). Its
+    /// bytes are `LocalPlayerView`'s: the body (LEB128), the lasting id (16 bytes,
+    /// big-endian halves, as the engine splits a `player-id`), the connection
+    /// (LEB128). None yet: the run is marked faulted and gives zeros, and the
+    /// calling client code returns (`client_faults`).
+    pub(crate) fn me_fn(&self, m: &mut Module) -> Result<Function, String> {
+        let st = self.client_state(m);
+        let id = self.local_player()?;
+        const READ: &str = "[method]resource-bundle-handle.read-resource";
+        let iface = self.iface("manifold:ecs/resource-bundle");
+        let (read, sig) = self.import(m, &iface, READ)?;
+        let opt = self.types.result_of(&iface, READ)?;
+        let (po, _) = self.types.option_payload(&opt)?;
+        let r = Self::answer_area(m, self.types.size(&opt).max(4));
+        let mut b = FnBuilder::new(ME, vec![], vec![ValTy::I64; 5]);
+        let bundle = b.set(ValTy::I32, Expr::Op(Operand::Global(self.bundle_global)));
+        let args = vec![l(bundle), i64c(id as i64), r.clone()];
+        self.checked(&sig, &args, &b)?;
+        b.emit(Inst::Call {
+            callee: read,
+            args,
+            results: vec![],
+        });
+        let has = b.load(MemTy::U8, r.clone(), 0);
+        let none = b.un(UnOp::Eqz, ValTy::I32, l(has));
+        b.if_(l(none), |b| {
+            b.emit(Inst::SetGlobal(st.faulted, i32c(1)));
+            b.ret(vec![i64c(0); 5]);
+        });
+        let cur = b.load(MemTy::I32, r.clone(), po);
+        let leb = |b: &mut FnBuilder| -> patina_ir::Local {
+            let v = b.set(ValTy::I64, Expr::Op(i64c(0)));
+            let shift = b.set(ValTy::I64, Expr::Op(i64c(0)));
+            b.loop_(|b| {
+                let byte = b.load(MemTy::U8, l(cur), 0);
+                b.assign(cur, Expr::Bin(BinOp::Add, ValTy::I32, l(cur), i32c(1)));
+                let low = b.bin32(BinOp::And, l(byte), i32c(0x7f));
+                let low = b.un(UnOp::ExtendU, ValTy::I32, l(low));
+                let part = b.set(
+                    ValTy::I64,
+                    Expr::Bin(BinOp::Shl, ValTy::I64, l(low), l(shift)),
+                );
+                b.assign(v, Expr::Bin(BinOp::Or, ValTy::I64, l(v), l(part)));
+                b.assign(shift, Expr::Bin(BinOp::Add, ValTy::I64, l(shift), i64c(7)));
+                let more = b.bin32(BinOp::And, l(byte), i32c(0x80));
+                b.emit(Inst::BrIf(l(more), 0));
+            });
+            v
+        };
+        let half = |b: &mut FnBuilder| -> patina_ir::Local {
+            let v = b.set(ValTy::I64, Expr::Op(i64c(0)));
+            for k in 0..8u32 {
+                let byte = b.load(MemTy::U8, l(cur), k);
+                let byte = b.un(UnOp::ExtendU, ValTy::I32, l(byte));
+                let shifted = b.set(ValTy::I64, Expr::Bin(BinOp::Shl, ValTy::I64, l(v), i64c(8)));
+                b.assign(v, Expr::Bin(BinOp::Or, ValTy::I64, l(shifted), l(byte)));
+            }
+            b.assign(cur, Expr::Bin(BinOp::Add, ValTy::I32, l(cur), i32c(8)));
+            v
+        };
+        let body = leb(&mut b);
+        let high = half(&mut b);
+        let low = half(&mut b);
+        let peer = leb(&mut b);
+        b.ret(vec![l(peer), l(high), l(low), l(body), l(body)]);
+        Ok(b.finish())
+    }
+
     /// The client state, made on first use.
     pub(crate) fn client_state(&self, m: &mut Module) -> ClientState {
         *self
@@ -563,15 +694,14 @@ impl Glue<'_> {
     /// [`SOCKET`]`(entity, key, len) -> x y z`: where the socket named by the key's
     /// name is in the pose drawn this frame; else the root's place; else the origin.
     pub(crate) fn socket_fn(&self, m: &mut Module) -> Result<Function, String> {
-        let iface = self.iface("manifold:entity/model-pose");
-        const FRAME_OF: &str = "frame-of";
-        let (call, sig) = self.import(m, &iface, FRAME_OF)?;
-        let ret = self.types.result_of(&iface, FRAME_OF)?;
+        let (iface, frame_of) = self.host_fn("Entity", "frame_of")?;
+        let (call, sig) = self.import(m, &iface, &frame_of)?;
+        let ret = self.types.result_of(&iface, &frame_of)?;
         let (po, ok, _) = self.types.result_payload(&ret)?;
         let ok = ok.ok_or("`model-pose.frame-of` answers nothing")?;
         // The pose's place: its first field, three `f64`s.
         let (pose_at, _) = self.types.option_payload(&ok)?;
-        let kind = self.types.param_of(&iface, FRAME_OF, "kind")?;
+        let kind = self.types.param_of(&iface, &frame_of, "kind")?;
         let socket = self.types.case(&kind, "socket")? as i32;
         let root = self.types.case(&kind, "root")? as i32;
         let mut b = FnBuilder::new(
@@ -646,9 +776,9 @@ impl Glue<'_> {
         let bundle_if = self.iface("manifold:ecs/resource-bundle");
         const QUERY: &str = "[method]resource-bundle-handle.query-entities";
         let (query, query_sig) = self.import(m, &bundle_if, QUERY)?;
-        let overlay = self.iface("manifold:render/world-overlay");
-        let (draw, draw_sig) = self.import(m, &overlay, "draw-frame")?;
-        let draw_ret = self.types.result_of(&overlay, "draw-frame")?;
+        let (overlay, draw_frame) = self.host_fn("Client", "draw_frame")?;
+        let (draw, draw_sig) = self.import(m, &overlay, &draw_frame)?;
+        let draw_ret = self.types.result_of(&overlay, &draw_frame)?;
 
         let mut b = FnBuilder::new(FRAME_FN, vec![ValTy::I32], vec![]);
         let bundle = b.param(0);
@@ -721,7 +851,10 @@ impl Glue<'_> {
                     let len = b.set(ValTy::I32, g(st.len));
                     let count = b.set(ValTy::I32, g(st.count));
                     b.emit(Inst::SetGlobal(st.faulted, i32c(0)));
-                    let mut args = vec![l(ctx), l(entity), i64c(0)];
+                    // On a client an entity is known by this machine's handle: its
+                    // lasting id is not sent, so client code's id is the handle too
+                    // (`entity == me` compares them).
+                    let mut args = vec![l(ctx), l(entity), l(entity)];
                     if !run.handler.params.is_empty() {
                         let bits = b.set(ValTy::I32, g(st.dt));
                         args.push(l(b.un(UnOp::F32BitsToF64, ValTy::I32, l(bits))));
@@ -791,11 +924,7 @@ impl Glue<'_> {
         let opt = self.types.result_of(&iface, READ)?;
         let (po, _) = self.types.option_payload(&opt)?;
         let r = Self::answer_area(m, self.types.size(&opt).max(4));
-        let args = vec![
-            bundle,
-            i64c(crate::decls::type_id(FRAME_CLOCK) as i64),
-            r.clone(),
-        ];
+        let args = vec![bundle, i64c(self.frame_clock()? as i64), r.clone()];
         self.checked(&sig, &args, b)?;
         b.emit(Inst::Call {
             callee: read,
@@ -826,12 +955,14 @@ pub(crate) fn client_faults(m: &mut Module, st: ClientState, client: &[String]) 
         name.split_once('.')
             .is_some_and(|(c, _)| client.iter().any(|x| x == c))
     };
-    let names: Vec<String> = m
+    let mut names: Vec<String> = m
         .functions
         .iter()
         .filter(|f| is_client(&f.name))
         .map(|f| f.name.clone())
         .collect();
+    // `me` before this machine's body spawns marks the run faulted.
+    names.push(ME.to_string());
     let mut faults = false;
     for f in &mut m.functions {
         if !is_client(&f.name) {

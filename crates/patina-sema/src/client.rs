@@ -13,7 +13,8 @@
 //! - a client component's `var` isn't built yet (it waits for the engine's client-only
 //!   component writes, E5): P0857;
 //! - a server component can't need a client component: P0858;
-//! - outside client code, drawing and a model's drawn sockets are refused: P0860.
+//! - outside client code, drawing and a model's drawn sockets are refused (P0860),
+//!   and so is `me` (P0859).
 //!
 //! Reading a need's var is checked where it is resolved (`check.rs`): a server-only
 //! var is P0856, a `sync(owner)` or `sync(viewers)` one P0855. A write to a need's var
@@ -96,8 +97,24 @@ pub fn check(
             continue;
         };
         if comp.client.is_none() {
-            // Drawing and a model's drawn sockets are client code's.
+            // Drawing, a model's drawn sockets and `me` are client code's.
             crate::thir::walk(&b.body.stmts, &mut |node| {
+                if let Node::Expr(e) = node
+                    && let ExprKind::HostCall { binding, .. } = &e.kind
+                    && let Some(m) = prelude.binding(*binding)
+                    && m.target.as_deref() == Some("guest:me")
+                {
+                    out.push(
+                        Diagnostic::error(
+                            "P0859",
+                            e.range,
+                            "`me`, the player at this machine, is client code's",
+                        )
+                        .help("server code is handed the player it is about (`by: Player`)")
+                        .in_file(b.file),
+                    );
+                    return false;
+                }
                 if let Node::Expr(e) = node
                     && let ExprKind::HostCall { binding, .. } = &e.kind
                     && let Some(m) = prelude.binding(*binding)

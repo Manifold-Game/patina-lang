@@ -402,3 +402,84 @@ client component Look {
         "the socket, found at once"
     );
 }
+
+const MINE: &str = "component Hook {
+    sync var at: Vec3? = none
+}
+
+client component Look {
+    needs hook: Hook
+
+    on frame {
+        if entity == me {
+            if let p = hook.at {
+                draw.line(from: p, to: p)
+            }
+        }
+    }
+}
+";
+
+/// `manifold:local_player` as `LocalPlayerView`: the body, the lasting id, the
+/// connection.
+fn local_player(body: u64) -> Vec<u8> {
+    let mut b = Vec::new();
+    varint(body, &mut b);
+    b.extend(0x0123_4567_89ab_cdefu64.to_be_bytes());
+    b.extend(0xfedc_ba98_7654_3210u64.to_be_bytes());
+    varint(7, &mut b);
+    b
+}
+
+/// `me` is this machine's body: of two anchored bodies, only that one draws; with no
+/// local player yet, none does, and nothing traps.
+#[test]
+fn me_is_the_body_at_this_machine() {
+    let Some(backend) = backend() else { return };
+    let linked = built(&backend, &[("look.pta", MINE.to_string())]);
+    let decls = declared(&backend, &linked);
+    let client_sys = systems_of(&decls, "client");
+    assert_eq!(
+        items(at(client_sys[0], "read_set")).len(),
+        1,
+        "it reads the local player"
+    );
+    for spawned in [true, false] {
+        let mut h = Scripted::new();
+        for (e, at_) in [(4u64, [1.0, 2.0, 3.0]), (5, [4.0, 5.0, 6.0])] {
+            fresh(&mut h, &decls, e, true);
+            h.parts.insert((e, part("hook--public")), anchored(at_));
+        }
+        h.on(
+            "manifold:ecs/resource-bundle#[method]resource-bundle-handle.read-resource",
+            move |cx, args| {
+                let rp = args[args.len() - 1].i32() as u32;
+                if spawned {
+                    cx.list_at(rp, 1, 4, &local_player(5));
+                } else {
+                    cx.u8(rp, 0);
+                }
+                Ok(vec![])
+            },
+        );
+        let c = client(&mut h, &backend, vec![4, 5]);
+        let mut run = Run::new(&linked, h);
+        frame(&mut run);
+        if spawned {
+            let line = Shape::new(&backend, "Line")
+                .at(&backend, [4.0, 5.0, 6.0])
+                .at(&backend, [4.0, 5.0, 6.0])
+                .style(&backend);
+            assert_eq!(
+                *c.drawn.borrow(),
+                [frame_of(&[line])],
+                "this machine's body"
+            );
+        } else {
+            assert!(
+                c.drawn.borrow().is_empty(),
+                "no player here yet: nothing drawn"
+            );
+        }
+    }
+}

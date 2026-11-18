@@ -976,6 +976,10 @@ impl Backend {
                 let f = glue.socket_fn(&mut m)?;
                 m.functions.push(f);
             }
+            if any(&m, client::ME) {
+                let f = glue.me_fn(&mut m)?;
+                m.functions.push(f);
+            }
             let st = glue.client_state(&mut m);
             client::client_faults(&mut m, st, &client_names);
         }
@@ -2387,6 +2391,19 @@ impl Backend {
         let mut client_systems = Vec::new();
         let mut client_fns: Vec<String> = Vec::new();
         if !frame_runs.is_empty() {
+            if !self
+                .bundle
+                .description
+                .features
+                .get("client_surface")
+                .copied()
+                .unwrap_or(false)
+            {
+                return Err(
+                    "this engine publishes no client surface (`client_surface`, E3): client code isn't built against it"
+                        .into(),
+                );
+            }
             let dt = frame_runs.iter().any(|r| !r.handler.params.is_empty());
             let sys = glue.frame_system(&mut m, &frame_runs, &frames, dt)?;
             client_fns.push(sys.name.clone());
@@ -2405,10 +2422,16 @@ impl Backend {
             read.dedup();
             client_systems.push(SystemDecl {
                 name: client::SYSTEM_FRAME.into(),
-                read_set: if dt {
-                    vec![type_id(client::FRAME_CLOCK)]
-                } else {
-                    vec![]
+                read_set: {
+                    let mut ids = Vec::new();
+                    if dt {
+                        ids.push(glue.frame_clock()?);
+                    }
+                    // `me` reads the local player.
+                    if m.function(client::ME).is_some() {
+                        ids.push(glue.local_player()?);
+                    }
+                    ids
                 },
                 write_set: vec![],
                 components: read,

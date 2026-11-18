@@ -258,6 +258,11 @@ host type Socket: asset(socket)
 host type Draw: unit
 host let draw: Draw = "guest:draw"
 
+// The player at this machine: client code only. `entity == me` is true on this
+// machine's own body. Before that body spawns there is no player here, and reading
+// `me` ends that entity's frame (its shapes are dropped).
+host let me: Player = "guest:me"
+
 // Every frame, on every machine that sees the entity: client code only. `dt` is the
 // time since the last frame.
 host event frame(dt: time) = "guest:frame"

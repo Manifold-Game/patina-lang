@@ -52,6 +52,8 @@ pub enum ClientMember {
     Ring,
     /// `entity.socket(@k)`.
     Socket,
+    /// `me`: the player at this machine.
+    Me,
 }
 
 impl ClientMember {
@@ -62,6 +64,7 @@ impl ClientMember {
             "guest:draw.line" => Self::Line,
             "guest:draw.ring" => Self::Ring,
             "guest:socket" => Self::Socket,
+            "guest:me" => Self::Me,
             _ => return None,
         })
     }

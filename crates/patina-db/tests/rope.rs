@@ -183,11 +183,18 @@ fn a_server_component_cant_need_a_client_one() {
 }
 
 #[test]
-fn me_waits_for_the_engine() {
+fn me_is_client_codes() {
     let Some(backend) = backend() else { return };
     let got = codes(
         &backend,
-        "client component Look {\n    on frame {\n        let p = me\n    }\n}\n",
+        &with_hook(
+            "client component Look {\n    needs hook: Hook\n    on frame {\n        if entity == me {\n            if let p = hook.shown { draw.line(from: p, to: p) }\n        }\n    }\n}\n",
+        ),
+    );
+    assert_eq!(got, [], "client code reads `me`");
+    let got = codes(
+        &backend,
+        "component Server {\n    on use(by: Player) {\n        let p = me\n    }\n}\n",
     );
     assert_eq!(got[0], ("P0859".to_string(), "me".to_string()));
 }

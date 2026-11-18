@@ -1288,6 +1288,7 @@ impl<'a> Glue<'a> {
                                     let (name, args) = self.draw_call(m, *member, args)?;
                                     out.push(call(&name, args, results));
                                 }
+                                C::Me => out.push(call(crate::client::ME, args, results)),
                                 C::Socket => {
                                     let a: Vec<Operand> = args
                                         .iter()

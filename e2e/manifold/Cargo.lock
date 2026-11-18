@@ -3498,6 +3498,7 @@ name = "manifold-client-api"
 version = "0.1.0"
 dependencies = [
  "manifold-mod-substrate",
+ "manifold-schema",
  "serde",
 ]
 
@@ -3933,6 +3934,7 @@ dependencies = [
  "manifold-input",
  "manifold-item",
  "manifold-mod-archive",
+ "manifold-model",
  "manifold-modloader",
  "manifold-net",
  "manifold-player",
