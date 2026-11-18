@@ -76,6 +76,9 @@ const GATES: &[(&str, i64, i64)] = &[
     // 40 / -4: a socket end, over a place end (the engine finds the socket when it
     // draws; the call passes the entity alone)
     ("`entity.socket` (in a rope)", 44, 0),
+    // 879 / 31: `model-pose#frame-of`, its answer read, the root and then the origin
+    // where the model has no such socket (engine `58f1705998`)
+    ("`entity.socket` as a value", 966, 34),
     // 374 / 0
     ("`dt`", 411, 0),
     // 2,989 (19,197 without the rope, 22,186 with it)
@@ -102,6 +105,14 @@ fn what_each_new_thing_of_client_code_costs_in_bytes() {
     let ring2 = drawn(&format!("{ring}{ring}"));
     let socket1 = drawn(socket);
     let socket2 = drawn(&format!("{socket}{socket}"));
+    // A socket used as a value: the pose drawn this frame (`model-pose#frame-of`).
+    let valued = |s: &str| {
+        format!(
+            "            let {s} = entity.socket(@base:hand_r)\n            draw.rope(from: {s}, to: p, sag: 0.1)\n"
+        )
+    };
+    let valued1 = drawn(&valued("s"));
+    let valued2 = drawn(&format!("{}{}", valued("s"), valued("t")));
     let timed = shipped(&module(&look(
         "Look",
         "(dt: time)",
@@ -147,6 +158,11 @@ fn what_each_new_thing_of_client_code_costs_in_bytes() {
             "`entity.socket` (in a rope)",
             socket1 - rope1,
             socket2 - socket1 - (rope2 - rope1),
+        ),
+        (
+            "`entity.socket` as a value",
+            valued1 - rope1,
+            valued2 - valued1 - (rope2 - rope1),
         ),
         ("`dt`", timed - ring1, 0),
         ("the grapple's mod with its rope", grapple_rope - grapple, 0),
