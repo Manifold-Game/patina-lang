@@ -313,7 +313,38 @@ Limits are for each mod, each tick:
   whose record is not found, is dropped, and nothing says so yet.
 - A player may send each request 5 times a second; one sent from too far from the
   entity is refused by the engine.
-- Not built: requests sent by client code this compiler builds, and screens.
+- Not built: requests sent by client code, and screens opened from it.
+
+## Client code (rung 14)
+
+- A `client component` runs on every native client that sees its entity, never on the
+  server. It hears only `on frame` (with `dt` or without): no `on start` or `on stop`,
+  no Local actions, no `requests.send`, no screens opened from client code. A mod's
+  client components run in one frame system, in source order.
+- It reads its settings, the `sync` vars of what it `needs`, its `entity`, `dt` and
+  `me`. A need's server-only var is refused (P0856), and so is a `sync(owner)` or
+  `sync(viewers)` one (P0855): most machines don't have it, and reading one only its
+  owner has waits for a test like `entity == me`. Server code, other entities' code,
+  `emit`, `start`, `wait`, amounts and adding a component are refused (P0854).
+- It draws `draw.rope`, `draw.line` and `draw.ring`, with one fixed style (a rope
+  colour, 2 px, hidden behind the world): no colour or width yet, and no text, markers
+  or boxes. At most 2,048 shapes a frame for a mod; the ones past it are left out, and
+  so is a shape with a value that isn't finite.
+- `entity.socket(@base:hand_r)` written as a `draw.` call's end is the socket the
+  engine finds when it draws; used as a value it is the pose drawn this frame. A model
+  without the socket gives its root. The key's name part is the model's socket name,
+  checked against the catalog's `socket` entries.
+- `me` is the player at this machine. Before its body spawns there is none, and
+  reading `me` ends that entity's frame. On a client an entity's id is this machine's
+  handle (its lasting id isn't sent), so ids compare only on one machine.
+- A client component's `var`s are each machine's own, kept on the entity there and
+  gone when it leaves view; they are never synced or saved (a `sync var` is P0857).
+- A fault in one entity's `on frame` is a problem in that machine's script log with
+  its line; that entity's shapes and var changes for the frame are dropped, and the
+  others draw.
+- Not built: the browser host (client code and predicted code have no browser form
+  yet: the next rung), camera shake, local effects. `play_cue` and `random` check in
+  client code but are not tested there.
 
 ## Real time and players kept
 
