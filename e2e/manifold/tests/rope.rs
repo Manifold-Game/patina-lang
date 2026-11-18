@@ -5,8 +5,7 @@
 //! engine's harness client that sees and draws, E1):
 //!
 //! - the rope is drawn on the presser's machine while the grapple is held, from the
-//!   body's hand to the anchor with the setting's sag, and not after it lets go
-//!   (waiting on D4: the harness's presser drops its body's empty part);
+//!   body's hand to the anchor with the setting's sag, and not after it lets go;
 //! - an observer's machine draws the presser's rope too, and stops when the presser
 //!   leaves its view;
 //! - the sag edited as a setting reaches the observer's drawing;
@@ -20,9 +19,8 @@
 //! - a client `var` is kept per entity on each machine (E5);
 //! - a fault in one body's `on frame` is a problem in that machine's log (E8).
 //!
-//! Waiting on the engine's D4 (the harness's presser drops its body's empty part),
-//! each named below: the presser's own drawing, and a client var across a failed
-//! predicted run.
+//! - a client var is untouched by a predicted run that fails on the presser's
+//!   machine.
 
 mod support;
 
@@ -185,13 +183,7 @@ fn near(a: [f64; 3], b: [f64; 3], within: f64) -> bool {
     a.iter().zip(b).all(|(x, y)| (x - y).abs() <= within)
 }
 
-/// D4 (engine, `client-for-rung-14` group 1's presser): the presser's machine never
-/// holds its body's empty part (the rope's `patina-grapple:grapple_rope`, no fields),
-/// while it holds the rope's settings part and an observer's machine holds the empty
-/// part for every body, its own too (`Some([])`). So the presser's own frame finds no
-/// rope to draw.
 #[test]
-#[ignore = "waits on D4: the presser drops its body's empty replicated part"]
 fn the_rope_is_drawn_on_the_pressers_machine_while_held() {
     let mut r = rig();
     r.presser.frame(DT);
@@ -388,7 +380,8 @@ fn an_edit_to_on_frame_reaches_every_machine() {
             .any(|(m, ok)| m == MOD && ok.is_ok()),
         "the presser's copy reloaded"
     );
-    // The presser's own drawing waits on D4; the observer's shows the edit.
+    // The observer draws the edit. (The presser's machine after the reload: see
+    // `the_pressers_drawing_after_a_reload`.)
     r.viewer.frame(DT);
     let shapes = r.viewer.shapes(MOD);
     assert!(ropes(&shapes).is_empty(), "no rope after the edit");
@@ -397,6 +390,39 @@ fn an_edit_to_on_frame_reaches_every_machine() {
             .iter()
             .any(|s| matches!(s.shape, FrameShape::Line { .. })),
         "a line instead: {shapes:?}"
+    );
+}
+
+/// The presser's own drawing after the edit. Observed on engine `58f1705998`, to
+/// triage: after the reload the presser's machine predicts the second press against
+/// a cooldown it still shows running (`cooldown_ready` false 75 ticks after a 1 s
+/// recharge), while the server's has run out (it anchors, and the observer draws the
+/// rope); the presser shows no anchor and records nothing undone, so its frame
+/// (which runs the new code) has no rope to draw.
+#[test]
+#[ignore = "observed: the presser predicts against a stale cooldown after a reload (to triage)"]
+fn the_pressers_drawing_after_a_reload() {
+    let mut r = rig();
+    r.hook(5);
+    let rope = r.session.file("grapple_rope.pta");
+    let edited = rope.replace(
+        "draw.rope(from: entity.socket(@base:hand_r), to: point, sag: sag)",
+        "draw.line(from: entity.socket(@base:hand_r), to: point)",
+    );
+    r.session
+        .save("grapple_rope.pta", &edited)
+        .expect("the edit compiles");
+    support::reload::staged(&mut r.server);
+    r.step(60);
+    r.hook(5);
+    assert!(r.anchor().is_some(), "the presser shows the anchor");
+    r.presser.frame(DT);
+    let shapes = r.presser.shapes(MOD);
+    assert!(
+        shapes
+            .iter()
+            .any(|s| matches!(s.shape, FrameShape::Line { .. })),
+        "a line on the presser's machine: {shapes:?}"
     );
 }
 
@@ -563,14 +589,61 @@ fn a_client_var_is_kept_per_entity() {
     );
 }
 
-/// A client var is untouched by a predicted run that fails on the presser's machine:
-/// the presser draws (and counts) nothing until D4.
+const OOPS: &str = "// A press of Spot that fails on both machines.
+component Oops {
+    let divisor = 0
+    sync var marks = 0
+
+    predicted on press(@patina-grapple:spot) {
+        marks += 6 % divisor
+    }
+}
+";
+
+/// The `frames` of `Count` on the presser's own body, on its machine.
+fn presser_frames(p: &Presser) -> Option<i64> {
+    let bytes = support::presser_part(p, "patina-grapple:count--client")?;
+    let mut n: u64 = 0;
+    for (k, b) in bytes.iter().enumerate() {
+        n |= u64::from(b & 0x7f) << (7 * k);
+        if b & 0x80 == 0 {
+            break;
+        }
+    }
+    Some(((n >> 1) as i64) ^ -((n & 1) as i64))
+}
+
+/// A client var is untouched by a predicted run that fails on the presser's machine
+/// (its instance's memory is reset; the var is the body's, not the memory's).
 #[test]
-#[ignore = "waits on D4: the presser drops its body's empty replicated part"]
 fn a_client_var_is_untouched_by_a_failed_predicted_run() {
-    unimplemented!(
-        "written with D4's merge: a count on the presser's machine across an undone press"
-    )
+    let mut r = rig_with(
+        &example_rope(),
+        &[("count.pta", COUNT), ("oops.pta", OOPS)],
+        &[
+            "patina-grapple:count",
+            "patina-grapple:oops",
+            "patina-grapple:oops--public",
+            "patina-grapple:oops--settings",
+        ],
+    );
+    r.step(5);
+    for _ in 0..3 {
+        r.presser.frame(DT);
+    }
+    assert_eq!(presser_frames(&r.presser), Some(3), "three frames counted");
+    r.presser.press("patina-grapple:spot").unwrap();
+    r.step(5);
+    let failed = r.presser.local_problems();
+    eprintln!("the presser's own failed runs: {failed:?}");
+    assert!(
+        !failed.is_empty(),
+        "the press failed on the presser's machine"
+    );
+    for _ in 0..2 {
+        r.presser.frame(DT);
+    }
+    assert_eq!(presser_frames(&r.presser), Some(5), "the count went on");
 }
 
 const FAULTY: &str = "// Draws a mark on every body; divides by a setting.
