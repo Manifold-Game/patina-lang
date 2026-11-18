@@ -82,6 +82,22 @@ pub fn load_name(c: usize) -> String {
 
 /// `patina.frames.flush.<c>(ctx)`: write back what changed of component `c`
 /// alone.
+/// Which parts a write-back writes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Written {
+    /// Every part the run changed.
+    All,
+    /// Only the server's own ([`BLOCK_CLOSE`]).
+    ServersOwn,
+    /// Only a client component's vars (a client frame run, E5).
+    ClientVars,
+}
+
+/// [`Glue::client_flush_fn`]'s name for component `c`.
+pub fn client_flush_name(c: usize) -> String {
+    format!("patina.frames.flush_client.{c}")
+}
+
 pub fn flush_one_name(c: usize) -> String {
     format!("patina.frames.flush.{c}")
 }
@@ -119,7 +135,7 @@ impl Touch {
 
     /// What a client frame run touches [P6; rung 14]: every part of its component
     /// and of what it needs (the ones this machine does not have read as absent),
-    /// and it writes nothing.
+    /// and it writes only its component's vars, this machine's own (E5).
     pub fn client(frames: &[Frame<'_>], reach: &[usize]) -> Touch {
         let mut t = Touch {
             loads: vec![0; frames.len()],
@@ -127,6 +143,14 @@ impl Touch {
         };
         for &c in reach {
             t.loads[c] = u32::MAX;
+        }
+        // The client component's own vars, this machine's (E5).
+        if let Some(&own) = reach.first() {
+            for (k, part) in frames[own].parts.iter().enumerate() {
+                if crate::decls::client_vars_part(frames[own].component, part) {
+                    t.writes[own] |= 1u32 << k;
+                }
+            }
         }
         t
     }
@@ -327,7 +351,14 @@ impl Glue<'_> {
                 if lay.slots[c].iter().all(Option::is_none) {
                     continue;
                 }
-                out.push(self.flush_fn(m, &lay, frames, &flush_one_name(c), false, Some(c))?);
+                out.push(self.flush_fn(
+                    m,
+                    &lay,
+                    frames,
+                    &flush_one_name(c),
+                    Written::All,
+                    Some(c),
+                )?);
                 let frame = all.load(MemTy::I32, l(ctx), ctx_offset(c as u16));
                 all.if_(l(frame), |b| {
                     b.call_fn(&flush_one_name(c), vec![l(ctx)], &[]);
@@ -336,11 +367,11 @@ impl Glue<'_> {
             all.ret(vec![]);
             out.push(all.finish());
         } else {
-            out.push(self.flush_fn(m, &lay, frames, FLUSH, false, None)?);
+            out.push(self.flush_fn(m, &lay, frames, FLUSH, Written::All, None)?);
         }
         out.push(self.reload_fn(m, &lay, frames)?);
         out.push(self.block_open_fn(m, &lay, frames, late_settings)?);
-        out.push(self.flush_fn(m, &lay, frames, BLOCK_CLOSE, true, None)?);
+        out.push(self.flush_fn(m, &lay, frames, BLOCK_CLOSE, Written::ServersOwn, None)?);
         Ok(out)
     }
 
@@ -513,6 +544,25 @@ impl Glue<'_> {
         }
     }
 
+    /// `patina.frames.flush_client.<c>`: client component `c`'s vars written back
+    /// after a frame run changed them (its client-only part, E5), and nothing else.
+    pub(crate) fn client_flush_fn(
+        &self,
+        m: &mut Module,
+        frames: &[Frame<'_>],
+        c: usize,
+    ) -> Result<Function, String> {
+        let lay = Layout::of(frames);
+        self.flush_fn(
+            m,
+            &lay,
+            frames,
+            &client_flush_name(c),
+            Written::ClientVars,
+            Some(c),
+        )
+    }
+
     /// `then`, inside `if cond` when there is one.
     fn when(b: &mut FnBuilder, cond: Option<Local>, then: impl FnOnce(&mut FnBuilder)) {
         match cond {
@@ -521,14 +571,15 @@ impl Glue<'_> {
         }
     }
 
-    /// [`FLUSH`], or with `own` [`BLOCK_CLOSE`]: only the server's own parts.
+    /// [`FLUSH`], or with [`Written::ServersOwn`] [`BLOCK_CLOSE`]: only the
+    /// server's own parts.
     fn flush_fn(
         &self,
         m: &mut Module,
         lay: &Layout,
         frames: &[Frame<'_>],
         name: &str,
-        own: bool,
+        which: Written,
         only: Option<usize>,
     ) -> Result<Function, String> {
         const WRITE: &str = "[method]resource-bundle-handle.write-entity-component";
@@ -562,7 +613,14 @@ impl Glue<'_> {
             b.if_(l(frame), |b| {
                 for (k, part) in fr.parts.iter().enumerate() {
                     let Some(g) = lay.slots[c][k] else { continue };
-                    if own && !servers_own(part) {
+                    if which == Written::ServersOwn && !servers_own(part) {
+                        continue;
+                    }
+                    // A client frame run writes back its component's own vars, and
+                    // nothing it read of what the server sends [P6; rung 14, E5].
+                    if which == Written::ClientVars
+                        && !crate::decls::client_vars_part(fr.component, part)
+                    {
                         continue;
                     }
                     let at = lay.record(g);

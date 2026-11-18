@@ -163,11 +163,16 @@ fn what_only_the_server_does_is_refused_at_its_line() {
 }
 
 #[test]
-fn a_client_components_var_waits_for_the_engine() {
+fn a_client_components_var_is_its_machines_own() {
     let Some(backend) = backend() else { return };
     let got = codes(
         &backend,
-        "client component Look {\n    var wobble = 0.0\n    on frame { }\n}\n",
+        "client component Look {\n    var wobble = 0.0\n    on frame { wobble += 1.0 }\n}\n",
+    );
+    assert_eq!(got, [], "a var, kept by each machine");
+    let got = codes(
+        &backend,
+        "client component Look {\n    sync var wobble = 0.0\n    on frame { }\n}\n",
     );
     assert_eq!(got[0], ("P0857".to_string(), "wobble".to_string()));
 }

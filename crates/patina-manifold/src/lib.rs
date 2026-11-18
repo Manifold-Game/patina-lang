@@ -981,7 +981,11 @@ impl Backend {
                 m.functions.push(f);
             }
             let st = glue.client_state(&mut m);
-            client::client_faults(&mut m, st, &client_names);
+            if client::client_faults(&mut m, st, &client_names) {
+                let f = glue.report_fn(&mut m)?;
+                m.functions.push(f);
+                client::drop_unused_fault(&mut m);
+            }
         }
         // An event that carries values is raised by a function of its own.
         let emitted: Vec<(String, String)> = glue.emits.borrow().iter().cloned().collect();
@@ -2412,7 +2416,9 @@ impl Backend {
             for r in &frame_runs {
                 for &c in &r.reach {
                     for p in &frames[c].parts {
-                        if decls::part_replicates(&input.components[c], p, &replicated) {
+                        if decls::part_replicates(&input.components[c], p, &replicated)
+                            || decls::client_vars_part(&input.components[c], p)
+                        {
                             read.push(type_id(&p.key(input.mod_id)));
                         }
                     }
@@ -2435,7 +2441,18 @@ impl Backend {
                 },
                 write_set: vec![],
                 components: read,
-                writes: vec![],
+                // Each client component's vars, this machine's own (E5).
+                writes: frame_runs
+                    .iter()
+                    .flat_map(|r| {
+                        let c = &input.components[r.component];
+                        frames[r.component]
+                            .parts
+                            .iter()
+                            .filter(move |p| decls::client_vars_part(c, p))
+                            .map(|p| type_id(&p.key(input.mod_id)))
+                    })
+                    .collect(),
             });
         }
         for f in glue.loads_asked_for(&mut m, &frames)? {

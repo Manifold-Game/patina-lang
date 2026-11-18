@@ -10,8 +10,7 @@
 //!   flag, from the host description's sides) is the server's: P0854;
 //! - so are a call to a needed component's function, a function on another entity,
 //!   `emit`, `start`, `wait`, amounts and adding a component: P0854;
-//! - a client component's `var` isn't built yet (it waits for the engine's client-only
-//!   component writes, E5): P0857;
+//! - a client component's `var` is each machine's own, so it can't be `sync`: P0857;
 //! - a server component can't need a client component: P0858;
 //! - outside client code, drawing and a model's drawn sockets are refused (P0860),
 //!   and so is `me` (P0859).
@@ -57,16 +56,24 @@ pub fn check(
         .filter(|c| c.is_component() && c.foreign.is_none())
     {
         if c.client.is_some() {
-            for v in &c.vars {
+            // A client component's vars are each machine's own: never synced.
+            for v in c
+                .vars
+                .iter()
+                .filter(|v| v.audience != crate::items::Audience::Server)
+            {
                 out.push(
                     Diagnostic::error(
                         "P0857",
                         v.name_range,
-                        "a client component's `var` isn't built in this compiler yet",
+                        format!(
+                            "`{}` is this machine's own: client code's vars aren't synced",
+                            v.name
+                        ),
                     )
                     .help(format!(
-                        "keep `{}` in a local of `on frame` for now: a client component's own \
-                         state comes with the engine's client-only components",
+                        "write `var {}`: each machine that sees the entity keeps its own; state \
+                         every machine shares is a server component's `sync var`",
                         v.name
                     ))
                     .in_file(&c.file),

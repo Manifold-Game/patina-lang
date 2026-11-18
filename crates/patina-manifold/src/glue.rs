@@ -29,6 +29,9 @@ const FIND_PLAYER: &str = "patina.host.find_player";
 const GIVEN_LIFT: &str = "patina.host.given.lift";
 const TELL: &str = "patina.host.player.tell";
 pub(crate) const FAULT: &str = "patina.host.fault";
+/// `patina.host.report(reason, len, site, subject)`: a problem the run reports and
+/// goes on (`diagnostics.report`, E8): client code's faults [rung 14].
+pub(crate) const REPORT: &str = "patina.host.report";
 const INVENTORY_HAS: &str = "patina.host.inventory.has";
 const INVENTORY_COUNT: &str = "patina.host.inventory.count";
 const TURN_PART: &str = "patina.host.part.turn";
@@ -1634,6 +1637,56 @@ impl<'a> Glue<'a> {
         let mapped = self.types.case(&at, "mapped")?;
         let mut b = FnBuilder::new(
             FAULT,
+            vec![ValTy::I32, ValTy::I32, ValTy::I32, ValTy::I64],
+            vec![],
+        );
+        // reason; at: mapped(site); subject: some(id).
+        let mut args = vec![
+            l(b.param(0)),
+            l(b.param(1)),
+            i32c(mapped as i32),
+            l(b.param(2)),
+        ];
+        let fill = sig.params.len().saturating_sub(args.len() + 2);
+        args.extend(
+            sig.params[args.len()..args.len() + fill]
+                .iter()
+                .map(|t| zero(*t)),
+        );
+        args.push(i32c(1));
+        args.push(l(b.param(3)));
+        self.checked(&sig, &args, &b)?;
+        b.emit(Inst::Call {
+            callee,
+            args,
+            results: vec![],
+        });
+        b.ret(vec![]);
+        Ok(b.finish())
+    }
+
+    /// [`REPORT`]: `diagnostics.report(reason, at: mapped(site), subject: some(id))`,
+    /// as [`FAULT`] calls `failing`, without failing the run (E8).
+    pub(crate) fn report_fn(&self, m: &mut Module) -> Result<Function, String> {
+        if !self
+            .bundle
+            .description
+            .features
+            .get("reported_problems")
+            .copied()
+            .unwrap_or(false)
+        {
+            return Err(
+                "this engine has no problem a run reports and goes on (`reported_problems`, E8): client code's faults aren't built against it"
+                    .into(),
+            );
+        }
+        let iface = self.iface("manifold:core/diagnostics");
+        let (callee, sig) = self.import(m, &iface, "report")?;
+        let at = self.types.param_of(&iface, "report", "at")?;
+        let mapped = self.types.case(&at, "mapped")?;
+        let mut b = FnBuilder::new(
+            REPORT,
             vec![ValTy::I32, ValTy::I32, ValTy::I32, ValTy::I64],
             vec![],
         );

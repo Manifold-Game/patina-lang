@@ -86,6 +86,9 @@ pub fn parts(c: &ComponentSig) -> Vec<Part> {
     }];
     for (i, v) in c.vars.iter().enumerate() {
         let local_id = match v.audience.part_suffix() {
+            // A client component's vars are each machine's own: a client-only part
+            // beside its replicated one [P6; rung 14, E5].
+            None if c.client.is_some() => format!("{base}--client"),
             None => base.clone(),
             Some(s) => format!("{base}--{s}"),
         };
@@ -274,10 +277,16 @@ fn field_kind(ty: Ty, prelude: &HostPrelude, registries: &BTreeMap<String, Strin
 /// presser's machine too [P3]. The one definition of it: the declarations are
 /// encoded from it and the reload check compares it (the engine changes who a part
 /// is sent to only at a start).
+/// A client component's vars part: on each client only, never sent [P6; rung 14].
+pub fn client_vars_part(c: &ComponentSig, part: &Part) -> bool {
+    c.client.is_some() && !part.settings && part.local_id.ends_with("--client")
+}
+
 pub fn part_replicates(c: &ComponentSig, part: &Part, replicated_settings: &[String]) -> bool {
     // A client component is on every machine that sees its entity: its part says it
-    // is there, and its settings go with it [P6; rung 14].
-    c.client.is_some()
+    // is there, and its settings go with it [P6; rung 14]. Its vars are each
+    // machine's own.
+    (c.client.is_some() && !client_vars_part(c, part))
         || part.audience != Audience::Server
         || (part.settings && replicated_settings.contains(&snake(&c.name)))
 }
@@ -779,12 +788,16 @@ pub fn encode(bundle: &HostBundle, input: &DeclInput<'_>) -> Result<Vec<u8>, Str
                 .into_iter()
                 .map(|(name, kind)| Value::record([("name", Value::str(name)), ("kind", kind)]))
                 .collect();
-            let replication = match part_replicates(c, &p, input.replicated_settings) {
-                false => Value::unit("ServerOnly"),
-                true => Value::variant(
-                    "Replicated",
-                    Value::record([("mode", Value::unit("OnChange"))]),
-                ),
+            let replication = if client_vars_part(c, &p) {
+                Value::unit("ClientOnly")
+            } else {
+                match part_replicates(c, &p, input.replicated_settings) {
+                    false => Value::unit("ServerOnly"),
+                    true => Value::variant(
+                        "Replicated",
+                        Value::record([("mode", Value::unit("OnChange"))]),
+                    ),
+                }
             };
             let settings = if p.settings {
                 Value::some(Value::record([

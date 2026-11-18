@@ -160,7 +160,7 @@ fn client(h: &mut Scripted, backend: &patina_manifold::Backend, carriers: Vec<u6
     );
     let logged: Rc<RefCell<usize>> = Rc::default();
     let n = Rc::clone(&logged);
-    h.on("manifold:core/diagnostics#log", move |_, _| {
+    h.on("manifold:core/diagnostics#report", move |_, _| {
         *n.borrow_mut() += 1;
         Ok(vec![])
     });
@@ -353,9 +353,10 @@ fn a_fault_in_one_entity_drops_its_shapes_only() {
         [frame_of(&[ring])],
         "the second body's ring"
     );
-    // The first body's problem, with its line, waits on the engine's way for client
-    // code to report one without failing its run (E8): nothing is logged meanwhile.
-    assert_eq!(*c.logged.borrow(), 0);
+    // The first body's problem, reported with its line; the run went on (E8).
+    assert_eq!(*c.logged.borrow(), 1, "the first body's fault, reported");
+    let reported = run.m.host.asked("manifold:core/diagnostics#report");
+    assert_eq!(reported.len(), 1);
 }
 
 /// A socket used as a value (not a `draw.` call's end) is asked of the pose drawn
@@ -482,4 +483,62 @@ fn me_is_the_body_at_this_machine() {
             );
         }
     }
+}
+
+const COUNTS: &str = "component Hook {
+    sync var at: Vec3? = none
+}
+
+client component Look {
+    needs hook: Hook
+    var frames = 0
+
+    on frame {
+        frames += 1
+        if frames > 1 {
+            if let p = hook.at {
+                draw.line(from: p, to: p)
+            }
+        }
+    }
+}
+";
+
+/// A client var is each body's own on this machine: written back to the body's
+/// client-only part (E5) when the run changes it, read again the next frame.
+#[test]
+fn a_client_var_is_kept_on_each_body() {
+    let Some(backend) = backend() else { return };
+    let linked = built(&backend, &[("look.pta", COUNTS.to_string())]);
+    let decls = declared(&backend, &linked);
+    assert!(replication(&decls, "look--client").contains("ClientOnly"));
+    let client_sys = systems_of(&decls, "client");
+    let writes: Vec<u64> = items(at(client_sys[0], "write_components"))
+        .iter()
+        .map(uint)
+        .collect();
+    assert_eq!(writes, [part("look--client")], "it writes its vars only");
+    let mut h = Scripted::new();
+    for e in [4u64, 5] {
+        fresh(&mut h, &decls, e, true);
+        h.parts
+            .insert((e, part("hook--public")), anchored([1.0, 2.0, 3.0]));
+    }
+    let c = client(&mut h, &backend, vec![4, 5]);
+    let mut run = Run::new(&linked, h);
+    frame(&mut run);
+    assert!(
+        c.drawn.borrow().is_empty(),
+        "the first frame counts 1 on each"
+    );
+    for e in [4u64, 5] {
+        let w = run.m.host.written(e, part("look--client"));
+        assert_eq!(w.len(), 1, "body {e}'s count, written");
+        let bytes = w[0].bytes.clone();
+        run.m.host.parts.insert((e, part("look--client")), bytes);
+    }
+    frame(&mut run);
+    assert_eq!(c.drawn.borrow().len(), 1, "the second frame draws");
+    let shapes = c.drawn.borrow()[0].clone();
+    assert_eq!(shapes[0], 2, "one line for each body");
 }

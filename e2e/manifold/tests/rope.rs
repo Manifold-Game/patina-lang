@@ -17,8 +17,12 @@
 //! - a mod gaining its first frame code by a reload draws from the next frame (E2);
 //! - `me` is this machine's own body (E4).
 //!
-//! Waiting on the engine (`client-for-rung-14`), each named below: client `var`s (E5),
-//! a fault's problem in that machine's log (E8), and the presser's own drawing (D4).
+//! - a client `var` is kept per entity on each machine (E5);
+//! - a fault in one body's `on frame` is a problem in that machine's log (E8).
+//!
+//! Waiting on the engine's D4 (the harness's presser drops its body's empty part),
+//! each named below: the presser's own drawing, and a client var across a failed
+//! predicted run.
 
 mod support;
 
@@ -482,18 +486,156 @@ fn me_is_the_player_at_this_machine() {
     assert_eq!(marks, [here.entity], "one mark, on this machine's body");
 }
 
-/// A client `var`: kept per entity on each machine, gone when the entity leaves view,
-/// untouched by a failed predicted run.
-#[test]
-#[ignore = "waits on E5: frame systems write the mod's own client-only components"]
-fn a_client_var_is_kept_per_entity() {
-    unimplemented!("written with E5's merge")
+const COUNT: &str = "// Counts the frames this machine drew each body in.
+client component Count {
+    needs grapple: Grapple
+    var frames = 0
+
+    on frame {
+        frames += 1
+    }
+}
+";
+
+/// The `frames` of `Count` on `entity`, as the observer's client-only part holds it
+/// (postcard: a zigzag LEB128 `i64`); none when the part isn't there.
+fn frames_of(v: &Viewer, entity: u64) -> Option<i64> {
+    let bytes = v.component(entity, "patina-grapple:count--client")?;
+    let mut n: u64 = 0;
+    for (k, b) in bytes.iter().enumerate() {
+        n |= u64::from(b & 0x7f) << (7 * k);
+        if b & 0x80 == 0 {
+            break;
+        }
+    }
+    Some(((n >> 1) as i64) ^ -((n & 1) as i64))
 }
 
-/// A fault in one body's `on frame` is a problem in that machine's script log, with
-/// its line; the other bodies draw.
+/// A client `var` is kept per entity on each machine (E5): the observer counts each
+/// body's frames apart; the presser's body leaving its view takes its count, and
+/// coming back starts it again.
 #[test]
-#[ignore = "waits on E8: client code reports a problem without failing its run"]
+fn a_client_var_is_kept_per_entity() {
+    let mut r = rig_with(
+        &example_rope(),
+        &[("count.pta", COUNT)],
+        &["patina-grapple:count"],
+    );
+    r.step(5);
+    let home = r.presser.position();
+    for _ in 0..3 {
+        r.viewer.frame(DT);
+    }
+    let bodies = r.viewer.entities_with("patina-grapple:count");
+    assert_eq!(bodies.len(), 2);
+    for e in &bodies {
+        assert_eq!(frames_of(&r.viewer, *e), Some(3), "each body counted apart");
+    }
+
+    // The presser leaves the observer's view, then comes back.
+    let player = r.presser.player_id().unwrap();
+    let body = support::body_of(&mut r.server, player).unwrap();
+    support::place(&mut r.server, body, glam::Vec3::new(4_000.0, 40.0, 4_000.0));
+    r.step(80);
+    let left = r.viewer.entities_with("patina-grapple:count");
+    assert_eq!(left.len(), 1, "only the observer's own body is left");
+    r.viewer.frame(DT);
+    assert_eq!(
+        frames_of(&r.viewer, left[0]),
+        Some(4),
+        "its own count goes on"
+    );
+    support::place(&mut r.server, body, home);
+    r.step(80);
+    let back: Vec<u64> = r
+        .viewer
+        .entities_with("patina-grapple:count")
+        .into_iter()
+        .filter(|e| *e != left[0])
+        .collect();
+    assert_eq!(back.len(), 1, "the presser's body is back in view");
+    assert_eq!(frames_of(&r.viewer, back[0]), None, "with no count yet");
+    r.viewer.frame(DT);
+    assert_eq!(
+        frames_of(&r.viewer, back[0]),
+        Some(1),
+        "counting from the start"
+    );
+}
+
+/// A client var is untouched by a predicted run that fails on the presser's machine:
+/// the presser draws (and counts) nothing until D4.
+#[test]
+#[ignore = "waits on D4: the presser drops its body's empty replicated part"]
+fn a_client_var_is_untouched_by_a_failed_predicted_run() {
+    unimplemented!(
+        "written with D4's merge: a count on the presser's machine across an undone press"
+    )
+}
+
+const FAULTY: &str = "// Draws a mark on every body; divides by a setting.
+client component Faulty {
+    needs grapple: Grapple
+    let divisor = 1
+
+    on frame {
+        let s = 6 % divisor
+        draw.line(from: entity.socket(@base:hand_r), to: entity.socket(@base:hand_r))
+    }
+}
+";
+
+/// A fault in one body's `on frame` (`%` by zero, the presser's body with its setting
+/// at 0) is a problem in the observer's script log, with its reason; the observer's
+/// own body draws its mark (E8, answer 11).
+#[test]
 fn a_fault_in_on_frame_is_a_problem_in_that_machines_log() {
-    unimplemented!("written with E8's merge")
+    let mut r = rig_with(
+        &example_rope(),
+        &[("faulty.pta", FAULTY)],
+        &["patina-grapple:faulty", "patina-grapple:faulty--settings"],
+    );
+    let player = r.presser.player_id().unwrap();
+    let body = support::body_of(&mut r.server, player).unwrap();
+    support::set_setting(
+        &mut r.server,
+        body,
+        "patina-grapple:faulty--settings",
+        0,
+        manifold_engine::dyn_value::DynScalar::I64(0),
+    );
+    r.step(10);
+    r.viewer.frame(DT);
+    r.step(1);
+    let here = r.viewer.local_player().expect("the observer's body").entity;
+    let marks: Vec<u64> = r
+        .viewer
+        .shapes(MOD)
+        .iter()
+        .filter_map(|s| match &s.shape {
+            FrameShape::Line {
+                from: FramePoint::Socket { entity, .. },
+                ..
+            } => Some(*entity),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        marks,
+        [here],
+        "the observer's own body draws; the faulty one doesn't"
+    );
+    let problems: Vec<String> = r
+        .viewer
+        .problems()
+        .iter()
+        .map(|p| format!("{p:?}"))
+        .collect();
+    eprintln!("the observer's problems: {problems:#?}");
+    assert!(
+        problems
+            .iter()
+            .any(|p| p.contains("Reported") && p.contains("by zero")),
+        "the fault, reported: {problems:?}"
+    );
 }

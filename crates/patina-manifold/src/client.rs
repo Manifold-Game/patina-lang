@@ -8,11 +8,11 @@
 //!   with the entity's frames opened (nothing is written back: client code changes
 //!   nothing the frames hold). One `world-overlay.draw-frame` call at the end carries
 //!   every shape: a mod's second call in a frame would replace its first (D1).
-//! - **A fault in one entity's `on frame`** ends that entity's run and drops the
-//!   shapes it added; the other entities draw (answer 11). Its code returns instead
-//!   of trapping ([`ClientState::faulted`]). Its problem in this machine's script
-//!   log, with its line, waits on the engine's way to report one without failing
-//!   the run (E8).
+//! - **A fault in one entity's `on frame`** is a problem in this machine's script
+//!   log, with its line and the entity (`diagnostics.report`, E8), ends that
+//!   entity's run, drops the shapes it added and leaves its vars as they were; the
+//!   other entities draw (answer 11). Its code returns instead of trapping
+//!   ([`ClientState::faulted`]).
 //! - **Shapes** are encoded as the engine's `FrameShape` (postcard), each kind's
 //!   encoder only when the mod draws that kind, into one buffer a frame takes from
 //!   the call's heap on its first shape. At most [`MOST_SHAPES`] a frame (the
@@ -792,6 +792,14 @@ impl Glue<'_> {
         let list = Self::answer_area(m, 8);
         for run in runs {
             let fr = &frames[run.component];
+            let has_vars = fr
+                .parts
+                .iter()
+                .any(|p| crate::decls::client_vars_part(fr.component, p));
+            if has_vars {
+                let f = self.client_flush_fn(m, frames, run.component)?;
+                crate::glue::add_once(m, f);
+            }
             let part = fr.parts[0].key(self.mod_id);
             let args = vec![
                 l(bundle),
@@ -861,10 +869,26 @@ impl Glue<'_> {
                     }
                     b.call_fn(&run.handler.qualified, args, &[]);
                     let faulted = b.set(ValTy::I32, g(st.faulted));
-                    b.if_(l(faulted), |b| {
-                        b.emit(Inst::SetGlobal(st.len, l(len)));
-                        b.emit(Inst::SetGlobal(st.count, l(count)));
-                    });
+                    // A faulted run's shapes are dropped and its vars left as they
+                    // were; a run that ended writes back the vars it changed.
+                    b.if_else(
+                        l(faulted),
+                        |b| {
+                            b.emit(Inst::SetGlobal(st.len, l(len)));
+                            b.emit(Inst::SetGlobal(st.count, l(count)));
+                        },
+                        |b| {
+                            // Its own vars, written back when they changed; nothing
+                            // of what the server sends.
+                            if has_vars {
+                                b.call_fn(
+                                    &crate::frames::client_flush_name(run.component),
+                                    vec![l(ctx)],
+                                    &[],
+                                );
+                            }
+                        },
+                    );
                 });
                 b.emit(Inst::Br(0));
             });
@@ -948,7 +972,7 @@ impl Glue<'_> {
 
 /// Client code's faults return instead of trapping (answer 11): in each function of
 /// a client component (named `<Component>.…`), a fault (the host's fault call, then
-/// a trap) marks the run faulted and returns (its problem waits on E8); a call to another of client code's functions returns at
+/// a trap) reports its problem (E8), marks the run faulted and returns; a call to another of client code's functions returns at
 /// once when the callee faulted. Run after the host instructions are lowered.
 pub(crate) fn client_faults(m: &mut Module, st: ClientState, client: &[String]) -> bool {
     let is_client = |name: &str| {
@@ -993,10 +1017,13 @@ fn rewrite_faults(
             } if name == crate::glue::FAULT && matches!(it.peek(), Some(Inst::Trap)) => {
                 it.next();
                 *faults = true;
-                // Its problem, with its line, waits on the engine's way for client
-                // code to report one without failing its run (E8); the reason is
-                // not said meanwhile.
-                let _ = args;
+                // Its problem, with its line and the entity, in this machine's
+                // script log; the run goes on (E8).
+                out.push(Inst::Call {
+                    callee: Callee::Func(crate::glue::REPORT.into()),
+                    args,
+                    results: vec![],
+                });
                 out.push(Inst::SetGlobal(st.faulted, i32c(1)));
                 out.push(Inst::Return(zeros(results)));
             }
@@ -1043,4 +1070,39 @@ fn zeros(results: &[ValTy]) -> Vec<Operand> {
             ValTy::F32 => Operand::F32(0),
         })
         .collect()
+}
+
+/// When only client code faulted, nothing calls the trapping fault any more: it and
+/// the host's `failing` go, so a mod pays only for what it uses.
+pub(crate) fn drop_unused_fault(m: &mut Module) {
+    if m.functions
+        .iter()
+        .any(|f| crate::calls(&f.body, crate::glue::FAULT))
+    {
+        return;
+    }
+    let Some(at) = m
+        .functions
+        .iter()
+        .position(|f| f.name == crate::glue::FAULT)
+    else {
+        return;
+    };
+    m.functions.remove(at);
+    let mut called = false;
+    for f in &m.functions {
+        crate::each_inst(&f.body, &mut |i| {
+            if let Inst::Call {
+                callee: Callee::Import { name, .. },
+                ..
+            } = i
+                && name == "failing"
+            {
+                called = true;
+            }
+        });
+    }
+    if !called {
+        m.imports.retain(|i| i.name != "failing");
+    }
 }
