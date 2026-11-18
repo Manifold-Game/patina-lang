@@ -19,9 +19,9 @@ machine that sees the holder. Three mistakes: q1 to q3.
   contained to that entity's frame.
 - **The mistakes**: q1 to q3 give their first error's line, token and message exactly; q3's
   fix differs from its `.expect.json`, as decided (the wording is the author's).
-- **End to end** (section 4): 11 of the 12 tests of `e2e/manifold/tests/rope.rs` pass; one,
-  the presser's drawing after a code reload, waits on D5, a defect of the harness's presser
-  (section 10).
+- **End to end** (section 4): all 12 tests of `e2e/manifold/tests/rope.rs` pass, the
+  presser's drawing after a code reload among them once the engine fixed D5, a defect of the
+  harness's presser.
 - **Nothing unused costs a byte:** every pinned mod is byte for byte what it was.
 - **Bytes** are gated (section 6). **Fuel and time** a frame at 1, 10 and 100 ropes in view
   are gated, and a further rope's fuel is flat (section 7).
@@ -29,8 +29,9 @@ machine that sees the holder. Three mistakes: q1 to q3.
 
 The work is on `rung/14-grapple-rope` (the laptop's `patina-lang-rung8`), built against the
 engine at `07155eef37` (stage 0 to stage 5), `181fd3a867` (group 1: E3, E1, D3),
-`0b2dfc901f` (group 2: E2, E4), `d87f2c4584` (group 3: E5, E8) and `58f1705998` (group 4:
-E7, D4; the final head, `contract_hash` `8a7e5e8579116c63`). Every build, test and clippy
+`0b2dfc901f` (group 2: E2, E4), `d87f2c4584` (group 3: E5, E8), `58f1705998` (group 4:
+E7, D4), `44c802c4dd` (group 5: the engine's costs gated) and `583b1dac54` (D5, the costs
+re-gated at full power; the final head, `contract_hash` `4e587d9416795a03`). Every build, test and clippy
 ran on the laptop under the lease; nothing was pushed; the engine checkout was never written
 to. `docs/decisions.md` is not edited: the calls made are in section 9.
 
@@ -47,6 +48,7 @@ to. `docs/decisions.md` is not edited: the calls made are in section 9.
 | E8 | `diagnostics.report`: a problem without failing the run | merged (`d87f2c4584`) |
 | D3 | the local player's body answered its sockets from its rest pose, not the pose drawn (found by the engine session) | merged (`181fd3a867`) |
 | D4 | the presser held none of its body's spawn parts with empty bytes (found here: the rope's marker part) | merged (`58f1705998`) |
+| D5 | a presser that doesn't predict movement never ended a predicted motion or took the server's `ActiveMotion` (found here, after a reload; triaged by the orchestrator) | merged (`f040ae7b0e`, in `583b1dac54`) |
 
 E6 (packing a prebuilt component for the browser) belongs to the browser rung.
 
@@ -111,8 +113,10 @@ are the orchestrator's to report. What this session ran, the lease alone each ti
 - **Rung 14's release gate** (`rope_load.rs`) at `86d834c`, pinned: every gate holds
   (section 7); and again through `release-gates.sh rope_load` with the speed change, every
   gate holding (fuel the same; the frame at 100 ropes 1,366 µs, under the lock).
-- **`rope.rs`** at `57dba5e` (dev): 11 passed, 1 ignored (section 10); with the fault
-  test's line assertion (`628271f`), at `test-fast` above.
+- **`rope.rs`** at `57dba5e` (dev): 11 passed, 1 ignored; with the fault test's line
+  assertion (`628271f`), at `test-fast` above. **At the final head**, on `583b1dac54`, alone
+  at `test-fast` with the presser test un-ignored (D5): 12 passed, 0
+  failed, 0 ignored (power-check OK, the lease alone).
 
 End to end, `rope.rs` (dev and `test-fast`): the presser draws its own rope, with the setting's sag, from its
 body to the anchor while the hook is held, and none after letting go (its machine draws no
@@ -120,7 +124,8 @@ model of its own body, so the socket is the body's root, D3); an observer draws 
 presser's rope to the anchor and stops once the presser is out of its view; `sag` edited as
 a setting reaches the observer's drawing; a body with the grapple and no rope draws none;
 the server's frame runs no client code; an edit to `on frame` reloads on both machines, and
-the observer draws the edit; a reload that gives the mod its first frame code draws; `me` on
+the observer draws the edit, and the presser its own (after D5); a reload that gives the
+mod its first frame code draws; `me` on
 the observer's machine is its own body (a line drawn at `me`'s body, and only there); a
 client var counts frames per entity, and starts again for an entity that comes back into
 view; a client var is untouched by a failed predicted run (a press whose predicted code
@@ -244,13 +249,6 @@ decided; these are mine.
 - **A client run reads only what its body touches** (polish): today it reads every part of
   its component and its needs; an entity walked with an empty `on frame` costs 774 fuel
   (section 7).
-- **The presser's drawing after a code reload** (`rope.rs`, ignored, "waits on D5"):
-  triaged by the orchestrator as D5, a defect of the harness's presser, the reload
-  incidental. A presser that doesn't predict movement never ends a predicted motion and
-  never takes the server's `ActiveMotion`, so the second press replaces the pull still open
-  on its machine and the grapple's `motion.ended` reaction clears the anchor there. The
-  engine session fixes it in `manifold-mod-test`; the test is un-ignored when it merges, and
-  doesn't predict movement to get round it.
 - Seen, not traced: the all-frames write-back judged the need's public part changed on the
   client (call 8 avoids it; the cause is unknown).
 - Camera shake (`add-shake`), local effects, colours and widths, text and markers; requests
@@ -275,4 +273,5 @@ presser's own rope (D4) · `86d834c` stage 8, the load gated; a socket as a valu
 `98a6c3b` `docs/limits.md` · `628271f` a reported fault's line asserted · `91e4a4f`
 verification speed (`test-fast`, `release-gates.sh`) · `e07bb35` this report · the last:
 the presser test waits on D5, `towers.rs`'s idle-call cost is a release gate, stage 0's
-probe removed.
+probe removed · `dd3db3b` the 100-rope time gate re-set after the CPU lock · the last: the
+presser test un-ignored (D5).

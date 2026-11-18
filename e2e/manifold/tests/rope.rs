@@ -393,14 +393,13 @@ fn an_edit_to_on_frame_reaches_every_machine() {
     );
 }
 
-/// The presser's own drawing after the edit. Waits on D5, a defect of the harness's
-/// presser (the reload is incidental): a presser that doesn't predict movement never
-/// ends a predicted motion and never takes the server's `ActiveMotion`, so the second
-/// press replaces the pull still open on its machine, and the grapple's
-/// `motion.ended` reaction clears the anchor there. The test doesn't predict movement
-/// to get round it.
+/// The presser's own drawing after the edit: its machine runs the new code and draws
+/// the line to the anchor of its second press. (Until D5, the harness's presser, which
+/// doesn't predict movement, never ended a predicted motion or took the server's
+/// `ActiveMotion`: the second press replaced the pull still open on its machine and
+/// the grapple's `motion.ended` reaction cleared the anchor there. The reload was
+/// incidental.)
 #[test]
-#[ignore = "waits on D5"]
 fn the_pressers_drawing_after_a_reload() {
     let mut r = rig();
     r.hook(5);
