@@ -12,35 +12,15 @@
 //! the tree, by default the repository's `target/web-engine`), and Node, as the
 //! engine's own browser gates do. The load's times are printed (stage 7 gates them).
 
+mod browser_support;
 mod publish_support;
 mod support;
 
 use std::path::PathBuf;
 
+use browser_support::web_engine;
 use publish_support::{EXAMPLES, publish};
 use support::repo;
-
-/// The engine tree with its web bundle, built from the linked engine's HEAD.
-fn web_engine() -> PathBuf {
-    let tree = std::env::var_os("PATINA_WEB_ENGINE")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| repo().join("target/web-engine"));
-    let head = std::process::Command::new("git")
-        .arg("-C")
-        .arg(repo().join("engine"))
-        .args(["rev-parse", "HEAD"])
-        .output()
-        .expect("git");
-    let head = String::from_utf8_lossy(&head.stdout).trim().to_string();
-    let built = std::fs::read_to_string(tree.join(".engine-rev")).unwrap_or_default();
-    assert_eq!(
-        built.trim(),
-        head,
-        "no web bundle of the engine at {head} in {}: run e2e/browser/build-bundle.sh",
-        tree.display()
-    );
-    tree
-}
 
 #[test]
 #[ignore = "release gate: run by e2e/manifold/release-gates.sh"]
