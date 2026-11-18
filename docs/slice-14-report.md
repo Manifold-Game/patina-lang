@@ -106,10 +106,11 @@ are the orchestrator's to report. What this session ran, the lease alone each ti
   `e2e/manifold/release-gates.sh`, their one list): the e2e targets it touched and rung
   14's at `test-fast` (the nine files with gates, `rope.rs`, `rope_stage0.rs`): 32 passed,
   0 failed, 25 ignored (the 24 gates and section 10's presser test). `rope.rs` ran in 6 s
-  there, against 476 s at dev. E2e clippy clean.
+  there, against 476 s at dev, both with the laptop's cores locked at about 600 MHz (see
+  section 7): the ratio holds, not the seconds. E2e clippy clean.
 - **Rung 14's release gate** (`rope_load.rs`) at `86d834c`, pinned: every gate holds
   (section 7); and again through `release-gates.sh rope_load` with the speed change, every
-  gate holding (fuel the same; the frame at 100 ropes 1,366 µs).
+  gate holding (fuel the same; the frame at 100 ropes 1,366 µs, under the lock).
 - **`rope.rs`** at `57dba5e` (dev): 11 passed, 1 ignored (section 10); with the fault
   test's line assertion (`628271f`), at `test-fast` above.
 
@@ -166,7 +167,7 @@ rope, towers, coin, auction, crops, magpie, beltworks, the questbook).
 ## 7. Load, measured
 
 `e2e/manifold/tests/rope_load.rs`, at release, the test binary pinned to CPUs 0-3, the lease
-alone, engine `58f1705998`. An observer (E1's harness client) with 1, 10 and 100 anchored
+alone. An observer (E1's harness client) with 1, 10 and 100 anchored
 ropes in view, things on a grid three metres apart in front of it; its own body carries the
 rope with no anchor. 30 frames to warm, then the mean over 600. Fuel is the module's own
 instructions in its frame system (the engine's frame grant counts it); the time is the
@@ -175,13 +176,17 @@ staging, and the mod.
 
 | Ropes in view | Fuel a frame (gate) | Fuel a further rope | The observer's frame (gate) | Spec's guess (fuel; time) |
 |---|---|---|---|---|
-| 1 | 2,281 (2,509) | | 224–271 µs | 1,500–4,000; under 50 µs |
-| 10 | 12,928 (14,220) | 1,183 | 323–340 µs | 4,000–12,000; under 150 µs |
-| 100 | 119,398 (131,337) | 1,183 | 1,363–1,394 µs (1,533) | 30,000–90,000; under 1 ms |
+| 1 | 2,281 (2,509) | | 26–27 µs | 1,500–4,000; under 50 µs |
+| 10 | 12,928 (14,220) | 1,183 | 37 µs | 4,000–12,000; under 150 µs |
+| 100 | 119,398 (131,337) | 1,183 | 158–167 µs (183) | 30,000–90,000; under 1 ms |
 
-Three runs: the gates were set on the first (fuel the same in all three; the time at 100
-ropes 1,394 µs, then 1,363 in the run that asserted the gates and 1,366 through
-`release-gates.sh`).
+The fuel gates were set on engine `58f1705998`; fuel reads the same on `44c802c4dd`, in
+every run. The times are three runs at full power on `44c802c4dd` (2026-11-18, cores at
+4.7 to 5.0 GHz). The gate is the orchestrator's re-set, the higher of the first two + 10%;
+the third asserted it (158 µs). The first gate,
+1,533 µs, was set from runs while the laptop's cores were locked at about 600 MHz after a
+resume from sleep (2026-11-17 17:34 to 2026-11-18 12:18), which read 224–271 / 323–340 /
+1,363–1,394 µs.
 
 **Flat**: a further rope costs 1,183 fuel from 1 to 10 and from 10 to 100 (asserted within
 3%). Stage 0's Rust skeleton spent 2,848 a rope through the SDK's three systems.
@@ -195,12 +200,13 @@ further. By the code, a client run reads every part of its component and of what
 before `on frame` runs (`Touch::client`), whether the body reads it or not; reading only
 what the body touches, as a server run does, is on the later list.
 
-**Time**: the spec guessed the guest and its staging; the test measures the whole frame,
-which the harness doesn't split. From the three rows, a further rope adds about 11.7 µs (11.6
-from 1 to 10, 11.7 from 10 to 100) and the rest, about 224 µs, is the frame without ropes:
-the engine's frame and the mod's fixed part, not split. At 100 ropes the slope alone is
-1.17 ms; it holds the engine's work a rope (its staging, the socket found, the shape
-checked) as well as the mod's.
+**Time**: within the spec's guesses at 1, 10 and 100 ropes, though not the same measure:
+the spec guessed the guest and its staging, and the test measures the whole frame, which
+the harness doesn't split. From the first run's rows, a further rope adds about 1.2 to
+1.4 µs (1.2 from 1 to 10, 1.4 from 10 to 100) and the rest, about 25 µs, is the frame
+without ropes: the engine's frame and the mod's fixed part, not split. The slope holds the
+engine's work a rope (its staging, the socket found, the shape checked) as well as the
+mod's.
 
 ## 8. Ladder
 
