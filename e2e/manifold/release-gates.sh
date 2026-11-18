@@ -25,6 +25,8 @@ GATES=(
     "12|--test magpie_load|"
     "13|--test questbook_load|"
     "14|--test rope_load|"
+    # Needs the engine's web bundle (e2e/browser/build-bundle.sh) and Node.
+    "15|--test browser_load|"
 )
 
 export CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER="taskset -c ${RELEASE_GATES_CPUS:-0-3}"

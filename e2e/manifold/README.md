@@ -63,6 +63,19 @@ a `match` that takes a case's values apart, and what rung 9 added: each list fun
 ranges, `?.` through a component, an event with values).
 `tests/reload_rules.rs` pins what the build says of a save (`P0970`, `P0971`, `P0972`)
 against what the engine then does with it.
+`tests/publish.rs` is rung 15: the examples with predicted or client code (the grapple
+with its rope, the frost staff) published by `patina publish` with the engine's own
+packer in-process (`cargo_mod::publish::publish_component`, behind the driver's seam;
+`tests/publish_support`): the `.mod` carries the shipped component and the summary the
+engine derived, which says what the build's `contract.toml` says; the parity gate's
+receipt names the component; the server derives a browser artifact and warns of no
+missing client artifact; and a presser predicts the grapple and draws its rope from the
+published `.mod` installed in a session. It needs Node with the pinned jco and
+Playwright's Chromium, as the engine's publish does. `tests/browser_load.rs` loads the
+published `.mod`s through the browser client's own delivered-mod path in headless,
+muted Chromium (`e2e/browser/load.mjs`), cold and from the cached glue; a release gate,
+it needs the engine's web bundle, built from the linked engine by
+`e2e/browser/build-bundle.sh`.
 
 `tests/support` is shared by all of them: a test mod's sources copied to a temp folder
 and built there by the real driver (`patina::driver`, with verify mode on), readers of

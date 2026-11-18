@@ -1,5 +1,5 @@
-// Rung 15, stage 0 (test-only): Patina `.mod`s through the browser client's own
-// delivered-mod path.
+// Rung 15, stage 4: published `.mod`s through the browser client's own delivered-mod
+// path, in headless Chromium, muted.
 //
 // `probe_delivered_artifact` (crates/manifold-host-web/src/lib.rs) is the load a
 // join's delivered mods take: it reads the archive as a server's browser artifact,
@@ -10,9 +10,12 @@
 // delivery-probe; this runs it, the same way, on each `.mod` given: once cold, and
 // once more in the same page, where the glue comes from the page's cache.
 //
-//   node probe-browser.mjs <engine tree with a built web bundle> <a.mod>...
+//   node e2e/browser/load.mjs <engine tree with its web bundle built> <a.mod>...
 //
-// It prints one JSON line per mod, then {"ok": true} when every mod loaded.
+// The tree is `e2e/browser/build-bundle.sh`'s. Muted twice over: the engine's
+// Chromium launcher passes `--mute-audio`, and the page is opened with `?mute=1`; the
+// browser's profile is a fresh one of its own. It prints one `LOAD {json}` line per
+// mod, then `{"ok": ...}`, and exits nonzero unless every mod loaded.
 
 import { spawn } from 'node:child_process';
 import { readFileSync } from 'node:fs';
@@ -21,7 +24,7 @@ import { pathToFileURL } from 'node:url';
 
 const [engine, ...mods] = process.argv.slice(2);
 if (!engine || mods.length === 0) {
-  console.error('usage: node probe-browser.mjs <engine tree> <a.mod>...');
+  console.error('usage: node e2e/browser/load.mjs <engine tree> <a.mod>...');
   process.exit(2);
 }
 const E2E = join(engine, 'crates/manifold-host-web/e2e');
@@ -52,7 +55,7 @@ async function probe(browser, archive) {
   page.on('worker', (worker) => {
     if (worker.url().endsWith('glue-worker.js')) glueWorkers.push(worker.url());
   });
-  await page.goto(`http://localhost:${PORT}/?mp=1`, { waitUntil: 'load' });
+  await page.goto(`http://localhost:${PORT}/?mp=1&mute=1`, { waitUntil: 'load' });
   await page.waitForFunction(() => window.__MP_READY__ === true, null, { timeout: 60000 });
   const loads = [];
   for (const pass of ['cold', 'warm']) {
@@ -98,7 +101,7 @@ try {
     const result = await probe(browser, archive);
     const loaded = result.loads.every((l) => l.loaded !== null && l.error === null);
     ok &&= loaded && result.pageErrors.length === 0;
-    console.log(`PROBE ${JSON.stringify({ mod: basename(path), bytes: archive.length, loaded, ...result })}`);
+    console.log(`LOAD ${JSON.stringify({ mod: basename(path), bytes: archive.length, loaded, ...result })}`);
   }
   console.log(JSON.stringify({ ok }));
 } finally {
