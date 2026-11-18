@@ -30,6 +30,8 @@ GATES=(
     # Need what e2e/browser/build-bundle.sh builds, and Node.
     "15|--test browser_load|"
     "15|--test browser_grapple||unpinned"
+    # Prints what publishing takes (jco's and Chromium's time); gates nothing.
+    "15|--test publish_costs|"
 )
 
 export CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER="taskset -c ${RELEASE_GATES_CPUS:-0-3}"

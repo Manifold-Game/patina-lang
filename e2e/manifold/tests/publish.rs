@@ -37,6 +37,19 @@ use support::player_pack;
 
 const DT: f32 = 1.0 / 60.0;
 
+/// Rung 15's byte gates (`specs/rung-15.md` section 4), measured + 10%, rounded down, on
+/// engine `e4c2c439c3`: each example's published `.mod` (the native artifact), the
+/// browser artifact a server derives from it, and the records the parity gate's
+/// fixture carries to its browser half for the world cases (as the engine measures
+/// them). Measured: the grapple 66,949 / 13,234 / 4,654 bytes, the frost staff
+/// 59,645 / 11,235 / 2,017. The gate's case counts are pinned exactly
+/// (`publish_support::EXAMPLES`). What publishing takes is printed by
+/// `publish_costs.rs`, gated nowhere (jco's and Chromium's time).
+const BYTE_GATES: &[(&str, u64, u64, u64)] = &[
+    ("patina-grapple", 73_643, 14_557, 5_119),
+    ("patina-frost", 65_609, 12_358, 2_218),
+];
+
 #[test]
 fn each_example_mod_publishes_with_its_browser_form() {
     let tmp = tempfile::tempdir().unwrap();
@@ -141,6 +154,15 @@ fn each_example_mod_publishes_with_its_browser_form() {
                 c.system_name, c.outcome, c.ops
             );
         }
+        // What the gate's fixture carries to its browser half for the world cases, as
+        // the engine measures it (`publish_e2e`'s record bytes).
+        let records: u64 = native
+            .fixture
+            .cases
+            .iter()
+            .filter_map(|c| c.record.as_ref())
+            .map(|r| serde_json::to_vec(r).unwrap().len() as u64)
+            .sum();
 
         // What a server sends a browser: the component and the summary it loads by.
         let browser =
@@ -158,9 +180,27 @@ fn each_example_mod_publishes_with_its_browser_form() {
             Some(hash.as_str())
         );
         eprintln!(
-            "{id}: the browser artifact is {} B (the .mod {} B)",
+            "cost: {id}: the .mod {} B, the browser artifact {} B, the gate's records {records} B",
+            archive.len(),
             browser.len(),
+        );
+        let &(_, mod_gate, browser_gate, records_gate) = BYTE_GATES
+            .iter()
+            .find(|(gated, ..)| *gated == id)
+            .expect("a gate for each example");
+        assert!(
+            archive.len() as u64 <= mod_gate,
+            "{id}: the .mod {} B over its gate {mod_gate}",
             archive.len()
+        );
+        assert!(
+            browser.len() as u64 <= browser_gate,
+            "{id}: the browser artifact {} B over its gate {browser_gate}",
+            browser.len()
+        );
+        assert!(
+            records <= records_gate,
+            "{id}: the gate's records {records} B over its gate {records_gate}"
         );
         modules.push(SetModule::read_archive(&archive_path, ModuleOrigin::Installed).unwrap());
     }

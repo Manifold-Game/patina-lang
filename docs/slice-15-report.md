@@ -1,8 +1,8 @@
 # Slice 15: Patina in the browser
 
 DRAFT: stages 0 to 5 are built, and the engine's E7 followed up; stage 6 waits on the
-engine's E3 and E4, stage 7 (the costs) on its E4. Sections 6 and 7 are blank until
-then, and so is the rung's full run.
+engine's E3 and E4; stage 7's costs are measured but for the browser's (its page bundle
+and its load times, after E4). The rung's full run is not yet.
 
 The fifteenth rung of the ladder adds no example: it gives every example with predicted
 or client code a browser form, and runs it in a browser player's client. The examples
@@ -27,8 +27,11 @@ are the grapple with its rope (08-grapple: a predicted press, a client component
 - **Nothing unused costs a byte**: a mod that declares no system no longer exports
   `plugin-systems` (the frost staff, the grapple without its rope: 667 bytes less each,
   shipped); every mod with a system is byte for byte what it was.
-- **Not yet**: a development session does not reach a browser player (E3, E4); the costs
-  (stage 7). **The in-game run: not run.**
+- **Costs**: each `.mod`, browser artifact and gate record gated in bytes; what
+  publishing takes printed (about 2.4 s for the grapple, most of it the parity gate in
+  Chromium).
+- **Not yet**: a development session does not reach a browser player (E3, E4); the
+  browser's costs (after E4). **The in-game run: not run.**
 
 The work is on `rung/15-browser` (the laptop's `patina-lang-rung8`), built against the
 engine at `583b1dac54` (stages 0 to 2), `a020c9bc22` (E1), `4b50af8f8b` (E2),
@@ -120,21 +123,35 @@ Not run.
 
 ## 6. Costs: bytes
 
-Stage 7, after E7.
+Measured in `e2e/manifold/tests/publish.rs` on engine `e4c2c439c3`, gated there at
+measured + 10%, rounded down (bytes are the same every run). The parity gate's case counts
+are pinned exactly.
 
 | What | grapple + rope | frost staff | Gate |
 |---|---|---|---|
-| `.mod` | | | |
-| browser artifact | | | |
+| the published `.mod` (the native artifact) | 66,949 B | 59,645 B | 73,643 / 65,609 |
+| the browser artifact (what a server sends a browser) | 13,234 B | 11,235 B | 14,557 / 12,358 |
+| the gate's records (its fixture's world cases, for the browser half) | 4,654 B | 2,017 B | 5,119 / 2,218 |
+| the gate's cases: server / client / predicted / matched | 0 / 1 / 3 / 6 | 0 / 0 / 1 / 3 | exact |
+| the component, shipped (for scale; rung 14's gates hold it) | 25,179 B | 17,955 B | |
+
+The `.mod` is 2.6 to 3.3 times its component: its `bundle/` holds the publisher's jco
+glue (about 225 to 250 KB of it raw), which no client runs (E6, the final list). The browser's
+page bundle grows with E4: measured after it.
 
 ## 7. Costs: time
 
-Stage 7, after E7.
+`e2e/manifold/tests/publish_costs.rs`, a release gate printing only (pinned to CPUs 0-3,
+the lease alone, power checked; three rounds each, engine `e4c2c439c3`). Not gated: the
+time is jco's and Chromium's.
 
-| What | grapple + rope | frost staff | Gate |
-|---|---|---|---|
-| publish (the gate's run time) | | | |
-| browser load, cold / warm | | | |
+| What | grapple + rope | frost staff |
+|---|---|---|
+| the build to ship (the compiler) | 5 ms | 4 ms |
+| the pinned jco's transpile and smoke check | 466 to 487 ms | 464 to 473 ms |
+| the Wasmtime/jco parity gate in Chromium | 1,893 to 1,901 ms | 1,422 to 1,443 ms |
+| the whole `patina publish` | 2,398 to 2,401 ms | 1,912 to 1,938 ms |
+| the browser's load, cold / warm | after E4 | after E4 |
 
 ## 8. Ladder
 
