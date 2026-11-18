@@ -388,9 +388,12 @@ fn the_cost_of_a_motion_in_code() {
     // it is 15 bytes more (26,090 and 14,177 before): each component declaration
     // ends with its collections' default records (E9a), none, a byte each; rung
     // 10's compiler before that engine (`11e5edc`) gives the same against it.
+    // From rung 15 a mod that declares no system exports no `plugin-systems`, which
+    // the engine never calls for it: 1,026 bytes less, its core 159 (26,105 and
+    // 14,192 before). Re-pinned downward by the orchestrator, 2026-11-18.
     assert_eq!(
         (one.component.len(), one.core.len()),
-        (26_105, 14_192),
+        (25_079, 14_033),
         "the grapple"
     );
     let s1 = sizes(&one.core);

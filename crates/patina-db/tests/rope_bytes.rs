@@ -61,10 +61,12 @@ fn shipped(text: &str) -> i64 {
 /// one, in bytes of a shipped mod, at most. Beside each, what it measured when the
 /// gates were asserted (engine `07155eef37`).
 const GATES: &[(&str, i64, i64)] = &[
-    // 1,715 / 567
+    // 2,554 / 567. Rung 15: a mod with no system exports no `plugin-systems`, so the
+    // first client system brings it (1,715 before, gate 1,886). Re-set by the
+    // orchestrator, 2026-11-18: attribution moved, no total grew.
     (
         "the client half (a client component, its `on frame`)",
-        1_886,
+        2_809,
         623,
     ),
     // 407 / 28
@@ -81,8 +83,11 @@ const GATES: &[(&str, i64, i64)] = &[
     ("`entity.socket` as a value", 966, 34),
     // 374 / 0
     ("`dt`", 411, 0),
-    // 2,989 (19,197 without the rope, 22,186 with it)
-    ("the grapple's mod with its rope", 3_287, 0),
+    // 3,656 (18,530 without the rope, 22,186 with it). Rung 15: the grapple alone
+    // declares no system, so it lost `plugin-systems` (667 bytes) and the rope's
+    // client system brings it back (2,989 and 19,197 before, gate 3,287). Re-set by the
+    // orchestrator, 2026-11-18: attribution moved, no total grew.
+    ("the grapple's mod with its rope", 4_021, 0),
 ];
 
 #[test]

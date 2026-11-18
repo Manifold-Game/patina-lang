@@ -75,10 +75,14 @@ fn mods_without_creatures_are_what_main_builds() {
 /// by the orchestrator, 2026-11-17. Main's: nova 41,081 / 31,691, belt 31,034 /
 /// 23,478, grapple 29,408 / 22,151, towers 76,908 / 63,425, coin 36,685 / 27,979,
 /// auction 57,767 / 47,050, crops 39,932 / 31,955, beltworks 38,000 / 29,355.
+/// From rung 15 a mod that declares no system exports no `plugin-systems`: the
+/// grapple, which declares none, 1,026 bytes less (667 shipped; 29,408 / 22,151
+/// before), re-pinned downward by the orchestrator, 2026-11-18; the others declare
+/// systems and are byte for byte.
 const MAIN: [(&str, (usize, usize)); 8] = [
     ("patina-nova", (37_146, 28_006)),
     ("patina-belt", (27_098, 19_792)),
-    ("patina-grapple", (29_408, 22_151)),
+    ("patina-grapple", (28_382, 21_484)),
     ("patina-towers", (73_265, 59_868)),
     ("patina-coin", (32_765, 24_308)),
     ("patina-auction", (53_984, 43_472)),

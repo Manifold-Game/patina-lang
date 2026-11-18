@@ -3202,8 +3202,9 @@ impl<'a> Glue<'a> {
 
     // ---- exports -------------------------------------------------------------------------
 
-    /// The engine's entry points: `declarations`, `start`, `run-system`, and a
-    /// post-return for each that drops the call's heap.
+    /// The engine's entry points: `declarations`, `start`, `run-system` (for a mod
+    /// that declares a system, on either side: the engine calls it for no other), and
+    /// a post-return for each that drops the call's heap.
     pub fn exports(
         &self,
         m: &mut Module,
@@ -3254,6 +3255,9 @@ impl<'a> Glue<'a> {
         b.ret(vec![l(rp)]);
         fns.push((sig.module.clone(), b.finish()));
 
+        if systems.is_empty() && client.is_empty() {
+            return self.finish_exports(m, fns);
+        }
         let sig = abi::export_sig(self.types.resolve, &systems_if, "run-system")?;
         let ret = self.types.result_of(&systems_if, "run-system")?;
         let mut b = FnBuilder::new(
@@ -3304,7 +3308,12 @@ impl<'a> Glue<'a> {
         b.store(MemTy::U8, l(rp), 0, i32c(0));
         b.ret(vec![l(rp)]);
         fns.push((sig.module.clone(), b.finish()));
+        self.finish_exports(m, fns)
+    }
 
+    /// The exports `fns`, each with the post-return that drops the call's heap, and
+    /// `cabi_realloc`.
+    fn finish_exports(&self, m: &mut Module, fns: Vec<(String, Function)>) -> Result<(), String> {
         let mut post = FnBuilder::new(POST, vec![ValTy::I32], vec![]);
         post.call_fn(runtime::RESET, vec![], &[]);
         post.ret(vec![]);

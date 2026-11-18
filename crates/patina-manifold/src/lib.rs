@@ -62,6 +62,9 @@ pub struct Backend {
     pub world_calls: WorldId,
     /// And of a mod whose block types offer a trait: `plugin-block-calls` too [E7].
     pub world_block_calls: WorldId,
+    /// The same three worlds for a mod that declares no system on either side: without
+    /// `plugin-systems`, which the engine never calls for it [rung 15].
+    pub without_systems: Worlds,
     pub prelude: HostPrelude,
     pub resolved: Resolved,
     /// Where a brain file may name script code, and each place's shape: the
@@ -86,6 +89,25 @@ fn guest_world(version: &str) -> String {
 fn block_calls_world(version: &str) -> String {
     format!(
         "package patina:guest-blocks;\n\nworld guest-block-calls {{\n    include manifold:worlds/imports@{version};\n    export manifold:core/plugin-lifecycle@{version};\n    export manifold:ecs/plugin-systems@{version};\n    export manifold:ecs/plugin-calls@{version};\n    export manifold:ecs/plugin-block-calls@{version};\n}}\n"
+    )
+}
+
+/// The worlds of a mod without systems: as [`Backend::world`],
+/// [`Backend::world_calls`] and [`Backend::world_block_calls`].
+#[derive(Clone, Copy, Debug)]
+pub struct Worlds {
+    pub plain: WorldId,
+    pub calls: WorldId,
+    pub block_calls: WorldId,
+}
+
+/// The worlds of a mod that declares no system on either side: the three above
+/// without `plugin-systems`, an export the engine would never call (its tool warns of
+/// it) [rung 15]. A package of its own, as the block calls' is, so that every mod with
+/// a system is byte for byte what it was.
+fn without_systems_worlds(version: &str) -> String {
+    format!(
+        "package patina:no-systems;\n\nworld guest {{\n    include manifold:worlds/imports@{version};\n    export manifold:core/plugin-lifecycle@{version};\n}}\n\nworld guest-calls {{\n    include guest;\n    export manifold:ecs/plugin-calls@{version};\n}}\n\nworld guest-block-calls {{\n    include guest-calls;\n    export manifold:ecs/plugin-block-calls@{version};\n}}\n"
     )
 }
 
@@ -489,12 +511,29 @@ impl Backend {
         let world_block_calls = resolve
             .select_world(&[blocks_pkg], Some("guest-block-calls"))
             .map_err(|e| format!("the guest world for block calls: {e:#}"))?;
+        let quiet_pkg = resolve
+            .push_source(
+                "patina-no-systems.wit",
+                &without_systems_worlds(&resolved.version),
+            )
+            .map_err(|e| format!("the guest worlds without systems: {e:#}"))?;
+        let quiet = |name: &str| {
+            resolve
+                .select_world(&[quiet_pkg], Some(name))
+                .map_err(|e| format!("the guest worlds without systems: {e:#}"))
+        };
+        let without_systems = Worlds {
+            plain: quiet("guest")?,
+            calls: quiet("guest-calls")?,
+            block_calls: quiet("guest-block-calls")?,
+        };
         Ok(Backend {
             bundle,
             resolve,
             world,
             world_calls,
             world_block_calls,
+            without_systems,
             prelude,
             resolved,
             slots: brain_defs::Slots::of(&hooks),
@@ -2572,12 +2611,18 @@ impl Backend {
         m.functions.extend(maps);
 
         let core = patina_wasm::assemble(&m, PRODUCER)?;
-        let world = if block_calls {
-            self.world_block_calls
-        } else if engine_calls {
-            self.world_calls
-        } else {
-            self.world
+        // A mod that declares no system exports no `plugin-systems` [rung 15].
+        let world = match (
+            systems.is_empty() && client_systems.is_empty(),
+            block_calls,
+            engine_calls,
+        ) {
+            (false, true, _) => self.world_block_calls,
+            (false, false, true) => self.world_calls,
+            (false, false, false) => self.world,
+            (true, true, _) => self.without_systems.block_calls,
+            (true, false, true) => self.without_systems.calls,
+            (true, false, false) => self.without_systems.plain,
         };
         let component = patina_wasm::component::componentize(&core.bytes, &self.resolve, world)?;
         let contract_toml = package::contract_toml(&self.bundle, &component)?;
