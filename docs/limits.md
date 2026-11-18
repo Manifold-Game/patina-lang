@@ -342,9 +342,31 @@ Limits are for each mod, each tick:
 - A fault in one entity's `on frame` is a problem in that machine's script log with
   its line; that entity's shapes and var changes for the frame are dropped, and the
   others draw.
-- Not built: the browser host (client code and predicted code have no browser form
-  yet: the next rung), camera shake, local effects. `play_cue` and `random` check in
-  client code but are not tested there.
+- Not built: camera shake, local effects. `play_cue` and `random` check in client
+  code but are not tested there. In a browser, see below.
+
+## In the browser (rung 15)
+
+- A mod reaches browser players as a published `.mod`: `patina publish <mod folder>`
+  builds it to ship (names stripped, as `build --ship`) and has the engine's packer,
+  `cargo-mod`, make `<id>.mod` beside `mod.toml` with its browser form. The packer is
+  the installed `cargo-mod` (or the one `--cargo-mod <path>` names), and it must be
+  the engine's for the host bundle's SDK: one for another SDK, or one that can't say
+  its SDK (an old install), is refused before anything is built. Publishing needs
+  what the engine's packer needs: Node, the pinned jco and Playwright's Chromium.
+- The packer proves the mod runs alike in Wasmtime and in the browser (its parity
+  gate) and refuses the `.mod` when it doesn't. A case the gate can't compare yet
+  also refuses it, unless `patina publish … --allow-uncompared`, which the `.mod`
+  records. Today the grapple's press is such a case (its aim's trace).
+- A published mod's predicted code and client code run in a browser player's client
+  as in a native one's: the press predicted at once and kept, the rope drawn from the
+  player's hand, on the presser's screen and on others'.
+- Not yet: a development session (`patina watch` with `--dev-mod`) with browser
+  players: a browser can't join one (its dev mods have no browser form), and a saved
+  edit wouldn't reach a browser's copy of the code. Use native clients while
+  developing, and publish for browser players.
+- A rope drawn the moment a browser's model of the body is not posed yet (just after
+  it joins) starts at the body's feet, for those first frames.
 
 ## Real time and players kept
 
