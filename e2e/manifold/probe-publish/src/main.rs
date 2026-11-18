@@ -57,7 +57,10 @@ fn main() -> Result<()> {
     let [manifest_path, component_wasm, out_path] = args.as_slice() else {
         anyhow::bail!("usage: probe-publish <mod.toml> <component.wasm> <out.mod>");
     };
-    let manifest_dir = manifest_path.parent().unwrap_or(Path::new(".")).to_path_buf();
+    let manifest_dir = manifest_path
+        .parent()
+        .unwrap_or(Path::new("."))
+        .to_path_buf();
     let started = Instant::now();
 
     // `build_component`, after its cargo build: the manifest and its SDK field

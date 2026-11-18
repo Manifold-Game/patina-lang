@@ -27,6 +27,7 @@ use patina_sema::Diagnostic;
 use patina_syntax::LineIndex;
 
 use crate::disk::{Disk, Mark, Reads, Record, Text, look_again};
+use crate::publish::{self, Packer};
 
 /// The stack the command line runs the compiler on, in bytes (decided call K): code
 /// nested as deep as the language allows (`patina_syntax::MAX_NESTING`) fits in it
@@ -259,6 +260,18 @@ pub struct Outcome {
     /// The component a build that compiles gives.
     pub component: Option<Vec<u8>>,
     pub stats: Stats,
+}
+
+/// What `patina publish` did.
+pub struct Publication {
+    /// The build, to ship.
+    pub build: Outcome,
+    /// What the engine's packer said, a line each.
+    pub packer: Vec<String>,
+    /// The archive the packer wrote, when it wrote one.
+    pub archive: Option<PathBuf>,
+    /// The line that sums it up.
+    pub summary: String,
 }
 
 impl Outcome {
@@ -722,6 +735,86 @@ impl Session {
         } else {
             Ok(linked.component.clone())
         }
+    }
+
+    /// The delivery archive `patina publish` gives: `<id>.mod` beside `mod.toml`, where
+    /// the engine's packer writes it.
+    pub fn archive_path(&self) -> PathBuf {
+        self.m.dir.join(format!("{}.mod", self.m.id))
+    }
+
+    /// Build to ship and have the engine's packer pack it ([`crate::publish`]).
+    ///
+    /// The packer is asked its SDK first: one of another SDK than the host bundle's
+    /// packs for another engine, and is refused before anything is built, as is one
+    /// that can't be run. The build is `build --ship`'s, written to the folder as that
+    /// writes it; one that does not compile is handed to no packer. A packer that
+    /// refuses leaves no archive of this build (a `.mod` an earlier publish wrote stays
+    /// as it was), and its lines say why.
+    pub fn publish(&mut self, packer: &dyn Packer) -> Result<Publication, String> {
+        let version = &self.db.backend.resolved.version;
+        let want = publish::track_of(version).ok_or_else(|| {
+            format!("the host bundle's contract version {version} names no SDK track")
+        })?;
+        let has = packer.sdk().map_err(|e| {
+            format!(
+                "publishing needs the engine's packer, cargo-mod, for SDK {want}, and {e}. Install the cargo-mod of the engine the mod is built against, or name one with --cargo-mod <path>"
+            )
+        })?;
+        if has != want {
+            return Err(format!(
+                "{} packs for SDK {has}, but the host bundle is SDK {want}: install the cargo-mod of the engine the mod is built against, or name one with --cargo-mod <path>",
+                packer.name()
+            ));
+        }
+        let ship = std::mem::replace(&mut self.ship, true);
+        let build = self.build(true, false);
+        self.ship = ship;
+        let build = build?;
+        let id = self.m.id.clone();
+        if !build.built {
+            return Ok(Publication {
+                summary: format!("patina: {id} does not compile; nothing published"),
+                build,
+                packer: Vec::new(),
+                archive: None,
+            });
+        }
+        let archive = self.archive_path();
+        let before = self.disk.stamp(&archive);
+        let manifest = self.m.dir.join("mod.toml");
+        let (summary, lines, archive) = match packer.publish(&manifest, &self.component_path()) {
+            Err(lines) => (
+                format!("patina: the engine's packer refused {id}; nothing published"),
+                lines,
+                None,
+            ),
+            Ok(lines) => match self.disk.stamp(&archive) {
+                Some(after) if Some(after) != before => (
+                    format!(
+                        "patina: published {id} -> {} ({} KiB)",
+                        shown(&archive),
+                        after.len.div_ceil(1024)
+                    ),
+                    lines,
+                    Some(archive),
+                ),
+                _ => (
+                    format!(
+                        "patina: the engine's packer said it published {id}, but did not write {}; nothing published",
+                        shown(&archive)
+                    ),
+                    lines,
+                    None,
+                ),
+            },
+        };
+        Ok(Publication {
+            build,
+            packer: lines,
+            archive,
+            summary,
+        })
     }
 
     fn build_reading(

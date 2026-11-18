@@ -4,6 +4,7 @@
 //! patina build <mod folder> [--engine <engine checkout>] [--with <mod folder>]... [--emit pir]
 //! patina check <mod folder> [--engine <engine checkout>] [--with <mod folder>]...
 //! patina watch <mod folder> [--engine <engine checkout>] [--with <mod folder>]...
+//! patina publish <mod folder> [--engine <engine checkout>] [--with <mod folder>]... [--cargo-mod <path>]
 //! ```
 //!
 //! The assets a script names (`@test:brass_key`) are the mod's own and those of the
@@ -17,6 +18,10 @@
 //! reloads the running game with its state kept. A save that does not compile writes
 //! nothing, so the game keeps the last code that compiled.
 //!
+//! `publish` builds as `build --ship` does, then has the engine's packer make the
+//! delivery `<id>.mod` beside `mod.toml`, with its browser form: `cargo mod publish` of
+//! the installed `cargo-mod` (or the one `--cargo-mod` names), for the host bundle's SDK.
+//!
 //! The host bundle comes from an engine checkout: `--engine`, or the
 //! `PATINA_MANIFOLD_ENGINE` environment variable.
 //!
@@ -29,10 +34,11 @@ use std::time::{Duration, Instant};
 
 use patina::disk::RealDisk;
 use patina::driver::{EngineCheckout, Outcome, Session, Watcher};
+use patina::publish::CargoMod;
 
 fn usage() -> ! {
     eprintln!(
-        "usage: patina build|check|watch <mod folder> [--engine <engine checkout>] [--with <mod folder>]... [--emit pir] [--ship]"
+        "usage: patina build|check|watch|publish <mod folder> [--engine <engine checkout>] [--with <mod folder>]... [--emit pir] [--ship] [--cargo-mod <path>]"
     );
     std::process::exit(2)
 }
@@ -65,6 +71,7 @@ fn run() -> Result<i32, String> {
     let mut engine = std::env::var_os("PATINA_MANIFOLD_ENGINE").map(PathBuf::from);
     let mut emit_pir = false;
     let mut ship = false;
+    let mut cargo_mod = None;
     let mut with: Vec<PathBuf> = Vec::new();
     let mut it = args.iter().skip(1);
     while let Some(a) = it.next() {
@@ -75,6 +82,10 @@ fn run() -> Result<i32, String> {
             // The component as it is shipped: without its names. A build's alone:
             // a watched mod keeps them, for the traps in its log.
             "--ship" if cmd == "build" => ship = true,
+            // The engine's packer: the installed `cargo-mod` unless named.
+            "--cargo-mod" if cmd == "publish" => {
+                cargo_mod = Some(it.next().map(PathBuf::from).unwrap_or_else(|| usage()))
+            }
             other if dir.is_none() => dir = Some(PathBuf::from(other)),
             _ => usage(),
         }
@@ -103,6 +114,21 @@ fn run() -> Result<i32, String> {
         } else {
             1
         }),
+        "publish" => {
+            let packer = cargo_mod.map_or_else(CargoMod::installed, CargoMod);
+            let published = session.publish(&packer)?;
+            report(&published.build);
+            for line in &published.packer {
+                eprintln!("{line}");
+            }
+            if published.archive.is_some() {
+                println!("{}", published.summary);
+                Ok(0)
+            } else {
+                eprintln!("{}", published.summary);
+                Ok(1)
+            }
+        }
         "watch" => {
             report(&session.build(true, emit_pir)?);
             println!("patina: watching {} (Ctrl+C to stop)", dir.display());
