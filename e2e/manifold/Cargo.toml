@@ -61,6 +61,11 @@ postcard = { version = "1", default-features = false, features = ["use-std"] }
 # The system's data folder, as `manifold-paths` finds it: the support refuses to run
 # against the player's real Manifold folder.
 directories = "5"
+# Rung 15: the engine's packer, E1's library call (`publish_component`), behind
+# `patina publish`'s seam in tests/publish.rs; the server's browser artifact read back.
+cargo-mod = { path = "../../engine/tools/cargo-mod" }
+manifold-mod-archive = { path = "../../engine/crates/manifold-mod-archive" }
+serde_json = "1"
 
 # Debug info for this workspace's builds (the tests, and the engine built for them):
 # line tables only. A failing test's panic and backtrace still name file and line;

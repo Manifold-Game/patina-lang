@@ -1,0 +1,245 @@
+//! Rung 15, stage 3: the example mods with predicted or client code, published by
+//! `patina publish` with the engine's own packer, and what the engine makes of the
+//! `.mod`. The packer is E1's library call (`cargo_mod::publish::publish_component`)
+//! behind the driver's seam, in-process: the driver builds the mod to ship and hands
+//! the component over; the engine checks the declarations, derives the summary,
+//! transpiles with its pinned jco, runs the Wasmtime/jco parity gate in Chromium and
+//! packs. Needs Node with the pinned jco and Playwright's Chromium, as the engine's
+//! own publish does.
+//!
+//! - `each_example_mod_publishes_with_its_browser_form`: the grapple with its rope
+//!   (08-grapple) and the frost staff (12-frost-staff), each: the `.mod` the driver
+//!   reports is the packer's; it carries the shipped component and the summary the
+//!   engine derived, which says what the build's `contract.toml` says, with the
+//!   component's hash; the parity gate's receipt names the component and its cases;
+//!   the server derives its browser artifact, and warns of no missing client
+//!   artifact for it on either platform.
+//! - `a_presser_predicts_and_draws_from_the_published_grapple`: a session with the
+//!   published `.mod` installed (not the mod's folder): a press is predicted on the
+//!   presser's machine at once and the server agrees, and the rope's `on frame` draws
+//!   the rope to the anchor, from the packed component.
+//!
+//! The gate runs declared systems only until the engine's E2: these mods' predicted
+//! handlers are in no case yet (the grapple's one real case is the rope's frame
+//! system; the frost staff declares none).
+
+mod publish_support;
+mod support;
+
+use manifold_client_state::overlay::protocol::FrameShape;
+use manifold_mod_test::{ModTest, PresserOptions, ServeOptions};
+use manifold_modloader::{ContractSummary, ModuleOrigin, ModuleSet, SetModule};
+use publish_support::{EXAMPLES, publish, standins};
+use support::player_pack;
+
+const DT: f32 = 1.0 / 60.0;
+
+#[test]
+fn each_example_mod_publishes_with_its_browser_form() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut modules = Vec::new();
+    for example in EXAMPLES {
+        let (p, published, dir) = publish(tmp.path(), example);
+        let id = example.id;
+        let archive_path = dir.join(format!("{id}.mod"));
+        assert_eq!(p.archive.as_deref(), Some(archive_path.as_path()));
+        assert_eq!(published.path, archive_path);
+        assert_eq!(
+            p.summary,
+            format!(
+                "patina: published {id} -> {} ({} KiB)",
+                archive_path.display(),
+                published.bytes.div_ceil(1024)
+            )
+        );
+        let archive = std::fs::read(&archive_path).unwrap();
+        assert_eq!(archive.len() as u64, published.bytes);
+
+        // The shipped component, as the build wrote it.
+        let component = p.build.component.clone().expect("built");
+        assert_eq!(
+            patina_manifold::ship::without_names(&component).unwrap(),
+            component,
+            "{id}: shipped without its names"
+        );
+        assert_eq!(
+            manifold_mod_archive::read_wasm(&archive).unwrap(),
+            component
+        );
+        let hash = cargo_mod::publish::sha256_hex(&component);
+
+        // The engine's summary says what the build's contract.toml says, with the
+        // component's hash and the declarations'.
+        let built = ContractSummary::from_toml(
+            &std::fs::read_to_string(dir.join("contract.toml")).unwrap(),
+        )
+        .unwrap();
+        let mut unhashed = published.summary.clone();
+        assert_eq!(
+            unhashed.component_sha256.take().as_deref(),
+            Some(hash.as_str())
+        );
+        assert!(unhashed.declarations_sha256.take().is_some());
+        assert_eq!(
+            unhashed, built,
+            "{id}: the engine's summary and the build's"
+        );
+        let packed = ContractSummary::from_toml(
+            &String::from_utf8(
+                manifold_mod_archive::read_member(&archive, "contract.toml").unwrap(),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(packed, published.summary);
+
+        // The gate's receipt names this component, the pinned tools and its cases.
+        let r = &published.receipt;
+        assert_eq!(r.source_sha256, hash);
+        assert_eq!(r.jco_version, cargo_mod::publish::jco_pin());
+        assert_eq!(
+            (r.server_cases, r.client_cases, r.matched_cases),
+            example.cases,
+            "{id}: the gate's cases"
+        );
+
+        // What a server sends a browser: the component and the summary it loads by.
+        let browser =
+            manifold_mod_archive::browser_delivery_artifact(&archive).expect("a browser artifact");
+        assert_eq!(
+            manifold_mod_archive::read_wasm(&browser).unwrap(),
+            component
+        );
+        let index: serde_json::Value = serde_json::from_slice(
+            &manifold_mod_archive::read_bundle(&browser).unwrap()["artifacts.json"],
+        )
+        .unwrap();
+        assert_eq!(
+            index["contract"]["component_sha256"].as_str(),
+            Some(hash.as_str())
+        );
+        eprintln!(
+            "{id}: the browser artifact is {} B (the .mod {} B)",
+            browser.len(),
+            archive.len()
+        );
+        modules.push(SetModule::read_archive(&archive_path, ModuleOrigin::Installed).unwrap());
+    }
+
+    // The server's own derivation over a module set holding the published mods.
+    let standins = manifold_modloader::DevModDirs::new(vec![standins()], None)
+        .load()
+        .unwrap();
+    modules.extend(standins);
+    let set = ModuleSet::from_modules(modules).unwrap();
+    let (_, artifacts) = manifold_server::mod_delivery::build_delivery_map(&set);
+    for example in EXAMPLES {
+        let a = &artifacts[example.id];
+        assert!(a.native.is_some(), "{}: a native artifact", example.id);
+        assert!(a.browser.is_some(), "{}: a browser artifact", example.id);
+        assert!(a.summary.is_some());
+    }
+    let notices = manifold_server::mod_delivery::artifact_notices(
+        set.modules().iter().map(|m| (m.id(), m.origin)),
+        &artifacts,
+    );
+    for example in EXAMPLES {
+        assert!(
+            !notices
+                .iter()
+                .any(|n| format!("{n:?}").contains(&format!("module {} ", example.id))),
+            "{}: {notices:#?}",
+            example.id
+        );
+    }
+}
+
+#[test]
+fn a_presser_predicts_and_draws_from_the_published_grapple() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (_, published, _) = publish(tmp.path(), &EXAMPLES[0]);
+    let installed = tmp.path().join("mods");
+    std::fs::create_dir_all(&installed).unwrap();
+    std::fs::copy(&published.path, installed.join("patina-grapple.mod")).unwrap();
+    let players = tmp.path().join("patina-e2e-published");
+    player_pack(
+        &players,
+        "patina-e2e-published",
+        &[
+            "patina-grapple:grapple",
+            "patina-grapple:grapple--public",
+            "patina-grapple:grapple--settings",
+            "patina-grapple:cooldown",
+            "patina-grapple:cooldown--settings",
+            "patina-grapple:spotter",
+            "patina-grapple:spotter--public",
+            "patina-grapple:grapple_rope",
+            "patina-grapple:grapple_rope--settings",
+        ],
+        true,
+    );
+    let booted = ModTest::engine_alone()
+        .with_dev_mod(standins())
+        .with_dev_mod(&players)
+        .with_base_packs(&installed)
+        .boot()
+        .expect("the session boots with the published mod installed");
+    let mut server = booted
+        .serve_with(
+            ServeOptions::default()
+                .development()
+                .fill_block("patina-e2e-published:floor"),
+        )
+        .expect("a development session");
+    let mut presser = server
+        .join_presser(
+            "Hooker",
+            PresserOptions {
+                latency_ticks: 2,
+                predict_movement: false,
+            },
+        )
+        .expect("a predicting player joins");
+    server
+        .step_with_pressers(&mut [], &mut [&mut presser], 60)
+        .unwrap();
+    presser.frame(DT);
+    assert!(
+        presser.shapes("patina-grapple").is_empty(),
+        "no anchor, no rope"
+    );
+
+    // Aimed at the floor, as rung 7's test aims: the press shows the anchor on the
+    // presser's machine at once, before the server could have answered.
+    presser.look(0.0, -0.3);
+    server
+        .step_with_pressers(&mut [], &mut [&mut presser], 10)
+        .unwrap();
+    presser.hold(&["patina-grapple:grapple"]).unwrap();
+    let anchor = support::presser_part(&presser, "patina-grapple:grapple--public")
+        .filter(|b| b.first() == Some(&1));
+    assert!(anchor.is_some(), "predicted at once");
+    for _ in 0..4 {
+        server
+            .step_with_pressers(&mut [], &mut [&mut presser], 1)
+            .unwrap();
+        presser.hold(&["patina-grapple:grapple"]).unwrap();
+    }
+    server
+        .step_with_pressers(&mut [], &mut [&mut presser], 1)
+        .unwrap();
+    assert!(presser.take_undone().is_empty(), "the server agreed");
+    assert!(
+        presser.divergences().is_empty(),
+        "{:#?}",
+        presser.divergences()
+    );
+
+    presser.frame(DT);
+    let ropes = presser
+        .shapes("patina-grapple")
+        .into_iter()
+        .filter(|s| matches!(s.shape, FrameShape::Rope { .. }))
+        .count();
+    assert_eq!(ropes, 1, "the rope, drawn by the packed component");
+}

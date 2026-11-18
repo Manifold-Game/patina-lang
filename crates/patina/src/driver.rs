@@ -758,7 +758,9 @@ impl Session {
         })?;
         let has = packer.sdk().map_err(|e| {
             format!(
-                "publishing needs the engine's packer, cargo-mod, for SDK {want}, and {e}. Install the cargo-mod of the engine the mod is built against, or name one with --cargo-mod <path>"
+                "publishing needs the engine's packer, cargo-mod, for SDK {want}, and {}. Install the cargo-mod of the engine the mod is built against, or name one with --cargo-mod <path>",
+                // Its own words may end a sentence already.
+                e.trim_end().trim_end_matches('.')
             )
         })?;
         if has != want {
