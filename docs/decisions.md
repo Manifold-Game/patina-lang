@@ -1124,6 +1124,40 @@ not listed here is still open.
   server with a `request`. It may use real time, `random` and `dt`. Server components
   can't need client ones. `on frame(dt:)` is fuel-limited per frame. Data stays the first
   choice for looks [P6].
+- How rung 14 built client components [decided under the owner's delegation, 2026-11-17
+  and 2026-11-18]:
+  - A mod's client components compile into the same module as its server code, as the
+    engine's `client` half. They don't go in a second module, and they reload the same way.
+  - A client component is placed like any component, and its marker part and settings
+    always replicate. Its `var`s are client-only parts of that machine's entity: never on
+    the wire or in a save, gone when the entity leaves view, and untouched when a predicted
+    run fails.
+  - A mod has one frame system. It runs every client component's `on frame` on each
+    entity carrying it, in source order, then makes one `draw-frame` call with the shapes
+    the run collected.
+  - A fault in one entity's `on frame` drops that entity's shapes and var changes for the
+    frame and is reported in that machine's script problems with its line, without failing
+    the run. The other entities still draw.
+  - Fuel is the engine's per-mod frame grant, with no limit of Patina's own.
+  - Client code reads its settings, its needs' synced vars, `entity`, `dt` and `me`.
+  - Client code refuses each of these at its line ("Client code can only change how
+    things look"):
+    - server calls, a need's functions, `emit`, `start`, `wait`, amounts, and adding a
+      component;
+    - a write to anything but its own vars;
+    - reading a `sync(owner)` or `sync(viewers)` var (this rung; `me` is the later way to
+      lift it).
+  - On a client an entity's id is that machine's handle, so ids compare only on one
+    machine. `me` before this machine's body spawns ends that entity's frame, with no
+    problem reported.
+  - `entity.socket(@k)` written directly as a draw's end is the engine's socket anchor,
+    resolved against the pose it draws that frame, with no engine call per frame. Used as
+    a value, it asks for the drawn pose.
+  - A socket key's name part is the model's socket name (`@base:hand_r` is `hand_r`),
+    checked against the catalog.
+  - The rope's style is fixed this rung, and looks come from data first.
+  - Client code doesn't run in the browser yet. The next rung builds Patina modules'
+    browser form, for predicted and client code together.
 - Client code can open a screen about what its machine already has, with no round trip:
   `me.open_screen(@base:questbook)` opens a screen whose subject is the player, their
   team, world, realm or experience. It can't open one that needs viewers (an entity's
