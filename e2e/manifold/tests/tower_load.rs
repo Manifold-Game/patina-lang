@@ -551,6 +551,7 @@ fn held_to_its_pin(kind: Kind, near: usize, f: &Firing) {
 }
 
 #[test]
+#[ignore = "release gate: run by e2e/manifold/release-gates.sh"]
 fn what_each_step_of_a_firing_costs() {
     let (sizes, ticks): (&[usize], u32) = if cfg!(debug_assertions) {
         (&[100], 60)
@@ -682,6 +683,7 @@ const SHIPPED: &[(usize, usize, usize, &str, f64)] = &[
 ];
 
 #[test]
+#[ignore = "release gate: run by e2e/manifold/release-gates.sh"]
 fn the_shipped_schedule() {
     let p = profile();
     // (towers, enemies in reach, enemies out of it)
@@ -831,6 +833,7 @@ fn failures(server: &mut Server) -> u32 {
 }
 
 #[test]
+#[ignore = "release gate: run by e2e/manifold/release-gates.sh"]
 fn a_hundred_towers_on_one_tick() {
     const TOWERS: usize = 100;
     let p = profile();
@@ -952,6 +955,7 @@ fn a_hundred_towers_on_one_tick() {
 }
 
 #[test]
+#[ignore = "release gate: run by e2e/manifold/release-gates.sh"]
 fn where_the_shipped_schedule_meets_the_limits() {
     let p = profile();
     // (enemies in reach of every tower, the numbers of towers tried in turn)

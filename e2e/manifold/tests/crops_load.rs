@@ -439,6 +439,7 @@ fn per_run(r: &Row) -> u64 {
 }
 
 #[test]
+#[ignore = "release gate: run by e2e/manifold/release-gates.sh"]
 fn what_each_run_costs() {
     let mut r = rig(1.0);
     let rate = r.rate();
@@ -583,6 +584,7 @@ fn what_each_run_costs() {
 }
 
 #[test]
+#[ignore = "release gate: run by e2e/manifold/release-gates.sh"]
 fn the_growth_tick() {
     // About 100,000: a box 50 by 40 by 52, less its water.
     let sizes: [(usize, [i32; 3]); 3] = [
@@ -654,6 +656,7 @@ fn the_growth_tick() {
 }
 
 #[test]
+#[ignore = "release gate: run by e2e/manifold/release-gates.sh"]
 fn a_stress_figure() {
     let mut r = rig(5.0);
     r.time_of_day(0.0);
@@ -724,6 +727,7 @@ fn a_stress_figure() {
 }
 
 #[test]
+#[ignore = "release gate: run by e2e/manifold/release-gates.sh"]
 fn a_chunk_catching_up() {
     let mut r = rig(1.0);
     r.time_of_day(0.5);

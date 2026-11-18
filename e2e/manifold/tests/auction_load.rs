@@ -336,6 +336,7 @@ fn title(component: &str) -> &'static str {
 }
 
 #[test]
+#[ignore = "release gate: run by e2e/manifold/release-gates.sh"]
 fn a_map_at_a_thousand_entries() {
     let mut r = Run::boot();
     eprintln!("== rung 10: a map at a thousand entries ({}) ==", profile());
@@ -359,6 +360,7 @@ fn a_map_at_a_thousand_entries() {
 /// An int map as it grows: its part, a run reading one key, and a run adding a
 /// thousand keys to it.
 #[test]
+#[ignore = "release gate: run by e2e/manifold/release-gates.sh"]
 fn an_int_map_as_it_grows() {
     let mut r = Run::boot();
     eprintln!("== rung 10: an int map as it grows ({}) ==", profile());
@@ -388,6 +390,7 @@ fn an_int_map_as_it_grows() {
 /// row, so filling n entries takes time growing as n squared. Grown until a run
 /// that adds to it is refused, then read again.
 #[test]
+#[ignore = "release gate: run by e2e/manifold/release-gates.sh"]
 fn where_a_map_meets_its_first_limit() {
     let mut r = Run::boot();
     eprintln!(

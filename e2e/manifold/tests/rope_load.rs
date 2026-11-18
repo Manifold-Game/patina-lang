@@ -5,8 +5,9 @@
 //! frame (the engine's frame systems, the poses, the frame driver and the mod), a
 //! mean over 600 frames. Both are gated at what was measured and a tenth, rounded
 //! down. The figures mean something only at release, the test binary pinned to the
-//! laptop's full-speed cores (`taskset -c 0-3`) and the machine held alone: at dev the
-//! test says so and stops.
+//! laptop's full-speed cores (`taskset -c 0-3`) and the machine held alone: a release
+//! gate, which the suite ignores and `release-gates.sh` runs. Run without
+//! optimisation, the test says so and stops.
 //!
 //! The ropes are things of an archetype with the grapple and the rope, their anchor
 //! set as the grapple's server code sets it, on a grid three metres apart in front of
@@ -152,6 +153,7 @@ fn anchored(server: &mut Server, archetype: &str, at: glam::Vec3) -> u64 {
 }
 
 #[test]
+#[ignore = "release gate: run by e2e/manifold/release-gates.sh"]
 fn ropes_in_view() {
     if cfg!(debug_assertions) {
         eprintln!("rope_load: the figures are release ones; run it with --release, pinned");
@@ -250,6 +252,7 @@ fn measure(viewer: &mut Viewer) -> (u64, u64) {
 }
 
 #[test]
+#[ignore = "release gate: run by e2e/manifold/release-gates.sh"]
 fn the_walk_alone() {
     if cfg!(debug_assertions) {
         eprintln!("rope_load: the figures are release ones; run it with --release, pinned");

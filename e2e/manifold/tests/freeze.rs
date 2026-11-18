@@ -943,6 +943,7 @@ fn costs(server: &mut Server, module: &'static str) -> Vec<(String, u64, u64, u6
 /// engine was built at (the test's own): at `dev` the host side is unoptimised and
 /// the times are upper bounds.
 #[test]
+#[ignore = "release gate: run by e2e/manifold/release-gates.sh"]
 fn the_cost_of_a_call_across_mods() {
     let profile = if cfg!(debug_assertions) {
         "dev"

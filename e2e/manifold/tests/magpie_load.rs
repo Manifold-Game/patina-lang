@@ -475,6 +475,7 @@ impl Rig {
 }
 
 #[test]
+#[ignore = "release gate: run by e2e/manifold/release-gates.sh"]
 fn idle_among_dull_drops() {
     support::home();
     for (n, fuel_gate, wu_gate) in IDLE {
@@ -588,6 +589,7 @@ fn idle_among_dull_drops() {
 }
 
 #[test]
+#[ignore = "release gate: run by e2e/manifold/release-gates.sh"]
 fn a_score_call_by_part() {
     support::home();
     const RECALL: &str = "        if let friend = brain.recall(@patina-magpie:friend) {\n            if drop.dropped_by == friend { return 0.0 }   // never from a friend\n        }\n";
@@ -636,6 +638,7 @@ fn a_score_call_by_part() {
 }
 
 #[test]
+#[ignore = "release gate: run by e2e/manifold/release-gates.sh"]
 fn a_gift() {
     support::home();
     let mut r = rig();
@@ -732,6 +735,7 @@ fn alone(ticks: &[(BTreeMap<String, u64>, u64)], name: &str) -> Vec<u64> {
 }
 
 #[test]
+#[ignore = "release gate: run by e2e/manifold/release-gates.sh"]
 fn each_task_run() {
     support::home();
     // One magpie, its nest 8 blocks off, a nugget 3 blocks off: its steal, flown
@@ -862,6 +866,7 @@ fn each_task_run() {
 }
 
 #[test]
+#[ignore = "release gate: run by e2e/manifold/release-gates.sh"]
 fn stealing() {
     support::home();
     for (n, fuel_gate, wu_gate) in STEALING {

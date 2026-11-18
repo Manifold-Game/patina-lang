@@ -72,6 +72,25 @@ directories = "5"
 [profile.dev]
 debug = "line-tables-only"
 
+# The suite's profile (`cargo test --profile test-fast`), as the engine's own: release
+# code with debug assertions and overflow checks on in this workspace's tests, and
+# off in what they build on (the engine among it). The engine's note measured its
+# tests at `dev` 5 to 10 times slower. Incremental, so an edit to a test rebuilds
+# only that test; line tables keep file and line in a failure's backtrace. Load and
+# cost tests are not run here: they are `#[ignore]`d and gate at `release`, through
+# `release-gates.sh`.
+[profile.test-fast]
+inherits = "release"
+debug-assertions = true
+overflow-checks = true
+incremental = true
+debug = "line-tables-only"
+
+[profile.test-fast.package."*"]
+debug-assertions = false
+overflow-checks = false
+debug = false
+
 # The engine's patched parry3d and hecs: the engine's own [patch] does not reach
 # this workspace (as `cargo mod new` writes them for an outside mod).
 [patch.crates-io]

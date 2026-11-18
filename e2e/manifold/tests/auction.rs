@@ -1129,6 +1129,7 @@ fn held_to_its_pin(what: &str, at: u64, fuel: Option<u64>) {
 /// here so that one seller can, and her bag has room for what comes back. Fuel is
 /// the same in either profile; times mean something only at release.
 #[test]
+#[ignore = "release gate: run by e2e/manifold/release-gates.sh"]
 fn the_house_under_load_and_its_257th_listing() {
     let mut g = Game::boot_custom(
         |s| s.replace("let max_per_seller = 10", "let max_per_seller = 1000"),

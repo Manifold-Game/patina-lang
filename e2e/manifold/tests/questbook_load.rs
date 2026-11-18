@@ -251,6 +251,7 @@ fn pickup_alone(
 }
 
 #[test]
+#[ignore = "release gate: run by e2e/manifold/release-gates.sh"]
 fn each_run() {
     support::home();
     let happened = ["Questbook", "happened"];
@@ -367,6 +368,7 @@ fn each_run() {
 }
 
 #[test]
+#[ignore = "release gate: run by e2e/manifold/release-gates.sh"]
 fn players_picking_up() {
     support::home();
     // Three open quests of two tasks; a pickup of seeds counts for one task.

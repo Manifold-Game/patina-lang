@@ -264,6 +264,7 @@ fn freezing(n: usize) -> (Row, u64) {
 }
 
 #[test]
+#[ignore = "release gate: run by e2e/manifold/release-gates.sh"]
 fn the_nova_freezing_conveyors() {
     let (one, _) = freezing(1);
     let (fifty, freeze) = freezing(50);
@@ -278,6 +279,7 @@ fn the_nova_freezing_conveyors() {
 }
 
 #[test]
+#[ignore = "release gate: run by e2e/manifold/release-gates.sh"]
 fn a_thaw_resuming() {
     let mut r = rig();
     r.conveyors(1);
