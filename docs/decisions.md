@@ -443,7 +443,9 @@ not listed here is still open.
   at most 256 bytes. A screen sends an int or a case as `U16`/`U32` and a float as `F32`.
   A request whose values do not decode is dropped and marked handled. Its warning in the
   script log is the engine's to add, beside "a problem a mod can report without failing
-  its run" (not built yet) [decided under the owner's delegation, 2026-11-15].
+  its run" (not built yet) [decided under the owner's delegation, 2026-11-15]. A request
+  whose `string` isn't valid UTF-8 is refused before the handler runs, with a warning the
+  mod's own code writes [built 2026-11-19, N08].
 - `player.online` says whether the player is connected. A player kept in a var or a map
   row is kept by id and found when their body is needed
   [decided under the owner's delegation, 2026-11-15].
@@ -477,7 +479,9 @@ not listed here is still open.
   are no races. No `async` is needed: the studio marks functions that wait. Waits use game
   time, `t` counts ticks, and pausing the game pauses them. A world held for debugging
   (`/scripts hold`, in a development session) pauses waits exactly as a paused game
-  does [M2].
+  does [M2]. Code that schedules a later call instead (`after(7s, then: f)`) is refused
+  with an explanation of M2: code waits where it stands (P0861; PROVISIONAL, rung 17,
+  owner to confirm) [built 2026-11-19].
 - Calling a function that waits makes the caller wait. `start f()` runs it alongside
   instead and returns a `Task` you can keep and `cancel()`. A component's tasks stop when
   it, or its entity, goes away [M3].
@@ -687,6 +691,11 @@ not listed here is still open.
 - Closures compute a value and nothing else. They can't `wait` or assign to variables
   outside themselves (they may call functions). There is no `each`: to do something to
   every item, use `for`.
+- A `string` has `length`, `trimmed`, `lowercased` and `uppercased` (ASCII letters only),
+  `starts_with`, `ends_with`, `contains`, `after(prefix)` and `before(suffix)` (each `none`
+  when it doesn't apply), `first(n)` and `last(n)` (clamped), and `split(by:)` into a list.
+  Counts are in Unicode scalar values, the same on every host; nothing traps at run time.
+  The names are PROVISIONAL, for the owner to confirm [built 2026-11-19, C02].
 - In this compiler a list comes only from a query (or is written out after
   `for … in`), and is only looped over or counted; a loop over a list holds no `wait`.
   Building, indexing, changing or keeping one is refused with words [decided under the owner's delegation, 2026-11-14].

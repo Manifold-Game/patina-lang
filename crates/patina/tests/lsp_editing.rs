@@ -200,7 +200,14 @@ fn a_strings_operations_complete_and_show_their_call() {
     );
     let items = c.completion(&door, after(&c, &door, "        word."));
     let got = labels(&items);
-    for want in ["length", "trimmed", "starts_with", "after", "split", "first"] {
+    for want in [
+        "length",
+        "trimmed",
+        "starts_with",
+        "after",
+        "split",
+        "first",
+    ] {
         assert!(got.contains(&want.to_string()), "`{want}` among {got:?}");
     }
     assert!(
@@ -223,7 +230,12 @@ fn a_strings_operations_complete_and_show_their_call() {
     assert_eq!(length["detail"], "let string.length: int", "{length:#}");
 
     // A call: its argument, by label and by position.
-    edit(&mut c, &door, "        word.\n", "        let parts = word.split(by: \n");
+    edit(
+        &mut c,
+        &door,
+        "        word.\n",
+        "        let parts = word.split(by: \n",
+    );
     let s = c.signature(&door, after(&c, &door, "word.split(by: "));
     assert_eq!(
         s["signatures"][0]["label"], "fn string.split(by: string) -> [string]",
