@@ -93,8 +93,10 @@ fn the_coin_mod_and_the_towers_are_as_they_were() {
     // From engine `8593242cec` (D07) the declarations are v16 and end with the
     // payload shapes a mod was built against: an empty list, a byte each (32,738
     // and 73,186 before). Re-pinned by the batch integration, 2026-11-19.
-    // N06: each claims the payload shapes its code reads, the coin CLAIMS_COIN, the
-    // towers CLAIMS_TOWERS (32,739 and 73,187 before).
+    // N06: each claims the payload shapes its code reads, 39 bytes and the id's
+    // length each: the coin `entity-batch-results`, `entity-op` and `host-events`
+    // (157), the towers those, `due-tasks`, `task-pause` and `task-spawn` (303)
+    // (32,739 and 73,187 before).
     assert_eq!((coin, towers), (32_896, 73_490));
 }
 

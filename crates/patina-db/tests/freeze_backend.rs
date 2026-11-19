@@ -1877,8 +1877,8 @@ fn what_a_mods_bytes_are() {
     // From engine `8593242cec` (D07) the declarations are v16 and end with the
     // payload shapes a mod was built against: an empty list is one byte (37,146
     // and 28,012 before). Re-pinned by the batch integration, 2026-11-19.
-    // N06: the declarations claim the payload shapes the nova's code reads, CLAIMS_NOVA
-    // (37,147 and 28,013 before).
+    // N06: the declarations claim the payload shapes the nova's code reads,
+    // `host-events`, 39 bytes and the id's length (37,147 and 28,013 before).
     assert_eq!(
         (nova.component.len(), shipped(&nova)),
         (37_197, 28_063),
@@ -1889,9 +1889,11 @@ fn what_a_mods_bytes_are() {
     // before).
     // From engine `8593242cec` (D07) the belt as the nova: one byte more, an empty
     // list of payload claims (27,098 and 19,798 before).
+    // N06: the belt claims `due-tasks`, `host-events`, `task-pause` and `task-spawn`,
+    // 196 bytes (27,099 and 19,799 before).
     assert_eq!(
         (belt.component.len(), shipped(&belt)),
-        (27_099, 19_799),
+        (27_295, 19_995),
         "patina-belt"
     );
     gate("patina-nova, shipped", shipped(&nova), 33_500);

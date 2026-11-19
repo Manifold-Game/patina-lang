@@ -81,8 +81,9 @@ const GATES: &[(&str, i64, i64)] = &[
     // 879 / 31: `model-pose#frame-of`, its answer read, the root and then the origin
     // where the model has no such socket (engine `58f1705998`)
     ("`entity.socket` as a value", 966, 34),
-    // 374 / 0
-    ("`dt`", 411, 0),
+    // 424 / 0. N06 (batch A, 2026-11-19): a frame system that reads `dt` claims
+    // `frame-clock`, 50 bytes (374 before; gate 411).
+    ("`dt`", 466, 0),
     // 3,656 (18,530 without the rope, 22,186 with it). Rung 15: the grapple alone
     // declares no system, so it lost `plugin-systems` (667 bytes) and the rope's
     // client system brings it back (2,989 and 19,197 before, gate 3,287). Re-set by the

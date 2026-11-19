@@ -98,13 +98,24 @@ fn mods_without_creatures_are_what_main_builds() {
 /// payload shapes a mod was built against, which a mod that claims none writes as
 /// an empty list, one byte (each mod one more, component and shipped, than the
 /// pins before it). Re-pinned by the batch integration, 2026-11-19.
+/// N06 (2026-11-19): each mod's declarations claim the payload shapes its code
+/// encodes or decodes, 39 bytes and the payload id's length each: the nova
+/// `host-events` (50 more); the belt `due-tasks`, `host-events`, `task-pause`,
+/// `task-spawn` (196); the grapple `trace-hits`, `trace-spec` (98); the towers
+/// `due-tasks`, `entity-batch-results`, `entity-op`, `host-events`, `task-pause`,
+/// `task-spawn` (303); the coin `entity-batch-results`, `entity-op`, `host-events`
+/// (157, and 158 shipped: one length there takes a byte more); the auction
+/// `guest-into`, `host-events`, `slot-ref` (146); the crops `host-events`,
+/// `item-patch`, `kind-settings` (151); beltworks `block-task-spawn`,
+/// `due-block-tasks`, `due-tasks`, `host-events`, `task-pause`, `task-spawn` (305).
+/// Re-pinned by the batch integration from the test's own output.
 const MAIN: [(&str, (usize, usize)); 8] = [
-    ("patina-nova", (37_147, 28_007)),
-    ("patina-belt", (27_099, 19_793)),
-    ("patina-grapple", (28_383, 21_485)),
-    ("patina-towers", (73_266, 59_869)),
-    ("patina-coin", (32_766, 24_309)),
-    ("patina-auction", (53_985, 43_473)),
-    ("patina-crops", (37_191, 29_331)),
-    ("patina-beltworks", (34_300, 25_887)),
+    ("patina-nova", (37_197, 28_057)),
+    ("patina-belt", (27_295, 19_989)),
+    ("patina-grapple", (28_481, 21_583)),
+    ("patina-towers", (73_569, 60_172)),
+    ("patina-coin", (32_923, 24_467)),
+    ("patina-auction", (54_131, 43_619)),
+    ("patina-crops", (37_342, 29_482)),
+    ("patina-beltworks", (34_605, 26_192)),
 ];

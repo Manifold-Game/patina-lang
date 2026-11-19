@@ -395,8 +395,8 @@ fn the_cost_of_a_motion_in_code() {
     // and end with the payload shapes the mod was built against: an empty list is
     // one byte (25,079 and 14,033 before). Re-pinned by the batch integration,
     // 2026-11-19.
-    // N06: the declarations claim the payload shapes its code reads, CLAIMS_GRAPPLE
-    // (25,080 and 14,034 before).
+    // N06: the declarations claim the payload shapes its code reads, `trace-hits`
+    // and `trace-spec`, 98 bytes (25,080 and 14,034 before).
     assert_eq!(
         (one.component.len(), one.core.len()),
         (25_178, 14_132),

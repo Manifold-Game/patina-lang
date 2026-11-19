@@ -381,12 +381,15 @@ const GATES: &[(&str, i64)] = &[
     ("random_offset", 602),                      // measured 548
     ("ItemStack.mint and player.receive", 1837), // measured 1670
     ("a block offering a trait", 4082),          // measured 3711
-    ("a task on a block", 8906),                 // measured 8097
-    ("an entity task, first", 4712),             // measured 4284 (stage 10)
+    // N06 (batch A, 2026-11-19): a block's task claims the payload shapes it reads,
+    // `block-task-spawn`, `due-block-tasks`, `due-tasks`, `task-pause` and
+    // `task-spawn` (255 bytes, 8,769 before them; gate 8,906 before).
+    ("a task on a block", 9926),                      // measured 9024
+    ("an entity task, first", 4712),                  // measured 4284 (stage 10)
     ("a task on a block, beside entity tasks", 4313), // measured 3921 (stage 10)
-    ("emit from a block", 992),                  // measured 902
-    ("the nightbloom's mod", 29656),             // measured 26960
-    ("the conveyor's mod", 23810),               // measured 21646
+    ("emit from a block", 992),                       // measured 902
+    ("the nightbloom's mod", 29656),                  // measured 26960
+    ("the conveyor's mod", 23810),                    // measured 21646
 ];
 
 #[test]
