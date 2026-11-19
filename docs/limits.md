@@ -299,8 +299,24 @@ A `string` is for keys and ids; `text` is for players, and has none of these.
   may not be there is a `?`. A string whose bytes aren't UTF-8 (only a request's
   values can carry one) is read without failing; what its broken characters give is
   unspecified, but the same on every machine.
-- **Costs** (fuel, on the inputs of `e2e/manifold/tests/probes_server.rs`): to be filled
-  in from the measured cost test.
+- **Costs**, in fuel per operation, measured at release
+  (`e2e/manifold/tests/probes_server.rs`, `the_cost_of_each_string_operation`, gated at a
+  tenth over). Most walk the string, so the cost grows with its length; the inputs here
+  are keys of 20 to 30 bytes:
+  - `length`: 180 for a 30-byte key, 108 for `"Zoë/€𝄞"`;
+  - `starts_with` 187, `after` 209, `ends_with` 226, `before` 240: each grows with the
+    prefix or suffix, not the string;
+  - `contains`: 518 (`"/seeds"` in a 30-byte key, found at its end);
+  - `trimmed`: 279 (two spaces at each end);
+  - `first(12)`: 217; `last(5)`: 172;
+  - `lowercased` and `uppercased`: 236 for 20 bytes;
+  - `split(by: "/")` into three: 1,248; `split(by: "")` of `"Zoë/€𝄞"`: 711.
+
+  The search, the case functions and `length` read eight bytes at a time. A mod's tick
+  budget is 100 million by default.
+- **Memory.** `trimmed`, `first`, `last`, `before`, `after` and the pieces of `split`
+  share the string's bytes. `lowercased` and `uppercased` make a new string, and `split`'s
+  list takes 16 bytes a piece, all in the run's 64 MiB.
 - Not built: indexing or slicing by position (`s[2]`; a language index base isn't
   decided), `replacing`, `joined(by:)`, a number from a string, Unicode case mapping,
   padding.

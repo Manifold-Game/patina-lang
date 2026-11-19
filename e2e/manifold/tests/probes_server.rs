@@ -1120,11 +1120,27 @@ const STRING_COSTS: &[(&str, &str)] = &[
     ("After", "if let r = key.after(\"game:\") { n += 1 }"),
 ];
 
-/// Fuel per operation on the fixed inputs, as measured (the loop with it, less the
-/// loop alone, over [`TURNS`]; 2026-11-19, engine `b4f4b39ff4`): held to these
-/// with a tenth of slack. Fuel is a function of the module's bytes, the same at
-/// every profile.
-const STRING_FUEL: &[(&str, f64)] = &[];
+/// Fuel per operation on the fixed inputs, as measured at release on the laptop
+/// (the loop with it, less the loop alone, over [`TURNS`]; 2026-11-19, engine
+/// `d3bc73a70b`): held to these with a tenth of slack. Fuel is a function of the
+/// module's bytes, not of the profile or the machine: an earlier test-fast run on
+/// the desktop gave the same numbers for the functions it shared with this code.
+const STRING_FUEL: &[(&str, f64)] = &[
+    ("Length", 180.0),
+    ("LengthName", 108.0),
+    ("EndsWith", 226.0),
+    ("Before", 240.0),
+    ("Contains", 518.0),
+    ("Trimmed", 279.0),
+    ("First", 217.0),
+    ("Last", 172.0),
+    ("Split", 1248.0),
+    ("SplitChars", 711.0),
+    ("Lowercased", 236.0),
+    ("Uppercased", 236.0),
+    ("StartsWith", 187.0),
+    ("After", 209.0),
+];
 
 /// C02: the fuel of each of a string's operations on fixed inputs, from the server's
 /// cost ledger. Each operation runs in a loop of its own component's use; the loop
