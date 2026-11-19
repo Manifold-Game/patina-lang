@@ -33,6 +33,8 @@ GATES=(
     "15|--test browser_dev||unpinned"
     # Prints what publishing takes (jco's and Chromium's time); gates nothing.
     "15|--test publish_costs|"
+    # The strings of the standard library (final list C02): fuel per operation.
+    "C02|--test probes_server|the_cost_of_each_string_operation"
 )
 
 export CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER="taskset -c ${RELEASE_GATES_CPUS:-0-3}"

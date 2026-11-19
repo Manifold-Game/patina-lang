@@ -416,10 +416,10 @@ fn any_bytes_are_read_inside_and_never_trap() {
     // Every lead and continuation byte, beside white space's own.
     let palette: Vec<u8> = vec![
         b'a', b' ', b'/', 0x09, 0x80, 0x85, 0xa0, 0xbf, 0xc2, 0xc3, 0xe1, 0xe2, 0xe3, 0x9a, 0x81,
-        0xf0, 0x9f, 0xf8, 0xff, 0xc0,
+        0xf0, 0x9f, 0xf8, 0xff, 0xc0, b'@', b'A', b'Z', b'[', b'`', b'z', b'{', 0xc1, 0xda, 0xfa,
     ];
-    for round in 0..400 {
-        let n = rng.below(20);
+    for round in 0..600 {
+        let n = rng.below(40);
         let bytes: Vec<u8> = (0..n).map(|_| palette[rng.below(palette.len())]).collect();
         let mut m = machine(&module);
         let at = at_end(&mut m, &bytes);
@@ -431,11 +431,35 @@ fn any_bytes_are_read_inside_and_never_trap() {
         assert_eq!(got, chars, "length of {bytes:02x?}");
         let out = m.call(strings::TRIM, &s).unwrap();
         inside("trim", &bytes, at, &out);
-        for k in [-1i64, 0, 1, 2, 3, 7, 30] {
+        // Where each character starts: each byte that isn't `10xxxxxx`.
+        let leads: Vec<usize> = (0..bytes.len())
+            .filter(|i| bytes[*i] & 0xc0 != 0x80)
+            .collect();
+        for k in [-1i64, 0, 1, 2, 3, 7, 8, 9, 15, 16, 17, 30] {
             let out = m.call(strings::FIRST, &[s[0], s[1], Val::I64(k)]).unwrap();
             inside("first", &bytes, at, &out);
+            // Up to the byte that starts character k + 1, or all of it.
+            let want = if k <= 0 {
+                0
+            } else {
+                leads.get(k as usize).copied().unwrap_or(bytes.len())
+            };
+            assert_eq!(out[1].i32() as usize, want, "first({k}) of {bytes:02x?}");
             let out = m.call(strings::LAST, &[s[0], s[1], Val::I64(k)]).unwrap();
             inside("last", &bytes, at, &out);
+            // From the byte that starts the kth character from the end, or all of it.
+            let from = if k <= 0 {
+                bytes.len()
+            } else if (k as usize) <= leads.len() && (k as usize) < bytes.len() {
+                leads[leads.len() - k as usize]
+            } else {
+                0
+            };
+            assert_eq!(
+                (out[0].i32() - at) as usize,
+                from,
+                "last({k}) of {bytes:02x?}"
+            );
         }
         let out = m
             .call(
@@ -444,6 +468,24 @@ fn any_bytes_are_read_inside_and_never_trap() {
             )
             .unwrap();
         assert_eq!(out[1].i32(), bytes.len() as i32);
+        let lowered = m.mem.read(out[0].i32() as u32, bytes.len() as u32).unwrap();
+        assert_eq!(
+            lowered,
+            bytes.to_ascii_lowercase(),
+            "lowercased {bytes:02x?}"
+        );
+        let out = m
+            .call(
+                strings::CASE,
+                &[s[0], s[1], Val::I32(97), Val::I32(122), Val::I32(-32)],
+            )
+            .unwrap();
+        let raised = m.mem.read(out[0].i32() as u32, bytes.len() as u32).unwrap();
+        assert_eq!(
+            raised,
+            bytes.to_ascii_uppercase(),
+            "uppercased {bytes:02x?}"
+        );
         // A separator laid at the end of memory instead, the string below the
         // data's base (1024), where nothing is allocated.
         let sep: Vec<u8> = (0..rng.below(3))

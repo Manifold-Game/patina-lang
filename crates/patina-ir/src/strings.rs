@@ -20,7 +20,7 @@
 use std::collections::BTreeSet;
 
 use crate::build::{FnBuilder, i32c, i64c, l};
-use crate::{BinOp, Callee, Expr, Function, Inst, Local, MemTy, UnOp, ValTy, runtime};
+use crate::{BinOp, Callee, Expr, Function, Inst, Local, MemTy, Operand, UnOp, ValTy, runtime};
 
 /// `str_length(p, len) -> i64`: how many characters.
 pub const LENGTH: &str = "patina.rt.str_length";
@@ -90,6 +90,53 @@ fn starts(b: &mut FnBuilder, byte: Local) -> Local {
     b.bin32(BinOp::Ne, l(top), i32c(0x80))
 }
 
+/// Eight bytes, one in each byte of an `i64`: `0x0101…01`.
+const ONES: i64 = 0x0101_0101_0101_0101;
+/// The top bit of each byte: `0x8080…80`.
+const HIGHS: i64 = 0x8080_8080_8080_8080_u64 as i64;
+
+/// How many of the eight bytes of `w` are continuation bytes (`10xxxxxx`): bit 7 set
+/// and bit 6 clear, so `(w >> 7) & !(w >> 6)` has bit 0 of each byte set for one,
+/// and multiplying by `0x0101…` sums the eight bits into the top byte.
+fn continuations(b: &mut FnBuilder, w: Local) -> Local {
+    let hi = b.bin64(BinOp::ShrU, l(w), i64c(7));
+    let six = b.bin64(BinOp::ShrU, l(w), i64c(6));
+    let not6 = b.bin64(BinOp::Xor, l(six), i64c(-1));
+    let both = b.bin64(BinOp::And, l(hi), l(not6));
+    let cont = b.bin64(BinOp::And, l(both), i64c(ONES));
+    let sum = b.bin64(BinOp::Mul, l(cont), i64c(ONES));
+    b.bin64(BinOp::ShrU, l(sum), i64c(56))
+}
+
+/// The zero bytes of `w`: `(w - 0x01…) & !w & 0x80…` has the top bit set of its
+/// lowest zero byte, and of no byte below it (none when it has no zero byte; a byte
+/// above the lowest may be marked wrongly, by a borrow).
+fn zeros(b: &mut FnBuilder, w: Local) -> Local {
+    let less = b.bin64(BinOp::Sub, l(w), i64c(ONES));
+    let not = b.bin64(BinOp::Xor, l(w), i64c(-1));
+    let both = b.bin64(BinOp::And, l(less), l(not));
+    b.bin64(BinOp::And, l(both), i64c(HIGHS))
+}
+
+/// Which byte of a word holds the lowest top bit `marks` has (`marks` not 0): the
+/// lowest set bit alone, moved to bit 0 of its byte, times `0x0102…08` puts its
+/// byte's place plus one in the top byte.
+fn lowest_byte(b: &mut FnBuilder, marks: Local) -> Local {
+    let neg = b.bin64(BinOp::Sub, i64c(0), l(marks));
+    let low = b.bin64(BinOp::And, l(marks), l(neg));
+    let one = b.bin64(BinOp::ShrU, l(low), i64c(7));
+    let tagged = b.bin64(BinOp::Mul, l(one), i64c(0x0102_0304_0506_0708));
+    let place = b.bin64(BinOp::ShrU, l(tagged), i64c(56));
+    let place = b.un(UnOp::Wrap, ValTy::I64, l(place));
+    b.bin32(BinOp::Sub, l(place), i32c(1))
+}
+
+/// `byte` in every byte of an `i64`.
+fn broadcast(b: &mut FnBuilder, byte: Operand) -> Local {
+    let wide = b.un(UnOp::ExtendU, ValTy::I32, byte);
+    b.bin64(BinOp::Mul, l(wide), i64c(ONES))
+}
+
 /// `len` as an `i64`, to compare with a count.
 fn wide(b: &mut FnBuilder, len: Local) -> Local {
     b.un(UnOp::ExtendU, ValTy::I32, l(len))
@@ -101,28 +148,39 @@ fn length() -> Function {
     let at = b.set(ValTy::I32, Expr::Op(l(p)));
     let end = b.bin32(BinOp::Add, l(p), l(len));
     let n = b.set(ValTy::I64, Expr::Op(i64c(0)));
-    // Eight bytes at a time: a continuation byte has bit 7 set and bit 6 clear, so
-    // `(w >> 7) & !(w >> 6)` has bit 0 of each byte set for one, and multiplying by
-    // 0x0101… sums the eight bits into the top byte. Each word adds its characters.
-    let ones = 0x0101_0101_0101_0101_i64;
+    // Eight bytes at a time: each word adds its bytes less its continuation bytes.
     b.loop_(|b| {
         let room = b.bin32(BinOp::Sub, l(end), l(at));
         let short = b.bin32(BinOp::LtS, l(room), i32c(8));
         b.emit(Inst::BrIf(l(short), 1));
         let w = b.load(MemTy::I64, l(at), 0);
-        let hi = b.bin64(BinOp::ShrU, l(w), i64c(7));
-        let six = b.bin64(BinOp::ShrU, l(w), i64c(6));
-        let not6 = b.bin64(BinOp::Xor, l(six), i64c(-1));
-        let both = b.bin64(BinOp::And, l(hi), l(not6));
-        let cont = b.bin64(BinOp::And, l(both), i64c(ones));
-        let sum = b.bin64(BinOp::Mul, l(cont), i64c(ones));
-        let k = b.bin64(BinOp::ShrU, l(sum), i64c(56));
+        let k = continuations(b, w);
         let chars = b.bin64(BinOp::Sub, i64c(8), l(k));
         b.assign(n, Expr::Bin(BinOp::Add, ValTy::I64, l(n), l(chars)));
         b.assign(at, Expr::Bin(BinOp::Add, ValTy::I32, l(at), i32c(8)));
         b.emit(Inst::Br(0));
     });
-    // The bytes after the last word, one at a time.
+    // The `r` bytes after the last word. In a string of eight bytes or more, as one
+    // more word: the last eight bytes, shifted right past the ones already counted.
+    // The zero bytes shifted in aren't continuation bytes, so the rest's characters
+    // are `r` less its continuation bytes.
+    let r = b.bin32(BinOp::Sub, l(end), l(at));
+    let some = b.bin32(BinOp::Ne, l(r), i32c(0));
+    let wide = b.bin32(BinOp::GeS, l(len), i32c(8));
+    let overlap = b.bin32(BinOp::And, l(some), l(wide));
+    b.if_(l(overlap), |b| {
+        let last8 = b.bin32(BinOp::Sub, l(end), i32c(8));
+        let w = b.load(MemTy::I64, l(last8), 0);
+        let r64 = b.un(UnOp::ExtendU, ValTy::I32, l(r));
+        let bits = b.bin64(BinOp::Mul, l(r64), i64c(8));
+        let drop = b.bin64(BinOp::Sub, i64c(64), l(bits));
+        let rest = b.bin64(BinOp::ShrU, l(w), l(drop));
+        let k = continuations(b, rest);
+        let chars = b.bin64(BinOp::Sub, l(r64), l(k));
+        b.assign(n, Expr::Bin(BinOp::Add, ValTy::I64, l(n), l(chars)));
+        b.ret(vec![l(n)]);
+    });
+    // A string shorter than a word, one byte at a time.
     b.loop_(|b| {
         let done = b.bin32(BinOp::GeU, l(at), l(end));
         b.emit(Inst::BrIf(l(done), 1));
@@ -150,9 +208,30 @@ fn find() -> Function {
     // The last place `x` could start.
     let last = b.bin32(BinOp::Sub, l(len), l(xlen));
     let first = b.load(MemTy::U8, l(xp), 0);
+    let pattern = broadcast(&mut b, l(first));
     let i = b.set(ValTy::I32, Expr::Op(l(from)));
     let eq = b.local(ValTy::I32);
     b.loop_(|b| {
+        let past = b.bin32(BinOp::GtS, l(i), l(last));
+        b.emit(Inst::BrIf(l(past), 1));
+        // With eight bytes ahead: on to the first of them that is `x`'s first byte,
+        // or past all eight when none is.
+        let room = b.bin32(BinOp::Sub, l(len), l(i));
+        let word = b.bin32(BinOp::GeS, l(room), i32c(8));
+        b.if_(l(word), |b| {
+            let at = b.bin32(BinOp::Add, l(p), l(i));
+            let w = b.load(MemTy::I64, l(at), 0);
+            let x = b.bin64(BinOp::Xor, l(w), l(pattern));
+            let marks = zeros(b, x);
+            let none = b.un(UnOp::Eqz, ValTy::I64, l(marks));
+            b.if_(l(none), |b| {
+                b.assign(i, Expr::Bin(BinOp::Add, ValTy::I32, l(i), i32c(8)));
+                // Round the loop again: out of both `if`s to the loop's start.
+                b.emit(Inst::Br(2));
+            });
+            let k = lowest_byte(b, marks);
+            b.assign(i, Expr::Bin(BinOp::Add, ValTy::I32, l(i), l(k)));
+        });
         let past = b.bin32(BinOp::GtS, l(i), l(last));
         b.emit(Inst::BrIf(l(past), 1));
         let at = b.bin32(BinOp::Add, l(p), l(i));
@@ -332,9 +411,31 @@ fn first() -> Function {
     // Up to the byte that starts character `n + 1`.
     let i = b.set(ValTy::I32, Expr::Op(i32c(0)));
     let seen = b.set(ValTy::I32, Expr::Op(i32c(0)));
+    // Set once a word holds that byte: from there, a byte at a time.
+    let near = b.set(ValTy::I32, Expr::Op(i32c(0)));
     b.loop_(|b| {
         let done = b.bin32(BinOp::GeU, l(i), l(len));
         b.emit(Inst::BrIf(l(done), 1));
+        // Eight bytes whose characters all come before it: past them at once.
+        let room = b.bin32(BinOp::Sub, l(len), l(i));
+        let fits = b.bin32(BinOp::GeS, l(room), i32c(8));
+        let far = b.un(UnOp::Eqz, ValTy::I32, l(near));
+        let word = b.bin32(BinOp::And, l(fits), l(far));
+        b.if_(l(word), |b| {
+            let at = b.bin32(BinOp::Add, l(p), l(i));
+            let w = b.load(MemTy::I64, l(at), 0);
+            let k = continuations(b, w);
+            let k = b.un(UnOp::Wrap, ValTy::I64, l(k));
+            let starts = b.bin32(BinOp::Sub, i32c(8), l(k));
+            let upto = b.bin32(BinOp::Add, l(seen), l(starts));
+            let before = b.bin32(BinOp::LeS, l(upto), l(want));
+            b.if_(l(before), |b| {
+                b.assign(seen, Expr::Op(l(upto)));
+                b.assign(i, Expr::Bin(BinOp::Add, ValTy::I32, l(i), i32c(8)));
+                b.emit(Inst::Br(2));
+            });
+            b.assign(near, Expr::Op(i32c(1)));
+        });
         let at = b.bin32(BinOp::Add, l(p), l(i));
         let byte = b.load(MemTy::U8, l(at), 0);
         let s = starts(b, byte);
@@ -365,9 +466,32 @@ fn last() -> Function {
     // Back to the byte that starts the `n`th character from the end.
     let j = b.set(ValTy::I32, Expr::Op(l(len)));
     let seen = b.set(ValTy::I32, Expr::Op(i32c(0)));
+    // Set once a word holds that byte: from there, a byte at a time.
+    let near = b.set(ValTy::I32, Expr::Op(i32c(0)));
     b.loop_(|b| {
         let done = b.bin32(BinOp::LeS, l(j), i32c(0));
         b.emit(Inst::BrIf(l(done), 1));
+        // The eight bytes before `j`, when that character isn't among them: past
+        // them at once.
+        let fits = b.bin32(BinOp::GeS, l(j), i32c(8));
+        let far = b.un(UnOp::Eqz, ValTy::I32, l(near));
+        let word = b.bin32(BinOp::And, l(fits), l(far));
+        b.if_(l(word), |b| {
+            let back = b.bin32(BinOp::Sub, l(j), i32c(8));
+            let at = b.bin32(BinOp::Add, l(p), l(back));
+            let w = b.load(MemTy::I64, l(at), 0);
+            let k = continuations(b, w);
+            let k = b.un(UnOp::Wrap, ValTy::I64, l(k));
+            let starts = b.bin32(BinOp::Sub, i32c(8), l(k));
+            let upto = b.bin32(BinOp::Add, l(seen), l(starts));
+            let short = b.bin32(BinOp::LtS, l(upto), l(want));
+            b.if_(l(short), |b| {
+                b.assign(seen, Expr::Op(l(upto)));
+                b.assign(j, Expr::Op(l(back)));
+                b.emit(Inst::Br(2));
+            });
+            b.assign(near, Expr::Op(i32c(1)));
+        });
         b.assign(j, Expr::Bin(BinOp::Sub, ValTy::I32, l(j), i32c(1)));
         let at = b.bin32(BinOp::Add, l(p), l(j));
         let byte = b.load(MemTy::U8, l(at), 0);
@@ -504,8 +628,52 @@ fn case() -> Function {
     let empty = b.un(UnOp::Eqz, ValTy::I32, l(len));
     b.if_(l(empty), |b| b.ret(vec![l(p), i32c(0)]));
     let out = b.call_fn(runtime::ALLOC, vec![l(len), i32c(1)], &[ValTy::I32])[0];
-    let span = b.bin32(BinOp::Sub, l(to), l(from));
+    // Eight bytes at a time, for ASCII ranges and an `add` of ±32 (what `lowercased`
+    // and `uppercased` give): with each byte's top bit cleared, adding `0x80 - from`
+    // sets it in the bytes from `from` up, and adding `0x80 - to - 1` in those past
+    // `to`, no sum carrying into the next byte. The bytes in range, whose own top bit
+    // was clear, have bit 5 flipped: ±32.
+    let low = b.bin32(BinOp::Sub, i32c(0x80), l(from));
+    let low = broadcast(&mut b, l(low));
+    let high = b.bin32(BinOp::Sub, i32c(0x7f), l(to));
+    let high = broadcast(&mut b, l(high));
+    let word = |b: &mut FnBuilder, at: Local| {
+        let src = b.bin32(BinOp::Add, l(p), l(at));
+        let w = b.load(MemTy::I64, l(src), 0);
+        let x = b.bin64(BinOp::And, l(w), i64c(!HIGHS));
+        let from_up = b.bin64(BinOp::Add, l(x), l(low));
+        let past = b.bin64(BinOp::Add, l(x), l(high));
+        let not_past = b.bin64(BinOp::Xor, l(past), i64c(-1));
+        let not_w = b.bin64(BinOp::Xor, l(w), i64c(-1));
+        let m = b.bin64(BinOp::And, l(from_up), l(not_past));
+        let m = b.bin64(BinOp::And, l(m), l(not_w));
+        let m = b.bin64(BinOp::And, l(m), i64c(HIGHS));
+        let flip = b.bin64(BinOp::ShrU, l(m), i64c(2));
+        let changed = b.bin64(BinOp::Xor, l(w), l(flip));
+        let dst = b.bin32(BinOp::Add, l(out), l(at));
+        b.store(MemTy::I64, l(dst), 0, l(changed));
+    };
     let i = b.set(ValTy::I32, Expr::Op(i32c(0)));
+    b.loop_(|b| {
+        let room = b.bin32(BinOp::Sub, l(len), l(i));
+        let short = b.bin32(BinOp::LtS, l(room), i32c(8));
+        b.emit(Inst::BrIf(l(short), 1));
+        word(b, i);
+        b.assign(i, Expr::Bin(BinOp::Add, ValTy::I32, l(i), i32c(8)));
+        b.emit(Inst::Br(0));
+    });
+    // The bytes after the last word: in a string of eight bytes or more, the last
+    // eight again (each written from its own source byte, so twice is once).
+    let rest = b.bin32(BinOp::LtS, l(i), l(len));
+    let wide = b.bin32(BinOp::GeS, l(len), i32c(8));
+    let overlap = b.bin32(BinOp::And, l(rest), l(wide));
+    b.if_(l(overlap), |b| {
+        let at = b.bin32(BinOp::Sub, l(len), i32c(8));
+        word(b, at);
+        b.ret(vec![l(out), l(len)]);
+    });
+    // A string shorter than a word, one byte at a time.
+    let span = b.bin32(BinOp::Sub, l(to), l(from));
     b.loop_(|b| {
         let done = b.bin32(BinOp::GeU, l(i), l(len));
         b.emit(Inst::BrIf(l(done), 1));
