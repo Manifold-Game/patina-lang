@@ -366,6 +366,27 @@ pub enum ExprKind {
         op: MapAll,
         var: usize,
     },
+    /// Whether a value of an enum (its cases carrying values or not) is case `case`:
+    /// a nested pattern's test (`.go(.fast, _)`) [C18].
+    CaseIs {
+        value: Box<Expr>,
+        case: u16,
+    },
+    /// Value `index` of case `case` of a value of an enum whose cases carry values,
+    /// read whichever case it is (a nested pattern reads it only once
+    /// [`ExprKind::CaseIs`] said so) [C18].
+    CaseField {
+        value: Box<Expr>,
+        case: u16,
+        index: u16,
+    },
+    /// Whether an entity (or a player's body) carries all of `with`, by name: an
+    /// `Entity with Effects =>` arm's test, the same one `if let … with` makes [F2,
+    /// C18].
+    Has {
+        value: Box<Expr>,
+        with: Vec<String>,
+    },
     /// Already reported.
     Error,
 }
@@ -514,6 +535,9 @@ impl Clone for ExprKind {
             | K::OptExit { .. }
             | K::Field { .. }
             | K::CaseValue { .. }
+            | K::CaseIs { .. }
+            | K::CaseField { .. }
+            | K::Has { .. }
             | K::TraitCall { .. }
             | K::ToTrait { .. } => clone_pair(self),
             K::Match { scrutinee, arms } => clone_match(scrutinee, arms),
@@ -617,6 +641,7 @@ fn clone_match(scrutinee: &Box<Expr>, arms: &[Arm]) -> ExprKind {
 fn push_arm_but_value(out: &mut Vec<Arm>, a: &Arm) {
     out.push(Arm {
         pat: a.pat.clone(),
+        binds: a.binds.clone(),
         guard: a.guard.clone(),
         stmts: a.stmts.clone(),
         value: None,
@@ -761,6 +786,19 @@ fn clone_pair(k: &ExprKind) -> ExprKind {
             case: *case,
             args: args.clone(),
         },
+        K::CaseIs { value, case } => K::CaseIs {
+            value: value.clone(),
+            case: *case,
+        },
+        K::CaseField { value, case, index } => K::CaseField {
+            value: value.clone(),
+            case: *case,
+            index: *index,
+        },
+        K::Has { value, with } => K::Has {
+            value: value.clone(),
+            with: with.clone(),
+        },
         K::ToTrait { value, name } => K::ToTrait {
             value: value.clone(),
             name: name.clone(),
@@ -897,6 +935,10 @@ pub enum Pat {
     /// `Player =>`, `who: Player =>`: the entity is a player's body; the local is
     /// that player, when the arm names it [F2].
     Player(Option<LocalId>),
+    /// Any value, the whole of it given to the local when there is one: `n =>`,
+    /// `e: Entity =>`, `Entity with Effects =>`, and an arm whose pattern is a
+    /// literal (`3 =>`), whose test is then its guard [C18].
+    Bind(Option<LocalId>),
     /// `else =>`.
     Else,
 }
@@ -904,7 +946,12 @@ pub enum Pat {
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Arm {
     pub pat: Pat,
+    /// The names a pattern's nested values give (`x` in `.wrap(.inner(x))`), set
+    /// once its own case matched and before its guard is read: `let`s of
+    /// [`ExprKind::CaseField`]s [C18].
+    pub binds: Vec<Stmt>,
     /// `where cond`: the arm is taken only when its pattern matches and this holds.
+    /// A literal's or a nested pattern's test comes first, joined by `&&` [C18].
     pub guard: Option<Expr>,
     pub stmts: Vec<Stmt>,
     /// The arm's value, when the match gives one.
@@ -1347,6 +1394,9 @@ pub fn children<'e>(e: &'e Expr, ex: &mut dyn FnMut(&'e Expr), st: &mut dyn FnMu
             args.iter().for_each(&mut *ex);
         }
         ExprKind::ListAdd { item, .. } => ex(item),
+        ExprKind::CaseIs { value, .. }
+        | ExprKind::CaseField { value, .. }
+        | ExprKind::Has { value, .. } => ex(value),
         ExprKind::HostCall { receiver, args, .. } => {
             ex(receiver);
             args.iter().for_each(&mut *ex);
@@ -1403,6 +1453,7 @@ pub fn children<'e>(e: &'e Expr, ex: &mut dyn FnMut(&'e Expr), st: &mut dyn FnMu
         ExprKind::Match { scrutinee, arms } => {
             ex(scrutinee);
             for a in arms {
+                st(&a.binds);
                 if let Some(g) = &a.guard {
                     ex(g);
                 }
@@ -1609,7 +1660,10 @@ fn map_expr(e: &mut Expr, f: &dyn Fn(TextRange) -> TextRange) {
         | ExprKind::CaseValue { args, .. } => args.iter_mut().for_each(|a| map_expr(a, f)),
         ExprKind::Field { base: x, .. }
         | ExprKind::VecOp(_, x)
-        | ExprKind::ToTrait { value: x, .. } => map_expr(x, f),
+        | ExprKind::ToTrait { value: x, .. }
+        | ExprKind::CaseIs { value: x, .. }
+        | ExprKind::CaseField { value: x, .. }
+        | ExprKind::Has { value: x, .. } => map_expr(x, f),
         ExprKind::OptChain { value, then, .. } => {
             map_expr(value, f);
             map_expr(then, f);
@@ -1675,6 +1729,7 @@ fn map_expr(e: &mut Expr, f: &dyn Fn(TextRange) -> TextRange) {
         ExprKind::Match { scrutinee, arms } => {
             map_expr(scrutinee, f);
             for a in arms {
+                map_stmts(&mut a.binds, f);
                 if let Some(g) = &mut a.guard {
                     map_expr(g, f);
                 }

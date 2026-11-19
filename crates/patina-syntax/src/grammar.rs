@@ -2018,8 +2018,9 @@ impl Parser {
         self.finish();
     }
 
-    /// The values of a case in a pattern, in order, each under the arm's own name:
-    /// `(need)`, `(kind, count: _)`. `_` skips one; a label may say which it is [A3].
+    /// The values of a case in a pattern, in order, each a pattern of its own: a name
+    /// the arm gives it (`(need)`), `_` to skip it, a literal or a case it must be
+    /// (`(kind, count: 1)`, `(.fast, _)`). A label may say which value it is [A3].
     fn case_values(&mut self) {
         self.open();
         while !self.at(")") && !self.at_eof() && !self.at_newline() {
@@ -2034,19 +2035,9 @@ impl Parser {
                 self.bump();
                 self.finish();
             }
-            let named = if self.at("_") {
-                self.name()
-            } else if self.at_kind(K::Ident) {
-                self.declared_name()
-            } else {
-                let found = self.found();
-                self.error_here(format!(
-                    "expected a name for this value, or `_` to skip it, found {found}"
-                ));
-                false
-            };
+            let read = self.pattern_within(true);
             self.finish();
-            if !named || !self.eat(",") {
+            if !read || !self.eat(",") {
                 break;
             }
         }
@@ -2054,9 +2045,28 @@ impl Parser {
     }
 
     /// A pattern: `.case`, `.case(value, _, label: value)`, `none`, `else`, `_`,
-    /// `name: Type`, a type alone, or a literal.
+    /// `name: Type`, a type alone (`Entity with Effects`), or a literal (`3`, `-1`,
+    /// `"north"`).
     fn pattern(&mut self) {
+        self.pattern_within(false);
+    }
+
+    /// A pattern, `nested` inside a case's values: there a name is one the arm gives
+    /// the value (a keyword can't be one), where at the top a word alone is a type or
+    /// a name, as the checker finds it. False when nothing could be read.
+    fn pattern_within(&mut self, nested: bool) -> bool {
+        // A pattern and the case value it is in are two levels, and its case's
+        // values one more.
+        if !self.fits(3) {
+            self.skip_broken(true);
+            return false;
+        }
         self.start(K::Pattern);
+        let mut read = true;
+        let next_is = |p: &mut Self, n: usize, text: &str| {
+            p.peek_nth(n)
+                .is_some_and(|t| t.kind != K::Str && t.text == text)
+        };
         if self.at(".") {
             self.bump();
             if self.at_kind(K::Ident) {
@@ -2069,25 +2079,52 @@ impl Parser {
             } else {
                 self.error_here("expected a case name after `.`");
             }
-        } else if self.at_kind(K::Ident)
-            && self
-                .peek_nth(1)
-                .is_some_and(|t| t.kind == K::Punct && t.text == ":")
-        {
+        } else if !nested && self.at_kind(K::Ident) && next_is(self, 1, ":") {
             self.declared_name();
             self.bump();
             self.type_ref();
-        } else if self.at_kind(K::Ident)
-            || self.at_kind(K::Int)
-            || self.at_kind(K::Str)
-            || self.at_kind(K::Float)
+        } else if self.at_kind(K::Ident) && next_is(self, 1, "with") {
+            // `Entity with Effects`: a type and the components it carries [F2].
+            self.type_ref();
+        } else if self.at("-")
+            && self
+                .peek_nth(1)
+                .is_some_and(|t| matches!(t.kind, K::Int | K::Float))
         {
+            // A number below zero.
+            self.bump();
+            self.bump();
+        } else if self.at_kind(K::Int) || self.at_kind(K::Str) || self.at_kind(K::Float) {
+            self.bump();
+        } else if nested && self.at("_") {
+            self.name();
+        } else if nested
+            && self.at_kind(K::Ident)
+            && !matches!(
+                self.peek().map(|t| t.text.as_str()),
+                Some("true" | "false" | "none")
+            )
+            && !self
+                .peek()
+                .is_some_and(|t| t.text.starts_with(|c: char| c.is_ascii_uppercase()))
+        {
+            // A name the arm gives this value.
+            read = self.declared_name();
+        } else if self.at_kind(K::Ident) {
             self.bump();
         } else {
             let found = self.found();
-            self.error_here(format!("expected a pattern, found {found}"));
+            if nested {
+                self.error_here(format!(
+                    "expected a name for this value, `_` to skip it, or what it must be, found {found}"
+                ));
+            } else {
+                self.error_here(format!("expected a pattern, found {found}"));
+            }
+            read = false;
         }
         self.finish();
+        read
     }
 
     /// Whether the `[` here opens a map: `[:]`, or a first item followed by a `:`

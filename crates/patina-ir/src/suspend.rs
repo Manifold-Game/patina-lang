@@ -771,15 +771,18 @@ impl Walk<'_> {
                     // The names the arm's pattern gives values to.
                     match &a.pat {
                         patina_sema::thir::Pat::Ok(Some(id))
-                        | patina_sema::thir::Pat::Player(Some(id)) => {
-                            self.declare(Live::Local(*id))
-                        }
+                        | patina_sema::thir::Pat::Player(Some(id))
+                        | patina_sema::thir::Pat::Bind(Some(id)) => self.declare(Live::Local(*id)),
                         patina_sema::thir::Pat::CaseOf { binds, .. } => {
                             for id in binds.iter().flatten() {
                                 self.declare(Live::Local(*id));
                             }
                         }
                         _ => {}
+                    }
+                    // A nested pattern's names [C18].
+                    for st in &a.binds {
+                        self.stmt(st);
                     }
                     if let Some(g) = &a.guard {
                         self.expr(g);

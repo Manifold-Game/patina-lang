@@ -516,6 +516,14 @@ struct Arms {
     arms: Vec<Arm>,
 }
 
+/// What an arm's pattern gives beside its `Pat`: the names its nested values get,
+/// and the tests its literals and nested cases make, in order [C18].
+#[derive(Default)]
+struct Taken {
+    binds: Vec<Stmt>,
+    tests: Vec<Expr>,
+}
+
 /// What a `match` is over.
 #[derive(Clone, Copy)]
 enum Over {
@@ -525,6 +533,10 @@ enum Over {
     Values(&'static crate::ty::PayloadTy),
     /// An entity, by what it is: a player, or anything else [F2].
     Entity,
+    /// A bool, whose cases are `false` and `true` [C18].
+    Bool,
+    /// An int or a string, by literals: no fixed set of cases [C18].
+    Plain,
 }
 
 /// What a call's callee names (see [`Cx::callee`]).
@@ -1845,12 +1857,14 @@ impl Cx<'_> {
                 arms: vec![
                     Arm {
                         pat: Pat::Ok(Some(local)),
+                        binds: Vec::new(),
                         guard: None,
                         stmts: then,
                         value: None,
                     },
                     Arm {
                         pat: Pat::Else,
+                        binds: Vec::new(),
                         guard: None,
                         stmts: otherwise,
                         value: None,
@@ -3302,10 +3316,18 @@ impl Cx<'_> {
         arms: &mut Arms,
         statement: bool,
     ) -> bool {
-        let Some(pat) = self.arm_pattern(arm, subject, arms) else {
+        let mut taken = Taken::default();
+        let Some(pat) = self.arm_pattern(arm, subject, arms, &mut taken) else {
             return false;
         };
-        let guard = self.arm_guard(arm, &pat, arms);
+        let written = self.arm_guard(arm);
+        // The pattern's own tests come first, then the `where` [C18].
+        let at = arm.pattern().map_or(TextRange::default(), |p| p.range());
+        let guard = taken.tests.into_iter().chain(written).reduce(|a, b| Expr {
+            kind: ExprKind::Binary(BinOp::And, Box::new(a), Box::new(b)),
+            ty: Ty::Bool,
+            range: at,
+        });
         // As a statement each arm is checked for itself: nothing is wanted of its
         // value, nor of the next arm's.
         if statement {
@@ -3313,6 +3335,7 @@ impl Cx<'_> {
         }
         arms.arms.push(Arm {
             pat,
+            binds: taken.binds,
             guard,
             stmts: Vec::new(),
             value: None,
@@ -3333,21 +3356,22 @@ impl Cx<'_> {
         self.match_of(*x, arms, expected, range, statement)
     }
 
-    /// An arm's `where`: a `bool`, read with the arm's names in scope. Only an arm
-    /// that names a case of a match over an enum takes one: a failing call's arms
-    /// say how it went, and `else` takes what is left.
-    fn arm_guard(&mut self, arm: ast::MatchArm<'_>, pat: &Pat, arms: &Arms) -> Option<Expr> {
+    /// An arm's `where`: a `bool`, read with the arm's names in scope. Every arm
+    /// takes one but `else` (and `_`), which takes whatever is left [C18].
+    fn arm_guard(&mut self, arm: ast::MatchArm<'_>) -> Option<Expr> {
         let node = arm.guard_node()?;
-        let names_case = matches!(pat, Pat::Case(_) | Pat::CaseOf { .. });
-        if !names_case || arms.failing {
+        let rest = arm.pattern().is_some_and(
+            |p| matches!(p.kind(), ast::PatternKind::Word(w) if w.text == "else" || w.text == "_"),
+        );
+        if rest {
             let at = node.tokens().next().map_or(node.range, |t| t.range);
             self.report(diag(|| {
                 Diagnostic::error(
                     "P0717",
                     at,
-                    "a `where` goes on an arm that names a case of an enum",
+                    "`else` takes whatever the arms above leave, so it has no `where`",
                 )
-                .help("write the condition inside the arm, or name the case it is for")
+                .help("write the condition inside the arm, or give it a pattern of its own")
             }));
             return None;
         }
@@ -3366,6 +3390,20 @@ impl Cx<'_> {
             (Some(Ty::Payload(p)), _) => (0, true, Over::Values(p)),
             (None, Ty::Payload(p)) => (0, false, Over::Values(p)),
             (None, Ty::Entity) => (0, false, Over::Entity),
+            (None, Ty::Bool) => (0, false, Over::Bool),
+            (None, Ty::Int | Ty::Str) => (0, false, Over::Plain),
+            (None, Ty::Opt(_)) => {
+                let what = self.a(x.ty);
+                self.report(diag(|| {
+                    Diagnostic::error(
+                        "P0718",
+                        x.range,
+                        format!("this is {what}, and a match over one that may be none (`none =>`) isn't built in this compiler yet"),
+                    )
+                    .help("check whether it is there with `if let`, or give a value for none with `??`, then match that")
+                }));
+                return None;
+            }
             _ => {
                 if !x.ty.is_error() {
                     let what = self.a(x.ty);
@@ -3373,8 +3411,9 @@ impl Cx<'_> {
                         Diagnostic::error(
                             "P0903",
                             x.range,
-                            format!("this compiler matches on an enum, an entity or a call that can fail, and this is {what}"),
+                            format!("this compiler matches on an enum, an entity, an int, a bool, a string or a call that can fail, and this is {what}"),
                         )
+                        .help("compare other values with `if`")
                     }));
                 }
                 return None;
@@ -3383,7 +3422,8 @@ impl Cx<'_> {
         let cases = match over {
             Over::Enum => self.cx.prelude.enums[en as usize].cases.clone(),
             Over::Values(p) => p.cases.iter().map(|(n, _)| n.clone()).collect(),
-            Over::Entity => Vec::new(),
+            Over::Bool => vec!["false".to_string(), "true".to_string()],
+            Over::Entity | Over::Plain => Vec::new(),
         };
         let narrows = match &x.kind {
             ExprKind::Local(id) => Some(self.locals[id.0 as usize].name.clone()),
@@ -3404,131 +3444,24 @@ impl Cx<'_> {
         }))
     }
 
-    /// What an arm matches: a case (with names for its values, when the enum's cases
-    /// carry some), the success of a failing call (bound to a local of type
-    /// `subject`), a player among entities, or `else`. `None` for a pattern the
-    /// parser could not read, or one that is a mistake (reported): its arm's code
-    /// is not checked.
-    fn arm_pattern(&mut self, arm: ast::MatchArm<'_>, subject: Ty, arms: &mut Arms) -> Option<Pat> {
+    /// What an arm matches: a case (with a pattern for each of its values, when the
+    /// enum's cases carry some), the success of a failing call (bound to a local of
+    /// type `subject`), a player or an entity carrying components, a literal, a name
+    /// for the whole value, or `else`. `taken` gets the names nested patterns give
+    /// and the tests they and literals make [C18]. `None` for a pattern the parser
+    /// could not read, or one that is a mistake (reported): its arm's code is not
+    /// checked.
+    fn arm_pattern(
+        &mut self,
+        arm: ast::MatchArm<'_>,
+        subject: Ty,
+        arms: &mut Arms,
+        taken: &mut Taken,
+    ) -> Option<Pat> {
         let pattern = arm.pattern()?;
+        let guarded = arm.guard_node().is_some();
         match pattern.kind() {
-            ast::PatternKind::Case(n) => {
-                if let Over::Entity = arms.over {
-                    self.entity_arm(pattern.range(), arms);
-                    return None;
-                }
-                let Some(i) = arms.cases.iter().position(|c| *c == n.text) else {
-                    match arms.over {
-                        Over::Values(p) => {
-                            let known: Vec<String> =
-                                p.cases.iter().map(|(c, _)| format!("`.{c}`")).collect();
-                            self.report(diag(|| {
-                                Diagnostic::error(
-                                    "P0207",
-                                    n.range,
-                                    format!("`{}` has no case `{}`", p.name, n.text),
-                                )
-                                .help(format!(
-                                    "cases of `{}`: {}",
-                                    p.name,
-                                    known.join(", ")
-                                ))
-                            }));
-                        }
-                        _ => {
-                            self.enum_case(arms.en, n, n.range);
-                        }
-                    }
-                    return Some(Pat::Else);
-                };
-                if arms.has_else || arms.covered[i] {
-                    self.never_runs(n.range, arms.has_else, &format!("`.{}`", n.text));
-                }
-                // A guarded arm may not be taken: its case is still to cover.
-                if arm.guard_node().is_none() {
-                    arms.covered[i] = true;
-                }
-                let values = pattern.case_values();
-                let Over::Values(p) = arms.over else {
-                    // A case of a plain enum carries nothing to name.
-                    if values.is_some_and(|v| !v.is_empty()) {
-                        self.report(diag(|| {
-                            Diagnostic::error(
-                                "P0714",
-                                n.range,
-                                format!(
-                                    "`.{}` carries no values, so this arm can't name any.",
-                                    n.text
-                                ),
-                            )
-                            .help(format!("write `.{}` alone", n.text))
-                        }));
-                    }
-                    return Some(Pat::Case(i as u16));
-                };
-                let fields = &p.cases[i].1;
-                let Some(values) = values else {
-                    return Some(Pat::CaseOf {
-                        case: i as u16,
-                        binds: Vec::new(),
-                    });
-                };
-                if values.len() != fields.len() {
-                    let (carries, names) = (fields.len(), values.len());
-                    self.report(diag(|| {
-                        let s = |n: usize| if n == 1 { "" } else { "s" };
-                        Diagnostic::error(
-                            "P0714",
-                            n.range,
-                            format!(
-                                "`.{}` carries {carries} value{}, and this arm names {names}.",
-                                n.text,
-                                s(carries)
-                            ),
-                        )
-                        .help(format!(
-                            "name each value in order, or skip one with `_`: `.{}({})`",
-                            n.text,
-                            fields
-                                .iter()
-                                .map(|(f, _)| f.as_str())
-                                .collect::<Vec<_>>()
-                                .join(", ")
-                        ))
-                    }));
-                }
-                let mut binds = Vec::new();
-                for (v, (field, ty)) in values.iter().zip(fields) {
-                    // A label says which value this is: it is the value's own name.
-                    if let Some(l) = v.label.filter(|l| l.text != *field) {
-                        self.report(diag(|| {
-                            Diagnostic::error(
-                                "P0714",
-                                l.range,
-                                format!("the value here is `{field}`, not `{}`.", l.text),
-                            )
-                            .help("a case's values are named in order; a label only says which one this is")
-                            .fix(format!("Change to {field}"), l.range, field.clone())
-                        }));
-                    }
-                    if v.skipped() {
-                        binds.push(None);
-                    } else {
-                        self.local_name(v.name);
-                        binds.push(Some(self.declare(
-                            &v.name.text,
-                            *ty,
-                            false,
-                            v.name.range,
-                            None,
-                        )));
-                    }
-                }
-                Some(Pat::CaseOf {
-                    case: i as u16,
-                    binds,
-                })
-            }
+            ast::PatternKind::Case(n) => self.case_arm(pattern, n, guarded, arms, taken),
             ast::PatternKind::Typed(n, t) if arms.failing => {
                 let ty = t.and_then(|t| self.type_ref(t)).unwrap_or(Ty::Error);
                 if !subject.fits(ty) && !ty.is_error() {
@@ -3544,7 +3477,10 @@ impl Cx<'_> {
                 if arms.has_else || arms.ok_arm {
                     self.never_runs(n.range, arms.has_else, "the success");
                 }
-                arms.ok_arm = true;
+                // A guarded arm may not be taken: the success is still to cover.
+                if !guarded {
+                    arms.ok_arm = true;
+                }
                 self.local_name(n);
                 let id = self.declare(&n.text, subject, false, n.range, None);
                 Some(Pat::Ok(Some(id)))
@@ -3556,31 +3492,512 @@ impl Cx<'_> {
                 arms.has_else = true;
                 Some(Pat::Else)
             }
+            ast::PatternKind::Word(w) if w.text == "true" || w.text == "false" => {
+                self.literal_arm(pattern, guarded, arms, taken)
+            }
+            ast::PatternKind::Literal { .. } => self.literal_arm(pattern, guarded, arms, taken),
+            ast::PatternKind::Word(w) if w.text == "none" => {
+                self.report(diag(|| {
+                    Diagnostic::error(
+                        "P0718",
+                        w.range,
+                        "`none =>` isn't built in this compiler yet",
+                    )
+                    .help("check whether a value is there with `if let`, or give one with `??`")
+                }));
+                None
+            }
+            // A name alone, small: the whole value, under that name [C18].
+            ast::PatternKind::Word(w)
+                if w.kind == SyntaxKind::Ident
+                    && !w.text.starts_with(|c: char| c.is_ascii_uppercase()) =>
+            {
+                self.name_arm(w, guarded, arms)
+            }
             // A type alone, or a name and its type: what the value is [F2].
             ast::PatternKind::Word(w) if w.kind == SyntaxKind::Ident => {
-                self.type_arm(pattern.range(), None, &w.text, arms)
+                self.type_arm(pattern.range(), None, &w.text, &[], guarded, arms, taken)
+            }
+            ast::PatternKind::Type(t) => {
+                let (written, with) = Self::type_written(t);
+                self.type_arm(pattern.range(), None, &written, &with, guarded, arms, taken)
             }
             ast::PatternKind::Typed(n, t) => {
-                let written = t.and_then(|t| t.name()).map(|t| t.text.clone());
+                let (written, with) = t.map(Self::type_written).unwrap_or_default();
                 self.type_arm(
                     pattern.range(),
                     Some(n),
-                    written.as_deref().unwrap_or(""),
+                    &written,
+                    &with,
+                    guarded,
                     arms,
+                    taken,
                 )
             }
             _ => None,
         }
     }
 
-    /// An arm that says what the value is by a type: `Player =>`, `who: Player =>`.
-    /// Only an entity is matched so, and only as a player, in this compiler.
+    /// A type as a pattern writes it: its name and the components it must carry.
+    fn type_written(t: ast::TypeRef<'_>) -> (String, Vec<String>) {
+        (
+            t.name().map(|n| n.text.clone()).unwrap_or_default(),
+            t.with().iter().map(|w| w.text.clone()).collect(),
+        )
+    }
+
+    /// `.case`, `.case(p, …)`: a case of the enum the match is over, each of its
+    /// values a pattern of its own [A3, C18].
+    #[inline(never)]
+    fn case_arm(
+        &mut self,
+        pattern: ast::Pattern<'_>,
+        n: &SyntaxToken,
+        guarded: bool,
+        arms: &mut Arms,
+        taken: &mut Taken,
+    ) -> Option<Pat> {
+        if let Over::Entity | Over::Bool | Over::Plain = arms.over {
+            self.no_case_here(pattern.range(), arms);
+            return None;
+        }
+        let Some(i) = arms.cases.iter().position(|c| *c == n.text) else {
+            match arms.over {
+                Over::Values(p) => {
+                    let known: Vec<String> =
+                        p.cases.iter().map(|(c, _)| format!("`.{c}`")).collect();
+                    self.report(diag(|| {
+                        Diagnostic::error(
+                            "P0207",
+                            n.range,
+                            format!("`{}` has no case `{}`", p.name, n.text),
+                        )
+                        .help(format!(
+                            "cases of `{}`: {}",
+                            p.name,
+                            known.join(", ")
+                        ))
+                    }));
+                }
+                _ => {
+                    self.enum_case(arms.en, n, n.range);
+                }
+            }
+            return Some(Pat::Else);
+        };
+        if arms.has_else || arms.covered[i] {
+            self.never_runs(n.range, arms.has_else, &format!("`.{}`", n.text));
+        }
+        let values = pattern.case_values();
+        // A guarded arm, or one whose values must be something, may not be
+        // taken: its case is still to cover.
+        let tests = values
+            .as_ref()
+            .is_some_and(|vs| vs.iter().any(|v| v.name().is_none()));
+        if !guarded && !tests {
+            arms.covered[i] = true;
+        }
+        let Over::Values(p) = arms.over else {
+            // A case of a plain enum carries nothing to name.
+            if values.is_some_and(|v| !v.is_empty()) {
+                self.report(diag(|| {
+                    Diagnostic::error(
+                        "P0714",
+                        n.range,
+                        format!(
+                            "`.{}` carries no values, so this arm can't name any.",
+                            n.text
+                        ),
+                    )
+                    .help(format!("write `.{}` alone", n.text))
+                }));
+            }
+            return Some(Pat::Case(i as u16));
+        };
+        let fields = &p.cases[i].1;
+        let Some(values) = values else {
+            return Some(Pat::CaseOf {
+                case: i as u16,
+                binds: Vec::new(),
+            });
+        };
+        self.values_count(n, fields, values.len());
+        let mut binds = Vec::new();
+        for (v, (field, ty)) in values.iter().zip(fields) {
+            self.value_label(*v, field);
+            match v.name() {
+                Some(name) if v.skipped() => {
+                    let _ = name;
+                    binds.push(None);
+                }
+                Some(name) => {
+                    self.local_name(name);
+                    binds.push(Some(self.declare(&name.text, *ty, false, name.range, None)));
+                }
+                // What the value must be: kept under a name no source can write,
+                // and tested [C18].
+                None => {
+                    let at = v.pattern.range();
+                    let id = self.declare(&format!("{field}#"), *ty, false, at, None);
+                    binds.push(Some(id));
+                    let value = Expr {
+                        kind: ExprKind::Local(id),
+                        ty: *ty,
+                        range: at,
+                    };
+                    self.nested_pattern(v.pattern, value, taken);
+                }
+            }
+        }
+        Some(Pat::CaseOf {
+            case: i as u16,
+            binds,
+        })
+    }
+
+    /// A case's values are named one each, in order.
+    fn values_count(&mut self, n: &SyntaxToken, fields: &[(String, Ty)], names: usize) {
+        if names == fields.len() {
+            return;
+        }
+        let carries = fields.len();
+        self.report(diag(|| {
+            let s = |n: usize| if n == 1 { "" } else { "s" };
+            Diagnostic::error(
+                "P0714",
+                n.range,
+                format!(
+                    "`.{}` carries {carries} value{}, and this arm names {names}.",
+                    n.text,
+                    s(carries)
+                ),
+            )
+            .help(format!(
+                "name each value in order, or skip one with `_`: `.{}({})`",
+                n.text,
+                fields
+                    .iter()
+                    .map(|(f, _)| f.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ))
+        }));
+    }
+
+    /// A label says which value this is: it is the value's own name.
+    fn value_label(&mut self, v: ast::CaseValue<'_>, field: &String) {
+        if let Some(l) = v.label.filter(|l| l.text != *field) {
+            self.report(diag(|| {
+                Diagnostic::error(
+                    "P0714",
+                    l.range,
+                    format!("the value here is `{field}`, not `{}`.", l.text),
+                )
+                .help("a case's values are named in order; a label only says which one this is")
+                .fix(format!("Change to {field}"), l.range, field.clone())
+            }));
+        }
+    }
+
+    /// A pattern inside a case's value, which `value` reads: a name for it (set in
+    /// `taken.binds`), `_`, a literal or a case it must be (a test in `taken.tests`),
+    /// a case's own values in turn. Read whichever case the value is: the tests
+    /// come in order, so a value's case is tested before its own values are
+    /// [C18].
+    #[inline(never)]
+    fn nested_pattern(&mut self, p: ast::Pattern<'_>, value: Expr, taken: &mut Taken) {
+        let at = p.range();
+        match p.kind() {
+            ast::PatternKind::Name(n) if n.text == "_" => {}
+            ast::PatternKind::Name(n) => {
+                if value.ty.is_unique() {
+                    let what = self.a(value.ty);
+                    self.report(diag(|| {
+                        Diagnostic::error(
+                            "P0719",
+                            n.range,
+                            format!(
+                                "this value is {what}, which a pattern inside another can't take"
+                            ),
+                        )
+                        .help("name the value it is in, and take it from there")
+                    }));
+                    return;
+                }
+                self.local_name(n);
+                let id = self.declare(&n.text, value.ty, false, n.range, None);
+                taken.binds.push(Stmt::Let {
+                    local: id,
+                    init: value,
+                    range: n.range,
+                });
+            }
+            ast::PatternKind::Literal { .. } => {
+                if let Some(test) = self.literal_test(p, value) {
+                    taken.tests.push(test);
+                }
+            }
+            ast::PatternKind::Word(w) if w.text == "true" || w.text == "false" => {
+                if let Some(test) = self.literal_test(p, value) {
+                    taken.tests.push(test);
+                }
+            }
+            ast::PatternKind::Case(n) => self.nested_case(p, n, value, taken),
+            _ => {
+                self.report(diag(|| {
+                    Diagnostic::error(
+                        "P0719",
+                        at,
+                        "inside a case's value, a pattern is a name, `_`, a literal or a case",
+                    )
+                    .help("name the value, and match it in the arm")
+                }));
+            }
+        }
+    }
+
+    /// `.case`, `.case(p, …)` inside a case's value: the value is that case of
+    /// its enum.
+    fn nested_case(
+        &mut self,
+        p: ast::Pattern<'_>,
+        n: &SyntaxToken,
+        value: Expr,
+        taken: &mut Taken,
+    ) {
+        let at = p.range();
+        let (cases, payload): (Vec<String>, Option<&'static crate::ty::PayloadTy>) = match value.ty
+        {
+            Ty::Enum(e) => (self.cx.prelude.enums[e as usize].cases.clone(), None),
+            Ty::Payload(pl) => (pl.cases.iter().map(|(c, _)| c.clone()).collect(), Some(pl)),
+            Ty::Error => return,
+            other => {
+                let what = self.a(other);
+                self.report(diag(|| {
+                    Diagnostic::error(
+                        "P0711",
+                        at,
+                        format!("this value is {what}, so it can't be a case"),
+                    )
+                }));
+                return;
+            }
+        };
+        let Some(i) = cases.iter().position(|c| *c == n.text) else {
+            let en = value.ty.name(&self.cx);
+            let known: Vec<String> = cases.iter().map(|c| format!("`.{c}`")).collect();
+            self.report(diag(|| {
+                Diagnostic::error("P0207", n.range, format!("`{en}` has no case `{}`", n.text))
+                    .help(format!("cases of `{en}`: {}", known.join(", ")))
+            }));
+            return;
+        };
+        let values = p.case_values();
+        taken.tests.push(Expr {
+            kind: ExprKind::CaseIs {
+                value: Box::new(value.clone()),
+                case: i as u16,
+            },
+            ty: Ty::Bool,
+            range: at,
+        });
+        let Some(pl) = payload else {
+            if values.is_some_and(|v| !v.is_empty()) {
+                self.report(diag(|| {
+                    Diagnostic::error(
+                        "P0714",
+                        n.range,
+                        format!(
+                            "`.{}` carries no values, so this pattern can't name any.",
+                            n.text
+                        ),
+                    )
+                    .help(format!("write `.{}` alone", n.text))
+                }));
+            }
+            return;
+        };
+        let fields = &pl.cases[i].1;
+        let Some(values) = values else { return };
+        self.values_count(n, fields, values.len());
+        for (j, (v, (field, ty))) in values.iter().zip(fields).enumerate() {
+            self.value_label(*v, field);
+            let read = Expr {
+                kind: ExprKind::CaseField {
+                    value: Box::new(value.clone()),
+                    case: i as u16,
+                    index: j as u16,
+                },
+                ty: *ty,
+                range: v.pattern.range(),
+            };
+            self.nested_pattern(v.pattern, read, taken);
+        }
+    }
+
+    /// `value == literal`, the literal of `value`'s type: an int, a bool or a
+    /// string [C18]. `None` when it is a mistake (reported).
+    fn literal_test(&mut self, p: ast::Pattern<'_>, value: Expr) -> Option<Expr> {
+        let at = p.range();
+        let lit = match p.kind() {
+            ast::PatternKind::Literal { neg, token } => {
+                if neg && token.kind == SyntaxKind::Int {
+                    // Read with its sign: the smallest int's digits alone are one
+                    // too big for an int.
+                    let digits: String = token.text.chars().filter(|c| *c != '_').collect();
+                    match format!("-{digits}").parse::<i64>() {
+                        Ok(n) => (Const::Int(n), Ty::Int),
+                        Err(_) => {
+                            let text = token.text.clone();
+                            self.report(diag(|| {
+                                Diagnostic::error(
+                                    "P0302",
+                                    at,
+                                    format!("`-{text}` is too small for an int"),
+                                )
+                            }));
+                            return None;
+                        }
+                    }
+                } else {
+                    let (c, ty) = crate::items::literal(token, &mut self.diags)?;
+                    let interpolates = token.kind == SyntaxKind::Str
+                        && patina_syntax::ast::string_parts(token)
+                            .iter()
+                            .any(|p| !matches!(p, patina_syntax::ast::StrPart::Text(_)));
+                    if interpolates {
+                        self.report(diag(|| {
+                            Diagnostic::error(
+                                "P0719",
+                                at,
+                                "a pattern's text is written out: it can't hold a `{…}`",
+                            )
+                            .help("compare text that is worked out with `if`")
+                        }));
+                        return None;
+                    }
+                    match c {
+                        Const::Float(b) if neg => (Const::float(-f64::from_bits(b)), ty),
+                        other => (other, ty),
+                    }
+                }
+            }
+            ast::PatternKind::Word(w) => (Const::Bool(w.text == "true"), Ty::Bool),
+            _ => return None,
+        };
+        let (c, ty) = lit;
+        let fits = match value.ty {
+            Ty::Error => return None,
+            Ty::Int => ty == Ty::Int,
+            Ty::Bool => ty == Ty::Bool,
+            Ty::Str => ty == Ty::Str,
+            _ => false,
+        };
+        if !fits {
+            let (w, h) = (self.a(value.ty), self.a(ty));
+            let float = ty.is_floating() && value.ty.is_floating();
+            self.report(diag(|| {
+                let d = Diagnostic::error(
+                    "P0711",
+                    at,
+                    format!("this value is {w}, so it can't be {h}"),
+                );
+                if float {
+                    d.help("a pattern is an int, a bool or a string: compare a float with `if`")
+                } else {
+                    d
+                }
+            }));
+            return None;
+        }
+        Some(Expr {
+            kind: ExprKind::Binary(BinOp::Eq, Box::new(value), Box::new(const_expr(&c, ty, at))),
+            ty: Ty::Bool,
+            range: at,
+        })
+    }
+
+    /// A literal at the top: `3 =>`, `"north" =>`, `true =>`. A bool's are its
+    /// two cases; any other's is the whole value tested [C18].
+    #[inline(never)]
+    fn literal_arm(
+        &mut self,
+        pattern: ast::Pattern<'_>,
+        guarded: bool,
+        arms: &mut Arms,
+        taken: &mut Taken,
+    ) -> Option<Pat> {
+        let at = pattern.range();
+        if let (Over::Bool, ast::PatternKind::Word(w)) = (arms.over, pattern.kind()) {
+            let i = usize::from(w.text == "true");
+            if arms.has_else || arms.covered[i] {
+                self.never_runs(at, arms.has_else, &format!("`{}`", w.text));
+            }
+            if !guarded {
+                arms.covered[i] = true;
+            }
+            return Some(Pat::Case(i as u16));
+        }
+        if !matches!(arms.over, Over::Plain | Over::Bool) {
+            self.no_literal_here(at, arms);
+            return None;
+        }
+        if arms.has_else {
+            self.never_runs(at, true, "");
+        }
+        let ty = arms.subject.1;
+        let id = self.declare("match#", ty, false, at, None);
+        let value = Expr {
+            kind: ExprKind::Local(id),
+            ty,
+            range: at,
+        };
+        let test = self.literal_test(pattern, value)?;
+        taken.tests.push(test);
+        Some(Pat::Bind(Some(id)))
+    }
+
+    /// A small name alone: the whole value, under it [C18]. Unguarded, it takes
+    /// whatever is left, as `else` does.
+    #[inline(never)]
+    fn name_arm(&mut self, w: &SyntaxToken, guarded: bool, arms: &mut Arms) -> Option<Pat> {
+        if arms.failing {
+            self.report(diag(|| {
+                Diagnostic::error(
+                    "P0716",
+                    w.range,
+                    "a call that can fail is matched by its success (`coins: Coins`), its cases and `else`",
+                )
+                .help("name the success with its type: `found: Thing =>`")
+            }));
+            return None;
+        }
+        if arms.has_else {
+            self.never_runs(w.range, true, "");
+        }
+        if !guarded {
+            arms.has_else = true;
+        }
+        self.local_name(w);
+        let id = self.declare(&w.text, arms.subject.1, false, w.range, None);
+        Some(Pat::Bind(Some(id)))
+    }
+
+    /// An arm that says what the value is by a type: `Player =>`, `who: Player =>`,
+    /// `Entity with Effects =>`, `foe: Entity with Effects =>`. Only an entity is
+    /// matched so: as a player, or as any entity, with the components it carries
+    /// [F2, C18].
+    #[allow(clippy::too_many_arguments)]
+    #[inline(never)]
     fn type_arm(
         &mut self,
         at: TextRange,
         name: Option<&SyntaxToken>,
         written: &str,
+        with: &[String],
+        guarded: bool,
         arms: &mut Arms,
+        taken: &mut Taken,
     ) -> Option<Pat> {
         let Over::Entity = arms.over else {
             let (text, what) = (arms.subject.0.clone(), self.a(arms.subject.1));
@@ -3594,28 +4011,89 @@ impl Cx<'_> {
             }));
             return None;
         };
-        if written != "Player" {
-            self.entity_arm(at, arms);
-            return None;
+        let ty = match written {
+            "Player" => Ty::Player,
+            "Entity" => Ty::Entity,
+            _ => {
+                self.entity_arm(at, arms);
+                return None;
+            }
+        };
+        let known = self.known_components(with, at);
+        // An arm that is any entity at all takes whatever is left, as `else` does.
+        let all = ty == Ty::Entity && with.is_empty();
+        if arms.has_else || (ty == Ty::Player && arms.ok_arm) {
+            let what = if ty == Ty::Player {
+                "a player"
+            } else {
+                "an entity"
+            };
+            self.never_runs(at, arms.has_else, what);
         }
-        if arms.has_else || arms.ok_arm {
-            self.never_runs(at, arms.has_else, "a player");
+        let unguarded = !guarded && with.is_empty();
+        match ty {
+            Ty::Player if unguarded => arms.ok_arm = true,
+            Ty::Entity if all && !guarded => arms.has_else = true,
+            _ => {}
         }
-        arms.ok_arm = true;
-        // Inside the arm the value is a player: under the arm's own name, or the
-        // name matched on ("matching on a name narrows it").
+        // Inside the arm the value is the arm's type: under the arm's own name, or
+        // the name matched on ("matching on a name narrows it"). A `with` needs
+        // one to test, so it gets one no source can write.
         let local = match (name, arms.narrows.clone()) {
             (Some(n), _) => {
                 self.local_name(n);
-                Some(self.declare(&n.text, Ty::Player, false, n.range, None))
+                Some(self.declare(&n.text, ty, false, n.range, None))
             }
-            (None, Some(narrowed)) => Some(self.declare(&narrowed, Ty::Player, false, at, None)),
+            (None, Some(narrowed)) => Some(self.declare(&narrowed, ty, false, at, None)),
+            (None, None) if !with.is_empty() => Some(self.declare("match#", ty, false, at, None)),
             (None, None) => None,
         };
-        Some(Pat::Player(local))
+        if let (Some(id), false) = (local, with.is_empty()) {
+            if known {
+                taken.tests.push(Expr {
+                    kind: ExprKind::Has {
+                        value: Box::new(Expr {
+                            kind: ExprKind::Local(id),
+                            ty,
+                            range: at,
+                        }),
+                        with: with.to_vec(),
+                    },
+                    ty: Ty::Bool,
+                    range: at,
+                });
+            }
+            // What it carries is reachable in the arm.
+            self.withs.push((id, with.to_vec(), at.end));
+        }
+        Some(match ty {
+            Ty::Player => Pat::Player(local),
+            _ => Pat::Bind(local),
+        })
     }
 
-    /// An arm over an entity that is neither `Player` nor `else`.
+    /// Whether each of `with` is a component of the mod (reported when not): a
+    /// pattern tests for the mod's own [F2].
+    fn known_components(&mut self, with: &[String], at: TextRange) -> bool {
+        let mut ok = true;
+        for w in with {
+            if !self.cx.components.iter().any(|c| c.name == *w) {
+                ok = false;
+                let w = w.clone();
+                self.report(diag(|| {
+                    Diagnostic::error(
+                        "P0201",
+                        at,
+                        format!("there is no component `{w}` in this mod"),
+                    )
+                    .help("a pattern's `with` names the mod's own components")
+                }));
+            }
+        }
+        ok
+    }
+
+    /// An arm over an entity that is neither a type, a name nor `else`.
     fn entity_arm(&mut self, at: TextRange, arms: &Arms) {
         let text = arms.subject.0.clone();
         self.report(diag(|| {
@@ -3623,10 +4101,40 @@ impl Cx<'_> {
                 "P0716",
                 at,
                 format!(
-                    "`{text}` is an entity: its arms are `Player` and `else` in this compiler."
+                    "`{text}` is an entity: its arms are `Player`, `Entity` (with what it carries) and `else` in this compiler."
                 ),
             )
-            .help("as in `match target { Player => 2s  else => 5s }`")
+            .help("as in `match target { Player => 2s  foe: Entity with Enemy => 3s  else => 5s }`")
+        }));
+    }
+
+    /// A case where the value has none: an entity, a bool, an int or a string.
+    fn no_case_here(&mut self, at: TextRange, arms: &Arms) {
+        if let Over::Entity = arms.over {
+            self.entity_arm(at, arms);
+            return;
+        }
+        let (text, what) = (arms.subject.0.clone(), self.a(arms.subject.1));
+        self.report(diag(|| {
+            Diagnostic::error(
+                "P0716",
+                at,
+                format!("`{text}` is {what}, which has no cases: match it by its values"),
+            )
+            .help("as in `match count { 0 => …  1 => …  else => … }`")
+        }));
+    }
+
+    /// A literal where the value is an enum, an entity or a failing call.
+    fn no_literal_here(&mut self, at: TextRange, arms: &Arms) {
+        let (text, what) = (arms.subject.0.clone(), self.a(arms.subject.1));
+        self.report(diag(|| {
+            Diagnostic::error(
+                "P0711",
+                at,
+                format!("`{text}` is {what}, so an arm can't be a literal"),
+            )
+            .help("an int, a bool or a string is matched by its values")
         }));
     }
 
@@ -3753,16 +4261,20 @@ impl Cx<'_> {
         let theirs = match over {
             Over::Enum => Some(self.cx.prelude.enum_name(en)),
             Over::Values(p) => Some(p.name.clone()),
-            Over::Entity => None,
+            Over::Entity | Over::Bool | Over::Plain => None,
         }
         .filter(|name| self.cx.prelude.is_foreign(name));
-        if let (false, Over::Entity) = (has_else, over) {
+        if let (false, Over::Entity | Over::Plain) = (has_else, over) {
             let text = subject.0;
+            let any = match subject.1 {
+                Ty::Entity => "any entity".to_string(),
+                other => format!("any {}", other.name(&self.cx)),
+            };
             self.report(diag(|| {
                 Diagnostic::error(
                     "P0712",
                     range,
-                    format!("this match needs `else`: `{text}` can be any entity"),
+                    format!("this match needs `else`: `{text}` can be {any}"),
                 )
                 .help("`else => …` takes whatever no arm above does")
             }));
@@ -3777,11 +4289,12 @@ impl Cx<'_> {
                 .help("`else => {}` says the rest do nothing")
             }));
         } else if !has_else {
+            let dot = if matches!(over, Over::Bool) { "" } else { "." };
             let mut missing: Vec<String> = cases
                 .iter()
                 .zip(&covered)
                 .filter(|(_, c)| !**c)
-                .map(|(n, _)| format!("`.{n}`"))
+                .map(|(n, _)| format!("`{dot}{n}`"))
                 .collect();
             if failing && !ok_arm {
                 missing.insert(0, "the success".into());
@@ -3795,7 +4308,7 @@ impl Cx<'_> {
                         Pat::Case(c) | Pat::CaseOf { case: c, .. } => cases.get(c as usize),
                         _ => None,
                     })
-                    .map(|n| format!("`.{n}`"))
+                    .map(|n| format!("`{dot}{n}`"))
                     .filter(|n| missing.contains(n))
                     .collect();
                 self.report(diag(|| {

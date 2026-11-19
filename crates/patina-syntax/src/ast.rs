@@ -271,22 +271,40 @@ pub enum PatternKind<'a> {
     Case(&'a SyntaxToken),
     /// `name: Type`
     Typed(&'a SyntaxToken, Option<TypeRef<'a>>),
-    /// `none`, `else`, `_`, a name or a literal.
+    /// A name the arm gives a case's value: `need` in `.too_poor(need)` (`_` too).
+    Name(&'a SyntaxToken),
+    /// A type and what it carries, with no name: `Entity with Effects` [F2].
+    Type(TypeRef<'a>),
+    /// A number or text: `3`, `"north"`; `neg` when it is written below zero (`-1`).
+    Literal {
+        neg: bool,
+        token: &'a SyntaxToken,
+    },
+    /// `none`, `else`, `_`, `true`, `false`, a type or a name, alone at the top.
     Word(&'a SyntaxToken),
     Missing,
 }
 
 /// One value of a case in a pattern: `count: found` is the value labelled `count`,
-/// named `found` in the arm; `_` skips it.
+/// named `found` in the arm; `_` skips it; `count: 1` is a value it must be.
 #[derive(Clone, Copy, Debug)]
 pub struct CaseValue<'a> {
     pub label: Option<&'a SyntaxToken>,
-    pub name: &'a SyntaxToken,
+    pub pattern: Pattern<'a>,
 }
 
-impl CaseValue<'_> {
+impl<'a> CaseValue<'a> {
+    /// The name the arm gives the value, when the pattern is a name alone (`_`
+    /// included).
+    pub fn name(self) -> Option<&'a SyntaxToken> {
+        match self.pattern.kind() {
+            PatternKind::Name(n) => Some(n),
+            _ => None,
+        }
+    }
+    /// `_`: the value is skipped.
     pub fn skipped(self) -> bool {
-        self.name.text == "_"
+        self.name().is_some_and(|n| n.text == "_")
     }
 }
 
@@ -300,9 +318,9 @@ impl<'a> Pattern<'a> {
                 .nodes()
                 .filter(|n| n.kind == K::CaseValue)
                 .filter_map(|n| {
-                    let name = n.node(K::Name).and_then(|m| m.token_kind(K::Ident))?;
+                    let pattern = n.nodes().find_map(Pattern::cast)?;
                     let label = n.node(K::Label).and_then(|l| l.token_kind(K::Ident));
-                    Some(CaseValue { label, name })
+                    Some(CaseValue { label, pattern })
                 })
                 .collect(),
         )
@@ -313,9 +331,24 @@ impl<'a> Pattern<'a> {
             if self.0.token_text(".").is_some() {
                 return PatternKind::Case(n);
             }
-            return PatternKind::Typed(n, self.0.nodes().find_map(TypeRef::cast));
+            if self.0.token_text(":").is_some() {
+                return PatternKind::Typed(n, self.0.nodes().find_map(TypeRef::cast));
+            }
+            return PatternKind::Name(n);
         }
-        match self.0.tokens().next() {
+        if let Some(t) = self.0.nodes().find_map(TypeRef::cast) {
+            return PatternKind::Type(t);
+        }
+        let mut tokens = self.0.tokens();
+        match tokens.next() {
+            Some(t) if t.text == "-" => match tokens.next() {
+                Some(token) => PatternKind::Literal { neg: true, token },
+                None => PatternKind::Missing,
+            },
+            Some(t) if matches!(t.kind, K::Int | K::Float | K::Str) => PatternKind::Literal {
+                neg: false,
+                token: t,
+            },
             Some(t) => PatternKind::Word(t),
             None => PatternKind::Missing,
         }

@@ -359,6 +359,11 @@ pub fn case_span(ty: Ty, case: usize) -> (usize, usize) {
     (start, width(case))
 }
 
+/// What a `match`'s arms take their values from: the enum whose cases they name,
+/// a success's or a player's values, a case's values, and the whole value matched
+/// on (for [`Pat::Bind`]) [C18].
+type ArmValues = (Ty, Vec<Operand>, Vec<Operand>, Vec<Operand>);
+
 /// A missing value of optional type `T?`: a task id of 0, an enum case of -1,
 /// and for any other `T`, "not there" and zeros.
 pub fn none_of(ty: Ty) -> Vec<Operand> {
@@ -2450,7 +2455,50 @@ impl Lw<'_> {
             TK::ListFn { .. } => self.expr_list_fn(e),
             TK::MapKey { .. } => self.expr_map_key(e),
             TK::MapAll { .. } => self.expr_map_all(e),
+            TK::CaseIs { .. } | TK::CaseField { .. } | TK::Has { .. } => self.expr_pattern_part(e),
             TK::Error => vec![],
+        }
+    }
+
+    /// What a nested pattern reads [C18]: whether a value is a case (its first
+    /// value, the case's number), one value of a case (its cells, whichever case
+    /// the value is), or whether an entity carries components (as `if let … with`
+    /// tests it).
+    fn expr_pattern_part(&mut self, e: &TE) -> Vec<Operand> {
+        match &e.kind {
+            TK::CaseIs { value, case } => {
+                let v = self.expr(value);
+                vec![self.set(
+                    ValTy::I32,
+                    Expr::Bin(
+                        BinOp::Eq,
+                        ValTy::I32,
+                        v[0].clone(),
+                        Operand::I32(i32::from(*case)),
+                    ),
+                )]
+            }
+            TK::CaseField { value, case, index } => {
+                let v = self.expr(value);
+                let Ty::Payload(p) = value.ty else {
+                    return vec![];
+                };
+                let (start, _) = case_span(value.ty, usize::from(*case));
+                let fields = &p.cases[usize::from(*case)].1;
+                let at = start
+                    + fields[..usize::from(*index)]
+                        .iter()
+                        .map(|(_, t)| flat(*t).len())
+                        .sum::<usize>();
+                let n = flat(fields[usize::from(*index)].1).len();
+                v[at..at + n].to_vec()
+            }
+            TK::Has { value, with } => {
+                let v = self.expr(value);
+                let (ok, _) = self.let_some(value.ty, v, with);
+                vec![ok]
+            }
+            _ => unreachable!("`expr_pattern_part` lowers its own kinds"),
         }
     }
 
@@ -2984,6 +3032,24 @@ impl Lw<'_> {
     /// the value matched on: a call that can fail (its status, then its success),
     /// an enum (its case, then its cases' values), or an entity (0 when it is a
     /// player's body, then that player).
+    /// [`Self::match_subject`] for these arms: over an entity whose arms take it
+    /// by what it carries and none as a player, nothing asks whose body it is
+    /// [C18].
+    fn match_subject_of(
+        &mut self,
+        ty: Ty,
+        v: Vec<Operand>,
+        arms: &[patina_sema::thir::Arm],
+    ) -> (Operand, Vec<Operand>) {
+        if ty == Ty::Entity
+            && !arms.iter().any(|a| matches!(a.pat, Pat::Player(_)))
+            && arms.iter().any(|a| matches!(a.pat, Pat::Bind(_)))
+        {
+            return (Operand::I32(1), v);
+        }
+        self.match_subject(ty, v)
+    }
+
     fn match_subject(&mut self, ty: Ty, v: Vec<Operand>) -> (Operand, Vec<Operand>) {
         if ty != Ty::Entity {
             return (v[0].clone(), v[1..].to_vec());
@@ -3012,9 +3078,12 @@ impl Lw<'_> {
     /// The names an arm's pattern gives values to, set from the values the match's
     /// arms may take ([`Self::match_subject`]): `ok` for a success or a player,
     /// `carried` for a case's values, `cases` being the enum whose case it is.
-    fn match_binds(&mut self, pat: &Pat, cases: Ty, ok: &[Operand], carried: &[Operand]) {
+    fn match_binds(&mut self, pat: &Pat, (cases, ok, carried, whole): &ArmValues) {
+        let cases = *cases;
         match pat {
             Pat::Ok(Some(id)) | Pat::Player(Some(id)) => self.bind(*id, ok.to_vec()),
+            // The whole value matched on [C18].
+            Pat::Bind(Some(id)) => self.bind(*id, whole.to_vec()),
             Pat::CaseOf { case, binds } => {
                 let Ty::Payload(p) = cases else { return };
                 // `carried` starts after the case's number, where `case_span`
@@ -3029,7 +3098,7 @@ impl Lw<'_> {
                     at += n;
                 }
             }
-            Pat::Ok(None) | Pat::Player(None) | Pat::Case(_) | Pat::Else => {}
+            Pat::Ok(None) | Pat::Player(None) | Pat::Bind(None) | Pat::Case(_) | Pat::Else => {}
         }
     }
 
@@ -3037,7 +3106,7 @@ impl Lw<'_> {
     /// case): a call that fails with values gives its success to a success arm and
     /// what its failure carries to a case's arm [A3]; anything else gives both the
     /// same. The enum whose cases the arms name, then the two.
-    fn arm_values(scrutinee: &TE, rest: &[Operand]) -> (Ty, Vec<Operand>, Vec<Operand>) {
+    fn arm_values(scrutinee: &TE, rest: &[Operand], whole: &[Operand]) -> ArmValues {
         let fails = match &scrutinee.kind {
             TK::Call { fails, .. } | TK::RemoteCall { fails, .. } => *fails,
             _ => None,
@@ -3045,9 +3114,9 @@ impl Lw<'_> {
         match fails {
             Some(p @ Ty::Payload(_)) => {
                 let n = flat(scrutinee.ty).len();
-                (p, rest[..n].to_vec(), rest[n..].to_vec())
+                (p, rest[..n].to_vec(), rest[n..].to_vec(), whole.to_vec())
             }
-            _ => (scrutinee.ty, rest.to_vec(), rest.to_vec()),
+            _ => (scrutinee.ty, rest.to_vec(), rest.to_vec(), whole.to_vec()),
         }
     }
 
@@ -4207,10 +4276,13 @@ impl Lw<'_> {
             unreachable!("`expr_match` lowers its own kind")
         };
         let v = self.expr(scrutinee);
-        let (sel, rest) = self.match_subject(scrutinee.ty, v);
-        let values = Self::arm_values(scrutinee, &rest);
+        let (sel, rest) = self.match_subject_of(scrutinee.ty, v.clone(), arms);
+        let values = Self::arm_values(scrutinee, &rest, &v);
         let outs: Vec<Local> = flat(e.ty).into_iter().map(|t| self.temp(t)).collect();
-        if arms.iter().any(|a| a.guard.is_some()) {
+        if arms
+            .iter()
+            .any(|a| a.guard.is_some() || !a.binds.is_empty())
+        {
             self.match_guarded(arms, &sel, &values, &outs);
             return outs.into_iter().map(Operand::Local).collect();
         }
@@ -4230,12 +4302,12 @@ impl Lw<'_> {
     fn match_arm(
         &mut self,
         arm: &patina_sema::thir::Arm,
-        (cases, ok, carried): &(Ty, Vec<Operand>, Vec<Operand>),
+        values: &ArmValues,
         outs: &[Local],
     ) -> Vec<Inst> {
         self.out.push(Vec::new());
         self.open_block();
-        self.match_binds(&arm.pat, *cases, ok, carried);
+        self.match_binds(&arm.pat, values);
         for s in &arm.stmts {
             self.stmt(s);
         }
@@ -4255,7 +4327,7 @@ impl Lw<'_> {
         &mut self,
         arms: &[patina_sema::thir::Arm],
         sel: &Operand,
-        values: &(Ty, Vec<Operand>, Vec<Operand>),
+        values: &ArmValues,
         outs: &[Local],
     ) {
         let taken = self.temp(ValTy::I32);
@@ -4281,13 +4353,17 @@ impl Lw<'_> {
     fn match_arm_guarded(
         &mut self,
         arm: &patina_sema::thir::Arm,
-        (cases, ok, carried): &(Ty, Vec<Operand>, Vec<Operand>),
+        values: &ArmValues,
         outs: &[Local],
         taken: Local,
     ) -> Vec<Inst> {
         self.out.push(Vec::new());
         self.open_block();
-        self.match_binds(&arm.pat, *cases, ok, carried);
+        self.match_binds(&arm.pat, values);
+        // A nested pattern's names, then its tests and the `where` [C18].
+        for s in &arm.binds {
+            self.stmt(s);
+        }
         let holds = arm.guard.as_ref().map(|g| self.expr(g)[0].clone());
         self.out.push(Vec::new());
         self.open_block();
@@ -4322,7 +4398,7 @@ impl Lw<'_> {
             Pat::Ok(_) => -1,
             Pat::Case(c) | Pat::CaseOf { case: c, .. } => i32::from(*c),
             Pat::Player(_) => 0,
-            Pat::Else => return body,
+            Pat::Bind(_) | Pat::Else => return body,
         };
         let t = self.temp(ValTy::I32);
         vec![
@@ -6464,6 +6540,12 @@ impl Lw<'_> {
         let TK::Match { scrutinee, arms } = &e.kind else {
             unreachable!("`site_match` lowers its own kind")
         };
+        if arms
+            .iter()
+            .any(|a| a.guard.is_some() || !a.binds.is_empty() || matches!(a.pat, Pat::Bind(_)))
+        {
+            return self.site_match_tried(e);
+        }
         let outs: Vec<Local> = flat(e.ty).into_iter().map(|t| self.temp(t)).collect();
         let running = self.running();
         let sel = self.temp(ValTy::I32);
@@ -6471,13 +6553,13 @@ impl Lw<'_> {
         self.plain += 1;
         let v = self.expr(scrutinee);
         self.plain -= 1;
-        let (chosen, rest) = self.match_subject(scrutinee.ty, v);
+        let (chosen, rest) = self.match_subject_of(scrutinee.ty, v.clone(), arms);
         self.emit(Inst::Set(sel, Expr::Op(chosen)));
-        let (cases, ok, carried) = Self::arm_values(scrutinee, &rest);
+        let values = Self::arm_values(scrutinee, &rest, &v);
         // The names the arms give values to take them now; after a resume
         // inside an arm the frame gives them back.
         for arm in arms {
-            self.match_binds(&arm.pat, cases, &ok, &carried);
+            self.match_binds(&arm.pat, &values);
         }
         let when_running = self.out.pop().expect("the scrutinee");
         // Resuming: the arm whose sites hold the one resumed.
@@ -6491,7 +6573,7 @@ impl Lw<'_> {
                 Pat::Case(c) | Pat::CaseOf { case: c, .. } => i32::from(c),
                 Pat::Ok(_) => -1,
                 Pat::Player(_) => 0,
-                Pat::Else => -2,
+                Pat::Bind(_) | Pat::Else => -2,
             };
             self.emit_if(
                 into,
@@ -6525,7 +6607,7 @@ impl Lw<'_> {
                 Pat::Case(c) | Pat::CaseOf { case: c, .. } => Some(i32::from(c)),
                 Pat::Ok(_) => Some(-1),
                 Pat::Player(_) => Some(0),
-                Pat::Else => None,
+                Pat::Bind(_) | Pat::Else => None,
             };
             chain = match want {
                 Some(c) => {
@@ -6544,6 +6626,110 @@ impl Lw<'_> {
                 }
                 None => body,
             };
+        }
+        for i in chain {
+            self.emit(i);
+        }
+        outs.into_iter().map(Operand::Local).collect()
+    }
+
+    /// A `match` whose arm waits, and whose arms are tried in order: one has a
+    /// `where`, a nested pattern or takes any value [C18]. Running, each arm is
+    /// tried while none is taken (its names set, then its test), as
+    /// [`Self::match_guarded`] does, and the one taken is kept by its place; a
+    /// resume takes the arm whose sites hold the one resumed, and reads no test
+    /// again. (Before this, such a match took a guarded arm whenever its case
+    /// matched: the guard was never read.)
+    fn site_match_tried(&mut self, e: &TE) -> Vec<Operand> {
+        let TK::Match { scrutinee, arms } = &e.kind else {
+            unreachable!("`site_match_tried` lowers its own kind")
+        };
+        let outs: Vec<Local> = flat(e.ty).into_iter().map(|t| self.temp(t)).collect();
+        let running = self.running();
+        let chosen = self.temp(ValTy::I32);
+        self.out.push(Vec::new());
+        self.plain += 1;
+        let v = self.expr(scrutinee);
+        let (sel, rest) = self.match_subject_of(scrutinee.ty, v.clone(), arms);
+        let values = Self::arm_values(scrutinee, &rest, &v);
+        self.emit(Inst::Set(chosen, Expr::Op(Operand::I32(-1))));
+        for (k, arm) in arms.iter().enumerate() {
+            self.out.push(Vec::new());
+            self.match_binds(&arm.pat, &values);
+            for s in &arm.binds {
+                self.stmt(s);
+            }
+            let holds = arm.guard.as_ref().map(|g| self.expr(g)[0].clone());
+            let take = vec![Inst::Set(chosen, Expr::Op(Operand::I32(k as i32)))];
+            match holds {
+                Some(h) => self.emit_if(h, take, vec![]),
+                None => self.emit_all(take),
+            }
+            let body = self.out.pop().expect("the arm's test");
+            let tried = self.match_chain(&arm.pat, &sel, body, Vec::new());
+            let open = self.set(
+                ValTy::I32,
+                Expr::Bin(
+                    BinOp::Eq,
+                    ValTy::I32,
+                    Operand::Local(chosen),
+                    Operand::I32(-1),
+                ),
+            );
+            self.emit_if(open, tried, vec![]);
+        }
+        self.plain -= 1;
+        let when_running = self.out.pop().expect("the scrutinee");
+        // Resuming: the arm whose sites hold the one resumed.
+        self.out.push(Vec::new());
+        for (k, arm) in arms.iter().enumerate() {
+            let (a, b) = self.sites_in_block(&arm.stmts, arm.value.as_ref());
+            let into = self.resuming_in(a, b);
+            self.emit_if(
+                into,
+                vec![Inst::Set(chosen, Expr::Op(Operand::I32(k as i32)))],
+                vec![],
+            );
+        }
+        let when_resuming = self.out.pop().expect("the resume");
+        self.emit_if(running, when_running, when_resuming);
+        // The arms in order (their sites are numbered in order), then chained by
+        // the one taken.
+        let mut bodies = Vec::new();
+        for arm in arms {
+            self.out.push(Vec::new());
+            self.open_block();
+            for st in &arm.stmts {
+                self.stmt(st);
+            }
+            if let Some(val) = &arm.value {
+                let x = self.site_or_plain(val);
+                for (o, x) in outs.iter().zip(x) {
+                    self.emit(Inst::Set(*o, Expr::Op(x)));
+                }
+            }
+            self.close_block();
+            bodies.push(self.out.pop().expect("the arm"));
+        }
+        let mut chain: Vec<Inst> = Vec::new();
+        for (k, body) in bodies.into_iter().enumerate().rev() {
+            let t = self.temp(ValTy::I32);
+            chain = vec![
+                Inst::Set(
+                    t,
+                    Expr::Bin(
+                        BinOp::Eq,
+                        ValTy::I32,
+                        Operand::Local(chosen),
+                        Operand::I32(k as i32),
+                    ),
+                ),
+                Inst::If {
+                    cond: Operand::Local(t),
+                    then: body,
+                    otherwise: chain,
+                },
+            ];
         }
         for i in chain {
             self.emit(i);
