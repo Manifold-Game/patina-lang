@@ -58,24 +58,30 @@ const WINDOW: u32 = 2_400;
 /// Each run's fuel as measured at release (the first two against engine
 /// `3d6c4da4b0`, two runs the same; the rest against `4c326d67a4`); each gate is a
 /// tenth over, rounded down.
+/// Re-set by perf-opt-1 (2026-11-19, engine `d3bc73a70b`, release, pinned): each the
+/// lower of its pin and that run's measure, so no gate rose (the compiler's
+/// optimiser, integer checks, map index and inlining).
 const RUNS: [(&str, u64); 7] = [
     ("a score call (shininess, a dull drop)", 2_944),
     ("on given (the lift, put_or_drop, remember, emit)", 3_016),
     ("a target call (nest, a setting's entity)", 2_489),
     (
         "a task's start to its wait (held, look_at, a play, the wait)",
-        4_386,
+        4_376,
     ),
-    ("a task's resume to done (take, put, emit)", 4_740),
-    ("a stop at the wait (its defer)", 3_735),
+    ("a task's resume to done (take, put, emit)", 4_736),
+    ("a stop at the wait (its defer)", 3_731),
     ("a score call (shininess, the favourite)", 3_374),
 ];
 /// The stealing case over the window, as measured against `97dc000041` (two runs,
 /// the same): magpies, the hooks' fuel, their work units.
+/// Re-set by perf-opt-1 (2026-11-19, engine `d3bc73a70b`, release, pinned): each the
+/// lower of its pin and that run's measure, so no gate rose (the compiler's
+/// optimiser, integer checks, map index and inlining).
 const STEALING: [(usize, u64, u64); 3] = [
-    (1, 3_341_666, 5_316),
-    (100, 27_557_226, 43_263),
-    (1_000, 118_847_404, 182_671),
+    (1, 3_341_526, 5_316),
+    (100, 27_555_826, 43_263),
+    (1_000, 118_836_778, 182_671),
 ];
 /// The idle case over the window, as measured: magpies, the hooks' fuel, their
 /// work units.

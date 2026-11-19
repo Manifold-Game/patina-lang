@@ -41,23 +41,26 @@ const EVERY: u32 = 80;
 /// the same, but the call between mods: 1,459 and 1,482, since the player's handles
 /// go in its bytes as varints, whose length follows the entity ids of the boot);
 /// each gate is a tenth over the larger, rounded down.
+/// Re-set by perf-opt-1 (2026-11-19, engine `d3bc73a70b`, release, pinned): each the
+/// lower of its pin and that run's measure, so no gate rose (the compiler's
+/// optimiser, integer checks, map index and inlining).
 const RUNS: [(&str, u64); 6] = [
     (
         "a happened run, 1 open quest of 1 task, nothing counts",
-        6_080,
+        5_574,
     ),
-    ("a counts call (a Collect) and its guard", 1_269),
+    ("a counts call (a Collect) and its guard", 1_216),
     (
         "a happened run, 5 open quests of 2 tasks, one counts",
-        37_066,
+        35_032,
     ),
     (
         "a happened run that completes a quest and opens the next",
-        32_277,
+        30_123,
     ),
     (
         "a claim, two rewards (items, and coins through the currency)",
-        13_158,
+        13_095,
     ),
     (
         "a call between mods (realm.report), beside a trait call's 2,008",
@@ -68,7 +71,10 @@ const RUNS: [(&str, u64); 6] = [
 /// `bd77444565` (1,046,567 on `07155eef37`: E10's default asks the party, within
 /// its gate, which only ratchets down); 100 and 1,000 against `07155eef37`, a body's
 /// player found directly (E13), one boot each.
-const LOAD: [(usize, u64); 3] = [(1, 1_041_467), (100, 103_446_398), (1_000, 1_033_604_421)];
+/// Re-set by perf-opt-1 (2026-11-19, engine `d3bc73a70b`, release, pinned): each the
+/// lower of its pin and that run's measure, so no gate rose (the compiler's
+/// optimiser, integer checks, map index and inlining).
+const LOAD: [(usize, u64); 3] = [(1, 994_786), (100, 98_295_502), (1_000, 982_022_206)];
 
 fn profile() -> &'static str {
     if cfg!(debug_assertions) {

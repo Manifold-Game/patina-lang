@@ -28,6 +28,25 @@ gameplay code; it misses against native and Lua 5.4 mostly because of the sandbo
 the decided integer semantics, which tax a Rust mod alike; and its maps are far too
 slow.** Each miss is taken apart [below](#why-the-misses-miss), with what would fix it.
 
+### After the compiler's first batch of optimisations (2026-11-19)
+
+The misses above that were the compiler's are fixed ([below](#the-compilers-share-fixed-batch-1-2026-11-19)):
+checks on constants folded before the meter counts them, integer checks the compiler
+can prove taken out, a map index, and small functions inlined. The same harness,
+machine, cores and engine (`bench/results/2026-11-19-0436-opt1-tidy.jsonl`):
+
+| Target | Measured after | Holds? |
+|---|---|---|
+| **2–4× slower than a Rust wasm mod** | `ints` 1.57×, `structs` 1.01×, `maps` 1.20×, `floats` 0.98×, `strings` 0.44×; geometric mean **0.96×** (2.35× before) | **On all five, better than the target.** |
+| **5–20× faster than CPython** | `ints` 25×, `floats` 17×, `structs` 74×, `maps` 7.1×, **`strings` 4.0×** | **On four of five** (`ints` and `structs` past the range). `strings` is CPython's C built-ins. |
+| **5–20× faster than standard Lua** (5.4) | `ints` 6.8×, `strings` 6.3×, `structs` 93×, **`floats` 3.4×**, **`maps` 0.77×** | **On three of five.** `floats` is the sandbox's (the Rust guest is 3.4× too); `maps` is Lua's table against a map that keeps its order and finds a key twice for `m[k] = (m[k] ?? 0) + 1`. |
+| Patina **2–5× slower than native** | `ints` 2.58×, `floats` 2.53×, `structs` 2.47×, `maps` 1.77×, `strings` 1.19× | **On all five** (`maps` and `strings` faster than the range). |
+
+Fuel follows: Patina spends 1.44× the Rust guest's on `ints` (5.25× before), 1.69× on
+`structs` (4.40×), 1.22× on `maps` (17×) and 1.47× on `floats` (2.10×), in the same
+time or less: what is left is operators Cranelift still removes (a loop's flag, the
+copies a `for` makes of its counter), the next batch's to find.
+
 ## The workloads
 
 Every language runs the same five kernels at the same sizes and must give the same
@@ -241,11 +260,97 @@ faster; that is not what a mod author writes, and not measured.)
 ## What it means for a mod
 
 - Compute this heavy doesn't belong in one tick in either language: Patina's `ints`
-  run is 12 ticks' fuel budget, the Rust guest's 2.3.
-- Until the map has an index, a map used in a tight loop should stay small: 16 keys
-  are 9× faster than 256.
-- Small struct methods called in a hot loop cost about 2.5× their arithmetic until
-  Patina inlines them.
+  run is 3.4 ticks' fuel budget (12 before batch 1), the Rust guest's 2.3.
+- A map used in a tight loop finds its keys through an index (since batch 1): 256
+  keys cost about 1.2× a Rust `HashMap`. A map of fewer than 8 entries is looked
+  through, which is as fast at that size.
+- Small struct methods called in a hot loop cost nothing over their arithmetic: the
+  compiler inlines them (since batch 1; a function of up to 12 instructions, with no
+  loop).
+
+## The compiler's share, fixed (batch 1, 2026-11-19)
+
+The misses above that are the compiler's were taken one fix at a time
+(`perf/opt-batch-1`; spec `perf-opt-1.md` in the review notes), each measured with
+this harness on the same laptop, cores (0–3) and engine (`d3bc73a70b`). Patina's
+median time of one run and its fuel, after each fix; the Rust wasm guest's for
+reference (unchanged; from the last run):
+
+| Kernel | before (`fb9de2e`) | + constants folded | + integer checks | + map index | + inlining | + tidy | Rust wasm guest |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| `ints` | 26.44 ms, 1,195.9M | 24.00 ms, 772.9M | 17.54 ms, 338.9M | 17.93 ms, 338.9M | 17.36 ms, 338.9M | **17.36 ms, 328.1M** | 11.08 ms, 227.8M |
+| `floats` | 23.30 ms, 359.8M | 23.12 ms, 320.8M | 22.78 ms, 252.5M | 22.82 ms, 252.5M | 22.99 ms, 252.5M | **22.99 ms, 252.5M** | 23.39 ms, 171.7M |
+| `structs` | 6.88 ms, 118.8M | 7.12 ms, 81.3M | 6.89 ms, 81.3M | 6.93 ms, 81.3M | 3.01 ms, 48.3M | **2.79 ms, 45.6M** | 2.76 ms, 27.0M |
+| `maps` | 32.54 ms, 490.3M | 24.31 ms, 488.0M | 25.48 ms, 484.8M | 1.45 ms, 36.5M | 1.41 ms, 36.5M | **1.39 ms, 36.1M** | 1.16 ms, 29.6M |
+| `strings` | 3.31 ms, 84.6M | 3.27 ms, 80.2M | 3.23 ms, 78.3M | 3.47 ms, 78.3M | 3.23 ms, 78.3M | **3.29 ms, 78.3M** | 7.52 ms, 114.8M |
+
+Results files: `bench/results/2026-11-19-0254-fb9de2e.jsonl` (before, this worktree),
+`2026-11-19-0311-opt1-fold.jsonl`, `2026-11-19-0321-opt1-intchecks.jsonl`,
+`2026-11-19-0326-opt1-index.jsonl`, `2026-11-19-0347-opt1-inline.jsonl`,
+`2026-11-19-0436-opt1-tidy.jsonl`, one a column. A column whose fuel did not move
+did not change that kernel's code; its time moved with where the module's code
+landed and the machine (the Rust guest's `strings` moved 4% in the same run).
+
+- **Constants folded** (`patina_ir::opt`, run on every lowered body): checks on
+   constants (`2 == 0`, `2 == -1`, the sign of a literal divisor) and the `if`s they
+   guard are worked out when the code is lowered, copies are read through, and sets
+   and loads nothing reads are dropped, so the fuel meter no longer charges for what
+   Cranelift removed. Fuel: `ints` −35%, `structs` −32%, `floats` −11%, `strings`
+   −5%; times about the same, as expected (`maps`' time moved with where its scan
+   loop landed, as noted above; its fuel is the scan's).
+- **Integer checks the compiler can prove** (`Lw::int_op_const` and the facts the
+   optimiser keeps): with a constant operand, `+`, `-` and `*` check only the side of
+   the other operand's range that an int can pass (one comparison; `3 * n` no longer
+   divides to check), and `div` and `%` by a power of two are an arithmetic shift and
+   a mask, which round down for every int; by another constant they need no check
+   and round down with one shift. A branch's condition is kept as a fact, so
+   `i += 1` where `i < n` holds (`while i < n && …`) has no check at all. `ints` is
+   now 1.58× the Rust guest, faster than Rust with the same checks in the same
+   sandbox (26.0 ms, 520 million fuel), and spends 1.49× its fuel.
+- **A map index** (`patina_ir::maps`): a map of 8 entries or more gets an index once
+  a run's lookups have looked at twice its entries one by one: an open-addressing
+  table of row numbers by the key's hash (a multiply for an int and a player, FNV-1a
+  for a string's bytes), kept beside the rows in the run's memory, caught up with
+  rows added since, carried to new rows, and dropped by a removal. Lookups answer
+  what looking through answered; the saved map is its rows as before. `maps` is
+  **22× faster** (32.5 to 1.45 ms) and spends 13× less fuel: 1.25× the Rust guest's
+  `HashMap`. `m[k] = (m[k] ?? 0) + 1` still finds its key twice (`+=` through a key
+  is decided, `scores[k, or: 0] += 1`, and not built): two probes where one would
+  do, which the Rust guest's `entry` does not pay.
+- **Small functions inlined** (`patina_ir::opt::inline`, when the module is linked):
+  a function of the mod's source of at most 12 instructions, with no loop and no
+  call of another source function, that does not wait and is not client code, is
+  copied where the source calls it, then folded with its caller. Its faults keep
+  their sites and lines, and the caller's line row stands again after it. `V`'s
+  `plus`, `times` and `dot` are inlined into the spring: `structs` is **2.3× faster**
+  (6.93 to 3.01 ms), level with the Rust guest (2.97 ms) and with the hand-inlined
+  variant's time.
+- **A tidy, and the index's own cost cut** (after the e2e gates were read against the
+  run before the batch, `patina-verify 3546c72 full`): an inlined body's `return`
+  leaves no `br 0` behind it (a unit of fuel a call, and the block can be spliced),
+  `eqz` of an integer comparison read once is the opposite comparison (a `while`'s
+  test, one operator a turn), and a lookup in a map of fewer than 8 entries is the
+  look through it always was behind one test, the header's two new fields zeroed or
+  moved eight bytes at a time, and a large map with no index yet looked through with a
+  pointer to its end (four operators a row fewer than before). `structs` reaches the
+  Rust guest (2.79 against 2.76 ms); `ints` −3% fuel.
+- **An empty map read from its part makes no rows** (the codec), as a map nothing was
+  ever put in: no rows, header or table to make for a map with nothing in it. The
+  kernels do not see it (`2026-11-19-0603-opt1-final.jsonl` is the column before, to
+  the run's noise); gameplay does: the auction's mail timer with its maps empty spends
+  753 fuel where it spent 1,122.
+
+**In the engine suites** (the release gates, the same engine, against the run before
+the batch, `patina-verify 3546c72 full`): a questbook `happened` run −12% and its 1,000
+players' window −5%; a crops catch-up run −10%; the auction's sell −5 to −7% and buy
+−2 to −4%, and adding a thousand entries to a map of 1,000 to 65,536 43–72× less (27.4
+million fuel to 0.63 million at 1,000). Every gated run spends less fuel but one: a run that
+reads one key near the front of a map of 1,000 or more with no index yet spends 42
+more of its 0.25 to 22.5 million (the index's bookkeeping, which a lookup further in
+repays). Some gates are a difference of two runs (a call's cost: the handler with the
+call less the loop alone); a few of those differences rose by 1 to 9 fuel because the
+loop alone fell further, while both runs fell. No gate rose: each was re-set at the
+lower of its pin and the batch's measure.
 
 ## Not measured, and what this doesn't say
 

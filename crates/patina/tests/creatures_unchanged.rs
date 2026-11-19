@@ -109,13 +109,41 @@ fn mods_without_creatures_are_what_main_builds() {
 /// `item-patch`, `kind-settings` (151); beltworks `block-task-spawn`,
 /// `due-block-tasks`, `due-tasks`, `host-events`, `task-pause`, `task-spawn` (305).
 /// Re-pinned by the batch integration from the test's own output.
+/// From perf-opt-1 (2026-11-19) the optimiser (`patina_ir::opt`) folds each lowered
+/// body: checks on constants, copies read through, unread sets and loads gone. Every
+/// mod is smaller by what its code held of those, the same in both forms: nova 41,
+/// belt 24, grapple 171, towers 434, coin 30, auction 1,272 (its maps' row reads),
+/// crops 408, beltworks 44 (37,146 / 28,006, 27,098 / 19,792, 28,382 / 21,484,
+/// 73,265 / 59,868, 32,765 / 24,308, 53,984 / 43,472, 37,190 / 29,330, 34,299 /
+/// 25,886 before). Then (fix 3) an int operation with a constant operand checks
+/// only what can overflow, and `div` and `%` by a power of two are a shift and a
+/// mask: nova 20 less, belt 8, grapple 4, towers 90, auction 216, crops 59,
+/// beltworks 4, coin the same (37,105 / 27,965, 27,074 / 19,768, 28,211 / 21,313,
+/// 72,831 / 59,434, 52,712 / 42,200, 36,782 / 28,922, 34,255 / 25,842 before).
+/// Then (fix 2) a map of 8 rows or more is found through an index: the auction,
+/// the one of these with a map, carries the index of int keys (`patina.map.index`
+/// and the probe in `find`), 722 bytes more, 703 shipped (52,496 / 41,984 before).
+/// Then (fix 4) a source function of at most 12 instructions, with no loop and no
+/// call of another, is inlined where the mod's source calls it, its copy standing
+/// where the call and its arguments stood: nova 37 bytes more, coin 33, auction 33
+/// (a small function called in more than one place), grapple 3 less (37,085 /
+/// 27,945, 32,735 / 24,278, 53,218 / 42,687, 28,207 / 21,309 before). Then an
+/// inlined body leaves no `br 0` behind it, an `eqz` of a comparison is the
+/// opposite comparison, and a small map's lookup is its look through behind one
+/// test: nova 9 less, grapple 9, auction 55 (37,122 / 27,982, 28,204 / 21,306,
+/// 53,251 / 42,720 before). Then a map read empty from its part makes no rows:
+/// the auction's decoders carry that test, 56 bytes more (53,196 / 42,665 before).
+/// Batch B (2026-11-19) merged perf-opt-1, measured against engine `d3bc73a70b`,
+/// onto batch A's pins against `ef041bfd4f`: each mod is perf-opt-1's figure plus
+/// D07's byte and its N06 claims above, to the byte (nothing else moved). Re-pinned
+/// by the batch integration from the test's own output.
 const MAIN: [(&str, (usize, usize)); 8] = [
-    ("patina-nova", (37_197, 28_057)),
-    ("patina-belt", (27_295, 19_989)),
-    ("patina-grapple", (28_481, 21_583)),
-    ("patina-towers", (73_569, 60_172)),
-    ("patina-coin", (32_923, 24_467)),
-    ("patina-auction", (54_131, 43_619)),
-    ("patina-crops", (37_342, 29_482)),
-    ("patina-beltworks", (34_605, 26_192)),
+    ("patina-nova", (37_164, 28_024)),
+    ("patina-belt", (27_263, 19_957)),
+    ("patina-grapple", (28_294, 21_396)),
+    ("patina-towers", (73_045, 59_648)),
+    ("patina-coin", (32_926, 24_470)),
+    ("patina-auction", (53_399, 42_868)),
+    ("patina-crops", (36_875, 29_015)),
+    ("patina-beltworks", (34_557, 26_144)),
 ];

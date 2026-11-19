@@ -1879,13 +1879,23 @@ fn what_a_mods_bytes_are() {
     // and 28,012 before). Re-pinned by the batch integration, 2026-11-19.
     // N06: the declarations claim the payload shapes the nova's code reads,
     // `host-events`, 39 bytes and the id's length (37,147 and 28,013 before).
+    // From perf-opt-1 (2026-11-19) the optimiser folds its code: 41 bytes less in
+    // both forms (37,146 and 28,012 before); then its int operations with a constant
+    // operand check only what can overflow: 20 less (37,105 and 27,971 before); then
+    // its small functions are inlined where they are called: 37 more (37,085 and
+    // 27,951 before); then the tidy after inlining: 9 less (37,122 and 27,988
+    // before).
+    // Batch B (2026-11-19): perf-opt-1's figures (against `d3bc73a70b`) plus D07's
+    // byte and the N06 claims above, against `ef041bfd4f`; the belt likewise.
     assert_eq!(
         (nova.component.len(), shipped(&nova)),
-        (37_197, 28_063),
+        (37_164, 28_030),
         "patina-nova"
     );
     // The belt likewise (31,034 and 23,484 before).
     // The belt from E13 as the nova: 31 bytes less, 39 shipped (27,129 and 19,837
+    // before). From perf-opt-1 the optimiser folds its code: 24 bytes less in both
+    // forms (27,098 and 19,798 before); then 8 less, as the nova (27,074 and 19,774
     // before).
     // From engine `8593242cec` (D07) the belt as the nova: one byte more, an empty
     // list of payload claims (27,098 and 19,798 before).
@@ -1893,7 +1903,7 @@ fn what_a_mods_bytes_are() {
     // 196 bytes (27,099 and 19,799 before).
     assert_eq!(
         (belt.component.len(), shipped(&belt)),
-        (27_295, 19_995),
+        (27_263, 19_963),
         "patina-belt"
     );
     gate("patina-nova, shipped", shipped(&nova), 33_500);

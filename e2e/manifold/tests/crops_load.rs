@@ -59,18 +59,27 @@ const POUCH_LAYOUT: &str = r#"[
 
 /// Each run's fuel as measured at release against engine `bc0cc1761`
 /// (`what_each_run_costs`); each gate is a tenth over, rounded down.
+/// Re-set by perf-opt-1 (2026-11-19, engine `d3bc73a70b`, release, pinned): each the
+/// lower of its pin and that run's measure, so no gate rose (the compiler's
+/// optimiser, integer checks, map index and inlining).
 const RUNS: [(&str, u64); 5] = [
-    ("a growth run that grows", 741),
-    ("a growth run that returns by day", 284),
-    ("a growth run at stage 4", 696),
-    ("a use at stage 4", 596),
-    ("a catch-up run", 409),
+    ("a growth run that grows", 730),
+    ("a growth run that returns by day", 281),
+    ("a growth run at stage 4", 674),
+    ("a use at stage 4", 584),
+    ("a catch-up run", 370),
 ];
 /// The block system's fuel a tick at 1, 1,000 and 100,000 blooms, the mean over
 /// the window, as measured (`the_growth_tick`).
-const TICKS: [(usize, u64); 3] = [(1, 1), (1_000, 238), (100_000, 10_420)];
+/// Re-set by perf-opt-1 (2026-11-19, engine `d3bc73a70b`, release, pinned): each the
+/// lower of its pin and that run's measure, so no gate rose (the compiler's
+/// optimiser, integer checks, map index and inlining).
+const TICKS: [(usize, u64); 3] = [(1, 1), (1_000, 231), (100_000, 10_255)];
 /// A chunk of 1,000 catching up: its catch-ups' fuel in all.
-const CATCH_UP_1000: u64 = 429_578;
+/// Re-set by perf-opt-1 (2026-11-19, engine `d3bc73a70b`, release, pinned): each the
+/// lower of its pin and that run's measure, so no gate rose (the compiler's
+/// optimiser, integer checks, map index and inlining).
+const CATCH_UP_1000: u64 = 390_744;
 
 fn profile() -> &'static str {
     if cfg!(debug_assertions) {

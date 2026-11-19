@@ -97,7 +97,15 @@ fn the_coin_mod_and_the_towers_are_as_they_were() {
     // length each: the coin `entity-batch-results`, `entity-op` and `host-events`
     // (157), the towers those, `due-tasks`, `task-pause` and `task-spawn` (303)
     // (32,739 and 73,187 before).
-    assert_eq!((coin, towers), (32_896, 73_490));
+    // From perf-opt-1 (2026-11-19) the optimiser folds their code: the coin mod 30
+    // bytes less, the towers 434 (32,738 and 73,186 before); then the towers' int
+    // operations with a constant operand check only what can overflow, and their
+    // `div` and `%` by a power of two are a shift and a mask: 90 less (72,752 before).
+    // Then the coin mod's small functions are inlined where they are called: 33 more
+    // (32,708 before).
+    // Batch B (2026-11-19): perf-opt-1's figures (against `d3bc73a70b`) plus D07's
+    // byte and the N06 claims above, against `ef041bfd4f`.
+    assert_eq!((coin, towers), (32_899, 72_966));
 }
 
 /// E13 (feature `player_lookup`): a mod built against an engine that finds one

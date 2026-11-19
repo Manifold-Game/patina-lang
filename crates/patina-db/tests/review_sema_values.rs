@@ -109,8 +109,11 @@ component M07 {
 fn s4_a_default_for_a_field_that_may_be_missing_is_there() {
     // `m: int? = 5` and `a: bool? = true` were put in the slot that says whether the
     // value is there: an internal error, or a wrong value read from the next field.
-    let Some(o) = probe(
-        "struct Maybe {
+    // How this is lowered, before the optimiser folds it (`patina_ir::opt`, whose
+    // own tests hold the folded code to the same values).
+    let Some(o) = patina_ir::opt::without(|| {
+        probe(
+            "struct Maybe {
     m: int? = 5
     b: int = 7
 }
@@ -134,7 +137,8 @@ component T23 {
     }
 }
 ",
-    ) else {
+        )
+    }) else {
         return;
     };
     let pir = o.clean().pir("T23.later");

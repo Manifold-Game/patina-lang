@@ -185,9 +185,17 @@ Limits are for each mod, each tick:
   changed: adding an entry encodes that one. A run reading one key of an int map of
   65,536 entries costs 22.5 million fuel, a fifth of a mod's tick budget (100 million
   by default). Changes are not sent entry by entry (E4).
-- Finding a key looks through the entries in order, so `m[k] = v` on a map of n
-  entries looks at up to n of them: adding a thousand entries to an int map of 1,000
-  costs 28 million fuel, to one of 16,000 303 million, to one of 65,536 1.2 billion.
+- Finding a key in a map of fewer than 8 entries looks through them. In a larger one,
+  a run's first lookups look through the entries too, until they have looked at twice
+  as many as the map holds; then the run makes an index (about two looks through'
+  worth), and each lookup after is a probe or two whatever the map's size. So a run
+  that reads a key or two pays what looking through costs, and one that reads or sets
+  many pays for one index. Taking an entry out drops the index (the entries after it
+  move), and the run looks through again by the same rule. The index is the run's
+  own: the saved map is its entries, as before. (Before the index, adding a thousand
+  entries to an int map of 1,000 cost 28 million fuel, to one of 65,536 1.2 billion;
+  the speed benchmark's 100,000 counts into 256 keys went from 490 million fuel to 37
+  million, `docs/performance.md`.)
 - A call on another entity whose code can reach the map's component writes the map
   back before the call and reads it again after; a call whose code can't (it stays on
   its own entity, or reaches only components the caller holds none of) does neither.
@@ -195,7 +203,10 @@ Limits are for each mod, each tick:
   A run holds the part as it came, the map's rows (eight bytes a cell) and the part
   going back, in the 64 MiB a run may have: a map of sixteen-int rows was refused at
   98,000 entries (a 4.9 MB part), and an int map held 65,537 (377 KB) with no
-  refusal. A run that needs more fails, and nothing of it happens: "this run needs
+  refusal. A run that looks up many keys also holds the map's index (four bytes a
+  slot, four slots an entry, and the smaller ones it outgrew): the auction suite's map
+  filled in one run reaches its limit at 94,000 entries with it, 96,000 before
+  (2026-11-19, perf-opt-1). A run that needs more fails, and nothing of it happens: "this run needs
   more memory than a run may have: its maps hold too much to read and write in one
   run". A handler's run that fails this way is one of the engine's three strikes
   against the mod ("strike 1 of 3"). Its fuel is the limit to watch long before.

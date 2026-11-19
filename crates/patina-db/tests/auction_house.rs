@@ -113,17 +113,22 @@ const GATES: &[(&str, i64, i64)] = &[
     ("a further `m[k] = v`", 325, 0),
     // 313
     ("`count(test)`", 323, 0),
-    // 12
-    ("player equality (against an int compare)", 13, 0),
+    // 39: from perf-opt-1 the int compare's build no longer loads the row's
+    // player, which it never reads (the optimiser drops unread loads); the player
+    // compare's reads it. Both builds are smaller; the difference is the load
+    // (12 before).
+    ("player equality (against an int compare)", 43, 0),
     // 2,042 / 467
     ("a request handler", 2_246, 513),
     // 254
     ("`now()` and moment arithmetic (against an int)", 279, 0),
-    // 11 / 24
+    // 11 / 51: from perf-opt-1 `carried`, small, is inlined where the probe calls
+    // it, and stays for its other callers (it is `pub`): the second `fail` is in
+    // both, twice its bytes (11 / 24 before).
     (
         "a function that fails with values (against a plain enum)",
         12,
-        26,
+        56,
     ),
     // 2,461
     ("`take(slot)` (against a map of stacks)", 2_708, 0),

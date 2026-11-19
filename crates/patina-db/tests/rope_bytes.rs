@@ -71,8 +71,10 @@ const GATES: &[(&str, i64, i64)] = &[
     ),
     // 407 / 28
     ("`draw.rope`", 447, 30),
-    // 356 / 19
-    ("`draw.line`", 391, 20),
+    // 396 / 19: from perf-opt-1 the empty `on frame` it is measured against drops
+    // its unread position (the optimiser), which the line reads (356 before; both
+    // smaller).
+    ("`draw.line`", 436, 20),
     // 405 / 28
     ("`draw.ring`", 445, 30),
     // 40 / -4: a socket end, over a place end (the engine finds the socket when it

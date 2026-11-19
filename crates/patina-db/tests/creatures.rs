@@ -380,24 +380,26 @@ const GATES: &[(&str, i64)] = &[
     ("a task hook (frames and wake), first, no entity task", 4297), // measured 3907
     ("a task hook, further", 2361),             // measured 2147
     ("a task hook beside entity tasks, first", 3539), // measured 3218
-    ("Outcome's failure and its fail code, more", 40), // measured 37
+    // measured 44: from perf-opt-1 the build without the failure folds its
+    // constant checks further than the one with it (37 before; both smaller).
+    ("Outcome's failure and its fail code, more", 48),
     ("brain.recall (an Entity kind), first", 1118), // measured 1017
-    ("brain.recall, further", 80),              // measured 73
+    ("brain.recall, further", 80),                  // measured 73
     ("brain.remember (an Entity kind), first", 1118), // measured 1017
-    ("brain.remember, further", 48),            // measured 44
-    ("ItemDrop.kind, first", 2042),             // measured 1857
-    ("ItemDrop.kind, further", 73),             // measured 67
-    ("ItemDrop.dropped_by, first", 1351),       // measured 1229
-    ("Carrier.held and drop_here, first", 1395), // measured 1269
+    ("brain.remember, further", 48),                // measured 44
+    ("ItemDrop.kind, first", 2042),                 // measured 1857
+    ("ItemDrop.kind, further", 73),                 // measured 67
+    ("ItemDrop.dropped_by, first", 1351),           // measured 1229
+    ("Carrier.held and drop_here, first", 1395),    // measured 1269
     ("Carrier.take with Container.put, first", 3635), // measured 3305
-    ("Container.put, further", 110),            // measured 100
+    ("Container.put, further", 110),                // measured 100
     ("Container.put_or_drop beside put, more", 1713), // measured 1558
     ("on given(stack, by: Player), handed to put_or_drop", 4260), // measured 3873
-    ("look_at, first", 4392),                   // measured 3993 (re-set by the orchestrator)
-    ("look_at, further", 17),                   // measured 16
-    ("play_animation, first", 911),             // measured 829
-    ("play_animation, further", 16),            // measured 15
-    ("the magpie's mod", 39542),                // measured 35948 (re-set by the orchestrator)
+    ("look_at, first", 4392),                       // measured 3993 (re-set by the orchestrator)
+    ("look_at, further", 17),                       // measured 16
+    ("play_animation, first", 911),                 // measured 829
+    ("play_animation, further", 16),                // measured 15
+    ("the magpie's mod", 39542),                    // measured 35948 (re-set by the orchestrator)
 ];
 
 #[test]

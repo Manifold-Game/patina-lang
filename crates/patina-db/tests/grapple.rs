@@ -397,9 +397,15 @@ fn the_cost_of_a_motion_in_code() {
     // 2026-11-19.
     // N06: the declarations claim the payload shapes its code reads, `trace-hits`
     // and `trace-spec`, 98 bytes (25,080 and 14,034 before).
+    // From perf-opt-1 (2026-11-19) the optimiser folds its code: 115 bytes less,
+    // all of it code (25,079 and 14,033 before); then a small function inlined where
+    // it is called: 3 less (24,964 and 13,918 before); then the tidy after
+    // inlining: 9 less (24,961 and 13,915 before).
+    // Batch B (2026-11-19): perf-opt-1's figure (against `d3bc73a70b`) plus D07's
+    // byte and the N06 claims above, against `ef041bfd4f`.
     assert_eq!(
         (one.component.len(), one.core.len()),
-        (25_178, 14_132),
+        (25_051, 14_005),
         "the grapple"
     );
     let s1 = sizes(&one.core);

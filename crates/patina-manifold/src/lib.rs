@@ -2615,6 +2615,25 @@ impl Backend {
         let names: Vec<&str> = system_fns.iter().map(String::as_str).collect();
         let client_names: Vec<&str> = client_fns.iter().map(String::as_str).collect();
         glue.exports(&mut m, declarations.clone(), &names, &client_names)?;
+        // Small functions of the mod's source inlined where its source calls them
+        // (`patina_ir::opt::inline`): functions that do not wait, outside client code.
+        let client_components: Vec<&str> = input
+            .components
+            .iter()
+            .filter(|c| c.client.is_some())
+            .map(|c| c.name.as_str())
+            .collect();
+        let source: std::collections::BTreeSet<String> = input
+            .bodies
+            .iter()
+            .filter(|(_, _, lowered)| lowered.sites_wait.is_empty())
+            .map(|(_, _, lowered)| lowered.function.name.clone())
+            .filter(|name| {
+                name.split_once('.')
+                    .is_none_or(|(c, _)| !client_components.contains(&c))
+            })
+            .collect();
+        patina_ir::opt::inline(&mut m, &source, &source);
         // The map functions the code calls, and no others.
         let maps = patina_ir::maps::used(&m.functions);
         m.functions.extend(maps);

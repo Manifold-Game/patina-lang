@@ -373,7 +373,8 @@ fn a_default_calls_the_offerers_own_functions() {
 }
 ";
     let mut db = a_mod(&backend, &[("scripts/torch.pta", user)], &[lamps]);
-    let b = db.build("camp", &Default::default());
+    // Linked as written, before the optimiser inlines `lit` (`patina_ir::opt`).
+    let b = patina_ir::opt::without(|| db.build("camp", &Default::default()));
     clean(&b);
     let linked = b.linked.as_ref().unwrap();
     let dark = linked

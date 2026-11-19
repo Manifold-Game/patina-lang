@@ -14,8 +14,11 @@ fn seen(o: &Out) -> Vec<(&'static str, u32, String)> {
 #[test]
 fn s9_slash_divides_exactly() {
     // `7 / 2` was an error ("on ints use `div`"); decisions: it is 3.5.
-    let Some(o) = probe(
-        "component N01 {
+    // How this is lowered, before the optimiser folds it (`patina_ir::opt`, whose
+    // own tests hold the folded code to the same values).
+    let Some(o) = patina_ir::opt::without(|| {
+        probe(
+            "component N01 {
     var ratio = 0.0
     var left: time = 0
     fn half() -> float {
@@ -33,7 +36,8 @@ fn s9_slash_divides_exactly() {
     }
 }
 ",
-    ) else {
+        )
+    }) else {
         return;
     };
     let pir = o.clean().pir("N01.half");

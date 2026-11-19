@@ -476,6 +476,21 @@ fn unique_part(ty: Ty) -> Option<(usize, Ty, Option<String>)> {
     }
 }
 
+/// `n / d` rounded down (`d` not 0).
+fn floor_div(n: i128, d: i128) -> i128 {
+    let q = n / d;
+    if n % d != 0 && ((n < 0) != (d < 0)) {
+        q - 1
+    } else {
+        q
+    }
+}
+
+/// `n / d` rounded up (`d` not 0).
+fn ceil_div(n: i128, d: i128) -> i128 {
+    -floor_div(-n, d)
+}
+
 /// A `T?` that is there, from `T`'s values.
 fn some_of(inner: Ty, vals: Vec<Operand>) -> Vec<Operand> {
     if inner.has_niche() {
@@ -702,6 +717,7 @@ fn lower_body_in(
         resolve_labels(&mut code, &mut Vec::new());
     }
     lw.f.body = code;
+    crate::opt::function(&mut lw.f);
     Lowered {
         label: (body.qualified.clone(), pos(body.header)),
         function: lw.f,
@@ -2202,6 +2218,11 @@ impl Lw<'_> {
 
     /// An integer operation, with the faults the language defines.
     fn int_op(&mut self, op: TB, a: Operand, b: Operand, at: TextRange) -> Operand {
+        if crate::opt::enabled()
+            && let Some(r) = self.int_op_const(op, &a, &b, at)
+        {
+            return r;
+        }
         let simple = match op {
             TB::Add => Some(BinOp::Add),
             TB::Sub => Some(BinOp::Sub),
@@ -2287,6 +2308,119 @@ impl Lw<'_> {
                 }
             }
             _ => unreachable!("not an int operation: {op:?}"),
+        }
+    }
+
+    /// [`Self::int_op`] with one constant operand, when the constant decides the
+    /// checks: the same value for every input, failing exactly where the general
+    /// code fails, at the same site and in the same words, with fewer operators
+    /// (`patina_ir::opt`). `None` leaves it to the general code: two constants (the
+    /// optimiser folds them), a constant dividend, a divisor of 0 or -1.
+    ///
+    /// - `+`, `-`, `*`: the other operand's range for which the result fits is
+    ///   worked out here, and only a side of it that an int can pass is checked: one
+    ///   comparison, or for both sides one unsigned one (`x - lo` past `hi - lo`).
+    /// - `div` and `%` by a power of two are an arithmetic shift and a mask, which
+    ///   round down for every int [B8]; by another constant they need no check, and
+    ///   rounding down is one shift of the remainder's sign.
+    fn int_op_const(&mut self, op: TB, a: &Operand, b: &Operand, at: TextRange) -> Option<Operand> {
+        let k = |o: &Operand| match o {
+            Operand::I64(n) => Some(*n),
+            _ => None,
+        };
+        let (ka, kb) = (k(a), k(b));
+        if ka.is_some() == kb.is_some() {
+            return None;
+        }
+        let bin = |o: BinOp, x: Operand, y: Operand| Expr::Bin(o, ValTy::I64, x, y);
+        let (min, max) = (i128::from(i64::MIN), i128::from(i64::MAX));
+        match op {
+            TB::Add | TB::Sub | TB::Mul => {
+                // The other operand, and the range of it for which the result fits.
+                let (x, lo, hi) = match (op, ka, kb) {
+                    (TB::Add, Some(c), _) => (b, min - i128::from(c), max - i128::from(c)),
+                    (TB::Add, _, Some(c)) => (a, min - i128::from(c), max - i128::from(c)),
+                    (TB::Sub, _, Some(c)) => (a, min + i128::from(c), max + i128::from(c)),
+                    (TB::Sub, Some(c), _) => (b, i128::from(c) - max, i128::from(c) - min),
+                    (_, Some(c), _) | (_, _, Some(c)) => {
+                        let x = if ka.is_some() { b } else { a };
+                        let c = i128::from(c);
+                        match c.cmp(&0) {
+                            std::cmp::Ordering::Equal => (x, min, max),
+                            std::cmp::Ordering::Greater => (x, ceil_div(min, c), floor_div(max, c)),
+                            std::cmp::Ordering::Less => (x, ceil_div(max, c), floor_div(min, c)),
+                        }
+                    }
+                    _ => return None,
+                };
+                let o = match op {
+                    TB::Add => BinOp::Add,
+                    TB::Sub => BinOp::Sub,
+                    _ => BinOp::Mul,
+                };
+                let r = self.set(ValTy::I64, bin(o, a.clone(), b.clone()));
+                let x = x.clone();
+                let over = match (lo > min, hi < max) {
+                    (false, false) => None,
+                    (true, false) => {
+                        Some(self.set(ValTy::I32, bin(BinOp::LtS, x, Operand::I64(lo as i64))))
+                    }
+                    (false, true) => {
+                        Some(self.set(ValTy::I32, bin(BinOp::GtS, x, Operand::I64(hi as i64))))
+                    }
+                    (true, true) => {
+                        let off = self.set(ValTy::I64, bin(BinOp::Sub, x, Operand::I64(lo as i64)));
+                        let span = (hi - lo + 1) as u64 as i64;
+                        Some(self.set(ValTy::I32, bin(BinOp::GeU, off, Operand::I64(span))))
+                    }
+                };
+                if let Some(over) = over {
+                    self.fault_if(
+                        over,
+                        format!(
+                            "`{}` overflowed: the result doesn't fit in an int",
+                            op.symbol()
+                        ),
+                        at,
+                    );
+                }
+                Some(r)
+            }
+            TB::Div | TB::Rem => {
+                let d = kb?;
+                if d == 0 || d == -1 {
+                    return None;
+                }
+                let a = a.clone();
+                if d == 1 {
+                    return Some(if op == TB::Div { a } else { Operand::I64(0) });
+                }
+                if d > 1 && d & (d - 1) == 0 {
+                    return Some(if op == TB::Div {
+                        let k = i64::from(d.trailing_zeros());
+                        self.set(ValTy::I64, bin(BinOp::ShrS, a, Operand::I64(k)))
+                    } else {
+                        self.set(ValTy::I64, bin(BinOp::And, a, Operand::I64(d - 1)))
+                    });
+                }
+                // Truncated, then one less (or the divisor more) when the
+                // remainder's sign is not the divisor's: `s` is -1 then, else 0.
+                let r = self.set(ValTy::I64, bin(BinOp::RemS, a.clone(), Operand::I64(d)));
+                let s = if d > 0 {
+                    self.set(ValTy::I64, bin(BinOp::ShrS, r.clone(), Operand::I64(63)))
+                } else {
+                    let neg = self.set(ValTy::I64, bin(BinOp::Sub, Operand::I64(0), r.clone()));
+                    self.set(ValTy::I64, bin(BinOp::ShrS, neg, Operand::I64(63)))
+                };
+                Some(if op == TB::Div {
+                    let q = self.set(ValTy::I64, bin(BinOp::DivS, a, Operand::I64(d)));
+                    self.set(ValTy::I64, bin(BinOp::Add, q, s))
+                } else {
+                    let fix = self.set(ValTy::I64, bin(BinOp::And, s, Operand::I64(d)));
+                    self.set(ValTy::I64, bin(BinOp::Add, r, fix))
+                })
+            }
+            _ => None,
         }
     }
 
