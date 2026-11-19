@@ -1,6 +1,6 @@
 [package]
 name = "patina-syntax"
-description = "Lexer and parser for Patina (.pta) source. No dependencies; builds for wasm32."
+description = "Lexer, parser and formatter for Patina (.pta) source. No dependencies; builds for wasm32."
 edition.workspace = true
 version.workspace = true
 publish.workspace = true
