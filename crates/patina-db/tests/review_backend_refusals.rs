@@ -704,3 +704,195 @@ fn a_refused_pause_undoes_its_stretch_and_the_run_goes_on() {
         run.host().failing
     );
 }
+
+// ---- readings (D50): a refused reading fails the run, never reads as an answer ----
+
+/// `players-in`, `aim-of`, `count`: their answer is `result<_, query-error>` or
+/// `result<_, item-error>`, laid out where the test's [`refuse`] writes it.
+fn payload_of(backend: &patina_manifold::Backend, iface: &str, func: &str) -> u32 {
+    let t = patina_wasm::abi::Types::new(&backend.resolve);
+    let iface = format!("manifold:{iface}@{}", backend.resolved.version);
+    let ret = t.result_of(&iface, func).unwrap();
+    t.result_payload(&ret).unwrap().0
+}
+
+/// D50: `world.players.count` read a refused `players-in` as no players, and the
+/// run went on and committed.
+#[test]
+fn d50_a_refused_players_count_fails_the_run() {
+    let Some(backend) = backend() else { return };
+    let linked = linked(build(
+        &backend,
+        &[(
+            "census.pta",
+            "component Census {
+    sync var seen = 0
+    on use(other) {
+        seen = world.players.count + 1
+    }
+}
+",
+        )],
+    ));
+    // The control: no players, counted.
+    let mut h = Scripted::new();
+    counter(&mut h, "census");
+    h.on("manifold:entity/entity#players-in", ok);
+    let mut run = Run::new(&linked, h);
+    run.dispatch("Census", "use", POST, USER).unwrap();
+    assert_eq!(run.host().journal.last(), Some(&"commit"));
+
+    // `query-error::not-declared` is case 1.
+    let po = payload_of(&backend, "entity/entity", "players-in");
+    let mut h = Scripted::new();
+    counter(&mut h, "census");
+    h.on("manifold:entity/entity#players-in", refuse(po, 1));
+    let mut run = Run::new(&linked, h);
+    let out = run.dispatch("Census", "use", POST, USER);
+    refused(out, run.host(), "the players could not be counted");
+    refused_how(run.host(), "did not declare");
+}
+
+/// The engine's reason follows ours.
+fn refused_how(host: &Scripted, says: &str) {
+    let why = host.failing.last().expect("a reason was given");
+    assert!(why.contains(says), "the reason `{why}` should say `{says}`");
+}
+
+/// D50: `entity_within` read a refused `aim-of` (a negative range is `invalid`)
+/// as nothing in the way.
+#[test]
+fn d50_a_refused_aim_fails_the_run() {
+    let Some(backend) = backend() else { return };
+    let linked = linked(build(
+        &backend,
+        &[(
+            "pointer.pta",
+            "component Pointer {
+    sync var looked = 0
+    on use(by: Player) {
+        looked += 1
+        let seen = by.entity_within(5m) ?? return
+        looked += 1
+    }
+}
+",
+        )],
+    ));
+    let po = payload_of(&backend, "entity/entity", "aim-of");
+    // The control: nothing in the way, and the run is kept.
+    let mut h = Scripted::new();
+    counter(&mut h, "pointer");
+    one_player(&mut h, &backend);
+    h.on("manifold:entity/entity#aim-of", ok);
+    let mut run = Run::new(&linked, h);
+    run.dispatch("Pointer", "use", POST, USER).unwrap();
+    assert_eq!(run.host().journal.last(), Some(&"commit"));
+
+    // `query-error::invalid(string)` is case 2.
+    let mut h = Scripted::new();
+    counter(&mut h, "pointer");
+    one_player(&mut h, &backend);
+    h.on("manifold:entity/entity#aim-of", refuse(po, 2));
+    let mut run = Run::new(&linked, h);
+    let out = run.dispatch("Pointer", "use", POST, USER);
+    refused(out, run.host(), "the player's aim could not be read");
+}
+
+/// D50: `inventory.count` skipped a container whose `count` was refused, and
+/// answered what the others held.
+#[test]
+fn d50_a_refused_count_fails_the_run() {
+    let Some(backend) = backend() else { return };
+    let linked = linked(build(
+        &backend,
+        &[(
+            "pantry.pta",
+            "component Pantry {
+    sync var loaves = 0
+    on use(by: Player) {
+        loaves = by.inventory.count(@base:bread) + 1
+    }
+}
+",
+        )],
+    ));
+    let t = patina_wasm::abi::Types::new(&backend.resolve);
+    let containers = format!("manifold:item/containers@{}", backend.resolved.version);
+    let list = t.result_of(&containers, "containers-of").unwrap();
+    let csize = t.layouts.size(&t.list_element(&list).unwrap()) as usize;
+    let po = payload_of(&backend, "item/containers", "count");
+    let host = |count: Box<dyn FnMut(&mut Cx<'_>, &[Val]) -> Result<Vec<Val>, Trap>>| {
+        let mut h = Scripted::new();
+        counter(&mut h, "pantry");
+        one_player(&mut h, &backend);
+        // One container, on the body (case 0, `entity`).
+        h.on("manifold:item/containers#containers-of", move |cx, args| {
+            let rp = args[args.len() - 1].i32() as u32;
+            let at = cx.alloc(&vec![0u8; csize]);
+            cx.u32(rp, at);
+            cx.u32(rp + 4, 1);
+            Ok(vec![])
+        });
+        h.on("manifold:item/containers#count", count);
+        h
+    };
+    // The control: nothing held, counted.
+    let mut run = Run::new(&linked, host(Box::new(ok)));
+    run.dispatch("Pantry", "use", POST, USER).unwrap();
+    assert_eq!(run.host().journal.last(), Some(&"commit"));
+
+    // `item-error`'s first case.
+    let mut run = Run::new(&linked, host(Box::new(refuse(po, 0))));
+    let out = run.dispatch("Pantry", "use", POST, USER);
+    refused(out, run.host(), "what the entity carries could not be counted");
+}
+
+/// D50: the world's carrier's lasting id was read from `ref-of`'s answer with
+/// neither its error nor its option looked at.
+#[test]
+fn d50_a_refused_or_missing_carrier_id_fails_the_run() {
+    let Some(backend) = backend() else { return };
+    let linked = linked(build(
+        &backend,
+        &[(
+            "beacon.pta",
+            "component Beacon {
+    sync var lit = 0
+    on use(other) {
+        let here = world.carrier
+        lit += 1
+    }
+}
+",
+        )],
+    ));
+    const CARRIER: u64 = 77;
+    let t = patina_wasm::abi::Types::new(&backend.resolve);
+    let v = &backend.resolved.version;
+    let spaces = format!("manifold:world/world-spaces@{v}");
+    let (cpo, _) = t
+        .option_payload(&t.result_of(&spaces, "scope-carrier").unwrap())
+        .unwrap();
+    let po = payload_of(&backend, "entity/entity", "ref-of");
+    let host = |ref_of: Box<dyn FnMut(&mut Cx<'_>, &[Val]) -> Result<Vec<Val>, Trap>>| {
+        let mut h = Scripted::new();
+        counter(&mut h, "beacon");
+        h.on("manifold:world/world-spaces#scope-carrier", move |cx, args| {
+            let rp = args[args.len() - 1].i32() as u32;
+            cx.u8(rp, 1);
+            cx.u64(rp + cpo, CARRIER);
+            Ok(vec![])
+        });
+        h.on("manifold:entity/entity#ref-of", ref_of);
+        h
+    };
+    // `query-error::not-declared` is case 1.
+    let mut run = Run::new(&linked, host(Box::new(refuse(po, 1))));
+    let out = run.dispatch("Beacon", "use", POST, USER);
+    refused(out, run.host(), "the carrier's lasting id could not be read");
+    // `ok(none)`: the carrier it was just handed is gone.
+    let mut run = Run::new(&linked, host(Box::new(ok)));
+    let out = run.dispatch("Beacon", "use", POST, USER);
+    refused(out, run.host(), "carrier is gone");
+}

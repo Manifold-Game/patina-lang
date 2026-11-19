@@ -431,3 +431,82 @@ fn p12c_a_setting_or_a_synced_var_is_enough() {
         assert!(o.errors().is_empty(), "{member}: {:#?}", o.errors());
     }
 }
+
+/// D52: the press's aim, read by a function a handler that isn't predicted calls,
+/// built and always answered none; the checker refused only a read in the
+/// handler's own body.
+#[test]
+fn d52_a_function_that_reads_aim_is_refused_where_no_press_is() {
+    let Some(o) = probe(
+        "component Scope {
+    sync var looks = 0
+    fn look() -> Hit? {
+        return entity.aim.trace(within: 20m, hits: .entities)
+    }
+    fn peer() -> Hit? { return look() }
+    on use(other) {
+        looks += 1
+        let a = look()
+        let b = peer()
+    }
+    predicted on press(@game:grapple) {
+        looks += 1
+        let c = peer()
+    }
+}
+",
+    ) else {
+        return;
+    };
+    let e = o.errors();
+    let got: Vec<_> = e
+        .iter()
+        .map(|e| (e.code, e.line, e.token.as_str()))
+        .collect();
+    assert_eq!(
+        got,
+        [("P0842", 9, "look()"), ("P0842", 10, "peer()")],
+        "{e:#?}"
+    );
+    assert!(
+        e[1].message.contains("calls `look`, which reads `aim`"),
+        "{}",
+        e[1].message
+    );
+}
+
+/// D52: `x.aim` on anything but the press's own body traced from the presser's
+/// eye all the same.
+#[test]
+fn d52_aim_is_read_only_on_the_presser() {
+    let Some(o) = probe(
+        "component Pointer {
+    sync var shots = 0
+    fn look(x: Entity) -> Hit? {
+        return x.aim.trace(within: 20m, hits: .entities)
+    }
+    predicted on press(@game:grapple) {
+        shots += 1
+        let hit = entity.aim.trace(within: 20m, hits: .entities) ?? return
+        server {
+            if let other = hit.entity {
+                let again = other.aim.trace(within: 5m, hits: .blocks)
+            }
+        }
+    }
+}
+",
+    ) else {
+        return;
+    };
+    let e = o.errors();
+    let got: Vec<_> = e
+        .iter()
+        .map(|e| (e.code, e.line, e.token.as_str()))
+        .collect();
+    assert_eq!(
+        got,
+        [("P0842", 4, "x.aim"), ("P0842", 11, "other.aim")],
+        "{e:#?}"
+    );
+}

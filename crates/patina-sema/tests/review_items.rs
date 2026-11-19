@@ -332,7 +332,6 @@ struct Fine: Motion {
     ok: bool
     speed: speed
     mode: Mode
-    at: Vec3
     target: Vec3? = none
     inner: Inner
     fn step(by: int) -> int { return by }
@@ -363,6 +362,40 @@ struct Free {
     assert_eq!(
         d[4].2,
         "`until` is an Until, which holds a Sound, and a `Motion` can't carry one: the engine keeps it as plain values"
+    );
+}
+
+/// D53: a motion whose values could take more than the engine's 64 bytes built,
+/// and its start failed at run time. Counted at the values' largest: a number
+/// may take 10 bytes, a place 24, a float 8.
+#[test]
+fn d53_a_motion_past_the_engines_64_bytes_is_refused_at_its_name() {
+    let d = mod_checks(
+        "struct Far: Motion {
+    a: Vec3
+    b: Vec3
+    c: Vec3
+    fn step(by: int) -> int { return by }
+}
+struct Edge: Motion {
+    a: Vec3
+    b: Vec3
+    s: speed
+    t: time
+    fn step(by: int) -> int { return by }
+}
+struct Plain {
+    a: Vec3
+    b: Vec3
+    c: Vec3
+}
+",
+    );
+    let got: Vec<(u32, &str)> = d.iter().map(|x| (x.0, x.1)).collect();
+    assert_eq!(got, [(1, "P0851")], "{d:?}");
+    assert_eq!(
+        d[0].2,
+        "`Far`'s values can take up to 72 bytes, and the engine starts a motion of at most 64"
     );
 }
 
