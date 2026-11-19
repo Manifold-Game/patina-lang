@@ -97,7 +97,9 @@ upgrade      = 'upgrade' '(' ident ')' block_body ;                     (* [O5] 
 function     = fn_sig ( block_body | '=>' expr NL ) ;                   (* [T2, O2] *)
 fn_sig       = 'fn' ident '(' param_list? ')' [ '->' type ] [ 'fails' Type ] ;
 param_list   = param { ',' param } ;
-param        = ident ':' [ '..' ] type [ '=' expr ] ;                   (* `values: ..int` = any number [C12] *)
+param        = ident [ ident ] ':' [ '..' ] type [ '=' expr ] ;         (* `values: ..int` = any number [C12] *)
+(* `for length: time`: a function's parameter whose label (what a call writes) is a *)
+(* keyword no body can read, then the name its body reads (P0224 without one).      *)
 
 handler      = [ 'predicted' ] 'on' trigger block_body ;                (* [D4, T5, A7, P2] *)
 trigger      = 'every' interval
@@ -159,14 +161,17 @@ From loosest to tightest:
 | 10 | call `f(…)`, member `.x`, optional member `?.x`, component `.Name`, `.Name?`, index `[i]` | |
 
 ```ebnf
-expr         = closure | wait_expr | 'start' call | 'try' expr
+expr         = closure | wait_expr | 'start' call | 'try' unary
              | if_expr | match | binary ;
 closure      = ( ident | '(' ident { ',' ident } ')' ) '=>' expr ;
 if_expr      = 'if' expr '{' expr '}' 'else' ( if_expr | '{' expr '}' ) ;   (* last expression [O2] *)
 match        = 'match' expr '{' { arm } '}' ;                                (* every case [O1] *)
 arm          = pattern [ 'where' expr ] '=>' ( expr | block_body ) NL ;
-wait_expr    = 'wait' ( 'until' expr | 'first' '{' { race_arm } '}' | expr )
-               [ ',' 'at_most' ':' expr ] ;                                   (* [M2, T6, O4] *)
+wait_expr    = 'wait' ( 'until' or_expr | 'first' '{' { race_arm } '}' | or_expr )
+               [ ',' 'at_most' ':' or_expr ] ;                                (* [M2, T6, O4] *)
+(* `or_expr`: an expression of the levels above `??`; `unary`: one of level 9 or 10. *)
+(* A `??` after a wait, or after `try x`, is what it gives: `wait arrow.landed ??    *)
+(* return` waits, then handles `none`; `wait (a ?? b)` writes the other. *)
 race_arm     = ( 'until' expr | expr ) '=>' ( expr | block_body ) NL ;
 
 primary      = literal | ident | Type | asset | '.' ident [ '(' args ')' ]    (* enum shorthand [M5] *)
@@ -238,16 +243,14 @@ checker will be stricter.
 - **Number literals:** `_` separators are assumed; hexadecimal, exponents and character
   literals are undecided.
 - **Strings:** multi-line strings.
-- **`wait x ?? y`:** how it groups.
-- **A parameter named by a keyword** (`for: time`) cannot be read in its own body.
 - **Doc comments:** whether `///` exists. A setting's end-of-line comment is already its
   tooltip [E6].
 - **Constants:** whether files can declare top-level constants (`const`), or settings
   cover it.
 - **Vector maths:** the corpus adds and scales vectors (`pivot + 1.2m * .up`) and uses
   direction shorthand (`.up`). Operators on host types need a rule.
-- **`try`:** decided in A1 for passing a failure on; its exact place in expressions is
-  assumed here.
+- **`try`:** decided in A1 for passing a failure on. It takes a unary expression, so
+  `try f() ?? y` is `(try f()) ?? y`, as with a wait.
 - **Generics:** only the host's types are generic (`Memory<T>`, `[T]`); whether creators
   can write generic functions or structs is undecided. As far as traits need them
   (rung 7): a parameter whose type is a trait takes any struct offering it, and the

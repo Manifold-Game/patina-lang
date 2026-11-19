@@ -92,6 +92,7 @@ fn param(p: &HandlerParam, s: &mut Sides) {
     let HandlerParam {
         name,
         name_range,
+        label,
         ty,
         filter,
         with,
@@ -99,7 +100,7 @@ fn param(p: &HandlerParam, s: &mut Sides) {
         with_ranges,
         default,
     } = p;
-    s.what(&(name, ty, filter, with, default));
+    s.what(&(name, label, ty, filter, with, default));
     s.place(&(name_range, with_at, with_ranges));
 }
 

@@ -787,8 +787,18 @@ impl<'a> Handler<'a> {
 }
 
 impl<'a> Param<'a> {
+    /// Its name, which a call writes as its label.
     pub fn name(self) -> Option<&'a SyntaxToken> {
         name_token(self.0)
+    }
+    /// The name its body reads when it is not the label: `length` of `for length:
+    /// time` [C12].
+    pub fn inner(self) -> Option<&'a SyntaxToken> {
+        self.0
+            .nodes()
+            .filter(|n| n.kind == K::Name)
+            .nth(1)
+            .and_then(|n| n.token_kind(K::Ident))
     }
     pub fn ty(self) -> Option<TypeRef<'a>> {
         self.0.nodes().find_map(TypeRef::cast)

@@ -5,7 +5,7 @@
 component Effects {
     sync var applied = 0
 
-    pub fn apply(effect: Effect, for: time) {
+    pub fn apply(effect: Effect, for length: time) {
         applied += 1
     }
 }

@@ -7386,7 +7386,7 @@ impl Cx<'_> {
                 .params
                 .iter()
                 .skip(1)
-                .map(|p| (p.name.clone(), p.ty))
+                .map(|p| (p.label().to_string(), p.ty))
                 .collect(),
             withs: f.params.iter().skip(1).map(|p| p.with.clone()).collect(),
             defaults: f.params.iter().skip(1).map(|p| p.default.clone()).collect(),
@@ -8290,7 +8290,11 @@ impl Cx<'_> {
             ret: f.ret,
             fails: f.fails,
             waits: f.waits,
-            params: f.params.iter().map(|p| (p.name.clone(), p.ty)).collect(),
+            params: f
+                .params
+                .iter()
+                .map(|p| (p.label().to_string(), p.ty))
+                .collect(),
             withs: f.params.iter().map(|p| p.with.clone()).collect(),
             defaults: f.params.iter().map(|p| p.default.clone()).collect(),
             rest: f.rest,

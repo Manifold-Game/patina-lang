@@ -1222,6 +1222,11 @@ impl Parser {
                 self.bump();
             }
             self.name();
+            // `for length: time`: the label callers write, then the name the body
+            // reads, for a label no body can read (`for` is a keyword) [C12].
+            if self.at_kind(K::Ident) && self.peek_nth(1).is_some_and(|t| t.text == ":") {
+                self.name();
+            }
             if self.eat(":") {
                 // `stack: look ItemStack`: the host function only reads it, so the
                 // caller keeps it [A6]. A prelude's word; the checker says so
@@ -1757,13 +1762,15 @@ impl Parser {
     }
 
     /// `wait 7s`, `wait until c`, `wait first { arm … }`, each with an optional
-    /// `, at_most: t` [M2, T6, O4].
+    /// `, at_most: t` [M2, T6, O4]. A `??` after any of them is what the wait gives:
+    /// `wait arrow.landed ?? return`, `wait x, at_most: 5s ?? return` (its operands
+    /// stop before `??`; `wait (a ?? b)` writes the other).
     fn wait_expr(&mut self) {
         self.start(K::WaitExpr);
         self.bump();
         if self.at("until") {
             self.bump();
-            self.expr();
+            self.expr_bp(1);
         } else if self.at("first") && self.peek_nth(1).is_some_and(|t| t.text == "{") {
             self.bump();
             let outer = self.enter_braces();
@@ -1802,7 +1809,7 @@ impl Parser {
             self.bump();
             self.expect(":");
             self.finish();
-            self.expr();
+            self.expr_bp(1);
         }
         self.finish();
     }
@@ -2205,7 +2212,7 @@ impl Parser {
 const MAX_LIST_TYPE_DEPTH: usize = 4;
 
 /// Words that never stand alone as a value.
-fn is_reserved(word: &str) -> bool {
+pub fn is_reserved(word: &str) -> bool {
     matches!(
         word,
         "component"

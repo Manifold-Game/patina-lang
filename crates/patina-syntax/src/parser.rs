@@ -601,6 +601,11 @@ impl<'t> Parser<'t> {
                     self.feature("param.sum");
                 }
                 self.word()?;
+                // `for length: time`: a label, then the name the body reads [C12].
+                if self.at_kind(Kind::Word) && self.peek_at(1).is(":") {
+                    self.bump();
+                    self.feature("param.inner_name");
+                }
                 self.expect(":")?;
                 if self.eat("..") {
                     self.feature("param.variadic");
@@ -1228,11 +1233,13 @@ impl<'t> Parser<'t> {
         }
     }
 
+    /// A `??` after a wait is what the wait gives: its operands stop before `??`
+    /// (`binary(3)`), as the tree parser's do.
     fn wait_expr(&mut self) -> R {
         self.expect("wait")?;
         if self.eat("until") {
             self.feature("wait.until");
-            self.expr()?;
+            self.binary(3)?;
         } else if self.at("first") && self.peek_at(1).is("{") {
             self.bump();
             self.bump();
@@ -1257,7 +1264,7 @@ impl<'t> Parser<'t> {
             }
         } else {
             self.feature("wait.value");
-            self.expr()?;
+            self.binary(3)?;
         }
         if self.at(",") && self.peek_at(1).is("at_most") {
             self.bump();
@@ -1265,7 +1272,7 @@ impl<'t> Parser<'t> {
         if self.eat("at_most") {
             self.feature("wait.at_most");
             self.expect(":")?;
-            self.expr()?;
+            self.binary(3)?;
         }
         Ok(())
     }

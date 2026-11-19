@@ -334,8 +334,12 @@ pub struct AmountSig {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HandlerParam {
+    /// The name its body reads.
     pub name: String,
     pub name_range: TextRange,
+    /// The label a call writes, when it is not the name: `for` of a function's
+    /// `for length: time`, a label no body can read [C12].
+    pub label: Option<String>,
     /// The type the handler sees: the filter when one is named, else the event's.
     pub ty: Ty,
     /// A narrower type than the event's: the handler runs only for those [D21].
@@ -349,6 +353,13 @@ pub struct HandlerParam {
     pub with_ranges: Vec<TextRange>,
     /// A request's value the sender may leave out: what it is then [rung 13].
     pub default: Option<Const>,
+}
+
+impl HandlerParam {
+    /// The label a call writes for it: its name, unless it has a label of its own.
+    pub fn label(&self) -> &str {
+        self.label.as_deref().unwrap_or(&self.name)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -873,7 +884,7 @@ pub fn held_calls(
                 .find(|c| c.is_component() && c.name == *component)
                 .and_then(|c| c.func(func))
                 .filter(|(_, f)| f.public && f.ret == Ty::Unit && f.fails.is_none())
-                .map(|(_, f)| f.params.iter().map(|p| (p.name.clone(), p.ty)).collect()),
+                .map(|(_, f)| f.params.iter().map(|p| (p.label().to_string(), p.ty)).collect()),
             Held::Host { part, func } => {
                 let receiver = match part {
                     Some(part) => prelude
@@ -900,6 +911,7 @@ pub fn held_calls(
         let param = |name: String, ty: Ty| HandlerParam {
             name,
             name_range: at,
+            label: None,
             ty,
             filter: None,
             with: Vec::new(),
@@ -1106,6 +1118,7 @@ pub fn event_values(components: &mut [ComponentSig]) -> Vec<(String, Diagnostic)
                     HandlerParam {
                         name: SOURCE.to_string(),
                         name_range: at,
+                        label: None,
                         ty: Ty::Int,
                         filter: None,
                         with: Vec::new(),
@@ -1975,6 +1988,7 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
                     HandlerParam {
                         name: "self".into(),
                         name_range: fs.name_range,
+                        label: None,
                         ty: me,
                         filter: None,
                         with: Vec::new(),
@@ -2767,6 +2781,7 @@ pub fn offered_defaults(prelude: &HostPrelude, components: &mut [ComponentSig]) 
                         .map(|(n, ty)| HandlerParam {
                             name: n,
                             name_range: at,
+                            label: None,
                             ty,
                             filter: None,
                             with: Vec::new(),
@@ -4290,7 +4305,27 @@ fn fn_sig(
     let mut rest = false;
     let count = f.params().count();
     for (i, p) in f.params().enumerate() {
-        let Some(pname) = p.name() else { continue };
+        let Some(label) = p.name() else { continue };
+        // `for length: time`: callers write `for:`, the body reads `length` [C12].
+        let pname = p.inner().unwrap_or(label);
+        if p.inner().is_none()
+            && (patina_syntax::is_reserved(&label.text) || matches!(label.text.as_str(), "true" | "false"))
+        {
+            diags.push(
+                Diagnostic::error(
+                    "P0224",
+                    label.range,
+                    format!(
+                        "the body can't read `{}`: give it a name, `{} length: time`",
+                        label.text, label.text
+                    ),
+                )
+                .help(format!(
+                    "callers still write `{}:`; the name after it is what the function's code reads",
+                    label.text
+                )),
+            );
+        }
         lower_name_check(pname, diags);
         param_clash(sig, named, pname, code, diags);
         if let Some(d) = p.default() {
@@ -4357,6 +4392,7 @@ fn fn_sig(
         params.push(HandlerParam {
             name: pname.text.clone(),
             name_range: pname.range,
+            label: p.inner().map(|_| label.text.clone()),
             ty,
             filter: None,
             // What it must carry, or for a list, what each of its items does:
@@ -4600,6 +4636,7 @@ fn handler_sig(
             params.push(HandlerParam {
                 name: pn.text.clone(),
                 name_range: pn.range,
+                label: None,
                 ty: written.unwrap_or(Ty::None),
                 filter: None,
                 with: p
@@ -4800,6 +4837,7 @@ fn handler_sig(
         params.push(HandlerParam {
             name: pname.text.clone(),
             name_range: pname.range,
+            label: None,
             ty,
             filter,
             with,
@@ -5075,6 +5113,7 @@ fn request_sig(
         params.push(HandlerParam {
             name: pn.text.clone(),
             name_range: pn.range,
+            label: None,
             ty,
             filter: None,
             with: p
