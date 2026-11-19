@@ -1,0 +1,283 @@
+# Performance: what Patina's speed is, measured
+
+[Performance goals](performance-goals.md) gave Patina's speed targets before a compiler
+existed. This page measures them: the same work in Patina, in Rust compiled to a wasm
+guest in the same engine sandbox, in native Rust, and in LuaJIT, Lua 5.4 and CPython. The
+harness is `bench/` ([its README](../bench/README.md)); the figures below are one run of
+`bench/run.sh`, `bench/results/2026-11-19-0235-0e60c14.jsonl`.
+
+**Where and on what.** 2026-11-19, the laptop (Ryzen AI 9 HX 375), every row pinned to
+CPUs 0–3 (its full-speed Zen 5 cores, 4.8–5.0 GHz by `power-check` before the run), the
+machine held alone through the build lease. patina-lang `0e60c14` (main `3546c72` and
+the bench), engine `d3bc73a70b`, rustc 1.96.1, CPython 3.14.9, Lua 5.4.9, LuaJIT 2.1.
+GDScript and Luau are not installed, so their rows in the goals stay projections.
+
+## The verdict
+
+| Target (from the goals) | Measured | Holds? |
+|---|---|---|
+| Tight compute loops about **2–4× slower than a Rust wasm mod** | `ints` 2.36×, `structs` 2.43×, `floats` 0.99×, `strings` 0.44×, **`maps` 28×** | **On four of five.** `floats` and `strings` beat it. `maps` misses by a wide margin: a map finds a key by looking at every entry. |
+| Typical gameplay code about **1–1.5× a Rust wasm mod** | `scouts` 0.68×, the timer's own dispatch 0.89× | **Yes, better than the target.** Patina is faster than the Rust guest here. |
+| **5–20× faster than CPython** | `ints` 17×, `floats` 16×, `structs` 31×, **`strings` 3.8×**, **`maps` 0.31×** | **On three of five** (`structs` past the range). CPython is faster on `maps` and only 3.8× slower on `strings`: those kernels run inside CPython's C built-ins. |
+| **5–20× faster than standard Lua** (5.4) | `structs` 37×, `strings` 6.1×, **`ints` 4.55×**, **`floats` 3.5×**, **`maps` 0.03×** | **On two of five.** `ints` just misses (Patina's checked arithmetic); `floats` misses for the sandbox's sake (the Rust guest only manages 3.4× too); `maps` misses for the map. |
+| Patina **2–5× slower than native** | `ints` 3.9×, `floats` 2.6×, `strings` 1.2×, **`structs` 6.0×**, **`maps` 41×** | **On three of five.** |
+| LuaJIT **1.5–5× slower than native** | 0.65× to 5.15× | LuaJIT is better than projected: at native speed on `floats`, `structs` and `strings`, faster than Rust's `HashMap` on `maps`. It is 3.8× faster than Patina in the geometric mean, and slower only on `ints`. |
+
+In one line: **Patina is where the goals put it against a Rust mod, and ahead of it on
+gameplay code; it misses against native and Lua 5.4 mostly because of the sandbox and
+the decided integer semantics, which tax a Rust mod alike; and its maps are far too
+slow.** Each miss is taken apart [below](#why-the-misses-miss), with what would fix it.
+
+## The workloads
+
+Every language runs the same five kernels at the same sizes and must give the same
+answer (the harness checks it), so a kernel that does less work can't look fast. Each
+is written as that language's programmer writes it; nothing on the Patina side is
+hand-tuned that the Rust side doesn't get.
+
+| Kernel | What it does | Size |
+|---|---|---|
+| `ints` | the total Collatz steps for every start 1..N: `%`, `div`, `*`, `+`, a while in a for | N = 100,000 (10.8 million steps) |
+| `floats` | Mandelbrot: the points of an S×S grid still bounded after I iterations | S = 400, I = 100 |
+| `structs` | a damped 3-D spring integrated with a vector struct `V` and its methods `plus`, `times`, `dot` | 300,000 steps |
+| `maps` | 100,000 pseudo-random draws counted into 256 buckets, `m[k] = (m[k] ?? 0) + 1` | |
+| `strings` | build `"quest{i % 97}/task{i % 13}"`, test `starts_with` and `after` | 100,000 keys |
+| `scouts` (gameplay) | 48 scouts, every tick: own position, `entity.nearby(Marker, within: 12m)`, each found marker's position, the nearest, two synced vars | 400 markers on a 2 m grid; about 112 found by each scout |
+
+- **Patina** (`bench/patina`): a component per kernel, its size a setting, the kernel a
+  function of the component (`structs`: methods of `V`), run by `on every 0.025s` (each
+  tick) into a `sync var`. A map can only live in a component's `var`, so `maps` keeps
+  it there and empties it as it sums; a list a script builds doesn't exist yet, so
+  there is no array kernel.
+- **Rust** (`bench/kernels`): idiomatic Rust, cargo's release profile as a mod author
+  has it (no overflow checks; the kernels never overflow, so the answers agree). One
+  source for **native** (`bench/native`) and for the **Rust wasm guest**
+  (`bench/rust-guest`): a mod built by the engine's own `cargo-mod`, whose components
+  carry entity timers run by one timer system, the dispatch Patina's `on every`
+  lowers to. Its `scouts` use the SDK: `Entities::offering` and `Entities::position`,
+  the host calls Patina's `entity.nearby` and `.position` make.
+- **CPython** (`bench/python/kernels.py`), **Lua 5.4 and LuaJIT**
+  (`bench/lua/kernels.lua`, one source; LuaJIT, being Lua 5.1, gets `math.floor(a / b)`
+  where 5.4 has `a // b`). `scouts` exists only in the two guests: it is about engine
+  calls.
+
+**How each is timed.** Three warm-up runs, then nine measured; the median.
+Native and the interpreters time one call in-process (`Instant`, `perf_counter`,
+`os.clock`, which is CPU time, equal to wall time for a pinned single thread);
+interpreter start-up isn't counted. Patina and the Rust guest run in one headless
+server (`e2e/manifold/tests/speed.rs`): each kernel's entity spawned alone, each run a
+tick, read from the engine's cost ledger (the wall time and fuel of the mod's timer
+system in that tick). Both guests run on the game-module sandbox a delivered mod gets:
+Cranelift, the fuel meter and the NaN rewrite.
+
+## The tables
+
+Median wall time of one run, ms (min–max over the nine measured runs):
+
+| Kernel | native Rust | Rust wasm guest | Patina | LuaJIT 2.1 | Lua 5.4 | CPython 3.14 |
+|---|---:|---:|---:|---:|---:|---:|
+| `ints` | 6.73 (6.71–6.78) | 11.13 (11.10–11.47) | 26.24 (26.19–26.41) | 34.69 (34.67–34.75) | 119 (118–121) | 433 (423–441) |
+| `floats` | 9.05 (9.04–9.06) | 23.54 (23.34–24.08) | 23.33 (22.97–23.64) | 9.25 (9.24–9.25) | 80.87 (80.53–81.19) | 376 (375–423) |
+| `structs` | 1.13 (1.13–1.13) | 2.80 (2.75–2.92) | 6.80 (6.77–7.09) | 1.13 (1.13–1.15) | 255 (254–257) | 208 (205–209) |
+| `maps` | 0.79 (0.78–0.80) | 1.16 (1.15–1.17) | 32.37 (28.64–32.92) | 0.51 (0.51–0.52) | 1.09 (1.09–1.09) | 10.11 (10.08–10.16) |
+| `strings` | 2.81 (2.80–2.81) | 7.58 (7.52–7.77) | 3.31 (3.24–3.74) | 3.03 (3.01–3.04) | 20.13 (19.93–20.18) | 12.54 (12.52–12.70) |
+
+Ratios of the medians (above 1: the first is slower):
+
+| Kernel | Patina / native | Patina / Rust guest | Rust guest / native | LuaJIT / native | Lua 5.4 / Patina | CPython / Patina | LuaJIT / Patina |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| `ints` | 3.90× | 2.36× | 1.65× | 5.15× | 4.55× | 17× | 1.32× |
+| `floats` | 2.58× | 0.99× | 2.60× | 1.02× | 3.47× | 16× | 0.40× |
+| `structs` | 6.02× | 2.43× | 2.48× | 1.00× | 37× | 31× | 0.17× |
+| `maps` | 41× | 28× | 1.47× | 0.65× | 0.03× | 0.31× | 0.02× |
+| `strings` | 1.18× | 0.44× | 2.70× | 1.08× | 6.07× | 3.78× | 0.91× |
+| geometric mean | 4.94× | 2.33× | 2.12× | 1.30× | 2.61× | 6.26× | 0.26× |
+
+**Fuel** of one run in the engine (one unit a wasm operator, counted before Cranelift
+optimises; deterministic, the same on every machine). The last column is how many
+units Patina's code retires a microsecond: the meter's reference is 16,000–19,000
+(`manifold-wasm-host-core/src/metering.rs:22`), so a figure well above it means
+operators the meter charges and Cranelift removes.
+
+| Kernel | Patina | Rust wasm guest | Patina / Rust | Patina's fuel per µs |
+|---|---:|---:|---:|---:|
+| `ints` | 1,195,918,419 | 227,834,810 | 5.25× | 45,574 |
+| `floats` | 359,839,009 | 171,712,214 | 2.10× | 15,421 |
+| `structs` | 118,801,384 | 27,004,186 | 4.40× | 17,479 |
+| `maps` | 490,313,998 | 29,591,164 | 17× | 15,146 |
+| `strings` | 84,579,166 | 114,760,613 | 0.74× | 25,514 |
+| `idle` (dispatch) | 882 | 4,040 | 0.22× | |
+| `scouts` (a scout's run) | 34,452 | 272,061 | 0.13× | |
+
+**Gameplay.** A scout's run takes **47.7 µs in Patina and 70.1 µs in the Rust guest**
+(0.68×); the 48 scouts' tick, 3.1 ms and 4.1 ms. A timer whose body only counts (the
+dispatch alone, `idle`): 16 µs and 18 µs a run.
+
+## Why the misses miss
+
+Two diagnostics take the costs apart (both in `bench/run.sh`'s output):
+
+- **The sandbox taken apart** (`speed.rs`, `sandbox`): the Rust kernels as a bare wasm
+  module (`bench/kernels-wasm`) on the engine's own game-module wasmtime: plain, with
+  the fuel meter, and with the meter and the NaN rewrite in the order the engine
+  applies them. Its last column agrees with the Rust guest in the engine to within 4%,
+  so a mod's dispatch is not part of a kernel's time.
+- **Patina's variants** (`bench/patina/scripts/diag.pta`): a kernel with one cost
+  taken away.
+
+| Rust kernel | native | bare wasm | + fuel meter | + meter + NaN rewrite | Rust guest |
+|---|---:|---:|---:|---:|---:|
+| `ints` | 6.73 | 10.94 (1.63×) | 11.12 (1.65×) | 11.11 (1.65×) | 11.13 (1.65×) |
+| `floats` | 9.05 | 17.12 (1.89×) | 17.37 (1.92×) | 22.77 (2.52×) | 23.54 (2.60×) |
+| `structs` | 1.13 | 1.68 (1.49×) | 1.68 (1.49×) | 2.83 (2.51×) | 2.80 (2.48×) |
+| `maps` | 0.79 | 1.08 (1.37×) | 1.14 (1.44×) | 1.14 (1.44×) | 1.16 (1.47×) |
+| `strings` | 2.81 | 7.13 (2.54×) | 7.67 (2.73×) | 7.60 (2.71×) | 7.58 (2.70×) |
+| `ints` with Patina's semantics (below) | 10.56 | 23.16 (2.19×) | 27.31 (2.59×) | 25.95 (2.46×) | – |
+
+| Patina variant | ms | the kernel's ms | fuel | the kernel's fuel |
+|---|---:|---:|---:|---:|
+| `ints` with `n + n + n + 1`: no checked multiply | 25.42 | 26.24 | 1,235,132,215 | 1,195,918,419 |
+| `maps` without the map: the draws alone | 0.48 | 32.37 | 14,101,435 | 490,313,998 |
+| `maps` with 16 buckets, not 256 | 3.56 | 32.37 | 57,518,656 | 490,313,998 |
+| `structs` with `V`'s methods written out: no calls | 2.74 | 6.80 | 48,601,354 | 118,801,384 |
+
+### `maps`: the map looks at every entry (misses every target)
+
+The map is 98.5% of the kernel: without it the draws take 0.48 ms of 32.4. A map
+finds a key by walking its rows in order (`patina-ir/src/maps.rs:101`, `find`; the
+cost is stated in `docs/limits.md`), and `m[k] = (m[k] ?? 0) + 1` walks them twice,
+since `+=` through a key isn't built (`limits.md:166`). With 256 keys a draw looks at
+about 256 rows; with 16, the kernel is 9× faster (3.56 ms), and still 3× the Rust
+guest's `HashMap` at 256.
+
+**What would fix it (compiler, runtime library):** an index beside the rows, a small
+open-addressing hash table built when the map is decoded and kept as rows are added
+(the rows stay in insertion order, as the language promises), so a lookup is one or
+two probes; and one lookup for a read-modify-write, through `+=` on a key. That
+should bring `maps` near the Rust guest's 1.2 ms. The map's decode and encode at a
+run's start and end (not exercised here: the kernel empties its map) are the next
+cost after that.
+
+**Also seen:** the same `maps` kernel took 24.6 ms in the first measured run
+(`bench/results/2026-11-19-0229-4ddd6ae.jsonl`, the Patina mod without `diag.pta`) and
+32.4 ms in every run after it, each run steady within itself. The only difference is
+what else the module holds, so the scan loop is sensitive to where its code lands.
+An index removes the loop, and the question with it.
+
+### `ints`: Patina's integer semantics, not its code (misses Lua 5.4 by a little)
+
+Rust written with Patina's semantics, `checked_add` and `checked_mul` that fail on
+overflow and `div_euclid` and `rem_euclid` that round down (`bench/kernels`,
+`ints_checked`), runs in **25.95 ms** in the same sandbox: Patina's `ints` runs in
+**26.24**. So Patina's code generation costs nothing here that LLVM would remove: the
+2.36× is what the decided semantics cost in wasm (overflow fails the run,
+`decisions.md:204`; `div` and `%` round down, B8). Native, the same checks cost 1.57×
+(10.56 against 6.73 ms); in wasm, with no overflow flag to branch on, they cost 2.3×.
+The checked multiply is not it: without it Patina is 3% faster.
+
+**What would bring it under 5× against Lua 5.4 (compiler):** drop the checks it can
+prove can't fire (a `for` loop's counter, which never passes its end), and lower `div`
+and `%` by a positive constant without their run-time checks: by a power of two, they
+are an arithmetic shift and a mask, exactly, with rounding down. Today every `%` and
+`div` checks for a zero and a -1 divisor even when the divisor is the literal 2
+(`patina-ir/src/lower.rs:2214-2260`), and a checked multiply divides to check
+(`lower.rs:2306`).
+
+**The fuel half matters more.** Patina's `ints` spends **1.20 billion** fuel where Rust
+with the same checks spends **0.52 billion**, in the same time: 2.3× the operators for
+the same work. Cranelift folds what Patina emits around a constant operand (`Eqz.I64
+2i64`, `Eq.I64 2i64, -1i64`, the divisor's sign test, visible in `patina build --emit
+pir`), but the meter counts every one of them before it does. Fuel is a mod's budget
+(100 million a tick by default, `manifold-wasm-host-core/src/budget.rs:42`), so a
+Patina mod spends its budget faster than its work warrants: 2.3× on `ints` against
+Rust with the same checks, and across the kernels its fuel runs 2.1–5.3× the Rust
+guest's where its time runs 1–2.4×. **Fix (compiler, cheap):** fold
+constants and specialise checks with a constant operand when lowering, before the
+meter ever sees them.
+
+### `structs`: calls Patina doesn't inline, and the NaN rewrite (misses native)
+
+With `V`'s methods written out by hand, the kernel takes **2.74 ms, the Rust guest's
+time** (2.80). The rest of Patina's 6.80 ms is ten calls a step to `plus`, `times` and
+`dot`, each returning three floats, which Cranelift doesn't inline across functions.
+**Fix (compiler):** inline small functions and methods, the first job of the optimiser
+the architecture plans and hasn't built (`compiler-architecture.md:216`). The other
+half of the 6× to native is the sandbox's, below: the Rust guest is 2.5× native.
+
+### `floats`: the sandbox, not Patina (misses Lua 5.4; Patina equals the Rust guest)
+
+Patina runs `floats` as fast as the Rust guest (0.99×), so no change to Patina's
+compiler moves this row. The Rust guest's 2.6× to native is Cranelift's code (1.89×)
+and the engine's **NaN rewrite, +31%** on `floats` and **+68%** on `structs` (over the
+metered module): it makes
+every NaN a float operation could produce the canonical one, so the bytes are the
+same on every host (`manifold-wasm-host/src/mod_instance.rs:320`,
+`manifold-wasm-meter/src/nan.rs`), and does it after every float operation. **What
+would fix it (engine, its call):** canonicalise only where a NaN's bits can be seen (a
+store, a reinterpret, a value leaving the module), since arithmetic and comparisons
+can't tell one NaN from another. That is a determinism decision for the engine's final
+list, not something this job measured to be safe. The fuel meter costs little: 0–7%.
+
+### `strings`: CPython's strings are C (misses CPython; Patina is at native speed)
+
+Patina's `strings` is 1.18× native Rust and 0.44× the Rust guest (whose `format!`
+machinery is 2.5× native in wasm before the sandbox adds anything). CPython is only
+4.5× native here because the kernel spends its time inside CPython's f-strings and
+`startswith`, which are C. The goal's premise, CPython 30–100× native, holds for code
+written in Python, not for code that calls its built-ins; the same is behind CPython's
+`maps` (a C dict). Nothing in Patina to fix.
+
+## Gameplay: engine calls dominate, and Patina reaches them with less code
+
+A scout's run is one search, about 112 position reads, a `min_by` and two synced vars:
+47.7 µs in Patina, 70.1 in the Rust guest, about 0.4 µs a host call. The guest work
+around the calls is what differs: 34,000 fuel a run in Patina, 272,000 in the Rust
+guest, whose SDK decodes the search's rows into a `Vec`, decodes each position through
+the generated bindings, and stages every scout's component for the system. So the
+target holds with room, and it holds because Patina lowers straight onto the host
+interface. (A Rust mod written against the raw bindings instead of the SDK could be
+faster; that is not what a mod author writes, and not measured.)
+
+## What it means for a mod
+
+- Compute this heavy doesn't belong in one tick in either language: Patina's `ints`
+  run is 12 ticks' fuel budget, the Rust guest's 2.3.
+- Until the map has an index, a map used in a tight loop should stay small: 16 keys
+  are 9× faster than 256.
+- Small struct methods called in a hot loop cost about 2.5× their arithmetic until
+  Patina inlines them.
+
+## Not measured, and what this doesn't say
+
+- **One machine.** The browser host (V8, the same bytes) and the Windows desktop
+  aren't measured; their ratios may differ. Winch, the baseline tier the goals plan
+  for editing, isn't measured: the game-module sandbox compiles with Cranelift.
+- **One size per kernel**, a few to tens of milliseconds a run. A run's strings are
+  never freed until it ends; a run that makes many more would meet the 64 MiB run
+  memory first. Not measured.
+- **The Rust guest's `scouts`** uses the SDK as a mod author would; not a hand-tuned
+  Rust floor.
+- GDScript and Luau: not installed, not measured.
+
+## How to rerun it
+
+```sh
+bench/run.sh            # build (release), then every row pinned, 3 warm-ups and 9 runs
+bench/run.sh --check    # each row once: do the answers agree?
+```
+
+`BENCH_CPUS` changes the cores (default `0-3`), `CARGO_MOD` the packer that builds the
+Rust guest (default: the linked engine's `target/test-fast/cargo-mod`; it must say the
+engine's commit, and the script refuses one that doesn't). It needs `python3`,
+`lua5.4`, `luajit`, the wasm32 target, and what the e2e workspace needs
+(`e2e/manifold/README.md`). Where `~/.local/bin/power-check` exists it runs first and
+a throttled machine refuses the run. Each run writes `bench/results/<date>-<head>.jsonl`
+(a `--check` run's file is not kept) and prints these tables (`bench/table.py`).
+On the laptop, with the build cached: about 3 minutes, most of it CPython and Lua 5.4;
+a cold engine build adds about 20.
+
+The speed test is not a release gate (`e2e/manifold/release-gates.sh`): it is
+`#[ignore]`d and only `bench/run.sh` runs it. A gate on it would hold the ratios to
+the Rust guest (they move less than the times), and add under a minute to a rung's
+full verification (the test runs in 5 seconds; the Rust guest builds in about a
+minute cold, a second warm).

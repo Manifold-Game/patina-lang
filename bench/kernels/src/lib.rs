@@ -31,7 +31,10 @@ pub mod sizes {
 pub const KERNELS: [(&str, fn() -> i64); 5] = [
     ("ints", || ints(black_box(sizes::INTS_N))),
     ("floats", || {
-        floats(black_box(sizes::FLOATS_SIDE), black_box(sizes::FLOATS_ITERS))
+        floats(
+            black_box(sizes::FLOATS_SIDE),
+            black_box(sizes::FLOATS_ITERS),
+        )
     }),
     ("structs", || structs(black_box(sizes::STRUCTS_STEPS))),
     ("maps", || {
@@ -56,6 +59,32 @@ pub fn ints(top: i64) -> i64 {
     }
     total
 }
+
+/// A diagnostic, not a kernel of the benchmark: `ints` with Patina's integer
+/// semantics, written as Rust says them: `+` and `*` that fail on overflow, and `div`
+/// and `%` that round down (`div_euclid`, `rem_euclid`: the same for a positive
+/// divisor). What LLVM makes of the checks Patina's compiler emits.
+pub fn ints_checked(top: i64) -> i64 {
+    let mut total: i64 = 0;
+    let mut start: i64 = 1;
+    while start <= top {
+        let mut n = start;
+        while n != 1 {
+            if n.rem_euclid(2) == 0 {
+                n = n.div_euclid(2);
+            } else {
+                n = 3i64.checked_mul(n).unwrap().checked_add(1).unwrap();
+            }
+            total = total.checked_add(1).unwrap();
+        }
+        start = start.checked_add(1).unwrap();
+    }
+    total
+}
+
+/// The diagnostics by name, at the benchmark's sizes (not in the tables' kernels).
+pub const DIAGNOSTICS: [(&str, fn() -> i64); 1] =
+    [("ints-checked", || ints_checked(black_box(sizes::INTS_N)))];
 
 /// Float loops: the points of a `side` x `side` grid over [-2, 1] x [-1, 1] still
 /// bounded after `most` iterations of the Mandelbrot map.

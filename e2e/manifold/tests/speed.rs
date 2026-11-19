@@ -101,11 +101,17 @@ fn patina_parts(mod_dir: &Path, component: &str) -> Vec<String> {
         .filter(|l| !l.starts_with('#'))
         .filter_map(|l| l.split_whitespace().next())
         .filter(|part| {
-            *part == component || part.strip_prefix(component).is_some_and(|r| r.starts_with("--"))
+            *part == component
+                || part
+                    .strip_prefix(component)
+                    .is_some_and(|r| r.starts_with("--"))
         })
         .map(|part| format!("\"{PATINA}:{part}\": ()"))
         .collect();
-    assert!(!parts.is_empty(), "the Patina bench mod has a `{component}`");
+    assert!(
+        !parts.is_empty(),
+        "the Patina bench mod has a `{component}`"
+    );
     parts
 }
 
@@ -135,6 +141,17 @@ fn rig() -> Rig {
             &[format!("\"{RUST}:{k}\": ({fields})")],
         );
     }
+    // The diagnostics (bench/patina/scripts/diag.pta), and `maps` with 16 buckets.
+    for d in ["ints_by_adding", "maps_no_map", "structs_flat"] {
+        archetype(&pack, &format!("p-{d}"), &patina_parts(&dir, d));
+    }
+    let mut maps16 = patina_parts(&dir, "maps");
+    for p in &mut maps16 {
+        if p.contains("--settings") {
+            *p = format!("\"{PATINA}:maps--settings\": (n: 100000, buckets: 16)");
+        }
+    }
+    archetype(&pack, "p-maps16", &maps16);
     let mut marker = patina_parts(&dir, "marker");
     marker.push(format!("\"{RUST}:marker\": (kind: 0)"));
     archetype(&pack, "marker", &marker);
@@ -276,7 +293,11 @@ fn print_row(lang: &str, kernel: &str, result: i64, ticks: &[Tick], per: usize) 
     let per = per as f64;
     println!(
         "{{\"lang\": \"{lang}\", \"kernel\": \"{kernel}\", \"result\": {result}, \"runs_us\": [{}], \"fuel\": [{}], \"tick_us\": [{}], \"per\": {per}}}",
-        json_list(ticks.iter().map(|t| format!("{:.1}", t.wall_us as f64 / per))),
+        json_list(
+            ticks
+                .iter()
+                .map(|t| format!("{:.1}", t.wall_us as f64 / per))
+        ),
         json_list(ticks.iter().map(|t| format!("{:.0}", t.fuel as f64 / per))),
         json_list(ticks.iter().map(|t| format!("{:.1}", t.tick_us))),
     );
@@ -294,15 +315,28 @@ fn kernel(rig: &mut Rig, lang: &str, kernel: &str, expected: Option<i64>) {
         "patina" => (
             PATINA,
             format!("{PATINA}:{kernel}--public"),
-            format!("{PACK}:p-{kernel}"),
+            format!("p-{kernel}"),
         ),
-        _ => (RUST, format!("{RUST}:{kernel}"), format!("{PACK}:r-{kernel}")),
+        _ => (RUST, format!("{RUST}:{kernel}"), format!("r-{kernel}")),
     };
+    run_one(rig, module, &archetype, &key, (lang, kernel), expected);
+}
+
+/// Spawn one entity of `archetype` alone, measure its timer's runs, check its answer
+/// (the first int of `key`) and print the row as `label`.
+fn run_one(
+    rig: &mut Rig,
+    module: &'static str,
+    archetype: &str,
+    key: &str,
+    (lang, kernel): (&str, &str),
+    expected: Option<i64>,
+) {
     let at = rig.at + glam::Vec3::new(-6.0, 0.0, 4.0);
-    let entity = support::spawn(&mut rig.server, &archetype, at);
+    let entity = support::spawn(&mut rig.server, &format!("{PACK}:{archetype}"), at);
     until_runs(&mut rig.server, module, WARM);
     let ticks = measured(&mut rig.server, module);
-    let result = first_int(&mut rig.server, entity, &key);
+    let result = first_int(&mut rig.server, entity, key);
     despawn(&mut rig.server, &[entity]);
     rig.server.step(2).unwrap();
     if let Some(expected) = expected {
@@ -314,12 +348,28 @@ fn kernel(rig: &mut Rig, lang: &str, kernel: &str, expected: Option<i64>) {
     print_row(lang, kernel, result, &ticks, 1);
 }
 
+/// What `MapsNoMap` gives: the maps kernel's draws and keys, summed.
+fn draws_alone(count: i64, buckets: i64) -> i64 {
+    let (mut seed, mut check) = (12345i64, 0);
+    for _ in 1..=count {
+        seed = seed * 16807 % 2147483647;
+        check += seed % buckets;
+    }
+    check
+}
+
 /// A grid of `name` things, `cols` x `rows`, `apart` metres apart, from `corner`.
-fn grid(rig: &mut Rig, name: &str, (cols, rows): (usize, usize), apart: f32, corner: glam::Vec3) -> Vec<u64> {
+fn grid(
+    rig: &mut Rig,
+    name: &str,
+    (cols, rows): (usize, usize),
+    apart: f32,
+    corner: glam::Vec3,
+) -> Vec<u64> {
     (0..cols * rows)
         .map(|i| {
-            let at = corner
-                + glam::Vec3::new((i % cols) as f32 * apart, 0.0, (i / cols) as f32 * apart);
+            let at =
+                corner + glam::Vec3::new((i % cols) as f32 * apart, 0.0, (i / cols) as f32 * apart);
             support::spawn(&mut rig.server, &format!("{PACK}:{name}"), at)
         })
         .collect()
@@ -333,7 +383,13 @@ fn scouts(rig: &mut Rig, lang: &str) -> i64 {
     };
     // The markers' block starts 4 m ahead; the scouts' sits inside it.
     let corner = rig.at + glam::Vec3::new(10.0, 0.0, 14.0);
-    let scouts = grid(rig, name, SCOUTS, 2.0, corner + glam::Vec3::new(0.5, 0.0, 0.5));
+    let scouts = grid(
+        rig,
+        name,
+        SCOUTS,
+        2.0,
+        corner + glam::Vec3::new(0.5, 0.0, 0.5),
+    );
     until_runs(&mut rig.server, module, WARM);
     let ticks = measured(&mut rig.server, module);
     let seen: i64 = scouts
@@ -376,16 +432,154 @@ fn speed() {
             kernel(&mut rig, lang, "idle", None);
         }
     }
+    if wanted("diag") {
+        use patina_bench_kernels as k;
+        let diag: [(&str, &str, &str, i64); 4] = [
+            (
+                "ints-by-adding",
+                "p-ints_by_adding",
+                "ints_by_adding",
+                k::ints(100_000),
+            ),
+            (
+                "maps-no-map",
+                "p-maps_no_map",
+                "maps_no_map",
+                draws_alone(100_000, 256),
+            ),
+            ("maps-16-buckets", "p-maps16", "maps", k::maps(100_000, 16)),
+            (
+                "structs-flat",
+                "p-structs_flat",
+                "structs_flat",
+                k::structs(300_000),
+            ),
+        ];
+        for (name, archetype, component, expected) in diag {
+            let key = format!("{PATINA}:{component}--public");
+            run_one(
+                &mut rig,
+                PATINA,
+                archetype,
+                &key,
+                ("patina-diag", name),
+                Some(expected),
+            );
+        }
+    }
     if wanted("scouts") {
-        let corner = rig.at + glam::Vec3::new(10.0, 0.0, 14.0)
-            - glam::Vec3::new(14.0, 0.0, 14.0);
+        let corner = rig.at + glam::Vec3::new(10.0, 0.0, 14.0) - glam::Vec3::new(14.0, 0.0, 14.0);
         let markers = grid(&mut rig, "marker", MARKERS, 2.0, corner);
         rig.server.step(2).unwrap();
         let patina = scouts(&mut rig, "patina");
         let rust = scouts(&mut rig, "rust-wasm");
-        assert_eq!(patina, rust, "the scouts of both languages saw as many markers");
+        assert_eq!(
+            patina, rust,
+            "the scouts of both languages saw as many markers"
+        );
         despawn(&mut rig.server, &markers);
     }
     let problems = support::problems(&mut rig.server);
     assert!(problems.is_empty(), "no script problems: {problems:#?}");
+}
+
+/// The bare wasm module of `bench/kernels-wasm`, built by `bench/run.sh`.
+fn kernels_wasm() -> PathBuf {
+    let path = std::env::var_os("PATINA_BENCH_KERNELS_WASM")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| {
+            repo()
+                .join("bench/target/wasm32-unknown-unknown/release/patina_bench_kernels_wasm.wasm")
+        });
+    assert!(
+        path.exists(),
+        "{} is not built: run bench/run.sh",
+        path.display()
+    );
+    path
+}
+
+/// The sandbox's own cost, taken apart: `bench/kernels` (the Rust guest's code) as a
+/// bare wasm module on the engine's game-module wasmtime (its Cranelift and its
+/// configuration), with no component, host or dispatch: as it is (`wasm`), with the
+/// engine's fuel meter (`wasm+meter`), and with the meter and the NaN rewrite, in the
+/// order the engine applies them (`wasm+meter+nan`, what a delivered mod runs).
+/// Each call is timed alone; [`WARM`] calls first, then [`RUNS`].
+#[test]
+#[ignore = "speed bench: run by bench/run.sh (release, pinned, the machine to itself)"]
+fn sandbox() {
+    if cfg!(debug_assertions) {
+        eprintln!("the speed bench measures only at release: run it with --release");
+        return;
+    }
+    let plain = std::fs::read(kernels_wasm()).unwrap();
+    let metered = manifold_wasm_meter::instrument_core_module(&plain).expect("it meters");
+    let canonical = manifold_wasm_meter::canonicalize_nans(&metered).expect("it rewrites");
+    let host = manifold_wasm_host::WasmHostEngine::new_game_module_sandboxed().unwrap();
+    let engine = host.inner();
+    let sizes: [(i64, i64); 6] = {
+        use patina_bench_kernels::sizes as z;
+        [
+            (z::INTS_N, 0),
+            (z::FLOATS_SIDE, z::FLOATS_ITERS),
+            (z::STRUCTS_STEPS, 0),
+            (z::MAPS_DRAWS, z::MAPS_BUCKETS),
+            (z::STRINGS_KEYS, 0),
+            (z::INTS_N, 0),
+        ]
+    };
+    let kernels = KERNELS.iter().chain(&patina_bench_kernels::DIAGNOSTICS);
+    for ((name, native), (a, b)) in kernels.zip(sizes) {
+        // A wasm export's name has `_` where the kernel's has `-`.
+        let export = name.replace('-', "_");
+        let expected = native();
+        for (variant, code) in [
+            ("wasm", &plain),
+            ("wasm+meter", &metered),
+            ("wasm+meter+nan", &canonical),
+        ] {
+            let module = wasmtime::Module::new(engine, code).expect("it compiles");
+            let mut store = wasmtime::Store::new(engine, ());
+            store.set_epoch_deadline(1_000_000);
+            let instance =
+                wasmtime::Instance::new(&mut store, &module, &[]).expect("it instantiates");
+            // A metered module's fuel left: set high before each call, read after.
+            let fuel = instance.get_global(&mut store, manifold_wasm_meter::FUEL_EXPORT);
+            const FULL: i64 = i64::MAX / 2;
+            let f = instance
+                .get_typed_func::<(i64, i64), i64>(&mut store, &export)
+                .expect("the kernel is exported");
+            for _ in 0..WARM {
+                if let Some(g) = &fuel {
+                    g.set(&mut store, wasmtime::Val::I64(FULL)).unwrap();
+                }
+                f.call(&mut store, (a, b)).unwrap();
+            }
+            let mut spent = Vec::new();
+            let runs: Vec<String> = (0..RUNS)
+                .map(|_| {
+                    if let Some(g) = &fuel {
+                        g.set(&mut store, wasmtime::Val::I64(FULL)).unwrap();
+                    }
+                    let started = Instant::now();
+                    let got = f.call(&mut store, (a, b)).unwrap();
+                    let us = started.elapsed().as_secs_f64() * 1e6;
+                    assert_eq!(got, expected, "{variant}'s {name}");
+                    if let Some(g) = &fuel {
+                        spent.push(FULL - g.get(&mut store).unwrap_i64());
+                    }
+                    format!("{us:.1}")
+                })
+                .collect();
+            let fuel_field = if spent.is_empty() {
+                String::new()
+            } else {
+                format!(", \"fuel\": [{}]", json_list(spent.iter()))
+            };
+            println!(
+                "{{\"lang\": \"{variant}\", \"kernel\": \"{name}\", \"result\": {expected}, \"runs_us\": [{}]{fuel_field}}}",
+                runs.join(", ")
+            );
+        }
+    }
 }

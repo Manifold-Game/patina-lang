@@ -1,0 +1,13 @@
+[package]
+name = "patina-bench-kernels-wasm"
+description = "bench/kernels as a bare wasm module, for the sandbox's decomposition (e2e/manifold/tests/speed.rs, `sandbox`): the same code with and without the engine's fuel meter and NaN rewrite."
+edition = "2024"
+version = "0.0.0"
+publish = false
+
+[lib]
+test = false
+crate-type = ["cdylib"]
+
+[dependencies]
+patina-bench-kernels = { path = "../kernels" }

@@ -6004,6 +6004,7 @@ dependencies = [
  "manifold-server-state",
  "manifold-wasm-host",
  "manifold-wasm-host-core",
+ "manifold-wasm-meter",
  "manifold-world",
  "patina",
  "patina-bench-kernels",
@@ -6016,6 +6017,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
+ "wasmtime",
 ]
 
 [[package]]

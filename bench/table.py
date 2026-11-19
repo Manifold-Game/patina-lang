@@ -118,6 +118,59 @@ def main():
         print(f"| {label} | {pf:,.0f} | {rf:,.0f} | {times(pf / rf) if rf else '–'} | {per:,.0f} |")
     print()
 
+    sandbox = ["native", "wasm", "wasm+meter", "wasm+meter+nan", "rust-wasm"]
+    if any(("wasm", k) in rows for k in KERNELS):
+        print("The sandbox taken apart: the Rust kernels' median ms, and over native:")
+        print()
+        heads = ["native", "bare wasm", "+ fuel meter", "+ meter + NaN rewrite", "the Rust guest in the engine"]
+        print("| Kernel | " + " | ".join(heads) + " |")
+        print("|---|" + "---:|" * len(heads))
+        for k in KERNELS + ["ints-checked"]:
+            base = rows.get(("native", k))
+            cells = []
+            for l in sandbox:
+                r = rows.get((l, k))
+                if r is None or base is None:
+                    cells.append("–")
+                else:
+                    cells.append(f"{ms(median(r))} ({times(median(r) / median(base))})")
+            label = f"`{k}`" if k != "ints-checked" else "`ints` with Patina's checks (diagnostic)"
+            print(f"| {label} | " + " | ".join(cells) + " |")
+        print()
+        print("Fuel of one run, the bare module metered, beside Patina's in the engine:")
+        print()
+        print("| Kernel | Rust, metered | Patina |")
+        print("|---|---:|---:|")
+        for k in KERNELS + ["ints-checked"]:
+            r = rows.get(("wasm+meter", k))
+            p = rows.get(("patina", "ints" if k == "ints-checked" else k))
+            if r is None or "fuel" not in r:
+                continue
+            label = f"`{k}`" if k != "ints-checked" else "`ints` with Patina's checks"
+            print(f"| {label} | {median(r, 'fuel'):,.0f} | {median(p, 'fuel'):,.0f} |" if p else f"| {label} | {median(r, 'fuel'):,.0f} | – |")
+        print()
+
+    diag = [
+        ("ints-by-adding", "ints", "`ints` with `n + n + n + 1` (no checked multiply)"),
+        ("maps-no-map", "maps", "`maps` without the map (the draws alone)"),
+        ("maps-16-buckets", "maps", "`maps` with 16 buckets, not 256"),
+        ("structs-flat", "structs", "`structs` with `V`'s methods written out (no calls)"),
+    ]
+    if any(("patina-diag", d) in rows for d, _, _ in diag):
+        print("Patina's diagnostics: a kernel with one cost taken away, against the kernel:")
+        print()
+        print("| Variant | ms | the kernel's ms | fuel | the kernel's fuel |")
+        print("|---|---:|---:|---:|---:|")
+        for d, k, what in diag:
+            r, base = rows.get(("patina-diag", d)), rows.get(("patina", k))
+            if r is None or base is None:
+                continue
+            print(
+                f"| {what} | {ms(median(r))} | {ms(median(base))} | "
+                f"{median(r, 'fuel'):,.0f} | {median(base, 'fuel'):,.0f} |"
+            )
+        print()
+
     for k, what in [("idle", "a timer whose body only counts"), ("scouts", "one scout's run")]:
         p, r = rows.get(("patina", k)), rows.get(("rust-wasm", k))
         if p is None or r is None:

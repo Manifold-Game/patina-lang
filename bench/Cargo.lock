@@ -7,6 +7,13 @@ name = "patina-bench-kernels"
 version = "0.0.0"
 
 [[package]]
+name = "patina-bench-kernels-wasm"
+version = "0.0.0"
+dependencies = [
+ "patina-bench-kernels",
+]
+
+[[package]]
 name = "patina-bench-native"
 version = "0.0.0"
 dependencies = [

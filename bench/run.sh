@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # The speed benchmark (docs/performance.md): the five compute kernels in native Rust,
 # the Rust wasm guest, Patina, LuaJIT, Lua 5.4 and CPython, and the gameplay workload
-# in Patina and the Rust guest. Builds what it runs (release), runs every row pinned
+# in Patina and the Rust guest; then the diagnostics: Patina's kernels with one cost
+# taken away each, and the Rust kernels as a bare wasm module on the engine's
+# wasmtime, plain, metered, and metered with NaNs canonicalised. Builds what it runs (release), runs every row pinned
 # to the same cores, writes one JSON line a row to bench/results/<date>-<head>.jsonl
 # and prints the tables.
 #
@@ -52,6 +54,7 @@ fi
 
 echo "== build $(date +%H:%M)"
 cargo build -q --release -p patina-bench-native || exit 1
+cargo build -q --release --target wasm32-unknown-unknown -p patina-bench-kernels-wasm || exit 1
 (cd rust-guest && "$cargo_mod" build --manifest mod.toml >/dev/null) || exit 1
 (cd ../e2e/manifold && PATINA_MANIFOLD_ENGINE="$engine" cargo test -q --release --test speed --no-run) || exit 1
 
@@ -75,13 +78,13 @@ row native "${pin[@]}" target/release/patina-bench-native
 row cpython "${pin[@]}" python3 -I python/kernels.py
 row "lua 5.4" "${pin[@]}" lua5.4 lua/run.lua lua/kernels.lua
 row luajit "${pin[@]}" luajit lua/run.lua lua/kernels.lua
-echo "== patina and the rust wasm guest, in the engine $(date +%H:%M:%S)"
+echo "== patina and the rust wasm guest in the engine, and the sandbox taken apart $(date +%H:%M:%S)"
 home="$(mktemp -d)"
 (
     cd ../e2e/manifold &&
         MANIFOLD_HOME="$home" MANIFOLD_MUTE=1 MANIFOLD_AUDIO=off PATINA_MANIFOLD_ENGINE="$engine" \
             CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER="taskset -c $cpus" \
-            cargo test -q --release --test speed -- --ignored --nocapture --exact speed
+            cargo test -q --release --test speed -- --ignored --nocapture --test-threads 1
 ) > "$bench/results/.engine.log" 2>&1
 status=$?
 grep '^{"lang"' "$bench/results/.engine.log" >> "$out"
