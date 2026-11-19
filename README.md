@@ -68,7 +68,7 @@ This repository will hold the language itself:
 | `patina-manifold` | Manifold's backend: bindings, parts, declarations, glue, the package |
 | `patina-db` | The incremental database the build and the language server share |
 | `patina` | The command: `build`, `check`, `watch`, `publish`, `fmt`, `lsp` |
-| `patina-lsp` | The language server (`patina lsp`): diagnostics as you type with their quick fixes, hover, go to definition and formatting, over the same database as the build |
+| `patina-lsp` | The language server (`patina lsp`): diagnostics as you type with their quick fixes, completion and signature help, hover and go to definition (in scripts, data and screen files; into the host's prelude and a dependency) and formatting, over the same database as the build |
 | `std/` | The standard library, mostly written in Patina |
 | `docs/` | The specification and design records |
 | `tests/` | Source files paired with their expected errors or output; `tests/mods/` holds mods the tests build |
