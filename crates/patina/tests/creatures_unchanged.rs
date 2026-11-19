@@ -36,6 +36,21 @@ fn built(
     assert!(out.built, "{name}: {:#?}", out.diagnostics);
     let component = out.component.expect("a component");
     let shipped = patina_manifold::ship::without_names(&component).expect("it reads back");
+    // The payload shapes its declarations claim (v16, D07), to explain a pin that
+    // moves with them: each costs 39 bytes and its id's length.
+    let claims: Vec<&str> = backend
+        .bundle
+        .schemas
+        .payloads
+        .iter()
+        .filter(|(_, d)| {
+            d.hash
+                .as_ref()
+                .is_some_and(|h| component.windows(h.len()).any(|w| w == h.as_bytes()))
+        })
+        .map(|(id, _)| id.as_str())
+        .collect();
+    eprintln!("claims: {name}: {}", claims.join(", "));
     (component.len(), shipped.len())
 }
 

@@ -89,9 +89,9 @@ fn a_mod_claims_the_payloads_its_imports_carry_and_no_others() {
         let got = claims(&backend, &linked);
         eprintln!("{name}: {got:?}");
         assert_eq!(got, oracle(&backend, &linked.core), "{name}");
-        // A handler hears its events through the entity's records.
+        // A handler's event (`use`) comes in the host's event records.
         assert!(
-            got.iter().any(|(id, _)| id == "entity-events"),
+            got.iter().any(|(id, _)| id == "host-events"),
             "{name}: {got:?}"
         );
     }
