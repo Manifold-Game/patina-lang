@@ -17,14 +17,11 @@ mod enki_support;
 mod support;
 
 use std::collections::BTreeMap;
-use std::sync::Arc;
 
-use enki::brushes::{BrushHost, BrushRun, Called, Catalogue, StrokeBlocks};
 use enki::protocol::{ScriptReject, ScriptReply};
 use enki_brush_api::{OptionValue, OptionValues};
-use enki_support::{MOD, PLAYERS, brush_ref, rig};
-use manifold_mod_substrate::extensions::InvokeError;
-use manifold_wasm_host::WasmtimeOrchestratorLoad;
+use enki_script::stroke::BrushShape;
+use enki_support::{MOD, PLAYERS, rig};
 
 /// The band `strata.pta` writes at height `y`: its bands, three blocks thick.
 fn band(y: i32) -> &'static str {
@@ -102,55 +99,14 @@ fn strata_through_enki_commits_once_and_undoes_once() {
     assert_eq!(rig.cells(min, max), before);
 }
 
-/// Enki's client half's brush host: the blocks of the world before the stroke, and
-/// the client's own kernel of the brush mod.
-struct ClientHost<'h> {
-    chunks: BTreeMap<[i32; 3], Option<Vec<u32>>>,
-    model: Arc<manifold_block_model::BlockModel>,
-    hub: &'h manifold_wasm_host_core::extensions::ExtensionsHub,
-}
-
-impl BrushHost for ClientHost<'_> {
-    fn chunk(&mut self, chunk: [i32; 3]) -> Option<Vec<u32>> {
-        self.chunks.get(&chunk).cloned().flatten()
-    }
-
-    fn value_type(&mut self, value: u32) -> Option<u32> {
-        enki::block_type(&self.model, value)
-    }
-
-    fn placed_value(
-        &mut self,
-        _state: &str,
-        _turn: manifold_block_model::Orientation,
-    ) -> Option<u32> {
-        None
-    }
-
-    fn invoke(&mut self, mod_id: &str, entry: &str, input: &[u8]) -> Result<Vec<u8>, InvokeError> {
-        self.hub
-            .invoke("enki", mod_id, enki_brush_api::wire::POINT, entry, input)
-            .map_err(|e| InvokeError::Refused(format!("{e:?}")))
-    }
-}
-
 #[test]
 fn the_preview_is_the_result_at_the_strokes_seed() {
     let mut rig = rig();
     let at = [0, rig.top - 3, 0];
     let (min, max) = around(at, 3);
-    let registry = rig.registry();
-    let model = Arc::clone(registry.model().expect("the block values are fixed"));
-    // The world before the stroke, as the client holds it.
-    let edge = manifold_world::chunk::CHUNK_SIZE as i32;
-    let mut chunks = BTreeMap::new();
-    for cx in min[0].div_euclid(edge) - 1..=max[0].div_euclid(edge) + 1 {
-        for cy in min[1].div_euclid(edge) - 1..=max[1].div_euclid(edge) + 1 {
-            for cz in min[2].div_euclid(edge) - 1..=max[2].div_euclid(edge) + 1 {
-                chunks.insert([cx, cy, cz], rig.chunk_values([cx, cy, cz]));
-            }
-        }
-    }
+    // The client's copy of the mods, and the world before the stroke as it holds it.
+    let side = enki_support::ClientSide::load(&mut rig, false);
+    let world = rig.client_world(at, 3);
     let before = rig.cells(min, max);
     let reply = rig.stroke(1, "speckle", at, 3, 1234, OptionValues(Vec::new()));
     assert!(
@@ -159,114 +115,25 @@ fn the_preview_is_the_result_at_the_strokes_seed() {
     );
     let result = changed(&before, &rig.cells(min, max));
     assert!(!result.is_empty());
-
-    // The client's copy of the session's mods, as the native host loads it.
-    let dev = manifold_modloader::dev_mods::DevModDirs::new(rig.dirs.clone(), None)
-        .load()
-        .unwrap();
-    let empty = tempfile::tempdir().unwrap();
-    let local = manifold_wasm_host::resolve_local_modules(
-        &[],
-        empty.path(),
-        &dev,
-        &manifold_modloader::PreviewOptIn::none(),
-        &manifold_modloader::ConsentPolicy::ApprovedByInstall,
-    )
-    .unwrap();
-    let wasm = manifold_wasm_host::WasmHostEngine::new().unwrap();
-    let client_mods = tempfile::tempdir().unwrap();
-    let engine = rig.server.engine();
-    let orch = manifold_wasm_host::ModOrchestrator::load_client_set(
-        &wasm,
-        &local.set,
-        client_mods.path(),
-        manifold_client_state::bridged_specs::combined_client_bridged_registry(engine),
-        engine.bridged_component_registry(),
-        None,
-    )
-    .expect("the client side loads");
-    let hub = orch
-        .extensions
-        .as_ref()
-        .expect("the client's extension hub");
-    let providers = hub
-        .providers(enki_brush_api::wire::POINT)
-        .into_iter()
-        .map(|p| manifold_mod_substrate::extensions::ProviderInfo {
-            mod_id: p.mod_id.clone(),
-            version: p.version.clone(),
-            describe: p.describe.clone(),
-            data: p.data.clone(),
-        })
-        .collect();
-    let catalogue = Catalogue::of(providers);
-    let row = catalogue
-        .find(&brush_ref("speckle"))
-        .expect("the client lists speckle")
-        .clone();
-    let resolve = |name: &str| registry.lookup_by_name(name).map(|v| u32::from(v.raw()));
-    // Enki's preview, as its client half makes one (`client/sdk/scripts.rs`).
-    let preview = |seed: u64| {
-        let options = enki::brushes::resolve_options(
-            &row.descriptor,
-            &OptionValues(Vec::new()),
-            resolve,
-            |_| None,
-        )
-        .expect("its options resolve");
-        let named = enki::brushes::resolve_named(&row, resolve).expect("its blocks resolve");
-        let blocks = StrokeBlocks {
-            named,
-            tables: Default::default(),
-            blueprints: Default::default(),
-        };
-        let mut run = BrushRun::new(
-            &row,
-            options,
-            blocks,
+    let ghost = |seed: u64| {
+        enki_support::preview(
+            &side,
+            &world,
+            "speckle",
+            at,
+            BrushShape::Sphere,
+            3,
             seed,
-            model.value_count() as u64,
-            u64::from(enki_brush_api::wire::MAX_WRITES),
-            1 << 20,
-        );
-        run.targets_mut()
-            .add_dab(at, enki_script::stroke::BrushShape::Sphere, 3, |_| true);
-        let mut host = ClientHost {
-            chunks: chunks.clone(),
-            model: Arc::clone(&model),
-            hub,
-        };
-        for _ in 0..1000 {
-            hub.begin_period();
-            match run.call(&mut host, true) {
-                Ok(Called::Ran | Called::Throttled) => {}
-                Ok(Called::Idle) => break,
-                Err(e) => panic!("the preview fails: {e:?}"),
-            }
-        }
-        assert!(run.caught_up(), "the preview finishes");
-        run.changes()
-            .into_iter()
-            .filter(|(_, before, after)| *before != Some(*after))
-            .map(|(pos, _, after)| {
-                let name = registry
-                    .state_string(manifold_world::BlockId::from_raw(after as u16))
-                    .expect("a state the server has")
-                    .to_string();
-                (pos, name)
-            })
-            .collect::<BTreeMap<_, _>>()
+            &OptionValues(Vec::new()),
+        )
+        .changes
     };
     assert_eq!(
-        preview(1234),
+        ghost(1234),
         result,
         "the preview at the stroke's seed is the stroke"
     );
-    assert_ne!(
-        preview(1235),
-        result,
-        "another seed previews another stroke"
-    );
+    assert_ne!(ghost(1235), result, "another seed previews another stroke");
 }
 
 #[test]
@@ -309,10 +176,11 @@ fn an_over_grant_refuses_the_stroke_and_the_next_still_runs() {
     };
     assert_eq!(brush, format!("{MOD}:toil"));
     assert_eq!(reason, "over-grant");
-    // One strike, not a throttle: the brush's next stroke, in its grant, runs.
+    // One strike, not a throttle: the brush's next stroke, in its grant, runs and
+    // commits.
     let reply = rig.stroke(2, "toil", at, 2, 1, work(1));
     assert!(
-        matches!(reply, ScriptReply::Committed { changed: 0, .. }),
+        matches!(reply, ScriptReply::Committed { .. }),
         "the next stroke runs: {reply:?}"
     );
     // And so does another brush of the mod.

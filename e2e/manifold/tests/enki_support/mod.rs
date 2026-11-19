@@ -5,13 +5,16 @@
 //! `patina build` builds it, its `[[extends]]` the driver's own.
 #![allow(dead_code)]
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::{Arc, OnceLock};
+use std::time::{Duration, Instant};
 
-use enki::brushes::BrushRef;
+use enki::brushes::{BrushHost, BrushRef, BrushRow, BrushRun, Called, Catalogue, StrokeBlocks};
 use enki::protocol::{BrushBegin, BrushMsg, DEFAULT_SPACE, EditMsg, PROTOCOL, ScriptReply};
 use enki_brush_api::OptionValues;
+use manifold_mod_substrate::extensions::InvokeError;
 use manifold_mod_test::{Client, ModTest, ServeOptions, Server};
 
 use crate::support::{Session, player_pack, repo, write};
@@ -107,7 +110,14 @@ pub fn blocks_pack(dir: &Path) {
         ),
     );
     let mut list = Vec::new();
-    for name in ["stone", "sandstone", "red_sandstone"] {
+    for name in [
+        "stone",
+        "sandstone",
+        "red_sandstone",
+        "grass",
+        "oak_log",
+        "leaves",
+    ] {
         write(
             dir,
             &format!("assets/blocks/{name}.ron"),
@@ -117,10 +127,65 @@ pub fn blocks_pack(dir: &Path) {
         );
         list.push(format!("\"blocks/{name}.ron\""));
     }
+    // Water: not solid, and a liquid (the trait `scatter_trees.pta` asks of a block).
+    write(
+        dir,
+        "assets/blocks/water.ron",
+        "Block(name: \"base:water\", is_solid: false, render_pass: Opaque,\n    textures: All(\"base:block/water\"), traits: { \"base:liquid\": true })\n",
+    );
+    list.push("\"blocks/water.ron\"".to_string());
+    write(
+        dir,
+        "data/block_traits/liquid.ron",
+        "Trait(id: \"base:liquid\", kind: Membership)\n",
+    );
     write(
         dir,
         "data/declarations/blocks.ron",
         &format!("[{}]\n", list.join(", ")),
+    );
+}
+
+/// The blueprints' pack: `game:oak_small`, `game:oak_tall` and `game:birch`, the
+/// trees `scatter_trees.pta` names, shipped as Enki's blueprint files under its
+/// `enki:blueprints` point (K2). Each a trunk of logs and a leaf on top, anchored
+/// one under its trunk: placed at the ground's top block, it stands on it.
+pub const TREES: &str = "game";
+
+pub fn trees_pack(dir: &Path) {
+    let trees = [("oak_small", 3), ("oak_tall", 5), ("birch", 4)];
+    let mut data = Vec::new();
+    for (name, logs) in trees {
+        let mut volume = enki_core::volume::BlockVolume::builder([1, logs + 1, 1]);
+        for y in 0..logs {
+            volume.set([0, y, 0], "base:oak_log");
+        }
+        volume.set([0, logs, 0], "base:leaves");
+        let volume = volume.origin([0, -1, 0]).build();
+        let header = enki_core::blueprint::BlueprintHeader::for_volume(
+            &volume,
+            [7; 16],
+            name,
+            ([0; 16], "rung 16".into()),
+            0,
+            "rung 16",
+        );
+        let path = dir.join(format!("assets/blueprints/{name}.mblu"));
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(
+            &path,
+            enki_core::blueprint::Blueprint::new(header, volume).encode(),
+        )
+        .unwrap();
+        data.push(format!("\"assets/blueprints/{name}.mblu\""));
+    }
+    write(
+        dir,
+        "mod.toml",
+        &format!(
+            "[package]\nid = \"{TREES}\"\nname = \"{TREES}\"\ndisplay_name = \"{TREES}\"\nversion = \"0.1.0\"\nsdk = \"0.2\"\nside = \"both\"\nkind = \"data-pack\"\n\n[assets]\ndir = \"assets\"\n\n[[extends]]\npoint = \"enki:blueprints\"\nversion = \"^1\"\ndata = [{}]\n",
+            data.join(", ")
+        ),
     );
 }
 
@@ -147,8 +212,9 @@ pub const BROKEN: &str = "brush Broken {
 }
 ";
 
-/// A brush that works `work` steps a target and writes nothing: a stroke of enough
-/// targets at a high `work` costs more than its call's grant.
+/// A brush that works `work` steps a target: a stroke of enough targets at a high
+/// `work` costs more than its call's grant. At the lightest it writes stone, so a
+/// stroke of it commits.
 pub const TOIL: &str = "brush Toil {
     let work: 1..100000 = 1
     fn cell(at: BlockPos, now: Block) -> Block? {
@@ -156,6 +222,7 @@ pub const TOIL: &str = "brush Toil {
         for n in 1..work {
             sum = sum + n % 7
         }
+        if work == 1 { return @base:stone }
         if sum < 0 { return now }
         return none
     }
@@ -180,6 +247,21 @@ pub fn brush_mod(dir: &Path, blocks: &Path) -> Session {
         "scripts/strata.pta",
         &std::fs::read_to_string(repo().join("examples/scripts/10-scatter-brush/strata.pta"))
             .unwrap(),
+    );
+    write(
+        dir,
+        "scripts/scatter_trees.pta",
+        &std::fs::read_to_string(
+            repo().join("examples/scripts/10-scatter-brush/scatter_trees.pta"),
+        )
+        .unwrap(),
+    );
+    // The blueprints another mod ships, which the compiler has no data for; the
+    // trait is the blocks pack's (`data/block_traits/`).
+    write(
+        dir,
+        "assets.txt",
+        "blueprint game:oak_small\nblueprint game:oak_tall\nblueprint game:birch\n",
     );
     write(dir, "scripts/speckle.pta", SPECKLE);
     write(dir, "scripts/broken.pta", BROKEN);
@@ -215,10 +297,13 @@ pub fn rig() -> Rig {
     player_pack(&players, PLAYERS, &[], true);
     let brushes = tmp.path().join(MOD);
     brush_mod(&brushes, &blocks);
+    let trees = tmp.path().join(TREES);
+    trees_pack(&trees);
     let enki = built_enki();
     let booted = ModTest::at(&enki)
         .with_dev_mod(&brushes)
         .with_dev_mod(&blocks)
+        .with_dev_mod(&trees)
         .with_dev_mod(&players)
         .boot()
         .expect("Enki, the brush mod and the packs boot");
@@ -266,7 +351,7 @@ pub fn rig() -> Rig {
         edit,
         brush,
         reply,
-        dirs: vec![enki, brushes, blocks, players],
+        dirs: vec![enki, brushes, blocks, trees, players],
         top,
         _tmp: tmp,
     }
@@ -406,5 +491,299 @@ impl Rig {
                 )
             })
             .unwrap()
+    }
+}
+
+/// The client's copy of the session's mods, loaded as the native host loads one:
+/// a local mod on the trusted engine, or (`sandboxed`) a delivered one on the
+/// game-module sandbox, its kernels metered (engine E2).
+pub struct ClientSide {
+    pub orch: manifold_wasm_host::ModOrchestrator,
+    _dirs: [tempfile::TempDir; 2],
+}
+
+impl ClientSide {
+    pub fn load(rig: &mut Rig, sandboxed: bool) -> ClientSide {
+        use manifold_wasm_host::WasmtimeOrchestratorLoad;
+        let dev = manifold_modloader::dev_mods::DevModDirs::new(rig.dirs.clone(), None)
+            .load()
+            .unwrap();
+        let empty = tempfile::tempdir().unwrap();
+        let local = manifold_wasm_host::resolve_local_modules(
+            &[],
+            empty.path(),
+            &dev,
+            &manifold_modloader::PreviewOptIn::none(),
+            &manifold_modloader::ConsentPolicy::ApprovedByInstall,
+        )
+        .unwrap();
+        let wasm = if sandboxed {
+            manifold_wasm_host::WasmHostEngine::new_game_module_sandboxed()
+        } else {
+            manifold_wasm_host::WasmHostEngine::new()
+        }
+        .unwrap();
+        let mods = tempfile::tempdir().unwrap();
+        let engine = rig.server.engine();
+        let orch = manifold_wasm_host::ModOrchestrator::load_client_set(
+            &wasm,
+            &local.set,
+            mods.path(),
+            manifold_client_state::bridged_specs::combined_client_bridged_registry(engine),
+            engine.bridged_component_registry(),
+            None,
+        )
+        .expect("the client side loads");
+        ClientSide {
+            orch,
+            _dirs: [empty, mods],
+        }
+    }
+
+    pub fn hub(&self) -> &manifold_wasm_host_core::extensions::ExtensionsHub {
+        self.orch
+            .extensions
+            .as_ref()
+            .expect("the client's extension hub")
+    }
+
+    fn providers(&self, point: &str) -> Vec<manifold_mod_substrate::extensions::ProviderInfo> {
+        self.hub()
+            .providers(point)
+            .into_iter()
+            .map(|p| manifold_mod_substrate::extensions::ProviderInfo {
+                mod_id: p.mod_id.clone(),
+                version: p.version.clone(),
+                describe: p.describe.clone(),
+                data: p.data.clone(),
+            })
+            .collect()
+    }
+
+    /// The brush's row of Enki's catalogue, as the client lists it.
+    pub fn row(&self, brush: &str) -> BrushRow {
+        Catalogue::of(self.providers(enki_brush_api::wire::POINT))
+            .find(&brush_ref(brush))
+            .unwrap_or_else(|| panic!("the client lists {brush}"))
+            .clone()
+    }
+
+    /// The blueprints the session's mods ship, as the client lists them.
+    pub fn blueprints(&self) -> enki::mod_blueprints::ModBlueprints {
+        enki::mod_blueprints::ModBlueprints::of(self.providers(enki::mod_blueprints::POINT))
+    }
+}
+
+/// What Enki's client half reads of the world for one dab: the chunks around it as
+/// the server holds them, the block model, and the block tables (Enki's halves
+/// rebuild them from the host's registry and tables snapshots).
+pub struct ClientWorld {
+    pub chunks: BTreeMap<[i32; 3], Option<Vec<u32>>>,
+    pub model: Arc<manifold_block_model::BlockModel>,
+    pub tables: enki_core::mask::ModTables,
+    pub registry: Arc<manifold_world::BlockRegistry>,
+}
+
+impl Rig {
+    /// The world before a stroke of one dab of `radius` at `at`, as the client
+    /// holds it.
+    pub fn client_world(&mut self, at: [i32; 3], radius: u16) -> ClientWorld {
+        let registry = self.registry();
+        let model = Arc::clone(registry.model().expect("the block values are fixed"));
+        let edge = manifold_world::chunk::CHUNK_SIZE as i32;
+        let r = i32::from(radius) + 1;
+        let mut chunks = BTreeMap::new();
+        for cx in (at[0] - r).div_euclid(edge) - 1..=(at[0] + r).div_euclid(edge) + 1 {
+            for cy in (at[1] - r).div_euclid(edge) - 1..=(at[1] + r).div_euclid(edge) + 1 {
+                for cz in (at[2] - r).div_euclid(edge) - 1..=(at[2] + r).div_euclid(edge) + 1 {
+                    chunks.insert([cx, cy, cz], self.chunk_values([cx, cy, cz]));
+                }
+            }
+        }
+        let (snapshot, tables) = self
+            .server
+            .read_world(|w| {
+                let registry = w.resource::<Arc<manifold_world::BlockRegistry>>();
+                let snapshot = registry
+                    .block_model()
+                    .expect("the registry's model")
+                    .snapshot();
+                // Empty when the side froze none, as the host answers.
+                let tables = if w.contains_resource::<Arc<manifold_block_model::BlockTables>>() {
+                    w.resource::<Arc<manifold_block_model::BlockTables>>()
+                        .tables_snapshot()
+                } else {
+                    Vec::new()
+                };
+                (snapshot, tables)
+            })
+            .unwrap();
+        let built = manifold_block_model::BlockModel::from_snapshot(&snapshot)
+            .expect("the registry snapshot decodes");
+        let (tables, error) = enki_core::mask::ModTables::rebuild(built, &tables);
+        assert!(error.is_none(), "the tables snapshot decodes: {error:?}");
+        ClientWorld {
+            chunks,
+            model,
+            tables,
+            registry,
+        }
+    }
+}
+
+/// One call Enki made: the targets it covered, its fuel and grant (metered), and
+/// its time.
+#[derive(Clone, Copy, Debug)]
+pub struct Call {
+    pub targets: u64,
+    pub fuel: Option<u64>,
+    pub granted: Option<u64>,
+    pub took: Duration,
+}
+
+/// Enki's client half's brush host: the world before the stroke and the client's
+/// kernel of the brush mod, each call's cost kept.
+pub struct ClientHost<'h> {
+    pub world: &'h ClientWorld,
+    pub hub: &'h manifold_wasm_host_core::extensions::ExtensionsHub,
+    /// Each call's (fuel, grant) when metered, and its time.
+    pub costs: Vec<(Option<(u64, u64)>, Duration)>,
+}
+
+impl BrushHost for ClientHost<'_> {
+    fn chunk(&mut self, chunk: [i32; 3]) -> Option<Vec<u32>> {
+        self.world.chunks.get(&chunk).cloned().flatten()
+    }
+
+    fn value_type(&mut self, value: u32) -> Option<u32> {
+        enki::block_type(&self.world.model, value)
+    }
+
+    fn placed_value(
+        &mut self,
+        state: &str,
+        turn: manifold_block_model::Orientation,
+    ) -> Option<u32> {
+        enki::placed_value(&self.world.model, state, turn)
+    }
+
+    fn invoke(&mut self, mod_id: &str, entry: &str, input: &[u8]) -> Result<Vec<u8>, InvokeError> {
+        let started = Instant::now();
+        let reply =
+            self.hub
+                .invoke_metered("enki", mod_id, enki_brush_api::wire::POINT, entry, input);
+        let took = started.elapsed();
+        self.costs
+            .push((reply.cost.map(|c| (c.used, c.granted)), took));
+        reply
+            .output
+            .map_err(|e| InvokeError::Refused(format!("{e:?}")))
+    }
+}
+
+/// Calls Enki's hover preview makes a client tick (`client/sdk/scripts.rs`'s
+/// `PREVIEW_CALLS`).
+pub const PREVIEW_CALLS: u32 = 2;
+
+/// What Enki's preview of one dab did: the blocks it changes (by place, as state
+/// strings), its calls, and the client ticks they took.
+pub struct Preview {
+    pub changes: BTreeMap<[i32; 3], String>,
+    pub calls: Vec<Call>,
+    pub ticks: u32,
+}
+
+/// Enki's preview of a stroke of one dab, as its client half makes one
+/// (`client/sdk/scripts.rs`): the brush's options, named blocks, tables and
+/// blueprints resolved as there, then [`PREVIEW_CALLS`] calls a client tick.
+#[allow(clippy::too_many_arguments)]
+pub fn preview(
+    side: &ClientSide,
+    world: &ClientWorld,
+    brush: &str,
+    at: [i32; 3],
+    shape: enki_script::stroke::BrushShape,
+    radius: u16,
+    seed: u64,
+    values: &OptionValues,
+) -> Preview {
+    let row = side.row(brush);
+    let catalogue = side.blueprints();
+    let resolve = |name: &str| {
+        world
+            .registry
+            .lookup_by_name(name)
+            .map(|v| u32::from(v.raw()))
+    };
+    let options = enki::brushes::resolve_options(&row.descriptor, values, resolve, |key| {
+        catalogue.number(key)
+    })
+    .expect("its options resolve");
+    let named = enki::brushes::resolve_named(&row, resolve).expect("its blocks resolve");
+    let blocks = StrokeBlocks {
+        named,
+        tables: enki::brushes::stroke_tables(&world.tables, row.traits.as_deref()),
+        blueprints: enki::brushes::option_blueprints(&options, &catalogue),
+    };
+    let mut run = BrushRun::new(
+        &row,
+        options,
+        blocks,
+        seed,
+        world.model.value_count() as u64,
+        u64::from(enki_brush_api::wire::MAX_WRITES),
+        1 << 20,
+    );
+    run.targets_mut().add_dab(at, shape, radius, |_| true);
+    let mut host = ClientHost {
+        world,
+        hub: side.hub(),
+        costs: Vec::new(),
+    };
+    let mut calls = Vec::new();
+    let mut ticks = 0;
+    'ticks: for _ in 0..10_000 {
+        ticks += 1;
+        side.hub().begin_period();
+        for _ in 0..PREVIEW_CALLS {
+            let before = run.done();
+            let made = host.costs.len();
+            match run.call(&mut host, true) {
+                Ok(Called::Ran) => {}
+                Ok(Called::Throttled) => break,
+                Ok(Called::Idle) => break 'ticks,
+                Err(e) => panic!("{brush}'s preview fails: {e:?}"),
+            }
+            if let Some(&(cost, took)) = host.costs.get(made) {
+                calls.push(Call {
+                    targets: run.done() - before,
+                    fuel: cost.map(|c| c.0),
+                    granted: cost.map(|c| c.1),
+                    took,
+                });
+            }
+            if run.caught_up() {
+                break 'ticks;
+            }
+        }
+    }
+    assert!(run.caught_up(), "{brush}'s preview finishes");
+    let changes = run
+        .changes()
+        .into_iter()
+        .filter(|(_, before, after)| *before != Some(*after))
+        .map(|(pos, _, after)| {
+            let name = world
+                .registry
+                .state_string(manifold_world::BlockId::from_raw(after as u16))
+                .expect("a state the server has")
+                .to_string();
+            (pos, name)
+        })
+        .collect();
+    Preview {
+        changes,
+        calls,
+        ticks,
     }
 }

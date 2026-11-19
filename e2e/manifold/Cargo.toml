@@ -80,6 +80,10 @@ manifold-wasm-meter = { path = "../../engine/crates/manifold-wasm-meter" }
 enki = { path = "../../enki/enki" }
 enki-brush-api = { path = "../../enki/enki-brush-api" }
 enki-script = { path = "../../enki/enki-script" }
+# Enki's blueprint files, which a pack ships (stage 7), and its masks' block tables.
+enki-core = { path = "../../enki/enki-core" }
+# The most fuel a kernel call is granted (stage 6's share).
+manifold-hook-abi = { path = "../../engine/crates/manifold-hook-abi" }
 manifold-mod-substrate = { path = "../../engine/crates/manifold-mod-substrate" }
 manifold-block-model = { path = "../../engine/crates/manifold-block-model" }
 
