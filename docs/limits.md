@@ -512,8 +512,12 @@ Limits are for each mod, each tick:
   before the stroke: not the cells a placed blueprint will give.
 - **A long area stroke** past the editor's footprint (4,096 columns, or a snapshot past 2^18
   cells) is refused (`AreaTooLarge`); a stroke places at most 256 blueprints.
-- **A mod with brushes extends `enki:brush` at version `^1.1`** in its `mod.toml`, written
-  by hand: the compiler doesn't check that line yet.
+- **A mod with brushes extends `enki:brush` at version `^1.1`**: `patina build` writes the
+  `[[extends]]` in a block of `mod.toml` it keeps, unless the author's own `[[extends]]`
+  names the point. It gives no fuel hint yet, so each call is granted the point's floor
+  (20,000 + 500 a row).
+- **A brush names the engine's air** (`@manifold:air`) only when the mod's `assets.txt` lists
+  it (`block manifold:air`): the engine's own blocks aren't in a mod's catalog.
 - **A stroke a brush's code fails** (a fault, `random(from:)` on an empty list) refuses the
   whole batch with `patina.fault` and its file, line and reason: nothing is written.
 - **Brush code may not `print`**, or call anything of the world's but its edits (P0958): a

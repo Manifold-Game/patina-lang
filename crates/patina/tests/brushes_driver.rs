@@ -1,0 +1,89 @@
+//! A mod with brushes extends the editor's `enki:brush` (rung 16): the driver keeps
+//! the `[[extends]]` in a block of `mod.toml` it writes, as `--with` mods and the
+//! engine read the manifest. A mod without brushes has no such block, and its
+//! `mod.toml` is never written.
+
+mod review_driver_support;
+
+use std::rc::Rc;
+
+use patina::disk::MemDisk;
+use patina::driver::{EXTENDS_BEGIN, EXTENDS_END, with_extends};
+use review_driver_support::{backend, root, session};
+
+const MOD_TOML: &str = "[package]
+id = \"brushes\"
+name = \"brushes\"
+display_name = \"Brushes\"
+version = \"0.1.0\"
+sdk = \"0.2\"
+side = \"both\"
+kind = \"game-module\"
+wasm = \"brushes.component.wasm\"
+";
+
+fn brush() -> Vec<(String, String)> {
+    vec![("enki:brush".into(), "^1.1".into())]
+}
+
+#[test]
+fn the_block_is_written_once_and_kept_as_the_code_says() {
+    let block = format!(
+        "{EXTENDS_BEGIN}\n[[extends]]\npoint = \"enki:brush\"\nversion = \"^1.1\"\n{EXTENDS_END}\n"
+    );
+    let with = with_extends(MOD_TOML, &brush());
+    assert_eq!(with, format!("{MOD_TOML}\n{block}"));
+    // Again: the same text.
+    assert_eq!(with_extends(&with, &brush()), with);
+    // No brushes: the block goes, the author's text stays.
+    assert_eq!(with_extends(&with, &[]), format!("{MOD_TOML}\n"));
+    assert_eq!(with_extends(MOD_TOML, &[]), MOD_TOML);
+    // A point the author's own `[[extends]]` names is theirs: no block for it.
+    let authored = format!(
+        "{MOD_TOML}\n[[extends]]\npoint = \"enki:brush\"   # mine\nversion = \"^1\"\nfuel = {{ base = 1, per_row = 2 }}\n"
+    );
+    assert_eq!(with_extends(&authored, &brush()), authored);
+}
+
+#[test]
+fn a_build_of_a_mod_with_brushes_writes_its_extends() {
+    let Some(backend) = backend() else { return };
+    let disk = Rc::new(MemDisk::new());
+    disk.put("mod/mod.toml", MOD_TOML);
+    disk.put(
+        "mod/assets.txt",
+        "block base:stone\nblock base:sandstone\nblock base:red_sandstone\nblock manifold:air\n",
+    );
+    let strata =
+        std::fs::read(root().join("examples/scripts/10-scatter-brush/strata.pta")).unwrap();
+    disk.put("mod/scripts/strata.pta", strata);
+    let mut s = session(&disk, &backend, &[]);
+    let out = s.build(true, false).unwrap();
+    assert!(out.built, "{:#?}", out.diagnostics);
+    // The manifest goes before the component, so the engine's watch reads a
+    // component whose manifest is there.
+    assert_eq!(
+        disk.take_written(),
+        [
+            "mod/.patina/shapes.txt",
+            "mod/contract.toml",
+            "mod/mod.toml",
+            "mod/brushes.component.wasm"
+        ]
+    );
+    let manifest = disk.text("mod/mod.toml").unwrap();
+    assert_eq!(manifest, with_extends(MOD_TOML, &brush()));
+    // A build that changes nothing writes nothing, the manifest with it.
+    let out = s.build(true, false).unwrap();
+    assert!(out.built);
+    assert_eq!(disk.take_written(), Vec::<String>::new());
+    // Its brush gone, its block goes.
+    disk.remove("mod/scripts/strata.pta");
+    disk.put(
+        "mod/scripts/counter.pta",
+        "component Counter {\n    var clicks = 0\n    on use(other) {\n        clicks += 1\n    }\n}\n",
+    );
+    let out = s.build(true, false).unwrap();
+    assert!(out.built, "{:#?}", out.diagnostics);
+    assert_eq!(disk.text("mod/mod.toml").unwrap(), format!("{MOD_TOML}\n"));
+}

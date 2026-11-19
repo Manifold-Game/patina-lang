@@ -1626,6 +1626,65 @@ dependencies = [
 ]
 
 [[package]]
+name = "enki"
+version = "0.1.0"
+dependencies = [
+ "enki-brush-api",
+ "enki-core",
+ "enki-script",
+ "inventory",
+ "log",
+ "manifold-block-model",
+ "manifold-client-api",
+ "manifold-l10n-types",
+ "manifold-mod-substrate",
+ "manifold-mod-types",
+ "manifold-server-api",
+ "manifold-wasm-abi",
+ "postcard",
+ "serde",
+ "sha2 0.10.9",
+]
+
+[[package]]
+name = "enki-brush-api"
+version = "1.0.0"
+dependencies = [
+ "manifold-det",
+ "manifold-l10n-types",
+ "postcard",
+ "serde",
+ "serde_bytes",
+]
+
+[[package]]
+name = "enki-core"
+version = "0.1.0"
+dependencies = [
+ "enki-brush-api",
+ "glam 0.29.3",
+ "manifold-block-model",
+ "manifold-det",
+ "postcard",
+ "serde",
+]
+
+[[package]]
+name = "enki-script"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "enki-brush-api",
+ "enki-core",
+ "manifold-block-model",
+ "manifold-det",
+ "manifold-l10n-types",
+ "piccolo",
+ "ron 0.10.1",
+ "serde",
+]
+
+[[package]]
 name = "enum-assoc"
 version = "1.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2075,6 +2134,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "gc-arena"
+version = "0.5.3"
+dependencies = [
+ "allocator-api2",
+ "gc-arena-derive",
+ "hashbrown 0.14.5",
+ "sptr",
+]
+
+[[package]]
+name = "gc-arena-derive"
+version = "0.5.3"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 2.0.118",
+ "synstructure",
+]
+
+[[package]]
 name = "generator"
 version = "0.8.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2415,6 +2494,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e5274423e17b7c9fc20b6e7e208532f9b19825d82dfd615708b70edd83df41f1"
 dependencies = [
  "ahash",
+ "allocator-api2",
 ]
 
 [[package]]
@@ -5994,9 +6074,13 @@ version = "0.0.0"
 dependencies = [
  "cargo-mod",
  "directories",
+ "enki",
+ "enki-brush-api",
+ "enki-script",
  "glam 0.29.3",
  "manifold-ai",
  "manifold-anim",
+ "manifold-block-model",
  "manifold-client-state",
  "manifold-ecs",
  "manifold-engine",
@@ -6005,6 +6089,7 @@ dependencies = [
  "manifold-item",
  "manifold-l10n-types",
  "manifold-mod-archive",
+ "manifold-mod-substrate",
  "manifold-mod-test",
  "manifold-mod-types",
  "manifold-model-fixture-gen",
@@ -6112,6 +6197,19 @@ checksum = "e9567389417feee6ce15dd6527a8a1ecac205ef62c2932bcf3d9f6fc5b78b414"
 dependencies = [
  "futures",
  "rustc_version",
+]
+
+[[package]]
+name = "piccolo"
+version = "0.3.3"
+dependencies = [
+ "ahash",
+ "allocator-api2",
+ "anyhow",
+ "gc-arena",
+ "hashbrown 0.14.5",
+ "manifold-det",
+ "thiserror 1.0.69",
 ]
 
 [[package]]
@@ -7562,6 +7660,12 @@ dependencies = [
  "base64ct",
  "der 0.8.0",
 ]
+
+[[package]]
+name = "sptr"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3b9b39299b249ad65f3b7e96443bad61c02ca5cd3589f46cb6d610a0fd6c0d6a"
 
 [[package]]
 name = "stable_deref_trait"
@@ -10217,3 +10321,7 @@ checksum = "27bc9d5b815bc103f142aa054f561d9187d191692ec7c2d1e2b4737f8dbd7296"
 dependencies = [
  "zune-core",
 ]
+
+[[patch.unused]]
+name = "manifold-ui-validate"
+version = "0.1.0"

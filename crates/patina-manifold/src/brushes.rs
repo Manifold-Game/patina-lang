@@ -56,6 +56,9 @@ pub use area::lower_members;
 
 /// The editor's kernel point a brush extends [E1].
 pub const POINT: &str = "enki:brush";
+/// The point's versions a Patina brush implements: brush API 1.1, whose tags
+/// carry the blocks its code names and their types (K10).
+pub const EXTENDS_VERSION: &str = "^1.1";
 
 /// The brush API's version this compiler writes (Enki's `enki_brush_api::VERSION`);
 /// it reads any minor of its major.
