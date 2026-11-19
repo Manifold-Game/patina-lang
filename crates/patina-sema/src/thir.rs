@@ -446,9 +446,9 @@ pub enum QueryOf {
 
 // Written out, not derived: a derived `clone` is one function holding the temporaries
 // of every variant (about 1.9 KiB a level in a debug build), and a typed body is
-// cloned as deep as code nests (call K; `tests/review_depth.rs`). Here the variants
-// with several owned fields are cloned in functions of their own, so a level costs
-// the one variant it is.
+// cloned as deep as code nests (call K; `tests/review_depth.rs`). Here only the
+// variants with nothing owned are cloned in place; every other is cloned in a
+// function of its own, so a level costs this dispatch and the one variant it is.
 impl Clone for ExprKind {
     fn clone(&self) -> Self {
         use ExprKind as K;
@@ -456,16 +456,10 @@ impl Clone for ExprKind {
             K::Int(n) => K::Int(*n),
             K::Float(b) => K::Float(*b),
             K::Bool(b) => K::Bool(*b),
-            K::Str(s) => K::Str(s.clone()),
-            K::Asset(s) => K::Asset(s.clone()),
             K::EnumCase(e, c) => K::EnumCase(*e, *c),
             K::Local(id) => K::Local(*id),
             K::Var(i) => K::Var(*i),
             K::BlockProp(i) => K::BlockProp(*i),
-            K::Random { low, high } => K::Random {
-                low: low.clone(),
-                high: high.clone(),
-            },
             K::Setting(i) => K::Setting(*i),
             K::SelfEntity => K::SelfEntity,
             K::Need(c) => K::Need(*c),
@@ -473,59 +467,39 @@ impl Clone for ExprKind {
                 component: *component,
                 var: *var,
             },
-            K::BodyOf(x) => K::BodyOf(x.clone()),
-            K::PlacedEntity(x) => K::PlacedEntity(x.clone()),
             K::DataAll { kind } => K::DataAll { kind: *kind },
             K::DataRevision { kind } => K::DataRevision { kind: *kind },
             K::EmptyList => K::EmptyList,
-            K::StrPrefix { after, s, prefix } => K::StrPrefix {
-                after: *after,
-                s: s.clone(),
-                prefix: prefix.clone(),
-            },
-            K::Print { level, text } => K::Print {
-                level: *level,
-                text: text.clone(),
-            },
-            K::AddComponent { entity, component } => K::AddComponent {
-                entity: entity.clone(),
-                component: *component,
-            },
-            K::ListAdd { local, item } => K::ListAdd {
-                local: *local,
-                item: item.clone(),
-            },
-            K::Binary(op, a, b) => K::Binary(*op, a.clone(), b.clone()),
-            K::Unary(op, x) => K::Unary(*op, x.clone()),
             K::None => K::None,
-            K::EnumName(x) => K::EnumName(x.clone()),
-            K::TraitName(x) => K::TraitName(x.clone()),
-            K::Interp(parts) => K::Interp(parts.clone()),
-            K::Wait(w) => K::Wait(w.clone()),
-            K::Try(x) => K::Try(x.clone()),
-            K::OldField(name) => K::OldField(name.clone()),
-            K::ToInt(mode, x) => K::ToInt(*mode, x.clone()),
-            K::ToFloat(x) => K::ToFloat(x.clone()),
-            K::Some(x) => K::Some(x.clone()),
-            K::StructLit { fields, order } => K::StructLit {
-                fields: fields.clone(),
-                order: order.clone(),
-            },
-            K::VecOp(op, x) => K::VecOp(*op, x.clone()),
-            K::ThingEntity(x) => K::ThingEntity(x.clone()),
-            K::Count(x) => K::Count(x.clone()),
-            K::ListFn { .. } => clone_list_fn(self),
-            K::MapKey { op, var, key } => K::MapKey {
-                op: *op,
-                var: *var,
-                key: key.clone(),
-            },
             K::MapAll { op, var } => K::MapAll { op: *op, var: *var },
-            K::Query { of, region } => K::Query {
-                of: *of,
-                region: region.clone(),
-            },
             K::Error => K::Error,
+            K::Binary(..)
+            | K::Unary(..)
+            | K::BodyOf(_)
+            | K::PlacedEntity(_)
+            | K::EnumName(_)
+            | K::TraitName(_)
+            | K::Try(_)
+            | K::ToInt(..)
+            | K::ToFloat(_)
+            | K::Some(_)
+            | K::VecOp(..)
+            | K::ThingEntity(_)
+            | K::Count(_)
+            | K::AddComponent { .. }
+            | K::ListAdd { .. } => clone_nested(self),
+            K::Str(_)
+            | K::Asset(_)
+            | K::Random { .. }
+            | K::StrPrefix { .. }
+            | K::Print { .. }
+            | K::Interp(_)
+            | K::Wait(_)
+            | K::OldField(_)
+            | K::StructLit { .. }
+            | K::MapKey { .. }
+            | K::Query { .. } => clone_owned(self),
+            K::ListFn { .. } => clone_list_fn(self),
             K::HostCall { .. }
             | K::Call { .. }
             | K::Start { .. }
@@ -542,9 +516,111 @@ impl Clone for ExprKind {
             | K::CaseValue { .. }
             | K::TraitCall { .. }
             | K::ToTrait { .. } => clone_pair(self),
-            K::Match { .. } | K::If { .. } => clone_branches(self),
+            K::Match { scrutinee, arms } => clone_match(scrutinee, arms),
+            K::If { .. } => clone_branches(self),
         }
     }
+}
+
+/// [`ExprKind::clone`] for the variants that hold expressions and nothing else owned:
+/// the ones code nests in (a sum, a `!`, an optional's value).
+fn clone_nested(k: &ExprKind) -> ExprKind {
+    use ExprKind as K;
+    match k {
+        K::Binary(op, a, b) => K::Binary(*op, a.clone(), b.clone()),
+        K::Unary(op, x) => K::Unary(*op, x.clone()),
+        K::BodyOf(x) => K::BodyOf(x.clone()),
+        K::PlacedEntity(x) => K::PlacedEntity(x.clone()),
+        K::EnumName(x) => K::EnumName(x.clone()),
+        K::TraitName(x) => K::TraitName(x.clone()),
+        K::Try(x) => K::Try(x.clone()),
+        K::ToInt(mode, x) => K::ToInt(*mode, x.clone()),
+        K::ToFloat(x) => K::ToFloat(x.clone()),
+        K::Some(x) => K::Some(x.clone()),
+        K::VecOp(op, x) => K::VecOp(*op, x.clone()),
+        K::ThingEntity(x) => K::ThingEntity(x.clone()),
+        K::Count(x) => K::Count(x.clone()),
+        K::AddComponent { entity, component } => K::AddComponent {
+            entity: entity.clone(),
+            component: *component,
+        },
+        K::ListAdd { local, item } => K::ListAdd {
+            local: *local,
+            item: item.clone(),
+        },
+        _ => unreachable!("not one of these"),
+    }
+}
+
+/// [`ExprKind::clone`] for the variants that own text, lists or other values.
+fn clone_owned(k: &ExprKind) -> ExprKind {
+    use ExprKind as K;
+    match k {
+        K::Str(s) => K::Str(s.clone()),
+        K::Asset(s) => K::Asset(s.clone()),
+        K::Random { low, high } => K::Random {
+            low: low.clone(),
+            high: high.clone(),
+        },
+        K::StrPrefix { after, s, prefix } => K::StrPrefix {
+            after: *after,
+            s: s.clone(),
+            prefix: prefix.clone(),
+        },
+        K::Print { level, text } => K::Print {
+            level: *level,
+            text: text.clone(),
+        },
+        K::Interp(parts) => K::Interp(parts.clone()),
+        K::Wait(w) => K::Wait(w.clone()),
+        K::OldField(name) => K::OldField(name.clone()),
+        K::StructLit { fields, order } => K::StructLit {
+            fields: fields.clone(),
+            order: order.clone(),
+        },
+        K::MapKey { op, var, key } => K::MapKey {
+            op: *op,
+            var: *var,
+            key: key.clone(),
+        },
+        K::Query { of, region } => K::Query {
+            of: *of,
+            region: region.clone(),
+        },
+        _ => unreachable!("not one of these"),
+    }
+}
+
+/// [`ExprKind::clone`] for `match`. A level of nested `match`es holds only the arm's
+/// value: the rest of each arm is cloned in a function of its own (a derived
+/// `Vec<Arm>` clone held a whole `Arm` a level, and took nested matches past the
+/// 1 MiB stack on Windows).
+// The scrutinee is cloned as its box, so its value is made in the box's clone and
+// not held here.
+#[allow(clippy::borrowed_box)]
+fn clone_match(scrutinee: &Box<Expr>, arms: &[Arm]) -> ExprKind {
+    let mut cloned = Vec::with_capacity(arms.len());
+    for a in arms {
+        push_arm_but_value(&mut cloned, a);
+        if let Some(v) = &a.value {
+            cloned.last_mut().expect("pushed").value = Some(v.clone());
+        }
+    }
+    ExprKind::Match {
+        scrutinee: scrutinee.clone(),
+        arms: cloned,
+    }
+}
+
+/// An arm of a `match`, cloned but for its value (see [`clone_match`]).
+#[inline(never)]
+fn push_arm_but_value(out: &mut Vec<Arm>, a: &Arm) {
+    out.push(Arm {
+        pat: a.pat.clone(),
+        guard: a.guard.clone(),
+        stmts: a.stmts.clone(),
+        value: None,
+    });
 }
 
 /// [`ExprKind::clone`] for the calls.
@@ -706,14 +782,10 @@ fn clone_pair(k: &ExprKind) -> ExprKind {
     }
 }
 
-/// [`ExprKind::clone`] for `match` and `if`.
+/// [`ExprKind::clone`] for `if` as a value.
 fn clone_branches(k: &ExprKind) -> ExprKind {
     use ExprKind as K;
     match k {
-        K::Match { scrutinee, arms } => K::Match {
-            scrutinee: scrutinee.clone(),
-            arms: arms.clone(),
-        },
         K::If {
             cond,
             then,
@@ -727,7 +799,7 @@ fn clone_branches(k: &ExprKind) -> ExprKind {
             otherwise: otherwise.clone(),
             else_value: else_value.clone(),
         },
-        _ => unreachable!("not a `match` or an `if`"),
+        _ => unreachable!("not an `if`"),
     }
 }
 
