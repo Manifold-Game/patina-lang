@@ -2,6 +2,7 @@
 resolver = "2"
 members = [
     "crates/patina-syntax",
+    "crates/patina-fmt",
     "crates/patina-host",
     "crates/patina-sema",
     "crates/patina-ir",
