@@ -26,6 +26,10 @@
 //!   condition hook, a target hook from a var, `remember` and `recall` of each kind a
 //!   script reads (a flag, an int, a number, a place, an entity), `forget`, and
 //!   `remember`'s `for:` in the world's ticks, each read back by the engine too
+//! - `what_the_strings_do`: each of a string's operations (C02, `strings.pta`), and a
+//!   string they made kept in a part
+//! - `the_cost_of_each_string_operation`: their fuel on fixed inputs, gated (a
+//!   release gate)
 
 mod support;
 
@@ -48,9 +52,18 @@ struct World {
 /// are files (each a path and its text) added to the players' data pack, which the
 /// compiler never reads.
 fn world(pack: &[(&str, &str)]) -> World {
+    world_with(&[], pack)
+}
+
+/// [`world`], with `files` (each a path in the mod and its text) added to the mod's
+/// sources before it is built.
+fn world_with(files: &[(&str, &str)], pack: &[(&str, &str)]) -> World {
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path().join(MOD_ID);
     copy_sources(MOD_ID, &dir);
+    for (rel, text) in files {
+        support::write(&dir, rel, text);
+    }
     Session::open(&dir, &[repo().join("tests/mods/base-standins")])
         .build()
         .unwrap_or_else(|e| panic!("the probes compile: {e:#?}"));
@@ -1041,4 +1054,204 @@ fn what_rung_12_added_runs() {
     eprintln!("hook calls this tick: {calls:?}");
     let problems = support::notices(&mut server);
     assert!(problems.is_empty(), "no problem: {problems:#?}");
+}
+
+/// C02: each of a string's operations run once in the engine (`strings.pta`), on
+/// keys and a name with characters of two, three and four bytes: each var holds
+/// what one gave, and a string they made is kept in the private part.
+#[test]
+fn what_the_strings_do() {
+    let mut w = world(&[]);
+    let post = w.post("patina-probes:strings_post");
+    w.use_post(post);
+    assert_eq!(
+        w.held(post, "patina-probes:strings--public"),
+        [
+            6,    // the name's characters
+            1,    // `ends_with`, true and false
+            1,    // `before`, there and none
+            1,    // `contains`, there and not
+            11,   // `trimmed`, ASCII and Unicode white space
+            1111, // `first(3)`, `first(99)`, `first(-1)`, `last(2)`
+            33,   // `split(by:)`'s counts: the key's 3, "a,,b"'s 3
+            22,   // the characters of the key's pieces
+            6,    // the name split into characters
+            111,  // `lowercased`, `uppercased`, others kept
+            1,    // rung 13's `after` and `starts_with`
+        ]
+    );
+    // `key.last(5).uppercased`, as the part keeps a string: its length, its bytes.
+    assert_eq!(
+        support::part(&mut w.server, post, "patina-probes:strings"),
+        b"\x05SEEDS"
+    );
+    w.no_problems();
+    w.server.shutdown().unwrap();
+}
+
+/// The fixed inputs of the cost test: a key, the key with spaces round it, a name
+/// with characters of two, three and four bytes, and mixed case.
+const KEY: &str = "game:harvest/first_seeds/seeds";
+const SPACED: &str = "  game:harvest/first  ";
+const NAME: &str = "Zoë/€𝄞";
+const MIXED: &str = "Quest_A1/First_Seeds";
+
+/// How many times each cost component's loop runs its operation.
+const TURNS: i64 = 100;
+
+/// Each operation the cost test measures: its component, and one turn of its loop
+/// (`key`, `spaced`, `name`, `mixed` are the inputs; `n` an int and `t` a string
+/// to keep a result in). `Base` is the loop alone.
+const STRING_COSTS: &[(&str, &str)] = &[
+    ("Base", "n += 1"),
+    ("Length", "n += key.length"),
+    ("LengthName", "n += name.length"),
+    ("EndsWith", "if key.ends_with(\"/seeds\") { n += 1 }"),
+    ("Before", "if let r = key.before(\"/seeds\") { n += 1 }"),
+    ("Contains", "if key.contains(\"/seeds\") { n += 1 }"),
+    ("Trimmed", "t = spaced.trimmed\n            n += 1"),
+    ("First", "t = key.first(12)\n            n += 1"),
+    ("Last", "t = key.last(5)\n            n += 1"),
+    ("Split", "n += key.split(by: \"/\").count"),
+    ("SplitChars", "n += name.split(by: \"\").count"),
+    ("Lowercased", "t = mixed.lowercased\n            n += 1"),
+    ("Uppercased", "t = mixed.uppercased\n            n += 1"),
+    ("StartsWith", "if key.starts_with(\"game:\") { n += 1 }"),
+    ("After", "if let r = key.after(\"game:\") { n += 1 }"),
+];
+
+/// Fuel per operation on the fixed inputs, as measured at release on the laptop
+/// (the loop with it, less the loop alone, over [`TURNS`]; 2026-11-19, engine
+/// `d3bc73a70b`): held to these with a tenth of slack. Fuel is a function of the
+/// module's bytes, not of the profile or the machine: an earlier test-fast run on
+/// the desktop gave the same numbers for the functions it shared with this code.
+const STRING_FUEL: &[(&str, f64)] = &[
+    ("Length", 180.0),
+    ("LengthName", 108.0),
+    ("EndsWith", 226.0),
+    ("Before", 240.0),
+    ("Contains", 518.0),
+    ("Trimmed", 279.0),
+    ("First", 217.0),
+    ("Last", 172.0),
+    ("Split", 1248.0),
+    ("SplitChars", 711.0),
+    ("Lowercased", 236.0),
+    ("Uppercased", 236.0),
+    ("StartsWith", 187.0),
+    ("After", 209.0),
+];
+
+/// C02: the fuel of each of a string's operations on fixed inputs, from the server's
+/// cost ledger. Each operation runs in a loop of its own component's use; the loop
+/// with it, less the loop alone, over the turns, is one operation.
+#[test]
+#[ignore = "release gate: run by e2e/manifold/release-gates.sh"]
+fn the_cost_of_each_string_operation() {
+    let mut script = String::new();
+    let mut posts = Vec::new();
+    for (name, turn) in STRING_COSTS {
+        script.push_str(&format!(
+            "component Cost{name} {{
+    var n = 0
+    on use(other) {{
+        let key: string = \"{KEY}\"
+        let spaced: string = \"{SPACED}\"
+        let name: string = \"{NAME}\"
+        let mixed: string = \"{MIXED}\"
+        var t = \"\"
+        for i in 1..{TURNS} {{
+            {turn}
+        }}
+        if t == \"x\" {{ n += 1 }}
+    }}
+}}
+"
+        ));
+        let snake: String = name
+            .chars()
+            .flat_map(|c| {
+                if c.is_uppercase() {
+                    vec!['_', c.to_ascii_lowercase()]
+                } else {
+                    vec![c]
+                }
+            })
+            .collect();
+        let part = format!("patina-probes:cost{snake}");
+        posts.push((
+            *name,
+            format!("data/archetypes/cost{snake}_post.ron"),
+            format!(
+                "Archetype(id: \"{part}_post\", persistence: Saved,
+    components: {{
+        \"manifold-sim:position\": (),
+        \"manifold-gameplay:usable\": (action: \"patina-probes:use\",
+            volumes: [(min: (-3.0, -2.0, -3.0), max: (3.0, 3.0, 3.0), reach: 6.0, from_inside: true)]),
+        \"{part}\": (),
+    }})
+"
+            ),
+            format!("{part}_post"),
+        ));
+    }
+    let mut files: Vec<(&str, &str)> = vec![("scripts/string_costs.pta", script.as_str())];
+    for (_, path, text, _) in &posts {
+        files.push((path.as_str(), text.as_str()));
+    }
+    let mut w = world_with(&files, &[]);
+    let window = w
+        .server
+        .with_world(|world| {
+            world
+                .resource::<manifold_wasm_host_core::diagnostics::ScriptCosts>()
+                .window()
+        })
+        .unwrap();
+    let mut fuel = Vec::new();
+    for (name, _, _, archetype) in &posts {
+        let post = w.post(archetype);
+        // The cost window to itself.
+        w.step(window + 1);
+        w.use_post(post);
+        // The use handler's label: `CostLength.use`.
+        let label = format!("Cost{name}.");
+        let row = w
+            .server
+            .with_world(|world| {
+                world
+                    .resource::<manifold_wasm_host_core::diagnostics::ScriptCosts>()
+                    .labels(Some(MOD_ID))
+                    .into_iter()
+                    .map(|r| (r.name.to_string(), r.stats.calls, r.stats.fuel))
+                    .collect::<Vec<_>>()
+            })
+            .unwrap();
+        let (calls, f) = row
+            .iter()
+            .find(|(n, ..)| n.starts_with(&label) && n.contains("use"))
+            .map(|(_, c, f)| (*c, *f))
+            .unwrap_or_else(|| panic!("no `{label}` in the ledger: {row:#?}"));
+        assert_eq!(calls, 1, "`{label}` ran once");
+        fuel.push((*name, f));
+    }
+    w.no_problems();
+    let base = fuel[0].1 as f64;
+    let mut over = Vec::new();
+    for (name, f) in &fuel[1..] {
+        let per = (*f as f64 - base) / TURNS as f64;
+        let pinned = STRING_FUEL.iter().find(|(n, _)| n == name).map(|(_, p)| *p);
+        eprintln!("string cost: {name}: {per:.1} fuel an operation (the run {f}, the loop alone {base}; pinned {pinned:?})");
+        if let Some(p) = pinned
+            && per > p * 1.1
+        {
+            over.push(format!("{name}: {per:.1} fuel is over the {p} pinned by more than a tenth"));
+        }
+    }
+    assert!(
+        STRING_FUEL.len() == STRING_COSTS.len() - 1,
+        "every operation is pinned"
+    );
+    assert!(over.is_empty(), "{over:#?}");
+    w.server.shutdown().unwrap();
 }

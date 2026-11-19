@@ -291,9 +291,61 @@ Limits are for each mod, each tick:
 
 ## Strings
 
-- A `string` has `starts_with(prefix)` and `after(prefix)`, the rest after `prefix` or
-  `none` when it doesn't start with it (`if let who = key.after("{quest}/")`). No
-  length, index or slice.
+A `string` is for keys and ids; `text` is for players, and has none of these.
+
+- **Read as values:**
+  - `length`: how many characters;
+  - `trimmed`: without white space at either end (Unicode's 25 white-space
+    characters: tab to carriage return, space, no-break space and the other spaces);
+  - `lowercased` and `uppercased`: **only `A` to `Z` and `a` to `z` change**. `"É"`
+    stays `"É"`.
+- **Called:**
+  - `starts_with(x)` and `ends_with(x)`;
+  - `after(x)`: the rest after `x` when the string starts with it, else `none`
+    (`if let who = key.after("{quest}/")`);
+  - `before(x)`, its mirror: the rest before `x` when the string **ends** with it, else
+    `none`. It isn't "before the first `x`": for that, write
+    `key.split(by: "/").first`;
+  - `contains(x)`;
+  - `first(n)` and `last(n)`: the first or last `n` characters. They clamp: `n` past the
+    end gives the whole string, and `n` of zero or less gives `""`;
+  - `split(by: x)`: a `[string]` of the pieces between each `x`, empty pieces kept
+    (`"a,,b"` gives `["a", "", "b"]`, `""` gives `[""]`). An empty `x` gives each
+    character on its own, and `[]` for `""`. The list follows the list rules: it can be
+    looped over, counted, asked `first`, `last`, `contains` and the closure functions,
+    kept in a `let` and returned, but not indexed, kept across a `wait`, handed to a
+    task, or kept in a `var`.
+- **Characters are Unicode scalar values** (`"Zoë".length` is 3, `"😀".length` is 1),
+  not bytes and not what a reader sees as one letter: `"é"` written as `e` and a
+  combining accent is 2. No count or slice ever cuts a character in half. Searches
+  (`contains`, `split`, the prefixes and suffixes) compare the bytes.
+- **Nothing here fails a run.** No operation takes a position, a count clamps, and what
+  may not be there is a `?`. A string whose bytes aren't UTF-8 (only a request's
+  values can carry one) is read without failing; what its broken characters give is
+  unspecified, but the same on every machine.
+- **Costs**, in fuel per operation, measured at release
+  (`e2e/manifold/tests/probes_server.rs`, `the_cost_of_each_string_operation`, gated at a
+  tenth over). Most walk the string, so the cost grows with its length; the inputs here
+  are keys of 20 to 30 bytes:
+  - `length`: 180 for a 30-byte key, 108 for `"Zoë/€𝄞"`;
+  - `starts_with` 187, `after` 209, `ends_with` 226, `before` 240: each grows with the
+    prefix or suffix, not the string;
+  - `contains`: 518 (`"/seeds"` in a 30-byte key, found at its end);
+  - `trimmed`: 279 (two spaces at each end);
+  - `first(12)`: 217; `last(5)`: 172;
+  - `lowercased` and `uppercased`: 236 for 20 bytes;
+  - `split(by: "/")` into three: 1,248; `split(by: "")` of `"Zoë/€𝄞"`: 711.
+
+  The search, the case functions and `length` read eight bytes at a time. A mod's tick
+  budget is 100 million by default.
+- **Memory.** `trimmed`, `first`, `last`, `before`, `after` and the pieces of `split`
+  share the string's bytes. `lowercased` and `uppercased` make a new string, and `split`'s
+  list takes 16 bytes a piece, all in the run's 64 MiB.
+- Not built: indexing or slicing by position (`s[2]`; a language index base isn't
+  decided), `replacing`, `joined(by:)`, a number from a string, Unicode case mapping,
+  padding.
+- A mod that uses none of these carries none of their code: each is in the module only
+  when called.
 
 ## Quests
 

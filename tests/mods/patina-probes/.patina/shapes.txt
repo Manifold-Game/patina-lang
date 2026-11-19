@@ -41,6 +41,8 @@ shifty 1  -
 shifty--public 1 span:time,mode:Mode,count:int F64;Enum(calm|wild);I64
 shooter 1  -
 shooter--public 1 shots:int I64
+strings 1 tail:string String
+strings--public 1 chars:int,ends:int,cut:int,found:int,trims:int,takes:int,pieces:int,piece_chars:int,each_char:int,cases:int,prefixes:int I64;I64;I64;I64;I64;I64;I64;I64;I64;I64;I64
 tally 1 uses:int I64
 tally--public 1 shown:int I64
 total 1 total:int I64

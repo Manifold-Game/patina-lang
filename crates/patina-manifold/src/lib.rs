@@ -2634,6 +2634,9 @@ impl Backend {
             })
             .collect();
         patina_ir::opt::inline(&mut m, &source, &source);
+        // The string functions the code calls, and no others [C02].
+        let strings = patina_ir::strings::used(&m.functions);
+        m.functions.extend(strings);
         // The map functions the code calls, and no others.
         let maps = patina_ir::maps::used(&m.functions);
         m.functions.extend(maps);

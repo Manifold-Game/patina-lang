@@ -387,6 +387,7 @@ fn lower_all(
             .filter(|f| f.name == runtime::STR_EQ || f.name == runtime::INT_TO_STR),
     );
     module.functions.extend(patina_ir::maps::functions());
+    module.functions.extend(patina_ir::strings::functions());
     let mut out = Vec::new();
     for (ci, typed, resumable) in bodies {
         let lowered = lower_body(&typed, &layouts[ci], &index, 0, resumable, &names);
