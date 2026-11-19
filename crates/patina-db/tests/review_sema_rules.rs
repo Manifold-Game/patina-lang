@@ -808,3 +808,106 @@ fn s12_a_copy_of_a_parameter_keeps_what_its_with_says() {
     };
     o.clean();
 }
+
+/// D51: a parameter's `with` was not asked of what its callers passed, so the
+/// function's `p.Lib` met an entity without one.
+#[test]
+fn d51_a_parameters_with_is_asked_of_what_is_passed() {
+    let Some(o) = probe(
+        "component Teller {
+    fn pay(p: Entity with Lib) {
+        p.Lib.bump()
+    }
+    fn pick(e: Entity) -> Entity {
+        return e
+    }
+    on touch(other: Entity) {
+        pay(other)
+    }
+    on use(by: Entity with Lib) {
+        pay(pick(by))
+        pay(by)
+    }
+}
+",
+    ) else {
+        return;
+    };
+    assert_eq!(
+        seen(&o),
+        [("P0212", 8, "other".into()), ("P0212", 12, "pick(by)".into())],
+        "{:#?}",
+        o.errors()
+    );
+}
+
+/// D51: `x.Lib.f()` was checked only when `x` was a local with a `with` of its own:
+/// a field or what a call gave reached the component unchecked.
+#[test]
+fn d51_what_a_field_or_a_call_gives_is_checked_too() {
+    let Some(o) = probe(
+        "struct Pair {
+    who: Entity
+}
+component B12 {
+    fn pick(e: Entity) -> Entity {
+        return e
+    }
+    on touch(other: Entity with Lib) {
+        let h = Pair(who: other)
+        h.who.Lib.bump()
+        pick(other).Lib.bump()
+    }
+}
+",
+    ) else {
+        return;
+    };
+    assert_eq!(
+        seen(&o),
+        [
+            ("P0212", 10, "h.who".into()),
+            ("P0212", 11, "pick(other)".into())
+        ],
+        "{:#?}",
+        o.errors()
+    );
+}
+
+/// D51: a `with` naming a struct (whose functions' holder carries its name) or no
+/// component at all was taken: the narrowing was always true, and a handler whose
+/// parameter said `with Nope` ran for everyone.
+#[test]
+fn d51_with_names_a_component() {
+    let Some(o) = probe(
+        "struct Drift {
+    speed: speed
+}
+component B13 {
+    on use(by: Player with Nope) {
+        return
+    }
+    on touch(other: Entity) {
+        if let t: Entity with Drift = other {
+            return
+        }
+    }
+}
+",
+    ) else {
+        return;
+    };
+    let e = o.errors();
+    let got: Vec<_> = e
+        .iter()
+        .map(|e| (e.code, e.line, e.token.as_str(), e.message.as_str()))
+        .collect();
+    assert_eq!(
+        got,
+        [
+            ("P0210", 5, "Nope", "there is no component `Nope`"),
+            ("P0210", 9, "Drift", "`Drift` is a struct, not a component"),
+        ],
+        "{e:#?}"
+    );
+}

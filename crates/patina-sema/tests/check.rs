@@ -256,3 +256,21 @@ fn a_functions_name_as_a_value_says_to_call_it() {
     );
     assert!(all[0].fixes.is_empty());
 }
+
+/// D51: a handler checked alone (`check_handler`) skipped the mod's own checks, so
+/// what `needs` names went unchecked.
+#[test]
+fn a_handler_checked_alone_has_its_mods_checks() {
+    let (d, _) = check(
+        "component Door {
+    needs x: Nope
+    on use(by: Player) {
+        return
+    }
+}
+",
+    );
+    let p0210: Vec<_> = d.iter().filter(|(_, c, _)| *c == "P0210").collect();
+    assert_eq!(p0210.len(), 1, "{d:?}");
+    assert_eq!(p0210[0].2, "there is no component `Nope`");
+}

@@ -542,3 +542,56 @@ fn near_looks_a_fixed_distance_from_1_to_16() {
         assert_eq!(e[0].message, said);
     }
 }
+
+/// D56: a property named as the engine names a block's own state (`up`, `facing`)
+/// built, and the engine refused the whole block type at boot.
+#[test]
+fn a_property_cant_take_a_name_the_engine_keeps() {
+    let def = BLOOM_DEF.replace("\"lit\"", "\"up\"");
+    let d = diagnostics(
+        &[("bloom.pta", "block Bloom {\n}\n")],
+        &[("bloom.ron", &def)],
+    );
+    let p = d
+        .iter()
+        .find(|d| d.code == "P0477")
+        .unwrap_or_else(|| panic!("P0477: {d:#?}"));
+    assert_eq!(
+        p.message,
+        "`up` is a name the engine keeps for a block's orientation or connections, so a property can't take it"
+    );
+    assert!(
+        p.file.as_deref().is_some_and(|f| f.ends_with("bloom.ron")),
+        "{p:#?}"
+    );
+    assert!(
+        def[p.range.start as usize..p.range.end as usize].contains("\"up\""),
+        "{p:#?}"
+    );
+    // A `var` moved into the definition by its fix keeps a name of its own.
+    let d = bloom("    var facing = 2");
+    let v = d.iter().find(|d| d.code == "P0455").expect("P0455");
+    assert!(v.fixes.is_empty(), "{v:#?}");
+}
+
+/// D56: a block hearing another holder's event built, and the backend refused it
+/// with a message no creator sees as a diagnostic.
+#[test]
+fn a_block_hears_only_its_own_events() {
+    let d = diagnostics(
+        &[
+            (
+                "bloom.pta",
+                "block Bloom {\n    on realm.bloomed {\n        return\n    }\n}\n",
+            ),
+            ("garden.pta", "component Garden {\n    event bloomed\n}\n"),
+        ],
+        &[("bloom.ron", BLOOM_DEF)],
+    );
+    let e = errors(&d);
+    assert!(
+        e.iter().any(|(c, m)| *c == "P0478"
+            && m.starts_with("a block hears only the events it raises on its own cells, not `")),
+        "{e:#?}"
+    );
+}
