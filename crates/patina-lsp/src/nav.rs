@@ -550,6 +550,8 @@ fn expr_sig(
             },
             _ => (None, None),
         },
+        // A string's operations [C02]: what each takes and gives, and its words.
+        ExprKind::StrOp { op, .. } => (Some(op.signature().to_string()), Some(op.doc().into())),
         _ => (None, None),
     }
 }

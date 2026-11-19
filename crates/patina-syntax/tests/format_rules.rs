@@ -685,3 +685,23 @@ fn core1_closures_kept_in_a_let() {
         "let double = n => n * 2\nlet ns = values.map(double)",
     ));
 }
+
+// ---- the strings of the standard library (C02) ----------------------------------------
+
+/// A string's operations are member reads and calls the formatter already knew: read
+/// as values (`length`, `trimmed`, the cases), called with a string or a count, and
+/// `split`'s label spaced as any label.
+#[test]
+fn c02_a_strings_operations_are_spaced_as_members_and_calls() {
+    fmt(
+        &in_handler(
+            "let n = name . length\nlet t = s.trimmed.lowercased\nif key.ends_with( \"/seeds\" ) { f() }\nlet parts = key.split(by:\"/\")\nlet two = name.first(2)+name.last( 1 )\nif let rest = key.before(\"x\") { f() }",
+        ),
+        &in_handler(
+            "let n = name.length\nlet t = s.trimmed.lowercased\nif key.ends_with(\"/seeds\") { f() }\nlet parts = key.split(by: \"/\")\nlet two = name.first(2) + name.last(1)\nif let rest = key.before(\"x\") { f() }",
+        ),
+    );
+    same(&in_handler(
+        "for p in key.split(by: \"/\") { n += p.length }\nlet up = key.last(5).uppercased\nif key.contains(\"harvest\") && !key.starts_with(\"x\") { f() }",
+    ));
+}

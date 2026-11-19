@@ -591,3 +591,130 @@ enum Move {
     assert_eq!(c.text(&hinge), text);
     assert_eq!(c.stop(), 0);
 }
+
+/// The strings of the standard library (C02) in the editor: each operation hovers
+/// with what it takes and gives and its words, read as a value or called, and a
+/// file using them formats to itself.
+#[test]
+fn a_strings_operations_hover_with_their_signatures_and_words() {
+    let Some(engine) = engine() else { return };
+    let dir = folder("strings");
+    let m = example_mod(&dir, "01-door");
+    let mut c = Client::start(Some(&engine), json!({}));
+    let hinge = c.open(&m.join("scripts/hinge.pta"));
+    c.drain();
+    let md = |h: &Value| h["contents"]["value"].as_str().unwrap_or("").to_string();
+    let members = "    fn keys() -> int {
+        let key: string = \"game:harvest/first/seeds\"
+        var n = key.length
+        if key.trimmed.lowercased == key.uppercased { n += 1 }
+        if key.starts_with(\"game:\") && key.ends_with(\"/seeds\") { n += 1 }
+        if let rest = key.after(\"game:\") { n += rest.length }
+        if let rest = key.before(\"/seeds\") { n += rest.length }
+        if key.contains(\"harvest\") { n += key.first(4).length + key.last(5).length }
+        for p in key.split(by: \"/\") { n += p.length }
+        return n
+    }
+
+    pub fn toggle() {";
+    let text = c.text(&hinge).replacen("    pub fn toggle() {", members, 1);
+    c.change(&hinge, &text);
+    let d = c.diagnostics(&hinge);
+    assert!(errors(&d).is_empty(), "{d:#?}");
+    for (needle, into, sig, words) in [
+        (
+            "length\n",
+            1,
+            "let string.length: int",
+            "How many characters",
+        ),
+        ("trimmed", 1, "let string.trimmed: string", "white space"),
+        (
+            "lowercased",
+            1,
+            "let string.lowercased: string",
+            "Only ASCII letters",
+        ),
+        (
+            "uppercased",
+            1,
+            "let string.uppercased: string",
+            "`a` to `z` as `A` to `Z`",
+        ),
+        (
+            "starts_with",
+            1,
+            "fn string.starts_with(x: string) -> bool",
+            "starts with `x`",
+        ),
+        (
+            "ends_with",
+            1,
+            "fn string.ends_with(x: string) -> bool",
+            "ends with `x`",
+        ),
+        (
+            "after(",
+            1,
+            "fn string.after(x: string) -> string?",
+            "the rest after `x`",
+        ),
+        (
+            "before(",
+            1,
+            "fn string.before(x: string) -> string?",
+            "the mirror of",
+        ),
+        (
+            "contains(",
+            1,
+            "fn string.contains(x: string) -> bool",
+            "anywhere in the string",
+        ),
+        (
+            "first(4)",
+            1,
+            "fn string.first(n: int) -> string",
+            "The first `n` characters",
+        ),
+        (
+            "last(5)",
+            1,
+            "fn string.last(n: int) -> string",
+            "The last `n` characters",
+        ),
+        (
+            "split(by",
+            1,
+            "fn string.split(by: string) -> [string]",
+            "empty ones kept",
+        ),
+    ] {
+        let at = c.pos(&hinge, needle, 0, into);
+        let h = c.hover(&hinge, at);
+        let got = md(&h);
+        assert!(
+            got.starts_with(&format!("```patina\n{sig}\n```")),
+            "{needle}: {h:#}"
+        );
+        assert!(
+            got.to_lowercase().contains(&words.to_lowercase()),
+            "{needle}: {h:#}"
+        );
+    }
+    // The receiver is still itself: a local read, its type.
+    let at = c.pos(&hinge, "key.split", 0, 1);
+    let h = c.hover(&hinge, at);
+    assert_eq!(md(&h), "```patina\nstring\n```", "{h:#}");
+    // Formatting a file that uses them changes nothing.
+    let edits = c.request(
+        "textDocument/formatting",
+        json!({ "textDocument": { "uri": hinge }, "options": { "tabSize": 4, "insertSpaces": true } }),
+    )["result"]
+        .clone();
+    assert!(
+        edits.is_null() || edits.as_array().is_some_and(|e| e.is_empty()),
+        "{edits:#}"
+    );
+    assert_eq!(c.stop(), 0);
+}

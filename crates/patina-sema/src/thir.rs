@@ -515,6 +515,66 @@ impl StrOp {
         StrOp::ALL.into_iter().find(|o| o.name() == name)
     }
 
+    /// As an editor shows it: `let string.length: int`, `fn string.split(by:
+    /// string) -> [string]`.
+    pub fn signature(self) -> &'static str {
+        match self {
+            StrOp::Length => "let string.length: int",
+            StrOp::Trimmed => "let string.trimmed: string",
+            StrOp::Lowercased => "let string.lowercased: string",
+            StrOp::Uppercased => "let string.uppercased: string",
+            StrOp::StartsWith => "fn string.starts_with(x: string) -> bool",
+            StrOp::EndsWith => "fn string.ends_with(x: string) -> bool",
+            StrOp::After => "fn string.after(x: string) -> string?",
+            StrOp::Before => "fn string.before(x: string) -> string?",
+            StrOp::Contains => "fn string.contains(x: string) -> bool",
+            StrOp::First => "fn string.first(n: int) -> string",
+            StrOp::Last => "fn string.last(n: int) -> string",
+            StrOp::Split => "fn string.split(by: string) -> [string]",
+        }
+    }
+
+    /// What it gives, as an editor's hover says it (`docs/limits.md`, Strings).
+    pub fn doc(self) -> &'static str {
+        match self {
+            StrOp::Length => {
+                "How many characters (Unicode scalar values): `\"Zoë\".length` is 3. It reads \
+                 the whole string."
+            }
+            StrOp::Trimmed => "The string without white space (Unicode's) at either end.",
+            StrOp::Lowercased => {
+                "The string with `A` to `Z` as `a` to `z`. Only ASCII letters change: every \
+                 other character stays as it is."
+            }
+            StrOp::Uppercased => {
+                "The string with `a` to `z` as `A` to `Z`. Only ASCII letters change: every \
+                 other character stays as it is."
+            }
+            StrOp::StartsWith => "Whether the string starts with `x`. `\"\"` starts every string.",
+            StrOp::EndsWith => "Whether the string ends with `x`. `\"\"` ends every string.",
+            StrOp::After => "The rest after `x` when the string starts with it, else `none`.",
+            StrOp::Before => {
+                "The rest before `x` when the string ends with it, else `none`: the mirror of \
+                 `after`."
+            }
+            StrOp::Contains => "Whether `x` is anywhere in the string. `\"\"` is in every string.",
+            StrOp::First => {
+                "The first `n` characters: all of the string when it has fewer, `\"\"` when `n` \
+                 is 0 or less."
+            }
+            StrOp::Last => {
+                "The last `n` characters: all of the string when it has fewer, `\"\"` when `n` \
+                 is 0 or less."
+            }
+            StrOp::Split => {
+                "The pieces between each `by`, in order, empty ones kept: `\"a,,b\"` gives \
+                 `[\"a\", \"\", \"b\"]`. Each character on its own when `by` is `\"\"`. A list as \
+                 a query's: looped over, counted, kept in a `let`; not kept in a `var` or across \
+                 a `wait`."
+            }
+        }
+    }
+
     /// Read as a value (`s.length`), not called.
     pub fn is_property(self) -> bool {
         matches!(
