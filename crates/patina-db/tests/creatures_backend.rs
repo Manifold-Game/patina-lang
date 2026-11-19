@@ -309,7 +309,10 @@ fn hooks_name_their_component_and_a_task_its_waits() {
         let sites = items(at(r, "sites"));
         assert_eq!(!sites.is_empty(), task, "{r:?}");
         for site in sites {
-            assert!(!text(at(site, "name")).is_empty(), "named for diagnostics: {site:?}");
+            assert!(
+                !text(at(site, "name")).is_empty(),
+                "named for diagnostics: {site:?}"
+            );
         }
     }
 }
@@ -334,7 +337,13 @@ fn a_paused_tasks_frames_are_at_the_waits_its_hook_declares() {
     }
     let sites: Vec<(u64, u64, u64)> = items(at(fetch, "sites"))
         .iter()
-        .map(|s| (uint(at(s, "function")), uint(at(s, "site")), uint(at(s, "layout"))))
+        .map(|s| {
+            (
+                uint(at(s, "function")),
+                uint(at(s, "site")),
+                uint(at(s, "layout")),
+            )
+        })
         .collect();
     let mut run = Run::new(&linked, host(&backend, &linked, 0, 0));
     let started = hook(&mut run, "Bird.fetch#start", &call_wire(Some(DROP), 100));
