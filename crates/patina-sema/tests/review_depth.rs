@@ -14,28 +14,38 @@
 //! drop, which the database does to every body. A regression is a stack overflow,
 //! which ends the test process, so this file is its own test binary.
 //!
-//! Measured on 2026-11-12 (debug build, x86-64 Windows, rustc 1.92), the smallest
-//! stack in KiB each shape passes on, at the deepest the parser takes (about 254
-//! levels), for everything and for the checker alone (`PATINA_DEPTH_ONLY=check`):
+//! Measured on 2026-11-19 (debug build, x86-64 Windows, rustc 1.96.1), the smallest
+//! stack in KiB each shape passes on, in steps of 64, at the deepest the parser takes
+//! (about 254 levels), for everything and for the checker alone
+//! (`PATINA_DEPTH_ONLY=check`):
 //!
 //! | Shape | Everything | Checker alone |
 //! |---|---|---|
-//! | a sum, a condition, parentheses | 512, 320, 320 | 512, 320, 320 |
-//! | nested calls of the component's own function | 768 | 768 |
-//! | nested calls on a value (a host function) | 832 | 832 |
-//! | nested calls on a struct | 960 | 960 |
-//! | nested struct literals | 640 | 640 |
-//! | `!` repeated | 704 | 704 |
-//! | `else if` chain, nested `if`, nested `while` | 832 | 384, 640, 640 |
-//! | nested `if let` | 832 | 832 |
+//! | a sum, a condition, parentheses | 640, 320, 320 | 640, 320, 320 |
+//! | nested calls of the component's own function | 832 | 832 |
+//! | nested calls on a value (a host function) | 896 | 896 |
+//! | nested calls on a struct | 896 | 896 |
+//! | nested struct literals | 704 | 704 |
+//! | `!` repeated | 832 | 832 |
+//! | `else if` chain, nested `if`, nested `while` | 704, 704, 768 | 384, 704, 768 |
+//! | nested `if let` | 960 | 960 |
 //! | nested `if` values | 576 | 576 |
-//! | nested `match` (arms that are values, arms that are blocks) | 832, 768 | 832, 704 |
-//! | text in text (`"{"{"{n}"}"}"`, 240 deep) | 768 | 768 |
+//! | nested `match` (arms that are values, arms that are blocks) | 768, 768 | 704, 768 |
+//! | text in text (`"{"{"{n}"}"}"`, 240 deep) | 768 | 704 |
 //!
 //! So a level costs the checker between 1.3 and 3.8 KiB. The typed body's `clone` is
 //! written out for the same reason (`thir.rs`): derived, it cost 1.9 KiB a level by
-//! itself. The shape with the least room is calls on a struct (`member`,
-//! `holder_call`, `args_with`, `arg` and `expr` a level): 64 KiB to spare.
+//! itself, and a `match`'s arms are cloned but for their value out of line. The shape
+//! with the least room is nested `if let` (`stmt`, `if_let_stmt` and `block` a level):
+//! 64 KiB to spare; calls on a value or a struct have 128 KiB.
+//!
+//! A Linux run can pass where Windows overflows, so only a Windows run shows a
+//! regression here for certain: between 2026-11-14 and 2026-11-19 the compiler was
+//! tested on Linux alone, where this file passed, while on Windows nested matches and
+//! calls on a struct came to need 1152 KiB (a whole `Arm` and two values
+//! held a level of a match, a host call's parameters a level of every member call, and
+//! the clone's dispatch grown with every new kind). Run this file on Windows after a
+//! change to the checker or to the typed tree's clone.
 
 use std::collections::BTreeMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
