@@ -7668,19 +7668,28 @@ impl Cx<'_> {
         Some(reason)
     }
 
-    /// Whether the entity value `e` is known to carry `component`: what its
-    /// `with` says (a parameter's, an `if let`'s, a pattern's), what a query for a
-    /// component found, every player's body's components, the run's own entity's
-    /// component and needs, and through each of those what they need [C2].
-    fn carries(&self, e: &Expr, component: &str) -> bool {
+    /// Whether the entity value `e` carries `component`, as far as the checker
+    /// knows: what its `with` says (a parameter's, an `if let`'s, a pattern's),
+    /// what a query for a component found or a spawn made, every player's body's
+    /// components, the run's own component and needs, and through each of those
+    /// what they need [C2]. `None` when nothing says what it carries: what a
+    /// function gives, a struct's field, the host's own entities
+    /// (`player.realm`, `world.carrier`); the engine refuses such a call at run
+    /// time when the entity has no such component.
+    fn carries(&self, e: &Expr, component: &str) -> Option<bool> {
         let has = |w: &String| w == component || self.needs_it(w, component, 0);
         if e.ty == Ty::Player && self.cx.assets.players_carry(component) {
-            return true;
+            return Some(true);
         }
+        let known = |carried: Vec<String>| match carried.is_empty() {
+            true => None,
+            false => Some(carried.iter().any(has)),
+        };
         match &e.kind {
+            // Never refused: what it doesn't need, it may still have.
             ExprKind::SelfEntity => {
                 let own = &self.cx.components[self.comp_index as usize];
-                has(&own.name)
+                has(&own.name).then_some(true)
             }
             ExprKind::Local(id) => {
                 let mut id = *id;
@@ -7689,22 +7698,22 @@ impl Cx<'_> {
                     id = *of;
                 }
                 if let Some((_, with, _)) = self.withs.iter().find(|(x, _, _)| *x == id) {
-                    return with.iter().any(has);
+                    return Some(with.iter().any(has));
                 }
                 match self.inits.get(id.0 as usize) {
-                    Some(Some(init)) => self.carried(init).iter().any(has),
-                    _ => false,
+                    Some(Some(init)) => known(self.carried(init)),
+                    _ => None,
                 }
             }
-            _ => self.carried(e).iter().any(has),
+            _ => known(self.carried(e)),
         }
     }
 
     /// `entity.Component` where the entity may lack it: an error at the parameter
     /// unless its type says `with Component`; at the value when it is no local
-    /// with a `with` of its own (a field, what a call gives) [C2].
+    /// with a `with` of its own, but what it carries is known (a query's) [C2].
     fn require_with(&mut self, receiver: &Expr, component: &str) {
-        if self.carries(receiver, component) {
+        if self.carries(receiver, component) != Some(false) {
             return;
         }
         if !self.missing_with_at_local(receiver, component, None) {
@@ -7730,7 +7739,7 @@ impl Cx<'_> {
                 continue;
             }
             for w in with {
-                if self.carries(arg, w) {
+                if self.carries(arg, w) != Some(false) {
                     continue;
                 }
                 let needs = format!("`{}`'s `{pname}` needs a {w}", target.fname);

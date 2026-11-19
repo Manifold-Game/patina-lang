@@ -883,18 +883,23 @@ fn d51_a_parameters_with_is_asked_of_what_is_passed() {
     ) else {
         return;
     };
+    // What a function gives says nothing of what it carries (a return type has no
+    // `with` yet): passing it on is not refused here, and the engine refuses the
+    // call at run time if it has none.
     assert_eq!(
         seen(&o),
-        [("P0212", 8, "other".into()), ("P0212", 12, "pick(by)".into())],
+        [("P0212", 8, "other".into())],
         "{:#?}",
         o.errors()
     );
 }
 
-/// D51: `x.Lib.f()` was checked only when `x` was a local with a `with` of its own:
-/// a field or what a call gave reached the component unchecked.
+/// D51: `x.Lib.f()` on what a function gives or a struct's field: nothing says what
+/// those carry (a return type and a field have no `with` yet), so it is left to the
+/// engine, which refuses the call at run time, as for `player.realm.X`. A copy of
+/// a value whose `with` is known is checked as that value.
 #[test]
-fn d51_what_a_field_or_a_call_gives_is_checked_too() {
+fn d51_a_receiver_is_refused_only_when_what_it_carries_is_known() {
     let Some(o) = probe(
         "struct Pair {
     who: Entity
@@ -908,6 +913,10 @@ component B12 {
         h.who.Lib.bump()
         pick(other).Lib.bump()
     }
+    on use(by: Player) {
+        let me = by
+        me.Lib.bump()
+    }
 }
 ",
     ) else {
@@ -915,10 +924,7 @@ component B12 {
     };
     assert_eq!(
         seen(&o),
-        [
-            ("P0212", 10, "h.who".into()),
-            ("P0212", 11, "pick(other)".into())
-        ],
+        [("P0212", 13, "by".into())],
         "{:#?}",
         o.errors()
     );
