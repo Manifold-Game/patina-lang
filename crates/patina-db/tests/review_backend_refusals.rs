@@ -12,6 +12,9 @@ use patina_interp::scripted::{Cx, Scripted};
 use patina_interp::{Trap, Val};
 use review_backend_support::*;
 
+/// A host function a test hands in, for one reading's answer.
+type HostFn = Box<dyn FnMut(&mut Cx<'_>, &[Val]) -> Result<Vec<Val>, Trap>>;
+
 const POST: (u64, u64) = (4, 40);
 const USER: (u64, u64) = (5, 50);
 
@@ -822,7 +825,7 @@ fn d50_a_refused_count_fails_the_run() {
     let list = t.result_of(&containers, "containers-of").unwrap();
     let csize = t.layouts.size(&t.list_element(&list).unwrap()) as usize;
     let po = payload_of(&backend, "item/containers", "count");
-    let host = |count: Box<dyn FnMut(&mut Cx<'_>, &[Val]) -> Result<Vec<Val>, Trap>>| {
+    let host = |count: HostFn| {
         let mut h = Scripted::new();
         counter(&mut h, "pantry");
         one_player(&mut h, &backend);
@@ -879,7 +882,7 @@ fn d50_a_refused_or_missing_carrier_id_fails_the_run() {
         .option_payload(&t.result_of(&spaces, "scope-carrier").unwrap())
         .unwrap();
     let po = payload_of(&backend, "entity/entity", "ref-of");
-    let host = |ref_of: Box<dyn FnMut(&mut Cx<'_>, &[Val]) -> Result<Vec<Val>, Trap>>| {
+    let host = |ref_of: HostFn| {
         let mut h = Scripted::new();
         counter(&mut h, "beacon");
         h.on(
