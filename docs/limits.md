@@ -320,9 +320,9 @@ A `string` is for keys and ids; `text` is for players, and has none of these.
   combining accent is 2. No count or slice ever cuts a character in half. Searches
   (`contains`, `split`, the prefixes and suffixes) compare the bytes.
 - **Nothing here fails a run.** No operation takes a position, a count clamps, and what
-  may not be there is a `?`. A string whose bytes aren't UTF-8 (only a request's
-  values can carry one) is read without failing; what its broken characters give is
-  unspecified, but the same on every machine.
+  may not be there is a `?`. Every string a script holds is UTF-8: a request's, the one
+  kind that comes from a client's bytes, is checked before its handler runs (see
+  Requests). Each operation would still read bytes that aren't UTF-8 without failing.
 - **Costs**, in fuel per operation, measured at release
   (`e2e/manifold/tests/probes_server.rs`, `the_cost_of_each_string_operation`, gated at a
   tenth over). Most walk the string, so the cost grows with its length; the inputs here
@@ -387,6 +387,12 @@ A `string` is for keys and ids; `text` is for players, and has none of these.
   none.
 - A request whose values are not the handler's (a wrong kind, too few, too many), or
   whose record is not found, is dropped, and nothing says so yet.
+- A request with a `string` whose bytes aren't UTF-8 is refused before its handler
+  runs, and the mod's log says so in a warning at the handler: "A `rename` request to
+  `Namer` was refused: a string in it is not UTF-8…". The engine passes a request's
+  values on unread, and such a string would fail the run once it reached the host (a
+  `print`, a part, a host call). A mod whose requests carry no `string` carries no
+  check.
 - A player may send each request 5 times a second; one sent from too far from the
   entity is refused by the engine.
 - Not built: requests sent by client code, and screens opened from it.

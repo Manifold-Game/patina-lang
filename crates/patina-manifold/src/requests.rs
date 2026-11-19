@@ -6,12 +6,18 @@
 //! in the handler's order or from a screen's `BindingValue`s, and runs the
 //! component's handler on that entity, the sender first. A request whose values
 //! are not exactly the handler's (a wrong kind, too few, bytes left over) is
-//! dropped: it is marked handled, and the handler never sees it.
+//! dropped: it is marked handled, and the handler never sees it. A string a
+//! request carries must be UTF-8 [N08]: the engine passes on the client's bytes
+//! unread, and the canonical ABI traps on a string that isn't once it reaches the
+//! host (a `print`, a part, a host call). A request that carries one is refused
+//! before its handler runs, and the mod's log says so.
 
 use patina_host::schema::{Field, Prim, Ty as STy};
 use patina_ir::build::{FnBuilder, i32c, i64c, l};
 use patina_ir::lower::task_rt;
-use patina_ir::{BinOp, Expr, Function, Inst, Local, MemTy, Module, Operand, UnOp, ValTy, runtime};
+use patina_ir::{
+    BinOp, Expr, Function, Inst, Local, MemTy, Module, Operand, UnOp, ValTy, runtime, strings,
+};
 use patina_sema::items::Const;
 use patina_sema::{HandlerSig, Ty};
 
@@ -91,8 +97,22 @@ fn and(b: &mut FnBuilder, ok: Local, cond: Local) {
 /// the value when there is one; a screen sends only values there are. A value with
 /// a default may be left out, with every one after it: client code's bytes end
 /// there, a screen's list does. Not ok when the bytes are not exactly those values,
-/// in either form [rung 13].
+/// in either form [rung 13]. In a mod whose requests carry a `string` ([`text`]),
+/// [`NOT_UTF8`] when they are exactly those values but a string's bytes (or a
+/// record id's) are not UTF-8 [N08].
 pub const VALUES: &str = "patina.request.values";
+
+/// [`VALUES`]' answer for a request whose values are its handler's but one of whose
+/// strings is not UTF-8 [N08]. Ok is 1, not ok 0.
+pub const NOT_UTF8: i32 = 2;
+
+/// The words in a mod's log for a request refused by [`NOT_UTF8`] [N08].
+pub fn not_utf8_words(component: &str, request: &str) -> String {
+    format!(
+        "A `{request}` request to `{component}` was refused: a string in it is not UTF-8, \
+         which the game's own client code and screens never send. Its handler did not run."
+    )
+}
 
 /// A value's kind in a handler's table.
 pub const INT: u32 = 0;
@@ -132,7 +152,10 @@ pub fn kinds(r: &RequestDispatch<'_>) -> Vec<u8> {
 
 /// [`VALUES`]. `full` when a request of the mod carries an optional, a default or
 /// a record ([`full`]): every other mod's is as it was before rung 13, byte for byte.
-pub fn values_fn(full: bool) -> Function {
+/// `text` when one carries a `string` ([`text`]): each string that fits is checked
+/// for UTF-8 ([`strings::UTF8`]), and the answer may be [`NOT_UTF8`]; every other
+/// mod's is as it was before N08.
+pub fn values_fn(full: bool, text: bool) -> Function {
     let mut b = FnBuilder::new(VALUES, vec![ValTy::I32; 6], vec![ValTy::I32]);
     let (at, n, screen, kinds, count, out) = (
         b.param(0),
@@ -145,6 +168,8 @@ pub fn values_fn(full: bool) -> Function {
     let p = b.set(ValTy::I32, Expr::Op(l(at)));
     let end = b.bin32(BinOp::Add, l(at), l(n));
     let ok = b.set(ValTy::I32, Expr::Op(i32c(1)));
+    // Whether every string read so far is UTF-8 [N08].
+    let utf8 = text.then(|| b.set(ValTy::I32, Expr::Op(i32c(1))));
     // A screen's: a list as long as the handler's values, or, when some may be
     // left out, no longer.
     let sent = if full {
@@ -245,6 +270,12 @@ pub fn values_fn(full: bool) -> Function {
                 and(b, ok, fits);
                 b.store(MemTy::I32, l(slot), 0, l(p));
                 b.store(MemTy::I32, l(slot), 8, l(n));
+                if let Some(utf8) = utf8 {
+                    b.if_(l(fits), |b| {
+                        let valid = b.call_fn(strings::UTF8, vec![l(p), l(n)], &[ValTy::I32])[0];
+                        and(b, utf8, valid);
+                    });
+                }
                 b.if_else(
                     l(fits),
                     |b| b.assign(p, Expr::Bin(BinOp::Add, ValTy::I32, l(p), l(n))),
@@ -323,8 +354,31 @@ pub fn values_fn(full: bool) -> Function {
     });
     let all = b.bin32(BinOp::Eq, l(p), l(end));
     and(&mut b, ok, all);
-    b.ret(vec![l(ok)]);
+    match utf8 {
+        // Exactly the values with a string that isn't UTF-8: 1 + 1.
+        Some(utf8) => {
+            let bad = b.un(UnOp::Eqz, ValTy::I32, l(utf8));
+            let refused = b.bin32(BinOp::And, l(ok), l(bad));
+            let answer = b.bin32(BinOp::Add, l(ok), l(refused));
+            b.ret(vec![l(answer)]);
+        }
+        None => b.ret(vec![l(ok)]),
+    }
     b.finish()
+}
+
+/// Whether a mod's requests need [`values_fn`]'s UTF-8 check: one carries a
+/// `string` [N08]. (A record's id is sent as a string too, but one that isn't
+/// UTF-8 names no record and is dropped before it reaches anything.)
+pub fn text(requests: &[RequestDispatch<'_>]) -> bool {
+    requests
+        .iter()
+        .any(|r| r.handler.params.iter().skip(1).any(|p| carries_text(p.ty)))
+}
+
+/// A `string` or a `string?`.
+fn carries_text(ty: Ty) -> bool {
+    matches!(ty, Ty::Str | Ty::Opt(&Ty::Str))
 }
 
 /// Whether a mod's requests need [`values_fn`]'s fuller form: one carries an
@@ -385,12 +439,15 @@ impl Glue<'_> {
     /// [`request_name`]: one request of one component. The entity must carry what
     /// a run reaches and the sender what the handler's `with` says; the values
     /// must decode exactly; then the handler runs in its own nested run over the
-    /// entity's frames, and what it changed is written back.
+    /// entity's frames, and what it changed is written back. `text` as for
+    /// [`values_fn`]: a request refused for a string that isn't UTF-8 says so in the
+    /// mod's log, at the handler [N08].
     pub fn request_fn(
         &self,
         m: &mut Module,
         r: &RequestDispatch<'_>,
         frames: &[Frame<'_>],
+        text: bool,
     ) -> Result<Function, String> {
         let v = &self.resolved.version;
         let journal = format!("manifold:core/journal@{v}");
@@ -460,8 +517,33 @@ impl Glue<'_> {
             ],
             &[ValTy::I32],
         )[0];
-        let bad = b.un(UnOp::Eqz, ValTy::I32, l(ok));
-        b.if_(l(bad), |b| b.ret(vec![]));
+        // A request with a string among its values may be refused for its bytes
+        // [N08]: in words, at the handler.
+        let words = match text && kinds(r).chunks(4).any(|k| k[0] & 0x0f == STR as u8) {
+            true => Some(self.refused_words(m, r, &b)?),
+            false => None,
+        };
+        match words {
+            Some((log, args)) => {
+                let good = b.bin32(BinOp::Eq, l(ok), i32c(1));
+                let bad = b.un(UnOp::Eqz, ValTy::I32, l(good));
+                b.if_(l(bad), |b| {
+                    let refused = b.bin32(BinOp::Eq, l(ok), i32c(NOT_UTF8));
+                    b.if_(l(refused), |b| {
+                        b.emit(Inst::Call {
+                            callee: log,
+                            args,
+                            results: vec![],
+                        })
+                    });
+                    b.ret(vec![]);
+                });
+            }
+            None => {
+                let bad = b.un(UnOp::Eqz, ValTy::I32, l(ok));
+                b.if_(l(bad), |b| b.ret(vec![]));
+            }
+        }
         // Each value from its sixteen bytes.
         let mut outs: Vec<Local> = Vec::new();
         let params: Vec<&patina_sema::items::HandlerParam> =
@@ -566,6 +648,47 @@ impl Glue<'_> {
         b.call(commit, vec![], &[ValTy::I32]);
         b.ret(vec![]);
         Ok(b.finish())
+    }
+
+    /// `diagnostics.log` and its arguments for [`not_utf8_words`]: a warning, at the
+    /// request's handler [N08].
+    fn refused_words(
+        &self,
+        m: &mut Module,
+        r: &RequestDispatch<'_>,
+        b: &FnBuilder,
+    ) -> Result<(patina_ir::Callee, Vec<Operand>), String> {
+        let diag = format!("manifold:core/diagnostics@{}", self.resolved.version);
+        let (log, sig) = self.import(m, &diag, "log")?;
+        let level = self.types.param_of(&diag, "log", "level")?;
+        let warn = self.types.case(&level, "warn")?;
+        let at = self.types.param_of(&diag, "log", "at")?;
+        let mapped = self.types.case(&at, "mapped")?;
+        let component = r.handler.qualified.split('.').next().unwrap_or_default();
+        let text = not_utf8_words(component, r.name());
+        let len = text.len() as i32;
+        let data = m.data(text.into_bytes());
+        let pos = m.labels[r.label as usize].pos;
+        let site = m.site(pos);
+        // (level, message, at: mapped(site)): the site's number is the first of the
+        // variant's flat values, and any after it are nothing.
+        let mut args = vec![
+            i32c(warn as i32),
+            Operand::Data(data),
+            i32c(len),
+            i32c(mapped as i32),
+        ];
+        let first = args.len();
+        for (k, t) in sig.params.iter().enumerate().skip(first) {
+            args.push(match (k == first, t) {
+                (true, ValTy::I64) => i64c(i64::from(site)),
+                (true, _) => i32c(site as i32),
+                (false, ValTy::I64) => i64c(0),
+                (false, _) => i32c(0),
+            });
+        }
+        self.checked(&sig, &args, b)?;
+        Ok((log, args))
     }
 
     /// A `HostEvent::Request` record at `p`, read field by field: the entity it is

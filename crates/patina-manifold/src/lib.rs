@@ -1679,12 +1679,13 @@ impl Backend {
             }
         }
         if !requests.is_empty() {
+            let text = requests::text(&requests);
             for r in &requests {
-                let f = glue.request_fn(&mut m, r, &frames)?;
+                let f = glue.request_fn(&mut m, r, &frames, text)?;
                 m.functions.push(f);
             }
             m.functions
-                .push(requests::values_fn(requests::full(&requests)));
+                .push(requests::values_fn(requests::full(&requests), text));
             // A record a request carries is found in its kind's entries [rung 13].
             data_fns(&mut m, &glue, input.prelude)?;
             if m.function(patina_ir::lower::task_rt::PLAYER_AGAIN)

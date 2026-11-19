@@ -1241,11 +1241,15 @@ fn the_cost_of_each_string_operation() {
     for (name, f) in &fuel[1..] {
         let per = (*f as f64 - base) / TURNS as f64;
         let pinned = STRING_FUEL.iter().find(|(n, _)| n == name).map(|(_, p)| *p);
-        eprintln!("string cost: {name}: {per:.1} fuel an operation (the run {f}, the loop alone {base}; pinned {pinned:?})");
+        eprintln!(
+            "string cost: {name}: {per:.1} fuel an operation (the run {f}, the loop alone {base}; pinned {pinned:?})"
+        );
         if let Some(p) = pinned
             && per > p * 1.1
         {
-            over.push(format!("{name}: {per:.1} fuel is over the {p} pinned by more than a tenth"));
+            over.push(format!(
+                "{name}: {per:.1} fuel is over the {p} pinned by more than a tenth"
+            ));
         }
     }
     assert!(

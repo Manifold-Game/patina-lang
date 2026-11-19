@@ -42,14 +42,30 @@ pub const SPLIT: &str = "patina.rt.str_split";
 /// `from` to `to` with `add` added: `A`–`Z` to `a`–`z` is `(65, 90, 32)`.
 pub const CASE: &str = "patina.rt.str_case";
 
+/// `str_utf8(p, len) -> ok`: 1 when the bytes are UTF-8 as Rust's `str::from_utf8`
+/// decides it, which is what the canonical ABI holds a string to on its way to the
+/// host (no overlong form, no surrogate, nothing past U+10FFFF, no character cut
+/// off at the end), else 0. A request's strings are checked with it before its
+/// handler sees them [N08]: they are the client's bytes.
+pub const UTF8: &str = "patina.rt.str_utf8";
+
 /// Every one, as the interpreter's front puts them all in.
 pub fn functions() -> Vec<Function> {
-    vec![length(), find(), trim(), first(), last(), split(), case()]
+    vec![
+        length(),
+        find(),
+        trim(),
+        first(),
+        last(),
+        split(),
+        case(),
+        utf8(),
+    ]
 }
 
 /// The functions `fns` call, and those they call in turn, and no others.
 pub fn used(fns: &[Function]) -> Vec<Function> {
-    let names = [LENGTH, FIND, TRIM, FIRST, LAST, SPLIT, CASE];
+    let names = [LENGTH, FIND, TRIM, FIRST, LAST, SPLIT, CASE, UTF8];
     let mut called = BTreeSet::new();
     for f in fns {
         let mut lists: Vec<&[Inst]> = vec![&f.body];
@@ -693,5 +709,86 @@ fn case() -> Function {
         b.emit(Inst::Br(0));
     });
     b.ret(vec![l(out), l(len)]);
+    b.finish()
+}
+
+fn utf8() -> Function {
+    let mut b = FnBuilder::new(UTF8, vec![ValTy::I32, ValTy::I32], vec![ValTy::I32]);
+    let (p, len) = (b.param(0), b.param(1));
+    let at = b.set(ValTy::I32, Expr::Op(l(p)));
+    let end = b.bin32(BinOp::Add, l(p), l(len));
+    let refuse = |b: &mut FnBuilder, cond: Local| b.if_(l(cond), |b| b.ret(vec![i32c(0)]));
+    // One character a turn (`br 0` takes the next; inside an `if`, `br 1`).
+    b.loop_(|b| {
+        // Eight bytes at a time while they are ASCII.
+        b.loop_(|b| {
+            let room = b.bin32(BinOp::Sub, l(end), l(at));
+            let short = b.bin32(BinOp::LtS, l(room), i32c(8));
+            b.emit(Inst::BrIf(l(short), 1));
+            let w = b.load(MemTy::I64, l(at), 0);
+            let tops = b.bin64(BinOp::And, l(w), i64c(HIGHS));
+            let wide = b.bin64(BinOp::Ne, l(tops), i64c(0));
+            b.emit(Inst::BrIf(l(wide), 1));
+            b.assign(at, Expr::Bin(BinOp::Add, ValTy::I32, l(at), i32c(8)));
+            b.emit(Inst::Br(0));
+        });
+        let done = b.bin32(BinOp::GeU, l(at), l(end));
+        b.if_(l(done), |b| b.ret(vec![i32c(1)]));
+        let lead = b.load(MemTy::U8, l(at), 0);
+        let ascii = b.bin32(BinOp::LtU, l(lead), i32c(0x80));
+        b.if_(l(ascii), |b| {
+            b.assign(at, Expr::Bin(BinOp::Add, ValTy::I32, l(at), i32c(1)));
+            b.emit(Inst::Br(1));
+        });
+        // A lead byte: `C2`-`DF` takes one more byte, `E0`-`EF` two, `F0`-`F4`
+        // three. `80`-`C1` (a continuation byte, or an overlong two) and `F5`-`FF`
+        // start none.
+        let below = b.bin32(BinOp::LtU, l(lead), i32c(0xC2));
+        refuse(b, below);
+        let above = b.bin32(BinOp::GeU, l(lead), i32c(0xF5));
+        refuse(b, above);
+        let three = b.bin32(BinOp::GeU, l(lead), i32c(0xE0));
+        let four = b.bin32(BinOp::GeU, l(lead), i32c(0xF0));
+        let more = b.bin32(BinOp::Add, l(three), l(four));
+        let more = b.bin32(BinOp::Add, l(more), i32c(1));
+        // All of it before the end.
+        let after = b.bin32(BinOp::Sub, l(end), l(at));
+        let after = b.bin32(BinOp::Sub, l(after), i32c(1));
+        let cut = b.bin32(BinOp::LtS, l(after), l(more));
+        refuse(b, cut);
+        // The second byte's range: `80`-`BF`, but `A0`-`BF` after `E0` (else
+        // overlong), `80`-`9F` after `ED` (else a surrogate), `90`-`BF` after `F0`
+        // (else overlong), `80`-`8F` after `F4` (else past U+10FFFF).
+        let lo = b.set(ValTy::I32, Expr::Op(i32c(0x80)));
+        let hi = b.set(ValTy::I32, Expr::Op(i32c(0xBF)));
+        for (byte, which, to) in [
+            (0xE0, lo, 0xA0),
+            (0xED, hi, 0x9F),
+            (0xF0, lo, 0x90),
+            (0xF4, hi, 0x8F),
+        ] {
+            let is = b.bin32(BinOp::Eq, l(lead), i32c(byte));
+            b.if_(l(is), |b| b.assign(which, Expr::Op(i32c(to))));
+        }
+        let second = b.load(MemTy::U8, l(at), 1);
+        let past_lo = b.bin32(BinOp::Sub, l(second), l(lo));
+        let span = b.bin32(BinOp::Sub, l(hi), l(lo));
+        let outside = b.bin32(BinOp::LtU, l(span), l(past_lo));
+        refuse(b, outside);
+        // The rest are continuation bytes (`10xxxxxx`).
+        for k in [2u32, 3] {
+            let has = b.bin32(BinOp::GeU, l(more), i32c(k as i32));
+            b.if_(l(has), |b| {
+                let byte = b.load(MemTy::U8, l(at), k);
+                let top = b.bin32(BinOp::And, l(byte), i32c(0xC0));
+                let not = b.bin32(BinOp::Ne, l(top), i32c(0x80));
+                b.if_(l(not), |b| b.ret(vec![i32c(0)]));
+            });
+        }
+        let step = b.bin32(BinOp::Add, l(more), i32c(1));
+        b.assign(at, Expr::Bin(BinOp::Add, ValTy::I32, l(at), l(step)));
+        b.emit(Inst::Br(0));
+    });
+    b.ret(vec![i32c(1)]);
     b.finish()
 }

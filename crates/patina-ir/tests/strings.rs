@@ -745,3 +745,84 @@ fn a_split_list_keeps_the_list_rules() {
         )]
     );
 }
+
+/// N08: `str_utf8` decides as Rust's `str::from_utf8` (what the canonical ABI holds a
+/// string to on its way to the host): every one- and two-byte sequence; every lead
+/// byte followed by bytes at each range's edges, two and three of them, bare and
+/// behind a word of ASCII; and generated strings with a byte changed, cut short or
+/// put in. Each laid at the very end of memory, so a read past it traps.
+#[test]
+fn utf8_is_what_rust_says() {
+    let module = module();
+    let mut m = machine(&module);
+    let mut seen = [0usize; 2];
+    let mut check = |m: &mut Machine<'_, NoHost>, bytes: &[u8]| {
+        let at = at_end(m, bytes);
+        let got = m
+            .call(strings::UTF8, &[Val::I32(at), Val::I32(bytes.len() as i32)])
+            .unwrap()[0]
+            .i32();
+        let want = std::str::from_utf8(bytes).is_ok();
+        assert_eq!(got, i32::from(want), "utf8 of {bytes:02x?}");
+        seen[usize::from(want)] += 1;
+    };
+    check(&mut m, &[]);
+    for a in 0..=255u8 {
+        check(&mut m, &[a]);
+        for b in 0..=255u8 {
+            check(&mut m, &[a, b]);
+        }
+    }
+    // Each range's edges, and the lead bytes whose second byte's range is narrower.
+    let edges = [
+        0x00u8, 0x41, 0x7f, 0x80, 0x8f, 0x90, 0x9f, 0xa0, 0xbf, 0xc0, 0xc1, 0xc2, 0xdf, 0xe0, 0xed,
+        0xef, 0xf0, 0xf4, 0xf5, 0xff,
+    ];
+    let word = b"keys/abc";
+    for lead in 0..=255u8 {
+        for &b in &edges {
+            for &c in &edges {
+                check(&mut m, &[lead, b, c]);
+                let mut behind = word.to_vec();
+                behind.extend([lead, b, c]);
+                check(&mut m, &behind);
+            }
+        }
+    }
+    for lead in [0xc2u8, 0xe0, 0xed, 0xef, 0xf0, 0xf1, 0xf3, 0xf4, 0xf5] {
+        for &b in &edges {
+            for &c in &edges {
+                for &d in &edges {
+                    check(&mut m, &[lead, b, c, d]);
+                }
+            }
+        }
+    }
+    let mut rng = Rng(0x0f8_0f8);
+    for _ in 0..3000 {
+        let mut bytes: Vec<u8> = (0..rng.below(6))
+            .flat_map(|_| {
+                let mut s = rng.string();
+                if rng.below(2) == 0 {
+                    s.push_str("abcdefghijklmnop");
+                }
+                s.into_bytes()
+            })
+            .collect();
+        match rng.below(4) {
+            0 if !bytes.is_empty() => {
+                let i = rng.below(bytes.len());
+                bytes[i] = rng.next() as u8;
+            }
+            1 if !bytes.is_empty() => bytes.truncate(rng.below(bytes.len())),
+            2 => {
+                let i = rng.below(bytes.len() + 1);
+                bytes.insert(i, 0x80 | rng.next() as u8);
+            }
+            _ => {}
+        }
+        check(&mut m, &bytes);
+    }
+    // Both answers were seen often.
+    assert!(seen[0] > 100_000 && seen[1] > 10_000, "{seen:?}");
+}
