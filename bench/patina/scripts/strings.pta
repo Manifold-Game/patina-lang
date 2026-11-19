@@ -1,0 +1,26 @@
+// Strings: build `n` keys the way a questbook does, and test them (bench/kernels
+// `strings`).
+component Strings {
+    let n = 100000
+    sync var result = 0
+
+    on every 0.025s {
+        result = keys(n)
+    }
+
+    fn keys(count: int) -> int {
+        var hits = 0
+        for i in 1..count {
+            let key: string = "quest{i % 97}/task{i % 13}"
+            if key.starts_with("quest1") {
+                hits += 1
+            }
+            if let rest = key.after("quest42/") {
+                if rest == "task7" {
+                    hits += 1000
+                }
+            }
+        }
+        return hits
+    }
+}

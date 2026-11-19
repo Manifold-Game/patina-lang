@@ -1,0 +1,28 @@
+// Gameplay: scouts that look for markers near them every tick, as a tower looks for
+// enemies, and keep how many they saw and how far the nearest is.
+component Marker {
+}
+
+component Scout {
+    let range = 12m
+    sync var seen = 0
+    sync var closest = 0.0
+
+    on every 0.025s {
+        let here = entity.position
+        let found = entity.nearby(Marker, within: range)
+        seen = found.count
+        if let near = found.min_by(m => (m.position - here).length) {
+            closest = (near.position - here).length / 1m
+        }
+    }
+}
+
+// The dispatch's own cost: a timer whose body only counts.
+component Idle {
+    sync var runs = 0
+
+    on every 0.025s {
+        runs += 1
+    }
+}

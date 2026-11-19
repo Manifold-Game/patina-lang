@@ -5931,6 +5931,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "patina-bench-kernels"
+version = "0.0.0"
+
+[[package]]
 name = "patina-db"
 version = "0.0.0"
 dependencies = [
@@ -6002,6 +6006,7 @@ dependencies = [
  "manifold-wasm-host-core",
  "manifold-world",
  "patina",
+ "patina-bench-kernels",
  "patina-db",
  "patina-host",
  "patina-manifold",

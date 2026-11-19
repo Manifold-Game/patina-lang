@@ -66,6 +66,9 @@ directories = "5"
 cargo-mod = { path = "../../engine/tools/cargo-mod" }
 manifold-mod-archive = { path = "../../engine/crates/manifold-mod-archive" }
 serde_json = "1"
+# The speed bench (tests/speed.rs): the native kernels, whose answers both guests must
+# give.
+patina-bench-kernels = { path = "../../bench/kernels" }
 
 # Debug info for this workspace's builds (the tests, and the engine built for them):
 # line tables only. A failing test's panic and backtrace still name file and line;
