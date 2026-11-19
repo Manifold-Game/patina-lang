@@ -79,13 +79,17 @@ fn mods_without_creatures_are_what_main_builds() {
 /// grapple, which declares none, 1,026 bytes less (667 shipped; 29,408 / 22,151
 /// before), re-pinned downward by the orchestrator, 2026-11-18; the others declare
 /// systems and are byte for byte.
+/// From engine `8593242cec` (D07) the declarations are v16: they end with the
+/// payload shapes a mod was built against, which a mod that claims none writes as
+/// an empty list, one byte (each mod one more, component and shipped, than the
+/// pins before it). Re-pinned by the batch integration, 2026-11-19.
 const MAIN: [(&str, (usize, usize)); 8] = [
-    ("patina-nova", (37_146, 28_006)),
-    ("patina-belt", (27_098, 19_792)),
-    ("patina-grapple", (28_382, 21_484)),
-    ("patina-towers", (73_265, 59_868)),
-    ("patina-coin", (32_765, 24_308)),
-    ("patina-auction", (53_984, 43_472)),
-    ("patina-crops", (37_190, 29_330)),
-    ("patina-beltworks", (34_299, 25_886)),
+    ("patina-nova", (37_147, 28_007)),
+    ("patina-belt", (27_099, 19_793)),
+    ("patina-grapple", (28_383, 21_485)),
+    ("patina-towers", (73_266, 59_869)),
+    ("patina-coin", (32_766, 24_309)),
+    ("patina-auction", (53_985, 43_473)),
+    ("patina-crops", (37_191, 29_331)),
+    ("patina-beltworks", (34_300, 25_887)),
 ];

@@ -1873,9 +1873,13 @@ fn what_a_mods_bytes_are() {
     // the host directly, by body, lasting id or connection, not in the list of
     // everyone connected: 31 bytes less, 39 shipped (37,177 and 28,051 before).
     // Re-set by the orchestrator, 2026-11-17.
+    //
+    // From engine `8593242cec` (D07) the declarations are v16 and end with the
+    // payload shapes a mod was built against: an empty list is one byte (37,146
+    // and 28,012 before). Re-pinned by the batch integration, 2026-11-19.
     assert_eq!(
         (nova.component.len(), shipped(&nova)),
-        (37_146, 28_012),
+        (37_147, 28_013),
         "patina-nova"
     );
     // The belt likewise (31,034 and 23,484 before).

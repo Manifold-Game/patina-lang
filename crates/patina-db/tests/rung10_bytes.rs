@@ -90,7 +90,10 @@ fn the_coin_mod_and_the_towers_are_as_they_were() {
     // `players` import and now import `player-of` and `player-by-id`: the trade
     // for lookups constant in the players connected. Re-set by the orchestrator,
     // 2026-11-17 (32,754 and 72,901 before).
-    assert_eq!((coin, towers), (32_738, 73_186));
+    // From engine `8593242cec` (D07) the declarations are v16 and end with the
+    // payload shapes a mod was built against: an empty list, a byte each (32,738
+    // and 73,186 before). Re-pinned by the batch integration, 2026-11-19.
+    assert_eq!((coin, towers), (32_739, 73_187));
 }
 
 /// E13 (feature `player_lookup`): a mod built against an engine that finds one

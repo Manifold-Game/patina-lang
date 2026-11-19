@@ -391,9 +391,13 @@ fn the_cost_of_a_motion_in_code() {
     // From rung 15 a mod that declares no system exports no `plugin-systems`, which
     // the engine never calls for it: 1,026 bytes less, its core 159 (26,105 and
     // 14,192 before). Re-pinned downward by the orchestrator, 2026-11-18.
+    // From engine `8593242cec` (D07) the declarations, in the core's data, are v16
+    // and end with the payload shapes the mod was built against: an empty list is
+    // one byte (25,079 and 14,033 before). Re-pinned by the batch integration,
+    // 2026-11-19.
     assert_eq!(
         (one.component.len(), one.core.len()),
-        (25_079, 14_033),
+        (25_080, 14_034),
         "the grapple"
     );
     let s1 = sizes(&one.core);
