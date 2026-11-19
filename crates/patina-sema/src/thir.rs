@@ -139,12 +139,13 @@ pub enum ExprKind {
     },
     /// `[]` where a list is wanted: a list a run builds starts empty [rung 13].
     EmptyList,
-    /// `s.starts_with(p)` (a `bool`) and `s.after(p)` (the rest after `p`, a
-    /// `string?`, `none` when `s` doesn't start with it) [rung 13, after stage 6].
-    StrPrefix {
-        after: bool,
+    /// What a `string` is asked: `s.starts_with(p)`, `s.after(p)` [rung 13, after
+    /// stage 6], `s.length`, `s.split(by: x)` … [C02]. `arg` is what a function takes
+    /// (the string it looks for, or a count); a property takes none.
+    StrOp {
+        op: StrOp,
         s: Box<Expr>,
-        prefix: Box<Expr>,
+        arg: Option<Box<Expr>>,
     },
     /// `print(…)`, `print.warn(…)`, `print.error(…)`: a line in the script log at
     /// level 0, 1 or 2 (debugging decisions, 2026-11-09).
@@ -392,6 +393,90 @@ pub enum MapAll {
     Values,
 }
 
+/// What a `string` can be asked [rung 13; C02]. Counts are in characters (Unicode
+/// scalar values); searches compare bytes. Nothing here traps: a count past either
+/// end clamps, and what may not be there is a `?`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum StrOp {
+    /// `s.starts_with(x)`: a `bool`.
+    StartsWith,
+    /// `s.after(x)`: the rest after `x` when `s` starts with it, else `none`.
+    After,
+    /// `s.ends_with(x)`: a `bool`.
+    EndsWith,
+    /// `s.before(x)`: the rest before `x` when `s` ends with it, else `none`.
+    Before,
+    /// `s.contains(x)`: whether `x` is anywhere in `s`.
+    Contains,
+    /// `s.length`: how many characters.
+    Length,
+    /// `s.trimmed`: without Unicode white space at either end.
+    Trimmed,
+    /// `s.first(n)`: the first `n` characters, all of `s` past its end, `""` for none.
+    First,
+    /// `s.last(n)`: the last `n` characters, likewise.
+    Last,
+    /// `s.split(by: x)`: the pieces between each `x`; each character when `x` is empty.
+    Split,
+    /// `s.lowercased`: `A` to `Z` as `a` to `z`; every other character as it is.
+    Lowercased,
+    /// `s.uppercased`: `a` to `z` as `A` to `Z`.
+    Uppercased,
+}
+
+impl StrOp {
+    /// Every one, in the order a message lists them.
+    pub const ALL: [StrOp; 12] = [
+        StrOp::Length,
+        StrOp::Trimmed,
+        StrOp::Lowercased,
+        StrOp::Uppercased,
+        StrOp::StartsWith,
+        StrOp::EndsWith,
+        StrOp::After,
+        StrOp::Before,
+        StrOp::Contains,
+        StrOp::First,
+        StrOp::Last,
+        StrOp::Split,
+    ];
+
+    /// As it is written: `ends_with`.
+    pub fn name(self) -> &'static str {
+        match self {
+            StrOp::StartsWith => "starts_with",
+            StrOp::After => "after",
+            StrOp::EndsWith => "ends_with",
+            StrOp::Before => "before",
+            StrOp::Contains => "contains",
+            StrOp::Length => "length",
+            StrOp::Trimmed => "trimmed",
+            StrOp::First => "first",
+            StrOp::Last => "last",
+            StrOp::Split => "split",
+            StrOp::Lowercased => "lowercased",
+            StrOp::Uppercased => "uppercased",
+        }
+    }
+
+    pub fn of(name: &str) -> Option<StrOp> {
+        StrOp::ALL.into_iter().find(|o| o.name() == name)
+    }
+
+    /// Read as a value (`s.length`), not called.
+    pub fn is_property(self) -> bool {
+        matches!(
+            self,
+            StrOp::Length | StrOp::Trimmed | StrOp::Lowercased | StrOp::Uppercased
+        )
+    }
+
+    /// Takes a count (`first(n)`), not a string.
+    pub fn takes_count(self) -> bool {
+        matches!(self, StrOp::First | StrOp::Last)
+    }
+}
+
 /// What a list can be asked [T3].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ListFn {
@@ -478,10 +563,10 @@ impl Clone for ExprKind {
             K::DataAll { kind } => K::DataAll { kind: *kind },
             K::DataRevision { kind } => K::DataRevision { kind: *kind },
             K::EmptyList => K::EmptyList,
-            K::StrPrefix { after, s, prefix } => K::StrPrefix {
-                after: *after,
+            K::StrOp { op, s, arg } => K::StrOp {
+                op: *op,
                 s: s.clone(),
-                prefix: prefix.clone(),
+                arg: arg.clone(),
             },
             K::Print { level, text } => K::Print {
                 level: *level,
@@ -1293,9 +1378,11 @@ pub fn children<'e>(e: &'e Expr, ex: &mut dyn FnMut(&'e Expr), st: &mut dyn FnMu
         }
         ExprKind::AddComponent { entity, .. } => ex(entity),
         ExprKind::Print { text, .. } => ex(text),
-        ExprKind::StrPrefix { s, prefix, .. } => {
+        ExprKind::StrOp { s, arg, .. } => {
             ex(s);
-            ex(prefix);
+            if let Some(a) = arg {
+                ex(a);
+            }
         }
         ExprKind::AmountHeld { target, args, .. } => {
             ex(target);
@@ -1526,9 +1613,11 @@ fn map_expr(e: &mut Expr, f: &dyn Fn(TextRange) -> TextRange) {
         ExprKind::ListAdd { item, .. } => map_expr(item, f),
         ExprKind::AddComponent { entity, .. } => map_expr(entity, f),
         ExprKind::Print { text, .. } => map_expr(text, f),
-        ExprKind::StrPrefix { s, prefix, .. } => {
+        ExprKind::StrOp { s, arg, .. } => {
             map_expr(s, f);
-            map_expr(prefix, f);
+            if let Some(a) = arg {
+                map_expr(a, f);
+            }
         }
         ExprKind::Call { args, .. }
         | ExprKind::AmountVar { args, .. }

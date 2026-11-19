@@ -27,8 +27,8 @@ use crate::items::{
 use crate::prelude::{HostPrelude, MemberKind};
 use crate::thir::{
     AmountOp, Arm, BinOp, BodyKind, Expr, ExprKind, InterpPart, ListFn, Local, LocalId, MapAll,
-    MapOp, Node, Pat, Place, QueryOf, RaceArm, RoundMode, Stmt, Trigger, TypedBody, UnOp, VecOp,
-    Wait, WaitKind,
+    MapOp, Node, Pat, Place, QueryOf, RaceArm, RoundMode, Stmt, StrOp, Trigger, TypedBody, UnOp,
+    VecOp, Wait, WaitKind,
 };
 use crate::ty::{Names, Ty};
 
@@ -588,8 +588,10 @@ enum MemberOf {
     /// `team.add(QuestProgress)` on an entity, a player or a placed thing
     /// [rung 13].
     AddComponent,
-    /// `s.starts_with(p)`, `s.after(p)` on a `string` [rung 13].
-    StrPrefix(bool),
+    /// What a `string` is asked (`s.length`, `s.after(p)`) [rung 13; C02]; `None`
+    /// for a name a string doesn't have. Asked of text too, to say text isn't taken
+    /// apart.
+    Str(Option<StrOp>),
     /// A function a trait promises, on a thing that offers it: the trait and the
     /// function's index in it [X3].
     TraitFn(u16, usize),
@@ -4042,8 +4044,8 @@ impl Cx<'_> {
             MemberOf::DataRevision => self.data_revision(n, call.unwrap_or(&[]), range),
             MemberOf::ListAdd => self.list_add(receiver, call.unwrap_or(&[]), range),
             // One call site for both (call K: each arm's call grows this frame).
-            m @ (MemberOf::AddComponent | MemberOf::StrPrefix(_)) => {
-                self.rung13_member(m, n, receiver, call.unwrap_or(&[]), range)
+            m @ (MemberOf::AddComponent | MemberOf::Str(..)) => {
+                self.rung13_member(m, n, receiver, call, range)
             }
             // Each in a function of its own: `member` is a level of every nested
             // call, and holds only what it needs across one (call K).
@@ -4170,7 +4172,7 @@ impl Cx<'_> {
         Some(k)
     }
 
-    /// [`MemberOf::AddComponent`] and [`MemberOf::StrPrefix`], out of [`Self::member`]'s
+    /// [`MemberOf::AddComponent`] and [`MemberOf::Str`], out of [`Self::member`]'s
     /// frame.
     #[inline(never)]
     fn rung13_member(
@@ -4178,54 +4180,172 @@ impl Cx<'_> {
         m: MemberOf,
         n: &SyntaxToken,
         receiver: Box<Expr>,
-        args: &[ast::Arg<'_>],
+        call: Option<&[ast::Arg<'_>]>,
         range: TextRange,
     ) -> Expr {
         match m {
-            MemberOf::StrPrefix(after) => self.str_prefix(after, n, receiver, args, range),
-            _ => self.add_component(receiver, args, range),
+            MemberOf::Str(op) => self.str_op(op, n, receiver, call, range),
+            _ => self.add_component(receiver, call.unwrap_or(&[]), range),
         }
     }
 
-    /// `key.starts_with(prefix)`, a `bool`, and `key.after(prefix)`, the rest of
-    /// `key` after `prefix` or `none` when it doesn't start with it: ordinary string
-    /// functions (decided after stage 6, 2026-11-16).
+    /// What a `string` is asked: `key.starts_with(prefix)` and `key.after(prefix)`
+    /// (decided after stage 6, 2026-11-16), and the rest of C02's: `length`,
+    /// `trimmed`, `lowercased`, `uppercased` read as values; `ends_with`, `before`,
+    /// `contains`, `first(n)`, `last(n)`, `split(by:)` called. `op` is `None` for a
+    /// name a string doesn't have. Text has none of them: it is for players.
     #[inline(never)]
-    fn str_prefix(
+    fn str_op(
         &mut self,
-        after: bool,
+        op: Option<StrOp>,
         n: &SyntaxToken,
         receiver: Box<Expr>,
-        args: &[ast::Arg<'_>],
+        call: Option<&[ast::Arg<'_>]>,
         range: TextRange,
     ) -> Expr {
+        let Some(op) = op else {
+            self.no_str_member(n);
+            self.args_alone(call);
+            return error_expr(range);
+        };
+        let name = op.name();
+        if receiver.ty == Ty::Text {
+            let at = n.range;
+            self.report(diag(|| {
+                Diagnostic::error(
+                    "P0224",
+                    at,
+                    format!("`{name}` is a string's, and this is text: text is for players and isn't taken apart"),
+                )
+                .help(format!("write it as a string, `let key: string = \"{{quest}}/{{task}}\"`, and ask that: `key.{name}`"))
+            }));
+            self.args_alone(call);
+            return error_expr(range);
+        }
+        if op.is_property() {
+            if let Some(args) = call {
+                let at = n.range;
+                self.report(diag(|| {
+                    Diagnostic::error("P0224", at, format!("`{name}` is read, not called"))
+                        .help(format!("write `key.{name}`, without `()`"))
+                }));
+                self.args_alone(Some(args));
+            }
+            let ty = if op == StrOp::Length {
+                Ty::Int
+            } else {
+                Ty::Str
+            };
+            return Expr {
+                kind: ExprKind::StrOp {
+                    op,
+                    s: receiver,
+                    arg: None,
+                },
+                ty,
+                range,
+            };
+        }
+        let example = match op {
+            StrOp::Split => "key.split(by: \"/\")".to_string(),
+            StrOp::First | StrOp::Last => format!("name.{name}(3)"),
+            _ => format!("key.{name}(\"{{quest}}/\")"),
+        };
+        let Some(args) = call else {
+            let at = n.range;
+            self.report(diag(|| {
+                Diagnostic::error("P0224", at, format!("`{name}` is called: `{example}`"))
+            }));
+            return error_expr(range);
+        };
+        // One argument: bare, but `by:` for `split`.
+        let label = (op == StrOp::Split).then_some("by");
         let value = match args {
-            [a] if a.label().is_none() => a.value(),
+            [a] if a.label().map(|l| l.text.as_str()) == label => a.value(),
             _ => None,
         };
         let Some(v) = value else {
-            let name = n.text.clone();
             self.report(diag(|| {
+                let what = match op {
+                    StrOp::Split => "what it splits by",
+                    StrOp::First | StrOp::Last => "how many characters",
+                    _ => "the string it looks for",
+                };
                 Diagnostic::error(
                     "P0222",
                     range,
-                    format!("`{name}` takes the string it looks for: `key.{name}(\"{{quest}}/\")`"),
+                    format!("`{name}` takes {what}: `{example}`"),
                 )
             }));
             self.args_alone(Some(args));
             return error_expr(range);
         };
-        let prefix = self.expr(v, Some(Ty::Str));
-        self.expect(&prefix, Ty::Str, "the prefix");
+        let (want, what) = match op {
+            StrOp::StartsWith | StrOp::After => (Ty::Str, "the prefix"),
+            StrOp::EndsWith | StrOp::Before => (Ty::Str, "the suffix"),
+            StrOp::Split => (Ty::Str, "what `split` splits by"),
+            StrOp::First | StrOp::Last => (Ty::Int, "how many characters"),
+            _ => (Ty::Str, "what `contains` looks for"),
+        };
+        let arg = self.expr(v, Some(want));
+        self.expect(&arg, want, what);
+        let ty = match op {
+            StrOp::After | StrOp::Before => Ty::opt(Ty::Str),
+            StrOp::First | StrOp::Last => Ty::Str,
+            StrOp::Split => Ty::list(Ty::Str),
+            _ => Ty::Bool,
+        };
         Expr {
-            kind: ExprKind::StrPrefix {
-                after,
+            kind: ExprKind::StrOp {
+                op,
                 s: receiver,
-                prefix: Box::new(prefix),
+                arg: Some(Box::new(arg)),
             },
-            ty: if after { Ty::opt(Ty::Str) } else { Ty::Bool },
+            ty,
             range,
         }
+    }
+
+    /// A name a string doesn't have: the one meant when it is another language's
+    /// (`trim`, `len`, `to_lower`) or close to one, else what a string has [C02].
+    #[cold]
+    #[inline(never)]
+    fn no_str_member(&mut self, n: &SyntaxToken) {
+        let word = n.text.as_str();
+        let meant = match word {
+            "trim" | "strip" => Some("trimmed"),
+            "len" | "count" | "size" => Some("length"),
+            "lower" | "lowercase" | "to_lower" | "to_lowercase" | "downcase" => Some("lowercased"),
+            "upper" | "uppercase" | "to_upper" | "to_uppercase" | "upcase" => Some("uppercased"),
+            "has_suffix" | "endswith" => Some("ends_with"),
+            "has_prefix" | "startswith" => Some("starts_with"),
+            "includes" | "has" => Some("contains"),
+            "prefix" | "take" => Some("first"),
+            "suffix" | "take_last" => Some("last"),
+            _ => closest(word, StrOp::ALL.iter().map(|o| o.name())),
+        };
+        let by_place = matches!(
+            word,
+            "index" | "at" | "char_at" | "chars" | "substring" | "substr" | "slice" | "sub"
+        );
+        let range = n.range;
+        let all = StrOp::ALL
+            .iter()
+            .map(|o| format!("`{}`", o.name()))
+            .collect::<Vec<_>>()
+            .join(", ");
+        self.report(diag(|| {
+            let d = Diagnostic::error("P0224", range, format!("a string has no `{word}`"));
+            match meant {
+                Some(m) if !by_place => d
+                    .help(format!("did you mean `{m}`?"))
+                    .fix(format!("change it to `{m}`"), range, m.to_string()),
+                _ if by_place => d.help(
+                    "a string isn't indexed or sliced by place in this compiler yet: `first(n)` and `last(n)` take characters from either end",
+                ),
+                _ => d.help(format!("a string has {all}")),
+            }
+        }));
     }
 
     /// `print(…)`: one line of text in the script log, with its file and line, at
@@ -5381,9 +5501,19 @@ impl Cx<'_> {
         if let Ty::Component(ci) = receiver.ty {
             return MemberOf::Component(ci);
         }
-        // `key.starts_with(p)`, `key.after(p)`: a string's prefix [rung 13].
-        if called && receiver.ty == Ty::Str && matches!(n.text.as_str(), "starts_with" | "after") {
-            return MemberOf::StrPrefix(n.text == "after");
+        // What a string is asked (`key.after(p)`, `key.length`) [rung 13; C02], and a
+        // name it doesn't have, unless the host or an `extend` gives it one. Text is
+        // sent there too when it is asked one, to say it isn't a string.
+        if matches!(receiver.ty, Ty::Str | Ty::Text) {
+            if let Some(op) = StrOp::of(&n.text) {
+                return MemberOf::Str(Some(op));
+            }
+            if receiver.ty == Ty::Str
+                && self.cx.prelude.member(Ty::Str, &n.text).is_none()
+                && self.holder_of(Holder::Extend(Ty::Str), &n.text).is_none()
+            {
+                return MemberOf::Str(None);
+            }
         }
         // `team.add(QuestProgress)`: a component of the mod's added [rung 13].
         if called

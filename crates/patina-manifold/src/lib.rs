@@ -2606,6 +2606,9 @@ impl Backend {
         let names: Vec<&str> = system_fns.iter().map(String::as_str).collect();
         let client_names: Vec<&str> = client_fns.iter().map(String::as_str).collect();
         glue.exports(&mut m, declarations.clone(), &names, &client_names)?;
+        // The string functions the code calls, and no others [C02].
+        let strings = patina_ir::strings::used(&m.functions);
+        m.functions.extend(strings);
         // The map functions the code calls, and no others.
         let maps = patina_ir::maps::used(&m.functions);
         m.functions.extend(maps);

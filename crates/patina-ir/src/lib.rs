@@ -18,6 +18,7 @@ pub mod lower;
 pub mod maps;
 pub mod print;
 pub mod runtime;
+pub mod strings;
 pub mod suspend;
 pub mod verify;
 

@@ -20,7 +20,7 @@ use std::collections::BTreeMap;
 
 use patina_sema::thir::{
     AmountOp, BinOp as TB, BodyKind, Expr as TE, ExprKind as TK, InterpPart, ListFn, LocalId,
-    MapAll, MapOp, Pat, Place, QueryOf, RoundMode, Stmt, Trigger, UnOp as TU, WaitKind,
+    MapAll, MapOp, Pat, Place, QueryOf, RoundMode, Stmt, StrOp, Trigger, UnOp as TU, WaitKind,
 };
 use patina_sema::{Repr, Ty, TypedBody};
 use patina_syntax::{LineIndex, TextRange};
@@ -2400,7 +2400,7 @@ impl Lw<'_> {
             TK::EmptyList => vec![Operand::I32(0), Operand::I32(0)],
             TK::ListAdd { local, item } => self.expr_list_add(*local, item),
             TK::Print { level, text } => self.expr_print(*level, text, e.range),
-            TK::StrPrefix { after, s, prefix } => self.expr_str_prefix(*after, s, prefix),
+            TK::StrOp { op, s, arg } => self.expr_str_op(*op, s, arg.as_deref()),
             TK::AddComponent { entity, component } => self.expr_add(entity, *component),
             TK::PlacedEntity(p) => self.expr_placed_entity(p),
             TK::HostCall {
@@ -3444,6 +3444,131 @@ impl Lw<'_> {
         let mut v = self.expr(x);
         v.truncate(2);
         v
+    }
+
+    /// What a `string` is asked [C02]: `starts_with`, `after`, `ends_with` and
+    /// `before` in place, onto `str_eq`; the rest by the runtime's string functions
+    /// (`crate::strings`), which a module carries only when its code calls them.
+    #[inline(never)]
+    fn expr_str_op(&mut self, op: StrOp, s: &TE, arg: Option<&TE>) -> Vec<Operand> {
+        use crate::strings as rt;
+        let call = |lw: &mut Self, name: &str, args: Vec<Operand>, results: &[ValTy]| {
+            let rs: Vec<Local> = results.iter().map(|t| lw.temp(*t)).collect();
+            lw.emit(Inst::Call {
+                callee: Callee::Func(name.into()),
+                args,
+                results: rs.clone(),
+            });
+            rs.into_iter().map(Operand::Local).collect::<Vec<_>>()
+        };
+        let pair = [ValTy::I32, ValTy::I32];
+        match (op, arg) {
+            (StrOp::StartsWith | StrOp::After, Some(x)) => {
+                self.expr_str_prefix(op == StrOp::After, s, x)
+            }
+            (StrOp::EndsWith | StrOp::Before, Some(x)) => {
+                self.expr_str_suffix(op == StrOp::Before, s, x)
+            }
+            (StrOp::Contains, Some(x)) => {
+                let mut args = self.expr(s);
+                args.extend(self.expr(x));
+                args.push(Operand::I32(0));
+                let at = call(self, rt::FIND, args, &[ValTy::I32]);
+                vec![self.set(
+                    ValTy::I32,
+                    Expr::Bin(BinOp::GeS, ValTy::I32, at[0].clone(), Operand::I32(0)),
+                )]
+            }
+            (StrOp::First | StrOp::Last, Some(n)) => {
+                let mut args = self.expr(s);
+                args.extend(self.expr(n));
+                let f = if op == StrOp::First {
+                    rt::FIRST
+                } else {
+                    rt::LAST
+                };
+                call(self, f, args, &pair)
+            }
+            (StrOp::Split, Some(x)) => {
+                let mut args = self.expr(s);
+                args.extend(self.expr(x));
+                call(self, rt::SPLIT, args, &pair)
+            }
+            (StrOp::Length, _) => {
+                let args = self.expr(s);
+                call(self, rt::LENGTH, args, &[ValTy::I64])
+            }
+            (StrOp::Trimmed, _) => {
+                let args = self.expr(s);
+                call(self, rt::TRIM, args, &pair)
+            }
+            (StrOp::Lowercased | StrOp::Uppercased, _) => {
+                let mut args = self.expr(s);
+                // The bytes to change, and by how much: `A`–`Z` up to `a`–`z`, or down.
+                let (from, to, add) = if op == StrOp::Lowercased {
+                    (65, 90, 32)
+                } else {
+                    (97, 122, -32)
+                };
+                args.extend([Operand::I32(from), Operand::I32(to), Operand::I32(add)]);
+                call(self, rt::CASE, args, &pair)
+            }
+            // The checker gives every function its argument.
+            (_, None) => unreachable!("`{}` without its argument", op.name()),
+        }
+    }
+
+    /// `s.ends_with(x)`: `x` no longer than `s` and the same as its end; and
+    /// `s.before(x)`: then the rest of `s` before it, else `none` [C02].
+    #[inline(never)]
+    fn expr_str_suffix(&mut self, before: bool, s: &TE, suffix: &TE) -> Vec<Operand> {
+        let sv = self.expr(s);
+        let xv = self.expr(suffix);
+        let (sp, sl, xp, xl) = (sv[0].clone(), sv[1].clone(), xv[0].clone(), xv[1].clone());
+        let yes = self.temp(ValTy::I32);
+        self.emit(Inst::Set(yes, Expr::Op(Operand::I32(0))));
+        let fits = self.set(
+            ValTy::I32,
+            Expr::Bin(BinOp::GeU, ValTy::I32, sl.clone(), xl.clone()),
+        );
+        let left = self.set(
+            ValTy::I32,
+            Expr::Bin(BinOp::Sub, ValTy::I32, sl, xl.clone()),
+        );
+        let eq = self.temp(ValTy::I32);
+        let tail = self.temp(ValTy::I32);
+        self.emit_if(
+            fits,
+            vec![
+                Inst::Set(
+                    tail,
+                    Expr::Bin(BinOp::Add, ValTy::I32, sp.clone(), left.clone()),
+                ),
+                Inst::Call {
+                    callee: Callee::Func(crate::runtime::STR_EQ.into()),
+                    args: vec![Operand::Local(tail), xl.clone(), xp, xl],
+                    results: vec![eq],
+                },
+                Inst::Set(yes, Expr::Op(Operand::Local(eq))),
+            ],
+            vec![],
+        );
+        if !before {
+            return vec![Operand::Local(yes)];
+        }
+        let (ptr, len) = (self.temp(ValTy::I32), self.temp(ValTy::I32));
+        self.emit(Inst::Set(ptr, Expr::Op(Operand::I32(0))));
+        self.emit(Inst::Set(len, Expr::Op(Operand::I32(0))));
+        self.emit_if(
+            Operand::Local(yes),
+            vec![Inst::Set(ptr, Expr::Op(sp)), Inst::Set(len, Expr::Op(left))],
+            vec![],
+        );
+        vec![
+            Operand::Local(yes),
+            Operand::Local(ptr),
+            Operand::Local(len),
+        ]
     }
 
     /// `s.starts_with(p)`: `p` no longer than `s` and the same as its start; and
