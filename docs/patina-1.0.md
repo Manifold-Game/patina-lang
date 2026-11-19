@@ -1,0 +1,425 @@
+# Patina 1.0: the finish line
+
+Patina is 1.0 when all seven criteria below hold. Each has its items, their state and
+where the evidence is. Tick an item when it is done, with the commit that did it; an item
+that is cut instead is struck through with the decision that cut it.
+
+As of 2026-11-19: patina-lang `main` at `0600940` (rung 15), the engine's
+`claude/patina-slice` at `d3bc73a70b`. Everything here was found by reading; nothing was
+built or run.
+
+**Sources.** `dec:N` is a line of [decisions.md](decisions.md), `lim:N` of
+[limits.md](limits.md), `sN §x` a section of `docs/slice-N-report.md`, `prelude:N` a line
+of `crates/patina-manifold/prelude/manifold.pta`. `FL` ids (`C01`, `D09`, `B03`…) are items
+of the triaged final list, kept outside this repository at
+`~/Documents/manifold/.scratch/patina-review-2026-11-11/specs/FINAL-LIST.md` (215 items,
+checked at `ef80ac4` and rung 15's `8667bd6`).
+
+## Where it stands
+
+| # | Criterion | State | Measured | Next step |
+|---|---|---|---|---|
+| 1 | Every decision built or cut | open | 334 decided entries; 43 of the 91 sketchbook IDs (47%) have a part not built; 7 entries still open; 8 provisional calls | lists (C01), then the rest by section |
+| 2 | Every engine call reachable or left out on purpose | open | 67 of 146 members reachable (46%), 23 used by the glue only, 7 left out on purpose, 49 not; 23 of 55 events handled (42%) | write the left-out list and a test that holds it |
+| 3 | The base library in Patina, no stand-ins | open | 0 Patina files in the base library; 7 of 12 example folders build on 12 stand-in scripts and 3 prelude stand-ins | spec the base library (backlog 10) |
+| 4 | Speed targets measured and met | partly | hot reload measured at 92–594 ms on native (met on the examples); the native and Lua/Python ratios never measured | a compute benchmark suite |
+| 5 | The minimum tools | in progress | 1 of 6 built (the formatter, on a branch); the language server started | language server milestone 1 |
+| 6 | Outside creators built real things | open | 0 outside creators; the name is not cleared and the repository is private | the owner's: name, landing, a first creator |
+| 7 | A written reference and a promise about change | open | no reference; the draft grammar stops at rung 7; no change policy | write the reference from decisions.md |
+
+The checklist below holds 148 items: 6 done, 142 not (78 of them under criterion 1).
+
+The ladder at `0600940` ([ladder.md](ladder.md)): 24 of 28 example scripts compile (86%),
+33 of 36 mistakes give their designed first error (92%). The four scripts left belong to
+the last rungs: the scatter brush's `scatter_trees.pta` and `strata.pta` (rung 16, in
+flight), `nowait.pta` (rung 17, in flight) and `hinge_gizmo.pta` (rung 18, planned).
+
+## 1. Every decision in decisions.md is built or explicitly cut
+
+[decisions.md](decisions.md) holds 334 decided entries and 7 still open. The items below
+are what is decided and not built yet. Each needs building, or cutting with a recorded
+decision. Studio and editor promises are under criterion 5; base library content is under
+criterion 3.
+
+The sketchbook IDs with a part below (43 of 91): A4 A5 A6 A8 B2 B3 B4 B5 B6 B7 C5 C9 C11
+C12 E1-E7 H3 H6 H7 M3 O4 O5 O6 O8 P1 P5 P6 Q2 Q7 T3 T4 T5 T6 X2 X3 X4 X5 X6. Counted by
+reading this list against the IDs; entries without an ID (those "decided under the owner's
+delegation") aren't in the 91.
+
+**Values and types**
+- [ ] Lists as values: kept in a `var`, across a `wait` or in a task; `queue[2]`;
+  `sort_by`, `map`; lists written out or changed (T3, dec:669-698). FL C01, lim:80-86.
+- [ ] Maps in full: keys of enums, teams and entities; any value type; `m[k, or: d]` and
+  `+=` through a key; a map as a value (A5, dec:702-740). FL C03, lim:149-167.
+- [ ] A synced map sent entry by entry (A5, dec:712-714). Engine E4; FL C04.
+- [ ] Ranges: `until`, `down_to`, `step`, a range as a value (`wave in 15..20`,
+  `random(in: 1s..3s)`) (T4, dec:744-750). Parsed, not checked: FL C10, lim:125-126.
+- [ ] Closures anywhere a function value fits, not only in a list call (dec:683-686,
+  696-698). FL C10.
+- [ ] `match`: `where` on an arm, patterns inside a case's values, literal patterns,
+  `Entity with X` arms (dec:247, 259-261). FL C18.
+- [ ] Struct fields with defaults (A4, dec:572-573). lim:236-237, s10 §11.
+- [ ] `unique struct` and `destroy()` (A6, dec:605-611). Only the draft parser knows
+  `unique` (`patina-syntax/src/parser.rs:277`); the checker has neither.
+- [ ] An amount as a struct's field, and more than one stack in a struct (A6, dec:663-665).
+  FL C25, lim:215-216.
+- [ ] `fn min(values: ..int)`: a parameter taking any number of values (C12, dec:154).
+  No checker support found.
+- [ ] A mod's own generic functions, and a trait as a `var`'s, field's or list's type
+  (dec:1351-1356). FL C17, C19.
+- [ ] `text` translated for each reader; `Item.name` and quest titles as `text` (C11,
+  dec:213-214, 1728-1730). lim:220-221.
+- [ ] A `Moment` in text and as a setting (A8, dec:469-472). FL C27, lim:377.
+- [ ] Optional component vars of any type, not only tasks and enums (dec:226-234).
+- [ ] `sync` events (C9, dec:394-395). No checker support found.
+- [ ] Rates over units other than seconds (dec:180-184). lim:139.
+
+**Time and waiting**
+- [ ] Time of day: `world.clock.now`, `on dawn` (A8, dec:182, 464-468). Only
+  `world.clock.is_night` is bound. FL C11, lim:377.
+- [ ] `on tick` (T5, dec:776, 803-804). FL C11.
+- [ ] A timer's code that waits (T5, dec:779-780). FL C11, lim:30.
+- [ ] `wait first` with `at_most:`, event arms and several call arms (O4, dec:496-504).
+  FL C12; `patina-sema/src/check.rs:8830` refuses `at_most:`.
+- [ ] `wait until` rechecked only when what it reads changes (T6, dec:490-493). s9 §11.
+- [ ] A call on another entity's function that waits (M3, dec:479-489). FL C13.
+- [ ] Held calls on a just-spawned entity outside the function that spawned it
+  (dec:362-367). s9 §11.
+- [ ] A paused call on a player's body survives a rejoin (dec:536-538). Engine; the
+  owner's call is owed (FL O08, D80).
+
+**Components, scopes and things kept**
+- [ ] Experience components, `experience.worlds(kind)`, `realm.open_world(…)` (O8,
+  dec:94-105). None is bound in the prelude.
+- [ ] `on settings_changed` (dec:66-71). Not in the checker; what it hands over is still
+  open (dec:1768).
+- [ ] A component's `on catch_up` when its entity reloads (B5, dec:893-896). Only
+  `Block.catch_up` is bound (prelude:474).
+- [ ] A thing found through a trait kept in a `var`; a `sync` entity var (dec:1432-1438).
+  FL C19, lim:120-121.
+
+**Screens, input and client code**
+- [ ] Screens from scripts: `open_screen`, `close_screen`, `has_screen_open`,
+  `on screen_closed` (C5, dec:412-422). s10 §11. The screen files' bindings are checked
+  already (`patina-manifold/src/screens.rs`).
+- [ ] Client code beyond drawing: `requests.send`, `me.open_screen`, Local actions,
+  sounds, local effects, camera shake, HUD values, `draw.text`, colours and widths (P6,
+  dec:1118-1126, 1184-1187). FL C22, lim:316-346.
+- [ ] `entity.input.held(…)` and `entity.input.value(…)`, and a server `on release`'s
+  `held` (P1, dec:1068-1074, 1249-1250). Not bound.
+- [ ] `world.trace(from:, to:)` (P5, dec:1115-1116). Only `Aim.trace` is bound
+  (prelude:162).
+- [ ] Item behaviour: `item Name { }`, per-stack vars, `on equipped`, `Carried`,
+  predicted handlers on items (O6, dec:1703-1721). FL C24; the engine side is unbuilt too.
+- [ ] A shared value for the entity a predicted trace hit (dec:1230-1234). The owner's
+  call is owed (FL O08).
+- [ ] A warning when a request's values don't decode (dec:440-444). Engine; FL D06 builds
+  "report without failing" (in progress, defects-d).
+
+**Blocks**
+- [ ] A block's states look different: per-state models, light and drops (B2,
+  dec:815-823). Engine E14.
+- [ ] Block timers counted in ticks (`20t`); an interval felt when its setting changes
+  (B4, dec:864-872). Engine E10.
+- [ ] A failed block run undone alone and said once with a count (dec:873-877). Engine;
+  FL D06, in progress (defects-d).
+- [ ] Reading another block's properties (B6, dec:900-902). FL C23, s11 §11.
+- [ ] `world.can_edit`, `world.break_block`, `wait world.fill` (B6, dec:911-917). Not
+  bound.
+- [ ] `Loot.roll` and `world.drop` (B7, dec:938-945). Not bound.
+- [ ] `needs` on a block, and `on placed`, `on broken`, `on neighbour changed` (B3,
+  dec:843-849). FL C23; `blocks_check.rs:194-234` asserts the refusals.
+
+**Creatures**
+- [ ] `brain.style`, `brain.activity`, `brain.target`, `on brain.activity_changed` (H6,
+  dec:1052-1056). Not bound; `host.json` has no member for `style` yet.
+- [ ] `brain.keep_awake` (H7, dec:1061-1062). Not bound.
+- [ ] Memories of a tick, a tag or a list of entities (H6). FL C26 (P0488), lim:458-459.
+- [ ] A score calling another entity's or a trait's read-only function (H3,
+  dec:998-1002). FL C16; engine E16.
+- [ ] A reload runs a stopped brain task's old `defer`s (dec:1014-1018). Engine E17; FL
+  D12-D15 (defects-b spec written).
+
+**Mods working together**
+- [ ] Contract mods, `kind = "contract"` (X2, dec:1323-1327). No compiler support found.
+- [ ] Traits: events heard through a trait from another mod; trait functions that
+  `fail`; `entity.Freezable?` and `with Freezable` (X3, dec:1328-1334, 1485-1489). FL C15.
+- [ ] Glue mods: `extend beltworks.Conveyor: Freezable { … }` (X3, dec:1335-1337). FL C15.
+- [ ] Optional dependencies and `if mod beltworks { … }` (X5, dec:1384-1389). FL C15, s8 §10.
+- [ ] Cross-mod calls that fail or wait, or carry lists, maps, text, optionals or traits;
+  a dependency's component in `needs`; reading its `pub var`s (X4). FL C14, lim:249-254.
+- [ ] Each release's interface graded against the last (breaking, compatible, internal),
+  a version number that understates it refused, `deprecated("…")`, data-key aliases (X6,
+  dec:1390-1396). Only the draft parser knows `deprecated`.
+- [ ] Building against a published package instead of the dependency's source; a joint
+  swap of a provider and its dependents at reload (X6, dec:1397-1405, 1490-1494). FL C15.
+- [ ] A handler of another mod's `pub event` checked against `[deps]` (dec:49-52):
+  recorded, not built.
+- [ ] A mod plays only its own sounds or a dependency's (dec:1424-1425). Engine; FL D40.
+- [ ] One call for a list of things (`call-each`) and a bulk read of one value from many
+  entities (dec:1472-1481): decided to build after the ladder.
+
+**Editor code**
+- [ ] Brushes (E1-E4, E6, E7; dec:1505-1536). In progress: rung 16, compiler
+  `rung/16-scatter-brush` at `7f807af`, engine `editor-r16`, Enki `claude/enki-patina`.
+- [ ] A brush's own `fn mask` (E3, dec:1512-1515). FL C32 (P0953).
+- [ ] Gizmos (E5, dec:1520-1524). Planned as rung 18 (engine E5, E6; Enki K9).
+
+**Quests, saved state and debugging**
+- [ ] A trait-typed data field takes its structs from dependencies too (Q2,
+  dec:1593-1595). Waits on the engine (s13 §10, E-later-1).
+- [ ] `was` for struct names and for quest tasks; an alias for a renamed id (Q7,
+  dec:1578-1584). FL C21, lim:276-284.
+- [ ] Persist versions per release: one ledger row per published release, live state
+  carried by field name in a development session, `upgrade(old)` typed against released
+  shapes (dec:1656-1661). FL D09 + D10 (in the final list's top five).
+- [ ] `upgrade(old)` across parts and for enums; an enum case renamed keeps its values
+  (O5, dec:1662-1672). FL C21 (`variants_were` is always empty, `decls.rs:873`).
+- [ ] `patina publish --strip-debug` (dec:1758-1759).
+
+**Still open in decisions.md: decide or cut** (dec:1761-1770)
+- [ ] Senses from scripts, once the engine opens sensor hooks.
+- [ ] Gizmos for brushes and blocks, not only components.
+- [ ] Screens whose subject is a block.
+- [ ] Countdowns on screen.
+- [ ] A `pub fn` that limits which mods may call it.
+- [ ] What `on settings_changed` hands its handler.
+- [ ] Conveyors, as an engine-backed base behaviour.
+
+**Provisional calls waiting for the owner** (`OWNER-QUEUE.md` in the review folder)
+- [ ] Rung 17: `after(…, then:)` stays out and the compiler explains M2 at the line (B,
+  taken provisionally).
+- [ ] A keyword-named parameter gets a separate inner name (`for length: time`; D62).
+- [ ] In `wait x ?? y` and `try x ?? y`, `??` applies to what the wait gives (D63).
+- [ ] A removed quest is retired, not removed (D19); claims read both the player's and the
+  party's book (D60a).
+- [ ] The formatter's rules R1 (three labels go one per line) and R2 (align `else =>`).
+- [ ] The string functions' names (`stdlib/strings`, FL C02).
+
+## 2. Every published engine call is reachable from Patina or left out on purpose
+
+The engine's published surface is `host.json` (`crates/manifold-wasm-abi/wit/host.json` at
+the `engine` link, contract 0.2.0): 14 kinds with 146 members and 55 events. A member is
+reachable only when the hand-written prelude binds it (`host fn … = "Kind.member"`) or the
+checker treats a construct specially (`world.all`, `emit`, `print`, amounts, `on every`…);
+being in `host.json` reaches nothing by itself (`patina-sema/src/prelude.rs`,
+`patina-manifold/src/bindings.rs:457-769`).
+
+Counted by reading the code paths at `0600940`, not by running them:
+
+| Kind | Members | Reachable | Glue only | Not reached | Events | Handled |
+|---|---|---|---|---|---|---|
+| Amount | 13 | 11 | 1 | 1 | 0 | – |
+| Block | 10 | 4 | 3 | 3 | 10 | 7 |
+| Brain | 14 | 8 | 0 | 6 | 0 | – |
+| Client | 6 | 2 | 0 | 4 | 0 | – |
+| Data | 3 | 2 | 0 | 1 | 0 | – |
+| Diagnostics | 5 | 1 | 4 | 0 | 0 | – |
+| Entity | 35 | 18 | 6 | 11 | 27 | 10 |
+| Events | 3 | 0 | 2 | 1 | 0 | – |
+| Inventory | 4 | 2 | 2 | 0 | 0 | – |
+| Player | 7 | 5 | 0 | 2 | 0 | – |
+| Reaction | 8 | 4 | 0 | 4 | 0 | – |
+| Screen | 6 | 0 | 0 | 6 | 2 | 1 |
+| Team | 5 | 1 | 0 | 4 | 4 | 2 |
+| World | 27 | 9 | 5 | 13 | 12 | 3 |
+| **Total** | **146** | **67 (46%)** | **23 (16%)** | **56 (38%)** | **55** | **23 (42%)** |
+
+"Glue only" members are plumbing the compiled code calls for a script's construct
+(`Diagnostics.enter`, `Entity.reserve_ids`, `Inventory.layout`…), not names a script
+writes. Of the 56 members not reached, 7 are left out on purpose with a written reason,
+18 are decided and not built, and 31 have no source either way. All 6 exports are produced
+and 2 of the 3 client resources are read (`camera_view` is not). Two counting notes:
+`Entity.request` and `Screen.request` are one engine event counted twice, and so are
+`Entity.screen_closed` and `Screen.closed`.
+
+**Keeping it true**
+- [ ] A written left-out list: each member and event not reached, with why. None exists;
+  `docs/host-api.md` is the place.
+- [ ] A test that reads `host.json` and fails on a member or event neither bound nor on
+  the left-out list, so a new engine call can't go unnoticed.
+- [ ] Every prelude target checked against `host.json`: `Entity.turn_part` and
+  `World.tell` aren't members of it and are lowered by hand (`bindings.rs:621`, `:747`),
+  though `bindings.rs:7` says every target must exist.
+- [ ] `Entity.spawned` is resolved and never used (`bindings.rs:894`): bind it or drop it.
+
+**Left out on purpose** (a written reason exists)
+- [x] `Entity.all`, `count`, `nearby`: finding is one `entity.offering` question
+  (dec:1459-1461); `calling.rs:7`'s comment naming `query-in` is out of date.
+- [x] `Entity.spawn`: `SpawnAs` with reserved ids instead (host-api.md:56).
+- [x] `Events.log`: `print` goes to `Diagnostics.log` (host-api.md:171).
+- [x] `Reaction.cooldown_ready`, `start_cooldown`: the `_of` forms instead (s7 §1).
+
+**Decided, not built** (criterion 1 holds the item)
+- [ ] `Screen`: all 6 members (`open`, `open_for`, `open_local`, `close`, `close_local`,
+  `is_open`) and `Screen.closed` / `Entity.screen_closed` (C5, P6).
+- [ ] `Client.add_shake`, `play_fx`, `request` (P6; lim:316, 345).
+- [ ] `Brain.activity`, `target`, `keep_awake` (H6, H7). `host.json` has no member for the
+  decided `brain.style`: that one is the engine's to add first.
+- [ ] `World.can_edit`, `break_block` (B6); `World.open`, `reopen`, `close`, `of_kind` and
+  the events `opened`, `closing`, `closed` (O8: `realm.open_world`, `experience.worlds`);
+  `World.dawn` (A8).
+- [ ] `Block.placed`, `broken`, `neighbour_changed` (B3).
+- [ ] `Entity.settings_changed`, `equipped`, `unequipped` (dec:66-71; O6).
+
+**No source either way: bind, or list as left out**
+- [ ] Entity: `apply_effect`, `damage`, `heal`, `emit`, `motion`, `play_effect`,
+  `stop_effect`; events `ability_started`, `ability_ended`, `activity_changed`,
+  `block_hit`, `damaged`, `despawned`, `died`, `healed`, `hit_region`, `lod_changed`,
+  `synced`, `target_changed`, `spawned`.
+- [ ] World: `info`, `send_entity`, `send_player`, `downtime`, `seed`, `surface_at`,
+  `set_time_of_day`; events `dusk`, `edit_refused`, `overflow`, `player_changed_realm`,
+  `player_changed_space`.
+- [ ] Team: `create`, `disband`, `join`, `leave`; events `created`, `disbanded`.
+- [ ] Brain: `hold_look`, `pause_path`, `raise_event`.
+- [ ] Block: `pause_timer`, `resume_timer`, `sim_clock`.
+- [ ] Player: `allied`, `teams`. Reaction: `has_tag`, `set_tag`. Client: `stop_cue`.
+  Amount: `read`. Data: `entry`.
+- [ ] The resource `camera_view`.
+
+## 3. The base library is written in Patina, with no stand-ins
+
+Decided: reusable behaviour lives in base library components written in Patina
+(dec:118-119), and the stand-ins go when the base library comes (dec:344-358). Today no
+base pack has a Patina file: the engine's slice has no `game/base` (the base library moved
+to the owner's `manifold-base` repository, which is not on this laptop: FL B01-B05 are
+unverified), and the root checkout's 14 base packs are data only. The ladder builds 7 of
+its 12 example folders on stand-ins ([ladder.md](ladder.md), "stand-ins").
+
+**Behaviour to write in Patina**
+- [ ] `Cooldown` (`per`, `group`, `ready_for`, `start_for`; dec:1734-1736). Stand-in:
+  `tests/mods/patina-frost/scripts/cooldown.pta` (copies in `patina-grapple` and
+  `patina-nova`).
+- [ ] `Effects` (dec:352-358). Stand-in: `tests/mods/patina-frost/scripts/effects.pta`.
+- [ ] `Coins` and `CoinPurse` on conserved amounts (A9, O7). Stand-ins:
+  `patina-coin/scripts/coin_purse.pta`, `patina-towers/scripts/coin_purse.pta`,
+  `patina-quests-gold/scripts/gold.pta`.
+- [ ] `Scoreboard` and `Sides` (dec:344-351). Stand-in: `patina-koth/scripts/scoreboard.pta`.
+- [ ] Team kinds `Party`, `Guild` and `Side` (M6, dec:373-378). Stand-ins:
+  `patina-quests/scripts/party.pta`; `MatchSide`, `Side` and `Zone.only_team` in the
+  prelude (prelude:285-380). FL B03, C31 (king of the hill on the engine's real teams).
+- [ ] Motions `Pull`, `Tether`, `Dash`, `Leap`, `Launch` with their shortcuts (P4,
+  dec:1105-1108). Stand-in: `patina-grapple/scripts/pull.pta`.
+- [ ] `Health`, `Button` and mail. Stand-ins: `patina-towers/scripts/health.pta`,
+  `patina-towers/scripts/button.pta`, `patina-auction/scripts/mail.pta`.
+- [ ] The happenings stream, `realm.happened` and `realm.report` (Q3, dec:1554-1559).
+  Stand-in: `patina-quests/scripts/happenings.pta`. FL B02.
+- [ ] The questbook (O8, Q1): `examples/scripts/11-questbook` moved into the base library.
+- [ ] `Freezable` and the base vocabulary of traits (X2). Today
+  `tests/mods/base-standins/scripts/freezable.pta` and the example's `base__freezable.pta`.
+- [ ] `Hinge` and `Zone` (dec:118).
+
+**Data the examples borrow** (FL B01, B03-B05; unverified)
+- [ ] The magpie's `patina-magpie:` stand-ins for `base:follow`, `base:flee`, an LOD and an
+  awareness profile, `Carrier` and four item kinds (B01).
+- [ ] Message styles `base:title`, `subtitle`, `hint` (dec:459-461; B03).
+- [ ] A placeable `base:logic/path` (B04); `base:hand_r` on the humanoid model (B05).
+
+**What the language must give first:** lists of players and teams (dec:344; FL C01),
+maps with team and entity keys (FL C03), screens from scripts (criterion 1).
+
+## 4. The speed targets are measured and met
+
+The targets ([performance-goals.md](performance-goals.md)): about 2-5× native on compute,
+5-20× faster than Lua, Python or GDScript, and sub-second hot reload. That page still
+says "no compiler exists yet": every speed figure on it is a projection.
+
+- [ ] A compute benchmark suite (tight loops, maths, a list walk) in Patina, Rust native
+  and Rust-to-wasm. None exists in the repository.
+- [ ] Measured against native: goal about 2-5× slower. Not measured.
+- [ ] Measured against a Rust wasm mod: goal about 2-4× on tight loops, 1-1.5× on gameplay
+  code. Not measured.
+- [ ] Measured against Lua, Luau, Python and GDScript: goal 5-20× faster. Not measured.
+- [x] Sub-second hot reload on native, measured on the examples: a save reaches live code
+  in 92-594 ms headless and 0.46-0.7 s in the game, the watch polling twice a second; a
+  build takes 22-50 ms (s3:233, s4:320, s5:302-303, s6:311, s7:350-351, s8:340).
+- [ ] Hot reload as a gate: a pinned test on the largest example, native and browser.
+  The browser reload works (rung 15's E4) and is untimed (s15 §4, §7).
+- [ ] The two compile tiers: Winch while editing, Cranelift at publish (performance-goals.md,
+  "Iteration"). The engine has no Winch configuration.
+- [ ] A run's wall time read at all: the cost ledger's `measured_us` is never set, so costs
+  are fuel only (FL D42, T04).
+- [ ] The known cost items fixed or accepted: maps decoded whole and searched in order
+  (FL C04), item settings decoded on every read (C05), quest chapters decoded on every run
+  (C06), client runs reading every part (C07), the byte and fuel polish list (C08), and the
+  engine's 16 cost items.
+- [ ] Cross-mod calls: 1.1 µs native and 2.35 µs Patina to Patina are measured
+  (`docs/slice-8-costs.md`); the browser's 0.5-2 µs is a projection.
+- [ ] performance-goals.md rewritten with the measured numbers.
+
+## 5. The minimum tools exist
+
+Today a creator has `patina check`, `build`, `watch` (errors at save, the world keeping
+the last good build) and `publish` (`crates/patina/src/main.rs:111-137`). The checker
+already attaches fixes to its errors (`patina-sema/src/diag.rs:15-43`).
+
+- [ ] Errors as you type: the language server's diagnostics. In progress: `tools/lsp`
+  started at `0600940`, no commits yet (brief: `specs/tools-lsp.brief.md`, milestone 1).
+- [ ] Hover with types and docs, and each name's mod and version (X1, dec:44). Language
+  server milestone 1.
+- [ ] Completion, in scripts and in data files (Q2, dec:1551-1552). Language server
+  milestone 2.
+- [ ] Quick fixes as code actions (milestone 1), covering the decided ones: missing match
+  arms (dec:239), a bare value into `return` (dec:242-243), wrap in `server { }`
+  (dec:1200-1201), add `sync` to a bound var (dec:408), add a block property (dec:818-819),
+  move a chance into the timer's header (dec:860-861), insert the hand-over of a unique
+  value (dec:661-662).
+- [ ] Interpolations as nodes of the syntax tree, for hover and rename inside text (FL C33).
+- [x] The formatter: `patina fmt [--check]` and `patina_syntax::format::format`, on
+  `tools/fmt` at `02973f7` (3.3 ms per 1,000 lines, idempotent over 155 files). Not on
+  main yet; the owner's review of rules R1 and R2 is pending.
+- [ ] The studio connection. Built: the development session (`patina watch --dev-mod`,
+  live reload on native and browser clients), `/scripts problems`, `/scripts hold`,
+  `step`, `resume` and `break on` (engine `manifold-engine/src/script_hold.rs`), and
+  brushes through Enki (rung 16, in progress). Not built: the studio itself (the owner's
+  Manifold Studio session; FL K06), the inspector's list control (K01) and placed-thing
+  picker (K02), renames that follow into screens and brain files (T03), costs per handler,
+  hook, timer and stroke (dec:1756-1757), and the problems view's filter (K05).
+- [ ] The build checks a mod's `[permissions] uses` against the calls it makes (FL C09):
+  today a forgotten permission fails in the game.
+
+## 6. Outside creators have built real things without compiler changes
+
+Nobody outside the project has written Patina: all 18 test mods and 28 example scripts are
+in-house. The criterion is met when outside creators ship real mods and a release cycle
+passes with none of them needing a compiler change; the owner sets how many creators and
+how long.
+
+- [ ] The name cleared, or a new one chosen (README: a working name, not cleared as a
+  trademark; keep the repository private).
+- [ ] The engine work landed: `claude/patina-slice` into `next` (FL O01, needs
+  `layer-approved`) and Enki's `claude/enki-patina` (O04).
+- [ ] The rungs played in the game: none of rungs 8 to 16 has been launched (FL O02).
+- [ ] The top defects fixed before strangers meet them: the final list's ten to do first
+  (D01-D15, D27, D36, D38, D40, D42, D67, D68), several in progress tonight.
+- [ ] A toolchain a creator can install: a released `patina` binary, and publishing without
+  cargo, Node, jco and Chromium on the creator's machine (FL T02).
+- [ ] A creator's guide on the public modding docs (`docs.manifold.quest`). The engine's
+  `docs/publication.toml` publishes no Patina page.
+- [ ] Criteria 3, 5 and 7 met, so a creator meets the language through its tools, its
+  library and its reference.
+- [ ] A log of every compiler change outside creators asked for, so the release cycle with
+  none can be shown.
+
+## 7. The language is written down as a reference, with a promise about change
+
+What exists is a design record, not a reference: [decisions.md](decisions.md) (1,770
+lines, by topic, with history), [grammar.md](grammar.md) (a draft), [limits.md](limits.md),
+[host-api.md](host-api.md), [compiler-architecture.md](compiler-architecture.md) and 15
+slice reports.
+
+- [ ] A language reference: every construct, type and rule as it is, without history,
+  each with an example that compiles.
+- [ ] grammar.md complete: it stops at rung 7 (no traits as values, lists, closures,
+  ranges or timers; FL C38).
+- [ ] limits.md current: its header still says rung 12 and the engine at `97dc000041`
+  (FL C39).
+- [ ] Every error code (P0xxx) explained in one place, with its fix.
+- [ ] The language notes still owed (FL C40).
+- [ ] The README's status current: it says "sixth slice running".
+- [ ] A promise about change: what a new compiler may and may not break (source, built
+  mods, saves, paused calls), how long a deprecation lasts, and how mods built by an older
+  compiler keep loading. Today only parts exist: wait ids and layouts survive a newer
+  compiler (dec:509-524), saved state follows O5 (dec:1632-1650), and a mod's own interface
+  versioning is decided and unbuilt (X6).
+- [ ] The provisional calls of criterion 1 confirmed and marked final in decisions.md.
