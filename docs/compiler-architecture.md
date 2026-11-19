@@ -73,8 +73,8 @@ it touched.
 | `patina-wasm` | PIR to a core module: instruction selection, the runtime library, the canonical ABI, the name section and `manifold.debug`; component encoding | ir, `wasm-encoder`, `wit-component` |
 | `patina-manifold` | The Manifold host backend: event and handler wiring, component parts, declarations, the package (component, `contract.toml`, persist rows), screen-binding checks | host, ir, wasm |
 | `patina-db` | The incremental database every tool queries | all of the above |
-| `patina` (CLI) | `patina build`, `patina check`, `patina watch` | db |
-| `patina-lsp` | The language server (later) | db |
+| `patina` (CLI) | `patina build`, `patina check`, `patina watch`, `patina fmt`, `patina lsp` (the server over the folders on disk) | db, lsp |
+| `patina-lsp` | The language server's protocol and features, reading mods through a `Mods` trait the command line implements with its sessions (and a browser studio can implement over its own files) | db |
 | `patina-corpus` | The conformance ladder over `examples/` | syntax, db |
 
 Why this split:
@@ -153,7 +153,12 @@ fields out gave stale results.)
 **One database, two users.** `patina watch` (and the studio's save) and the language
 server hold the same database. The language server asks `check_body` for the open
 function on every keystroke and gets diagnostics without building; the build asks
-`package` on save and reuses everything the editor already computed.
+`package` on save and reuses everything the editor already computed. *As built (the language server, milestone 1):* `patina lsp` holds a driver session
+per mod, read through a disk that lays the editor's open buffers over the files. Every
+edit runs the front end (`Db::check`: the build stopped before lowering, keeping the
+trees, declarations and typed bodies for hover and definition); an open or a save runs
+`patina check`'s whole build without writing. The reload check of an editor's build
+compares with the folder's component, never with the editor's own last check.
 
 **Salsa or our own.** Salsa (rust-analyzer's and ty's query engine, which runs in the
 browser in ty's playground) was weighed against a small database of our own. The design

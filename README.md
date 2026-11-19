@@ -66,8 +66,8 @@ This repository will hold the language itself:
 | `patina-wasm` | Code generation to WebAssembly and components, and the debug section |
 | `patina-manifold` | Manifold's backend: bindings, parts, declarations, glue, the package |
 | `patina-db` | The incremental database the build and the language server share |
-| `patina` | The command: `build`, `check`, `watch`, `publish`, `fmt` |
-| `patina-lsp` | Language server: hovers, inlays and diagnostics for the studio and editors (later) |
+| `patina` | The command: `build`, `check`, `watch`, `publish`, `fmt`, `lsp` |
+| `patina-lsp` | The language server (`patina lsp`): diagnostics as you type with their quick fixes, hover, go to definition and formatting, over the same database as the build |
 | `std/` | The standard library, mostly written in Patina |
 | `docs/` | The specification and design records |
 | `tests/` | Source files paired with their expected errors or output; `tests/mods/` holds mods the tests build |

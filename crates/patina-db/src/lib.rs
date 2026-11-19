@@ -27,7 +27,9 @@
 //! - with [`Db::set_verify`], every reused result is computed again and compared
 //!   (`P0991` when they differ). The tests run with it on.
 //!
-//! The same database serves `patina watch` and, later, the language server.
+//! The same database serves `patina watch` and the language server (`patina lsp`),
+//! which checks on every edit ([`Db::check`]) and keeps what a check knows
+//! ([`Analysis`]).
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
@@ -406,6 +408,47 @@ impl Build {
     }
 }
 
+/// What a check knows of the mod, for the language server: its files and their
+/// trees, what it declares, the prelude its code sees and every typed body. Kept by a
+/// check-only build when asked ([`Db::set_keep_analysis`]), moved there, not copied.
+pub struct Analysis {
+    pub mod_id: String,
+    /// The mod's own scripts, then its dependencies' surfaces (`deps/<mod>.pta`):
+    /// path, text and tree.
+    pub files: Vec<(String, String, Arc<Parse>)>,
+    /// How many of [`Self::files`] are the mod's own.
+    pub own_files: usize,
+    /// The mod's components, blocks and holders, then a dependency's `pub`
+    /// components (each with `foreign` set).
+    pub components: Vec<ComponentSig>,
+    /// The host's prelude with the mod's and its dependencies' types declared.
+    pub prelude: HostPrelude,
+    pub assets: Assets,
+    pub amounts: Vec<String>,
+    /// Every checked body: its component, which body, the body, its file.
+    pub bodies: Vec<(usize, BodyRef, TypedBody, String)>,
+}
+
+impl Analysis {
+    /// The names messages spell types with: the mod's and the prelude's.
+    pub fn names(&self) -> CheckCx<'_> {
+        CheckCx {
+            components: &self.components,
+            prelude: &self.prelude,
+            assets: &self.assets,
+            amounts: &self.amounts,
+        }
+    }
+
+    /// The text of the file `path` as this check read it.
+    pub fn text(&self, path: &str) -> Option<&str> {
+        self.files
+            .iter()
+            .find(|(p, ..)| p == path)
+            .map(|(_, t, _)| t.as_str())
+    }
+}
+
 pub struct Db {
     pub backend: Arc<Backend>,
     prelude: HostPrelude,
@@ -448,6 +491,10 @@ pub struct Db {
     /// written: the component and member it was, its place's shape, and its line
     /// [H2]. An edit that takes the member away is also the script's error.
     brain_names: BTreeMap<(String, String), BrainName>,
+    /// Keep what a check-only build knows ([`Db::set_keep_analysis`]).
+    keep_analysis: bool,
+    /// What the last check-only build knew, when kept.
+    analysis: Option<Arc<Analysis>>,
 }
 
 /// A member a brain file named in the last build ([`Db::brain_names`]).
@@ -483,7 +530,43 @@ impl Db {
             computes_only: BTreeSet::new(),
             check_only: false,
             brain_names: BTreeMap::new(),
+            keep_analysis: false,
+            analysis: None,
         }
+    }
+
+    /// Check the mod and stop before lowering: what an editor asks on every edit.
+    /// The diagnostics are the front end's (no lowering, link or reload check);
+    /// with [`Db::set_keep_analysis`], [`Db::analysis`] is this check's.
+    pub fn check(&mut self, mod_id: &str, ledger: &ShapeLedger) -> Build {
+        self.check_only = true;
+        let checked = self.build(mod_id, ledger);
+        self.check_only = false;
+        checked
+    }
+
+    /// Keep what each check-only build knows of the mod: its trees, declarations
+    /// and typed bodies, for a language server's hover and definition.
+    pub fn set_keep_analysis(&mut self, on: bool) {
+        self.keep_analysis = on;
+        if !on {
+            self.analysis = None;
+        }
+    }
+
+    /// What the last check-only build knew, when kept ([`Db::set_keep_analysis`]).
+    pub fn analysis(&self) -> Option<Arc<Analysis>> {
+        self.analysis.clone()
+    }
+
+    /// Drop what no recent build used. Every build ends here, whether it linked or
+    /// not: an editor checking on every edit never links, and would otherwise keep
+    /// every body it was ever given.
+    fn sweep(&mut self, build: u64) {
+        self.parses.sweep(build);
+        self.items.sweep(build);
+        self.checks.sweep(build);
+        self.lowers.sweep(build);
     }
 
     /// The mods this one depends on, each by its `pub` surface: the whole list,
@@ -1437,6 +1520,19 @@ impl Db {
         }
 
         if self.check_only || diagnostics.iter().any(Diagnostic::is_error) {
+            self.sweep(build_no);
+            if self.check_only && self.keep_analysis {
+                self.analysis = Some(Arc::new(Analysis {
+                    mod_id: mod_id.to_string(),
+                    files: parsed,
+                    own_files,
+                    components,
+                    prelude,
+                    assets: self.assets.clone(),
+                    amounts,
+                    bodies,
+                }));
+            }
             return Build {
                 diagnostics,
                 linked: None,
@@ -1581,6 +1677,7 @@ impl Db {
             }
             lowered.push((*ci, *which, l));
         }
+        self.sweep(build_no);
         if diagnostics.iter().any(Diagnostic::is_error) {
             return Build {
                 diagnostics,
@@ -1589,10 +1686,6 @@ impl Db {
                 ledger,
             };
         }
-        self.parses.sweep(build_no);
-        self.items.sweep(build_no);
-        self.checks.sweep(build_no);
-        self.lowers.sweep(build_no);
 
         let persist = |part: &str| versions.get(part).copied().unwrap_or(1);
         let mut effects = Vec::new();

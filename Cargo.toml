@@ -9,6 +9,7 @@ members = [
     "crates/patina-wasm",
     "crates/patina-manifold",
     "crates/patina-db",
+    "crates/patina-lsp",
     "crates/patina",
     "crates/patina-corpus",
 ]

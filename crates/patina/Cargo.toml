@@ -7,11 +7,13 @@ publish.workspace = true
 
 [dependencies]
 patina-db = { path = "../patina-db" }
+patina-lsp = { path = "../patina-lsp" }
 patina-host = { path = "../patina-host" }
 patina-ir = { path = "../patina-ir" }
 patina-manifold = { path = "../patina-manifold" }
 patina-sema = { path = "../patina-sema" }
 patina-syntax = { path = "../patina-syntax" }
+serde_json.workspace = true
 
 [dev-dependencies]
 wasmparser.workspace = true

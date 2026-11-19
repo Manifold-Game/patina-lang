@@ -1,0 +1,431 @@
+//! `patina lsp` over stdio, with the examples' real files (spec `specs/tools-lsp.md`,
+//! milestone 1): diagnostics as you type and their fixes as code actions, hover, go
+//! to definition within a mod, formatting, and the protocol's own rules.
+
+mod lsp_support;
+use lsp_support::*;
+
+use serde_json::{Value, json};
+
+/// The door's designed mistakes (`examples/scripts/01-door/mistakes`), typed into
+/// the open file: each gives its designed error at its line and token, and the
+/// error's fix, applied as the editor applies a code action, takes it away.
+#[test]
+fn a_mistake_typed_is_its_designed_error_and_its_fix_applies() {
+    let Some(engine) = engine() else { return };
+    let dir = folder("mistakes");
+    let m = example_mod(&dir, "01-door");
+    let mut c = Client::start(Some(&engine), json!({}));
+    let hinge = c.open(&m.join("scripts/hinge.pta"));
+    let door = c.open(&m.join("scripts/locked_door.pta"));
+    for u in [&hinge, &door] {
+        let d = c.diagnostics(u);
+        assert!(errors(&d).is_empty(), "the door builds: {d:#?}");
+    }
+    let mistakes = root().join("examples/scripts/01-door/mistakes");
+    let mut names: Vec<String> = std::fs::read_dir(&mistakes)
+        .unwrap()
+        .flatten()
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .filter(|n| n.ends_with(".pta"))
+        .collect();
+    names.sort();
+    assert_eq!(names, ["h1.pta", "h2.pta", "k1.pta", "k2.pta", "k3.pta"]);
+    for name in names {
+        let text = std::fs::read_to_string(mistakes.join(&name)).unwrap();
+        let want: Value = serde_json::from_str(
+            &std::fs::read_to_string(mistakes.join(name.replace(".pta", ".expect.json"))).unwrap(),
+        )
+        .unwrap();
+        // The file the mistake is a version of: the one declaring its component.
+        let u = if text.contains("component Hinge") {
+            &hinge
+        } else {
+            &door
+        };
+        let original = c.text(u).to_string();
+        c.change(u, &text);
+        let diags = c.diagnostics(u);
+        let first = errors(&diags)
+            .into_iter()
+            .next()
+            .unwrap_or_else(|| panic!("{name}: no error: {diags:#?}"));
+        let line = want["line"].as_u64().unwrap() - 1;
+        assert_eq!(first["range"]["start"]["line"], line, "{name}: {first:#}");
+        assert_eq!(covered(c.text(u), &first["range"]), want["token"], "{name}");
+        let said = format!(
+            "{}\nhelp: {}",
+            want["message"].as_str().unwrap(),
+            want["help"].as_str().unwrap()
+        );
+        assert_eq!(first["message"], said, "{name}");
+        assert_eq!(first["source"], "patina");
+        assert!(
+            first["code"].as_str().unwrap().starts_with('P'),
+            "{first:#}"
+        );
+        // The fix, offered at the error's range.
+        let actions = c.request(
+            "textDocument/codeAction",
+            json!({
+                "textDocument": { "uri": u },
+                "range": first["range"],
+                "context": { "diagnostics": [first] },
+            }),
+        )["result"]
+            .clone();
+        let action = actions
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|a| a["title"] == want["fix"])
+            .unwrap_or_else(|| panic!("{name}: no `{}` among {actions:#}", want["fix"]))
+            .clone();
+        assert_eq!(action["kind"], "quickfix");
+        let edits = action["edit"]["changes"][u.as_str()]
+            .as_array()
+            .unwrap()
+            .clone();
+        c.apply(u, &edits);
+        let after = c.diagnostics(u);
+        assert!(
+            !errors(&after)
+                .iter()
+                .any(|d| d["range"]["start"]["line"] == line
+                    && d["message"]
+                        .as_str()
+                        .unwrap()
+                        .starts_with(want["message"].as_str().unwrap())),
+            "{name}: the fix leaves the error: {after:#?}"
+        );
+        // Back to the example for the next one.
+        c.change(u, &original);
+        assert!(errors(&c.diagnostics(u)).is_empty());
+    }
+    assert_eq!(c.stop(), 0);
+}
+
+#[test]
+fn hover_says_types_signatures_docs_and_ranges() {
+    let Some(engine) = engine() else { return };
+    let dir = folder("hover");
+    let m = example_mod(&dir, "01-door");
+    let mut c = Client::start(Some(&engine), json!({}));
+    let hinge = c.open(&m.join("scripts/hinge.pta"));
+    let door = c.open(&m.join("scripts/locked_door.pta"));
+    c.drain();
+    let md = |h: &Value| h["contents"]["value"].as_str().unwrap_or("").to_string();
+
+    // A setting where it is read: its declaration.
+    let at = c.pos(&hinge, "open_angle }", 0, 2);
+    let h = c.hover(&hinge, at);
+    assert!(md(&h).contains("let open_angle: angle = 90deg"), "{h:#}");
+    // A setting's end-of-line comment is its tooltip [E6].
+    let at = c.pos(&hinge, "pivot", 0, 1);
+    let h = c.hover(&hinge, at);
+    assert!(md(&h).contains("a dropdown of the model's parts"), "{h:#}");
+    // A var, read in a body.
+    let at = c.pos(&hinge, "set_open(!open)", 0, 10);
+    let h = c.hover(&hinge, at);
+    assert!(md(&h).contains("var open: bool"), "{h:#}");
+    // A call of another component's function: its signature.
+    let at = c.pos(&door, "toggle()", 0, 2);
+    let h = c.hover(&door, at);
+    assert!(md(&h).contains("pub fn Hinge.toggle()"), "{h:#}");
+    // The event a handler hears: the host's, with the prelude's doc.
+    let at = c.pos(&door, "on use(player", 0, 4);
+    let h = c.hover(&door, at);
+    assert!(md(&h).starts_with("```patina\nevent use("), "{h:#}");
+    // A function's own name, where it is declared.
+    let at = c.pos(&hinge, "fn set_open", 0, 4);
+    let h = c.hover(&hinge, at);
+    assert!(
+        md(&h).contains("pub fn Hinge.set_open(opening: bool)"),
+        "{h:#}"
+    );
+    // A parameter.
+    let at = c.pos(&hinge, "opening: bool", 0, 1);
+    let h = c.hover(&hinge, at);
+    assert!(md(&h).contains("param opening: bool"), "{h:#}");
+    // A host function, with the prelude's doc.
+    let at = c.pos(&hinge, "play_sound", 0, 2);
+    let h = c.hover(&hinge, at);
+    assert!(
+        md(&h).contains("fn ") && md(&h).contains("play_sound("),
+        "{h:#}"
+    );
+
+    // A `///` doc above a function, typed in [C-L2]; and a range says whether its
+    // end is included [T4].
+    let text = c.text(&hinge).replace(
+        "    pub fn toggle() {\n        set_open(!open)\n",
+        "    /// Opens a shut door and shuts an open one.\n    pub fn toggle() {\n        set_open(!open)\n        for i in 1..3 {\n            print(\"{i}\")\n        }\n",
+    );
+    c.change(&hinge, &text);
+    assert!(errors(&c.diagnostics(&hinge)).is_empty());
+    let at = c.pos(&door, "toggle()", 0, 2);
+    let h = c.hover(&door, at);
+    assert!(
+        md(&h).contains("Opens a shut door and shuts an open one."),
+        "{h:#}"
+    );
+    let at = c.pos(&hinge, "1..3", 0, 1);
+    let h = c.hover(&hinge, at);
+    assert!(
+        md(&h).contains("`1..3` counts from `1` to `3`, **including** `3`"),
+        "{h:#}"
+    );
+    // Nothing to say on a blank line.
+    let at = json!({ "line": 2, "character": 0 });
+    assert_eq!(c.hover(&hinge, at), Value::Null);
+    assert_eq!(c.stop(), 0);
+}
+
+#[test]
+fn definition_goes_to_the_declaration_in_the_mod() {
+    let Some(engine) = engine() else { return };
+    let dir = folder("definition");
+    let m = example_mod(&dir, "01-door");
+    let mut c = Client::start(Some(&engine), json!({}));
+    let hinge = c.open(&m.join("scripts/hinge.pta"));
+    let door = c.open(&m.join("scripts/locked_door.pta"));
+    c.drain();
+    let def = |c: &mut Client, uri: &str, pos: Value| -> Value {
+        c.request(
+            "textDocument/definition",
+            json!({ "textDocument": { "uri": uri }, "position": pos }),
+        )["result"]
+            .clone()
+    };
+    // Another file's function.
+    let at = c.pos(&door, "toggle()", 0, 3);
+    let got = def(&mut c, &door, at);
+    assert_eq!(got["uri"], hinge.as_str(), "{got:#}");
+    assert_eq!(covered(c.text(&hinge), &got["range"]), "toggle");
+    // A member in its own file.
+    let at = c.pos(&hinge, "set_open(!open)", 0, 11);
+    let got = def(&mut c, &hinge, at);
+    assert_eq!(got["uri"], hinge.as_str());
+    let want = c.pos(&hinge, "var open", 0, 4);
+    assert_eq!(got["range"]["start"], want, "{got:#}");
+    // A parameter where it is used.
+    let at = c.pos(&hinge, "open = opening", 0, 8);
+    let got = def(&mut c, &hinge, at);
+    assert_eq!(got["range"]["start"], c.pos(&hinge, "opening: bool", 0, 0));
+    // A component's name in a `needs`.
+    let at = c.pos(&door, ": Hinge", 0, 3);
+    let got = def(&mut c, &door, at);
+    assert_eq!(got["uri"], hinge.as_str(), "{got:#}");
+    assert_eq!(got["range"]["start"], c.pos(&hinge, "Hinge {", 0, 0));
+    // An event it emits.
+    let at = c.pos(&hinge, "emit opened", 0, 6);
+    let got = def(&mut c, &hinge, at);
+    assert_eq!(
+        got["range"]["start"],
+        c.pos(&hinge, "event opened", 0, 6),
+        "{got:#}"
+    );
+    // The host's functions have no file in the mod (milestone 2).
+    let at = c.pos(&hinge, "play_sound", 0, 2);
+    assert_eq!(def(&mut c, &hinge, at), Value::Null);
+    assert_eq!(c.stop(), 0);
+}
+
+#[test]
+fn formatting_goes_through_the_formatter() {
+    let Some(engine) = engine() else { return };
+    let dir = folder("format");
+    let m = example_mod(&dir, "01-door");
+    let mut c = Client::start(Some(&engine), json!({}));
+    let hinge = c.open(&m.join("scripts/hinge.pta"));
+    c.drain();
+    let original = c.text(&hinge).to_string();
+    let format = |c: &mut Client, uri: &str| -> Value {
+        c.request(
+            "textDocument/formatting",
+            json!({ "textDocument": { "uri": uri }, "options": { "tabSize": 4, "insertSpaces": true } }),
+        )["result"]
+            .clone()
+    };
+    // The example is formatted already: no edits.
+    assert_eq!(format(&mut c, &hinge), json!([]));
+    let messy = original
+        .replace("    var open = false", "  var open=false")
+        .replace("        set_open(!open)", "            set_open( !open )");
+    c.change(&hinge, &messy);
+    let edits = format(&mut c, &hinge);
+    let edits = edits.as_array().unwrap().clone();
+    assert_eq!(edits.len(), 1, "one edit over what changed: {edits:#?}");
+    c.apply(&hinge, &edits);
+    assert_eq!(c.text(&hinge), original);
+    // A file that doesn't parse is left as it is (its error is a diagnostic).
+    c.change(&hinge, &original.replace("var open = false", "var = false"));
+    assert_eq!(format(&mut c, &hinge), Value::Null);
+    assert_eq!(c.stop(), 0);
+}
+
+/// The largest example: every script checks clean on open, an edit inside one
+/// handler is checked as you type, and a save gives `patina check`'s answer.
+#[test]
+fn the_questbook_checks_as_you_type() {
+    let Some(engine) = engine() else { return };
+    let dir = folder("questbook");
+    let m = questbook(&dir);
+    let mut c = Client::start(Some(&engine), json!({}));
+    let mut uris = Vec::new();
+    for name in [
+        "questbook.pta",
+        "quests.pta",
+        "tasks.pta",
+        "progress.pta",
+        "rewards.pta",
+    ] {
+        uris.push(c.open(&m.join("scripts").join(name)));
+    }
+    for u in &uris {
+        let d = c.diagnostics(u);
+        assert!(errors(&d).is_empty(), "{u}: {d:#?}");
+    }
+    c.drain();
+    // A case in a `match` arm's pattern: the matched value's enum's, and where it is
+    // declared (another file).
+    let kinds = uris[2].clone();
+    let at = c.pos(&kinds, ".picked_up", 0, 3);
+    let h = c.hover(&kinds, at.clone());
+    let said = h["contents"]["value"].as_str().unwrap_or("").to_string();
+    assert!(
+        said.contains("Happened.picked_up(kind: Item, amount: int)"),
+        "{h:#}"
+    );
+    let got = c.request(
+        "textDocument/definition",
+        json!({ "textDocument": { "uri": kinds }, "position": at }),
+    )["result"]
+        .clone();
+    assert_eq!(got["uri"], uris[1].as_str(), "{got:#}");
+    let quests = c.text(&uris[1]).to_string();
+    assert_eq!(covered(&quests, &got["range"]), "picked_up");
+    let tasks = uris[3].clone();
+    // An unknown name typed into a function.
+    let text = c.text(&tasks).to_string();
+    let broken = text.replacen("return out", "return nope", 1);
+    assert_ne!(broken, text);
+    c.change(&tasks, &broken);
+    let d = c.diagnostics(&tasks);
+    assert!(
+        errors(&d)
+            .iter()
+            .any(|e| covered(c.text(&tasks), &e["range"]) == "nope"),
+        "{d:#?}"
+    );
+    // Undone: clean again.
+    c.change(&tasks, &text);
+    assert!(errors(&c.diagnostics(&tasks)).is_empty());
+    // Saved: the full check, as `patina check`.
+    c.notify(
+        "textDocument/didSave",
+        json!({ "textDocument": { "uri": tasks } }),
+    );
+    assert!(errors(&c.diagnostics(&tasks)).is_empty());
+    // A data file's error goes to the data file [Q2].
+    let harvest = m.join("data/quests/harvest.ron");
+    let chapter = std::fs::read_to_string(&harvest).unwrap();
+    let h = c.open_text(&harvest, &chapter.replacen("count: 16", "count: \"x\"", 1));
+    let _ = h;
+    c.notify(
+        "textDocument/didSave",
+        json!({ "textDocument": { "uri": uri(&harvest) } }),
+    );
+    let d = c.diagnostics(&uri(&harvest));
+    assert!(!errors(&d).is_empty(), "{d:#?}");
+    assert_eq!(c.stop(), 0);
+}
+
+#[test]
+fn a_file_in_no_mod_gets_its_syntax_errors_and_nothing_else() {
+    let dir = folder("loose");
+    write(&dir, "loose.pta", "component A {\n    var = 1\n}\n");
+    let mut c = Client::start(None, json!({}));
+    let u = c.open(&dir.join("loose.pta"));
+    let d = c.diagnostics(&u);
+    assert_eq!(d.len(), 1, "{d:#?}");
+    assert_eq!(d[0]["code"], "P0101");
+    c.change(&u, "component A {\n    var a = 1\n}\n");
+    assert_eq!(c.diagnostics(&u), Vec::<Value>::new());
+    // Formatting needs no mod and no engine.
+    c.change(&u, "component A {\n  var a = 1\n}\n");
+    let r = c.request(
+        "textDocument/formatting",
+        json!({ "textDocument": { "uri": u }, "options": { "tabSize": 4, "insertSpaces": true } }),
+    );
+    assert_eq!(r["result"][0]["newText"], "  ", "{r:#}");
+    assert_eq!(c.stop(), 0);
+}
+
+#[test]
+fn a_mod_with_no_host_bundle_says_so_once_and_gives_syntax_errors() {
+    let dir = folder_outside("nohost");
+    let m = example_mod(&dir, "01-door");
+    let mut c = Client::start(None, json!({}));
+    let u = c.open_text(
+        &m.join("scripts/hinge.pta"),
+        "component Hinge {\n    var = 1\n}\n",
+    );
+    let d = c.diagnostics(&u);
+    assert_eq!(d.len(), 1, "{d:#?}");
+    assert_eq!(d[0]["code"], "P0101");
+    assert_eq!(c.stop(), 0);
+}
+
+#[test]
+fn the_protocol_rules_hold() {
+    let mut c = Client::start(None, json!({}));
+    // An unknown method.
+    let r = c.request("textDocument/semanticTokens/full", json!({}));
+    assert_eq!(r["error"]["code"], -32601, "{r:#}");
+    // A request cancelled before it is worked is answered as cancelled.
+    c.send(&json!({ "jsonrpc": "2.0", "method": "$/cancelRequest", "params": { "id": 99 } }));
+    c.send(&json!({ "jsonrpc": "2.0", "id": 99, "method": "textDocument/hover", "params": {} }));
+    let r = c.response(99);
+    // Either it came in one batch with its cancel, or alone after it: never worked.
+    assert!(
+        r["error"]["code"] == -32800 || r["error"]["code"] == -32602,
+        "{r:#}"
+    );
+    // A frame that isn't JSON: a parse error, and the server goes on.
+    let stdin_bytes = b"Content-Length: 3\r\n\r\n{x}";
+    c.send_raw(stdin_bytes);
+    let r = c.request("shutdown", Value::Null);
+    assert_eq!(r["result"], Value::Null);
+    // After shutdown, requests are refused; exit then ends it with 0.
+    let r = c.request("textDocument/hover", json!({}));
+    assert_eq!(r["error"]["code"], -32600, "{r:#}");
+    c.notify("exit", Value::Null);
+    assert_eq!(c.wait(), 0);
+}
+
+#[test]
+fn exit_without_shutdown_is_exit_code_1_and_requests_wait_for_initialize() {
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+    let mut child = Command::new(env!("CARGO_BIN_EXE_patina"))
+        .arg("lsp")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut stdin = child.stdin.take().unwrap();
+    for msg in [
+        json!({ "jsonrpc": "2.0", "id": 1, "method": "textDocument/hover", "params": {} }),
+        json!({ "jsonrpc": "2.0", "method": "exit" }),
+    ] {
+        let body = serde_json::to_vec(&msg).unwrap();
+        write!(stdin, "Content-Length: {}\r\n\r\n", body.len()).unwrap();
+        stdin.write_all(&body).unwrap();
+    }
+    drop(stdin);
+    let out = child.wait_with_output().unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    let said = String::from_utf8_lossy(&out.stdout);
+    assert!(said.contains("-32002"), "{said}");
+}

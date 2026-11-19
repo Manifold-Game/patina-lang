@@ -19,7 +19,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use patina_db::{Db, ReloadShape, Stats};
+use patina_db::{Analysis, Db, ReloadShape, Stats};
 use patina_host::HostBundle;
 use patina_manifold::Backend;
 use patina_manifold::package::ShapeLedger;
@@ -260,6 +260,18 @@ pub struct Outcome {
     /// The component a build that compiles gives.
     pub component: Option<Vec<u8>>,
     pub stats: Stats,
+    /// What an editor's front-end check knew of the mod ([`Session::check_for_editor`]).
+    pub analysis: Option<Arc<Analysis>>,
+}
+
+/// Which check an editor asks for ([`Session::check_for_editor`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EditorCheck {
+    /// The front end alone, on every edit: no lowering, link or reload check. The
+    /// outcome carries what the check knew ([`Outcome::analysis`]).
+    Front,
+    /// What `patina check` does, on a save: everything but the write.
+    Full,
 }
 
 /// What `patina publish` did.
@@ -305,6 +317,11 @@ pub struct Session {
     /// Each `--with` dependency, opened as a mod of its own and kept: its surface
     /// says which of its functions compute only, which needs it checked [H3, X4].
     dep_sessions: BTreeMap<PathBuf, Session>,
+    /// The check an editor asked for, while it runs ([`Session::check_for_editor`]).
+    editor: Option<EditorCheck>,
+    /// The folder's component as the running shape was last read from it, for an
+    /// editor's checks: read again when it changes on disk.
+    running_stamp: Option<Option<crate::disk::Stamp>>,
 }
 
 impl Session {
@@ -346,6 +363,8 @@ impl Session {
             record: Record::new(),
             ship: false,
             dep_sessions: BTreeMap::new(),
+            editor: None,
+            running_stamp: None,
         };
         // A folder that is no mod is said at once, not at the first build.
         let disk = Rc::clone(&s.disk);
@@ -704,6 +723,27 @@ impl Session {
         result
     }
 
+    /// Check the mod as an editor does, writing nothing: the front end on every edit,
+    /// or what `patina check` does on a save ([`EditorCheck`]). The disk is read as
+    /// [`Session::build`] reads it, so a disk that lays the editor's open buffers
+    /// over the files checks what saving them would build.
+    ///
+    /// The reload check compares with what the game runs, which is the folder's
+    /// component: read again whenever the component changes (a `patina watch`
+    /// beside the editor wrote one), and never moved by the editor's own checks.
+    pub fn check_for_editor(&mut self, check: EditorCheck) -> Result<Outcome, String> {
+        let stamp = self.disk.stamp(&self.component_path());
+        if self.running_stamp != Some(stamp) {
+            self.db.set_running(None);
+            self.running_stamp = Some(stamp);
+        }
+        self.db.set_keep_analysis(check == EditorCheck::Front);
+        self.editor = Some(check);
+        let out = self.build(false, false);
+        self.editor = None;
+        out
+    }
+
     /// Write the package of a build that compiled: the shape ledger, the data the
     /// scripts declare, the contract summary, then the component. In that order a
     /// write that fails leaves the ledger a version ahead, never a component at a
@@ -868,6 +908,7 @@ impl Session {
                 pir: None,
                 component: None,
                 stats: Stats::default(),
+                analysis: None,
             });
         }
         let ledger_path = self.ledger_path();
@@ -913,7 +954,15 @@ impl Session {
         let started = Instant::now();
         // What the game runs until this build is written.
         let running = self.db.running().cloned();
-        let build = self.db.build(&self.m.id, &ledger);
+        let build = match self.editor {
+            Some(EditorCheck::Front) => self.db.check(&self.m.id, &ledger),
+            _ => self.db.build(&self.m.id, &ledger),
+        };
+        if self.editor.is_some() {
+            // An editor's check is no build the game runs: the next one compares
+            // with the game too, not with this.
+            self.db.set_running(running.clone());
+        }
         let took = started.elapsed();
         let diagnostics: Vec<String> = build.diagnostics.iter().map(|d| self.render(d)).collect();
         let mut out = Outcome {
@@ -925,6 +974,10 @@ impl Session {
             component: None,
             stats: build.stats,
             raw: build.diagnostics,
+            analysis: match self.editor {
+                Some(EditorCheck::Front) => self.db.analysis(),
+                _ => None,
+            },
         };
         let Some(linked) = &build.linked else {
             out.summary = format!(
