@@ -327,14 +327,14 @@ A `string` is for keys and ids; `text` is for players, and has none of these.
   (`e2e/manifold/tests/probes_server.rs`, `the_cost_of_each_string_operation`, gated at a
   tenth over). Most walk the string, so the cost grows with its length; the inputs here
   are keys of 20 to 30 bytes:
-  - `length`: 180 for a 30-byte key, 108 for `"Zoë/€𝄞"`;
-  - `starts_with` 187, `after` 209, `ends_with` 226, `before` 240: each grows with the
+  - `length`: 188 for a 30-byte key, 116 for `"Zoë/€𝄞"`;
+  - `starts_with` 179, `after` 179, `ends_with` 212, `before` 212: each grows with the
     prefix or suffix, not the string;
   - `contains`: 518 (`"/seeds"` in a 30-byte key, found at its end);
   - `trimmed`: 279 (two spaces at each end);
   - `first(12)`: 217; `last(5)`: 172;
   - `lowercased` and `uppercased`: 236 for 20 bytes;
-  - `split(by: "/")` into three: 1,248; `split(by: "")` of `"Zoë/€𝄞"`: 711.
+  - `split(by: "/")` into three: 1,256; `split(by: "")` of `"Zoë/€𝄞"`: 719.
 
   The search, the case functions and `length` read eight bytes at a time. A mod's tick
   budget is 100 million by default.

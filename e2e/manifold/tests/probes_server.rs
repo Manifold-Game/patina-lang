@@ -1125,11 +1125,18 @@ const STRING_COSTS: &[(&str, &str)] = &[
 /// `d3bc73a70b`): held to these with a tenth of slack. Fuel is a function of the
 /// module's bytes, not of the profile or the machine: an earlier test-fast run on
 /// the desktop gave the same numbers for the functions it shared with this code.
+/// Re-pinned by batch B (2026-11-19, with perf-opt-1's optimiser, engines
+/// `ef041bfd4f` and `6d2df9a353` alike), each the lower of its pin and the measure:
+/// the four in-place prefix and suffix tests fell (folded and inlined: `ends_with`
+/// 226 -> 212, `before` 240 -> 212, `starts_with` 187 -> 179, `after` 209 -> 179).
+/// `length` (both), `split` and `split(by: "")` measure 8 more, a difference of two
+/// runs that both fell (each run 26 less, the loop alone 826 less): left as pinned,
+/// within their tenth.
 const STRING_FUEL: &[(&str, f64)] = &[
     ("Length", 180.0),
     ("LengthName", 108.0),
-    ("EndsWith", 226.0),
-    ("Before", 240.0),
+    ("EndsWith", 212.0),
+    ("Before", 212.0),
     ("Contains", 518.0),
     ("Trimmed", 279.0),
     ("First", 217.0),
@@ -1138,8 +1145,8 @@ const STRING_FUEL: &[(&str, f64)] = &[
     ("SplitChars", 711.0),
     ("Lowercased", 236.0),
     ("Uppercased", 236.0),
-    ("StartsWith", 187.0),
-    ("After", 209.0),
+    ("StartsWith", 179.0),
+    ("After", 179.0),
 ];
 
 /// C02: the fuel of each of a string's operations on fixed inputs, from the server's
