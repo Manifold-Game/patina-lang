@@ -1,0 +1,9 @@
+[package]
+name = "patina-bench-kernels"
+description = "The speed benchmark's compute kernels in Rust: one source for the native bench and the Rust wasm guest."
+edition = "2024"
+version = "0.0.0"
+publish = false
+
+[lib]
+test = false

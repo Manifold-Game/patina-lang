@@ -1,0 +1,11 @@
+# The speed benchmark's native side (docs/performance.md): the kernels and the native
+# bench. Its own workspace: the compiler's workspace never builds it. The Rust wasm
+# guest (rust-guest/) is a mod with a workspace of its own, built by the engine's
+# cargo-mod.
+[workspace]
+resolver = "2"
+members = ["kernels", "native"]
+
+# What a Rust mod author ships: cargo's release profile as it comes (no overflow
+# checks, no LTO), the same as cargo-mod builds the guest with.
+[profile.release]
