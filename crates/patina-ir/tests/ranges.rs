@@ -107,7 +107,7 @@ fn a_for_over_every_range_counts_what_it_holds() {
         for a in EDGES {
             for b in EDGES {
                 for s in STEPS {
-                    if matches!(kind, 3 | 4 | 5) && s != 1 {
+                    if matches!(kind, 3..=5) && s != 1 {
                         continue;
                     }
                     let Some(want) = oracle(kind, a, b, s) else {

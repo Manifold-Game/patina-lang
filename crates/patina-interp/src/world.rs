@@ -59,6 +59,9 @@ pub type HostHook = Box<dyn FnMut(&str, &[Val], &mut Memory) -> Option<Vec<Val>>
 /// Whether the entity with a handle carries a component of the mod, by its name.
 pub type HasHook = Box<dyn FnMut(&str, i64) -> bool>;
 
+/// The player whose body the entity with a handle is (`patina.host.find_player`).
+pub type PlayersHook = Box<dyn FnMut(i64) -> Option<(i64, i64, i64)>>;
+
 /// Conserved amounts as the engine keeps them [O7]: what each cell of the one
 /// The block a block's run is about, in a test [B2]: its properties by name, and
 /// the draws `random(in:)` gives, in order (none: each draw is its range's low
@@ -132,7 +135,7 @@ pub struct Stub {
     pub has: HasHook,
     /// The player whose body the entity with this handle is: their peer and id
     /// (`patina.host.find_player`); none by default.
-    pub players: Box<dyn FnMut(i64) -> Option<(i64, i64, i64)>>,
+    pub players: PlayersHook,
     /// The handle of another entity a paused call kept, by its lasting id; `None`
     /// (and no hook) is an entity that is gone.
     pub again: Option<Box<dyn FnMut(i64) -> Option<i64>>>,
