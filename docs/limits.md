@@ -233,8 +233,9 @@ Limits are for each mod, each tick:
   change so that it starts again or no longer holds them: "`listings` holds items:
   moving it to another audience starts every copy of it again empty, which would lose
   them." Renamed with `was`, its cells go with it. A field added to a map's value
-  applies live, at its kind's zero (`0`, `false`, the first case): a struct's fields
-  have no defaults of their own yet. Not caught yet: a release that changes a map's
+  (or to an optional struct var's record) applies live, at its default when the
+  struct gives it one, else at its kind's zero (`0`, `false`, the first case). A
+  default is a value written out. Not caught yet: a release that changes a map's
   value so that one entry can't be carried over (a case taken out of an enum in it)
   resets the whole map in the engine, and the items it held stay in cells no entry
   names.

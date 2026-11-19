@@ -76,3 +76,87 @@ fn a_match_in_full_runs_compiled() {
     // 1 + 14 + 5 + 100 + 200 + 40 + 0 + 1000
     assert_eq!(used(MATCHES, "Matches", "matches", seen(0)), seen(1360));
 }
+
+// ---- 2. struct fields with defaults (A4) ------------------------------------------
+
+/// The element defaults part `local` declares: each collection var's name and its
+/// records' starting bytes.
+fn element_defaults(decls: &patina_host::Value, local: &str) -> Vec<(String, Vec<u8>)> {
+    for manifest in items(at(decls, "server")) {
+        for c in items(at(manifest, "components")) {
+            if text(at(c, "local_id")) == local {
+                return items(at(c, "element_defaults"))
+                    .iter()
+                    .map(|e| {
+                        let bytes = match at(e, "value") {
+                            patina_host::Value::Bytes(b) => b.clone(),
+                            patina_host::Value::List(l) => {
+                                l.iter().map(|x| uint(x) as u8).collect()
+                            }
+                            other => panic!("bytes wanted: {other:?}"),
+                        };
+                        (text(at(e, "path")).to_string(), bytes)
+                    })
+                    .collect();
+            }
+        }
+    }
+    panic!("no part `{local}` declared");
+}
+
+const OFFERS: &str = "enum Kind { plain, rare }
+struct Spot {
+    x: float = 1.5
+    y: float
+}
+struct Offer {
+    price: int
+    featured: bool = true
+    tries: int = -3
+    kind: Kind = .rare
+    at: Spot
+}
+struct Bare {
+    n: int
+}
+
+component Shop {
+    var offers: [int: Offer] = [:]
+    var spot: Spot? = none
+    var bare: [int: Bare] = [:]
+    var plain: [int: int] = [:]
+    var count = 0
+
+    on use(other) {
+        count += 1
+    }
+}
+";
+
+/// A struct's written defaults reach the engine as the starting record of every
+/// map and optional var that holds one, so a field added to such a record starts
+/// at its default after a reload or an older save, not at its kind's zero. A
+/// collection whose records have no default declares none.
+#[test]
+fn struct_defaults_are_the_records_element_defaults() {
+    let Some(backend) = backend() else { return };
+    let linked = linked(build(&backend, &[("shop.pta", OFFERS)]));
+    let decls = declared(&backend, &linked);
+    let got = element_defaults(&decls, "shop");
+    let spot = Bytes::default().float(1.5).float(0.0).done();
+    // `{ key: 0, value: Offer { price: 0, featured: true, tries: -3, kind: .rare,
+    // at: Spot { x: 1.5, y: 0 } } }`.
+    let mut offer = Bytes::default()
+        .int(0)
+        .int(0)
+        .byte(1)
+        .int(-3)
+        .uint(1)
+        .done();
+    offer.extend(&spot);
+    assert_eq!(
+        got,
+        [("offers".to_string(), offer), ("spot".to_string(), spot)],
+        "only the vars whose records hold a default"
+    );
+}

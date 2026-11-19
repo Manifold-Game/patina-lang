@@ -354,6 +354,109 @@ pub fn default_bytes(
     Ok(out)
 }
 
+/// The element defaults of a part's collection vars (E9a): for a map var whose
+/// values, or an optional var whose record, holds a struct field with a written
+/// default somewhere inside it, the var's name and the starting record of the
+/// records it holds (a map's `{ key, value }`, an optional's value), as postcard
+/// bytes in the record's own layout. A migration that adds a field to those
+/// records starts it there, so a field added with a default takes that default,
+/// where it took its kind's zero [A4]. A var whose records have no default gets
+/// none, so a mod without one declares what it did.
+pub fn element_defaults(
+    c: &ComponentSig,
+    part: &Part,
+    prelude: &HostPrelude,
+) -> Result<Vec<(String, Vec<u8>)>, String> {
+    let mut out = Vec::new();
+    if part.settings {
+        return Ok(out);
+    }
+    for &i in &part.vars {
+        let (name, ty, _) = part.member(c, i);
+        let record = match ty {
+            Ty::Map(&(k, v)) => Ty::strukt(patina_sema::ty::StructTy {
+                name: String::new(),
+                fields: vec![("key".into(), k), ("value".into(), v)],
+            }),
+            Ty::Opt(inner @ Ty::Struct(_)) => *inner,
+            _ => continue,
+        };
+        if !has_default(record, prelude) {
+            continue;
+        }
+        let mut bytes = Vec::new();
+        record_bytes(record, prelude, &mut bytes).map_err(|e| format!("`{name}`: {e}"))?;
+        out.push((name.to_string(), bytes));
+    }
+    Ok(out)
+}
+
+/// The mod's struct of type `ty`, when it is one.
+fn struct_sig(ty: Ty, prelude: &HostPrelude) -> Option<&patina_sema::prelude::StructSig> {
+    prelude.structs.iter().find(|s| s.ty == ty)
+}
+
+/// Whether a value of type `ty` holds a struct field with a written default.
+fn has_default(ty: Ty, prelude: &HostPrelude) -> bool {
+    let Ty::Struct(s) = ty else {
+        return false;
+    };
+    struct_sig(ty, prelude).is_some_and(|sig| sig.defaults.iter().any(Option::is_some))
+        || s.fields.iter().any(|(_, t)| has_default(*t, prelude))
+}
+
+/// The postcard bytes of a record of type `ty` at its start: each struct field at
+/// its written default, else as its own type starts (a struct's own defaults
+/// inside it), else at its kind's zero.
+fn record_bytes(ty: Ty, prelude: &HostPrelude, out: &mut Vec<u8>) -> Result<(), String> {
+    match ty {
+        Ty::Struct(s) => {
+            let defaults = struct_sig(ty, prelude).map(|sig| sig.defaults.clone());
+            for (i, (_, t)) in s.fields.iter().enumerate() {
+                match defaults.as_ref().and_then(|d| d.get(i).cloned().flatten()) {
+                    Some(c) => {
+                        let cells = crate::start::cells(*t, &c)?;
+                        crate::start::encode(*t, &cells, out)?;
+                    }
+                    None => record_bytes(*t, prelude, out)?,
+                }
+            }
+        }
+        other => zero_bytes(other, out),
+    }
+    Ok(())
+}
+
+/// The postcard bytes of the zero of a field of type `ty`, as the engine knows its
+/// kind ([`field_kind`]): 0, false, the first case, empty text, none, no items.
+fn zero_bytes(ty: Ty, out: &mut Vec<u8>) {
+    match ty {
+        Ty::Float | Ty::Angle | Ty::Time | Ty::Distance | Ty::Speed | Ty::Rate => {
+            out.extend_from_slice(&0f64.to_le_bytes())
+        }
+        Ty::Host(h) if h.repr == Repr::Point => out.extend_from_slice(&[0; 24]),
+        Ty::Struct(s) => {
+            for (_, t) in &s.fields {
+                zero_bytes(*t, out);
+            }
+        }
+        // The first case, and its values' zeros.
+        Ty::Payload(p) => {
+            out.push(0);
+            for (_, t) in p.cases.first().map(|(_, f)| f.as_slice()).unwrap_or(&[]) {
+                zero_bytes(*t, out);
+            }
+        }
+        // A player's id `{ hi, lo }`, a stack's `{ kind, count }`, an entity's
+        // handle and id: two varints of 0.
+        Ty::Player | Ty::Entity => out.extend_from_slice(&[0, 0]),
+        Ty::Host(h) if h.repr == Repr::Stack => out.extend_from_slice(&[0, 0]),
+        // An int, a moment, a task, a placed thing, an amount, a bool, an enum's
+        // first case, empty text, none, an empty list or map: one byte of 0.
+        _ => out.push(0),
+    }
+}
+
 /// A part's asset defaults as authored data (`(key: "test:brass_key")`): the host
 /// resolves each by key when it builds the part (settings declarations §2).
 pub fn default_data(
@@ -834,6 +937,17 @@ pub fn encode(bundle: &HostBundle, input: &DeclInput<'_>) -> Result<Vec<u8>, Str
                 ),
                 ("opaque", Value::Bool(false)),
                 ("settings", settings),
+                (
+                    "element_defaults",
+                    Value::list(element_defaults(c, &p, input.prelude)?.into_iter().map(
+                        |(path, bytes)| {
+                            Value::record([
+                                ("path", Value::str(path)),
+                                ("value", Value::Bytes(bytes)),
+                            ])
+                        },
+                    )),
+                ),
                 (
                     "default_data",
                     Value::Option(
