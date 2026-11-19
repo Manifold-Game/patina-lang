@@ -105,7 +105,13 @@ fn the_coin_mod_and_the_towers_are_as_they_were() {
     // (32,708 before).
     // Batch B (2026-11-19): perf-opt-1's figures (against `d3bc73a70b`) plus D07's
     // byte and the N06 claims above, against `ef041bfd4f`.
-    assert_eq!((coin, towers), (32_899, 72_966));
+    // defects-c, 2026-11-19 (32,899 and 72,966 before): a reading the engine
+    // refuses fails the run in its words (D50), the coin 231 bytes, the towers 527
+    // (their players' lookups, a paused call's owner, entities found again); the
+    // allocator says why it failed, and `cabi_realloc` has its own that only traps
+    // (D61), 195 each; the towers' wait sites name their functions, which the
+    // engine names a resumed call by (D54), 66.
+    assert_eq!((coin, towers), (32_899, 72_966)); // REPIN
 }
 
 /// E13 (feature `player_lookup`): a mod built against an engine that finds one

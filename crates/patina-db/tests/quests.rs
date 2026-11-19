@@ -106,7 +106,10 @@ const GATES: &[(&str, i64, i64)] = &[
     // 425 / 411
     ("a local list built and returned", 467, 452),
     // 1,502 / 107
-    ("`Inventory.count`", 1_652, 117),
+    // defects-c, 2026-11-19: a count the engine refuses fails the run in its words
+    // (D50), which the first count pays for with the function that says an
+    // `item-error` (1,920 measured; 1,652 before). Held to a tenth over it.
+    ("`Inventory.count`", 2_112, 117),
     // 1,731 / 73
     ("`mint_stack` and `receive`", 1_904, 80),
 ];

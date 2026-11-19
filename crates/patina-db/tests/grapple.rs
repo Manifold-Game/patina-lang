@@ -403,9 +403,13 @@ fn the_cost_of_a_motion_in_code() {
     // inlining: 9 less (24,961 and 13,915 before).
     // Batch B (2026-11-19): perf-opt-1's figure (against `d3bc73a70b`) plus D07's
     // byte and the N06 claims above, against `ef041bfd4f`.
+    // defects-c, 2026-11-19 (25,051 and 14,005 before): a trace or an aim the engine
+    // refuses fails the run in its words, and a trace outside a predicted run
+    // fails instead of answering none (D50, D52), 274 bytes; the allocator says why
+    // it failed, and `cabi_realloc` has its own that only traps (D61), 195.
     assert_eq!(
         (one.component.len(), one.core.len()),
-        (25_051, 14_005),
+        (25_051, 14_005), // REPIN
         "the grapple"
     );
     let s1 = sizes(&one.core);

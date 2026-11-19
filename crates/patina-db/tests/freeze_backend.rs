@@ -1887,9 +1887,15 @@ fn what_a_mods_bytes_are() {
     // before).
     // Batch B (2026-11-19): perf-opt-1's figures (against `d3bc73a70b`) plus D07's
     // byte and the N06 claims above, against `ef041bfd4f`; the belt likewise.
+    // defects-c, 2026-11-19 (37,164 and 28,030 before): a reading the engine
+    // refuses fails the run in the engine's words (D50), 246 bytes, 221 shipped:
+    // its readings say a refusal through one function for their error type, and
+    // test for it where they read. And every mod's allocator says why it failed
+    // when a run needs more memory than it may have, while `cabi_realloc` keeps an
+    // allocator of its own that only traps (D61): 195 bytes, 173 shipped.
     assert_eq!(
         (nova.component.len(), shipped(&nova)),
-        (37_164, 28_030),
+        (37_164, 28_030), // REPIN
         "patina-nova"
     );
     // The belt likewise (31,034 and 23,484 before).
@@ -1901,14 +1907,23 @@ fn what_a_mods_bytes_are() {
     // list of payload claims (27,098 and 19,798 before).
     // N06: the belt claims `due-tasks`, `host-events`, `task-pause` and `task-spawn`,
     // 196 bytes (27,099 and 19,799 before).
+    // defects-c, 2026-11-19 (27,263 and 19,963 before): the allocator as the nova's
+    // (D61), 195 bytes, 173 shipped; and 384, 359 shipped, for its paused calls:
+    // an owner the engine refuses to find fails the run in its words (D50), and
+    // each wait site names its function, which the engine names a resumed call by
+    // (D54). Those two were measured together.
     assert_eq!(
         (belt.component.len(), shipped(&belt)),
-        (27_263, 19_963),
+        (27_263, 19_963), // REPIN
         "patina-belt"
     );
     gate("patina-nova, shipped", shipped(&nova), 33_500);
     gate("patina-belt, shipped", shipped(&belt), 24_500);
-    gate("patina-nova's words", part(&nova, "words"), 1_400);
+    // defects-c, 2026-11-19: a reading the engine refuses fails the run in words
+    // (D50), each reading saying what was refused and its error type's cases how;
+    // and the allocator says why it failed (D61). Budget the measurement, held to a
+    // tenth over it (1,637; 1,400 before).
+    gate("patina-nova's words", part(&nova, "words"), 1_637);
     gate(
         "the caller's first trait call",
         shipped(&one) - shipped(&none),
