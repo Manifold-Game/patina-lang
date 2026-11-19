@@ -5925,9 +5925,11 @@ dependencies = [
  "patina-db",
  "patina-host",
  "patina-ir",
+ "patina-lsp",
  "patina-manifold",
  "patina-sema",
  "patina-syntax",
+ "serde_json",
 ]
 
 [[package]]
@@ -5960,6 +5962,17 @@ dependencies = [
  "patina-host",
  "patina-sema",
  "patina-syntax",
+]
+
+[[package]]
+name = "patina-lsp"
+version = "0.0.0"
+dependencies = [
+ "patina-db",
+ "patina-manifold",
+ "patina-sema",
+ "patina-syntax",
+ "serde_json",
 ]
 
 [[package]]
