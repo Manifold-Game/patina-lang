@@ -442,9 +442,24 @@ fn carried(old: &FieldShape, ty: &str, kind: Option<&str>) -> Carried {
     }
 }
 
+/// What [`check`] says of a build, and whether the engine refuses the reload
+/// whole.
+#[derive(Debug, Default)]
+pub struct Said {
+    pub diagnostics: Vec<Diagnostic>,
+    /// An edit the engine rejects the whole reload for (a new component or part,
+    /// a change of who a part is sent to, of the mod's permissions): the game
+    /// keeps the code it runs, so the next save is compared with that.
+    pub refused: bool,
+}
+
 /// Compare a build with the shape the game runs: one diagnostic per edit that needs
 /// a restart or loses saved values. `upgraded` is, for each component by name, the
 /// vars its `upgrade` sets: such a var's value is the upgrade's business.
+///
+/// `P0970` comes in two kinds: an edit the engine refuses the whole reload for
+/// ([`Said::refused`]), and one whose code it takes while one piece waits for a
+/// start (a block's timer, a new amount type).
 pub fn check(
     before: &ReloadShape,
     after: &ReloadShape,
@@ -452,14 +467,21 @@ pub fn check(
     names: &dyn Names,
     amount_ranges: &[(String, patina_syntax::TextRange, String)],
     upgraded: &BTreeMap<String, BTreeSet<String>>,
-) -> Vec<Diagnostic> {
+) -> Said {
     let mut out = Vec::new();
     if before.is_empty() {
-        return out;
+        return Said::default();
     }
+    let refused = std::cell::Cell::new(false);
+    // The engine takes the code; this piece waits for a start.
     let restart = |range, what: String| {
         Diagnostic::warning("P0970", range, format!("this edit needs a restart: {what}"))
             .help("the running game keeps the code it has until it restarts; the edit is saved and applies then")
+    };
+    // The engine refuses the whole reload, and runs the code it has.
+    let refuses = |range, what: String| {
+        refused.set(true);
+        restart(range, what)
     };
     // A block's timers are the engine's, taken when the mod loads: until a
     // restart (E10), a changed one runs as it did and one taken away goes on
@@ -508,7 +530,7 @@ pub fn check(
         let file = c.file.as_str();
         if !known {
             out.push(
-                restart(
+                refuses(
                     c.name_range,
                     format!(
                         "`{}` is a new component, and the engine adds components only at a start",
@@ -546,7 +568,7 @@ pub fn check(
                     format!("`{name}` is `{}`'s first var for this audience", c.name)
                 };
                 out.push(
-                    restart(
+                    refuses(
                         range,
                         format!(
                             "{what}, which adds a part (`{}`) to the component",
@@ -580,7 +602,7 @@ pub fn check(
                     }
                 };
                 out.push(
-                    restart(
+                    refuses(
                         c.name_range,
                         format!(
                             "{what}, and the engine changes who a part is sent to only at a start"
@@ -815,7 +837,7 @@ pub fn check(
         && let Some(c) = components.first()
     {
         out.push(
-            restart(
+            refuses(
                 c.name_range,
                 "the mod's permissions (`[permissions] uses` in mod.toml) changed".to_string(),
             )
@@ -863,7 +885,10 @@ pub fn check(
             }
         }
     }
-    out
+    Said {
+        diagnostics: out,
+        refused: refused.get(),
+    }
 }
 
 /// Q10's words for a var that holds items or coins and is gone.
@@ -1048,7 +1073,11 @@ mod tests {
         );
         // The same code: nothing to say.
         let same = bloom(both, "8min");
-        assert!(check(&before, &shape(&same), &same, &Plain, &[], &BTreeMap::new()).is_empty());
+        assert!(
+            check(&before, &shape(&same), &same, &Plain, &[], &BTreeMap::new())
+                .diagnostics
+                .is_empty()
+        );
         // The setting's default changed, and the exact timer went: the engine keeps
         // both as they were until a restart (E10).
         let one = "    on every ~grow_time {
@@ -1064,7 +1093,10 @@ mod tests {
             &[],
             &BTreeMap::new(),
         );
-        let messages: Vec<&str> = said.iter().map(|d| d.message.as_str()).collect();
+        // The engine takes the code: these wait for a start, and the reload is not
+        // refused.
+        assert!(!said.refused);
+        let messages: Vec<&str> = said.diagnostics.iter().map(|d| d.message.as_str()).collect();
         assert_eq!(
             messages,
             [

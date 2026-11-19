@@ -127,6 +127,13 @@ Limits are for each mod, each tick:
   version of `Keep` saved a var `best`").
 - Not built: a thing found through a trait kept in a `var`; an entity `var` that is
   `sync`.
+- A save whose reload the engine refuses (a new component or part, a change of who a
+  part is sent to or of the mod's permissions: P0970) leaves the game running the code
+  it had, and `patina watch` compares the next save with that: the same edit warns
+  again, and taking it back says nothing. Two cases still compare with the refused
+  build: a game restarted while `watch` keeps running (its saves warn until `watch`
+  restarts too), and a one-shot `patina build`, which compares with the folder's
+  component.
 
 ## Ranges and loops
 

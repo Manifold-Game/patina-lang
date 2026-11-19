@@ -1801,7 +1801,7 @@ impl Db {
                         true
                     });
                 }
-                let mut warnings = reload::check(
+                let said = reload::check(
                     &before,
                     &after,
                     &components,
@@ -1809,6 +1809,7 @@ impl Db {
                     &amount_ranges,
                     &upgraded,
                 );
+                let mut warnings = said.diagnostics;
                 warnings.sort_by(|a, b| {
                     (a.file.as_str(), a.range.start).cmp(&(b.file.as_str(), b.range.start))
                 });
@@ -1827,7 +1828,13 @@ impl Db {
                 // The component carries the shape it is: whoever builds this folder
                 // next reads what the game was given from the component itself.
                 linked.component = after.into_component(std::mem::take(&mut linked.component));
-                self.last = Some(after);
+                // An edit the engine refuses the whole reload for leaves the game
+                // running what it ran: the next save is compared with that, so
+                // saving the edit again says so again, and taking it back says
+                // nothing (D55). A build the engine takes is what it runs.
+                if !said.refused {
+                    self.last = Some(after);
+                }
                 Build {
                     diagnostics,
                     linked: Some(linked),
