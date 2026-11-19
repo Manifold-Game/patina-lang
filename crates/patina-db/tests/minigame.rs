@@ -307,3 +307,74 @@ fn waits_stand_where_they_can() {
         );
     }
 }
+
+/// `nowait.pta`, the countdown without `wait`, is an excerpt of the minigame's own
+/// component: laid over the minigame (its functions in place of `count_down`), it
+/// gives the error that teaches M2 at each `after`, and nothing else.
+#[test]
+fn the_countdown_without_wait_is_taught_at_after() {
+    let Some(backend) = backend() else { return };
+    let nowait = example("compare/nowait.pta");
+    let from = nowait.find("    fn count_down() {").expect("count_down");
+    let to = nowait.rfind("\n}").expect("the component's end");
+    let koth = example("king_of_the_hill.pta");
+    let a = koth.find("    fn count_down() {").expect("count_down");
+    let b = koth.find("    fn play_round() {").expect("play_round");
+    let src = format!("{}{}\n\n{}", &koth[..a], &nowait[from..to], &koth[b..]);
+    let mut db = db(&backend, &src);
+    let build = db.build("koth", &Default::default());
+    assert!(build.linked.is_none(), "it built");
+    let ix = LineIndex::new(&src);
+    let errors: Vec<_> = build
+        .diagnostics
+        .iter()
+        .filter(|d| d.severity == Severity::Error)
+        .map(|d| {
+            (
+                ix.line_col(d.range.start).line,
+                d.code,
+                &src[d.range.start as usize..d.range.end as usize],
+                d.help.as_deref().unwrap_or(""),
+            )
+        })
+        .collect();
+    let line = |text: &str| ix.line_col(src.find(text).unwrap() as u32).line;
+    let help = |d: &str| {
+        format!(
+            "write `wait {d}` and the steps after it, in one function; `start` that function to run it alongside"
+        )
+    };
+    assert_eq!(
+        errors,
+        [
+            (line("after(7s"), "P0861", "after", help("7s").as_str()),
+            (
+                line("after(1s, then: say_two"),
+                "P0861",
+                "after",
+                help("1s").as_str()
+            ),
+            (
+                line("after(1s, then: say_one"),
+                "P0861",
+                "after",
+                help("1s").as_str()
+            ),
+            (
+                line("after(1s, then: play_round"),
+                "P0861",
+                "after",
+                help("1s").as_str()
+            ),
+        ]
+    );
+    let first = build
+        .diagnostics
+        .iter()
+        .find(|d| d.severity == Severity::Error)
+        .unwrap();
+    assert_eq!(
+        first.message,
+        "Patina doesn't schedule calls: code waits where it stands"
+    );
+}

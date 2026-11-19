@@ -4821,6 +4821,29 @@ impl Cx<'_> {
             }));
             return error_expr(range);
         }
+        // `say_three` where a value goes: a function is called, not handed over.
+        if let Some((_, f)) = self.component.func(&t.text) {
+            let takes_nothing = f.params.is_empty();
+            let name = t.text.as_str();
+            self.report(diag(|| {
+                let call = if takes_nothing {
+                    format!("{name}()")
+                } else {
+                    format!("{name}(…)")
+                };
+                let d = Diagnostic::error(
+                    "P0224",
+                    t.range,
+                    format!("`{name}` is a function: call it with `{call}`"),
+                );
+                if takes_nothing {
+                    d.fix(format!("call `{call}`"), t.range, call.clone())
+                } else {
+                    d
+                }
+            }));
+            return error_expr(range);
+        }
         self.unknown_name(t);
         error_expr(range)
     }
@@ -8547,8 +8570,47 @@ impl Cx<'_> {
             });
             return self.member(receiver, t, Some(args), range, how);
         }
+        if t.text == "after" {
+            return self.after_call(t, args, range);
+        }
         self.no_function(t);
         self.args_alone(Some(args));
+        error_expr(range)
+    }
+
+    /// `after(7s, then: say_three)`: a call scheduled for later, the option M2
+    /// rejected for `wait` (`examples/scripts/03-minigame/compare/nowait.pta`). Code
+    /// waits where it stands, and the error says so at the line. A component's own
+    /// function named `after` is an ordinary call and never comes here.
+    fn after_call(&mut self, t: &SyntaxToken, args: &[ast::Arg<'_>], range: TextRange) -> Expr {
+        let delay = args
+            .iter()
+            .find(|a| a.label().is_none())
+            .and_then(|a| a.value())
+            .map(|v| v.0.text().trim().to_string())
+            .filter(|d| !d.is_empty());
+        let wait = delay.map_or_else(|| "wait".to_string(), |d| format!("wait {d}"));
+        self.report(diag(|| {
+            Diagnostic::error(
+                "P0861",
+                t.range,
+                "Patina doesn't schedule calls: code waits where it stands",
+            )
+            .help(format!(
+                "write `{wait}` and the steps after it, in one function; `start` that function to run it alongside"
+            ))
+        }));
+        // The function handed over is part of the form refused above, not a value
+        // of its own: only the other arguments are checked.
+        for a in args {
+            let handed = a.label().is_some_and(|l| l.text == "then")
+                && a.value().is_some_and(
+                    |v| matches!(v.kind(), AK::Name(n) if self.component.func(&n.text).is_some()),
+                );
+            if !handed && let Some(v) = a.value() {
+                self.expr(v, None);
+            }
+        }
         error_expr(range)
     }
 

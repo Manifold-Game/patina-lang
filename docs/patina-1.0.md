@@ -31,10 +31,11 @@ checked at `ef80ac4` and rung 15's `8667bd6`).
 
 The checklist below holds 148 items: 15 done, 133 not (72 of them under criterion 1).
 
-The ladder at `0600940` ([ladder.md](ladder.md)): 24 of 28 example scripts compile (86%),
-33 of 36 mistakes give their designed first error (92%). The four scripts left belong to
+The ladder after rung 17 ([ladder.md](ladder.md)): 24 of 27 example scripts compile (89%),
+33 of 36 mistakes give their designed first error (92%). The three scripts left belong to
 the last rungs: the scatter brush's `scatter_trees.pta` and `strata.pta` (rung 16, in
-flight), `nowait.pta` (rung 17, in flight) and `hinge_gizmo.pta` (rung 18, planned).
+flight) and `hinge_gizmo.pta` (rung 18, planned). `nowait.pta` is a comparison now
+(rung 17: `03-minigame/compare/`, on rung 1 alone), the option M2 rejected.
 
 ## 1. Every decision in decisions.md is built or explicitly cut
 

@@ -259,6 +259,36 @@ fn the_ladder_holds() {
         &climbed.mistakes,
         "examples/scripts/09-freeze-spell/mistakes/r1.pta"
     ));
+    // A comparison is on rung 1 alone, and its folder's script is built without it
+    // (rung 17): the minigame compiles, and nowait is on no other rung.
+    let nowait = "examples/scripts/03-minigame/compare/nowait.pta";
+    assert_eq!(climbed.comparisons, [nowait]);
+    assert!(passes(&climbed.parses, nowait));
+    for rung in [&climbed.checks, &climbed.mistakes, &climbed.compiles] {
+        assert!(!passes(rung, nowait) && !rung.fail.iter().any(|(n, _)| n == nowait));
+    }
+    assert!(passes(
+        &climbed.compiles,
+        "examples/scripts/03-minigame/king_of_the_hill.pta"
+    ));
+    assert!(report.contains("## comparisons\n") && report.contains(&format!("- `{nowait}`\n")));
+}
+
+/// A script in a folder's `compare/` counts on rung 1 and is listed as a comparison,
+/// with no engine as with one (rung 17).
+#[test]
+fn a_comparison_counts_on_rung_one_alone() {
+    let climbed = ladder::run(&root(), &examples(), None);
+    let nowait = "examples/scripts/03-minigame/compare/nowait.pta";
+    assert_eq!(climbed.comparisons, [nowait]);
+    assert!(climbed.parses.pass.iter().any(|(n, _)| n == nowait));
+    let report = climbed.report();
+    assert!(
+        report.contains("\n## comparisons\n") && report.contains(&format!("- `{nowait}`\n")),
+        "{report}"
+    );
+    // The report's comparisons are no rung: a check reads them as nothing that fell.
+    assert!(compare(&report, &report).is_empty());
 }
 
 /// `patina-corpus <args> <root>` with no engine to be found.

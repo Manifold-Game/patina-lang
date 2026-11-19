@@ -1,5 +1,5 @@
 {
-  "unresolved_chains": 165,
+  "unresolved_chains": 217,
   "names": [
     {
       "name": "event brain.activity_changed",
@@ -118,13 +118,23 @@
       ]
     },
     {
+      "name": "event player_entered_realm",
+      "kind": "event",
+      "uses": 1,
+      "in_scripts": true,
+      "files": [
+        "examples/scripts/11-questbook/questbook.pta"
+      ]
+    },
+    {
       "name": "event player_joined",
       "kind": "event",
-      "uses": 2,
+      "uses": 3,
       "in_scripts": true,
       "files": [
         "examples/decisions/M3/01-the-caller-waits-too-start-runs-it-alongside.decided.pta",
-        "examples/scripts/03-minigame/king_of_the_hill.pta"
+        "examples/scripts/03-minigame/king_of_the_hill.pta",
+        "examples/scripts/11-questbook/questbook.pta"
       ]
     },
     {
@@ -179,6 +189,15 @@
       ]
     },
     {
+      "name": "event team_joined",
+      "kind": "event",
+      "uses": 1,
+      "in_scripts": true,
+      "files": [
+        "examples/scripts/11-questbook/questbook.pta"
+      ]
+    },
+    {
       "name": "event tick",
       "kind": "event",
       "uses": 1,
@@ -213,15 +232,6 @@
         "examples/scripts/06-crops/nightbloom.pta",
         "examples/scripts/12-frost-staff/frost_staff.pta",
         "examples/scripts/12-frost-staff/match.pta"
-      ]
-    },
-    {
-      "name": "after()",
-      "kind": "function",
-      "uses": 4,
-      "in_scripts": true,
-      "files": [
-        "examples/scripts/03-minigame/nowait.pta"
       ]
     },
     {
@@ -349,31 +359,12 @@
       ]
     },
     {
-      "name": "sum()",
-      "kind": "function",
-      "uses": 1,
-      "in_scripts": false,
-      "files": [
-        "examples/decisions/C12/01-a-list-of-the-same-thing-goes-bare.decided.pta"
-      ]
-    },
-    {
       "name": "Axis.yaw",
       "kind": "member",
       "uses": 1,
       "in_scripts": true,
       "files": [
         "examples/scripts/01-door/hinge.pta"
-      ]
-    },
-    {
-      "name": "BlockPos.y",
-      "kind": "member",
-      "uses": 2,
-      "in_scripts": true,
-      "files": [
-        "examples/decisions/E3/01-fn-cell-at-now-block-compute-only.decided.pta",
-        "examples/scripts/10-scatter-brush/strata.pta"
       ]
     },
     {
@@ -654,6 +645,15 @@
       ]
     },
     {
+      "name": "Gold.mint()",
+      "kind": "member",
+      "uses": 1,
+      "in_scripts": true,
+      "files": [
+        "examples/scripts/11-questbook/rewards.pta"
+      ]
+    },
+    {
       "name": "Handles.arc()",
       "kind": "member",
       "uses": 2,
@@ -693,11 +693,12 @@
     {
       "name": "ItemStack.mint()",
       "kind": "member",
-      "uses": 2,
+      "uses": 3,
       "in_scripts": true,
       "files": [
         "examples/decisions/B7/01-mint-with-a-fixed-reason-loot-roll-receive.decided.pta",
-        "examples/scripts/06-crops/nightbloom.pta"
+        "examples/scripts/06-crops/nightbloom.pta",
+        "examples/scripts/11-questbook/rewards.pta"
       ]
     },
     {
@@ -769,10 +770,11 @@
     {
       "name": "Player.receive()",
       "kind": "member",
-      "uses": 1,
+      "uses": 2,
       "in_scripts": true,
       "files": [
-        "examples/scripts/06-crops/nightbloom.pta"
+        "examples/scripts/06-crops/nightbloom.pta",
+        "examples/scripts/11-questbook/rewards.pta"
       ]
     },
     {
@@ -787,16 +789,6 @@
         "examples/scripts/05-auction-house/auction_house.pta",
         "examples/scripts/12-frost-staff/frost_staff.pta",
         "examples/scripts/12-frost-staff/match.pta"
-      ]
-    },
-    {
-      "name": "Quest.rewards",
-      "kind": "member",
-      "uses": 2,
-      "in_scripts": true,
-      "files": [
-        "examples/decisions/Q5/01-each-member-claims-their-own-whenever-they-re-on.decided.pta",
-        "examples/scripts/11-questbook/questbook.pta"
       ]
     },
     {
@@ -873,6 +865,15 @@
       ]
     },
     {
+      "name": "Team.add()",
+      "kind": "member",
+      "uses": 2,
+      "in_scripts": true,
+      "files": [
+        "examples/scripts/11-questbook/questbook.pta"
+      ]
+    },
+    {
       "name": "World.all()",
       "kind": "member",
       "uses": 5,
@@ -945,16 +946,6 @@
       ]
     },
     {
-      "name": "World.players",
-      "kind": "member",
-      "uses": 4,
-      "in_scripts": true,
-      "files": [
-        "examples/decisions/M8/01-for-in-and-while.decided.pta",
-        "examples/scripts/03-minigame/king_of_the_hill.pta"
-      ]
-    },
-    {
       "name": "World.set_block()",
       "kind": "member",
       "uses": 2,
@@ -986,14 +977,13 @@
     {
       "name": "World.tell()",
       "kind": "member",
-      "uses": 18,
+      "uses": 14,
       "in_scripts": true,
       "files": [
         "examples/decisions/M2/01-wait-pauses-this-code-the-rest-keeps-going.decided.pta",
         "examples/decisions/M5/01-name-once-the-type-is-known.decided.pta",
         "examples/decisions/M7/01-tell-on-whoever-should-hear-it.decided.pta",
         "examples/scripts/03-minigame/king_of_the_hill.pta",
-        "examples/scripts/03-minigame/nowait.pta",
         "examples/scripts/04-tower-defense/waves.pta"
       ]
     },
@@ -1036,9 +1026,10 @@
     {
       "name": "Archetype",
       "kind": "type",
-      "uses": 1,
+      "uses": 2,
       "in_scripts": true,
       "files": [
+        "examples/scripts/11-questbook/quests.pta",
         "examples/scripts/11-questbook/tasks.pta"
       ]
     },
@@ -1217,7 +1208,7 @@
     {
       "name": "Entity",
       "kind": "type",
-      "uses": 14,
+      "uses": 15,
       "in_scripts": true,
       "files": [
         "examples/decisions/F1/01-if-let.decided.pta",
@@ -1230,6 +1221,7 @@
         "examples/decisions/M8/01-for-in-and-while.decided.pta",
         "examples/decisions/T7/01-on-name-event-for-needs-and-settings.decided.pta",
         "examples/scripts/04-tower-defense/enemy.pta",
+        "examples/scripts/11-questbook/progress.pta",
         "examples/scripts/12-frost-staff/frost_staff.pta",
         "examples/scripts/12-frost-staff/frost_staff_predicted.pta",
         "examples/scripts/12-frost-staff/match.pta"
@@ -1254,23 +1246,21 @@
       ]
     },
     {
+      "name": "Gold",
+      "kind": "type",
+      "uses": 1,
+      "in_scripts": true,
+      "files": [
+        "examples/scripts/11-questbook/rewards.pta"
+      ]
+    },
+    {
       "name": "Guild",
       "kind": "type",
       "uses": 1,
       "in_scripts": false,
       "files": [
         "examples/decisions/M6/01-one-built-in-team-kinds-are-components.decided.pta"
-      ]
-    },
-    {
-      "name": "Happened",
-      "kind": "type",
-      "uses": 6,
-      "in_scripts": true,
-      "files": [
-        "examples/decisions/Q3/01-one-realm-happened-stream-tasks-only-count.decided.pta",
-        "examples/scripts/11-questbook/questbook.pta",
-        "examples/scripts/11-questbook/tasks.pta"
       ]
     },
     {
@@ -1314,7 +1304,7 @@
     {
       "name": "Item",
       "kind": "type",
-      "uses": 9,
+      "uses": 12,
       "in_scripts": true,
       "files": [
         "examples/decisions/A1/01-value-fails-error.decided.pta",
@@ -1322,6 +1312,8 @@
         "examples/decisions/Q2/01-data-files-build-pub-structs-checked-against-the.decided.pta",
         "examples/scripts/05-auction-house/auction_house.pta",
         "examples/scripts/07-creature-hook/magpie.pta",
+        "examples/scripts/11-questbook/quests.pta",
+        "examples/scripts/11-questbook/rewards.pta",
         "examples/scripts/11-questbook/tasks.pta"
       ]
     },
@@ -1338,14 +1330,15 @@
     {
       "name": "ItemStack",
       "kind": "type",
-      "uses": 5,
+      "uses": 6,
       "in_scripts": true,
       "files": [
         "examples/decisions/A4/01-struct-built-with-labels.decided.pta",
         "examples/decisions/B7/01-mint-with-a-fixed-reason-loot-roll-receive.decided.pta",
         "examples/scripts/05-auction-house/auction_house.pta",
         "examples/scripts/06-crops/nightbloom.pta",
-        "examples/scripts/07-creature-hook/magpie.pta"
+        "examples/scripts/07-creature-hook/magpie.pta",
+        "examples/scripts/11-questbook/rewards.pta"
       ]
     },
     {
@@ -1369,11 +1362,12 @@
     {
       "name": "Moment",
       "kind": "type",
-      "uses": 2,
+      "uses": 6,
       "in_scripts": true,
       "files": [
         "examples/decisions/A4/01-struct-built-with-labels.decided.pta",
-        "examples/scripts/05-auction-house/auction_house.pta"
+        "examples/scripts/05-auction-house/auction_house.pta",
+        "examples/scripts/11-questbook/progress.pta"
       ]
     },
     {
@@ -1447,7 +1441,7 @@
     {
       "name": "Player",
       "kind": "type",
-      "uses": 39,
+      "uses": 47,
       "in_scripts": true,
       "files": [
         "examples/decisions/A1/01-value-fails-error.decided.pta",
@@ -1474,7 +1468,9 @@
         "examples/scripts/05-auction-house/auction_house.pta",
         "examples/scripts/06-crops/nightbloom.pta",
         "examples/scripts/07-creature-hook/magpie.pta",
+        "examples/scripts/11-questbook/progress.pta",
         "examples/scripts/11-questbook/questbook.pta",
+        "examples/scripts/11-questbook/rewards.pta",
         "examples/scripts/11-questbook/tasks.pta",
         "examples/scripts/12-frost-staff/frost_staff.pta",
         "examples/scripts/12-frost-staff/match.pta"
@@ -1487,16 +1483,6 @@
       "in_scripts": true,
       "files": [
         "examples/scripts/04-tower-defense/waves.pta"
-      ]
-    },
-    {
-      "name": "Quest",
-      "kind": "type",
-      "uses": 2,
-      "in_scripts": true,
-      "files": [
-        "examples/decisions/Q5/01-each-member-claims-their-own-whenever-they-re-on.decided.pta",
-        "examples/scripts/11-questbook/questbook.pta"
       ]
     },
     {
@@ -1588,6 +1574,15 @@
       "in_scripts": true,
       "files": [
         "examples/scripts/03-minigame/king_of_the_hill.pta"
+      ]
+    },
+    {
+      "name": "Team",
+      "kind": "type",
+      "uses": 1,
+      "in_scripts": true,
+      "files": [
+        "examples/scripts/11-questbook/questbook.pta"
       ]
     },
     {

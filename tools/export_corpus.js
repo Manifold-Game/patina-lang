@@ -40,9 +40,12 @@ for (const s of SCRIPTS.slice().sort((a, b) => a.n - b.n)) {
     nScripts++;
     for (const v of s.views) {
       if (v.hash) { index.push(`- (${v.label}: a rejected syntax shown for comparison, not exported)`); continue; }
-      const f = `${dir}/${fileOf(v)}`;
+      // A view marked "(comparison)" shows an option a decision rejected, written out
+      // whole to compare (03's nowait): it goes in `compare/`, parsed and not checked.
+      const comparison = v.label.includes('(comparison)');
+      const f = `${dir}/${comparison ? 'compare/' : ''}${fileOf(v)}`;
       write(path.join(OUT, f), v.code);
-      corpus.push({ path: f, kind: 'script', script: s.id, lang: extOf(f) });
+      corpus.push({ path: f, kind: comparison ? 'comparison' : 'script', script: s.id, lang: extOf(f) });
       nViews++;
       index.push(`- \`${f}\` (${v.label})`);
       for (const m of v.mistakes || []) {

@@ -1010,8 +1010,8 @@
       }
     },
     {
-      "path": "scripts/03-minigame/nowait.pta",
-      "kind": "script",
+      "path": "scripts/03-minigame/compare/nowait.pta",
+      "kind": "comparison",
       "script": "minigame",
       "lang": "pta"
     },
