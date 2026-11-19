@@ -51,9 +51,6 @@ pub const BRUSH_TARGETS: &[&str] = &[
     "guest:area.scatter",
     "guest:area.cells",
     "guest:area.contains",
-    "guest:surface.position",
-    "guest:surface.block",
-    "guest:surface.slope",
     "guest:world.surface_at",
     "guest:block.has_trait",
 ];
@@ -76,18 +73,10 @@ const GIZMO_DRAWS: &[&str] = &["guest:draw", "guest:draw.label", "guest:handle.d
 /// compiling one waits for the editor's settings edits (engine E5, E6; Enki K9).
 pub const GIZMO_LEFT_OUT: &str = "P0956";
 
-/// A brush left out of the build, with a warning: what this compiler doesn't build
-/// yet (rung 16, stages 4 and 7).
-pub const BRUSH_LEFT_OUT: &str = "P0957";
-
 /// What a brush's code may call besides its own members: the world before the
 /// stroke, a place's parts and steps, and a direction. The editor runs a brush in a
 /// sandbox with no host to ask, so anything else can't run there (P0958).
-const BRUSH_ALSO: &[&str] = &[
-    "guest:world",
-    "guest:world.block_at",
-    "guest:world.is_empty",
-];
+const BRUSH_ALSO: &[&str] = &["guest:world", "guest:world.block_at"];
 
 /// Whether a brush's code may call `target`.
 fn brush_may_call(target: &str) -> bool {
@@ -155,6 +144,23 @@ pub fn check_brushes(
     {
         let stroke = b.handlers.iter().find(|h| h.event == "stroke");
         let cell = b.fns.iter().find(|f| f.name == "cell");
+        // The stroke resolves a list of blueprints, an option; one blueprint isn't.
+        let blueprint = prelude.ty("Blueprint");
+        for s in b
+            .settings
+            .iter()
+            .filter(|s| blueprint.is_some() && Some(s.ty) == blueprint)
+        {
+            out.push((
+                b.file.clone(),
+                Diagnostic::error(
+                    "P0958",
+                    s.name_range,
+                    "a brush takes its blueprints as a list, `[Blueprint]`: one alone isn't built in this compiler yet",
+                )
+                .help("the editor resolves a brush's blueprints from a list option when a stroke starts"),
+            ));
+        }
         if let Some(mask) = b.fns.iter().find(|f| f.name == "mask") {
             out.push((
                 b.file.clone(),
@@ -331,9 +337,21 @@ pub fn check(
                         );
                         return false;
                     }
+                    // A blueprint is named in a brush's settings, as a list option.
+                    ExprKind::Asset(_)
+                        if comp.is_brush() && Some(e.ty) == prelude.ty("Blueprint") =>
+                    {
+                        refuse(
+                            "P0958",
+                            e.range,
+                            "a brush names its blueprints in a `[Blueprint]` setting, not in its code".into(),
+                            "the editor resolves them when a stroke starts: `let trees: [Blueprint] = [@game:oak_small]`",
+                        );
+                        return false;
+                    }
                     ExprKind::Interp(parts)
                         if comp.is_brush()
-                            && parts.iter().any(|p| matches!(p, crate::thir::InterpPart::Value(v) if Some(v.ty) == prelude.ty("Block"))) =>
+                            && parts.iter().any(|p| matches!(p, crate::thir::InterpPart::Value(v) if Some(v.ty) == prelude.ty("Block") || Some(v.ty) == prelude.ty("Blueprint"))) =>
                     {
                         refuse(
                             "P0958",

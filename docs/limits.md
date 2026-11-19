@@ -492,12 +492,26 @@ Limits are for each mod, each tick:
 - **Gizmos check, and aren't compiled yet.** A `gizmo for` is left out of the component,
   with a warning (P0956): its handles set settings through the editor, which can't edit
   settings from a mod yet (engine E5, E6; Enki K9, a rung of its own).
-- **A `cell` brush is built**: an extender of the editor's `enki:brush`, in Enki's brush
-  API 1.1 (one target at a time, reach 0). An `on stroke` brush is left out (P0957) until
-  Enki's area brushes (K1).
-- **A `cell` brush names at most 256 blocks** in its code and its constants. The editor
-  resolves them when a stroke starts, and refuses a stroke when one of them isn't
-  registered.
+- **Brushes are built** as extenders of the editor's `enki:brush`, in Enki's brush API 1.1:
+  a `cell` brush one target at a time, an `on stroke` brush once over the stroke's area.
+  Each reaches only its own cells.
+- **A brush names at most 256 blocks** in its code and its constants, and asks at most 16
+  traits of a block. The editor resolves them when a stroke starts, and refuses a stroke
+  when a block isn't registered.
+- **A brush takes blueprints as a list** (`[Blueprint]`), an option the editor resolves when
+  a stroke starts; one blueprint alone, or a blueprint named in its code, isn't built
+  (P0958).
+- **`area.scatter`** puts a point on the top of a column only where the column has one, and
+  keeps it `spacing` from the points before it in (x, z) order. Its draws come from the
+  stroke's seed and the column, so the hover's preview places what the stroke does where
+  their columns are the same.
+- **`world.surface_at`** reads the stroke's columns only: it is none outside the stroke, and
+  where a column has no block under air, no solid ground under its top, or isn't loaded.
+  `world.block_at` reads the stroke's snapshot only.
+- **`edit.get`** reads what the brush's own stroke set or cleared in a cell, else the world
+  before the stroke: not the cells a placed blueprint will give.
+- **A long area stroke** past the editor's footprint (4,096 columns, or a snapshot past 2^18
+  cells) is refused (`AreaTooLarge`); a stroke places at most 256 blueprints.
 - **A mod with brushes extends `enki:brush` at version `^1.1`** in its `mod.toml`, written
   by hand: the compiler doesn't check that line yet.
 - **A stroke a brush's code fails** (a fault, `random(from:)` on an empty list) refuses the
@@ -511,9 +525,9 @@ Limits are for each mod, each tick:
   stays refused (P0918).
 - **`random(from: list)`** gives an item itself, not a `T?`: a run whose list is empty
   fails. It takes a list by its name (a setting or a local).
-- **`.up` and the other directions**, the editor's members (`edit`, `BrushArea`, a
-  surface, a block's traits, handles, a part's `position`, `draw.label`) check, and say
-  they aren't available on this host yet where they are used: calling one fails the run.
+- **`.up` and the other directions** and a gizmo's members (handles, a part's `position`,
+  `draw.label`) check, and say they aren't available on this host yet where they are used:
+  calling one fails the run. `world.is_empty` isn't built in a brush (P0958).
 - **In a browser** the editor has no kernels, so Enki lists brush mods as unavailable
   there, a Patina brush with them; a stroke from a browser player still runs on the
   server (the engine's own track).

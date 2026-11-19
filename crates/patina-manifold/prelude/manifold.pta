@@ -610,13 +610,16 @@ host let BrushArea.cells: [BlockPos] = "guest:area.cells"
 // Whether the stroke covered a place.
 host fn BrushArea.contains(at: BlockPos) -> bool = "guest:area.contains"
 
-// The ground at a place: the top solid block of its column, how steep it is there,
-// as the world was before the stroke [E2, E4].
-host type Surface: unit
-host let Surface.position: BlockPos = "guest:surface.position"
-host let Surface.block: Block = "guest:surface.block"
-host let Surface.slope: angle = "guest:surface.slope"
-// The ground at a place: none where the column has no solid block, or isn't loaded.
+// The ground at a place, as the world was before the stroke [E2, E4]: the top block
+// of its column with air above it, water included, and how steep the solid ground
+// under it is.
+struct Surface {
+    position: BlockPos
+    block: Block
+    slope: angle
+}
+// The ground in a column of the stroke: none outside the stroke, where the column has
+// no block under air or no solid ground, or where it isn't loaded.
 host fn World.surface_at(at: Vec3) -> Surface? = "guest:world.surface_at"
 
 // The stroke: its own changes, which preview as you hover and commit on release as

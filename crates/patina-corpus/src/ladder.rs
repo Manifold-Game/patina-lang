@@ -811,16 +811,12 @@ pub fn run(root: &Path, files: &[PathBuf], backend: Option<&Arc<Backend>>) -> La
                 if !parsed_all {
                     continue;
                 }
-                // A script whose code the build left out (a gizmo, or a brush before
-                // its stage of rung 16) doesn't compile, though its mod links.
-                let left_out = built.diagnostics.iter().find(|d| {
-                    d.file == *mod_path
-                        && [
-                            patina_sema::editor::GIZMO_LEFT_OUT,
-                            patina_sema::editor::BRUSH_LEFT_OUT,
-                        ]
-                        .contains(&d.code)
-                });
+                // A script whose code the build left out (a gizmo) doesn't compile,
+                // though its mod links.
+                let left_out = built
+                    .diagnostics
+                    .iter()
+                    .find(|d| d.file == *mod_path && d.code == patina_sema::editor::GIZMO_LEFT_OUT);
                 if let Some(d) = left_out {
                     ladder
                         .compiles

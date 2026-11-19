@@ -1278,6 +1278,13 @@ impl<'a> Glue<'a> {
                                 binding.0
                             ));
                         }
+                        // Lowered in a brush's code before the host's; the checker
+                        // keeps them out of other code (P0949).
+                        Lowering::Editor(member) => {
+                            return Err(format!(
+                                "the editor's `{member:?}` is called outside a brush's code"
+                            ));
+                        }
                         // Client code's own members [P6; rung 14]: the frame being
                         // drawn is nothing; a shape goes in the frame's buffer; a
                         // socket is asked of the pose drawn this frame (the

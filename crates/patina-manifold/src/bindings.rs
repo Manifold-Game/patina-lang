@@ -70,11 +70,59 @@ impl ClientMember {
     }
 }
 
+/// What a brush's code reads and writes [E2 to E4; rung 16]: the stroke's area, the
+/// world before the stroke, a block's traits and the stroke's edits. A brush runs in
+/// the editor's sandbox, so each is a function of the brush's own, over the call's
+/// data ([`crate::brushes`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EditorMember {
+    /// `area.scatter(density:, spacing:)`.
+    Scatter,
+    /// `area.cells`.
+    Cells,
+    /// `area.contains(at)`.
+    Contains,
+    /// `world.surface_at(at)`.
+    SurfaceAt,
+    /// `world.block_at(at)`, in a brush's code.
+    BlockAt,
+    /// `block.has_trait(@t)`.
+    HasTrait,
+    /// `edit.set(at, block)`.
+    Set,
+    /// `edit.clear(at)`.
+    Clear,
+    /// `edit.place(blueprint, at:, turns:)`.
+    Place,
+    /// `edit.get(at)`.
+    Get,
+}
+
+impl EditorMember {
+    pub fn of_target(target: &str) -> Option<Self> {
+        Some(match target {
+            "guest:area.scatter" => Self::Scatter,
+            "guest:area.cells" => Self::Cells,
+            "guest:area.contains" => Self::Contains,
+            "guest:world.surface_at" => Self::SurfaceAt,
+            "guest:block.has_trait" => Self::HasTrait,
+            "guest:edit.set" => Self::Set,
+            "guest:edit.clear" => Self::Clear,
+            "guest:edit.place" => Self::Place,
+            "guest:edit.get" => Self::Get,
+            _ => return None,
+        })
+    }
+}
+
 /// How one binding becomes host calls.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Lowering {
     /// Client code's own members [P6; rung 14].
     Client(ClientMember),
+    /// A brush's own members [rung 16]: lowered in its code only, before the host's
+    /// ([`crate::brushes::lower_members`]).
+    Editor(EditorMember),
     /// `messages.tell` to one player, the text as a `LocalizedText`.
     Tell {
         iface: String,
@@ -381,9 +429,6 @@ const EDITOR_READS: &[&str] = &[
     "guest:area.scatter",
     "guest:area.cells",
     "guest:area.contains",
-    "guest:surface.position",
-    "guest:surface.block",
-    "guest:surface.slope",
     "guest:world.surface_at",
     "guest:edit",
     "guest:edit.get",
@@ -398,18 +443,14 @@ const EDITOR_READS: &[&str] = &[
     "guest:vec.west",
 ];
 
-/// Every target of the prelude's editor code [E1 to E5; rung 16]. Each lowers as
-/// missing for now: a `cell` brush calls none of them, `on stroke` brushes lower
-/// them once Enki's area brushes are there (rung 16, stage 7), and a gizmo is refused
-/// before it is lowered.
+/// Every target of the prelude's editor code [E1 to E5; rung 16]. A brush's members
+/// lower in its own code ([`EditorMember`]); a gizmo's lower as missing, and a gizmo
+/// is left out before it is lowered.
 pub const EDITOR_TARGETS: &[&str] = &[
     "guest:block.has_trait",
     "guest:area.scatter",
     "guest:area.cells",
     "guest:area.contains",
-    "guest:surface.position",
-    "guest:surface.block",
-    "guest:surface.slope",
     "guest:world.surface_at",
     "guest:edit",
     "guest:edit.set",
@@ -671,9 +712,9 @@ pub fn resolve(bundle: &HostBundle, prelude: &HostPrelude) -> Result<Resolved, S
             }
             // A creature's brain and carry are the entity that has them.
             Some("guest:brain" | "guest:carrier") => Lowering::Model,
-            Some("guest:world" | "guest:world.players" | "guest:side" | "guest:data") => {
-                Lowering::Unit
-            }
+            Some(
+                "guest:world" | "guest:world.players" | "guest:side" | "guest:data" | "guest:edit",
+            ) => Lowering::Unit,
             Some("guest:players.count") => Lowering::PlayersCount {
                 func: split_function("manifold:entity/entity#players-in", &version)?,
             },
@@ -823,8 +864,10 @@ pub fn resolve(bundle: &HostBundle, prelude: &HostPrelude) -> Result<Resolved, S
             Some(t) if ClientMember::of_target(t).is_some() => {
                 Lowering::Client(ClientMember::of_target(t).expect("a member"))
             }
-            // Named, not built yet: a warning where it is used (rung 16, stage 7
-            // builds a stroke's).
+            Some(t) if EditorMember::of_target(t).is_some() => {
+                Lowering::Editor(EditorMember::of_target(t).expect("a member"))
+            }
+            // Named, not built yet: a warning where it is used (a gizmo's).
             Some(t) if EDITOR_TARGETS.contains(&t) => {
                 pending.push(m.id);
                 Lowering::Missing

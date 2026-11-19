@@ -668,8 +668,9 @@ impl Backend {
         // for anything.
         let mut dispatches: Vec<UseDispatch<'_>> = Vec::new();
         for (ci, c) in input.components.iter().enumerate() {
-            // A block's handlers are heard by the block system (below).
-            if c.is_block() {
+            // A block's handlers are heard by the block system (below); a brush's
+            // stroke is its extender's call, never the engine's event [rung 16].
+            if c.is_block() || c.is_editor() {
                 continue;
             }
             for (hi, h) in c.handlers.iter().enumerate() {
@@ -992,6 +993,16 @@ impl Backend {
             .filter_map(|k| k.strip_prefix(&own))
             .map(str::to_string)
             .collect();
+        // A brush's code calls its own members, over the stroke's data [rung 16].
+        let brush_names: Vec<String> = input
+            .components
+            .iter()
+            .filter(|c| c.is_brush() && c.foreign.is_none())
+            .map(|c| c.name.clone())
+            .collect();
+        if !brush_names.is_empty() {
+            brushes::lower_members(&mut m, &brush_names, &self.resolved.lowerings)?;
+        }
         glue.lower_host(&mut m)?;
         // Client code [P6; rung 14]: the shapes' encoders and the sockets its code
         // calls, each only when it does, and its faults returning instead of trapping.
@@ -1060,25 +1071,36 @@ impl Backend {
                 client::drop_unused_fault(&mut m);
             }
         }
-        // Brushes [E1 to E7; rung 16]: each `cell` brush an extender of the editor's
-        // `enki:brush`, its code returning at a fault.
+        // Brushes [E1 to E7; rung 16]: each an extender of the editor's `enki:brush`,
+        // a `cell` brush per target and an `on stroke` brush over the stroke's area,
+        // its code returning at a fault.
         let brushes: Vec<brushes::Brush<'_>> = input
             .components
             .iter()
             .enumerate()
-            .filter(|(_, c)| c.is_brush() && c.foreign.is_none() && c.handlers.is_empty())
+            .filter(|(_, c)| c.is_brush() && c.foreign.is_none())
             .filter_map(|(ci, c)| {
-                let cell = c.fns.iter().find(|f| f.name == "cell")?;
-                m.function(&cell.qualified)?;
+                let kind = match c.fns.iter().find(|f| f.name == "cell") {
+                    Some(cell) => {
+                        m.function(&cell.qualified)?;
+                        brushes::Kind::Cell(cell.qualified.clone())
+                    }
+                    None => {
+                        let h = c.handlers.iter().find(|h| h.event == "stroke")?;
+                        m.function(&h.qualified)?;
+                        brushes::Kind::Stroke(h.qualified.clone())
+                    }
+                };
                 let seeded = m.functions.iter().any(|f| {
                     f.name.split_once('.').is_some_and(|(n, _)| n == c.name)
-                        && calls(&f.body, patina_ir::BRUSH_RANDOM)
+                        && (calls(&f.body, patina_ir::BRUSH_RANDOM)
+                            || calls(&f.body, brushes::SCATTER))
                 });
                 Some(brushes::Brush {
                     index: ci,
                     sig: c,
                     id: format!("{}:{}", input.mod_id, decls::snake(&c.name)),
-                    cell: cell.qualified.clone(),
+                    kind,
                     layout: patina_ir::frame::layout(c),
                     options: c
                         .settings
@@ -1090,7 +1112,7 @@ impl Backend {
             })
             .collect();
         if !brushes.is_empty() {
-            brushes::export(&glue, &mut m, &brushes, input.prelude.ty("Block"))?;
+            brushes::export(&glue, &mut m, &brushes, input.prelude)?;
         }
         // An event that carries values is raised by a function of its own.
         let emitted: Vec<(String, String)> = glue.emits.borrow().iter().cloned().collect();

@@ -66,6 +66,8 @@ pub struct Names {
     /// The host's `Block` [B1]: in a brush's code a block is its value and its type
     /// [rung 16].
     pub block: Option<Ty>,
+    /// The host's `Blueprint`: in a brush's code its number in the stroke [rung 16].
+    pub blueprint: Option<Ty>,
     /// The host's types, by id.
     pub host_types: Vec<String>,
     /// The mod's components (and other holders of functions), by index.
@@ -171,6 +173,7 @@ impl Names {
                 .map(|e| (e.name.clone(), e.cases.clone()))
                 .collect(),
             block: prelude.ty("Block"),
+            blueprint: prelude.ty("Blueprint"),
             host_types: prelude.types.iter().map(|t| t.name.clone()).collect(),
             components: components.iter().map(|c| c.name.clone()).collect(),
             amounts: amounts.to_vec(),
@@ -5580,6 +5583,14 @@ impl Lw<'_> {
             // rung 16]. A value the editor gave no type is the same only as itself.
             (TB::Eq | TB::Ne, t) if self.layout.brush && Some(t) == self.names.block => {
                 vec![self.brush_block_eq(op == TB::Eq, &av, &bv)]
+            }
+            // A blueprint in a brush's code is its number in the stroke [rung 16].
+            (TB::Eq | TB::Ne, t) if self.layout.brush && Some(t) == self.names.blueprint => {
+                let o = if op == TB::Eq { BinOp::Eq } else { BinOp::Ne };
+                vec![self.set(
+                    ValTy::I32,
+                    Expr::Bin(o, ValTy::I32, av[0].clone(), bv[0].clone()),
+                )]
             }
             // Text, and an asset by its key (`@base:grass`) [B6].
             (_, t)

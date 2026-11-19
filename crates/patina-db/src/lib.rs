@@ -1588,28 +1588,18 @@ impl Db {
             if c.foreign.is_some() || !c.is_editor() {
                 continue;
             }
-            if c.is_brush() && c.handlers.is_empty() {
+            // Every brush is built; a gizmo waits for the editor's settings edits.
+            if !c.is_gizmo() {
                 continue;
             }
-            let why = if c.is_gizmo() {
-                (
-                    patina_sema::editor::GIZMO_LEFT_OUT,
-                    format!(
-                        "`{}` checks, but compiling a gizmo isn't built in this compiler yet: it is left out",
-                        c.name
-                    ),
-                    "a gizmo's handles set settings through the editor, which can't edit settings from a mod yet",
-                )
-            } else {
-                (
-                    patina_sema::editor::BRUSH_LEFT_OUT,
-                    format!(
-                        "`{}` checks, but compiling an `on stroke` brush isn't built in this compiler yet: it is left out",
-                        c.name
-                    ),
-                    "it waits for the editor's area brushes; a brush of `fn cell` is built",
-                )
-            };
+            let why = (
+                patina_sema::editor::GIZMO_LEFT_OUT,
+                format!(
+                    "`{}` checks, but compiling a gizmo isn't built in this compiler yet: it is left out",
+                    c.name
+                ),
+                "a gizmo's handles set settings through the editor, which can't edit settings from a mod yet",
+            );
             diagnostics.push(
                 Diagnostic::warning(why.0, c.name_range, why.1)
                     .help(why.2)
