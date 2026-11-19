@@ -32,36 +32,40 @@ component Questbook {
     // A quest's rewards are claimed once per player, from the book it was done in:
     // their party's, else their own (done before they joined). A claim either book
     // records refuses another, and a claim from the party's is recorded in their own
-    // too, which they keep when they leave (Q4).
+    // too, which they keep when they leave (Q4). Alone, their own book is the only
+    // one, and its claim is the one check.
     on request claim(player: Player, quest: Quest, choice: int? = none) {
-        let book = holder_for(player).QuestProgress
         let own = player.QuestProgress
-        if book.claimed_by(quest, by: player) || own.claimed_by(quest, by: player) { return }
-        let shared = in_party(player)
-        if book.can_claim(quest, by: player) {      // complete, eligible, not yet claimed
-            for reward in quest.rewards { reward.kind.give(to: player, choice: choice) }
-            book.mark_claimed(quest, by: player)
-            if shared { own.mark_claimed(quest, by: player) }
-        } else if shared && own.can_claim(quest, by: player) {
+        if let party = party_of(player) {
+            let book = party.QuestProgress
+            if own.claimed_by(quest, by: player) { return }     // claimed from either book
+            if book.can_claim(quest, by: player) {      // complete, eligible, not yet claimed
+                for reward in quest.rewards { reward.kind.give(to: player, choice: choice) }
+                book.mark_claimed(quest, by: player)
+                own.mark_claimed(quest, by: player)
+            } else if !book.claimed_by(quest, by: player) && own.can_claim(quest, by: player) {
+                for reward in quest.rewards { reward.kind.give(to: player, choice: choice) }
+                own.mark_claimed(quest, by: player)
+            }
+        } else if own.can_claim(quest, by: player) {
             for reward in quest.rewards { reward.kind.give(to: player, choice: choice) }
             own.mark_claimed(quest, by: player)
         }
     }
 
-    fn in_party(player: Player) -> bool {
-        if let kind = shared_by {
-            if let team = player.team(kind) { return true }
-        }
-        return false
-    }
-
-    fn holder_for(player: Player) -> Holder {
+    // The player's party, which holds its book, when progress is shared.
+    fn party_of(player: Player) -> Holder? {
         if let kind = shared_by {
             if let team = player.team(kind) {
                 team.add(QuestProgress)      // a party's progress is on its team
                 return team
             }
         }
+        return none
+    }
+
+    fn holder_for(player: Player) -> Holder {
+        if let party = party_of(player) { return party }
         return player
     }
 }
