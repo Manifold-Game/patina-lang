@@ -2187,8 +2187,12 @@ pub fn check_mod(
     out.extend(carried_fields(prelude));
     out.extend(needs_and_events(prelude, components));
     // A type's functions have one name each, whichever block or file adds them: a
-    // struct's own and those each `extend` of it adds.
-    let holders: Vec<&ComponentSig> = components.iter().filter(|c| !c.runs()).collect();
+    // struct's own and those each `extend` of it adds. A brush's and a gizmo's are
+    // their own, as a component's are: each brush has its `cell` [rung 16].
+    let holders: Vec<&ComponentSig> = components
+        .iter()
+        .filter(|c| !c.runs() && c.holder.self_ty().is_some())
+        .collect();
     for (i, later) in holders.iter().enumerate() {
         for f in &later.fns {
             let first = holders[..i].iter().find_map(|h| {

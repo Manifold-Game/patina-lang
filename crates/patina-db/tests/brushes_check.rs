@@ -357,3 +357,26 @@ fn a_brushs_lists_are_read_by_index_and_drawn_from() {
     };
     assert_eq!(codes(&o), ["P0918"]);
 }
+
+/// Each brush has its own `cell` and functions, as each component has its own: two
+/// brushes of one file, and a third in another, each with `cell` and a function
+/// `band`, build (a type's functions are one set across its `extend`s; a brush has
+/// no type of `self`).
+#[test]
+fn each_brush_has_its_own_cell_and_functions() {
+    let brush = |name: &str| {
+        format!(
+            "brush {name} {{\n    fn band(y: int) -> Block {{\n        return @base:stone\n    }}\n\n    fn cell(at: BlockPos, now: Block) -> Block? {{\n        return band(at.y)\n    }}\n}}\n"
+        )
+    };
+    let Some(o) = build(&[
+        (
+            "scripts/two.pta",
+            &format!("{}\n{}", brush("Fill"), brush("Flood")),
+        ),
+        ("scripts/three.pta", &brush("Smear")),
+    ]) else {
+        return;
+    };
+    o.clean();
+}
