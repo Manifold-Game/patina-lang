@@ -1,0 +1,39 @@
+// For D02 (defects-c), the lost update: two runs of one tick each change their own
+// var of a part the entity doesn't hold yet. The post's first use starts `later`,
+// which waits a second and counts in `late`; a use on the tick it wakes counts in
+// `now`. The paused call resumes in the task system's run and the use in the entity
+// system's, and each adds `Pair` first, so both insert it on that tick. Until the
+// engine laid a run's insert over the tick's staged changes (its D04), the later run
+// read no `Pair`, and its insert replaced the earlier run's.
+
+component Pair {
+    var late = 0
+    var now = 0
+
+    pub fn count_late() { late += 1 }
+    pub fn count_now() { now += 1 }
+}
+
+component Racer {
+    var started = false
+
+    on use(by: Player) {
+        if !started {
+            started = true
+            start later()
+            return
+        }
+        pair().Pair.count_now()
+    }
+
+    fn later() {
+        wait 1s
+        pair().Pair.count_late()
+    }
+
+    // The post, with a `Pair` added if it has none.
+    fn pair() -> Holder {
+        entity.add(Pair)
+        return entity
+    }
+}

@@ -30,6 +30,7 @@
 //!   string they made kept in a part
 //! - `the_cost_of_each_string_operation`: their fuel on fixed inputs, gated (a
 //!   release gate)
+//! - `d02_two_runs_of_one_tick_keep_both_vars_of_a_new_part` (D02; the engine's D04)
 
 mod support;
 
@@ -1269,5 +1270,68 @@ fn the_cost_of_each_string_operation() {
         "every operation is pinned"
     );
     assert!(over.is_empty(), "{over:#?}");
+    w.server.shutdown().unwrap();
+}
+
+/// D02, the lost update (`racer.pta`): two runs of one tick each change their own var
+/// of a part the post doesn't hold yet, and each adds it first. A post's first use
+/// starts `later`, which waits a second and counts in `late`; its second use counts in
+/// `now`. A use on the tick `later` wakes is a run of the entity system beside the task
+/// system's resume, and both insert `Pair`. Until the engine laid a run's insert over
+/// the tick's staged changes (its D04), the later of the two read no `Pair`, and its
+/// insert replaced the earlier one's: one of `late` and `now` was lost.
+///
+/// When a use injected before a step is heard is the engine's: so four posts wake on
+/// one tick, and their second uses come a tick apart around it. Each must end with
+/// both counted.
+#[test]
+fn d02_two_runs_of_one_tick_keep_both_vars_of_a_new_part() {
+    const PAIR: &str = "patina-probes:pair";
+    let mut w = world(&[]);
+    let posts: Vec<u64> = (0..4)
+        .map(|i| {
+            support::spawn(
+                &mut w.server,
+                "patina-probes:racer_post",
+                w.at + glam::Vec3::new(1.5, 0.0, i as f32 * 0.5),
+            )
+        })
+        .collect();
+    w.step(2);
+    for &post in &posts {
+        support::use_entity(&mut w.server, w.user, post);
+    }
+    w.step(2);
+    for &post in &posts {
+        assert_eq!(
+            support::part_or_none(&mut w.server, post, PAIR),
+            None,
+            "no `Pair` until something counts"
+        );
+    }
+    let due: Vec<u64> = support::tasks(&mut w.server, MOD_ID)
+        .iter()
+        .filter_map(|(_, r)| r.wake.at_tick)
+        .collect();
+    assert_eq!(due.len(), 4, "each post's `later` waits: {due:?}");
+    let due = due[0];
+    assert!(w.server.tick() + 3 < due, "time to place the uses");
+    for (k, &post) in posts.iter().enumerate() {
+        // Post k's second use goes in before the step that ends on `due - 2 + k`.
+        while w.server.tick() + 1 < due - 2 + k as u64 {
+            w.step(1);
+        }
+        support::use_entity(&mut w.server, w.user, post);
+        w.step(1);
+    }
+    w.step(4);
+    for (k, &post) in posts.iter().enumerate() {
+        assert_eq!(
+            w.held(post, PAIR),
+            [1, 1],
+            "post {k}: `late` and `now` both counted"
+        );
+    }
+    w.no_problems();
     w.server.shutdown().unwrap();
 }
