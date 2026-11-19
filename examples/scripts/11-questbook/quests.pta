@@ -31,6 +31,10 @@ pub struct Quest {
     optional: bool = false
     tasks: [TaskEntry]
     rewards: [Reward] = []
+    // A quest taken out while its rewards may be owed: it never opens again, and
+    // whoever finished it can still claim them. Removing it from the file instead
+    // drops what wasn't claimed (with a warning).
+    retired: bool = false
 }
 
 // `Task` is the language's word for a paused call, so a quest's task is an entry.

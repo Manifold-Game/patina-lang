@@ -101,8 +101,14 @@ fn harvest() -> Vec<Q> {
 
 /// A chapter's canonical bytes, as the engine's data stage freezes them: the root's
 /// fields but its `id` (the entry's key), defaults filled in, a trait's value its
-/// struct's name and fields. Every quest at `(0, 0)`, visible, not optional.
+/// struct's name and fields. Every quest at `(0, 0)`, visible, not optional, not
+/// retired.
 fn chapter(quests: &[Q]) -> Vec<u8> {
+    chapter_retiring(quests, &[])
+}
+
+/// [`chapter`], with the quests `retired` retired.
+fn chapter_retiring(quests: &[Q], retired: &[&str]) -> Vec<u8> {
     let mut b = Bytes::default()
         .text("The First Harvest")
         .text("game:wheat")
@@ -130,6 +136,7 @@ fn chapter(quests: &[Q]) -> Vec<u8> {
                 _ => b.text(id).text("Items").text(item).int(*count),
             };
         }
+        b = b.byte(u8::from(retired.contains(&q.id)));
     }
     b.done()
 }
@@ -1046,6 +1053,13 @@ fn edit(world: &Rc<RefCell<World>>, quests: &[Q]) {
     w.revision += 1;
 }
 
+/// [`edit`], with the quests `retired` retired.
+fn edit_retiring(world: &Rc<RefCell<World>>, quests: &[Q], retired: &[&str]) {
+    let mut w = world.borrow_mut();
+    w.chapters = vec![("game:harvest".into(), chapter_retiring(quests, retired))];
+    w.revision += 1;
+}
+
 /// A happening the chapter has no task for: what makes Anne's book look again.
 fn nudge(run: &mut Run<'_>, world: &Rc<RefCell<World>>) {
     happened(run, world, ANNE, Seen::Picked("base:bread", 1));
@@ -1100,6 +1114,24 @@ fn a_first_kill_counts_once() {
     quests[0].tasks = vec![("golem", "Kill", "frostcraft:ice_golem", 2)];
     edit(&world, &quests);
     arrive(&mut run, &world, &backend);
+    happened(&mut run, &world, ANNE, Seen::Killed("frostcraft:ice_golem"));
+    let want = rows(Bytes::default(), &[(FIRST, 4)]);
+    let want = tallies(want, &[("game:harvest/first_seeds/golem", 1, "Kill")]);
+    let want = rows(rows(rows(want, &[]), &[]), &[]).done();
+    assert_eq!(progress(&mut run, ANNE.body), want);
+}
+
+/// D60: a book that first looked at a happening (it never heard its player arrive)
+/// opened its quests then and left the happening out: a first kill was lost.
+#[test]
+fn a_first_kill_counts_on_a_book_that_never_heard_its_player_arrive() {
+    let Some(backend) = backend() else { return };
+    let linked = questbook(&backend);
+    let decls = declared(&backend, &linked);
+    let (world, mut run) = alone(&backend, &linked, &decls);
+    let mut quests = harvest();
+    quests[0].tasks = vec![("golem", "Kill", "frostcraft:ice_golem", 2)];
+    edit(&world, &quests);
     happened(&mut run, &world, ANNE, Seen::Killed("frostcraft:ice_golem"));
     let want = rows(Bytes::default(), &[(FIRST, 4)]);
     let want = tallies(want, &[("game:harvest/first_seeds/golem", 1, "Kill")]);
@@ -1259,6 +1291,83 @@ fn a_removed_quest_is_dropped_and_its_unclaimed_rewards_warned_about_once() {
     let want = rows(want, &[(anne.as_str(), 1_000)]);
     let want = rows(want, &[]).done();
     assert_eq!(progress(&mut run, ANNE.body), want);
+}
+
+/// D19: removing a quest whose rewards were owed dropped them (with a warning).
+/// Retired instead, it never opens again, and who finished it can still claim.
+#[test]
+fn a_retired_quest_keeps_its_unclaimed_rewards_and_never_opens_again() {
+    let Some(backend) = backend() else { return };
+    let linked = questbook(&backend);
+    let decls = declared(&backend, &linked);
+    let (world, mut run) = alone(&backend, &linked, &decls);
+    happened(&mut run, &world, ANNE, Seen::Picked("base:wheat_seeds", 16));
+    edit_retiring(&world, &harvest(), &["first_seeds"]);
+    nudge(&mut run, &world);
+    world.borrow_mut().now_ms = 5_000;
+    claim(&mut run, ANNE, FIRST);
+    assert!(world.borrow().warnings.is_empty(), "{:?}", world.borrow().warnings);
+    assert_eq!(
+        world.borrow().minted,
+        [("base:bread".to_string(), 4, "quest reward".to_string())]
+    );
+    // A book new to the questbook never opens it: only what requires it does
+    // not open either.
+    let (world, mut run) = alone(&backend, &linked, &decls);
+    edit_retiring(&world, &harvest(), &["first_seeds"]);
+    nudge(&mut run, &world);
+    let want = rows(Bytes::default(), &[]);
+    let want = rows(rows(rows(rows(want, &[]), &[]), &[]), &[]).done();
+    assert_eq!(progress(&mut run, ANNE.body), want);
+}
+
+/// D60: a quest a player finished before founding or joining a party could be
+/// claimed only after they left, and then a second time from the party's book if
+/// the party finished it too. Once per player, from either book.
+#[test]
+fn a_quest_done_alone_is_claimed_in_a_party_once() {
+    let Some(backend) = backend() else { return };
+    let linked = questbook(&backend);
+    let decls = declared(&backend, &linked);
+    let world = Rc::new(RefCell::new(World {
+        now_ms: 1_000,
+        revision: 3,
+        chapters: vec![("game:harvest".into(), chapter_bytes())],
+        players: vec![ANNE],
+        handles: [
+            (ANNE.body_id, ANNE.body),
+            (CARRIER.1, CARRIER.0),
+            (PARTY.1, PARTY.0),
+        ]
+        .into(),
+        ..World::default()
+    }));
+    let mut h = Scripted::new();
+    engine(&mut h, &backend, Rc::clone(&world));
+    give(&mut h, &decls, CARRIER.0, "questbook");
+    give(&mut h, &decls, ANNE.body, "quest_progress");
+    give(&mut h, &decls, PARTY.0, "party");
+    let mut run = Run::new(&linked, h);
+    happened(&mut run, &world, ANNE, Seen::Picked("base:wheat_seeds", 16));
+    // She joins a party, and claims what she did alone.
+    {
+        let mut w = world.borrow_mut();
+        w.teams.insert(PARTY.1, vec![(ANNE.high, ANNE.low)]);
+        w.team_of
+            .insert((ANNE.high, ANNE.low, "game:party".into()), PARTY.1);
+    }
+    claim(&mut run, ANNE, FIRST);
+    assert_eq!(
+        world.borrow().minted,
+        [("base:bread".to_string(), 4, "quest reward".to_string())]
+    );
+    // She leaves: her own book says she has claimed it.
+    world
+        .borrow_mut()
+        .team_of
+        .remove(&(ANNE.high, ANNE.low, "game:party".into()));
+    claim(&mut run, ANNE, FIRST);
+    assert_eq!(world.borrow().minted.len(), 1);
 }
 
 #[test]

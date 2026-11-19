@@ -372,16 +372,22 @@ A `string` is for keys and ids; `text` is for players, and has none of these.
   at the first happening or claim after the edit. Tasks have no `was`: a renamed task
   starts again.
 - A removed quest's unclaimed rewards are warned about once, in the script log
-  (`print.warn`).
+  (`print.warn`), and are lost. Retire it instead (`retired: true` in its chapter):
+  it never opens again, its open state and counts go, and whoever finished it can
+  still claim its rewards. A quest that requires a retired one opens only for those
+  who finished it.
 - Who may claim a quest, and who has, stay each player's own: a party starts with its
-  founder's open quests, counts and completions, not their claims. While a player is
-  in a party, claims read the party's book, so quests they completed before joining
-  can be claimed only after they leave it.
+  founder's open quests, counts and completions, not their claims. A claim reads the
+  party's book, then the player's own (a quest done before they joined), and is made
+  once per player: a claim either book records refuses another, and a claim from the
+  party's is recorded in their own too, which they keep when they leave.
 - A book opens its first quests when its player arrives (`player_joined`, or
   `player_entered_realm` on a realm change), crediting what they hold; a quest counts
   only happenings after it opened. A book that never saw its player arrive (the
-  questbook added while they were already here) opens at their first happening, which
-  that quest then doesn't count.
+  questbook added while they were already here), or a quest a data edit made ready,
+  opens at the next happening, which counts for each task its credit gave nothing
+  (a kill; a pickup is in the credit already). A quest a completion opens counts from
+  the next happening.
 - A realm component hears `player_joined` on the carrier of the realm the player is
   in when the mod's data lists it for a realm's scope
   (`data/scope_components/`); `player_left` stays the world's.

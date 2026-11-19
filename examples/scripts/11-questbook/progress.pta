@@ -33,18 +33,27 @@ pub component QuestProgress {
         let _ = follow_edits()
     }
 
-    // The open quests a happening counts for. A quest counts only happenings after
-    // it opened: one that opens here (a data edit made it ready, or the book never
-    // saw its player arrive) has its credit, and counts from the next.
-    pub fn open_quests() -> [Quest] {
+    // A happening, counted towards the open quests' tasks. A quest counts only
+    // happenings after it opened: one that a completion opens here counts from the
+    // next. One that opens as the book looks (a data edit made it ready, or the
+    // book never saw its player arrive) has its credit, what its players hold, and
+    // counts this happening for each task that credit gave nothing.
+    pub fn hear(what: Happened) {
         let opened = follow_edits()
-        var out: [Quest] = []
+        var counting: [Quest] = []
         for chapter in data.all(Chapter) {
             for quest in chapter.quests {
-                if open.contains(quest.id) && !opened.contains(quest.id) { out.add(quest) }
+                if open.contains(quest.id) { counting.add(quest) }
             }
         }
-        return out
+        for quest in counting {
+            let fresh = opened.contains(quest.id)
+            for task in quest.tasks {
+                if fresh && counted(quest, task: task) > 0 { continue }
+                let gained = task.kind.counts(what)
+                if gained > 0 { advance(quest, task: task, by: gained) }
+            }
+        }
     }
 
     // Count `by` towards one task of an open quest; the quest completes when every
@@ -65,6 +74,12 @@ pub component QuestProgress {
         follow_edits()
         let key: string = "{quest.id}/{by.id}"
         return done.contains(quest.id) && eligible.contains(key) && !claimed.contains(key)
+    }
+
+    // Whether the player has claimed the quest's rewards from this book.
+    pub fn claimed_by(quest: Quest, by: Player) -> bool {
+        follow_edits()
+        return claimed.contains("{quest.id}/{by.id}")
     }
 
     // A party's book starts as its founder's (Q4): what this book has open, counted
@@ -117,7 +132,9 @@ pub component QuestProgress {
     // After an edit to the chapters (Q7), once per revision: a renamed quest's
     // progress, and who may claim it and who has, follow it from its old ids; a
     // removed quest's open state and counts
-    // go, with a warning when some of its rewards were never claimed; a removed
+    // go, with a warning when some of its rewards were never claimed; a retired
+    // one's open state and counts go too, and what was done, who may claim and who
+    // has stay, to be claimed; a removed
     // task's count goes, and so does one counted for a kind the task no longer is;
     // a lowered goal completes what is already past it; a raised goal or an added
     // task leaves a done quest done; and quests now ready open. What opened, by id.
@@ -125,12 +142,17 @@ pub component QuestProgress {
         let revision = data.revision(Chapter)
         if revision == seen { return [] }
         seen = revision
+        // The quests that may be open, and every quest the chapters list.
         var quests: [string] = []
+        var listed: [string] = []
         var tasks: [string] = []
         for chapter in data.all(Chapter) {
             for quest in chapter.quests {
-                quests.add(quest.id)
-                for t in quest.tasks { tasks.add("{quest.id}/{t.id}") }
+                listed.add(quest.id)
+                if !quest.retired {
+                    quests.add(quest.id)
+                    for t in quest.tasks { tasks.add("{quest.id}/{t.id}") }
+                }
                 for old in quest.was {
                     let was: string = "{chapter.id}/{old}"
                     if let at = open.remove(was) { open[quest.id] = at }
@@ -160,7 +182,7 @@ pub component QuestProgress {
             if !tasks.contains(key) { counts.remove(key) }
         }
         for id, left in unclaimed {
-            if !quests.contains(id) {
+            if !listed.contains(id) {
                 print.warn("the quest `{id}` was removed with {left} of its rewards unclaimed")
                 unclaimed.remove(id)
             }
@@ -196,7 +218,9 @@ pub component QuestProgress {
             again = false
             for chapter in data.all(Chapter) {
                 for quest in chapter.quests {
-                    if open.contains(quest.id) || done.contains(quest.id) { continue }
+                    if quest.retired || open.contains(quest.id) || done.contains(quest.id) {
+                        continue
+                    }
                     if quest.requires.any(r => !done.contains(r)) { continue }
                     if quest.requires_any.count > 0 && !quest.requires_any.any(r => done.contains(r)) {
                         continue

@@ -6,13 +6,7 @@ component Questbook {
     let shared_by: TeamKind? = Party        // none: everyone on their own
 
     on realm.happened(player: Player, what: Happened) {
-        let book = holder_for(player).QuestProgress
-        for quest in book.open_quests() {
-            for task in quest.tasks {
-                let gained = task.kind.counts(what)
-                if gained > 0 { book.advance(quest, task: task, by: gained) }
-            }
-        }
+        holder_for(player).QuestProgress.hear(what)
     }
 
     // A player arrives: their book opens what requires nothing, crediting what
@@ -35,11 +29,28 @@ component Questbook {
         }
     }
 
+    // A quest's rewards are claimed once per player, from the book it was done in:
+    // their party's, else their own (done before they joined). A claim either book
+    // records refuses another, and a claim from the party's is recorded in their own
+    // too, which they keep when they leave (Q4).
     on request claim(player: Player, quest: Quest, choice: int? = none) {
         let book = holder_for(player).QuestProgress
-        if !book.can_claim(quest, by: player) { return }   // complete, eligible, not yet claimed
-        for reward in quest.rewards { reward.kind.give(to: player, choice: choice) }
-        book.mark_claimed(quest, by: player)
+        let own = player.QuestProgress
+        if book.claimed_by(quest, by: player) || own.claimed_by(quest, by: player) { return }
+        let shared = in_party(player)
+        if book.can_claim(quest, by: player) {      // complete, eligible, not yet claimed
+            for reward in quest.rewards { reward.kind.give(to: player, choice: choice) }
+            book.mark_claimed(quest, by: player)
+            if shared { own.mark_claimed(quest, by: player) }
+        } else if shared && own.can_claim(quest, by: player) {
+            for reward in quest.rewards { reward.kind.give(to: player, choice: choice) }
+            own.mark_claimed(quest, by: player)
+        }
+    }
+
+    fn in_party(player: Player) -> bool {
+        if let kind = shared_by { return player.team(kind) != none }
+        return false
     }
 
     fn holder_for(player: Player) -> Holder {
