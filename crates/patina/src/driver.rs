@@ -58,7 +58,7 @@ pub const EXTENDS_END: &str = "# patina: end of the points this mod's code exten
 /// point and the versions it implements) says: the block a build wrote before is
 /// dropped, and one is written at the end for each point the author's own
 /// `[[extends]]` doesn't name. A point the author names is theirs, as written.
-pub fn with_extends(text: &str, extends: &[(String, String)]) -> String {
+pub fn with_extends(text: &str, extends: &[patina_manifold::brushes::Extends]) -> String {
     let mut out = String::with_capacity(text.len());
     let mut inside = false;
     for line in text.split_inclusive('\n') {
@@ -79,7 +79,8 @@ pub fn with_extends(text: &str, extends: &[(String, String)]) -> String {
             })
         })
     };
-    let ours: Vec<&(String, String)> = extends.iter().filter(|(p, _)| !authored(p)).collect();
+    let ours: Vec<&patina_manifold::brushes::Extends> =
+        extends.iter().filter(|e| !authored(&e.point)).collect();
     if ours.is_empty() {
         return out;
     }
@@ -91,10 +92,17 @@ pub fn with_extends(text: &str, extends: &[(String, String)]) -> String {
     }
     out.push_str(EXTENDS_BEGIN);
     out.push('\n');
-    for (point, version) in ours {
+    for e in ours {
         out.push_str(&format!(
-            "[[extends]]\npoint = \"{point}\"\nversion = \"{version}\"\n"
+            "[[extends]]\npoint = \"{}\"\nversion = \"{}\"\n",
+            e.point, e.version
         ));
+        if let Some(f) = e.fuel {
+            out.push_str(&format!(
+                "fuel = {{ base = {}, per_row = {} }}\n",
+                f.base, f.per_row
+            ));
+        }
     }
     out.push_str(EXTENDS_END);
     out.push('\n');

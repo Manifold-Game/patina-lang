@@ -519,8 +519,10 @@ Limits are for each mod, each tick:
   cells) is refused (`AreaTooLarge`); a stroke places at most 256 blueprints.
 - **A mod with brushes extends `enki:brush` at version `^1.1`**: `patina build` writes the
   `[[extends]]` in a block of `mod.toml` it keeps, unless the author's own `[[extends]]`
-  names the point. It gives no fuel hint yet, so each call is granted the point's floor
-  (20,000 + 500 a row).
+  names the point, with a fuel hint: a call's measured base and a tenth (8,032), and per
+  target the share of the most a call is granted ((8,000,000 − base) / 4,096 = 1,951).
+  A brush whose target costs more than the share runs out of a call's fuel on a full
+  batch (`over-grant`): that is its code's defect, never a hint to raise.
 - **The engine's own keys a mod names** without data of its own are its blocks
   (`@manifold:air`, `@manifold:unknown`), read from the engine's content list
   (`docs/engine-content`). Its other kinds (an item, a tag) still need an `assets.txt` line.

@@ -22,14 +22,20 @@ kind = \"game-module\"
 wasm = \"brushes.component.wasm\"
 ";
 
-fn brush() -> Vec<(String, String)> {
-    vec![("enki:brush".into(), "^1.1".into())]
+fn brush() -> Vec<patina_manifold::brushes::Extends> {
+    vec![patina_manifold::brushes::Extends {
+        point: "enki:brush".into(),
+        version: "^1.1".into(),
+        fuel: Some(patina_manifold::brushes::FUEL),
+    }]
 }
 
 #[test]
 fn the_block_is_written_once_and_kept_as_the_code_says() {
+    // The hint: a call's measured base and a tenth, and per target the share of the
+    // most a call is granted (stage 6).
     let block = format!(
-        "{EXTENDS_BEGIN}\n[[extends]]\npoint = \"enki:brush\"\nversion = \"^1.1\"\n{EXTENDS_END}\n"
+        "{EXTENDS_BEGIN}\n[[extends]]\npoint = \"enki:brush\"\nversion = \"^1.1\"\nfuel = {{ base = 8032, per_row = 1951 }}\n{EXTENDS_END}\n"
     );
     let with = with_extends(MOD_TOML, &brush());
     assert_eq!(with, format!("{MOD_TOML}\n{block}"));

@@ -190,10 +190,10 @@ pub struct Linked {
     /// The parts declared as sent to players' machines, by local id
     /// ([`decls::part_replicates`]).
     pub replicated_parts: Vec<String>,
-    /// The extension points the mod's code extends, each its point and the versions
-    /// it implements, for the mod's `[[extends]]`: `enki:brush` at `^1.1` for a mod
-    /// with brushes [E1; rung 16].
-    pub extends: Vec<(String, String)>,
+    /// The extension points the mod's code extends, for the mod's `[[extends]]`:
+    /// `enki:brush` at `^1.1`, with its fuel hint, for a mod with brushes [E1; rung
+    /// 16].
+    pub extends: Vec<brushes::Extends>,
 }
 
 /// Each struct's decoder, each trait's skip function, each kind's reads and each
@@ -2748,10 +2748,11 @@ impl Backend {
         let extends = if brushes.is_empty() {
             Vec::new()
         } else {
-            vec![(
-                brushes::POINT.to_string(),
-                brushes::EXTENDS_VERSION.to_string(),
-            )]
+            vec![brushes::Extends {
+                point: brushes::POINT.to_string(),
+                version: brushes::EXTENDS_VERSION.to_string(),
+                fuel: Some(brushes::FUEL),
+            }]
         };
         Ok(Linked {
             replicated_parts,

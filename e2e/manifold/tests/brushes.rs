@@ -67,11 +67,21 @@ fn the_driver_writes_the_mods_extends() {
     let manifest = std::fs::read_to_string(dir.join("mod.toml")).unwrap();
     assert!(
         manifest.ends_with(&format!(
-            "{}\n[[extends]]\npoint = \"enki:brush\"\nversion = \"^1.1\"\n{}\n",
+            "{}\n[[extends]]\npoint = \"enki:brush\"\nversion = \"^1.1\"\nfuel = {{ base = 8032, per_row = 1951 }}\n{}\n",
             patina::driver::EXTENDS_BEGIN,
             patina::driver::EXTENDS_END
         )),
         "{manifest}"
+    );
+    // The hint is worked out from the engine's numbers, which the compiler keeps
+    // copies of: the most a kernel call is granted, and the point's rows a call.
+    assert_eq!(
+        patina_manifold::brushes::CALL_CAP,
+        manifold_hook_abi::fuel::CALL_FUEL_CAP
+    );
+    assert_eq!(
+        patina_manifold::brushes::ROWS,
+        enki_brush_api::wire::BATCH_TARGETS as u64
     );
 }
 
@@ -169,7 +179,8 @@ fn an_over_grant_refuses_the_stroke_and_the_next_still_runs() {
     let mut rig = rig();
     let at = [0, rig.top - 4, 0];
     let work = |n: i64| OptionValues(vec![("work".into(), OptionValue::Int(n))]);
-    // Past its call's grant: the fuel hint it leaves out is the point's floor.
+    // Past its call's grant (the mod's hint, about 8,000,000 a call): 100,000 steps a
+    // target.
     let reply = rig.stroke(1, "toil", at, 4, 1, work(100_000));
     let ScriptReply::Rejected {
         reason: ScriptReject::BrushUnavailable { brush, reason },

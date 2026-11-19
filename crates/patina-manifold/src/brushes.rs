@@ -65,6 +65,44 @@ pub const EXTENDS_VERSION: &str = "^1.1";
 pub const API_MAJOR: u64 = 1;
 pub const API_MINOR: u64 = 1;
 
+/// The most fuel the engine grants one kernel call (`manifold_hook_abi::fuel::
+/// CALL_FUEL_CAP`; the e2e holds the two equal).
+pub const CALL_CAP: u64 = 8_000_000;
+/// The targets of a full batch: the point's rows a call (`[[extension_points]] rows`
+/// in Enki's `mod.toml`, `enki_brush_api::wire::BATCH_TARGETS`; the e2e holds the
+/// two equal).
+pub const ROWS: u64 = 4_096;
+/// A call's base: what a brush's call costs before its first target (strata's call
+/// over one target, 7,302 fuel at engine `6d2df9a353`), and a tenth.
+pub const CALL_BASE: u64 = 8_032;
+
+/// The fuel hint a mod with brushes declares for `enki:brush` [stage 6]: its calls'
+/// [`CALL_BASE`], and per target the share, what a target may cost for a full batch
+/// to fit the most a call is granted. The engine grants each call the hint's line at
+/// the point's rows, and Enki sizes its batches by it (K5), so a brush whose target
+/// costs no more than the share never runs out of a call's fuel. One that costs
+/// more is a defect of its code, never a hint to raise (q8).
+pub const FUEL: FuelHint = FuelHint {
+    base: CALL_BASE,
+    per_row: (CALL_CAP - CALL_BASE) / ROWS,
+};
+
+/// A kernel point's fuel hint (`[[extends]] fuel = { base, per_row }`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FuelHint {
+    pub base: u64,
+    pub per_row: u64,
+}
+
+/// One `[[extends]]` the mod's code needs: a point, the versions it implements and
+/// its fuel hint.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Extends {
+    pub point: String,
+    pub version: String,
+    pub fuel: Option<FuelHint>,
+}
+
 /// The extension tags of brush API 1.1 (`enki_brush_api::wire::ext`).
 const NAMED_BLOCKS: u64 = 1;
 const NAMED_VALUES: i32 = 2;
