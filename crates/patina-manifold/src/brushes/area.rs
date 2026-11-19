@@ -33,7 +33,7 @@ use patina_ir::{
 
 use super::{
     API_MAJOR, API_MINOR, FaultWords, PLACEMENTS, Sites, State, TYPE_OF, WRITE_MAX, advance, mix,
-    write_bytes, write_fault, write_varint, write_zigzag,
+    words, write_bytes, write_fault, write_varint, write_zigzag,
 };
 use crate::bindings::{EditorMember, Lowering};
 
@@ -731,20 +731,17 @@ fn get_fn(st: &State) -> Function {
     b.finish()
 }
 
-/// An `on stroke` brush's call, after its request is read: its handler runs once
-/// over the area, and the reply holds its cell writes and its placements, or its
-/// fault.
-#[allow(clippy::too_many_arguments)]
+/// The functions an area call's `on stroke` handler runs between.
+pub(super) const STROKE_BEGIN: &str = "patina.brush.stroke_begin";
+pub(super) const STROKE_REPLY: &str = "patina.brush.stroke_reply";
+
+/// A brush's `on stroke`, once over the area: [`STROKE_BEGIN`], its handler (its
+/// frame table `table`), then [`STROKE_REPLY`]'s reply returned.
 pub(super) fn stroke_body(
     b: &mut FnBuilder,
     m: &Module,
-    st: State,
-    sites: &Sites,
-    fault: &FaultWords,
     handler: &str,
     table: Local,
-    rng: Local,
-    seed: Local,
 ) -> Result<(), String> {
     let f = m
         .function(handler)
@@ -756,10 +753,21 @@ pub(super) fn stroke_body(
         ));
     }
     let results = f.results.clone();
-    // `random` draws in turn from the stroke's seed.
+    b.call_fn(STROKE_BEGIN, vec![], &[]);
+    b.call_fn(handler, vec![l(table), i64c(0), i64c(0)], &results);
+    let reply = b.call_fn(STROKE_REPLY, vec![], &[ValTy::I32, ValTy::I32, ValTy::I32]);
+    b.ret(vec![l(reply[0]), l(reply[1]), l(reply[2])]);
+    Ok(())
+}
+
+/// `patina.brush.stroke_begin()`: an area call starts: `random` draws in turn from
+/// the stroke's seed, and no write or placement is made yet.
+pub(super) fn stroke_begin_fn(st: State) -> Function {
+    let mut b = FnBuilder::new(STROKE_BEGIN, vec![], vec![]);
+    let seed = b.load(MemTy::I64, g(st.seed), 0);
     let s = b.bin64(BinOp::Xor, l(seed), i64c(STROKE_SALT));
-    let s = mix(b, s);
-    b.store(MemTy::I64, l(rng), 0, l(s));
+    let s = mix(&mut b, s);
+    b.store(MemTy::I64, g(st.rng), 0, l(s));
     for id in [
         st.writes,
         st.writes_n,
@@ -771,8 +779,22 @@ pub(super) fn stroke_body(
     ] {
         b.emit(Inst::SetGlobal(id, i32c(0)));
     }
-    b.call_fn(handler, vec![l(table), i64c(0), i64c(0)], &results);
-    // The reply: version 1.1, its writes and placements, or its fault.
+    b.finish()
+}
+
+/// `patina.brush.stroke_reply() -> (1, ptr, len)`: an area call's reply, version
+/// 1.1: its writes and placements, or its fault.
+pub(super) fn stroke_reply_fn(m: &mut Module, st: State, sites: &Sites) -> Function {
+    let fault = FaultWords {
+        code: words(m, "patina.fault"),
+        key: words(m, super::manifold_plain_key()),
+        text: words(m, "text"),
+    };
+    let mut b = FnBuilder::new(
+        STROKE_REPLY,
+        vec![],
+        vec![ValTy::I32, ValTy::I32, ValTy::I32],
+    );
     let writes = b.set(ValTy::I32, Expr::Op(g(st.writes_n)));
     let places = b.set(ValTy::I32, Expr::Op(g(st.places_n)));
     let room = b.bin32(BinOp::Mul, l(writes), i32c(WRITE_MAX));
@@ -782,8 +804,8 @@ pub(super) fn stroke_body(
     let room = b.bin32(BinOp::Add, l(room), i32c(512));
     let reply = b.call_fn(runtime::ALLOC, vec![l(room), i32c(1)], &[ValTy::I32])[0];
     let r = b.set(ValTy::I32, Expr::Op(l(reply)));
-    byte(b, r, i32c(API_MAJOR as i32));
-    byte(b, r, i32c(API_MINOR as i32));
+    byte(&mut b, r, i32c(API_MAJOR as i32));
+    byte(&mut b, r, i32c(API_MINOR as i32));
     let fine = b.set(ValTy::I32, Expr::Un(UnOp::Eqz, ValTy::I32, g(st.faulted)));
     b.if_else(
         l(fine),
@@ -819,13 +841,13 @@ pub(super) fn stroke_body(
         },
         |b| {
             byte(b, r, i32c(1)); // Err
-            write_fault(b, r, st, sites, fault);
+            write_fault(b, r, st, sites, &fault);
             byte(b, r, i32c(0)); // no extensions
         },
     );
     let len = b.bin32(BinOp::Sub, l(r), l(reply));
     b.ret(vec![i32c(1), l(reply), l(len)]);
-    Ok(())
+    b.finish()
 }
 
 /// One byte at `w`.

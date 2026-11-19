@@ -89,6 +89,19 @@ const NOTE: &str = "patina.brush.note";
 const TYPE_OF: &str = "patina.brush.type_of";
 /// `patina.brush.apply.<i>(input, len) -> (ok, ptr, len)`.
 const APPLY: &str = "patina.brush.apply.";
+/// What every brush shares of a call ([`read_fn`], [`next_fn`], [`put_fn`],
+/// [`cells_begin_fn`], [`cells_reply_fn`]).
+const READ: &str = "patina.brush.read";
+const NEXT: &str = "patina.brush.next";
+const PUT: &str = "patina.brush.put";
+const CELLS_BEGIN: &str = "patina.brush.cells_begin";
+const CELLS_REPLY: &str = "patina.brush.cells_reply";
+/// An option's record: its id's place and length, its tag, a small value (a bool, a
+/// block), a place and a length (a choice's words, a list's rows), as `i32`s; then
+/// an `Int` (`i64`, at 24) and a `Float` (`f64`, at 32).
+const OPT: i32 = 40;
+/// A `cell` target's index and place: four `i64`s.
+const CELL: i32 = 32;
 const DESCRIBE_EXPORT: &str = "patina.export.ext_describe";
 const INVOKE_EXPORT: &str = "patina.export.ext_invoke";
 /// Most bytes one write takes: three zigzag `i32`s, a `u32` and a `u64`.
@@ -602,6 +615,20 @@ pub(crate) struct State {
     pub emit: GlobalId,
     /// Air's value, when the brush clears a cell.
     pub air: GlobalId,
+    /// The request's options, decoded ([`OPT`] bytes each), and how many.
+    pub opts: GlobalId,
+    pub opts_n: GlobalId,
+    /// A `cell` brush's batch: its next target's bytes and how many are left, its
+    /// writes' buffer, where the next write goes and how many there are, why it
+    /// stopped (0 it didn't, 1 a target unloaded, 2 out of reach, 3 a fault), and the
+    /// target's index and place (four `i64`s at `cell`).
+    pub cursor: GlobalId,
+    pub left: GlobalId,
+    pub buf: GlobalId,
+    pub w: GlobalId,
+    pub writes_out: GlobalId,
+    pub err: GlobalId,
+    pub cell: GlobalId,
 }
 
 impl State {
@@ -637,6 +664,15 @@ impl State {
             places_cap: g(),
             emit: g(),
             air: g(),
+            opts: g(),
+            opts_n: g(),
+            cursor: g(),
+            left: g(),
+            buf: g(),
+            w: g(),
+            writes_out: g(),
+            err: g(),
+            cell: g(),
         }
     }
 }
@@ -715,8 +751,23 @@ pub fn export(
     m.functions.push(random_fn(st));
     area::add_members(m, &st);
     let sites = site_table(m);
+    // What every brush shares of a call, once; then each brush's own.
+    let f = read_fn(m, st);
+    m.functions.push(f);
+    if brushes.iter().any(|b| matches!(b.kind, Kind::Cell(_))) {
+        m.functions.push(cells_begin_fn(st));
+        m.functions.push(next_fn(st));
+        m.functions.push(put_fn(st));
+        let f = cells_reply_fn(m, st, &sites);
+        m.functions.push(f);
+    }
+    if brushes.iter().any(|b| matches!(b.kind, Kind::Stroke(_))) {
+        m.functions.push(area::stroke_begin_fn(st));
+        let f = area::stroke_reply_fn(m, st, &sites);
+        m.functions.push(f);
+    }
     for (i, b) in brushes.iter().enumerate() {
-        let f = apply_fn(m, b, i, st, &sites, block, &named[i], &traits[i])?;
+        let f = apply_fn(m, b, i, st, block, &named[i], &traits[i])?;
         m.functions.push(f);
     }
     exports(g, m, brushes, &named, &traits)
@@ -1044,6 +1095,10 @@ fn site_table(m: &mut Module) -> Sites {
     }
 }
 
+fn g(id: GlobalId) -> Operand {
+    Operand::Global(id)
+}
+
 fn advance(b: &mut FnBuilder, p: Local, by: Operand) {
     b.assign(p, Expr::Bin(BinOp::Add, ValTy::I32, l(p), by));
 }
@@ -1213,9 +1268,16 @@ pub(crate) fn write_fault(b: &mut FnBuilder, r: Local, st: State, sites: &Sites,
 /// `TRAIT_SETS` (tag 5) at `q` up to `end`: a set of values for each of the brush's
 /// `count` traits, each strictly ascending, read into `sets` (a place and a count
 /// each). Anything else sets `bad`.
-fn read_trait_sets(b: &mut FnBuilder, q: Local, end: Local, sets: Local, count: usize, bad: Local) {
+fn read_trait_sets(
+    b: &mut FnBuilder,
+    q: Local,
+    end: Local,
+    sets: Local,
+    count: Operand,
+    bad: Local,
+) {
     let n = read_varint32(b, q);
-    let wrong = b.bin32(BinOp::Ne, l(n), i32c(count as i32));
+    let wrong = b.bin32(BinOp::Ne, l(n), count);
     b.if_else(
         l(wrong),
         |b| b.assign(bad, Expr::Op(i32c(1))),
@@ -1322,20 +1384,14 @@ fn read_area(b: &mut FnBuilder, q: Local, end: Local, cols: Local, cols_n: Local
     b.if_(l(off), |b| b.assign(bad, Expr::Op(i32c(1))));
 }
 
-/// `apply(input, len) -> (ok, ptr, len)`: one batch of brush `br` (the `i`th): the
-/// reply's bytes when `ok`, else the words of a request this compiler can't read.
-#[allow(clippy::too_many_arguments)]
-fn apply_fn(
-    m: &mut Module,
-    br: &Brush<'_>,
-    i: usize,
-    st: State,
-    sites: &Sites,
-    block: Option<Ty>,
-    named: &[String],
-    traits: &[String],
-) -> Result<Function, String> {
-    let stroke = matches!(br.kind, Kind::Stroke(_));
+/// `patina.brush.read(input, named_n, traits_n, area) -> (ok, ptr, len)`: what every
+/// brush's call reads of its request, once for the mod. The snapshot, the targets
+/// (passed over, or for an area call read into [`area::TARGET`] records), the options
+/// (decoded into [`OPT`] records at `opts`), the seed, and the extensions: the named
+/// blocks' values (as many as the brush names, `named_n`), the call's types, the trait
+/// sets (`traits_n` of them) and the area, each the first of its tag. The named
+/// blocks' types filled. Not ok: the words of a request this compiler can't read.
+fn read_fn(m: &mut Module, st: State) -> Function {
     let other_major = words(m, "the request isn't brush API 1.x, which this brush reads");
     let untyped = words(
         m,
@@ -1345,37 +1401,12 @@ fn apply_fn(
         m,
         "the request's named blocks' values, block types, trait sets or area (tags 2, 3, 5 and 6) are malformed",
     );
-    let trait_words: Vec<(Operand, Operand)> = traits.iter().map(|t| words(m, t)).collect();
-    let plain_key = words(m, manifold_plain_key());
-    let fault_code = words(m, "patina.fault");
-    let text_arg = words(m, "text");
-    let unloaded = (
-        words(m, "read-unloaded"),
-        words(m, "enki.brush.error.read_unloaded"),
-    );
-    let outside = (
-        words(m, "read-out-of-reach"),
-        words(m, "enki.brush.error.read_out_of_reach"),
-    );
-    let xyz = [words(m, "x"), words(m, "y"), words(m, "z")];
-    let opt_ids: Vec<(Operand, Operand)> =
-        br.sig.settings.iter().map(|s| words(m, &s.name)).collect();
-    // A choice's words, by setting.
-    let choice_words: Vec<Vec<(Operand, Operand)>> = br
-        .options
-        .iter()
-        .map(|o| match o {
-            Some(OptKind::Choice { choices, .. }) => choices.iter().map(|c| words(m, c)).collect(),
-            _ => Vec::new(),
-        })
-        .collect();
-
     let mut b = FnBuilder::new(
-        format!("{APPLY}{i}"),
-        vec![ValTy::I32, ValTy::I32],
+        READ,
+        vec![ValTy::I32, ValTy::I32, ValTy::I32, ValTy::I32],
         vec![ValTy::I32, ValTy::I32, ValTy::I32],
     );
-    let input = b.param(0);
+    let (input, named_n, traits_n, stroke) = (b.param(0), b.param(1), b.param(2), b.param(3));
     let p = b.set(ValTy::I32, Expr::Op(l(input)));
     let major = read_varint(&mut b, p);
     let _minor = read_varint(&mut b, p);
@@ -1385,18 +1416,18 @@ fn apply_fn(
     });
     // The region: its corner, its size, its values (four bytes each), and the cells
     // whose chunks weren't loaded.
-    let min = [
-        read_zigzag(&mut b, p),
-        read_zigzag(&mut b, p),
-        read_zigzag(&mut b, p),
-    ];
-    let size = [
-        read_varint(&mut b, p),
-        read_varint(&mut b, p),
-        read_varint(&mut b, p),
-    ];
+    for a in 0..3 {
+        let lo = read_zigzag(&mut b, p);
+        let lo = b.un(UnOp::Wrap, ValTy::I64, l(lo));
+        b.emit(Inst::SetGlobal(st.min[a], l(lo)));
+    }
+    for a in 0..3 {
+        let n = read_varint(&mut b, p);
+        let n = b.un(UnOp::Wrap, ValTy::I64, l(n));
+        b.emit(Inst::SetGlobal(st.size[a], l(n)));
+    }
     let values_len = read_varint32(&mut b, p);
-    let values = b.set(ValTy::I32, Expr::Op(l(p)));
+    b.emit(Inst::SetGlobal(st.values, l(p)));
     advance(&mut b, p, l(values_len));
     let words_n = read_varint32(&mut b, p);
     let bytes = b.bin32(BinOp::Mul, l(words_n), i32c(8));
@@ -1412,102 +1443,86 @@ fn apply_fn(
         b.assign(k, Expr::Bin(BinOp::Add, ValTy::I32, l(k), i32c(1)));
         b.emit(Inst::Br(0));
     });
-    // What the brush's members read of the snapshot.
-    for a in 0..3 {
-        let lo = b.un(UnOp::Wrap, ValTy::I64, l(min[a]));
-        b.emit(Inst::SetGlobal(st.min[a], l(lo)));
-        let n = b.un(UnOp::Wrap, ValTy::I64, l(size[a]));
-        b.emit(Inst::SetGlobal(st.size[a], l(n)));
-    }
-    b.emit(Inst::SetGlobal(st.values, l(values)));
     b.emit(Inst::SetGlobal(st.words, l(words_n)));
     b.emit(Inst::SetGlobal(st.missing, l(missing)));
-    // The targets: kept where they are and passed over to reach the options, or, for
-    // a stroke, read for its area's members.
+    // The targets: kept where they are (a `cell` brush reads them one by one,
+    // [`next_fn`]) and passed over to reach the options, or, for an area call, read
+    // for its members.
     let n = read_varint32(&mut b, p);
-    let targets = b.set(ValTy::I32, Expr::Op(l(p)));
-    let read = if stroke {
-        let bytes = b.bin32(BinOp::Mul, l(n), i32c(area::TARGET));
-        b.call_fn(runtime::ALLOC, vec![l(bytes), i32c(8)], &[ValTy::I32])[0]
-    } else {
-        b.set(ValTy::I32, Expr::Op(i32c(0)))
-    };
-    b.emit(Inst::SetGlobal(st.targets, l(read)));
+    b.emit(Inst::SetGlobal(st.cursor, l(p)));
+    b.emit(Inst::SetGlobal(st.left, l(n)));
     b.emit(Inst::SetGlobal(st.targets_n, l(n)));
+    let read = b.set(ValTy::I32, Expr::Op(i32c(0)));
+    b.if_(l(stroke), |b| {
+        let bytes = b.bin32(BinOp::Mul, l(n), i32c(area::TARGET));
+        let at = b.call_fn(runtime::ALLOC, vec![l(bytes), i32c(8)], &[ValTy::I32])[0];
+        b.assign(read, Expr::Op(l(at)));
+    });
+    b.emit(Inst::SetGlobal(st.targets, l(read)));
     let k = b.set(ValTy::I32, Expr::Op(i32c(0)));
     b.loop_(|b| {
         let done = b.bin32(BinOp::GeU, l(k), l(n));
         b.emit(Inst::BrIf(l(done), 1));
-        if stroke {
-            let at = b.bin32(BinOp::Mul, l(k), i32c(area::TARGET));
-            let at = b.bin32(BinOp::Add, l(read), l(at));
-            for a in 0..3 {
-                let v = read_zigzag(b, p);
-                let v = b.un(UnOp::Wrap, ValTy::I64, l(v));
-                b.store(MemTy::I32, l(at), a * 4, l(v));
-            }
-            read_varint(b, p);
-        } else {
-            for _ in 0..4 {
-                read_varint(b, p);
-            }
+        let at = b.bin32(BinOp::Mul, l(k), i32c(area::TARGET));
+        let at = b.bin32(BinOp::Add, l(read), l(at));
+        for a in 0..3 {
+            let v = read_zigzag(b, p);
+            let v = b.un(UnOp::Wrap, ValTy::I64, l(v));
+            b.if_(l(stroke), |b| b.store(MemTy::I32, l(at), a * 4, l(v)));
         }
+        read_varint(b, p);
         b.assign(k, Expr::Bin(BinOp::Add, ValTy::I32, l(k), i32c(1)));
         b.emit(Inst::Br(0));
     });
-    // The brush's frame: its constants, then its options as the stroke set them.
-    let frame_size = br.layout.size.max(8) as i32;
-    let frame = b.call_fn(
-        runtime::ALLOC,
-        vec![i32c(frame_size), i32c(8)],
-        &[ValTy::I32],
-    )[0];
-    b.emit(Inst::Zero {
-        dst: l(frame),
-        len: i32c(frame_size),
-    });
-    b.emit(Inst::SetGlobal(st.faulted, i32c(0)));
+    // The options, each decoded (ResolvedValue: Int, Float, Boolean, Block, Choice,
+    // Blocks, Blueprints) into a record: its id's place and length, its tag, and its
+    // value where its kind keeps it.
     let count = read_varint32(&mut b, p);
+    let bytes = b.bin32(BinOp::Mul, l(count), i32c(OPT));
+    let opts = b.call_fn(runtime::ALLOC, vec![l(bytes), i32c(8)], &[ValTy::I32])[0];
+    b.emit(Inst::SetGlobal(st.opts, l(opts)));
+    b.emit(Inst::SetGlobal(st.opts_n, l(count)));
     let k = b.set(ValTy::I32, Expr::Op(i32c(0)));
     b.loop_(|b| {
         let done = b.bin32(BinOp::GeU, l(k), l(count));
         b.emit(Inst::BrIf(l(done), 1));
+        let rec = b.bin32(BinOp::Mul, l(k), i32c(OPT));
+        let rec = b.bin32(BinOp::Add, l(opts), l(rec));
+        b.emit(Inst::Zero {
+            dst: l(rec),
+            len: i32c(OPT),
+        });
         let id_len = read_varint32(b, p);
-        let id = b.set(ValTy::I32, Expr::Op(l(p)));
+        b.store(MemTy::I32, l(rec), 0, l(p));
+        b.store(MemTy::I32, l(rec), 4, l(id_len));
         advance(b, p, l(id_len));
         let tag = read_varint32(b, p);
-        // Each kind's value read (ResolvedValue: Int, Float, Boolean, Block, Choice,
-        // Blocks, Blueprints), then stored where the setting of its id is.
-        let int = b.local(ValTy::I64);
-        let float = b.local(ValTy::F64);
-        let small = b.local(ValTy::I32);
-        let at = b.local(ValTy::I32);
-        let len = b.local(ValTy::I32);
+        b.store(MemTy::I32, l(rec), 8, l(tag));
         for t in 0..7 {
             let is = b.bin32(BinOp::Eq, l(tag), i32c(t));
             b.if_(l(is), |b| match t {
                 0 => {
                     let v = read_zigzag(b, p);
-                    b.assign(int, Expr::Op(l(v)));
+                    b.store(MemTy::I64, l(rec), 24, l(v));
                 }
                 1 => {
                     let v = b.load(MemTy::F64, l(p), 0);
-                    b.assign(float, Expr::Op(l(v)));
+                    b.store(MemTy::F64, l(rec), 32, l(v));
                     advance(b, p, i32c(8));
                 }
                 2 => {
                     let v = b.load(MemTy::U8, l(p), 0);
-                    b.assign(small, Expr::Op(l(v)));
+                    b.store(MemTy::I32, l(rec), 12, l(v));
                     advance(b, p, i32c(1));
                 }
                 3 => {
                     let v = read_varint32(b, p);
-                    b.assign(small, Expr::Op(l(v)));
+                    b.store(MemTy::I32, l(rec), 12, l(v));
                 }
                 4 => {
                     let n = read_varint32(b, p);
-                    b.assign(at, Expr::Op(l(p)));
-                    b.assign(len, Expr::Op(l(n)));
+                    b.store(MemTy::I32, l(rec), 16, l(p));
+                    b.store(MemTy::I32, l(rec), 20, l(n));
                     advance(b, p, l(n));
                 }
                 _ => {
@@ -1528,53 +1543,8 @@ fn apply_fn(
                         b.assign(j, Expr::Bin(BinOp::Add, ValTy::I32, l(j), i32c(1)));
                         b.emit(Inst::Br(0));
                     });
-                    b.assign(at, Expr::Op(l(rows)));
-                    b.assign(len, Expr::Op(l(n)));
-                }
-            });
-        }
-        for (si, kind) in br.options.iter().enumerate() {
-            let Some(kind) = kind else { continue };
-            let (d, dl) = opt_ids[si].clone();
-            let same = b.call_fn(
-                runtime::STR_EQ,
-                vec![l(id), l(id_len), d, dl],
-                &[ValTy::I32],
-            )[0];
-            let off = br.layout.setting(si).offset;
-            let choices = &choice_words[si];
-            b.if_(l(same), |b| match kind {
-                &OptKind::Int { min, max, step, .. } => {
-                    let v = kept_int(b, int, min, max, step);
-                    b.store(MemTy::I64, l(frame), off, l(v));
-                }
-                &OptKind::Float {
-                    min,
-                    max,
-                    step,
-                    unit,
-                    ..
-                } => {
-                    let v = kept_float(b, float, min, max, step, unit);
-                    b.store(MemTy::F64, l(frame), off, l(v));
-                }
-                OptKind::Boolean(_) => b.store(MemTy::I32, l(frame), off, l(small)),
-                OptKind::Block(_) => b.store(MemTy::I32, l(frame), off, l(small)),
-                OptKind::Choice { .. } => {
-                    for (c, (cw, cl)) in choices.iter().enumerate() {
-                        let is = b.call_fn(
-                            runtime::STR_EQ,
-                            vec![l(at), l(len), cw.clone(), cl.clone()],
-                            &[ValTy::I32],
-                        )[0];
-                        b.if_(l(is), |b| {
-                            b.store(MemTy::I32, l(frame), off, i32c(c as i32))
-                        });
-                    }
-                }
-                OptKind::Blocks(_) | OptKind::Blueprints(_) => {
-                    b.store(MemTy::I32, l(frame), off, l(at));
-                    b.store(MemTy::I32, l(frame), off + 4, l(len));
+                    b.store(MemTy::I32, l(rec), 16, l(rows));
+                    b.store(MemTy::I32, l(rec), 20, l(n));
                 }
             });
         }
@@ -1582,6 +1552,9 @@ fn apply_fn(
         b.emit(Inst::Br(0));
     });
     let seed = read_varint(&mut b, p);
+    let seed_at = b.call_fn(runtime::ALLOC, vec![i32c(8), i32c(8)], &[ValTy::I32])[0];
+    b.store(MemTy::I64, l(seed_at), 0, l(seed));
+    b.emit(Inst::SetGlobal(st.seed, l(seed_at)));
     // write_reach (a byte), resume (an option of bytes), max_writes, value_count.
     advance(&mut b, p, i32c(1));
     let resumes = b.load(MemTy::U8, l(p), 0);
@@ -1597,21 +1570,17 @@ fn apply_fn(
     // passed over.
     let types = b.set(ValTy::I32, Expr::Op(i32c(0)));
     let types_n = b.set(ValTy::I32, Expr::Op(i32c(0)));
-    let named_at = b.call_fn(
-        runtime::ALLOC,
-        vec![i32c((named.len() * 8).max(8) as i32), i32c(8)],
-        &[ValTy::I32],
-    )[0];
+    let named_bytes = b.bin32(BinOp::Mul, l(named_n), i32c(8));
+    let named_bytes = b.bin32(BinOp::Add, l(named_bytes), i32c(8));
+    let named_at = b.call_fn(runtime::ALLOC, vec![l(named_bytes), i32c(8)], &[ValTy::I32])[0];
     b.emit(Inst::SetGlobal(st.named, l(named_at)));
     let has_named = b.set(ValTy::I32, Expr::Op(i32c(0)));
     let has_types = b.set(ValTy::I32, Expr::Op(i32c(0)));
     let has_sets = b.set(ValTy::I32, Expr::Op(i32c(0)));
     let has_area = b.set(ValTy::I32, Expr::Op(i32c(0)));
-    let sets = b.call_fn(
-        runtime::ALLOC,
-        vec![i32c((traits.len() * 8).max(8) as i32), i32c(8)],
-        &[ValTy::I32],
-    )[0];
+    let sets_bytes = b.bin32(BinOp::Mul, l(traits_n), i32c(8));
+    let sets_bytes = b.bin32(BinOp::Add, l(sets_bytes), i32c(8));
+    let sets = b.call_fn(runtime::ALLOC, vec![l(sets_bytes), i32c(8)], &[ValTy::I32])[0];
     let cols = b.set(ValTy::I32, Expr::Op(i32c(0)));
     let cols_n = b.set(ValTy::I32, Expr::Op(i32c(0)));
     let bad = b.set(ValTy::I32, Expr::Op(i32c(0)));
@@ -1632,7 +1601,7 @@ fn apply_fn(
             b.assign(has_named, Expr::Op(i32c(1)));
             // As many values as the brush names blocks, in its order.
             let n = read_varint32(b, q);
-            let wrong = b.bin32(BinOp::Ne, l(n), i32c(named.len() as i32));
+            let wrong = b.bin32(BinOp::Ne, l(n), l(named_n));
             b.if_else(
                 l(wrong),
                 |b| b.assign(bad, Expr::Op(i32c(1))),
@@ -1692,7 +1661,7 @@ fn apply_fn(
         let is_sets = b.bin32(BinOp::And, l(is_sets), l(first));
         b.if_(l(is_sets), |b| {
             b.assign(has_sets, Expr::Op(i32c(1)));
-            read_trait_sets(b, q, end, sets, traits.len(), bad);
+            read_trait_sets(b, q, end, sets, l(traits_n), bad);
         });
         let is_area = b.bin32(BinOp::Eq, l(tag), i32c(AREA));
         let first = b.set(ValTy::I32, Expr::Un(UnOp::Eqz, ValTy::I32, l(has_area)));
@@ -1707,35 +1676,406 @@ fn apply_fn(
     b.if_(l(bad), |b| {
         b.ret(vec![i32c(0), malformed.0.clone(), malformed.1.clone()]);
     });
-    // Every brush reads named blocks and types; one that asks traits, their sets; a
-    // stroke, its area.
-    let mut all = b.bin32(BinOp::And, l(has_named), l(has_types));
-    if !traits.is_empty() {
-        all = b.bin32(BinOp::And, l(all), l(has_sets));
-    }
-    if stroke {
-        all = b.bin32(BinOp::And, l(all), l(has_area));
-    }
+    // Every brush reads named blocks and types; one that asks traits, their sets; an
+    // area call, its area.
+    let all = b.bin32(BinOp::And, l(has_named), l(has_types));
+    let no_traits = b.bin32(BinOp::Eq, l(traits_n), i32c(0));
+    let sets_ok = b.bin32(BinOp::Or, l(no_traits), l(has_sets));
+    let all = b.bin32(BinOp::And, l(all), l(sets_ok));
+    let no_area = b.set(ValTy::I32, Expr::Un(UnOp::Eqz, ValTy::I32, l(stroke)));
+    let area_ok = b.bin32(BinOp::Or, l(no_area), l(has_area));
+    let all = b.bin32(BinOp::And, l(all), l(area_ok));
     let lacks = b.set(ValTy::I32, Expr::Un(UnOp::Eqz, ValTy::I32, l(all)));
     b.if_(l(lacks), |b| {
         b.ret(vec![i32c(0), untyped.0.clone(), untyped.1.clone()]);
     });
-    // Each named block's type, and each block option's.
-    let type_of = |b: &mut FnBuilder, at: Local, offset: u32| {
-        let v = b.load(MemTy::I32, l(at), offset);
-        let t = b.call_fn(TYPE_OF, vec![l(types), l(types_n), l(v)], &[ValTy::I32])[0];
-        b.store(MemTy::I32, l(at), offset + 4, l(t));
-    };
+    // Each named block's type.
     let j = b.set(ValTy::I32, Expr::Op(i32c(0)));
     b.loop_(|b| {
-        let done = b.bin32(BinOp::GeU, l(j), i32c(named.len() as i32));
+        let done = b.bin32(BinOp::GeU, l(j), l(named_n));
         b.emit(Inst::BrIf(l(done), 1));
         let at = b.bin32(BinOp::Mul, l(j), i32c(8));
         let at = b.bin32(BinOp::Add, l(named_at), l(at));
-        type_of(b, at, 0);
+        let v = b.load(MemTy::I32, l(at), 0);
+        let t = b.call_fn(TYPE_OF, vec![l(types), l(types_n), l(v)], &[ValTy::I32])[0];
+        b.store(MemTy::I32, l(at), 4, l(t));
         b.assign(j, Expr::Bin(BinOp::Add, ValTy::I32, l(j), i32c(1)));
         b.emit(Inst::Br(0));
     });
+    // What the brush's members read of the call: its types, its area and its trait
+    // sets.
+    b.emit(Inst::SetGlobal(st.types, l(types)));
+    b.emit(Inst::SetGlobal(st.types_n, l(types_n)));
+    b.emit(Inst::SetGlobal(st.cols, l(cols)));
+    b.emit(Inst::SetGlobal(st.cols_n, l(cols_n)));
+    b.emit(Inst::SetGlobal(st.trait_sets, l(sets)));
+    b.emit(Inst::SetGlobal(st.traits_n, l(traits_n)));
+    b.emit(Inst::SetGlobal(st.faulted, i32c(0)));
+    b.ret(vec![i32c(1), i32c(0), i32c(0)]);
+    b.finish()
+}
+
+/// `patina.brush.cells_begin()`: a `cell` brush's batch starts: room for a write a
+/// target, none made, nothing wrong.
+fn cells_begin_fn(st: State) -> Function {
+    let mut b = FnBuilder::new(CELLS_BEGIN, vec![], vec![]);
+    let cap = b.bin32(BinOp::Mul, g(st.left), i32c(WRITE_MAX));
+    let buf = b.call_fn(runtime::ALLOC, vec![l(cap), i32c(1)], &[ValTy::I32])[0];
+    b.emit(Inst::SetGlobal(st.buf, l(buf)));
+    b.emit(Inst::SetGlobal(st.w, l(buf)));
+    b.emit(Inst::SetGlobal(st.writes_out, i32c(0)));
+    b.emit(Inst::SetGlobal(st.err, i32c(0)));
+    let cell = b.call_fn(runtime::ALLOC, vec![i32c(CELL), i32c(8)], &[ValTy::I32])[0];
+    b.emit(Inst::SetGlobal(st.cell, l(cell)));
+    b.finish()
+}
+
+/// `patina.brush.next() -> (more, x, y, z, now, now_type)`: a `cell` brush's next
+/// target: where it is, the block there and its type, its draw's state seeded from
+/// the stroke's seed and the place. None when the batch is done, or when the target
+/// can't be read (outside the snapshot, or unloaded), which stops the batch with why.
+fn next_fn(st: State) -> Function {
+    let mut b = FnBuilder::new(
+        NEXT,
+        vec![],
+        vec![
+            ValTy::I32,
+            ValTy::I64,
+            ValTy::I64,
+            ValTy::I64,
+            ValTy::I32,
+            ValTy::I32,
+        ],
+    );
+    let none = || vec![i32c(0), i64c(0), i64c(0), i64c(0), i32c(0), i32c(0)];
+    let done = b.bin32(BinOp::Eq, g(st.left), i32c(0));
+    b.if_(l(done), |b| b.ret(none()));
+    let left = b.bin32(BinOp::Sub, g(st.left), i32c(1));
+    b.emit(Inst::SetGlobal(st.left, l(left)));
+    let q = b.set(ValTy::I32, Expr::Op(g(st.cursor)));
+    let pos = [
+        read_zigzag(&mut b, q),
+        read_zigzag(&mut b, q),
+        read_zigzag(&mut b, q),
+    ];
+    let index = read_varint(&mut b, q);
+    b.emit(Inst::SetGlobal(st.cursor, l(q)));
+    // Its index for its write, and its place for an error.
+    let cell = b.set(ValTy::I32, Expr::Op(g(st.cell)));
+    b.store(MemTy::I64, l(cell), 0, l(index));
+    for (a, at) in pos.iter().enumerate() {
+        b.store(MemTy::I64, l(cell), 8 + a as u32 * 8, l(*at));
+    }
+    // Where it is in the region, if it is in it.
+    let mut rel = Vec::new();
+    let mut inside = b.set(ValTy::I32, Expr::Op(i32c(1)));
+    for (a, at) in pos.iter().enumerate() {
+        let lo = b.un(UnOp::ExtendS, ValTy::I32, g(st.min[a]));
+        let r = b.bin64(BinOp::Sub, l(*at), l(lo));
+        let n = b.un(UnOp::ExtendU, ValTy::I32, g(st.size[a]));
+        let ok = b.bin64(BinOp::LtU, l(r), l(n));
+        inside = b.bin32(BinOp::And, l(inside), l(ok));
+        rel.push((r, n));
+    }
+    let outside = b.set(ValTy::I32, Expr::Un(UnOp::Eqz, ValTy::I32, l(inside)));
+    b.if_(l(outside), |b| {
+        b.emit(Inst::SetGlobal(st.err, i32c(2)));
+        b.ret(none());
+    });
+    let row = b.bin64(BinOp::Mul, l(rel[1].1), l(rel[2].0));
+    let row = b.bin64(BinOp::Add, l(row), l(rel[1].0));
+    let at = b.bin64(BinOp::Mul, l(row), l(rel[0].1));
+    let at = b.bin64(BinOp::Add, l(at), l(rel[0].0));
+    let at32 = b.un(UnOp::Wrap, ValTy::I64, l(at));
+    // Not loaded: reading it is an error, never a default.
+    let word = b.bin32(BinOp::ShrU, l(at32), i32c(6));
+    let listed = b.bin32(BinOp::LtU, l(word), g(st.words));
+    b.if_(l(listed), |b| {
+        let w = b.bin32(BinOp::Mul, l(word), i32c(8));
+        let w = b.bin32(BinOp::Add, g(st.missing), l(w));
+        let bits = b.load(MemTy::I64, l(w), 0);
+        let bit = b.bin64(BinOp::And, l(at), i64c(63));
+        let bit = b.bin64(BinOp::ShrU, l(bits), l(bit));
+        let bit = b.bin64(BinOp::And, l(bit), i64c(1));
+        let gone = b.un(UnOp::Wrap, ValTy::I64, l(bit));
+        b.if_(l(gone), |b| {
+            b.emit(Inst::SetGlobal(st.err, i32c(1)));
+            b.ret(none());
+        });
+    });
+    let v = b.bin32(BinOp::Mul, l(at32), i32c(4));
+    let v = b.bin32(BinOp::Add, g(st.values), l(v));
+    let now = b.load(MemTy::I32, l(v), 0);
+    let now_type = b.call_fn(
+        TYPE_OF,
+        vec![g(st.types), g(st.types_n), l(now)],
+        &[ValTy::I32],
+    )[0];
+    // The draw's state for this position: the stroke's seed and the place.
+    let s = b.bin64(
+        BinOp::Mul,
+        l(pos[0]),
+        i64c(0x9E37_79B9_7F4A_7C15_u64 as i64),
+    );
+    let t = b.bin64(
+        BinOp::Mul,
+        l(pos[1]),
+        i64c(0xC2B2_AE3D_27D4_EB4F_u64 as i64),
+    );
+    let u = b.bin64(
+        BinOp::Mul,
+        l(pos[2]),
+        i64c(0x1656_67B1_9E37_79F9_u64 as i64),
+    );
+    let s = b.bin64(BinOp::Xor, l(s), l(t));
+    let s = b.bin64(BinOp::Xor, l(s), l(u));
+    let seed = b.load(MemTy::I64, g(st.seed), 0);
+    let s = b.bin64(BinOp::Xor, l(s), l(seed));
+    let s = mix(&mut b, s);
+    b.store(MemTy::I64, g(st.rng), 0, l(s));
+    b.ret(vec![
+        i32c(1),
+        l(pos[0]),
+        l(pos[1]),
+        l(pos[2]),
+        l(now),
+        l(now_type),
+    ]);
+    b.finish()
+}
+
+/// `patina.brush.put(x, y, z, value)`: a `cell` brush's write at the target
+/// [`next_fn`] gave, with that target's index.
+fn put_fn(st: State) -> Function {
+    let mut b = FnBuilder::new(
+        PUT,
+        vec![ValTy::I64, ValTy::I64, ValTy::I64, ValTy::I32],
+        vec![],
+    );
+    let w = b.set(ValTy::I32, Expr::Op(g(st.w)));
+    for a in 0..3 {
+        let v = b.param(a);
+        write_zigzag(&mut b, w, v);
+    }
+    let value = b.param(3);
+    let v = b.un(UnOp::ExtendU, ValTy::I32, l(value));
+    write_varint(&mut b, w, l(v));
+    let index = b.load(MemTy::I64, g(st.cell), 0);
+    write_varint(&mut b, w, l(index));
+    b.emit(Inst::SetGlobal(st.w, l(w)));
+    let n = b.bin32(BinOp::Add, g(st.writes_out), i32c(1));
+    b.emit(Inst::SetGlobal(st.writes_out, l(n)));
+    b.finish()
+}
+
+/// `patina.brush.cells_reply() -> (1, ptr, len)`: a `cell` brush's reply, version
+/// 1.1: its writes, or why the batch stopped (a fault, or a target it couldn't
+/// read), then no extensions.
+fn cells_reply_fn(m: &mut Module, st: State, sites: &Sites) -> Function {
+    let fault = FaultWords {
+        code: words(m, "patina.fault"),
+        key: words(m, manifold_plain_key()),
+        text: words(m, "text"),
+    };
+    let unloaded = (
+        words(m, "read-unloaded"),
+        words(m, "enki.brush.error.read_unloaded"),
+    );
+    let outside = (
+        words(m, "read-out-of-reach"),
+        words(m, "enki.brush.error.read_out_of_reach"),
+    );
+    let xyz = [words(m, "x"), words(m, "y"), words(m, "z")];
+    let mut b = FnBuilder::new(
+        CELLS_REPLY,
+        vec![],
+        vec![ValTy::I32, ValTy::I32, ValTy::I32],
+    );
+    let buf = b.set(ValTy::I32, Expr::Op(g(st.buf)));
+    let wrote = b.bin32(BinOp::Sub, g(st.w), l(buf));
+    let room = b.bin32(BinOp::Add, l(wrote), i32c(512));
+    let room = b.bin32(BinOp::Add, l(room), g(st.reason_len));
+    let reply = b.call_fn(runtime::ALLOC, vec![l(room), i32c(1)], &[ValTy::I32])[0];
+    let r = b.set(ValTy::I32, Expr::Op(l(reply)));
+    write_byte(&mut b, r, API_MAJOR as i32);
+    write_byte(&mut b, r, API_MINOR as i32);
+    let err = b.set(ValTy::I32, Expr::Op(g(st.err)));
+    let fine = b.set(ValTy::I32, Expr::Un(UnOp::Eqz, ValTy::I32, l(err)));
+    let cell = b.set(ValTy::I32, Expr::Op(g(st.cell)));
+    let at: Vec<Local> = (0..3)
+        .map(|a| b.load(MemTy::I64, l(cell), 8 + a * 8))
+        .collect();
+    let at = [at[0], at[1], at[2]];
+    b.if_else(
+        l(fine),
+        |b| {
+            write_byte(b, r, 0); // Ok
+            let n64 = b.un(UnOp::ExtendU, ValTy::I32, g(st.writes_out));
+            write_varint(b, r, l(n64));
+            write_bytes(b, r, l(buf), l(wrote));
+            write_byte(b, r, 0); // more: none
+        },
+        |b| {
+            write_byte(b, r, 1); // Err
+            let faulted = b.bin32(BinOp::Eq, l(err), i32c(3));
+            b.if_else(
+                l(faulted),
+                |b| write_fault(b, r, st, sites, &fault),
+                |b| {
+                    let unl = b.bin32(BinOp::Eq, l(err), i32c(1));
+                    let (u, o) = (unloaded.clone(), outside.clone());
+                    let xyz = xyz.clone();
+                    b.if_else(
+                        l(unl),
+                        |b| error_at(b, r, u.0, u.1, &xyz, at),
+                        |b| error_at(b, r, o.0, o.1, &xyz, at),
+                    );
+                },
+            );
+        },
+    );
+    write_byte(&mut b, r, 0); // no extensions
+    let len = b.bin32(BinOp::Sub, l(r), l(reply));
+    b.ret(vec![i32c(1), l(reply), l(len)]);
+    b.finish()
+}
+
+/// `apply(input, len) -> (ok, ptr, len)`: one batch of brush `br` (the `i`th): the
+/// reply's bytes when `ok`, else the words of a request this compiler can't read.
+/// What every brush reads of its request is [`read_fn`]'s, once for the mod; what is
+/// the brush's own is here: its frame (its options and constants), its blocks' types,
+/// the traits it asks, and the calls of its own code.
+#[allow(clippy::too_many_arguments)]
+fn apply_fn(
+    m: &mut Module,
+    br: &Brush<'_>,
+    i: usize,
+    st: State,
+    block: Option<Ty>,
+    named: &[String],
+    traits: &[String],
+) -> Result<Function, String> {
+    let stroke = matches!(br.kind, Kind::Stroke(_));
+    let trait_words: Vec<(Operand, Operand)> = traits.iter().map(|t| words(m, t)).collect();
+    let opt_ids: Vec<(Operand, Operand)> =
+        br.sig.settings.iter().map(|s| words(m, &s.name)).collect();
+    // A choice's words, by setting.
+    let choice_words: Vec<Vec<(Operand, Operand)>> = br
+        .options
+        .iter()
+        .map(|o| match o {
+            Some(OptKind::Choice { choices, .. }) => choices.iter().map(|c| words(m, c)).collect(),
+            _ => Vec::new(),
+        })
+        .collect();
+
+    let mut b = FnBuilder::new(
+        format!("{APPLY}{i}"),
+        vec![ValTy::I32, ValTy::I32],
+        vec![ValTy::I32, ValTy::I32, ValTy::I32],
+    );
+    let input = b.param(0);
+    let read = b.call_fn(
+        READ,
+        vec![
+            l(input),
+            i32c(named.len() as i32),
+            i32c(traits.len() as i32),
+            i32c(i32::from(stroke)),
+        ],
+        &[ValTy::I32, ValTy::I32, ValTy::I32],
+    );
+    let refused = b.set(ValTy::I32, Expr::Un(UnOp::Eqz, ValTy::I32, l(read[0])));
+    b.if_(l(refused), |b| {
+        b.ret(vec![i32c(0), l(read[1]), l(read[2])]);
+    });
+    // The brush's frame: its options as the stroke set them, then its constants.
+    let frame_size = br.layout.size.max(8) as i32;
+    let frame = b.call_fn(
+        runtime::ALLOC,
+        vec![i32c(frame_size), i32c(8)],
+        &[ValTy::I32],
+    )[0];
+    b.emit(Inst::Zero {
+        dst: l(frame),
+        len: i32c(frame_size),
+    });
+    if br.options.iter().any(Option::is_some) {
+        let k = b.set(ValTy::I32, Expr::Op(i32c(0)));
+        b.loop_(|b| {
+            let done = b.bin32(BinOp::GeU, l(k), g(st.opts_n));
+            b.emit(Inst::BrIf(l(done), 1));
+            let rec = b.bin32(BinOp::Mul, l(k), i32c(OPT));
+            let rec = b.bin32(BinOp::Add, g(st.opts), l(rec));
+            b.assign(k, Expr::Bin(BinOp::Add, ValTy::I32, l(k), i32c(1)));
+            let id = b.load(MemTy::I32, l(rec), 0);
+            let id_len = b.load(MemTy::I32, l(rec), 4);
+            for (si, kind) in br.options.iter().enumerate() {
+                let Some(kind) = kind else { continue };
+                let (d, dl) = opt_ids[si].clone();
+                let same = b.call_fn(
+                    runtime::STR_EQ,
+                    vec![l(id), l(id_len), d, dl],
+                    &[ValTy::I32],
+                )[0];
+                let off = br.layout.setting(si).offset;
+                let choices = &choice_words[si];
+                b.if_(l(same), |b| match kind {
+                    &OptKind::Int { min, max, step, .. } => {
+                        let given = b.load(MemTy::I64, l(rec), 24);
+                        let v = kept_int(b, given, min, max, step);
+                        b.store(MemTy::I64, l(frame), off, l(v));
+                    }
+                    &OptKind::Float {
+                        min,
+                        max,
+                        step,
+                        unit,
+                        ..
+                    } => {
+                        let given = b.load(MemTy::F64, l(rec), 32);
+                        let v = kept_float(b, given, min, max, step, unit);
+                        b.store(MemTy::F64, l(frame), off, l(v));
+                    }
+                    OptKind::Boolean(_) | OptKind::Block(_) => {
+                        let v = b.load(MemTy::I32, l(rec), 12);
+                        b.store(MemTy::I32, l(frame), off, l(v));
+                    }
+                    OptKind::Choice { .. } => {
+                        let at = b.load(MemTy::I32, l(rec), 16);
+                        let len = b.load(MemTy::I32, l(rec), 20);
+                        for (c, (cw, cl)) in choices.iter().enumerate() {
+                            let is = b.call_fn(
+                                runtime::STR_EQ,
+                                vec![l(at), l(len), cw.clone(), cl.clone()],
+                                &[ValTy::I32],
+                            )[0];
+                            b.if_(l(is), |b| {
+                                b.store(MemTy::I32, l(frame), off, i32c(c as i32))
+                            });
+                        }
+                    }
+                    OptKind::Blocks(_) | OptKind::Blueprints(_) => {
+                        let at = b.load(MemTy::I32, l(rec), 16);
+                        let len = b.load(MemTy::I32, l(rec), 20);
+                        b.store(MemTy::I32, l(frame), off, l(at));
+                        b.store(MemTy::I32, l(frame), off + 4, l(len));
+                    }
+                });
+            }
+            b.emit(Inst::Br(0));
+        });
+    }
+    // Each block option's type.
+    let type_of = |b: &mut FnBuilder, at: Local, offset: u32| {
+        let v = b.load(MemTy::I32, l(at), offset);
+        let t = b.call_fn(
+            TYPE_OF,
+            vec![g(st.types), g(st.types_n), l(v)],
+            &[ValTy::I32],
+        )[0];
+        b.store(MemTy::I32, l(at), offset + 4, l(t));
+    };
     for (si, kind) in br.options.iter().enumerate() {
         let off = br.layout.setting(si).offset;
         match kind {
@@ -1749,9 +2089,7 @@ fn apply_fn(
                     b.emit(Inst::BrIf(l(done), 1));
                     let row = b.bin32(BinOp::Mul, l(j), i32c(16));
                     let row = b.bin32(BinOp::Add, l(rows), l(row));
-                    let v = b.load(MemTy::I32, l(row), 0);
-                    let t = b.call_fn(TYPE_OF, vec![l(types), l(types_n), l(v)], &[ValTy::I32])[0];
-                    b.store(MemTy::I32, l(row), 8, l(t));
+                    type_of(b, row, 0);
                     b.assign(j, Expr::Bin(BinOp::Add, ValTy::I32, l(j), i32c(1)));
                     b.emit(Inst::Br(0));
                 });
@@ -1759,31 +2097,23 @@ fn apply_fn(
             _ => {}
         }
     }
-    // What the brush's members read of the call: its types, its area, the traits it
-    // asks (each key's words and its set), air's value and the seed.
-    b.emit(Inst::SetGlobal(st.types, l(types)));
-    b.emit(Inst::SetGlobal(st.types_n, l(types_n)));
-    b.emit(Inst::SetGlobal(st.cols, l(cols)));
-    b.emit(Inst::SetGlobal(st.cols_n, l(cols_n)));
-    b.emit(Inst::SetGlobal(st.trait_sets, l(sets)));
-    b.emit(Inst::SetGlobal(st.traits_n, i32c(traits.len() as i32)));
-    let keys = b.call_fn(
-        runtime::ALLOC,
-        vec![i32c((traits.len() * 8).max(8) as i32), i32c(4)],
-        &[ValTy::I32],
-    )[0];
-    for (t, (kw, kl)) in trait_words.iter().enumerate() {
-        b.store(MemTy::I32, l(keys), t as u32 * 8, kw.clone());
-        b.store(MemTy::I32, l(keys), t as u32 * 8 + 4, kl.clone());
+    // The traits it asks (each key's words), and air's value.
+    if !traits.is_empty() {
+        let keys = b.call_fn(
+            runtime::ALLOC,
+            vec![i32c((traits.len() * 8) as i32), i32c(4)],
+            &[ValTy::I32],
+        )[0];
+        for (t, (kw, kl)) in trait_words.iter().enumerate() {
+            b.store(MemTy::I32, l(keys), t as u32 * 8, kw.clone());
+            b.store(MemTy::I32, l(keys), t as u32 * 8 + 4, kl.clone());
+        }
+        b.emit(Inst::SetGlobal(st.trait_keys, l(keys)));
     }
-    b.emit(Inst::SetGlobal(st.trait_keys, l(keys)));
     if let Some(at) = named.iter().position(|k| k == AIR) {
-        let v = b.load(MemTy::I32, l(named_at), at as u32 * 8);
+        let v = b.load(MemTy::I32, g(st.named), at as u32 * 8);
         b.emit(Inst::SetGlobal(st.air, l(v)));
     }
-    let seed_at = b.call_fn(runtime::ALLOC, vec![i32c(8), i32c(8)], &[ValTy::I32])[0];
-    b.store(MemTy::I64, l(seed_at), 0, l(seed));
-    b.emit(Inst::SetGlobal(st.seed, l(seed_at)));
     // The brush's constants, a block among them from the named table.
     for (si, s) in br.sig.settings.iter().enumerate() {
         if br.options[si].is_none() {
@@ -1813,180 +2143,54 @@ fn apply_fn(
     );
     let rng = b.call_fn(runtime::ALLOC, vec![i32c(8), i32c(8)], &[ValTy::I32])[0];
     b.emit(Inst::SetGlobal(st.rng, l(rng)));
-    let fault = FaultWords {
-        code: fault_code.clone(),
-        key: plain_key.clone(),
-        text: text_arg.clone(),
-    };
-    if let Kind::Stroke(handler) = &br.kind {
-        area::stroke_body(&mut b, m, st, sites, &fault, handler, table, rng, seed)?;
-        return Ok(b.finish());
-    }
-    let err = b.set(ValTy::I32, Expr::Op(i32c(0)));
-    // Each target: where it is, the block there, then `cell`'s answer.
-    let cap = b.bin32(BinOp::Mul, l(n), i32c(WRITE_MAX));
-    let buf = b.call_fn(runtime::ALLOC, vec![l(cap), i32c(1)], &[ValTy::I32])[0];
-    let w = b.set(ValTy::I32, Expr::Op(l(buf)));
-    let writes = b.set(ValTy::I32, Expr::Op(i32c(0)));
-    let q = b.set(ValTy::I32, Expr::Op(l(targets)));
-    let k = b.set(ValTy::I32, Expr::Op(i32c(0)));
-    let err_pos = [
-        b.local(ValTy::I64),
-        b.local(ValTy::I64),
-        b.local(ValTy::I64),
-    ];
-    b.block_(|b| {
-        b.emit(Inst::BrIf(l(err), 0));
-        b.loop_(|b| {
-            let done = b.bin32(BinOp::GeU, l(k), l(n));
-            b.emit(Inst::BrIf(l(done), 1));
-            let pos = [read_zigzag(b, q), read_zigzag(b, q), read_zigzag(b, q)];
-            let index = read_varint(b, q);
-            b.assign(k, Expr::Bin(BinOp::Add, ValTy::I32, l(k), i32c(1)));
-            for a in 0..3 {
-                b.assign(err_pos[a], Expr::Op(l(pos[a])));
-            }
-            // Where it is in the region, if it is in it.
-            let rel: Vec<Local> = (0..3)
-                .map(|a| b.bin64(BinOp::Sub, l(pos[a]), l(min[a])))
-                .collect();
-            let mut inside = b.set(ValTy::I32, Expr::Op(i32c(1)));
-            for a in 0..3 {
-                let ok = b.bin64(BinOp::LtU, l(rel[a]), l(size[a]));
-                inside = b.bin32(BinOp::And, l(inside), l(ok));
-            }
-            let not_inside = b.set(ValTy::I32, Expr::Un(UnOp::Eqz, ValTy::I32, l(inside)));
-            b.if_(l(not_inside), |b| {
-                b.assign(err, Expr::Op(i32c(2)));
-                // Out of the `if`, the loop and its block.
-                b.emit(Inst::Br(2));
-            });
-            let row = b.bin64(BinOp::Mul, l(size[1]), l(rel[2]));
-            let row = b.bin64(BinOp::Add, l(row), l(rel[1]));
-            let cell = b.bin64(BinOp::Mul, l(row), l(size[0]));
-            let cell = b.bin64(BinOp::Add, l(cell), l(rel[0]));
-            let cell32 = b.un(UnOp::Wrap, ValTy::I64, l(cell));
-            // Not loaded: reading it is an error, never a default.
-            let word = b.bin32(BinOp::ShrU, l(cell32), i32c(6));
-            let listed = b.bin32(BinOp::LtU, l(word), l(words_n));
-            let gone = b.set(ValTy::I32, Expr::Op(i32c(0)));
-            b.if_(l(listed), |b| {
-                let at = b.bin32(BinOp::Mul, l(word), i32c(8));
-                let at = b.bin32(BinOp::Add, l(missing), l(at));
-                let bits = b.load(MemTy::I64, l(at), 0);
-                let bit = b.bin64(BinOp::And, l(cell), i64c(63));
-                let bit = b.bin64(BinOp::ShrU, l(bits), l(bit));
-                let bit = b.bin64(BinOp::And, l(bit), i64c(1));
-                let set = b.un(UnOp::Wrap, ValTy::I64, l(bit));
-                b.assign(gone, Expr::Op(l(set)));
-            });
-            b.if_(l(gone), |b| {
-                b.assign(err, Expr::Op(i32c(1)));
-                b.emit(Inst::Br(2));
-            });
-            let at = b.bin32(BinOp::Mul, l(cell32), i32c(4));
-            let at = b.bin32(BinOp::Add, l(values), l(at));
-            let now = b.load(MemTy::I32, l(at), 0);
-            let now_type = b.call_fn(TYPE_OF, vec![l(types), l(types_n), l(now)], &[ValTy::I32])[0];
-            // The draw's state for this position: the stroke's seed and the place.
-            let s = b.bin64(
-                BinOp::Mul,
-                l(pos[0]),
-                i64c(0x9E37_79B9_7F4A_7C15_u64 as i64),
-            );
-            let t = b.bin64(
-                BinOp::Mul,
-                l(pos[1]),
-                i64c(0xC2B2_AE3D_27D4_EB4F_u64 as i64),
-            );
-            let u = b.bin64(
-                BinOp::Mul,
-                l(pos[2]),
-                i64c(0x1656_67B1_9E37_79F9_u64 as i64),
-            );
-            let s = b.bin64(BinOp::Xor, l(s), l(t));
-            let s = b.bin64(BinOp::Xor, l(s), l(u));
-            let s = b.bin64(BinOp::Xor, l(s), l(seed));
-            let s = mix(b, s);
-            b.store(MemTy::I64, l(rng), 0, l(s));
-            let Kind::Cell(cell) = &br.kind else {
-                unreachable!("a stroke returned above")
-            };
-            let out = b.call_fn(
-                cell,
-                vec![
-                    l(table),
-                    i64c(0),
-                    i64c(0),
-                    l(pos[0]),
-                    l(pos[1]),
-                    l(pos[2]),
-                    l(now),
-                    l(now_type),
-                ],
-                &[ValTy::I32, ValTy::I32, ValTy::I32],
-            );
-            b.if_(Operand::Global(st.faulted), |b| {
-                b.assign(err, Expr::Op(i32c(3)));
-                b.emit(Inst::Br(2));
-            });
-            b.if_(l(out[0]), |b| {
-                for p in pos {
-                    write_zigzag(b, w, p);
-                }
-                let v = b.un(UnOp::ExtendU, ValTy::I32, l(out[1]));
-                write_varint(b, w, l(v));
-                write_varint(b, w, l(index));
-                b.assign(
-                    writes,
-                    Expr::Bin(BinOp::Add, ValTy::I32, l(writes), i32c(1)),
+    match &br.kind {
+        Kind::Stroke(handler) => area::stroke_body(&mut b, m, handler, table)?,
+        Kind::Cell(cell) => {
+            // Each target: where it is and the block there, then `cell`'s answer.
+            b.call_fn(CELLS_BEGIN, vec![], &[]);
+            b.loop_(|b| {
+                let t = b.call_fn(
+                    NEXT,
+                    vec![],
+                    &[
+                        ValTy::I32,
+                        ValTy::I64,
+                        ValTy::I64,
+                        ValTy::I64,
+                        ValTy::I32,
+                        ValTy::I32,
+                    ],
                 );
+                let done = b.set(ValTy::I32, Expr::Un(UnOp::Eqz, ValTy::I32, l(t[0])));
+                b.emit(Inst::BrIf(l(done), 1));
+                let out = b.call_fn(
+                    cell,
+                    vec![
+                        l(table),
+                        i64c(0),
+                        i64c(0),
+                        l(t[1]),
+                        l(t[2]),
+                        l(t[3]),
+                        l(t[4]),
+                        l(t[5]),
+                    ],
+                    &[ValTy::I32, ValTy::I32, ValTy::I32],
+                );
+                b.if_(Operand::Global(st.faulted), |b| {
+                    b.emit(Inst::SetGlobal(st.err, i32c(3)));
+                    // Out of the `if` and the loop.
+                    b.emit(Inst::Br(2));
+                });
+                b.if_(l(out[0]), |b| {
+                    b.call_fn(PUT, vec![l(t[1]), l(t[2]), l(t[3]), l(out[1])], &[]);
+                });
+                b.emit(Inst::Br(0));
             });
-            b.emit(Inst::Br(0));
-        });
-    });
-    // The reply: version 1.1, the writes or the error, then no extensions.
-    let wrote = b.bin32(BinOp::Sub, l(w), l(buf));
-    let room = b.bin32(BinOp::Add, l(wrote), i32c(512));
-    let reason_len = b.set(ValTy::I32, Expr::Op(Operand::Global(st.reason_len)));
-    let room = b.bin32(BinOp::Add, l(room), l(reason_len));
-    let reply = b.call_fn(runtime::ALLOC, vec![l(room), i32c(1)], &[ValTy::I32])[0];
-    let r = b.set(ValTy::I32, Expr::Op(l(reply)));
-    write_byte(&mut b, r, API_MAJOR as i32);
-    write_byte(&mut b, r, API_MINOR as i32);
-    let fine = b.set(ValTy::I32, Expr::Un(UnOp::Eqz, ValTy::I32, l(err)));
-    let sites = sites.clone();
-    b.if_else(
-        l(fine),
-        |b| {
-            write_byte(b, r, 0); // Ok
-            let n64 = b.un(UnOp::ExtendU, ValTy::I32, l(writes));
-            write_varint(b, r, l(n64));
-            write_bytes(b, r, l(buf), l(wrote));
-            write_byte(b, r, 0); // more: none
-        },
-        |b| {
-            write_byte(b, r, 1); // Err
-            let faulted = b.bin32(BinOp::Eq, l(err), i32c(3));
-            b.if_else(
-                l(faulted),
-                |b| write_fault(b, r, st, &sites, &fault),
-                |b| {
-                    let unl = b.bin32(BinOp::Eq, l(err), i32c(1));
-                    let (u, o) = (unloaded.clone(), outside.clone());
-                    let xyz = xyz.clone();
-                    b.if_else(
-                        l(unl),
-                        |b| error_at(b, r, u.0, u.1, &xyz, err_pos),
-                        |b| error_at(b, r, o.0, o.1, &xyz, err_pos),
-                    );
-                },
-            );
-        },
-    );
-    write_byte(&mut b, r, 0); // no extensions
-    let len = b.bin32(BinOp::Sub, l(r), l(reply));
-    b.ret(vec![i32c(1), l(reply), l(len)]);
+            let reply = b.call_fn(CELLS_REPLY, vec![], &[ValTy::I32, ValTy::I32, ValTy::I32]);
+            b.ret(vec![l(reply[0]), l(reply[1]), l(reply[2])]);
+        }
+    }
     Ok(b.finish())
 }
 
