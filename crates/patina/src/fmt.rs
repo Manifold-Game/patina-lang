@@ -14,7 +14,7 @@
 //! a file that would change; 2 when a file could not be read, parsed or written (it is
 //! left as it is), or the command line is wrong.
 //!
-//! The formatting itself is `patina_fmt::format`, which the language server calls too.
+//! The formatting itself is `patina_syntax::format::format`, which the language server calls too.
 
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -104,7 +104,7 @@ fn from_stdin(check: bool, out: &mut dyn Write, err: &mut dyn Write) -> i32 {
         let _ = writeln!(err, "patina fmt: can't read standard input: {e}");
         return 2;
     }
-    match patina_fmt::format(&src) {
+    match patina_syntax::format::format(&src) {
         Ok(formatted) if check => {
             if formatted == src {
                 0
@@ -135,7 +135,7 @@ fn one_file(path: &Path, check: bool, tally: &mut Tally, out: &mut dyn Write, er
             return;
         }
     };
-    let formatted = match patina_fmt::format(&src) {
+    let formatted = match patina_syntax::format::format(&src) {
         Ok(f) => f,
         Err(e) => {
             tally.failed += 1;

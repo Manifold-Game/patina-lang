@@ -1,7 +1,7 @@
 //! One test per rule and per choice of the formatter's spec (`specs/tools-fmt.md`):
 //! input, and the output expected. Every output is checked to be formatted already.
 
-use patina_fmt::{FormatError, format};
+use patina_syntax::format::{FormatError, format};
 
 /// Format `src` and check the result is `want`, and formats to itself.
 #[track_caller]
@@ -574,7 +574,7 @@ fn the_owner_s_style_is_left_alone() {
 
 #[test]
 fn the_meaning_check_ignores_only_what_the_rules_change() {
-    use patina_fmt::same_meaning;
+    use patina_syntax::format::same_meaning;
     let h = |body: &str| in_handler(body);
     // What the rules change.
     assert!(same_meaning(&h("a()\nb()"), &h("a();   b()")));

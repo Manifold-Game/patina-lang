@@ -1,9 +1,9 @@
 //! Laying the flat file out as text: indentation (R4), spacing within a line (R6),
 //! blank lines (R7), aligned `match` arrows (R2) and end-of-line comments (R5, C3).
 
-use patina_syntax::SyntaxKind as K;
+use crate::tree::SyntaxKind as K;
 
-use crate::flat::{Comment, Flat, GapLine, Tok};
+use super::flat::{Comment, Flat, GapLine, Tok};
 
 /// One level of indentation.
 const INDENT: usize = 4;

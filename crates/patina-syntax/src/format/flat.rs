@@ -4,9 +4,9 @@
 //! covers. Whitespace is gone: the printer makes its own.
 //!
 //! Built by one walk over the tree, as a loop (the tree may nest
-//! [`patina_syntax::MAX_TREE_DEPTH`] deep).
+//! [`crate::MAX_TREE_DEPTH`] deep).
 
-use patina_syntax::{SyntaxElement, SyntaxKind as K, SyntaxNode};
+use crate::tree::{SyntaxElement, SyntaxKind as K, SyntaxNode};
 
 /// A node of the tree, by its place in the walk (its parent comes before it).
 pub(crate) struct Node {

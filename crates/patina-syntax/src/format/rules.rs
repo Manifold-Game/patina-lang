@@ -7,9 +7,9 @@
 //!   list's closing bracket starts its own line;
 //! - C7, a `{ … }` whose inside spans lines puts its inside on lines of its own.
 
-use patina_syntax::SyntaxKind as K;
+use crate::tree::SyntaxKind as K;
 
-use crate::flat::{Flat, Gap, Tok};
+use super::flat::{Flat, Gap, Tok};
 
 pub(crate) fn apply(f: &mut Flat) {
     arm_braces(f);

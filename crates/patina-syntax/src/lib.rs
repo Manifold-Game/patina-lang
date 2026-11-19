@@ -8,8 +8,11 @@
 //! - the **recogniser** ([`parse`]): says whether a file fits all of docs/grammar.md,
 //!   where it first doesn't, and which constructs it used. The corpus runner's gap
 //!   report uses it until the tree parser covers the corpus, and then it goes.
+//!
+//! The formatter ([`format::format`], `patina fmt`) reads files with the tree parser.
 
 pub mod ast;
+pub mod format;
 pub mod grammar;
 pub mod lex;
 pub mod lexer;

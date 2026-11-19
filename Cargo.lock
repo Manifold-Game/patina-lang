@@ -84,7 +84,6 @@ name = "patina"
 version = "0.0.0"
 dependencies = [
  "patina-db",
- "patina-fmt",
  "patina-host",
  "patina-ir",
  "patina-manifold",
@@ -117,13 +116,6 @@ dependencies = [
  "patina-wasm",
  "serde_json",
  "wasmparser",
-]
-
-[[package]]
-name = "patina-fmt"
-version = "0.0.0"
-dependencies = [
- "patina-syntax",
 ]
 
 [[package]]

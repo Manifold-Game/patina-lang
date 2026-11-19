@@ -66,7 +66,7 @@ it touched.
 
 | Crate | Role | Depends on |
 |---|---|---|
-| `patina-syntax` | Lexer, lossless syntax tree, error-tolerant parser, typed AST views; later the formatter | nothing |
+| `patina-syntax` | Lexer, lossless syntax tree, error-tolerant parser, typed AST views, the formatter (`format`) | nothing |
 | `patina-host` | The host model: reads the host bundle into typed tables (kinds, members, events, effects, sides, call modes, payload schemas, WIT packages, signatures); schema-driven postcard values | `serde_json`, `wit-parser` |
 | `patina-sema` | Item trees, name resolution, the type checker, effect inference, diagnostics with quick fixes; produces typed bodies | syntax, host |
 | `patina-ir` | PIR: the mid-level IR, lowering from typed bodies, its verifier and passes (runs, later suspension and the optimiser) | sema |

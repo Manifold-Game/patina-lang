@@ -15,7 +15,7 @@
 //! Comments are compared on their own: the same text, in the same order, after the same
 //! number of code tokens, each still on a line of its own or at the end of a line.
 
-use patina_syntax::{SyntaxElement, SyntaxKind as K, SyntaxNode};
+use crate::tree::{SyntaxElement, SyntaxKind as K, SyntaxNode};
 
 #[derive(Clone, Copy, Debug)]
 enum Ev<'a> {

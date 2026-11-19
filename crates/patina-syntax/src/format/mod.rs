@@ -1,5 +1,5 @@
 //! Patina's formatter: one style, no settings. `patina fmt` runs it over files; the
-//! language server calls [`format`].
+//! language server calls [`format()`].
 //!
 //! It reads a file with the lossless tree parser and prints the same tokens again,
 //! keeping the author's line breaks (it never joins lines) and making everything within
@@ -27,7 +27,8 @@
 
 use std::fmt;
 
-use patina_syntax::{LineIndex, parse_file};
+use crate::grammar::parse_file;
+use crate::text::LineIndex;
 
 mod flat;
 mod print;
