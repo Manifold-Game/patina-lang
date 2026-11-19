@@ -443,6 +443,7 @@ action and its sound's key (section 4).
   and the server's answer wins.
 - **A struct of more than 64 bytes can't be a motion** (the engine's motion parameters
   limit): its start fails at run time, at the line; the compiler doesn't check it yet.
+  (Since 2026-11-19 the checker refuses a motion whose values could take more, P0851.)
 - From slice 6, still open: item components, asset settings in predicted runs, a
   non-predicted `on press`, browser clients keeping their old client code at a reload.
 

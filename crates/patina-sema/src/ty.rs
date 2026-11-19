@@ -479,6 +479,40 @@ impl Ty {
         )
     }
 
+    /// The most bytes a value of this type takes when it is handed to the host
+    /// as plain values (postcard: a varint for a number, a byte for a bool or
+    /// whether an optional is there, eight for a float): a motion's values, a
+    /// value given to a host function that takes a trait [X3]. What can't be
+    /// carried that way counts nothing (P0427 refuses it in a struct that goes
+    /// there).
+    pub fn postcard_size(self) -> u32 {
+        match self {
+            Ty::Struct(s) => s
+                .fields
+                .iter()
+                .map(|(_, t)| t.postcard_size())
+                .sum::<u32>()
+                .max(1),
+            Ty::Host(h) if h.repr == Repr::Point => 24,
+            Ty::Int => 10,
+            Ty::Bool => 1,
+            Ty::Enum(_) => 5,
+            t if t.is_floating() => 8,
+            // Whether it is there, then the value.
+            Ty::Opt(t) => 1 + t.postcard_size(),
+            // The case, then the widest case's values.
+            Ty::Payload(p) => {
+                5 + p
+                    .cases
+                    .iter()
+                    .map(|(_, fields)| fields.iter().map(|(_, t)| t.postcard_size()).sum::<u32>())
+                    .max()
+                    .unwrap_or(0)
+            }
+            _ => 0,
+        }
+    }
+
     /// A float underneath: plain floats and quantities.
     pub fn is_floating(self) -> bool {
         matches!(

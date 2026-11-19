@@ -466,18 +466,23 @@ impl<'a> Glue<'a> {
                     args,
                     results: vec![],
                 });
-                let failed = b.load(MemTy::U8, l(cr), 0);
-                let ok = b.un(UnOp::Eqz, ValTy::I32, l(failed));
-                b.if_(l(ok), |b| {
-                    let c = b.load(MemTy::I64, l(cr), count_po);
-                    match total {
-                        Some(t) => b.assign(t, Expr::Bin(BinOp::Add, ValTy::I64, l(t), l(c))),
-                        None => {
-                            let some = b.bin64(BinOp::Ne, l(c), i64c(0));
-                            b.if_(l(some), |b| b.ret(vec![i32c(1)]));
-                        }
+                if let Err(e) = self.refuse_read(
+                    b,
+                    m,
+                    &count_ret,
+                    cr,
+                    "what the entity carries could not be counted",
+                ) {
+                    failure = Err(e);
+                }
+                let c = b.load(MemTy::I64, l(cr), count_po);
+                match total {
+                    Some(t) => b.assign(t, Expr::Bin(BinOp::Add, ValTy::I64, l(t), l(c))),
+                    None => {
+                        let some = b.bin64(BinOp::Ne, l(c), i64c(0));
+                        b.if_(l(some), |b| b.ret(vec![i32c(1)]));
                     }
-                });
+                }
             });
             b.emit(Inst::Br(0));
         });
@@ -1781,7 +1786,13 @@ impl<'a> Glue<'a> {
         let user = b.param(0);
         // One lookup by body when the host has it (E13); else everyone's list.
         if self.resolved.player_lookup {
-            let (found, e, at) = self.player_entry(m, &mut b, "player-of", vec![l(user)])?;
+            let (found, e, at) = self.player_entry(
+                m,
+                &mut b,
+                "player-of",
+                vec![l(user)],
+                "the player could not be found",
+            )?;
             let none = b.un(UnOp::Eqz, ValTy::I32, l(found));
             b.if_(l(none), |b| b.ret(vec![i32c(0), i64c(0), i64c(0), i64c(0)]));
             let peer = b.load(MemTy::I64, l(e), at.peer);
@@ -1799,8 +1810,7 @@ impl<'a> Glue<'a> {
             args,
             results: vec![],
         });
-        let disc = b.load(MemTy::U8, l(rp), 0);
-        b.if_(l(disc), |b| b.ret(vec![i32c(0), i64c(0), i64c(0), i64c(0)]));
+        self.refuse_read(&mut b, m, &ret, rp, "the players could not be read")?;
         let ptr = b.load(MemTy::I32, l(rp), po);
         let n = b.load(MemTy::I32, l(rp), po + 4);
         let i = b.set(ValTy::I32, Expr::Op(i32c(0)));

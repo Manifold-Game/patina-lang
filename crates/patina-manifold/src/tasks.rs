@@ -482,10 +482,16 @@ impl Glue<'_> {
                             args,
                             results: vec![],
                         });
-                        let bad = b.load(MemTy::U8, l(rr), 0);
-                        let some = b.load(MemTy::U8, l(rr), rpo);
-                        let ok = b.un(UnOp::Eqz, ValTy::I32, l(bad));
-                        let live = b.bin32(BinOp::And, l(ok), l(some));
+                        if let Err(e) = self.refuse_read(
+                            b,
+                            m,
+                            &resolve_ret,
+                            rr,
+                            "the paused call's owner could not be found",
+                        ) {
+                            failure = Err(e);
+                        }
+                        let live = b.load(MemTy::U8, l(rr), rpo);
                         let target = b.load(MemTy::I64, l(rr), rpo + opt_po);
                         b.if_(l(live), |b| {
                             for d in loads {
@@ -580,10 +586,16 @@ impl Glue<'_> {
                 args,
                 results: vec![],
             });
-            let bad = b.load(MemTy::U8, l(rr), 0);
-            let some = b.load(MemTy::U8, l(rr), rpo);
-            let ok = b.un(UnOp::Eqz, ValTy::I32, l(bad));
-            let live = b.bin32(BinOp::And, l(ok), l(some));
+            if let Err(e) = self.refuse_read(
+                b,
+                m,
+                &resolve_ret,
+                rr,
+                "the paused call's owner could not be found",
+            ) {
+                failure = Err(e);
+            }
+            let live = b.load(MemTy::U8, l(rr), rpo);
             let target = b.load(MemTy::I64, l(rr), rpo + opt_po);
             let status = b.set(ValTy::I32, Expr::Op(i32c(0)));
             let outer = b.load(MemTy::I32, l(inp), 0);
@@ -915,7 +927,13 @@ impl Glue<'_> {
         let peer = b.param(0);
         let none = vec![i32c(0), i64c(0), i64c(0), i64c(0), i64c(0)];
         if self.resolved.player_lookup {
-            let (found, e, at) = self.player_entry(m, &mut b, "player-by-peer", vec![l(peer)])?;
+            let (found, e, at) = self.player_entry(
+                m,
+                &mut b,
+                "player-by-peer",
+                vec![l(peer)],
+                "the player could not be found",
+            )?;
             let not = b.un(UnOp::Eqz, ValTy::I32, l(found));
             let none2 = none.clone();
             b.if_(l(not), |b| b.ret(none2));
@@ -934,9 +952,7 @@ impl Glue<'_> {
             args,
             results: vec![],
         });
-        let disc = b.load(MemTy::U8, l(rp), 0);
-        let none2 = none.clone();
-        b.if_(l(disc), |b| b.ret(none2));
+        self.refuse_read(&mut b, m, &ret, rp, "the players could not be read")?;
         let ptr = b.load(MemTy::I32, l(rp), po);
         let n = b.load(MemTy::I32, l(rp), po + 4);
         let i = b.set(ValTy::I32, Expr::Op(i32c(0)));
@@ -981,7 +997,6 @@ impl Glue<'_> {
         let host_events = format!("manifold:core/host-events@{v}");
         let journal = format!("manifold:core/journal@{v}");
         let spaces = format!("manifold:world/world-spaces@{v}");
-        let entity = format!("manifold:entity/entity@{v}");
         let (take, take_sig) = self.import(m, &host_events, "take-events")?;
         let (handled, _) = self.import(m, &host_events, "handled")?;
         let (begin, _) = self.import(m, &journal, "begin")?;
@@ -993,13 +1008,8 @@ impl Glue<'_> {
         let scope_flat = self.types.flat(&scope)?;
         let carrier_ret = self.types.result_of(&spaces, "scope-carrier")?;
         let (cpo, _) = self.types.option_payload(&carrier_ret)?;
-        let (ref_of, ref_sig) = self.import(m, &entity, "ref-of")?;
-        let ref_ret = self.types.result_of(&entity, "ref-of")?;
-        let (rpo, rok, _) = self.types.result_payload(&ref_ret)?;
-        let (ropt_po, eref) = self
-            .types
-            .option_payload(&rok.ok_or("ref-of gives nothing")?)?;
-        let (rid_off, _) = self.types.field(&eref, "id")?;
+        // A carrier's lasting id: every world record is heard on one.
+        self.carrier_id_fn(m)?;
 
         let mut out = vec![self.find_body(m)?];
         for d in dispatches {
@@ -1134,17 +1144,11 @@ impl Glue<'_> {
                                 let has = b.load(MemTy::U8, l(cr), 0);
                                 b.if_(l(has), |b| {
                                     let target = b.load(MemTy::I64, l(cr), cpo);
-                                    let rr = Self::alloc(b, self.types.size(&ref_ret).max(16), 8);
-                                    let args = vec![l(target), l(rr)];
-                                    if let Err(e) = self.checked_read(&ref_sig, &args, b) {
-                                        inner = Err(e);
-                                    }
-                                    b.emit(Inst::Call {
-                                        callee: ref_of.clone(),
-                                        args,
-                                        results: vec![],
-                                    });
-                                    let tid = b.load(MemTy::I64, l(rr), rpo + ropt_po + rid_off);
+                                    let tid = b.call_fn(
+                                        crate::world::CARRIER_ID,
+                                        vec![l(target)],
+                                        &[ValTy::I64],
+                                    )[0];
                                     let found = b.call_fn(
                                         FIND_BODY,
                                         vec![l(peer)],
@@ -1266,17 +1270,11 @@ impl Glue<'_> {
                                 let has = b.load(MemTy::U8, l(cr), 0);
                                 b.if_(l(has), |b| {
                                     let target = b.load(MemTy::I64, l(cr), cpo);
-                                    let rr = Self::alloc(b, self.types.size(&ref_ret).max(16), 8);
-                                    let args = vec![l(target), l(rr)];
-                                    if let Err(e) = self.checked_read(&ref_sig, &args, b) {
-                                        inner = Err(e);
-                                    }
-                                    b.emit(Inst::Call {
-                                        callee: ref_of.clone(),
-                                        args,
-                                        results: vec![],
-                                    });
-                                    let tid = b.load(MemTy::I64, l(rr), rpo + ropt_po + rid_off);
+                                    let tid = b.call_fn(
+                                        crate::world::CARRIER_ID,
+                                        vec![l(target)],
+                                        &[ValTy::I64],
+                                    )[0];
                                     let found = b.call_fn(
                                         FIND_BODY,
                                         vec![l(peer)],
@@ -1395,7 +1393,6 @@ impl Glue<'_> {
     fn realm_carrier_fn(&self, m: &mut Module) -> Result<Function, String> {
         let v = &self.resolved.version;
         let spaces = format!("manifold:world/world-spaces@{v}");
-        let entity = format!("manifold:entity/entity@{v}");
         let (of, of_sig) = self.import(m, &spaces, "realm-of-player")?;
         let of_ret = self.types.result_of(&spaces, "realm-of-player")?;
         let (opo, _) = self.types.option_payload(&of_ret)?;
@@ -1405,13 +1402,7 @@ impl Glue<'_> {
         let scope_flat = self.types.flat(&scope)?;
         let carrier_ret = self.types.result_of(&spaces, "scope-carrier")?;
         let (cpo, _) = self.types.option_payload(&carrier_ret)?;
-        let (ref_of, ref_sig) = self.import(m, &entity, "ref-of")?;
-        let ref_ret = self.types.result_of(&entity, "ref-of")?;
-        let (rpo, rok, _) = self.types.result_payload(&ref_ret)?;
-        let (ropt_po, eref) = self
-            .types
-            .option_payload(&rok.ok_or("ref-of gives nothing")?)?;
-        let (rid_off, _) = self.types.field(&eref, "id")?;
+        self.carrier_id_fn(m)?;
         let mut b = FnBuilder::new(
             REALM_CARRIER,
             vec![ValTy::I64],
@@ -1456,17 +1447,7 @@ impl Glue<'_> {
             let has = b.load(MemTy::U8, l(cr), 0);
             b.if_(l(has), |b| {
                 let at = b.load(MemTy::I64, l(cr), cpo);
-                let rr = Self::alloc(b, self.types.size(&ref_ret).max(16), 8);
-                let args = vec![l(at), l(rr)];
-                if let Err(e) = self.checked_read(&ref_sig, &args, b) {
-                    inner = Err(e);
-                }
-                b.emit(Inst::Call {
-                    callee: ref_of,
-                    args,
-                    results: vec![],
-                });
-                let id = b.load(MemTy::I64, l(rr), rpo + ropt_po + rid_off);
+                let id = b.call_fn(crate::world::CARRIER_ID, vec![l(at)], &[ValTy::I64])[0];
                 b.assign(target, Expr::Op(l(at)));
                 b.assign(tid, Expr::Op(l(id)));
             });
@@ -1681,8 +1662,7 @@ impl Glue<'_> {
             args,
             results: vec![],
         });
-        let bad = b.load(MemTy::U8, l(rp), 0);
-        b.if_(l(bad), |b| b.ret(vec![i64c(0)]));
+        self.refuse_read(&mut b, m, &ret, rp, "the players could not be counted")?;
         let n = b.load(MemTy::I32, l(rp), po + 4);
         let n64 = b.un(UnOp::ExtendU, ValTy::I32, l(n));
         b.ret(vec![l(n64)]);

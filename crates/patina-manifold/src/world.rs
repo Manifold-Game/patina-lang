@@ -22,6 +22,10 @@ pub const TEAM_OF: &str = "patina.host.team.of";
 /// `(peer, high, low, body, body id) -> (handle, id)`: the carrier of the player's
 /// realm.
 pub const PLAYER_REALM: &str = "patina.host.player.realm";
+/// `carrier_id(handle) -> id`: the lasting id of a realm's or the world's carrier
+/// the engine just named (`entity.ref-of`). A refused read fails the run, and so
+/// does a carrier that is gone ([`crate::glue::Glue::carrier_id_fn`]).
+pub const CARRIER_ID: &str = "patina.host.carrier_id";
 /// `(handle, lasting id, path's lasting id)`.
 pub const PATH_FOLLOW: &str = "patina.host.path.follow";
 /// `(handle, lasting id) -> progress`.
@@ -467,13 +471,15 @@ impl Glue<'_> {
 
     /// One player found directly (E13, [`crate::bindings::Resolved::player_lookup`]):
     /// `entity.<func>(args) -> result<option<player-entry>>`. Whether one was found,
-    /// where their entry is, and where its fields are in it.
+    /// where their entry is, and where its fields are in it. A refused lookup fails
+    /// the run, saying `what`.
     pub(crate) fn player_entry(
         &self,
         m: &mut Module,
         b: &mut FnBuilder,
         func: &str,
         args: Vec<Operand>,
+        what: &str,
     ) -> Result<(Local, Local, EntryAt), String> {
         let iface = self.entity_iface();
         let (callee, sig) = self.import(m, &iface, func)?;
@@ -492,10 +498,8 @@ impl Glue<'_> {
             args,
             results: vec![],
         });
-        let bad = b.load(MemTy::U8, l(rp), 0);
-        let ok = b.un(UnOp::Eqz, ValTy::I32, l(bad));
-        let some = b.load(MemTy::U8, l(rp), po);
-        let found = b.bin32(BinOp::And, l(ok), l(some));
+        self.refuse_read(b, m, &ret, rp, what)?;
+        let found = b.load(MemTy::U8, l(rp), po);
         let e = b.bin32(BinOp::Add, l(rp), i32c((po + opt_po) as i32));
         Ok((found, e, at))
     }
@@ -563,11 +567,9 @@ impl Glue<'_> {
             args,
             results: vec![],
         });
-        let bad = b.load(MemTy::U8, l(rr), 0);
+        self.refuse_read(&mut b, m, &ret, rr, "the entity could not be found again")?;
         let some = b.load(MemTy::U8, l(rr), po);
-        let fine = b.un(UnOp::Eqz, ValTy::I32, l(bad));
-        let live = b.bin32(BinOp::And, l(fine), l(some));
-        let dead = b.un(UnOp::Eqz, ValTy::I32, l(live));
+        let dead = b.un(UnOp::Eqz, ValTy::I32, l(some));
         b.if_(l(dead), |b| b.ret(vec![i64c(task_rt::GONE)]));
         let handle = b.load(MemTy::I64, l(rr), po + opt_po);
         b.ret(vec![l(handle)]);
@@ -623,7 +625,15 @@ impl Glue<'_> {
         });
         // A team with members gives them. An entity that is no team (`gone`, E11;
         // a body too), or a team with none, gives what the body lookup below
-        // gives: a body's player, or nobody.
+        // gives: a body's player, or nobody. Any other error is a refusal.
+        self.refuse_read_but(
+            &mut b,
+            m,
+            &mret,
+            rp,
+            "the team's members could not be read",
+            &["gone"],
+        )?;
         let bad = b.load(MemTy::U8, l(rp), 0);
         let ok = b.un(UnOp::Eqz, ValTy::I32, l(bad));
         let count = b.load(MemTy::I32, l(rp), mpo + 4);
@@ -663,7 +673,13 @@ impl Glue<'_> {
         // No team: the connected player whose body it is, if any.
         if self.resolved.player_lookup {
             let handle = b.param(0);
-            let (found, e, at) = self.player_entry(m, &mut b, "player-of", vec![l(handle)])?;
+            let (found, e, at) = self.player_entry(
+                m,
+                &mut b,
+                "player-of",
+                vec![l(handle)],
+                "the entity's player could not be found",
+            )?;
             b.if_(l(found), |b| {
                 let out = b.call_fn(
                     patina_ir::runtime::ALLOC,
@@ -695,8 +711,7 @@ impl Glue<'_> {
             args,
             results: vec![],
         });
-        let failed = b.load(MemTy::U8, l(pp), 0);
-        b.if_(l(failed), |b| b.ret(vec![i32c(0), i32c(0)]));
+        self.refuse_read(&mut b, m, &pret, pp, "the players could not be read")?;
         let ptr = b.load(MemTy::I32, l(pp), ppo);
         let n = b.load(MemTy::I32, l(pp), ppo + 4);
         let i = b.set(ValTy::I32, Expr::Op(i32c(0)));
@@ -764,7 +779,13 @@ impl Glue<'_> {
         let left = vec![i64c(0), i64c(task_rt::GONE), i64c(0)];
         if self.resolved.player_lookup {
             let (found, e, at) =
-                self.player_entry(m, &mut b, "player-by-id", vec![l(high), l(low)])?;
+                self.player_entry(
+                    m,
+                    &mut b,
+                    "player-by-id",
+                    vec![l(high), l(low)],
+                    "the player could not be found",
+                )?;
             let none = b.un(UnOp::Eqz, ValTy::I32, l(found));
             let gone = left.clone();
             b.if_(l(none), |b| b.ret(gone));
@@ -782,9 +803,7 @@ impl Glue<'_> {
             args,
             results: vec![],
         });
-        let bad = b.load(MemTy::U8, l(rp), 0);
-        let gone = left.clone();
-        b.if_(l(bad), |b| b.ret(gone));
+        self.refuse_read(&mut b, m, &ret, rp, "the players could not be read")?;
         let ptr = b.load(MemTy::I32, l(rp), po);
         let n = b.load(MemTy::I32, l(rp), po + 4);
         let i = b.set(ValTy::I32, Expr::Op(i32c(0)));
@@ -1097,11 +1116,46 @@ impl Glue<'_> {
         Ok(b.finish())
     }
 
+    /// [`CARRIER_ID`], added to the module once.
+    pub(crate) fn carrier_id_fn(&self, m: &mut Module) -> Result<(), String> {
+        if m.function(CARRIER_ID).is_some() {
+            return Ok(());
+        }
+        let entity = self.entity_iface();
+        let (ref_of, ref_sig) = self.import(m, &entity, "ref-of")?;
+        let ret = self.types.result_of(&entity, "ref-of")?;
+        let (rpo, rok, _) = self.types.result_payload(&ret)?;
+        let (ropt_po, eref) = self
+            .types
+            .option_payload(&rok.ok_or("ref-of gives nothing")?)?;
+        let (rid_off, _) = self.types.field(&eref, "id")?;
+        let mut b = FnBuilder::new(CARRIER_ID, vec![ValTy::I64], vec![ValTy::I64]);
+        let handle = b.param(0);
+        let rr = Self::alloc(&mut b, self.types.size(&ret).max(16), 8);
+        let args = vec![l(handle), l(rr)];
+        self.checked_read(&ref_sig, &args, &b)?;
+        b.emit(Inst::Call {
+            callee: ref_of,
+            args,
+            results: vec![],
+        });
+        self.refuse_read(&mut b, m, &ret, rr, "the carrier's lasting id could not be read")?;
+        let some = b.load(MemTy::U8, l(rr), rpo);
+        let gone = b.un(UnOp::Eqz, ValTy::I32, l(some));
+        let (wp, wl) = Self::text(m, "the realm's or world's carrier is gone");
+        b.if_(l(gone), |b| {
+            b.call_fn(crate::glue_ext::FAIL_HERE, vec![wp, wl], &[]);
+        });
+        let id = b.load(MemTy::I64, l(rr), rpo + ropt_po + rid_off);
+        b.ret(vec![l(id)]);
+        m.functions.push(b.finish());
+        Ok(())
+    }
+
     /// [`PLAYER_REALM`]: `realm-of-player`, then that realm's `scope-carrier` and
     /// its lasting id. A player in no realm (gone), or a realm with no carrier,
     /// fails the run in words.
     fn player_realm_fn(&self, m: &mut Module) -> Result<Function, String> {
-        let entity = self.entity_iface();
         let spaces = format!("manifold:world/world-spaces@{}", self.resolved.version);
         let (of, of_sig) = self.import(m, &spaces, "realm-of-player")?;
         let of_ret = self.types.result_of(&spaces, "realm-of-player")?;
@@ -1112,13 +1166,7 @@ impl Glue<'_> {
         let scope_flat = self.types.flat(&scope)?;
         let carrier_ret = self.types.result_of(&spaces, "scope-carrier")?;
         let (cpo, _) = self.types.option_payload(&carrier_ret)?;
-        let (ref_of, ref_sig) = self.import(m, &entity, "ref-of")?;
-        let ref_ret = self.types.result_of(&entity, "ref-of")?;
-        let (rpo, rok, _) = self.types.result_payload(&ref_ret)?;
-        let (ropt_po, eref) = self
-            .types
-            .option_payload(&rok.ok_or("ref-of gives nothing")?)?;
-        let (rid_off, _) = self.types.field(&eref, "id")?;
+        self.carrier_id_fn(m)?;
 
         let mut b = FnBuilder::new(
             PLAYER_REALM,
@@ -1181,15 +1229,7 @@ impl Glue<'_> {
             fail(b, m, "the player's realm has no components of its own")
         });
         let handle = b.load(MemTy::I64, l(cr), cpo);
-        let rr = Self::alloc(&mut b, self.types.size(&ref_ret).max(16), 8);
-        let args = vec![l(handle), l(rr)];
-        self.checked_read(&ref_sig, &args, &b)?;
-        b.emit(Inst::Call {
-            callee: ref_of,
-            args,
-            results: vec![],
-        });
-        let id = b.load(MemTy::I64, l(rr), rpo + ropt_po + rid_off);
+        let id = b.call_fn(CARRIER_ID, vec![l(handle)], &[ValTy::I64])[0];
         b.ret(vec![l(handle), l(id)]);
         Ok(b.finish())
     }
@@ -1197,7 +1237,6 @@ impl Glue<'_> {
     /// [`WORLD_CARRIER`]: the entity the world's own components are on, and its
     /// lasting id. "This world" is the save's own, as it is for a search.
     fn world_carrier_fn(&self, m: &mut Module) -> Result<Function, String> {
-        let entity = self.entity_iface();
         let spaces = format!("manifold:world/world-spaces@{}", self.resolved.version);
         let (carrier, carrier_sig) = self.import(m, &spaces, "scope-carrier")?;
         let scope = self.types.param_of(&spaces, "scope-carrier", "scope")?;
@@ -1205,13 +1244,7 @@ impl Glue<'_> {
         let scope_flat = self.types.flat(&scope)?;
         let carrier_ret = self.types.result_of(&spaces, "scope-carrier")?;
         let (cpo, _) = self.types.option_payload(&carrier_ret)?;
-        let (ref_of, ref_sig) = self.import(m, &entity, "ref-of")?;
-        let ref_ret = self.types.result_of(&entity, "ref-of")?;
-        let (rpo, rok, _) = self.types.result_payload(&ref_ret)?;
-        let (ropt_po, eref) = self
-            .types
-            .option_payload(&rok.ok_or("ref-of gives nothing")?)?;
-        let (rid_off, _) = self.types.field(&eref, "id")?;
+        self.carrier_id_fn(m)?;
 
         let mut b = FnBuilder::new(WORLD_CARRIER, vec![], vec![ValTy::I64, ValTy::I64]);
         let cr = Self::alloc(&mut b, self.types.size(&carrier_ret).max(16), 8);
@@ -1235,15 +1268,7 @@ impl Glue<'_> {
             );
         });
         let handle = b.load(MemTy::I64, l(cr), cpo);
-        let rr = Self::alloc(&mut b, self.types.size(&ref_ret).max(16), 8);
-        let args = vec![l(handle), l(rr)];
-        self.checked_read(&ref_sig, &args, &b)?;
-        b.emit(Inst::Call {
-            callee: ref_of,
-            args,
-            results: vec![],
-        });
-        let id = b.load(MemTy::I64, l(rr), rpo + ropt_po + rid_off);
+        let id = b.call_fn(CARRIER_ID, vec![l(handle)], &[ValTy::I64])[0];
         b.ret(vec![l(handle), l(id)]);
         Ok(b.finish())
     }

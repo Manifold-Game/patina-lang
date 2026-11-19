@@ -2061,10 +2061,16 @@ pub fn check_mod(
     out
 }
 
+/// The most bytes a motion's values may take: the engine's `MAX_MOTION_PARAMS`
+/// (`manifold-player/src/motion.rs`), past which it refuses the motion's start
+/// (`too-large`). A struct whose values could take more is P0851.
+pub const MOTION_BYTES: u32 = 64;
+
 /// A struct that offers one of the host's traits (a motion) is handed to the host
 /// as its values, written out as bytes: each field must be one those bytes can
 /// carry, or the host's side would read the fields after it from the wrong place.
-/// An error at the field's type.
+/// An error at the field's type. A motion's values must also fit the engine's
+/// limit at their largest, or its start could fail: an error at the struct.
 fn carried_fields(prelude: &HostPrelude) -> Vec<(String, Diagnostic)> {
     let mut out = Vec::new();
     for s in prelude.structs.iter().filter(|s| !s.file.is_empty()) {
@@ -2103,6 +2109,30 @@ fn carried_fields(prelude: &HostPrelude) -> Vec<(String, Diagnostic)> {
                 .help(format!(
                     "a struct offering `{}` holds numbers, quantities, bools, enum cases, places, and structs or `?` of those; keep anything else in the component that starts it",
                     tr.name
+                )),
+            ));
+        }
+        let shape = s.shape();
+        let size = s.ty.postcard_size();
+        if tr.name == "Motion" && size > MOTION_BYTES {
+            let each: Vec<String> = shape
+                .fields
+                .iter()
+                .map(|(f, t)| format!("`{f}` {}", t.postcard_size()))
+                .collect();
+            out.push((
+                s.file.clone(),
+                Diagnostic::error(
+                    "P0851",
+                    s.name_range,
+                    format!(
+                        "`{}`'s values can take up to {size} bytes, and the engine starts a motion of at most {MOTION_BYTES}",
+                        s.name
+                    ),
+                )
+                .help(format!(
+                    "At their largest, in bytes: {}. A number takes up to 10, a place 24, a float or quantity 8. Split it into two motions, or keep the values the motion doesn't step with in the component that starts it.",
+                    each.join(", ")
                 )),
             ));
         }

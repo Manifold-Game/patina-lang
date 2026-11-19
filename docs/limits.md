@@ -225,6 +225,12 @@ Limits are for each mod, each tick:
 
 ## Items and coins (one of a kind)
 
+- A reading the engine refuses fails the run at the line, with the engine's reason,
+  as an action does: `inventory.count`, `world.players.count`, a player's aim, a
+  trace, a player looked up. One soft spot is left: the engine answers `containers-of`
+  with no error to give, so `inventory.has` and `count` read a refused one (outside a
+  system, on the wrong machine) as holding nothing.
+
 - An item stack, coins, and a struct holding one are in one place at a time. The
   checker holds it: what a body takes is handed on (given, put in a map, merged,
   burned, returned) on every path, or it "would vanish here"; what is given can't be
@@ -462,6 +468,17 @@ A `string` is for keys and ids; `text` is for players, and has none of these.
 - A player kept in a map is their id. Comparing two never looks them up; telling
   them, or reaching their components or their bag, finds them first. One who is away
   is still who they are: `online` is false, and their bag and purse can't be reached.
+
+## Motions and aim
+
+- A motion's values must fit the engine's 64 bytes at their largest (P0851): a number
+  may take 10 bytes, a place 24, a float or a quantity 8, an enum case 5, a bool 1,
+  and `?` one more. A motion that could take more is refused at its name, even when
+  its values are small; split it, or keep what it doesn't step with in the component
+  that starts it.
+- `aim` is the presser's own, read as `entity.aim` (P0842 on anything else), in a
+  predicted handler or a function only predicted handlers call. A function that
+  reads it, called from any other handler, is P0842 at the call.
 
 ## Blocks
 

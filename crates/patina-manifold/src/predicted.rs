@@ -267,8 +267,7 @@ impl Glue<'_> {
             args,
             results: vec![],
         });
-        let err = b.load(MemTy::U8, l(rp), 0);
-        b.if_(l(err), |b| b.ret(none.clone()));
+        self.refuse_read(&mut b, m, &ret, rp, "the player's aim could not be read")?;
         let some = b.load(MemTy::U8, l(rp), po);
         let absent = b.un(UnOp::Eqz, ValTy::I32, l(some));
         b.if_(l(absent), |b| b.ret(none.clone()));
@@ -314,9 +313,21 @@ impl Glue<'_> {
             i64c(0),
             i64c(0),
         ];
+        // The checker keeps `aim` to predicted handlers (P0842); a run that reaches
+        // it outside one fails, rather than tracing nothing.
+        let (outside_words, outside_len) = Self::text(
+            m,
+            "`aim` is a press's aim: only a predicted handler has one",
+        );
         let s = b.set(ValTy::I32, Expr::Op(Operand::Global(pred)));
         let outside = b.un(UnOp::Eqz, ValTy::I32, l(s));
-        b.if_(l(outside), |b| b.ret(none.clone()));
+        b.if_(l(outside), |b| {
+            b.call_fn(
+                crate::glue_ext::FAIL_HERE,
+                vec![outside_words, outside_len],
+                &[],
+            );
+        });
         let mut eye = Vec::new();
         let mut to = Vec::new();
         for k in 0..3u32 {
@@ -354,8 +365,7 @@ impl Glue<'_> {
             args,
             results: vec![],
         });
-        let err = b.load(MemTy::U8, l(rp), 0);
-        b.if_(l(err), |b| b.ret(none.clone()));
+        self.refuse_read(&mut b, m, &ret, rp, "the trace was refused")?;
         let some = b.load(MemTy::U8, l(rp), po);
         let absent = b.un(UnOp::Eqz, ValTy::I32, l(some));
         b.if_(l(absent), |b| b.ret(none.clone()));

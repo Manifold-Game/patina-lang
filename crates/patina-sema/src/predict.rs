@@ -92,6 +92,9 @@ struct Summary {
     /// (`user.start_cooldown(…)`, or `start(…)` on the `self` of `extend Motions`):
     /// fine when what is passed there is the handler's own body.
     on_params: Vec<usize>,
+    /// The first `aim` it reads, itself or through what it calls: only a predicted
+    /// handler has one (P0842 at a call from any other body).
+    aims: Option<Unsafe>,
 }
 
 /// `CoinPurse` to `coin_purse`, as part keys spell a component.
@@ -187,7 +190,8 @@ enum Op {
     Wait,
     /// A call of the mod's function, and whose body each of its arguments is.
     Call(u16, usize, Vec<Whose>),
-    Aim,
+    /// `x.aim`, and whose body `x` is.
+    Aim(Whose),
     /// A local declared outside `server { }`, set inside it.
     SetOuter(LocalId),
     /// The entity a trace hit, passed to a function or put into a value.
@@ -502,7 +506,7 @@ impl Pass<'_> {
                         _ => None,
                     });
                     if m.target.as_deref() == Some("guest:aim") {
-                        (w.found)(Op::Aim, at, w.in_server, w.stmt);
+                        (w.found)(Op::Aim(whose(receiver, w.params)), at, w.in_server, w.stmt);
                     }
                     (w.found)(
                         Op::Host {
@@ -730,7 +734,17 @@ pub fn check(
                         }
                         None
                     }
-                    Op::Aim | Op::SetOuter(_) | Op::PassesHit => None,
+                    Op::Aim(_) => {
+                        if s.aims.is_none() {
+                            s.aims = Some(Unsafe {
+                                what: "reads `aim`".into(),
+                                file: b.file.to_string(),
+                                range: at,
+                            });
+                        }
+                        None
+                    }
+                    Op::SetOuter(_) | Op::PassesHit => None,
                 };
                 if let Some(what) = what
                     && s.unsafe_.is_none()
@@ -784,6 +798,17 @@ pub fn check(
                 {
                     let name = &components[callee.0].fns[callee.1].name;
                     s.synced = Some(Unsafe {
+                        what: format!("calls `{name}`, which {}", u.what),
+                        file: u.file.clone(),
+                        range: u.range,
+                    });
+                    changed = true;
+                }
+                if s.aims.is_none()
+                    && let Some(u) = &cs.aims
+                {
+                    let name = &components[callee.0].fns[callee.1].name;
+                    s.aims = Some(Unsafe {
                         what: format!("calls `{name}`, which {}", u.what),
                         file: u.file.clone(),
                         range: u.range,
@@ -886,17 +911,55 @@ pub fn check(
         {
             let file = b.file;
             let mut found = |op: Op, at: TextRange, in_server: bool, stmt: TextRange| {
+                // The press's aim is the presser's own: it is read as `entity.aim`,
+                // in any body. On anything else it would still trace from the
+                // presser's eye.
+                if let Op::Aim(Whose::Param(_) | Whose::Other) = op {
+                    out.push(
+                        Diagnostic::error(
+                            "P0842",
+                            at,
+                            "`aim` is the presser's own: read it as `entity.aim`; on anything else it would still trace from the presser's eye",
+                        )
+                        .help("A predicted handler's `entity` is the body that pressed; pass a hit entity on with `hit.entity` instead."),
+                    );
+                    return;
+                }
                 if !predicted {
-                    // Outside predicted handlers only the press's aim is refused.
-                    if let (Op::Aim, Which::Handler(_)) = (&op, b.which) {
-                        out.push(
-                            Diagnostic::error(
-                                "P0842",
-                                at,
-                                "`aim` is a press's aim: only a predicted handler has one",
-                            )
-                            .help("read it in `predicted on press`, where both machines cast the same ray"),
-                        );
+                    // Outside predicted handlers the press's aim is refused: read
+                    // here, or by a function called here.
+                    if matches!(b.which, Which::Handler(_) | Which::Other) {
+                        match &op {
+                            Op::Aim(_) => out.push(
+                                Diagnostic::error(
+                                    "P0842",
+                                    at,
+                                    "`aim` is a press's aim: only a predicted handler has one",
+                                )
+                                .help("read it in `predicted on press`, where both machines cast the same ray"),
+                            ),
+                            Op::Call(c, f, _) => {
+                                if let Some(u) = summaries
+                                    .get(&(*c as usize, *f))
+                                    .and_then(|s| s.aims.as_ref())
+                                {
+                                    let callee = &components[*c as usize].fns[*f];
+                                    let line = line_of(&u.file, u.range);
+                                    out.push(
+                                        Diagnostic::error(
+                                            "P0842",
+                                            at,
+                                            format!(
+                                                "`{}` {} ({} line {line}), a press's aim: only a predicted handler has one",
+                                                callee.name, u.what, u.file
+                                            ),
+                                        )
+                                        .help("call it from `predicted on press`, where both machines cast the same ray"),
+                                    );
+                                }
+                            }
+                            _ => {}
+                        }
                     }
                     return;
                 }

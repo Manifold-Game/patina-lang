@@ -235,9 +235,7 @@ impl Glue<'_> {
             args,
             results: vec![],
         });
-        // A bag the house can't read has no room it knows of.
-        let failed = b.load(MemTy::U8, l(rp), 0);
-        b.if_(l(failed), |b| b.ret(vec![i32c(0)]));
+        self.refuse_read(&mut b, m, &ret, rp, "the room could not be read")?;
         let placed = b.load(MemTy::I32, l(rp), po);
         let all = b.bin32(BinOp::Eq, l(placed), l(n));
         b.ret(vec![l(all)]);

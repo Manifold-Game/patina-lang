@@ -5882,33 +5882,10 @@ impl Lw<'_> {
     }
 }
 
-/// The most bytes [`Lw::postcard_out`] writes for a value of type `ty`.
+/// The most bytes [`Lw::postcard_out`] writes for a value of type `ty`: the
+/// checker's own measure, which refuses a motion past the engine's limit (P0851).
 fn postcard_size(ty: Ty) -> u32 {
-    match ty {
-        Ty::Struct(s) => s
-            .fields
-            .iter()
-            .map(|(_, t)| postcard_size(*t))
-            .sum::<u32>()
-            .max(1),
-        Ty::Host(h) if h.repr == Repr::Point => 24,
-        Ty::Int => 10,
-        Ty::Bool => 1,
-        Ty::Enum(_) => 5,
-        t if t.is_floating() => 8,
-        // Whether it is there, then the value.
-        Ty::Opt(t) => 1 + postcard_size(*t),
-        // The case, then the widest case's values.
-        Ty::Payload(p) => {
-            5 + p
-                .cases
-                .iter()
-                .map(|(_, fields)| fields.iter().map(|(_, t)| postcard_size(*t)).sum::<u32>())
-                .max()
-                .unwrap_or(0)
-        }
-        _ => 0,
-    }
+    ty.postcard_size()
 }
 
 /// A place (`Vec3`): three floats.

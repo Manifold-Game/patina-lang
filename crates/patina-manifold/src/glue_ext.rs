@@ -25,6 +25,11 @@ pub const FAIL_JOINED: &str = "patina.host.fail_joined";
 /// reason is the only text kept for each.
 pub const FAIL_REFUSED: &str = "patina.host.fail_refused";
 
+/// `refused.<n>(at, what, what_len)`: the failure of a reading the engine refused,
+/// whose error (WIT type `n` of the host's description) is at `at`, said after
+/// `what` ([`Glue::refuse_read`]). One for each error type a mod's readings meet.
+pub const REFUSED: &str = "patina.host.refused";
+
 /// [`FAIL_REFUSED`].
 pub fn fail_refused_fn(m: &mut Module) -> Function {
     const SAYS: &str = "the engine refused it (";
@@ -256,156 +261,247 @@ impl Glue<'_> {
         words: &[(&str, &str)],
     ) -> Result<(), String> {
         let (po, _, err) = self.types.result_payload(ret)?;
-        let cases = match &err {
-            Some(e) => self.types.cases(e).unwrap_or_default(),
-            None => Vec::new(),
-        };
-        let words_at = match &err {
-            Some(e) => po + self.types.variant_payload(e).unwrap_or(4),
-            None => po,
-        };
         let dropped: Vec<(Operand, Operand)> = dropped.iter().map(|d| Self::text(m, d)).collect();
         // What was refused is one text for this call; how is one text a reason,
         // shared by every call of the mod.
         let (what, what_len) = Self::text(m, &format!("{what}: "));
         let failed = b.load(MemTy::U8, l(rp), 0);
         b.if_(l(failed), |b| {
-            let case = b.load(MemTy::U8, l(rp), po);
-            // Set when the answer is one the engine gives by design.
-            let let_go = b.set(ValTy::I32, Expr::Op(i32c(0)));
-            for (i, (name, carries)) in cases.iter().enumerate() {
-                let own = words.iter().find(|(case, _)| case == name);
-                // How it is said: in words of ours, or, for a reason this
-                // compiler has no words for, by the engine's name for it.
-                let how = match name.as_str() {
-                    _ if own.is_some() => own.map(|(_, how)| how.to_string()),
-                    "not-permitted" => Some(
-                        "the mod has no permission for it (`[permissions] uses` in mod.toml)"
-                            .to_string(),
-                    ),
-                    "not-declared" => {
-                        Some("the mod's code did not declare that kind of access".to_string())
-                    }
-                    "outside-system" => {
-                        Some("it was called outside one of the mod's server systems".to_string())
-                    }
-                    _ => None,
-                };
-                let is = b.bin32(BinOp::Eq, l(case), i32c(i as i32));
-                let texted = carries.as_ref().is_some_and(|t| self.types.is_string(t));
-                let Some(how) = how else {
-                    let (reason, reason_len) = Self::text(m, name);
-                    b.if_(l(is), |b| {
-                        let (hp, hl) = if texted {
-                            (
-                                l(b.load(MemTy::I32, l(rp), words_at)),
-                                l(b.load(MemTy::I32, l(rp), words_at + 4)),
-                            )
-                        } else {
-                            (i32c(0), i32c(0))
-                        };
-                        if name == "other" {
-                            for (code, code_len) in &dropped {
-                                let same = b.call_fn(
-                                    patina_ir::runtime::STR_EQ,
-                                    vec![hp.clone(), hl.clone(), code.clone(), code_len.clone()],
-                                    &[ValTy::I32],
-                                )[0];
-                                b.if_(l(same), |b| b.assign(let_go, Expr::Op(i32c(1))));
-                            }
-                            // Out of the `if` this case is: nothing more is said.
-                            b.emit(Inst::BrIf(l(let_go), 0));
-                        }
-                        b.call_fn(
-                            FAIL_REFUSED,
-                            vec![
-                                what.clone(),
-                                what_len.clone(),
-                                reason.clone(),
-                                reason_len.clone(),
-                                hp,
-                                hl,
-                            ],
-                            &[],
-                        );
-                    });
-                    continue;
-                };
-                if texted {
-                    // The host's own words after ours.
-                    let (how, how_len) = Self::text(m, &format!("{how}: "));
-                    b.if_(l(is), |b| {
-                        let hp = b.load(MemTy::I32, l(rp), words_at);
-                        let hl = b.load(MemTy::I32, l(rp), words_at + 4);
-                        if name == "other" {
-                            for (code, code_len) in &dropped {
-                                let same = b.call_fn(
-                                    patina_ir::runtime::STR_EQ,
-                                    vec![l(hp), l(hl), code.clone(), code_len.clone()],
-                                    &[ValTy::I32],
-                                )[0];
-                                b.if_(l(same), |b| b.assign(let_go, Expr::Op(i32c(1))));
-                            }
-                            // Out of the `if` this case is: nothing more is said.
-                            b.emit(Inst::BrIf(l(let_go), 0));
-                        }
-                        b.call_fn(
-                            FAIL_JOINED,
-                            vec![
-                                what.clone(),
-                                what_len.clone(),
-                                how.clone(),
-                                how_len.clone(),
-                                l(hp),
-                                l(hl),
-                            ],
-                            &[],
-                        );
-                    });
-                } else {
-                    // Words in two parts (`first|more`) are kept as two texts, so
-                    // that two calls whose words begin alike share the beginning.
-                    let (how, more) = how.split_once('|').unwrap_or((how.as_str(), ""));
-                    let (how, how_len) = Self::text(m, how);
-                    let (more, more_len) = match more {
-                        "" => (i32c(0), i32c(0)),
-                        more => Self::text(m, more),
-                    };
-                    b.if_(l(is), |b| {
-                        b.call_fn(
-                            FAIL_JOINED,
-                            vec![
-                                what.clone(),
-                                what_len.clone(),
-                                how.clone(),
-                                how_len.clone(),
-                                more,
-                                more_len,
-                            ],
-                            &[],
-                        );
-                    });
-                }
-            }
-            // A case this compiler's host description does not have.
-            let (how, how_len) = Self::text(m, "the engine refused it");
-            let refused = b.un(UnOp::Eqz, ValTy::I32, l(let_go));
-            b.if_(l(refused), |b| {
-                b.call_fn(
-                    FAIL_JOINED,
-                    vec![
-                        what.clone(),
-                        what_len.clone(),
-                        how.clone(),
-                        how_len.clone(),
-                        i32c(0),
-                        i32c(0),
-                    ],
-                    &[],
-                );
-            });
+            self.say_refused(
+                b,
+                m,
+                err.as_ref(),
+                (rp, po),
+                (what, what_len),
+                &dropped,
+                words,
+            )
         });
         Ok(())
+    }
+
+    /// [`Self::refuse_unless_ok`] for a reading: an answer with the error tag set
+    /// fails the run here, saying `what` and how the engine refused it, instead of
+    /// being read as an ordinary answer (no players, no hit, nothing carried). How
+    /// is said by one function per error type ([`REFUSED`]`.<n>`), shared by every
+    /// reading of the mod, so a reading pays a test and a call.
+    pub(crate) fn refuse_read(
+        &self,
+        b: &mut FnBuilder,
+        m: &mut Module,
+        ret: &Type,
+        rp: Local,
+        what: &str,
+    ) -> Result<(), String> {
+        self.refuse_read_but(b, m, ret, rp, what, &[])
+    }
+
+    /// [`Self::refuse_read`], where the error's cases `answers` are answers the
+    /// reading gives on purpose (`teams.members`' `gone`: the entity is no team),
+    /// read by the caller, not refusals.
+    pub(crate) fn refuse_read_but(
+        &self,
+        b: &mut FnBuilder,
+        m: &mut Module,
+        ret: &Type,
+        rp: Local,
+        what: &str,
+        answers: &[&str],
+    ) -> Result<(), String> {
+        let (po, _, err) = self.types.result_payload(ret)?;
+        let Some(err @ Type::Id(id)) = err else {
+            return Err(format!("{ret:?} has no error type to refuse with"));
+        };
+        let name = format!("{REFUSED}.{}", id.index());
+        if m.function(&name).is_none() {
+            let mut h = FnBuilder::new(&name, vec![ValTy::I32; 3], vec![]);
+            let (at, said, len) = (h.param(0), h.param(1), h.param(2));
+            self.say_refused(
+                &mut h,
+                m,
+                Some(&err),
+                (at, 0),
+                (l(said), l(len)),
+                &[],
+                &[],
+            );
+            h.ret(vec![]);
+            m.functions.push(h.finish());
+        }
+        let (what, what_len) = Self::text(m, &format!("{what}: "));
+        let failed = b.load(MemTy::U8, l(rp), 0);
+        if !answers.is_empty() {
+            let case = b.load(MemTy::U8, l(rp), po);
+            for answer in answers {
+                let k = self.types.case(&err, answer)?;
+                let other = b.bin32(BinOp::Ne, l(case), i32c(k as i32));
+                b.assign(failed, Expr::Bin(BinOp::And, ValTy::I32, l(failed), l(other)));
+            }
+        }
+        b.if_(l(failed), |b| {
+            let at = b.bin32(BinOp::Add, l(rp), i32c(po as i32));
+            b.call_fn(&name, vec![l(at), what, what_len], &[]);
+        });
+        Ok(())
+    }
+
+    /// The failure of a refused call, whose error (of type `err`) is at
+    /// `at + po`: each of the error's cases said in words (`words`, ours, or the
+    /// engine's name for it), after `what`. An `other(code)` whose code is one
+    /// of `dropped` is let go.
+    #[allow(clippy::too_many_arguments)]
+    fn say_refused(
+        &self,
+        b: &mut FnBuilder,
+        m: &mut Module,
+        err: Option<&Type>,
+        (at, po): (Local, u32),
+        (what, what_len): (Operand, Operand),
+        dropped: &[(Operand, Operand)],
+        words: &[(&str, &str)],
+    ) {
+        let cases = match err {
+            Some(e) => self.types.cases(e).unwrap_or_default(),
+            None => Vec::new(),
+        };
+        let words_at = match err {
+            Some(e) => po + self.types.variant_payload(e).unwrap_or(4),
+            None => po,
+        };
+        let case = b.load(MemTy::U8, l(at), po);
+        // Set when the answer is one the engine gives by design.
+        let let_go = b.set(ValTy::I32, Expr::Op(i32c(0)));
+        for (i, (name, carries)) in cases.iter().enumerate() {
+            let own = words.iter().find(|(case, _)| case == name);
+            // How it is said: in words of ours, or, for a reason this
+            // compiler has no words for, by the engine's name for it.
+            let how = match name.as_str() {
+                _ if own.is_some() => own.map(|(_, how)| how.to_string()),
+                "not-permitted" => Some(
+                    "the mod has no permission for it (`[permissions] uses` in mod.toml)"
+                        .to_string(),
+                ),
+                "not-declared" => {
+                    Some("the mod's code did not declare that kind of access".to_string())
+                }
+                "outside-system" => {
+                    Some("it was called outside one of the mod's server systems".to_string())
+                }
+                _ => None,
+            };
+            let is = b.bin32(BinOp::Eq, l(case), i32c(i as i32));
+            let texted = carries.as_ref().is_some_and(|t| self.types.is_string(t));
+            let Some(how) = how else {
+                let (reason, reason_len) = Self::text(m, name);
+                b.if_(l(is), |b| {
+                    let (hp, hl) = if texted {
+                        (
+                            l(b.load(MemTy::I32, l(at), words_at)),
+                            l(b.load(MemTy::I32, l(at), words_at + 4)),
+                        )
+                    } else {
+                        (i32c(0), i32c(0))
+                    };
+                    if name == "other" {
+                        for (code, code_len) in dropped {
+                            let same = b.call_fn(
+                                patina_ir::runtime::STR_EQ,
+                                vec![hp.clone(), hl.clone(), code.clone(), code_len.clone()],
+                                &[ValTy::I32],
+                            )[0];
+                            b.if_(l(same), |b| b.assign(let_go, Expr::Op(i32c(1))));
+                        }
+                        // Out of the `if` this case is: nothing more is said.
+                        b.emit(Inst::BrIf(l(let_go), 0));
+                    }
+                    b.call_fn(
+                        FAIL_REFUSED,
+                        vec![
+                            what.clone(),
+                            what_len.clone(),
+                            reason.clone(),
+                            reason_len.clone(),
+                            hp,
+                            hl,
+                        ],
+                        &[],
+                    );
+                });
+                continue;
+            };
+            if texted {
+                // The host's own words after ours.
+                let (how, how_len) = Self::text(m, &format!("{how}: "));
+                b.if_(l(is), |b| {
+                    let hp = b.load(MemTy::I32, l(at), words_at);
+                    let hl = b.load(MemTy::I32, l(at), words_at + 4);
+                    if name == "other" {
+                        for (code, code_len) in dropped {
+                            let same = b.call_fn(
+                                patina_ir::runtime::STR_EQ,
+                                vec![l(hp), l(hl), code.clone(), code_len.clone()],
+                                &[ValTy::I32],
+                            )[0];
+                            b.if_(l(same), |b| b.assign(let_go, Expr::Op(i32c(1))));
+                        }
+                        // Out of the `if` this case is: nothing more is said.
+                        b.emit(Inst::BrIf(l(let_go), 0));
+                    }
+                    b.call_fn(
+                        FAIL_JOINED,
+                        vec![
+                            what.clone(),
+                            what_len.clone(),
+                            how.clone(),
+                            how_len.clone(),
+                            l(hp),
+                            l(hl),
+                        ],
+                        &[],
+                    );
+                });
+            } else {
+                // Words in two parts (`first|more`) are kept as two texts, so
+                // that two calls whose words begin alike share the beginning.
+                let (how, more) = how.split_once('|').unwrap_or((how.as_str(), ""));
+                let (how, how_len) = Self::text(m, how);
+                let (more, more_len) = match more {
+                    "" => (i32c(0), i32c(0)),
+                    more => Self::text(m, more),
+                };
+                b.if_(l(is), |b| {
+                    b.call_fn(
+                        FAIL_JOINED,
+                        vec![
+                            what.clone(),
+                            what_len.clone(),
+                            how.clone(),
+                            how_len.clone(),
+                            more,
+                            more_len,
+                        ],
+                        &[],
+                    );
+                });
+            }
+        }
+        // A case this compiler's host description does not have.
+        let (how, how_len) = Self::text(m, "the engine refused it");
+        let refused = b.un(UnOp::Eqz, ValTy::I32, l(let_go));
+        b.if_(l(refused), |b| {
+            b.call_fn(
+                FAIL_JOINED,
+                vec![
+                    what.clone(),
+                    what_len.clone(),
+                    how.clone(),
+                    how_len.clone(),
+                    i32c(0),
+                    i32c(0),
+                ],
+                &[],
+            );
+        });
     }
 
     /// `submit_checked(buf, total)`: an entity op batch (`[u32 len][op]` records),

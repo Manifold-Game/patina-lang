@@ -154,7 +154,8 @@ enum Hits { blocks, entities, anything }
 // What a trace hit: where, how far along the ray, and the entity, if it was one.
 host type Hit: hit
 
-// The entity's aim, as the press saw it. Only a predicted handler has one.
+// The press's aim, as the presser saw it: only a predicted handler has one, and only
+// on its own entity (`entity.aim`).
 host let Entity.aim: Aim = "guest:aim"
 
 // The nearest thing along the aim, within a distance. On the player's machine

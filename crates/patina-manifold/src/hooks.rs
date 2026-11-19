@@ -408,12 +408,10 @@ impl Glue<'_> {
             args,
             results: vec![],
         });
-        let bad = b.load(MemTy::U8, l(rr), 0);
+        self.refuse_read(b, m, &ret, rr, "the entity could not be found")?;
         let some = b.load(MemTy::U8, l(rr), rpo);
-        let ok = b.un(UnOp::Eqz, ValTy::I32, l(bad));
-        let live = b.bin32(BinOp::And, l(ok), l(some));
         let h = b.load(MemTy::I64, l(rr), rpo + opt_po);
-        let none = b.un(UnOp::Eqz, ValTy::I32, l(live));
+        let none = b.un(UnOp::Eqz, ValTy::I32, l(some));
         b.if_(l(none), |b| b.assign(h, Expr::Op(i64c(0))));
         Ok(h)
     }
