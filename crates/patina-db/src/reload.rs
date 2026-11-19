@@ -1110,7 +1110,8 @@ mod tests {
             "{said:#?}"
         );
         assert!(
-            said.iter()
+            said.diagnostics
+                .iter()
                 .all(|d| d.code == "P0970" && d.file == "scripts/t.pta")
         );
     }

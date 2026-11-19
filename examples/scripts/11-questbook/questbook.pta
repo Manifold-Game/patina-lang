@@ -49,7 +49,9 @@ component Questbook {
     }
 
     fn in_party(player: Player) -> bool {
-        if let kind = shared_by { return player.team(kind) != none }
+        if let kind = shared_by {
+            if let team = player.team(kind) { return true }
+        }
         return false
     }
 

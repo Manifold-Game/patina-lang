@@ -560,10 +560,7 @@ fn a_property_cant_take_a_name_the_engine_keeps() {
         p.message,
         "`up` is a name the engine keeps for a block's orientation or connections, so a property can't take it"
     );
-    assert!(
-        p.file.as_deref().is_some_and(|f| f.ends_with("bloom.ron")),
-        "{p:#?}"
-    );
+    assert!(p.file.ends_with("bloom.ron"), "{p:#?}");
     assert!(
         def[p.range.start as usize..p.range.end as usize].contains("\"up\""),
         "{p:#?}"
