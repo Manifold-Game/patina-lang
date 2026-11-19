@@ -21,6 +21,28 @@ use crate::items::{BlockSig, ComponentSig, ItemCx};
 /// Where a mod lists its blocks, as messages name it.
 pub const DECLARED: &str = "data/declarations/blocks.ron";
 
+/// The property names the engine keeps for a block's own state, which it refuses
+/// in a definition at boot: the engine's `RESERVED_NAMES`
+/// (`manifold-block-model/src/props.rs`), checked against it by
+/// `e2e/manifold/tests/engine_limits.rs`.
+pub const RESERVED_NAMES: &[&str] = &[
+    "o",
+    "lock",
+    "facing",
+    "axis",
+    "half",
+    "rotation",
+    "north",
+    "east",
+    "south",
+    "west",
+    "up",
+    "down",
+    "shape",
+    "connections",
+    "waterlogged",
+];
+
 /// What the checker makes of `block Name { … }`'s header: the definition it is
 /// typed from, matched by the key's name (`Nightbloom` is `…:nightbloom`).
 pub fn block_sig(
@@ -119,6 +141,13 @@ pub fn var_in_block(v: ast::VarMember<'_>, sig: &ComponentSig, src: &str) -> Dia
             "a block's properties are whole numbers in a range, bools and names (enums): keep text, floats and references in a component",
         );
     };
+    // A name the engine keeps can't be a property (P0477): no fix writes one.
+    if RESERVED_NAMES.contains(&name.text.as_str()) {
+        return d.help(format!(
+            "Add it to the properties in {file} under another name: the engine keeps `{}` for a block's orientation or connections.",
+            name.text
+        ));
+    }
     d = d.help(format!(
         "Add `{}: {kind}` to the properties in {file}, then use `block.{}`.",
         name.text, name.text
@@ -280,6 +309,22 @@ pub fn check_block(sig: &ComponentSig, diags: &mut Vec<Diagnostic>) {
         }
     }
     let Some(def) = &b.def else { return };
+    // A name the engine keeps for a block's orientation or connections: it would
+    // refuse the whole type at boot.
+    for p in def.properties.iter().filter(|p| RESERVED_NAMES.contains(&p.name.as_str())) {
+        diags.push(
+            Diagnostic::error(
+                "P0477",
+                p.range,
+                format!(
+                    "`{}` is a name the engine keeps for a block's orientation or connections, so a property can't take it",
+                    p.name
+                ),
+            )
+            .help("give the property a name of its own")
+            .in_file(&def.file),
+        );
+    }
     // A use reaches a block's script only when the type is usable, which is the
     // definition's to say (content).
     if let Some(h) = sig.handlers.iter().find(|h| h.event == "use")

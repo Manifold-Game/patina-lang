@@ -345,6 +345,8 @@ pub struct HandlerParam {
     pub with: Vec<String>,
     /// Where a `with` clause would go: the end of the written type, or of the name.
     pub with_at: u32,
+    /// Where each of [`Self::with`]'s names is written.
+    pub with_ranges: Vec<TextRange>,
     /// A request's value the sender may leave out: what it is then [rung 13].
     pub default: Option<Const>,
 }
@@ -902,6 +904,7 @@ pub fn held_calls(
             filter: None,
             with: Vec::new(),
             with_at: at.end,
+            with_ranges: Vec::new(),
             default: None,
         };
         let mut all = vec![param("on#".to_string(), Ty::Entity)];
@@ -1107,6 +1110,7 @@ pub fn event_values(components: &mut [ComponentSig]) -> Vec<(String, Diagnostic)
                         filter: None,
                         with: Vec::new(),
                         with_at: at.end,
+                        with_ranges: Vec::new(),
                         default: None,
                     },
                 );
@@ -1975,6 +1979,7 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
                         filter: None,
                         with: Vec::new(),
                         with_at: fs.name_range.end,
+                        with_ranges: Vec::new(),
                         default: None,
                     },
                 );
@@ -2289,6 +2294,55 @@ fn needs_and_events(
                 out.push((c.file.clone(), d));
             }
         }
+        // What a parameter's `with` names is a component (the mod's or a
+        // dependency's): a handler whose `with` names none would run for everyone.
+        let params = c
+            .handlers
+            .iter()
+            .flat_map(|h| &h.params)
+            .chain(c.fns.iter().flat_map(|f| &f.params));
+        for p in params {
+            for (name, range) in p.with.iter().zip(&p.with_ranges) {
+                if components
+                    .iter()
+                    .any(|x| x.is_component() && x.name == *name)
+                    || host_part(prelude, name)
+                {
+                    continue;
+                }
+                let d = match components.iter().find(|x| x.name == *name) {
+                    Some(x) => Diagnostic::error(
+                        "P0210",
+                        *range,
+                        format!(
+                            "`{name}` is {}, not a component",
+                            match x.holder {
+                                Holder::Struct(_) => "a struct",
+                                Holder::Block => "a block type",
+                                _ => "a type",
+                            }
+                        ),
+                    )
+                    .help("`with` names components: what an entity carries"),
+                    None => {
+                        let known = components
+                            .iter()
+                            .filter(|c| c.is_component())
+                            .map(|c| c.name.as_str());
+                        let d = Diagnostic::error(
+                            "P0210",
+                            *range,
+                            format!("there is no component `{name}`"),
+                        );
+                        match closest(name, known) {
+                            Some(close) => d.help(format!("did you mean `{close}`?")),
+                            None => d,
+                        }
+                    }
+                };
+                out.push((c.file.clone(), d));
+            }
+        }
         for n in &c.needs {
             if real(&n.component).is_some() || host_part(prelude, &n.component) {
                 continue;
@@ -2333,6 +2387,26 @@ fn needs_and_events(
             let Some((owner, event)) = &h.script else {
                 continue;
             };
+            // A block's events are raised on its own cells: another holder's
+            // never reaches one.
+            if c.is_block() && *owner != c.name {
+                out.push((
+                    c.file.clone(),
+                    Diagnostic::error(
+                        "P0478",
+                        h.event_range,
+                        format!(
+                            "a block hears only the events it raises on its own cells, not `{}`",
+                            h.event
+                        ),
+                    )
+                    .help(format!(
+                        "hear it in a component, or raise an event of `{}`'s own on the cell",
+                        c.name
+                    )),
+                ));
+                continue;
+            }
             // A placed thing that carries none of the mod's components has no
             // events to hear.
             if let Some(i) = h.source
@@ -2697,6 +2771,7 @@ pub fn offered_defaults(prelude: &HostPrelude, components: &mut [ComponentSig]) 
                             filter: None,
                             with: Vec::new(),
                             with_at: at.end,
+                            with_ranges: Vec::new(),
                             default: None,
                         })
                         .collect(),
@@ -4265,6 +4340,10 @@ fn fn_sig(
                 })
                 .unwrap_or_default(),
             with_at: p.ty().map_or(pname.range.end, |t| t.range().end),
+            with_ranges: p
+                .ty()
+                .map(|t| t.item().unwrap_or(t).with().iter().map(|w| w.range).collect())
+                .unwrap_or_default(),
             default: None,
         });
     }
@@ -4490,6 +4569,10 @@ fn handler_sig(
                     .map(|t| t.with().iter().map(|w| w.text.clone()).collect())
                     .unwrap_or_default(),
                 with_at: p.ty().map_or(pn.range.end, |t| t.range().end),
+                with_ranges: p
+                    .ty()
+                    .map(|t| t.with().iter().map(|w| w.range).collect())
+                    .unwrap_or_default(),
                 default: None,
             });
         }
@@ -4639,6 +4722,10 @@ fn handler_sig(
             .map(|t| t.with().iter().map(|w| w.text.clone()).collect())
             .unwrap_or_default();
         let with_at = p.ty().map_or(pname.range.end, |t| t.range().end);
+        let with_ranges: Vec<TextRange> = p
+            .ty()
+            .map(|t| t.with().iter().map(|w| w.range).collect())
+            .unwrap_or_default();
         // The type as written, its `?` with it: a value the event may not have is
         // written `T?` (`on killed(kind: Archetype?)`).
         let (ty, filter) = match p.ty().and_then(|t| t.name().map(|n| (t, n))) {
@@ -4679,6 +4766,7 @@ fn handler_sig(
             filter,
             with,
             with_at,
+            with_ranges,
             default: None,
         });
     }
@@ -4956,6 +5044,10 @@ fn request_sig(
                 .map(|t| t.with().iter().map(|w| w.text.clone()).collect())
                 .unwrap_or_default(),
             with_at: p.ty().map_or(pn.range.end, |t| t.range().end),
+            with_ranges: p
+                .ty()
+                .map(|t| t.with().iter().map(|w| w.range).collect())
+                .unwrap_or_default(),
             default,
         });
     }

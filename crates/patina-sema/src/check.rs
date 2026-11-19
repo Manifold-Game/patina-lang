@@ -82,6 +82,10 @@ pub enum BodySyntax<'a> {
 }
 
 /// Check handler `handler` of component `component` (an index into `cx.components`).
+///
+/// The body alone: the caller runs the mod's own checks ([`crate::items::check_mod`]:
+/// what `needs` and `with` name, the traits offered, keys that collide) once for
+/// the mod, as both front ends do.
 pub fn check_body(cx: CheckCx<'_>, component: usize, body: BodySyntax<'_>) -> Checked {
     let comp = &cx.components[component];
     let mut c = Cx {
@@ -348,7 +352,7 @@ pub fn check_handler(
         .iter()
         .position(|h| h.qualified == handler.qualified)
         .unwrap_or(0);
-    check_body(
+    let mut checked = check_body(
         CheckCx {
             components,
             prelude,
@@ -357,7 +361,18 @@ pub fn check_handler(
         },
         0,
         BodySyntax::Handler(i, syntax),
-    )
+    );
+    // The mod's own checks, for a mod of this one component: with its first
+    // handler, so that checking each handler says them once.
+    if i == 0 {
+        let mut own: Vec<Diagnostic> = crate::items::check_mod(prelude, components, &[])
+            .into_iter()
+            .map(|(_, d)| d)
+            .collect();
+        own.append(&mut checked.diagnostics);
+        checked.diagnostics = own;
+    }
+    checked
 }
 
 struct Cx<'a> {
@@ -493,6 +508,9 @@ struct CallTarget {
     waits: bool,
     /// Its parameters: name and type.
     params: Vec<(String, Ty)>,
+    /// What each parameter's `with` asks its value to carry (`p: Player with
+    /// Purse`), in the order of [`Self::params`].
+    withs: Vec<Vec<String>>,
     /// Its last parameter takes any number of values, given bare [C12].
     rest: bool,
 }
@@ -2243,21 +2261,13 @@ impl Cx<'_> {
                 }));
             }
             for w in t.with() {
-                match self.cx.components.iter().position(|c| c.name == w.text) {
+                match self.component_named(&w.text) {
                     Some(_) => {
                         with_names.push(w.text.clone());
                         with.push(w.text.clone());
                     }
                     None => {
-                        let known = self.cx.components.iter().map(|c| c.name.as_str());
-                        let mut d = Diagnostic::error(
-                            "P0210",
-                            w.range,
-                            format!("there is no component `{}`", w.text),
-                        );
-                        if let Some(c) = closest(&w.text, known) {
-                            d = d.help(format!("did you mean `{c}`?"));
-                        }
+                        let d = self.no_component(&w.text, w.range);
                         self.diags.push(d);
                     }
                 }
@@ -4414,7 +4424,7 @@ impl Cx<'_> {
     fn known_components(&mut self, with: &[String], at: TextRange) -> bool {
         let mut ok = true;
         for w in with {
-            if !self.cx.components.iter().any(|c| c.name == *w) {
+            if self.component_named(w).is_none() {
                 ok = false;
                 let w = w.clone();
                 self.report(diag(|| {
@@ -5937,6 +5947,49 @@ impl Cx<'_> {
         error_expr(range)
     }
 
+    /// The mod's component named `name` (its own or a dependency's): never a
+    /// struct's or an `extend`'s functions, whose holders carry their type's name.
+    fn component_named(&self, name: &str) -> Option<usize> {
+        self.cx
+            .components
+            .iter()
+            .position(|c| c.is_component() && c.name == name)
+    }
+
+    /// P0210 for `name`, which no component has: what it is instead, or the
+    /// closest component's name.
+    fn no_component(&self, name: &str, at: TextRange) -> Diagnostic {
+        let other = self
+            .cx
+            .components
+            .iter()
+            .find(|c| !c.is_component() && c.name == name)
+            .map(|c| match c.holder {
+                Holder::Struct(_) => "a struct",
+                Holder::Block => "a block type",
+                _ => "a type",
+            });
+        if let Some(what) = other {
+            return Diagnostic::error(
+                "P0210",
+                at,
+                format!("`{name}` is {what}, not a component"),
+            )
+            .help("`with` names components: what an entity carries");
+        }
+        let known = self
+            .cx
+            .components
+            .iter()
+            .filter(|c| c.is_component())
+            .map(|c| c.name.as_str());
+        let mut d = Diagnostic::error("P0210", at, format!("there is no component `{name}`"));
+        if let Some(c) = closest(name, known) {
+            d = d.help(format!("did you mean `{c}`?"));
+        }
+        d
+    }
+
     /// Whether component `of` needs `component`, itself or through what it needs:
     /// an entity with an `Enemy` has everything `Enemy` needs [T8].
     fn needs_it(&self, of: &str, component: &str, depth: usize) -> bool {
@@ -5946,7 +5999,7 @@ impl Cx<'_> {
         self.cx
             .components
             .iter()
-            .find(|c| c.name == of)
+            .find(|c| c.is_component() && c.name == of)
             .is_some_and(|c| {
                 c.needs.iter().any(|n| {
                     n.component == component || self.needs_it(&n.component, component, depth + 1)
@@ -6851,7 +6904,7 @@ impl Cx<'_> {
         // Another entity's component: `player.CoinPurse` [C2].
         if matches!(receiver.ty, Ty::Entity | Ty::Player)
             && !called
-            && let Some(ci) = self.cx.components.iter().position(|c| c.name == n.text)
+            && let Some(ci) = self.component_named(&n.text)
         {
             self.require_with(receiver, &n.text);
             return MemberOf::EntityComponent(ci as u16);
@@ -7288,6 +7341,7 @@ impl Cx<'_> {
                 range,
             )
         };
+        self.args_carry(&target, &checked);
         put_first(&mut checked, receiver);
         self.call_of(target, checked, how, range)
     }
@@ -7332,6 +7386,7 @@ impl Cx<'_> {
                 .skip(1)
                 .map(|p| (p.name.clone(), p.ty))
                 .collect(),
+            withs: f.params.iter().skip(1).map(|p| p.with.clone()).collect(),
             rest: f.rest,
         }))
     }
@@ -7610,30 +7665,117 @@ impl Cx<'_> {
         Some(reason)
     }
 
+    /// Whether the entity value `e` is known to carry `component`: what its
+    /// `with` says (a parameter's, an `if let`'s, a pattern's), what a query for a
+    /// component found, every player's body's components, the run's own entity's
+    /// component and needs, and through each of those what they need [C2].
+    fn carries(&self, e: &Expr, component: &str) -> bool {
+        let has = |w: &String| w == component || self.needs_it(w, component, 0);
+        if e.ty == Ty::Player && self.cx.assets.players_carry(component) {
+            return true;
+        }
+        match &e.kind {
+            ExprKind::SelfEntity => {
+                let own = &self.cx.components[self.comp_index as usize];
+                has(&own.name)
+            }
+            ExprKind::Local(id) => {
+                let mut id = *id;
+                // A copy of a parameter is the parameter.
+                while let Some((_, of)) = self.copies.iter().find(|(copy, _)| *copy == id) {
+                    id = *of;
+                }
+                if let Some((_, with, _)) = self.withs.iter().find(|(x, _, _)| *x == id) {
+                    return with.iter().any(has);
+                }
+                match self.inits.get(id.0 as usize) {
+                    Some(Some(init)) => self.carried(init).iter().any(has),
+                    _ => false,
+                }
+            }
+            _ => self.carried(e).iter().any(has),
+        }
+    }
+
     /// `entity.Component` where the entity may lack it: an error at the parameter
-    /// unless its type says `with Component` [C2].
+    /// unless its type says `with Component`; at the value when it is no local
+    /// with a `with` of its own (a field, what a call gives) [C2].
     fn require_with(&mut self, receiver: &Expr, component: &str) {
-        let ExprKind::Local(mut id) = receiver.kind else {
+        if self.carries(receiver, component) {
             return;
+        }
+        if !self.missing_with_at_local(receiver, component, None) {
+            let words = format!("this might not have a {component}");
+            self.missing_with_here(receiver.range, component, words);
+        }
+    }
+
+    /// Each argument of a call of the mod's function carries what its parameter's
+    /// `with` asks (`pay(p: Player with Purse)`), as `p.Purse` in the function
+    /// takes it to.
+    fn args_carry(&mut self, target: &CallTarget, args: &[Expr]) {
+        let last = target.params.len().saturating_sub(1);
+        for (i, ((pname, ty), with)) in target.params.iter().zip(&target.withs).enumerate() {
+            if with.is_empty() || (target.rest && i == last) {
+                continue;
+            }
+            if !matches!(ty, Ty::Entity | Ty::Player) {
+                continue;
+            }
+            let Some(arg) = args.get(i) else { continue };
+            if arg.ty == Ty::Error {
+                continue;
+            }
+            for w in with {
+                if self.carries(arg, w) {
+                    continue;
+                }
+                let needs = format!("`{}`'s `{pname}` needs a {w}", target.fname);
+                if !self.missing_with_at_local(arg, w, Some((arg.range, needs.clone()))) {
+                    self.missing_with_here(
+                        arg.range,
+                        w,
+                        format!("this might not have a {w}, which {needs}"),
+                    );
+                }
+            }
+        }
+    }
+
+    /// P0212 at the value itself, which no `with` of its own can narrow: narrow it
+    /// first with `if let`.
+    fn missing_with_here(&mut self, at: TextRange, component: &str, words: String) {
+        if self.diags.iter().any(|d| d.code == "P0212" && d.range == at) {
+            return;
+        }
+        self.report(diag(|| {
+            Diagnostic::error("P0212", at, words).help(format!(
+                "Narrow it first: `if let x: Entity with {component} = … {{ … }}`, and use `x`."
+            ))
+        }));
+    }
+
+    /// When `value` is a local whose `with` could say it carries `component` (a
+    /// parameter, an `if let`'s name, or a copy of one), P0212 at its declaration
+    /// with the fix that adds the `with`, and `used` labelled where it was needed;
+    /// whether it was one.
+    fn missing_with_at_local(
+        &mut self,
+        value: &Expr,
+        component: &str,
+        used: Option<(TextRange, String)>,
+    ) -> bool {
+        let ExprKind::Local(mut id) = value.kind else {
+            return false;
         };
         // A copy of a parameter is the parameter: its `with` is what counts, and
         // the error is at the parameter, where the `with` goes.
         while let Some((_, of)) = self.copies.iter().find(|(copy, _)| *copy == id) {
             id = *of;
         }
-        let Some((_, with, at)) = self.withs.iter().find(|(x, _, _)| *x == id).cloned() else {
-            return;
+        let Some((_, _, at)) = self.withs.iter().find(|(x, _, _)| *x == id).cloned() else {
+            return false;
         };
-        if with
-            .iter()
-            .any(|w| w == component || self.needs_it(w, component, 0))
-        {
-            return;
-        }
-        // Every player's body carries it [C2].
-        if self.locals[id.0 as usize].ty == Ty::Player && self.cx.assets.players_carry(component) {
-            return;
-        }
         let local = &self.locals[id.0 as usize];
         let (name, decl) = (local.name.clone(), local.range);
         if self
@@ -7641,8 +7783,12 @@ impl Cx<'_> {
             .iter()
             .any(|d| d.code == "P0212" && d.range == decl)
         {
-            return;
+            return true;
         }
+        let labelled = |d: Diagnostic| match &used {
+            Some((range, text)) => d.label(*range, text.clone()),
+            None => d,
+        };
         if self.let_bound.contains(&id) {
             let ty = local.ty;
             let typed = ty == Ty::Player;
@@ -7653,40 +7799,45 @@ impl Cx<'_> {
                 format!(": {} with {component}", ty.name(&self.cx))
             };
             self.report(diag(|| {
+                labelled(
+                    Diagnostic::error(
+                        "P0212",
+                        decl,
+                        format!(
+                            "`{name}` might be a dropped item or an arrow, which can't take {words}."
+                        ),
+                    )
+                    .help(format!(
+                        "Add `{}` so this only runs for things that have {component}.",
+                        written.trim_start()
+                    ))
+                    .fix(
+                        format!("Add {}", written.trim_start()),
+                        TextRange::empty(at),
+                        written,
+                    ),
+                )
+            }));
+            return true;
+        }
+        self.report(diag(|| {
+            labelled(
                 Diagnostic::error(
                     "P0212",
                     decl,
-                    format!(
-                        "`{name}` might be a dropped item or an arrow, which can't take {words}."
-                    ),
+                    format!("`{name}` might not have a {component}."),
                 )
                 .help(format!(
-                    "Add `{}` so this only runs for things that have {component}.",
-                    written.trim_start()
+                    "Add `with {component}` so this only runs for players carrying one."
                 ))
                 .fix(
-                    format!("Add {}", written.trim_start()),
+                    format!("Add with {component}"),
                     TextRange::empty(at),
-                    written,
-                )
-            }));
-            return;
-        }
-        self.report(diag(|| {
-            Diagnostic::error(
-                "P0212",
-                decl,
-                format!("`{name}` might not have a {component}."),
-            )
-            .help(format!(
-                "Add `with {component}` so this only runs for players carrying one."
-            ))
-            .fix(
-                format!("Add with {component}"),
-                TextRange::empty(at),
-                format!(" with {component}"),
+                    format!(" with {component}"),
+                ),
             )
         }));
+        true
     }
 
     /// A function of a component on another entity: `player.CoinPurse.earn(1)`.
@@ -8001,6 +8152,7 @@ impl Cx<'_> {
             )
         };
         self.whole_numbers = None;
+        self.args_carry(&target, &checked);
         self.call_of(target, checked, how, range)
     }
 
@@ -8127,6 +8279,7 @@ impl Cx<'_> {
             fails: f.fails,
             waits: f.waits,
             params: f.params.iter().map(|p| (p.name.clone(), p.ty)).collect(),
+            withs: f.params.iter().map(|p| p.with.clone()).collect(),
             rest: f.rest,
         }))
     }

@@ -96,10 +96,11 @@ fn param(p: &HandlerParam, s: &mut Sides) {
         filter,
         with,
         with_at,
+        with_ranges,
         default,
     } = p;
     s.what(&(name, ty, filter, with, default));
-    s.place(&(name_range, with_at));
+    s.place(&(name_range, with_at, with_ranges));
 }
 
 fn var(v: &VarSig, s: &mut Sides) {
