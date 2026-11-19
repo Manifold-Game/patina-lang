@@ -896,3 +896,71 @@ fn d50_a_refused_or_missing_carrier_id_fails_the_run() {
     let out = run.dispatch("Beacon", "use", POST, USER);
     refused(out, run.host(), "carrier is gone");
 }
+
+/// The functions `f` calls, at any depth of its body.
+fn callees(f: &patina_ir::Function) -> Vec<String> {
+    fn walk(body: &[patina_ir::Inst], out: &mut Vec<String>) {
+        for i in body {
+            match i {
+                patina_ir::Inst::Call {
+                    callee: patina_ir::Callee::Func(name),
+                    ..
+                } => out.push(name.clone()),
+                patina_ir::Inst::Block(b) | patina_ir::Inst::Loop(b) => walk(b, out),
+                patina_ir::Inst::If {
+                    then, otherwise, ..
+                } => {
+                    walk(then, out);
+                    walk(otherwise, out);
+                }
+                _ => {}
+            }
+        }
+    }
+    let mut out = Vec::new();
+    walk(&f.body, &mut out);
+    out
+}
+
+/// D61: a run that needed more memory than a run may have ended in a bare trap in
+/// a mod with no map; and in one with maps, the words came from inside
+/// `cabi_realloc`, which the host calls inside a call of its own.
+#[test]
+fn d61_an_allocation_that_fails_says_why_and_the_hosts_never_calls_back() {
+    use patina_ir::runtime::{ALLOC, ALLOC_BARE, REALLOC};
+    let Some(backend) = backend() else { return };
+    let linked = linked(build(
+        &backend,
+        &[(
+            "tally.pta",
+            "component Tally {
+    sync var n = 0
+    on use(other) {
+        n += 1
+    }
+}
+",
+        )],
+    ));
+    let f = |name: &str| {
+        linked
+            .pir
+            .functions
+            .iter()
+            .find(|f| f.name == name)
+            .unwrap_or_else(|| panic!("{name}"))
+    };
+    let fail = patina_manifold::glue_ext::FAIL_HERE;
+    assert!(callees(f(ALLOC)).iter().any(|c| c == fail), "{:?}", callees(f(ALLOC)));
+    assert_eq!(callees(f(REALLOC)), [ALLOC_BARE]);
+    assert!(!callees(f(ALLOC_BARE)).iter().any(|c| c == fail));
+    let words = patina_manifold::OUT_OF_MEMORY_PLAIN.as_bytes();
+    assert!(
+        linked
+            .pir
+            .data
+            .iter()
+            .any(|d| d.windows(words.len()).any(|w| w == words)),
+        "the words are in the module"
+    );
+}

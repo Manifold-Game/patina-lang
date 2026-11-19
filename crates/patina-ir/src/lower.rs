@@ -53,7 +53,11 @@ pub struct WaitSite {
     pub function: u32,
     pub site: u32,
     pub layout: u64,
+    /// What the site says (`wait 2s`, or [`suspend::START_SITE`]): its id is made
+    /// from it, and two sites of one id are told apart by it (P0817).
     pub name: String,
+    /// The function's name (`Hoard.fill`): the engine names a resumed task by it.
+    pub function_name: String,
     pub line: u32,
 }
 
@@ -684,6 +688,7 @@ fn lower_body_in(
                 site: s.id,
                 layout: s.layout,
                 name: s.name.clone(),
+                function_name: body.qualified.clone(),
                 line: p.line,
             });
         }
@@ -693,6 +698,7 @@ fn lower_body_in(
             site: suspend::start_site_id(&body.qualified),
             layout: suspend::start_layout(&param_tys, names),
             name: suspend::START_SITE.into(),
+            function_name: body.qualified.clone(),
             line: pos(body.header).line,
         });
         lw.begin_resumable(analysis, mode, fid);

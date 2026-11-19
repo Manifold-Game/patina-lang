@@ -1239,7 +1239,8 @@ pub fn encode(bundle: &HostBundle, input: &DeclInput<'_>) -> Result<Vec<u8>, Str
                             ("function", Value::Uint(u64::from(w.function))),
                             ("site", Value::Uint(u64::from(w.site))),
                             ("layout", Value::Uint(w.layout)),
-                            ("name", Value::str(w.name.clone())),
+                            // The engine names a resumed task by its function (D54).
+                            ("name", Value::str(w.function_name.clone())),
                             ("line", Value::Uint(u64::from(w.line))),
                         ])
                     })),

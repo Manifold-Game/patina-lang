@@ -274,3 +274,13 @@ fn a_handler_checked_alone_has_its_mods_checks() {
     assert_eq!(p0210.len(), 1, "{d:?}");
     assert_eq!(p0210[0].2, "there is no component `Nope`");
 }
+
+/// D61: moving a diagnostic before the file's start asserted in a debug build; it
+/// is `None`, which the database reports as a compiler bug.
+#[test]
+fn a_diagnostic_moved_before_the_file_is_none() {
+    use patina_syntax::TextRange;
+    let d = Diagnostic::error("P0101", TextRange::new(2, 5), "x");
+    assert!(d.clone().shifted(-3).is_none());
+    assert_eq!(d.shifted(-2).map(|d| d.range), Some(TextRange::new(0, 3)));
+}

@@ -342,6 +342,7 @@ fn points_outside(d: &Diagnostic, own: patina_syntax::TextRange) -> bool {
     let outside = |r: patina_syntax::TextRange| r.start < own.start || r.end > own.end;
     outside(d.range)
         || !d.labels.is_empty()
+        || !d.elsewhere.is_empty()
         || d.fixes
             .iter()
             .any(|f| f.edits.iter().any(|e| outside(e.range)))
@@ -378,6 +379,59 @@ pub fn site_clashes(qualified: &str, sites: &[patina_ir::lower::WaitSite]) -> Ve
         }
     }
     out
+}
+
+/// A diagnostic of `qualified` that a move by its body's place took out of its
+/// file: a compiler bug, said where the body starts.
+fn moved_out(qualified: &str, start: u32) -> Diagnostic {
+    Diagnostic::error(
+        "P0991",
+        patina_syntax::TextRange::new(start, start),
+        format!("the compiler moved a diagnostic of `{qualified}` out of its file (a compiler bug)"),
+    )
+}
+
+/// One mistake is said once: a later stage's diagnostic at exactly a syntax
+/// error's token (`component match { … }`: a keyword as a name, and not
+/// Capitalized) is that error's, and is dropped (docs/compiler-architecture.md,
+/// "Error reporting").
+pub fn said_once(diagnostics: &mut Vec<Diagnostic>) {
+    let syntax: Vec<(String, patina_syntax::TextRange)> = diagnostics
+        .iter()
+        .filter(|d| d.code == "P0101")
+        .map(|d| (d.file.clone(), d.range))
+        .collect();
+    if syntax.is_empty() {
+        return;
+    }
+    diagnostics.retain(|d| {
+        d.code == "P0101"
+            || !syntax
+                .iter()
+                .any(|(file, range)| *file == d.file && *range == d.range)
+    });
+}
+
+/// Two functions that wait whose ids are one: the engine keeps a paused call by its
+/// function's id (a 32-bit hash of its name), so a call paused in one would be
+/// resumed in the other. `seen` holds the ids of the functions met so far, and
+/// takes this one's; the clash, as a sentence, when there is one.
+pub fn function_clash(
+    seen: &mut BTreeMap<u32, String>,
+    sites: &[patina_ir::lower::WaitSite],
+) -> Option<String> {
+    let w = sites.first()?;
+    match seen.get(&w.function) {
+        Some(other) if *other != w.function_name => Some(format!(
+            "`{other}` and `{}` got one id",
+            w.function_name
+        )),
+        Some(_) => None,
+        None => {
+            seen.insert(w.function, w.function_name.clone());
+            None
+        }
+    }
 }
 
 /// A lowered body as text: what two lowerings of one body must agree on.
@@ -812,6 +866,12 @@ impl Db {
 
     /// Check and build the mod `mod_id`. `ledger` holds the persist versions so far.
     pub fn build(&mut self, mod_id: &str, ledger: &ShapeLedger) -> Build {
+        let mut b = self.build_all(mod_id, ledger);
+        said_once(&mut b.diagnostics);
+        b
+    }
+
+    fn build_all(&mut self, mod_id: &str, ledger: &ShapeLedger) -> Build {
         let ledger_before = ledger;
         self.builds += 1;
         let build_no = self.builds;
@@ -1329,7 +1389,10 @@ impl Db {
                         .into_iter()
                         .map(|d| match points_outside(&d, range) {
                             true => (d, false),
-                            false => (d.shifted(-i64::from(start)), true),
+                            false => match d.shifted(-i64::from(start)) {
+                                Some(d) => (d, true),
+                                None => (moved_out(&qualified, start), false),
+                            },
                         })
                         .collect();
                     let outside = diagnostics.iter().any(|(_, moves)| !moves);
@@ -1368,10 +1431,11 @@ impl Db {
                     }
                 };
                 diagnostics.extend(cached.diagnostics.iter().cloned().map(|(d, moves)| {
-                    let d = if moves {
-                        d.shifted(i64::from(start))
-                    } else {
-                        d
+                    let d = match moves {
+                        true => d
+                            .shifted(i64::from(start))
+                            .unwrap_or_else(|| moved_out(&qualified, start)),
+                        false => d,
                     };
                     d.in_file(file)
                 }));
@@ -1558,6 +1622,8 @@ impl Db {
             })
             .collect();
         let mut lowered = Vec::new();
+        // The functions that wait, by their ids, for [`function_clash`].
+        let mut waiting: BTreeMap<u32, String> = BTreeMap::new();
         // The names lowering spells types with: part of what a lowered body is.
         let mut names = patina_ir::lower::Names::of(&prelude, &components, &amounts);
         // A mod's things are wide when it can need a block's lasting form: a
@@ -1664,7 +1730,18 @@ impl Db {
                     l
                 }
             };
-            // A paused call is found again by its site's id [M4].
+            // A paused call is found again by its function's id and its site's [M4].
+            if let Some(clash) = function_clash(&mut waiting, &l.sites_wait) {
+                diagnostics.push(
+                    Diagnostic::error(
+                        "P0817",
+                        body.header,
+                        format!("{clash}, so a paused call could not tell them apart"),
+                    )
+                    .help("rename one of the two functions (ids are made from a function's name; two that clash is a rare accident)")
+                    .in_file(file),
+                );
+            }
             for clash in site_clashes(&body.qualified, &l.sites_wait) {
                 diagnostics.push(
                     Diagnostic::error(
@@ -1885,14 +1962,15 @@ mod tests {
     #[test]
     fn wait_sites_that_got_one_id_are_found() {
         use patina_ir::lower::WaitSite;
+        let q = "Round.run";
         let site = |site: u32, name: &str, line: u32| WaitSite {
             function: 7,
             site,
             layout: 0,
             name: name.to_string(),
+            function_name: q.to_string(),
             line,
         };
-        let q = "Round.run";
         let fine = [site(1, "wait 1s", 4), site(2, "wait 2s", 5)];
         assert_eq!(site_clashes(q, &fine), Vec::<String>::new());
         // The same site listed twice is one site.
@@ -1913,6 +1991,31 @@ mod tests {
             site_clashes(q, &[site(start, "start", 3), site(start, "wait 1s", 4)]),
             ["`start` on line 3 and `wait 1s` on line 4 of `Round.run` got one id"]
         );
+    }
+
+    /// D64: two functions that wait and got one id were taken; the engine's
+    /// resume would take the first of the two.
+    #[test]
+    fn waiting_functions_that_got_one_id_are_found() {
+        use patina_ir::lower::WaitSite;
+        let site = |function: u32, name: &str| WaitSite {
+            function,
+            site: 1,
+            layout: 0,
+            name: "wait 1s".into(),
+            function_name: name.to_string(),
+            line: 4,
+        };
+        let mut seen = BTreeMap::new();
+        assert_eq!(function_clash(&mut seen, &[site(7, "Round.run")]), None);
+        assert_eq!(function_clash(&mut seen, &[site(8, "Round.end")]), None);
+        assert_eq!(function_clash(&mut seen, &[]), None, "no sites, no function");
+        assert_eq!(
+            function_clash(&mut seen, &[site(7, "Lobby.wait_for")]),
+            Some("`Round.run` and `Lobby.wait_for` got one id".into())
+        );
+        // One function met again is no clash.
+        assert_eq!(function_clash(&mut seen, &[site(8, "Round.end")]), None);
     }
 
     #[test]

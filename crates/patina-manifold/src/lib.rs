@@ -266,6 +266,8 @@ fn reach(components: &[ComponentSig], c: usize) -> Vec<usize> {
 /// What a run of a mod with maps is told when it needs more memory than a run may
 /// have.
 pub const OUT_OF_MEMORY: &str = "this run needs more memory than a run may have: its maps hold too much to read and write in one run";
+/// [`OUT_OF_MEMORY`], in a mod with no map.
+pub const OUT_OF_MEMORY_PLAIN: &str = "this run needs more memory than a run may have";
 
 /// Each trap in `body` says `said` first ([`glue_ext::FAIL_HERE`]).
 fn say_at_traps(body: &mut Vec<patina_ir::Inst>, said: &(patina_ir::Operand, patina_ir::Operand)) {
@@ -2531,19 +2533,25 @@ impl Backend {
         if calling::calls(&m, glue_ext::FAIL_JOINED) {
             glue::add_once(&mut m, glue_ext::fail_joined_fn());
         }
-        // A map can grow past the memory a run may have: the allocator says so in
-        // words, at the statement the run is in, instead of the bare trap it ends
-        // in in a mod with no map.
+        // A run can need more memory than a run may have (a map that grew, a long
+        // list or text): the allocator says so in words, at the statement the run
+        // is in, instead of a bare trap. `cabi_realloc` keeps its own, which only
+        // traps: the host calls it inside a call of its own (D61).
         let has_maps = input.components.iter().any(|c| {
             c.vars
                 .iter()
                 .any(|v| matches!(v.ty, patina_sema::Ty::Map(_)))
         });
-        if has_maps {
-            let said = glue::Glue::text(&mut m, OUT_OF_MEMORY);
-            if let Some(f) = m.functions.iter_mut().find(|f| f.name == runtime::ALLOC) {
-                say_at_traps(&mut f.body, &said);
-            }
+        let said = glue::Glue::text(
+            &mut m,
+            if has_maps {
+                OUT_OF_MEMORY
+            } else {
+                OUT_OF_MEMORY_PLAIN
+            },
+        );
+        if let Some(f) = m.functions.iter_mut().find(|f| f.name == runtime::ALLOC) {
+            say_at_traps(&mut f.body, &said);
         }
         // Glue added after the host instructions were lowered may fail the run.
         if m.function(glue_ext::FAIL_HERE).is_none() {

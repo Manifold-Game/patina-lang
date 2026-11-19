@@ -681,7 +681,12 @@ impl Session {
             .file(&d.file)
             .or_else(|| self.db.screen(&d.file))
             .unwrap_or("");
-        d.render(&LineIndex::new(text))
+        d.render_with(&LineIndex::new(text), &|f| {
+            self.db
+                .file(f)
+                .or_else(|| self.db.screen(f))
+                .map(str::to_string)
+        })
     }
 
     /// Write `bytes` to `path` unless the file already holds them: a build that

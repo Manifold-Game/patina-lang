@@ -106,7 +106,7 @@ impl Session {
     /// A diagnostic as the CLI prints it.
     pub fn render(&self, d: &Diagnostic) -> String {
         let text = self.db.file(&d.file).unwrap_or("");
-        d.render(&LineIndex::new(text))
+        d.render_with(&LineIndex::new(text), &|f| self.db.file(f).map(str::to_string))
     }
 
     pub fn rendered(&self, b: &Build) -> Vec<String> {

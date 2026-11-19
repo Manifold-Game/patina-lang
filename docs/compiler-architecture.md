@@ -491,7 +491,10 @@ build sets its stack at link time.
 - **Messages follow the sketchbook's voice**: what is wrong in the creator's terms,
   then what to do (`` `clicks` is an int, so `+=` needs an int, but `"a"` is a string ``).
 - **Errors do not cascade.** A name that does not resolve has the error type, which
-  every later check accepts silently, so one mistake gives one error.
+  every later check accepts silently, so one mistake gives one error. Across stages the
+  same holds by place: a later stage's diagnostic at exactly a syntax error's token
+  (`component match { … }` is a keyword as a name, and not Capitalized) is the syntax
+  error's, and the build drops it (`patina_db::said_once`).
 - **Rendering is a consumer's job.** The CLI prints them with a source excerpt; the
   language server sends them as LSP diagnostics; the studio shows them in Problems.
 

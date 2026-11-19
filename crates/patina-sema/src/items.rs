@@ -3265,6 +3265,7 @@ pub(crate) fn written(
     match e.kind() {
         ExprKind::Paren(Some(inner)) => written(inner, want, prelude, diags),
         ExprKind::Literal(t) if t.kind == SyntaxKind::Asset => Written::Not,
+        ExprKind::Literal(t) if !fixed_text(t, diags) => Written::Reported,
         ExprKind::Literal(t) => {
             let before = diags.len();
             match literal(t, diags) {
@@ -3759,6 +3760,9 @@ fn setting_value(
                         && pm.target.as_deref() == Some("guest:part")
                         && args.len() == 1 =>
                 {
+                    if !fixed_text(t, diags) {
+                        return None;
+                    }
                     Some((Const::Part(ast::string_value(t)), pm.result, false))
                 }
                 _ => not_constant(e, diags),
@@ -3992,6 +3996,35 @@ pub fn quantity(text: &str) -> Option<(f64, Ty)> {
 }
 
 /// A literal token's value and type.
+/// Whether text written where a value is fixed (a starting value, a default, a
+/// part's name) has no `{…}`: nothing fills one in there, and it would be kept as
+/// written. Each one is an error (P0479), with the fix that writes the braces as
+/// text.
+pub(crate) fn fixed_text(t: &SyntaxToken, diags: &mut Vec<Diagnostic>) -> bool {
+    if t.kind != SyntaxKind::Str {
+        return true;
+    }
+    let mut fixed = true;
+    for part in ast::string_parts(t) {
+        let ast::StrPart::Interp { range, src } = part else {
+            continue;
+        };
+        fixed = false;
+        // The braces with what is between them.
+        let at = TextRange::new(range.start.saturating_sub(1), range.end + 1);
+        diags.push(
+            Diagnostic::error(
+                "P0479",
+                at,
+                format!("a value written here is fixed text: `{{{src}}}` isn't filled in"),
+            )
+            .help("work the text out in code (a handler, or `upgrade`), or write the braces as text: `\\{`")
+            .fix("Write the braces as text", TextRange::empty(at.start), "\\"),
+        );
+    }
+    fixed
+}
+
 pub fn literal(t: &SyntaxToken, diags: &mut Vec<Diagnostic>) -> Option<(Const, Ty)> {
     match t.kind {
         SyntaxKind::Int => {
@@ -4344,7 +4377,12 @@ fn fn_sig(
                 .ty()
                 .map(|t| t.item().unwrap_or(t).with().iter().map(|w| w.range).collect())
                 .unwrap_or_default(),
-            default: None,
+            // Refused above (P0911), it is still what a call that leaves the
+            // parameter out means: the call is not also told it needs it.
+            default: p.default().and_then(|d| {
+                let mut said_above = Vec::new();
+                request_default(d, ty, cx, &mut said_above)
+            }),
         });
     }
     let ret = f

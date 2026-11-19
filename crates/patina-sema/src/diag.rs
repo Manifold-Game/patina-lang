@@ -39,7 +39,11 @@ pub struct Diagnostic {
     pub range: TextRange,
     pub message: String,
     pub help: Option<String>,
+    /// Notes at places in the diagnostic's own file.
     pub labels: Vec<(TextRange, String)>,
+    /// Notes at places in a file named (`scripts/a.pta`), which may be another's:
+    /// the file, the place, and what is there.
+    pub elsewhere: Vec<(String, TextRange, String)>,
     pub fixes: Vec<Fix>,
 }
 
@@ -80,6 +84,7 @@ impl Diagnostic {
             message: said(message.into()),
             help: None,
             labels: Vec::new(),
+            elsewhere: Vec::new(),
             fixes: Vec::new(),
         }
     }
@@ -98,6 +103,14 @@ impl Diagnostic {
 
     pub fn label(mut self, range: TextRange, text: impl Into<String>) -> Self {
         self.labels.push((range, said(text.into())));
+        self
+    }
+
+    /// A note at a place in file `file`, which may be another than the
+    /// diagnostic's (a function declared in another script).
+    pub fn label_in(mut self, file: &str, range: TextRange, text: impl Into<String>) -> Self {
+        self.elsewhere
+            .push((file.to_string(), range, said(text.into())));
         self
     }
 
@@ -143,25 +156,25 @@ impl Diagnostic {
     }
 
     /// Move every range by `delta` bytes (a cached body's diagnostics, reused after
-    /// the text above it changed length).
-    pub fn shifted(mut self, delta: i64) -> Self {
-        let shift = |r: TextRange| {
-            TextRange::new(
-                (i64::from(r.start) + delta) as u32,
-                (i64::from(r.end) + delta) as u32,
-            )
+    /// the text above it changed length). `None` when a range would start before
+    /// the file or past what a range can say: a compiler bug its caller reports.
+    pub fn shifted(mut self, delta: i64) -> Option<Self> {
+        let shift = |r: TextRange| -> Option<TextRange> {
+            let start = u32::try_from(i64::from(r.start) + delta).ok()?;
+            let end = u32::try_from(i64::from(r.end) + delta).ok()?;
+            Some(TextRange::new(start, end))
         };
-        self.range = shift(self.range);
+        self.range = shift(self.range)?;
         for (r, _) in &mut self.labels {
-            *r = shift(*r);
+            *r = shift(*r)?;
         }
         // An edit in another file (a block's definition) stays where it is.
         for f in &mut self.fixes {
             for e in f.edits.iter_mut().filter(|e| e.file.is_none()) {
-                e.range = shift(e.range);
+                e.range = shift(e.range)?;
             }
         }
-        self
+        Some(self)
     }
 
     pub fn is_error(&self) -> bool {
@@ -169,8 +182,19 @@ impl Diagnostic {
     }
 
     /// The diagnostic as the CLI prints it: `file:line:col`, the message, the source
-    /// line with a caret under the token, then labels and help.
+    /// line with a caret under the token, then labels and help. A note in another
+    /// file names the file alone: [`Self::render_with`] gives its line too.
     pub fn render(&self, index: &LineIndex) -> String {
+        self.render_with(index, &|_| None)
+    }
+
+    /// [`Self::render`], with `text_of` giving another file's text, for the lines
+    /// of the notes in it: `declared here (scripts/a.pta:3)`.
+    pub fn render_with(
+        &self,
+        index: &LineIndex,
+        text_of: &dyn Fn(&str) -> Option<String>,
+    ) -> String {
         let at = index.line_col(self.range.start);
         let mut out = String::new();
         let sev = match self.severity {
@@ -198,6 +222,17 @@ impl Diagnostic {
         for (range, label) in &self.labels {
             let l = index.line_col(range.start);
             let _ = writeln!(out, "{:gutter$} = note: {label} (line {})", "", l.line);
+        }
+        for (file, range, label) in &self.elsewhere {
+            let line = if *file == self.file {
+                Some(index.line_col(range.start).line)
+            } else {
+                text_of(file).map(|t| LineIndex::new(&t).line_col(range.start).line)
+            };
+            let _ = match line {
+                Some(line) => writeln!(out, "{:gutter$} = note: {label} ({file}:{line})", ""),
+                None => writeln!(out, "{:gutter$} = note: {label} ({file})", ""),
+            };
         }
         if let Some(help) = &self.help {
             let _ = writeln!(out, "{:gutter$} = help: {help}", "");

@@ -511,6 +511,8 @@ struct CallTarget {
     /// What each parameter's `with` asks its value to carry (`p: Player with
     /// Purse`), in the order of [`Self::params`].
     withs: Vec<Vec<String>>,
+    /// What a call that leaves each parameter out gives it.
+    defaults: Vec<Option<Const>>,
     /// Its last parameter takes any number of values, given bare [C12].
     rest: bool,
 }
@@ -7336,7 +7338,7 @@ impl Cx<'_> {
             self.args_with(
                 &target.fname,
                 &target.params,
-                &[],
+                &target.defaults,
                 call.unwrap_or_default(),
                 range,
             )
@@ -7387,6 +7389,7 @@ impl Cx<'_> {
                 .map(|p| (p.name.clone(), p.ty))
                 .collect(),
             withs: f.params.iter().skip(1).map(|p| p.with.clone()).collect(),
+            defaults: f.params.iter().skip(1).map(|p| p.default.clone()).collect(),
             rest: f.rest,
         }))
     }
@@ -8146,7 +8149,7 @@ impl Cx<'_> {
             self.args_with(
                 &target.fname,
                 &target.params,
-                &[],
+                &target.defaults,
                 call.unwrap_or_default(),
                 range,
             )
@@ -8265,7 +8268,7 @@ impl Cx<'_> {
                     n.range,
                     format!("`{}` is private to `{}`", n.text, comp.name),
                 )
-                .label(f.name_range, "declared here")
+                .label_in(&comp.file, f.name_range, "declared here")
                 .help("mark it `pub fn` so other components can call it")
             }));
         }
@@ -8280,6 +8283,7 @@ impl Cx<'_> {
             waits: f.waits,
             params: f.params.iter().map(|p| (p.name.clone(), p.ty)).collect(),
             withs: f.params.iter().map(|p| p.with.clone()).collect(),
+            defaults: f.params.iter().map(|p| p.default.clone()).collect(),
             rest: f.rest,
         }))
     }
@@ -8405,53 +8409,81 @@ impl Cx<'_> {
             self.args_alone(Some(args));
             return params.iter().map(|_| error_expr(range)).collect();
         }
+        let (bound, extra) = self.bind_args(fname, params, args);
         let mut checked = Vec::with_capacity(params.len());
         for (i, (pname, want)) in params.iter().enumerate() {
-            self.arg(fname, i, pname, *want, defaults, args, range, &mut checked);
+            let arg = bound[i].map(|k| args[k]);
+            self.arg(fname, i, pname, *want, defaults, arg, range, &mut checked);
         }
-        if args.len() > params.len() {
-            self.extra_args(fname, params.len(), args);
+        if !extra.is_empty() {
+            self.extra_args(fname, params.len(), &extra);
         }
         checked
     }
 
-    /// Whether the labels of a call name the function's parameters in another order
-    /// than it declares them: one error, at the first label that comes too late.
-    fn out_of_order(
+    /// Which argument each parameter is given [C12]: the first by its place (it may
+    /// say its name), a labelled one by its label, so one with a default may be left
+    /// out before a later one is given (`P(a: 1, c: 5)`), and one with no label by
+    /// its place (P0315 says it wants one). A label no parameter has is P0316: at a
+    /// place no other argument takes, it is that parameter's (and the error says
+    /// so); elsewhere it names the closest. What no parameter takes is given back,
+    /// in the order written.
+    fn bind_args<'a>(
         &mut self,
         fname: &str,
         params: &[(String, Ty)],
-        args: &[ast::Arg<'_>],
-    ) -> bool {
-        let mut last: Option<(usize, &SyntaxToken)> = None;
-        for a in args.iter().skip(1) {
-            let Some(l) = a.label() else { continue };
-            let Some(at) = params.iter().position(|(p, _)| *p == l.text) else {
-                continue;
+        args: &[ast::Arg<'a>],
+    ) -> (Vec<Option<usize>>, Vec<ast::Arg<'a>>) {
+        let mut bound: Vec<Option<usize>> = vec![None; params.len()];
+        let mut extra = Vec::new();
+        let mut unknown = Vec::new();
+        for (k, a) in args.iter().enumerate() {
+            let at = match a.label().filter(|_| k > 0) {
+                Some(l) => match params.iter().position(|(p, _)| *p == l.text) {
+                    Some(at) => at,
+                    None => {
+                        unknown.push(k);
+                        continue;
+                    }
+                },
+                None => k,
             };
-            match last {
-                Some((before, later)) if at < before => {
-                    self.report(diag(|| {
-                        Diagnostic::error(
-                            "P0316",
-                            l.range,
-                            format!(
-                                "`{}:` goes before `{}:`: arguments are written in the order `{fname}` declares them",
-                                l.text, later.text
-                            ),
-                        )
-                    }));
-                    return true;
-                }
-                _ => last = Some((at, l)),
+            match bound.get_mut(at) {
+                Some(slot @ None) => *slot = Some(k),
+                _ => extra.push(*a),
             }
         }
-        false
+        for k in unknown {
+            let Some(l) = args[k].label() else { continue };
+            let (fname, l) = (fname.to_string(), l.clone());
+            match bound.get_mut(k) {
+                // Where it stands, it is that parameter's, whose name it misspells:
+                // [`Self::arg_value`] says so.
+                Some(slot @ None) => *slot = Some(k),
+                _ => {
+                    let near = closest(&l.text, params.iter().map(|(p, _)| p.as_str()))
+                        .map(str::to_string);
+                    self.report(diag(|| {
+                        let d = Diagnostic::error(
+                            "P0316",
+                            l.range,
+                            format!("`{fname}` has no `{}:`", l.text),
+                        );
+                        match near {
+                            Some(c) => d.help(format!("did you mean `{c}:`?")),
+                            None => d,
+                        }
+                    }));
+                    self.args_alone(Some(std::slice::from_ref(&args[k])));
+                }
+            }
+        }
+        (bound, extra)
     }
 
     /// The arguments past the last parameter: each is an error.
-    fn extra_args(&mut self, fname: &str, takes: usize, args: &[ast::Arg<'_>]) {
-        for extra in args.iter().skip(takes) {
+    fn extra_args(&mut self, fname: &str, takes: usize, extra: &[ast::Arg<'_>]) {
+        for extra in extra {
             self.report(diag(|| {
                 Diagnostic::error(
                     "P0318",
@@ -8474,11 +8506,11 @@ impl Cx<'_> {
         pname: &str,
         want: Ty,
         defaults: &[Option<Const>],
-        args: &[ast::Arg<'_>],
+        arg: Option<ast::Arg<'_>>,
         range: TextRange,
         out: &mut Vec<Expr>,
     ) {
-        let Some(v) = self.arg_value(fname, i, pname, want, defaults, args, range, out) else {
+        let Some(v) = self.arg_value(fname, i, pname, want, defaults, arg, range, out) else {
             return;
         };
         // A trait takes any struct offering it, as itself (the call is made for its
@@ -8501,11 +8533,11 @@ impl Cx<'_> {
         pname: &str,
         want: Ty,
         defaults: &[Option<Const>],
-        args: &[ast::Arg<'a>],
+        arg: Option<ast::Arg<'a>>,
         range: TextRange,
         out: &mut Vec<Expr>,
     ) -> Option<ast::Expr<'a>> {
-        let Some(arg) = args.get(i) else {
+        let Some(arg) = arg else {
             if let Some(d) = defaults.get(i).cloned().flatten() {
                 {
                     out.push(const_expr(&d, want, range));

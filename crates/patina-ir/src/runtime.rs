@@ -10,6 +10,10 @@ use crate::{
 };
 
 pub const ALLOC: &str = "patina.rt.alloc";
+/// [`ALLOC`] for `cabi_realloc` alone: the host calls it while it hands the run a
+/// value, when the run can't call the host back to say why it failed, so it only
+/// traps. A backend makes [`ALLOC`] say why.
+pub const ALLOC_BARE: &str = "patina.rt.alloc_bare";
 pub const RESET: &str = "patina.rt.reset";
 pub const REALLOC: &str = "cabi_realloc";
 pub const STR_EQ: &str = "patina.rt.str_eq";
@@ -17,7 +21,14 @@ pub const INT_TO_STR: &str = "patina.rt.int_to_str";
 
 /// Every runtime function.
 pub fn functions() -> Vec<Function> {
-    vec![alloc(), reset(), realloc(), str_eq(), int_to_str()]
+    vec![
+        alloc(ALLOC),
+        alloc(ALLOC_BARE),
+        reset(),
+        realloc(),
+        str_eq(),
+        int_to_str(),
+    ]
 }
 
 fn l(i: u32) -> Operand {
@@ -25,8 +36,10 @@ fn l(i: u32) -> Operand {
 }
 
 /// `alloc(size, align) -> ptr`: bump the heap, growing memory when it runs out.
-fn alloc() -> Function {
-    let mut f = Function::new(ALLOC, vec![ValTy::I32, ValTy::I32], vec![ValTy::I32]);
+/// Two copies, [`ALLOC`] and [`ALLOC_BARE`]: a call between them would cost every
+/// allocation.
+fn alloc(name: &str) -> Function {
+    let mut f = Function::new(name, vec![ValTy::I32, ValTy::I32], vec![ValTy::I32]);
     let p = f.local(ValTy::I32);
     let end = f.local(ValTy::I32);
     let have = f.local(ValTy::I32);
@@ -182,7 +195,7 @@ fn realloc() -> Function {
             otherwise: vec![],
         },
         Inst::Call {
-            callee: Callee::Func(ALLOC.into()),
+            callee: Callee::Func(ALLOC_BARE.into()),
             args: vec![l(3), l(2)],
             results: vec![p],
         },

@@ -83,6 +83,10 @@ pub fn diagnostic(
         message.push_str("\nhelp: ");
         message.push_str(help);
     }
+    // A note in a file named: said in words, with the file.
+    for (file, _, said) in &d.elsewhere {
+        message.push_str(&format!("\nnote: {said} ({file})"));
+    }
     let mut v = json!({
         "range": lines.range_json(d.range, enc),
         "severity": match d.severity {
