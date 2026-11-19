@@ -173,8 +173,8 @@ pub fn brush_mod(dir: &Path, blocks: &Path) -> Session {
             "[package]\nid = \"{MOD}\"\nname = \"{MOD}\"\ndisplay_name = \"{MOD}\"\nversion = \"0.1.0\"\nsdk = \"0.2\"\nside = \"both\"\nkind = \"game-module\"\nwasm = \"patina_brushes.component.wasm\"\n\n[deps]\n{BLOCKS} = \"^0.1\"\n\n[runtime]\nmemory = \"scratch\"\n"
         ),
     );
-    // The engine's air, which a brush compares with.
-    write(dir, "assets.txt", "block manifold:air\n");
+    // No `assets.txt`: the engine's air, which a brush compares with, is known from
+    // the engine's content list.
     write(
         dir,
         "scripts/strata.pta",

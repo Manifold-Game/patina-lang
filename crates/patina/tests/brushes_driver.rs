@@ -52,7 +52,8 @@ fn a_build_of_a_mod_with_brushes_writes_its_extends() {
     disk.put("mod/mod.toml", MOD_TOML);
     disk.put(
         "mod/assets.txt",
-        "block base:stone\nblock base:sandstone\nblock base:red_sandstone\nblock manifold:air\n",
+        // No line for `@manifold:air`: the engine's blocks come from its content list.
+        "block base:stone\nblock base:sandstone\nblock base:red_sandstone\n",
     );
     let strata =
         std::fs::read(root().join("examples/scripts/10-scatter-brush/strata.pta")).unwrap();

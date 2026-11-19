@@ -516,8 +516,9 @@ Limits are for each mod, each tick:
   `[[extends]]` in a block of `mod.toml` it keeps, unless the author's own `[[extends]]`
   names the point. It gives no fuel hint yet, so each call is granted the point's floor
   (20,000 + 500 a row).
-- **A brush names the engine's air** (`@manifold:air`) only when the mod's `assets.txt` lists
-  it (`block manifold:air`): the engine's own blocks aren't in a mod's catalog.
+- **The engine's own keys a mod names** without data of its own are its blocks
+  (`@manifold:air`, `@manifold:unknown`), read from the engine's content list
+  (`docs/engine-content`). Its other kinds (an item, a tag) still need an `assets.txt` line.
 - **A stroke a brush's code fails** (a fault, `random(from:)` on an empty list) refuses the
   whole batch with `patina.fault` and its file, line and reason: nothing is written.
 - **Brush code may not `print`**, or call anything of the world's but its edits (P0958): a

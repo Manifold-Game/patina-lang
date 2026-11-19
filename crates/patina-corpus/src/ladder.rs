@@ -4,8 +4,8 @@
 //! [`compare`] (`--ladder --check`, and the crate's test) is what holds it to that.
 //!
 //! Each example folder is one mod: its scripts are compiled together, against the
-//! host prelude and the assets the corpus assumes (`examples/assets.txt`), through the
-//! same database a build uses. A folder whose `mod.toml` names more than one mod
+//! host prelude and the assets the corpus assumes (`examples/assets.txt`, and the
+//! engine's own blocks from its content list), through the same database a build uses. A folder whose `mod.toml` names more than one mod
 //! (the sketchbook writes them one after another, each a `[mod]` with its `id` and
 //! its `[dependencies]`) is that many mods: a script named `<mod>__<name>.pta`
 //! belongs to `<mod>`, the others to the first, and each mod is built on its own,
@@ -611,9 +611,13 @@ pub fn run(root: &Path, files: &[PathBuf], backend: Option<&Arc<Backend>>) -> La
         engine: backend.is_some(),
         ..Default::default()
     };
-    let assets = Assets::parse(
+    let mut assets = Assets::parse(
         &std::fs::read_to_string(root.join("examples/assets.txt")).unwrap_or_default(),
     );
+    // And the engine's blocks, from its content list, as the driver adds them [rung 16].
+    if let Some(b) = backend {
+        patina_manifold::assets::add_engine(&mut assets, &b.bundle.engine_content);
+    }
     let standins = Standins::read(root);
 
     // Example folders: their scripts, and their mistakes.

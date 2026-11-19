@@ -218,7 +218,7 @@ pub trait Host {
     fn backend(&self) -> Result<Arc<Backend>, String>;
 }
 
-/// A Manifold checkout: the bundle is its contract's files
+/// A Manifold checkout: the bundle is its contract's files and its content list
 /// (`HostBundle::read_manifold_checkout`).
 pub struct EngineCheckout(pub PathBuf);
 
@@ -245,6 +245,7 @@ impl Host for EngineCheckout {
     fn stamp(&self) -> u64 {
         let mut h = DefaultHasher::new();
         Self::stamp_into(&self.0.join("crates/manifold-wasm-abi/wit"), &mut h);
+        Self::stamp_into(&self.0.join(patina_host::ENGINE_CONTENT_DIR), &mut h);
         let signatures = self.0.join("crates/manifold-contract/signatures.txt");
         if let Ok(meta) = std::fs::metadata(&signatures) {
             meta.len().hash(&mut h);
@@ -595,6 +596,16 @@ impl Session {
                 assets.extend(&listed);
             }
         }
+        // What the engine ships that a mod may name with no data of its own: its
+        // blocks, from its content list [rung 16].
+        let mut engine = patina_sema::Assets::default();
+        patina_manifold::assets::add_engine(&mut engine, &self.db.backend.bundle.engine_content);
+        known.extend(
+            engine
+                .iter()
+                .map(|(k, kind)| (k.to_string(), kind.to_string())),
+        );
+        assets.extend(&engine);
         for ((key, kind), id) in &theirs {
             if !known.contains(&(key.clone(), kind.clone())) {
                 assets.set_stranger(kind, key, id);
