@@ -14,7 +14,7 @@ const COUNTER: &str = "component Counter {
 
 fn screen_errors(ui: &str) -> Vec<(&'static str, String)> {
     let t = patina_interp::front::typed(COUNTER, &Assets::default());
-    screens::check("ui.ron", ui, "game", &t.components)
+    screens::check("ui.ron", ui, "game", &t.components, &|_| None)
         .into_iter()
         .map(|d| {
             (

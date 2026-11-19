@@ -12,11 +12,12 @@
 //!   with or without a `step`) says which way it counts and whether its end is
 //!   included (T4). A function's last parameter that takes any number of values
 //!   shows as declared (`values: ..int`, C12).
-//! - **Definition** goes to the declaration within the mod: a local, a member, a
+//! - **Definition** goes to the declaration: within the mod, a local, a member, a
 //!   function (a trait's default in the trait's file), an event, an enum case (one
 //!   nested in an arm's pattern is its case value's type's), a struct and its
-//!   fields, a trait, a component. The host's prelude and a dependency's surface
-//!   have no file in the mod: milestone 2.
+//!   fields, a trait, a component; outside it, a [`Place`] the server finds: the
+//!   host's prelude (a member, an event, a type, an enum's case) or a dependency's
+//!   declaration (its own files when its folder is known, else its surface).
 
 use patina_db::Analysis;
 use patina_manifold::BodyRef;
@@ -58,7 +59,7 @@ enum Target<'a> {
 
 /// Whether `r` holds the cursor at `offset`: inside it, or just after its end (the
 /// cursor after the last letter of a name is still on it).
-fn holds(r: TextRange, offset: u32) -> bool {
+pub(crate) fn holds(r: TextRange, offset: u32) -> bool {
     r.start <= offset && offset <= r.end
 }
 
@@ -153,7 +154,36 @@ fn target<'a>(a: &'a Analysis, rel: &str, offset: u32) -> Option<Target<'a>> {
             };
         }
     }
+    if best.is_none()
+        && let Some(tok) = tok
+        && let Some(ty) = named_case(a, tree, tok)
+    {
+        return Some(Target::Case(ty, tok));
+    }
     best.map(|(_, t)| t).or(tok.map(Target::Name))
+}
+
+/// `Axis.yaw` outside a body (a setting's value, which no typed body holds): the
+/// enum `tok` is a case of, when the name before the dot is an enum's.
+fn named_case(a: &Analysis, tree: &SyntaxNode, tok: &SyntaxToken) -> Option<Ty> {
+    let path = path_to(tree, tok.range.start);
+    let field = path
+        .iter()
+        .rev()
+        .find(|n| n.kind == SyntaxKind::FieldExpr)?;
+    // The name after the dot is this token; before it, the enum's name alone.
+    let after = field
+        .descendant_tokens()
+        .into_iter()
+        .rev()
+        .find(|t| t.kind == SyntaxKind::Ident)?;
+    if after.range != tok.range {
+        return None;
+    }
+    let base = field.nodes().next()?;
+    let ty = a.prelude.ty(base.text().trim())?;
+    let (_, cases) = cases_of(a, ty)?;
+    cases.iter().any(|(c, _)| *c == tok.text).then_some(ty)
 }
 
 /// The type whose case `tok` names, in an arm's pattern over a value of type `ty`:
@@ -194,10 +224,10 @@ fn case_owner(a: &Analysis, path: &[&SyntaxNode], mut ty: Ty, tok: &SyntaxToken)
 }
 
 /// An enum's cases: each one's name and the values it carries, by name and type.
-type Cases = Vec<(String, Vec<(String, Ty)>)>;
+pub(crate) type Cases = Vec<(String, Vec<(String, Ty)>)>;
 
 /// The enum a matched value's type is: its name and its cases.
-fn cases_of(a: &Analysis, ty: Ty) -> Option<(String, Cases)> {
+pub(crate) fn cases_of(a: &Analysis, ty: Ty) -> Option<(String, Cases)> {
     let ty = match ty {
         Ty::Opt(t) => *t,
         t => t,
@@ -236,7 +266,7 @@ fn each_token<'t>(n: &'t SyntaxNode, f: &mut dyn FnMut(&'t SyntaxToken)) {
 }
 
 /// The chain of nodes from the root down to the innermost one holding `offset`.
-fn path_to(tree: &SyntaxNode, offset: u32) -> Vec<&SyntaxNode> {
+pub(crate) fn path_to(tree: &SyntaxNode, offset: u32) -> Vec<&SyntaxNode> {
     let mut path = vec![tree];
     let mut at = tree;
     loop {
@@ -395,7 +425,7 @@ pub fn hover(
     (!out.markdown.is_empty()).then_some(out)
 }
 
-fn code(s: &str) -> String {
+pub(crate) fn code(s: &str) -> String {
     format!("```patina\n{s}\n```")
 }
 
@@ -556,7 +586,7 @@ fn expr_sig(
     }
 }
 
-fn var_sig(v: &patina_sema::VarSig, cx: &dyn Names) -> String {
+pub(crate) fn var_sig(v: &patina_sema::VarSig, cx: &dyn Names) -> String {
     let word = match v.audience {
         patina_sema::Audience::Server => "var",
         patina_sema::Audience::Public => "sync var",
@@ -565,7 +595,7 @@ fn var_sig(v: &patina_sema::VarSig, cx: &dyn Names) -> String {
     format!("{word} {}: {}", v.name, v.ty.name(cx))
 }
 
-fn fn_sig(c: &ComponentSig, f: &FnSig, cx: &dyn Names) -> String {
+pub(crate) fn fn_sig(c: &ComponentSig, f: &FnSig, cx: &dyn Names) -> String {
     let last = f.params.len().wrapping_sub(1);
     let params: Vec<String> = f
         .params
@@ -597,7 +627,7 @@ fn fn_sig(c: &ComponentSig, f: &FnSig, cx: &dyn Names) -> String {
     s
 }
 
-fn host_sig(m: &patina_sema::prelude::HostMember, cx: &dyn Names) -> String {
+pub(crate) fn host_sig(m: &patina_sema::prelude::HostMember, cx: &dyn Names) -> String {
     let on = match m.receiver {
         Ty::Unit => String::new(),
         r => format!("{}.", r.name(cx)),
@@ -624,7 +654,7 @@ fn host_sig(m: &patina_sema::prelude::HostMember, cx: &dyn Names) -> String {
     }
 }
 
-fn event_sig(e: &patina_sema::items::EventDecl, cx: &dyn Names) -> String {
+pub(crate) fn event_sig(e: &patina_sema::items::EventDecl, cx: &dyn Names) -> String {
     let params: Vec<String> = e
         .params
         .iter()
@@ -641,7 +671,7 @@ fn event_sig(e: &patina_sema::items::EventDecl, cx: &dyn Names) -> String {
 /// A function the author wrote, not one the compiler made (a handler's code that
 /// waits, another entity's read of a var, a call held for a spawn), whose name's
 /// range is someone else's.
-fn written(f: &FnSig) -> bool {
+pub(crate) fn written(f: &FnSig) -> bool {
     f.of_handler.is_none() && f.getter.is_none() && f.held.is_none()
 }
 
@@ -666,7 +696,7 @@ fn handler_event(a: &Analysis, h: &patina_sema::HandlerSig) -> Option<(String, O
 }
 
 /// A function's doc: its `///` lines, in the file its code is in.
-fn fn_doc(a: &Analysis, c: &ComponentSig, f: &FnSig) -> Option<String> {
+pub(crate) fn fn_doc(a: &Analysis, c: &ComponentSig, f: &FnSig) -> Option<String> {
     let file = f
         .default_of
         .as_ref()
@@ -678,7 +708,7 @@ fn fn_doc(a: &Analysis, c: &ComponentSig, f: &FnSig) -> Option<String> {
 /// `///` lines, as the checker reads them (`ast::doc_before`); else the `//` lines
 /// right above it, as the host prelude documents its members and the examples
 /// their declarations.
-fn member_doc(a: &Analysis, file: &str, name: TextRange) -> Option<String> {
+pub(crate) fn member_doc(a: &Analysis, file: &str, name: TextRange) -> Option<String> {
     let (_, text, parse) = a.files.iter().find(|(p, ..)| p == file)?;
     let path = path_to(&parse.tree, name.start);
     // The declaration is the node holding the `Name`, its container the one above.
@@ -763,9 +793,14 @@ fn name_sig(a: &Analysis, rel: &str, tok: &SyntaxToken) -> Option<(String, Optio
             return handler_event(a, h);
         }
     }
-    // A type, wherever it is named.
+    // A type, wherever it is named: a component or block (not the holder of a
+    // struct's functions, which has the struct's name).
     let name = tok.text.as_str();
-    if let Some(c) = a.components.iter().find(|c| c.name == name) {
+    if let Some(c) = a
+        .components
+        .iter()
+        .find(|c| c.name == name && (c.is_component() || c.is_block()))
+    {
         let word = if c.is_block() { "block" } else { "component" };
         let doc = (c.foreign.is_none())
             .then(|| member_doc(a, &c.file, c.name_range))
@@ -899,36 +934,351 @@ fn range_note(tree: &SyntaxNode, text: &str, offset: u32) -> Option<(TextRange, 
     Some((whole.range, note))
 }
 
-/// Where what is under the cursor is declared: a file of the mod and the name's
-/// range there.
-pub fn definition(
-    a: &Analysis,
-    rel: &str,
-    _text: &str,
-    offset: u32,
-) -> Option<(String, TextRange)> {
-    let own = |file: &str| a.files[..a.own_files].iter().any(|(p, ..)| p == file);
+/// A declaration named by what it is, for one in a file the mod doesn't hold: the
+/// host's prelude, or a dependency's own files.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Decl {
+    /// A type: a component or block, a struct, an enum, a trait, an amount, a data
+    /// kind, a host type.
+    Type(String),
+    /// A type's member: a component's var, setting, function, event or need; a
+    /// struct's field; a trait's function; a host member on that type (`Player.tell`).
+    Member(String, String),
+    /// A host member on no type (`play_sound`).
+    Global(String),
+    /// An enum's case.
+    Case(String, String),
+    /// A host event (`use`).
+    Event(String),
+}
+
+/// Where a declaration is.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Place {
+    /// A file of the mod, and the name's range in it.
+    Mod(String, TextRange),
+    /// The host's prelude.
+    Prelude(Decl),
+    /// The dependency `module`.
+    Dep(String, Decl),
+}
+
+/// Where what is under the cursor is declared: a file of the mod, the host's
+/// prelude, or a dependency.
+pub fn definition(a: &Analysis, rel: &str, _text: &str, offset: u32) -> Option<Place> {
     let found = match target(a, rel, offset)? {
         Target::Local(body, i) => Some((rel.to_string(), body.locals[i].range)),
         Target::Emit(body, event, _) => {
             let c = &a.components[body.component_index as usize];
             c.events.get(event).map(|e| (c.file.clone(), e.name_range))
         }
-        Target::Expr(e, body) => expr_def(a, e, body, rel),
+        Target::Expr(e, body) => match expr_def(a, e, body, rel) {
+            Some(found) => Some(found),
+            None => return elsewhere_expr(a, e),
+        },
         Target::Case(ty, tok) => {
             let (name, _) = cases_of(a, ty)?;
-            enum_case_def(a, &name, &tok.text)
+            match enum_case_def(a, &name, &tok.text) {
+                Some(found) => Some(found),
+                None => return elsewhere(a, &name, Decl::Case(name.clone(), tok.text.clone())),
+            }
         }
         // A declaration's own name is where it is declared.
         Target::Name(tok) => {
             if is_decl(a, rel, tok) {
                 Some((rel.to_string(), tok.range))
+            } else if let Some(found) = name_def(a, &tok.text) {
+                Some(found)
+            } else if let Some(h) = handler_at(a, rel, tok) {
+                return handler_place(a, h);
             } else {
-                name_def(a, &tok.text)
+                return elsewhere(a, &tok.text, Decl::Type(tok.text.clone()));
             }
         }
     }?;
-    own(&found.0).then_some(found)
+    if a.files[..a.own_files].iter().any(|(p, ..)| *p == found.0) {
+        return Some(Place::Mod(found.0, found.1));
+    }
+    // A dependency's surface, as the mod sees it: the declaration is the
+    // dependency's.
+    let module = found
+        .0
+        .strip_prefix("deps/")?
+        .strip_suffix(".pta")?
+        .to_string();
+    let tree = &a.files.iter().find(|(p, ..)| *p == found.0)?.2.tree;
+    let decl = decl_at(tree, found.1)?;
+    Some(Place::Dep(module, decl))
+}
+
+/// The handler whose event `tok` names (`on use`, `on hinge.opened`).
+fn handler_at<'a>(
+    a: &'a Analysis,
+    rel: &str,
+    tok: &SyntaxToken,
+) -> Option<&'a patina_sema::HandlerSig> {
+    a.components
+        .iter()
+        .filter(|c| c.file == rel && c.foreign.is_none())
+        .flat_map(|c| &c.handlers)
+        .find(|h| h.event_range.contains(tok.range.start) || h.event_range.end == tok.range.end)
+}
+
+/// Where the event a handler hears is declared: the mod's (`on hinge.opened`), or
+/// the host's.
+fn handler_place(a: &Analysis, h: &patina_sema::HandlerSig) -> Option<Place> {
+    if let Some((comp, event)) = &h.script {
+        let c = a.components.iter().find(|c| c.name == *comp)?;
+        let e = c.events.iter().find(|e| e.name == *event)?;
+        return match &c.foreign {
+            None => Some(Place::Mod(c.file.clone(), e.name_range)),
+            Some(m) => Some(Place::Dep(
+                m.clone(),
+                Decl::Member(c.name.clone(), e.name.clone()),
+            )),
+        };
+    }
+    let e = a.prelude.events.iter().find(|e| e.id == h.event_id)?;
+    Some(Place::Prelude(Decl::Event(e.name.clone())))
+}
+
+/// A declaration of no file of the mod: a dependency's when one declares the type
+/// `owner` (X1), else the host's.
+fn elsewhere(a: &Analysis, owner: &str, decl: Decl) -> Option<Place> {
+    if let Some(m) = a.prelude.origins.get(owner) {
+        return Some(Place::Dep(m.clone(), decl));
+    }
+    if let Some(c) = a.components.iter().find(|c| c.name == owner)
+        && let Some(m) = &c.foreign
+    {
+        return Some(Place::Dep(m.clone(), decl));
+    }
+    let host = a.prelude.types.iter().any(|t| t.name == owner)
+        || a.prelude.enums.iter().any(|e| e.name == owner)
+        || a.prelude
+            .structs
+            .iter()
+            .any(|s| s.name == owner && s.file.is_empty())
+        || a.prelude
+            .traits
+            .iter()
+            .any(|t| t.name == owner && t.file.is_empty());
+    host.then_some(Place::Prelude(decl))
+}
+
+/// What an expression names, declared outside the mod's files: a host member, a
+/// host or dependency type's case or field.
+fn elsewhere_expr(a: &Analysis, e: &patina_sema::thir::Expr) -> Option<Place> {
+    let cx = a.names();
+    match &e.kind {
+        ExprKind::HostCall { binding, .. } => {
+            let m = a
+                .prelude
+                .members
+                .iter()
+                .chain(&a.prelude.globals)
+                .find(|m| m.id == *binding)?;
+            Some(Place::Prelude(match m.receiver {
+                Ty::Unit => Decl::Global(m.name.clone()),
+                r => Decl::Member(r.name(&cx), m.name.clone()),
+            }))
+        }
+        ExprKind::EnumCase(en, case) => {
+            let e_sig = a.prelude.enums.get(*en as usize)?;
+            let case = e_sig.cases.get(*case as usize)?;
+            elsewhere(a, &e_sig.name, Decl::Case(e_sig.name.clone(), case.clone()))
+        }
+        ExprKind::CaseValue { case, .. } => {
+            let Ty::Payload(p) = e.ty else { return None };
+            let case = p.cases.get(*case as usize)?;
+            elsewhere(a, &p.name, Decl::Case(p.name.clone(), case.0.clone()))
+        }
+        ExprKind::Field { base, index } => {
+            let Ty::Struct(s) = base.ty else { return None };
+            let field = s.fields.get(*index)?;
+            elsewhere(a, &s.name, Decl::Member(s.name.clone(), field.0.clone()))
+        }
+        ExprKind::TraitCall { trait_id, name, .. } => {
+            let t = a.prelude.traits.get(*trait_id as usize)?;
+            elsewhere(a, &t.name, Decl::Member(t.name.clone(), name.clone()))
+        }
+        ExprKind::Call {
+            component, func, ..
+        }
+        | ExprKind::Start {
+            component, func, ..
+        }
+        | ExprKind::RemoteCall {
+            component, func, ..
+        } => {
+            let c = a.components.get(*component as usize)?;
+            let f = c.fns.get(*func)?;
+            Some(Place::Dep(
+                c.foreign.clone()?,
+                Decl::Member(c.name.clone(), f.name.clone()),
+            ))
+        }
+        ExprKind::NeedVar { component, var } => {
+            let c = a.components.get(*component as usize)?;
+            let v = c.vars.get(*var)?;
+            Some(Place::Dep(
+                c.foreign.clone()?,
+                Decl::Member(c.name.clone(), v.name.clone()),
+            ))
+        }
+        ExprKind::StructLit { .. } => {
+            let Ty::Struct(s) = e.ty else { return None };
+            elsewhere(a, &s.name, Decl::Type(s.name.clone()))
+        }
+        _ => {
+            // A value of a type declared elsewhere: the type.
+            let name = e.ty.name(&cx);
+            elsewhere(a, &name, Decl::Type(name.clone()))
+        }
+    }
+}
+
+/// The declaration whose name is at `range` in `tree`, by what it is.
+pub fn decl_at(tree: &SyntaxNode, range: TextRange) -> Option<Decl> {
+    let sf = SourceFile::cast(tree)?;
+    let at = |t: Option<&SyntaxToken>| t.is_some_and(|t| t.range == range);
+    for c in sf.components() {
+        let Some(name) = c.name() else { continue };
+        if name.range == range {
+            return Some(Decl::Type(name.text.clone()));
+        }
+        for m in c.members() {
+            if let Some(n) = member_name(m)
+                && n.range == range
+            {
+                return Some(Decl::Member(name.text.clone(), n.text.clone()));
+            }
+        }
+    }
+    for s in sf.structs() {
+        let Some(name) = s.name() else { continue };
+        if name.range == range {
+            return Some(Decl::Type(name.text.clone()));
+        }
+        if let Some(f) = s
+            .fields()
+            .filter_map(|f| f.name())
+            .find(|f| f.range == range)
+        {
+            return Some(Decl::Member(name.text.clone(), f.text.clone()));
+        }
+    }
+    for e in sf.enums() {
+        let Some(name) = e.name() else { continue };
+        if name.range == range {
+            return Some(Decl::Type(name.text.clone()));
+        }
+        if let Some(c) = e
+            .cases()
+            .filter_map(|c| c.name())
+            .find(|c| c.range == range)
+        {
+            return Some(Decl::Case(name.text.clone(), c.text.clone()));
+        }
+    }
+    for t in sf.traits() {
+        let Some(name) = t.name() else { continue };
+        if name.range == range {
+            return Some(Decl::Type(name.text.clone()));
+        }
+        if let Some(f) = t.fns().filter_map(|f| f.name()).find(|f| f.range == range) {
+            return Some(Decl::Member(name.text.clone(), f.text.clone()));
+        }
+    }
+    sf.amounts()
+        .filter_map(|x| x.name())
+        .chain(sf.data_kinds().filter_map(|x| x.name()))
+        .find(|n| at(Some(n)))
+        .map(|n| Decl::Type(n.text.clone()))
+}
+
+fn member_name(m: ast::Member<'_>) -> Option<&SyntaxToken> {
+    match m {
+        ast::Member::Var(v) => v.name(),
+        ast::Member::Setting(s) => s.name(),
+        ast::Member::Needs(n) => n.name(),
+        ast::Member::Event(e) => e.name(),
+        ast::Member::Fn(f) => f.name(),
+        ast::Member::Handler(_) | ast::Member::Upgrade(_) => None,
+    }
+}
+
+/// Where `decl` is declared in `tree` (the host's prelude, a dependency's script):
+/// its name's range.
+pub fn find_decl(tree: &SyntaxNode, decl: &Decl) -> Option<TextRange> {
+    let sf = SourceFile::cast(tree)?;
+    let named = |t: Option<&SyntaxToken>, n: &str| t.filter(|t| t.text == n).map(|t| t.range);
+    match decl {
+        Decl::Type(n) => sf
+            .components()
+            .find_map(|c| named(c.name(), n))
+            .or_else(|| sf.blocks().find_map(|b| named(b.name(), n)))
+            .or_else(|| sf.structs().find_map(|s| named(s.name(), n)))
+            .or_else(|| sf.enums().find_map(|e| named(e.name(), n)))
+            .or_else(|| sf.traits().find_map(|t| named(t.name(), n)))
+            .or_else(|| sf.amounts().find_map(|x| named(x.name(), n)))
+            .or_else(|| sf.data_kinds().find_map(|x| named(x.name(), n)))
+            .or_else(|| {
+                sf.host_items()
+                    .filter(|h| h.kind() == Some(ast::HostKind::Type))
+                    .find_map(|h| named(h.names().first().copied(), n))
+            }),
+        Decl::Member(owner, n) => {
+            let in_component = sf
+                .components()
+                .filter(|c| c.name().is_some_and(|x| x.text == *owner))
+                .flat_map(|c| c.members())
+                .chain(
+                    sf.blocks()
+                        .filter(|b| b.name().is_some_and(|x| x.text == *owner))
+                        .flat_map(|b| b.members()),
+                )
+                .find_map(|m| named(member_name(m), n));
+            in_component
+                .or_else(|| {
+                    sf.structs()
+                        .filter(|s| s.name().is_some_and(|x| x.text == *owner))
+                        .flat_map(|s| s.fields())
+                        .find_map(|f| named(f.name(), n))
+                })
+                .or_else(|| {
+                    sf.traits()
+                        .filter(|t| t.name().is_some_and(|x| x.text == *owner))
+                        .flat_map(|t| t.fns())
+                        .find_map(|f| named(f.name(), n))
+                })
+                .or_else(|| {
+                    sf.host_items()
+                        .filter(|h| {
+                            matches!(h.kind(), Some(ast::HostKind::Fn | ast::HostKind::Let))
+                        })
+                        .filter(|h| h.has_receiver())
+                        .find_map(|h| match h.names().as_slice() {
+                            [r, m] if r.text == *owner && m.text == *n => Some(m.range),
+                            _ => None,
+                        })
+                })
+        }
+        Decl::Global(n) => sf
+            .host_items()
+            .filter(|h| matches!(h.kind(), Some(ast::HostKind::Fn | ast::HostKind::Let)))
+            .filter(|h| !h.has_receiver())
+            .find_map(|h| named(h.names().first().copied(), n)),
+        Decl::Case(owner, n) => sf
+            .enums()
+            .filter(|e| e.name().is_some_and(|x| x.text == *owner))
+            .flat_map(|e| e.cases())
+            .find_map(|c| named(c.name(), n)),
+        Decl::Event(n) => sf
+            .host_items()
+            .filter(|h| h.kind() == Some(ast::HostKind::Event))
+            .find_map(|h| named(h.names().first().copied(), n)),
+    }
 }
 
 fn expr_def(
@@ -1062,7 +1412,11 @@ fn enum_case_def(a: &Analysis, enum_name: &str, case: &str) -> Option<(String, T
     None
 }
 
-fn struct_field_def(a: &Analysis, struct_name: &str, index: usize) -> Option<(String, TextRange)> {
+pub(crate) fn struct_field_def(
+    a: &Analysis,
+    struct_name: &str,
+    index: usize,
+) -> Option<(String, TextRange)> {
     let s = a
         .prelude
         .structs

@@ -528,6 +528,99 @@ struct Arms {
     /// first arm's.
     value_ty: Option<Ty>,
     arms: Vec<Arm>,
+    /// Where a quick fix adds the arms the match lacks [O1].
+    end: Option<ArmsEnd>,
+}
+
+/// Where a quick fix adds arms to a `match` [O1]: the offset, and the text before
+/// and after each arm.
+struct ArmsEnd {
+    at: u32,
+    before: String,
+    after: String,
+}
+
+impl ArmsEnd {
+    /// The fix's text: an arm for each pattern, each doing nothing yet.
+    fn text(&self, patterns: &[String]) -> String {
+        patterns
+            .iter()
+            .map(|p| format!("{}{p} => {{}}{}", self.before, self.after))
+            .collect()
+    }
+}
+
+/// Where arms go in `m`: on lines of their own at the arms' indent, before the `}`
+/// (after the last arm when the `}` shares its line); after the last arm, with a
+/// comma, in a match on one line.
+fn arms_end(m: ast::MatchExpr<'_>) -> Option<ArmsEnd> {
+    let toks = m.syntax().descendant_tokens();
+    // The line `toks[i]` starts, when it starts one: the index of its first token
+    // (the indent's, if any) and the indent.
+    let line_of = |i: usize| -> Option<(usize, String)> {
+        let mut j = i;
+        while j > 0 && toks[j - 1].kind == SyntaxKind::Whitespace {
+            j -= 1;
+        }
+        let starts = j > 0
+            && matches!(
+                toks[j - 1].kind,
+                SyntaxKind::Newline | SyntaxKind::LineBreak
+            );
+        starts.then(|| (j, toks[j..i].iter().map(|t| t.text.as_str()).collect()))
+    };
+    let index_of = |r: TextRange| toks.iter().position(|t| t.range == r);
+    let first_tok = |a: ast::MatchArm<'_>| {
+        a.syntax()
+            .descendant_tokens()
+            .into_iter()
+            .find(|t| !t.kind.is_trivia() && t.kind != SyntaxKind::Newline)
+            .map(|t| t.range)
+    };
+    let last_tok = |a: ast::MatchArm<'_>| {
+        a.syntax()
+            .descendant_tokens()
+            .into_iter()
+            .rev()
+            .find(|t| !t.kind.is_trivia() && t.kind != SyntaxKind::Newline)
+            .map(|t| t.range)
+    };
+    let close = toks
+        .iter()
+        .rposition(|t| t.text == "}" && t.kind == SyntaxKind::Punct)?;
+    let first = m.arms().next();
+    let last = m.arms().last();
+    let arm_line = first
+        .and_then(first_tok)
+        .and_then(index_of)
+        .and_then(line_of);
+    match (arm_line, line_of(close), last.and_then(last_tok)) {
+        // Arms on lines of their own and the `}` on its own: before the `}`'s line.
+        (Some((_, indent)), Some((j, _)), _) => Some(ArmsEnd {
+            at: toks[j].range.start,
+            before: indent,
+            after: "\n".into(),
+        }),
+        // The `}` after the last arm, on its line.
+        (Some((_, indent)), None, Some(end)) => Some(ArmsEnd {
+            at: end.end,
+            before: format!("\n{indent}"),
+            after: String::new(),
+        }),
+        // No arms yet: one level in from the `}`.
+        (None, Some((j, indent)), None) => Some(ArmsEnd {
+            at: toks[j].range.start,
+            before: format!("{indent}    "),
+            after: "\n".into(),
+        }),
+        // On one line: after the last arm.
+        (None, _, Some(end)) => Some(ArmsEnd {
+            at: end.end,
+            before: ", ".into(),
+            after: String::new(),
+        }),
+        _ => None,
+    }
 }
 
 /// A closure a `let` keeps (`let weak = foe => foe.Health.current < 10`): its
@@ -554,7 +647,7 @@ enum Over {
     /// An enum's cases: the value's own, or the reasons a call can fail with.
     Enum,
     /// An enum whose cases carry values, which an arm may name [A3].
-    Values(&'static crate::ty::PayloadTy),
+    Values(crate::ty::Interned<crate::ty::PayloadTy>),
     /// An entity, by what it is: a player, or anything else [F2].
     Entity,
     /// A bool, whose cases are `false` and `true` [C18].
@@ -3508,6 +3601,7 @@ impl Cx<'_> {
         let x = self.handled(s);
         let mut arms = self.match_over(&x, expected)?;
         arms.subject.0 = node_text(s);
+        arms.end = arms_end(m);
         Some((Box::new(x), arms))
     }
 
@@ -3659,6 +3753,7 @@ impl Cx<'_> {
             inner_all: false,
             value_ty: expected,
             arms: Vec::new(),
+            end: None,
         }))
     }
 
@@ -3999,8 +4094,10 @@ impl Cx<'_> {
         taken: &mut Taken,
     ) {
         let at = p.range();
-        let (cases, payload): (Vec<String>, Option<&'static crate::ty::PayloadTy>) = match value.ty
-        {
+        let (cases, payload): (
+            Vec<String>,
+            Option<crate::ty::Interned<crate::ty::PayloadTy>>,
+        ) = match value.ty {
             Ty::Enum(e) => (self.cx.prelude.enums[e as usize].cases.clone(), None),
             Ty::Payload(pl) => (pl.cases.iter().map(|(c, _)| c.clone()).collect(), Some(pl)),
             Ty::Error => return,
@@ -4497,8 +4594,17 @@ impl Cx<'_> {
             none_covered,
             inner_all,
             mut arms,
+            end,
             ..
         } = *arms;
+        // The quick fix that adds the arms a match lacks, each doing nothing yet [O1].
+        let add_arms = |d: Diagnostic, title: String, patterns: &[String]| match &end {
+            Some(end) if !patterns.is_empty() => {
+                d.fix(title, TextRange::empty(end.at), end.text(patterns))
+            }
+            _ => d,
+        };
+        let add_else = |d: Diagnostic| add_arms(d, "Add `else => {}`".into(), &["else".into()]);
         // What has no fixed set of cases needs `else`: an entity, and an enum of
         // another mod, which may add a case later [O1].
         let theirs = match over {
@@ -4514,22 +4620,26 @@ impl Cx<'_> {
                 other => format!("any {}", other.name(&self.cx)),
             };
             self.report(diag(|| {
-                Diagnostic::error(
-                    "P0712",
-                    range,
-                    format!("this match needs `else`: `{text}` can be {any}"),
+                add_else(
+                    Diagnostic::error(
+                        "P0712",
+                        range,
+                        format!("this match needs `else`: `{text}` can be {any}"),
+                    )
+                    .help("`else => …` takes whatever no arm above does"),
                 )
-                .help("`else => …` takes whatever no arm above does")
             }));
         } else if let (false, Some(name)) = (has_else || inner_all, theirs) {
             let owner = self.cx.prelude.mod_of(&name).to_string();
             self.report(diag(|| {
-                Diagnostic::error(
-                    "P0715",
-                    range,
-                    format!("`{name}` belongs to `{owner}`, which may add a case later: this match needs `else`."),
+                add_else(
+                    Diagnostic::error(
+                        "P0715",
+                        range,
+                        format!("`{name}` belongs to `{owner}`, which may add a case later: this match needs `else`."),
+                    )
+                    .help("`else => {}` says the rest do nothing"),
                 )
-                .help("`else => {}` says the rest do nothing")
             }));
         } else if !has_else {
             let dot = if matches!(over, Over::Bool) { "" } else { "." };
@@ -4558,10 +4668,31 @@ impl Cx<'_> {
                     .filter(|n| missing.contains(n))
                     .collect();
                 self.report(diag(|| {
-                    let d = Diagnostic::error(
-                        "P0712",
-                        range,
-                        format!("this match doesn't cover {}", missing.join(", ")),
+                    // An arm for `none` and each case left; the success is named by
+                    // the writer.
+                    let mut patterns: Vec<String> = Vec::new();
+                    if optional && !none_covered {
+                        patterns.push("none".into());
+                    }
+                    patterns.extend(
+                        cases
+                            .iter()
+                            .zip(&covered)
+                            .filter(|(_, c)| !**c && !inner_all)
+                            .map(|(n, _)| format!("{dot}{n}")),
+                    );
+                    let title = match patterns.as_slice() {
+                        [one] => format!("Add an arm for `{one}`"),
+                        _ => "Add the missing arms".to_string(),
+                    };
+                    let d = add_arms(
+                        Diagnostic::error(
+                            "P0712",
+                            range,
+                            format!("this match doesn't cover {}", missing.join(", ")),
+                        ),
+                        title,
+                        &patterns,
                     );
                     match guarded.first() {
                         Some(n) => d.help(format!(
@@ -6699,7 +6830,7 @@ impl Cx<'_> {
             {
                 return MemberOf::HolderFn(ci);
             }
-            self.no_struct_member(receiver.ty, s, n);
+            self.no_struct_member(receiver.ty, &s, n);
             return MemberOf::Unknown;
         }
         // A place's coordinates, length and direction.
@@ -7077,7 +7208,7 @@ impl Cx<'_> {
     }
 
     /// A struct has no field or function `n` (see [`Self::member`]).
-    fn no_struct_member(&mut self, ty: Ty, s: &'static crate::ty::StructTy, n: &SyntaxToken) {
+    fn no_struct_member(&mut self, ty: Ty, s: &crate::ty::StructTy, n: &SyntaxToken) {
         let mut known: Vec<&str> = s.fields.iter().map(|(f, _)| f.as_str()).collect();
         if let Some(ci) = self.holder_index(Holder::Struct(ty)) {
             known.extend(self.cx.components[ci].fns.iter().map(|f| f.name.as_str()));

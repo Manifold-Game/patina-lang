@@ -338,7 +338,7 @@ pub fn flat(ty: Ty) -> Vec<ValTy> {
         // A range of ints: its first, its last and its step, both ends in and the
         // step below zero when it counts down; of a float or quantity: its low
         // end, its high end and whether the high end is in [T4].
-        Ty::Range(&Ty::Int) => vec![ValTy::I64; 3],
+        Ty::Range(of) if *of == Ty::Int => vec![ValTy::I64; 3],
         Ty::Range(_) => vec![ValTy::F64, ValTy::F64, ValTy::I32],
         Ty::Component(_) | Ty::Unit | Ty::Error | Ty::None => vec![],
     }
@@ -6588,7 +6588,7 @@ impl Lw<'_> {
             },
             // A range: its first, last and step; or its ends and whether the high
             // one is in [T4].
-            Ty::Range(&Ty::Int) => vec![Piece::Long; 3],
+            Ty::Range(of) if *of == Ty::Int => vec![Piece::Long; 3],
             Ty::Range(_) => vec![Piece::Float, Piece::Float, Piece::Int],
             _ => vec![],
         }

@@ -33,6 +33,12 @@ mod pinned {
     pub const SAVE_MS: f64 = 10.6;
     pub const SESSION_KIB: u64 = 18_775;
     pub const DOC_KIB: u64 = 2;
+    // Milestone 2 (2026-11-19, the same way): completion after `by.` 4.2 ms in each
+    // run; signature help 3.2-3.4 ms; 2,000 edits to a struct's declaration, one
+    // collection each run, 4,004-4,240 KiB more.
+    pub const COMPLETE_MS: f64 = 4.7;
+    pub const SIGNATURE_MS: f64 = 3.8;
+    pub const STRUCT_EDITS_KIB: u64 = 4_664;
 }
 
 /// The server's resident memory, in KiB.
@@ -145,7 +151,75 @@ fn questbook_costs() {
         }
         assert!(errors(&d).is_empty(), "{d:#?}");
     }
+    // Completion right after `by.` is typed: the edit and the request sent together,
+    // as an editor sends them (the edit's check, then the receiver's).
+    c.change(&progress, &text);
+    c.diagnostics(&progress);
+    c.diagnostics(&progress);
+    let mut complete = Vec::new();
+    let mut signature = Vec::new();
+    for i in 0..21 {
+        let typed = text.replacen(
+            "        follow_edits()\n        let key",
+            &format!(
+                "        let n{i} = {i}\n        by.\n        follow_edits()\n        let key"
+            ),
+            1,
+        );
+        c.change(&progress, &typed);
+        let at = c.pos(&progress, "        by.", 0, 11);
+        let t = Instant::now();
+        let items = c.completion(&progress, at);
+        if i > 0 {
+            complete.push(ms(t.elapsed()));
+        }
+        assert!(labels(&items).contains(&"tell".to_string()), "{items:#?}");
+        // A call's signature, typed the same way.
+        let typed = typed.replacen("        by.\n", "        by.tell(\n", 1);
+        c.change(&progress, &typed);
+        let at = c.pos(&progress, "by.tell(", 0, 8);
+        let t = Instant::now();
+        let sig = c.signature(&progress, at);
+        if i > 0 {
+            signature.push(ms(t.elapsed()));
+        }
+        assert!(
+            sig["signatures"][0]["label"]
+                .as_str()
+                .unwrap()
+                .contains("tell("),
+            "{sig:#}"
+        );
+    }
+    c.change(&progress, &text);
+    c.diagnostics(&progress);
+    c.diagnostics(&progress);
+
+    // A long session's edits to a struct's declaration: each interns the struct's
+    // shape anew (and those of the structs holding it); collections keep them
+    // bounded.
+    let quests = uris[2].clone();
+    let decls = c.text(&quests).to_string();
+    let before_structs = rss_kib(pid);
+    let mut collections = 0;
+    for i in 0..2000 {
+        let edited = decls.replacen(
+            "    y: int\n}",
+            &format!("    y: int\n    z{i}: int = 0\n}}"),
+            1,
+        );
+        c.change(&quests, &edited);
+        assert!(errors(&c.diagnostics(&quests)).is_empty());
+        if c.pending_log("collected the compiler's types") {
+            collections += 1;
+        }
+    }
+    c.change(&quests, &decls);
+    c.diagnostics(&quests);
+    let struct_edits = rss_kib(pid).saturating_sub(before_structs);
+
     let (body, trailing, decl, save) = (median(body), median(trailing), median(decl), median(save));
+    let (complete, signature) = (median(complete), median(signature));
     println!("questbook (5 scripts, 390 lines), at the client:");
     println!(
         "  open, first diagnostics:       {:8.1} ms (pinned {})",
@@ -176,6 +250,18 @@ fn questbook_costs() {
         "  memory: each further script    {per_doc:8} KiB (pinned {})",
         pinned::DOC_KIB
     );
+    println!(
+        "  completion after `by.` (median):{complete:7.1} ms (pinned {})",
+        pinned::COMPLETE_MS
+    );
+    println!(
+        "  signature help (median):       {signature:8.1} ms (pinned {})",
+        pinned::SIGNATURE_MS
+    );
+    println!(
+        "  2,000 struct edits: {collections} collections, memory {struct_edits} KiB more (pinned {})",
+        pinned::STRUCT_EDITS_KIB
+    );
     assert_eq!(c.stop(), 0);
     assert!(ms(open) <= pinned::OPEN_MS, "open {open:?}");
     assert!(body <= pinned::BODY_EDIT_MS, "body edit {body} ms");
@@ -187,4 +273,14 @@ fn questbook_costs() {
     assert!(save <= pinned::SAVE_MS, "save {save} ms");
     assert!(session <= pinned::SESSION_KIB, "session {session} KiB");
     assert!(per_doc <= pinned::DOC_KIB, "per document {per_doc} KiB");
+    assert!(complete <= pinned::COMPLETE_MS, "completion {complete} ms");
+    assert!(
+        signature <= pinned::SIGNATURE_MS,
+        "signature help {signature} ms"
+    );
+    assert!(collections >= 1, "2,000 struct edits, no collection");
+    assert!(
+        struct_edits <= pinned::STRUCT_EDITS_KIB,
+        "2,000 struct edits: {struct_edits} KiB"
+    );
 }

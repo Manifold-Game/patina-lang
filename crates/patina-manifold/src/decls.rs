@@ -374,11 +374,11 @@ pub fn element_defaults(
     for &i in &part.vars {
         let (name, ty, _) = part.member(c, i);
         let record = match ty {
-            Ty::Map(&(k, v)) => Ty::strukt(patina_sema::ty::StructTy {
+            Ty::Map(kv) => Ty::strukt(patina_sema::ty::StructTy {
                 name: String::new(),
-                fields: vec![("key".into(), k), ("value".into(), v)],
+                fields: vec![("key".into(), kv.0), ("value".into(), kv.1)],
             }),
-            Ty::Opt(inner @ Ty::Struct(_)) => *inner,
+            Ty::Opt(inner) if matches!(*inner, Ty::Struct(_)) => *inner,
             _ => continue,
         };
         if !has_default(record, prelude) {

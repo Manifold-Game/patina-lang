@@ -161,7 +161,12 @@ waits, `patina check`'s whole build without writing, so the reload check's warni
 on the edit (O5); an open or a save runs the whole build. The reload check of an
 editor's build compares with the folder's component, never with the editor's own last
 check. On the questbook an edit's first diagnostics take 1.5 ms and the whole build 10 ms
-(`crates/patina/tests/lsp_costs.rs`).
+(`crates/patina/tests/lsp_costs.rs`). *Milestone 2:* completion and signature help read
+the receiver's type from a second front-end check of the edited file with the receiver's
+text bound to a local above the statement being typed (code being typed rarely parses;
+4.2 ms on the questbook); a definition outside the mod opens the host's prelude, written
+read-only once, or the dependency's own files; data and screen files hover and go to the
+scripts' declarations they name.
 
 **Salsa or our own.** Salsa (rust-analyzer's and ty's query engine, which runs in the
 browser in ty's playground) was weighed against a small database of our own. The design
@@ -559,7 +564,10 @@ types and in queries.
   contract and a generic helper, and checks code size and reload behaviour when one
   instantiation's body changes.
   *As built* (the seventh slice, structs and traits through the grapple): a struct type
-  is interned (`Ty::Struct`, its name and fields), and a value is its fields' flat
+  is interned (`Ty::Struct`, its name and fields; a handle with the interner's
+  generation, which a long-running process frees with `ty::collect` once nothing holds
+  a type: the language server does between messages, since each edit of a struct's
+  declaration interns a new shape), and a value is its fields' flat
   values in order, so PIR stays monomorphic with no new machinery: a field read is a
   slice of the value's locals. A struct's (or an `extend`ed type's) functions are
   checked and lowered as functions of a *holder* (`Holder::Struct`, `Holder::Extend`),

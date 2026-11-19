@@ -1,0 +1,423 @@
+//! `patina lsp` over stdio, milestone 2 (spec `specs/tools-lsp.md`): completion and
+//! signature help, go to definition into the host's prelude and a dependency, hover
+//! and definition in data and screen files, the quick fixes that add missing arms
+//! (O1) and `sync` (C5), and a long session's types collected.
+
+mod lsp_support;
+use lsp_support::*;
+
+use serde_json::{Value, json};
+
+/// The door, with `before` replaced by `after` in `file` (open in the client).
+fn edit(c: &mut Client, u: &str, before: &str, after: &str) {
+    let text = c.text(u).replacen(before, after, 1);
+    assert_ne!(text, c.text(u), "`{before}` is in {u}");
+    c.change(u, &text);
+}
+
+/// The position just after the first `needle`.
+fn after(c: &Client, u: &str, needle: &str) -> Value {
+    c.pos(u, needle, 0, needle.len())
+}
+
+#[test]
+fn completion_offers_members_cases_keys_events_and_names() {
+    let Some(engine) = engine() else { return };
+    let dir = folder("complete");
+    let m = example_mod(&dir, "01-door");
+    let mut c = Client::start(Some(&engine), json!({}));
+    let hinge = c.open(&m.join("scripts/hinge.pta"));
+    let door = c.open(&m.join("scripts/locked_door.pta"));
+    c.drain();
+    let original = c.text(&door).to_string();
+
+    // A player's members: the host's on a player and on an entity.
+    edit(
+        &mut c,
+        &door,
+        "        if player.inventory",
+        "        player.\n        if player.inventory",
+    );
+    let at = after(&c, &door, "        player.");
+    let got = labels(&c.completion(&door, at));
+    for want in ["inventory", "tell", "has_tag"] {
+        assert!(got.contains(&want.to_string()), "`{want}` among {got:?}");
+    }
+    // What a member is: its signature and its doc.
+    let items = c.completion(&door, after(&c, &door, "        player."));
+    let tell = items.iter().find(|i| i["label"] == "tell").unwrap();
+    assert!(
+        tell["detail"]
+            .as_str()
+            .unwrap()
+            .contains("fn Player.tell(message: text)"),
+        "{tell:#}"
+    );
+    assert!(
+        tell["documentation"]["value"]
+            .as_str()
+            .unwrap()
+            .contains("chat line"),
+        "{tell:#}"
+    );
+
+    // A chain: the inventory's.
+    edit(
+        &mut c,
+        &door,
+        "        player.\n",
+        "        player.inventory.\n",
+    );
+    let got = labels(&c.completion(&door, after(&c, &door, "        player.inventory.")));
+    assert!(got.contains(&"has".to_string()), "{got:?}");
+    assert!(
+        !got.contains(&"tell".to_string()),
+        "a player's, not an inventory's: {got:?}"
+    );
+
+    // A needed component's members: its vars and functions.
+    edit(
+        &mut c,
+        &door,
+        "        player.inventory.\n",
+        "        hinge.\n",
+    );
+    let got = labels(&c.completion(&door, after(&c, &door, "        hinge.")));
+    for want in ["toggle", "set_open", "open"] {
+        assert!(got.contains(&want.to_string()), "`{want}` among {got:?}");
+    }
+
+    // Names in scope: the handler's parameter, the component's members, the host's.
+    edit(&mut c, &door, "        hinge.\n", "        ke\n");
+    let got = labels(&c.completion(&door, after(&c, &door, "        ke")));
+    for want in ["key", "hinge", "player", "play_sound", "LockedDoor"] {
+        assert!(got.contains(&want.to_string()), "`{want}` among {got:?}");
+    }
+
+    // Asset keys, of the kind the argument takes.
+    c.change(&door, &original);
+    edit(&mut c, &door, "inventory.has(key)", "inventory.has(@base:)");
+    let got = labels(&c.completion(&door, after(&c, &door, "has(@base:")));
+    assert!(got.contains(&"base:brass_key".to_string()), "{got:?}");
+    assert!(
+        !got.contains(&"base:door_creak".to_string()),
+        "a sound is no item: {got:?}"
+    );
+
+    // Events after `on`: the host's, and the needed hinge's.
+    c.change(&door, &original);
+    edit(
+        &mut c,
+        &door,
+        "    on use(other) {",
+        "    on \n\n    on use(other) {",
+    );
+    let got = labels(&c.completion(&door, after(&c, &door, "    on ")));
+    for want in ["use", "touch", "hinge.opened", "hinge.closed"] {
+        assert!(got.contains(&want.to_string()), "`{want}` among {got:?}");
+    }
+    c.change(&door, &original);
+
+    // An enum's cases after its name.
+    edit(&mut c, &hinge, "let axis = Axis.yaw", "let axis = Axis.");
+    let got = labels(&c.completion(&hinge, after(&c, &hinge, "Axis.")));
+    assert_eq!(got, ["yaw", "pitch", "roll"]);
+    edit(&mut c, &hinge, "let axis = Axis.", "let axis = Axis.yaw");
+
+    // A case where the argument's type is known: `ease:` takes an `Ease`.
+    edit(&mut c, &hinge, "ease: easing,", "ease: .,");
+    let got = labels(&c.completion(&hinge, after(&c, &hinge, "ease: .")));
+    assert!(got.contains(&"out_back".to_string()), "{got:?}");
+    edit(&mut c, &hinge, "ease: .,", "ease: easing,");
+
+    // A case in a match arm: the matched value's type's.
+    edit(
+        &mut c,
+        &hinge,
+        "    pub fn toggle() {",
+        "    fn spin(a: Axis) {\n        match a {\n            .\n        }\n    }\n\n    pub fn toggle() {",
+    );
+    let got = labels(&c.completion(
+        &hinge,
+        after(&c, &hinge, "        match a {\n            ."),
+    ));
+    assert_eq!(got, ["yaw", "pitch", "roll"]);
+
+    // Nothing in a comment.
+    let got = c.completion(&door, after(&c, &door, "// A door"));
+    assert!(got.is_empty(), "{got:?}");
+    assert_eq!(c.stop(), 0);
+}
+
+#[test]
+fn signature_help_shows_the_call_and_the_argument_being_written() {
+    let Some(engine) = engine() else { return };
+    let dir = folder("signature");
+    let m = example_mod(&dir, "01-door");
+    let mut c = Client::start(Some(&engine), json!({}));
+    let hinge = c.open(&m.join("scripts/hinge.pta"));
+    c.drain();
+    // A host member, its argument found by its label.
+    let s = c.signature(&hinge, after(&c, &hinge, "            to: "));
+    let label = s["signatures"][0]["label"].as_str().unwrap();
+    assert_eq!(
+        label, "fn Part.turn(axis: Axis, to: angle, over: time, ease: Ease)",
+        "{s:#}"
+    );
+    assert_eq!(s["activeParameter"], 1, "{s:#}");
+    assert_eq!(s["signatures"][0]["parameters"][1]["label"], "to: angle");
+    // By position, before any label.
+    let s = c.signature(&hinge, after(&c, &hinge, "pivot.turn(\n            "));
+    assert_eq!(s["activeParameter"], 0, "{s:#}");
+    // The component's own function.
+    edit(&mut c, &hinge, "set_open(!open)", "set_open(");
+    let s = c.signature(&hinge, after(&c, &hinge, "set_open("));
+    assert_eq!(
+        s["signatures"][0]["label"], "fn Hinge.set_open(opening: bool)",
+        "{s:#}"
+    );
+    // Outside a call: none.
+    let s = c.signature(&hinge, after(&c, &hinge, "var open"));
+    assert_eq!(s, Value::Null);
+    assert_eq!(c.stop(), 0);
+}
+
+#[test]
+fn definition_reaches_the_host_prelude_and_a_dependency() {
+    let Some(engine) = engine() else { return };
+    let dir = folder("outside");
+    let m = example_mod(&dir, "01-door");
+    let mut c = Client::start(Some(&engine), json!({}));
+    let door = c.open(&m.join("scripts/locked_door.pta"));
+    let hinge = c.open(&m.join("scripts/hinge.pta"));
+    c.drain();
+    // A host member: its declaration in the host's prelude, a file the editor opens
+    // and does not change.
+    let loc = c.definition(&door, c.pos(&door, "tell(", 0, 1));
+    let (path, said) = at_location(&loc);
+    assert_eq!(said, "tell", "{loc:#}");
+    assert_eq!(path.file_name().unwrap(), "manifold.pta");
+    let prelude = std::fs::read_to_string(&path).unwrap();
+    let line = prelude
+        .lines()
+        .nth(loc["range"]["start"]["line"].as_u64().unwrap() as usize)
+        .unwrap();
+    assert!(line.starts_with("host fn Player.tell("), "{line}");
+    assert!(std::fs::metadata(&path).unwrap().permissions().readonly());
+    // The event a handler hears.
+    let loc = c.definition(&door, c.pos(&door, "on use(player", 0, 4));
+    let (_, said) = at_location(&loc);
+    assert_eq!(said, "use", "{loc:#}");
+    // A host enum's case.
+    let loc = c.definition(&hinge, c.pos(&hinge, "Axis.yaw", 0, 6));
+    let (_, said) = at_location(&loc);
+    assert_eq!(said, "yaw", "{loc:#}");
+    c.stop();
+
+    // A dependency's function: in the dependency's own folder, beside the mod.
+    let dir = folder("outside-dep");
+    let q = questbook(&dir);
+    let mut c = Client::start(Some(&engine), json!({}));
+    let rewards = c.open(&q.join("scripts/rewards.pta"));
+    c.drain();
+    let loc = c.definition(&rewards, c.pos(&rewards, "deposit(", 0, 2));
+    let (path, said) = at_location(&loc);
+    assert_eq!(said, "deposit", "{loc:#}");
+    assert!(
+        path.ends_with("patina-quests-gold/scripts/gold.pta"),
+        "{}",
+        path.display()
+    );
+    assert_eq!(c.stop(), 0);
+}
+
+#[test]
+fn data_and_screen_files_hover_and_go_to_their_declarations() {
+    let Some(engine) = engine() else { return };
+    let dir = folder("data-files");
+    let q = questbook(&dir);
+    let mut c = Client::start(Some(&engine), json!({}));
+    let chapter = c.open(&q.join("data/quests/harvest.ron"));
+    c.drain();
+    let md = |h: &Value| h["contents"]["value"].as_str().unwrap_or("").to_string();
+    // A field: its struct's, with its type; its declaration in the script.
+    let at = c.pos(&chapter, "title:", 0, 2);
+    let h = c.hover(&chapter, at.clone());
+    assert!(md(&h).contains("Chapter.title: string"), "{h:#}");
+    let (path, said) = at_location(&c.definition(&chapter, at));
+    assert_eq!(
+        (path.file_name().unwrap().to_str().unwrap(), said.as_str()),
+        ("quests.pta", "title")
+    );
+    // A field nested in a record of a list: the quest's map place.
+    let h = c.hover(&chapter, c.pos(&chapter, "(x: 0", 0, 1));
+    assert!(md(&h).contains("MapAt.x: int"), "{h:#}");
+    // A record named for the struct that fills a trait's field (not the file's
+    // opening comment, which names it first).
+    let at = c.pos(&chapter, "Collect(item", 0, 2);
+    let h = c.hover(&chapter, at.clone());
+    assert!(md(&h).contains("struct Collect"), "{h:#}");
+    let (path, said) = at_location(&c.definition(&chapter, at));
+    assert_eq!(
+        (path.file_name().unwrap().to_str().unwrap(), said.as_str()),
+        ("tasks.pta", "Collect")
+    );
+    // An asset key: its kind, and whether the catalog has it.
+    let h = c.hover(&chapter, c.pos(&chapter, "base:wheat_seeds", 0, 3));
+    assert!(md(&h).contains("A `item` the catalog has"), "{h:#}");
+    c.stop();
+
+    // A screen's binding: the var it shows.
+    let dir = folder("screen-files");
+    let m = dir.join("patina-counter");
+    copy_test_mod("patina-counter", &m);
+    let mut c = Client::start(Some(&engine), json!({}));
+    let screen = c.open(&m.join("assets/ui/hud/counter.ui.ron"));
+    c.drain();
+    let at = c.pos(&screen, "counter.clicks", 0, 10);
+    let h = c.hover(&screen, at.clone());
+    assert!(md(&h).contains("Counter.sync var clicks: int"), "{h:#}");
+    let (path, said) = at_location(&c.definition(&screen, at));
+    assert_eq!(
+        (path.file_name().unwrap().to_str().unwrap(), said.as_str()),
+        ("counter.pta", "clicks")
+    );
+    assert_eq!(c.stop(), 0);
+}
+
+/// The first code action titled `title` at the first error with `code`, applied:
+/// its edits in each file the client has open.
+fn apply_fix(c: &mut Client, u: &str, code: &str, title: &str) {
+    let diags = c.diagnostics_until(u, |d| d.iter().any(|x| x["code"] == code));
+    let d = diags.iter().find(|x| x["code"] == code).unwrap().clone();
+    let actions = c.request(
+        "textDocument/codeAction",
+        json!({ "textDocument": { "uri": u }, "range": d["range"], "context": { "diagnostics": [d] } }),
+    )["result"]
+        .clone();
+    let action = actions
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|a| a["title"] == title)
+        .unwrap_or_else(|| panic!("no `{title}` among {actions:#}"))
+        .clone();
+    for (file, edits) in action["edit"]["changes"].as_object().unwrap() {
+        c.apply(file, edits.as_array().unwrap());
+    }
+}
+
+#[test]
+fn the_quick_fixes_add_missing_arms_and_sync() {
+    let Some(engine) = engine() else { return };
+    let dir = folder("fixes");
+    let m = example_mod(&dir, "01-door");
+    let mut c = Client::start(Some(&engine), json!({}));
+    let hinge = c.open(&m.join("scripts/hinge.pta"));
+    c.drain();
+    // A match that misses cases: the fix adds an arm for each, doing nothing yet
+    // [O1].
+    edit(
+        &mut c,
+        &hinge,
+        "    pub fn toggle() {",
+        "    fn spin(a: Axis) {\n        match a {\n            .yaw => play_sound(sound)\n        }\n    }\n\n    pub fn toggle() {",
+    );
+    apply_fix(&mut c, &hinge, "P0712", "Add the missing arms");
+    assert!(
+        c.text(&hinge).contains(
+            "        match a {\n            .yaw => play_sound(sound)\n            .pitch => {}\n            .roll => {}\n        }\n"
+        ),
+        "{}",
+        c.text(&hinge)
+    );
+    let d = c.diagnostics(&hinge);
+    assert!(errors(&d).is_empty(), "{d:#?}");
+    // A match on a value with no fixed cases: the fix adds `else`.
+    edit(
+        &mut c,
+        &hinge,
+        "    fn spin(a: Axis) {\n        match a {",
+        "    fn spin(a: Axis) {\n        let n = 3\n        match n {\n            1 => play_sound(sound)\n        }\n        match a {",
+    );
+    apply_fix(&mut c, &hinge, "P0712", "Add `else => {}`");
+    assert!(
+        c.text(&hinge)
+            .contains("            1 => play_sound(sound)\n            else => {}\n"),
+        "{}",
+        c.text(&hinge)
+    );
+    let d = c.diagnostics(&hinge);
+    assert!(errors(&d).is_empty(), "{d:#?}");
+    c.stop();
+
+    // A screen bound to a var that isn't `sync`: the fix adds `sync` in the script
+    // [C5].
+    let dir = folder("fix-sync");
+    let m = dir.join("patina-counter");
+    copy_test_mod("patina-counter", &m);
+    let mut c = Client::start(Some(&engine), json!({}));
+    let script = c.open(&m.join("scripts/counter.pta"));
+    let screen = c.open(&m.join("assets/ui/hud/counter.ui.ron"));
+    c.drain();
+    edit(
+        &mut c,
+        &script,
+        "    sync var clicks = 0",
+        "    var clicks = 0",
+    );
+    apply_fix(&mut c, &screen, "P0603", "Add `sync` to `Counter.clicks`");
+    assert!(
+        c.text(&script).contains("    sync var clicks = 0\n"),
+        "{}",
+        c.text(&script)
+    );
+    let d = c.diagnostics_until(&screen, |d| d.is_empty());
+    assert!(d.is_empty());
+    assert_eq!(c.stop(), 0);
+}
+
+#[test]
+fn a_long_session_collects_its_types_and_goes_on() {
+    let Some(engine) = engine() else { return };
+    let dir = folder("collect");
+    let q = questbook(&dir);
+    // A low bar, so that a few dozen edits reach it.
+    let mut c = Client::start(Some(&engine), json!({ "collectTypesAt": 64 }));
+    let quests = c.open(&q.join("scripts/quests.pta"));
+    let d = c.diagnostics(&quests);
+    assert!(errors(&d).is_empty(), "{d:#?}");
+    let original = c.text(&quests).to_string();
+    // Each edit to a struct's declaration interns its shape anew, and the shapes
+    // of the structs that hold it.
+    let mut collected = 0;
+    for i in 0..400 {
+        if collected >= 2 {
+            break;
+        }
+        let text = original.replace(
+            "    y: int\n}",
+            &format!("    y: int\n    z{i}: int = 0\n}}"),
+        );
+        c.change(&quests, &text);
+        let d = c.diagnostics(&quests);
+        assert!(errors(&d).is_empty(), "edit {i}: {d:#?}");
+        if c.pending_log("collected the compiler's types") {
+            collected += 1;
+        }
+    }
+    assert!(collected >= 2, "collected {collected} times in 400 edits");
+    // After it: the same answers as before.
+    c.change(&quests, &original);
+    let d = c.diagnostics(&quests);
+    assert!(errors(&d).is_empty(), "{d:#?}");
+    let h = c.hover(&quests, c.pos(&quests, "at: MapAt", 0, 5));
+    assert!(
+        h["contents"]["value"]
+            .as_str()
+            .unwrap()
+            .contains("struct MapAt"),
+        "{h:#}"
+    );
+    assert_eq!(c.stop(), 0);
+}
