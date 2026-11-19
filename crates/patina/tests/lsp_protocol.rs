@@ -341,6 +341,39 @@ fn the_questbook_checks_as_you_type() {
     assert_eq!(c.stop(), 0);
 }
 
+/// What saving an edit does to the running game is said on the edit, without a save
+/// (O5, "the studio warns on the edit"): the full check follows the front end's.
+#[test]
+fn a_reload_warning_follows_the_edit() {
+    let Some(engine) = engine() else { return };
+    let dir = folder("reload");
+    let m = questbook(&dir);
+    // What a `patina watch` beside the editor wrote: the game runs it.
+    build(&engine, &m, &[&dir.join("patina-quests-gold")]);
+    let mut c = Client::start(Some(&engine), json!({}));
+    let progress = c.open(&m.join("scripts/progress.pta"));
+    assert!(errors(&c.diagnostics(&progress)).is_empty());
+    let text = c.text(&progress).to_string();
+    c.change(
+        &progress,
+        &text.replacen("    var seen = -1", "    sync(owner) var seen = -1", 1),
+    );
+    let d = c.diagnostics_until(&progress, |d| d.iter().any(|x| x["code"] == "P0971"));
+    let w = d.iter().find(|x| x["code"] == "P0971").unwrap();
+    assert_eq!(w["severity"], 2, "a warning: {w:#}");
+    assert!(
+        covered(c.text(&progress), &w["range"]).contains("seen"),
+        "{w:#}"
+    );
+    // Undone: the front end's answer, then the full check's, warn of nothing.
+    c.change(&progress, &text);
+    for _ in 0..2 {
+        let d = c.diagnostics(&progress);
+        assert!(!d.iter().any(|x| x["code"] == "P0971"), "{d:#?}");
+    }
+    assert_eq!(c.stop(), 0);
+}
+
 #[test]
 fn a_file_in_no_mod_gets_its_syntax_errors_and_nothing_else() {
     let dir = folder("loose");

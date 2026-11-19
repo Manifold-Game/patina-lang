@@ -117,9 +117,26 @@ pub fn serve(
     let mut server = Server::new(mods);
     loop {
         // Everything already waiting is one batch: edits typed while a check ran
-        // are applied together and checked once (spec, "Latest wins").
-        let Ok(first) = rx.recv() else {
-            return server.exit_code();
+        // are applied together and checked once (spec, "Latest wins"). With nothing
+        // waiting, the full checks that follow edits run.
+        let first = if server.has_idle_work() {
+            match rx.try_recv() {
+                Ok(m) => m,
+                Err(mpsc::TryRecvError::Empty) => {
+                    for out in server.idle() {
+                        if rpc::write_frame(&mut output, &out).is_err() {
+                            return 1;
+                        }
+                    }
+                    continue;
+                }
+                Err(mpsc::TryRecvError::Disconnected) => return server.exit_code(),
+            }
+        } else {
+            match rx.recv() {
+                Ok(m) => m,
+                Err(_) => return server.exit_code(),
+            }
         };
         let mut batch = vec![first];
         while let Ok(m) = rx.try_recv() {

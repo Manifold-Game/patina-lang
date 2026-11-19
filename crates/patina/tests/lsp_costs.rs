@@ -16,15 +16,23 @@ use std::time::{Duration, Instant};
 
 use serde_json::json;
 
-/// The costs as measured on the laptop (2026-11-19, release, CPUs 0-3), plus a tenth.
-/// A change that makes one slower fails here; one that makes it faster lowers it.
+/// The costs as measured on the laptop (2026-11-19, release, CPUs 0-3, alone under
+/// the lease, after a power check): the worst of three runs, plus a tenth. A change
+/// that makes one slower fails here; one that makes it faster lowers it.
+///
+/// Measured (three runs): open 22.0-22.6 ms; an edit inside a body 1.4-1.6 ms and
+/// its full check 10.7-11.1 ms; an edit to a declaration 1.7-1.9 ms; a save 9.1-9.6
+/// ms; the mod's session 16,984-17,068 KiB; each further script 0-1 KiB (resident
+/// memory moves by 4 KiB pages, so four scripts show 0 or 1 KiB each: the pin is
+/// two pages over four).
 mod pinned {
-    pub const OPEN_MS: f64 = 10_000.0;
-    pub const BODY_EDIT_MS: f64 = 10_000.0;
-    pub const DECL_EDIT_MS: f64 = 10_000.0;
-    pub const SAVE_MS: f64 = 10_000.0;
-    pub const SESSION_KIB: u64 = 10_000_000;
-    pub const DOC_KIB: u64 = 10_000_000;
+    pub const OPEN_MS: f64 = 24.9;
+    pub const BODY_EDIT_MS: f64 = 1.8;
+    pub const TRAILING_MS: f64 = 12.3;
+    pub const DECL_EDIT_MS: f64 = 2.1;
+    pub const SAVE_MS: f64 = 10.6;
+    pub const SESSION_KIB: u64 = 18_775;
+    pub const DOC_KIB: u64 = 2;
 }
 
 /// The server's resident memory, in KiB.
@@ -66,7 +74,7 @@ fn questbook_costs() {
     assert!(errors(&d).is_empty(), "{d:#?}");
     c.drain();
     let session = rss_kib(pid).saturating_sub(base);
-    // The other four, each with the full check again.
+    // The other four, as the disk has them: the mod's check stands for them.
     let before_docs = rss_kib(pid);
     let mut uris = vec![progress.clone()];
     for name in ["questbook.pta", "quests.pta", "tasks.pta", "rewards.pta"] {
@@ -77,47 +85,52 @@ fn questbook_costs() {
     c.drain();
     let per_doc = rss_kib(pid).saturating_sub(before_docs) / 4;
 
-    // An edit inside one function's body: the front end, one body rechecked.
+    // An edit inside one function's body: the front end, one body rechecked. Each
+    // text is new, as typing gives (the database keeps what it checked, so a text
+    // seen before would be answered from its cache).
     let text = c.text(&progress).to_string();
-    let body_a = text.replacen(
-        "if so_far >= goal { return }",
-        "if so_far >= goal + 0 { return }",
-        1,
-    );
-    let body_b = text.replacen(
-        "if so_far >= goal { return }",
-        "if so_far >= goal + 1 { return }",
-        1,
-    );
-    assert_ne!(body_a, text);
+    assert!(text.contains("if so_far >= goal { return }"));
     let mut body = Vec::new();
+    let mut trailing = Vec::new();
     for i in 0..41 {
+        let edited = text.replacen(
+            "if so_far >= goal { return }",
+            &format!("if so_far >= goal + {i} {{ return }}"),
+            1,
+        );
         let t = Instant::now();
-        c.change(&progress, if i % 2 == 0 { &body_a } else { &body_b });
+        c.change(&progress, &edited);
         let d = c.diagnostics(&progress);
-        if i > 0 {
-            body.push(ms(t.elapsed()));
-        }
+        let front = t.elapsed();
         assert!(errors(&d).is_empty(), "{d:#?}");
+        // The full check follows when the editor is idle (reload warnings, O5).
+        c.diagnostics(&progress);
+        if i > 0 {
+            body.push(ms(front));
+            trailing.push(ms(t.elapsed()));
+        }
     }
     // An edit to a declaration: a var added, every body of the mod rechecked.
     let mut decl = Vec::new();
     for i in 0..21 {
-        let t = Instant::now();
         let with_var = text.replacen(
             "var seen = -1",
             &format!("var seen = -1\n    var extra{i} = 0"),
             1,
         );
+        let t = Instant::now();
         c.change(&progress, &with_var);
         let d = c.diagnostics(&progress);
         if i > 0 {
             decl.push(ms(t.elapsed()));
         }
         assert!(errors(&d).is_empty(), "{d:#?}");
+        c.diagnostics(&progress);
     }
-    // A save: what `patina check` does.
+    // A save after typing: what `patina check` does, its front end already checked
+    // (the link and the encoders run on every build).
     c.change(&progress, &text);
+    c.diagnostics(&progress);
     c.diagnostics(&progress);
     let mut save = Vec::new();
     for i in 0..11 {
@@ -132,7 +145,7 @@ fn questbook_costs() {
         }
         assert!(errors(&d).is_empty(), "{d:#?}");
     }
-    let (body, decl, save) = (median(body), median(decl), median(save));
+    let (body, trailing, decl, save) = (median(body), median(trailing), median(decl), median(save));
     println!("questbook (5 scripts, 390 lines), at the client:");
     println!(
         "  open, first diagnostics:       {:8.1} ms (pinned {})",
@@ -142,6 +155,10 @@ fn questbook_costs() {
     println!(
         "  edit inside a body (median):   {body:8.1} ms (pinned {})",
         pinned::BODY_EDIT_MS
+    );
+    println!(
+        "  ... its full check (median):    {trailing:8.1} ms (pinned {})",
+        pinned::TRAILING_MS
     );
     println!(
         "  edit to a declaration (median):{decl:8.1} ms (pinned {})",
@@ -162,6 +179,10 @@ fn questbook_costs() {
     assert_eq!(c.stop(), 0);
     assert!(ms(open) <= pinned::OPEN_MS, "open {open:?}");
     assert!(body <= pinned::BODY_EDIT_MS, "body edit {body} ms");
+    assert!(
+        trailing <= pinned::TRAILING_MS,
+        "full check after an edit {trailing} ms"
+    );
     assert!(decl <= pinned::DECL_EDIT_MS, "declaration edit {decl} ms");
     assert!(save <= pinned::SAVE_MS, "save {save} ms");
     assert!(session <= pinned::SESSION_KIB, "session {session} KiB");

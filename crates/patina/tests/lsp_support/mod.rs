@@ -148,6 +148,22 @@ pub fn questbook(dir: &Path) -> PathBuf {
     m
 }
 
+/// `patina build` of the mod in `dir`, as a developer's `patina watch` would leave
+/// it: the component and the shape ledger the reload check compares with.
+pub fn build(engine: &Path, dir: &Path, with: &[&Path]) {
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_patina"));
+    cmd.arg("build").arg(dir).arg("--engine").arg(engine);
+    for w in with {
+        cmd.arg("--with").arg(w);
+    }
+    let out = cmd.output().unwrap();
+    assert!(
+        out.status.success(),
+        "patina build: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
 pub fn uri(path: &Path) -> String {
     patina_lsp::convert::path_to_uri(path)
 }
@@ -308,6 +324,22 @@ impl Client {
                 return v["params"]["diagnostics"].as_array().unwrap().clone();
             }
             self.pending.push(v);
+        }
+    }
+
+    /// Wait for diagnostics of `uri` at its current version that `want` accepts (a
+    /// front-end check's come first, the full check's after them).
+    pub fn diagnostics_until(&mut self, uri: &str, want: impl Fn(&[Value]) -> bool) -> Vec<Value> {
+        let deadline = Instant::now() + WAIT;
+        loop {
+            assert!(
+                Instant::now() < deadline,
+                "no diagnostics as wanted for {uri}"
+            );
+            let d = self.diagnostics(uri);
+            if want(&d) {
+                return d;
+            }
         }
     }
 

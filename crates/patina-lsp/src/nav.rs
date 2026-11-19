@@ -132,8 +132,11 @@ fn target<'a>(a: &'a Analysis, rel: &str, offset: u32) -> Option<Target<'a>> {
     best.map(|(_, t)| t).or(tok.map(Target::Name))
 }
 
-/// The enum a matched value's type is, with its cases' names and values.
-fn cases_of(a: &Analysis, ty: Ty) -> Option<(String, Vec<(String, Vec<(String, Ty)>)>)> {
+/// An enum's cases: each one's name and the values it carries, by name and type.
+type Cases = Vec<(String, Vec<(String, Ty)>)>;
+
+/// The enum a matched value's type is: its name and its cases.
+fn cases_of(a: &Analysis, ty: Ty) -> Option<(String, Cases)> {
     let ty = match ty {
         Ty::Opt(t) => *t,
         t => t,
@@ -752,7 +755,7 @@ fn range_note(tree: &SyntaxNode, text: &str, offset: u32) -> Option<(TextRange, 
     let bounds: Vec<&SyntaxNode> = node.nodes().collect();
     let in_bound = bounds
         .iter()
-        .any(|b| holds(b.range, offset) && b.range.len() > 0)
+        .any(|b| holds(b.range, offset) && !b.range.is_empty())
         && !holds(op.range, offset);
     if in_bound {
         return None;

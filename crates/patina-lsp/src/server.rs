@@ -7,6 +7,9 @@
 //! - A mod's check is owed after an edit (the front end) or an open or save (the full
 //!   check, as `patina check`), and paid once per batch, or before a request about
 //!   one of its files, so a request never answers from text older than the editor's.
+//! - After an edit's front-end check, the full check follows when nothing newer is
+//!   waiting ([`Server::idle`]): its diagnostics (the reload check's among them, O5
+//!   "the studio warns on the edit") replace the front end's.
 //! - Diagnostics are published per file the check names; a file that had some and
 //!   has none now is sent an empty list.
 
@@ -53,6 +56,9 @@ struct ModState {
     /// A check has answered since the mod was last refused: [`Self::diagnostics`]
     /// is what the files on disk give.
     checked: bool,
+    /// The last check was the front end's: the full check follows when the editor
+    /// is idle.
+    trailing: bool,
     /// Why the mod can't be checked, once said.
     refused: Option<String>,
 }
@@ -152,6 +158,31 @@ impl Server {
         }
         if !self.exited {
             self.pay_all(&mut out);
+        }
+        out
+    }
+
+    /// Whether a full check waits for the editor to be idle ([`Server::idle`]).
+    pub fn has_idle_work(&self) -> bool {
+        self.roots.values().any(|m| m.trailing && m.owed.is_none())
+    }
+
+    /// The full checks that follow front-end ones, run when no message is waiting:
+    /// what they publish.
+    pub fn idle(&mut self) -> Vec<Value> {
+        let mut out = Vec::new();
+        let roots: Vec<PathBuf> = self
+            .roots
+            .iter()
+            .filter(|(_, m)| m.trailing && m.owed.is_none())
+            .map(|(r, _)| r.clone())
+            .collect();
+        for root in roots {
+            if let Some(m) = self.roots.get_mut(&root) {
+                m.trailing = false;
+                m.owed = Some(Owed::Full);
+            }
+            self.pay(&root, &mut out);
         }
         out
     }
@@ -513,6 +544,7 @@ impl Server {
         m.diagnostics = by_file;
         m.refused = None;
         m.checked = true;
+        m.trailing = !full;
         if !full {
             m.analysis = c.analysis;
             m.stale = false;
@@ -560,6 +592,7 @@ impl Server {
         m.diagnostics.clear();
         m.analysis = None;
         m.checked = false;
+        m.trailing = false;
         let uris: Vec<String> = self
             .docs
             .iter()
@@ -818,15 +851,25 @@ mod tests {
         assert_eq!(p.len(), 1);
         assert_eq!(p[0]["params"]["version"], 4);
         assert_eq!(p[0]["params"]["diagnostics"][0]["code"], "P0101");
+        // With nothing waiting, the full check follows, at the same version.
+        assert!(s.has_idle_work());
+        let out = s.idle();
+        assert_eq!(*checks.borrow(), [true, false, true]);
+        assert_eq!(
+            published(&out, "file:///m/a.pta")[0]["params"]["version"],
+            4
+        );
+        assert!(!s.has_idle_work());
         // Fixed: the error is cleared with an empty list.
         let out = s.handle(vec![change("file:///m/a.pta", 5, "component A {}\n")]);
         assert_eq!(
             published(&out, "file:///m/a.pta")[0]["params"]["diagnostics"],
             json!([])
         );
-        // A save is the full check again.
+        // A save before the editor was idle is the full check, and nothing follows it.
         s.handle(vec![json!({"jsonrpc": "2.0", "method": "textDocument/didSave", "params": {"textDocument": {"uri": "file:///m/a.pta"}}})]);
-        assert_eq!(*checks.borrow(), [true, false, false, true]);
+        assert_eq!(*checks.borrow(), [true, false, true, false, true]);
+        assert!(!s.has_idle_work());
     }
 
     #[test]
