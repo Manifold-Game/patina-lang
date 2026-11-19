@@ -64,7 +64,7 @@ fn each_example_mod_publishes_with_its_browser_form() {
             p.summary,
             format!(
                 "patina: published {id} -> {} ({} KiB)",
-                archive_path.display(),
+                archive_path.to_string_lossy().replace('\\', "/"),
                 published.bytes.div_ceil(1024)
             )
         );
