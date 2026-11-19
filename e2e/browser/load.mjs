@@ -14,8 +14,10 @@
 //
 // The tree is `e2e/browser/build-bundle.sh`'s. Muted twice over: the engine's
 // Chromium launcher passes `--mute-audio`, and the page is opened with `?mute=1`; the
-// browser's profile is a fresh one of its own. It prints one `LOAD {json}` line per
-// mod, then `{"ok": ...}`, and exits nonzero unless every mod loaded.
+// browser's profile is a fresh one of its own. With LOAD_ROUNDS=<n> (1 by default)
+// each mod is loaded so, each time in a fresh page, for a time to hold to. It prints
+// one `LOAD {json}` line per mod and round, then `{"ok": ...}`, and exits nonzero
+// unless every load loaded.
 
 import { spawn } from 'node:child_process';
 import { readFileSync } from 'node:fs';
@@ -80,7 +82,8 @@ async function probe(browser, archive) {
       } finally {
         clearTimeout(timer);
       }
-      return { loaded, error, ms: Math.round(performance.now() - start) };
+      const took = performance.now() - start;
+      return { loaded, error, ms: Math.round(took), us: Math.round(took * 1000) };
     }, { b64: archive.toString('base64'), timeoutMs: LOAD_TIMEOUT_MS });
     loads.push({ pass, ...result, glueWorkers: glueWorkers.length - before });
   }
@@ -97,12 +100,15 @@ try {
   });
   await waitServer(`http://localhost:${PORT}/`);
   browser = await launchChromium({ args: ['--no-sandbox', '--disable-setuid-sandbox'] });
-  for (const path of mods) {
-    const archive = readFileSync(path);
-    const result = await probe(browser, archive);
-    const loaded = result.loads.every((l) => l.loaded !== null && l.error === null);
-    ok &&= loaded && result.pageErrors.length === 0;
-    console.log(`LOAD ${JSON.stringify({ mod: basename(path), bytes: archive.length, loaded, ...result })}`);
+  const rounds = Number(process.env.LOAD_ROUNDS || 1);
+  for (let round = 0; round < rounds; round++) {
+    for (const path of mods) {
+      const archive = readFileSync(path);
+      const result = await probe(browser, archive);
+      const loaded = result.loads.every((l) => l.loaded !== null && l.error === null);
+      ok &&= loaded && result.pageErrors.length === 0;
+      console.log(`LOAD ${JSON.stringify({ mod: basename(path), round, bytes: archive.length, loaded, ...result })}`);
+    }
   }
   console.log(JSON.stringify({ ok }));
 } finally {

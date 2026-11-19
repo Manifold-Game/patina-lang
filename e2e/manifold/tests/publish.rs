@@ -179,8 +179,15 @@ fn each_example_mod_publishes_with_its_browser_form() {
             index["contract"]["component_sha256"].as_str(),
             Some(hash.as_str())
         );
+        // The publisher's jco bundle inside the `.mod`, raw: for the report.
+        let bundle: usize = manifold_mod_archive::read_bundle(&archive)
+            .unwrap()
+            .values()
+            .map(Vec::len)
+            .sum();
         eprintln!(
-            "cost: {id}: the .mod {} B, the browser artifact {} B, the gate's records {records} B",
+            "cost: {id}: the .mod {} B, the browser artifact {} B, the gate's records {records} B, \
+             the .mod's bundle/ {bundle} B raw",
             archive.len(),
             browser.len(),
         );

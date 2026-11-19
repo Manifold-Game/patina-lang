@@ -362,10 +362,11 @@ Limits are for each mod, each tick:
 - A published mod's predicted code and client code run in a browser player's client
   as in a native one's: the press predicted at once and kept, the rope drawn from the
   player's hand, on the presser's screen and on others'.
-- Not yet: a development session (`patina watch` with `--dev-mod`) with browser
-  players: a browser can't join one (its dev mods have no browser form), and a saved
-  edit wouldn't reach a browser's copy of the code. Use native clients while
-  developing, and publish for browser players.
+- A development session (`patina watch` with `--dev-mod`) reaches browser players
+  too: a browser that joins is sent the dev mod as a native player is (without the
+  parity gate, which is the publisher's proof, made at `patina publish`), and a saved
+  edit reloads in the browser's copy between its ticks, its client and predicted code
+  alike: the next frame draws the edit, the next press predicts it.
 - A rope drawn the moment a browser's model of the body is not posed yet (just after
   it joins) starts at the body's feet, for those first frames.
 

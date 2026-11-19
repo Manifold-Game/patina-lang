@@ -17,9 +17,10 @@
 //!
 //! `e2e/browser/dev.mjs` drives the page and asks this test for each save on its
 //! standard output (`SAVE <edit>`), answered on its standard input (`SAVED` or
-//! `FAILED <errors>`). Two tests: the join (`a_dev_mod_reaches_a_browser_player`, E3,
-//! a release gate as stage 5's: it needs what `e2e/browser/build-bundle.sh` builds,
-//! and Node) and the reloads (`its_saves_reload_in_the_browser`, waiting on E4).
+//! `FAILED <errors>`). Two tests, release gates as stage 5's (they need what
+//! `e2e/browser/build-bundle.sh` builds, and Node): the join
+//! (`a_dev_mod_reaches_a_browser_player`, E3) and the reloads
+//! (`its_saves_reload_in_the_browser`, E4).
 
 mod browser_support;
 mod publish_support;
@@ -54,7 +55,7 @@ fn a_dev_mod_reaches_a_browser_player() {
 /// Then a saved edit to `on frame` and one to the predicted press reach the browser
 /// player's copy: the page draws the first and predicts the second.
 #[test]
-#[ignore = "waits on the engine: E4 (the browser applies a code reload)"]
+#[ignore = "release gate: run by e2e/manifold/release-gates.sh"]
 fn its_saves_reload_in_the_browser() {
     run_dev("reload");
 }

@@ -18,9 +18,11 @@
 //   2. `SAVE on-frame` (the rope's sag drawn as 0.4): the page's generation of the
 //      mod moves, and its frame draws the rope with the new sag.
 //   3. `SAVE press` (its trace reaches 3 m, short of the floor 5.2 m ahead): the
-//      generation moves again; the next press is predicted, hits nothing and draws
-//      no rope, and nothing is undone or diverged: the page predicted the new code
-//      (the old code's pull would have been undone by the server's answer).
+//      generation moves again and the page registers its predicted handlers anew
+//      (their registration generation moves); the next press is predicted, hits
+//      nothing and draws no rope, and nothing is undone or diverged: the page
+//      predicted the new code (the old code's pull would have been undone by the
+//      server's answer).
 //   4. No script problem, no page error.
 //
 // `join` (the engine's E3) runs 1 and 4; `reload` (E3 and E4, the default) all of it.
@@ -122,6 +124,18 @@ async function grappleOnce(browser, what, drawsNothing = false) {
   return { start, rope: drawn[drawn.length - 1]?.ropes[0] ?? null, predicted: held.pending };
 }
 
+// The page's predicted handlers' registration generation, once it moves past `from`.
+async function handlersReloaded(browser, from) {
+  const end = Date.now() + RELOAD_MS;
+  let last;
+  while (Date.now() < end) {
+    last = await browser.predictedReactions();
+    if (last.generation !== undefined && last.generation > from) return last.generation;
+    await pause(250);
+  }
+  fail('the page never registered the new predicted handlers', { from, last });
+}
+
 // The page's generation of the mod, once it moves past `from`.
 async function reloaded(browser, from) {
   const end = Date.now() + RELOAD_MS;
@@ -159,6 +173,7 @@ try {
   let second = null;
   let third = null;
   let generations = [g0];
+  let handlers = null;
   if (mode === 'reload') {
     // 2. An edit to `on frame`.
     await save('on-frame');
@@ -167,10 +182,14 @@ try {
     if (Math.abs(second.rope.sag - 0.4) > 1e-6) fail('the page did not draw the edit', second.rope);
 
     // 3. An edit to the predicted press.
+    const h1 = (await page.predictedReactions()).generation;
+    if (h1 === undefined) fail('the page reports no handler registration', await page.predictedReactions());
     await save('press');
     const g2 = await reloaded(page, g1);
+    const h2 = await handlersReloaded(page, h1);
     third = await grappleOnce(page, 'after the press edit', true);
     generations = [g0, g1, g2];
+    handlers = [h1, h2];
   }
 
   // 4. Nothing reported, no page error.
@@ -179,7 +198,7 @@ try {
   if (local.length || feed.merged.length) fail('the page reports problems', { local, merged: feed.merged });
   if (page.errors.length) fail('the page errors', page.errors);
 
-  console.log(`dev: PASS ${JSON.stringify({ mode, generations, first, second, third })}`);
+  console.log(`dev: PASS ${JSON.stringify({ mode, generations, handlers, first, second, third })}`);
 } catch (error) {
   console.error(`dev: FAIL ${error.message}`);
   console.error(`--- host log tail ---\n${host.log().split('\n').slice(-40).join('\n')}`);
