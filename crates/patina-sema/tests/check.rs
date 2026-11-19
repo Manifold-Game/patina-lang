@@ -183,3 +183,76 @@ fn a_components_timer_runs_exactly() {
         assert_eq!(&src[r.start as usize..r.end as usize], at);
     }
 }
+
+/// A countdown that schedules its next step, as `03-minigame/compare/nowait.pta`
+/// does: the option M2 rejected for `wait`.
+const SCHEDULED: &str = "component Countdown {
+    on use(by: Player) {
+        after(7s, then: say_three)
+    }
+
+    fn say_three() {
+    }
+}
+";
+
+#[test]
+fn a_scheduled_call_is_taught_as_a_wait() {
+    let (d, all) = check(SCHEDULED);
+    assert_eq!(
+        d,
+        vec![(
+            2,
+            "P0861",
+            "Patina doesn't schedule calls: code waits where it stands".to_string()
+        )],
+        "one error, at `after`; the function handed over is part of it"
+    );
+    let at = &SCHEDULED[all[0].range.start as usize..all[0].range.end as usize];
+    assert_eq!(at, "after");
+    assert_eq!(
+        all[0].help.as_deref(),
+        Some(
+            "write `wait 7s` and the steps after it, in one function; `start` that function to run it alongside"
+        )
+    );
+    // The other arguments are still checked.
+    let (d, _) = check(&SCHEDULED.replace("7s", "seconds"));
+    assert_eq!(
+        d.iter().map(|x| x.1).collect::<Vec<_>>(),
+        ["P0861", "P0203"],
+        "{d:?}"
+    );
+}
+
+#[test]
+fn a_components_own_after_is_an_ordinary_call() {
+    let src = SCHEDULED
+        .replace("after(7s, then: say_three)", "after()")
+        .replace("fn say_three() {", "fn after() {");
+    let (d, _) = check(&src);
+    assert!(d.is_empty(), "{d:?}");
+}
+
+#[test]
+fn a_functions_name_as_a_value_says_to_call_it() {
+    let src = SCHEDULED.replace("after(7s, then: say_three)", "let next = say_three");
+    let (d, all) = check(&src);
+    assert_eq!(
+        d,
+        vec![(
+            2,
+            "P0224",
+            "`say_three` is a function: call it with `say_three()`".to_string()
+        )]
+    );
+    assert_eq!(all[0].fixes[0].edits[0].insert, "say_three()");
+    // One that takes something is shown with its parentheses open, and not fixed.
+    let src = src.replace("fn say_three() {", "fn say_three(who: Player) {");
+    let (d, all) = check(&src);
+    assert_eq!(
+        d[0].2, "`say_three` is a function: call it with `say_three(…)`",
+        "{d:?}"
+    );
+    assert!(all[0].fixes.is_empty());
+}
