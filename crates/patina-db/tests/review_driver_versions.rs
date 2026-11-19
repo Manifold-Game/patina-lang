@@ -2,6 +2,10 @@
 //! engine is told of its fields changes, an enum's cases and a struct's fields
 //! included, and never otherwise. The engine refuses a changed schema at an unchanged
 //! version, on reload and when it opens a saved world.
+//!
+//! D09: the version rises at a release (`Session::publish`). A development save of a
+//! shape no release had declares a draft of the next version, the same draft through
+//! the session's saves, and the ledger is not changed.
 
 mod review_driver_support;
 
@@ -47,9 +51,54 @@ fn inline(text: &str) -> Files {
     [("scripts/counter.pta".to_string(), text.to_string())].into()
 }
 
+/// Publish `files`: a release, which the ledger records.
 fn linked(s: &mut Session, files: &Files) {
-    let b = s.save(files);
+    let b = s.publish(files);
     assert!(b.linked.is_some(), "{:#?}", s.rendered(&b));
+}
+
+/// The version a build declares for `part`, and whether it is a draft.
+fn declared(b: &patina_db::Build, part: &str) -> (u16, bool) {
+    let linked = b.linked.as_ref().expect("the build links");
+    let shape = patina_db::ReloadShape::from_component(&linked.component)
+        .expect("the component carries its shape");
+    let p = &shape.parts[part];
+    (p.version.expect("format 2 gives a version"), p.draft)
+}
+
+/// D09: through a session of saves a part whose shape moves declares one draft, the
+/// version after its release's, and the ledger is not changed; back at the
+/// release's shape it is the release; a publish records the draft, and declares it
+/// released.
+#[test]
+fn d09_a_sessions_saves_share_one_draft_and_a_publish_records_it() {
+    let Some(backend) = backend() else { return };
+    let mut s = Session::new(&backend, "patina-counter", Assets::default());
+    linked(&mut s, &inline(PAIR));
+    let released = s.ledger.text();
+    let wider = PAIR.replace("    y: int = 0\n", "    y: int = 0\n    z: float = 0.0\n");
+    let b = s.save(&inline(&wider));
+    assert_eq!(declared(&b, "counter--public"), (2, true));
+    assert_eq!(b.drafts, ["counter--public"]);
+    let other = wider.replace("    z: float = 0.0\n", "    z: int = 0\n");
+    let b = s.save(&inline(&other));
+    assert_eq!(declared(&b, "counter--public"), (2, true), "the same draft");
+    assert_eq!(declared(&b, "counter"), (1, false), "an unchanged part");
+    assert_eq!(s.ledger.text(), released);
+    let b = s.save(&inline(PAIR));
+    assert_eq!(declared(&b, "counter--public"), (1, false));
+    assert!(b.drafts.is_empty());
+    let b = s.publish(&inline(&other));
+    assert_eq!(declared(&b, "counter--public"), (2, false));
+    assert_eq!(
+        newest(&s.ledger, "counter--public"),
+        (
+            2,
+            "clicks:int,pair:Pair? I64;Option(Record(x:I64|y:I64|z:I64))".into()
+        )
+    );
+    let b = s.save(&inline(&wider));
+    assert_eq!(declared(&b, "counter--public"), (3, true));
 }
 
 #[test]

@@ -9,8 +9,12 @@
 //! - `changed_types_keep_or_reset_as_the_check_says` (R9b)
 //! - `dropping_the_cooldown_is_refused_for_replication` (R9d)
 //! - `a_script_deleted_and_restored_under_a_live_game` (R4, R9c)
+//! - `d09_a_draft_carries_values_by_name_through_saves_a_restart_and_a_revert` (D09,
+//!   the engine's E1)
 
 mod support;
+
+use std::path::{Path, PathBuf};
 
 use manifold_mod_test::{Client, ModTest, ServeOptions, Server};
 use support::{Session, copy_sources, player_pack, reload, repo};
@@ -22,6 +26,8 @@ struct Live {
     /// Ada's body.
     user: u64,
     at: glam::Vec3,
+    /// What it was booted from: the mod's folder, `with`'s and the players' pack.
+    from: (PathBuf, PathBuf, PathBuf),
     _tmp: tempfile::TempDir,
 }
 
@@ -38,9 +44,29 @@ fn live(mod_id: &str, with: &str, parts: &[&str], options: ServeOptions) -> Live
         .unwrap_or_else(|e| panic!("`{mod_id}` compiles: {e:#?}"));
     let players = tmp.path().join("patina-e2e-player");
     player_pack(&players, "patina-e2e-player", parts, false);
-    let booted = ModTest::at(&dir)
-        .with_dev_mod(&with)
-        .with_dev_mod(&players)
+    let (server, ada, user, at) = boot(&dir, &with, &players, options);
+    Live {
+        session,
+        server,
+        ada,
+        user,
+        at,
+        from: (dir, with, players),
+        _tmp: tmp,
+    }
+}
+
+/// A development session of the folder `dir` with `with` and the players' pack, and
+/// ada in it: the server, her client, her body and where she stands.
+fn boot(
+    dir: &Path,
+    with: &Path,
+    players: &Path,
+    options: ServeOptions,
+) -> (Server, Client, u64, glam::Vec3) {
+    let booted = ModTest::at(dir)
+        .with_dev_mod(with)
+        .with_dev_mod(players)
         .boot()
         .expect("the mod boots");
     let mut server = booted
@@ -58,17 +84,36 @@ fn live(mod_id: &str, with: &str, parts: &[&str], options: ServeOptions) -> Live
     let user = user.expect("ada's body");
     server.step_with(&mut [&mut ada], 5).unwrap();
     let at = support::position(&mut server, user);
-    Live {
-        session,
-        server,
-        ada,
-        user,
-        at,
-        _tmp: tmp,
-    }
+    (server, ada, user, at)
 }
 
 impl Live {
+    /// The server saves its world and stops; `between` runs; it starts again on the
+    /// folder's component and its saved world, and ada joins again.
+    fn restart(self, options: ServeOptions, between: impl FnOnce(&mut Session)) -> Live {
+        let Live {
+            mut session,
+            server,
+            ada,
+            from,
+            _tmp,
+            ..
+        } = self;
+        ada.leave();
+        server.shutdown().unwrap();
+        between(&mut session);
+        let (server, ada, user, at) = boot(&from.0, &from.1, &from.2, options);
+        Live {
+            session,
+            server,
+            ada,
+            user,
+            at,
+            from,
+            _tmp,
+        }
+    }
+
     fn step(&mut self, ticks: u32) {
         self.server.step_with(&mut [&mut self.ada], ticks).unwrap();
     }
@@ -325,6 +370,104 @@ fn a_script_deleted_and_restored_under_a_live_game() {
     );
     w.use_on(door);
     assert!(open(&mut w), "and still works, in the code the engine kept");
+    w.no_problems();
+    w.server.shutdown().unwrap();
+}
+
+/// D09 with the engine's E1. `shifty`'s release is in the probes' ledger; a save that
+/// moves its shape declares a draft of version 2, the same draft at every such save,
+/// and the engine carries a draft's copies over by name. So two shape-changing saves
+/// keep a live value (the second was refused when each save was a version of its own:
+/// a changed shape at an unchanged version); a world saved under the draft opens under
+/// another of its shapes; and taking the edits back to the release's shape keeps the
+/// development world's values.
+#[test]
+fn d09_a_draft_carries_values_by_name_through_saves_a_restart_and_a_revert() {
+    const MOD_ID: &str = "patina-probes";
+    const PUBLIC: &str = "patina-probes:shifty--public";
+    let saves = tempfile::tempdir().unwrap();
+    let options = || ServeOptions::default().saves_in(saves.path().to_path_buf());
+    let mut w = live(MOD_ID, "base-standins", &[], options());
+    let release = w.session.file("shifty.pta");
+    let post = support::spawn(
+        &mut w.server,
+        "patina-probes:shifty_post",
+        w.at + glam::Vec3::new(1.5, 0.0, 0.0),
+    );
+    w.step(2);
+    w.use_on(post);
+    let id = support::durable(&mut w.server, post);
+    // span 3.5 s, mode calm (the first case), count 8.
+    let mut used = 3.5f64.to_le_bytes().to_vec();
+    used.extend([0, 16]);
+    assert_eq!(support::part(&mut w.server, post, PUBLIC), used);
+
+    // Two saves that each add a var: one draft, and the values carried by name.
+    let _ = w.save("shifty.pta", |s| {
+        s.replace(
+            "    sync var count = 7\n",
+            "    sync var count = 7\n    sync var extra = 3\n",
+        )
+    });
+    reload::reloaded_with(&mut w.server, &mut [&mut w.ada], MOD_ID);
+    let mut one = used.clone();
+    one.push(6);
+    assert_eq!(
+        support::part(&mut w.server, post, PUBLIC),
+        one,
+        "extra starts at 3"
+    );
+    let _ = w.save("shifty.pta", |s| {
+        s.replace(
+            "    sync var extra = 3\n",
+            "    sync var extra = 3\n    sync var more = 2\n",
+        )
+    });
+    reload::reloaded_with(&mut w.server, &mut [&mut w.ada], MOD_ID);
+    let mut two = one.clone();
+    two.push(4);
+    assert_eq!(
+        support::part(&mut w.server, post, PUBLIC),
+        two,
+        "the second save of the draft kept every value"
+    );
+
+    // The world is saved under that shape, and opened under another of the draft's.
+    let mut w = w.restart(options(), |session| {
+        let text = session
+            .file("shifty.pta")
+            .replace("    sync var more = 2\n", "");
+        session
+            .save("shifty.pta", &text)
+            .unwrap_or_else(|e| panic!("the edit compiles: {e:#?}"));
+    });
+    // The saved post comes back with its chunk.
+    let mut found = None;
+    for _ in 0..400 {
+        found = w
+            .server
+            .with_world(move |world| manifold_engine::entity_identity::resolve(world, id))
+            .unwrap();
+        if found.is_some() {
+            break;
+        }
+        w.step(1);
+    }
+    let post = found.expect("the saved post is in the world again").to_bits();
+    assert_eq!(
+        support::part(&mut w.server, post, PUBLIC),
+        one,
+        "the saved world kept span, mode, count and extra"
+    );
+
+    // Back to the release's shape: the values stay.
+    let _ = w.save("shifty.pta", |_| release.clone());
+    reload::reloaded_with(&mut w.server, &mut [&mut w.ada], MOD_ID);
+    assert_eq!(support::part(&mut w.server, post, PUBLIC), used);
+    w.use_on(post);
+    let mut after = 4.5f64.to_le_bytes().to_vec();
+    after.extend([0, 18]);
+    assert_eq!(support::part(&mut w.server, post, PUBLIC), after);
     w.no_problems();
     w.server.shutdown().unwrap();
 }

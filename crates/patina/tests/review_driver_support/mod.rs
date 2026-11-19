@@ -122,6 +122,16 @@ pub fn edit(disk: &MemDisk, path: &str, old: &str, new: &str) {
 }
 
 /// Each part's newest version in a ledger's text.
+/// The persist version the component at `component` declares for `part`, and
+/// whether it is a draft (D09): read from the shape it carries (format 2).
+pub fn declared(disk: &MemDisk, component: &str, part: &str) -> (u16, bool) {
+    let bytes = disk.get(component).expect("a component");
+    let shape =
+        patina_db::ReloadShape::from_component(&bytes).expect("the component carries its shape");
+    let p = &shape.parts[part];
+    (p.version.expect("format 2 gives a version"), p.draft)
+}
+
 pub fn versions(ledger: &str) -> BTreeMap<String, u16> {
     let mut out = BTreeMap::new();
     for l in ledger.lines().filter(|l| !l.starts_with('#')) {

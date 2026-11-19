@@ -13,10 +13,34 @@ use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
-use patina::disk::{Disk, MemDisk};
+use patina::disk::{Disk, MemDisk, Refuse};
 use patina::publish::{self, Packer};
+use patina_db::ReloadShape;
 use patina_manifold::Backend;
 use review_driver_support::{backend, edit, open, snapshot};
+
+const LEDGER: &str = "mod/.patina/shapes.txt";
+const COMPONENT: &str = "mod/patina_frost.component.wasm";
+const ARCHIVE: &str = "mod/patina-frost.mod";
+
+/// The version the folder's component declares for `part`, and whether it is a
+/// draft.
+fn declared(disk: &MemDisk, part: &str) -> (u16, bool) {
+    let shape = ReloadShape::from_component(&disk.get(COMPONENT).expect("a component"))
+        .expect("the component carries its shape");
+    let p = &shape.parts[part];
+    (p.version.expect("format 2 gives a version"), p.draft)
+}
+
+/// Frost's `Effects` with a var more: a shape no release has had.
+fn a_var_more(disk: &MemDisk) {
+    edit(
+        disk,
+        "mod/scripts/effects.pta",
+        "    sync var applied = 0\n",
+        "    sync var applied = 0\n    sync var lifted = 0\n",
+    );
+}
 
 const GATE: &str = "cargo-mod: parity PASS — 2 cases (0 server, 0 client)";
 
@@ -96,14 +120,15 @@ fn a_publish_builds_to_ship_and_its_archive_is_the_packers() {
     let packer = FakePacker::new(&disk, &backend);
     let p = s.publish(&packer).unwrap();
     assert!(p.build.built, "{:#?}", p.build.diagnostics);
-    // The package as `build --ship` writes it, then the packer's archive.
+    // The package as `build --ship` writes it, the packer's archive, then the
+    // release's rows (D09).
     assert_eq!(
         disk.take_written(),
         [
-            "mod/.patina/shapes.txt",
             "mod/contract.toml",
             "mod/patina_frost.component.wasm",
-            "mod/patina-frost.mod"
+            "mod/patina-frost.mod",
+            "mod/.patina/shapes.txt"
         ]
     );
     let asked = packer.asked.borrow();
@@ -206,6 +231,109 @@ fn a_packer_that_refuses_publishes_nothing_and_says_why() {
         disk.get("mod/patina-frost.mod").unwrap(),
         b"an earlier publish"
     );
+}
+
+/// D09: the publish is the release. A development build declares a shape no release
+/// had as a draft and writes no ledger; a packer that refuses records nothing; the
+/// publish's build declares no draft, and once the archive is written the ledger has
+/// the release's row.
+#[test]
+fn d09_a_publish_records_its_drafts_and_a_refused_one_records_nothing() {
+    let Some(backend) = backend() else { return };
+    let (disk, mut s) = open(&backend, "patina-frost", &["base-standins"]);
+    let released = disk.get(LEDGER).unwrap();
+    a_var_more(&disk);
+    assert!(s.build(true, false).unwrap().built);
+    assert_eq!(declared(&disk, "effects--public"), (2, true));
+    assert_eq!(disk.get(LEDGER).unwrap(), released);
+
+    let mut packer = FakePacker::new(&disk, &backend);
+    packer.refuse = Some(vec!["cargo-mod: no".to_string()]);
+    let p = s.publish(&packer).unwrap();
+    assert_eq!(p.archive, None);
+    assert_eq!(
+        disk.get(LEDGER).unwrap(),
+        released,
+        "a refused pack records nothing"
+    );
+
+    packer.refuse = None;
+    let p = s.publish(&packer).unwrap();
+    assert_eq!(
+        p.archive.as_deref(),
+        Some(Path::new(ARCHIVE)),
+        "{}",
+        p.summary
+    );
+    assert_eq!(
+        declared(&disk, "effects--public"),
+        (2, false),
+        "a release declares no draft"
+    );
+    let ledger = String::from_utf8(disk.get(LEDGER).unwrap()).unwrap();
+    assert!(
+        ledger.contains("\neffects--public 2 applied:int,lifted:int I64;I64\n"),
+        "{ledger}"
+    );
+    // From here that shape is the release, and the next change a draft of 3.
+    assert!(s.build(true, false).unwrap().built);
+    assert_eq!(declared(&disk, "effects--public"), (2, false));
+    edit(
+        &disk,
+        "mod/scripts/effects.pta",
+        "    sync var lifted = 0\n",
+        "    sync var lifted = 0\n    sync var kept = 0\n",
+    );
+    assert!(s.build(true, false).unwrap().built);
+    assert_eq!(declared(&disk, "effects--public"), (3, true));
+}
+
+/// D09: a ledger that can't be written takes the archive with it, so no shipped
+/// component carries a version the ledger lacks. And a publish whose ledger is
+/// missing where a release is known is refused before anything is built (Q9).
+#[test]
+fn d09_a_ledger_not_written_removes_the_archive_and_a_lost_one_is_refused() {
+    let Some(backend) = backend() else { return };
+    let (disk, mut s) = open(&backend, "patina-frost", &["base-standins"]);
+    let released = disk.get(LEDGER).unwrap();
+    a_var_more(&disk);
+    let packer = FakePacker::new(&disk, &backend);
+    disk.refuse(LEDGER, Refuse::Write, 1);
+    let p = s.publish(&packer).unwrap();
+    assert_eq!(p.archive, None);
+    assert_eq!(
+        p.summary,
+        "patina: the shape ledger could not be written (mod/.patina/shapes.txt: Access is denied.), so mod/patina-frost.mod was removed; nothing published"
+    );
+    assert_eq!(disk.get(ARCHIVE), None);
+    assert_eq!(disk.get(LEDGER).unwrap(), released);
+
+    // The ledger lost: the folder's component carries the releases' versions.
+    disk.remove(LEDGER);
+    let asked = packer.asked.borrow().len();
+    let before = snapshot(&disk);
+    let e = s.publish(&packer).err().expect("the publish is refused");
+    assert_eq!(
+        e,
+        "mod/.patina/shapes.txt is missing, but mod/patina_frost.component.wasm carries released persist versions: a publish would number the parts again from 1, and a world saved by that release would refuse this one. Restore the file (it belongs in version control); nothing published"
+    );
+    assert_eq!(packer.asked.borrow().len(), asked, "nothing was packed");
+    assert!(snapshot(&disk) == before, "nothing written");
+    // An archive says so too.
+    disk.remove(COMPONENT);
+    disk.put(ARCHIVE, b"an earlier release");
+    let e = s.publish(&packer).err().expect("the publish is refused");
+    assert!(
+        e.contains(" but mod/patina-frost.mod carries released"),
+        "{e}"
+    );
+    // A folder whose component holds drafts only knows no release: it publishes.
+    disk.remove(ARCHIVE);
+    assert!(s.build(true, false).unwrap().built);
+    assert_eq!(declared(&disk, "effects--public"), (1, true));
+    let p = s.publish(&packer).unwrap();
+    assert!(p.archive.is_some(), "{}", p.summary);
+    assert!(disk.get(LEDGER).is_some());
 }
 
 #[test]

@@ -2,13 +2,21 @@
 //! mod's persist versions, so the driver does not guess around a ledger it cannot
 //! read: a line that is no row stops the build, and a ledger missing beside a
 //! component that was built is said.
+//!
+//! D09: the ledger records releases, and only `patina publish` writes it
+//! (`publish_driver.rs`). A build reads it: a part whose shape no release had is a
+//! draft of the next version, the same draft through a session's saves, so an
+//! upgrade is typed by the release.
 
 mod review_driver_support;
 
 use patina::disk::Refuse;
-use review_driver_support::{backend, edit, open, snapshot, versions};
+use review_driver_support::{backend, declared, edit, open, snapshot};
 
 const LEDGER: &str = "mod/.patina/shapes.txt";
+const COUNTER: &str = "mod/patina_counter.component.wasm";
+const KOTH: &str = "mod/patina_koth.component.wasm";
+const KOTH_LEDGER: &str = LEDGER;
 
 #[test]
 fn r5_a_ledger_left_with_merge_markers_stops_the_build() {
@@ -53,7 +61,7 @@ fn r5_one_version_with_two_shapes_stops_the_build() {
         "counter 1 \ncounter--public 1 clicks:int\ncounter--public 1 clicks:int\n",
     );
     assert!(s.build(true, false).unwrap().built);
-    assert_eq!(versions(&disk.text(LEDGER).unwrap())["counter--public"], 1);
+    assert_eq!(declared(&disk, COUNTER, "counter--public"), (1, false));
 }
 
 #[test]
@@ -75,9 +83,9 @@ fn r5_a_ledger_that_cannot_be_read_stops_the_build() {
         snapshot(&disk) == before,
         "nothing written at version 1 again"
     );
-    // Readable again: the save is one version on.
+    // Readable again: the save is a draft of the next version.
     assert!(s.build(true, false).unwrap().built);
-    assert_eq!(versions(&disk.text(LEDGER).unwrap())["counter--public"], 2);
+    assert_eq!(declared(&disk, COUNTER, "counter--public"), (2, true));
 }
 
 #[test]
@@ -89,10 +97,15 @@ fn r5_the_next_version_is_one_past_the_highest() {
         LEDGER,
         "counter 1 \ncounter--public 1 clicks:int\ncounter--public 3 clicks:int,top:int\n",
     );
+    let before = disk.get(LEDGER).unwrap();
     let out = s.build(true, false).unwrap();
     assert!(out.built, "{:#?}", out.diagnostics);
-    let ledger = disk.text(LEDGER).unwrap();
-    assert_eq!(versions(&ledger)["counter--public"], 4, "{ledger}");
+    assert_eq!(declared(&disk, COUNTER, "counter--public"), (4, true));
+    assert_eq!(
+        disk.get(LEDGER).unwrap(),
+        before,
+        "a build writes no ledger"
+    );
     // Rows out of order are not put in order by guessing.
     disk.put(
         LEDGER,
@@ -120,7 +133,7 @@ fn r5_a_ledger_missing_beside_a_built_component_is_said() {
         "    sync var clicks = 0\n    sync var best = 0\n",
     );
     assert!(s.build(true, false).unwrap().built);
-    assert_eq!(versions(&disk.text(LEDGER).unwrap())["counter--public"], 2);
+    assert_eq!(declared(&disk, COUNTER, "counter--public"), (2, true));
     // The folder `.patina` is deleted; the component it described is still there.
     disk.remove(LEDGER);
     let out = s.build(true, false).unwrap();
@@ -136,8 +149,56 @@ fn r5_a_ledger_missing_beside_a_built_component_is_said() {
     disk.remove(LEDGER);
     let out = s.build(true, false).unwrap();
     assert!(out.built && out.notes.is_empty(), "{:?}", out.notes);
-    assert!(
-        disk.text(LEDGER).unwrap().starts_with("# "),
-        "the file says what it is"
+    assert!(disk.get(LEDGER).is_none(), "a build writes no ledger");
+    // Its parts are drafts of 1.
+    assert_eq!(declared(&disk, COUNTER, "counter--public"), (1, true));
+}
+
+/// D09, the review's sequence (`reload.md` 7): a var's type changes with an upgrade
+/// that converts it, then an unrelated var is added. When every save was a version,
+/// the second typed `old.time_left` by the first (`int`), and the untouched upgrade
+/// failed P0304. Both saves are one draft of version 2 now: `old` is the release's,
+/// a `time?`, and the ledger is as it was.
+#[test]
+fn d09_an_upgrade_is_typed_by_the_release_through_a_sessions_saves() {
+    let Some(backend) = backend() else { return };
+    let (disk, mut s) = open(&backend, "patina-koth", &["base-standins"]);
+    let ledger = disk.get(KOTH_LEDGER).expect("the mod's ledger");
+    let file = "mod/scripts/king_of_the_hill.pta";
+    edit(
+        &disk,
+        file,
+        "    sync var time_left = 0s\n",
+        "    sync var time_left = 0\n\n    upgrade(old) { if let t = old.time_left { time_left = round(t / 1s) } }\n",
+    );
+    edit(
+        &disk,
+        file,
+        "        time_left = round_length\n",
+        "        time_left = round(round_length / 1s)\n",
+    );
+    edit(
+        &disk,
+        file,
+        "            time_left -= 1s\n",
+        "            time_left -= 1\n",
+    );
+    let out = s.build(true, false).unwrap();
+    assert!(out.built, "{:#?}", out.diagnostics);
+    assert_eq!(declared(&disk, KOTH, "king_of_the_hill--public"), (2, true));
+    // An unrelated var; the upgrade is untouched.
+    edit(
+        &disk,
+        file,
+        "    sync var time_left = 0\n",
+        "    sync var time_left = 0\n    sync var round_no = 0\n",
+    );
+    let out = s.build(true, false).unwrap();
+    assert!(out.built, "{:#?}", out.diagnostics);
+    assert_eq!(declared(&disk, KOTH, "king_of_the_hill--public"), (2, true));
+    assert_eq!(
+        disk.get(KOTH_LEDGER).unwrap(),
+        ledger,
+        "a build writes no ledger"
     );
 }

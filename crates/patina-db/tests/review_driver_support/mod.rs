@@ -67,7 +67,7 @@ pub fn assets(names: &[&str]) -> Assets {
 }
 
 /// A session over one mod, as `patina watch` holds one: a database that lives across
-/// saves and the shape ledger the saves write.
+/// saves, and the shape ledger, which only a publish writes (D09).
 pub struct Session {
     pub db: Db,
     pub ledger: ShapeLedger,
@@ -96,7 +96,14 @@ impl Session {
             self.db.set_file(path, text.clone());
         }
         self.files = files.clone();
-        let b = self.db.build(&self.mod_id, &self.ledger);
+        self.db.build(&self.mod_id, &self.ledger)
+    }
+
+    /// Publish: build `files` as a release, and the ledger records it (D09).
+    pub fn publish(&mut self, files: &BTreeMap<String, String>) -> Build {
+        self.db.set_release(true);
+        let b = self.save(files);
+        self.db.set_release(false);
         if b.linked.is_some() {
             self.ledger = b.ledger.clone();
         }
