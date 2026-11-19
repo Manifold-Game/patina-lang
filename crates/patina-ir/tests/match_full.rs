@@ -372,6 +372,8 @@ component Opt {
 /// `none =>` over a value that may be none: the arms match what is inside, a name
 /// takes every value inside but not none, and `else` takes none too [dec:235].
 #[test]
+// Each term of a result is one of its digits: `10 * 1` is the tens digit, 1.
+#[allow(clippy::identity_op)]
 fn none_is_an_arm_of_a_value_that_may_be_none() {
     let c = compile(NONE);
     for (n, want) in [
