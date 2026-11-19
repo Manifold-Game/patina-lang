@@ -8494,6 +8494,40 @@ impl Cx<'_> {
         (bound, extra)
     }
 
+    /// Whether the labels of a call name the function's parameters in another order
+    /// than it declares them: one error, at the first label that comes too late.
+    fn out_of_order(
+        &mut self,
+        fname: &str,
+        params: &[(String, Ty)],
+        args: &[ast::Arg<'_>],
+    ) -> bool {
+        let mut last: Option<(usize, &SyntaxToken)> = None;
+        for a in args.iter().skip(1) {
+            let Some(l) = a.label() else { continue };
+            let Some(at) = params.iter().position(|(p, _)| *p == l.text) else {
+                continue;
+            };
+            match last {
+                Some((before, later)) if at < before => {
+                    self.report(diag(|| {
+                        Diagnostic::error(
+                            "P0316",
+                            l.range,
+                            format!(
+                                "`{}:` goes before `{}:`: arguments are written in the order `{fname}` declares them",
+                                l.text, later.text
+                            ),
+                        )
+                    }));
+                    return true;
+                }
+                _ => last = Some((at, l)),
+            }
+        }
+        false
+    }
+
     /// The arguments past the last parameter: each is an error.
     fn extra_args(&mut self, fname: &str, takes: usize, extra: &[ast::Arg<'_>]) {
         for extra in extra {
