@@ -156,9 +156,12 @@ function on every keystroke and gets diagnostics without building; the build ask
 `package` on save and reuses everything the editor already computed. *As built (the language server, milestone 1):* `patina lsp` holds a driver session
 per mod, read through a disk that lays the editor's open buffers over the files. Every
 edit runs the front end (`Db::check`: the build stopped before lowering, keeping the
-trees, declarations and typed bodies for hover and definition); an open or a save runs
-`patina check`'s whole build without writing. The reload check of an editor's build
-compares with the folder's component, never with the editor's own last check.
+trees, declarations and typed bodies for hover and definition), and once no newer edit
+waits, `patina check`'s whole build without writing, so the reload check's warnings show
+on the edit (O5); an open or a save runs the whole build. The reload check of an
+editor's build compares with the folder's component, never with the editor's own last
+check. On the questbook an edit's first diagnostics take 1.5 ms and the whole build 10 ms
+(`crates/patina/tests/lsp_costs.rs`).
 
 **Salsa or our own.** Salsa (rust-analyzer's and ty's query engine, which runs in the
 browser in ty's playground) was weighed against a small database of our own. The design
