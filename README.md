@@ -59,15 +59,15 @@ This repository will hold the language itself:
 
 | Piece | Purpose |
 |---|---|
-| `patina-syntax` | Lossless syntax trees and the parser for `.pta` files; later the formatter |
+| `patina-syntax` | Lossless syntax trees, the parser and the formatter (`patina fmt`) for `.pta` files |
 | `patina-host` | The host bundle a host gives the compiler, as typed tables |
 | `patina-sema` | Names, type checking, errors and quick fixes |
 | `patina-ir` | PIR, the mid-level IR, and the runtime library |
 | `patina-wasm` | Code generation to WebAssembly and components, and the debug section |
 | `patina-manifold` | Manifold's backend: bindings, parts, declarations, glue, the package |
 | `patina-db` | The incremental database the build and the language server share |
-| `patina` | The command: `build`, `check`, `watch` |
-| `patina-lsp` | Language server: hovers, inlays and diagnostics for the studio and editors (later) |
+| `patina` | The command: `build`, `check`, `watch`, `publish`, `fmt`, `lsp` |
+| `patina-lsp` | The language server (`patina lsp`): diagnostics as you type with their quick fixes, hover, go to definition and formatting, over the same database as the build |
 | `std/` | The standard library, mostly written in Patina |
 | `docs/` | The specification and design records |
 | `tests/` | Source files paired with their expected errors or output; `tests/mods/` holds mods the tests build |

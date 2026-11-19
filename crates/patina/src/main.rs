@@ -5,7 +5,11 @@
 //! patina check <mod folder> [--engine <engine checkout>] [--with <mod folder>]...
 //! patina watch <mod folder> [--engine <engine checkout>] [--with <mod folder>]...
 //! patina publish <mod folder> [--engine <engine checkout>] [--with <mod folder>]... [--cargo-mod <path>] [--allow-uncompared]
+//! patina fmt [--check] [paths]
+//! patina lsp [--engine <engine checkout>] [--with <mod folder>]...
 //! ```
+//!
+//! `fmt` formats scripts and needs no engine (`patina::fmt`).
 //!
 //! The assets a script names (`@test:brass_key`) are the mod's own and those of the
 //! mods named with `--with`: the entries of their `data/` folders and their
@@ -40,7 +44,7 @@ use patina::publish::CargoMod;
 
 fn usage() -> ! {
     eprintln!(
-        "usage: patina build|check|watch|publish <mod folder> [--engine <engine checkout>] [--with <mod folder>]... [--emit pir] [--ship] [--cargo-mod <path>] [--allow-uncompared]"
+        "usage: patina build|check|watch|publish <mod folder> [--engine <engine checkout>] [--with <mod folder>]... [--emit pir] [--ship] [--cargo-mod <path>] [--allow-uncompared]\n       patina fmt [--check] [paths]\n       patina lsp [--engine <engine checkout>] [--with <mod folder>]..."
     );
     std::process::exit(2)
 }
@@ -69,6 +73,14 @@ fn run() -> Result<i32, String> {
     let Some(cmd) = args.first().cloned() else {
         usage()
     };
+    if cmd == "fmt" {
+        let (mut out, mut err) = (std::io::stdout().lock(), std::io::stderr().lock());
+        return Ok(patina::fmt::run(&args[1..], &mut out, &mut err));
+    }
+    // The language server, on stdin and stdout (`patina::lsp`).
+    if cmd == "lsp" {
+        return patina::lsp::run(&args[1..]);
+    }
     let mut dir = None;
     let mut engine = std::env::var_os("PATINA_MANIFOLD_ENGINE").map(PathBuf::from);
     let mut emit_pir = false;

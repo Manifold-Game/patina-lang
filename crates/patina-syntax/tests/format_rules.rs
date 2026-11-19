@@ -1,0 +1,604 @@
+//! One test per rule and per choice of the formatter's spec (`specs/tools-fmt.md`):
+//! input, and the output expected. Every output is checked to be formatted already.
+
+use patina_syntax::format::{FormatError, format};
+
+/// Format `src` and check the result is `want`, and formats to itself.
+#[track_caller]
+fn fmt(src: &str, want: &str) {
+    let got = format(src).unwrap_or_else(|e| panic!("{e}\n{src}"));
+    assert_eq!(got, want, "\n--- got ---\n{got}--- want ---\n{want}");
+    let again = format(&got).unwrap_or_else(|e| panic!("second pass: {e}\n{got}"));
+    assert_eq!(again, got, "a second pass changes it");
+}
+
+/// `body` as the statements of a handler, indented one level in.
+fn in_handler(body: &str) -> String {
+    let mut s = String::from("component C {\n    on use() {\n");
+    for line in body.lines() {
+        if line.is_empty() {
+            s.push('\n');
+        } else {
+            s.push_str("        ");
+            s.push_str(line);
+            s.push('\n');
+        }
+    }
+    s.push_str("    }\n}\n");
+    s
+}
+
+#[track_caller]
+fn same(src: &str) {
+    fmt(src, src);
+}
+
+// ---- R1: three or more labelled arguments, one per line ------------------------------
+
+#[test]
+fn r1_two_labels_stay_on_their_line() {
+    same(&in_handler("pivot.turn(axis, to: target, over: duration)"));
+}
+
+#[test]
+fn r1_three_labels_go_one_per_line_with_a_trailing_comma() {
+    fmt(
+        &in_handler("pivot.turn(axis, to: target, over: duration, ease: easing)"),
+        &in_handler(
+            "pivot.turn(\n    axis,\n    to: target,\n    over: duration,\n    ease: easing,\n)",
+        ),
+    );
+}
+
+#[test]
+fn r1_a_labelled_first_argument_counts() {
+    fmt(
+        &in_handler("entity.motion.pull(toward: p, speed: s, until: .released)"),
+        &in_handler("entity.motion.pull(\n    toward: p,\n    speed: s,\n    until: .released,\n)"),
+    );
+}
+
+#[test]
+fn r1_a_call_half_broken_is_broken_all_the_way() {
+    fmt(
+        &in_handler("f(a: 1,\n    b: 2, c: 3)"),
+        &in_handler("f(\n    a: 1,\n    b: 2,\n    c: 3,\n)"),
+    );
+}
+
+#[test]
+fn r1_an_inner_call_breaks_on_its_own() {
+    fmt(
+        &in_handler("f(g(a: 1, b: 2, c: 3), x: 4)"),
+        &in_handler("f(g(\n    a: 1,\n    b: 2,\n    c: 3,\n), x: 4)"),
+    );
+}
+
+#[test]
+fn r1_inside_a_one_line_block_the_block_opens_up() {
+    fmt(
+        &in_handler("if ready { f(a: 1, b: 2, c: 3) }"),
+        &in_handler("if ready {\n    f(\n        a: 1,\n        b: 2,\n        c: 3,\n    )\n}"),
+    );
+}
+
+#[test]
+fn r1_emit_and_case_values_count_as_calls() {
+    fmt(
+        &in_handler("emit moved(a, b: 1, c: 2, d: 3)"),
+        &in_handler("emit moved(\n    a,\n    b: 1,\n    c: 2,\n    d: 3,\n)"),
+    );
+    fmt(
+        &in_handler("x = .item(i, count: 3, at: p, by: q)"),
+        &in_handler("x = .item(\n    i,\n    count: 3,\n    at: p,\n    by: q,\n)"),
+    );
+}
+
+#[test]
+fn c1_a_struct_literal_s_shorthand_is_no_label() {
+    same(&in_handler(
+        "listings[id] = Listing(seller: player, item, price, ends_at: t)",
+    ));
+    // As the owner wrote it in auction_house.pta: their line breaks stay.
+    same(&in_handler(
+        "listings[id] = Listing(\n    seller: player,\n    item,\n    price,\n    ends_at: t,\n)",
+    ));
+}
+
+#[test]
+fn c2_an_index_is_no_call() {
+    same(&in_handler("x = scores[team, or: 0, a: 1, b: 2]"));
+}
+
+#[test]
+fn r1_keeps_the_end_of_line_comment_on_the_last_line() {
+    fmt(
+        "component C {\n    let shape = Shape(w: 1, h: 2, d: 3)   // the box's size\n}\n",
+        "component C {\n    let shape = Shape(\n        w: 1,\n        h: 2,\n        d: 3,\n    )  // the box's size\n}\n",
+    );
+}
+
+// ---- R2: match arrows line up ----------------------------------------------------------
+
+#[test]
+fn r2_arrows_line_up() {
+    fmt(
+        &in_handler(
+            "match phase {\n    .waiting => go()\n    .countdown => wait_more()\n    else => {}\n}",
+        ),
+        &in_handler(
+            "match phase {\n    .waiting   => go()\n    .countdown => wait_more()\n    else       => {}\n}",
+        ),
+    );
+}
+
+#[test]
+fn r2_extra_padding_is_taken_out() {
+    fmt(
+        &in_handler("match phase {\n    .a          => go()\n    .bb       => stop()\n}"),
+        &in_handler("match phase {\n    .a  => go()\n    .bb => stop()\n}"),
+    );
+}
+
+#[test]
+fn r2_a_one_line_match_is_spaced_plainly() {
+    fmt(
+        &in_handler("let n = match p { .a   => 1, .bb => 2 }"),
+        &in_handler("let n = match p { .a => 1, .bb => 2 }"),
+    );
+}
+
+#[test]
+fn c12_one_table_across_blank_lines_and_comments() {
+    fmt(
+        &in_handler("match p {\n    .a => 1\n\n    // the long one\n    .longer => 2\n}"),
+        &in_handler("match p {\n    .a      => 1\n\n    // the long one\n    .longer => 2\n}"),
+    );
+}
+
+#[test]
+fn r2_each_match_is_its_own_table() {
+    fmt(
+        &in_handler(
+            "match p {\n    .a => match q {\n        .long_one => 1\n        .b => 2\n    }\n    .bb => 3\n}",
+        ),
+        &in_handler(
+            "match p {\n    .a  => match q {\n        .long_one => 1\n        .b        => 2\n    }\n    .bb => 3\n}",
+        ),
+    );
+}
+
+#[test]
+fn c9_wait_first_arms_line_up() {
+    fmt(
+        &in_handler("let w = wait first {\n    hold() => 2\n    60s => 3\n}"),
+        &in_handler("let w = wait first {\n    hold() => 2\n    60s    => 3\n}"),
+    );
+}
+
+// ---- R3: braces on every arm once one needs them ------------------------------------
+
+#[test]
+fn r3_one_arm_with_statements_braces_them_all() {
+    fmt(
+        &in_handler(
+            "match p {\n    .a => go()\n    .bb => {\n        let n = 1\n        stop(n)\n    }\n    else => return\n}",
+        ),
+        &in_handler(
+            "match p {\n    .a   => { go() }\n    .bb  => {\n        let n = 1\n        stop(n)\n    }\n    else => { return }\n}",
+        ),
+    );
+}
+
+#[test]
+fn c4_an_empty_block_needs_no_braces_elsewhere() {
+    same(&in_handler(
+        "match p {\n    .a   => go()\n    else => {}\n}",
+    ));
+}
+
+#[test]
+fn c4_one_expression_in_braces_needs_none_elsewhere() {
+    same(&in_handler(
+        "match p {\n    .a   => { go() }\n    else => stop()\n}",
+    ));
+}
+
+#[test]
+fn c5_an_if_with_else_stays_bare() {
+    // Braced, it would be a statement and stop giving the arm's value.
+    fmt(
+        &in_handler(
+            "let n = match p {\n    .a => if c { 1 } else { 2 }\n    .b => {\n        log()\n        3\n    }\n}",
+        ),
+        &in_handler(
+            "let n = match p {\n    .a => if c { 1 } else { 2 }\n    .b => {\n        log()\n        3\n    }\n}",
+        ),
+    );
+}
+
+#[test]
+fn c5_an_if_without_else_is_braced() {
+    fmt(
+        &in_handler(
+            "match p {\n    .a => if c { go() }\n    .b => {\n        let n = 1\n        stop(n)\n    }\n}",
+        ),
+        &in_handler(
+            "match p {\n    .a => { if c { go() } }\n    .b => {\n        let n = 1\n        stop(n)\n    }\n}",
+        ),
+    );
+}
+
+#[test]
+fn r3_an_arm_s_comment_stays_at_its_line_end() {
+    fmt(
+        &in_handler(
+            "match p {\n    .a => go()   // the usual\n    .b => {\n        let n = 1\n        stop(n)\n    }\n}",
+        ),
+        &in_handler(
+            "match p {\n    .a => { go() }  // the usual\n    .b => {\n        let n = 1\n        stop(n)\n    }\n}",
+        ),
+    );
+}
+
+#[test]
+fn r3_an_arm_on_its_own_line_is_braced_around_it() {
+    fmt(
+        &in_handler(
+            "match p {\n    .a =>\n        go()\n    .b => {\n        let n = 1\n        stop(n)\n    }\n}",
+        ),
+        &in_handler(
+            "match p {\n    .a => {\n        go()\n    }\n    .b => {\n        let n = 1\n        stop(n)\n    }\n}",
+        ),
+    );
+}
+
+// ---- R4: indentation ------------------------------------------------------------------
+
+#[test]
+fn r4_four_spaces_a_level() {
+    fmt(
+        "component C {\n  let a = 1\n        on use() {\n   if a > 0 {\n  go()\n }\n  }\n}\n",
+        "component C {\n    let a = 1\n    on use() {\n        if a > 0 {\n            go()\n        }\n    }\n}\n",
+    );
+}
+
+#[test]
+fn r4_a_chain_goes_one_level_in() {
+    fmt(
+        &in_handler("handle.arc(around: p)\n.drag(sets: angle)\n        .snap(to: 15deg)"),
+        &in_handler("handle.arc(around: p)\n    .drag(sets: angle)\n    .snap(to: 15deg)"),
+    );
+}
+
+#[test]
+fn r4_a_line_after_an_operator_goes_one_level_in() {
+    fmt(
+        &in_handler("let ok = ready &&\nnear &&\n  awake"),
+        &in_handler("let ok = ready &&\n    near &&\n    awake"),
+    );
+    fmt(
+        &in_handler("let x = a\n?? b"),
+        &in_handler("let x = a\n    ?? b"),
+    );
+}
+
+#[test]
+fn r4_brackets_opened_on_one_line_indent_once() {
+    same(&in_handler("go(match p {\n    .a => 1\n    .b => 2\n})"));
+    same(&in_handler("f(g(\n    a,\n))"));
+}
+
+#[test]
+fn r4_a_bracket_opened_on_a_continued_line() {
+    same(&in_handler(
+        "let x = a\n    .pick(match p {\n        .a => 1\n    })\n    .count",
+    ));
+}
+
+#[test]
+fn c11_comment_lines_take_the_level_of_the_code_among_them() {
+    fmt(
+        &in_handler("if a {\ngo()\n// then nothing\n}\n      // after"),
+        &in_handler("if a {\n    go()\n    // then nothing\n}\n// after"),
+    );
+}
+
+// ---- R5, C3: end-of-line comments ---------------------------------------------------------
+
+#[test]
+fn r5_a_comment_keeps_its_column() {
+    same("component C {\n    let hill: Zone               // click the hill\n    let n = 2\n}\n");
+}
+
+#[test]
+fn c3_a_group_moves_together_when_code_reaches_it() {
+    // Different columns: each comment keeps its own.
+    fmt(
+        "component C {\n    let a = 1     // one\n    let b    =    2 // two\n}\n",
+        "component C {\n    let a = 1     // one\n    let b = 2       // two\n}\n",
+    );
+    // Formatted already: the group stays.
+    same("component C {\n    let aa = 1  // one\n    let b = 2   // two\n}\n");
+    // A group whose longest code now reaches the column moves as one.
+    fmt(
+        "component C {\n  let aa=1    // one\n  let b = 2   // two\n}\n",
+        "component C {\n    let aa = 1  // one\n    let b = 2   // two\n}\n",
+    );
+    fmt(
+        "component C {\nlet a_long_name = 1  // one\nlet b = 2            // two\n}\n",
+        "component C {\n    let a_long_name = 1  // one\n    let b = 2            // two\n}\n",
+    );
+    // A line without a comment between doesn't end the group.
+    fmt(
+        "component C {\nlet a_long_name = 1  // one\nlet c = 3\nlet b = 2            // two\n}\n",
+        "component C {\n    let a_long_name = 1  // one\n    let c = 3\n    let b = 2            // two\n}\n",
+    );
+}
+
+#[test]
+fn c3_a_blank_line_ends_a_group() {
+    fmt(
+        "component C {\nlet a_long_name = 1  // one\n\nlet b = 2            // two\n}\n",
+        "component C {\n    let a_long_name = 1  // one\n\n    let b = 2        // two\n}\n",
+    );
+}
+
+#[test]
+fn c3_at_least_two_spaces_before_a_comment() {
+    fmt(
+        "component C {\n    let a = 1 // one\n}\n",
+        "component C {\n    let a = 1  // one\n}\n",
+    );
+}
+
+#[test]
+fn c11_a_comment_s_words_are_kept() {
+    same("//no space\n///  doc\ncomponent C {\n    let a = 1  //tight\n}\n");
+    fmt(
+        "// trailing spaces   \ncomponent C {}\n",
+        "// trailing spaces\ncomponent C {}\n",
+    );
+}
+
+// ---- R6: spacing within a line -----------------------------------------------------------
+
+#[test]
+fn r6_spacing() {
+    fmt(
+        &in_handler("let x=a+b*-c"),
+        &in_handler("let x = a + b * -c"),
+    );
+    fmt(&in_handler("f ( a ,b )"), &in_handler("f(a, b)"));
+    fmt(&in_handler("x . y ?. z"), &in_handler("x.y?.z"));
+    fmt(
+        &in_handler("let l = [ 1,2 ]"),
+        &in_handler("let l = [1, 2]"),
+    );
+    fmt(&in_handler("let m = [ : ]"), &in_handler("let m = [:]"));
+    fmt(
+        &in_handler("let m = [1 :\"a\", 2: \"b\"]"),
+        &in_handler("let m = [1: \"a\", 2: \"b\"]"),
+    );
+    fmt(&in_handler("if a {return}"), &in_handler("if a { return }"));
+    fmt(&in_handler("while a { }"), &in_handler("while a {}"));
+    fmt(
+        &in_handler("for n in 0 .. 5 { go(n) }"),
+        &in_handler("for n in 0..5 { go(n) }"),
+    );
+    fmt(
+        &in_handler("go(to : b, ! x, - y)"),
+        &in_handler("go(to: b, !x, -y)"),
+    );
+    fmt(
+        &in_handler("x = listings[ id ]"),
+        &in_handler("x = listings[id]"),
+    );
+    fmt(&in_handler("x = a?? b"), &in_handler("x = a ?? b"));
+    fmt(
+        &in_handler("x = a div 2 % 3"),
+        &in_handler("x = a div 2 % 3"),
+    );
+    fmt(
+        &in_handler("x = foes.max_by(foe=>foe.y)"),
+        &in_handler("x = foes.max_by(foe => foe.y)"),
+    );
+    fmt(
+        &in_handler("x = l.sort((a,b)=>a<b)"),
+        &in_handler("x = l.sort((a, b) => a < b)"),
+    );
+    fmt(&in_handler("set( .up )"), &in_handler("set(.up)"));
+    fmt(
+        &in_handler("if let t : Entity with Effects = f() { go() }"),
+        &in_handler("if let t: Entity with Effects = f() { go() }"),
+    );
+}
+
+#[test]
+fn r6_declarations() {
+    fmt(
+        "component C{\n    sync ( owner ) var balance : Coins ?=none\n    needs hinge:Hinge\n    pub fn spend ( amount:int )->bool fails NotEnough=>true\n    on use ( player:Player ){ }\n    on every ~ 8min { }\n}\n",
+        "component C {\n    sync(owner) var balance: Coins? = none\n    needs hinge: Hinge\n    pub fn spend(amount: int) -> bool fails NotEnough => true\n    on use(player: Player) {}\n    on every ~8min {}\n}\n",
+    );
+    fmt(
+        "enum Phase{waiting,countdown ,too_poor( need:int )}\nstruct Pull : Motion{ toward:[int:Vec3] }\n",
+        "enum Phase { waiting, countdown, too_poor(need: int) }\nstruct Pull: Motion { toward: [int: Vec3] }\n",
+    );
+    fmt(
+        "extend beltworks . Conveyor : Freezable {\n}\n",
+        "extend beltworks.Conveyor: Freezable {\n}\n",
+    );
+}
+
+#[test]
+fn r6_patterns() {
+    let arms = [
+        ".too_poor(need)",
+        "kind: Item",
+        ".item(k, count: _) where k == a",
+    ];
+    let w = arms.iter().map(|a| a.len()).max().unwrap();
+    let want: Vec<String> = arms
+        .iter()
+        .zip(1..)
+        .map(|(a, n)| format!("    {a:<w$} => {n}"))
+        .collect();
+    fmt(
+        &in_handler(
+            "match x {\n    . too_poor ( need ) => 1\n    kind : Item => 2\n    .item(k , count : _) where k==a => 3\n}",
+        ),
+        &in_handler(&format!("match x {{\n{}\n}}", want.join("\n"))),
+    );
+}
+
+// ---- R7, R8: blank lines, trailing spaces, line ends -----------------------------------
+
+#[test]
+fn r7_blank_lines() {
+    fmt(
+        "\n\n// head\n\n\ncomponent C {\n\n    let a = 1\n\n\n    let b = 2\n\n}\n\n\n",
+        "// head\n\ncomponent C {\n    let a = 1\n\n    let b = 2\n}\n",
+    );
+}
+
+#[test]
+fn r8_trailing_spaces_and_the_last_line_end() {
+    fmt(
+        "component C {   \n    let a = 1\t\n}",
+        "component C {\n    let a = 1\n}\n",
+    );
+}
+
+#[test]
+fn c10_line_ends_and_a_byte_order_mark_are_kept() {
+    fmt(
+        "component C {\r\n  let a = 1\r\n}\r\n",
+        "component C {\r\n    let a = 1\r\n}\r\n",
+    );
+    fmt(
+        "\u{feff}component C {\n  let a = 1\n}\n",
+        "\u{feff}component C {\n    let a = 1\n}\n",
+    );
+}
+
+#[test]
+fn an_empty_file_stays_empty() {
+    fmt("", "");
+    fmt("\n\n", "");
+    fmt("// only this\n", "// only this\n");
+}
+
+// ---- C6, C7, C8 -----------------------------------------------------------------------
+
+#[test]
+fn c6_trailing_commas_follow_the_closing_bracket() {
+    fmt(&in_handler("f(a, b,)"), &in_handler("f(a, b)"));
+    fmt(
+        &in_handler("f(\n    a,\n    b\n)"),
+        &in_handler("f(\n    a,\n    b,\n)"),
+    );
+    fmt(
+        &in_handler("let l = [\n    1,\n    2\n]"),
+        &in_handler("let l = [\n    1,\n    2,\n]"),
+    );
+    fmt(
+        "component C {\n    fn f(\n        a: int,\n        b: int\n    ) {}\n}\n",
+        "component C {\n    fn f(\n        a: int,\n        b: int,\n    ) {}\n}\n",
+    );
+    // A comment at the end of the last item's line stays after the comma.
+    fmt(
+        &in_handler("f(\n    a,\n    b   // the last\n)"),
+        &in_handler("f(\n    a,\n    b,  // the last\n)"),
+    );
+    // Enums keep theirs.
+    same("enum E { a, b, }\nenum F {\n    a\n    b\n}\n");
+}
+
+#[test]
+fn c7_a_block_spanning_lines_opens_up() {
+    fmt(
+        &in_handler("if a { go()\n    stop() }"),
+        &in_handler("if a {\n    go()\n    stop()\n}"),
+    );
+    fmt(
+        &in_handler("match p { .a => 1\n    .b => 2 }"),
+        &in_handler("match p {\n    .a => 1\n    .b => 2\n}"),
+    );
+}
+
+#[test]
+fn c8_semicolons_stay() {
+    fmt(
+        &in_handler("if a { spread() ;return }"),
+        &in_handler("if a { spread(); return }"),
+    );
+}
+
+#[test]
+fn line_breaks_are_kept() {
+    same(&in_handler("let a = 1\nlet b = 2"));
+    same(&in_handler("if a { go() } else { stop() }"));
+    same(&in_handler("f(a,\n    b)"));
+}
+
+// ---- The promises -------------------------------------------------------------------------
+
+#[test]
+fn malformed_input_is_left_with_its_error() {
+    let e = format("component C {\n    on use() {\n        let = 5\n    }\n}\n").unwrap_err();
+    match e {
+        FormatError::Syntax { line, col, .. } => assert_eq!((line, col), (3, 13)),
+        other => panic!("{other:?}"),
+    }
+    assert!(format("brush Scatter {\n}\n").is_err());
+}
+
+#[test]
+fn a_setting_s_tooltip_survives() {
+    let src = "component C {\n    let hill: Zone   // click the hill\n    let size = Box(w: 1, h: 2, d: 3)   // how big\n}\n";
+    let out = format(src).unwrap();
+    // Each comment still follows its setting's last word on that word's line.
+    assert!(
+        out.contains("let hill: Zone   // click the hill\n"),
+        "{out}"
+    );
+    assert!(out.contains("    )  // how big\n"), "{out}");
+}
+
+#[test]
+fn the_owner_s_style_is_left_alone() {
+    same(
+        "// King of the hill.\n\nenum Phase { waiting, countdown, playing, results }\n\ncomponent KingOfTheHill {\n    let hill: Zone               // click the hill in the viewport to set it\n    needs score: Scoreboard      // base library: points per team, on the HUD\n    sync var phase = Phase.waiting\n    var rounds: Task? = none     // the rounds while they run\n\n    on player_joined(player: Player) {\n        match phase {\n            .waiting   => if world.players.count >= min_players { rounds = start run_rounds() }\n            .countdown => player.tell(\"A round is about to start.\")\n            .playing   => sides.balance()             // puts them on the smaller side\n            .results   => player.tell(\"The next round starts soon.\")\n        }\n    }\n\n    fn count_for(seller: Player) -> int => listings.values.count(listing => listing.seller == seller)\n}\n",
+    );
+}
+
+#[test]
+fn the_meaning_check_ignores_only_what_the_rules_change() {
+    use patina_syntax::format::same_meaning;
+    let h = |body: &str| in_handler(body);
+    // What the rules change.
+    assert!(same_meaning(&h("a()\nb()"), &h("a();   b()")));
+    assert!(same_meaning(&h("f(a, b)"), &h("f(\n    a,\n    b,\n)")));
+    assert!(same_meaning(
+        &h("match p {\n    .a => go()\n}"),
+        &h("match p {\n    .a => { go() }\n}")
+    ));
+    assert!(same_meaning(
+        &h("match p {\n    .a => if c { go() }\n}"),
+        &h("match p {\n    .a => { if c { go() } }\n}")
+    ));
+    assert!(same_meaning(&h("if a { go() }"), &h("if a {\n    go()\n}")));
+    // What they must not.
+    assert!(!same_meaning(&h("f(a)"), &h("f(b)")));
+    assert!(!same_meaning(&h("x = a\n-b"), &h("x = a - b")));
+    assert!(!same_meaning(
+        &h("let n = match p {\n    .a => if c { 1 } else { 2 }\n}"),
+        &h("let n = match p {\n    .a => { if c { 1 } else { 2 } }\n}"),
+    ));
+    assert!(!same_meaning(&h("// note\ngo()"), &h("go()  // note")));
+    assert!(!same_meaning(&h("go()  // a"), &h("go()  // b")));
+    assert!(!same_meaning(
+        &h("go()  // a\nstop()"),
+        &h("go()\nstop()  // a")
+    ));
+}

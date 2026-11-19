@@ -1,0 +1,13 @@
+[package]
+name = "patina-lsp"
+description = "The Patina language server's protocol and features, over the compiler's database."
+edition.workspace = true
+version.workspace = true
+publish.workspace = true
+
+[dependencies]
+patina-db = { path = "../patina-db" }
+patina-manifold = { path = "../patina-manifold" }
+patina-sema = { path = "../patina-sema" }
+patina-syntax = { path = "../patina-syntax" }
+serde_json.workspace = true
