@@ -315,7 +315,7 @@ fn the_questbook_checks_as_you_type() {
     let tasks = uris[3].clone();
     // An unknown name typed into a function.
     let text = c.text(&tasks).to_string();
-    let broken = text.replacen("return out", "return nope", 1);
+    let broken = text.replacen("return opened", "return nope", 1);
     assert_ne!(broken, text);
     c.change(&tasks, &broken);
     let d = c.diagnostics(&tasks);

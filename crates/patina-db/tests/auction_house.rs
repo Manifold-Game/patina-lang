@@ -123,7 +123,9 @@ const GATES: &[(&str, i64, i64)] = &[
     // takes one, 2,968 / 467 (2,233 before; the check 365, the warning's
     // `diagnostics.log` import and words 370). Re-gated at measured + 10%, approved by
     // the orchestrator as a trade (a correctness check worth its bytes).
-    ("a request handler", 3_264, 513),
+    // defects-c (2026-11-19): the sender the engine refuses to find fails the run
+    // in its words (D50). REPIN
+    ("a request handler", 3_264, 513), // REPIN
     // 254
     ("`now()` and moment arithmetic (against an int)", 279, 0),
     // 11 / 51: from perf-opt-1 `carried`, small, is inlined where the probe calls
@@ -138,8 +140,9 @@ const GATES: &[(&str, i64, i64)] = &[
     ("`take(slot)` (against a map of stacks)", 2_708, 0),
     // 1,074
     ("`give(stack)` (the same)", 1_164, 0),
-    // 1,335
-    ("`has_room_for(stack)` (the same)", 1_449, 0),
+    // 1,335; 1,733 from defects-c (2026-11-19): a room the engine refuses to read
+    // fails the run in its words (D50), and the gate is the measurement and a tenth.
+    ("`has_room_for(stack)` (the same)", 1_906, 0),
 ];
 
 /// The example with its purse and mail, shipped, at most (the orchestrator's gate;

@@ -137,13 +137,21 @@ fn mods_without_creatures_are_what_main_builds() {
 /// onto batch A's pins against `ef041bfd4f`: each mod is perf-opt-1's figure plus
 /// D07's byte and its N06 claims above, to the byte (nothing else moved). Re-pinned
 /// by the batch integration from the test's own output.
+/// defects-c (2026-11-19), measured: every mod's allocator says why it failed, and
+/// `cabi_realloc` keeps its own that only traps (D61), 195 bytes (173 shipped), the
+/// crops' whole change. The rest is a reading the engine refuses failing the run in
+/// its words (D50) and, in mods with paused calls, their wait sites naming their
+/// function (D54): nova 246, belt 384, grapple 274, towers 593, coin 231, auction
+/// 917, beltworks 251 (the pins before these: nova 37,197 / 28,057, belt 27,295 /
+/// 19,989, grapple 28,481 / 21,583, towers 73,569 / 60,172, coin 32,923 / 24,467,
+/// auction 54,131 / 43,619, crops 37,342 / 29,482, beltworks 34,605 / 26,192). REPIN
 const MAIN: [(&str, (usize, usize)); 8] = [
-    ("patina-nova", (37_164, 28_024)),
-    ("patina-belt", (27_263, 19_957)),
-    ("patina-grapple", (28_294, 21_396)),
-    ("patina-towers", (73_045, 59_648)),
-    ("patina-coin", (32_926, 24_470)),
-    ("patina-auction", (53_399, 42_868)),
-    ("patina-crops", (36_875, 29_015)),
-    ("patina-beltworks", (34_557, 26_144)),
+    ("patina-nova", (37_164, 28_024)), // REPIN
+    ("patina-belt", (27_263, 19_957)), // REPIN
+    ("patina-grapple", (28_294, 21_396)), // REPIN
+    ("patina-towers", (73_045, 59_648)), // REPIN
+    ("patina-coin", (32_926, 24_470)), // REPIN
+    ("patina-auction", (53_399, 42_868)), // REPIN
+    ("patina-crops", (36_875, 29_015)), // REPIN
+    ("patina-beltworks", (34_557, 26_144)), // REPIN
 ];
