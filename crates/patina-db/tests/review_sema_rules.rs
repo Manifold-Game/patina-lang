@@ -748,6 +748,56 @@ fn s12_labels_out_of_order_are_one_error_that_says_so() {
     assert_eq!(e[1].message, "`add` has no `d:`; this argument is `b:`");
 }
 
+/// D61: a labelled argument bound by its place, so a parameter with a default
+/// could not be left out before a later one: `P(a: 1, c: 5)` said "`P` has no
+/// `c:`; this argument is `b:`".
+#[test]
+fn d61_a_labelled_argument_skips_the_defaults_before_it() {
+    let Some(o) = probe(
+        "struct P {
+    a: int
+    b: int = 2
+    c: int = 3
+}
+component E31 {
+    var n = 0
+    fn add(a: int, b: int) -> int {
+        return a + b
+    }
+    on use(user: Player) {
+        let p = P(a: 1, c: 5)
+        n = p.b + p.c
+        n = add(1, e: 2)
+    }
+}
+",
+    ) else {
+        return;
+    };
+    assert_eq!(seen(&o), [("P0316", 14, "e".to_string())], "{:#?}", o.errors());
+    // A label no parameter has, in a place no other argument takes: that
+    // parameter's, misspelt.
+    let e = o.errors();
+    assert_eq!(e[0].message, "`add` has no `e:`; this argument is `b:`");
+}
+
+/// D61: a parameter's default, refused (P0911), left the parameter required, so a
+/// call that left it out was told it needs it too.
+#[test]
+fn d61_a_refused_default_is_said_once() {
+    let Some(o) = probe(
+        "component D3 {
+    var n = 0
+    fn add(a: int, b: int = 2) -> int { return a + b }
+    on use(user: Player) { n = add(1) }
+}
+",
+    ) else {
+        return;
+    };
+    assert_eq!(seen(&o), [("P0911", 3, "2".to_string())], "{:#?}", o.errors());
+}
+
 #[test]
 fn s12_reading_a_needed_component_s_var_says_it_is_not_built() {
     // It said "another component's state is changed only through its functions"

@@ -155,3 +155,29 @@ fn sy6_other_lines_that_start_with_a_dot_are_as_they_were() {
         "{e:#?}"
     );
 }
+
+/// D61: a starting value's `{…}` was kept as written, braces and all, and nothing
+/// said so.
+#[test]
+fn d61_a_starting_value_is_fixed_text() {
+    let Some(o) = probe(
+        "component T61 {
+    var n = 1
+    var greeting = \"hi {n}\"
+    var plain = \"hi \\{n}\"
+}
+",
+    ) else {
+        return;
+    };
+    let e = o.errors();
+    let got: Vec<_> = e
+        .iter()
+        .map(|e| (e.code, e.line, e.token.as_str()))
+        .collect();
+    assert_eq!(got, [("P0479", 3, "{n}")], "{e:#?}");
+    assert_eq!(
+        e[0].message,
+        "a value written here is fixed text: `{n}` isn't filled in"
+    );
+}

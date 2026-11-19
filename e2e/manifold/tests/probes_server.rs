@@ -487,10 +487,15 @@ fn a_refused_pause_is_one_failed_resume_and_the_task_cleans_up() {
         "the reason: {}",
         problem.reason
     );
-    let line = match &problem.entry {
-        manifold_wasm_host_core::diagnostics::EntryLabel::TaskResume { line, .. } => *line,
+    let (function, line) = match &problem.entry {
+        manifold_wasm_host_core::diagnostics::EntryLabel::TaskResume { function, line } => {
+            (function.to_string(), *line)
+        }
         other => panic!("the problem is a resumed task's: {other:?}"),
     };
+    // Named by its function, not by the start site the declarations listed last
+    // (D54).
+    assert_eq!(function, "Hoard.fill");
     assert_eq!(
         line,
         support::line_of(&script("hoard.pta"), "wait 2s"),

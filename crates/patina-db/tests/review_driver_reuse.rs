@@ -336,7 +336,12 @@ component Safe {",
         &Assets::default(),
         &[&before, &after, &before],
     );
-    assert!(d.iter().any(|d| d.starts_with("error[P0214]")), "{d:#?}");
+    // The note names the other file, and the line there (D61).
+    assert!(
+        d.iter().any(|d| d.starts_with("error[P0214]")
+            && d.contains("= note: declared here (scripts/a.pta:3)")),
+        "{d:#?}"
+    );
 }
 
 #[test]

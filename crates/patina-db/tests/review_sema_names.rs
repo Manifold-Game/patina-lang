@@ -312,3 +312,18 @@ component A { var n = 0 }
         "{e:#?}"
     );
 }
+
+/// D61: a keyword as a type's name was said twice at one token: the syntax error,
+/// and that a component's name is Capitalized.
+#[test]
+fn d61_a_keyword_as_a_name_is_said_once() {
+    let Some(o) = probe("component match {\n    var n = 0\n}\n") else {
+        return;
+    };
+    let e = o.errors();
+    let got: Vec<_> = e
+        .iter()
+        .map(|e| (e.code, e.line, e.token.as_str()))
+        .collect();
+    assert_eq!(got, [("P0101", 1, "match")], "{e:#?}");
+}
