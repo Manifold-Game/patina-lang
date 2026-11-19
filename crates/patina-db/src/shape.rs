@@ -128,8 +128,10 @@ fn setting(x: &SettingSig, s: &mut Sides) {
         with,
         named,
         carries,
+        range,
     } = x;
     s.what(&(name, ty, init, init_text, plain_number, tooltip));
+    s.what(&range.as_ref().map(|r| (&r.low, &r.high, &r.step, &r.text)));
     s.what(&(
         with.iter().map(|w| &w.0).collect::<Vec<_>>(),
         named.as_ref().map(|n| &n.0),
@@ -140,6 +142,7 @@ fn setting(x: &SettingSig, s: &mut Sides) {
         with.iter().map(|w| w.1).collect::<Vec<_>>(),
         named.as_ref().map(|n| n.1),
     ));
+    s.place(&range.as_ref().map(|r| r.at));
 }
 
 fn need(n: &NeedSig, s: &mut Sides) {

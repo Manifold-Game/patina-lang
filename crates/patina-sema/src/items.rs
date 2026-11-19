@@ -302,6 +302,42 @@ pub struct SettingSig {
     /// placed thing carrying it, whose events a handler may hear
     /// (`on lever.pressed`) [T7]. Set by [`placed_things`].
     pub carries: bool,
+    /// A range as its type (`0.0..0.2`, `0..100 step 5`): a slider's ends and its
+    /// notches, in canonical units [E6].
+    pub range: Option<SettingRange>,
+}
+
+/// A setting's range [E6]: inclusive ends and the notches values snap to, counted
+/// from the low end. Each is a constant of the setting's type (an int for a
+/// whole-number range, a float in canonical units otherwise).
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct SettingRange {
+    pub low: Const,
+    pub high: Const,
+    pub step: Option<Const>,
+    /// Where it is written, and as written: `0..100 step 5`.
+    pub at: TextRange,
+    pub text: String,
+}
+
+impl SettingRange {
+    /// The ends and the step as numbers, in canonical units.
+    pub fn bounds(&self) -> (f64, f64, Option<f64>) {
+        (
+            const_number(&self.low).unwrap_or(0.0),
+            const_number(&self.high).unwrap_or(0.0),
+            self.step.as_ref().and_then(const_number),
+        )
+    }
+}
+
+/// An int or a float constant as a number.
+pub fn const_number(c: &Const) -> Option<f64> {
+    match c {
+        Const::Int(n) => Some(*n as f64),
+        Const::Float(b) => Some(f64::from_bits(*b)),
+        _ => None,
+    }
 }
 
 /// `needs hinge: Hinge`.
@@ -1528,6 +1564,7 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
                         with: Vec::new(),
                         named: None,
                         carries: false,
+                        range: None,
                     })),
                 },
                 Member::Needs(n) => {
@@ -3494,16 +3531,14 @@ fn setting_sig(
     let name = s.name()?;
     lower_name_check(name, diags);
     let mut named: Option<(String, TextRange)> = None;
+    let mut range: Option<SettingRange> = None;
     let declared = s.ty().and_then(|t| {
-        // `let density: 0.0..0.2 = 0.02`: a slider's ends [E6], from rung 16's second
-        // stage.
+        // `let density: 0.0..0.2 = 0.02`: a slider's ends, `0..100 step 5` its
+        // notches [E6].
         if let Some(r) = t.range_type() {
-            diags.push(Diagnostic::error(
-                "P0932",
-                r.range(),
-                "a range as a setting's type isn't built in this compiler yet",
-            ));
-            return None;
+            let (read, ty) = range_type(r, cx, diags)?;
+            range = Some(read);
+            return Some(ty);
         }
         // `let liked: [Item] = […]`: a list of written-out values [T3].
         if t.is_list() {
@@ -3590,6 +3625,7 @@ fn setting_sig(
             with,
             named,
             carries: false,
+            range: None,
         });
     }
     let Some(e) = s.init() else {
@@ -3603,6 +3639,11 @@ fn setting_sig(
         );
         return None;
     };
+    // A range type that could not be read is said once: its default is not read
+    // against it.
+    if declared.is_none() && s.ty().is_some_and(|t| t.range_type().is_some()) {
+        return None;
+    }
     let (init, ty, plain) = setting_value(e, declared, cx, diags)?;
     let (init, ty) = match declared {
         None => (init, ty),
@@ -3623,22 +3664,270 @@ fn setting_sig(
             }
         },
     };
+    let init_text = cx
+        .src
+        .get(e.range().start as usize..e.range().end as usize)
+        .unwrap_or_default()
+        .to_string();
+    if let Some(r) = &range {
+        default_in_range(r, &init, &init_text, e.range(), &name.text, diags);
+    }
     Some(SettingSig {
         name: name.text.clone(),
         name_range: name.range,
         ty,
         init,
         init_range: e.range(),
-        init_text: cx
-            .src
-            .get(e.range().start as usize..e.range().end as usize)
-            .unwrap_or_default()
-            .to_string(),
-        plain_number: plain,
+        init_text,
+        // The range says the unit: a plain range is plain numbers on purpose.
+        plain_number: plain && range.is_none(),
         tooltip: tooltip(cx.src, s.syntax()),
         with,
         named: None,
         carries: false,
+        range,
+    })
+}
+
+/// The kinds of number a range may be of: what the inspector's number control
+/// takes [E6].
+fn range_kind(ty: Ty) -> bool {
+    matches!(
+        ty,
+        Ty::Int | Ty::Float | Ty::Angle | Ty::Distance | Ty::Time
+    )
+}
+
+/// A setting's range type, read: its ends and step as constants of one kind of
+/// number, the low end first and the step above zero [E6]. `None` when it is
+/// refused (reported).
+fn range_type(
+    r: ast::RangeType<'_>,
+    cx: &ItemCx<'_>,
+    diags: &mut Vec<Diagnostic>,
+) -> Option<(SettingRange, Ty)> {
+    let text = cx
+        .src
+        .get(r.range().start as usize..r.range().end as usize)
+        .unwrap_or_default()
+        .to_string();
+    // A missing end is the parser's error already.
+    let (low_e, high_e) = (r.low()?, r.high()?);
+    let end = |e: ast::Expr<'_>, diags: &mut Vec<Diagnostic>| -> Option<(Const, Ty)> {
+        match written(e, None, cx.prelude, diags) {
+            Written::Value(c, ty, _) if range_kind(ty) => Some((c, ty)),
+            Written::Reported => None,
+            _ => {
+                diags.push(
+                    Diagnostic::error(
+                        "P0934",
+                        e.range(),
+                        "a range's ends are numbers written out: plain, or a distance, an angle or a time",
+                    )
+                    .help("`1..8`, `0.0..0.2`, `1m..30m`, `0deg..360deg`"),
+                );
+                None
+            }
+        }
+    };
+    let low = end(low_e, diags);
+    let high = end(high_e, diags);
+    let ((low, low_ty), (high, high_ty)) = (low?, high?);
+    let ty = if low_ty == high_ty {
+        low_ty
+    } else if matches!(
+        (low_ty, high_ty),
+        (Ty::Int, Ty::Float) | (Ty::Float, Ty::Int)
+    ) {
+        // `0..0.2`: one end whole, the other not. A whole-number range holds whole
+        // numbers only, so say which this is.
+        let (whole, at) = if low_ty == Ty::Int {
+            (low_e, low_e.range())
+        } else {
+            (high_e, high_e.range())
+        };
+        let written = whole.0.text();
+        diags.push(
+            Diagnostic::error(
+                "P0935",
+                at,
+                format!("`{text}` mixes a whole number and a decimal: a whole-number range holds whole numbers only"),
+            )
+            .help(format!("for decimals write both ends as decimals: `{written}.0`"))
+            .fix(format!("Write {written}.0"), at, format!("{written}.0")),
+        );
+        return None;
+    } else {
+        diags.push(Diagnostic::error(
+            "P0935",
+            r.range(),
+            format!(
+                "`{text}` goes from {} to {}: write both ends as the same kind of number",
+                a_type(cx.prelude, low_ty),
+                a_type(cx.prelude, high_ty)
+            ),
+        ));
+        return None;
+    };
+    let (lo, hi) = (const_number(&low)?, const_number(&high)?);
+    if lo >= hi {
+        let (lt, ht) = (low_e.0.text(), high_e.0.text());
+        let mut d = Diagnostic::error(
+            "P0936",
+            r.range(),
+            format!("a range runs from its low end up to its high end, and `{text}` doesn't"),
+        );
+        if lo > hi {
+            d = d.fix(
+                format!("Write {ht}..{lt}"),
+                TextRange::new(low_e.range().start, high_e.range().end),
+                format!("{ht}..{lt}"),
+            );
+        }
+        diags.push(d);
+        return None;
+    }
+    let step = match r.step() {
+        None => None,
+        Some(step_e) => {
+            let (c, sty) = end(step_e, diags)?;
+            let Some((c, _)) = fit(c, sty, ty) else {
+                diags.push(Diagnostic::error(
+                    "P0935",
+                    step_e.range(),
+                    format!(
+                        "the range is {}, so its step is too, and this is {}",
+                        a_type(cx.prelude, ty),
+                        a_type(cx.prelude, sty)
+                    ),
+                ));
+                return None;
+            };
+            if const_number(&c).is_none_or(|v| v <= 0.0) {
+                diags.push(Diagnostic::error(
+                    "P0937",
+                    step_e.range(),
+                    "a step is more than zero: the notches go up from the low end",
+                ));
+                return None;
+            }
+            Some(c)
+        }
+    };
+    Some((
+        SettingRange {
+            low,
+            high,
+            step,
+            at: r.range(),
+            text,
+        },
+        ty,
+    ))
+}
+
+/// The default sits inside its range and, with a step, on a notch [E6]: `let size:
+/// 0..100 step 5 = 22` is an error, with the notches either side as fixes.
+fn default_in_range(
+    r: &SettingRange,
+    init: &Const,
+    init_text: &str,
+    at: TextRange,
+    name: &str,
+    diags: &mut Vec<Diagnostic>,
+) {
+    let Some(v) = const_number(init) else { return };
+    let (lo, hi, step) = r.bounds();
+    let range = &r.text;
+    if v < lo || v > hi {
+        diags.push(
+            Diagnostic::error(
+                "P0938",
+                at,
+                format!("`{name}` starts at `{init_text}`, outside its range `{range}`"),
+            )
+            .help("a setting stays inside its range: the inspector's slider goes from one end to the other"),
+        );
+        return;
+    }
+    let Some(step) = step else { return };
+    let k = (v - lo) / step;
+    if (k - k.round()).abs() <= 1e-9 * k.abs().max(1.0) {
+        return;
+    }
+    let below = lo + k.floor() * step;
+    // The notch above, unless the range ends before it.
+    let above = Some(lo + k.ceil() * step).filter(|a| *a <= hi + 1e-9 * hi.abs().max(1.0));
+    let mut d = Diagnostic::error(
+        "P0939",
+        at,
+        format!("`{init_text}` isn't a step of `{range}`"),
+    );
+    match written_as(init_text, v) {
+        Some(show) => {
+            let b = show(below);
+            match above.map(&show) {
+                Some(a) => {
+                    d = d
+                        .help(format!(
+                            "values snap to the steps, and the default starts on one: the nearest are `{b}` and `{a}`"
+                        ))
+                        .fix(format!("Use {b}"), at, b.clone())
+                        .fix(format!("Use {a}"), at, a);
+                }
+                None => {
+                    d = d
+                        .help(format!(
+                            "values snap to the steps, and the default starts on one: the nearest is `{b}`"
+                        ))
+                        .fix(format!("Use {b}"), at, b.clone());
+                }
+            }
+        }
+        None => {
+            d = d.help("values snap to the steps, and the default starts on one");
+        }
+    }
+    diags.push(d);
+}
+
+/// How to write a canonical value in the unit `text` (a default as written) uses:
+/// `22` gives `20`, `0.3` gives `0.25`, `20deg` gives `15deg`. `None` when the unit's
+/// scale can't be told from `text` (a `0` with a unit).
+fn written_as(text: &str, canonical: f64) -> Option<impl Fn(f64) -> String> {
+    let t = text.trim();
+    let digits = t
+        .char_indices()
+        .take_while(|(_, c)| c.is_ascii_digit() || matches!(c, '.' | '-' | '_'))
+        .last()
+        .map_or(0, |(i, c)| i + c.len_utf8());
+    let (number, unit) = t.split_at(digits);
+    let n: f64 = number.replace('_', "").parse().ok()?;
+    let decimal = number.contains('.');
+    let scale = if unit.is_empty() {
+        1.0
+    } else if n != 0.0 {
+        canonical / n
+    } else {
+        return None;
+    };
+    let unit = unit.to_string();
+    Some(move |v: f64| {
+        let x = v / scale;
+        let rounded = (x * 1e6).round() / 1e6;
+        let mut s = if rounded.fract() == 0.0 && !decimal {
+            format!("{}", rounded as i64)
+        } else {
+            let s = format!("{rounded:.6}");
+            let s = s.trim_end_matches('0');
+            if s.ends_with('.') {
+                format!("{s}0")
+            } else {
+                s.to_string()
+            }
+        };
+        s.push_str(&unit);
+        s
     })
 }
 
