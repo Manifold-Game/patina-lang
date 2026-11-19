@@ -292,10 +292,11 @@ fn full_ids(
             .is_some_and(|t| !roots.contains(&t.as_str()));
         match *ty {
             Ty::Str if (name == "id" && !root) || to_record => full(b, at, off),
-            Ty::List(&Ty::Str) if to_record => {
+            Ty::List(item) if *item == Ty::Str && to_record => {
                 each(b, at, off, 16, &|b, row| full(b, row, 0));
             }
-            Ty::List(&inner @ Ty::Struct(_)) if root => {
+            Ty::List(item) if root && matches!(*item, Ty::Struct(_)) => {
+                let inner = *item;
                 if let Some(rec) = prelude.structs.iter().find(|s| s.ty == inner) {
                     let stride = patina_ir::lower::list_stride(inner);
                     each(b, at, off, stride, &|b, row| {

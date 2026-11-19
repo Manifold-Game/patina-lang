@@ -16,7 +16,6 @@ use patina_ir::build::{FnBuilder, l};
 use patina_ir::lower::flat;
 use patina_ir::{Expr, MemTy, Module, ValTy};
 use patina_manifold::codec;
-use patina_sema::Ty;
 
 /// A motion holding every kind of value a motion may: numbers, quantities, bools,
 /// enum cases, places, and structs, `?` and enums-with-values of those.
@@ -89,7 +88,7 @@ fn the_step_entry_reads_back_what_the_start_wrote() {
     assert!(!bytes.is_empty(), "the motion started");
 
     // The backend's decoder for the struct, as a function of its own.
-    let ty = Ty::Struct(c.prelude.strukt("Trek").expect("the struct").shape());
+    let ty = c.prelude.strukt("Trek").expect("the struct").ty;
     let mut b = FnBuilder::new("decode", vec![ValTy::I32, ValTy::I32], vec![ValTy::I32]);
     let p = b.set(ValTy::I32, Expr::Op(l(b.param(0))));
     let frame = b.param(1);

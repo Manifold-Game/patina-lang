@@ -1665,7 +1665,10 @@ impl Backend {
                     .skip(1)
                     .map(|p| match p.ty {
                         Ty::Enum(e) => input.prelude.enums[e as usize].cases.len() as u32,
-                        Ty::Opt(&Ty::Enum(e)) => input.prelude.enums[e as usize].cases.len() as u32,
+                        Ty::Opt(t) => match *t {
+                            Ty::Enum(e) => input.prelude.enums[e as usize].cases.len() as u32,
+                            _ => 0,
+                        },
                         _ => 0,
                     })
                     .collect();

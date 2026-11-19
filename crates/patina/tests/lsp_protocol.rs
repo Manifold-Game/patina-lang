@@ -225,9 +225,16 @@ fn definition_goes_to_the_declaration_in_the_mod() {
         c.pos(&hinge, "event opened", 0, 6),
         "{got:#}"
     );
-    // The host's functions have no file in the mod (milestone 2).
+    // A host function: its declaration in the host's prelude, a file the server
+    // keeps for the editor (milestone 2; `lsp_editing` covers it).
     let at = c.pos(&hinge, "play_sound", 0, 2);
-    assert_eq!(def(&mut c, &hinge, at), Value::Null);
+    let got = def(&mut c, &hinge, at);
+    assert!(
+        got["uri"]
+            .as_str()
+            .is_some_and(|u| u.ends_with("/manifold.pta")),
+        "{got:#}"
+    );
     assert_eq!(c.stop(), 0);
 }
 

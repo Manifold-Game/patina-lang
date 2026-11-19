@@ -12,6 +12,12 @@
 //!   "the studio warns on the edit") replace the front end's.
 //! - Diagnostics are published per file the check names; a file that had some and
 //!   has none now is sent an empty list.
+//! - Completion and signature help read the receiver's type from a speculative
+//!   check ([`Server::probe`]); a definition outside the mod is found in the host's
+//!   prelude or the dependency's own files ([`Server::place`]).
+//! - The compiler's types are interned for good unless collected: between batches,
+//!   when more are interned than twice what a check keeps live, the server drops
+//!   its analyses and asks the mods to collect them ([`Server::collect_types`]).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -22,9 +28,15 @@ use patina_db::Analysis;
 use patina_sema::Diagnostic;
 use serde_json::{Value, json};
 
+use crate::complete::{self, Context};
+use crate::nav::Place;
 use crate::rpc::{self, Message, code};
 use crate::text::{Encoding, Lines, apply_change};
-use crate::{Checked, Mods, convert, nav};
+use crate::{Checked, Mods, convert, data, nav};
+
+/// Interned types the server lets pile up before it asks for a collection, at the
+/// least (`initializationOptions.collectTypesAt` sets it).
+const COLLECT_AT: usize = 8192;
 
 /// One open document.
 struct Doc {
@@ -84,6 +96,12 @@ pub struct Server {
     can_watch: bool,
     /// The id of the next request the server sends.
     next_id: i64,
+    /// Collect the compiler's types when more than this many are interned.
+    collect_at: usize,
+    /// The least [`Self::collect_at`].
+    collect_min: usize,
+    /// A collection ran: the next check says how many types are live.
+    measure_live: bool,
     pub timings: Timings,
 }
 
@@ -100,6 +118,9 @@ impl Server {
             loose: BTreeSet::new(),
             can_watch: false,
             next_id: 0,
+            collect_at: COLLECT_AT,
+            collect_min: COLLECT_AT,
+            measure_live: false,
             timings: Timings::default(),
         }
     }
@@ -144,7 +165,10 @@ impl Server {
                         out.push(rpc::error(&id, code::REQUEST_CANCELLED, "cancelled"));
                         continue;
                     }
-                    let answer = self.request(&method, &params, &mut out);
+                    // A request that trips over a compiler bug is answered with it,
+                    // and the server goes on.
+                    let answer = catch(|| self.request(&method, &params, &mut out))
+                        .unwrap_or_else(|panic| Err((code::INTERNAL_ERROR, panic)));
                     out.push(match answer {
                         Ok(result) => rpc::response(&id, result),
                         Err((code, why)) => rpc::error(&id, code, &why),
@@ -158,6 +182,7 @@ impl Server {
         }
         if !self.exited {
             self.pay_all(&mut out);
+            self.collect_types(&mut out);
         }
         out
     }
@@ -184,7 +209,40 @@ impl Server {
             }
             self.pay(&root, &mut out);
         }
+        self.collect_types(&mut out);
         out
+    }
+
+    /// Between batches, with no check running: when the interned types have grown
+    /// past twice what checks keep live, drop the analyses and have the mods collect
+    /// them (`patina_sema::ty::collect`). Each edit to a struct's declaration interns
+    /// a new shape, so a long session would otherwise keep every one ever typed.
+    fn collect_types(&mut self, out: &mut Vec<Value>) {
+        let n = patina_sema::ty::interned();
+        if self.measure_live {
+            // The first checks after a collection: what is live.
+            if n > 0 {
+                self.collect_at = self.collect_min.max(2 * n);
+                self.measure_live = false;
+            }
+            return;
+        }
+        if n <= self.collect_at {
+            return;
+        }
+        for m in self.roots.values_mut() {
+            m.analysis = None;
+            m.stale = true;
+        }
+        if self.mods.collect_types() {
+            out.push(log(&format!(
+                "patina: collected the compiler's types ({n} interned)"
+            )));
+            self.measure_live = true;
+        } else {
+            // This process keeps its types: ask again at twice as many.
+            self.collect_at = 2 * n;
+        }
     }
 
     fn request(
@@ -212,25 +270,40 @@ impl Server {
                 Ok(self
                     .with_analysis(&uri, out, |s, a, path, rel| {
                         let text = &s.docs[&uri].text;
-                        nav::hover(a, rel, text, offset, &mut |m| s.mods.version_of(path, m))
-                            .map(|h| h.json(&Lines::new(text), s.enc))
+                        let hover = if rel.ends_with(".ron") {
+                            data::hover(a, rel, text, offset)
+                        } else {
+                            nav::hover(a, rel, text, offset, &mut |m| s.mods.version_of(path, m))
+                        };
+                        hover.map(|h| h.json(&Lines::new(text), s.enc))
                     })
                     .unwrap_or(Value::Null))
             }
             "textDocument/definition" => {
                 let (uri, offset) = self.at(params)?;
+                let found = self.with_analysis(&uri, out, |s, a, root, rel| {
+                    let text = &s.docs[&uri].text;
+                    let place = if rel.ends_with(".ron") {
+                        data::definition(a, rel, text, offset)
+                    } else {
+                        nav::definition(a, rel, text, offset)
+                    }?;
+                    Some((root.to_path_buf(), place))
+                });
+                Ok(found
+                    .and_then(|(root, place)| self.place(&root, place, out))
+                    .unwrap_or(Value::Null))
+            }
+            "textDocument/completion" => {
+                let (uri, offset) = self.at(params)?;
                 Ok(self
-                    .with_analysis(&uri, out, |s, a, root, rel| {
-                        let text = s.docs[&uri].text.clone();
-                        let (file, range) = nav::definition(a, rel, &text, offset)?;
-                        let target = root.join(&file);
-                        let target_text = s.text_of(&target)?;
-                        let uri = s.uri_of(&target);
-                        Some(json!({
-                            "uri": uri,
-                            "range": Lines::new(&target_text).range_json(range, s.enc),
-                        }))
-                    })
+                    .completion(&uri, offset, out)
+                    .unwrap_or_else(|| json!({ "isIncomplete": false, "items": [] })))
+            }
+            "textDocument/signatureHelp" => {
+                let (uri, offset) = self.at(params)?;
+                Ok(self
+                    .signature_help(&uri, offset, out)
                     .unwrap_or(Value::Null))
             }
             "textDocument/codeAction" => {
@@ -280,6 +353,10 @@ impl Server {
             .unwrap_or(false);
         if let Some(options) = params.get("initializationOptions") {
             self.mods.configure(options);
+            if let Some(n) = options.get("collectTypesAt").and_then(Value::as_u64) {
+                self.collect_min = n as usize;
+                self.collect_at = n as usize;
+            }
         }
         json!({
             "capabilities": {
@@ -291,6 +368,8 @@ impl Server {
                 },
                 "hoverProvider": true,
                 "definitionProvider": true,
+                "completionProvider": { "triggerCharacters": [".", "@"] },
+                "signatureHelpProvider": { "triggerCharacters": ["(", ","] },
                 "codeActionProvider": { "codeActionKinds": ["quickfix"] },
                 "documentFormattingProvider": true,
             },
@@ -657,6 +736,214 @@ impl Server {
         catch(|| f(self, &analysis, &root, &rel)).ok().flatten()
     }
 
+    /// A location in `path`, whose text is the open document's or the disk's.
+    fn location(&mut self, path: &Path, range: patina_syntax::TextRange) -> Option<Value> {
+        let text = self.text_of(path)?;
+        Some(json!({
+            "uri": self.uri_of(path),
+            "range": Lines::new(&text).range_json(range, self.enc),
+        }))
+    }
+
+    /// A location in a file the mods keep for the editor (`text` is its text).
+    fn kept(&mut self, name: &str, text: &str, range: patina_syntax::TextRange) -> Option<Value> {
+        let path = self.mods.keep(name, text)?;
+        Some(json!({
+            "uri": convert::path_to_uri(&path),
+            "range": Lines::new(text).range_json(range, self.enc),
+        }))
+    }
+
+    /// Where a declaration is, as a location: a file of the mod in `root`; the host's
+    /// prelude (a file the mods keep); a dependency's own file when its folder is
+    /// known, else its surface as the mod sees it.
+    fn place(&mut self, root: &Path, place: Place, out: &mut Vec<Value>) -> Option<Value> {
+        match place {
+            Place::Mod(file, range) => self.location(&root.join(file), range),
+            Place::Prelude(decl) => {
+                let text = self.mods.prelude_text(root)?;
+                let tree = patina_syntax::parse_file(&text).tree;
+                let range = nav::find_decl(&tree, &decl)?;
+                self.kept("manifold.pta", &text, range)
+            }
+            Place::Dep(module, decl) => {
+                if let Some(dir) = self.mods.folder_of(root, &module) {
+                    self.refresh(&dir, out);
+                    let found = self
+                        .roots
+                        .get(&dir)
+                        .and_then(|m| m.analysis.clone())
+                        .and_then(|a| {
+                            a.files[..a.own_files].iter().find_map(|(file, _, parse)| {
+                                nav::find_decl(&parse.tree, &decl).map(|r| (file.clone(), r))
+                            })
+                        });
+                    if let Some((file, range)) = found {
+                        return self.location(&dir.join(file), range);
+                    }
+                }
+                let a = self.roots.get(root)?.analysis.clone()?;
+                let surface = format!("deps/{module}.pta");
+                let (_, text, parse) = a.files.iter().find(|(p, ..)| *p == surface)?;
+                let range = nav::find_decl(&parse.tree, &decl)?;
+                self.kept(&format!("{module}.pta"), text, range)
+            }
+        }
+    }
+
+    /// The open document `uri`: its mod's folder, its path, its path in the mod and
+    /// its text.
+    fn doc_in_mod(&self, uri: &str) -> Option<(PathBuf, PathBuf, String, String)> {
+        let doc = self.docs.get(uri)?;
+        let root = doc.root.clone()?;
+        let path = doc.path.clone()?;
+        let rel = rel_path(&root, &path)?;
+        Some((root, path, rel, doc.text.clone()))
+    }
+
+    /// The type of the expression `text[recv]` where it is written: the mod checked
+    /// once more with `let patina_complete = <that text>` above the statement that
+    /// holds it, and `text[cut]` (what is being typed after it) left out. The
+    /// editor's buffer is put back after; the check publishes nothing.
+    fn probe(
+        &mut self,
+        root: &Path,
+        path: &Path,
+        rel: &str,
+        text: &str,
+        recv: (u32, u32),
+        cut: (u32, u32),
+    ) -> Option<(Arc<Analysis>, patina_sema::Ty)> {
+        let tree = patina_syntax::parse_file(text).tree;
+        let stmt = statement_start(&tree, recv.0)?;
+        let line = text[..stmt].rfind('\n').map_or(0, |i| i + 1);
+        let indent: String = text[line..]
+            .chars()
+            .take_while(|c| *c == ' ' || *c == '\t')
+            .collect();
+        let mut spec = String::with_capacity(text.len() + 64);
+        spec.push_str(&text[..stmt]);
+        spec.push_str(&format!(
+            "let {} = {}\n{indent}",
+            complete::PROBE,
+            &text[recv.0 as usize..recv.1 as usize]
+        ));
+        spec.push_str(&text[stmt..cut.0 as usize]);
+        spec.push_str(&text[cut.1 as usize..]);
+        self.mods.set_buffer(path, Some(spec));
+        let started = Instant::now();
+        let checked = catch(|| self.mods.check(root, false));
+        self.timings.checks.push((false, started.elapsed()));
+        self.mods.set_buffer(path, Some(text.to_string()));
+        let a = checked.ok()?.ok()?.analysis?;
+        let ty = complete::probed(&a, rel)?;
+        Some((a, ty))
+    }
+
+    /// The signature of the call the cursor at `offset` is in the arguments of.
+    fn call_sig(
+        &mut self,
+        a: &Analysis,
+        (root, path, rel, text): (&Path, &Path, &str, &str),
+        call: &complete::Call,
+        offset: u32,
+    ) -> Option<complete::Sig> {
+        match call.recv {
+            Some(recv) => {
+                let (probed, ty) = self.probe(root, path, rel, text, recv, (recv.1, offset))?;
+                complete::sig_on(&probed, ty, &call.name)
+            }
+            None => complete::sig_named(a, rel, offset, &call.name),
+        }
+    }
+
+    fn completion(&mut self, uri: &str, offset: u32, out: &mut Vec<Value>) -> Option<Value> {
+        let (root, path, rel, text) = self.doc_in_mod(uri)?;
+        if rel.ends_with(".ron") {
+            return None;
+        }
+        let ctx = complete::context(&text, offset)?;
+        self.refresh(&root, out);
+        let a = self.roots.get(&root)?.analysis.clone()?;
+        let here = (root.as_path(), path.as_path(), rel.as_str(), text.as_str());
+        let (from, items) = match ctx {
+            Context::Member { recv, from } => {
+                let written = &text[recv.0 as usize..recv.1 as usize];
+                match complete::type_cases(&a, written) {
+                    // `Axis.`: the enum's cases.
+                    Some(items) => (from, items),
+                    None => {
+                        let (probed, ty) =
+                            self.probe(&root, &path, &rel, &text, recv, (recv.1, offset))?;
+                        (from, complete::members(&probed, ty))
+                    }
+                }
+            }
+            Context::Case { dot, from } => {
+                let ty = self.expected_type(&a, here, dot, offset)?;
+                (from, complete::cases(&a, ty))
+            }
+            Context::Asset { from } => {
+                // The kind the argument takes, when the call is known.
+                let kind = complete::call_at(&text, from.saturating_sub(1)).and_then(|call| {
+                    let sig = self.call_sig(&a, here, &call, from.saturating_sub(1))?;
+                    complete::asset_kind(&a, complete::arg_type(&sig, &call)?)
+                });
+                (from, complete::assets(&a, kind.as_deref()))
+            }
+            Context::Event { from } => (from, complete::events(&a, &rel, offset)),
+            Context::Name { from } => (from, complete::names(&a, &rel, offset)),
+        };
+        let range =
+            Lines::new(&text).range_json(patina_syntax::TextRange::new(from, offset), self.enc);
+        Some(complete::items_json(&items, range))
+    }
+
+    /// The type a case written at `dot` must be of: the `match`'s, in an arm's
+    /// pattern; the argument's, in a call; the other side's, after `==`, `!=` or `=`.
+    fn expected_type(
+        &mut self,
+        a: &Analysis,
+        here: (&Path, &Path, &str, &str),
+        dot: u32,
+        offset: u32,
+    ) -> Option<patina_sema::Ty> {
+        let (root, path, rel, text) = here;
+        let line = text[..dot as usize].rfind('\n').map_or(0, |i| i + 1);
+        let before = text[line..dot as usize].trim_end();
+        if (before.trim().is_empty() || before.ends_with(','))
+            && let Some(ty) = complete::matched_type(a, rel, dot)
+        {
+            return Some(ty);
+        }
+        if let Some(call) = complete::call_at(text, dot)
+            && let Some(sig) = self.call_sig(a, here, &call, dot)
+            && let Some(ty) = complete::arg_type(&sig, &call)
+        {
+            return Some(ty);
+        }
+        let op = ["==", "!=", "="].iter().find(|op| before.ends_with(**op))?;
+        let left_end = before.len() - op.len();
+        let left = text[line..line + left_end].trim_end();
+        let end = (line + left.len()) as u32;
+        let start = complete::receiver_start(text, end)?;
+        let (_, ty) = self.probe(root, path, rel, text, (start, end), (dot, offset))?;
+        Some(ty)
+    }
+
+    fn signature_help(&mut self, uri: &str, offset: u32, out: &mut Vec<Value>) -> Option<Value> {
+        let (root, path, rel, text) = self.doc_in_mod(uri)?;
+        if rel.ends_with(".ron") {
+            return None;
+        }
+        let call = complete::call_at(&text, offset)?;
+        self.refresh(&root, out);
+        let a = self.roots.get(&root)?.analysis.clone()?;
+        let here = (root.as_path(), path.as_path(), rel.as_str(), text.as_str());
+        let sig = self.call_sig(&a, here, &call, offset)?;
+        Some(complete::signature_json(&sig, &call))
+    }
+
     fn code_actions(
         &mut self,
         root: &Path,
@@ -723,6 +1010,20 @@ fn rel_path(root: &Path, path: &Path) -> Option<String> {
             .collect::<Vec<_>>()
             .join("/"),
     )
+}
+
+/// Where the statement holding `offset` starts: the innermost node a block holds
+/// (a body's statement, an arm's block's), at its first token.
+fn statement_start(tree: &patina_syntax::SyntaxNode, offset: u32) -> Option<usize> {
+    let path = nav::path_to(tree, offset);
+    let at = path
+        .windows(2)
+        .rposition(|w| w[0].kind == patina_syntax::SyntaxKind::Block)?;
+    let stmt = path[at + 1];
+    stmt.descendant_tokens()
+        .into_iter()
+        .find(|t| !t.kind.is_trivia() && t.kind != patina_syntax::SyntaxKind::Newline)
+        .map(|t| t.range.start as usize)
 }
 
 fn publish(uri: &str, version: Option<i64>, diagnostics: Vec<Value>) -> Value {

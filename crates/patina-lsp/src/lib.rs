@@ -13,6 +13,8 @@
 //! - [`text`]: positions, UTF-16 or UTF-8, and incremental edits.
 //! - [`server`]: the state and the dispatch, message batch by message batch.
 //! - [`nav`]: what is under the cursor: hover and go to definition.
+//! - [`data`]: the same in data and screen files.
+//! - [`complete`]: completion and signature help.
 //! - [`convert`]: diagnostics and their fixes as the protocol says them.
 //! - [`serve`]: the two threads around a [`server::Server`].
 
@@ -26,7 +28,9 @@ use patina_db::Analysis;
 use patina_sema::Diagnostic;
 use serde_json::Value;
 
+pub mod complete;
 pub mod convert;
+pub mod data;
 pub mod nav;
 pub mod rpc;
 pub mod server;
@@ -69,6 +73,28 @@ pub trait Mods {
     /// folder is known [X1].
     fn version_of(&mut self, _root: &Path, _module: &str) -> Option<String> {
         None
+    }
+    /// The host prelude's text, as the checker of the mod in `root` reads it: where
+    /// a definition in the host goes.
+    fn prelude_text(&mut self, _root: &Path) -> Option<String> {
+        None
+    }
+    /// The folder of the dependency `module` of the mod in `root`, when it is known:
+    /// a definition in a dependency goes to its own files.
+    fn folder_of(&mut self, _root: &Path, _module: &str) -> Option<PathBuf> {
+        None
+    }
+    /// A file holding `text` that an editor can open and not change (the host's
+    /// prelude, a dependency's surface), named `name`: its path.
+    fn keep(&mut self, _name: &str, _text: &str) -> Option<PathBuf> {
+        None
+    }
+    /// Free the compiler's types (`patina_sema::ty::collect`), when this process
+    /// allows it: first drop everything that holds them (every session, the host's
+    /// prelude). The server has dropped its analyses, and runs no check, while it
+    /// asks. Whether it collected.
+    fn collect_types(&mut self) -> bool {
+        false
     }
 }
 

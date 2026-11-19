@@ -1,6 +1,12 @@
 //! Types as the checker knows them.
 
+use std::collections::HashMap;
 use std::fmt;
+use std::hash::{Hash, Hasher};
+use std::ops::Deref;
+use std::ptr::NonNull;
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{LazyLock, Mutex, MutexGuard, PoisonError};
 
 /// How a host type's values are carried in code (its machine slots follow from it).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -61,20 +67,187 @@ impl PayloadTy {
     }
 }
 
-fn intern<T: PartialEq + 'static>(
-    store: &'static std::sync::OnceLock<std::sync::Mutex<Vec<&'static T>>>,
-    value: T,
-) -> &'static T {
-    let mut v = store
-        .get_or_init(|| std::sync::Mutex::new(Vec::new()))
-        .lock()
-        .unwrap();
-    if let Some(t) = v.iter().find(|t| ***t == value) {
-        return t;
+/// The generation of the interned values: [`collect`] frees them all and starts the
+/// next one.
+static GENERATION: AtomicU32 = AtomicU32::new(0);
+
+/// A value a type points at (a struct's shape, what a list holds), interned so a
+/// [`Ty`] stays `Copy`. Handles are compared by identity (interning makes equal
+/// values one), hashed and printed by their value (as the references they replace
+/// were), and followed only in the generation that made them: a process that runs
+/// for long (the language server) frees what it no longer uses with [`collect`], and
+/// a handle kept past that is refused when followed, never read.
+pub struct Interned<T> {
+    value: NonNull<T>,
+    generation: u32,
+}
+
+// SAFETY: a handle is a shared reference to an immutable `T` that only [`collect`]
+// frees, under its own contract.
+unsafe impl<T: Sync> Send for Interned<T> {}
+unsafe impl<T: Sync> Sync for Interned<T> {}
+
+impl<T> Clone for Interned<T> {
+    fn clone(&self) -> Self {
+        *self
     }
-    let t: &'static T = Box::leak(Box::new(value));
-    v.push(t);
-    t
+}
+
+impl<T> Copy for Interned<T> {}
+
+impl<T> Deref for Interned<T> {
+    type Target = T;
+    fn deref(&self) -> &T {
+        assert!(
+            self.generation == GENERATION.load(Ordering::Relaxed),
+            "a type made before the compiler's types were collected was used after"
+        );
+        // SAFETY: the value was boxed by `intern` and is freed only by `collect`,
+        // which starts a new generation first: this handle's is current.
+        unsafe { self.value.as_ref() }
+    }
+}
+
+impl<T> PartialEq for Interned<T> {
+    fn eq(&self, other: &Self) -> bool {
+        self.value == other.value && self.generation == other.generation
+    }
+}
+
+impl<T> Eq for Interned<T> {}
+
+impl<T: Hash> Hash for Interned<T> {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        (**self).hash(state)
+    }
+}
+
+impl<T: fmt::Debug> fmt::Debug for Interned<T> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        (**self).fmt(f)
+    }
+}
+
+impl<T: fmt::Display> fmt::Display for Interned<T> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        (**self).fmt(f)
+    }
+}
+
+/// The values of one kind interned in this generation, found by their hash.
+struct Table<T> {
+    by_hash: HashMap<u64, Vec<NonNull<T>>>,
+    count: usize,
+}
+
+// SAFETY: the table owns its boxes; they are shared only as `Interned`, Send and Sync
+// when `T` is Sync.
+unsafe impl<T: Sync + Send> Send for Table<T> {}
+
+type Store<T> = LazyLock<Mutex<Table<T>>>;
+
+fn table<T>() -> Mutex<Table<T>> {
+    Mutex::new(Table {
+        by_hash: HashMap::new(),
+        count: 0,
+    })
+}
+
+const fn store<T>() -> Store<T> {
+    LazyLock::new(table::<T>)
+}
+
+static OPTS: Store<Ty> = store();
+static LISTS: Store<Ty> = store();
+static MAPS: Store<(Ty, Ty)> = store();
+static RANGES: Store<Ty> = store();
+static STRUCTS: Store<StructTy> = store();
+static PAYLOADS: Store<PayloadTy> = store();
+
+fn lock<T>(store: &Store<T>) -> MutexGuard<'_, Table<T>> {
+    // A panic while interning leaves the table whole (a value is added at the end).
+    store.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+fn intern<T: Eq + Hash>(store: &Store<T>, value: T) -> Interned<T> {
+    // A table's own: the hash only finds the value in this process.
+    let mut h = std::hash::DefaultHasher::new();
+    value.hash(&mut h);
+    let key = h.finish();
+    let generation = GENERATION.load(Ordering::Relaxed);
+    let mut table = lock(store);
+    let same = table.by_hash.entry(key).or_default();
+    // SAFETY: every pointer in the table is a live box of this generation.
+    if let Some(p) = same.iter().find(|p| unsafe { p.as_ref() } == &value) {
+        return Interned {
+            value: *p,
+            generation,
+        };
+    }
+    let p = NonNull::from(Box::leak(Box::new(value)));
+    same.push(p);
+    table.count += 1;
+    Interned {
+        value: p,
+        generation,
+    }
+}
+
+fn free<T>(table: &mut Table<T>) {
+    for (_, same) in table.by_hash.drain() {
+        for p in same {
+            // SAFETY: each pointer came from `Box::leak` in `intern`, is in the table
+            // once, and is dropped once, here.
+            drop(unsafe { Box::from_raw(p.as_ptr()) });
+        }
+    }
+    table.count = 0;
+}
+
+/// How many values are interned now: what [`collect`] would free.
+pub fn interned() -> usize {
+    lock(&OPTS).count
+        + lock(&LISTS).count
+        + lock(&MAPS).count
+        + lock(&RANGES).count
+        + lock(&STRUCTS).count
+        + lock(&PAYLOADS).count
+}
+
+/// Free every interned value (struct shapes, enums whose cases carry values, and the
+/// optional, list, map and range types) and start the next generation. Interning
+/// keeps one of each shape for good otherwise: a language server whose writer edits
+/// a struct's declaration makes a shape per edit.
+///
+/// A [`Ty`] made before the call still compares and copies, and panics if what it
+/// points at is followed (its fields, its name), so a holder that was missed fails
+/// loudly instead of reading freed memory.
+///
+/// # Safety
+///
+/// No reference got by following a handle (`&StructTy`, `&Ty`) may be alive across
+/// the call, on any thread, and no other thread may intern or follow a handle during
+/// it. The caller drops what holds types (the compiler's databases, analyses, the
+/// host's prelude) first: they could not be used again.
+pub unsafe fn collect() {
+    // Every table is locked while the generation moves and its values are freed: an
+    // `intern` racing the call (which the contract excludes) would still not mix
+    // generations in one table.
+    let (mut opts, mut lists, mut maps, mut ranges, mut structs, mut payloads) = (
+        lock(&OPTS),
+        lock(&LISTS),
+        lock(&MAPS),
+        lock(&RANGES),
+        lock(&STRUCTS),
+        lock(&PAYLOADS),
+    );
+    GENERATION.fetch_add(1, Ordering::Relaxed);
+    free(&mut opts);
+    free(&mut lists);
+    free(&mut maps);
+    free(&mut ranges);
+    free(&mut structs);
+    free(&mut payloads);
 }
 
 /// A type of the host's prelude (`host type Item: asset(item)`), by its index there.
@@ -106,9 +279,9 @@ pub enum Ty {
     /// A point in real-world time (`now()`), in milliseconds since 1970 UTC [A8].
     Moment,
     /// A struct value [A4].
-    Struct(&'static StructTy),
+    Struct(Interned<StructTy>),
     /// A value of an enum whose cases carry values [A3].
-    Payload(&'static PayloadTy),
+    Payload(Interned<PayloadTy>),
     /// A trait, as a parameter's type: any struct offering it, the function
     /// instantiated for each [X3]. By its index in the prelude's traits.
     Trait(u16),
@@ -118,14 +291,14 @@ pub enum Ty {
     /// the prelude's traits.
     Thing(u16),
     /// A list of them (`[Freezable]`): what a query gives [T3].
-    List(&'static Ty),
+    List(Interned<Ty>),
     /// A map from keys to values (`[int: Listing]`), in the order its entries were
     /// added [A5]: the key's type, then the value's.
-    Map(&'static (Ty, Ty)),
+    Map(Interned<(Ty, Ty)>),
     /// A range of ints or of a float or quantity (`1..20`, `0 until n`, `1s..3s`),
     /// by what it counts [T4]. No type is written for one: a local holds it, and
     /// `in`, `for` and `random(in:)` take it.
-    Range(&'static Ty),
+    Range(Interned<Ty>),
     Entity,
     Player,
     /// Another type of the host's prelude.
@@ -143,7 +316,7 @@ pub enum Ty {
     /// A paused call running alongside (`start f()`), by its task id [M3].
     Task,
     /// A value that may be missing (`Task?`, `Team?`) [F1].
-    Opt(&'static Ty),
+    Opt(Interned<Ty>),
     /// `none` before the context says what it is missing.
     None,
     Unit,
@@ -189,49 +362,35 @@ impl Ty {
 
     /// `T?`. Optional types are interned, so a type stays `Copy`.
     pub fn opt(inner: Ty) -> Ty {
-        use std::sync::{Mutex, OnceLock};
-        static TYPES: OnceLock<Mutex<Vec<&'static Ty>>> = OnceLock::new();
         if let Ty::Opt(_) | Ty::Error = inner {
             return inner;
         }
-        let mut v = TYPES.get_or_init(|| Mutex::new(Vec::new())).lock().unwrap();
-        if let Some(t) = v.iter().find(|t| ***t == inner) {
-            return Ty::Opt(t);
-        }
-        let t: &'static Ty = Box::leak(Box::new(inner));
-        v.push(t);
-        Ty::Opt(t)
+        Ty::Opt(intern(&OPTS, inner))
     }
 
     /// `[T]`. List types are interned, so a type stays `Copy`.
     pub fn list(item: Ty) -> Ty {
-        static TYPES: std::sync::OnceLock<std::sync::Mutex<Vec<&'static Ty>>> =
-            std::sync::OnceLock::new();
         if item.is_error() {
             return item;
         }
-        Ty::List(intern(&TYPES, item))
+        Ty::List(intern(&LISTS, item))
     }
 
     /// `[K: V]`. Map types are interned, so a type stays `Copy`.
     pub fn map(key: Ty, value: Ty) -> Ty {
-        static TYPES: std::sync::OnceLock<std::sync::Mutex<Vec<&'static (Ty, Ty)>>> =
-            std::sync::OnceLock::new();
         if key.is_error() || value.is_error() {
             return Ty::Error;
         }
-        Ty::Map(intern(&TYPES, (key, value)))
+        Ty::Map(intern(&MAPS, (key, value)))
     }
 
     /// A range of `of`: ints, or a float or quantity. Range types are interned, so
     /// a type stays `Copy` [T4].
     pub fn range(of: Ty) -> Ty {
-        static TYPES: std::sync::OnceLock<std::sync::Mutex<Vec<&'static Ty>>> =
-            std::sync::OnceLock::new();
         if of.is_error() {
             return of;
         }
-        Ty::Range(intern(&TYPES, of))
+        Ty::Range(intern(&RANGES, of))
     }
 
     /// What a range counts.
@@ -296,16 +455,12 @@ impl Ty {
 
     /// A struct type, interned.
     pub fn strukt(s: StructTy) -> Ty {
-        static TYPES: std::sync::OnceLock<std::sync::Mutex<Vec<&'static StructTy>>> =
-            std::sync::OnceLock::new();
-        Ty::Struct(intern(&TYPES, s))
+        Ty::Struct(intern(&STRUCTS, s))
     }
 
     /// An enum with values in its cases, interned.
     pub fn payload(p: PayloadTy) -> Ty {
-        static TYPES: std::sync::OnceLock<std::sync::Mutex<Vec<&'static PayloadTy>>> =
-            std::sync::OnceLock::new();
-        Ty::Payload(intern(&TYPES, p))
+        Ty::Payload(intern(&PAYLOADS, p))
     }
 
     /// What a `T?` holds when it isn't `none`.
