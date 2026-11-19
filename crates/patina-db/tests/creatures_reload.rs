@@ -3,8 +3,10 @@
 //! it waits (E2), so a task that waits adds nothing to the component's saved parts,
 //! and a save that edits a hook or a task applies live. Code reloaded under a
 //! waiting task carries on from where it waited when that wait is still there as
-//! it was; when it isn't, the task fails (`other`), the problem says why, and its
-//! old code's `defer`s don't run (E17's limit).
+//! it was; when it isn't, the new code alone fails the task (`other`) and the
+//! problem says why, as these tests drive it. The engine stops such a task first,
+//! on the old code, from the waits the hook declares, so its `defer`s run (engine
+//! final list D13).
 
 mod review_backend_support;
 

@@ -314,6 +314,51 @@ fn hooks_name_their_component_and_a_task_its_waits() {
     }
 }
 
+/// Engine final list D13: a paused task's frames are the engine's task encoding
+/// (postcard `(u64, Vec<TaskFrame>)`: the wake, how many frames, then each
+/// frame's function, site, layout and values, with nothing after), and each
+/// frame is at a wait its hook declares. What the engine decodes and checks
+/// against the new code's `sites` when the mod's code reloads under the task.
+#[test]
+fn a_paused_tasks_frames_are_at_the_waits_its_hook_declares() {
+    let Some(backend) = backend() else { return };
+    let linked = bird(&backend);
+    let decls = declared(&backend, &linked);
+    let hooks = items(at(&decls, "script.brain_hooks"));
+    let Some(fetch) = hooks.iter().find(|r| text(at(r, "name")) == "fetch") else {
+        panic!("fetch is declared: {hooks:?}");
+    };
+    if fetch.field("sites").is_none() {
+        eprintln!("this engine's BrainHookDecl has no `sites`: nothing to check");
+        return;
+    }
+    let sites: Vec<(u64, u64, u64)> = items(at(fetch, "sites"))
+        .iter()
+        .map(|s| (uint(at(s, "function")), uint(at(s, "site")), uint(at(s, "layout"))))
+        .collect();
+    let mut run = Run::new(&linked, host(&backend, &linked, 0, 0));
+    let started = hook(&mut run, "Bird.fetch#start", &call_wire(Some(DROP), 100));
+    let (frames, wake) = poll(&started).expect("paused at its wait");
+    let mut p = 0;
+    assert_eq!(read_varint(&frames, &mut p), wake, "the wake first");
+    let n = read_varint(&frames, &mut p);
+    assert!(n > 0, "a paused task keeps a frame");
+    for _ in 0..n {
+        let frame = (
+            read_varint(&frames, &mut p),
+            read_varint(&frames, &mut p),
+            read_varint(&frames, &mut p),
+        );
+        let len = read_varint(&frames, &mut p) as usize;
+        p += len;
+        assert!(
+            sites.contains(&frame),
+            "frame (function, site, layout) {frame:?} is at a declared wait: {sites:?}"
+        );
+    }
+    assert_eq!(p, frames.len(), "nothing after the stack");
+}
+
 #[test]
 fn a_score_a_condition_and_a_target_answer() {
     let Some(backend) = backend() else { return };
