@@ -1140,3 +1140,257 @@ fn drop_unread(body: &mut Vec<Inst>, counts: &[u32], gone: &mut bool) {
         _ => true,
     });
 }
+
+/// The most instructions (counting those inside others) a function may have to be
+/// inlined: struct methods and helpers of a line or two, not bodies whose copies
+/// would grow a module more than their calls cost.
+pub const INLINE_MOST: usize = 12;
+
+/// Inline the calls of small functions (fix 4 of perf-opt-1): in each function
+/// named by `into`, a call of a function named by `from` that is small
+/// ([`INLINE_MOST`]), has no loop and calls nothing in `from` (so inlining ends,
+/// and nothing recursive is inlined) becomes its body, in a block: its locals are
+/// new locals of the caller, its parameters set from the call's arguments, and each
+/// `return` sets the call's results and leaves the block. After the block, the
+/// caller's line row in effect at the call stands again, so the code after it keeps
+/// its line; the inlined body keeps the callee's rows and fault sites, so a fault in
+/// it is said at the callee's line as before. Each caller changed is folded again
+/// ([`function`]). The callees stay in the module (other callers, exports, the
+/// debug section's records). Run on a whole module, after the host instructions are
+/// lowered. Gives how many callers changed.
+pub fn inline(m: &mut crate::Module, from: &BTreeSet<String>, into: &BTreeSet<String>) -> usize {
+    if !enabled() {
+        return 0;
+    }
+    let small: BTreeMap<String, Function> = m
+        .functions
+        .iter()
+        .filter(|f| from.contains(&f.name))
+        .filter(|f| size(&f.body) <= INLINE_MOST && !loops(&f.body) && !calls_any(&f.body, from))
+        .map(|f| (f.name.clone(), f.clone()))
+        .collect();
+    if small.is_empty() {
+        return 0;
+    }
+    let mut changed = 0;
+    for f in &mut m.functions {
+        if !into.contains(&f.name) || small.contains_key(&f.name) || depth(&f.body) >= MAX_DEPTH {
+            continue;
+        }
+        let body = std::mem::take(&mut f.body);
+        let mut cx = Inliner {
+            small: &small,
+            locals: &mut f.locals,
+            pos: None,
+            count: 0,
+        };
+        f.body = cx.list(body);
+        if cx.count > 0 {
+            changed += 1;
+            function(f);
+        }
+    }
+    changed
+}
+
+/// How many instructions `body` has, counting those inside others.
+fn size(body: &[Inst]) -> usize {
+    body.iter()
+        .map(|i| {
+            1 + match i {
+                Inst::Block(b) | Inst::Loop(b) => size(b),
+                Inst::If {
+                    then, otherwise, ..
+                } => size(then) + size(otherwise),
+                _ => 0,
+            }
+        })
+        .sum()
+}
+
+fn loops(body: &[Inst]) -> bool {
+    body.iter().any(|i| match i {
+        Inst::Loop(_) => true,
+        Inst::Block(b) => loops(b),
+        Inst::If {
+            then, otherwise, ..
+        } => loops(then) || loops(otherwise),
+        _ => false,
+    })
+}
+
+fn calls_any(body: &[Inst], names: &BTreeSet<String>) -> bool {
+    body.iter().any(|i| match i {
+        Inst::Call {
+            callee: crate::Callee::Func(name),
+            ..
+        } => names.contains(name),
+        Inst::Block(b) | Inst::Loop(b) => calls_any(b, names),
+        Inst::If {
+            then, otherwise, ..
+        } => calls_any(then, names) || calls_any(otherwise, names),
+        _ => false,
+    })
+}
+
+struct Inliner<'a> {
+    small: &'a BTreeMap<String, Function>,
+    locals: &'a mut Vec<ValTy>,
+    /// The caller's line row in effect here.
+    pos: Option<crate::SrcPos>,
+    count: usize,
+}
+
+impl Inliner<'_> {
+    fn list(&mut self, body: Vec<Inst>) -> Vec<Inst> {
+        let mut out = Vec::with_capacity(body.len());
+        for i in body {
+            match i {
+                Inst::Pos(p) => {
+                    self.pos = Some(p);
+                    out.push(Inst::Pos(p));
+                }
+                Inst::Block(b) => out.push(Inst::Block(self.list(b))),
+                Inst::Loop(b) => out.push(Inst::Loop(self.list(b))),
+                Inst::If {
+                    cond,
+                    then,
+                    otherwise,
+                } => {
+                    let then = self.list(then);
+                    let otherwise = self.list(otherwise);
+                    out.push(Inst::If {
+                        cond,
+                        then,
+                        otherwise,
+                    });
+                }
+                Inst::Call {
+                    callee: crate::Callee::Func(name),
+                    args,
+                    results,
+                } if self.small.contains_key(&name) => {
+                    let g = &self.small[&name];
+                    // The callee's locals, as new locals of the caller.
+                    let map: Vec<Local> = g
+                        .locals
+                        .iter()
+                        .map(|t| {
+                            self.locals.push(*t);
+                            Local(self.locals.len() as u32 - 1)
+                        })
+                        .collect();
+                    for (p, a) in map.iter().zip(args) {
+                        out.push(Inst::Set(*p, Expr::Op(a)));
+                    }
+                    let mut body = g.body.clone();
+                    rename(&mut body, &map);
+                    out.push(Inst::Block(returns_leave(body, &results, 0)));
+                    if let Some(p) = self.pos {
+                        out.push(Inst::Pos(p));
+                    }
+                    self.count += 1;
+                }
+                other => out.push(other),
+            }
+        }
+        out
+    }
+}
+
+/// An inlined body's `return v…` as the call's results set to `v…` and a branch out
+/// of the block around the body, `level` labels out.
+fn returns_leave(body: Vec<Inst>, results: &[Local], level: u32) -> Vec<Inst> {
+    let mut out = Vec::with_capacity(body.len());
+    for i in body {
+        match i {
+            Inst::Return(vals) => {
+                for (r, v) in results.iter().zip(vals) {
+                    out.push(Inst::Set(*r, Expr::Op(v)));
+                }
+                out.push(Inst::Br(level));
+            }
+            Inst::Block(b) => out.push(Inst::Block(returns_leave(b, results, level + 1))),
+            Inst::Loop(b) => out.push(Inst::Loop(returns_leave(b, results, level + 1))),
+            Inst::If {
+                cond,
+                then,
+                otherwise,
+            } => out.push(Inst::If {
+                cond,
+                then: returns_leave(then, results, level + 1),
+                otherwise: returns_leave(otherwise, results, level + 1),
+            }),
+            other => out.push(other),
+        }
+    }
+    out
+}
+
+/// Every local of `body` renamed by `map`.
+fn rename(body: &mut [Inst], map: &[Local]) {
+    let r = |l: &mut Local| *l = map[l.0 as usize];
+    let o = |op: &mut Operand| {
+        if let Operand::Local(l) = op {
+            *l = map[l.0 as usize];
+        }
+    };
+    for i in body {
+        match i {
+            Inst::Set(l, e) => {
+                r(l);
+                match e {
+                    Expr::Op(a) | Expr::Un(_, _, a) | Expr::MemoryGrow(a) => o(a),
+                    Expr::Bin(_, _, a, b) => {
+                        o(a);
+                        o(b);
+                    }
+                    Expr::Load { addr, .. } => o(addr),
+                    Expr::MemorySize => {}
+                }
+            }
+            Inst::SetGlobal(_, a) | Inst::BrIf(a, _) => o(a),
+            Inst::Store { addr, value, .. } => {
+                o(addr);
+                o(value);
+            }
+            Inst::Copy { dst, src, len } => {
+                o(dst);
+                o(src);
+                o(len);
+            }
+            Inst::Zero { dst, len } => {
+                o(dst);
+                o(len);
+            }
+            Inst::Call { args, results, .. }
+            | Inst::HostCall { args, results, .. }
+            | Inst::Amount { args, results, .. }
+            | Inst::World { args, results, .. } => {
+                args.iter_mut().for_each(o);
+                results.iter_mut().for_each(r);
+            }
+            Inst::Block(b) | Inst::Loop(b) => rename(b, map),
+            Inst::If {
+                cond,
+                then,
+                otherwise,
+            } => {
+                o(cond);
+                rename(then, map);
+                rename(otherwise, map);
+            }
+            Inst::Return(vals) => vals.iter_mut().for_each(o),
+            Inst::Fault { subject, text, .. } => {
+                subject.iter_mut().for_each(o);
+                text.iter_mut().flatten().for_each(o);
+            }
+            Inst::Emit { subject, args, .. } => {
+                o(subject);
+                args.iter_mut().for_each(o);
+            }
+            Inst::RunEnd { ok } => o(ok),
+            Inst::Br(_) | Inst::Trap | Inst::Pos(_) | Inst::RunBegin => {}
+        }
+    }
+}

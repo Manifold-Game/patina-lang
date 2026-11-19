@@ -666,3 +666,165 @@ fn a_counter_below_a_bound_is_not_checked() {
         );
     }
 }
+
+// ---- small functions inlined (fix 4) ----
+
+const CALLS: &str = "struct V {
+    x: float
+    y: float
+    z: float
+
+    fn plus(other: V) -> V {
+        return V(x: x + other.x, y: y + other.y, z: z + other.z)
+    }
+
+    fn times(k: float) -> V {
+        return V(x: x * k, y: y * k, z: z * k)
+    }
+
+    fn dot(other: V) -> float {
+        return x * other.x + y * other.y + z * other.z
+    }
+}
+
+component S {
+    var out = 0
+
+    pub fn spring(count: int) -> int {
+        var pos = V(x: 1.0, y: 0.5, z: -0.25)
+        var vel = V(x: 0.0, y: 1.0, z: 0.0)
+        var energy = 0.0
+        for _ in 1..count {
+            let acc = pos.times(-4.0).plus(vel.times(-0.1))
+            vel = vel.plus(acc.times(0.001))
+            pos = pos.plus(vel.times(0.001))
+            energy += vel.dot(vel) + 4.0 * pos.dot(pos)
+        }
+        return floor(energy * 1000.0)
+    }
+
+    fn bump(a: int) -> int {
+        return a + 1
+    }
+
+    fn pick(a: int) -> int {
+        if a > 10 {
+            return a
+        }
+        return 3
+    }
+
+    pub fn uses(a: int) -> int {
+        let h = bump(a)
+        let p = pick(h) * 1000000000000
+        return h + p
+    }
+
+    fn down(a: int) -> int {
+        if a <= 0 { return 0 }
+        return down(a - 1) + 1
+    }
+
+    pub fn deep(a: int) -> int {
+        return down(a)
+    }
+}
+";
+
+/// `src` compiled, and with its source functions inlined into each other.
+fn inlined(
+    src: &str,
+) -> (
+    patina_interp::front::Compiled,
+    patina_interp::front::Compiled,
+) {
+    let plain = compile(src);
+    let mut c = compile(src);
+    let names: std::collections::BTreeSet<String> =
+        c.bodies.iter().map(|b| b.qualified.clone()).collect();
+    let changed = opt::inline(&mut c.module, &names, &names);
+    assert!(changed > 0, "something was inlined");
+    for f in &c.module.functions {
+        verify::verify_function(f, false).unwrap_or_else(|e| panic!("{e}"));
+    }
+    (plain, c)
+}
+
+/// Where `bump`'s `+` and the caller's `*` after `pick` stand in [`CALLS`].
+const LINE_BUMP: u32 = 36;
+const LINE_PICK: u32 = 48;
+
+fn body_of<'c>(c: &'c patina_interp::front::Compiled, name: &str) -> &'c Function {
+    c.module.function(name).unwrap()
+}
+
+fn calls_in(body: &[Inst], name: &str) -> bool {
+    body.iter().any(|i| match i {
+        Inst::Call {
+            callee: patina_ir::Callee::Func(n),
+            ..
+        } => n == name,
+        Inst::Block(b) | Inst::Loop(b) => calls_in(b, name),
+        Inst::If {
+            then, otherwise, ..
+        } => calls_in(then, name) || calls_in(otherwise, name),
+        _ => false,
+    })
+}
+
+#[test]
+fn small_methods_are_inlined_and_give_the_same() {
+    let (plain, c) = inlined(CALLS);
+    let spring = body_of(&c, "S.spring");
+    for m in ["V.plus", "V.times", "V.dot"] {
+        assert!(!calls_in(&spring.body, m), "{m} is inlined");
+        assert!(c.module.function(m).is_some(), "{m} stays");
+    }
+    for n in [1, 2, 50, 300] {
+        let args = [Val::I64(n)];
+        assert_eq!(
+            end(World::new(&c).call("S.spring", &args)),
+            end(World::new(&plain).call("S.spring", &args)),
+            "spring({n})"
+        );
+    }
+}
+
+#[test]
+fn an_inlined_call_faults_where_it_did() {
+    let (plain, c) = inlined(CALLS);
+    assert!(!calls_in(&body_of(&c, "S.uses").body, "S.bump"));
+    assert!(!calls_in(&body_of(&c, "S.uses").body, "S.pick"));
+    // The largest int: `bump` faults on its own line; 4 and 22: `pick` returns from
+    // inside its `if` and from after it; 20_000_000: the caller's `*` fails on the
+    // caller's line, after the inlined bodies.
+    for a in [i64::MAX, 4, 22, 20_000_000, -6, i64::MAX - 1] {
+        let args = [Val::I64(a)];
+        let got = end(World::new(&c).call("S.uses", &args));
+        let want = end(World::new(&plain).call("S.uses", &args));
+        assert_eq!(got, want, "uses({a})");
+        if a == i64::MAX {
+            assert!(
+                matches!(&got, End::Fault(_, line) if *line == LINE_BUMP),
+                "{got:?}"
+            );
+        }
+        if a == 20_000_000 {
+            assert!(
+                matches!(&got, End::Fault(_, line) if *line == LINE_PICK),
+                "{got:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_recursive_function_stays_a_call() {
+    let (plain, c) = inlined(CALLS);
+    assert!(calls_in(&body_of(&c, "S.deep").body, "S.down"));
+    assert!(calls_in(&body_of(&c, "S.down").body, "S.down"));
+    assert_eq!(
+        end(World::new(&c).call("S.deep", &[Val::I64(5)])),
+        end(World::new(&plain).call("S.deep", &[Val::I64(5)]))
+    );
+}

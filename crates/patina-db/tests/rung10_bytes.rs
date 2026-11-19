@@ -94,7 +94,9 @@ fn the_coin_mod_and_the_towers_are_as_they_were() {
     // bytes less, the towers 434 (32,738 and 73,186 before); then the towers' int
     // operations with a constant operand check only what can overflow, and their
     // `div` and `%` by a power of two are a shift and a mask: 90 less (72,752 before).
-    assert_eq!((coin, towers), (32_708, 72_662));
+    // Then the coin mod's small functions are inlined where they are called: 33 more
+    // (32,708 before).
+    assert_eq!((coin, towers), (32_741, 72_662));
 }
 
 /// E13 (feature `player_lookup`): a mod built against an engine that finds one

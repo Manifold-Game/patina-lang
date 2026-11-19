@@ -189,8 +189,11 @@ component Phase {
 #[test]
 fn s11_extend_may_be_written_more_than_once() {
     // A second `extend Motions` was "declared twice", and its functions unknown.
-    let Some(o) = probe(
-        "extend Motions {
+    // How this is lowered and linked, before the optimiser folds and inlines it
+    // (`patina_ir::opt`, whose own tests hold the result to the same values).
+    let Some(o) = patina_ir::opt::without(|| {
+        probe(
+            "extend Motions {
     pub fn halt() { stop() }
 }
 extend Motions {
@@ -200,7 +203,8 @@ component B9 {
     on use(user: Player) { entity.motion.halt2() }
 }
 ",
-    ) else {
+        )
+    }) else {
         return;
     };
     o.clean();
@@ -209,25 +213,29 @@ component B9 {
 
 #[test]
 fn s11_extend_may_be_written_in_more_than_one_file() {
-    let Some(o) = build(&[
-        (
-            "scripts/a.pta",
-            "extend Motions {
+    // How this is lowered and linked, before the optimiser folds and inlines it
+    // (`patina_ir::opt`, whose own tests hold the result to the same values).
+    let Some(o) = patina_ir::opt::without(|| {
+        build(&[
+            (
+                "scripts/a.pta",
+                "extend Motions {
     pub fn halt() { stop() }
 }
 ",
-        ),
-        (
-            "scripts/b.pta",
-            "extend Motions {
+            ),
+            (
+                "scripts/b.pta",
+                "extend Motions {
     pub fn halt2() { halt() }
 }
 component B9 {
     on use(user: Player) { entity.motion.halt2() }
 }
 ",
-        ),
-    ]) else {
+            ),
+        ])
+    }) else {
         return;
     };
     o.clean();
@@ -236,8 +244,11 @@ component B9 {
 
 #[test]
 fn s11_a_mod_may_extend_its_own_struct() {
-    let Some(o) = probe(
-        "struct Q11 {
+    // How this is lowered and linked, before the optimiser folds and inlines it
+    // (`patina_ir::opt`, whose own tests hold the result to the same values).
+    let Some(o) = patina_ir::opt::without(|| {
+        probe(
+            "struct Q11 {
     x: int
     fn a() -> int { return x }
 }
@@ -249,7 +260,8 @@ component M11 {
     on use(user: Player) { n = Q11(x: 1).b() + Q11(x: 2).a() }
 }
 ",
-    ) else {
+        )
+    }) else {
         return;
     };
     o.clean();

@@ -122,11 +122,13 @@ const GATES: &[(&str, i64, i64)] = &[
     ("a request handler", 2_246, 513),
     // 254
     ("`now()` and moment arithmetic (against an int)", 279, 0),
-    // 11 / 24
+    // 11 / 51: from perf-opt-1 `carried`, small, is inlined where the probe calls
+    // it, and stays for its other callers (it is `pub`): the second `fail` is in
+    // both, twice its bytes (11 / 24 before).
     (
         "a function that fails with values (against a plain enum)",
         12,
-        26,
+        56,
     ),
     // 2,461
     ("`take(slot)` (against a map of stacks)", 2_708, 0),

@@ -255,17 +255,17 @@ this harness on the same laptop, cores (0–3) and engine (`d3bc73a70b`). Patina
 median time of one run and its fuel, after each fix; the Rust wasm guest's for
 reference (unchanged; from the last run):
 
-| Kernel | before (`fb9de2e`) | + constants folded | + integer checks | + map index | Rust wasm guest |
-|---|---:|---:|---:|---:|---:|
-| `ints` | 26.44 ms, 1,195.9M | 24.00 ms, 772.9M | 17.54 ms, 338.9M | 17.93 ms, 338.9M | 11.08 ms, 227.8M |
-| `floats` | 23.30 ms, 359.8M | 23.12 ms, 320.8M | 22.78 ms, 252.5M | 22.82 ms, 252.5M | 23.36 ms, 171.7M |
-| `structs` | 6.88 ms, 118.8M | 7.12 ms, 81.3M | 6.89 ms, 81.3M | 6.93 ms, 81.3M | 2.76 ms, 27.0M |
-| `maps` | 32.54 ms, 490.3M | 24.31 ms, 488.0M | 25.48 ms, 484.8M | **1.45 ms, 36.5M** | 1.16 ms, 29.6M |
-| `strings` | 3.31 ms, 84.6M | 3.27 ms, 80.2M | 3.23 ms, 78.3M | 3.47 ms, 78.3M | 7.78 ms, 114.8M |
+| Kernel | before (`fb9de2e`) | + constants folded | + integer checks | + map index | + inlining | Rust wasm guest |
+|---|---:|---:|---:|---:|---:|---:|
+| `ints` | 26.44 ms, 1,195.9M | 24.00 ms, 772.9M | 17.54 ms, 338.9M | 17.93 ms, 338.9M | 17.36 ms, 338.9M | 11.10 ms, 227.8M |
+| `floats` | 23.30 ms, 359.8M | 23.12 ms, 320.8M | 22.78 ms, 252.5M | 22.82 ms, 252.5M | 22.99 ms, 252.5M | 23.43 ms, 171.7M |
+| `structs` | 6.88 ms, 118.8M | 7.12 ms, 81.3M | 6.89 ms, 81.3M | 6.93 ms, 81.3M | **3.01 ms, 48.3M** | 2.97 ms, 27.0M |
+| `maps` | 32.54 ms, 490.3M | 24.31 ms, 488.0M | 25.48 ms, 484.8M | **1.45 ms, 36.5M** | 1.41 ms, 36.5M | 1.15 ms, 29.6M |
+| `strings` | 3.31 ms, 84.6M | 3.27 ms, 80.2M | 3.23 ms, 78.3M | 3.47 ms, 78.3M | 3.23 ms, 78.3M | 7.50 ms, 114.8M |
 
 Results files: `bench/results/2026-11-19-0254-fb9de2e.jsonl` (before, this worktree),
 `2026-11-19-0311-opt1-fold.jsonl`, `2026-11-19-0321-opt1-intchecks.jsonl`,
-`2026-11-19-0326-opt1-index.jsonl`, one a column. A column whose fuel did not move
+`2026-11-19-0326-opt1-index.jsonl`, `2026-11-19-0347-opt1-inline.jsonl`, one a column. A column whose fuel did not move
 did not change that kernel's code; its time moved with where the module's code
 landed and the machine (the Rust guest's `strings` moved 4% in the same run).
 
@@ -295,6 +295,14 @@ landed and the machine (the Rust guest's `strings` moved 4% in the same run).
   `HashMap`. `m[k] = (m[k] ?? 0) + 1` still finds its key twice (`+=` through a key
   is decided, `scores[k, or: 0] += 1`, and not built): two probes where one would
   do, which the Rust guest's `entry` does not pay.
+- **Small functions inlined** (`patina_ir::opt::inline`, when the module is linked):
+  a function of the mod's source of at most 12 instructions, with no loop and no
+  call of another source function, that does not wait and is not client code, is
+  copied where the source calls it, then folded with its caller. Its faults keep
+  their sites and lines, and the caller's line row stands again after it. `V`'s
+  `plus`, `times` and `dot` are inlined into the spring: `structs` is **2.3× faster**
+  (6.93 to 3.01 ms), level with the Rust guest (2.97 ms) and with the hand-inlined
+  variant's time.
 
 ## Not measured, and what this doesn't say
 

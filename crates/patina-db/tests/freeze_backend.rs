@@ -1875,10 +1875,12 @@ fn what_a_mods_bytes_are() {
     // Re-set by the orchestrator, 2026-11-17.
     // From perf-opt-1 (2026-11-19) the optimiser folds its code: 41 bytes less in
     // both forms (37,146 and 28,012 before); then its int operations with a constant
-    // operand check only what can overflow: 20 less (37,105 and 27,971 before).
+    // operand check only what can overflow: 20 less (37,105 and 27,971 before); then
+    // its small functions are inlined where they are called: 37 more (37,085 and
+    // 27,951 before).
     assert_eq!(
         (nova.component.len(), shipped(&nova)),
-        (37_085, 27_951),
+        (37_122, 27_988),
         "patina-nova"
     );
     // The belt likewise (31,034 and 23,484 before).

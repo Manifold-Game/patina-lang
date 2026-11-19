@@ -143,8 +143,11 @@ fn s1_a_player_given_back_as_an_entity_is_its_body() {
 
 #[test]
 fn s1_a_player_in_a_match_arm_is_its_body() {
-    let Some(o) = probe(
-        "component K7 {
+    // How this is lowered and linked, before the optimiser folds and inlines it
+    // (`patina_ir::opt`, whose own tests hold the result to the same values).
+    let Some(o) = patina_ir::opt::without(|| {
+        probe(
+            "component K7 {
     needs lib: Lib
     on use(user: Player) {
         let e = match lib.risky(1) {
@@ -156,7 +159,8 @@ fn s1_a_player_in_a_match_arm_is_its_body() {
     }
 }
 ",
-    ) else {
+        )
+    }) else {
         return;
     };
     takes_the_body(&o, "K7.use");
@@ -184,14 +188,18 @@ fn s1_a_player_where_an_entity_may_be_missing_is_its_body() {
 
 #[test]
 fn s5_a_one_line_function_runs_its_value() {
-    let Some(o) = probe(
-        "component G1 {
+    // How this is lowered and linked, before the optimiser folds and inlines it
+    // (`patina_ir::opt`, whose own tests hold the result to the same values).
+    let Some(o) = patina_ir::opt::without(|| {
+        probe(
+            "component G1 {
     needs lib: Lib
     fn ping() => lib.bump()
     on use(user: Player) { ping() }
 }
 ",
-    ) else {
+        )
+    }) else {
         return;
     };
     let pir = o.clean().pir("G1.ping");
@@ -346,8 +354,11 @@ fn s3_arms_of_different_types_are_errors_with_no_type_wanted_too() {
 fn s3_arms_join_as_the_branches_of_an_if_do() {
     // A player first and an entity after is an entity, as `if` gives; a value first
     // and one that may be missing after is one that may be missing.
-    let Some(o) = probe(
-        "component K9 {
+    // How this is lowered and linked, before the optimiser folds and inlines it
+    // (`patina_ir::opt`, whose own tests hold the result to the same values).
+    let Some(o) = patina_ir::opt::without(|| {
+        probe(
+            "component K9 {
     needs lib: Lib
     var n = 0
     var phase = Phase.waiting
@@ -368,7 +379,8 @@ fn s3_arms_join_as_the_branches_of_an_if_do() {
     }
 }
 ",
-    ) else {
+        )
+    }) else {
         return;
     };
     takes_the_body(&o, "K9.use");

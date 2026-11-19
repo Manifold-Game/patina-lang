@@ -93,13 +93,18 @@ fn mods_without_creatures_are_what_main_builds() {
 /// Then (fix 2) a map of 8 rows or more is found through an index: the auction,
 /// the one of these with a map, carries the index of int keys (`patina.map.index`
 /// and the probe in `find`), 722 bytes more, 703 shipped (52,496 / 41,984 before).
+/// Then (fix 4) a source function of at most 12 instructions, with no loop and no
+/// call of another, is inlined where the mod's source calls it, its copy standing
+/// where the call and its arguments stood: nova 37 bytes more, coin 33, auction 33
+/// (a small function called in more than one place), grapple 3 less (37,085 /
+/// 27,945, 32,735 / 24,278, 53,218 / 42,687, 28,207 / 21,309 before).
 const MAIN: [(&str, (usize, usize)); 8] = [
-    ("patina-nova", (37_085, 27_945)),
+    ("patina-nova", (37_122, 27_982)),
     ("patina-belt", (27_066, 19_760)),
-    ("patina-grapple", (28_207, 21_309)),
+    ("patina-grapple", (28_204, 21_306)),
     ("patina-towers", (72_741, 59_344)),
-    ("patina-coin", (32_735, 24_278)),
-    ("patina-auction", (53_218, 42_687)),
+    ("patina-coin", (32_768, 24_311)),
+    ("patina-auction", (53_251, 42_720)),
     ("patina-crops", (36_723, 28_863)),
     ("patina-beltworks", (34_251, 25_838)),
 ];
