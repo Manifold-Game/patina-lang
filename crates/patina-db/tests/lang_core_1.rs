@@ -222,3 +222,181 @@ fn values_given_bare_run_compiled() {
         seen(10 + 8000 + 300000)
     );
 }
+
+// ---- 5. optional component vars of any type (dec:226-234) -------------------------
+
+const KEEP: &str = "component Keep {
+    var best: int? = none
+    var stamp: Moment? = none
+    var name: string? = \"first\"
+    var label: text? = none
+    var ratio: float? = 0.5
+    var wait_for: time? = none
+    var flag: bool? = none
+    var uses = 0
+
+    on use(other) {
+        uses += 1
+        if let b = best { best = b + 1 } else { best = 10 }
+        if let n = name { name = none } else { name = \"again\" }
+        label = \"hi\"
+        if let r = ratio { ratio = r * 2.0 }
+        if let f = flag { flag = !f } else { flag = true }
+        if let w = wait_for { wait_for = none } else { wait_for = 2s }
+    }
+}
+";
+
+fn some(inner: Vec<u8>) -> Vec<u8> {
+    let mut v = vec![1];
+    v.extend(inner);
+    v
+}
+
+/// An optional var of a plain type, text or a moment is the engine's `Option` of
+/// its kind: declared so, started as written, and read back as a run left it.
+#[test]
+fn optional_vars_of_any_type_are_saved_and_read_back() {
+    let Some(backend) = backend() else { return };
+    let linked = linked(build(&backend, &[("keep.pta", KEEP)]));
+    let decls = declared(&backend, &linked);
+    let schema = schema_of(&decls, "keep");
+    let kinds: Vec<(String, String)> = schema
+        .iter()
+        .map(|(n, k)| {
+            let inner = match k {
+                patina_host::Value::Variant(name, Some(inner)) if name == "Option" => {
+                    match &**inner {
+                        patina_host::Value::Variant(n, _) => format!("Option({n})"),
+                        other => format!("Option({other:?})"),
+                    }
+                }
+                patina_host::Value::Variant(name, _) => name.clone(),
+                other => format!("{other:?}"),
+            };
+            (n.clone(), inner)
+        })
+        .collect();
+    let want: Vec<(String, String)> = [
+        ("best", "Option(I64)"),
+        ("stamp", "Option(I64)"),
+        ("name", "Option(String)"),
+        ("label", "Option(String)"),
+        ("ratio", "Option(F64)"),
+        ("wait_for", "Option(F64)"),
+        ("flag", "Option(Bool)"),
+        ("uses", "I64"),
+    ]
+    .iter()
+    .map(|(a, b)| (a.to_string(), b.to_string()))
+    .collect();
+    assert_eq!(kinds, want);
+    let text = |s: &str| Bytes::default().text(s).done();
+    let f64b = |x: f64| x.to_le_bytes().to_vec();
+    let fresh = default_of(&decls, "keep");
+    let mut want = vec![0, 0];
+    want.extend(some(text("first")));
+    want.push(0);
+    want.extend(some(f64b(0.5)));
+    want.extend([0, 0, 0]);
+    assert_eq!(fresh, want, "the declared default");
+    let mut h = Scripted::new();
+    h.parts.insert((4, part("keep")), fresh);
+    let mut run = Run::new(&linked, h);
+    run.dispatch("Keep", "use", (4, 40), (5, 50)).unwrap();
+    let mut once = some(Bytes::default().int(10).done());
+    once.push(0);
+    once.push(0);
+    once.extend(some(text("hi")));
+    once.extend(some(f64b(1.0)));
+    once.extend(some(f64b(2.0)));
+    once.extend([1, 1]);
+    once.extend(Bytes::default().int(1).done());
+    assert_eq!(run.host().parts[&(4, part("keep"))], once, "after one use");
+    run.dispatch("Keep", "use", (4, 40), (5, 50)).unwrap();
+    let mut twice = some(Bytes::default().int(11).done());
+    twice.push(0);
+    twice.extend(some(text("again")));
+    twice.extend(some(text("hi")));
+    twice.extend(some(f64b(2.0)));
+    twice.push(0);
+    twice.extend([1, 0]);
+    twice.extend(Bytes::default().int(2).done());
+    assert_eq!(run.host().parts[&(4, part("keep"))], twice, "after two");
+}
+
+const OWNER: &str = "component Owner {
+    var who: Player? = none
+    var team: Team? = none
+    sync var best: int? = none
+
+    on use(player: Player) {
+        who = player
+        best = 3
+    }
+}
+";
+
+/// A player that may be missing is the engine's `Option` of a player's id, with
+/// the player role at its path; a placed thing that may be missing is its id, 0
+/// for none; a synced one travels in the public part.
+#[test]
+fn optional_players_and_placed_things_are_declared() {
+    let Some(backend) = backend() else { return };
+    let linked = linked(build(&backend, &[("owner.pta", OWNER)]));
+    let decls = declared(&backend, &linked);
+    let kind = |local: &str, name: &str| {
+        let s = schema_of(&decls, local);
+        format!("{:?}", s.iter().find(|(n, _)| n == name).unwrap().1)
+    };
+    assert!(
+        kind("owner", "who").starts_with("Variant(\"Option\", Some(Variant(\"Record\""),
+        "{}",
+        kind("owner", "who")
+    );
+    assert_eq!(kind("owner", "team"), "Variant(\"I64\", None)");
+    assert!(
+        kind("owner--public", "best").contains("Option"),
+        "{}",
+        kind("owner--public", "best")
+    );
+    assert_eq!(default_of(&decls, "owner"), [0, 0], "who none, team 0");
+    assert_eq!(default_of(&decls, "owner--public"), [0], "best none");
+}
+
+/// A release after one with optional vars: the shape ledger keeps plain types
+/// only, as it did for an optional enum or record, so `upgrade(old)` can't read an
+/// optional var's older copy and says so; the release builds without the upgrade.
+#[test]
+fn an_upgrade_cant_read_an_optional_vars_older_copy() {
+    let Some(backend) = backend() else { return };
+    let mut db = patina_db::Db::new(std::sync::Arc::clone(&backend));
+    db.set_assets(assets());
+    db.set_file(
+        "scripts/keep.pta",
+        "component Keep {\n    var best: int? = none\n    var name: string? = none\n    on use(other) { best = 1 }\n}\n".into(),
+    );
+    let first = db.build(MOD, &Default::default());
+    assert!(!first.has_errors(), "{:?}", first.diagnostics);
+    db.set_file(
+        "scripts/keep.pta",
+        "component Keep {\n    var best: int? = none\n    var name: string? = none\n    var total = 0\n    upgrade(old) {\n        if let b = old.best { total = b }\n    }\n    on use(other) { best = 1 }\n}\n".into(),
+    );
+    let second = db.build(MOD, &first.ledger);
+    let errors: Vec<_> = second
+        .diagnostics
+        .iter()
+        .filter(|d| d.is_error())
+        .map(|d| d.message.clone())
+        .collect();
+    assert_eq!(errors, ["no earlier version of `Keep` saved a var `best`"]);
+    db.set_file(
+        "scripts/keep.pta",
+        "component Keep {\n    var best: int? = none\n    var name: string? = none\n    var total = 0\n    on use(other) { best = 1 }\n}\n".into(),
+    );
+    let third = db.build(MOD, &first.ledger);
+    let linked = third.linked.expect("it links");
+    wasmparser::Validator::new_with_features(wasmparser::WasmFeatures::all())
+        .validate_all(&linked.component)
+        .expect("the component validates");
+}

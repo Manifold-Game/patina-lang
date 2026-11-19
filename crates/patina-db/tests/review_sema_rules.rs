@@ -546,11 +546,12 @@ fn s12_an_arm_that_can_never_run_is_an_error() {
 #[test]
 fn s12_a_member_whose_declaration_failed_is_one_error() {
     // Each use of `x` was "there is no `x` here" after the one real mistake, and
-    // `var a: int? = none` was two errors.
+    // `var a: int? = none` was two errors. (An `int?` var is allowed since
+    // lang-core-1; a list that may be missing is still refused.)
     let Some(o) = probe(
         "component D1 {
     var x: Nope = 0
-    var a: int? = none
+    var a: [int]? = none
     let s: Nope = 3
     let t = entity
     var n = 0
@@ -569,7 +570,7 @@ fn s12_a_member_whose_declaration_failed_is_one_error() {
         seen(&o),
         [
             ("P0201", 2, "Nope".to_string()),
-            ("P0407", 3, "int".to_string()),
+            ("P0407", 3, "[int]?".to_string()),
             ("P0201", 4, "Nope".to_string()),
             ("P0409", 5, "entity".to_string())
         ]

@@ -10335,6 +10335,12 @@ impl Cx<'_> {
     /// Only each `{…}` is checked from here, a level deeper; what the pieces make is
     /// built in functions of their own (call K).
     fn text_lit(&mut self, t: &SyntaxToken, expected: Option<Ty>, range: TextRange) -> Expr {
+        // Where a `text?` or a `string?` is wanted, the literal is the one inside
+        // (lang-core-1: an optional var may hold text).
+        let expected = expected.map(|t| match t.inner() {
+            Some(inner @ (Ty::Text | Ty::Str)) => inner,
+            _ => t,
+        });
         let pieces = ast::string_parts(t);
         if !pieces
             .iter()

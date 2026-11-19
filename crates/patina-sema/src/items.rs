@@ -2995,8 +2995,22 @@ fn var_type_ok(ty: Ty) -> bool {
             // An entity that may not be there: kept by its lasting id, and found
             // again each time the component's state is read [T6].
             Ty::Entity => true,
-            Ty::Host(h) => h.repr == crate::ty::Repr::Point,
+            Ty::Host(h) => matches!(h.repr, crate::ty::Repr::Point | crate::ty::Repr::Placed),
             Ty::Struct(s) => s.fields.iter().all(|(_, f)| record_field_ok(*f)),
+            // A plain value, text or a player that may be missing: the engine's
+            // `Option` of its kind, saved and synced (dec:226-234; lang-core-1).
+            Ty::Int
+            | Ty::Float
+            | Ty::Bool
+            | Ty::Angle
+            | Ty::Time
+            | Ty::Distance
+            | Ty::Speed
+            | Ty::Rate
+            | Ty::Moment
+            | Ty::Str
+            | Ty::Text
+            | Ty::Player => true,
             _ => false,
         },
         _ => false,

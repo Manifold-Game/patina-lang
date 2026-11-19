@@ -120,6 +120,11 @@ Limits are for each mod, each tick:
   waited".
 - A `Player` kept across a `wait` is found again by who they are; one who left has no
   body to reach.
+- A component `var` may be optional of any plain type, text, a moment, a player, a
+  placed thing, an entity, a place or a record of plain values (`var best: int? =
+  none`): the engine's `Option` of its kind, saved and synced. `upgrade(old)` reads an
+  older copy's plain vars only: an optional var's is not kept for it ("no earlier
+  version of `Keep` saved a var `best`").
 - Not built: a thing found through a trait kept in a `var`; an entity `var` that is
   `sync`.
 
