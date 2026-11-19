@@ -82,8 +82,11 @@ Limits are for each mod, each tick:
 - A list is asked `count`, `first`, `last`, `max_by`, `min_by`, `any` and `filter`, and
   looped over. Not built: `sort_by`, `map`, an item by its place, a list written out or
   changed.
-- A closure can be written only where one of those takes it, and computes a value and
-  nothing else.
+- A closure goes where one of those takes it, written there, kept in a `let` (`let
+  weak = foe => …`, then `foes.filter(weak)`), or as a function of the component that
+  takes one value, by its name (`foes.filter(is_weak)`). It computes a value and
+  nothing else, and reads the names it uses when it runs. A kept closure is no value
+  of its own: it can't be passed, returned, or kept in a `var`.
 
 ## Spawning
 
@@ -122,8 +125,12 @@ Limits are for each mod, each tick:
 
 ## Ranges and loops
 
-- `for i in a..b` counts whole numbers, both ends in. Not built: `until`, `down_to`,
-  `step`, a range as a value.
+- `for i in a..b` counts whole numbers, both ends in; `a until b` leaves the end out,
+  `a down_to b` counts down, and `… step s` skips (`s` above 0, or the run fails at the
+  line). A range is a value a local holds (`let waves = 15..20`), asked `in` (`if wave
+  in waves`) and drawn from with `random(in:)` (`random(in: 1s..3s)`). No type is
+  written for one, so it is not a parameter, a field or a component's `var`. A range of
+  floats or quantities is `a..b` or `a until b`, and `for` counts only ints.
 - A `while` that nothing inside it can end is an error when the checker can see that;
   it says nothing when it cannot tell.
 

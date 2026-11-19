@@ -257,7 +257,7 @@ fn contains_takes_one_value_of_the_lists_items() {
         errors_of(&body("if lucky.contains(x => x == 3) { seen += 1 }")),
         [(
             "P0914",
-            "a closure can only be written where a list function takes one, in this compiler"
+            "a closure goes where a list function takes one, or in a `let` that keeps it, in this compiler"
                 .to_string()
         )]
     );

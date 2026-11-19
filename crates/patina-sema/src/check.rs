@@ -27,8 +27,8 @@ use crate::items::{
 use crate::prelude::{HostPrelude, MemberKind};
 use crate::thir::{
     AmountOp, Arm, BinOp, BodyKind, Expr, ExprKind, InterpPart, ListFn, Local, LocalId, MapAll,
-    MapOp, Node, Pat, Place, QueryOf, RaceArm, RoundMode, Stmt, Trigger, TypedBody, UnOp, VecOp,
-    Wait, WaitKind,
+    MapOp, Node, Pat, Place, QueryOf, RaceArm, RangeKind, RoundMode, Stmt, Trigger, TypedBody,
+    UnOp, VecOp, Wait, WaitKind,
 };
 use crate::ty::{Names, Ty};
 
@@ -91,6 +91,7 @@ pub fn check_body(cx: CheckCx<'_>, component: usize, body: BodySyntax<'_>) -> Ch
         locals: Vec::new(),
         inits: Vec::new(),
         scopes: vec![Vec::new()],
+        kept: Vec::new(),
         diags: Vec::new(),
         player_only: Vec::new(),
         ret: Ty::Unit,
@@ -367,6 +368,9 @@ struct Cx<'a> {
     /// Each local's starting value, for tracing a value back to a setting.
     inits: Vec<Option<Expr>>,
     scopes: Vec<Vec<(String, LocalId)>>,
+    /// The closures `let`s keep, by the local that names them: compiled where each
+    /// is used, with the names of the place it was written [T2; lang-core-1].
+    kept: Vec<(LocalId, Kept)>,
     diags: Vec<Diagnostic>,
     /// Uses of members only players have on an unfiltered `Entity` parameter: the
     /// parameter, the member and whether it was called.
@@ -514,6 +518,16 @@ struct Arms {
     /// first arm's.
     value_ty: Option<Ty>,
     arms: Vec<Arm>,
+}
+
+/// A closure a `let` keeps (`let weak = foe => foe.Health.current < 10`): its
+/// syntax, the names in scope where it was written, and whether a use has checked
+/// it yet (a mistake inside it is said once, at its first use) [T2].
+#[derive(Clone)]
+struct Kept {
+    node: std::rc::Rc<SyntaxNode>,
+    scopes: Vec<Vec<(String, LocalId)>>,
+    used: bool,
 }
 
 /// What an arm's pattern gives beside its `Pat`: the names its nested values get,
@@ -931,6 +945,12 @@ impl Cx<'_> {
 
     fn let_stmt(&mut self, l: ast::LetStmt<'_>, range: TextRange) -> Option<Stmt> {
         let name = l.name()?;
+        if let Some(e) = l.init()
+            && let AK::Closure { .. } = e.kind()
+        {
+            self.keep_closure(l, name, e);
+            return None;
+        }
         let declared = l.ty().and_then(|t| self.type_ref(t));
         let init = match l.init() {
             Some(e) => self.expr(e, declared),
@@ -977,6 +997,36 @@ impl Cx<'_> {
             self.copies.push((local, *of));
         }
         Some(Stmt::Let { local, init, range })
+    }
+
+    /// `let weak = foe => …`: a closure kept under a name, to be given where a
+    /// list function takes one. It is no value at run time: each use compiles it
+    /// in place, reading the names it uses when it runs [T2; lang-core-1,
+    /// PROVISIONAL]. Kept in a `let` only, with no type written.
+    #[inline(never)]
+    fn keep_closure(&mut self, l: ast::LetStmt<'_>, name: &SyntaxToken, e: ast::Expr<'_>) {
+        if l.keyword() == "var" || l.ty().is_some() {
+            let at = name.range;
+            self.report(diag(|| {
+                Diagnostic::error(
+                    "P0914",
+                    at,
+                    "a closure is kept in a `let`, with no type written",
+                )
+                .help("`let weak = foe => foe.Health.current < 10`")
+            }));
+        }
+        self.local_name(name);
+        let scopes = self.scopes.clone();
+        let local = self.declare(&name.text, Ty::Unit, false, name.range, None);
+        self.kept.push((
+            local,
+            Kept {
+                node: std::rc::Rc::new(e.0.clone()),
+                scopes,
+                used: false,
+            },
+        ));
     }
 
     fn assign_stmt(&mut self, a: ast::AssignStmt<'_>, range: TextRange) -> Option<Stmt> {
@@ -1435,6 +1485,11 @@ impl Cx<'_> {
                 // A list from somewhere else: a query's, or one a local holds.
                 self.map_ok = true;
                 let list = self.expr(l, None);
+                // A range other than `a..b` written here: `0 until n`, `3 down_to
+                // 1`, `0..100 step 10`, or one a local holds [T4].
+                if list.ty.range_of().is_some() {
+                    return self.for_over_range(name, list, f, range);
+                }
                 let Some(item) = list.ty.item() else {
                     if let Ty::Map(_) = list.ty {
                         // Over a map, a loop names both [A5].
@@ -1607,6 +1662,160 @@ impl Cx<'_> {
         ];
         Some(Stmt::While {
             cond: flag(),
+            body,
+            step,
+            range,
+        })
+    }
+
+    /// `for i in r`, `r` a range of ints that isn't `a..b` written in the loop
+    /// [T4]. It is worked out once, before the first pass, into a local no source
+    /// can name, and counted as `for i in a..b` is: a `while` over the count and
+    /// whether there is a pass to make. A step is taken only when it stays inside
+    /// the range, which is asked so that nothing passes either end of the ints:
+    /// up, `last >= MIN + step && i <= last - step`; down, `last <= MAX + step &&
+    /// i >= last - step`.
+    #[inline(never)]
+    fn for_over_range(
+        &mut self,
+        name: &SyntaxToken,
+        r: Expr,
+        f: ast::ForStmt<'_>,
+        range: TextRange,
+    ) -> Option<Stmt> {
+        let at = name.range;
+        if r.ty != Ty::range(Ty::Int) {
+            let what = r.ty.name(&self.cx);
+            self.report(diag(|| {
+                Diagnostic::error(
+                    "P0921",
+                    r.range,
+                    format!("`for` counts whole numbers, and this is a {what}"),
+                )
+                .help("a range of floats or quantities is asked `in`, or drawn from with `random(in:)`")
+            }));
+            self.scopes.push(Vec::new());
+            self.declare(&name.text, Ty::Error, false, at, None);
+            if let Some(b) = f.body() {
+                self.block(b);
+            }
+            self.scopes.pop();
+            return None;
+        }
+        let ty = r.ty;
+        let whole = self.declare(&format!("{}#range", name.text), ty, false, at, None);
+        let count = self.declare(&format!("{}#", name.text), Ty::Int, true, at, None);
+        let more = self.declare(&format!("{}#more", name.text), Ty::Bool, true, at, None);
+        let local = |id: LocalId, ty: Ty| Expr {
+            kind: ExprKind::Local(id),
+            ty,
+            range: at,
+        };
+        let part = |k: usize| Expr {
+            kind: ExprKind::Field {
+                base: Box::new(local(whole, ty)),
+                index: k,
+            },
+            ty: Ty::Int,
+            range: at,
+        };
+        let int = |n: i64| Expr {
+            kind: ExprKind::Int(n),
+            ty: Ty::Int,
+            range: at,
+        };
+        let bin = |op: BinOp, a: Expr, b: Expr| Expr {
+            ty: match op {
+                BinOp::Add | BinOp::Sub => Ty::Int,
+                _ => Ty::Bool,
+            },
+            kind: ExprKind::Binary(op, Box::new(a), Box::new(b)),
+            range: at,
+        };
+        // The step's sign says which way it counts.
+        let up = || bin(BinOp::Gt, part(2), int(0));
+        let either = |up_value: Expr, down_value: Expr| Expr {
+            kind: ExprKind::If {
+                cond: Box::new(up()),
+                then: Vec::new(),
+                then_value: Box::new(up_value),
+                otherwise: Vec::new(),
+                else_value: Box::new(down_value),
+            },
+            ty: Ty::Bool,
+            range: at,
+        };
+        self.pending.push(Stmt::Let {
+            local: whole,
+            init: r,
+            range: at,
+        });
+        self.pending.push(Stmt::Let {
+            local: count,
+            init: part(0),
+            range: at,
+        });
+        self.pending.push(Stmt::Let {
+            local: more,
+            init: either(
+                bin(BinOp::Le, local(count, Ty::Int), part(1)),
+                bin(BinOp::Ge, local(count, Ty::Int), part(1)),
+            ),
+            range: at,
+        });
+        self.scopes.push(Vec::new());
+        self.local_name(name);
+        let i = self.declare(&name.text, Ty::Int, false, at, None);
+        let mut body = vec![Stmt::Let {
+            local: i,
+            init: local(count, Ty::Int),
+            range: at,
+        }];
+        let before = std::mem::take(&mut self.pending);
+        body.extend(self.loop_body(f.body()));
+        self.pending = before;
+        self.scopes.pop();
+        let next = either(
+            bin(
+                BinOp::And,
+                bin(BinOp::Ge, part(1), bin(BinOp::Add, int(i64::MIN), part(2))),
+                bin(
+                    BinOp::Le,
+                    local(count, Ty::Int),
+                    bin(BinOp::Sub, part(1), part(2)),
+                ),
+            ),
+            bin(
+                BinOp::And,
+                bin(BinOp::Le, part(1), bin(BinOp::Add, int(i64::MAX), part(2))),
+                bin(
+                    BinOp::Ge,
+                    local(count, Ty::Int),
+                    bin(BinOp::Sub, part(1), part(2)),
+                ),
+            ),
+        );
+        let step = vec![
+            Stmt::Assign {
+                place: Place::Local(more),
+                op: None,
+                value: next,
+                range: at,
+            },
+            Stmt::If {
+                cond: local(more, Ty::Bool),
+                then: vec![Stmt::Assign {
+                    place: Place::Local(count),
+                    op: Some(BinOp::Add),
+                    value: part(2),
+                    range: at,
+                }],
+                otherwise: Vec::new(),
+                range: at,
+            },
+        ];
+        Some(Stmt::While {
+            cond: local(more, Ty::Bool),
             body,
             step,
             range,
@@ -2639,9 +2848,9 @@ impl Cx<'_> {
                     Diagnostic::error(
                         "P0914",
                         range,
-                        "a closure can only be written where a list function takes one, in this compiler",
+                        "a closure goes where a list function takes one, or in a `let` that keeps it, in this compiler",
                     )
-                    .help("`max_by`, `min_by`, `any` and `filter` take one: `foes.max_by(foe => foe.Health.current)`")
+                    .help("`max_by`, `min_by`, `any`, `filter` and `count` take one: `foes.max_by(foe => foe.Health.current)`")
                 }));
                 error_expr(range)
             }
@@ -4402,6 +4611,22 @@ impl Cx<'_> {
             return error_expr(range);
         }
         if let Some(id) = self.lookup(&t.text) {
+            // A closure a `let` keeps is no value: it goes where a list function
+            // takes one [T2].
+            if self.kept.iter().any(|(k, _)| *k == id) {
+                self.report(diag(|| {
+                    Diagnostic::error(
+                        "P0914",
+                        t.range,
+                        format!(
+                            "`{}` is a closure: it is given where a list function takes one",
+                            t.text
+                        ),
+                    )
+                    .help(format!("as in `foes.filter({})`", t.text))
+                }));
+                return error_expr(range);
+            }
             let ty = self.locals[id.0 as usize].ty;
             return Expr {
                 kind: ExprKind::Local(id),
@@ -5825,6 +6050,23 @@ impl Cx<'_> {
             };
         }
         let args = call.unwrap_or(&[]);
+        // A closure kept in a `let`, or a function of the component, named where
+        // the closure goes [T2; lang-core-1].
+        if let [one] = args
+            && one.label().is_none()
+            && let Some(v) = one.value()
+            && let AK::Name(t) = v.kind()
+        {
+            match self.lookup(&t.text) {
+                Some(id) if self.kept.iter().any(|(k, _)| *k == id) => {
+                    return self.list_fn_kept(list, kind, n, id, range);
+                }
+                None if self.component.func(&t.text).is_some() => {
+                    return self.list_fn_named(list, kind, n, t, range);
+                }
+                _ => {}
+            }
+        }
         let closure = match args {
             [one] if one.label().is_none() => one.value().and_then(|v| match v.kind() {
                 AK::Closure { params, body } if params.len() == 1 => Some((params[0], body)),
@@ -5845,6 +6087,20 @@ impl Cx<'_> {
             }));
             return error_expr(range);
         };
+        self.list_closure(list, kind, p, body, range)
+    }
+
+    /// A list function's closure, checked where it is used: `p` is given each item
+    /// of `list` in turn, and `body` is what it gives [T3].
+    fn list_closure(
+        &mut self,
+        list: Box<Expr>,
+        kind: ListFn,
+        p: &SyntaxToken,
+        body: Option<ast::Expr<'_>>,
+        range: TextRange,
+    ) -> Expr {
+        let item = list.ty.item().unwrap_or(Ty::Error);
         self.scopes.push(Vec::new());
         self.local_name(p);
         let param = self.declare(&p.text, item, false, p.range, None);
@@ -5893,6 +6149,102 @@ impl Cx<'_> {
             ty,
             range,
         }
+    }
+
+    /// A closure a `let` keeps, given to a list function: checked here with the
+    /// names of the place it was written, its mistakes said at its first use only
+    /// [T2; lang-core-1].
+    #[inline(never)]
+    fn list_fn_kept(
+        &mut self,
+        list: Box<Expr>,
+        kind: ListFn,
+        n: &SyntaxToken,
+        id: LocalId,
+        range: TextRange,
+    ) -> Expr {
+        let Some(at) = self.kept.iter().position(|(k, _)| *k == id) else {
+            return error_expr(range);
+        };
+        let kept = self.kept[at].1.clone();
+        self.kept[at].1.used = true;
+        let node = kept.node.clone();
+        let mark = self.diags.len();
+        let outer = std::mem::replace(&mut self.scopes, kept.scopes);
+        let out = match ast::Expr(&node).kind() {
+            AK::Closure { params, body } if params.len() == 1 => {
+                self.list_closure(list, kind, params[0], body, range)
+            }
+            _ => {
+                let name = kind.name();
+                self.report(diag(|| {
+                    Diagnostic::error(
+                        "P0916",
+                        n.range,
+                        format!("`{name}` takes one closure, which is given each item in turn"),
+                    )
+                    .help(format!("as in `foes.{name}(foe => foe.Health.current)`"))
+                }));
+                error_expr(range)
+            }
+        };
+        self.scopes = outer;
+        if kept.used {
+            self.diags.truncate(mark);
+        }
+        out
+    }
+
+    /// A function of the component given to a list function by its name
+    /// (`foes.filter(is_weak)`): the closure that calls it with each item, its
+    /// parameter's name the function's own [T2; lang-core-1].
+    #[inline(never)]
+    fn list_fn_named(
+        &mut self,
+        list: Box<Expr>,
+        kind: ListFn,
+        n: &SyntaxToken,
+        t: &SyntaxToken,
+        range: TextRange,
+    ) -> Expr {
+        let params: Vec<String> = self
+            .component
+            .func(&t.text)
+            .map(|(_, f)| f.params.iter().map(|p| p.name.clone()).collect())
+            .unwrap_or_default();
+        let [pname] = params.as_slice() else {
+            let (fname, count, list_fn) = (t.text.clone(), params.len(), kind.name());
+            self.report(diag(|| {
+                Diagnostic::error(
+                    "P0916",
+                    t.range,
+                    format!(
+                        "`{list_fn}` gives each item alone, and `{fname}` takes {count} values"
+                    ),
+                )
+                .help(format!(
+                    "write the closure: `{list_fn}(x => {fname}(x, …))`"
+                ))
+            }));
+            return error_expr(range);
+        };
+        let _ = n;
+        // `is_weak(foe)`, where the name is written.
+        let src = format!("{}({pname})", t.text);
+        let parse = Box::new(patina_syntax::parse_expr_at(
+            &src,
+            t.range.start,
+            self.depth,
+        ));
+        let Some(call) = parse.tree.nodes().find_map(ast::Expr::cast) else {
+            return error_expr(range);
+        };
+        let p = SyntaxToken {
+            kind: SyntaxKind::Ident,
+            range: t.range,
+            text: pname.clone(),
+        };
+        self.list_closure(list, kind, &p, Some(call), range)
     }
 
     /// `max_by` and `min_by` put items in order by a number: a plain one or a
@@ -8540,52 +8892,102 @@ impl Cx<'_> {
     /// drawn from the world's seed so replays match [T4]. The range is written in
     /// the call, as a `for` writes one; it is no value anywhere else.
     fn random_call(&mut self, t: &SyntaxToken, args: &[ast::Arg<'_>], range: TextRange) -> Expr {
-        let ends = match args {
-            [a] if a.label().is_some_and(|l| l.text == "in") => {
-                a.value().and_then(|v| match v.kind() {
-                    AK::Binary {
-                        lhs: Some(l),
-                        op,
-                        rhs: Some(r),
-                    } if op.text == ".." => Some((l, r)),
-                    _ => None,
-                })
-            }
+        let given = match args {
+            [a] if a.label().is_some_and(|l| l.text == "in") => a.value(),
             _ => None,
         };
-        let Some((l, r)) = ends else {
+        let Some(given) = given else {
             self.report(diag(|| {
                 Diagnostic::error(
                     "P0468",
                     t.range,
-                    "`random` takes a range written in the call: `random(in: 2..4)`",
+                    "`random` takes a range: `random(in: 2..4)`",
                 )
             }));
             self.args_alone(Some(args));
             return error_expr(range);
         };
+        let ends = match given.kind() {
+            AK::Binary {
+                lhs: Some(l),
+                op,
+                rhs: Some(r),
+            } if op.text == ".." => Some((l, r)),
+            _ => None,
+        };
+        // Any other range: a value of it [T4].
+        let Some((l, r)) = ends else {
+            let r = self.expr(given, None);
+            return self.random_in(r, range);
+        };
         let low = self.expr(l, Some(Ty::Int));
         let high = self.expr(r, Some(Ty::Int));
-        for e in [&low, &high] {
-            if !e.ty.is_error() && e.ty != Ty::Int {
-                let what = self.a(e.ty);
-                let at = e.range;
+        if low.ty.is_error() || high.ty.is_error() {
+            return error_expr(range);
+        }
+        // Two ints written in the call: as before lang-core-1.
+        if low.ty == Ty::Int && high.ty == Ty::Int {
+            return Expr {
+                kind: ExprKind::Random {
+                    low: Box::new(low),
+                    high: Box::new(high),
+                },
+                ty: Ty::Int,
+                range,
+            };
+        }
+        // Floats or quantities written in the call: `random(in: 1s..3s)`, a bare `0`
+        // taking the other end's unit.
+        let (mut low, mut high) = (low, high);
+        if low.ty != high.ty && !self.coerce_zero(&mut low, high.ty) {
+            self.coerce_zero(&mut high, low.ty);
+        }
+        if !(low.ty.is_floating() && high.ty == low.ty) {
+            let (x, y) = (self.a(low.ty), self.a(high.ty));
+            let at = given.range();
+            self.report(diag(|| {
+                Diagnostic::error(
+                    "P0469",
+                    at,
+                    format!("`random(in:)` takes a range of ints, floats or quantities, and this is from {x} to {y}"),
+                )
+            }));
+            return error_expr(range);
+        }
+        let of = low.ty;
+        let r = Expr {
+            kind: ExprKind::RangeOf {
+                from: Box::new(low),
+                to: Box::new(high),
+                step: None,
+                kind: RangeKind::To,
+            },
+            ty: Ty::range(of),
+            range: given.range(),
+        };
+        self.random_in(r, range)
+    }
+
+    /// `random(in: r)` over a range worked out: one of its values [T4].
+    fn random_in(&mut self, r: Expr, range: TextRange) -> Expr {
+        let Some(of) = r.ty.range_of() else {
+            if !r.ty.is_error() {
+                let what = self.a(r.ty);
+                let at = r.range;
                 self.report(diag(|| {
                     Diagnostic::error(
                         "P0469",
                         at,
-                        format!("`random(in:)` counts whole numbers in this compiler, and this is {what}"),
+                        format!("`random(in:)` takes a range, and this is {what}"),
                     )
+                    .help("as in `random(in: 2..4)` or `random(in: 1s..3s)`")
                 }));
-                return error_expr(range);
             }
-        }
+            return error_expr(range);
+        };
         Expr {
-            kind: ExprKind::Random {
-                low: Box::new(low),
-                high: Box::new(high),
-            },
-            ty: Ty::Int,
+            kind: ExprKind::RandomIn(Box::new(r)),
+            ty: of,
             range,
         }
     }
@@ -8819,19 +9221,178 @@ impl Cx<'_> {
             return error_expr(range);
         };
         let Some(bop) = BinOp::parse(&op.text) else {
-            if op.text == ".." {
-                self.report(diag(|| {
-                    Diagnostic::error(
-                        "P0915",
-                        op.range,
-                        "a range can only be written after `for … in`, in this compiler",
-                    )
-                    .help("`for n in 1..20 { … }` counts from 1 to 20")
-                }));
+            if matches!(op.text.as_str(), ".." | "until" | "down_to" | "step") {
+                return self.range_expr(lhs, op, rhs, range, expected);
+            }
+            if op.text == "in" {
+                return self.in_range(lhs, rhs, range);
             }
             return error_expr(range);
         };
         self.binary(bop, lhs, rhs, op.range, range, expected)
+    }
+
+    /// `a..b`, `a until b`, `a down_to b`, and any of them `step s`: a range of
+    /// ints, or (`..` and `until` only) of a float or quantity, its ends of one
+    /// type, a bare `0` taking the other end's unit [T4].
+    #[inline(never)]
+    fn range_expr(
+        &mut self,
+        lhs: ast::Expr<'_>,
+        op: &SyntaxToken,
+        rhs: ast::Expr<'_>,
+        range: TextRange,
+        expected: Option<Ty>,
+    ) -> Expr {
+        // `a..b step s`: the range written before `step`, then the step.
+        let written = match lhs.kind() {
+            AK::Paren(Some(inner)) => inner,
+            _ => lhs,
+        };
+        let (from, word, to, step) = if op.text == "step" {
+            match written.kind() {
+                AK::Binary {
+                    lhs: Some(a),
+                    op: o,
+                    rhs: Some(b),
+                } if matches!(o.text.as_str(), ".." | "until" | "down_to") => (a, o, b, Some(rhs)),
+                _ => {
+                    self.expr(lhs, None);
+                    self.expr(rhs, None);
+                    self.report(diag(|| {
+                        Diagnostic::error(
+                            "P0921",
+                            op.range,
+                            "`step` goes after a range written out",
+                        )
+                        .help("as in `0..100 step 10`")
+                    }));
+                    return error_expr(range);
+                }
+            }
+        } else {
+            (lhs, op, rhs, None)
+        };
+        let want = expected.and_then(Ty::range_of);
+        let mut a = self.expr(from, want);
+        let mut b = self.expr(to, want.or(Some(a.ty)).filter(|t| t.is_floating()));
+        if a.ty != b.ty && !self.coerce_zero(&mut a, b.ty) {
+            self.coerce_zero(&mut b, a.ty);
+        }
+        let of = a.ty;
+        if of.is_error() || b.ty.is_error() {
+            return error_expr(range);
+        }
+        if !(of == Ty::Int || of.is_floating()) {
+            let what = self.a(of);
+            let at = a.range;
+            self.report(diag(|| {
+                Diagnostic::error(
+                    "P0921",
+                    at,
+                    format!("a range counts ints, floats or quantities, and this is {what}"),
+                )
+            }));
+            return error_expr(range);
+        }
+        if b.ty != of {
+            let (x, y) = (self.a(of), self.a(b.ty));
+            let at = b.range;
+            self.report(diag(|| {
+                Diagnostic::error(
+                    "P0921",
+                    at,
+                    format!("a range's ends are of one type, and these are {x} and {y}"),
+                )
+            }));
+            return error_expr(range);
+        }
+        let kind = match word.text.as_str() {
+            ".." => RangeKind::To,
+            "until" => RangeKind::Until,
+            _ => RangeKind::DownTo,
+        };
+        if of != Ty::Int && (kind == RangeKind::DownTo || step.is_some()) {
+            let what = if step.is_some() {
+                "`step`"
+            } else {
+                "`down_to`"
+            };
+            let name = of.name(&self.cx);
+            self.report(diag(|| {
+                Diagnostic::error(
+                    "P0921",
+                    range,
+                    format!("{what} counts whole numbers, and this range is of {name}s"),
+                )
+                .help("a range of floats or quantities is `a..b` or `a until b`")
+            }));
+            return error_expr(range);
+        }
+        let step = step.map(|s| {
+            let e = self.expr(s, Some(Ty::Int));
+            self.expect(&e, Ty::Int, "a range's step");
+            if let ExprKind::Int(n) = e.kind
+                && n <= 0
+            {
+                let at = e.range;
+                self.report(diag(|| {
+                    Diagnostic::error("P0921", at, "a range's step is above 0")
+                        .help("count down with `down_to`: `10 down_to 0 step 2`")
+                }));
+            }
+            Box::new(e)
+        });
+        Expr {
+            kind: ExprKind::RangeOf {
+                from: Box::new(a),
+                to: Box::new(b),
+                step,
+                kind,
+            },
+            ty: Ty::range(of),
+            range,
+        }
+    }
+
+    /// `x in r`: whether `x` is in range `r`, `x` worked out first [T4].
+    #[inline(never)]
+    fn in_range(&mut self, lhs: ast::Expr<'_>, rhs: ast::Expr<'_>, range: TextRange) -> Expr {
+        let mut value = self.expr(lhs, None);
+        let want = (!value.ty.is_error()).then(|| Ty::range(value.ty));
+        let r = self.expr(rhs, want);
+        let Some(of) = r.ty.range_of() else {
+            if !r.ty.is_error() {
+                let what = self.a(r.ty);
+                let at = r.range;
+                let list = r.ty.item().is_some();
+                self.report(diag(|| {
+                    let d = Diagnostic::error(
+                        "P0921",
+                        at,
+                        format!("`in` asks whether a value is in a range, and this is {what}"),
+                    );
+                    if list {
+                        d.help("a list is asked whether it holds a value: `list.contains(x)`")
+                    } else {
+                        d.help("as in `if wave in 15..20`")
+                    }
+                }));
+            }
+            return error_expr(range);
+        };
+        if value.ty != of {
+            self.coerce_zero(&mut value, of);
+        }
+        self.expect(&value, of, "the value");
+        Expr {
+            kind: ExprKind::InRange {
+                value: Box::new(value),
+                range: Box::new(r),
+            },
+            ty: Ty::Bool,
+            range,
+        }
     }
 
     /// `a op b`. Only the two sides are checked here, since that is where the checker

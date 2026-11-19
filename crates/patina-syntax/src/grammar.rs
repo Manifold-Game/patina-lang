@@ -78,9 +78,12 @@ fn binary_power(text: &str) -> Option<u8> {
         "??" => 1,
         "||" => 2,
         "&&" => 3,
-        "==" | "!=" | "<" | "<=" | ">" | ">=" => 4,
-        // `1..20`: looser than arithmetic, so `1..5 + n * 2` counts to `5 + n * 2` [T4].
-        ".." => 5,
+        // `wave in 15..20`: whether a value is in a range [T4].
+        "==" | "!=" | "<" | "<=" | ">" | ">=" | "in" => 4,
+        // `1..20`: looser than arithmetic, so `1..5 + n * 2` counts to `5 + n * 2`;
+        // `0 until n`, `3 down_to 1`, and `0..100 step 10`, which is `(0..100) step
+        // 10` [T4]. Each word is an operator only where one stands.
+        ".." | "until" | "down_to" | "step" => 5,
         "+" | "-" => 6,
         "*" | "/" | "%" | "div" => 7,
         _ => return None,
@@ -1411,19 +1414,6 @@ impl Parser {
             }
             self.expect("in");
             self.expr();
-            // The other ways to count [T4], which this compiler does not build yet.
-            for (word, instead) in [
-                ("until", "`0..n - 1` counts the same"),
-                ("down_to", "count up, and take the number away from the end"),
-                ("step", "count every number, and multiply"),
-            ] {
-                if self.at(word) {
-                    self.recover(format!(
-                        "`{word}` isn't built in this compiler yet: {instead}"
-                    ));
-                    break;
-                }
-            }
             self.block_or_error("after the list");
             self.end_of_statement();
             self.finish();
@@ -1684,7 +1674,7 @@ impl Parser {
             if power == 4
                 && let Some(next) = self.peek()
                 && binary_power(&next.text) == Some(4)
-                && next.kind == K::Punct
+                && (next.kind == K::Punct || next.text == "in")
             {
                 self.error_here("comparisons don't chain: use `&&` between them");
             }

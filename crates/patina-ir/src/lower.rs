@@ -20,7 +20,7 @@ use std::collections::BTreeMap;
 
 use patina_sema::thir::{
     AmountOp, BinOp as TB, BodyKind, Expr as TE, ExprKind as TK, InterpPart, ListFn, LocalId,
-    MapAll, MapOp, Pat, Place, QueryOf, RoundMode, Stmt, Trigger, UnOp as TU, WaitKind,
+    MapAll, MapOp, Pat, Place, QueryOf, RangeKind, RoundMode, Stmt, Trigger, UnOp as TU, WaitKind,
 };
 use patina_sema::{Repr, Ty, TypedBody};
 use patina_syntax::{LineIndex, TextRange};
@@ -334,6 +334,11 @@ pub fn flat(ty: Ty) -> Vec<ValTy> {
         // A list: where its items are in this run's memory, and how many. A map
         // likewise, where its entries are.
         Ty::List(_) | Ty::Map(_) => vec![ValTy::I32, ValTy::I32],
+        // A range of ints: its first, its last and its step, both ends in and the
+        // step below zero when it counts down; of a float or quantity: its low
+        // end, its high end and whether the high end is in [T4].
+        Ty::Range(&Ty::Int) => vec![ValTy::I64; 3],
+        Ty::Range(_) => vec![ValTy::F64, ValTy::F64, ValTy::I32],
         Ty::Component(_) | Ty::Unit | Ty::Error | Ty::None => vec![],
     }
 }
@@ -2456,8 +2461,312 @@ impl Lw<'_> {
             TK::MapKey { .. } => self.expr_map_key(e),
             TK::MapAll { .. } => self.expr_map_all(e),
             TK::CaseIs { .. } | TK::CaseField { .. } | TK::Has { .. } => self.expr_pattern_part(e),
+            TK::RangeOf { .. } => self.expr_range(e),
+            TK::InRange { .. } => self.expr_in_range(e),
+            TK::RandomIn(_) => self.expr_random_in(e),
             TK::Error => vec![],
         }
+    }
+
+    /// A range [T4]. Of ints: its first, its last (`b - 1` after `until`; none in
+    /// it when `b` is the smallest int) and its step (below zero for `down_to`),
+    /// a step written below 1 failing the run at the line. Of a float or
+    /// quantity: its two ends, and whether the high one is in.
+    fn expr_range(&mut self, e: &TE) -> Vec<Operand> {
+        let TK::RangeOf {
+            from,
+            to,
+            step,
+            kind,
+        } = &e.kind
+        else {
+            unreachable!("`expr_range` lowers its own kind")
+        };
+        let a = self.expr(from)[0].clone();
+        let b = self.expr(to)[0].clone();
+        let s = step.as_ref().map(|s| (self.expr(s)[0].clone(), s.range));
+        if e.ty != Ty::range(Ty::Int) {
+            let end_in = i32::from(*kind == RangeKind::To);
+            return vec![a, b, Operand::I32(end_in)];
+        }
+        let size = match s {
+            Some((x, at)) => {
+                let below = self.set(
+                    ValTy::I32,
+                    Expr::Bin(BinOp::LtS, ValTy::I64, x.clone(), Operand::I64(1)),
+                );
+                self.fault_if(
+                    below,
+                    "a range's step is above 0: count down with `down_to`".into(),
+                    at,
+                );
+                x
+            }
+            None => Operand::I64(1),
+        };
+        match kind {
+            RangeKind::To => vec![a, b, size],
+            RangeKind::DownTo => {
+                let down = self.set(
+                    ValTy::I64,
+                    Expr::Bin(BinOp::Sub, ValTy::I64, Operand::I64(0), size),
+                );
+                vec![a, b, down]
+            }
+            RangeKind::Until => {
+                // `a until MIN` holds nothing: first 1, last 0.
+                let first = self.temp(ValTy::I64);
+                let last = self.temp(ValTy::I64);
+                let empty = self.set(
+                    ValTy::I32,
+                    Expr::Bin(BinOp::Eq, ValTy::I64, b.clone(), Operand::I64(i64::MIN)),
+                );
+                let before = self.set(
+                    ValTy::I64,
+                    Expr::Bin(BinOp::Sub, ValTy::I64, b, Operand::I64(1)),
+                );
+                self.emit_if(
+                    empty,
+                    vec![
+                        Inst::Set(first, Expr::Op(Operand::I64(1))),
+                        Inst::Set(last, Expr::Op(Operand::I64(0))),
+                    ],
+                    vec![
+                        Inst::Set(first, Expr::Op(a)),
+                        Inst::Set(last, Expr::Op(before)),
+                    ],
+                );
+                vec![Operand::Local(first), Operand::Local(last), size]
+            }
+        }
+    }
+
+    /// `x in r` [T4]. Ints: between its ends, and on its step from its first.
+    /// Floats: from its low end to its high one, which is in or not.
+    fn expr_in_range(&mut self, e: &TE) -> Vec<Operand> {
+        let TK::InRange { value, range } = &e.kind else {
+            unreachable!("`expr_in_range` lowers its own kind")
+        };
+        let x = self.expr(value)[0].clone();
+        let r = self.expr(range);
+        let bin = |me: &mut Self, op: BinOp, t: ValTy, a: Operand, b: Operand| {
+            me.set(
+                if matches!(op, BinOp::Add | BinOp::Sub | BinOp::RemU) {
+                    t
+                } else {
+                    ValTy::I32
+                },
+                Expr::Bin(op, t, a, b),
+            )
+        };
+        let out = self.temp(ValTy::I32);
+        if range.ty != Ty::range(Ty::Int) {
+            let low = bin(self, BinOp::LeS, ValTy::F64, r[0].clone(), x.clone());
+            let below = bin(self, BinOp::LtS, ValTy::F64, x.clone(), r[1].clone());
+            let at = bin(self, BinOp::Eq, ValTy::F64, x, r[1].clone());
+            let at_in = bin(self, BinOp::And, ValTy::I32, at, r[2].clone());
+            let high = bin(self, BinOp::Or, ValTy::I32, below, at_in);
+            self.emit(Inst::Set(out, Expr::Bin(BinOp::And, ValTy::I32, low, high)));
+            return vec![Operand::Local(out)];
+        }
+        let (first, last, step) = (r[0].clone(), r[1].clone(), r[2].clone());
+        let up = bin(self, BinOp::GtS, ValTy::I64, step.clone(), Operand::I64(0));
+        // Up: first <= x <= last, x - first a multiple of the step; down the
+        // other way. The differences are taken as unsigned: they can't be below
+        // zero once the ends hold, and can pass the largest int.
+        self.out.push(Vec::new());
+        let lo = bin(self, BinOp::LeS, ValTy::I64, first.clone(), x.clone());
+        let hi = bin(self, BinOp::LeS, ValTy::I64, x.clone(), last.clone());
+        let d = bin(self, BinOp::Sub, ValTy::I64, x.clone(), first.clone());
+        let off = bin(self, BinOp::RemU, ValTy::I64, d, step.clone());
+        let on = bin(self, BinOp::Eq, ValTy::I64, off, Operand::I64(0));
+        let both = bin(self, BinOp::And, ValTy::I32, lo, hi);
+        self.emit(Inst::Set(out, Expr::Bin(BinOp::And, ValTy::I32, both, on)));
+        let when_up = self.out.pop().expect("up");
+        self.out.push(Vec::new());
+        let lo = bin(self, BinOp::LeS, ValTy::I64, last, x.clone());
+        let hi = bin(self, BinOp::LeS, ValTy::I64, x.clone(), first.clone());
+        let d = bin(self, BinOp::Sub, ValTy::I64, first, x);
+        let size = bin(self, BinOp::Sub, ValTy::I64, Operand::I64(0), step);
+        let off = bin(self, BinOp::RemU, ValTy::I64, d, size);
+        let on = bin(self, BinOp::Eq, ValTy::I64, off, Operand::I64(0));
+        let both = bin(self, BinOp::And, ValTy::I32, lo, hi);
+        self.emit(Inst::Set(out, Expr::Bin(BinOp::And, ValTy::I32, both, on)));
+        let when_down = self.out.pop().expect("down");
+        self.emit_if(up, when_up, when_down);
+        vec![Operand::Local(out)]
+    }
+
+    /// `random(in: r)` over a range that isn't two ints written in the call [T4],
+    /// from the world's seed as every draw is. Ints: an empty range fails the run;
+    /// a step of one draws between its ends; any other step draws how many steps
+    /// from the first. Floats: a draw of 2^53 + 1 values (2^53 when the high end is
+    /// out) scaled onto the range, and kept inside it.
+    fn expr_random_in(&mut self, e: &TE) -> Vec<Operand> {
+        let TK::RandomIn(range) = &e.kind else {
+            unreachable!("`expr_random_in` lowers its own kind")
+        };
+        let r = self.expr(range);
+        let site = patina_host::fnv1a(
+            format!("{}@{}", self.body.qualified, e.range.start).as_bytes(),
+            patina_host::FNV_OFFSET,
+        );
+        let draw = |me: &mut Self, lo: Operand, hi: Operand| {
+            let out = me.temp(ValTy::I64);
+            me.emit(Inst::World {
+                op: WorldInst::Random { site },
+                args: vec![lo, hi, Operand::Local(SELF_ID)],
+                results: vec![out],
+            });
+            out
+        };
+        let empty_words = "`random(in:)` was given a range with nothing in it".to_string();
+        if range.ty != Ty::range(Ty::Int) {
+            let (lo, hi, end_in) = (r[0].clone(), r[1].clone(), r[2].clone());
+            // Empty: `hi < lo`, or `lo == hi` with the high end out.
+            let below = self.set(
+                ValTy::I32,
+                Expr::Bin(BinOp::LtS, ValTy::F64, hi.clone(), lo.clone()),
+            );
+            let same = self.set(
+                ValTy::I32,
+                Expr::Bin(BinOp::Eq, ValTy::F64, hi.clone(), lo.clone()),
+            );
+            let out_end = self.set(ValTy::I32, Expr::Un(UnOp::Eqz, ValTy::I32, end_in.clone()));
+            let same_out = self.set(
+                ValTy::I32,
+                Expr::Bin(BinOp::And, ValTy::I32, same, out_end.clone()),
+            );
+            let empty = self.set(
+                ValTy::I32,
+                Expr::Bin(BinOp::Or, ValTy::I32, below, same_out),
+            );
+            self.fault_if(empty, empty_words, e.range);
+            const ONE: i64 = 1 << 53;
+            let ext = self.set(
+                ValTy::I64,
+                Expr::Un(UnOp::ExtendU, ValTy::I32, end_in.clone()),
+            );
+            let top = self.set(
+                ValTy::I64,
+                Expr::Bin(BinOp::Add, ValTy::I64, Operand::I64(ONE - 1), ext),
+            );
+            let k = draw(self, Operand::I64(0), top);
+            let kf = self.set(
+                ValTy::F64,
+                Expr::Un(UnOp::I64ToF64, ValTy::I64, Operand::Local(k)),
+            );
+            let u = self.set(
+                ValTy::F64,
+                Expr::Bin(
+                    BinOp::DivS,
+                    ValTy::F64,
+                    kf,
+                    Operand::F64((ONE as f64).to_bits()),
+                ),
+            );
+            let span = self.set(
+                ValTy::F64,
+                Expr::Bin(BinOp::Sub, ValTy::F64, hi.clone(), lo.clone()),
+            );
+            let scaled = self.set(ValTy::F64, Expr::Bin(BinOp::Mul, ValTy::F64, span, u));
+            let v = self.temp(ValTy::F64);
+            self.emit(Inst::Set(
+                v,
+                Expr::Bin(BinOp::Add, ValTy::F64, lo.clone(), scaled),
+            ));
+            // Rounding may put it on the far side of an end: back inside.
+            let past = self.set(
+                ValTy::I32,
+                Expr::Bin(BinOp::LtS, ValTy::F64, hi.clone(), Operand::Local(v)),
+            );
+            let at_out = {
+                let at = self.set(
+                    ValTy::I32,
+                    Expr::Bin(BinOp::Eq, ValTy::F64, Operand::Local(v), hi.clone()),
+                );
+                self.set(ValTy::I32, Expr::Bin(BinOp::And, ValTy::I32, at, out_end))
+            };
+            let over = self.set(ValTy::I32, Expr::Bin(BinOp::Or, ValTy::I32, past, at_out));
+            let back = self.set(
+                ValTy::I32,
+                Expr::Bin(BinOp::LtS, ValTy::F64, Operand::Local(v), lo.clone()),
+            );
+            let wrong = self.set(ValTy::I32, Expr::Bin(BinOp::Or, ValTy::I32, over, back));
+            self.emit_if(wrong, vec![Inst::Set(v, Expr::Op(lo))], vec![]);
+            return vec![Operand::Local(v)];
+        }
+        let (first, last, step) = (r[0].clone(), r[1].clone(), r[2].clone());
+        let up = self.set(
+            ValTy::I32,
+            Expr::Bin(BinOp::GtS, ValTy::I64, step.clone(), Operand::I64(0)),
+        );
+        let (lo, hi, size) = (
+            self.temp(ValTy::I64),
+            self.temp(ValTy::I64),
+            self.temp(ValTy::I64),
+        );
+        self.emit_if(
+            up,
+            vec![
+                Inst::Set(lo, Expr::Op(first.clone())),
+                Inst::Set(hi, Expr::Op(last.clone())),
+                Inst::Set(size, Expr::Op(step.clone())),
+            ],
+            vec![
+                Inst::Set(lo, Expr::Op(last)),
+                Inst::Set(hi, Expr::Op(first.clone())),
+                Inst::Set(
+                    size,
+                    Expr::Bin(BinOp::Sub, ValTy::I64, Operand::I64(0), step.clone()),
+                ),
+            ],
+        );
+        let empty = self.set(
+            ValTy::I32,
+            Expr::Bin(
+                BinOp::LtS,
+                ValTy::I64,
+                Operand::Local(hi),
+                Operand::Local(lo),
+            ),
+        );
+        self.fault_if(empty, empty_words, e.range);
+        let out = self.temp(ValTy::I64);
+        let one = self.set(
+            ValTy::I32,
+            Expr::Bin(BinOp::Eq, ValTy::I64, Operand::Local(size), Operand::I64(1)),
+        );
+        self.out.push(Vec::new());
+        let v = draw(self, Operand::Local(lo), Operand::Local(hi));
+        self.emit(Inst::Set(out, Expr::Op(Operand::Local(v))));
+        let when_one = self.out.pop().expect("a step of one");
+        self.out.push(Vec::new());
+        let span = self.set(
+            ValTy::I64,
+            Expr::Bin(
+                BinOp::Sub,
+                ValTy::I64,
+                Operand::Local(hi),
+                Operand::Local(lo),
+            ),
+        );
+        let steps = self.set(
+            ValTy::I64,
+            Expr::Bin(BinOp::DivU, ValTy::I64, span, Operand::Local(size)),
+        );
+        let k = draw(self, Operand::I64(0), steps);
+        let moved = self.set(
+            ValTy::I64,
+            Expr::Bin(BinOp::Mul, ValTy::I64, Operand::Local(k), step),
+        );
+        self.emit(Inst::Set(
+            out,
+            Expr::Bin(BinOp::Add, ValTy::I64, first, moved),
+        ));
+        let when_more = self.out.pop().expect("a step of more");
+        self.emit_if(one, when_one, when_more);
+        vec![Operand::Local(out)]
     }
 
     /// What a nested pattern reads [C18]: whether a value is a case (its first
@@ -5902,6 +6211,10 @@ impl Lw<'_> {
                 Repr::Stack => vec![],
                 Repr::BlockPos => vec![Piece::Long; 3],
             },
+            // A range: its first, last and step; or its ends and whether the high
+            // one is in [T4].
+            Ty::Range(&Ty::Int) => vec![Piece::Long; 3],
+            Ty::Range(_) => vec![Piece::Float, Piece::Float, Piece::Int],
             _ => vec![],
         }
     }

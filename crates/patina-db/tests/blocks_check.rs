@@ -236,12 +236,12 @@ fn what_a_block_cant_have() {
         (
             "    on use(player: Player) {\n        let n = random(2)\n    }",
             "P0468",
-            "`random` takes a range written in the call: `random(in: 2..4)`",
+            "`random` takes a range: `random(in: 2..4)`",
         ),
         (
-            "    on use(player: Player) {\n        let n = random(in: 1s..2s)\n    }",
+            "    on use(player: Player) {\n        let n = random(in: true..false)\n    }",
             "P0469",
-            "`random(in:)` counts whole numbers in this compiler",
+            "`random(in:)` takes a range of ints, floats or quantities, and this is from a bool to a bool",
         ),
         (
             "    on every 20t, chance: 2.0 {\n        return\n    }",

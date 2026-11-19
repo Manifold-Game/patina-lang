@@ -1676,9 +1676,24 @@ impl Pass<'_> {
             | ExprKind::ToTrait { value: x, .. }
             | ExprKind::CaseIs { value: x, .. }
             | ExprKind::CaseField { value: x, .. }
-            | ExprKind::Has { value: x, .. } => {
+            | ExprKind::Has { value: x, .. }
+            | ExprKind::RandomIn(x) => {
                 let v = self.value(x);
                 self.read(&v, Some(e));
+                Val::Plain
+            }
+            ExprKind::RangeOf { from, to, step, .. } => {
+                for x in [Some(from), Some(to), step.as_ref()].into_iter().flatten() {
+                    let v = self.value(x);
+                    self.read(&v, Some(e));
+                }
+                Val::Plain
+            }
+            ExprKind::InRange { value, range } => {
+                for x in [value, range] {
+                    let v = self.value(x);
+                    self.read(&v, Some(e));
+                }
                 Val::Plain
             }
             ExprKind::CaseValue { args, .. } => {

@@ -122,6 +122,10 @@ pub enum Ty {
     /// A map from keys to values (`[int: Listing]`), in the order its entries were
     /// added [A5]: the key's type, then the value's.
     Map(&'static (Ty, Ty)),
+    /// A range of ints or of a float or quantity (`1..20`, `0 until n`, `1s..3s`),
+    /// by what it counts [T4]. No type is written for one: a local holds it, and
+    /// `in`, `for` and `random(in:)` take it.
+    Range(&'static Ty),
     Entity,
     Player,
     /// Another type of the host's prelude.
@@ -217,6 +221,25 @@ impl Ty {
             return Ty::Error;
         }
         Ty::Map(intern(&TYPES, (key, value)))
+    }
+
+    /// A range of `of`: ints, or a float or quantity. Range types are interned, so
+    /// a type stays `Copy` [T4].
+    pub fn range(of: Ty) -> Ty {
+        static TYPES: std::sync::OnceLock<std::sync::Mutex<Vec<&'static Ty>>> =
+            std::sync::OnceLock::new();
+        if of.is_error() {
+            return of;
+        }
+        Ty::Range(intern(&TYPES, of))
+    }
+
+    /// What a range counts.
+    pub fn range_of(self) -> Option<Ty> {
+        match self {
+            Ty::Range(t) => Some(*t),
+            _ => None,
+        }
     }
 
     /// A map's key type and value type.
@@ -357,6 +380,7 @@ impl Ty {
             Ty::List(t) => format!("[{}]", t.name(n)),
             Ty::Map(kv) => format!("[{}: {}]", kv.0.name(n), kv.1.name(n)),
             Ty::Opt(t) => format!("{}?", t.name(n)),
+            Ty::Range(t) => format!("range of {}s", t.name(n)),
             other => other.to_string(),
         }
     }
@@ -412,6 +436,7 @@ impl fmt::Display for Ty {
             Ty::Trait(_) | Ty::Thing(_) => "{trait}",
             Ty::List(t) => return write!(f, "[{t}]"),
             Ty::Map(kv) => return write!(f, "[{}: {}]", kv.0, kv.1),
+            Ty::Range(t) => return write!(f, "range of {t}s"),
             Ty::Entity => "Entity",
             Ty::Player => "Player",
             Ty::Host(_) => "{host type}",

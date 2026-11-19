@@ -387,8 +387,36 @@ pub enum ExprKind {
         value: Box<Expr>,
         with: Vec<String>,
     },
+    /// `a..b`, `a until b`, `a down_to b`, each perhaps with `step s`: a range,
+    /// its ends and step worked out in that order [T4].
+    RangeOf {
+        from: Box<Expr>,
+        to: Box<Expr>,
+        step: Option<Box<Expr>>,
+        kind: RangeKind,
+    },
+    /// `x in r`: whether a value is in a range, `x` worked out first [T4].
+    InRange {
+        value: Box<Expr>,
+        range: Box<Expr>,
+    },
+    /// `random(in: r)` over a range that isn't two ints written in the call: one of
+    /// its values, drawn from the world's seed [T4]. (`random(in: a..b)` stays
+    /// [`ExprKind::Random`].)
+    RandomIn(Box<Expr>),
     /// Already reported.
     Error,
+}
+
+/// Which way a range written out counts [T4].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum RangeKind {
+    /// `a..b`: up, both ends in.
+    To,
+    /// `a until b`: up, the end left out.
+    Until,
+    /// `a down_to b`: down, both ends in.
+    DownTo,
 }
 
 /// What a map is asked by a key [A5].
@@ -538,6 +566,9 @@ impl Clone for ExprKind {
             | K::CaseIs { .. }
             | K::CaseField { .. }
             | K::Has { .. }
+            | K::RangeOf { .. }
+            | K::InRange { .. }
+            | K::RandomIn(_)
             | K::TraitCall { .. }
             | K::ToTrait { .. } => clone_pair(self),
             K::Match { scrutinee, arms } => clone_match(scrutinee, arms),
@@ -799,6 +830,22 @@ fn clone_pair(k: &ExprKind) -> ExprKind {
             value: value.clone(),
             with: with.clone(),
         },
+        K::RangeOf {
+            from,
+            to,
+            step,
+            kind,
+        } => K::RangeOf {
+            from: from.clone(),
+            to: to.clone(),
+            step: step.clone(),
+            kind: *kind,
+        },
+        K::InRange { value, range } => K::InRange {
+            value: value.clone(),
+            range: range.clone(),
+        },
+        K::RandomIn(r) => K::RandomIn(r.clone()),
         K::ToTrait { value, name } => K::ToTrait {
             value: value.clone(),
             name: name.clone(),
@@ -1396,7 +1443,19 @@ pub fn children<'e>(e: &'e Expr, ex: &mut dyn FnMut(&'e Expr), st: &mut dyn FnMu
         ExprKind::ListAdd { item, .. } => ex(item),
         ExprKind::CaseIs { value, .. }
         | ExprKind::CaseField { value, .. }
-        | ExprKind::Has { value, .. } => ex(value),
+        | ExprKind::Has { value, .. }
+        | ExprKind::RandomIn(value) => ex(value),
+        ExprKind::RangeOf { from, to, step, .. } => {
+            ex(from);
+            ex(to);
+            if let Some(s) = step {
+                ex(s);
+            }
+        }
+        ExprKind::InRange { value, range } => {
+            ex(value);
+            ex(range);
+        }
         ExprKind::HostCall { receiver, args, .. } => {
             ex(receiver);
             args.iter().for_each(&mut *ex);
@@ -1663,7 +1722,19 @@ fn map_expr(e: &mut Expr, f: &dyn Fn(TextRange) -> TextRange) {
         | ExprKind::ToTrait { value: x, .. }
         | ExprKind::CaseIs { value: x, .. }
         | ExprKind::CaseField { value: x, .. }
-        | ExprKind::Has { value: x, .. } => map_expr(x, f),
+        | ExprKind::Has { value: x, .. }
+        | ExprKind::RandomIn(x) => map_expr(x, f),
+        ExprKind::RangeOf { from, to, step, .. } => {
+            map_expr(from, f);
+            map_expr(to, f);
+            if let Some(s) = step {
+                map_expr(s, f);
+            }
+        }
+        ExprKind::InRange { value, range } => {
+            map_expr(value, f);
+            map_expr(range, f);
+        }
         ExprKind::OptChain { value, then, .. } => {
             map_expr(value, f);
             map_expr(then, f);

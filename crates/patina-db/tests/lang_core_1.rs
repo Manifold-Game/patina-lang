@@ -160,3 +160,36 @@ fn struct_defaults_are_the_records_element_defaults() {
         "only the vars whose records hold a default"
     );
 }
+
+// ---- 3. ranges (T4) and closures --------------------------------------------------
+
+const RANGES: &str = "component Ranges {
+    var out = 0
+    var limit = 4
+
+    fn small(x: int) -> bool => x < limit
+
+    on use(other) {
+        for i in 0 until 10 step 3 { out += i }
+        for i in 5 down_to 1 { out += 100 * i }
+        let r = -2..2
+        for i in r { out += 10000 }
+        if 7 in 0..10 step 7 { out += 1000000 }
+        if 1.5s in 1s until 2s { out += 10000000 }
+        var xs: [int] = []
+        for i in 0 until 6 { xs.add(i) }
+        let low = x => x < limit
+        out += 100000000 * (xs.count(low) + xs.count(small))
+    }
+}
+";
+
+#[test]
+fn ranges_and_kept_closures_run_compiled() {
+    let Some(_) = backend() else { return };
+    // 0+3+6+9, 100*(5+4+3+2+1), 5 * 10000, 7 in, 1.5s in, (4 + 4) * 10^8.
+    let want = 18 + 1500 + 50000 + 1000000 + 10000000 + 800000000;
+    let start = Bytes::default().int(0).int(4).done();
+    let after = Bytes::default().int(want).int(4).done();
+    assert_eq!(used(RANGES, "Ranges", "ranges", start), after);
+}
