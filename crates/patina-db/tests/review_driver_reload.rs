@@ -267,26 +267,27 @@ fn r9_a_part_that_starts_or_stops_being_sent_to_players_needs_a_restart() {
         .replace("        cooldown.start_for(holder)\n", "");
     assert_ne!(staff, apart["scripts/frost_staff.pta"]);
     apart.insert("scripts/frost_staff.pta".into(), staff);
+    let stopped = [(
+        "P0970",
+        "this edit needs a restart: `Cooldown`'s settings stop being sent to players' machines (no predicted code reads them any more), and the engine changes who a part is sent to only at a start"
+    )];
     let w = saved(&mut s, &apart);
     assert_eq!(
         w.iter()
             .map(|(c, _, m)| (*c, m.as_str()))
             .collect::<Vec<_>>(),
-        [(
-            "P0970",
-            "this edit needs a restart: `Cooldown`'s settings stop being sent to players' machines (no predicted code reads them any more), and the engine changes who a part is sent to only at a start"
-        )]
+        stopped
     );
-    let w = saved(&mut s, &frost);
+    // The engine refused that reload and runs the code it had (D55): saving the
+    // edit again says so again, and taking it back says nothing.
+    let w = saved(&mut s, &apart);
     assert_eq!(
         w.iter()
             .map(|(c, _, m)| (*c, m.as_str()))
             .collect::<Vec<_>>(),
-        [(
-            "P0970",
-            "this edit needs a restart: `Cooldown`'s settings start being sent to players' machines (predicted code reads them now), and the engine changes who a part is sent to only at a start"
-        )]
+        stopped
     );
+    assert_eq!(saved(&mut s, &frost), []);
 }
 
 #[test]

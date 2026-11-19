@@ -239,9 +239,9 @@ fn dropping_the_cooldown_is_refused_for_replication() {
             "        cooldown.start_for(holder)\n        casts += 1\n",
         )
     });
-    // The build compares a save with the last build it wrote, which is the one the
-    // engine refused: so it warns of the way back too, though the game never left.
-    eprintln!("restored: {warnings:#?}");
+    // The build compares a save with what the game runs, which the refused reload
+    // left as it was: the way back is no edit to it (D55).
+    assert!(warnings.is_empty(), "restored: {warnings:#?}");
     reload::reloaded_with(&mut w.server, &mut [&mut w.ada], MOD_ID);
     w.no_problems();
     w.server.shutdown().unwrap();
