@@ -502,7 +502,10 @@ Limits are for each mod, each tick:
   when a block isn't registered.
 - **A brush takes blueprints as a list** (`[Blueprint]`), an option the editor resolves when
   a stroke starts; one blueprint alone, or a blueprint named in its code, isn't built
-  (P0958).
+  (P0958). A blueprint another mod ships (its `enki:blueprints` files) is named in the
+  brush mod's `assets.txt` (`blueprint game:oak_small`): the compiler doesn't read a
+  provider's file list. A dependency's blocks (its `data/declarations/blocks.ron`) and
+  block traits (its `data/block_traits/`) are known from its data.
 - **`area.scatter`** puts a point on the top of a column only where the column has one, and
   keeps it `spacing` from the points before it in (x, z) order. Its draws come from the
   stroke's seed and the column, so the hover's preview places what the stroke does where

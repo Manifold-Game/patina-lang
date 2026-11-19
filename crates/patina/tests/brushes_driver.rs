@@ -9,7 +9,7 @@ use std::rc::Rc;
 
 use patina::disk::MemDisk;
 use patina::driver::{EXTENDS_BEGIN, EXTENDS_END, with_extends};
-use review_driver_support::{backend, root, session};
+use review_driver_support::{backend, root, session, withs};
 
 const MOD_TOML: &str = "[package]
 id = \"brushes\"
@@ -87,4 +87,51 @@ fn a_build_of_a_mod_with_brushes_writes_its_extends() {
     let out = s.build(true, false).unwrap();
     assert!(out.built, "{:#?}", out.diagnostics);
     assert_eq!(disk.text("mod/mod.toml").unwrap(), format!("{MOD_TOML}\n"));
+}
+
+/// A dependency's blocks (its `data/declarations/blocks.ron`) and block traits (its
+/// `data/block_traits/`) are what a brush names, as any asset its data declares:
+/// strata, and a brush asking a block whether it is a liquid, build with no
+/// `assets.txt` [rung 16].
+#[test]
+fn a_dependencys_blocks_and_traits_are_named_with_no_assets_txt() {
+    let Some(backend) = backend() else { return };
+    let disk = Rc::new(MemDisk::new());
+    disk.put(
+        "mod/mod.toml",
+        format!("{MOD_TOML}\n[deps]\nbase-strata = \"^0.1\"\n"),
+    );
+    let pack = "with/base-strata";
+    disk.put(
+        format!("{pack}/mod.toml"),
+        "[package]\nid = \"base-strata\"\nname = \"base-strata\"\nversion = \"0.1.0\"\nsdk = \"0.2\"\nside = \"both\"\nkind = \"data-pack\"\ndata_format = 1\nnamespace = \"base\"\n\n[assets]\ndir = \"assets\"\n",
+    );
+    let mut list = Vec::new();
+    for name in ["stone", "sandstone", "red_sandstone", "water"] {
+        disk.put(
+            format!("{pack}/assets/blocks/{name}.ron"),
+            format!(
+                "Block(name: \"base:{name}\", is_solid: true, textures: All(\"base:block/{name}\"))\n"
+            ),
+        );
+        list.push(format!("\"blocks/{name}.ron\""));
+    }
+    disk.put(
+        format!("{pack}/data/declarations/blocks.ron"),
+        format!("[{}]\n", list.join(", ")),
+    );
+    disk.put(
+        format!("{pack}/data/block_traits/liquid.ron"),
+        "Trait(id: \"base:liquid\", kind: Membership)\n",
+    );
+    let strata =
+        std::fs::read(root().join("examples/scripts/10-scatter-brush/strata.pta")).unwrap();
+    disk.put("mod/scripts/strata.pta", strata);
+    disk.put(
+        "mod/scripts/wet.pta",
+        "brush Wet {\n    fn cell(at: BlockPos, now: Block) -> Block? {\n        if now.has_trait(@base:liquid) { return @base:stone }\n        return none\n    }\n}\n",
+    );
+    let mut s = session(&disk, &backend, &withs(&["base-strata"]));
+    let out = s.build(true, false).unwrap();
+    assert!(out.built, "{:#?}", out.diagnostics);
 }

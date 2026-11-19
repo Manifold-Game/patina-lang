@@ -25,6 +25,9 @@ pub fn kind_of_folder(folder: &str) -> Option<&'static str> {
         "damage_types" => "damage_type",
         "amount_kinds" => "amount",
         "tags" => "tag",
+        // A block trait a pack declares (`Trait(id: "base:liquid", …)`): what a
+        // brush asks a block [rung 16].
+        "block_traits" => "trait",
         _ => return None,
     })
 }
@@ -214,7 +217,35 @@ pub fn add_listed(assets: &mut Assets, text: &str) {
 
 #[cfg(test)]
 mod tests {
-    use super::engine_keys;
+    use super::{add_data_file, engine_keys};
+
+    /// A pack's block traits are the traits a brush names: the declarations', never
+    /// a patch's target.
+    #[test]
+    fn a_packs_block_traits_are_traits() {
+        let mut assets = patina_sema::Assets::default();
+        add_data_file(
+            &mut assets,
+            "data/block_traits/liquid.ron",
+            "[Trait(id: \"base:liquid\", kind: Membership), Trait(id: \"base:hot\", kind: Bool)]",
+        );
+        add_data_file(
+            &mut assets,
+            "data/block_traits/more.update.ron",
+            "[Patch(target: \"base:liquid\", ops: [Append(path: [\"members\"], value: [\"base:oil\"])])]",
+        );
+        let got: Vec<(String, String)> = assets
+            .iter()
+            .map(|(k, kind)| (k.to_string(), kind.to_string()))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                ("base:hot".to_string(), "trait".to_string()),
+                ("base:liquid".to_string(), "trait".to_string()),
+            ]
+        );
+    }
 
     /// The content list's form (docs/engine-content/README.md): `entries` of a kind a
     /// mod names are its keys; other kinds, `debt`, a `why` and comments are not.
