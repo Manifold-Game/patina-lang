@@ -2560,17 +2560,28 @@ impl Cx<'_> {
             }
             AK::Field { base, name } => self.field(base, name, e.0, range),
             AK::Call { callee, args } => self.call(callee, &args, range, expected, how),
+            // Here too, so a nested `match` is not also a level of `other_expr`'s.
+            AK::Match(m) => self.match_expr(m, expected, range, how.statement),
             _ => self.other_expr(e, expected, range, how),
         };
         self.depth -= 1;
+        self.expr_end(&mut out, map_ok, expected);
+        out
+    }
+
+    /// What [`Self::expr`] does to a value once it is checked. Out of line, so the
+    /// frame of `expr`, a level of all nested code, holds only the value (call K;
+    /// on Windows, coercing in place there cost two more values' room a level).
+    #[inline(never)]
+    fn expr_end(&mut self, out: &mut Expr, map_ok: bool, expected: Option<Ty>) {
         // A map is asked what it holds, or looped over: it is not a value of its
-        // own in this compiler [A5]. Out of line, so this frame stays small.
+        // own in this compiler [A5].
         if !map_ok && matches!(out.ty, Ty::Map(_)) {
-            self.not_a_map_value(&mut out);
+            self.not_a_map_value(out);
         }
-        match expected {
-            Some(want) => self.coerce(out, want),
-            None => out,
+        if let Some(want) = expected {
+            let checked = std::mem::replace(out, error_expr(out.range));
+            *out = self.coerce(checked, want);
         }
     }
 
@@ -2588,7 +2599,6 @@ impl Cx<'_> {
             AK::Try(inner) => self.try_expr(inner, range),
             AK::Binary { lhs, op, rhs } => self.or_else(lhs, op, rhs, range),
             AK::OrExit { lhs, op, exit } => self.or_exit(lhs, op, exit, range),
-            AK::Match(m) => self.match_expr(m, expected, range, how.statement),
             AK::DotCase(name) => self.dot_case(name, expected, range),
             AK::Wait(w) => self.wait(w, expected, range, how.statement),
             AK::Start(inner) => self.start(inner, range),
@@ -3232,35 +3242,87 @@ impl Cx<'_> {
         range: TextRange,
         statement: bool,
     ) -> Expr {
-        let Some(s) = m.scrutinee() else {
+        // A level of every nested `match`: across its arms it holds two boxes, and
+        // the rest is out of line (call K; 9d41f3e's `Arm`s and values held here
+        // took nested matches past the 1 MiB stack on Windows).
+        let Some((x, mut arms)) = self.match_head(m, expected) else {
             return error_expr(range);
         };
-        let x = self.handled(s);
-        let Some(mut arms) = self.match_over(&x, expected) else {
-            return error_expr(range);
-        };
-        arms.subject.0 = node_text(s);
         for arm in m.arms() {
-            self.scopes.push(Vec::new());
-            if let Some(pat) = self.arm_pattern(arm, x.ty, &mut arms) {
-                let guard = self.arm_guard(arm, &pat, &arms);
-                let mut stmts = Vec::new();
-                // As a statement each arm is checked for itself: nothing is wanted
-                // of its value, nor of the next arm's.
-                if statement {
-                    arms.value_ty = None;
-                }
-                let value = self.arm_body(arm.body(), &mut arms.value_ty, &mut stmts, !statement);
-                arms.arms.push(Arm {
-                    pat,
-                    guard,
-                    stmts,
-                    value,
-                });
-            }
-            self.scopes.pop();
+            self.match_arm(arm, x.ty, &mut arms, statement);
         }
-        self.match_of(x, arms, expected, range, statement)
+        self.match_end(x, arms, expected, range, statement)
+    }
+
+    /// What a `match` is over: its value, checked, and the arms' record.
+    #[inline(never)]
+    fn match_head(
+        &mut self,
+        m: ast::MatchExpr<'_>,
+        expected: Option<Ty>,
+    ) -> Option<(Box<Expr>, Box<Arms>)> {
+        let s = m.scrutinee()?;
+        let x = self.handled(s);
+        let mut arms = self.match_over(&x, expected)?;
+        arms.subject.0 = node_text(s);
+        Some((Box::new(x), arms))
+    }
+
+    /// One arm of a `match`: what it matches and its `where` (out of line), then its
+    /// body, which is where the checker goes a level deeper.
+    fn match_arm(&mut self, arm: ast::MatchArm<'_>, subject: Ty, arms: &mut Arms, statement: bool) {
+        self.scopes.push(Vec::new());
+        if self.arm_head(arm, subject, arms, statement) {
+            let Arms {
+                value_ty,
+                arms: checked,
+                ..
+            } = arms;
+            let a = checked.last_mut().expect("arm_head pushed the arm");
+            a.value = self.arm_body(arm.body(), value_ty, &mut a.stmts, !statement);
+        }
+        self.scopes.pop();
+    }
+
+    /// An arm's pattern and `where`: the arm, its body still to check, goes on the
+    /// record (false when its pattern is a mistake: its code is not checked).
+    #[inline(never)]
+    fn arm_head(
+        &mut self,
+        arm: ast::MatchArm<'_>,
+        subject: Ty,
+        arms: &mut Arms,
+        statement: bool,
+    ) -> bool {
+        let Some(pat) = self.arm_pattern(arm, subject, arms) else {
+            return false;
+        };
+        let guard = self.arm_guard(arm, &pat, arms);
+        // As a statement each arm is checked for itself: nothing is wanted of its
+        // value, nor of the next arm's.
+        if statement {
+            arms.value_ty = None;
+        }
+        arms.arms.push(Arm {
+            pat,
+            guard,
+            stmts: Vec::new(),
+            value: None,
+        });
+        true
+    }
+
+    /// The `match`, its arms checked.
+    #[inline(never)]
+    fn match_end(
+        &mut self,
+        x: Box<Expr>,
+        arms: Box<Arms>,
+        expected: Option<Ty>,
+        range: TextRange,
+        statement: bool,
+    ) -> Expr {
+        self.match_of(*x, arms, expected, range, statement)
     }
 
     /// An arm's `where`: a `bool`, read with the arm's names in scope. Only an arm
@@ -4015,28 +4077,7 @@ impl Cx<'_> {
             MemberOf::EntityComponent(ci) => remote_of(receiver, ci, range),
             MemberOf::Amount => self.amount_op(receiver, n, call, range, how),
             MemberOf::EnumName => enum_name_of(receiver, range),
-            MemberOf::Host(member) => {
-                let Some(args) = call.filter(|_| member.kind == MemberKind::Fn) else {
-                    return self.host_value(receiver, member, n, call, range);
-                };
-                if member.target.as_deref() == Some("guest:block.near") {
-                    self.near_within(args);
-                }
-                // A brain's memory, typed by its kind [H6].
-                let Some(member) = self.memory_member(member, args) else {
-                    self.args_alone(Some(args));
-                    return error_expr(range);
-                };
-                let (names, defaults) = host_params(&member);
-                let checked = self.args_with(&member.name, &names, &defaults, args, range);
-                let fails = member.fails.is_some();
-                let e = self.host_call_of(receiver, member, checked, n.range, range);
-                // A host function that can fail is handled as a mod's is [A1].
-                if fails && !how.handled {
-                    self.unhandled(&e, &n.text);
-                }
-                e
-            }
+            MemberOf::Host(member) => self.host_member(receiver, member, n, call, range, how),
             MemberOf::Query => self.query(n, call.unwrap_or(&[]), range),
             MemberOf::DataAll => self.data_all(n, call.unwrap_or(&[]), range),
             MemberOf::DataRevision => self.data_revision(n, call.unwrap_or(&[]), range),
@@ -4049,13 +4090,9 @@ impl Cx<'_> {
             // call, and holds only what it needs across one (call K).
             MemberOf::TraitFn(t, mi) => self.trait_call(receiver, t, mi, call, range),
             MemberOf::ThingEntity => thing_entity(receiver, range),
-            MemberOf::OfThingEntity(member) => self.host_value(
-                Box::new(thing_entity(receiver, range)),
-                member,
-                n,
-                call,
-                range,
-            ),
+            MemberOf::OfThingEntity(member) => {
+                self.of_thing_entity(receiver, member, n, call, range)
+            }
             MemberOf::Count => count_of(receiver, range),
             MemberOf::Map => self.map_member(receiver, n, call, range),
             MemberOf::ListFn(kind) => self.list_fn(receiver, kind, n, call, range),
@@ -4068,6 +4105,54 @@ impl Cx<'_> {
             }
             MemberOf::Refused => error_expr(range),
         }
+    }
+
+    /// A host member read or called on `receiver`. Out of line, as every arm of
+    /// [`Self::member`] that holds values of its own: `member` is a level of every
+    /// nested call (call K).
+    #[inline(never)]
+    fn host_member(
+        &mut self,
+        receiver: Box<Expr>,
+        member: Box<crate::prelude::HostMember>,
+        n: &SyntaxToken,
+        call: Option<&[ast::Arg<'_>]>,
+        range: TextRange,
+        how: How,
+    ) -> Expr {
+        let Some(args) = call.filter(|_| member.kind == MemberKind::Fn) else {
+            return self.host_value(receiver, member, n, call, range);
+        };
+        if member.target.as_deref() == Some("guest:block.near") {
+            self.near_within(args);
+        }
+        // A brain's memory, typed by its kind [H6].
+        let Some(member) = self.memory_member(member, args) else {
+            self.args_alone(Some(args));
+            return error_expr(range);
+        };
+        let (names, defaults) = host_params(&member);
+        let checked = self.args_with(&member.name, &names, &defaults, args, range);
+        let fails = member.fails.is_some();
+        let e = self.host_call_of(receiver, member, checked, n.range, range);
+        // A host function that can fail is handled as a mod's is [A1].
+        if fails && !how.handled {
+            self.unhandled(&e, &n.text);
+        }
+        e
+    }
+
+    /// A member of the entity a thing is on, read on the thing: `thing.position`.
+    #[inline(never)]
+    fn of_thing_entity(
+        &mut self,
+        thing: Box<Expr>,
+        member: Box<crate::prelude::HostMember>,
+        n: &SyntaxToken,
+        call: Option<&[ast::Arg<'_>]>,
+        range: TextRange,
+    ) -> Expr {
+        self.host_value(Box::new(thing_entity(thing, range)), member, n, call, range)
     }
 
     /// Function `mi` of trait `t`, called on a thing that offers it [X3].
