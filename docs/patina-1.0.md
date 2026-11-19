@@ -6,7 +6,9 @@ that is cut instead is struck through with the decision that cut it.
 
 As of 2026-11-19: patina-lang `main` at `0600940` (rung 15), the engine's
 `claude/patina-slice` at `d3bc73a70b`. Everything here was found by reading; nothing was
-built or run.
+built or run. Batch A (`batch/2026-11-19a`: the formatter, the language server's
+milestone 1, the speed benchmark and lang-core-1, against engine `ef041bfd4f`) ticked
+the items it built, each with its commit; the counts and the table follow.
 
 **Sources.** `dec:N` is a line of [decisions.md](decisions.md), `lim:N` of
 [limits.md](limits.md), `sN §x` a section of `docs/slice-N-report.md`, `prelude:N` a line
@@ -19,15 +21,15 @@ checked at `ef80ac4` and rung 15's `8667bd6`).
 
 | # | Criterion | State | Measured | Next step |
 |---|---|---|---|---|
-| 1 | Every decision built or cut | open | 334 decided entries; 43 of the 91 sketchbook IDs (47%) have a part not built; 7 entries still open; 8 provisional calls | lists (C01), then the rest by section |
+| 1 | Every decision built or cut | open | 334 decided entries; 40 of the 91 sketchbook IDs (44%) have a part not built; 7 entries still open; 8 provisional calls | lists (C01), then the rest by section |
 | 2 | Every engine call reachable or left out on purpose | open | 67 of 146 members reachable (46%), 23 used by the glue only, 7 left out on purpose, 49 not; 23 of 55 events handled (42%) | write the left-out list and a test that holds it |
 | 3 | The base library in Patina, no stand-ins | open | 0 Patina files in the base library; 7 of 12 example folders build on 12 stand-in scripts and 3 prelude stand-ins | spec the base library (backlog 10) |
-| 4 | Speed targets measured and met | partly | hot reload measured at 92–594 ms on native (met on the examples); the native and Lua/Python ratios never measured | a compute benchmark suite |
-| 5 | The minimum tools | in progress | 1 of 6 built (the formatter, on a branch); the language server started | language server milestone 1 |
+| 4 | Speed targets measured and met | partly | hot reload measured at 92–594 ms on native (met on the examples); compute measured ([performance.md](performance.md)): against a Rust wasm mod four kernels of five hold and maps miss (28×); against native, CPython and Lua 5.4 several miss | maps (a hash index), then fuel folding and inlining |
+| 5 | The minimum tools | in progress | the formatter and the language server's milestone 1 (diagnostics, fixes, hover, definition, formatting) built | language server milestone 2 (completion) |
 | 6 | Outside creators built real things | open | 0 outside creators; the name is not cleared and the repository is private | the owner's: name, landing, a first creator |
 | 7 | A written reference and a promise about change | open | no reference; the draft grammar stops at rung 7; no change policy | write the reference from decisions.md |
 
-The checklist below holds 148 items: 6 done, 142 not (78 of them under criterion 1).
+The checklist below holds 148 items: 15 done, 133 not (72 of them under criterion 1).
 
 The ladder at `0600940` ([ladder.md](ladder.md)): 24 of 28 example scripts compile (86%),
 33 of 36 mistakes give their designed first error (92%). The four scripts left belong to
@@ -41,8 +43,9 @@ are what is decided and not built yet. Each needs building, or cutting with a re
 decision. Studio and editor promises are under criterion 5; base library content is under
 criterion 3.
 
-The sketchbook IDs with a part below (43 of 91): A4 A5 A6 A8 B2 B3 B4 B5 B6 B7 C5 C9 C11
-C12 E1-E7 H3 H6 H7 M3 O4 O5 O6 O8 P1 P5 P6 Q2 Q7 T3 T4 T5 T6 X2 X3 X4 X5 X6. Counted by
+The sketchbook IDs with a part below not built (40 of 91; batch A finished A4, C12 and
+T4): A5 A6 A8 B2 B3 B4 B5 B6 B7 C5 C9 C11 E1-E7 H3 H6 H7 M3 O4 O5 O6 O8 P1 P5 P6 Q2 Q7 T3
+T5 T6 X2 X3 X4 X5 X6. Counted by
 reading this list against the IDs; entries without an ID (those "decided under the owner's
 delegation") aren't in the 91.
 
@@ -52,25 +55,33 @@ delegation") aren't in the 91.
 - [ ] Maps in full: keys of enums, teams and entities; any value type; `m[k, or: d]` and
   `+=` through a key; a map as a value (A5, dec:702-740). FL C03, lim:149-167.
 - [ ] A synced map sent entry by entry (A5, dec:712-714). Engine E4; FL C04.
-- [ ] Ranges: `until`, `down_to`, `step`, a range as a value (`wave in 15..20`,
-  `random(in: 1s..3s)`) (T4, dec:744-750). Parsed, not checked: FL C10, lim:125-126.
-- [ ] Closures anywhere a function value fits, not only in a list call (dec:683-686,
-  696-698). FL C10.
-- [ ] `match`: `where` on an arm, patterns inside a case's values, literal patterns,
-  `Entity with X` arms (dec:247, 259-261). FL C18.
-- [ ] Struct fields with defaults (A4, dec:572-573). lim:236-237, s10 §11.
+- [x] Ranges: `until`, `down_to`, `step`, a range as a value (`wave in 15..20`,
+  `random(in: 1s..3s)`) (T4, dec:744-750). lang-core-1 `17ef43b` (batch A); a range
+  lives in locals, `in`, `for` and `random(in:)`, with no written type (PROVISIONAL).
+- [x] Closures anywhere a function value fits, not only in a list call (dec:683-686,
+  696-698). lang-core-1 `17ef43b` (batch A): with no function type decided, "anywhere"
+  is a closure kept in a `let` and a component function named where one fits; a closure
+  is no value to pass, return or keep (PROVISIONAL).
+- [x] `match`: `where` on an arm, patterns inside a case's values, literal patterns,
+  `Entity with X` arms (dec:247, 259-261). lang-core-1 `22fbb4b`, and `none =>` over a
+  `T?` `bb90280` (batch A).
+- [x] Struct fields with defaults (A4, dec:572-573): they reach the engine as element
+  defaults. lang-core-1 `faafc1d` (batch A); a default is a value written out.
 - [ ] `unique struct` and `destroy()` (A6, dec:605-611). Only the draft parser knows
   `unique` (`patina-syntax/src/parser.rs:277`); the checker has neither.
 - [ ] An amount as a struct's field, and more than one stack in a struct (A6, dec:663-665).
   FL C25, lim:215-216.
-- [ ] `fn min(values: ..int)`: a parameter taking any number of values (C12, dec:154).
-  No checker support found.
+- [x] `fn min(values: ..int)`: a parameter taking any number of values (C12, dec:154),
+  and `min`/`max` of two or more. lang-core-1 `5bc37ee` (batch A); on the mod's own
+  components' and structs' functions.
 - [ ] A mod's own generic functions, and a trait as a `var`'s, field's or list's type
   (dec:1351-1356). FL C17, C19.
 - [ ] `text` translated for each reader; `Item.name` and quest titles as `text` (C11,
   dec:213-214, 1728-1730). lim:220-221.
 - [ ] A `Moment` in text and as a setting (A8, dec:469-472). FL C27, lim:377.
-- [ ] Optional component vars of any type, not only tasks and enums (dec:226-234).
+- [x] Optional component vars of any type, not only tasks and enums (dec:226-234).
+  lang-core-1 `2ae3772` (batch A); `upgrade(old)` can't read an optional var's older
+  copy yet.
 - [ ] `sync` events (C9, dec:394-395). No checker support found.
 - [ ] Rates over units other than seconds (dec:180-184). lim:139.
 
@@ -324,12 +335,17 @@ The targets ([performance-goals.md](performance-goals.md)): about 2-5× native o
 5-20× faster than Lua, Python or GDScript, and sub-second hot reload. That page still
 says "no compiler exists yet": every speed figure on it is a projection.
 
-- [ ] A compute benchmark suite (tight loops, maths, a list walk) in Patina, Rust native
-  and Rust-to-wasm. None exists in the repository.
-- [ ] Measured against native: goal about 2-5× slower. Not measured.
+- [x] A compute benchmark suite (tight loops, maths, a list walk) in Patina, Rust native
+  and Rust-to-wasm: `bench/` (ints, floats, structs, strings, maps, a gameplay kernel;
+  CPython, Lua 5.4 and LuaJIT too), `bench/run.sh`. perf-speed `fb9de2e` (batch A).
+- [ ] Measured against native: goal about 2-5× slower. Measured ([performance.md](performance.md)):
+  ints 3.9×, floats 2.6×, strings 1.2× hold; structs 6.0× and maps 41× miss.
 - [ ] Measured against a Rust wasm mod: goal about 2-4× on tight loops, 1-1.5× on gameplay
-  code. Not measured.
-- [ ] Measured against Lua, Luau, Python and GDScript: goal 5-20× faster. Not measured.
+  code. Measured: ints 2.36×, structs 2.43×, floats 0.99×, strings 0.44× hold; maps 28×
+  miss; gameplay 0.68× (Patina faster).
+- [ ] Measured against Lua, Luau, Python and GDScript: goal 5-20× faster. Measured against
+  CPython (16-31× on ints, floats, structs; strings 3.8× and maps 0.31× miss) and Lua 5.4
+  (ints 4.55×, floats 3.5×, maps 0.03× miss); Luau and GDScript not measured.
 - [x] Sub-second hot reload on native, measured on the examples: a save reaches live code
   in 92-594 ms headless and 0.46-0.7 s in the game, the watch polling twice a second; a
   build takes 22-50 ms (s3:233, s4:320, s5:302-303, s6:311, s7:350-351, s8:340).
@@ -353,21 +369,23 @@ Today a creator has `patina check`, `build`, `watch` (errors at save, the world 
 the last good build) and `publish` (`crates/patina/src/main.rs:111-137`). The checker
 already attaches fixes to its errors (`patina-sema/src/diag.rs:15-43`).
 
-- [ ] Errors as you type: the language server's diagnostics. In progress: `tools/lsp`
-  started at `0600940`, no commits yet (brief: `specs/tools-lsp.brief.md`, milestone 1).
-- [ ] Hover with types and docs, and each name's mod and version (X1, dec:44). Language
-  server milestone 1.
+- [x] Errors as you type: the language server's diagnostics (`patina lsp`, the front end
+  per edit and `patina check`'s full build once edits stop). tools-lsp `fd67c79`
+  (batch A).
+- [x] Hover with types and docs, and each name's mod and version (X1, dec:44). tools-lsp
+  `fd67c79`; lang-core-1's syntax (nested cases, ranges, `..T`) in batch A.
 - [ ] Completion, in scripts and in data files (Q2, dec:1551-1552). Language server
   milestone 2.
 - [ ] Quick fixes as code actions (milestone 1), covering the decided ones: missing match
   arms (dec:239), a bare value into `return` (dec:242-243), wrap in `server { }`
   (dec:1200-1201), add `sync` to a bound var (dec:408), add a block property (dec:818-819),
   move a chance into the timer's header (dec:860-861), insert the hand-over of a unique
-  value (dec:661-662).
+  value (dec:661-662). Code actions built (tools-lsp `fd67c79`, batch A): each fix the
+  checker attaches is one. The checker has no fix yet for missing arms or `sync`.
 - [ ] Interpolations as nodes of the syntax tree, for hover and rename inside text (FL C33).
-- [x] The formatter: `patina fmt [--check]` and `patina_syntax::format::format`, on
-  `tools/fmt` at `02973f7` (3.3 ms per 1,000 lines, idempotent over 155 files). Not on
-  main yet; the owner's review of rules R1 and R2 is pending.
+- [x] The formatter: `patina fmt [--check]` and `patina_syntax::format::format`,
+  `tools/fmt` `02973f7` (3.3 ms per 1,000 lines, idempotent over 155 files), with
+  lang-core-1's syntax, in batch A. The owner's review of rules R1 and R2 is pending.
 - [ ] The studio connection. Built: the development session (`patina watch --dev-mod`,
   live reload on native and browser clients), `/scripts problems`, `/scripts hold`,
   `step`, `resume` and `break on` (engine `manifold-engine/src/script_hold.rs`), and
