@@ -311,7 +311,11 @@ pub fn check_block(sig: &ComponentSig, diags: &mut Vec<Diagnostic>) {
     let Some(def) = &b.def else { return };
     // A name the engine keeps for a block's orientation or connections: it would
     // refuse the whole type at boot.
-    for p in def.properties.iter().filter(|p| RESERVED_NAMES.contains(&p.name.as_str())) {
+    for p in def
+        .properties
+        .iter()
+        .filter(|p| RESERVED_NAMES.contains(&p.name.as_str()))
+    {
         diags.push(
             Diagnostic::error(
                 "P0477",

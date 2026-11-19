@@ -884,7 +884,12 @@ pub fn held_calls(
                 .find(|c| c.is_component() && c.name == *component)
                 .and_then(|c| c.func(func))
                 .filter(|(_, f)| f.public && f.ret == Ty::Unit && f.fails.is_none())
-                .map(|(_, f)| f.params.iter().map(|p| (p.label().to_string(), p.ty)).collect()),
+                .map(|(_, f)| {
+                    f.params
+                        .iter()
+                        .map(|p| (p.label().to_string(), p.ty))
+                        .collect()
+                }),
             Held::Host { part, func } => {
                 let receiver = match part {
                     Some(part) => prelude
@@ -4309,7 +4314,8 @@ fn fn_sig(
         // `for length: time`: callers write `for:`, the body reads `length` [C12].
         let pname = p.inner().unwrap_or(label);
         if p.inner().is_none()
-            && (patina_syntax::is_reserved(&label.text) || matches!(label.text.as_str(), "true" | "false"))
+            && (patina_syntax::is_reserved(&label.text)
+                || matches!(label.text.as_str(), "true" | "false"))
         {
             diags.push(
                 Diagnostic::error(
@@ -4411,7 +4417,14 @@ fn fn_sig(
             with_at: p.ty().map_or(pname.range.end, |t| t.range().end),
             with_ranges: p
                 .ty()
-                .map(|t| t.item().unwrap_or(t).with().iter().map(|w| w.range).collect())
+                .map(|t| {
+                    t.item()
+                        .unwrap_or(t)
+                        .with()
+                        .iter()
+                        .map(|w| w.range)
+                        .collect()
+                })
                 .unwrap_or_default(),
             // Refused above (P0911), it is still what a call that leaves the
             // parameter out means: the call is not also told it needs it.

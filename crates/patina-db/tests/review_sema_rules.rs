@@ -774,7 +774,12 @@ component E31 {
     ) else {
         return;
     };
-    assert_eq!(seen(&o), [("P0316", 14, "e".to_string())], "{:#?}", o.errors());
+    assert_eq!(
+        seen(&o),
+        [("P0316", 14, "e".to_string())],
+        "{:#?}",
+        o.errors()
+    );
     // A label no parameter has, in a place no other argument takes: that
     // parameter's, misspelt.
     let e = o.errors();
@@ -795,7 +800,12 @@ fn d61_a_refused_default_is_said_once() {
     ) else {
         return;
     };
-    assert_eq!(seen(&o), [("P0911", 3, "2".to_string())], "{:#?}", o.errors());
+    assert_eq!(
+        seen(&o),
+        [("P0911", 3, "2".to_string())],
+        "{:#?}",
+        o.errors()
+    );
 }
 
 #[test]
@@ -922,12 +932,7 @@ component B12 {
     ) else {
         return;
     };
-    assert_eq!(
-        seen(&o),
-        [("P0212", 13, "by".into())],
-        "{:#?}",
-        o.errors()
-    );
+    assert_eq!(seen(&o), [("P0212", 13, "by".into())], "{:#?}", o.errors());
 }
 
 /// D51: a `with` naming a struct (whose functions' holder carries its name) or no

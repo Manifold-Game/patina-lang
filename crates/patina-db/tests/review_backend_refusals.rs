@@ -845,7 +845,11 @@ fn d50_a_refused_count_fails_the_run() {
     // `item-error`'s first case.
     let mut run = Run::new(&linked, host(Box::new(refuse(po, 0))));
     let out = run.dispatch("Pantry", "use", POST, USER);
-    refused(out, run.host(), "what the entity carries could not be counted");
+    refused(
+        out,
+        run.host(),
+        "what the entity carries could not be counted",
+    );
 }
 
 /// D50: the world's carrier's lasting id was read from `ref-of`'s answer with
@@ -878,19 +882,26 @@ fn d50_a_refused_or_missing_carrier_id_fails_the_run() {
     let host = |ref_of: Box<dyn FnMut(&mut Cx<'_>, &[Val]) -> Result<Vec<Val>, Trap>>| {
         let mut h = Scripted::new();
         counter(&mut h, "beacon");
-        h.on("manifold:world/world-spaces#scope-carrier", move |cx, args| {
-            let rp = args[args.len() - 1].i32() as u32;
-            cx.u8(rp, 1);
-            cx.u64(rp + cpo, CARRIER);
-            Ok(vec![])
-        });
+        h.on(
+            "manifold:world/world-spaces#scope-carrier",
+            move |cx, args| {
+                let rp = args[args.len() - 1].i32() as u32;
+                cx.u8(rp, 1);
+                cx.u64(rp + cpo, CARRIER);
+                Ok(vec![])
+            },
+        );
         h.on("manifold:entity/entity#ref-of", ref_of);
         h
     };
     // `query-error::not-declared` is case 1.
     let mut run = Run::new(&linked, host(Box::new(refuse(po, 1))));
     let out = run.dispatch("Beacon", "use", POST, USER);
-    refused(out, run.host(), "the carrier's lasting id could not be read");
+    refused(
+        out,
+        run.host(),
+        "the carrier's lasting id could not be read",
+    );
     // `ok(none)`: the carrier it was just handed is gone.
     let mut run = Run::new(&linked, host(Box::new(ok)));
     let out = run.dispatch("Beacon", "use", POST, USER);
@@ -951,7 +962,11 @@ fn d61_an_allocation_that_fails_says_why_and_the_hosts_never_calls_back() {
             .unwrap_or_else(|| panic!("{name}"))
     };
     let fail = patina_manifold::glue_ext::FAIL_HERE;
-    assert!(callees(f(ALLOC)).iter().any(|c| c == fail), "{:?}", callees(f(ALLOC)));
+    assert!(
+        callees(f(ALLOC)).iter().any(|c| c == fail),
+        "{:?}",
+        callees(f(ALLOC))
+    );
     assert_eq!(callees(f(REALLOC)), [ALLOC_BARE]);
     assert!(!callees(f(ALLOC_BARE)).iter().any(|c| c == fail));
     let words = patina_manifold::OUT_OF_MEMORY_PLAIN.as_bytes();

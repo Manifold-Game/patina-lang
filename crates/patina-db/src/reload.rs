@@ -1096,7 +1096,11 @@ mod tests {
         // The engine takes the code: these wait for a start, and the reload is not
         // refused.
         assert!(!said.refused);
-        let messages: Vec<&str> = said.diagnostics.iter().map(|d| d.message.as_str()).collect();
+        let messages: Vec<&str> = said
+            .diagnostics
+            .iter()
+            .map(|d| d.message.as_str())
+            .collect();
         assert_eq!(
             messages,
             [

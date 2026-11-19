@@ -5972,12 +5972,8 @@ impl Cx<'_> {
                 _ => "a type",
             });
         if let Some(what) = other {
-            return Diagnostic::error(
-                "P0210",
-                at,
-                format!("`{name}` is {what}, not a component"),
-            )
-            .help("`with` names components: what an entity carries");
+            return Diagnostic::error("P0210", at, format!("`{name}` is {what}, not a component"))
+                .help("`with` names components: what an entity carries");
         }
         let known = self
             .cx
@@ -7757,7 +7753,11 @@ impl Cx<'_> {
     /// P0212 at the value itself, which no `with` of its own can narrow: narrow it
     /// first with `if let`.
     fn missing_with_here(&mut self, at: TextRange, component: &str, words: String) {
-        if self.diags.iter().any(|d| d.code == "P0212" && d.range == at) {
+        if self
+            .diags
+            .iter()
+            .any(|d| d.code == "P0212" && d.range == at)
+        {
             return;
         }
         self.report(diag(|| {

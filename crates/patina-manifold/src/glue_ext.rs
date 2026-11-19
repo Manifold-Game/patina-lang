@@ -316,15 +316,7 @@ impl Glue<'_> {
         if m.function(&name).is_none() {
             let mut h = FnBuilder::new(&name, vec![ValTy::I32; 3], vec![]);
             let (at, said, len) = (h.param(0), h.param(1), h.param(2));
-            self.say_refused(
-                &mut h,
-                m,
-                Some(&err),
-                (at, 0),
-                (l(said), l(len)),
-                &[],
-                &[],
-            );
+            self.say_refused(&mut h, m, Some(&err), (at, 0), (l(said), l(len)), &[], &[]);
             h.ret(vec![]);
             m.functions.push(h.finish());
         }
@@ -335,7 +327,10 @@ impl Glue<'_> {
             for answer in answers {
                 let k = self.types.case(&err, answer)?;
                 let other = b.bin32(BinOp::Ne, l(case), i32c(k as i32));
-                b.assign(failed, Expr::Bin(BinOp::And, ValTy::I32, l(failed), l(other)));
+                b.assign(
+                    failed,
+                    Expr::Bin(BinOp::And, ValTy::I32, l(failed), l(other)),
+                );
             }
         }
         b.if_(l(failed), |b| {

@@ -387,7 +387,9 @@ fn moved_out(qualified: &str, start: u32) -> Diagnostic {
     Diagnostic::error(
         "P0991",
         patina_syntax::TextRange::new(start, start),
-        format!("the compiler moved a diagnostic of `{qualified}` out of its file (a compiler bug)"),
+        format!(
+            "the compiler moved a diagnostic of `{qualified}` out of its file (a compiler bug)"
+        ),
     )
 }
 
@@ -422,10 +424,9 @@ pub fn function_clash(
 ) -> Option<String> {
     let w = sites.first()?;
     match seen.get(&w.function) {
-        Some(other) if *other != w.function_name => Some(format!(
-            "`{other}` and `{}` got one id",
-            w.function_name
-        )),
+        Some(other) if *other != w.function_name => {
+            Some(format!("`{other}` and `{}` got one id", w.function_name))
+        }
         Some(_) => None,
         None => {
             seen.insert(w.function, w.function_name.clone());
@@ -2009,7 +2010,11 @@ mod tests {
         let mut seen = BTreeMap::new();
         assert_eq!(function_clash(&mut seen, &[site(7, "Round.run")]), None);
         assert_eq!(function_clash(&mut seen, &[site(8, "Round.end")]), None);
-        assert_eq!(function_clash(&mut seen, &[]), None, "no sites, no function");
+        assert_eq!(
+            function_clash(&mut seen, &[]),
+            None,
+            "no sites, no function"
+        );
         assert_eq!(
             function_clash(&mut seen, &[site(7, "Lobby.wait_for")]),
             Some("`Round.run` and `Lobby.wait_for` got one id".into())

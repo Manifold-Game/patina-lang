@@ -1306,7 +1306,11 @@ fn a_retired_quest_keeps_its_unclaimed_rewards_and_never_opens_again() {
     nudge(&mut run, &world);
     world.borrow_mut().now_ms = 5_000;
     claim(&mut run, ANNE, FIRST);
-    assert!(world.borrow().warnings.is_empty(), "{:?}", world.borrow().warnings);
+    assert!(
+        world.borrow().warnings.is_empty(),
+        "{:?}",
+        world.borrow().warnings
+    );
     assert_eq!(
         world.borrow().minted,
         [("base:bread".to_string(), 4, "quest reward".to_string())]

@@ -778,14 +778,13 @@ impl Glue<'_> {
         let (high, low) = (b.param(0), b.param(1));
         let left = vec![i64c(0), i64c(task_rt::GONE), i64c(0)];
         if self.resolved.player_lookup {
-            let (found, e, at) =
-                self.player_entry(
-                    m,
-                    &mut b,
-                    "player-by-id",
-                    vec![l(high), l(low)],
-                    "the player could not be found",
-                )?;
+            let (found, e, at) = self.player_entry(
+                m,
+                &mut b,
+                "player-by-id",
+                vec![l(high), l(low)],
+                "the player could not be found",
+            )?;
             let none = b.un(UnOp::Eqz, ValTy::I32, l(found));
             let gone = left.clone();
             b.if_(l(none), |b| b.ret(gone));
@@ -1139,7 +1138,13 @@ impl Glue<'_> {
             args,
             results: vec![],
         });
-        self.refuse_read(&mut b, m, &ret, rr, "the carrier's lasting id could not be read")?;
+        self.refuse_read(
+            &mut b,
+            m,
+            &ret,
+            rr,
+            "the carrier's lasting id could not be read",
+        )?;
         let some = b.load(MemTy::U8, l(rr), rpo);
         let gone = b.un(UnOp::Eqz, ValTy::I32, l(some));
         let (wp, wl) = Self::text(m, "the realm's or world's carrier is gone");

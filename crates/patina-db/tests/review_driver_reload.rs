@@ -269,7 +269,7 @@ fn r9_a_part_that_starts_or_stops_being_sent_to_players_needs_a_restart() {
     apart.insert("scripts/frost_staff.pta".into(), staff);
     let stopped = [(
         "P0970",
-        "this edit needs a restart: `Cooldown`'s settings stop being sent to players' machines (no predicted code reads them any more), and the engine changes who a part is sent to only at a start"
+        "this edit needs a restart: `Cooldown`'s settings stop being sent to players' machines (no predicted code reads them any more), and the engine changes who a part is sent to only at a start",
     )];
     let w = saved(&mut s, &apart);
     assert_eq!(
