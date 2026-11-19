@@ -38,10 +38,11 @@ block base:grass
 block base:stone
 block base:sandstone
 block base:red_sandstone
-block base:air
 block base:oak_log
 block base:glass
 block game:nightbloom
+# The engine's air: its inert fallback, the world's every empty cell [rung 16].
+block manifold:air
 # A trait a block type has [B2]: a brush asks a block whether it has one [rung 16].
 trait base:liquid
 

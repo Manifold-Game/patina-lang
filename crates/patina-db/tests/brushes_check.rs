@@ -47,6 +47,43 @@ fn the_examples_brushes_check() {
 }
 
 #[test]
+fn the_examples_gizmo_checks_beside_script_1s_hinge() {
+    let Some(o) = build(&[
+        (
+            "scripts/hinge.pta",
+            &read("examples/scripts/01-door/hinge.pta"),
+        ),
+        (
+            "scripts/hinge_gizmo.pta",
+            &read("examples/scripts/10-scatter-brush/hinge_gizmo.pta"),
+        ),
+    ]) else {
+        return;
+    };
+    assert!(o.errors().is_empty(), "{:#?}", o.errors());
+}
+
+#[test]
+fn s3_with_script_1s_hinge_names_the_var() {
+    let Some(o) = build(&[
+        (
+            "scripts/hinge.pta",
+            &read("examples/scripts/01-door/hinge.pta"),
+        ),
+        (
+            "scripts/s3.pta",
+            &read("examples/scripts/10-scatter-brush/mistakes/s3.pta"),
+        ),
+    ]) else {
+        return;
+    };
+    // s3 alone: the var's type (a bool, not an angle) isn't said again.
+    let e = o.only();
+    assert_eq!((e.code, e.line, e.token.as_str()), ("P0948", 8, "open"));
+    assert_eq!(e.fix, "Set open_angle");
+}
+
+#[test]
 fn s1_a_brush_edits_through_its_stroke() {
     let Some(o) = alone(&read("examples/scripts/10-scatter-brush/mistakes/s1.pta")) else {
         return;
@@ -113,7 +150,7 @@ fn a_gizmo_reads_its_components_settings_and_entity_and_draws() {
         handle.arc(around: at, axis: .up, from: 0deg, to: open_angle, radius: 1m)
             .drag(sets: open_angle, snap: 15deg)
         if selected {
-            draw.label(\"open\", at: at + 1.2m * .up)
+            draw.label(\"{open_angle}\", at: at + 1.2m * .up)
         }
     }",
     ) else {

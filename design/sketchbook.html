@@ -2073,7 +2073,7 @@ brush ScatterTrees {
               {anchor:'let tree',after:'tree',text:': Blueprint'}],
       mistakes:[
         {id:'s1',anchor:'edit.place',good:'edit.place(tree, at: ground.position, turns: random(in: 0..3))',bad:'world.set_block(ground.position, to: @base:oak_log)',token:'set_block',
-         msg:'In a brush, edits go to the stroke: `edit.`',help:'Then the whole stroke previews before you let go, commits as one change, and undoes in one step.',fix:'Use edit.place'}]},
+         msg:'In a brush, edits go to the stroke: `edit.`',help:'Then the whole stroke previews before you let go, commits as one change, and undoes in one step.',fix:'Use edit.set'}]},
      {key:'strata',label:'strata.pta',code:`// A cell brush: every block under it becomes a band of layered rock.
 // It only works things out, so the studio runs it on many cells at once.
 
@@ -2082,32 +2082,32 @@ brush Strata {
     let thickness: 1..8 = 3
 
     fn cell(at: BlockPos, now: Block) -> Block? {
-        if now == @base:air { return none }          // none: leave it as it is
+        if now == @manifold:air { return none }          // none: leave it as it is
         return bands[(at.y div thickness) % bands.count]
     }
 }`,
       lenses:[{anchor:'fn cell',text:'computes only · runs in parallel across the studio\'s worker lanes'}],
       mistakes:[
-        {id:'s2',anchor:'if now == @base:air',good:'{ return none }',bad:'{ edit.set(at, @base:glass); return none }',token:'edit',
+        {id:'s2',anchor:'if now == @manifold:air',good:'{ return none }',bad:'{ edit.set(at, @base:glass); return none }',token:'edit',
          msg:'`cell` only works things out: return the new block instead.',help:'It runs on thousands of cells at once, in any order, so it can\'t change anything itself.',fix:'Return the block'}]},
      {key:'gizmo',label:'hinge_gizmo.pta',code:`// Handles for the Hinge from script 1: drag the arc to set how far the
 // door swings. Editor only: players never see it.
 
 gizmo for Hinge {
     on draw(selected: bool) {
-        let pivot = entity.model.part("hinge").position
-        handle.arc(around: pivot, axis: .up, from: 0deg, to: open_angle, radius: 1m)
+        let at = pivot.position
+        handle.arc(around: at, axis: .up, from: 0deg, to: open_angle, radius: 1m)
             .drag(sets: open_angle, snap: 15deg)
         if selected {
-            draw.label("{open_angle}", at: pivot + 1.2m * .up)
+            draw.label("{open_angle}", at: at + 1.2m * .up)
         }
     }
 }`,
       lenses:[{anchor:'gizmo for Hinge',text:'shown on every Hinge in the viewport · editor only'},
               {anchor:'.drag(sets: open_angle',text:'drags the setting: inspector, undo and live preview stay in step'}],
       mistakes:[
-        {id:'s3',anchor:'.drag(sets: open_angle',good:'sets: open_angle',bad:'sets: swing',token:'swing',
-         msg:'Handles set settings (`let`), and `swing` is state (`var`).',help:'State belongs to the running game. Handles change what a designer would type in the inspector.',fix:'Set open_angle'}]}
+        {id:'s3',anchor:'.drag(sets: open_angle',good:'sets: open_angle',bad:'sets: open',token:'open',
+         msg:'Handles set settings (`let`), and `open` is state (`var`).',help:'State belongs to the running game. Handles change what a designer would type in the inspector.',fix:'Set open_angle'}]}
    ],
    hover:{
      'brush':{sig:'brush Name { … }',doc:'A studio brush. Its settings are Tool Options; it either handles `on stroke` (anything over the area) or has `fn cell` (one block at a time). Editor only.',meta:'keyword'},
@@ -2153,7 +2153,7 @@ gizmo for Hinge {
       opts:[{label:'on stroke(area), with area helpers',status:'decided',code:'on stroke(area: BrushArea) {\n    for spot in area.scatter(density: density, spacing: spacing) { … }\n    for pos in area.cells { … }\n}',note:'`on stroke` gets everything the stroke covered, from press to release. Helpers do the fiddly parts: `scatter` (evenly spread points, at least `spacing` apart), `cells`, `surface`, `contains`. It runs while you hover for the preview (on your machine, against what it has loaded) and once more for real when you let go. `random` is seeded by the stroke, so the preview is exactly what you get.'},
             {label:'Per dab',status:'rejected',code:'on dab(at: Vec3, radius: distance) { … }',note:'Closer to how strokes arrive, but spacing across dabs is the script\'s problem, and overlapping dabs place trees twice.'}]},
      {id:'E3',title:'Brushes cell by cell',q:'Layered rock is decided one block at a time. Is that a different kind of brush?',
-      opts:[{label:'fn cell(at:, now:) -> Block?, compute only',status:'decided',code:'fn cell(at: BlockPos, now: Block) -> Block? {\n    if now == @base:air { return none }\n    return bands[(at.y div thickness) % bands.count]\n}\n\nfn mask(at: BlockPos, now: Block) -> bool { … }   // a mask script',note:'A brush with `fn cell` instead of `on stroke` answers for one position: the new block, or `none` to leave it. It only computes (H3), reads the world as it was before the stroke, and gets a seed per position, so the studio runs it on thousands of cells at once across its worker lanes, as Enki does with Lua today. `fn mask(at:, now:) -> bool` is the same for masks: "only replace stone", "only above y 60".'},
+      opts:[{label:'fn cell(at:, now:) -> Block?, compute only',status:'decided',code:'fn cell(at: BlockPos, now: Block) -> Block? {\n    if now == @manifold:air { return none }\n    return bands[(at.y div thickness) % bands.count]\n}\n\nfn mask(at: BlockPos, now: Block) -> bool { … }   // a mask script',note:'A brush with `fn cell` instead of `on stroke` answers for one position: the new block, or `none` to leave it. It only computes (H3), reads the world as it was before the stroke, and gets a seed per position, so the studio runs it on thousands of cells at once across its worker lanes, as Enki does with Lua today. `fn mask(at:, now:) -> bool` is the same for masks: "only replace stone", "only above y 60".'},
             {label:'Everything through on stroke',status:'rejected',code:'on stroke(area) { for pos in area.cells { edit.set(pos, …) } }',note:'One shape to learn, but the studio can\'t split the work across lanes, so big strokes are slow.'}]},
      {id:'E4',title:'Editing from the editor',q:'A brush changes the world. How is that different from a game script (B6)?',
       opts:[{label:'edit: the stroke\'s own changes, one undo step',status:'decided',code:'edit.set(pos, @base:stone)\nedit.place(tree, at: p, turns: 1)\nedit.clear(pos)\nedit.get(pos)            // the stroke so far\nworld.block_at(pos)      // the world before the stroke',note:'In editor code, changes go to `edit`, the stroke: previewed while hovering, committed when you let go as one transaction that only applies where nothing changed meanwhile (Enki\'s write-if-unchanged), and one history entry: Ctrl+Z undoes the whole stroke. Reads through `world` see the world before the stroke, so a stroke never trips over its own changes; `edit.get` sees the stroke so far. Protections and the change log apply as for any edit, under the editor\'s name.'},

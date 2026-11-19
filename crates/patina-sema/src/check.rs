@@ -126,6 +126,8 @@ pub fn check_body(cx: CheckCx<'_>, component: usize, body: BodySyntax<'_>) -> Ch
         map_ok: false,
         task: None,
         cell: false,
+        quiet: None,
+        drag_refused: false,
     };
     // An `on every` timer's code [T5]: checked as the function it is, then given
     // its end (how long the interval is now).
@@ -466,6 +468,11 @@ struct Cx<'a> {
     /// A brush's `cell` [E3]: it works out the block a position becomes, and
     /// changes nothing.
     cell: bool,
+    /// Where a refusal was said that a later error would only repeat: a handle's
+    /// `sets:` naming a var is s3, not also a type mismatch [E5].
+    quiet: Option<TextRange>,
+    /// The handle's drag being checked was refused before its arguments were.
+    drag_refused: bool,
 }
 
 /// A diagnostic, built out of line: the steps of building one are temporaries, and in
@@ -769,6 +776,9 @@ impl Cx<'_> {
     /// Report `d` (see [`diag`]).
     #[inline(never)]
     fn report(&mut self, d: Box<Diagnostic>) {
+        if d.is_error() && self.quiet == Some(d.range) {
+            return;
+        }
         self.diags.push(*d);
     }
 
@@ -4961,9 +4971,7 @@ impl Cx<'_> {
         member: Box<crate::prelude::HostMember>,
         args: &[ast::Arg<'_>],
     ) -> Option<Box<HostFn>> {
-        if member.target.as_deref() == Some("guest:block.near") {
-            self.near_within(args);
-        }
+        self.host_precheck(&member, args);
         let Some(member) = self.memory_member(member, args) else {
             self.args_alone(Some(args));
             return None;
@@ -9277,7 +9285,61 @@ impl Cx<'_> {
         if self.component.is_brush() {
             return self.brush_world_change(receiver, member, at);
         }
+        self.quiet = None;
+        if std::mem::take(&mut self.drag_refused) {
+            return true;
+        }
         member.target.as_deref() == Some(crate::editor::DRAG) && !self.drag_sets(member, args)
+    }
+
+    /// What is checked of a host call before its arguments are: `block.near`'s
+    /// `within` [B6], and a handle's `sets:` in a gizmo, said as s3 before the
+    /// argument's type is (P0948) [E5].
+    #[inline(never)]
+    fn host_precheck(&mut self, member: &crate::prelude::HostMember, args: &[ast::Arg<'_>]) {
+        match member.target.as_deref() {
+            Some("guest:block.near") => self.near_within(args),
+            Some(crate::editor::DRAG) if self.component.is_gizmo() => {
+                let sets = args
+                    .iter()
+                    .find(|a| a.label().is_some_and(|l| l.text == "sets"))
+                    .and_then(|a| a.value());
+                let Some(AK::Name(t)) = sets.map(|v| v.kind()) else {
+                    return;
+                };
+                let Some((v, _)) = self.component.var(&t.text) else {
+                    return;
+                };
+                let want = member
+                    .params
+                    .iter()
+                    .find(|p| p.name == "sets")
+                    .map(|p| p.ty);
+                let fix = self
+                    .component
+                    .settings
+                    .iter()
+                    .find(|s| Some(s.ty) == want)
+                    .map(|s| s.name.clone());
+                let name = self.component.vars[v].name.clone();
+                let at = t.range;
+                self.report(diag(|| {
+                    let d = Diagnostic::error(
+                        "P0948",
+                        at,
+                        format!("Handles set settings (`let`), and `{name}` is state (`var`)."),
+                    )
+                    .help("State belongs to the running game. Handles change what a designer would type in the inspector.");
+                    match fix {
+                        Some(f) => d.fix(format!("Set {f}"), at, f),
+                        None => d,
+                    }
+                }));
+                self.quiet = Some(at);
+                self.drag_refused = true;
+            }
+            _ => {}
+        }
     }
 
     /// `.drag(sets: open_angle, …)`: the setting of the gizmo's component the handle
@@ -10720,6 +10782,8 @@ impl Cx<'_> {
     fn shown(&mut self, x: Box<Expr>, string: bool) -> Expr {
         match x.ty {
             Ty::Int | Ty::Str | Ty::Text | Ty::Error => *x,
+            // An angle in whole degrees with `°`: `90°` [rung 16].
+            Ty::Angle => angle_shown(x, string),
             Ty::Trait(_) if string => {
                 let range = x.range;
                 Expr {
@@ -11115,6 +11179,39 @@ fn ends_in_value(b: ast::Block<'_>) -> bool {
 
 /// Whether a holder's functions compute only: a struct's, and those an `extend`
 /// adds to a struct [A4].
+/// An angle in text: its whole degrees, rounded to the nearest, then `°` (`90°`)
+/// [decided under the owner's delegation, 2026-11-18].
+#[inline(never)]
+fn angle_shown(x: Box<Expr>, string: bool) -> Expr {
+    let range = x.range;
+    let degrees = Expr {
+        kind: ExprKind::Binary(
+            BinOp::Mul,
+            x,
+            Box::new(Expr {
+                kind: ExprKind::Float((180.0 / std::f64::consts::PI).to_bits()),
+                ty: Ty::Float,
+                range,
+            }),
+        ),
+        ty: Ty::Float,
+        range,
+    };
+    let whole = Expr {
+        kind: ExprKind::ToInt(crate::thir::RoundMode::Nearest, Box::new(degrees)),
+        ty: Ty::Int,
+        range,
+    };
+    Expr {
+        kind: ExprKind::Interp(vec![
+            crate::thir::InterpPart::Value(whole),
+            crate::thir::InterpPart::Lit("°".into()),
+        ]),
+        ty: if string { Ty::Str } else { Ty::Text },
+        range,
+    }
+}
+
 /// The directions `.up` names, one metre long [E5].
 const DIRECTIONS: &[&str] = &["up", "down", "north", "south", "east", "west"];
 

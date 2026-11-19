@@ -6,7 +6,7 @@ brush Strata {
     let thickness: 1..8 = 3
 
     fn cell(at: BlockPos, now: Block) -> Block? {
-        if now == @base:air { edit.set(at, @base:glass); return none }          // none: leave it as it is
+        if now == @manifold:air { edit.set(at, @base:glass); return none }          // none: leave it as it is
         return bands[(at.y div thickness) % bands.count]
     }
 }
