@@ -271,10 +271,7 @@ fn the_ladder_holds() {
         &climbed.compiles,
         "examples/scripts/03-minigame/king_of_the_hill.pta"
     ));
-    assert!(
-        report.contains("## comparisons\n")
-            && report.contains(&format!("- `{nowait}`\n"))
-    );
+    assert!(report.contains("## comparisons\n") && report.contains(&format!("- `{nowait}`\n")));
 }
 
 /// A script in a folder's `compare/` counts on rung 1 and is listed as a comparison,
