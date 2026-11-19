@@ -278,13 +278,72 @@ impl Mods for FolderMods {
     }
 
     fn version_of(&mut self, root: &Path, module: &str) -> Option<String> {
-        self.with_for(root).into_iter().find_map(|dir| {
-            let toml = self.text_at(&dir.join("mod.toml"))?;
-            (package_of_mod_toml(&toml).0.as_deref() == Some(module))
-                .then(|| version_of_mod_toml(&toml))
-                .flatten()
+        let dir = self.folder_of(root, module)?;
+        version_of_mod_toml(&self.text_at(&dir.join("mod.toml"))?)
+    }
+
+    fn prelude_text(&mut self, root: &Path) -> Option<String> {
+        let engine = self.engine_for(root)?;
+        let host = self
+            .hosts
+            .entry(engine.clone())
+            .or_insert_with(|| Rc::new(SharedHost::new(engine)));
+        let backend = host.backend().ok()?;
+        Some(patina_manifold::bindings::prelude_text(
+            &backend.hooks.fail_codes,
+        ))
+    }
+
+    fn folder_of(&mut self, root: &Path, module: &str) -> Option<PathBuf> {
+        self.with_for(root).into_iter().find(|dir| {
+            self.text_at(&dir.join("mod.toml"))
+                .and_then(|t| package_of_mod_toml(&t).0)
+                .as_deref()
+                == Some(module)
         })
     }
+
+    fn keep(&mut self, name: &str, text: &str) -> Option<PathBuf> {
+        keep_file(&std::env::temp_dir(), name, text)
+    }
+
+    fn collect_types(&mut self) -> bool {
+        // Everything here that holds the compiler's types: the sessions (their
+        // databases, the dependencies' surfaces, what the game runs) and the hosts'
+        // preludes. The next check of each mod opens it again.
+        self.sessions.clear();
+        self.hosts.clear();
+        // SAFETY: `patina lsp` checks on this thread alone and keeps types nowhere
+        // else: the sessions and hosts are dropped above, the server has dropped its
+        // analyses, and it collects between messages, when no check is running.
+        unsafe { patina_sema::ty::collect() };
+        true
+    }
+}
+
+/// A read-only copy of `text` named `name`, in a folder under `dir` named for the
+/// text's hash (so a copy never changes once written): what a definition in the
+/// host's prelude or a dependency's surface opens.
+pub fn keep_file(dir: &Path, name: &str, text: &str) -> Option<PathBuf> {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::hash::DefaultHasher::new();
+    text.hash(&mut h);
+    let folder = dir.join(format!("patina-lsp-{:016x}", h.finish()));
+    let path = folder.join(name);
+    if std::fs::read_to_string(&path).ok().as_deref() == Some(text) {
+        return Some(path);
+    }
+    std::fs::create_dir_all(&folder).ok()?;
+    let tmp = folder.join(format!(".{name}.{}", std::process::id()));
+    std::fs::write(&tmp, text).ok()?;
+    let mut perms = std::fs::metadata(&tmp).ok()?.permissions();
+    perms.set_readonly(true);
+    std::fs::set_permissions(&tmp, perms).ok()?;
+    // Another server may have written the same copy meanwhile: either is it.
+    if std::fs::rename(&tmp, &path).is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    path.exists().then_some(path)
 }
 
 /// `[package] version` of a `mod.toml`.
@@ -332,6 +391,31 @@ pub fn run(args: &[String]) -> Result<i32, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_kept_file_is_written_once_and_read_only() {
+        let dir = std::env::temp_dir().join(format!("patina-keep-test-{}", std::process::id()));
+        let p = keep_file(&dir, "manifold.pta", "host type Item: asset(item)\n").unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&p).unwrap(),
+            "host type Item: asset(item)\n"
+        );
+        assert!(std::fs::metadata(&p).unwrap().permissions().readonly());
+        assert_eq!(
+            keep_file(&dir, "manifold.pta", "host type Item: asset(item)\n"),
+            Some(p.clone())
+        );
+        let other = keep_file(&dir, "manifold.pta", "host type Sound: asset(sound)\n").unwrap();
+        assert_ne!(other, p);
+        // Read-only files are removed by making their folder's files writable first.
+        for f in [&p, &other] {
+            let mut perms = std::fs::metadata(f).unwrap().permissions();
+            #[allow(clippy::permissions_set_readonly_false)]
+            perms.set_readonly(false);
+            std::fs::set_permissions(f, perms).unwrap();
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn a_mod_toml_says_its_version() {

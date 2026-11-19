@@ -151,8 +151,8 @@ impl StructSig {
             })
     }
 
-    pub fn shape(&self) -> &'static crate::ty::StructTy {
-        match self.ty {
+    pub fn shape(&self) -> &crate::ty::StructTy {
+        match &self.ty {
             Ty::Struct(s) => s,
             _ => unreachable!("a struct's type is a struct"),
         }

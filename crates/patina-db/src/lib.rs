@@ -1484,7 +1484,8 @@ impl Db {
 
         // Screens bind only real, synced state.
         for (path, text) in &self.screens {
-            diagnostics.extend(screens::check(path, text, mod_id, &components));
+            let scripts = |file: &str| self.files.get(file).map(String::as_str);
+            diagnostics.extend(screens::check(path, text, mod_id, &components, &scripts));
         }
 
         // Minting a dependency's amount takes its owner's grant, which the mod asks

@@ -155,8 +155,9 @@ impl Diagnostic {
         for (r, _) in &mut self.labels {
             *r = shift(*r);
         }
+        // An edit in another file (a block's definition) stays where it is.
         for f in &mut self.fixes {
-            for e in &mut f.edits {
+            for e in f.edits.iter_mut().filter(|e| e.file.is_none()) {
                 e.range = shift(e.range);
             }
         }

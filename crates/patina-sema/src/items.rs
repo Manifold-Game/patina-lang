@@ -2987,7 +2987,7 @@ fn var_type_ok(ty: Ty) -> bool {
         // A map of ints to what a map's value may be [A5].
         // A map of ints, strings or players to what a map's value may be [A5;
         // rung 13].
-        Ty::Map(&(k, v)) if map_key_ok(k) => map_value_ok(v),
+        Ty::Map(kv) if map_key_ok(kv.0) => map_value_ok(kv.1),
         // A place, or a struct of plain values, that may be missing: saved and
         // synced as an optional record [A4, F1].
         Ty::Opt(t) => match *t {

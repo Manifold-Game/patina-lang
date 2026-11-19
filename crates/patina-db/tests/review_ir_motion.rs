@@ -89,7 +89,7 @@ fn the_step_entry_reads_back_what_the_start_wrote() {
     assert!(!bytes.is_empty(), "the motion started");
 
     // The backend's decoder for the struct, as a function of its own.
-    let ty = Ty::Struct(c.prelude.strukt("Trek").expect("the struct").shape());
+    let ty = c.prelude.strukt("Trek").expect("the struct").ty;
     let mut b = FnBuilder::new("decode", vec![ValTy::I32, ValTy::I32], vec![ValTy::I32]);
     let p = b.set(ValTy::I32, Expr::Op(l(b.param(0))));
     let frame = b.param(1);

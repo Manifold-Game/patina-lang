@@ -424,6 +424,78 @@ impl Client {
         json!({ "line": line, "character": ch })
     }
 
+    /// The completion items at `pos`.
+    pub fn completion(&mut self, uri: &str, pos: Value) -> Vec<Value> {
+        let r = self.request(
+            "textDocument/completion",
+            json!({ "textDocument": { "uri": uri }, "position": pos }),
+        );
+        r["result"]["items"].as_array().cloned().unwrap_or_default()
+    }
+
+    pub fn signature(&mut self, uri: &str, pos: Value) -> Value {
+        let r = self.request(
+            "textDocument/signatureHelp",
+            json!({ "textDocument": { "uri": uri }, "position": pos }),
+        );
+        r["result"].clone()
+    }
+
+    pub fn definition(&mut self, uri: &str, pos: Value) -> Value {
+        let r = self.request(
+            "textDocument/definition",
+            json!({ "textDocument": { "uri": uri }, "position": pos }),
+        );
+        r["result"].clone()
+    }
+
+    /// Wait for a `window/logMessage` holding `needle` (any already received
+    /// first): its message.
+    pub fn log_with(&mut self, needle: &str) -> String {
+        let says = |v: &Value| {
+            v["method"] == "window/logMessage"
+                && v["params"]["message"]
+                    .as_str()
+                    .is_some_and(|m| m.contains(needle))
+        };
+        if let Some(i) = self.pending.iter().position(says) {
+            return self.pending.remove(i)["params"]["message"]
+                .as_str()
+                .unwrap()
+                .to_string();
+        }
+        let deadline = Instant::now() + WAIT;
+        loop {
+            let v = self
+                .next(deadline)
+                .unwrap_or_else(|| panic!("no log message with `{needle}`"));
+            if says(&v) {
+                return v["params"]["message"].as_str().unwrap().to_string();
+            }
+            self.pending.push(v);
+        }
+    }
+
+    /// Whether a `window/logMessage` holding `needle` has arrived (taking it).
+    pub fn pending_log(&mut self, needle: &str) -> bool {
+        while let Ok(v) = self.from_server.try_recv() {
+            self.pending.push(v);
+        }
+        let says = |v: &Value| {
+            v["method"] == "window/logMessage"
+                && v["params"]["message"]
+                    .as_str()
+                    .is_some_and(|m| m.contains(needle))
+        };
+        match self.pending.iter().position(says) {
+            Some(i) => {
+                self.pending.remove(i);
+                true
+            }
+            None => false,
+        }
+    }
+
     pub fn hover(&mut self, uri: &str, pos: Value) -> Value {
         let r = self.request(
             "textDocument/hover",
@@ -482,6 +554,23 @@ fn read_frame(r: &mut impl BufRead) -> Option<Value> {
 }
 
 /// The diagnostics that are errors.
+/// The labels of completion items.
+pub fn labels(items: &[Value]) -> Vec<String> {
+    items
+        .iter()
+        .filter_map(|i| i["label"].as_str().map(str::to_string))
+        .collect()
+}
+
+/// The text a location's range covers in the file it names.
+pub fn at_location(loc: &Value) -> (PathBuf, String) {
+    let path = patina_lsp::convert::uri_to_path(loc["uri"].as_str().expect("a location"))
+        .expect("a file URI");
+    let text = std::fs::read_to_string(&path).unwrap();
+    let said = covered(&text, &loc["range"]).to_string();
+    (path, said)
+}
+
 pub fn errors(diags: &[Value]) -> Vec<&Value> {
     diags.iter().filter(|d| d["severity"] == 1).collect()
 }
