@@ -602,3 +602,86 @@ fn the_meaning_check_ignores_only_what_the_rules_change() {
         &h("go()\nstop()  // a")
     ));
 }
+
+// ---- lang-core-1's syntax: each new form formats, and formats to itself ----------------
+
+#[test]
+fn core1_literal_patterns_line_up_and_a_negative_one_stays_whole() {
+    fmt(
+        &in_handler(
+            "let name = match n {\n    0=>\"none\"\n    - 1   => \"below\"\n    10 => \"ten\"\n    else => \"some\"\n}",
+        ),
+        &in_handler(
+            "let name = match n {\n    0    => \"none\"\n    -1   => \"below\"\n    10   => \"ten\"\n    else => \"some\"\n}",
+        ),
+    );
+    same(&in_handler(
+        "match dir {\n    \"north\" => go(0)\n    \"south\" => go(2)\n    else    => {}\n}",
+    ));
+}
+
+#[test]
+fn core1_nested_patterns_are_spaced_like_values() {
+    fmt(
+        &in_handler(
+            "match hit {\n    .shot( .fast ,_ ) => 1\n    .shot(kind:.slow, count : 1) => 2\n    .shot(_, count: -2) => 3\n    else => 0\n}",
+        ),
+        &in_handler(
+            "match hit {\n    .shot(.fast, _)              => 1\n    .shot(kind: .slow, count: 1) => 2\n    .shot(_, count: -2)          => 3\n    else                         => 0\n}",
+        ),
+    );
+}
+
+#[test]
+fn core1_a_guard_sits_between_the_pattern_and_its_arrow() {
+    fmt(
+        &in_handler(
+            "match t {\n    .waiting(n) where n>3 => 1\n    .waiting(n)   =>n\n    found:Entity where found.alive => 2\n    else => 0\n}",
+        ),
+        &in_handler(
+            "match t {\n    .waiting(n) where n > 3         => 1\n    .waiting(n)                     => n\n    found: Entity where found.alive => 2\n    else                            => 0\n}",
+        ),
+    );
+}
+
+#[test]
+fn core1_none_and_a_type_with_its_components_are_patterns_too() {
+    fmt(
+        &in_handler("match found {\n    none => 0\n    Entity  with  Effects => 1\n    else=>2\n}"),
+        &in_handler(
+            "match found {\n    none                => 0\n    Entity with Effects => 1\n    else                => 2\n}",
+        ),
+    );
+}
+
+#[test]
+fn core1_ranges_with_until_down_to_step_and_in() {
+    fmt(
+        &in_handler(
+            "for i in 0   until n { f(i) }\nfor i in 10 down_to 1  step 2 { f(i) }\nfor i in 0 .. 100 step 10 { f(i) }\nif wave in 15..20 { boss() }\nlet r = 1s .. 3s\nlet d = random(in:0 until 6)",
+        ),
+        &in_handler(
+            "for i in 0 until n { f(i) }\nfor i in 10 down_to 1 step 2 { f(i) }\nfor i in 0..100 step 10 { f(i) }\nif wave in 15..20 { boss() }\nlet r = 1s..3s\nlet d = random(in: 0 until 6)",
+        ),
+    );
+}
+
+#[test]
+fn core1_a_parameter_of_any_number_of_values() {
+    let wrap = |sig: &str| format!("component C {{\n    fn {sig} -> int => 0\n}}\n");
+    fmt(&wrap("total(values:..int)"), &wrap("total(values: ..int)"));
+    fmt(
+        &wrap("total(base : int, values: .. int)"),
+        &wrap("total(base: int, values: ..int)"),
+    );
+    same(&wrap("total(values: ..int)"));
+    // A range after an argument's label is no such parameter.
+    same(&in_handler("let n = clamp(x, in: 1..8)"));
+}
+
+#[test]
+fn core1_closures_kept_in_a_let() {
+    same(&in_handler(
+        "let double = n => n * 2\nlet ns = values.map(double)",
+    ));
+}

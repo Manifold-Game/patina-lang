@@ -462,3 +462,128 @@ fn exit_without_shutdown_is_exit_code_1_and_requests_wait_for_initialize() {
     let said = String::from_utf8_lossy(&out.stdout);
     assert!(said.contains("-32002"), "{said}");
 }
+
+/// lang-core-1's syntax in the editor: a case nested in an arm's pattern is its case
+/// value's type's (labelled or by position), a parameter of any number of values
+/// shows as declared, each range form says which way it counts and whether its end
+/// is in, and formatting spaces the new forms.
+#[test]
+fn the_core_1_syntax_hovers_goes_to_its_cases_and_formats() {
+    let Some(engine) = engine() else { return };
+    let dir = folder("core1");
+    let m = example_mod(&dir, "01-door");
+    let mut c = Client::start(Some(&engine), json!({}));
+    let hinge = c.open(&m.join("scripts/hinge.pta"));
+    c.drain();
+    let md = |h: &Value| h["contents"]["value"].as_str().unwrap_or("").to_string();
+    let added = "enum Speed { slow, fast }
+enum Move {
+    go(speed: Speed, steps: int)
+    stop
+}
+
+";
+    let members = "    fn total(values: ..int) -> int {
+        var sum = 0
+        for v in values { sum += v }
+        return sum
+    }
+
+    fn walk(m: Move) -> int => match m {
+        .go(.fast, 3)                           => 1
+        .go(speed: .slow, steps: s) where s > 5 => 2
+        else                                    => 0
+    }
+
+    fn counts() {
+        for i in 0 until 4 { print(\"{i}\") }
+        for i in 10 down_to 1 step 3 { print(\"{i}\") }
+        for i in 0..100 step 10 { print(\"{i}\") }
+    }
+
+    pub fn toggle() {";
+    let text = format!("{added}{}", c.text(&hinge)).replacen("    pub fn toggle() {", members, 1);
+    c.change(&hinge, &text);
+    let d = c.diagnostics(&hinge);
+    assert!(errors(&d).is_empty(), "{d:#?}");
+
+    // A parameter of any number of values, as declared [C12].
+    let at = c.pos(&hinge, "fn total", 0, 4);
+    assert!(
+        md(&c.hover(&hinge, at)).contains("fn Hinge.total(values: ..int) -> int"),
+        "the declaration"
+    );
+    // A case at the top is the matched value's type's; one nested in its values is
+    // that value's type's, by position or by label.
+    let at = c.pos(&hinge, ".go(.fast", 0, 2);
+    let h = c.hover(&hinge, at);
+    assert!(
+        md(&h).contains("Move.go(speed: Speed, steps: int)"),
+        "{h:#}"
+    );
+    let at = c.pos(&hinge, ".fast, 3", 0, 2);
+    let h = c.hover(&hinge, at.clone());
+    assert!(md(&h).contains("Speed.fast"), "{h:#}");
+    let got = c.request(
+        "textDocument/definition",
+        json!({ "textDocument": { "uri": hinge }, "position": at }),
+    )["result"]
+        .clone();
+    assert_eq!(
+        got["range"]["start"],
+        c.pos(&hinge, "fast }", 0, 0),
+        "{got:#}"
+    );
+    let at = c.pos(&hinge, ".slow, steps", 0, 2);
+    let h = c.hover(&hinge, at);
+    assert!(md(&h).contains("Speed.slow"), "{h:#}");
+    // A value's label names no case.
+    let at = c.pos(&hinge, "speed: .slow", 0, 2);
+    assert!(!md(&c.hover(&hinge, at)).contains("Speed."));
+
+    // Each range form [T4].
+    let at = c.pos(&hinge, "until 4", 0, 2);
+    let h = c.hover(&hinge, at);
+    assert!(
+        md(&h).contains("`0 until 4` counts from `0` up to `4`, **not including** `4`"),
+        "{h:#}"
+    );
+    let at = c.pos(&hinge, "step 3", 0, 1);
+    let h = c.hover(&hinge, at);
+    assert!(
+        md(&h).contains("`10 down_to 1 step 3` counts down from `10` to `1` in steps of `3`, **including** `1` when a step lands on it"),
+        "{h:#}"
+    );
+    // The range's own operator says it whole, with its step.
+    let at = c.pos(&hinge, "down_to 1", 0, 2);
+    let h = c.hover(&hinge, at);
+    assert!(
+        md(&h).contains("`10 down_to 1 step 3` counts down"),
+        "{h:#}"
+    );
+    let at = c.pos(&hinge, "0..100", 0, 1);
+    let h = c.hover(&hinge, at);
+    assert!(
+        md(&h).contains("`0..100 step 10` counts from `0` to `100` in steps of `10`, **including** `100` when a step lands on it"),
+        "{h:#}"
+    );
+    // Inside one end, the end's own hover.
+    let at = c.pos(&hinge, "0..100", 0, 4);
+    assert!(!md(&c.hover(&hinge, at)).contains("counts"));
+
+    // Formatting spaces the new forms.
+    let messy = text
+        .replace("values: ..int", "values:..int")
+        .replace("0 until 4", "0  until 4")
+        .replace(".go(.fast, 3)", ".go( .fast ,3 )");
+    c.change(&hinge, &messy);
+    let edits = c.request(
+        "textDocument/formatting",
+        json!({ "textDocument": { "uri": hinge }, "options": { "tabSize": 4, "insertSpaces": true } }),
+    )["result"]
+        .clone();
+    let edits = edits.as_array().unwrap().clone();
+    c.apply(&hinge, &edits);
+    assert_eq!(c.text(&hinge), text);
+    assert_eq!(c.stop(), 0);
+}

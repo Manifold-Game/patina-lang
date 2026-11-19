@@ -2,18 +2,21 @@
 //!
 //! Both read a front-end check's [`Analysis`]: the typed bodies first (the smallest
 //! expression around the cursor, or a local's declaration), then the tree (a
-//! declaration's name, a type named in a signature, a `..` range).
+//! declaration's name, a type named in a signature, a range).
 //!
 //! - **Hover** gives the type of what is under the cursor; for a name, its
 //!   declaration (`sync var clicks: int`, a function's signature) with its doc: the
 //!   `///` lines above it, as the checker reads them (spec C-L2), a setting's
 //!   end-of-line comment (E6), a host member's prelude lines. A type from a
-//!   dependency says its mod and version (X1). A range says whether its end is
-//!   included (T4).
+//!   dependency says its mod and version (X1). A range (`..`, `until`, `down_to`,
+//!   with or without a `step`) says which way it counts and whether its end is
+//!   included (T4). A function's last parameter that takes any number of values
+//!   shows as declared (`values: ..int`, C12).
 //! - **Definition** goes to the declaration within the mod: a local, a member, a
-//!   function (a trait's default in the trait's file), an event, an enum case, a
-//!   struct and its fields, a trait, a component. The host's prelude and a
-//!   dependency's surface have no file in the mod: milestone 2.
+//!   function (a trait's default in the trait's file), an event, an enum case (one
+//!   nested in an arm's pattern is its case value's type's), a struct and its
+//!   fields, a trait, a component. The host's prelude and a dependency's surface
+//!   have no file in the mod: milestone 2.
 
 use patina_db::Analysis;
 use patina_manifold::BodyRef;
@@ -115,21 +118,64 @@ fn target<'a>(a: &'a Analysis, rel: &str, offset: u32) -> Option<Target<'a>> {
     {
         return Some(Target::Name(tok));
     }
-    // A case in an arm's pattern is the matched value's type's.
+    // A case in an arm's pattern is the matched value's type's; one nested in a case's
+    // values is that value's type's. A type in a pattern (`Entity with Effects`) is a
+    // name like any other.
     if let (Some(tok), Some((_, Target::Expr(e, _)))) = (tok, &best)
         && let ExprKind::Match { scrutinee, .. } = &e.kind
     {
         let path = path_to(tree, tok.range.start);
-        let in_pattern = path
+        let in_arm: Vec<&SyntaxNode> = path
             .iter()
             .rev()
             .take_while(|n| n.kind != SyntaxKind::MatchExpr)
-            .any(|n| n.kind == SyntaxKind::Pattern);
-        if in_pattern {
-            return Some(Target::Case(scrutinee.ty, tok));
+            .copied()
+            .collect();
+        if in_arm.iter().any(|n| n.kind == SyntaxKind::Pattern) {
+            if in_arm.iter().any(|n| n.kind == SyntaxKind::TypeRef) {
+                return Some(Target::Name(tok));
+            }
+            return case_owner(a, &path, scrutinee.ty, tok).map(|ty| Target::Case(ty, tok));
         }
     }
     best.map(|(_, t)| t).or(tok.map(Target::Name))
+}
+
+/// The type whose case `tok` names, in an arm's pattern over a value of type `ty`:
+/// `ty` for the case at the top, a case value's type for one nested in it (in
+/// `.shot(.fast, _)`, `fast` is a case of the type of `shot`'s first value). None when
+/// `tok` names no case (a value's label, a name the arm gives a value).
+fn case_owner(a: &Analysis, path: &[&SyntaxNode], mut ty: Ty, tok: &SyntaxToken) -> Option<Ty> {
+    let arm = path.iter().rposition(|n| n.kind == SyntaxKind::MatchArm)?;
+    let mut below = path[arm + 1..].iter().copied();
+    let mut pattern = below.next().filter(|n| n.kind == SyntaxKind::Pattern)?;
+    loop {
+        let case = match ast::Pattern::cast(pattern)?.kind() {
+            ast::PatternKind::Case(case) => case,
+            _ => return None,
+        };
+        // The cursor is in one of the case's values, or on the case itself.
+        let Some(value) = below.next().filter(|n| n.kind == SyntaxKind::CaseValue) else {
+            return (case.range == tok.range).then_some(ty);
+        };
+        let (_, cases) = cases_of(a, ty)?;
+        let (_, values) = cases.into_iter().find(|(c, _)| *c == case.text)?;
+        // A labelled value is the one of that name; the others go by position.
+        let label = value
+            .node(SyntaxKind::Label)
+            .and_then(|l| l.token_kind(SyntaxKind::Ident));
+        ty = match label {
+            Some(l) => values.iter().find(|(n, _)| *n == l.text)?.1,
+            None => {
+                let at = pattern
+                    .nodes()
+                    .filter(|n| n.kind == SyntaxKind::CaseValue)
+                    .position(|n| n.range == value.range)?;
+                values.get(at)?.1
+            }
+        };
+        pattern = below.next().filter(|n| n.kind == SyntaxKind::Pattern)?;
+    }
 }
 
 /// An enum's cases: each one's name and the values it carries, by name and type.
@@ -321,7 +367,7 @@ pub fn hover(
         }
         None => {}
     }
-    // A range says whether its end is included [T4].
+    // A range says which way it counts and whether its end is included [T4].
     if let Some((range, said)) = range_note(tree, text, offset) {
         if out.markdown.is_empty() {
             out.range = range;
@@ -503,10 +549,16 @@ fn var_sig(v: &patina_sema::VarSig, cx: &dyn Names) -> String {
 }
 
 fn fn_sig(c: &ComponentSig, f: &FnSig, cx: &dyn Names) -> String {
+    let last = f.params.len().wrapping_sub(1);
     let params: Vec<String> = f
         .params
         .iter()
-        .map(|p| format!("{}: {}", p.name, p.ty.name(cx)))
+        .enumerate()
+        .map(|(i, p)| match p.ty.item() {
+            // Any number of values, written as they are declared: a list inside [C12].
+            Some(item) if f.rest && i == last => format!("{}: ..{}", p.name, item.name(cx)),
+            _ => format!("{}: {}", p.name, p.ty.name(cx)),
+        })
         .collect();
     let mut s = format!(
         "{}fn {}.{}({})",
@@ -740,33 +792,94 @@ fn name_sig(a: &Analysis, rel: &str, tok: &SyntaxToken) -> Option<(String, Optio
     None
 }
 
-/// `1..20` under the cursor: whether the end is included [T4]. Every range this
-/// compiler builds (`..`) includes it.
-fn range_note(tree: &SyntaxNode, text: &str, offset: u32) -> Option<(TextRange, String)> {
-    let path = path_to(tree, offset);
-    let node = path.iter().rev().find(|n| {
-        n.kind == SyntaxKind::BinaryExpr
-            && n.children.iter().any(|c| {
-                matches!(c, SyntaxElement::Token(t) if t.kind == SyntaxKind::Punct && t.text == "..")
-            })
-    })?;
-    // The cursor on the `..`, or on the range as a whole (not inside one bound).
-    let op = node.tokens().find(|t| t.text == "..")?;
-    let bounds: Vec<&SyntaxNode> = node.nodes().collect();
-    let in_bound = bounds
-        .iter()
-        .any(|b| holds(b.range, offset) && !b.range.is_empty())
-        && !holds(op.range, offset);
-    if in_bound {
+/// A range's operator: `..`, `until` or `down_to` between its ends, or `step` after
+/// a range [T4]. None for any other expression.
+fn range_op(n: &SyntaxNode) -> Option<&SyntaxToken> {
+    if n.kind != SyntaxKind::BinaryExpr {
         return None;
     }
-    let side = |r: TextRange| text.get(r.start as usize..r.end as usize).map(str::trim);
-    let lo = side(TextRange::new(node.range.start, op.range.start))?;
-    let hi = side(TextRange::new(op.range.end, node.range.end))?;
-    Some((
-        node.range,
-        format!("`{lo}..{hi}` counts from `{lo}` to `{hi}`, **including** `{hi}`"),
-    ))
+    n.children.iter().find_map(|c| match c {
+        SyntaxElement::Token(t)
+            if t.kind != SyntaxKind::Str
+                && matches!(t.text.as_str(), ".." | "until" | "down_to" | "step") =>
+        {
+            Some(t)
+        }
+        _ => None,
+    })
+}
+
+/// A range under the cursor (`1..20`, `0 until n`, `3 down_to 1`, `0..100 step 10`):
+/// which way it counts and whether its end is included [T4]. A range with a step is
+/// said whole, from its range's operator or its `step`.
+fn range_note(tree: &SyntaxNode, text: &str, offset: u32) -> Option<(TextRange, String)> {
+    let path = path_to(tree, offset);
+    let at = path.iter().rposition(|n| range_op(n).is_some())?;
+    let node = path[at];
+    let op = range_op(node)?;
+    // The cursor on the operator, or on the range as a whole (not inside one side).
+    let in_side = node
+        .nodes()
+        .any(|b| holds(b.range, offset) && !b.range.is_empty())
+        && !holds(op.range, offset);
+    if in_side {
+        return None;
+    }
+    let side = |from: u32, to: u32| text.get(from as usize..to as usize).map(str::trim);
+    // The `step` over the range, when it has one, and the range itself.
+    let (range, step) = if op.text == "step" {
+        (node.nodes().next()?, Some(node))
+    } else {
+        let outer = at.checked_sub(1).map(|p| path[p]).filter(|o| {
+            range_op(o).is_some_and(|t| t.text == "step")
+                && o.nodes().next().is_some_and(|l| l.range == node.range)
+        });
+        (node, outer)
+    };
+    let whole = step.unwrap_or(range);
+    let size = match step {
+        Some(s) => Some(side(range_op(s)?.range.end, s.range.end)?),
+        None => None,
+    };
+    let Some(r) = range_op(range).filter(|t| t.text != "step") else {
+        // `kept step 2`: a range kept in a local, every so many of its values.
+        let kept = side(range.range.start, range.range.end)?;
+        let size = size?;
+        return Some((
+            whole.range,
+            format!("`{kept} step {size}` counts over `{kept}` in steps of `{size}`"),
+        ));
+    };
+    let lo = side(range.range.start, r.range.start)?;
+    let hi = side(r.range.end, range.range.end)?;
+    let (written, counts, end) = match r.text.as_str() {
+        "until" => (
+            format!("{lo} until {hi}"),
+            format!("counts from `{lo}` up to `{hi}`"),
+            format!("**not including** `{hi}`"),
+        ),
+        "down_to" => (
+            format!("{lo} down_to {hi}"),
+            format!("counts down from `{lo}` to `{hi}`"),
+            format!("**including** `{hi}`"),
+        ),
+        _ => (
+            format!("{lo}..{hi}"),
+            format!("counts from `{lo}` to `{hi}`"),
+            format!("**including** `{hi}`"),
+        ),
+    };
+    let note = match size {
+        None => format!("`{written}` {counts}, {end}"),
+        // An end that is included is reached only when a step lands on it.
+        Some(size) if r.text == "until" => {
+            format!("`{written} step {size}` {counts} in steps of `{size}`, {end}")
+        }
+        Some(size) => format!(
+            "`{written} step {size}` {counts} in steps of `{size}`, {end} when a step lands on it"
+        ),
+    };
+    Some((whole.range, note))
 }
 
 /// Where what is under the cursor is declared: a file of the mod and the name's

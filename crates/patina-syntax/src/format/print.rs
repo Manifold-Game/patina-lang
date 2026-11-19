@@ -168,6 +168,8 @@ fn spaced(f: &Flat, a: &Tok, b: &Tok) -> bool {
     let (pa, pb) = (f.nodes[a.node].kind, f.nodes[b.node].kind);
     if b.kind == K::Punct {
         match b.text.as_str() {
+            // A parameter that takes any number of values: `values: ..int` [C12].
+            ".." if pb == K::Param => return true,
             "," | ";" | ")" | "]" | ":" | "?" | ".." => return false,
             // A member's dot; a case's dot (`.waiting`) is spaced like any value.
             "." | "?." if !matches!(pb, K::DotCase | K::Pattern) => return false,
@@ -193,7 +195,8 @@ fn spaced(f: &Flat, a: &Tok, b: &Tok) -> bool {
     if a.kind == K::Punct {
         match a.text.as_str() {
             "(" | "[" | "." | "?." | ".." | "~" | "!" => return false,
-            "-" if pa == K::PrefixExpr => return false,
+            // A number below zero, as a value or as a pattern (`-1 =>`).
+            "-" if matches!(pa, K::PrefixExpr | K::Pattern) => return false,
             _ => {}
         }
     }
