@@ -143,20 +143,25 @@ fn list_types_nest_only_so_deep() {
     );
 }
 
-/// Each case pattern of the file: its case, and its values as `label:name`.
+/// Each case pattern of the file at the top of an arm: its case, and its values as
+/// `label:pattern`, a pattern as written.
 fn cases(p: &Parse) -> Vec<(String, Option<Vec<String>>)> {
     p.tree
         .descendants()
         .into_iter()
-        .filter_map(ast::Pattern::cast)
+        .filter(|n| n.kind == K::MatchArm)
+        .filter_map(|arm| arm.nodes().find_map(ast::Pattern::cast))
         .filter_map(|pat| match pat.kind() {
             ast::PatternKind::Case(name) => Some((
                 name.text.clone(),
                 pat.case_values().map(|vs| {
                     vs.iter()
-                        .map(|v| match v.label {
-                            Some(l) => format!("{}:{}", l.text, v.name.text),
-                            None => v.name.text.clone(),
+                        .map(|v| {
+                            let text = v.pattern.syntax().text().trim().to_string();
+                            match v.label {
+                                Some(l) => format!("{}:{text}", l.text),
+                                None => text,
+                            }
                         })
                         .collect()
                 }),
@@ -195,20 +200,84 @@ fn a_case_pattern_names_its_values() {
     assert_eq!(skipped, [false, true, false, false]);
 }
 
+/// A case's value may be a pattern of its own: a literal, a case, a case with
+/// values, labelled or not [C18].
 #[test]
-fn a_case_value_that_is_no_name_is_one_error_and_the_arms_after_it_are_read() {
-    let src = "component C {\n    fn f(s: Step) -> int {\n        return match s {\n            .keep(1) => 1\n            .end(why) => 2\n        }\n    }\n}\n";
+fn a_case_value_may_be_a_pattern() {
+    let p = clean(
+        "component C {\n    fn f(s: Step) -> int {\n        return match s {\n            .keep(1) => 1\n            .go(.fast, steps: -2) => 2\n            .wrap(.inner(x, _), \"north\") => 3\n            .end(why) => 4\n            else => 5\n        }\n    }\n}\n",
+    );
+    let v = |xs: &[&str]| Some(xs.iter().map(|x| x.to_string()).collect::<Vec<_>>());
+    assert_eq!(
+        cases(&p),
+        [
+            ("keep".to_string(), v(&["1"])),
+            ("go".to_string(), v(&[".fast", "steps:-2"])),
+            ("wrap".to_string(), v(&[".inner(x, _)", "\"north\""])),
+            ("end".to_string(), v(&["why"])),
+        ]
+    );
+}
+
+#[test]
+fn a_case_value_that_is_no_pattern_is_one_error_and_the_arms_after_it_are_read() {
+    let src = "component C {\n    fn f(s: Step) -> int {\n        return match s {\n            .keep(+) => 1\n            .end(why) => 2\n        }\n    }\n}\n";
     let p = parse_file(src);
     assert_eq!(p.tree.text(), src);
     assert_eq!(p.errors.len(), 1, "{:?}", p.errors);
     assert!(
         p.errors[0]
             .message
-            .contains("expected a name for this value, or `_` to skip it"),
+            .contains("expected a name for this value, `_` to skip it, or what it must be"),
         "{:?}",
         p.errors
     );
     assert_eq!(cases(&p).len(), 2);
+}
+
+/// At the top of an arm: a literal, one below zero, and a type with what it
+/// carries [C18].
+#[test]
+fn literals_and_a_type_with_components_are_patterns() {
+    let p = clean(
+        "component C {\n    fn f(n: int, e: Entity) -> int {\n        let a = match n {\n            -1 => 1\n            3 => 2\n            else => 3\n        }\n        return match e {\n            Entity with Effects => 1\n            foe: Entity with Enemy, Health => 2\n            else => 3\n        }\n    }\n}\n",
+    );
+    let kinds: Vec<String> = p
+        .tree
+        .descendants()
+        .into_iter()
+        .filter_map(ast::Pattern::cast)
+        .map(|pat| match pat.kind() {
+            ast::PatternKind::Literal { neg, token } => format!("literal {neg} {}", token.text),
+            ast::PatternKind::Type(t) => format!(
+                "type {} with {}",
+                t.name().map(|n| n.text.clone()).unwrap_or_default(),
+                t.with()
+                    .iter()
+                    .map(|w| w.text.as_str())
+                    .collect::<Vec<_>>()
+                    .join(",")
+            ),
+            ast::PatternKind::Typed(n, t) => format!(
+                "typed {} with {}",
+                n.text,
+                t.map(|t| t.with().len()).unwrap_or(0)
+            ),
+            ast::PatternKind::Word(w) => format!("word {}", w.text),
+            other => format!("{other:?}"),
+        })
+        .collect();
+    assert_eq!(
+        kinds,
+        [
+            "literal true 1",
+            "literal false 3",
+            "word else",
+            "type Entity with Effects",
+            "typed foe with 2",
+            "word else"
+        ]
+    );
 }
 
 #[test]
@@ -239,6 +308,9 @@ fn a_type_alone_is_still_a_pattern() {
             ast::PatternKind::Word(_) => "word",
             ast::PatternKind::Typed(..) => "typed",
             ast::PatternKind::Case(_) => "case",
+            ast::PatternKind::Name(_) => "name",
+            ast::PatternKind::Type(_) => "type",
+            ast::PatternKind::Literal { .. } => "literal",
             ast::PatternKind::Missing => "missing",
         })
         .collect();

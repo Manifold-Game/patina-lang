@@ -201,12 +201,12 @@ fn a_range_counts_whole_numbers() {
         return;
     };
     let e = o.errors();
+    // `let r = 1..3` is a range kept in a local since lang-core-1 (T4).
     assert_eq!(
-        seen(&o)[..3],
+        seen(&o)[..2],
         [
             ("P0301", 4, "1s".to_string()),
             ("P0301", 4, "3s".to_string()),
-            ("P0915", 5, "..".to_string()),
         ]
     );
     assert_eq!(
@@ -214,7 +214,7 @@ fn a_range_counts_whole_numbers() {
         "a range's start must be an int, but this is a time"
     );
     // The loop's own name cannot be assigned: it is a `let` of each pass.
-    assert_eq!(e[3].line, 6);
+    assert_eq!(e[2].line, 6);
 }
 
 /// `t4`, in the example's words: a `while` that nothing can end inside the run.
@@ -551,8 +551,8 @@ component Tower {{
     );
 }
 
-/// A closure computes a value for a list function and is nothing else: not a value
-/// to keep, not a place to wait. What a list has says so when it is asked wrongly.
+/// A closure computes a value for a list function and is nothing else: not a place
+/// to wait (a `let` may keep one for a list function, since lang-core-1). What a list has says so when it is asked wrongly.
 #[test]
 fn a_closure_is_only_what_a_list_function_takes() {
     let Some(o) = probe(&format!(
@@ -575,10 +575,11 @@ fn a_closure_is_only_what_a_list_function_takes() {
         return;
     };
     let said: Vec<(&str, u32, String)> = seen(&o);
+    // `let f = foe => …` keeps a closure since lang-core-1, for a list function
+    // to take later; unused, it says nothing.
     assert_eq!(
         said,
         [
-            ("P0914", 23, "foe => foe.Health.left()".to_string()),
             ("P0822", 24, "lib.slow_n(1)".to_string()),
             ("P0212", 25, "max_by".to_string()),
             ("P0211", 26, "first".to_string()),
@@ -590,7 +591,7 @@ fn a_closure_is_only_what_a_list_function_takes() {
         o.errors()
     );
     assert_eq!(
-        o.errors()[1].message,
+        o.errors()[0].message,
         "`slow_n` waits, and a closure computes a value and nothing else: it can't `wait`."
     );
 }

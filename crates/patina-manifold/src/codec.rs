@@ -524,6 +524,12 @@ pub fn part_encoder(name: &str, c: &ComponentSig, part: &Part, frame: &FrameLayo
                 let Ty::Map(kv) = ty else { unreachable!() };
                 l(map_size(&mut b, *kv, f, slot.offset))
             }
+            // Text that may be missing: its tag, its length and its bytes, its
+            // length in its third cell (lang-core-1).
+            Stored::Cells(n) if matches!(ty, Ty::Opt(t) if patina_ir::frame::text_like(*t)) => {
+                let len = b.load(MemTy::I32, l(f), slot.offset + 2 * patina_ir::frame::SLOT);
+                l(b.bin32(BinOp::Add, l(len), i32c(11 * n as i32 + 2)))
+            }
             // A tag or a value per cell, at most ten bytes each.
             Stored::Cells(n) => i32c(11 * n as i32 + 2),
             // An optional enum: its tag and its case.

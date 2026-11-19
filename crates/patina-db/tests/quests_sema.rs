@@ -54,8 +54,10 @@ fn a_guarded_arm_then_a_plain_one_covers_it() {
     assert!(o.errors().is_empty(), "{:?}", o.errors());
 }
 
+/// `where` goes on any arm but `else`, which takes what the arms above leave
+/// (C18: any arm since lang-core-1; before, only an arm naming a case).
 #[test]
-fn a_where_goes_on_an_arm_that_names_a_case() {
+fn a_where_never_goes_on_else() {
     let Some(o) = probe(&format!(
         "{SEEN}component G3 {{
     var got = 0
@@ -74,7 +76,7 @@ fn a_where_goes_on_an_arm_that_names_a_case() {
     assert_eq!((e.code, e.line, e.token.as_str()), ("P0717", 7, "where"));
     assert_eq!(
         e.message,
-        "a `where` goes on an arm that names a case of an enum"
+        "`else` takes whatever the arms above leave, so it has no `where`"
     );
 }
 

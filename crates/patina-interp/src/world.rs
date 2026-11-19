@@ -130,6 +130,9 @@ pub struct Stub {
     pub server: bool,
     /// Whether the entity with this handle carries the component.
     pub has: HasHook,
+    /// The player whose body the entity with this handle is: their peer and id
+    /// (`patina.host.find_player`); none by default.
+    pub players: Box<dyn FnMut(i64) -> Option<(i64, i64, i64)>>,
     /// The handle of another entity a paused call kept, by its lasting id; `None`
     /// (and no hook) is an entity that is gone.
     pub again: Option<Box<dyn FnMut(i64) -> Option<i64>>>,
@@ -341,6 +344,15 @@ impl Host for Stub {
                 self.printed
                     .push((level, String::from_utf8_lossy(text).into_owned()));
                 vals(vec![])
+            }
+            patina_ir::PLAYER_OF => {
+                self.event(name.clone(), args);
+                match (self.players)(args[0].i64()) {
+                    Some((a, b, c)) => {
+                        vals(vec![Val::I32(1), Val::I64(a), Val::I64(b), Val::I64(c)])
+                    }
+                    None => vals(vec![Val::I32(0), Val::I64(0), Val::I64(0), Val::I64(0)]),
+                }
             }
             n if n.starts_with("patina.has.") => {
                 self.event(n, args);
@@ -578,6 +590,7 @@ impl<'m> World<'m> {
             next_task: 0,
             server: true,
             has: Box::new(|_, _| true),
+            players: Box::new(|_| None),
             again: None,
             hook: None,
             amounts: Amounts::default(),

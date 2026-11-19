@@ -462,6 +462,9 @@ pub struct FnSig {
     /// exists: a call that gives nothing, made on what the run has just spawned
     /// ([`held_calls`]). Its first parameter is the entity, the rest the call's own.
     pub held: Option<Held>,
+    /// Its last parameter takes any number of values (`values: ..int`), given bare
+    /// and seen inside as a list [C12].
+    pub rest: bool,
 }
 
 /// The call a held function makes ([`FnSig::held`]), on the entity it is given.
@@ -926,6 +929,7 @@ pub fn held_calls(
             timer: None,
             getter: None,
             held: Some(held),
+            rest: false,
         });
     }
 }
@@ -1006,6 +1010,7 @@ pub fn remote_reads(files: &[&SyntaxNode], components: &mut [ComponentSig]) {
                 timer: None,
                 getter: Some(got),
                 held: None,
+                rest: false,
             });
         }
     }
@@ -1216,6 +1221,53 @@ fn body_calls(body: &SyntaxNode) -> (bool, Vec<(Option<String>, String)>) {
 /// The item tree and signatures of one parsed file.
 /// `sum` goes on an enum case's value, which a raise sums (`picked_up(kind: Item,
 /// sum amount: int)`), and nowhere else [rung 13, E4].
+/// `..` before a parameter's type (`values: ..int`, any number of them) goes on a
+/// function of the mod's own components and structs: not on a handler, an event, a
+/// request, an enum's case, a trait's function or a host item [C12].
+fn rest_outside_fns(node: &SyntaxNode, in_fn: bool, diags: &mut Vec<Diagnostic>) {
+    use patina_syntax::SyntaxKind as K;
+    for child in node.nodes() {
+        if matches!(child.kind, K::TraitItem | K::HostItem) {
+            rest_in(child, diags);
+            continue;
+        }
+        if !in_fn
+            && let Some(p) = ast::Param::cast(child)
+            && let Some(dots) = p.rest()
+        {
+            diags.push(rest_refused(dots));
+        }
+        // A function's parameters, and nothing deeper.
+        let next = match child.kind {
+            K::FnMember => true,
+            K::ParamList => in_fn,
+            _ => false,
+        };
+        rest_outside_fns(child, next, diags);
+    }
+}
+
+/// Every `..` before a parameter's type inside `node` (a trait or a host item).
+fn rest_in(node: &SyntaxNode, diags: &mut Vec<Diagnostic>) {
+    for child in node.nodes() {
+        if let Some(p) = ast::Param::cast(child)
+            && let Some(dots) = p.rest()
+        {
+            diags.push(rest_refused(dots));
+        }
+        rest_in(child, diags);
+    }
+}
+
+fn rest_refused(dots: &SyntaxToken) -> Diagnostic {
+    Diagnostic::error(
+        "P0319",
+        dots.range,
+        "only a function of the mod's components and structs takes any number of values",
+    )
+    .help("a handler, an event, a request, an enum's case or a trait's function takes each value by name")
+}
+
 fn sum_outside_cases(node: &SyntaxNode, in_case: bool, diags: &mut Vec<Diagnostic>) {
     use patina_syntax::SyntaxKind as K;
     let in_case = in_case || node.kind == K::EnumCase;
@@ -1243,6 +1295,7 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
         return out;
     };
     sum_outside_cases(tree, false, &mut out.diagnostics);
+    rest_outside_fns(tree, false, &mut out.diagnostics);
     // Types are Capitalized and values lowercase, everywhere a name is declared
     // [C8]: the types and what they hold here, a component's members below, a
     // body's locals in the checker.
@@ -1608,6 +1661,7 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
                                 timer: Some(sig.handlers.len()),
                                 getter: None,
                                 held: None,
+                                rest: false,
                             });
                             sig.handlers.push(hs);
                             continue;
@@ -1657,6 +1711,7 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
                                     timer: None,
                                     getter: None,
                                     held: None,
+                                    rest: false,
                                 });
                             }
                         }
@@ -2634,6 +2689,7 @@ pub fn offered_defaults(prelude: &HostPrelude, components: &mut [ComponentSig]) 
                     timer: None,
                     getter: None,
                     held: None,
+                    rest: false,
                 });
             }
         }
@@ -2939,8 +2995,22 @@ fn var_type_ok(ty: Ty) -> bool {
             // An entity that may not be there: kept by its lasting id, and found
             // again each time the component's state is read [T6].
             Ty::Entity => true,
-            Ty::Host(h) => h.repr == crate::ty::Repr::Point,
+            Ty::Host(h) => matches!(h.repr, crate::ty::Repr::Point | crate::ty::Repr::Placed),
             Ty::Struct(s) => s.fields.iter().all(|(_, f)| record_field_ok(*f)),
+            // A plain value, text or a player that may be missing: the engine's
+            // `Option` of its kind, saved and synced (dec:226-234; lang-core-1).
+            Ty::Int
+            | Ty::Float
+            | Ty::Bool
+            | Ty::Angle
+            | Ty::Time
+            | Ty::Distance
+            | Ty::Speed
+            | Ty::Rate
+            | Ty::Moment
+            | Ty::Str
+            | Ty::Text
+            | Ty::Player => true,
             _ => false,
         },
         _ => false,
@@ -4079,7 +4149,9 @@ fn fn_sig(
         .map(|b| b.syntax())
         .or_else(|| f.arrow_value().map(|v| v.0));
     let mut params = Vec::new();
-    for p in f.params() {
+    let mut rest = false;
+    let count = f.params().count();
+    for (i, p) in f.params().enumerate() {
         let Some(pname) = p.name() else { continue };
         lower_name_check(pname, diags);
         param_clash(sig, named, pname, code, diags);
@@ -4108,7 +4180,7 @@ fn fn_sig(
                 .help("a parameter of a mod's function takes what it is given: hand it on, put it somewhere, or give it back"),
             );
         }
-        let ty = match param_type(p.ty(), cx, diags) {
+        let mut ty = match param_type(p.ty(), cx, diags) {
             Some(t) => t,
             None => {
                 diags.push(
@@ -4122,6 +4194,28 @@ fn fn_sig(
                 Ty::Error
             }
         };
+        // `values: ..int`: any number of ints, given bare, a list inside [C12].
+        if let Some(dots) = p.rest() {
+            if i + 1 != count {
+                diags.push(
+                    Diagnostic::error(
+                        "P0319",
+                        dots.range,
+                        "only the last parameter takes any number of values",
+                    )
+                    .help("move it last: the values after the others are its"),
+                );
+            } else if ty.item().is_some() {
+                diags.push(Diagnostic::error(
+                    "P0319",
+                    dots.range,
+                    "a parameter that takes any number of values takes them one by one, and a list isn't one",
+                ));
+            } else {
+                rest = true;
+                ty = Ty::list(ty);
+            }
+        }
         params.push(HandlerParam {
             name: pname.text.clone(),
             name_range: pname.range,
@@ -4193,6 +4287,7 @@ fn fn_sig(
         timer: None,
         getter: None,
         held: None,
+        rest,
     })
 }
 

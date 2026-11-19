@@ -82,8 +82,11 @@ Limits are for each mod, each tick:
 - A list is asked `count`, `first`, `last`, `max_by`, `min_by`, `any` and `filter`, and
   looped over. Not built: `sort_by`, `map`, an item by its place, a list written out or
   changed.
-- A closure can be written only where one of those takes it, and computes a value and
-  nothing else.
+- A closure goes where one of those takes it, written there, kept in a `let` (`let
+  weak = foe => …`, then `foes.filter(weak)`), or as a function of the component that
+  takes one value, by its name (`foes.filter(is_weak)`). It computes a value and
+  nothing else, and reads the names it uses when it runs. A kept closure is no value
+  of its own: it can't be passed, returned, or kept in a `var`.
 
 ## Spawning
 
@@ -117,13 +120,22 @@ Limits are for each mod, each tick:
   waited".
 - A `Player` kept across a `wait` is found again by who they are; one who left has no
   body to reach.
+- A component `var` may be optional of any plain type, text, a moment, a player, a
+  placed thing, an entity, a place or a record of plain values (`var best: int? =
+  none`): the engine's `Option` of its kind, saved and synced. `upgrade(old)` reads an
+  older copy's plain vars only: an optional var's is not kept for it ("no earlier
+  version of `Keep` saved a var `best`").
 - Not built: a thing found through a trait kept in a `var`; an entity `var` that is
   `sync`.
 
 ## Ranges and loops
 
-- `for i in a..b` counts whole numbers, both ends in. Not built: `until`, `down_to`,
-  `step`, a range as a value.
+- `for i in a..b` counts whole numbers, both ends in; `a until b` leaves the end out,
+  `a down_to b` counts down, and `… step s` skips (`s` above 0, or the run fails at the
+  line). A range is a value a local holds (`let waves = 15..20`), asked `in` (`if wave
+  in waves`) and drawn from with `random(in:)` (`random(in: 1s..3s)`). No type is
+  written for one, so it is not a parameter, a field or a component's `var`. A range of
+  floats or quantities is `a..b` or `a until b`, and `for` counts only ints.
 - A `while` that nothing inside it can end is an error when the checker can see that;
   it says nothing when it cannot tell.
 
@@ -233,8 +245,9 @@ Limits are for each mod, each tick:
   change so that it starts again or no longer holds them: "`listings` holds items:
   moving it to another audience starts every copy of it again empty, which would lose
   them." Renamed with `was`, its cells go with it. A field added to a map's value
-  applies live, at its kind's zero (`0`, `false`, the first case): a struct's fields
-  have no defaults of their own yet. Not caught yet: a release that changes a map's
+  (or to an optional struct var's record) applies live, at its default when the
+  struct gives it one, else at its kind's zero (`0`, `false`, the first case). A
+  default is a value written out. Not caught yet: a release that changes a map's
   value so that one entry can't be carried over (a case taken out of an enum in it)
   resets the whole map in the engine, and the items it held stay in cells no entry
   names.

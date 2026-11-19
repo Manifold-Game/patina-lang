@@ -4,8 +4,8 @@
 //! - `2/s`: a rate, one token [T5].
 //! - `1..20` after `for … in`, looser than arithmetic [T4].
 //! - `foe => foe.Health.current`, `(a, b) => a + b`: closures [T2].
-//! - What is not built yet says so where it stands: `until`, `down_to`, `step`,
-//!   and indexing.
+//! - What is not built yet says so where it stands: indexing. (`until`, `down_to`
+//!   and `step` are operators since lang-core-1.)
 
 use patina_syntax::{Parse, SyntaxKind as K, ast, parse_file};
 
@@ -200,31 +200,50 @@ fn arithmetic_and_comparisons_read_as_before() {
     assert_eq!(rhs.unwrap().0.text().trim(), "a - b < c");
 }
 
+/// The other ways to count are operators at `..`'s level, left to right, and `in`
+/// is a comparison (lang-core-1, T4): `0..100 step 10` is `(0..100) step 10`, and
+/// `wave in 15..20` is `wave in (15..20)`.
 #[test]
-fn the_other_ways_to_count_say_they_are_not_built() {
-    for (src, word, instead) in [
-        (
-            "for i in 0 until n { }",
-            "until",
-            "`0..n - 1` counts the same",
-        ),
-        (
-            "for i in 3 down_to 1 { }",
-            "down_to",
-            "count up, and take the number away from the end",
-        ),
-        (
-            "for i in 0..100 step 10 { }",
-            "step",
-            "count every number, and multiply",
-        ),
+fn the_other_ways_to_count_are_operators() {
+    for (src, want) in [
+        ("for i in 0 until n { }", "0 until n"),
+        ("for i in 3 down_to 1 { }", "3 down_to 1"),
+        ("for i in 0..100 step 10 { }", "(0 .. 100) step 10"),
+        ("for i in 10 down_to 0 step 2 { }", "(10 down_to 0) step 2"),
+        ("let a = wave in 15..20", "wave in (15 .. 20)"),
+        ("let a = n + 1 until m * 2", "(n + 1) until (m * 2)"),
     ] {
-        let (message, at) = first_error(&format!("component C {{\n fn f() {{\n  {src}\n }}\n}}\n"));
-        assert_eq!(
-            message,
-            format!("`{word}` isn't built in this compiler yet: {instead}")
-        );
-        assert_eq!(at, word);
+        let p = clean(&format!("component C {{\n fn f() {{\n  {src}\n }}\n}}\n"));
+        let top = p
+            .tree
+            .descendants()
+            .into_iter()
+            .filter(|n| n.kind == K::BinaryExpr)
+            .map(|n| ast::Expr::cast(n).unwrap())
+            .max_by_key(|e| e.range().len())
+            .unwrap();
+        assert_eq!(grouped(top), want, "{src}");
+    }
+    // Comparisons don't chain, `in` included.
+    let (message, _) = first_error("component C {\n fn f() {\n  let a = x < y in 1..2\n }\n}\n");
+    assert_eq!(message, "comparisons don't chain: use `&&` between them");
+}
+
+/// An expression with its binary operands in brackets, outermost bare.
+fn grouped(e: ast::Expr<'_>) -> String {
+    fn inner(e: ast::Expr<'_>) -> String {
+        match e.kind() {
+            ast::ExprKind::Binary { .. } => format!("({})", grouped(e)),
+            _ => e.0.text().trim().to_string(),
+        }
+    }
+    match e.kind() {
+        ast::ExprKind::Binary {
+            lhs: Some(l),
+            op,
+            rhs: Some(r),
+        } => format!("{} {} {}", inner(l), op.text, inner(r)),
+        _ => e.0.text().trim().to_string(),
     }
 }
 

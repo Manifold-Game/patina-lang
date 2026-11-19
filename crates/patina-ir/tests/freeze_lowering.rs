@@ -242,13 +242,14 @@ component Staff {
     let got = said(src);
     let want = [
         "P0712 this match needs `else`: `target` can be any entity",
-        "P0716 `target` is an entity: its arms are `Player` and `else` in this compiler.",
+        "P0716 `target` is an entity: its arms are `Player`, `Entity` (with what it carries) and `else` in this compiler.",
         "P0716 Only an entity can be matched by type, and `step` is a Phase.",
-        "P0903 this compiler matches on an enum, an entity or a call that can fail, and this is an int",
     ];
     for w in want {
         assert!(got.contains(w), "{w}\n--\n{got}");
     }
+    // An int is matched by its values since lang-core-1 (C18): `else` alone is all.
+    assert!(!got.contains("P0903"), "{got}");
     assert_eq!(
         got.matches("P0716 `target` is an entity").count(),
         2,

@@ -20,7 +20,7 @@ use std::collections::BTreeMap;
 
 use patina_sema::thir::{
     AmountOp, BinOp as TB, BodyKind, Expr as TE, ExprKind as TK, InterpPart, ListFn, LocalId,
-    MapAll, MapOp, Pat, Place, QueryOf, RoundMode, Stmt, Trigger, UnOp as TU, WaitKind,
+    MapAll, MapOp, Pat, Place, QueryOf, RangeKind, RoundMode, Stmt, Trigger, UnOp as TU, WaitKind,
 };
 use patina_sema::{Repr, Ty, TypedBody};
 use patina_syntax::{LineIndex, TextRange};
@@ -334,6 +334,11 @@ pub fn flat(ty: Ty) -> Vec<ValTy> {
         // A list: where its items are in this run's memory, and how many. A map
         // likewise, where its entries are.
         Ty::List(_) | Ty::Map(_) => vec![ValTy::I32, ValTy::I32],
+        // A range of ints: its first, its last and its step, both ends in and the
+        // step below zero when it counts down; of a float or quantity: its low
+        // end, its high end and whether the high end is in [T4].
+        Ty::Range(&Ty::Int) => vec![ValTy::I64; 3],
+        Ty::Range(_) => vec![ValTy::F64, ValTy::F64, ValTy::I32],
         Ty::Component(_) | Ty::Unit | Ty::Error | Ty::None => vec![],
     }
 }
@@ -358,6 +363,15 @@ pub fn case_span(ty: Ty, case: usize) -> (usize, usize) {
     let start = 1 + (0..case).map(width).sum::<usize>();
     (start, width(case))
 }
+
+/// What a `match` over a `T?` chooses when it is none: no case, status or player
+/// is ever this [dec:235].
+const NONE_ARM: i32 = -100;
+
+/// What a `match`'s arms take their values from: the enum whose cases they name,
+/// a success's or a player's values, a case's values, and the whole value matched
+/// on (for [`Pat::Bind`]) [C18].
+type ArmValues = (Ty, Vec<Operand>, Vec<Operand>, Vec<Operand>);
 
 /// A missing value of optional type `T?`: a task id of 0, an enum case of -1,
 /// and for any other `T`, "not there" and zeros.
@@ -2450,7 +2464,355 @@ impl Lw<'_> {
             TK::ListFn { .. } => self.expr_list_fn(e),
             TK::MapKey { .. } => self.expr_map_key(e),
             TK::MapAll { .. } => self.expr_map_all(e),
+            TK::CaseIs { .. } | TK::CaseField { .. } | TK::Has { .. } => self.expr_pattern_part(e),
+            TK::RangeOf { .. } => self.expr_range(e),
+            TK::InRange { .. } => self.expr_in_range(e),
+            TK::RandomIn(_) => self.expr_random_in(e),
+            TK::ListOf(items) => self.expr_list_of(e.ty, items),
             TK::Error => vec![],
+        }
+    }
+
+    /// A range [T4]. Of ints: its first, its last (`b - 1` after `until`; none in
+    /// it when `b` is the smallest int) and its step (below zero for `down_to`),
+    /// a step written below 1 failing the run at the line. Of a float or
+    /// quantity: its two ends, and whether the high one is in.
+    fn expr_range(&mut self, e: &TE) -> Vec<Operand> {
+        let TK::RangeOf {
+            from,
+            to,
+            step,
+            kind,
+        } = &e.kind
+        else {
+            unreachable!("`expr_range` lowers its own kind")
+        };
+        let a = self.expr(from)[0].clone();
+        let b = self.expr(to)[0].clone();
+        let s = step.as_ref().map(|s| (self.expr(s)[0].clone(), s.range));
+        if e.ty != Ty::range(Ty::Int) {
+            let end_in = i32::from(*kind == RangeKind::To);
+            return vec![a, b, Operand::I32(end_in)];
+        }
+        let size = match s {
+            Some((x, at)) => {
+                let below = self.set(
+                    ValTy::I32,
+                    Expr::Bin(BinOp::LtS, ValTy::I64, x.clone(), Operand::I64(1)),
+                );
+                self.fault_if(
+                    below,
+                    "a range's step is above 0: count down with `down_to`".into(),
+                    at,
+                );
+                x
+            }
+            None => Operand::I64(1),
+        };
+        match kind {
+            RangeKind::To => vec![a, b, size],
+            RangeKind::DownTo => {
+                let down = self.set(
+                    ValTy::I64,
+                    Expr::Bin(BinOp::Sub, ValTy::I64, Operand::I64(0), size),
+                );
+                vec![a, b, down]
+            }
+            RangeKind::Until => {
+                // `a until MIN` holds nothing: first 1, last 0.
+                let first = self.temp(ValTy::I64);
+                let last = self.temp(ValTy::I64);
+                let empty = self.set(
+                    ValTy::I32,
+                    Expr::Bin(BinOp::Eq, ValTy::I64, b.clone(), Operand::I64(i64::MIN)),
+                );
+                let before = self.set(
+                    ValTy::I64,
+                    Expr::Bin(BinOp::Sub, ValTy::I64, b, Operand::I64(1)),
+                );
+                self.emit_if(
+                    empty,
+                    vec![
+                        Inst::Set(first, Expr::Op(Operand::I64(1))),
+                        Inst::Set(last, Expr::Op(Operand::I64(0))),
+                    ],
+                    vec![
+                        Inst::Set(first, Expr::Op(a)),
+                        Inst::Set(last, Expr::Op(before)),
+                    ],
+                );
+                vec![Operand::Local(first), Operand::Local(last), size]
+            }
+        }
+    }
+
+    /// `x in r` [T4]. Ints: between its ends, and on its step from its first.
+    /// Floats: from its low end to its high one, which is in or not.
+    fn expr_in_range(&mut self, e: &TE) -> Vec<Operand> {
+        let TK::InRange { value, range } = &e.kind else {
+            unreachable!("`expr_in_range` lowers its own kind")
+        };
+        let x = self.expr(value)[0].clone();
+        let r = self.expr(range);
+        let bin = |me: &mut Self, op: BinOp, t: ValTy, a: Operand, b: Operand| {
+            me.set(
+                if matches!(op, BinOp::Add | BinOp::Sub | BinOp::RemU) {
+                    t
+                } else {
+                    ValTy::I32
+                },
+                Expr::Bin(op, t, a, b),
+            )
+        };
+        let out = self.temp(ValTy::I32);
+        if range.ty != Ty::range(Ty::Int) {
+            let low = bin(self, BinOp::LeS, ValTy::F64, r[0].clone(), x.clone());
+            let below = bin(self, BinOp::LtS, ValTy::F64, x.clone(), r[1].clone());
+            let at = bin(self, BinOp::Eq, ValTy::F64, x, r[1].clone());
+            let at_in = bin(self, BinOp::And, ValTy::I32, at, r[2].clone());
+            let high = bin(self, BinOp::Or, ValTy::I32, below, at_in);
+            self.emit(Inst::Set(out, Expr::Bin(BinOp::And, ValTy::I32, low, high)));
+            return vec![Operand::Local(out)];
+        }
+        let (first, last, step) = (r[0].clone(), r[1].clone(), r[2].clone());
+        let up = bin(self, BinOp::GtS, ValTy::I64, step.clone(), Operand::I64(0));
+        // Up: first <= x <= last, x - first a multiple of the step; down the
+        // other way. The differences are taken as unsigned: they can't be below
+        // zero once the ends hold, and can pass the largest int.
+        self.out.push(Vec::new());
+        let lo = bin(self, BinOp::LeS, ValTy::I64, first.clone(), x.clone());
+        let hi = bin(self, BinOp::LeS, ValTy::I64, x.clone(), last.clone());
+        let d = bin(self, BinOp::Sub, ValTy::I64, x.clone(), first.clone());
+        let off = bin(self, BinOp::RemU, ValTy::I64, d, step.clone());
+        let on = bin(self, BinOp::Eq, ValTy::I64, off, Operand::I64(0));
+        let both = bin(self, BinOp::And, ValTy::I32, lo, hi);
+        self.emit(Inst::Set(out, Expr::Bin(BinOp::And, ValTy::I32, both, on)));
+        let when_up = self.out.pop().expect("up");
+        self.out.push(Vec::new());
+        let lo = bin(self, BinOp::LeS, ValTy::I64, last, x.clone());
+        let hi = bin(self, BinOp::LeS, ValTy::I64, x.clone(), first.clone());
+        let d = bin(self, BinOp::Sub, ValTy::I64, first, x);
+        let size = bin(self, BinOp::Sub, ValTy::I64, Operand::I64(0), step);
+        let off = bin(self, BinOp::RemU, ValTy::I64, d, size);
+        let on = bin(self, BinOp::Eq, ValTy::I64, off, Operand::I64(0));
+        let both = bin(self, BinOp::And, ValTy::I32, lo, hi);
+        self.emit(Inst::Set(out, Expr::Bin(BinOp::And, ValTy::I32, both, on)));
+        let when_down = self.out.pop().expect("down");
+        self.emit_if(up, when_up, when_down);
+        vec![Operand::Local(out)]
+    }
+
+    /// `random(in: r)` over a range that isn't two ints written in the call [T4],
+    /// from the world's seed as every draw is. Ints: an empty range fails the run;
+    /// a step of one draws between its ends; any other step draws how many steps
+    /// from the first. Floats: a draw of 2^53 + 1 values (2^53 when the high end is
+    /// out) scaled onto the range, and kept inside it.
+    fn expr_random_in(&mut self, e: &TE) -> Vec<Operand> {
+        let TK::RandomIn(range) = &e.kind else {
+            unreachable!("`expr_random_in` lowers its own kind")
+        };
+        let r = self.expr(range);
+        let site = patina_host::fnv1a(
+            format!("{}@{}", self.body.qualified, e.range.start).as_bytes(),
+            patina_host::FNV_OFFSET,
+        );
+        let draw = |me: &mut Self, lo: Operand, hi: Operand| {
+            let out = me.temp(ValTy::I64);
+            me.emit(Inst::World {
+                op: WorldInst::Random { site },
+                args: vec![lo, hi, Operand::Local(SELF_ID)],
+                results: vec![out],
+            });
+            out
+        };
+        let empty_words = "`random(in:)` was given a range with nothing in it".to_string();
+        if range.ty != Ty::range(Ty::Int) {
+            let (lo, hi, end_in) = (r[0].clone(), r[1].clone(), r[2].clone());
+            // Empty: `hi < lo`, or `lo == hi` with the high end out.
+            let below = self.set(
+                ValTy::I32,
+                Expr::Bin(BinOp::LtS, ValTy::F64, hi.clone(), lo.clone()),
+            );
+            let same = self.set(
+                ValTy::I32,
+                Expr::Bin(BinOp::Eq, ValTy::F64, hi.clone(), lo.clone()),
+            );
+            let out_end = self.set(ValTy::I32, Expr::Un(UnOp::Eqz, ValTy::I32, end_in.clone()));
+            let same_out = self.set(
+                ValTy::I32,
+                Expr::Bin(BinOp::And, ValTy::I32, same, out_end.clone()),
+            );
+            let empty = self.set(
+                ValTy::I32,
+                Expr::Bin(BinOp::Or, ValTy::I32, below, same_out),
+            );
+            self.fault_if(empty, empty_words, e.range);
+            const ONE: i64 = 1 << 53;
+            let ext = self.set(
+                ValTy::I64,
+                Expr::Un(UnOp::ExtendU, ValTy::I32, end_in.clone()),
+            );
+            let top = self.set(
+                ValTy::I64,
+                Expr::Bin(BinOp::Add, ValTy::I64, Operand::I64(ONE - 1), ext),
+            );
+            let k = draw(self, Operand::I64(0), top);
+            let kf = self.set(
+                ValTy::F64,
+                Expr::Un(UnOp::I64ToF64, ValTy::I64, Operand::Local(k)),
+            );
+            let u = self.set(
+                ValTy::F64,
+                Expr::Bin(
+                    BinOp::DivS,
+                    ValTy::F64,
+                    kf,
+                    Operand::F64((ONE as f64).to_bits()),
+                ),
+            );
+            let span = self.set(
+                ValTy::F64,
+                Expr::Bin(BinOp::Sub, ValTy::F64, hi.clone(), lo.clone()),
+            );
+            let scaled = self.set(ValTy::F64, Expr::Bin(BinOp::Mul, ValTy::F64, span, u));
+            let v = self.temp(ValTy::F64);
+            self.emit(Inst::Set(
+                v,
+                Expr::Bin(BinOp::Add, ValTy::F64, lo.clone(), scaled),
+            ));
+            // Rounding may put it on the far side of an end: back inside.
+            let past = self.set(
+                ValTy::I32,
+                Expr::Bin(BinOp::LtS, ValTy::F64, hi.clone(), Operand::Local(v)),
+            );
+            let at_out = {
+                let at = self.set(
+                    ValTy::I32,
+                    Expr::Bin(BinOp::Eq, ValTy::F64, Operand::Local(v), hi.clone()),
+                );
+                self.set(ValTy::I32, Expr::Bin(BinOp::And, ValTy::I32, at, out_end))
+            };
+            let over = self.set(ValTy::I32, Expr::Bin(BinOp::Or, ValTy::I32, past, at_out));
+            let back = self.set(
+                ValTy::I32,
+                Expr::Bin(BinOp::LtS, ValTy::F64, Operand::Local(v), lo.clone()),
+            );
+            let wrong = self.set(ValTy::I32, Expr::Bin(BinOp::Or, ValTy::I32, over, back));
+            self.emit_if(wrong, vec![Inst::Set(v, Expr::Op(lo))], vec![]);
+            return vec![Operand::Local(v)];
+        }
+        let (first, last, step) = (r[0].clone(), r[1].clone(), r[2].clone());
+        let up = self.set(
+            ValTy::I32,
+            Expr::Bin(BinOp::GtS, ValTy::I64, step.clone(), Operand::I64(0)),
+        );
+        let (lo, hi, size) = (
+            self.temp(ValTy::I64),
+            self.temp(ValTy::I64),
+            self.temp(ValTy::I64),
+        );
+        self.emit_if(
+            up,
+            vec![
+                Inst::Set(lo, Expr::Op(first.clone())),
+                Inst::Set(hi, Expr::Op(last.clone())),
+                Inst::Set(size, Expr::Op(step.clone())),
+            ],
+            vec![
+                Inst::Set(lo, Expr::Op(last)),
+                Inst::Set(hi, Expr::Op(first.clone())),
+                Inst::Set(
+                    size,
+                    Expr::Bin(BinOp::Sub, ValTy::I64, Operand::I64(0), step.clone()),
+                ),
+            ],
+        );
+        let empty = self.set(
+            ValTy::I32,
+            Expr::Bin(
+                BinOp::LtS,
+                ValTy::I64,
+                Operand::Local(hi),
+                Operand::Local(lo),
+            ),
+        );
+        self.fault_if(empty, empty_words, e.range);
+        let out = self.temp(ValTy::I64);
+        let one = self.set(
+            ValTy::I32,
+            Expr::Bin(BinOp::Eq, ValTy::I64, Operand::Local(size), Operand::I64(1)),
+        );
+        self.out.push(Vec::new());
+        let v = draw(self, Operand::Local(lo), Operand::Local(hi));
+        self.emit(Inst::Set(out, Expr::Op(Operand::Local(v))));
+        let when_one = self.out.pop().expect("a step of one");
+        self.out.push(Vec::new());
+        let span = self.set(
+            ValTy::I64,
+            Expr::Bin(
+                BinOp::Sub,
+                ValTy::I64,
+                Operand::Local(hi),
+                Operand::Local(lo),
+            ),
+        );
+        let steps = self.set(
+            ValTy::I64,
+            Expr::Bin(BinOp::DivU, ValTy::I64, span, Operand::Local(size)),
+        );
+        let k = draw(self, Operand::I64(0), steps);
+        let moved = self.set(
+            ValTy::I64,
+            Expr::Bin(BinOp::Mul, ValTy::I64, Operand::Local(k), step),
+        );
+        self.emit(Inst::Set(
+            out,
+            Expr::Bin(BinOp::Add, ValTy::I64, first, moved),
+        ));
+        let when_more = self.out.pop().expect("a step of more");
+        self.emit_if(one, when_one, when_more);
+        vec![Operand::Local(out)]
+    }
+
+    /// What a nested pattern reads [C18]: whether a value is a case (its first
+    /// value, the case's number), one value of a case (its cells, whichever case
+    /// the value is), or whether an entity carries components (as `if let … with`
+    /// tests it).
+    fn expr_pattern_part(&mut self, e: &TE) -> Vec<Operand> {
+        match &e.kind {
+            TK::CaseIs { value, case } => {
+                let v = self.expr(value);
+                vec![self.set(
+                    ValTy::I32,
+                    Expr::Bin(
+                        BinOp::Eq,
+                        ValTy::I32,
+                        v[0].clone(),
+                        Operand::I32(i32::from(*case)),
+                    ),
+                )]
+            }
+            TK::CaseField { value, case, index } => {
+                let v = self.expr(value);
+                let Ty::Payload(p) = value.ty else {
+                    return vec![];
+                };
+                let (start, _) = case_span(value.ty, usize::from(*case));
+                let fields = &p.cases[usize::from(*case)].1;
+                let at = start
+                    + fields[..usize::from(*index)]
+                        .iter()
+                        .map(|(_, t)| flat(*t).len())
+                        .sum::<usize>();
+                let n = flat(fields[usize::from(*index)].1).len();
+                v[at..at + n].to_vec()
+            }
+            TK::Has { value, with } => {
+                let v = self.expr(value);
+                let (ok, _) = self.let_some(value.ty, v, with);
+                vec![ok]
+            }
+            _ => unreachable!("`expr_pattern_part` lowers its own kinds"),
         }
     }
 
@@ -2984,6 +3346,45 @@ impl Lw<'_> {
     /// the value matched on: a call that can fail (its status, then its success),
     /// an enum (its case, then its cases' values), or an entity (0 when it is a
     /// player's body, then that player).
+    /// [`Self::match_subject`] for these arms: over an entity whose arms take it
+    /// by what it carries and none as a player, nothing asks whose body it is
+    /// [C18].
+    fn match_subject_of(
+        &mut self,
+        ty: Ty,
+        v: Vec<Operand>,
+        arms: &[patina_sema::thir::Arm],
+        optional: bool,
+    ) -> (Operand, Vec<Operand>) {
+        // A value that may be none: what is inside chooses, and none is
+        // [`NONE_ARM`] [dec:235].
+        if let (true, Ty::Opt(inner)) = (optional, ty) {
+            let there = self.is_some(ty, &v);
+            let inside = self.unwrap_opt(ty, v);
+            let (chosen, rest) = self.match_subject_of(*inner, inside, arms, false);
+            // An int's or a string's own value isn't a selector: only none is told
+            // apart from the rest.
+            let chosen = match *inner {
+                Ty::Int | Ty::Str | Ty::Text => Operand::I32(0),
+                _ => chosen,
+            };
+            let sel = self.temp(ValTy::I32);
+            self.emit_if(
+                there,
+                vec![Inst::Set(sel, Expr::Op(chosen))],
+                vec![Inst::Set(sel, Expr::Op(Operand::I32(NONE_ARM)))],
+            );
+            return (Operand::Local(sel), rest);
+        }
+        if ty == Ty::Entity
+            && !arms.iter().any(|a| matches!(a.pat, Pat::Player(_)))
+            && arms.iter().any(|a| matches!(a.pat, Pat::Bind(_)))
+        {
+            return (Operand::I32(1), v);
+        }
+        self.match_subject(ty, v)
+    }
+
     fn match_subject(&mut self, ty: Ty, v: Vec<Operand>) -> (Operand, Vec<Operand>) {
         if ty != Ty::Entity {
             return (v[0].clone(), v[1..].to_vec());
@@ -3012,9 +3413,12 @@ impl Lw<'_> {
     /// The names an arm's pattern gives values to, set from the values the match's
     /// arms may take ([`Self::match_subject`]): `ok` for a success or a player,
     /// `carried` for a case's values, `cases` being the enum whose case it is.
-    fn match_binds(&mut self, pat: &Pat, cases: Ty, ok: &[Operand], carried: &[Operand]) {
+    fn match_binds(&mut self, pat: &Pat, (cases, ok, carried, whole): &ArmValues) {
+        let cases = *cases;
         match pat {
             Pat::Ok(Some(id)) | Pat::Player(Some(id)) => self.bind(*id, ok.to_vec()),
+            // The whole value matched on [C18].
+            Pat::Bind(Some(id)) => self.bind(*id, whole.to_vec()),
             Pat::CaseOf { case, binds } => {
                 let Ty::Payload(p) = cases else { return };
                 // `carried` starts after the case's number, where `case_span`
@@ -3029,7 +3433,12 @@ impl Lw<'_> {
                     at += n;
                 }
             }
-            Pat::Ok(None) | Pat::Player(None) | Pat::Case(_) | Pat::Else => {}
+            Pat::Ok(None)
+            | Pat::Player(None)
+            | Pat::Bind(None)
+            | Pat::Case(_)
+            | Pat::None
+            | Pat::Else => {}
         }
     }
 
@@ -3037,7 +3446,7 @@ impl Lw<'_> {
     /// case): a call that fails with values gives its success to a success arm and
     /// what its failure carries to a case's arm [A3]; anything else gives both the
     /// same. The enum whose cases the arms name, then the two.
-    fn arm_values(scrutinee: &TE, rest: &[Operand]) -> (Ty, Vec<Operand>, Vec<Operand>) {
+    fn arm_values(scrutinee: &TE, rest: &[Operand], whole: &[Operand]) -> ArmValues {
         let fails = match &scrutinee.kind {
             TK::Call { fails, .. } | TK::RemoteCall { fails, .. } => *fails,
             _ => None,
@@ -3045,9 +3454,37 @@ impl Lw<'_> {
         match fails {
             Some(p @ Ty::Payload(_)) => {
                 let n = flat(scrutinee.ty).len();
-                (p, rest[..n].to_vec(), rest[n..].to_vec())
+                (p, rest[..n].to_vec(), rest[n..].to_vec(), whole.to_vec())
             }
-            _ => (scrutinee.ty, rest.to_vec(), rest.to_vec()),
+            _ => (
+                match scrutinee.ty {
+                    Ty::Opt(inner) if Self::optional_subject(scrutinee) => *inner,
+                    ty => ty,
+                },
+                rest.to_vec(),
+                rest.to_vec(),
+                whole.to_vec(),
+            ),
+        }
+    }
+
+    /// A `match` over a value that may be none, not over a call that can fail
+    /// (whose success may be a `T?`) [dec:235].
+    fn optional_subject(scrutinee: &TE) -> bool {
+        let fails = matches!(
+            &scrutinee.kind,
+            TK::Call { fails: Some(_), .. } | TK::RemoteCall { fails: Some(_), .. }
+        );
+        !fails && matches!(scrutinee.ty, Ty::Opt(_))
+    }
+
+    /// The value a name arm is given: what is inside a `T?` matched on, the value
+    /// itself otherwise.
+    fn inside(&mut self, scrutinee: &TE, v: Vec<Operand>) -> Vec<Operand> {
+        if Self::optional_subject(scrutinee) {
+            self.unwrap_opt(scrutinee.ty, v)
+        } else {
+            v
         }
     }
 
@@ -3555,6 +3992,37 @@ impl Lw<'_> {
         self.emit(Inst::Set(ptr, Expr::Op(Operand::Local(new))));
         self.emit(Inst::Set(n, Expr::Op(more)));
         vec![]
+    }
+
+    /// The values a call gives a parameter that takes any number of them, as a
+    /// list in this run's memory: each worked out in order, then put in its row
+    /// [C12]. None is the empty list.
+    fn expr_list_of(&mut self, ty: Ty, items: &[TE]) -> Vec<Operand> {
+        if items.is_empty() {
+            return vec![Operand::I32(0), Operand::I32(0)];
+        }
+        let item = ty.item().unwrap_or(Ty::Error);
+        let vals: Vec<Vec<Operand>> = items.iter().map(|x| self.expr(x)).collect();
+        let stride = list_stride(item) as i32;
+        let rows = self.temp(ValTy::I32);
+        self.emit(Inst::Call {
+            callee: Callee::Func(crate::runtime::ALLOC.into()),
+            args: vec![Operand::I32(stride * items.len() as i32), Operand::I32(8)],
+            results: vec![rows],
+        });
+        for (k, v) in vals.into_iter().enumerate() {
+            let at = self.set(
+                ValTy::I32,
+                Expr::Bin(
+                    BinOp::Add,
+                    ValTy::I32,
+                    Operand::Local(rows),
+                    Operand::I32(stride * k as i32),
+                ),
+            );
+            self.store_row(item, at, 0, v);
+        }
+        vec![Operand::Local(rows), Operand::I32(items.len() as i32)]
     }
 
     /// A placed thing or a team where an entity is wanted: its lasting id, and the
@@ -4207,18 +4675,23 @@ impl Lw<'_> {
             unreachable!("`expr_match` lowers its own kind")
         };
         let v = self.expr(scrutinee);
-        let (sel, rest) = self.match_subject(scrutinee.ty, v);
-        let values = Self::arm_values(scrutinee, &rest);
+        let optional = Self::optional_subject(scrutinee);
+        let (sel, rest) = self.match_subject_of(scrutinee.ty, v.clone(), arms, optional);
+        let inside = self.inside(scrutinee, v);
+        let values = Self::arm_values(scrutinee, &rest, &inside);
         let outs: Vec<Local> = flat(e.ty).into_iter().map(|t| self.temp(t)).collect();
-        if arms.iter().any(|a| a.guard.is_some()) {
-            self.match_guarded(arms, &sel, &values, &outs);
+        if arms
+            .iter()
+            .any(|a| a.guard.is_some() || !a.binds.is_empty())
+        {
+            self.match_guarded(arms, &sel, &values, &outs, optional);
             return outs.into_iter().map(Operand::Local).collect();
         }
         // Arms in order, each an `if` around the ones after it.
         let mut chain: Vec<Inst> = Vec::new();
         for arm in arms.iter().rev() {
             let body = self.match_arm(arm, &values, &outs);
-            chain = self.match_chain(&arm.pat, &sel, body, chain);
+            chain = self.match_chain(&arm.pat, &sel, body, chain, optional);
         }
         self.emit_all(chain);
         outs.into_iter().map(Operand::Local).collect()
@@ -4230,12 +4703,12 @@ impl Lw<'_> {
     fn match_arm(
         &mut self,
         arm: &patina_sema::thir::Arm,
-        (cases, ok, carried): &(Ty, Vec<Operand>, Vec<Operand>),
+        values: &ArmValues,
         outs: &[Local],
     ) -> Vec<Inst> {
         self.out.push(Vec::new());
         self.open_block();
-        self.match_binds(&arm.pat, *cases, ok, carried);
+        self.match_binds(&arm.pat, values);
         for s in &arm.stmts {
             self.stmt(s);
         }
@@ -4255,14 +4728,15 @@ impl Lw<'_> {
         &mut self,
         arms: &[patina_sema::thir::Arm],
         sel: &Operand,
-        values: &(Ty, Vec<Operand>, Vec<Operand>),
+        values: &ArmValues,
         outs: &[Local],
+        optional: bool,
     ) {
         let taken = self.temp(ValTy::I32);
         self.emit(Inst::Set(taken, Expr::Op(Operand::I32(0))));
         for arm in arms {
             let body = self.match_arm_guarded(arm, values, outs, taken);
-            let tried = self.match_chain(&arm.pat, sel, body, Vec::new());
+            let tried = self.match_chain(&arm.pat, sel, body, Vec::new(), optional);
             let open = self.set(
                 ValTy::I32,
                 Expr::Bin(
@@ -4281,13 +4755,17 @@ impl Lw<'_> {
     fn match_arm_guarded(
         &mut self,
         arm: &patina_sema::thir::Arm,
-        (cases, ok, carried): &(Ty, Vec<Operand>, Vec<Operand>),
+        values: &ArmValues,
         outs: &[Local],
         taken: Local,
     ) -> Vec<Inst> {
         self.out.push(Vec::new());
         self.open_block();
-        self.match_binds(&arm.pat, *cases, ok, carried);
+        self.match_binds(&arm.pat, values);
+        // A nested pattern's names, then its tests and the `where` [C18].
+        for s in &arm.binds {
+            self.stmt(s);
+        }
         let holds = arm.guard.as_ref().map(|g| self.expr(g)[0].clone());
         self.out.push(Vec::new());
         self.open_block();
@@ -4317,12 +4795,34 @@ impl Lw<'_> {
         status: &Operand,
         body: Vec<Inst>,
         chain: Vec<Inst>,
+        optional: bool,
     ) -> Vec<Inst> {
         let want = match pat {
             Pat::Ok(_) => -1,
             Pat::Case(c) | Pat::CaseOf { case: c, .. } => i32::from(*c),
             Pat::Player(_) => 0,
-            Pat::Else => return body,
+            Pat::None => NONE_ARM,
+            // Any value that is there [C18, dec:235].
+            Pat::Bind(_) if optional => {
+                let t = self.temp(ValTy::I32);
+                return vec![
+                    Inst::Set(
+                        t,
+                        Expr::Bin(
+                            BinOp::Ne,
+                            ValTy::I32,
+                            status.clone(),
+                            Operand::I32(NONE_ARM),
+                        ),
+                    ),
+                    Inst::If {
+                        cond: Operand::Local(t),
+                        then: body,
+                        otherwise: chain,
+                    },
+                ];
+            }
+            Pat::Bind(_) | Pat::Else => return body,
         };
         let t = self.temp(ValTy::I32);
         vec![
@@ -5826,6 +6326,10 @@ impl Lw<'_> {
                 Repr::Stack => vec![],
                 Repr::BlockPos => vec![Piece::Long; 3],
             },
+            // A range: its first, last and step; or its ends and whether the high
+            // one is in [T4].
+            Ty::Range(&Ty::Int) => vec![Piece::Long; 3],
+            Ty::Range(_) => vec![Piece::Float, Piece::Float, Piece::Int],
             _ => vec![],
         }
     }
@@ -6464,6 +6968,12 @@ impl Lw<'_> {
         let TK::Match { scrutinee, arms } = &e.kind else {
             unreachable!("`site_match` lowers its own kind")
         };
+        if arms
+            .iter()
+            .any(|a| a.guard.is_some() || !a.binds.is_empty() || matches!(a.pat, Pat::Bind(_)))
+        {
+            return self.site_match_tried(e);
+        }
         let outs: Vec<Local> = flat(e.ty).into_iter().map(|t| self.temp(t)).collect();
         let running = self.running();
         let sel = self.temp(ValTy::I32);
@@ -6471,13 +6981,15 @@ impl Lw<'_> {
         self.plain += 1;
         let v = self.expr(scrutinee);
         self.plain -= 1;
-        let (chosen, rest) = self.match_subject(scrutinee.ty, v);
+        let optional = Self::optional_subject(scrutinee);
+        let (chosen, rest) = self.match_subject_of(scrutinee.ty, v.clone(), arms, optional);
         self.emit(Inst::Set(sel, Expr::Op(chosen)));
-        let (cases, ok, carried) = Self::arm_values(scrutinee, &rest);
+        let inside = self.inside(scrutinee, v);
+        let values = Self::arm_values(scrutinee, &rest, &inside);
         // The names the arms give values to take them now; after a resume
         // inside an arm the frame gives them back.
         for arm in arms {
-            self.match_binds(&arm.pat, cases, &ok, &carried);
+            self.match_binds(&arm.pat, &values);
         }
         let when_running = self.out.pop().expect("the scrutinee");
         // Resuming: the arm whose sites hold the one resumed.
@@ -6491,7 +7003,8 @@ impl Lw<'_> {
                 Pat::Case(c) | Pat::CaseOf { case: c, .. } => i32::from(c),
                 Pat::Ok(_) => -1,
                 Pat::Player(_) => 0,
-                Pat::Else => -2,
+                Pat::None => NONE_ARM,
+                Pat::Bind(_) | Pat::Else => -2,
             };
             self.emit_if(
                 into,
@@ -6525,7 +7038,8 @@ impl Lw<'_> {
                 Pat::Case(c) | Pat::CaseOf { case: c, .. } => Some(i32::from(c)),
                 Pat::Ok(_) => Some(-1),
                 Pat::Player(_) => Some(0),
-                Pat::Else => None,
+                Pat::None => Some(NONE_ARM),
+                Pat::Bind(_) | Pat::Else => None,
             };
             chain = match want {
                 Some(c) => {
@@ -6544,6 +7058,112 @@ impl Lw<'_> {
                 }
                 None => body,
             };
+        }
+        for i in chain {
+            self.emit(i);
+        }
+        outs.into_iter().map(Operand::Local).collect()
+    }
+
+    /// A `match` whose arm waits, and whose arms are tried in order: one has a
+    /// `where`, a nested pattern or takes any value [C18]. Running, each arm is
+    /// tried while none is taken (its names set, then its test), as
+    /// [`Self::match_guarded`] does, and the one taken is kept by its place; a
+    /// resume takes the arm whose sites hold the one resumed, and reads no test
+    /// again. (Before this, such a match took a guarded arm whenever its case
+    /// matched: the guard was never read.)
+    fn site_match_tried(&mut self, e: &TE) -> Vec<Operand> {
+        let TK::Match { scrutinee, arms } = &e.kind else {
+            unreachable!("`site_match_tried` lowers its own kind")
+        };
+        let outs: Vec<Local> = flat(e.ty).into_iter().map(|t| self.temp(t)).collect();
+        let running = self.running();
+        let chosen = self.temp(ValTy::I32);
+        self.out.push(Vec::new());
+        self.plain += 1;
+        let v = self.expr(scrutinee);
+        let optional = Self::optional_subject(scrutinee);
+        let (sel, rest) = self.match_subject_of(scrutinee.ty, v.clone(), arms, optional);
+        let inside = self.inside(scrutinee, v);
+        let values = Self::arm_values(scrutinee, &rest, &inside);
+        self.emit(Inst::Set(chosen, Expr::Op(Operand::I32(-1))));
+        for (k, arm) in arms.iter().enumerate() {
+            self.out.push(Vec::new());
+            self.match_binds(&arm.pat, &values);
+            for s in &arm.binds {
+                self.stmt(s);
+            }
+            let holds = arm.guard.as_ref().map(|g| self.expr(g)[0].clone());
+            let take = vec![Inst::Set(chosen, Expr::Op(Operand::I32(k as i32)))];
+            match holds {
+                Some(h) => self.emit_if(h, take, vec![]),
+                None => self.emit_all(take),
+            }
+            let body = self.out.pop().expect("the arm's test");
+            let tried = self.match_chain(&arm.pat, &sel, body, Vec::new(), optional);
+            let open = self.set(
+                ValTy::I32,
+                Expr::Bin(
+                    BinOp::Eq,
+                    ValTy::I32,
+                    Operand::Local(chosen),
+                    Operand::I32(-1),
+                ),
+            );
+            self.emit_if(open, tried, vec![]);
+        }
+        self.plain -= 1;
+        let when_running = self.out.pop().expect("the scrutinee");
+        // Resuming: the arm whose sites hold the one resumed.
+        self.out.push(Vec::new());
+        for (k, arm) in arms.iter().enumerate() {
+            let (a, b) = self.sites_in_block(&arm.stmts, arm.value.as_ref());
+            let into = self.resuming_in(a, b);
+            self.emit_if(
+                into,
+                vec![Inst::Set(chosen, Expr::Op(Operand::I32(k as i32)))],
+                vec![],
+            );
+        }
+        let when_resuming = self.out.pop().expect("the resume");
+        self.emit_if(running, when_running, when_resuming);
+        // The arms in order (their sites are numbered in order), then chained by
+        // the one taken.
+        let mut bodies = Vec::new();
+        for arm in arms {
+            self.out.push(Vec::new());
+            self.open_block();
+            for st in &arm.stmts {
+                self.stmt(st);
+            }
+            if let Some(val) = &arm.value {
+                let x = self.site_or_plain(val);
+                for (o, x) in outs.iter().zip(x) {
+                    self.emit(Inst::Set(*o, Expr::Op(x)));
+                }
+            }
+            self.close_block();
+            bodies.push(self.out.pop().expect("the arm"));
+        }
+        let mut chain: Vec<Inst> = Vec::new();
+        for (k, body) in bodies.into_iter().enumerate().rev() {
+            let t = self.temp(ValTy::I32);
+            chain = vec![
+                Inst::Set(
+                    t,
+                    Expr::Bin(
+                        BinOp::Eq,
+                        ValTy::I32,
+                        Operand::Local(chosen),
+                        Operand::I32(k as i32),
+                    ),
+                ),
+                Inst::If {
+                    cond: Operand::Local(t),
+                    then: body,
+                    otherwise: chain,
+                },
+            ];
         }
         for i in chain {
             self.emit(i);

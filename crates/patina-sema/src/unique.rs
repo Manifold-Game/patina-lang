@@ -1445,18 +1445,25 @@ impl Pass<'_> {
                     self.flow = match arm.pat {
                         Pat::Case(_) | Pat::CaseOf { .. } => failed.clone(),
                         Pat::Else => otherwise.clone(),
-                        Pat::Ok(_) | Pat::Player(_) => ok.clone(),
+                        Pat::Ok(_) | Pat::Player(_) | Pat::Bind(_) | Pat::None => ok.clone(),
                     };
                     self.scopes.push(Vec::new());
                     match &arm.pat {
                         Pat::Ok(Some(id)) => self.bind(*id, sv.clone(), scrutinee.range),
-                        Pat::Player(Some(id)) => self.bind(*id, Val::Plain, scrutinee.range),
+                        Pat::Player(Some(id)) | Pat::Bind(Some(id)) => {
+                            self.bind(*id, Val::Plain, scrutinee.range)
+                        }
                         Pat::CaseOf { binds, .. } => {
                             for id in binds.iter().flatten() {
                                 self.bind(*id, Val::Plain, scrutinee.range);
                             }
                         }
                         _ => {}
+                    }
+                    // A nested pattern's names: plain values (one that would be
+                    // unique is refused where it is written).
+                    for s in &arm.binds {
+                        self.stmt(s);
                     }
                     for s in &arm.stmts {
                         self.stmt(s);
@@ -1666,12 +1673,30 @@ impl Pass<'_> {
             | ExprKind::VecOp(_, x)
             | ExprKind::ThingEntity(x)
             | ExprKind::Count(x)
-            | ExprKind::ToTrait { value: x, .. } => {
+            | ExprKind::ToTrait { value: x, .. }
+            | ExprKind::CaseIs { value: x, .. }
+            | ExprKind::CaseField { value: x, .. }
+            | ExprKind::Has { value: x, .. }
+            | ExprKind::RandomIn(x) => {
                 let v = self.value(x);
                 self.read(&v, Some(e));
                 Val::Plain
             }
-            ExprKind::CaseValue { args, .. } => {
+            ExprKind::RangeOf { from, to, step, .. } => {
+                for x in [Some(from), Some(to), step.as_ref()].into_iter().flatten() {
+                    let v = self.value(x);
+                    self.read(&v, Some(e));
+                }
+                Val::Plain
+            }
+            ExprKind::InRange { value, range } => {
+                for x in [value, range] {
+                    let v = self.value(x);
+                    self.read(&v, Some(e));
+                }
+                Val::Plain
+            }
+            ExprKind::CaseValue { args, .. } | ExprKind::ListOf(args) => {
                 for a in args {
                     let v = self.value(a);
                     self.consume(v, a.ty, a.range);
