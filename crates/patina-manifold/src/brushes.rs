@@ -73,6 +73,8 @@ const TRAITS: u64 = 4;
 const TRAIT_SETS: i32 = 5;
 const AREA: i32 = 6;
 const PLACEMENTS: i64 = 7;
+/// Describe: each brush's options' steps, units and tooltips (group 3, K4).
+const OPTION_INFO: u64 = 8;
 /// The most blocks one brush may name (`enki_brush_api::wire::MAX_NAMED_BLOCKS`).
 pub const MAX_NAMED_BLOCKS: usize = 256;
 /// The most traits one brush may ask of a block (Enki's `TRAITS` row).
@@ -92,18 +94,22 @@ const INVOKE_EXPORT: &str = "patina.export.ext_invoke";
 /// Most bytes one write takes: three zigzag `i32`s, a `u32` and a `u64`.
 const WRITE_MAX: i32 = 5 * 3 + 5 + 10;
 
-/// One option of a brush, from one of its settings [E6].
+/// One option of a brush, from one of its settings [E6]. A number's values are in the
+/// units the panel shows ([`Unit`]), its step its range's notches.
 #[derive(Clone, Debug, PartialEq)]
 pub enum OptKind {
     Int {
         default: i64,
         min: i64,
         max: i64,
+        step: Option<i64>,
     },
     Float {
         default: f64,
         min: f64,
         max: f64,
+        step: Option<f64>,
+        unit: Unit,
     },
     Boolean(bool),
     Block(String),
@@ -114,6 +120,47 @@ pub enum OptKind {
     Blocks(Vec<String>),
     /// A list of blueprints, by key; the stroke resolves them to its numbers.
     Blueprints(Vec<String>),
+}
+
+/// What a number option's values count, as the panel shows them (`OPTION_INFO`'s
+/// unit, tag 8). A brush's code reads an angle in radians, and the panel shows
+/// degrees: [`Unit::Degrees`] is converted both ways, as the code's `30deg` is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Unit {
+    Plain,
+    Metres,
+    Seconds,
+    Degrees,
+}
+
+impl Unit {
+    fn of(ty: Ty) -> Unit {
+        match ty {
+            Ty::Distance => Unit::Metres,
+            Ty::Time => Unit::Seconds,
+            Ty::Angle => Unit::Degrees,
+            _ => Unit::Plain,
+        }
+    }
+
+    /// The text after the field: plain, as a label is.
+    pub fn text(self) -> Option<&'static str> {
+        match self {
+            Unit::Plain => None,
+            Unit::Metres => Some("m"),
+            Unit::Seconds => Some("s"),
+            Unit::Degrees => Some("°"),
+        }
+    }
+
+    /// A value in the code's units (`30deg` is radians) as the panel shows it. A
+    /// degree is rounded to the nanodegree, so that `30deg` shows `30`.
+    fn shown(self, x: f64) -> f64 {
+        match self {
+            Unit::Degrees => (x * 180.0 / std::f64::consts::PI * 1e9).round() / 1e9,
+            _ => x,
+        }
+    }
 }
 
 /// How a brush is called [E2, E3].
@@ -157,12 +204,23 @@ pub fn option_of(s: &patina_sema::SettingSig, prelude: &HostPrelude) -> Option<O
             },
             min: patina_sema::items::const_number(&r.low)? as i64,
             max: patina_sema::items::const_number(&r.high)? as i64,
+            step: r
+                .step
+                .as_ref()
+                .and_then(patina_sema::items::const_number)
+                .map(|v| v as i64),
         }),
-        (Some(r), t) if t.is_floating() => Some(OptKind::Float {
-            default: patina_sema::items::const_number(&s.init).unwrap_or(0.0),
-            min: patina_sema::items::const_number(&r.low)?,
-            max: patina_sema::items::const_number(&r.high)?,
-        }),
+        (Some(r), t) if t.is_floating() => {
+            let unit = Unit::of(t);
+            let (lo, hi, step) = r.bounds();
+            Some(OptKind::Float {
+                default: unit.shown(patina_sema::items::const_number(&s.init).unwrap_or(0.0)),
+                min: unit.shown(lo),
+                max: unit.shown(hi),
+                step: step.map(|v| unit.shown(v)),
+                unit,
+            })
+        }
         (_, Ty::Bool) => Some(OptKind::Boolean(s.init == Const::Bool(true))),
         (_, Ty::Enum(id)) => {
             let cases = prelude.enums.get(id as usize)?.cases.clone();
@@ -186,6 +244,93 @@ pub fn option_of(s: &patina_sema::SettingSig, prelude: &HostPrelude) -> Option<O
         },
         _ => None,
     }
+}
+
+/// A whole-number option's value as the brush reads it: inside its range and on its
+/// step, counted from its low end, the nearest step that is inside. Enki keeps a
+/// typed value as typed (only the slider snaps), and the compiler keeps a setting
+/// inside its declared rules [E6].
+fn kept_int(b: &mut FnBuilder, given: Local, min: i64, max: i64, step: Option<i64>) -> Local {
+    let v = b.set(ValTy::I64, Expr::Op(l(given)));
+    let low = b.set(
+        ValTy::I32,
+        Expr::Bin(BinOp::LtS, ValTy::I64, l(v), i64c(min)),
+    );
+    b.if_(l(low), |b| b.assign(v, Expr::Op(i64c(min))));
+    let high = b.set(
+        ValTy::I32,
+        Expr::Bin(BinOp::GtS, ValTy::I64, l(v), i64c(max)),
+    );
+    b.if_(l(high), |b| b.assign(v, Expr::Op(i64c(max))));
+    if let Some(s) = step.filter(|s| *s > 1) {
+        // From the low end, to the nearest step: (v - min + s/2) div s, never below 0.
+        let from = b.set(
+            ValTy::I64,
+            Expr::Bin(BinOp::Sub, ValTy::I64, l(v), i64c(min)),
+        );
+        let from = b.set(
+            ValTy::I64,
+            Expr::Bin(BinOp::Add, ValTy::I64, l(from), i64c(s / 2)),
+        );
+        let k = b.set(
+            ValTy::I64,
+            Expr::Bin(BinOp::DivS, ValTy::I64, l(from), i64c(s)),
+        );
+        let on = b.set(ValTy::I64, Expr::Bin(BinOp::Mul, ValTy::I64, l(k), i64c(s)));
+        b.assign(v, Expr::Bin(BinOp::Add, ValTy::I64, i64c(min), l(on)));
+        let past = b.set(
+            ValTy::I32,
+            Expr::Bin(BinOp::GtS, ValTy::I64, l(v), i64c(max)),
+        );
+        b.if_(l(past), |b| {
+            b.assign(v, Expr::Bin(BinOp::Sub, ValTy::I64, l(v), i64c(s)))
+        });
+    }
+    v
+}
+
+/// A number option's value as the brush reads it: inside its range (a NaN its low
+/// end) and on its step, as [`kept_int`], then in the code's units (an angle's
+/// degrees to radians, as `30deg` is).
+fn kept_float(
+    b: &mut FnBuilder,
+    given: Local,
+    min: f64,
+    max: f64,
+    step: Option<f64>,
+    unit: Unit,
+) -> Local {
+    let f = |x: f64| Operand::F64(x.to_bits());
+    let v = b.set(ValTy::F64, Expr::Op(l(given)));
+    let inside = b.set(ValTy::I32, Expr::Bin(BinOp::GeS, ValTy::F64, l(v), f(min)));
+    let low = b.set(ValTy::I32, Expr::Un(UnOp::Eqz, ValTy::I32, l(inside)));
+    b.if_(l(low), |b| b.assign(v, Expr::Op(f(min))));
+    let high = b.set(ValTy::I32, Expr::Bin(BinOp::GtS, ValTy::F64, l(v), f(max)));
+    b.if_(l(high), |b| b.assign(v, Expr::Op(f(max))));
+    if let Some(s) = step.filter(|s| s.is_finite() && *s > 0.0) {
+        let from = b.set(ValTy::F64, Expr::Bin(BinOp::Sub, ValTy::F64, l(v), f(min)));
+        let k = b.set(
+            ValTy::F64,
+            Expr::Bin(BinOp::DivS, ValTy::F64, l(from), f(s)),
+        );
+        let k = b.set(ValTy::F64, Expr::Bin(BinOp::Add, ValTy::F64, l(k), f(0.5)));
+        let k = b.set(ValTy::F64, Expr::Un(UnOp::FFloor, ValTy::F64, l(k)));
+        let on = b.set(ValTy::F64, Expr::Bin(BinOp::Mul, ValTy::F64, l(k), f(s)));
+        b.assign(v, Expr::Bin(BinOp::Add, ValTy::F64, f(min), l(on)));
+        let past = b.set(ValTy::I32, Expr::Bin(BinOp::GtS, ValTy::F64, l(v), f(max)));
+        b.if_(l(past), |b| {
+            b.assign(v, Expr::Bin(BinOp::Sub, ValTy::F64, l(v), f(s)))
+        });
+    }
+    if unit == Unit::Degrees {
+        // As the checker reads `30deg`: n * PI / 180.
+        let r = b.set(
+            ValTy::F64,
+            Expr::Bin(BinOp::Mul, ValTy::F64, l(v), f(std::f64::consts::PI)),
+        );
+        b.assign(v, Expr::Bin(BinOp::DivS, ValTy::F64, l(r), f(180.0)));
+    }
+    v
 }
 
 /// A postcard writer for the messages worked out when the mod is built.
@@ -254,13 +399,17 @@ pub fn describe(brushes: &[Brush<'_>], named: &[Vec<String>], traits: &[Vec<Stri
             w.str(&s.name);
             w.plain(&s.name);
             match kind {
-                OptKind::Int { default, min, max } => {
+                OptKind::Int {
+                    default, min, max, ..
+                } => {
                     w.varint(0);
                     w.zigzag(*default);
                     w.zigzag(*min);
                     w.zigzag(*max);
                 }
-                OptKind::Float { default, min, max } => {
+                OptKind::Float {
+                    default, min, max, ..
+                } => {
                     w.varint(1);
                     for v in [default, min, max] {
                         w.0.extend_from_slice(&v.to_le_bytes());
@@ -320,7 +469,8 @@ pub fn describe(brushes: &[Brush<'_>], named: &[Vec<String>], traits: &[Vec<Stri
         .zip(traits)
         .filter(|(_, t)| !t.is_empty())
         .collect();
-    w.varint(if asks.is_empty() { 1 } else { 2 });
+    let info = option_info(brushes);
+    w.varint(1 + u64::from(!asks.is_empty()) + u64::from(info.is_some()));
     w.varint(NAMED_BLOCKS);
     w.varint(rows.0.len() as u64);
     w.0.extend_from_slice(&rows.0);
@@ -338,7 +488,70 @@ pub fn describe(brushes: &[Brush<'_>], named: &[Vec<String>], traits: &[Vec<Stri
         w.varint(rows.0.len() as u64);
         w.0.extend_from_slice(&rows.0);
     }
+    if let Some(rows) = info {
+        w.varint(OPTION_INFO);
+        w.varint(rows.len() as u64);
+        w.0.extend_from_slice(&rows);
+    }
     w.0
+}
+
+/// `OPTION_INFO` (tag 8)'s rows, none when no brush has an option with any: a row for
+/// each brush whose options have a step (its range's notches), a unit (an angle's,
+/// a distance's or a time's) or a tooltip (the comment at the end of its setting's
+/// line), each of those options with what it has. The panel snaps the slider to the
+/// step and shows the unit after the field and the tooltip on the label; they
+/// change no value a call carries.
+fn option_info(brushes: &[Brush<'_>]) -> Option<Vec<u8>> {
+    let mut rows = Pc::default();
+    let mut n = 0;
+    for b in brushes {
+        let infos: Vec<(&patina_sema::SettingSig, Option<f64>, Option<&str>)> = b
+            .sig
+            .settings
+            .iter()
+            .zip(&b.options)
+            .filter_map(|(s, o)| {
+                let (step, unit) = match o.as_ref()? {
+                    OptKind::Int { step, .. } => (step.map(|v| v as f64), None),
+                    OptKind::Float { step, unit, .. } => (*step, unit.text()),
+                    _ => (None, None),
+                };
+                (step.is_some() || unit.is_some() || s.tooltip.is_some()).then_some((s, step, unit))
+            })
+            .collect();
+        if infos.is_empty() {
+            continue;
+        }
+        n += 1;
+        rows.str(&b.id);
+        rows.varint(infos.len() as u64);
+        for (s, step, unit) in infos {
+            rows.str(&s.name);
+            match step {
+                Some(v) => {
+                    rows.byte(1);
+                    rows.0.extend_from_slice(&v.to_le_bytes());
+                }
+                None => rows.byte(0),
+            }
+            for text in [unit, s.tooltip.as_deref()] {
+                match text {
+                    Some(t) => {
+                        rows.byte(1);
+                        rows.plain(t);
+                    }
+                    None => rows.byte(0),
+                }
+            }
+        }
+    }
+    (n > 0).then(|| {
+        let mut w = Pc::default();
+        w.varint(n);
+        w.0.extend_from_slice(&rows.0);
+        w.0
+    })
 }
 
 /// The globals a brush's run keeps: what its code and its members read of the call.
@@ -1331,8 +1544,20 @@ fn apply_fn(
             let off = br.layout.setting(si).offset;
             let choices = &choice_words[si];
             b.if_(l(same), |b| match kind {
-                OptKind::Int { .. } => b.store(MemTy::I64, l(frame), off, l(int)),
-                OptKind::Float { .. } => b.store(MemTy::F64, l(frame), off, l(float)),
+                &OptKind::Int { min, max, step, .. } => {
+                    let v = kept_int(b, int, min, max, step);
+                    b.store(MemTy::I64, l(frame), off, l(v));
+                }
+                &OptKind::Float {
+                    min,
+                    max,
+                    step,
+                    unit,
+                    ..
+                } => {
+                    let v = kept_float(b, float, min, max, step, unit);
+                    b.store(MemTy::F64, l(frame), off, l(v));
+                }
                 OptKind::Boolean(_) => b.store(MemTy::I32, l(frame), off, l(small)),
                 OptKind::Block(_) => b.store(MemTy::I32, l(frame), off, l(small)),
                 OptKind::Choice { .. } => {

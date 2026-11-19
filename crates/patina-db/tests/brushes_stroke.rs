@@ -97,6 +97,17 @@ fn scatter_trees_describes_an_area_brush_that_asks_a_trait() {
         .uint(1)
         .str("base:liquid")
         .0;
+    // `density`'s tooltip, the comment at the end of its line: no step, no unit.
+    let info = W::default()
+        .uint(1)
+        .str("game:scatter_trees")
+        .uint(1)
+        .str("density")
+        .byte(0) // step: none
+        .byte(0) // unit: none
+        .byte(1)
+        .plain("trees per square metre: a slider")
+        .0;
     let want = W::default()
         .uint(1)
         .uint(1) // version 1.1
@@ -121,9 +132,10 @@ fn scatter_trees_describes_an_area_brush_that_asks_a_trait() {
         .byte(0)
         .byte(0)
         .byte(1) // needs_seed: it scatters and draws
-        .uint(2) // two extensions
+        .uint(3) // three extensions
         .ext(1, &named) // NAMED_BLOCKS
         .ext(4, &traits) // TRAITS
+        .ext(8, &info) // OPTION_INFO
         .0;
     assert_eq!(got, want);
 }

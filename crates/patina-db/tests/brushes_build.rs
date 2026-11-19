@@ -329,3 +329,103 @@ fn a_draw_is_the_strokes_seed_and_the_place() {
         .0;
     assert!(d.ends_with(&tail), "{d:?}");
 }
+
+/// The settings of [E6]'s decided example as options: a step on a whole number, on a
+/// decimal and on an angle, which goes to the panel in degrees with its unit
+/// (`OPTION_INFO`, tag 8, as `option_info_bytes_are_pinned` lays it out). A value
+/// the panel let through as typed is read inside the range and on the step.
+const NOTCHES: &str = "brush Notches {
+    let size: 0..100 step 5 = 20           // 0, 5, 10 … 100
+    let strength: 0.0..1.0 step 0.25 = 0.5
+    let turn: 0deg..360deg step 15deg = 0deg
+
+    fn cell(at: BlockPos, now: Block) -> Block? {
+        if at.x == 0 && size == 20 { return @base:stone }
+        if at.x == 1 && strength == 0.5 { return @base:stone }
+        if at.x == 2 && turn == 30deg { return @base:stone }
+        if at.x == 3 && size == 100 && strength == 0.0 && turn == 360deg { return @base:stone }
+        return none
+    }
+}
+";
+
+#[test]
+fn a_ranges_step_and_unit_are_its_options_info_and_hold_what_it_reads() {
+    let Some(linked) = one("notches.pta", NOTCHES) else {
+        return;
+    };
+    let mut run = Run::new(&linked, Scripted::new());
+    let d = describe(&mut run, b"enki:brush");
+    let opts = W::default()
+        .uint(3)
+        .str("size")
+        .plain("size")
+        .uint(0) // Int { 20, 0, 100 }
+        .int(20)
+        .int(0)
+        .int(100)
+        .str("strength")
+        .plain("strength")
+        .uint(1) // Float { 0.5, 0.0, 1.0 }
+        .raw(&0.5f64.to_le_bytes())
+        .raw(&0.0f64.to_le_bytes())
+        .raw(&1.0f64.to_le_bytes())
+        .str("turn")
+        .plain("turn")
+        .uint(1) // Float { 0, 0, 360 }: degrees
+        .raw(&0.0f64.to_le_bytes())
+        .raw(&0.0f64.to_le_bytes())
+        .raw(&360.0f64.to_le_bytes())
+        .0;
+    assert!(
+        d.windows(opts.len()).any(|w| w == opts),
+        "the options, the angle in degrees: {d:?}"
+    );
+    let info = W::default()
+        .uint(1)
+        .str("game:notches")
+        .uint(3)
+        .str("size")
+        .byte(1)
+        .raw(&5.0f64.to_le_bytes())
+        .byte(0) // no unit
+        .byte(1)
+        .plain("0, 5, 10 … 100")
+        .str("strength")
+        .byte(1)
+        .raw(&0.25f64.to_le_bytes())
+        .byte(0)
+        .byte(0) // no tooltip
+        .str("turn")
+        .byte(1)
+        .raw(&15.0f64.to_le_bytes())
+        .byte(1)
+        .plain("°")
+        .byte(0)
+        .0;
+    let ext = W::default().ext(8, &info).0;
+    assert!(d.ends_with(&ext), "{d:?}");
+    // Stone is value 1, of type 1; air 0.
+    let req = |size: i64, strength: f64, turn: f64| {
+        // Its code names stone, value 1.
+        Req::row(&[0, 0, 0, 0], &[1], &[(0, 0), (1, 1)])
+            .option("size", Opt::Int(size))
+            .option("strength", Opt::Float(strength))
+            .option("turn", Opt::Float(turn))
+    };
+    let xs = |run: &mut Run<'_>, r: &Req| -> Vec<i64> {
+        writes(run, "game:notches", r)
+            .into_iter()
+            .map(|(at, _, _)| at[0])
+            .collect()
+    };
+    // The values on their steps, as the panel's slider gives them: 30 degrees is
+    // the code's `30deg`.
+    assert_eq!(xs(&mut run, &req(20, 0.5, 30.0)), [0, 1, 2]);
+    // Typed off the steps: each to the nearest step.
+    assert_eq!(xs(&mut run, &req(22, 0.6, 37.0)), [0, 1, 2]);
+    assert_eq!(xs(&mut run, &req(23, 0.35, 22.0)), Vec::<i64>::new());
+    // Past the ends: the ends. A NaN is the low end.
+    assert_eq!(xs(&mut run, &req(1000, f64::NAN, 9999.0)), [3]);
+    assert_eq!(xs(&mut run, &req(-5, -1.0, 400.0)), Vec::<i64>::new());
+}

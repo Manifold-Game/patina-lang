@@ -156,8 +156,10 @@ Limits are for each mod, each tick:
   reads its settings, whichever it reads: a creature's score that reads one pays for all
   of them, every call (about 250 fuel an item setting).
 - A range as a setting's type (`0..100 step 5`) is a plain number, a distance, an angle
-  or a time; the engine keeps every value inside it [E6]. How the editor shows the step
-  and the tooltip of a brush's option waits for Enki (K4).
+  or a time; the engine keeps every value inside it [E6]. A brush's option shows its
+  step, its unit (`m`, `s`, `°`: an angle's option is in degrees in the editor) and its
+  tooltip in Enki's Tool Options (`OPTION_INFO`); a value typed off the slider is read
+  inside the range, on the nearest step that is inside.
 
 ## Maps
 
