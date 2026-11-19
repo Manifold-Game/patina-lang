@@ -109,8 +109,8 @@ pub const NOT_UTF8: i32 = 2;
 /// The words in a mod's log for a request refused by [`NOT_UTF8`] [N08].
 pub fn not_utf8_words(component: &str, request: &str) -> String {
     format!(
-        "A `{request}` request to `{component}` was refused: a string in it is not UTF-8, \
-         which the game's own client code and screens never send. Its handler did not run."
+        "A `{request}` request to `{component}` was refused: a string in it is not UTF-8 \
+         (the client is broken or altered)."
     )
 }
 

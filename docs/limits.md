@@ -389,7 +389,9 @@ A `string` is for keys and ids; `text` is for players, and has none of these.
   whose record is not found, is dropped, and nothing says so yet.
 - A request with a `string` whose bytes aren't UTF-8 is refused before its handler
   runs, and the mod's log says so in a warning at the handler: "A `rename` request to
-  `Namer` was refused: a string in it is not UTF-8…". The engine passes a request's
+  `Namer` was refused: a string in it is not UTF-8 (the client is broken or altered)."
+  The check costs the first request with a `string` 735 bytes (the check 365, the
+  warning's import and words the rest). The engine passes a request's
   values on unread, and such a string would fail the run once it reached the host (a
   `print`, a part, a host call). A mod whose requests carry no `string` carries no
   check.
