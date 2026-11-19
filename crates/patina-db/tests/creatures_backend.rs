@@ -303,12 +303,12 @@ fn hooks_name_their_component_and_a_task_its_waits() {
         eprintln!("this engine's BrainHookDecl has no `component`: nothing to check");
         return;
     }
-    for r in &hooks {
+    for r in hooks {
         assert_eq!(uint(at(r, "component")), part("bird"), "{r:?}");
         let task = matches!(at(r, "shape"), Value::Variant(n, _) if n == "Task");
         let sites = items(at(r, "sites"));
         assert_eq!(!sites.is_empty(), task, "{r:?}");
-        for site in &sites {
+        for site in sites {
             assert!(!text(at(site, "name")).is_empty(), "named for diagnostics: {site:?}");
         }
     }
