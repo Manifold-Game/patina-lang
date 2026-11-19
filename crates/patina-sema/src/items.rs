@@ -565,13 +565,20 @@ pub enum Holder {
     /// which its code names `block`. It has no state of its own: its properties
     /// are its definition's [B2].
     Block,
+    /// A brush [E1]: editor code that paints the world. Its settings are the
+    /// stroke's options; it keeps no state and runs on no entity.
+    Brush,
+    /// A gizmo for a component [E1, E5]: editor code that draws handles on every
+    /// entity with the component. Its code reads the component's settings and vars
+    /// and its entity; it changes nothing but a setting, by a handle's drag.
+    Gizmo,
 }
 
 impl Holder {
     /// The type of `self` in the holder's functions, if they have one.
     pub fn self_ty(self) -> Option<Ty> {
         match self {
-            Holder::Component | Holder::Block => None,
+            Holder::Component | Holder::Block | Holder::Brush | Holder::Gizmo => None,
             Holder::Struct(t) | Holder::Extend(t) => Some(t),
         }
     }
@@ -622,6 +629,10 @@ pub struct ComponentSig {
     /// its `pub` functions' signatures, which the mod's code calls on another
     /// entity through the host (X4). None for the mod's own.
     pub foreign: Option<String>,
+    /// A gizmo's component, as written (`Hinge` of `gizmo for Hinge`) [E5]. Its
+    /// settings and vars are the gizmo's to read, copied in for the whole mod by
+    /// [`crate::editor::gizmo_targets`]. None for anything else.
+    pub gizmo_for: Option<(String, TextRange)>,
 }
 
 impl ComponentSig {
@@ -632,6 +643,18 @@ impl ComponentSig {
     /// A block type's behaviour [B1].
     pub fn is_block(&self) -> bool {
         self.holder == Holder::Block
+    }
+    /// A brush [E1].
+    pub fn is_brush(&self) -> bool {
+        self.holder == Holder::Brush
+    }
+    /// A gizmo for a component [E5].
+    pub fn is_gizmo(&self) -> bool {
+        self.holder == Holder::Gizmo
+    }
+    /// Editor code: a brush or a gizmo [E1]. It runs in the editor only.
+    pub fn is_editor(&self) -> bool {
+        self.is_brush() || self.is_gizmo()
     }
     /// What the engine runs: a component or a block, each with handlers and an
     /// offer table of its own.
@@ -1378,34 +1401,46 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
             public: a.is_pub(),
         });
     }
-    // A brush [E1] and a gizmo [E5] parse; what they mean is checked from rung 16's
-    // third stage. Until then each is refused, so nothing passes for one the checker
-    // never read.
-    for b in sf.brushes() {
-        let at = b.name().or(b.keyword()).map_or(b.range(), |t| t.range);
-        out.diagnostics.push(Diagnostic::error(
-            "P0930",
-            at,
-            "a `brush` isn't built in this compiler yet",
-        ));
-    }
-    for g in sf.gizmos() {
-        let at = g.keyword().map_or(g.range(), |t| t.range);
-        out.diagnostics.push(Diagnostic::error(
-            "P0931",
-            at,
-            "a `gizmo` isn't built in this compiler yet",
-        ));
-    }
-    // Components, and blocks [B1]: a block is read as a component is, and what a
-    // block may not have is said where it is written.
+    // Components, blocks [B1], brushes and gizmos [E1, E5]: each is read as a
+    // component is, and what one may not have is said where it is written.
     struct Runs<'t> {
         name: Option<&'t SyntaxToken>,
         traits: Vec<&'t SyntaxToken>,
         members: Vec<Member<'t>>,
         client: Option<TextRange>,
         block: Option<ast::BlockItem<'t>>,
+        holder: Holder,
+        /// A gizmo's component, as written, and where.
+        gizmo_for: Option<(String, TextRange)>,
+        /// The `brush` or `gizmo` word, where what is said of the item points.
+        keyword: Option<TextRange>,
         public: bool,
+    }
+    let editor_word = |modifier: Option<&SyntaxToken>, word: &str, diags: &mut Vec<Diagnostic>| {
+        if let Some(m) = modifier {
+            diags.push(
+                Diagnostic::error(
+                    "P0930",
+                    m.range,
+                    format!("a `{word}` is editor code: it takes no `{}`", m.text),
+                )
+                .help("editor code runs in the editor only, for players with the editor permission")
+                .fix(format!("Remove {}", m.text), m.range, String::new()),
+            );
+        }
+    };
+    for b in sf.brushes() {
+        editor_word(b.modifier(), "brush", &mut out.diagnostics);
+        if let Some(t) = b.traits().first() {
+            out.diagnostics.push(Diagnostic::error(
+                "P0931",
+                t.range,
+                "a brush offers no traits: its code runs in the editor, on no entity",
+            ));
+        }
+    }
+    for g in sf.gizmos() {
+        editor_word(g.modifier(), "gizmo", &mut out.diagnostics);
     }
     let runs = sf
         .components()
@@ -1415,6 +1450,9 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
             members: c.members().collect(),
             client: c.client().map(|t| t.range),
             block: None,
+            holder: Holder::Component,
+            gizmo_for: None,
+            keyword: None,
             public: c.syntax().tokens().next().is_some_and(|t| t.text == "pub"),
         })
         .chain(sf.blocks().map(|b| Runs {
@@ -1423,27 +1461,69 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
             members: b.members().collect(),
             client: None,
             block: Some(b),
+            holder: Holder::Block,
+            gizmo_for: None,
+            keyword: None,
             public: false,
+        }))
+        .chain(sf.brushes().map(|b| Runs {
+            name: b.name(),
+            traits: Vec::new(),
+            members: b.members().collect(),
+            client: None,
+            block: None,
+            holder: Holder::Brush,
+            gizmo_for: None,
+            keyword: b.keyword().map(|t| t.range),
+            public: false,
+        }))
+        .chain(sf.gizmos().filter_map(|g| {
+            // `gizmo for Hinge`: a type the parser read, else nothing to check.
+            let target = g.target()?;
+            if let Some(q) = target.qualifier() {
+                out.diagnostics.push(Diagnostic::error(
+                    "P0945",
+                    q.range,
+                    "a gizmo for another mod's component isn't built in this compiler yet",
+                ));
+                return None;
+            }
+            let t = target.name()?;
+            Some(Runs {
+                name: Some(t),
+                traits: Vec::new(),
+                members: g.members().collect(),
+                client: None,
+                block: None,
+                holder: Holder::Gizmo,
+                gizmo_for: Some((t.text.clone(), t.range)),
+                keyword: g.keyword().map(|k| k.range),
+                public: false,
+            })
         }))
         .collect::<Vec<_>>();
     for comp in runs {
         let Some(name) = comp.name else { continue };
-        let holder = if comp.block.is_some() {
-            Holder::Block
-        } else {
-            Holder::Component
+        let holder = comp.holder;
+        // A gizmo is named for its component: `gizmo for Hinge`, a name no type
+        // or value can have.
+        let sig_name = match &comp.gizmo_for {
+            Some((target, _)) => format!("gizmo for {target}"),
+            None => {
+                type_name_check(
+                    match holder {
+                        Holder::Block => "block",
+                        Holder::Brush => "brush",
+                        _ => "component",
+                    },
+                    name,
+                    &mut out.diagnostics,
+                );
+                name.text.clone()
+            }
         };
-        type_name_check(
-            if comp.block.is_some() {
-                "block"
-            } else {
-                "component"
-            },
-            name,
-            &mut out.diagnostics,
-        );
         let mut sig = ComponentSig {
-            name: name.text.clone(),
+            name: sig_name,
             name_range: name.range,
             file: file.to_string(),
             vars: Vec::new(),
@@ -1463,6 +1543,7 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
             hooks: Vec::new(),
             public: comp.public,
             foreign: None,
+            gizmo_for: comp.gizmo_for.clone(),
         };
         // What it says it offers [X3]. A trait's events are the offerer's own.
         for t in comp.traits.iter().copied() {
@@ -1524,6 +1605,20 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
                 continue;
             }
             match *member {
+                // Editor code keeps nothing and runs on no entity of its own: a
+                // brush has settings (its stroke's options), `on stroke`, `fn cell`
+                // and functions; a gizmo `on draw` and functions, and reads its
+                // component's settings and vars [E1 to E6].
+                Member::Var(_) | Member::Needs(_) | Member::Event(_) | Member::Upgrade(_)
+                    if sig.is_editor() =>
+                {
+                    out.diagnostics
+                        .push(editor_member(&sig, *member, comp.keyword));
+                }
+                Member::Setting(_) if sig.is_gizmo() => {
+                    out.diagnostics
+                        .push(editor_member(&sig, *member, comp.keyword));
+                }
                 // A block's state is its definition's [B2]; a block component (B3)
                 // is not built.
                 Member::Var(v) if sig.is_block() => {
@@ -1741,7 +1836,9 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
                         // A handler whose code waits runs as a task its event starts:
                         // its body is a function of its own, which waits like any
                         // other [M2; decided under the owner's delegation, 2026-11-11].
+                        // Editor code never waits (P0951): its handlers run at once.
                         if hs.predicted.is_none()
+                            && !sig.is_editor()
                             && let Some(body) = h.body()
                         {
                             let (waits_itself, calls) = body_calls(body.syntax());
@@ -1991,6 +2088,7 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
             hooks: Vec::new(),
             public: false,
             foreign: None,
+            gizmo_for: None,
         };
         let me = holder.self_ty().unwrap_or(Ty::Error);
         let mut named: Vec<(String, TextRange)> = members
@@ -4650,6 +4748,51 @@ fn handler_sig(
 ) -> Option<HandlerSig> {
     let component = &sig.name;
     let prelude = cx.prelude;
+    // Editor code hears its own event, and only that; no other code hears either
+    // [E2, E5].
+    let own = match sig.holder {
+        Holder::Brush => Some("stroke"),
+        Holder::Gizmo => Some("draw"),
+        _ => None,
+    };
+    let heard: Vec<&str> = h.event().iter().map(|t| t.text.as_str()).collect();
+    let heard = heard.join(".");
+    if let Some(own) = own
+        && (h.request().is_some() || heard != own)
+    {
+        let what = if sig.is_brush() { "a brush" } else { "a gizmo" };
+        let mut d = Diagnostic::error(
+            "P0941",
+            h.event_range(),
+            format!("{what} hears only `on {own}`"),
+        );
+        d = if sig.is_brush() {
+            d.help("`on stroke(area: BrushArea)` runs while you hover, for the preview, and once more when you let go")
+        } else {
+            d.help("`on draw(selected: bool)` runs each editor frame for every entity with the component")
+        };
+        diags.push(d);
+        return None;
+    }
+    if own.is_none() && (heard == "stroke" || heard == "draw") && h.request().is_none() {
+        diags.push(
+            Diagnostic::error(
+                "P0942",
+                h.event_range(),
+                if heard == "stroke" {
+                    "`stroke` is a brush's: a component's code runs in the game"
+                } else {
+                    "`draw` is a gizmo's: a component's code runs in the game"
+                },
+            )
+            .help(if heard == "stroke" {
+                "write it in a `brush`, which paints the world in the editor"
+            } else {
+                "write it in a `gizmo for` the component, which draws handles in the editor"
+            }),
+        );
+        return None;
+    }
     if let Some(name) = h.request() {
         if sig.is_block() {
             diags.push(Diagnostic::error(
@@ -5330,4 +5473,37 @@ fn distance(a: &str, b: &str) -> usize {
         }
     }
     row[b.len()]
+}
+
+/// A member editor code can't have [E1 to E6]: said at its first word.
+fn editor_member(sig: &ComponentSig, member: Member<'_>, keyword: Option<TextRange>) -> Diagnostic {
+    let (word, at) = match member {
+        Member::Var(v) => ("var", v.syntax().tokens().next().map(|t| t.range)),
+        Member::Setting(x) => ("let", x.syntax().tokens().next().map(|t| t.range)),
+        Member::Needs(n) => ("needs", n.syntax().token_text("needs").map(|t| t.range)),
+        Member::Event(e) => ("event", e.syntax().token_text("event").map(|t| t.range)),
+        Member::Upgrade(u) => ("upgrade", u.keyword().map(|t| t.range)),
+        Member::Fn(f) => ("fn", f.syntax().token_text("fn").map(|t| t.range)),
+        Member::Handler(h) => ("on", h.keyword().map(|t| t.range)),
+    };
+    let at = at.or(keyword).unwrap_or(sig.name_range);
+    let d = Diagnostic::error(
+        "P0940",
+        at,
+        if sig.is_brush() {
+            format!(
+                "a brush has no `{word}`: it keeps nothing between strokes and runs on no entity"
+            )
+        } else {
+            format!(
+                "`{}` has no `{word}` of its own: it reads its component's",
+                sig.name
+            )
+        },
+    );
+    if sig.is_brush() {
+        d.help("a brush has settings (its options in Tool Options), `on stroke`, `fn cell` and functions")
+    } else {
+        d.help("a gizmo has `on draw` and functions; its handles set the component's settings")
+    }
 }

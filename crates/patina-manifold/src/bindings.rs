@@ -374,6 +374,61 @@ const CREATURE_CALLS: &[(&str, &str)] = &[
     ("guest:play", "manifold:entity/model-pose#play"),
 ];
 
+/// Editor code's targets [E1 to E5; rung 16]: what a brush or a gizmo reads. The
+/// rest of [`EDITOR_TARGETS`] change something (the stroke, a setting, the frame).
+const EDITOR_READS: &[&str] = &[
+    "guest:block.has_trait",
+    "guest:area.scatter",
+    "guest:area.cells",
+    "guest:area.contains",
+    "guest:surface.position",
+    "guest:surface.block",
+    "guest:surface.slope",
+    "guest:world.surface_at",
+    "guest:edit",
+    "guest:edit.get",
+    "guest:part.position",
+    "guest:handle",
+    "guest:handle.arc",
+    "guest:vec.up",
+    "guest:vec.down",
+    "guest:vec.north",
+    "guest:vec.south",
+    "guest:vec.east",
+    "guest:vec.west",
+];
+
+/// Every target of the prelude's editor code [E1 to E5; rung 16]. Each lowers as
+/// missing for now: a `cell` brush calls none of them, `on stroke` brushes lower
+/// them once Enki's area brushes are there (rung 16, stage 7), and a gizmo is refused
+/// before it is lowered.
+pub const EDITOR_TARGETS: &[&str] = &[
+    "guest:block.has_trait",
+    "guest:area.scatter",
+    "guest:area.cells",
+    "guest:area.contains",
+    "guest:surface.position",
+    "guest:surface.block",
+    "guest:surface.slope",
+    "guest:world.surface_at",
+    "guest:edit",
+    "guest:edit.set",
+    "guest:edit.place",
+    "guest:edit.clear",
+    "guest:edit.get",
+    "guest:part.position",
+    "guest:draw.label",
+    "guest:handle",
+    "guest:handle.arc",
+    "guest:handle.drag",
+    "guest:vec.up",
+    "guest:vec.down",
+    "guest:vec.north",
+    "guest:vec.south",
+    "guest:vec.east",
+    "guest:vec.west",
+];
+
 /// Whether code that computes only may call what the compiled code makes for a
 /// `guest:` target [H3]: it counts as the host functions it calls, and `read_mode`
 /// says whether the host admits one in `read` mode. A target this table doesn't
@@ -421,6 +476,10 @@ fn guest_reads(target: &str, read_mode: &dyn Fn(&str) -> bool) -> bool {
                 && read_mode("manifold:item/containers#count")
         }
         "guest:path.progress" => read_mode("manifold:entity/brain#path-progress"),
+        // Editor code's [E1 to E5; rung 16]: what a stroke covered and the world
+        // before it, and what a gizmo reads, are worked out from the call's own
+        // input; the stroke's edits, a handle's drag and a label are changes.
+        t if EDITOR_READS.contains(&t) => true,
         "guest:item.name"
         | "guest:inventory.room_for"
         | "guest:timer.runs"
@@ -518,7 +577,7 @@ pub fn resolve(bundle: &HostBundle, prelude: &HostPrelude) -> Result<Resolved, S
     let mut lowerings = BTreeMap::new();
     let mut reads = BTreeMap::new();
     let mut client = BTreeMap::new();
-    let pending = Vec::new();
+    let mut pending = Vec::new();
     // Whether the host admits a function in `read` mode [H3].
     let read_mode = |function: &str| {
         d.kinds
@@ -763,6 +822,12 @@ pub fn resolve(bundle: &HostBundle, prelude: &HostPrelude) -> Result<Resolved, S
             }
             Some(t) if ClientMember::of_target(t).is_some() => {
                 Lowering::Client(ClientMember::of_target(t).expect("a member"))
+            }
+            // Named, not built yet: a warning where it is used (rung 16, stage 7
+            // builds a stroke's).
+            Some(t) if EDITOR_TARGETS.contains(&t) => {
+                pending.push(m.id);
+                Lowering::Missing
             }
             Some(other) => {
                 return Err(format!(

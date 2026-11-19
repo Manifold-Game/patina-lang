@@ -1022,6 +1022,14 @@ impl Db {
         for (file, d) in patina_sema::items::check_mod(&prelude, &components, &amount_ranges) {
             diagnostics.push(d.in_file(&file));
         }
+        // Editor code [E1 to E5]: each gizmo reads its component's settings and vars,
+        // and each brush has the shape a stroke runs.
+        for (file, d) in patina_sema::editor::gizmo_targets(&mut components) {
+            diagnostics.push(d.in_file(&file));
+        }
+        for (file, d) in patina_sema::editor::check_brushes(&prelude, &components) {
+            diagnostics.push(d.in_file(&file));
+        }
         // The mod's brain files against its components, both ways: each
         // `Script("…")` names something of the shape its place needs, and each
         // component learns its brains and hooks [H2].
@@ -1165,6 +1173,19 @@ impl Db {
                 },
                 patina_sema::Holder::Block => match sf.blocks().find(|b| named(b.name())) {
                     Some(b) => b.members().collect(),
+                    None => continue,
+                },
+                patina_sema::Holder::Brush => match sf.brushes().find(|b| named(b.name())) {
+                    Some(b) => b.members().collect(),
+                    None => continue,
+                },
+                // A gizmo is named for its component [E5].
+                patina_sema::Holder::Gizmo => match sf.gizmos().find(|g| {
+                    g.target()
+                        .and_then(|t| t.name())
+                        .is_some_and(|n| comp.gizmo_for.as_ref().is_some_and(|(c, _)| *c == n.text))
+                }) {
+                    Some(g) => g.members().collect(),
                     None => continue,
                 },
                 patina_sema::Holder::Struct(_) => match sf.structs().find(|s| named(s.name())) {
@@ -1449,6 +1470,23 @@ impl Db {
                 .collect();
             diagnostics.extend(patina_sema::client::check(&components, &prelude, &ins));
         }
+        // Editor code paints through its stroke and draws handles; nothing else
+        // reaches it, and it reaches nothing else [E1 to E5; rung 16].
+        {
+            let ins: Vec<patina_sema::editor::BodyIn<'_>> = bodies
+                .iter()
+                .map(|(ci, which, body, file)| patina_sema::editor::BodyIn {
+                    component: *ci,
+                    body,
+                    file,
+                    function: match which {
+                        BodyRef::Fn(fi) => components[*ci].fns.get(*fi).map(|f| f.name.as_str()),
+                        _ => None,
+                    },
+                })
+                .collect();
+            diagnostics.extend(patina_sema::editor::check(&components, &prelude, &ins));
+        }
         // A brain's hooks: a score, a condition and a target compute only; a task
         // neither waits until something is true nor starts a task [H3, H4].
         let hooks = {
@@ -1540,6 +1578,43 @@ impl Db {
                 ledger,
             };
         }
+
+        // Editor code this compiler checks but does not build yet [E1 to E5; rung 16]:
+        // left out of the component, with a warning that names the limit, so the rest
+        // of the mod still builds. A gizmo waits for the editor's settings edits, and
+        // a brush for its stage of rung 16.
+        let mut left_out = std::collections::BTreeSet::new();
+        for (ci, c) in components.iter().enumerate() {
+            if c.foreign.is_some() || !c.is_editor() {
+                continue;
+            }
+            let why = if c.is_gizmo() {
+                (
+                    patina_sema::editor::GIZMO_LEFT_OUT,
+                    format!(
+                        "`{}` checks, but compiling a gizmo isn't built in this compiler yet: it is left out",
+                        c.name
+                    ),
+                    "a gizmo's handles set settings through the editor, which can't edit settings from a mod yet",
+                )
+            } else {
+                (
+                    patina_sema::editor::BRUSH_LEFT_OUT,
+                    format!(
+                        "`{}` checks, but compiling a brush isn't built in this compiler yet: it is left out",
+                        c.name
+                    ),
+                    "a brush compiles to an extender of the editor's `enki:brush`",
+                )
+            };
+            diagnostics.push(
+                Diagnostic::warning(why.0, c.name_range, why.1)
+                    .help(why.2)
+                    .in_file(&c.file),
+            );
+            left_out.insert(ci);
+        }
+        bodies.retain(|(ci, ..)| !left_out.contains(ci));
 
         // From here on the components are the mod's own: a dependency's go to the
         // backend apart, as what the mod calls through the host [X4; rung 13].

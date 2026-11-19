@@ -2462,6 +2462,7 @@ impl Lw<'_> {
                 )]
             }
             TK::ListFn { .. } => self.expr_list_fn(e),
+            TK::ListIndex { .. } => self.expr_list_index(e),
             TK::MapKey { .. } => self.expr_map_key(e),
             TK::MapAll { .. } => self.expr_map_all(e),
             TK::CaseIs { .. } | TK::CaseField { .. } | TK::Has { .. } => self.expr_pattern_part(e),
@@ -2813,6 +2814,67 @@ impl Lw<'_> {
                 vec![ok]
             }
             _ => unreachable!("`expr_pattern_part` lowers its own kinds"),
+        }
+    }
+
+    /// `bands[i]`: the row at index `i`, counting from 0, when the list has one: a
+    /// `T?` [T3; rung 16]. With `sure` (`random(from: list)`) the item itself, and a
+    /// run whose list has no row there fails.
+    fn expr_list_index(&mut self, e: &TE) -> Vec<Operand> {
+        let TK::ListIndex { list, index, sure } = &e.kind else {
+            unreachable!("`expr_list_index` lowers its own kind")
+        };
+        let v = self.expr(list);
+        let i = self.expr(index);
+        if v.len() < 2 || i.is_empty() {
+            return vec![];
+        }
+        let item = list.ty.item().unwrap_or(Ty::Error);
+        let tys = flat(item);
+        let stride = list_stride(item) as i32;
+        // Inside when 0 <= i < count, as an unsigned compare of the index against
+        // the count: a negative index is a huge one.
+        let count = self.set(
+            ValTy::I64,
+            Expr::Un(UnOp::ExtendU, ValTy::I32, v[1].clone()),
+        );
+        let some = self.set(
+            ValTy::I32,
+            Expr::Bin(BinOp::LtU, ValTy::I64, i[0].clone(), count),
+        );
+        if *sure {
+            let outside = self.set(ValTy::I32, Expr::Un(UnOp::Eqz, ValTy::I32, some.clone()));
+            self.fault_if(
+                outside,
+                "the list has no item there: `random(from:)` draws from a list with items".into(),
+                e.range,
+            );
+        }
+        let out: Vec<Local> = tys.iter().map(|t| self.temp(*t)).collect();
+        for (o, t) in out.iter().zip(&tys) {
+            self.emit(Inst::Set(*o, Expr::Op(zero_of(*t))));
+        }
+        self.out.push(Vec::new());
+        let i32_index = self.set(ValTy::I32, Expr::Un(UnOp::Wrap, ValTy::I64, i[0].clone()));
+        let off = self.set(
+            ValTy::I32,
+            Expr::Bin(BinOp::Mul, ValTy::I32, i32_index, Operand::I32(stride)),
+        );
+        let at = self.set(
+            ValTy::I32,
+            Expr::Bin(BinOp::Add, ValTy::I32, v[0].clone(), off),
+        );
+        let vals = self.load_row(item, at, 0);
+        for (o, val) in out.iter().zip(vals) {
+            self.emit(Inst::Set(*o, Expr::Op(val)));
+        }
+        let then = self.out.pop().expect("the branch");
+        self.emit_if(some.clone(), then, vec![]);
+        let vals = out.into_iter().map(Operand::Local);
+        if *sure {
+            vals.collect()
+        } else {
+            std::iter::once(some).chain(vals).collect()
         }
     }
 

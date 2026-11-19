@@ -1205,6 +1205,17 @@ impl Pass<'_> {
     }
 
     /// What `e` gives, with what it reads and hands over on the way.
+    /// A list's item [rung 16]: the list read, then the index. Its own frame, so the
+    /// recursion through `value` stays small (call K).
+    #[inline(never)]
+    fn list_index(&mut self, list: &Expr, index: &Expr, e: &Expr) -> Val {
+        let v = self.value(list);
+        self.read(&v, Some(e));
+        let i = self.value(index);
+        self.read(&i, Some(e));
+        Val::Plain
+    }
+
     fn value(&mut self, e: &Expr) -> Val {
         let fresh = |ty: Ty| {
             if ty.is_unique() {
@@ -1696,6 +1707,9 @@ impl Pass<'_> {
                 }
                 Val::Plain
             }
+            // A list's item: the list is read, and so is the index [rung 16]. A
+            // brush's lists hold written-out values, none of them unique.
+            ExprKind::ListIndex { list, index, .. } => self.list_index(list, index, e),
             ExprKind::CaseValue { args, .. } | ExprKind::ListOf(args) => {
                 for a in args {
                     let v = self.value(a);

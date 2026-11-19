@@ -103,6 +103,10 @@ pub fn check(
         let Some(comp) = components.get(b.component) else {
             continue;
         };
+        // A gizmo draws in the editor: its rules are editor code's [E5].
+        if comp.is_gizmo() {
+            continue;
+        }
         if comp.client.is_none() {
             // Drawing, a model's drawn sockets and `me` are client code's.
             crate::thir::walk(&b.body.stmts, &mut |node| {

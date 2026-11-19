@@ -344,6 +344,14 @@ pub enum ExprKind {
     ThingEntity(Box<Expr>),
     /// How many a list holds: `things.count`.
     Count(Box<Expr>),
+    /// `bands[i]`: the list's item at `index`, counting from 0 [T3; rung 16]. A
+    /// `T?`, none when the list has no item there; `sure` (`random(from: list)`)
+    /// gives the `T`, and a run whose list has none there fails.
+    ListIndex {
+        list: Box<Expr>,
+        index: Box<Expr>,
+        sure: bool,
+    },
     /// What a list is asked [T3]: `foes.first`, `foes.max_by(foe => …)`. With a
     /// closure, `param` is its parameter and `arg` what it gives for each item;
     /// for [`ListFn::Others`], `arg` is the entity left out.
@@ -538,6 +546,7 @@ impl Clone for ExprKind {
             | K::VecOp(..)
             | K::ThingEntity(_)
             | K::Count(_)
+            | K::ListIndex { .. }
             | K::AddComponent { .. }
             | K::ListAdd { .. } => clone_nested(self),
             K::Str(_)
@@ -599,6 +608,11 @@ fn clone_nested(k: &ExprKind) -> ExprKind {
         K::VecOp(op, x) => K::VecOp(*op, x.clone()),
         K::ThingEntity(x) => K::ThingEntity(x.clone()),
         K::Count(x) => K::Count(x.clone()),
+        K::ListIndex { list, index, sure } => K::ListIndex {
+            list: list.clone(),
+            index: index.clone(),
+            sure: *sure,
+        },
         K::AddComponent { entity, component } => K::AddComponent {
             entity: entity.clone(),
             component: *component,
@@ -1435,6 +1449,10 @@ pub fn children<'e>(e: &'e Expr, ex: &mut dyn FnMut(&'e Expr), st: &mut dyn FnMu
                 ex(a);
             }
         }
+        ExprKind::ListIndex { list, index, .. } => {
+            ex(list);
+            ex(index);
+        }
         ExprKind::Query {
             region: Some((within, of)),
             ..
@@ -1696,6 +1714,10 @@ fn map_expr(e: &mut Expr, f: &dyn Fn(TextRange) -> TextRange) {
             if let Some(a) = arg {
                 map_expr(a, f);
             }
+        }
+        ExprKind::ListIndex { list, index, .. } => {
+            map_expr(list, f);
+            map_expr(index, f);
         }
         ExprKind::Query {
             region: Some((within, of)),

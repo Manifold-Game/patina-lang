@@ -155,6 +155,9 @@ Limits are for each mod, each tick:
 - Every item setting a component has is turned from its id into its key whenever a run
   reads its settings, whichever it reads: a creature's score that reads one pays for all
   of them, every call (about 250 fuel an item setting).
+- A range as a setting's type (`0..100 step 5`) is a plain number, a distance, an angle
+  or a time; the engine keeps every value inside it [E6]. How the editor shows the step
+  and the tooltip of a brush's option waits for Enki (K4).
 
 ## Maps
 
@@ -483,3 +486,23 @@ Limits are for each mod, each tick:
   what the task keeps across it, is as it was. When it isn't, the task fails
   (`other`), the problem says why, and the old code's `defer`s don't run (engine ask
   E17: a reload that stops old tasks first, so they do).
+
+## Editor code (rung 16)
+
+- **Gizmos check, and aren't compiled yet.** A `gizmo for` is left out of the component,
+  with a warning (P0956): its handles set settings through the editor, which can't edit
+  settings from a mod yet (engine E5, E6; Enki K9, a rung of its own).
+- **A brush is left out of the component too** (P0957) until its stage of rung 16.
+- **A brush's `fn mask`** isn't built (P0953): Enki's mask scripts are Lua for now.
+- **`cell` reads `at` and `now`** only: reading the world around a position isn't built
+  (P0954). A brush that reads around hears `on stroke`.
+- **Indexing a list** (`bands[i]`, a `T?`) is built in a brush's code only; elsewhere it
+  stays refused (P0918).
+- **`random(from: list)`** gives an item itself, not a `T?`: a run whose list is empty
+  fails. It takes a list by its name (a setting or a local).
+- **`.up` and the other directions**, the editor's members (`edit`, `BrushArea`, a
+  surface, a block's traits, handles, a part's `position`, `draw.label`) check, and say
+  they aren't available on this host yet where they are used: calling one fails the run.
+- **In a browser** the editor has no kernels, so Enki lists brush mods as unavailable
+  there, a Patina brush with them; a stroke from a browser player still runs on the
+  server (the engine's own track).

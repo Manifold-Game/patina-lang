@@ -268,8 +268,15 @@ fn component(c: &ComponentSig, s: &mut Sides) {
         hooks,
         public,
         foreign,
+        gizmo_for,
     } = c;
     s.what(&(name, file, holder, client.is_some(), up.is_some(), foreign));
+    // A gizmo's component [E5]: said only for a gizmo, so every other shape is what
+    // it was.
+    if let Some((target, at)) = gizmo_for {
+        s.what(target);
+        s.place(at);
+    }
     // What brain files name of it: which brains are its, and each hook's place
     // and shape [H2].
     s.what(&(brains, hooks, public));

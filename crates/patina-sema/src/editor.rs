@@ -1,0 +1,340 @@
+//! Editor code (decisions, "Editor code": E1 to E7): what a `brush` and a `gizmo for`
+//! may do, checked over the mod's signatures and over typed bodies.
+//!
+//! A brush paints the world in the editor. Its settings are the stroke's options; it
+//! hears `on stroke(area: BrushArea)`, or answers one position at a time with `fn
+//! cell(at: BlockPos, now: Block) -> Block?`. It changes the world through the stroke
+//! (`edit.`), never directly, so the stroke previews, commits as one change and undoes
+//! in one step; `cell` only works things out, so the editor runs it on many positions
+//! at once [E2 to E4].
+//!
+//! A gizmo draws handles on every entity with its component, each editor frame (`on
+//! draw(selected: bool)`). It reads the component's settings and vars and its entity,
+//! draws, and ties handles to settings; it changes nothing else [E5].
+//!
+//! The rules here, each an error at its line:
+//!
+//! - a gizmo's component is one of the mod's components: P0945; its settings and vars
+//!   are copied into the gizmo, which names them bare;
+//! - a brush hears `on stroke`, or has `fn cell`, not both and not neither: P0943;
+//!   `cell`'s parameters and result are `(at: BlockPos, now: Block) -> Block?`: P0944;
+//!   `fn mask` isn't built (q9): P0953;
+//! - editor code's members (`edit`, `BrushArea`, `handle`, a part's `position`, a
+//!   label) outside editor code, and a gizmo's in a brush or a brush's in a gizmo:
+//!   P0949;
+//! - editor code doesn't wait, start a task or emit: P0951;
+//! - a gizmo changes nothing but a setting, by a handle: P0950;
+//! - `cell` reads only `at` and `now`: P0954.
+//!
+//! Said where they are resolved, at their own words (`check.rs`): a brush's change to
+//! the world is s1's P0946, `edit` in `cell` s2's P0947, and a handle that names state
+//! s3's P0948.
+
+use patina_syntax::TextRange;
+
+use crate::diag::Diagnostic;
+use crate::items::{ComponentSig, Holder};
+use crate::prelude::HostPrelude;
+use crate::thir::{ExprKind, Node, Stmt, TypedBody};
+use crate::ty::Ty;
+
+/// The prelude targets of a brush's members: the stroke and what it covered, the
+/// ground and a block's traits [E2, E4].
+pub const BRUSH_TARGETS: &[&str] = &[
+    "guest:edit",
+    "guest:edit.set",
+    "guest:edit.place",
+    "guest:edit.clear",
+    "guest:edit.get",
+    "guest:area.scatter",
+    "guest:area.cells",
+    "guest:area.contains",
+    "guest:surface.position",
+    "guest:surface.block",
+    "guest:surface.slope",
+    "guest:world.surface_at",
+    "guest:block.has_trait",
+];
+
+/// The prelude targets of a gizmo's members: its handles, a part's place and a label
+/// [E5].
+pub const GIZMO_TARGETS: &[&str] = &[
+    "guest:handle",
+    "guest:handle.arc",
+    "guest:handle.drag",
+    "guest:part.position",
+    "guest:draw.label",
+];
+
+/// What a gizmo may call that isn't a read: the frame it draws into, a label, and
+/// a handle's drag.
+const GIZMO_DRAWS: &[&str] = &["guest:draw", "guest:draw.label", "guest:handle.drag"];
+
+/// A gizmo left out of the build, with a warning [E5; rung 16, q2]: it checks, and
+/// compiling one waits for the editor's settings edits (engine E5, E6; Enki K9).
+pub const GIZMO_LEFT_OUT: &str = "P0956";
+
+/// A brush left out of the build, with a warning: what this compiler doesn't build
+/// yet (rung 16, stages 4 and 7).
+pub const BRUSH_LEFT_OUT: &str = "P0957";
+
+/// The `edit` global: the stroke [E4].
+pub const EDIT: &str = "guest:edit";
+
+/// A gizmo's `sets:`: the handle's drag [E5].
+pub const DRAG: &str = "guest:handle.drag";
+
+/// Each gizmo's component, found in the mod, and its settings and vars copied into the
+/// gizmo, which reads them by their bare names [E5]. A gizmo whose component isn't one
+/// of the mod's is an error at the name.
+pub fn gizmo_targets(components: &mut [ComponentSig]) -> Vec<(String, Diagnostic)> {
+    let mut out = Vec::new();
+    for gi in 0..components.len() {
+        let Some((target, at)) = components[gi].gizmo_for.clone() else {
+            continue;
+        };
+        let found = components
+            .iter()
+            .position(|c| c.name == target && c.is_component() && c.foreign.is_none());
+        match found {
+            Some(ci) => {
+                let (settings, vars) =
+                    (components[ci].settings.clone(), components[ci].vars.clone());
+                components[gi].settings = settings;
+                components[gi].vars = vars;
+            }
+            None => {
+                let what = match components.iter().find(|c| c.name == target) {
+                    Some(c) if c.is_block() => {
+                        format!("`{target}` is a block: a gizmo is for a component")
+                    }
+                    Some(c) if c.foreign.is_some() => format!(
+                        "`{target}` is another mod's component: a gizmo for one isn't built in this compiler yet"
+                    ),
+                    Some(_) => format!("`{target}` isn't a component: a gizmo is for one"),
+                    None => format!("there is no component `{target}` in this mod"),
+                };
+                out.push((
+                    components[gi].file.clone(),
+                    Diagnostic::error("P0945", at, what),
+                ));
+            }
+        }
+    }
+    out
+}
+
+/// A brush's shape [E2, E3]: `on stroke` or `fn cell`, and `cell`'s signature.
+pub fn check_brushes(
+    prelude: &HostPrelude,
+    components: &[ComponentSig],
+) -> Vec<(String, Diagnostic)> {
+    let mut out = Vec::new();
+    for b in components
+        .iter()
+        .filter(|c| c.is_brush() && c.foreign.is_none())
+    {
+        let stroke = b.handlers.iter().find(|h| h.event == "stroke");
+        let cell = b.fns.iter().find(|f| f.name == "cell");
+        if let Some(mask) = b.fns.iter().find(|f| f.name == "mask") {
+            out.push((
+                b.file.clone(),
+                Diagnostic::error(
+                    "P0953",
+                    mask.name_range,
+                    "a brush's `mask` isn't built in this compiler yet",
+                )
+                .help("Enki's mask scripts are Lua for now; a brush of `on stroke` or `fn cell` paints"),
+            ));
+        }
+        match (stroke, cell) {
+            (Some(s), Some(c)) => out.push((
+                b.file.clone(),
+                Diagnostic::error(
+                    "P0943",
+                    c.name_range,
+                    format!(
+                        "`{}` answers each position with `cell`, and hears `on stroke` too: a brush does one or the other",
+                        b.name
+                    ),
+                )
+                .label(s.event_range, "the stroke's handler")
+                .help("`fn cell` paints every position under the brush; `on stroke` works out the whole stroke"),
+            )),
+            (None, None) => out.push((
+                b.file.clone(),
+                Diagnostic::error(
+                    "P0943",
+                    b.name_range,
+                    format!("`{}` paints nothing: a brush hears `on stroke` or has `fn cell`", b.name),
+                )
+                .help("`fn cell(at: BlockPos, now: Block) -> Block?` answers one position; `on stroke(area: BrushArea)` the whole stroke"),
+            )),
+            _ => {}
+        }
+        if let Some(c) = cell {
+            let pos = prelude.ty("BlockPos");
+            let block = prelude.ty("Block");
+            let want_params = [pos, block];
+            let params_ok = c.params.len() == 2
+                && c.params
+                    .iter()
+                    .zip(want_params)
+                    .all(|(p, want)| Some(p.ty) == want || p.ty.is_error());
+            let ret_ok = c.ret.is_error() || Some(c.ret) == block.map(Ty::opt);
+            if !params_ok || !ret_ok || c.fails.is_some() {
+                out.push((
+                    b.file.clone(),
+                    Diagnostic::error(
+                        "P0944",
+                        c.name_range,
+                        "a brush's `cell` is `fn cell(at: BlockPos, now: Block) -> Block?`",
+                    )
+                    .help("it is given the position and the block there, and gives the block it becomes, or `none` to leave it"),
+                ));
+            }
+        }
+    }
+    out
+}
+
+/// One body of a component of the mod.
+pub struct BodyIn<'a> {
+    pub component: usize,
+    pub body: &'a TypedBody,
+    pub file: &'a str,
+    /// The function it is, if it is one (`cell`).
+    pub function: Option<&'a str>,
+}
+
+fn editor_member(target: &str) -> Option<Holder> {
+    if BRUSH_TARGETS.contains(&target) {
+        Some(Holder::Brush)
+    } else if GIZMO_TARGETS.contains(&target) {
+        Some(Holder::Gizmo)
+    } else {
+        None
+    }
+}
+
+/// The body rules above.
+pub fn check(
+    components: &[ComponentSig],
+    prelude: &HostPrelude,
+    bodies: &[BodyIn<'_>],
+) -> Vec<Diagnostic> {
+    let mut out = Vec::new();
+    for b in bodies {
+        let Some(comp) = components.get(b.component) else {
+            continue;
+        };
+        let holder = comp.holder;
+        let cell = comp.is_brush() && b.function == Some("cell");
+        crate::thir::walk(&b.body.stmts, &mut |node| {
+            let mut refuse = |code: &'static str, at: TextRange, message: String, help: &str| {
+                out.push(
+                    Diagnostic::error(code, at, message)
+                        .help(help.to_string())
+                        .in_file(b.file),
+                );
+            };
+            match node {
+                Node::Expr(e) => match &e.kind {
+                    ExprKind::HostCall {
+                        binding, receiver, ..
+                    } => {
+                        let Some(m) = prelude.binding(*binding) else {
+                            return true;
+                        };
+                        let target = m.target.as_deref().unwrap_or_default();
+                        match (editor_member(target), holder) {
+                            (Some(Holder::Brush), Holder::Brush)
+                            | (Some(Holder::Gizmo), Holder::Gizmo) => {}
+                            (Some(Holder::Brush), _) => {
+                                refuse(
+                                    "P0949",
+                                    e.range,
+                                    format!(
+                                        "`{}` is a brush's: it is about a stroke in the editor",
+                                        m.name
+                                    ),
+                                    "write it in a `brush`",
+                                );
+                                return false;
+                            }
+                            (Some(_), _) => {
+                                refuse(
+                                    "P0949",
+                                    e.range,
+                                    format!("`{}` is a gizmo's: it draws in the editor", m.name),
+                                    "write it in a `gizmo for` the component",
+                                );
+                                return false;
+                            }
+                            (None, _) => {}
+                        }
+                        // `cell` is given its position and the block there: what is
+                        // around it isn't read in this compiler [E3].
+                        if cell && receiver.ty == prelude.ty("World").unwrap_or(Ty::Error) {
+                            refuse(
+                                "P0954",
+                                e.range,
+                                "`cell` reads `at` and `now`: reading the world around it isn't built in this compiler yet".into(),
+                                "a brush that reads around a position hears `on stroke`",
+                            );
+                            return false;
+                        }
+                        if comp.is_gizmo() && !m.reads && !GIZMO_DRAWS.contains(&target) {
+                            refuse(
+                                "P0950",
+                                e.range,
+                                format!("a gizmo changes nothing: `{}` would", m.name),
+                                "a gizmo draws and ties handles to settings; dragging one sets its setting",
+                            );
+                            return false;
+                        }
+                    }
+                    ExprKind::Wait(_) | ExprKind::Start { .. } if comp.is_editor() => {
+                        refuse(
+                            "P0951",
+                            e.range,
+                            "editor code doesn't wait or start a task: it works out a stroke or a frame at once".into(),
+                            "a stroke is sliced across ticks by the editor, within its budget",
+                        );
+                        return false;
+                    }
+                    _ => {}
+                },
+                Node::Stmt(s) => match s {
+                    Stmt::Emit { range, .. } if comp.is_editor() => {
+                        refuse(
+                            "P0951",
+                            *range,
+                            "editor code doesn't emit: its events would be heard in the game"
+                                .into(),
+                            "a brush changes the world through its stroke; a gizmo sets settings by its handles",
+                        );
+                        return false;
+                    }
+                    Stmt::Assign {
+                        place: crate::thir::Place::Var(_),
+                        range,
+                        ..
+                    } if comp.is_gizmo() => {
+                        refuse(
+                            "P0950",
+                            *range,
+                            "a gizmo changes nothing: its component's vars are the running game's"
+                                .into(),
+                            "a gizmo draws and ties handles to settings; dragging one sets its setting",
+                        );
+                        return false;
+                    }
+                    _ => {}
+                },
+            }
+            true
+        });
+    }
+    out
+}
