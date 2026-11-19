@@ -126,6 +126,7 @@ pub fn check_body(cx: CheckCx<'_>, component: usize, body: BodySyntax<'_>) -> Ch
         map_ok: false,
         task: None,
         cell: false,
+        cell_at: None,
         quiet: None,
         drag_refused: false,
     };
@@ -176,6 +177,9 @@ pub fn check_body(cx: CheckCx<'_>, component: usize, body: BodySyntax<'_>) -> Ch
                 c.computes = Some(sig.name.clone());
             }
             c.cell = comp.is_brush() && sig.name == "cell";
+            if c.cell {
+                c.cell_at = sig.params.first().map(|p| p.name.clone());
+            }
             if comp.hooks.iter().any(|h| {
                 h.shape == crate::brains::SlotShape::Task
                     && h.member == crate::brains::HookMember::Fn(i)
@@ -468,6 +472,8 @@ struct Cx<'a> {
     /// A brush's `cell` [E3]: it works out the block a position becomes, and
     /// changes nothing.
     cell: bool,
+    /// `cell`'s position parameter's name: `edit.set` of it is `return` (s2's fix).
+    cell_at: Option<String>,
     /// Where a refusal was said that a later error would only repeat: a handle's
     /// `sets:` naming a var is s3, not also a type mismatch [E5].
     quiet: Option<TextRange>,
@@ -8298,6 +8304,9 @@ impl Cx<'_> {
             Callee::TypeFn(base, m) => self.type_fn(base, m, args, range, how),
             Callee::Case(base, n) => self.case_call(base, n, args, range),
             Callee::Method(base, name) => {
+                if self.cell {
+                    self.cell_edit_set(base, name, args, range);
+                }
                 let receiver = self.receiver(base);
                 self.member(receiver, name, Some(args), range, how)
             }
@@ -9151,17 +9160,58 @@ impl Cx<'_> {
         }
     }
 
-    /// s2: `edit` in a brush's `cell` [E3, E4].
+    /// s2: `edit` in a brush's `cell` [E3, E4]. Said already, with its fix, when it
+    /// is `edit.set` of the cell's own position ([`Self::cell_edit_set`]).
     #[inline(never)]
     fn edit_in_cell(&mut self, at: TextRange) {
+        if self.quiet == Some(at) {
+            self.quiet = None;
+            return;
+        }
+        self.report(diag(|| cell_edit(at)));
+    }
+
+    /// s2 with its fix: `edit.set(at, block)` in `cell`, where `at` is the cell's own
+    /// position, is `return block` [E3].
+    #[inline(never)]
+    fn cell_edit_set(
+        &mut self,
+        base: ast::Expr<'_>,
+        name: &SyntaxToken,
+        args: &[ast::Arg<'_>],
+        range: TextRange,
+    ) {
+        let AK::Name(t) = base.kind() else {
+            return;
+        };
+        let edits = self
+            .cx
+            .prelude
+            .global(&t.text)
+            .is_some_and(|g| g.target.as_deref() == Some(crate::editor::EDIT));
+        if !edits || name.text != "set" || args.len() != 2 {
+            return;
+        }
+        let labelled = |a: &ast::Arg<'_>, want: &str| a.label().is_none_or(|l| l.text == want);
+        if !labelled(&args[0], "at") || !labelled(&args[1], "block") {
+            return;
+        }
+        let own = match args[0].value().map(|v| v.kind()) {
+            Some(AK::Name(a)) => Some(&a.text) == self.cell_at.as_ref(),
+            _ => false,
+        };
+        let Some(block) = args[1].value() else {
+            return;
+        };
+        if !own {
+            return;
+        }
+        let at = t.range;
+        let insert = format!("return {}", block.0.text());
         self.report(diag(|| {
-            Diagnostic::error(
-                "P0947",
-                at,
-                "`cell` only works things out: return the new block instead.",
-            )
-            .help("It runs on thousands of cells at once, in any order, so it can't change anything itself.")
+            cell_edit(at).fix("Return the block", range, insert)
         }));
+        self.quiet = Some(at);
     }
 
     /// s1: a host member of the world that changes it, in a brush's code: refused,
@@ -11392,4 +11442,16 @@ fn upgrade_rules(body: &[Stmt], comp: &ComponentSig, diags: &mut Vec<Diagnostic>
         }
     }
     sets(body, comp, diags);
+}
+
+/// s2's words: `edit` in a brush's `cell` [E3, E4].
+fn cell_edit(at: TextRange) -> Diagnostic {
+    Diagnostic::error(
+        "P0947",
+        at,
+        "`cell` only works things out: return the new block instead.",
+    )
+    .help(
+        "It runs on thousands of cells at once, in any order, so it can't change anything itself.",
+    )
 }

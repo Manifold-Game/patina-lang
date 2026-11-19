@@ -26,8 +26,7 @@
 //! - a gizmo changes nothing but a setting, by a handle: P0950;
 //! - `cell` reads only `at` and `now`: P0954;
 //! - a brush calls only what the editor's sandbox has, prints nothing yet and puts
-//!   no block in text: P0958; a block it names other than air waits for the editor
-//!   to name blocks to brushes (Enki K10): a warning, P0959.
+//!   no block in text: P0958.
 //!
 //! Said where they are resolved, at their own words (`check.rs`): a brush's change to
 //! the world is s1's P0946, `edit` in `cell` s2's P0947, and a handle that names state
@@ -97,10 +96,6 @@ fn brush_may_call(target: &str) -> bool {
         || target.starts_with("guest:pos.")
         || target.starts_with("guest:vec.")
 }
-
-/// The one block a brush's code names before the editor resolves named blocks
-/// (Enki K10): air, whose value every host fixes.
-pub const AIR: &str = "manifold:air";
 
 /// The `edit` global: the stroke [E4].
 pub const EDIT: &str = "guest:edit";
@@ -347,21 +342,6 @@ pub fn check(
                             "compare it with a block instead: `now == @manifold:air`",
                         );
                         return false;
-                    }
-                    // A named block resolves through the stroke's table, which the
-                    // editor fills from Enki K10: until then only air (rung 16).
-                    ExprKind::Asset(key)
-                        if comp.is_brush() && Some(e.ty) == prelude.ty("Block") && key != AIR =>
-                    {
-                        out.push(
-                            Diagnostic::warning(
-                                "P0959",
-                                e.range,
-                                format!("a brush naming `@{key}` fails its stroke until the editor names blocks to brushes"),
-                            )
-                            .help("a brush may name `@manifold:air`, and read blocks from its options (`let bands: [Block]`)")
-                            .in_file(b.file),
-                        );
                     }
                     ExprKind::Wait(_) | ExprKind::Start { .. } if comp.is_editor() => {
                         refuse(

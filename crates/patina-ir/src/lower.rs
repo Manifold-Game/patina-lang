@@ -4515,6 +4515,25 @@ impl Lw<'_> {
         vec![Operand::Local(out)]
     }
 
+    /// `a == b` (or `!=`) of two blocks in a brush's code: the same value, or the
+    /// same type the editor gave both [B6; rung 16].
+    fn brush_block_eq(&mut self, eq: bool, a: &[Operand], b: &[Operand]) -> Operand {
+        let i32_op = |o, x: &Operand, y: &Operand| Expr::Bin(o, ValTy::I32, x.clone(), y.clone());
+        let value = self.set(ValTy::I32, i32_op(BinOp::Eq, &a[0], &b[0]));
+        let ty = self.set(ValTy::I32, i32_op(BinOp::Eq, &a[1], &b[1]));
+        let typed = self.set(
+            ValTy::I32,
+            i32_op(BinOp::Ne, &a[1], &Operand::I32(crate::BRUSH_NO_TYPE)),
+        );
+        let ty = self.set(ValTy::I32, i32_op(BinOp::And, &ty, &typed));
+        let same = self.set(ValTy::I32, i32_op(BinOp::Or, &value, &ty));
+        if eq {
+            same
+        } else {
+            self.set(ValTy::I32, Expr::Un(UnOp::Eqz, ValTy::I32, same))
+        }
+    }
+
     fn expr_mint(&mut self, e: &TE) -> Vec<Operand> {
         let TK::Mint {
             amount: _,
@@ -5558,13 +5577,9 @@ impl Lw<'_> {
             }
             // In a brush's code a block is its value and its type: two blocks are
             // the same when their types are, so grass in any state is grass [B6;
-            // rung 16].
+            // rung 16]. A value the editor gave no type is the same only as itself.
             (TB::Eq | TB::Ne, t) if self.layout.brush && Some(t) == self.names.block => {
-                let o = if op == TB::Eq { BinOp::Eq } else { BinOp::Ne };
-                vec![self.set(
-                    ValTy::I32,
-                    Expr::Bin(o, ValTy::I32, av[1].clone(), bv[1].clone()),
-                )]
+                vec![self.brush_block_eq(op == TB::Eq, &av, &bv)]
             }
             // Text, and an asset by its key (`@base:grass`) [B6].
             (_, t)

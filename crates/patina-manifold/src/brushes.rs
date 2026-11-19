@@ -1,5 +1,5 @@
 //! Brushes [E1 to E7; rung 16]: a mod's `cell` brushes as extenders of the editor's
-//! `enki:brush` kernel point, in Enki's brush API 1.0 wire format (postcard; the
+//! `enki:brush` kernel point, in Enki's brush API 1.1 wire format (postcard; the
 //! golden bytes of `enki-brush-api`'s `wire` tests pin it, and this crate's tests
 //! copy them).
 //!
@@ -8,17 +8,20 @@
 //!   name), and its options, which are its settings [E6] (a range a number with its
 //!   ends, a `bool`, an enum's cases, a block or a list of blocks). A setting of no
 //!   option's kind is a constant of the brush. Every brush targets per position,
-//!   reaches no farther than its own cell, and is seeded when its code draws.
+//!   reaches no farther than its own cell, and is seeded when its code draws. Its
+//!   row of `NAMED_BLOCKS` (tag 1) lists the blocks its code names, by key: a bare
+//!   key is the block's default state.
 //! - **`invoke("enki:brush", id, request)`** runs one batch: it reads the request,
 //!   fills the brush's frame (its settings) from the options, and calls its `cell`
 //!   for each target with the target's position and the block there, writing the
 //!   block `cell` gives back, and nothing for `none`. The reply holds the writes, in
-//!   the targets' order, each with its target's evaluation index.
+//!   the targets' order, each with its target's evaluation index. The request's
+//!   `NAMED_VALUES` (tag 2) are the named blocks' values, resolved when the stroke
+//!   started, and its `VALUE_TYPES` (tag 3) the type of every value the call holds.
 //! - **A block** in a brush's code is the host's value and its type (two `i32`s,
-//!   where an asset key's pointer and length are): `==` compares types [B6]. Until
-//!   the editor sends a value's type and resolves the blocks a brush names (Enki
-//!   K10), a value is its own type and air (value 0 on every host) is the only block
-//!   a brush may name [rung 16, stage 4 decision A].
+//!   where an asset key's pointer and length are): `==` compares types [B6], so two
+//!   states of one block are the same block; a value the editor gave no type is the
+//!   same only as itself [rung 16, stage 4 decision A].
 //! - **`random`** draws from the stroke's seed and the position, the same on every
 //!   machine, so the preview is the result [E2, E3].
 //! - **A fault** (a `%` by zero, a list with no item where `random(from:)` drew)
@@ -44,12 +47,23 @@ use crate::glue::{self, Glue};
 /// The editor's kernel point a brush extends [E1].
 pub const POINT: &str = "enki:brush";
 
-/// The brush API's major version this compiler writes and reads (Enki's
-/// `enki_brush_api::API_VERSION`).
+/// The brush API's version this compiler writes (Enki's `enki_brush_api::VERSION`);
+/// it reads any minor of its major.
 pub const API_MAJOR: u64 = 1;
+pub const API_MINOR: u64 = 1;
+
+/// The extension tags of brush API 1.1 (`enki_brush_api::wire::ext`).
+const NAMED_BLOCKS: u64 = 1;
+const NAMED_VALUES: i32 = 2;
+const VALUE_TYPES: i32 = 3;
+/// The most blocks one brush may name (`enki_brush_api::wire::MAX_NAMED_BLOCKS`).
+pub const MAX_NAMED_BLOCKS: usize = 256;
 
 /// A brush fault's note: its reason and site, then the faulted flag set.
 const NOTE: &str = "patina.brush.note";
+/// `type_of(table, count, value) -> type`: a value's type in the call's table, or
+/// [`patina_ir::BRUSH_NO_TYPE`].
+const TYPE_OF: &str = "patina.brush.type_of";
 /// `patina.brush.apply.<i>(input, len) -> (ok, ptr, len)`.
 const APPLY: &str = "patina.brush.apply.";
 const DESCRIBE_EXPORT: &str = "patina.export.ext_describe";
@@ -180,11 +194,13 @@ fn manifold_plain_key() -> &'static str {
     "engine.plain"
 }
 
-/// `describe("enki:brush")`'s answer: the brushes' descriptors (brush API 1.0).
-pub fn describe(brushes: &[Brush<'_>]) -> Vec<u8> {
+/// `describe("enki:brush")`'s answer: the brushes' descriptors (brush API 1.1), and
+/// the blocks each brush's code names (`named`, by brush), every brush with a row so
+/// that its calls carry the types `==` compares.
+pub fn describe(brushes: &[Brush<'_>], named: &[Vec<String>]) -> Vec<u8> {
     let mut w = Pc::default();
     w.varint(API_MAJOR);
-    w.varint(0);
+    w.varint(API_MINOR);
     w.varint(brushes.len() as u64);
     for b in brushes {
         w.str(&b.id);
@@ -243,7 +259,20 @@ pub fn describe(brushes: &[Brush<'_>]) -> Vec<u8> {
         w.byte(0); // write_reach
         w.byte(u8::from(b.seeded));
     }
-    w.varint(0); // no extensions
+    // One extension: NAMED_BLOCKS, a row a brush.
+    let mut rows = Pc::default();
+    rows.varint(brushes.len() as u64);
+    for (b, keys) in brushes.iter().zip(named) {
+        rows.str(&b.id);
+        rows.varint(keys.len() as u64);
+        for k in keys {
+            rows.str(k);
+        }
+    }
+    w.varint(1);
+    w.varint(NAMED_BLOCKS);
+    w.varint(rows.0.len() as u64);
+    w.0.extend_from_slice(&rows.0);
     w.0
 }
 
@@ -258,6 +287,9 @@ struct State {
     site: GlobalId,
     /// Where the draw's state (a `u64`) is, for this target.
     rng: GlobalId,
+    /// Where the brush's named blocks are for this call: a value and its type each,
+    /// eight bytes, in its `NAMED_BLOCKS` order.
+    named: GlobalId,
 }
 
 /// Add the brushes' exports, their `apply` functions and their helpers to `m`, and
@@ -274,39 +306,160 @@ pub fn export(
         reason_len: m.global(0),
         site: m.global(0),
         rng: m.global(0),
+        named: m.global(0),
     };
     glue::add_once(m, codec::varint_read());
     glue::add_once(m, codec::varint_write());
 
-    // The brushes' own code, and what it calls, returns at a fault.
+    // The blocks each brush names: its constants', then its code's, by key.
+    let named: Vec<Vec<String>> = brushes.iter().map(|b| named_of(m, b, block)).collect();
+    for (b, keys) in brushes.iter().zip(&named) {
+        if keys.len() > MAX_NAMED_BLOCKS {
+            return Err(format!(
+                "brush `{}` names {} blocks, and the editor takes at most {MAX_NAMED_BLOCKS} a brush",
+                b.sig.name,
+                keys.len()
+            ));
+        }
+    }
+    // The brushes' own code, and what it calls, returns at a fault; a block it names
+    // is read from the stroke's table.
     let names: Vec<String> = m
         .functions
         .iter()
         .filter(|f| brushes.iter().any(|b| of_brush(&f.name, &b.sig.name)))
         .map(|f| f.name.clone())
-        .chain([patina_ir::BRUSH_NAMED.to_string()])
         .collect();
+    let data = m.data.clone();
     for f in &mut m.functions {
-        if !brushes.iter().any(|b| of_brush(&f.name, &b.sig.name)) {
+        let Some(bi) = brushes.iter().position(|b| of_brush(&f.name, &b.sig.name)) else {
             continue;
-        }
+        };
         let results = f.results.clone();
         let body = std::mem::take(&mut f.body);
+        let body = rewrite_named(body, st, &named[bi], &data);
         f.body = rewrite_faults(body, st, &results, &names);
     }
     // When only brush code faulted, the trapping fault is unused.
     crate::client::drop_unused_fault(m);
 
     m.functions.push(note_fn(st));
-    let named = named_fn(m);
-    m.functions.push(named);
+    m.functions.push(type_of_fn());
     m.functions.push(random_fn(st));
     let sites = site_table(m);
     for (i, b) in brushes.iter().enumerate() {
-        let f = apply_fn(m, b, i, st, &sites, block)?;
+        let f = apply_fn(m, b, i, st, &sites, block, &named[i])?;
         m.functions.push(f);
     }
-    exports(g, m, brushes)
+    exports(g, m, brushes, &named)
+}
+
+/// The blocks brush `b` names, each once, by key: its constants' (in its settings'
+/// order), then its code's (in the module's order).
+fn named_of(m: &Module, b: &Brush<'_>, block: Option<Ty>) -> Vec<String> {
+    fn walk(body: &[Inst], data: &[Vec<u8>], out: &mut Vec<String>) {
+        for i in body {
+            match i {
+                Inst::Call {
+                    callee: Callee::Func(name),
+                    args,
+                    ..
+                } if name == patina_ir::BRUSH_NAMED => {
+                    if let Some(Operand::Data(d)) = args.first()
+                        && let Some(bytes) = data.get(d.0 as usize)
+                    {
+                        let key = String::from_utf8_lossy(bytes).into_owned();
+                        if !out.contains(&key) {
+                            out.push(key);
+                        }
+                    }
+                }
+                Inst::Block(b) | Inst::Loop(b) => walk(b, data, out),
+                Inst::If {
+                    then, otherwise, ..
+                } => {
+                    walk(then, data, out);
+                    walk(otherwise, data, out);
+                }
+                _ => {}
+            }
+        }
+    }
+    let mut out = Vec::new();
+    for (si, s) in b.sig.settings.iter().enumerate() {
+        if b.options[si].is_none()
+            && Some(s.ty) == block
+            && let Const::Asset(key) = &s.init
+            && !out.contains(key)
+        {
+            out.push(key.clone());
+        }
+    }
+    for f in m
+        .functions
+        .iter()
+        .filter(|f| of_brush(&f.name, &b.sig.name))
+    {
+        walk(&f.body, &m.data, &mut out);
+    }
+    out
+}
+
+/// A block the brush's code names (`patina.brush.named(key, len)`) becomes a read of
+/// its value and type from the stroke's table, at its index in `keys`.
+fn rewrite_named(body: Vec<Inst>, st: State, keys: &[String], data: &[Vec<u8>]) -> Vec<Inst> {
+    let mut out = Vec::with_capacity(body.len());
+    for i in body {
+        match i {
+            Inst::Call {
+                callee: Callee::Func(name),
+                args,
+                results,
+            } if name == patina_ir::BRUSH_NAMED => {
+                let at = match args.first() {
+                    Some(Operand::Data(d)) => data.get(d.0 as usize).and_then(|bytes| {
+                        let key = String::from_utf8_lossy(bytes);
+                        keys.iter().position(|k| *k == key)
+                    }),
+                    _ => None,
+                };
+                match (at, results.as_slice()) {
+                    (Some(at), [value, ty]) => {
+                        for (local, offset) in [(*value, 0), (*ty, 4)] {
+                            out.push(Inst::Set(
+                                local,
+                                Expr::Load {
+                                    ty: MemTy::I32,
+                                    addr: Operand::Global(st.named),
+                                    offset: at as u32 * 8 + offset,
+                                },
+                            ));
+                        }
+                    }
+                    // Not a key the table was made from: left as it is, so the link
+                    // fails loudly rather than reading another block.
+                    _ => out.push(Inst::Call {
+                        callee: Callee::Func(name),
+                        args,
+                        results,
+                    }),
+                }
+            }
+            Inst::Block(b) => out.push(Inst::Block(rewrite_named(b, st, keys, data))),
+            Inst::Loop(b) => out.push(Inst::Loop(rewrite_named(b, st, keys, data))),
+            Inst::If {
+                cond,
+                then,
+                otherwise,
+            } => out.push(Inst::If {
+                cond,
+                then: rewrite_named(then, st, keys, data),
+                otherwise: rewrite_named(otherwise, st, keys, data),
+            }),
+            other => out.push(other),
+        }
+    }
+    out
 }
 
 /// Whether function `name` is brush `brush`'s code: `Strata.cell`.
@@ -401,35 +554,39 @@ fn note_fn(st: State) -> Function {
     b.finish()
 }
 
-/// `named(key, len) -> (value, type)`: a block a brush's code names. Air is value 0
-/// on every host; any other waits for the editor's table of named blocks (Enki
-/// K10), and naming one fails the stroke, saying so.
-fn named_fn(m: &mut Module) -> Function {
-    let (air, air_len) = words(m, patina_sema::editor::AIR);
-    let (why, why_len) = words(
-        m,
-        "the editor names no block to brushes but air yet: read blocks from the brush's options",
-    );
+/// `type_of(table, count, value) -> type`: the call's `VALUE_TYPES`, pairs of a value
+/// and its type (eight bytes each, ascending by value), searched by halves.
+fn type_of_fn() -> Function {
     let mut b = FnBuilder::new(
-        patina_ir::BRUSH_NAMED,
-        vec![ValTy::I32, ValTy::I32],
-        vec![ValTy::I32, ValTy::I32],
+        TYPE_OF,
+        vec![ValTy::I32, ValTy::I32, ValTy::I32],
+        vec![ValTy::I32],
     );
-    let (key, len) = (b.param(0), b.param(1));
-    let is_air = b.call_fn(
-        runtime::STR_EQ,
-        vec![l(key), l(len), air, air_len],
-        &[ValTy::I32],
-    )[0];
-    let not_air = b.set(ValTy::I32, Expr::Un(UnOp::Eqz, ValTy::I32, l(is_air)));
-    b.if_(l(not_air), |b| {
-        b.call_fn(
-            NOTE,
-            vec![why.clone(), why_len.clone(), i32c(-1), i64c(0)],
-            &[],
+    let (table, count, value) = (b.param(0), b.param(1), b.param(2));
+    let lo = b.set(ValTy::I32, Expr::Op(i32c(0)));
+    let hi = b.set(ValTy::I32, Expr::Op(l(count)));
+    b.loop_(|b| {
+        let done = b.bin32(BinOp::GeU, l(lo), l(hi));
+        b.emit(Inst::BrIf(l(done), 1));
+        let mid = b.bin32(BinOp::Add, l(lo), l(hi));
+        let mid = b.bin32(BinOp::ShrU, l(mid), i32c(1));
+        let at = b.bin32(BinOp::Mul, l(mid), i32c(8));
+        let at = b.bin32(BinOp::Add, l(table), l(at));
+        let here = b.load(MemTy::I32, l(at), 0);
+        let found = b.bin32(BinOp::Eq, l(here), l(value));
+        b.if_(l(found), |b| {
+            let ty = b.load(MemTy::I32, l(at), 4);
+            b.ret(vec![l(ty)]);
+        });
+        let below = b.bin32(BinOp::LtU, l(here), l(value));
+        b.if_else(
+            l(below),
+            |b| b.assign(lo, Expr::Bin(BinOp::Add, ValTy::I32, l(mid), i32c(1))),
+            |b| b.assign(hi, Expr::Op(l(mid))),
         );
+        b.emit(Inst::Br(0));
     });
-    b.ret(vec![i32c(0), i32c(0)]);
+    b.ret(vec![i32c(patina_ir::BRUSH_NO_TYPE)]);
     b.finish()
 }
 
@@ -571,7 +728,9 @@ fn write_str(b: &mut FnBuilder, w: Local, (at, len): (Operand, Operand)) {
     write_bytes(b, w, at, len);
 }
 
-/// A setting that is no option: its default, written into the frame.
+/// A setting that is no option: its default, written into the frame. A block is
+/// read from the stroke's table of the brush's named blocks (`named`, its keys).
+#[allow(clippy::too_many_arguments)]
 fn constant(
     b: &mut FnBuilder,
     m: &mut Module,
@@ -579,6 +738,8 @@ fn constant(
     offset: u32,
     s: &patina_sema::SettingSig,
     block: Option<Ty>,
+    named: &[String],
+    st: State,
 ) -> Result<(), String> {
     match (&s.init, stored(s.ty)) {
         (Const::Int(n), Stored::I64) => b.store(MemTy::I64, l(frame), offset, i64c(*n)),
@@ -596,14 +757,13 @@ fn constant(
             b.store(MemTy::I32, l(frame), offset, i32c(i32::from(*c)))
         }
         (Const::Asset(key), Stored::Bytes) if Some(s.ty) == block => {
-            let (k, kl) = words(m, key);
-            let v = b.call_fn(
-                patina_ir::BRUSH_NAMED,
-                vec![k, kl],
-                &[ValTy::I32, ValTy::I32],
-            );
-            b.store(MemTy::I32, l(frame), offset, l(v[0]));
-            b.store(MemTy::I32, l(frame), offset + 4, l(v[1]));
+            let Some(at) = named.iter().position(|k| k == key) else {
+                return Err(format!("brush block `{key}` isn't in its named blocks"));
+            };
+            for half in [0, 4] {
+                let v = b.load(MemTy::I32, Operand::Global(st.named), at as u32 * 8 + half);
+                b.store(MemTy::I32, l(frame), offset + half, l(v));
+            }
         }
         (Const::Asset(text) | Const::Str(text), Stored::Bytes) => {
             let (k, kl) = words(m, text);
@@ -642,6 +802,7 @@ fn error_at(
 
 /// `apply(input, len) -> (ok, ptr, len)`: one batch of brush `br` (the `i`th): the
 /// reply's bytes when `ok`, else the words of a request this compiler can't read.
+#[allow(clippy::too_many_arguments)]
 fn apply_fn(
     m: &mut Module,
     br: &Brush<'_>,
@@ -649,8 +810,17 @@ fn apply_fn(
     st: State,
     sites: &Sites,
     block: Option<Ty>,
+    named: &[String],
 ) -> Result<Function, String> {
     let other_major = words(m, "the request isn't brush API 1.x, which this brush reads");
+    let untyped = words(
+        m,
+        "the request carries no named blocks' values or block types (brush API 1.1, tags 2 and 3)",
+    );
+    let malformed = words(
+        m,
+        "the request's named blocks' values or block types (tags 2 and 3) are malformed",
+    );
     let plain_key = words(m, manifold_plain_key());
     let fault_code = words(m, "patina.fault");
     let text_arg = words(m, "text");
@@ -742,11 +912,6 @@ fn apply_fn(
         len: i32c(frame_size),
     });
     b.emit(Inst::SetGlobal(st.faulted, i32c(0)));
-    for (si, s) in br.sig.settings.iter().enumerate() {
-        if br.options[si].is_none() {
-            constant(&mut b, m, frame, br.layout.setting(si).offset, s, block)?;
-        }
-    }
     let count = read_varint32(&mut b, p);
     let k = b.set(ValTy::I32, Expr::Op(i32c(0)));
     b.loop_(|b| {
@@ -791,8 +956,8 @@ fn apply_fn(
                     advance(b, p, l(n));
                 }
                 _ => {
-                    // A list of blocks: a row each, its value then its type (itself
-                    // until the editor says, K10).
+                    // A list of blocks: a row each, its value then its type (filled
+                    // once the call's types are read).
                     let n = read_varint32(b, p);
                     let rows = b.bin32(BinOp::Mul, l(n), i32c(16));
                     let rows = b.call_fn(runtime::ALLOC, vec![l(rows), i32c(8)], &[ValTy::I32])[0];
@@ -804,7 +969,6 @@ fn apply_fn(
                         let row = b.bin32(BinOp::Mul, l(j), i32c(16));
                         let row = b.bin32(BinOp::Add, l(rows), l(row));
                         b.store(MemTy::I32, l(row), 0, l(v));
-                        b.store(MemTy::I32, l(row), 8, l(v));
                         b.assign(j, Expr::Bin(BinOp::Add, ValTy::I32, l(j), i32c(1)));
                         b.emit(Inst::Br(0));
                     });
@@ -827,10 +991,7 @@ fn apply_fn(
                 OptKind::Int { .. } => b.store(MemTy::I64, l(frame), off, l(int)),
                 OptKind::Float { .. } => b.store(MemTy::F64, l(frame), off, l(float)),
                 OptKind::Boolean(_) => b.store(MemTy::I32, l(frame), off, l(small)),
-                OptKind::Block(_) => {
-                    b.store(MemTy::I32, l(frame), off, l(small));
-                    b.store(MemTy::I32, l(frame), off + 4, l(small));
-                }
+                OptKind::Block(_) => b.store(MemTy::I32, l(frame), off, l(small)),
                 OptKind::Choice { .. } => {
                     for (c, (cw, cl)) in choices.iter().enumerate() {
                         let is = b.call_fn(
@@ -853,6 +1014,166 @@ fn apply_fn(
         b.emit(Inst::Br(0));
     });
     let seed = read_varint(&mut b, p);
+    // write_reach (a byte), resume (an option of bytes), max_writes, value_count.
+    advance(&mut b, p, i32c(1));
+    let resumes = b.load(MemTy::U8, l(p), 0);
+    advance(&mut b, p, i32c(1));
+    b.if_(l(resumes), |b| {
+        let n = read_varint32(b, p);
+        advance(b, p, l(n));
+    });
+    read_varint(&mut b, p);
+    read_varint(&mut b, p);
+    // The extensions: the named blocks' values (tag 2) and the call's types (tag 3),
+    // the first of each; any other tag is passed over.
+    let types = b.set(ValTy::I32, Expr::Op(i32c(0)));
+    let types_n = b.set(ValTy::I32, Expr::Op(i32c(0)));
+    let named_at = b.call_fn(
+        runtime::ALLOC,
+        vec![i32c((named.len() * 8).max(8) as i32), i32c(8)],
+        &[ValTy::I32],
+    )[0];
+    b.emit(Inst::SetGlobal(st.named, l(named_at)));
+    let has_named = b.set(ValTy::I32, Expr::Op(i32c(0)));
+    let has_types = b.set(ValTy::I32, Expr::Op(i32c(0)));
+    let bad = b.set(ValTy::I32, Expr::Op(i32c(0)));
+    let exts = read_varint32(&mut b, p);
+    let k = b.set(ValTy::I32, Expr::Op(i32c(0)));
+    b.loop_(|b| {
+        let done = b.bin32(BinOp::GeU, l(k), l(exts));
+        b.emit(Inst::BrIf(l(done), 1));
+        b.assign(k, Expr::Bin(BinOp::Add, ValTy::I32, l(k), i32c(1)));
+        let tag = read_varint32(b, p);
+        let len = read_varint32(b, p);
+        let end = b.bin32(BinOp::Add, l(p), l(len));
+        let q = b.set(ValTy::I32, Expr::Op(l(p)));
+        let is_named = b.bin32(BinOp::Eq, l(tag), i32c(NAMED_VALUES));
+        let first = b.set(ValTy::I32, Expr::Un(UnOp::Eqz, ValTy::I32, l(has_named)));
+        let is_named = b.bin32(BinOp::And, l(is_named), l(first));
+        b.if_(l(is_named), |b| {
+            b.assign(has_named, Expr::Op(i32c(1)));
+            // As many values as the brush names blocks, in its order.
+            let n = read_varint32(b, q);
+            let wrong = b.bin32(BinOp::Ne, l(n), i32c(named.len() as i32));
+            b.if_else(
+                l(wrong),
+                |b| b.assign(bad, Expr::Op(i32c(1))),
+                |b| {
+                    let j = b.set(ValTy::I32, Expr::Op(i32c(0)));
+                    b.loop_(|b| {
+                        let done = b.bin32(BinOp::GeU, l(j), l(n));
+                        b.emit(Inst::BrIf(l(done), 1));
+                        let v = read_varint32(b, q);
+                        let at = b.bin32(BinOp::Mul, l(j), i32c(8));
+                        let at = b.bin32(BinOp::Add, l(named_at), l(at));
+                        b.store(MemTy::I32, l(at), 0, l(v));
+                        b.assign(j, Expr::Bin(BinOp::Add, ValTy::I32, l(j), i32c(1)));
+                        b.emit(Inst::Br(0));
+                    });
+                    let off = b.bin32(BinOp::Ne, l(q), l(end));
+                    b.if_(l(off), |b| b.assign(bad, Expr::Op(i32c(1))));
+                },
+            );
+        });
+        let is_types = b.bin32(BinOp::Eq, l(tag), i32c(VALUE_TYPES));
+        let first = b.set(ValTy::I32, Expr::Un(UnOp::Eqz, ValTy::I32, l(has_types)));
+        let is_types = b.bin32(BinOp::And, l(is_types), l(first));
+        b.if_(l(is_types), |b| {
+            b.assign(has_types, Expr::Op(i32c(1)));
+            // (value, type) pairs, strictly ascending by value.
+            let n = read_varint32(b, q);
+            let bytes = b.bin32(BinOp::Mul, l(n), i32c(8));
+            let table = b.call_fn(runtime::ALLOC, vec![l(bytes), i32c(8)], &[ValTy::I32])[0];
+            b.assign(types, Expr::Op(l(table)));
+            b.assign(types_n, Expr::Op(l(n)));
+            let j = b.set(ValTy::I32, Expr::Op(i32c(0)));
+            let last = b.set(ValTy::I32, Expr::Op(i32c(0)));
+            b.loop_(|b| {
+                let done = b.bin32(BinOp::GeU, l(j), l(n));
+                b.emit(Inst::BrIf(l(done), 1));
+                let v = read_varint32(b, q);
+                let t = read_varint32(b, q);
+                let later = b.bin32(BinOp::LtU, l(last), l(v));
+                let first = b.bin32(BinOp::Eq, l(j), i32c(0));
+                let ascends = b.bin32(BinOp::Or, l(later), l(first));
+                let not = b.set(ValTy::I32, Expr::Un(UnOp::Eqz, ValTy::I32, l(ascends)));
+                b.if_(l(not), |b| b.assign(bad, Expr::Op(i32c(1))));
+                let at = b.bin32(BinOp::Mul, l(j), i32c(8));
+                let at = b.bin32(BinOp::Add, l(table), l(at));
+                b.store(MemTy::I32, l(at), 0, l(v));
+                b.store(MemTy::I32, l(at), 4, l(t));
+                b.assign(last, Expr::Op(l(v)));
+                b.assign(j, Expr::Bin(BinOp::Add, ValTy::I32, l(j), i32c(1)));
+                b.emit(Inst::Br(0));
+            });
+            let off = b.bin32(BinOp::Ne, l(q), l(end));
+            b.if_(l(off), |b| b.assign(bad, Expr::Op(i32c(1))));
+        });
+        b.assign(p, Expr::Op(l(end)));
+        b.emit(Inst::Br(0));
+    });
+    b.if_(l(bad), |b| {
+        b.ret(vec![i32c(0), malformed.0.clone(), malformed.1.clone()]);
+    });
+    let both = b.bin32(BinOp::And, l(has_named), l(has_types));
+    let lacks = b.set(ValTy::I32, Expr::Un(UnOp::Eqz, ValTy::I32, l(both)));
+    b.if_(l(lacks), |b| {
+        b.ret(vec![i32c(0), untyped.0.clone(), untyped.1.clone()]);
+    });
+    // Each named block's type, and each block option's.
+    let type_of = |b: &mut FnBuilder, at: Local, offset: u32| {
+        let v = b.load(MemTy::I32, l(at), offset);
+        let t = b.call_fn(TYPE_OF, vec![l(types), l(types_n), l(v)], &[ValTy::I32])[0];
+        b.store(MemTy::I32, l(at), offset + 4, l(t));
+    };
+    let j = b.set(ValTy::I32, Expr::Op(i32c(0)));
+    b.loop_(|b| {
+        let done = b.bin32(BinOp::GeU, l(j), i32c(named.len() as i32));
+        b.emit(Inst::BrIf(l(done), 1));
+        let at = b.bin32(BinOp::Mul, l(j), i32c(8));
+        let at = b.bin32(BinOp::Add, l(named_at), l(at));
+        type_of(b, at, 0);
+        b.assign(j, Expr::Bin(BinOp::Add, ValTy::I32, l(j), i32c(1)));
+        b.emit(Inst::Br(0));
+    });
+    for (si, kind) in br.options.iter().enumerate() {
+        let off = br.layout.setting(si).offset;
+        match kind {
+            Some(OptKind::Block(_)) => type_of(&mut b, frame, off),
+            Some(OptKind::Blocks(_)) => {
+                let rows = b.load(MemTy::I32, l(frame), off);
+                let n = b.load(MemTy::I32, l(frame), off + 4);
+                let j = b.set(ValTy::I32, Expr::Op(i32c(0)));
+                b.loop_(|b| {
+                    let done = b.bin32(BinOp::GeU, l(j), l(n));
+                    b.emit(Inst::BrIf(l(done), 1));
+                    let row = b.bin32(BinOp::Mul, l(j), i32c(16));
+                    let row = b.bin32(BinOp::Add, l(rows), l(row));
+                    let v = b.load(MemTy::I32, l(row), 0);
+                    let t = b.call_fn(TYPE_OF, vec![l(types), l(types_n), l(v)], &[ValTy::I32])[0];
+                    b.store(MemTy::I32, l(row), 8, l(t));
+                    b.assign(j, Expr::Bin(BinOp::Add, ValTy::I32, l(j), i32c(1)));
+                    b.emit(Inst::Br(0));
+                });
+            }
+            _ => {}
+        }
+    }
+    // The brush's constants, a block among them from the named table.
+    for (si, s) in br.sig.settings.iter().enumerate() {
+        if br.options[si].is_none() {
+            constant(
+                &mut b,
+                m,
+                frame,
+                br.layout.setting(si).offset,
+                s,
+                block,
+                named,
+                st,
+            )?;
+        }
+    }
     // The frame table: the brush's frame at its component's slot.
     let table = b.call_fn(
         runtime::ALLOC,
@@ -867,11 +1188,7 @@ fn apply_fn(
     );
     let rng = b.call_fn(runtime::ALLOC, vec![i32c(8), i32c(8)], &[ValTy::I32])[0];
     b.emit(Inst::SetGlobal(st.rng, l(rng)));
-    // A constant that named a block other than air faulted already.
     let err = b.set(ValTy::I32, Expr::Op(i32c(0)));
-    b.if_(Operand::Global(st.faulted), |b| {
-        b.assign(err, Expr::Op(i32c(3)))
-    });
     // Each target: where it is, the block there, then `cell`'s answer.
     let cap = b.bin32(BinOp::Mul, l(n), i32c(WRITE_MAX));
     let buf = b.call_fn(runtime::ALLOC, vec![l(cap), i32c(1)], &[ValTy::I32])[0];
@@ -936,6 +1253,7 @@ fn apply_fn(
             let at = b.bin32(BinOp::Mul, l(cell32), i32c(4));
             let at = b.bin32(BinOp::Add, l(values), l(at));
             let now = b.load(MemTy::I32, l(at), 0);
+            let now_type = b.call_fn(TYPE_OF, vec![l(types), l(types_n), l(now)], &[ValTy::I32])[0];
             // The draw's state for this position: the stroke's seed and the place.
             let s = b.bin64(
                 BinOp::Mul,
@@ -967,7 +1285,7 @@ fn apply_fn(
                     l(pos[1]),
                     l(pos[2]),
                     l(now),
-                    l(now),
+                    l(now_type),
                 ],
                 &[ValTy::I32, ValTy::I32, ValTy::I32],
             );
@@ -990,7 +1308,7 @@ fn apply_fn(
             b.emit(Inst::Br(0));
         });
     });
-    // The reply: version 1.0, the writes or the error, then no extensions.
+    // The reply: version 1.1, the writes or the error, then no extensions.
     let wrote = b.bin32(BinOp::Sub, l(w), l(buf));
     let room = b.bin32(BinOp::Add, l(wrote), i32c(512));
     let reason_len = b.set(ValTy::I32, Expr::Op(Operand::Global(st.reason_len)));
@@ -998,7 +1316,7 @@ fn apply_fn(
     let reply = b.call_fn(runtime::ALLOC, vec![l(room), i32c(1)], &[ValTy::I32])[0];
     let r = b.set(ValTy::I32, Expr::Op(l(reply)));
     write_byte(&mut b, r, API_MAJOR as i32);
-    write_byte(&mut b, r, 0);
+    write_byte(&mut b, r, API_MINOR as i32);
     let fine = b.set(ValTy::I32, Expr::Un(UnOp::Eqz, ValTy::I32, l(err)));
     let sites = sites.clone();
     b.if_else(
@@ -1061,10 +1379,15 @@ fn apply_fn(
 }
 
 /// `plugin-extensions`' `describe` and `invoke`, over the brushes.
-fn exports(g: &Glue<'_>, m: &mut Module, brushes: &[Brush<'_>]) -> Result<(), String> {
+fn exports(
+    g: &Glue<'_>,
+    m: &mut Module,
+    brushes: &[Brush<'_>],
+    named: &[Vec<String>],
+) -> Result<(), String> {
     let iface = format!("manifold:interop/plugin-extensions@{}", g.resolved.version);
     let point = words(m, POINT);
-    let listed = describe(brushes);
+    let listed = describe(brushes, named);
     let listed_len = listed.len() as i32;
     let listed = Operand::Data(m.data(listed));
 

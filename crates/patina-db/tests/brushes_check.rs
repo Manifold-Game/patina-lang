@@ -116,6 +116,15 @@ fn s2_cell_only_works_things_out() {
         e.help,
         "It runs on thousands of cells at once, in any order, so it can't change anything itself."
     );
+    // `edit.set` of the cell's own position is `return` of the block.
+    assert_eq!(e.fix, "Return the block");
+    assert_eq!(o.errors().len(), 1, "{:#?}", o.errors());
+    assert!(
+        o.fixed()
+            .contains("if now == @manifold:air { return @base:glass; return none }"),
+        "{}",
+        o.fixed()
+    );
 }
 
 #[test]

@@ -493,12 +493,13 @@ Limits are for each mod, each tick:
   with a warning (P0956): its handles set settings through the editor, which can't edit
   settings from a mod yet (engine E5, E6; Enki K9, a rung of its own).
 - **A `cell` brush is built**: an extender of the editor's `enki:brush`, in Enki's brush
-  API 1.0 (one target at a time, reach 0). An `on stroke` brush is left out (P0957) until
+  API 1.1 (one target at a time, reach 0). An `on stroke` brush is left out (P0957) until
   Enki's area brushes (K1).
-- **A `cell` brush names no block but `@manifold:air` yet.** In its code a block is the
-  editor's value, and `==` compares types; until Enki's brush API carries the named blocks'
-  values and each value's type (K10), any other named block fails the stroke (P0959 warns),
-  a block's type is its value, so `==` on two states of one block says no.
+- **A `cell` brush names at most 256 blocks** in its code and its constants. The editor
+  resolves them when a stroke starts, and refuses a stroke when one of them isn't
+  registered.
+- **A mod with brushes extends `enki:brush` at version `^1.1`** in its `mod.toml`, written
+  by hand: the compiler doesn't check that line yet.
 - **A stroke a brush's code fails** (a fault, `random(from:)` on an empty list) refuses the
   whole batch with `patina.fault` and its file, line and reason: nothing is written.
 - **Brush code may not `print`**, or call anything of the world's but its edits (P0958): a
