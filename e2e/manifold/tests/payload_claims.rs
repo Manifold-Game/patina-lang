@@ -79,7 +79,7 @@ fn join(server: &mut Server) -> manifold_mod_test::Client {
 fn joins(server: &mut Server) -> Option<i64> {
     let id = patina_manifold::decls::type_id(COUNT);
     let carrier = server
-        .with_world(|world| {
+        .with_world(move |world| {
             world
                 .hecs_ref()
                 .query::<&manifold_engine::DynComponents>()

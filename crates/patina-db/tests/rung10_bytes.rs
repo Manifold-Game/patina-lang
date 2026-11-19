@@ -93,7 +93,9 @@ fn the_coin_mod_and_the_towers_are_as_they_were() {
     // From engine `8593242cec` (D07) the declarations are v16 and end with the
     // payload shapes a mod was built against: an empty list, a byte each (32,738
     // and 73,186 before). Re-pinned by the batch integration, 2026-11-19.
-    assert_eq!((coin, towers), (32_739, 73_187));
+    // N06: each claims the payload shapes its code reads, the coin CLAIMS_COIN, the
+    // towers CLAIMS_TOWERS (32,739 and 73,187 before).
+    assert_eq!((coin, towers), (32_896, 73_490));
 }
 
 /// E13 (feature `player_lookup`): a mod built against an engine that finds one

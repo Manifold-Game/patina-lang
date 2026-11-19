@@ -1877,9 +1877,11 @@ fn what_a_mods_bytes_are() {
     // From engine `8593242cec` (D07) the declarations are v16 and end with the
     // payload shapes a mod was built against: an empty list is one byte (37,146
     // and 28,012 before). Re-pinned by the batch integration, 2026-11-19.
+    // N06: the declarations claim the payload shapes the nova's code reads, CLAIMS_NOVA
+    // (37,147 and 28,013 before).
     assert_eq!(
         (nova.component.len(), shipped(&nova)),
-        (37_147, 28_013),
+        (37_197, 28_063),
         "patina-nova"
     );
     // The belt likewise (31,034 and 23,484 before).
