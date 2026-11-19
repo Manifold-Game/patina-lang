@@ -32,8 +32,9 @@ fn standins() -> String {
     std::fs::read_to_string(root().join("tests/mods/patina-koth/scripts/scoreboard.pta")).unwrap()
 }
 
-/// A session over the minigame, as `patina watch` holds one: its database and its
-/// shape ledger, built once as the minigame stands.
+/// A session over the minigame: its database and its shape ledger, built once as the
+/// minigame stands, on its committed ledger (its release). Each save here is
+/// published: the ledger records it, as a release does (D09).
 struct Watch {
     db: Db,
     ledger: ShapeLedger,
@@ -41,10 +42,14 @@ struct Watch {
 
 impl Watch {
     fn new(backend: &Arc<Backend>) -> Self {
+        let released =
+            std::fs::read_to_string(root().join("tests/mods/patina-koth/.patina/shapes.txt"))
+                .unwrap();
         let mut w = Watch {
             db: Db::new(Arc::clone(backend)),
-            ledger: ShapeLedger::default(),
+            ledger: ShapeLedger::parse(&released).unwrap(),
         };
+        w.db.set_release(true);
         w.db.set_file("scripts/scoreboard.pta", standins());
         let b = w.save(&koth());
         assert!(

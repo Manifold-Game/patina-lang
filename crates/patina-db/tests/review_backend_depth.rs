@@ -93,6 +93,7 @@ fn linked_pir(backend: &Backend, c: &Compiled) -> patina_ir::Module {
             })
             .collect(),
         persist: &persist,
+        drafts: &[],
         uses: &[],
         amounts: &[],
         amount_owners: &[],
@@ -125,6 +126,7 @@ fn link(backend: &Backend, c: &Compiled) {
             })
             .collect(),
         persist: &persist,
+        drafts: &[],
         uses: &[],
         amounts: &[],
         amount_owners: &[],

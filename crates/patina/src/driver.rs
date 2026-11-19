@@ -322,6 +322,9 @@ pub struct Session {
     /// The folder's component as the running shape was last read from it, for an
     /// editor's checks: read again when it changes on disk.
     running_stamp: Option<Option<crate::disk::Stamp>>,
+    /// The ledger with the last linked build's drafts recorded: what a publish of
+    /// that build writes (D09).
+    recorded: Option<ShapeLedger>,
 }
 
 impl Session {
@@ -365,6 +368,7 @@ impl Session {
             dep_sessions: BTreeMap::new(),
             editor: None,
             running_stamp: None,
+            recorded: None,
         };
         // A folder that is no mod is said at once, not at the first build.
         let disk = Rc::clone(&s.disk);
@@ -699,10 +703,10 @@ impl Session {
         self.disk.write(path, bytes)
     }
 
-    /// Build once. With `write`, a build that compiles writes the package: the shape
-    /// ledger, the data the scripts declare, the contract summary, then the
-    /// component. A build that does not compile writes nothing, so a running game
-    /// keeps the last code that compiled.
+    /// Build once. With `write`, a build that compiles writes the package: the data
+    /// the scripts declare, the contract summary, then the component. A build that
+    /// does not compile writes nothing, so a running game keeps the last code that
+    /// compiled. No build writes the shape ledger: a publish does (D09).
     ///
     /// Every input is read again, each time: `mod.toml`, the assets, the scripts and
     /// screens, the ledger, and the host bundle when its files changed.
@@ -749,17 +753,11 @@ impl Session {
         out
     }
 
-    /// Write the package of a build that compiled: the shape ledger, the data the
-    /// scripts declare, the contract summary, then the component. In that order a
-    /// write that fails leaves the ledger a version ahead, never a component at a
-    /// version the ledger lacks, and the engine's watch (which follows the
-    /// component) never reads a component whose summary is not there yet.
-    fn write_package(
-        &self,
-        ledger: &ShapeLedger,
-        linked: &patina_manifold::Linked,
-    ) -> Result<(), String> {
-        self.write(&self.ledger_path(), ledger.text().as_bytes())?;
+    /// Write the package of a build that compiled: the data the scripts declare,
+    /// the contract summary, then the component. In that order the engine's watch
+    /// (which follows the component) never reads a component whose summary is not
+    /// there yet. The shape ledger is a publish's to write (D09).
+    fn write_package(&self, linked: &patina_manifold::Linked) -> Result<(), String> {
         // Data the scripts declare (`pub amount Coins` is an amount kind).
         for (rel, text) in &linked.data_files {
             self.write(&self.m.dir.join(rel), text.as_bytes())?;
@@ -797,6 +795,13 @@ impl Session {
     /// refuses leaves no archive of this build (a `.mod` an earlier publish wrote stays
     /// as it was), and its lines say why. The packer is handed the session's `--with`
     /// folders, the mods it was built with, for its parity gate's stage.
+    ///
+    /// The publish is the release (D09): its build declares no drafts, and once the
+    /// packer has written the archive the shape ledger records each draft as the
+    /// release's row. A ledger that can't be written takes the archive with it, so no
+    /// shipped component carries a version the ledger lacks. A ledger that is missing
+    /// where a release's versions are known (the folder's component or archive
+    /// carries them) is refused before anything is built (Q9).
     pub fn publish(&mut self, packer: &dyn Packer) -> Result<Publication, String> {
         let version = &self.db.backend.resolved.version;
         let want = publish::track_of(version).ok_or_else(|| {
@@ -815,8 +820,11 @@ impl Session {
                 packer.name()
             ));
         }
+        self.released_without_ledger()?;
         let ship = std::mem::replace(&mut self.ship, true);
+        self.db.set_release(true);
         let build = self.build(true, false);
+        self.db.set_release(false);
         self.ship = ship;
         let build = build?;
         let id = self.m.id.clone();
@@ -863,12 +871,80 @@ impl Session {
                 ),
             },
         };
+        // The release's rows, written once its archive is (D09).
+        let (summary, archive) = match archive {
+            Some(archive) => match self.record_release() {
+                Ok(()) => (summary, Some(archive)),
+                Err(e) => {
+                    let gone = match self.disk.delete(&archive) {
+                        Ok(()) => format!("{} was removed", shown(&archive)),
+                        Err(why) => format!(
+                            "{} could not be removed ({why}): delete it",
+                            shown(&archive)
+                        ),
+                    };
+                    (
+                        format!(
+                            "patina: the shape ledger could not be written ({e}), so {gone}; nothing published"
+                        ),
+                        None,
+                    )
+                }
+            },
+            None => (summary, None),
+        };
         Ok(Publication {
             build,
             packer: lines,
             archive,
             summary,
         })
+    }
+
+    /// Write the ledger with the published build's drafts recorded (D09).
+    fn record_release(&self) -> Result<(), String> {
+        let recorded = self
+            .recorded
+            .as_ref()
+            .ok_or("the published build left no ledger to record (a compiler bug)")?;
+        self.write(&self.ledger_path(), recorded.text().as_bytes())
+    }
+
+    /// Refuse a publish whose shape ledger is missing when the folder's component
+    /// or archive carries released persist versions (Q9): the ledger was their only
+    /// record, and a publish would number the parts again from 1. A component every
+    /// part of which is a draft, or none, knows no release.
+    fn released_without_ledger(&self) -> Result<(), String> {
+        let ledger = self.ledger_path();
+        if self.disk.stamp(&ledger).is_some() {
+            return Ok(());
+        }
+        let archive = self.archive_path();
+        let component = self.component_path();
+        let carries = if self.disk.stamp(&archive).is_some() {
+            Some(archive)
+        } else {
+            match self.disk.read(&component) {
+                Ok(bytes) => {
+                    let released = match ReloadShape::from_component(&bytes) {
+                        // A format-1 shape, or none, is a build from before D09,
+                        // when every build was recorded.
+                        Some(shape) => shape.parts.values().any(|p| !p.draft),
+                        None => true,
+                    };
+                    released.then_some(component)
+                }
+                Err(_) => None,
+            }
+        };
+        match carries {
+            Some(file) => Err(format!(
+                "{} is missing, but {} carries released persist versions: a publish would number the parts again from 1, and a world saved by that release would refuse this one. Restore the file (it belongs in version control); nothing published",
+                shown(&ledger),
+                shown(&file)
+            )),
+            None => Ok(()),
+        }
     }
 
     fn build_reading(
@@ -878,6 +954,7 @@ impl Session {
         emit_pir: bool,
     ) -> Result<Outcome, String> {
         let mut notes = Vec::new();
+        self.recorded = None;
         let stamp = self.host.stamp();
         if stamp != self.host_stamp {
             // Another host: nothing made against the old one is kept, but what the
@@ -1001,7 +1078,8 @@ impl Session {
             }
             out.pir = Some(pir);
         }
-        if write && let Err(e) = self.write_package(&build.ledger, linked) {
+        self.recorded = Some(build.ledger.clone());
+        if write && let Err(e) = self.write_package(linked) {
             // The game did not get this build: the next save is compared with the
             // one it has.
             self.db.set_running(running);

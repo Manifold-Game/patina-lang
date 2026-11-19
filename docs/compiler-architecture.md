@@ -449,12 +449,15 @@ to the new layout, and the swap happens at a tick boundary. The compiler's part:
    leaves every other identity alone and the engine classifies the reload as `Code`.
 4. **Persist versions are the compiler's job** (O5). The compiler keeps a shape ledger
    in the mod folder (`.patina/shapes.txt`, committed: one row per saved part and
-   persist version, `part version shape kinds`, where the shape is the fields' names and
-   types as written and the kinds are what the engine is told each field is). When
-   either changes, it writes the next version (the highest so far plus one), with `was`
-   aliases from the source; when neither does, the version stays. The ledger is parsed
-   whole or the build stops with the line. The engine refuses a changed shape at an
-   unchanged version, so the compiler must never get this wrong.
+   released persist version, `part version shape kinds`, where the shape is the fields'
+   names and types as written and the kinds are what the engine is told each field is).
+   A build only reads it (D09): a part whose newest row is its shape has that version;
+   any other declares a draft of the next (the highest so far plus one, in
+   `ModDeclarations.drafts`), the same draft through every save of a session, with `was`
+   aliases from the source. `patina publish` builds with no drafts and, once the
+   packer has written the archive, records them as rows. The ledger is parsed whole or
+   the build stops with the line. The engine refuses a changed shape at an unchanged
+   released version, so the compiler must never get this wrong.
 5. **Explain refusals.** An edit the engine cannot apply live (an added component, a
    changed audience) is reported by the engine's code watch; the compiler predicts the
    common ones from the two declarations and warns at the edit (O5: the studio warns).
@@ -627,7 +630,8 @@ compiler's persist versions and `was` aliases.
   *As built* (the fifth slice): all three held. `was` is the persist row's `was` list;
   `upgrade(old)` is one function per component the engine calls through
   `plugin-calls` (declared in `CallDecls` and `ScriptDecls.upgrades`), its `old.x`
-  typed from the shape ledger; the compiler compares each build with what the game
+  typed from the shape ledger's releases (D09: a draft's copies are carried by name and
+  never upgraded); the compiler compares each build with what the game
   runs and warns at the line of an edit that needs a restart or resets values. An edit
   that changes a component's fields also unloads the old code at once, so a paused call
   whose wait changed in the same edit is lost; `on load` restarts it.

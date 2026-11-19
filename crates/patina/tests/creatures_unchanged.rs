@@ -143,13 +143,20 @@ fn mods_without_creatures_are_what_main_builds() {
 /// failing the run in its words (D50) and, in mods with paused calls, their wait
 /// sites naming their function (D54): nova 246, belt 384, grapple 274, towers 593,
 /// coin 231, auction 917, beltworks 251 (the pins before these are batch B's above).
+/// Then D09: the shape a component carries gives each part's persist version (its
+/// format 2), two bytes a part where the mod's ledger has the shape, and a mod with no
+/// ledger (the towers, the auction) declares every part a draft of 1, which the
+/// shape marks and the declarations list (the engine's E1): nova 20, belt 12,
+/// grapple 14, towers 440, coin 12, auction 142, crops and beltworks none, the same
+/// shipped (37,606 / 28,419, 27,843 / 20,489, 28,764 / 21,819, 73,834 / 60,363,
+/// 33,353 / 24,850, 54,512 / 43,881 before).
 const MAIN: [(&str, (usize, usize)); 8] = [
-    ("patina-nova", (37_606, 28_419)),
-    ("patina-belt", (27_843, 20_489)),
-    ("patina-grapple", (28_764, 21_819)),
-    ("patina-towers", (73_834, 60_363)),
-    ("patina-coin", (33_353, 24_850)),
-    ("patina-auction", (54_512, 43_881)),
+    ("patina-nova", (37_626, 28_439)),
+    ("patina-belt", (27_855, 20_501)),
+    ("patina-grapple", (28_778, 21_833)),
+    ("patina-towers", (74_274, 60_803)),
+    ("patina-coin", (33_365, 24_862)),
+    ("patina-auction", (54_654, 44_023)),
     ("patina-crops", (37_071, 29_189)),
     ("patina-beltworks", (35_004, 26_544)),
 ];

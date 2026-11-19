@@ -37,6 +37,13 @@ fn saved(s: &mut Session, files: &Files) -> Vec<(&'static str, u32, String)> {
     warnings(s, &b)
 }
 
+/// [`saved`], published: the release an upgrade reads (D09).
+fn released(s: &mut Session, files: &Files) -> Vec<(&'static str, u32, String)> {
+    let b = s.publish(files);
+    assert!(b.linked.is_some(), "{:#?}", s.rendered(&b));
+    warnings(s, &b)
+}
+
 #[test]
 fn r4_a_component_that_a_save_removes_is_said() {
     let Some(backend) = backend() else { return };
@@ -174,13 +181,13 @@ fn r9_an_upgrade_carries_only_the_vars_it_sets() {
     let Some(backend) = backend() else { return };
     // Control: no upgrade.
     let mut s = Session::new(&backend, "patina-counter", Assets::default());
-    assert_eq!(saved(&mut s, &inline(KINDS)), []);
+    assert_eq!(released(&mut s, &inline(KINDS)), []);
     let text = KINDS.replace("sync var label = 0", "sync var label = \"\"");
     assert_eq!(saved(&mut s, &inline(&text)), [("P0971", 5, RESETS.into())]);
 
     // An upgrade that sets another var says nothing about `label`.
     let mut s = Session::new(&backend, "patina-counter", Assets::default());
-    assert_eq!(saved(&mut s, &inline(KINDS)), []);
+    assert_eq!(released(&mut s, &inline(KINDS)), []);
     let upgrading = KINDS.replace(
         "    sync var mode = Mode.a\n",
         "    sync var mode = Mode.a\n    sync var extra = 0\n\n    upgrade(old) {\n        if let c = old.clicks { clicks = c }\n    }\n",
@@ -191,7 +198,7 @@ fn r9_an_upgrade_carries_only_the_vars_it_sets() {
 
     // An upgrade that sets `label` carries it.
     let mut s = Session::new(&backend, "patina-counter", Assets::default());
-    assert_eq!(saved(&mut s, &inline(KINDS)), []);
+    assert_eq!(released(&mut s, &inline(KINDS)), []);
     let carrying = KINDS
         .replace("sync var label = 0", "sync var label = \"\"")
         .replace(

@@ -453,8 +453,12 @@ pub struct Build {
     pub diagnostics: Vec<Diagnostic>,
     pub linked: Option<Linked>,
     pub stats: Stats,
-    /// The persist versions after this build (keep it only when the build links).
+    /// The ledger with this build's drafts recorded: what `patina publish` writes
+    /// when it publishes this build (D09). A build never writes it.
     pub ledger: ShapeLedger,
+    /// The parts whose shape no release has had, by local id: each declares a
+    /// draft of its next version, unless the build is a release ([`Db::set_release`]).
+    pub drafts: Vec<String>,
 }
 
 impl Build {
@@ -548,6 +552,8 @@ pub struct Db {
     brain_names: BTreeMap<(String, String), BrainName>,
     /// Keep what a check-only build knows ([`Db::set_keep_analysis`]).
     keep_analysis: bool,
+    /// Build a release: no part declares a draft ([`Db::set_release`]).
+    release: bool,
     /// What the last check-only build knew, when kept.
     analysis: Option<Arc<Analysis>>,
 }
@@ -586,6 +592,7 @@ impl Db {
             check_only: false,
             brain_names: BTreeMap::new(),
             keep_analysis: false,
+            release: false,
             analysis: None,
         }
     }
@@ -676,6 +683,13 @@ impl Db {
 
     pub fn verifies(&self) -> bool {
         self.verify
+    }
+
+    /// Build releases (`patina publish`, D09): a part whose shape no release has had
+    /// declares its next version as released, not as a draft, and the ledger the
+    /// build gives records it. Off: a development build, whose such parts are drafts.
+    pub fn set_release(&mut self, on: bool) {
+        self.release = on;
     }
 
     /// What the game runs, for the next build's reload check: the shape of the last
@@ -1112,10 +1126,13 @@ impl Db {
         }
 
         // Persist versions: each part's saved shape (O5), its fields by name and
-        // type and by declared kind. An upgrade reads what earlier versions saved,
-        // typed by the newest of them that had each var.
+        // type and by declared kind. A shape no release had is a draft of the next
+        // version (D09). An upgrade reads what earlier releases saved, typed by the
+        // newest of them that had each var. `ledger` is what a publish of this build
+        // records.
         let mut ledger = ledger.clone();
         let mut versions = BTreeMap::new();
+        let mut drafts: Vec<String> = Vec::new();
         // Each part's declared kinds, a field each, by local id.
         let mut part_kinds: BTreeMap<String, Vec<String>> = BTreeMap::new();
         let mut olds: Vec<Vec<(String, patina_sema::Ty)>> = Vec::new();
@@ -1153,8 +1170,15 @@ impl Db {
                             .map(|(_, kind)| patina_manifold::package::kind_text(kind))
                             .collect(),
                     );
-                    let v = match ledger.version(&part.local_id, &shape.join(","), &kinds) {
-                        Ok(v) => v,
+                    let v = match ledger_before.version(&part.local_id, &shape.join(","), &kinds) {
+                        Ok(p) => {
+                            if p.draft {
+                                drafts.push(part.local_id.clone());
+                            }
+                            // It is the version the lookup gave.
+                            let _ = ledger.record(&part.local_id, &shape.join(","), &kinds);
+                            p.version
+                        }
                         Err(why) => {
                             diagnostics.push(
                                 Diagnostic::error("P0973", c.name_range, why).in_file(&c.file),
@@ -1166,7 +1190,7 @@ impl Db {
                     if part.settings {
                         continue;
                     }
-                    for (_, old) in ledger
+                    for (_, old) in ledger_before
                         .rows(&part.local_id)
                         .iter()
                         .rev()
@@ -1604,6 +1628,7 @@ impl Db {
                 linked: None,
                 stats,
                 ledger,
+                drafts,
             };
         }
 
@@ -1763,10 +1788,13 @@ impl Db {
                 linked: None,
                 stats,
                 ledger,
+                drafts,
             };
         }
 
         let persist = |part: &str| versions.get(part).copied().unwrap_or(1);
+        // What the build declares a draft: nothing, in a release.
+        let declared_drafts: &[String] = if self.release { &[] } else { &drafts };
         let mut effects = Vec::new();
         for h in &handler_effects {
             for s in &h.sites {
@@ -1795,6 +1823,7 @@ impl Db {
                 .map(|(c, h, l)| (*c, *h, l.as_ref()))
                 .collect(),
             persist: &persist,
+            drafts: declared_drafts,
             uses: &self.uses,
             amounts: &amounts,
             amount_owners: &amount_owners,
@@ -1853,6 +1882,8 @@ impl Db {
                     &part_kinds,
                     &linked.replicated_parts,
                     &offered,
+                    &versions,
+                    declared_drafts,
                 );
                 let before = self
                     .last
@@ -1901,6 +1932,7 @@ impl Db {
                         linked: None,
                         stats,
                         ledger,
+                        drafts,
                     };
                 }
                 // The component carries the shape it is: whoever builds this folder
@@ -1918,6 +1950,7 @@ impl Db {
                     linked: Some(linked),
                     stats,
                     ledger,
+                    drafts,
                 }
             }
             Err(e) => {
@@ -1931,6 +1964,7 @@ impl Db {
                     linked: None,
                     stats,
                     ledger,
+                    drafts,
                 }
             }
         }

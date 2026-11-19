@@ -11,7 +11,7 @@ use std::time::Duration;
 use patina::disk::{MemDisk, Refuse};
 use patina::driver::{FixedHost, Outcome, Watcher};
 use patina_manifold::Backend;
-use review_driver_support::{backend, copy_mod, edit, session_on, versions, withs};
+use review_driver_support::{backend, copy_mod, declared, edit, session_on, withs};
 
 const TICK: Duration = Duration::from_millis(100);
 
@@ -88,9 +88,15 @@ fn r6_a_write_that_fails_is_tried_again_and_the_save_is_not_lost() {
     assert!(built[0].built);
     let new = w.disk.get("mod/patina_counter.component.wasm").unwrap();
     assert!(new != old && Some(&new) == built[0].component.as_ref());
-    // The save's shape change is one version, however often it was tried.
-    let ledger = w.disk.text("mod/.patina/shapes.txt").unwrap();
-    assert_eq!(versions(&ledger)["counter--public"], 2, "{ledger}");
+    // The save's shape change is one draft, however often it was tried.
+    assert_eq!(
+        declared(
+            &w.disk,
+            "mod/patina_counter.component.wasm",
+            "counter--public"
+        ),
+        (2, true)
+    );
     // The build that reached the game is what the next save is compared with: the
     // new var removed again is a var the game has, and loses.
     edit(

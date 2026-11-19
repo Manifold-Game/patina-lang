@@ -407,9 +407,12 @@ fn the_cost_of_a_motion_in_code() {
     // refuses fails the run in its words, and a trace outside a predicted run
     // fails instead of answering none (D50, D52), 274 bytes; the allocator says why
     // it failed, and `cabi_realloc` has its own that only traps (D61), 196.
+    // D09 (25,521 and 14,475 before): built with no ledger, every part is a draft of 1:
+    // the declarations list them (the engine's E1), 70 bytes, and the shape the
+    // component carries marks each and gives its version, 40 more.
     assert_eq!(
         (one.component.len(), one.core.len()),
-        (25_521, 14_475),
+        (25_631, 14_545),
         "the grapple"
     );
     let s1 = sizes(&one.core);

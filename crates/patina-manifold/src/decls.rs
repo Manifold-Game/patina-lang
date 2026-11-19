@@ -633,6 +633,9 @@ pub struct DeclInput<'a> {
     pub handlers: &'a [HandlerDecl],
     /// Each part's persist version, by part local id.
     pub persist: &'a dyn Fn(&str) -> u16,
+    /// The parts whose version is a development draft, by local id
+    /// (`ModDeclarations.drafts`; D09, the engine's E1).
+    pub drafts: &'a [String],
     /// `[permissions] uses`.
     pub uses: &'a [String],
     /// The mod's amount types, by index.
@@ -1204,6 +1207,12 @@ pub fn encode(bundle: &HostBundle, input: &DeclInput<'_>) -> Result<Vec<u8>, Str
         .schemas
         .fields("ModDeclarations")
         .is_ok_and(|fields| fields.iter().any(|f| f.name == "payloads"));
+    // The parts whose version is a draft (v16, the engine's E1): an engine before
+    // them has no such field, and takes every version as released.
+    let has_drafts = bundle
+        .schemas
+        .fields("ModDeclarations")
+        .is_ok_and(|fields| fields.iter().any(|f| f.name == "drafts"));
     let mut value = Value::record([
         ("format_version", Value::Uint(u64::from(version))),
         (
@@ -1518,6 +1527,12 @@ pub fn encode(bundle: &HostBundle, input: &DeclInput<'_>) -> Result<Vec<u8>, Str
                     ("hash", Value::str(hash.clone())),
                 ])
             })),
+        ));
+    }
+    if has_drafts && let Value::Struct(fields) = &mut value {
+        fields.push((
+            "drafts".to_string(),
+            Value::list(input.drafts.iter().map(|d| Value::str(d.clone()))),
         ));
     }
     patina_host::value::encode(&bundle.schemas, &def.shape, &value)

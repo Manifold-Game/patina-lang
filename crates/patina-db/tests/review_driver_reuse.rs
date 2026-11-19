@@ -514,7 +514,8 @@ fn the_check_on_reuse_runs_and_is_quiet_when_nothing_is_stale() {
     }
     let first = db.build("patina-counter", &Default::default());
     assert!(first.linked.is_some(), "{:?}", first.diagnostics);
-    let again = db.build("patina-counter", &first.ledger);
+    // The same inputs again: the ledger as it was (a build doesn't change it, D09).
+    let again = db.build("patina-counter", &Default::default());
     assert_eq!(again.stats.checked, 0, "everything is reused");
     assert_eq!(again.stats.lowered, 0);
     assert!(again.diagnostics.is_empty(), "{:?}", again.diagnostics);

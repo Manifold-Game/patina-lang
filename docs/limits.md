@@ -134,6 +134,17 @@ Limits are for each mod, each tick:
   build: a game restarted while `watch` keeps running (its saves warn until `watch`
   restarts too), and a one-shot `patina build`, which compares with the folder's
   component.
+- Persist versions are per release (D09). `.patina/shapes.txt` holds a row for each
+  part's released shapes, and only `patina publish` adds them, once the engine's packer
+  has written the archive (a ledger it can't write takes the archive with it). A build
+  only reads the file: a part whose shape no release had declares a draft of the next
+  version, the same draft through every save of a session, and the engine carries a
+  draft's saved copies over by name. So `upgrade(old)` reads the release's shapes, and
+  it runs only for copies a release saved: between two saves of one draft, a var it sets
+  is carried as any var is, and `P0971` says when that starts it again.
+- A missing `.patina/shapes.txt` numbers a development build's drafts from 1, with a
+  warning when a component was built before; `patina publish` refuses when the folder's
+  component or archive carries released versions the file would have held.
 
 ## Ranges and loops
 

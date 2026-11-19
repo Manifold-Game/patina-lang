@@ -132,6 +132,9 @@ pub struct LinkInput<'a> {
     pub bodies: Vec<(usize, BodyRef, &'a Lowered)>,
     /// A part's persist version, by its local id.
     pub persist: &'a dyn Fn(&str) -> u16,
+    /// The parts whose version is a development draft, by local id (D09; the
+    /// engine's E1).
+    pub drafts: &'a [String],
     /// The platform nodes the mod's own operations use (`mod.toml`'s `[permissions]
     /// uses`): the host scopes a mod's `mod-self` operations by these.
     pub uses: &'a [String],
@@ -2584,6 +2587,7 @@ impl Backend {
                 task_system: task_runs.then_some(tasks::SYSTEM_TASKS),
                 wait_sites: &wait_sites,
                 persist: input.persist,
+                drafts: input.drafts,
                 uses: input.uses,
                 amounts: input.amounts,
                 amount_owners: input.amount_owners,

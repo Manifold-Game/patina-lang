@@ -29,6 +29,8 @@ pub trait Disk {
     /// Write the whole file so that a reader sees the old bytes or the new, never
     /// half; its folder is made if missing.
     fn write(&self, path: &Path, bytes: &[u8]) -> Result<(), String>;
+    /// Delete the file; one already missing is no error.
+    fn delete(&self, path: &Path) -> Result<(), String>;
 }
 
 /// The file system.
@@ -75,6 +77,15 @@ impl Disk for RealDisk {
             std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
         }
         patina_manifold::package::write_atomic(path, bytes)
+    }
+
+    fn delete(&self, path: &Path) -> Result<(), String> {
+        match std::fs::remove_file(path) {
+            Err(e) if e.kind() != io::ErrorKind::NotFound => {
+                Err(format!("{}: {e}", path.display()))
+            }
+            _ => Ok(()),
+        }
     }
 }
 
@@ -216,6 +227,15 @@ impl Disk for MemDisk {
         }
         self.put(path, bytes);
         self.written.borrow_mut().push(p);
+        Ok(())
+    }
+
+    fn delete(&self, path: &Path) -> Result<(), String> {
+        let p = slashed(path);
+        if self.refused(&p, Refuse::Write) {
+            return Err(format!("{p}: Access is denied."));
+        }
+        self.files.borrow_mut().remove(&p);
         Ok(())
     }
 }

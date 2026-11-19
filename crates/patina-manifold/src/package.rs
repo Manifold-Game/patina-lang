@@ -361,10 +361,14 @@ pub struct Row {
     pub kinds: Option<String>,
 }
 
-/// The persist versions of a mod's parts, kept in `.patina/shapes.txt` in the mod's
-/// folder: one line per part and version, `part version shape kinds`. A part whose
-/// saved shape changes gets the next version (O5); the engine refuses a changed shape
-/// at an unchanged version, so the compiler must never get this wrong.
+/// The persist versions of a mod's releases, kept in `.patina/shapes.txt` in the mod's
+/// folder: one line per part and released version, `part version shape kinds`. A
+/// release whose part's saved shape changed records the next version (O5), and
+/// `patina publish` is what records it (D09). A build only reads the ledger: a part
+/// whose shape no release has had is a draft of the next version, the same draft
+/// however often a session's saves move its shape, and the engine carries a draft's
+/// saved copies over by name. The engine refuses a changed shape at an unchanged
+/// released version, so the compiler must never get this wrong.
 ///
 /// `shape` is the fields by name and type, as written (`phase:Phase,time_left:time`);
 /// `kinds` is what the engine is told each field is
@@ -390,7 +394,17 @@ impl std::fmt::Display for LedgerError {
 }
 
 /// What the ledger file says of itself, above its rows.
-pub const LEDGER_HEADER: &str = "# Patina's persist versions for this mod, one line per part and version: part version shape kinds.\n# Commit this file with the scripts. Do not edit or delete it: saved worlds are read by these versions.\n";
+pub const LEDGER_HEADER: &str = "# Patina's persist versions for this mod's releases, one line per part and released version: part version shape kinds.\n# `patina publish` adds the rows; a build only reads them. Commit this file with the scripts. Do not edit or delete it: saved worlds are read by these versions.\n";
+
+/// A part's persist version as a build declares it (D09): one a release recorded,
+/// or a draft of the next.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Persist {
+    pub version: u16,
+    /// No release has had this shape: a development build declares the version a
+    /// draft, and `patina publish` records it.
+    pub draft: bool,
+}
 
 impl ShapeLedger {
     /// Read a ledger's text. Anything that is not a row, a comment (`#`) or a blank
@@ -511,38 +525,64 @@ impl ShapeLedger {
         self.rows.get(part)?.last()
     }
 
-    /// The persist version of `part` with `shape` and `kinds`, recording a new one
-    /// if either changed: one past the part's highest, whatever versions were
-    /// skipped. A row from before kinds were recorded takes these kinds and keeps
-    /// its version when its shape is the same, unless the compiler that wrote it
-    /// declared this part otherwise ([`declared_otherwise_before`]).
+    /// The persist version a build declares for `part` with `shape` and `kinds`
+    /// (D09): the released one when the part's newest row is this shape, else a
+    /// draft one past the part's highest, whatever versions were skipped. Only a
+    /// lookup: the ledger is not changed, so every save of a session gives a part
+    /// whose shape moves the same draft. A row from before kinds were recorded is
+    /// this shape when its fields are, unless the compiler that wrote it declared
+    /// this part otherwise ([`declared_otherwise_before`]).
     ///
     /// An error when the part has had every version there is.
-    pub fn version(&mut self, part: &str, shape: &str, kinds: &str) -> Result<u16, String> {
-        let versions = self.rows.entry(part.to_string()).or_default();
+    pub fn version(&self, part: &str, shape: &str, kinds: &str) -> Result<Persist, String> {
         // Rows are kept in rising order ([`ShapeLedger::parse`] refuses any other).
-        let highest = match versions.last_mut() {
-            Some(row) if row.shape == shape => match &row.kinds {
-                Some(k) if k == kinds => return Ok(row.version),
-                None if !declared_otherwise_before(kinds) => {
-                    row.kinds = Some(kinds.to_string());
-                    return Ok(row.version);
-                }
-                _ => row.version,
-            },
-            Some(row) => row.version,
-            None => 0,
-        };
+        let newest = self.newest(part);
+        if let Some(row) = newest
+            && released_as(row, shape, kinds)
+        {
+            return Ok(Persist {
+                version: row.version,
+                draft: false,
+            });
+        }
+        let highest = newest.map_or(0, |r| r.version);
         let next = highest.checked_add(1).ok_or_else(|| {
             format!("`{part}` has had {highest} saved shapes, the most a part can have")
         })?;
-        versions.push(Row {
+        Ok(Persist {
             version: next,
-            shape: shape.to_string(),
-            kinds: Some(kinds.to_string()),
-        });
-        Ok(next)
+            draft: true,
+        })
     }
+
+    /// Record a release of `part` with `shape` and `kinds` (`patina publish`, D09):
+    /// a draft becomes the part's next row, and a row from before kinds were
+    /// recorded takes these kinds. The version [`ShapeLedger::version`] gives.
+    pub fn record(&mut self, part: &str, shape: &str, kinds: &str) -> Result<u16, String> {
+        let persist = self.version(part, shape, kinds)?;
+        let versions = self.rows.entry(part.to_string()).or_default();
+        if persist.draft {
+            versions.push(Row {
+                version: persist.version,
+                shape: shape.to_string(),
+                kinds: Some(kinds.to_string()),
+            });
+        } else if let Some(row) = versions.last_mut()
+            && row.kinds.is_none()
+        {
+            row.kinds = Some(kinds.to_string());
+        }
+        Ok(persist.version)
+    }
+}
+
+/// Whether `row` is the release of a part with `shape` and `kinds`.
+fn released_as(row: &Row, shape: &str, kinds: &str) -> bool {
+    row.shape == shape
+        && match &row.kinds {
+            Some(k) => k == kinds,
+            None => !declared_otherwise_before(kinds),
+        }
 }
 
 /// The shape two rows of one version share, if they do (for a message that shows
@@ -625,21 +665,67 @@ mod tests {
     #[test]
     fn shapes_get_new_versions_only_when_they_change() {
         let mut l = ShapeLedger::default();
-        assert_eq!(l.version("counter--public", "clicks:int", "I64"), Ok(1));
-        assert_eq!(l.version("counter--public", "clicks:int", "I64"), Ok(1));
+        assert_eq!(l.record("counter--public", "clicks:int", "I64"), Ok(1));
+        assert_eq!(l.record("counter--public", "clicks:int", "I64"), Ok(1));
         assert_eq!(
-            l.version("counter--public", "clicks:int,best:int", "I64;I64"),
+            l.record("counter--public", "clicks:int,best:int", "I64;I64"),
             Ok(2)
         );
         assert_eq!(parsed(&l.text()), l);
     }
 
+    /// D09: a build looks its versions up. A shape no release had is a draft one
+    /// past the newest row, the same draft however the shape moves again, and the
+    /// ledger is not changed; a publish records it.
+    #[test]
+    fn a_changed_shape_is_a_draft_of_the_next_version_and_the_ledger_is_unchanged() {
+        let l = parsed("c--public 1 a:int I64\n");
+        let before = l.text();
+        let released = Persist {
+            version: 1,
+            draft: false,
+        };
+        let draft = Persist {
+            version: 2,
+            draft: true,
+        };
+        assert_eq!(l.version("c--public", "a:int", "I64"), Ok(released));
+        assert_eq!(l.version("c--public", "a:int,b:int", "I64;I64"), Ok(draft));
+        assert_eq!(
+            l.version("c--public", "a:int,b:float", "I64;F64"),
+            Ok(draft)
+        );
+        // Back to the release's shape: the release.
+        assert_eq!(l.version("c--public", "a:int", "I64"), Ok(released));
+        assert_eq!(l.text(), before);
+        // A part no release had starts at a draft of 1.
+        let first = Persist {
+            version: 1,
+            draft: true,
+        };
+        assert_eq!(l.version("d--public", "x:int", "I64"), Ok(first));
+        // A publish records the draft, and the shape is that release from then on.
+        let mut l = l;
+        assert_eq!(l.record("c--public", "a:int,b:float", "I64;F64"), Ok(2));
+        assert_eq!(
+            l.version("c--public", "a:int,b:float", "I64;F64"),
+            Ok(Persist {
+                version: 2,
+                draft: false
+            })
+        );
+        assert_eq!(
+            rows(&l),
+            "c--public 1 a:int I64\nc--public 2 a:int,b:float I64;F64\n"
+        );
+    }
+
     #[test]
     fn kinds_alone_raise_a_version() {
         let mut l = ShapeLedger::default();
-        assert_eq!(l.version("k--public", "phase:Phase", "Enum(a|b)"), Ok(1));
-        assert_eq!(l.version("k--public", "phase:Phase", "Enum(a|b|c)"), Ok(2));
-        assert_eq!(l.version("k--public", "phase:Phase", "Enum(a|b|c)"), Ok(2));
+        assert_eq!(l.record("k--public", "phase:Phase", "Enum(a|b)"), Ok(1));
+        assert_eq!(l.record("k--public", "phase:Phase", "Enum(a|b|c)"), Ok(2));
+        assert_eq!(l.record("k--public", "phase:Phase", "Enum(a|b|c)"), Ok(2));
         assert_eq!(
             rows(&l),
             "k--public 1 phase:Phase Enum(a|b)\nk--public 2 phase:Phase Enum(a|b|c)\n"
@@ -649,31 +735,31 @@ mod tests {
     #[test]
     fn a_row_without_kinds_is_adopted_once() {
         let mut l = parsed("counter 1 \ncounter--public 3 clicks:int\n");
-        assert_eq!(l.version("counter", "", "-"), Ok(1));
-        assert_eq!(l.version("counter--public", "clicks:int", "I64"), Ok(3));
+        assert_eq!(l.record("counter", "", "-"), Ok(1));
+        assert_eq!(l.record("counter--public", "clicks:int", "I64"), Ok(3));
         assert_eq!(rows(&l), "counter 1  -\ncounter--public 3 clicks:int I64\n");
         assert_eq!(parsed(&l.text()), l);
         // An optional plain enum was a number to the compiler that wrote such a row.
         let mut l = parsed("c--public 1 mode:Mode?\n");
         assert_eq!(
-            l.version("c--public", "mode:Mode?", "Option(Enum(a|b))"),
+            l.record("c--public", "mode:Mode?", "Option(Enum(a|b))"),
             Ok(2)
         );
         // An optional enum with values was declared as it is now.
         let mut l = parsed("c--public 1 stop:Stop?\n");
         let kinds = "Option(Enum(never|after(t:F64)))";
-        assert_eq!(l.version("c--public", "stop:Stop?", kinds), Ok(1));
+        assert_eq!(l.record("c--public", "stop:Stop?", kinds), Ok(1));
     }
 
     #[test]
     fn the_next_version_is_one_past_the_highest() {
         // A version skipped, and a shape gone back to an older one.
         let mut l = parsed("c--public 1 a:int I64\nc--public 4 a:int,b:int I64;I64\n");
-        assert_eq!(l.version("c--public", "a:int", "I64"), Ok(5));
+        assert_eq!(l.record("c--public", "a:int", "I64"), Ok(5));
         let mut l = parsed("c 65535 a:int I64\n");
-        assert_eq!(l.version("c", "a:int", "I64"), Ok(65535));
+        assert_eq!(l.record("c", "a:int", "I64"), Ok(65535));
         assert_eq!(
-            l.version("c", "b:int", "I64"),
+            l.record("c", "b:int", "I64"),
             Err("`c` has had 65535 saved shapes, the most a part can have".to_string())
         );
     }

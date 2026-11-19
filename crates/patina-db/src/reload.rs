@@ -45,8 +45,11 @@ use patina_sema::{ComponentSig, Diagnostic, Names};
 /// The custom section a component carries its [`ReloadShape`] in.
 pub const SECTION: &str = "patina:reload-shape";
 
-/// The first line of the section's text; the number is the format's version.
-const HEADER: &str = "patina-reload-shape 1";
+/// The first line of the section's text; the number is the format's version. Format
+/// 2 gives each part its persist version and whether it is a draft (D09); format 1,
+/// still read, gives neither.
+const HEADER: &str = "patina-reload-shape 2";
+const HEADER_1: &str = "patina-reload-shape 1";
 
 /// A field of a part.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -89,6 +92,12 @@ pub struct PartShape {
     /// Whether it is sent to players' machines; `None` when not known (a shape
     /// read from the ledger).
     pub replicated: Option<bool>,
+    /// Its persist version; `None` when not known (a component built before format
+    /// 2).
+    pub version: Option<u16>,
+    /// Whether that version is a development draft (D09): saved copies of it are
+    /// carried over by name, and no upgrade runs for them.
+    pub draft: bool,
 }
 
 /// The shape of a mod as the engine sees it at a reload: its parts with their
@@ -131,8 +140,10 @@ fn timer_form(t: patina_sema::items::BlockTimer) -> String {
 
 impl ReloadShape {
     /// The shape of a build's components. `kinds` is each part's declared kinds, by
-    /// local id, and `replicated` the parts declared as sent to players' machines:
-    /// both as the build declares them.
+    /// local id, `replicated` the parts declared as sent to players' machines,
+    /// `versions` each part's persist version and `drafts` the parts whose version
+    /// is a draft: all as the build declares them.
+    #[allow(clippy::too_many_arguments)]
     pub fn of(
         components: &[ComponentSig],
         names: &dyn Names,
@@ -141,6 +152,8 @@ impl ReloadShape {
         kinds: &BTreeMap<String, Vec<String>>,
         replicated: &[String],
         offers: &[String],
+        versions: &BTreeMap<String, u16>,
+        drafts: &[String],
     ) -> Self {
         let mut out = ReloadShape {
             uses: Some(uses.to_vec()),
@@ -179,6 +192,8 @@ impl ReloadShape {
                     PartShape {
                         fields,
                         replicated: Some(replicated.contains(&p.local_id)),
+                        version: versions.get(&p.local_id).copied(),
+                        draft: drafts.contains(&p.local_id),
                     },
                 );
             }
@@ -186,8 +201,8 @@ impl ReloadShape {
         out
     }
 
-    /// The newest shape the ledger has of each part it ever recorded (parts only):
-    /// the fallback when nothing better says what the game runs.
+    /// The newest shape the ledger has of each part it ever recorded (parts only),
+    /// each a release: the fallback when nothing better says what the game runs.
     pub fn from_ledger(ledger: &ShapeLedger) -> Self {
         let mut out = ReloadShape::default();
         for part in ledger.parts() {
@@ -216,6 +231,8 @@ impl ReloadShape {
                 PartShape {
                     fields,
                     replicated: None,
+                    version: Some(row.version),
+                    draft: false,
                 },
             );
         }
@@ -230,7 +247,8 @@ impl ReloadShape {
     /// The shape as the text a component carries ([`SECTION`]): a header line, then
     /// a line each for the permissions (`uses`), the amount types (`amounts`), every
     /// component (`component <base part> <Name> <file>`), and every part (`part
-    /// <local id> <replicated|server|?>`) followed by its fields (`field <name>
+    /// <local id> <replicated|server|?> <version|?>`, then `draft` when it is one)
+    /// followed by its fields (`field <name>
     /// <type> <kind|?>`, then what it holds when it holds items or coins). Names,
     /// types and kinds hold no spaces; a file may.
     pub fn to_text(&self) -> String {
@@ -259,7 +277,9 @@ impl ReloadShape {
                 Some(false) => "server",
                 None => "?",
             };
-            let _ = writeln!(out, "part {id} {sent}");
+            let version = part.version.map_or("?".to_string(), |v| v.to_string());
+            let draft = if part.draft { " draft" } else { "" };
+            let _ = writeln!(out, "part {id} {sent} {version}{draft}");
             for f in &part.fields {
                 let kind = f.kind.as_deref().unwrap_or("?");
                 match &f.holds {
@@ -279,9 +299,11 @@ impl ReloadShape {
     /// version of the format, or damaged).
     pub fn from_text(text: &str) -> Option<Self> {
         let mut lines = text.lines();
-        if lines.next()? != HEADER {
-            return None;
-        }
+        let format = match lines.next()? {
+            HEADER => 2,
+            HEADER_1 => 1,
+            _ => return None,
+        };
         let mut out = ReloadShape::default();
         let mut part: Option<String> = None;
         let words = |rest: &str| -> Vec<String> {
@@ -309,7 +331,26 @@ impl ReloadShape {
                     );
                 }
                 "part" => {
-                    let (id, sent) = rest.split_once(' ')?;
+                    let mut it = rest.split(' ');
+                    let (id, sent) = (it.next()?, it.next()?);
+                    let (version, draft) = match format {
+                        1 => (None, false),
+                        _ => {
+                            let version = match it.next()? {
+                                "?" => None,
+                                v => Some(v.parse().ok()?),
+                            };
+                            let draft = match it.next() {
+                                None => false,
+                                Some("draft") => true,
+                                Some(_) => return None,
+                            };
+                            (version, draft)
+                        }
+                    };
+                    if it.next().is_some() {
+                        return None;
+                    }
                     let replicated = match sent {
                         "replicated" => Some(true),
                         "server" => Some(false),
@@ -321,6 +362,8 @@ impl ReloadShape {
                         PartShape {
                             fields: Vec::new(),
                             replicated,
+                            version,
+                            draft,
                         },
                     );
                     part = Some(id.to_string());
@@ -616,6 +659,16 @@ pub fn check(
         let mut kept: BTreeSet<&str> = BTreeSet::new();
         for p in parts(c).iter().filter(|p| !p.settings) {
             let declared = after.parts.get(&p.local_id);
+            // An upgrade runs for a copy saved at a released version older than this
+            // build's (D09). A draft's copies are carried over by name: between two
+            // saves at one draft, what the upgrade sets is carried as any var is.
+            let upgrade_runs = match before.parts.get(&p.local_id) {
+                Some(was) => match (was.version, declared.and_then(|d| d.version)) {
+                    (Some(old), Some(new)) => !was.draft && new > old,
+                    _ => true,
+                },
+                None => true,
+            };
             for (k, &i) in p.vars.iter().enumerate() {
                 let v = &c.vars[i];
                 let ty = shape_ty(v.ty, names);
@@ -650,10 +703,15 @@ pub fn check(
                         .in_file(file),
                     )
                 };
-                let upgrade_help = format!(
-                    "add `upgrade(old) {{ if let before = old.{old_name} {{ {} = … }} }}`",
-                    v.name
-                );
+                // An upgrade that sets it and doesn't run: the copies are a draft's.
+                let upgrade_help = if sets(&v.name) {
+                    "publish first: `upgrade` runs only for copies a release saved, and these were saved by a development draft, which the engine carries over by name".to_string()
+                } else {
+                    format!(
+                        "add `upgrade(old) {{ if let before = old.{old_name} {{ {} = … }} }}`",
+                        v.name
+                    )
+                };
                 if old_part != p.local_id {
                     if let Some(d) = restarts_held(
                         "moving it to another audience starts every copy of it again empty".into(),
@@ -687,8 +745,8 @@ pub fn check(
                     out.push(d);
                     continue;
                 }
-                // What an upgrade sets is the upgrade's to carry.
-                if sets(&v.name) {
+                // What an upgrade sets is the upgrade's to carry, when it runs.
+                if sets(&v.name) && upgrade_runs {
                     continue;
                 }
                 match carried(old, &ty, kind) {
@@ -967,6 +1025,7 @@ mod tests {
             PartShape {
                 fields: vec![],
                 replicated: Some(false),
+                ..Default::default()
             },
         );
         shape.parts.insert(
@@ -978,18 +1037,35 @@ mod tests {
                     field("old", "time", None),
                 ],
                 replicated: Some(true),
+                version: Some(3),
+                draft: true,
             },
         );
         let text = shape.to_text();
         assert_eq!(
             text,
-            "patina-reload-shape 1\nuses gameplay.presentation entity.others\namounts \ncomponent door_log DoorLog scripts/my door log.pta\npart door_log server\npart door_log--public replicated\nfield openings int I64\nfield phase Phase? Option(Enum(a|b))\nfield old time ?\n"
+            "patina-reload-shape 2\nuses gameplay.presentation entity.others\namounts \ncomponent door_log DoorLog scripts/my door log.pta\npart door_log server ?\npart door_log--public replicated 3 draft\nfield openings int I64\nfield phase Phase? Option(Enum(a|b))\nfield old time ?\n"
         );
-        assert_eq!(ReloadShape::from_text(&text), Some(shape));
+        assert_eq!(ReloadShape::from_text(&text), Some(shape.clone()));
+        // Format 1, from before D09, gives no versions.
+        let one = text
+            .replace("patina-reload-shape 2", "patina-reload-shape 1")
+            .replace(" server ?", " server")
+            .replace(" replicated 3 draft", " replicated");
+        let mut unversioned = shape;
+        for part in unversioned.parts.values_mut() {
+            part.version = None;
+            part.draft = false;
+        }
+        assert_eq!(ReloadShape::from_text(&one), Some(unversioned));
+        assert_eq!(
+            ReloadShape::from_text("patina-reload-shape 2\npart a server 1 drafted\n"),
+            None
+        );
         // Permissions not known are not "none".
         let unknown = ReloadShape::default();
         assert_eq!(ReloadShape::from_text(&unknown.to_text()), Some(unknown));
-        assert_eq!(ReloadShape::from_text("patina-reload-shape 2\n"), None);
+        assert_eq!(ReloadShape::from_text("patina-reload-shape 3\n"), None);
         assert_eq!(
             ReloadShape::from_text("patina-reload-shape 1\nwhat\n"),
             None
@@ -1046,7 +1122,17 @@ mod tests {
     }
 
     fn shape(components: &[ComponentSig]) -> ReloadShape {
-        ReloadShape::of(components, &Plain, &[], &[], &BTreeMap::new(), &[], &[])
+        ReloadShape::of(
+            components,
+            &Plain,
+            &[],
+            &[],
+            &BTreeMap::new(),
+            &[],
+            &[],
+            &BTreeMap::new(),
+            &[],
+        )
     }
 
     #[test]

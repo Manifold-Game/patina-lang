@@ -6,38 +6,32 @@
 
 mod review_driver_support;
 
-use review_driver_support::{backend, edit, open, snapshot, versions};
+use patina_db::ReloadShape;
+use review_driver_support::{backend, declared, edit, open, snapshot, versions};
 
 #[test]
-fn a_build_writes_the_package_ledger_first_and_component_last() {
+fn a_build_writes_the_package_component_last() {
     let Some(backend) = backend() else { return };
-    // A mod's first build: no ledger yet, so every file of the package is written.
-    // (A build writes a file only when its bytes differ, and the ledger the mod
-    // carries may already be the one this build gives.)
+    // A mod's first build: every file of the package is written, the component last
+    // (a build writes a file only when its bytes differ). The shape ledger is a
+    // publish's to write (D09), and a build leaves it alone.
     let (disk, mut s) = open(&backend, "patina-counter", &[]);
-    disk.remove("mod/.patina/shapes.txt");
     let out = s.build(true, false).unwrap();
     assert!(out.built, "{:#?}", out.diagnostics);
     assert_eq!(
         disk.take_written(),
-        [
-            "mod/.patina/shapes.txt",
-            "mod/contract.toml",
-            "mod/patina_counter.component.wasm"
-        ]
+        ["mod/contract.toml", "mod/patina_counter.component.wasm"]
     );
     assert!(out.summary.starts_with("patina: built patina-counter in "));
     assert!(out.summary.ends_with("patina_counter.component.wasm"));
 
-    // Data the scripts declare goes between the ledger and the summary.
+    // Data the scripts declare goes before the summary.
     let (disk, mut s) = open(&backend, "patina-coin", &["test-patina"]);
-    disk.remove("mod/.patina/shapes.txt");
     let out = s.build(true, false).unwrap();
     assert!(out.built, "{:#?}", out.diagnostics);
     assert_eq!(
         disk.take_written(),
         [
-            "mod/.patina/shapes.txt",
             "mod/data/amount_kinds/coins.ron",
             "mod/contract.toml",
             "mod/patina_coin.component.wasm"
@@ -75,7 +69,7 @@ fn a_save_that_does_not_compile_writes_nothing() {
     );
     assert!(disk.take_written().is_empty());
     assert!(snapshot(&disk) == before, "no file changed");
-    // The mistake fixed: the save is written, and the shape change counts once.
+    // The mistake fixed: the save is written, a draft of the next version.
     edit(
         &disk,
         "mod/scripts/counter.pta",
@@ -83,8 +77,14 @@ fn a_save_that_does_not_compile_writes_nothing() {
         "clicks += 1",
     );
     assert!(s.build(true, false).unwrap().built);
-    let ledger = disk.text("mod/.patina/shapes.txt").unwrap();
-    assert_eq!(versions(&ledger)["counter--public"], 2, "{ledger}");
+    assert_eq!(
+        declared(
+            &disk,
+            "mod/patina_counter.component.wasm",
+            "counter--public"
+        ),
+        (2, true)
+    );
 }
 
 #[test]
@@ -120,8 +120,11 @@ fn emit_pir_gives_the_mods_functions_as_text() {
     assert!(!pir.contains("fn patina."), "only the mod's own functions");
 }
 
+/// D09: a test mod's committed ledger is its release, and its code that release: no
+/// part the ledger has a row for declares a draft. (A part no release had, as a probe
+/// added since, is a draft of 1.)
 #[test]
-fn the_ledgers_the_test_mods_carry_are_the_ones_a_build_gives() {
+fn the_ledgers_the_test_mods_carry_are_their_code_released() {
     let Some(backend) = backend() else { return };
     for (name, with) in [
         ("patina-counter", vec![]),
@@ -137,11 +140,17 @@ fn the_ledgers_the_test_mods_carry_are_the_ones_a_build_gives() {
         let tracked = disk.text("mod/.patina/shapes.txt").unwrap();
         let out = s.build(true, false).unwrap();
         assert!(out.built, "{name}: {:#?}", out.diagnostics);
-        let built = disk.text("mod/.patina/shapes.txt").unwrap();
-        assert_eq!(
-            versions(&built),
-            versions(&tracked),
-            "{name}: the tracked ledger is stale\n{built}"
-        );
+        let component = s.component_path().to_string_lossy().replace('\\', "/");
+        let shape = ReloadShape::from_component(&disk.get(&component).unwrap())
+            .expect("the component carries its shape");
+        for (part, version) in versions(&tracked) {
+            if let Some(p) = shape.parts.get(&part) {
+                assert_eq!(
+                    (p.version, p.draft),
+                    (Some(version), false),
+                    "{name}: `{part}` moved since its release; the tracked ledger is stale"
+                );
+            }
+        }
     }
 }

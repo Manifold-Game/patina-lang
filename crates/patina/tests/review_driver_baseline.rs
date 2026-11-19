@@ -140,7 +140,7 @@ fn r8_the_component_carries_the_shape_it_is_compared_by() {
     let shape = ReloadShape::from_component(&component).expect("the section");
     assert_eq!(
         shape.to_text(),
-        "patina-reload-shape 1\nuses \namounts \ncomponent counter Counter scripts/counter.pta\npart counter server\npart counter--public replicated\nfield clicks int I64\n"
+        "patina-reload-shape 2\nuses \namounts \ncomponent counter Counter scripts/counter.pta\npart counter server 1\npart counter--public replicated 1\nfield clicks int I64\n"
     );
     // With no component in the folder nothing runs: nothing is compared, whatever
     // the ledger remembers.

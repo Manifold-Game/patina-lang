@@ -91,6 +91,13 @@ impl Disk for Overlay {
             path.display()
         ))
     }
+
+    fn delete(&self, path: &Path) -> Result<(), String> {
+        Err(format!(
+            "{}: the language server writes nothing",
+            path.display()
+        ))
+    }
 }
 
 /// One engine checkout's bundle, read once for every session and again only when

@@ -1893,9 +1893,12 @@ fn what_a_mods_bytes_are() {
     // test for it where they read. And every mod's allocator says why it failed
     // when a run needs more memory than it may have, while `cabi_realloc` keeps an
     // allocator of its own that only traps (D61): 196 bytes, 174 shipped.
+    // D09 (37,606 and 28,425 before): built here with no ledger, every part is a draft
+    // of 1, which the shape the component carries marks and the declarations list
+    // (the engine's E1): 206 bytes, the same shipped.
     assert_eq!(
         (nova.component.len(), shipped(&nova)),
-        (37_606, 28_425),
+        (37_812, 28_631),
         "patina-nova"
     );
     // The belt likewise (31,034 and 23,484 before).
@@ -1912,9 +1915,11 @@ fn what_a_mods_bytes_are() {
     // an owner the engine refuses to find fails the run in its words (D50), and
     // each wait site names its function, which the engine names a resumed call by
     // (D54). Those two were measured together.
+    // D09 (27,843 and 20,496 before): as the nova, every part a draft of 1, 120 bytes,
+    // the same shipped.
     assert_eq!(
         (belt.component.len(), shipped(&belt)),
-        (27_843, 20_496),
+        (27_963, 20_616),
         "patina-belt"
     );
     gate("patina-nova, shipped", shipped(&nova), 33_500);
