@@ -227,9 +227,10 @@ not listed here is still open.
   where a `T?` is wanted is there, `if let`, `??` (with a value, `return` or `fail`) and
   `?.` read one, and an upgrade's `old.x` is an ordinary `T?`. Underneath, a `T?` whose
   `T` has a value it never takes (a task's id 0, an enum's -1, a placed thing's 0) is
-  carried as a `T`; any other carries whether it is there first. A component var may
-  still be optional only for tasks and enums, since a saved part has no field for the
-  rest yet [decided under the owner's delegation, 2026-11-11]. A var that may be `none`
+  carried as a `T`; any other carries whether it is there first. A component var of any
+  plain type, `string`, `text`, `Moment`, `Player` or a placed thing may be optional; an
+  upgrade's `old` doesn't yet read an older optional var of a plain type [decided under the
+  owner's delegation, 2026-11-11; built 2026-11-19, lang-core-1]. A var that may be `none`
   of an enum is, to the engine, the enum or nothing
   [decided under the owner's delegation, 2026-11-13].
 - `match` uses `=>`, `none =>` and `else =>`. Matching on a name narrows it in each arm.
@@ -256,9 +257,10 @@ not listed here is still open.
   In the inspector, an enum setting is a dropdown with fields for the chosen case [A3].
 - `match` takes a case's values apart by position (`.go(steps, fast) => …`, `_` for one
   not wanted, a label where one is written), and matches an entity by what it is
-  (`Player =>`, `who: Player =>`, with `else` required). Not built: `where` on an arm,
-  patterns inside a case's values, literals as patterns, `Entity with X` as an arm
-  [decided under the owner's delegation, 2026-11-14].
+  (`Player =>`, `who: Player =>`, with `else` required). An arm may add `where`, take a
+  case's values apart with patterns of their own, match literals (ints, bools and strings),
+  match `Entity with X`, and `none =>` matches a missing value [decided under the owner's
+  delegation, 2026-11-14; built 2026-11-19, lang-core-1].
 - A case's values may have defaults (`failed(reason: Fail = .other)`), so `.failed` is
   `.failed(.other)` [decided under the owner's delegation, 2026-11-16].
 - `==` compares assets by their key, and entities (an `Entity?` with an `Entity` too) by
@@ -595,8 +597,9 @@ not listed here is still open.
   itself. Fields may hold plain values, places, enum cases and other structs [decided under the owner's delegation, 2026-11-11].
 - An enum whose cases carry values (`enum Step { keep(velocity: Vec3), end(why:
   MotionEnd) }`) is built with `.case(values)` where its type is known, the first value
-  bare and the rest labelled as for a call; a case with no values is `.case`. Matching
-  on the values comes later [decided under the owner's delegation, 2026-11-11].
+  bare and the rest labelled as for a call; a case with no values is `.case`. `match`
+  takes the values apart (see `match`) [decided under the owner's delegation, 2026-11-11;
+  matching built 2026-11-19].
 - A component var may be a place or a struct of plain values that may be missing
   (`sync var anchor: Vec3? = none`): it is saved and synced as an optional record [decided under the owner's delegation, 2026-11-11].
 
@@ -690,12 +693,14 @@ not listed here is still open.
   Since 2026-11-16 a run may build a local list and return it (`var out: [Quest] = []`,
   `out.add(q)`), and a data struct's list fields are read, looped, counted and searched.
   Lists still can't be kept in a component's `var` or crossed to a task [decided under the
-  owner's delegation, 2026-11-16].
+  owner's delegation, 2026-11-16]. A `..T` parameter (`fn min(values: ..int)`) is a list
+  of its arguments [built 2026-11-19].
 - `entity.nearby(X, within: r)` is a list, nearest first, without the entity itself. A
   list is asked `count`, `first`, `last`, `max_by`, `min_by`, `any` and `filter`; on a
-  tie `max_by` and `min_by` keep the earlier item. In this compiler a closure is written
-  only where one of those takes it, and is compiled in place
-  [decided under the owner's delegation, 2026-11-14].
+  tie `max_by` and `min_by` keep the earlier item. A closure may be kept in a `let`, and a
+  component function may stand for one; a closure still can't be passed, returned or kept
+  in a `var` (PROVISIONAL, lang-core-1) [decided under the owner's delegation, 2026-11-14;
+  widened 2026-11-19].
 
 ## Maps
 
