@@ -274,3 +274,54 @@ fn deep_code_formats_on_a_small_stack() {
         .unwrap();
     assert!(out.contains(&format!("let x = {}1", "(".repeat(depth))));
 }
+
+/// What formatting costs, for the spec: run alone, at release, pinned
+/// (`taskset -c 0-3 cargo test --release -p patina-syntax --test format_corpus -- --ignored --nocapture`).
+/// Each file of the corpus that parses, then all of them as one file (to show the cost
+/// grows with the lines and no faster).
+#[test]
+#[ignore = "a measurement, not a check: run it alone"]
+fn format_costs() {
+    let root = root().canonicalize().unwrap();
+    let files: Vec<String> = scripts(&root)
+        .into_iter()
+        .filter(|p| !rel(p).starts_with("engine/"))
+        .map(|p| std::fs::read_to_string(p).unwrap())
+        .filter(|s| patina_syntax::format::format(s).is_ok())
+        .collect();
+    let lines: usize = files.iter().map(|s| s.lines().count()).sum();
+    let measure = |what: &str, texts: &[String], rounds: usize| {
+        let mut best = f64::MAX;
+        for _ in 0..5 {
+            let t = std::time::Instant::now();
+            for _ in 0..rounds {
+                for s in texts {
+                    std::hint::black_box(
+                        patina_syntax::format::format(std::hint::black_box(s)).unwrap(),
+                    );
+                }
+            }
+            best = best.min(t.elapsed().as_secs_f64() / rounds as f64);
+        }
+        let n: usize = texts.iter().map(|s| s.lines().count()).sum();
+        let parse = {
+            let t = std::time::Instant::now();
+            for _ in 0..rounds {
+                for s in texts {
+                    std::hint::black_box(patina_syntax::parse_file(std::hint::black_box(s)));
+                }
+            }
+            t.elapsed().as_secs_f64() / rounds as f64
+        };
+        println!(
+            "{what}: {n} lines in {:.2} ms: {:.3} ms per 1,000 lines (parsing alone {:.3} ms per 1,000)",
+            best * 1e3,
+            best * 1e3 * 1000.0 / n as f64,
+            parse * 1e3 * 1000.0 / n as f64
+        );
+    };
+    println!("{} files, {lines} lines", files.len());
+    measure("each file", &files, 20);
+    let one = files.join("\n");
+    measure("one file", std::slice::from_ref(&one), 20);
+}

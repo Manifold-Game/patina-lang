@@ -49,6 +49,10 @@ fn rebuild(f: &mut Flat, mut inserts: Vec<(usize, Tok)>, deletes: &[usize]) {
     let mut ends = vec![0usize; n + 1];
     let mut out: Vec<Tok> = Vec::with_capacity(n + inserts.len());
     let mut ins = inserts.into_iter().peekable();
+    let mut deleted = vec![false; n];
+    for &d in deletes {
+        deleted[d] = true;
+    }
     let mut carry: Option<Gap> = None;
     let push_added = |out: &mut Vec<Tok>, mut t: Tok| {
         if !t.gap.breaks
@@ -64,7 +68,7 @@ fn rebuild(f: &mut Flat, mut inserts: Vec<(usize, Tok)>, deletes: &[usize]) {
             push_added(&mut out, t);
         }
         starts[i] = out.len();
-        if deletes.contains(&i) {
+        if deleted[i] {
             if let Some(c) = tok.trailing.take()
                 && let Some(prev) = out.last_mut()
             {
