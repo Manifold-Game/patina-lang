@@ -638,6 +638,14 @@ enum FieldArg<'a> {
     Skip,
 }
 
+/// A host function about to be called: what [`Cx::host_member`] holds, boxed,
+/// across the call's arguments.
+struct HostFn {
+    member: Box<crate::prelude::HostMember>,
+    params: Vec<(String, Ty)>,
+    defaults: Vec<Option<Const>>,
+}
+
 /// What is said of one call by what it is written in (see [`Cx::expr`]).
 #[derive(Clone, Copy, Default)]
 struct How {
@@ -4123,16 +4131,51 @@ impl Cx<'_> {
         let Some(args) = call.filter(|_| member.kind == MemberKind::Fn) else {
             return self.host_value(receiver, member, n, call, range);
         };
+        // A level of every nested call of a host function: across its arguments it
+        // holds one box and their list; before and after them is out of line.
+        let Some(f) = self.host_fn_head(member, args) else {
+            return error_expr(range);
+        };
+        let checked = self.args_with(&f.member.name, &f.params, &f.defaults, args, range);
+        self.host_fn_end(receiver, f, checked, n, range, how)
+    }
+
+    /// A host function called with `args`: the function (a brain's memory typed by
+    /// its kind [H6]), its parameters and their defaults. `None` when it is a mistake
+    /// (reported; its arguments checked alone).
+    #[inline(never)]
+    fn host_fn_head(
+        &mut self,
+        member: Box<crate::prelude::HostMember>,
+        args: &[ast::Arg<'_>],
+    ) -> Option<Box<HostFn>> {
         if member.target.as_deref() == Some("guest:block.near") {
             self.near_within(args);
         }
-        // A brain's memory, typed by its kind [H6].
         let Some(member) = self.memory_member(member, args) else {
             self.args_alone(Some(args));
-            return error_expr(range);
+            return None;
         };
-        let (names, defaults) = host_params(&member);
-        let checked = self.args_with(&member.name, &names, &defaults, args, range);
+        let (params, defaults) = host_params(&member);
+        Some(Box::new(HostFn {
+            member,
+            params,
+            defaults,
+        }))
+    }
+
+    /// The call of a host function, its arguments checked.
+    #[inline(never)]
+    fn host_fn_end(
+        &mut self,
+        receiver: Box<Expr>,
+        f: Box<HostFn>,
+        checked: Vec<Expr>,
+        n: &SyntaxToken,
+        range: TextRange,
+        how: How,
+    ) -> Expr {
+        let member = f.member;
         let fails = member.fails.is_some();
         let e = self.host_call_of(receiver, member, checked, n.range, range);
         // A host function that can fail is handled as a mod's is [A1].
