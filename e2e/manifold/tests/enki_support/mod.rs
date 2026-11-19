@@ -16,6 +16,7 @@ use enki::protocol::{BrushBegin, BrushMsg, DEFAULT_SPACE, EditMsg, PROTOCOL, Scr
 use enki_brush_api::OptionValues;
 use manifold_mod_substrate::extensions::InvokeError;
 use manifold_mod_test::{Client, ModTest, ServeOptions, Server};
+use manifold_wasm_host_core::extensions::KernelError;
 
 use crate::support::{Session, player_pack, repo, write};
 
@@ -675,9 +676,48 @@ impl BrushHost for ClientHost<'_> {
         let took = started.elapsed();
         self.costs
             .push((reply.cost.map(|c| (c.used, c.granted)), took));
-        reply
-            .output
-            .map_err(|e| InvokeError::Refused(format!("{e:?}")))
+        let cost = reply.cost;
+        reply.output.map_err(|e| {
+            if !matches!(e, KernelError::BudgetExceeded) {
+                eprintln!(
+                    "enki_support: {mod_id}'s `{entry}` answered {e:?} ({} bytes in; cost {cost:?})",
+                    input.len()
+                );
+                if let Ok(req) = <enki_brush_api::wire::ApplyRequest as enki_brush_api::wire::Message>::decode(input) {
+                    eprintln!(
+                        "enki_support:   region {:?} {:?} ({} value bytes, {} missing words), {} targets, {} options, extensions {:?}",
+                        req.region.min,
+                        req.region.size,
+                        req.region.values.len(),
+                        req.region.missing.len(),
+                        req.targets.len(),
+                        req.options.iter().count(),
+                        req.extensions
+                            .iter()
+                            .map(|x| (x.tag, x.data.len()))
+                            .collect::<Vec<_>>()
+                    );
+                }
+            }
+            invoke_error(e)
+        })
+    }
+}
+
+/// What a mod's `extensions::invoke` answers for the host's error (the engine's own
+/// mapping, `InvokeError::from(KernelError)`): `over-grant` is a `disabled` code.
+fn invoke_error(e: KernelError) -> InvokeError {
+    match e {
+        KernelError::UnknownProvider => InvokeError::UnknownProvider,
+        KernelError::UnknownEntry => InvokeError::UnknownEntry,
+        KernelError::UnknownPoint => InvokeError::UnknownPoint,
+        KernelError::NotAKernel => InvokeError::NotAKernel,
+        KernelError::Refused(why) => InvokeError::Refused(why),
+        KernelError::Trapped => InvokeError::Trapped,
+        KernelError::BudgetExceeded => InvokeError::BudgetExceeded,
+        KernelError::OverGrant => InvokeError::Disabled("over-grant".into()),
+        KernelError::TooLarge => InvokeError::TooLarge,
+        KernelError::Disabled(code) => InvokeError::Disabled(code),
     }
 }
 

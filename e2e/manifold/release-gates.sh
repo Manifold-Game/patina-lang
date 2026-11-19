@@ -33,6 +33,8 @@ GATES=(
     "15|--test browser_dev||unpinned"
     # Prints what publishing takes (jco's and Chromium's time); gates nothing.
     "15|--test publish_costs|"
+    # Needs the `enki` link (Enki's checkout) beside `engine`.
+    "16|--test brushes_load|"
 )
 
 export CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER="taskset -c ${RELEASE_GATES_CPUS:-0-3}"

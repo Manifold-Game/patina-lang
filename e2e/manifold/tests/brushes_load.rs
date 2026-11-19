@@ -1,0 +1,240 @@
+//! Rung 16's costs (stage 6, `specs/rung-16.md` section 4): what a compiled brush
+//! costs Enki's calls. The calls are Enki's own: its `BrushRun` makes them, in its
+//! batches, as its client half's preview and its server's stroke make them, over the
+//! world the server holds. They run on the client's copy of the brush mod loaded on
+//! the game-module sandbox, as a delivered mod loads: its kernel is metered, and every
+//! call starts as made (engine E2), so a call's fuel is a function of its input alone.
+//!
+//! - **Fuel per target at a full batch** (strata): one call over one target (the
+//!   call's base, near enough), and the first call of a stroke of more than a batch
+//!   (4,096 targets). A target's fuel must leave a full batch inside the most a call
+//!   is granted ((8,000,000 − base) / 4,096): past it is a defect of the compiled
+//!   code, never a hint to raise (q8).
+//! - **A reference stroke**: strata over a radius-8 sphere, about 2,100 targets:
+//!   its calls, its fuel and the cells it changes.
+//! - **The preview's latency**: a hover footprint (a radius-5 sphere, 515 targets):
+//!   its calls, the client ticks they take (Enki's preview makes two calls a tick)
+//!   and the time of a call, the best of [`TIMES`].
+//!
+//! Fuel is gated at what was measured and a tenth, rounded down. The time is gated
+//! the same way, and means something only at release, the test binary pinned to the
+//! laptop's full-speed cores and the machine held alone: a release gate, which the
+//! suite ignores and `release-gates.sh` runs. Run without optimisation, the test says
+//! so and stops.
+
+mod enki_support;
+mod support;
+
+use std::time::Duration;
+
+use enki_brush_api::OptionValues;
+use enki_script::stroke::BrushShape;
+use enki_support::{ClientSide, ClientWorld, Preview, Rig, preview, rig};
+
+/// The most fuel the engine grants one kernel call
+/// (`manifold_hook_abi::fuel::CALL_FUEL_CAP`).
+const CALL_CAP: u64 = manifold_hook_abi::fuel::CALL_FUEL_CAP;
+
+/// Targets in a full batch (`enki_brush_api::wire::BATCH_TARGETS`).
+const FULL: u64 = enki_brush_api::wire::BATCH_TARGETS as u64;
+
+/// How often the preview's call is timed: its best time is gated.
+const TIMES: u32 = 20;
+
+/// The gates: each figure at most this. Beside each, what it measured when the gates
+/// were asserted. `None`: printed, not gated yet.
+struct Gates {
+    /// Strata's call over one target.
+    one_target: Option<u64>,
+    /// Strata's fuel a target, from a call of 343 (less the one target's).
+    per_target: Option<u64>,
+    /// Strata's call over a full batch, 4,096 targets.
+    full_batch: Option<u64>,
+    /// The reference stroke's fuel, all its calls.
+    reference: Option<u64>,
+    /// The preview's call, microseconds.
+    preview_us: Option<u64>,
+}
+
+/// Measured at release on the laptop, pinned to CPUs 0-3 with the machine held
+/// alone, engine `6d2df9a353` and Enki `790c6c9`, the brush mod's fuel hint 8,032 +
+/// 1,951 a row (a call granted 7,999,328).
+const GATES: Gates = Gates {
+    // 7,302
+    one_target: Some(8_032),
+    // 1,101 (the share is 1,951)
+    per_target: Some(1_211),
+    // 4,640,123: 1,132 a target
+    full_batch: Some(5_104_135),
+    // 2,882,715: 2,553 targets in 1 call, 2,528 cells changed
+    reference: Some(3_170_986),
+    // 61, 60, 60 and 61 µs in four runs: the highest and a tenth
+    preview_us: Some(67),
+};
+
+fn gated(what: &str, measured: u64, gate: Option<u64>) {
+    match gate {
+        Some(gate) => {
+            eprintln!("gate: {what}: {measured} (gate {gate})");
+            assert!(
+                measured <= gate,
+                "{what}: {measured} is over its gate {gate}"
+            );
+        }
+        None => eprintln!("gate: {what}: {measured} (no gate yet)"),
+    }
+}
+
+/// Strata's run over one dab at its options' defaults, metered.
+fn strata(
+    rig: &mut Rig,
+    side: &ClientSide,
+    at: [i32; 3],
+    shape: BrushShape,
+    radius: u16,
+) -> Preview {
+    let world: ClientWorld = rig.client_world(at, radius);
+    preview(
+        side,
+        &world,
+        "strata",
+        at,
+        shape,
+        radius,
+        1,
+        &OptionValues(Vec::new()),
+    )
+}
+
+/// A call's fuel: every call here is metered.
+fn fuel(p: &Preview, i: usize) -> u64 {
+    p.calls[i].fuel.expect("a metered call")
+}
+
+#[test]
+#[ignore = "release gate: run by e2e/manifold/release-gates.sh"]
+fn what_a_compiled_brush_costs_enki() {
+    if cfg!(debug_assertions) {
+        eprintln!(
+            "brushes_load: built without optimisation; its figures mean something only at release (release-gates.sh)"
+        );
+        return;
+    }
+    let mut rig = rig();
+    let side = ClientSide::load(&mut rig, true);
+    // What each of the brush mod's calls is granted: its `[[extends]]` fuel hint's
+    // line at the point's rows, clamped by the host.
+    let grant = side
+        .hub()
+        .call_grant(enki_brush_api::wire::POINT, enki_support::MOD)
+        .expect("the brush mod extends enki:brush");
+    eprintln!("the brush mod's grant a call: {grant:?}");
+    // Every target in the floor, under its top: strata writes a band at each.
+    let deep = [0, rig.top - 9, 0];
+
+    // One target (a cube of radius 0): the call's base, near enough.
+    let one = strata(&mut rig, &side, deep, BrushShape::Cube, 0);
+    assert_eq!(one.calls.len(), 1);
+    assert_eq!(one.calls[0].targets, 1);
+    let base = fuel(&one, 0);
+    // A target, from a call of 343 (a cube of radius 3), which any grant covers.
+    let some = strata(&mut rig, &side, deep, BrushShape::Cube, 3);
+    assert_eq!(some.calls.len(), 1);
+    let n = some.calls[0].targets;
+    assert_eq!(n, 343);
+    let per_target = (fuel(&some, 0) - base) / (n - 1);
+    let share = (CALL_CAP - base) / FULL;
+    let needs = base + per_target * FULL;
+    eprintln!(
+        "strata: one target {base} fuel; {n} targets {}; {per_target} a target (the share {share}); a full batch needs {needs}, a call is granted {}",
+        fuel(&some, 0),
+        grant.fuel
+    );
+    assert!(
+        per_target < share,
+        "strata costs {per_target} fuel a target, past the share {share}: a full batch can't finish (q8)"
+    );
+
+    // A full batch (a cube of radius 8: 4,913 targets, its first call 4,096) and the
+    // reference stroke (a radius-8 sphere), when a call's grant covers them: the
+    // mod's fuel hint is what makes it.
+    let (mut full_batch, mut all) = (None, None);
+    if needs <= grant.fuel {
+        // From the floor's lowest layer: a cube of radius 8 lists its targets layer
+        // by layer from the bottom, so its first 4,096 are all floor.
+        let low = [0, rig.top - 7, 0];
+        let full = strata(&mut rig, &side, low, BrushShape::Cube, 8);
+        assert_eq!(full.calls[0].targets, FULL, "{:?}", full.calls);
+        let batch = fuel(&full, 0);
+        full_batch = Some(batch);
+        eprintln!(
+            "strata: a full batch {batch} fuel, {} a target",
+            batch / FULL
+        );
+        let reference = strata(&mut rig, &side, low, BrushShape::Sphere, 8);
+        let targets: u64 = reference.calls.iter().map(|c| c.targets).sum();
+        let fuel_all: u64 = (0..reference.calls.len())
+            .map(|i| fuel(&reference, i))
+            .sum();
+        eprintln!(
+            "reference stroke (strata, sphere r8): {targets} targets, {} calls, {fuel_all} fuel, {} cells changed",
+            reference.calls.len(),
+            reference.changes.len()
+        );
+        all = Some(fuel_all);
+    } else {
+        eprintln!(
+            "strata: a full batch ({needs}) is past a call's grant ({}): the brush mod's fuel hint is missing or under its cost",
+            grant.fuel
+        );
+    }
+
+    // The preview of a hover footprint: a radius-5 sphere at the floor's top.
+    let hover = [0, rig.top - 5, 0];
+    let world = rig.client_world(hover, 5);
+    let mut best = Duration::MAX;
+    let mut last = None;
+    for _ in 0..TIMES {
+        let p = preview(
+            &side,
+            &world,
+            "strata",
+            hover,
+            BrushShape::Sphere,
+            5,
+            1,
+            &OptionValues(Vec::new()),
+        );
+        let took: Duration = p.calls.iter().map(|c| c.took).sum();
+        best = best.min(took / p.calls.len() as u32);
+        last = Some(p);
+    }
+    let p = last.expect("timed");
+    let targets: u64 = p.calls.iter().map(|c| c.targets).sum();
+    // A hover footprint is one call, in the tick it is hovered.
+    assert_eq!((p.calls.len(), p.ticks), (1, 1), "{:?}", p.calls);
+    eprintln!(
+        "preview (strata, sphere r5): {targets} targets, {} calls in {} client ticks, best {} µs a call",
+        p.calls.len(),
+        p.ticks,
+        best.as_micros()
+    );
+
+    gated("strata, one target (fuel)", base, GATES.one_target);
+    gated("strata, a target (fuel)", per_target, GATES.per_target);
+    match (full_batch, all) {
+        (Some(full), Some(all)) => {
+            gated("strata, a full batch (fuel)", full, GATES.full_batch);
+            gated("the reference stroke (fuel)", all, GATES.reference);
+        }
+        _ => assert!(
+            GATES.reference.is_none(),
+            "a full batch is past a call's grant: the mod's fuel hint is missing or under its cost"
+        ),
+    }
+    gated(
+        "the preview's call (µs)",
+        best.as_micros() as u64,
+        GATES.preview_us,
+    );
+}
