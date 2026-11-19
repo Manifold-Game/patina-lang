@@ -537,6 +537,10 @@ enum Move {
     let at = c.pos(&hinge, ".slow, steps", 0, 2);
     let h = c.hover(&hinge, at);
     assert!(md(&h).contains("Speed.slow"), "{h:#}");
+    // A name the arm gives a value is its local.
+    let at = c.pos(&hinge, "steps: s)", 0, 7);
+    let h = c.hover(&hinge, at);
+    assert!(md(&h).contains("s: int"), "{h:#}");
     // A value's label names no case.
     let at = c.pos(&hinge, "speed: .slow", 0, 2);
     assert!(!md(&c.hover(&hinge, at)).contains("Speed."));

@@ -66,6 +66,11 @@ fn holds(r: TextRange, offset: u32) -> bool {
 fn target<'a>(a: &'a Analysis, rel: &str, offset: u32) -> Option<Target<'a>> {
     let text = a.text(rel)?;
     let mut best: Option<(u32, Target<'a>)> = None;
+    // The innermost `match` around the cursor, with the type it is on: an arm's
+    // pattern names its cases. A pattern the compiler tests by parts (a literal, a
+    // case nested in a case's values) is itself a typed test, so the smallest
+    // expression there need not be the `match`.
+    let mut matched: Option<(u32, Ty)> = None;
     let consider = |len: u32, t: Target<'a>, best: &mut Option<(u32, Target<'a>)>| {
         if best.as_ref().is_none_or(|(l, _)| len < *l) {
             *best = Some((len, t));
@@ -95,6 +100,11 @@ fn target<'a>(a: &'a Analysis, rel: &str, offset: u32) -> Option<Target<'a>> {
                     && text.get(e.range.start as usize..e.range.end as usize) != Some("entity");
                 if !e.range.is_empty() && holds(e.range, offset) && !implicit {
                     consider(e.range.len(), Target::Expr(e, body), &mut best);
+                    if let ExprKind::Match { scrutinee, .. } = &e.kind
+                        && matched.is_none_or(|(l, _)| e.range.len() < l)
+                    {
+                        matched = Some((e.range.len(), scrutinee.ty));
+                    }
                 }
                 true
             }
@@ -121,9 +131,7 @@ fn target<'a>(a: &'a Analysis, rel: &str, offset: u32) -> Option<Target<'a>> {
     // A case in an arm's pattern is the matched value's type's; one nested in a case's
     // values is that value's type's. A type in a pattern (`Entity with Effects`) is a
     // name like any other.
-    if let (Some(tok), Some((_, Target::Expr(e, _)))) = (tok, &best)
-        && let ExprKind::Match { scrutinee, .. } = &e.kind
-    {
+    if let (Some(tok), Some((_, scrutinee))) = (tok, matched) {
         let path = path_to(tree, tok.range.start);
         let in_arm: Vec<&SyntaxNode> = path
             .iter()
@@ -135,7 +143,14 @@ fn target<'a>(a: &'a Analysis, rel: &str, offset: u32) -> Option<Target<'a>> {
             if in_arm.iter().any(|n| n.kind == SyntaxKind::TypeRef) {
                 return Some(Target::Name(tok));
             }
-            return case_owner(a, &path, scrutinee.ty, tok).map(|ty| Target::Case(ty, tok));
+            if let Some(ty) = case_owner(a, &path, scrutinee, tok) {
+                return Some(Target::Case(ty, tok));
+            }
+            // A name the arm gives a value is a local; a value's label says nothing.
+            return match best {
+                Some((_, t @ Target::Local(..))) => Some(t),
+                _ => None,
+            };
         }
     }
     best.map(|(_, t)| t).or(tok.map(Target::Name))
