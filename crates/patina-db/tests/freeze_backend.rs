@@ -1885,9 +1885,11 @@ fn what_a_mods_bytes_are() {
     // The belt likewise (31,034 and 23,484 before).
     // The belt from E13 as the nova: 31 bytes less, 39 shipped (27,129 and 19,837
     // before).
+    // From engine `8593242cec` (D07) the belt as the nova: one byte more, an empty
+    // list of payload claims (27,098 and 19,798 before).
     assert_eq!(
         (belt.component.len(), shipped(&belt)),
-        (27_098, 19_798),
+        (27_099, 19_799),
         "patina-belt"
     );
     gate("patina-nova, shipped", shipped(&nova), 33_500);
