@@ -79,13 +79,20 @@ fn mods_without_creatures_are_what_main_builds() {
 /// grapple, which declares none, 1,026 bytes less (667 shipped; 29,408 / 22,151
 /// before), re-pinned downward by the orchestrator, 2026-11-18; the others declare
 /// systems and are byte for byte.
+/// From perf-opt-1 (2026-11-19) the optimiser (`patina_ir::opt`) folds each lowered
+/// body: checks on constants, copies read through, unread sets and loads gone. Every
+/// mod is smaller by what its code held of those, the same in both forms: nova 41,
+/// belt 24, grapple 171, towers 434, coin 30, auction 1,272 (its maps' row reads),
+/// crops 408, beltworks 44 (37,146 / 28,006, 27,098 / 19,792, 28,382 / 21,484,
+/// 73,265 / 59,868, 32,765 / 24,308, 53,984 / 43,472, 37,190 / 29,330, 34,299 /
+/// 25,886 before).
 const MAIN: [(&str, (usize, usize)); 8] = [
-    ("patina-nova", (37_146, 28_006)),
-    ("patina-belt", (27_098, 19_792)),
-    ("patina-grapple", (28_382, 21_484)),
-    ("patina-towers", (73_265, 59_868)),
-    ("patina-coin", (32_765, 24_308)),
-    ("patina-auction", (53_984, 43_472)),
-    ("patina-crops", (37_190, 29_330)),
-    ("patina-beltworks", (34_299, 25_886)),
+    ("patina-nova", (37_105, 27_965)),
+    ("patina-belt", (27_074, 19_768)),
+    ("patina-grapple", (28_211, 21_313)),
+    ("patina-towers", (72_831, 59_434)),
+    ("patina-coin", (32_735, 24_278)),
+    ("patina-auction", (52_712, 42_200)),
+    ("patina-crops", (36_782, 28_922)),
+    ("patina-beltworks", (34_255, 25_842)),
 ];

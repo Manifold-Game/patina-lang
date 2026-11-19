@@ -1873,17 +1873,20 @@ fn what_a_mods_bytes_are() {
     // the host directly, by body, lasting id or connection, not in the list of
     // everyone connected: 31 bytes less, 39 shipped (37,177 and 28,051 before).
     // Re-set by the orchestrator, 2026-11-17.
+    // From perf-opt-1 (2026-11-19) the optimiser folds its code: 41 bytes less in
+    // both forms (37,146 and 28,012 before).
     assert_eq!(
         (nova.component.len(), shipped(&nova)),
-        (37_146, 28_012),
+        (37_105, 27_971),
         "patina-nova"
     );
     // The belt likewise (31,034 and 23,484 before).
     // The belt from E13 as the nova: 31 bytes less, 39 shipped (27,129 and 19,837
-    // before).
+    // before). From perf-opt-1 the optimiser folds its code: 24 bytes less in both
+    // forms (27,098 and 19,798 before).
     assert_eq!(
         (belt.component.len(), shipped(&belt)),
-        (27_098, 19_798),
+        (27_074, 19_774),
         "patina-belt"
     );
     gate("patina-nova, shipped", shipped(&nova), 33_500);

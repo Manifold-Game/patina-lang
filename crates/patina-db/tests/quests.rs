@@ -88,8 +88,9 @@ const SEEN_FN: &str = "    fn seen(k: int) -> Seen {
 /// further one, in bytes of a shipped mod, at most. Beside each, what it measured
 /// when the gates were asserted (engine `9f274b2086`, at release).
 const GATES: &[(&str, i64, i64)] = &[
-    // 39 / 4
-    ("a `where` guard", 42, 4),
+    // 27 / 8: from perf-opt-1 the match without a guard folds further than the
+    // second guard's (39 / 4 before; every build smaller).
+    ("a `where` guard", 42, 9),
     // 65 / 62
     ("an optional setting", 71, 68),
     // 472 / 444

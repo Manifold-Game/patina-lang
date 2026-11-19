@@ -1,0 +1,835 @@
+//! The optimiser: passes over finished PIR that remove what the fuel meter would
+//! charge and Cranelift would remove after it (docs/compiler-architecture.md, "The IR:
+//! PIR": the compiler's own optimiser does what Cranelift cannot see for it).
+//!
+//! One unit of fuel is one wasm operator, counted before Cranelift optimises
+//! (`manifold-wasm-meter`'s cost table). Code that checks a constant (`2 == 0`, the
+//! divisor of `% 2` against -1) or copies a local only to read the copy once is cheap
+//! once compiled, and still charged. [`function`] takes it out when a body is lowered,
+//! so the cached body, `--emit pir`, the interpreter's tests and the wasm all see the
+//! same code:
+//!
+//! - **Propagation.** One forward walk keeps, for each local, the constant it holds or
+//!   the local it is a copy of, and puts that in place of each read. Paths meet at a
+//!   block's end, an `if`'s end and every branch to a block (what agrees is kept); a
+//!   loop starts from what held before it, less every local its body writes, which
+//!   holds on every pass through it, so one walk suffices.
+//! - **Folding.** An operation on constants becomes its value, with wasm's semantics
+//!   (wrapping, masked shift counts, comparisons to 0 or 1). An operation that would
+//!   trap (a zero divisor, the smallest int over -1) and a float operation whose
+//!   value is a NaN are left to run, so the trap, and the engine's NaN rewrite, are
+//!   as they were. An `if` or `br_if` on a constant becomes the branch it takes.
+//! - **Dead code.** What follows a `br`, `return`, `trap` or fault in its list is
+//!   never run and goes; a `set` of a local nothing reads goes, when what it works
+//!   out has no effect and cannot trap.
+//!
+//! Faults keep their line: a fault is removed only where its condition is proved
+//! false, and every `Pos` row stays where it was. Nothing here adds an operator to any
+//! path, so a body never costs more fuel than it did. Each pass is a pure function of
+//! the body: no map's iteration order reaches its output.
+
+use std::cell::Cell;
+use std::collections::{BTreeMap, BTreeSet};
+
+use crate::{BinOp, Expr, Function, Inst, Local, Operand, UnOp, ValTy};
+
+thread_local! {
+    static ON: Cell<bool> = const { Cell::new(true) };
+}
+
+/// Whether the optimiser runs (it does, unless a test turned it off with
+/// [`without`]).
+pub fn enabled() -> bool {
+    ON.with(Cell::get)
+}
+
+/// `f`, with the optimiser off: lowering gives what it gave before the optimiser
+/// existed (tests compare the two).
+pub fn without<R>(f: impl FnOnce() -> R) -> R {
+    let before = ON.with(|on| on.replace(false));
+    let out = f();
+    ON.with(|on| on.set(before));
+    out
+}
+
+/// How deeply nested a body these passes take. They recurse once a level, and
+/// lowering must fit a 1 MiB stack at the parser's deepest nesting (call K,
+/// `tests/review_depth.rs`): a body nested deeper is left as lowering made it.
+/// Generated code nests about three levels a source level, so this is about twenty
+/// levels of source.
+pub const MAX_DEPTH: usize = 64;
+
+/// Fold, propagate and drop dead code in `f` (the module docs).
+pub fn function(f: &mut Function) {
+    if !enabled() || depth(&f.body) > MAX_DEPTH {
+        return;
+    }
+    let body = std::mem::take(&mut f.body);
+    let mut fold = Fold { labels: Vec::new() };
+    let mut st = Some(Env::default());
+    f.body = fold.list(body, &mut st);
+    dead_sets(f);
+}
+
+/// The deepest nesting of `body`, counting `body` itself as 1; at most one past
+/// [`MAX_DEPTH`] (the walk stops there).
+pub fn depth(body: &[Inst]) -> usize {
+    let mut max = 0;
+    let mut todo: Vec<(&[Inst], usize)> = vec![(body, 1)];
+    while let Some((list, d)) = todo.pop() {
+        max = max.max(d);
+        if max > MAX_DEPTH {
+            return max;
+        }
+        for i in list {
+            match i {
+                Inst::Block(b) | Inst::Loop(b) => todo.push((b, d + 1)),
+                Inst::If {
+                    then, otherwise, ..
+                } => {
+                    todo.push((then, d + 1));
+                    todo.push((otherwise, d + 1));
+                }
+                _ => {}
+            }
+        }
+    }
+    max
+}
+
+/// What is known at a point of a body: for each local known, the constant it holds
+/// or the local it is a copy of (which holds its own value: never another copy).
+#[derive(Clone, Debug, Default, PartialEq)]
+struct Env {
+    vals: BTreeMap<u32, Operand>,
+}
+
+impl Env {
+    /// What a read of `o` can be replaced by.
+    fn subst(&self, o: Operand) -> Operand {
+        match o {
+            Operand::Local(l) => self.vals.get(&l.0).cloned().unwrap_or(o),
+            o => o,
+        }
+    }
+
+    /// `l` is written: what was known of it, and every copy of it, no longer holds.
+    fn kill(&mut self, l: Local) {
+        self.vals.remove(&l.0);
+        let copy = Operand::Local(l);
+        self.vals.retain(|_, v| *v != copy);
+    }
+
+    /// `l` was just set to `e`.
+    fn learn(&mut self, l: Local, e: &Expr) {
+        if let Expr::Op(o) = e {
+            match o {
+                Operand::Local(x) if *x != l => {
+                    self.vals.insert(l.0, o.clone());
+                }
+                Operand::I32(_)
+                | Operand::I64(_)
+                | Operand::F64(_)
+                | Operand::F32(_)
+                | Operand::Data(_) => {
+                    self.vals.insert(l.0, o.clone());
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// Every local in `written` may change: forget them and their copies.
+    fn forget(&mut self, written: &BTreeSet<u32>) {
+        self.vals.retain(|k, v| {
+            !written.contains(k) && !matches!(v, Operand::Local(x) if written.contains(&x.0))
+        });
+    }
+}
+
+/// Two paths meet: what both know. `None` is a point no path reaches.
+fn meet(a: Option<Env>, b: Option<Env>) -> Option<Env> {
+    match (a, b) {
+        (None, x) | (x, None) => x,
+        (Some(mut a), Some(b)) => {
+            a.vals.retain(|k, v| b.vals.get(k) == Some(v));
+            Some(a)
+        }
+    }
+}
+
+/// A block, `if` or loop being walked: where its branches go, and for a block or an
+/// `if` what the paths that branch out of it know (`None`: none has yet).
+struct Label {
+    is_loop: bool,
+    exits: Option<Env>,
+}
+
+struct Fold {
+    /// The labels around the instruction in hand, innermost last.
+    labels: Vec<Label>,
+}
+
+impl Fold {
+    fn list(&mut self, body: Vec<Inst>, st: &mut Option<Env>) -> Vec<Inst> {
+        let mut out = Vec::with_capacity(body.len());
+        for i in body {
+            if out.last().is_some_and(ends) {
+                break;
+            }
+            self.inst(i, st, &mut out);
+        }
+        out
+    }
+
+    /// A branch to the `depth`-th label out: what this path knows goes with it.
+    fn branch(&mut self, depth: u32, st: &Option<Env>) {
+        let n = self.labels.len();
+        // A branch past the outermost label leaves the function.
+        let Some(label) = (depth as usize)
+            .checked_add(1)
+            .and_then(|d| n.checked_sub(d))
+            .map(|i| &mut self.labels[i])
+        else {
+            return;
+        };
+        if !label.is_loop {
+            label.exits = meet(label.exits.take(), st.clone());
+        }
+    }
+
+    fn inst(&mut self, i: Inst, st: &mut Option<Env>, out: &mut Vec<Inst>) {
+        let s = |st: &Option<Env>, o: Operand| match st {
+            Some(env) => env.subst(o),
+            None => o,
+        };
+        match i {
+            Inst::Set(l, e) => {
+                let e = fold(subst_expr(e, st));
+                if e == Expr::Op(Operand::Local(l)) {
+                    return;
+                }
+                if let Some(env) = st {
+                    env.kill(l);
+                    env.learn(l, &e);
+                }
+                out.push(Inst::Set(l, e));
+            }
+            Inst::Block(b) => {
+                self.labels.push(Label {
+                    is_loop: false,
+                    exits: None,
+                });
+                let body = self.list(b, st);
+                let label = self.labels.pop().expect("pushed above");
+                *st = meet(st.take(), label.exits);
+                emit_block(out, body);
+            }
+            Inst::Loop(b) => {
+                if let Some(env) = st {
+                    let mut written = BTreeSet::new();
+                    writes(&b, &mut written);
+                    env.forget(&written);
+                }
+                self.labels.push(Label {
+                    is_loop: true,
+                    exits: None,
+                });
+                let body = self.list(b, st);
+                self.labels.pop();
+                if !body.is_empty() {
+                    out.push(Inst::Loop(body));
+                }
+            }
+            Inst::If {
+                cond,
+                then,
+                otherwise,
+            } => {
+                let cond = s(st, cond);
+                if let Some(taken) = truth(&cond) {
+                    let body = if taken { then } else { otherwise };
+                    return self.inst(Inst::Block(body), st, out);
+                }
+                self.labels.push(Label {
+                    is_loop: false,
+                    exits: None,
+                });
+                let mut st_then = st.clone();
+                let then = self.list(then, &mut st_then);
+                let mut st_else = st.take();
+                let otherwise = self.list(otherwise, &mut st_else);
+                let label = self.labels.pop().expect("pushed above");
+                *st = meet(meet(st_then, st_else), label.exits);
+                if !then.is_empty() || !otherwise.is_empty() {
+                    out.push(Inst::If {
+                        cond,
+                        then,
+                        otherwise,
+                    });
+                }
+            }
+            Inst::Br(d) => {
+                self.branch(d, st);
+                *st = None;
+                out.push(Inst::Br(d));
+            }
+            Inst::BrIf(c, d) => {
+                let c = s(st, c);
+                match truth(&c) {
+                    Some(true) => {
+                        self.branch(d, st);
+                        *st = None;
+                        out.push(Inst::Br(d));
+                    }
+                    Some(false) => {}
+                    None => {
+                        self.branch(d, st);
+                        out.push(Inst::BrIf(c, d));
+                    }
+                }
+            }
+            Inst::Return(vals) => {
+                let vals = vals.into_iter().map(|v| s(st, v)).collect();
+                *st = None;
+                out.push(Inst::Return(vals));
+            }
+            Inst::Trap => {
+                *st = None;
+                out.push(Inst::Trap);
+            }
+            Inst::Fault {
+                site,
+                reason,
+                subject,
+                text,
+            } => {
+                let subject = subject.map(|o| s(st, o));
+                let text = text.map(|[a, b]| [s(st, a), s(st, b)]);
+                *st = None;
+                out.push(Inst::Fault {
+                    site,
+                    reason,
+                    subject,
+                    text,
+                });
+            }
+            Inst::Pos(p) => out.push(Inst::Pos(p)),
+            Inst::SetGlobal(g, o) => out.push(Inst::SetGlobal(g, s(st, o))),
+            Inst::Store {
+                ty,
+                addr,
+                offset,
+                value,
+            } => out.push(Inst::Store {
+                ty,
+                addr: s(st, addr),
+                offset,
+                value: s(st, value),
+            }),
+            Inst::Copy { dst, src, len } => out.push(Inst::Copy {
+                dst: s(st, dst),
+                src: s(st, src),
+                len: s(st, len),
+            }),
+            Inst::Zero { dst, len } => out.push(Inst::Zero {
+                dst: s(st, dst),
+                len: s(st, len),
+            }),
+            Inst::Call {
+                callee,
+                args,
+                results,
+            } => {
+                let args = args.into_iter().map(|a| s(st, a)).collect();
+                kill_all(st, &results);
+                out.push(Inst::Call {
+                    callee,
+                    args,
+                    results,
+                });
+            }
+            Inst::HostCall {
+                binding,
+                args,
+                results,
+            } => {
+                let args = args.into_iter().map(|a| s(st, a)).collect();
+                kill_all(st, &results);
+                out.push(Inst::HostCall {
+                    binding,
+                    args,
+                    results,
+                });
+            }
+            Inst::Amount { op, args, results } => {
+                let args = args.into_iter().map(|a| s(st, a)).collect();
+                kill_all(st, &results);
+                out.push(Inst::Amount { op, args, results });
+            }
+            Inst::World { op, args, results } => {
+                let args = args.into_iter().map(|a| s(st, a)).collect();
+                kill_all(st, &results);
+                out.push(Inst::World { op, args, results });
+            }
+            Inst::Emit {
+                component,
+                event,
+                public,
+                subject,
+                args,
+            } => {
+                let subject = s(st, subject);
+                let args = args.into_iter().map(|a| s(st, a)).collect();
+                out.push(Inst::Emit {
+                    component,
+                    event,
+                    public,
+                    subject,
+                    args,
+                });
+            }
+            Inst::RunBegin => out.push(Inst::RunBegin),
+            Inst::RunEnd { ok } => out.push(Inst::RunEnd { ok: s(st, ok) }),
+        }
+    }
+}
+
+fn kill_all(st: &mut Option<Env>, results: &[Local]) {
+    if let Some(env) = st {
+        for r in results {
+            env.kill(*r);
+        }
+    }
+}
+
+/// Whether `i` ends its list: nothing after it in the list runs. A fault does: every
+/// backend makes it a trap, or (client code) a return.
+fn ends(i: &Inst) -> bool {
+    matches!(
+        i,
+        Inst::Br(_) | Inst::Return(_) | Inst::Trap | Inst::Fault { .. }
+    )
+}
+
+/// A constant condition's truth.
+fn truth(o: &Operand) -> Option<bool> {
+    match o {
+        Operand::I32(n) => Some(*n != 0),
+        Operand::I64(n) => Some(*n != 0),
+        _ => None,
+    }
+}
+
+/// A block's body onto `out`: nothing when it is empty, its instructions in place of
+/// the block when nothing branches to the block (a `block` costs no fuel, but the
+/// backend keeps a value on the stack only within one list), else the block.
+fn emit_block(out: &mut Vec<Inst>, mut body: Vec<Inst>) {
+    if body.is_empty() {
+        return;
+    }
+    if targets(&body, 0) {
+        out.push(Inst::Block(body));
+        return;
+    }
+    unwrap_branches(&mut body, 0);
+    out.extend(body);
+}
+
+/// Whether a branch in `body`, which is `level` labels inside the block in question,
+/// goes to that block.
+fn targets(body: &[Inst], level: u32) -> bool {
+    body.iter().any(|i| match i {
+        Inst::Br(d) | Inst::BrIf(_, d) => *d == level,
+        Inst::Block(b) | Inst::Loop(b) => targets(b, level + 1),
+        Inst::If {
+            then, otherwise, ..
+        } => targets(then, level + 1) || targets(otherwise, level + 1),
+        _ => false,
+    })
+}
+
+/// The block around `body` (`level` labels out) is taken away: a branch past it
+/// goes one label less far.
+fn unwrap_branches(body: &mut [Inst], level: u32) {
+    for i in body {
+        match i {
+            Inst::Br(d) | Inst::BrIf(_, d) if *d > level => *d -= 1,
+            Inst::Block(b) | Inst::Loop(b) => unwrap_branches(b, level + 1),
+            Inst::If {
+                then, otherwise, ..
+            } => {
+                unwrap_branches(then, level + 1);
+                unwrap_branches(otherwise, level + 1);
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Every local `body` writes, at any depth.
+fn writes(body: &[Inst], into: &mut BTreeSet<u32>) {
+    for i in body {
+        match i {
+            Inst::Set(l, _) => {
+                into.insert(l.0);
+            }
+            Inst::Call { results, .. }
+            | Inst::HostCall { results, .. }
+            | Inst::Amount { results, .. }
+            | Inst::World { results, .. } => into.extend(results.iter().map(|r| r.0)),
+            Inst::Block(b) | Inst::Loop(b) => writes(b, into),
+            Inst::If {
+                then, otherwise, ..
+            } => {
+                writes(then, into);
+                writes(otherwise, into);
+            }
+            _ => {}
+        }
+    }
+}
+
+fn subst_expr(e: Expr, st: &Option<Env>) -> Expr {
+    let Some(env) = st else { return e };
+    match e {
+        Expr::Op(a) => Expr::Op(env.subst(a)),
+        Expr::Bin(op, ty, a, b) => Expr::Bin(op, ty, env.subst(a), env.subst(b)),
+        Expr::Un(op, ty, a) => Expr::Un(op, ty, env.subst(a)),
+        Expr::Load { ty, addr, offset } => Expr::Load {
+            ty,
+            addr: env.subst(addr),
+            offset,
+        },
+        Expr::MemorySize => Expr::MemorySize,
+        Expr::MemoryGrow(a) => Expr::MemoryGrow(env.subst(a)),
+    }
+}
+
+/// `e` with what its constants decide worked out.
+pub fn fold(e: Expr) -> Expr {
+    match e {
+        Expr::Bin(op, ty, a, b) => fold_bin(op, ty, a, b),
+        Expr::Un(op, ty, a) => fold_un(op, ty, a),
+        e => e,
+    }
+}
+
+fn b32(x: bool) -> Operand {
+    Operand::I32(i32::from(x))
+}
+
+/// An `i64` operation on constants, as wasm does it; `None` where it traps.
+fn bin64(op: BinOp, a: i64, b: i64) -> Option<Operand> {
+    use BinOp::*;
+    let v = match op {
+        Add => a.wrapping_add(b),
+        Sub => a.wrapping_sub(b),
+        Mul => a.wrapping_mul(b),
+        DivS => {
+            if b == 0 || (a == i64::MIN && b == -1) {
+                return None;
+            }
+            a / b
+        }
+        RemS => {
+            if b == 0 {
+                return None;
+            }
+            a.wrapping_rem(b)
+        }
+        DivU => {
+            if b == 0 {
+                return None;
+            }
+            ((a as u64) / (b as u64)) as i64
+        }
+        RemU => {
+            if b == 0 {
+                return None;
+            }
+            ((a as u64) % (b as u64)) as i64
+        }
+        And => a & b,
+        Or => a | b,
+        Xor => a ^ b,
+        Shl => a.wrapping_shl(b as u32),
+        ShrS => a.wrapping_shr(b as u32),
+        ShrU => (a as u64).wrapping_shr(b as u32) as i64,
+        Eq => return Some(b32(a == b)),
+        Ne => return Some(b32(a != b)),
+        LtS => return Some(b32(a < b)),
+        LeS => return Some(b32(a <= b)),
+        GtS => return Some(b32(a > b)),
+        GeS => return Some(b32(a >= b)),
+        LtU => return Some(b32((a as u64) < (b as u64))),
+        GeU => return Some(b32((a as u64) >= (b as u64))),
+    };
+    Some(Operand::I64(v))
+}
+
+/// An `i32` operation on constants, as wasm does it; `None` where it traps.
+fn bin32(op: BinOp, a: i32, b: i32) -> Option<Operand> {
+    use BinOp::*;
+    let v = match op {
+        Add => a.wrapping_add(b),
+        Sub => a.wrapping_sub(b),
+        Mul => a.wrapping_mul(b),
+        DivS => {
+            if b == 0 || (a == i32::MIN && b == -1) {
+                return None;
+            }
+            a / b
+        }
+        RemS => {
+            if b == 0 {
+                return None;
+            }
+            a.wrapping_rem(b)
+        }
+        DivU => {
+            if b == 0 {
+                return None;
+            }
+            ((a as u32) / (b as u32)) as i32
+        }
+        RemU => {
+            if b == 0 {
+                return None;
+            }
+            ((a as u32) % (b as u32)) as i32
+        }
+        And => a & b,
+        Or => a | b,
+        Xor => a ^ b,
+        Shl => a.wrapping_shl(b as u32),
+        ShrS => a.wrapping_shr(b as u32),
+        ShrU => (a as u32).wrapping_shr(b as u32) as i32,
+        Eq => return Some(b32(a == b)),
+        Ne => return Some(b32(a != b)),
+        LtS => return Some(b32(a < b)),
+        LeS => return Some(b32(a <= b)),
+        GtS => return Some(b32(a > b)),
+        GeS => return Some(b32(a >= b)),
+        LtU => return Some(b32((a as u32) < (b as u32))),
+        GeU => return Some(b32((a as u32) >= (b as u32))),
+    };
+    Some(Operand::I32(v))
+}
+
+/// An `f64` operation on constants; `None` where its value is a NaN (the engine's
+/// NaN rewrite decides those bits) or the operation is not one floats have.
+fn binf(op: BinOp, a: f64, b: f64) -> Option<Operand> {
+    use BinOp::*;
+    let v = match op {
+        Add => a + b,
+        Sub => a - b,
+        Mul => a * b,
+        DivS => a / b,
+        Eq => return Some(b32(a == b)),
+        Ne => return Some(b32(a != b)),
+        LtS => return Some(b32(a < b)),
+        LeS => return Some(b32(a <= b)),
+        GtS => return Some(b32(a > b)),
+        GeS => return Some(b32(a >= b)),
+        _ => return None,
+    };
+    (!v.is_nan()).then(|| Operand::F64(v.to_bits()))
+}
+
+fn fold_bin(op: BinOp, ty: ValTy, a: Operand, b: Operand) -> Expr {
+    let folded = match (ty, &a, &b) {
+        (ValTy::I32, Operand::I32(x), Operand::I32(y)) => bin32(op, *x, *y),
+        (ValTy::I64, Operand::I64(x), Operand::I64(y)) => bin64(op, *x, *y),
+        (ValTy::F64, Operand::F64(x), Operand::F64(y)) => {
+            binf(op, f64::from_bits(*x), f64::from_bits(*y))
+        }
+        _ => None,
+    };
+    if let Some(v) = folded {
+        return Expr::Op(v);
+    }
+    // One constant: the identities that hold for every value of the other.
+    let int = |o: &Operand| match (ty, o) {
+        (ValTy::I32, Operand::I32(n)) => Some(i64::from(*n)),
+        (ValTy::I64, Operand::I64(n)) => Some(*n),
+        _ => None,
+    };
+    let of = |n: i64| match ty {
+        ValTy::I32 => Operand::I32(n as i32),
+        _ => Operand::I64(n),
+    };
+    if !matches!(ty, ValTy::I32 | ValTy::I64) {
+        return Expr::Bin(op, ty, a, b);
+    }
+    let bits: i64 = if ty == ValTy::I32 { 32 } else { 64 };
+    let (ca, cb) = (int(&a), int(&b));
+    use BinOp::*;
+    let same = match op {
+        Add if cb == Some(0) => Some(a.clone()),
+        Add if ca == Some(0) => Some(b.clone()),
+        Sub if cb == Some(0) => Some(a.clone()),
+        Mul if cb == Some(1) => Some(a.clone()),
+        Mul if ca == Some(1) => Some(b.clone()),
+        Mul if ca == Some(0) || cb == Some(0) => Some(of(0)),
+        And if ca == Some(0) || cb == Some(0) => Some(of(0)),
+        And if cb == Some(-1) => Some(a.clone()),
+        And if ca == Some(-1) => Some(b.clone()),
+        Or if cb == Some(0) => Some(a.clone()),
+        Or if ca == Some(0) => Some(b.clone()),
+        Or if ca == Some(-1) || cb == Some(-1) => Some(of(-1)),
+        Xor if cb == Some(0) => Some(a.clone()),
+        Xor if ca == Some(0) => Some(b.clone()),
+        Shl | ShrS | ShrU if cb.is_some_and(|n| n & (bits - 1) == 0) => Some(a.clone()),
+        Shl | ShrS | ShrU if ca == Some(0) => Some(of(0)),
+        DivS | DivU if cb == Some(1) => Some(a.clone()),
+        _ => None,
+    };
+    match same {
+        Some(o) => Expr::Op(o),
+        None => Expr::Bin(op, ty, a, b),
+    }
+}
+
+fn fold_un(op: UnOp, ty: ValTy, a: Operand) -> Expr {
+    const SIGN: u64 = 1 << 63;
+    let v = match (op, &a) {
+        (UnOp::Eqz, Operand::I32(n)) => Some(b32(*n == 0)),
+        (UnOp::Eqz, Operand::I64(n)) => Some(b32(*n == 0)),
+        (UnOp::Wrap, Operand::I64(n)) => Some(Operand::I32(*n as i32)),
+        (UnOp::ExtendU, Operand::I32(n)) => Some(Operand::I64(i64::from(*n as u32))),
+        (UnOp::ExtendS, Operand::I32(n)) => Some(Operand::I64(i64::from(*n))),
+        (UnOp::FNeg, Operand::F64(bits)) if !f64::from_bits(*bits).is_nan() => {
+            Some(Operand::F64(bits ^ SIGN))
+        }
+        (UnOp::I64ToF64, Operand::I64(n)) => Some(Operand::F64((*n as f64).to_bits())),
+        _ => None,
+    };
+    match v {
+        Some(o) => Expr::Op(o),
+        None => Expr::Un(op, ty, a),
+    }
+}
+
+/// Whether working out `e` can be left undone: it has no effect and cannot trap.
+/// A load counts: lowered code loads only what it laid out.
+fn pure(e: &Expr) -> bool {
+    match e {
+        Expr::Op(_) | Expr::Un(..) | Expr::Load { .. } | Expr::MemorySize => true,
+        Expr::MemoryGrow(_) => false,
+        Expr::Bin(op, ty, _, b) => match (op, ty) {
+            (BinOp::DivS | BinOp::RemS | BinOp::DivU | BinOp::RemU, ValTy::I32 | ValTy::I64) => {
+                // A constant divisor other than 0 and -1 cannot trap.
+                matches!(b, Operand::I32(n) if *n != 0 && *n != -1)
+                    || matches!(b, Operand::I64(n) if *n != 0 && *n != -1)
+            }
+            _ => true,
+        },
+    }
+}
+
+/// Each operand `i` reads itself (not those of instructions inside it).
+pub fn operands<'i>(i: &'i Inst, each: &mut dyn FnMut(&'i Operand)) {
+    match i {
+        Inst::Set(_, e) => match e {
+            Expr::Op(a) | Expr::Un(_, _, a) | Expr::MemoryGrow(a) => each(a),
+            Expr::Bin(_, _, a, b) => {
+                each(a);
+                each(b);
+            }
+            Expr::Load { addr, .. } => each(addr),
+            Expr::MemorySize => {}
+        },
+        Inst::SetGlobal(_, o) | Inst::BrIf(o, _) => each(o),
+        Inst::Store { addr, value, .. } => {
+            each(addr);
+            each(value);
+        }
+        Inst::Copy { dst, src, len } => {
+            each(dst);
+            each(src);
+            each(len);
+        }
+        Inst::Zero { dst, len } => {
+            each(dst);
+            each(len);
+        }
+        Inst::Call { args, .. }
+        | Inst::HostCall { args, .. }
+        | Inst::Amount { args, .. }
+        | Inst::World { args, .. } => args.iter().for_each(each),
+        Inst::If { cond, .. } => each(cond),
+        Inst::Return(vals) => vals.iter().for_each(each),
+        Inst::Fault { subject, text, .. } => {
+            subject.iter().for_each(&mut *each);
+            text.iter().flatten().for_each(each);
+        }
+        Inst::Emit { subject, args, .. } => {
+            each(subject);
+            args.iter().for_each(each);
+        }
+        Inst::RunEnd { ok } => each(ok),
+        Inst::Block(_)
+        | Inst::Loop(_)
+        | Inst::Br(_)
+        | Inst::Trap
+        | Inst::Pos(_)
+        | Inst::RunBegin => {}
+    }
+}
+
+/// How many times each local is read in `body`.
+fn reads(body: &[Inst], into: &mut [u32]) {
+    for i in body {
+        operands(i, &mut |o| {
+            if let Operand::Local(l) = o {
+                into[l.0 as usize] += 1;
+            }
+        });
+        match i {
+            Inst::Block(b) | Inst::Loop(b) => reads(b, into),
+            Inst::If {
+                then, otherwise, ..
+            } => {
+                reads(then, into);
+                reads(otherwise, into);
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Take out every `set` of a local nothing reads whose value is [`pure`], until none
+/// is left; then the blocks, loops and `if`s left empty.
+fn dead_sets(f: &mut Function) {
+    loop {
+        let mut counts = vec![0u32; f.locals.len()];
+        reads(&f.body, &mut counts);
+        let mut gone = false;
+        drop_unread(&mut f.body, &counts, &mut gone);
+        if !gone {
+            return;
+        }
+    }
+}
+
+fn drop_unread(body: &mut Vec<Inst>, counts: &[u32], gone: &mut bool) {
+    body.retain_mut(|i| match i {
+        Inst::Set(l, e) if counts[l.0 as usize] == 0 && pure(e) => {
+            *gone = true;
+            false
+        }
+        Inst::Block(b) | Inst::Loop(b) => {
+            drop_unread(b, counts, gone);
+            !b.is_empty()
+        }
+        Inst::If {
+            then, otherwise, ..
+        } => {
+            drop_unread(then, counts, gone);
+            drop_unread(otherwise, counts, gone);
+            !then.is_empty() || !otherwise.is_empty()
+        }
+        _ => true,
+    });
+}

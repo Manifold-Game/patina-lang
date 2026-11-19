@@ -16,6 +16,7 @@ pub mod build;
 pub mod frame;
 pub mod lower;
 pub mod maps;
+pub mod opt;
 pub mod print;
 pub mod runtime;
 pub mod suspend;

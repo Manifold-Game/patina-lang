@@ -688,6 +688,7 @@ fn lower_body_in(
         resolve_labels(&mut code, &mut Vec::new());
     }
     lw.f.body = code;
+    crate::opt::function(&mut lw.f);
     Lowered {
         label: (body.qualified.clone(), pos(body.header)),
         function: lw.f,

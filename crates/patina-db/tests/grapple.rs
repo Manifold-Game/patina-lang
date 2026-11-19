@@ -391,9 +391,11 @@ fn the_cost_of_a_motion_in_code() {
     // From rung 15 a mod that declares no system exports no `plugin-systems`, which
     // the engine never calls for it: 1,026 bytes less, its core 159 (26,105 and
     // 14,192 before). Re-pinned downward by the orchestrator, 2026-11-18.
+    // From perf-opt-1 (2026-11-19) the optimiser folds its code: 115 bytes less,
+    // all of it code (25,079 and 14,033 before).
     assert_eq!(
         (one.component.len(), one.core.len()),
-        (25_079, 14_033),
+        (24_964, 13_918),
         "the grapple"
     );
     let s1 = sizes(&one.core);

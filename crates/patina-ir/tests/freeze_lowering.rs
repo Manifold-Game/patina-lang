@@ -272,8 +272,11 @@ component Ice: Freezable {
 /// run's frames go to the host before it and are read again after.
 #[test]
 fn a_call_through_a_trait_is_one_entry_whoever_offers() {
-    let c = compile(&format!(
-        "{FREEZABLE}
+    // How this is lowered, before the optimiser folds it (`patina_ir::opt`, whose
+    // own tests hold the folded code to the same values).
+    let c = patina_ir::opt::without(|| {
+        compile(&format!(
+            "{FREEZABLE}
 component Nova {{
     sync var hits = 0
 
@@ -287,7 +290,8 @@ component Nova {{
     }}
 }}
 "
-    ));
+        ))
+    });
     let pir = c.pir("Nova.chill");
     // The thing is three values, then the time.
     assert!(

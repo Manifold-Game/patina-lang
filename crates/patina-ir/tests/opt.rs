@@ -1,0 +1,531 @@
+//! The optimiser (`patina_ir::opt`): each rule on hand-built PIR, and lowered code
+//! run by the interpreter with the optimiser on and off, which must give the same
+//! values and fail with the same reason on the same line, for every input tried.
+
+use patina_interp::front::compile;
+use patina_interp::world::World;
+use patina_interp::{Trap, Val};
+use patina_ir::{BinOp, Expr, Function, Inst, Local, Operand, SrcPos, UnOp, ValTy, opt, verify};
+
+fn l(n: u32) -> Operand {
+    Operand::Local(Local(n))
+}
+
+/// A function of `params` i64 parameters and `locals` more, with `body`, optimised
+/// and verified.
+fn optimised(params: usize, locals: &[ValTy], body: Vec<Inst>) -> Function {
+    optimised_with(vec![ValTy::I64; params], locals, body)
+}
+
+fn optimised_with(params: Vec<ValTy>, locals: &[ValTy], body: Vec<Inst>) -> Function {
+    let mut f = Function::new("t", params, vec![ValTy::I64]);
+    for t in locals {
+        f.local(*t);
+    }
+    f.body = body;
+    opt::function(&mut f);
+    verify::verify_function(&f, false).unwrap();
+    f
+}
+
+fn fault(site: u32) -> Inst {
+    Inst::Fault {
+        site,
+        reason: "boom".into(),
+        subject: None,
+        text: None,
+    }
+}
+
+fn has_fault(body: &[Inst]) -> bool {
+    body.iter().any(|i| match i {
+        Inst::Fault { .. } => true,
+        Inst::Block(b) | Inst::Loop(b) => has_fault(b),
+        Inst::If {
+            then, otherwise, ..
+        } => has_fault(then) || has_fault(otherwise),
+        _ => false,
+    })
+}
+
+#[test]
+fn a_check_on_a_constant_goes() {
+    // `x % 2`'s zero check: `2 == 0` is false, so its fault can't happen.
+    let f = optimised(
+        1,
+        &[ValTy::I32],
+        vec![
+            Inst::Set(Local(1), Expr::Un(UnOp::Eqz, ValTy::I64, Operand::I64(2))),
+            Inst::If {
+                cond: l(1),
+                then: vec![fault(0)],
+                otherwise: vec![],
+            },
+            Inst::Return(vec![l(0)]),
+        ],
+    );
+    assert_eq!(f.body, vec![Inst::Return(vec![l(0)])]);
+}
+
+#[test]
+fn a_check_that_fires_stays_and_ends_the_path() {
+    // A zero divisor: the fault always fires, and what follows it goes.
+    let f = optimised(
+        1,
+        &[ValTy::I32, ValTy::I64],
+        vec![
+            Inst::Pos(SrcPos {
+                file: 0,
+                line: 3,
+                col: 1,
+            }),
+            Inst::Set(Local(1), Expr::Un(UnOp::Eqz, ValTy::I64, Operand::I64(0))),
+            Inst::If {
+                cond: l(1),
+                then: vec![fault(7)],
+                otherwise: vec![],
+            },
+            Inst::Set(
+                Local(2),
+                Expr::Bin(BinOp::DivS, ValTy::I64, l(0), Operand::I64(0)),
+            ),
+            Inst::Return(vec![l(2)]),
+        ],
+    );
+    assert_eq!(
+        f.body,
+        vec![
+            Inst::Pos(SrcPos {
+                file: 0,
+                line: 3,
+                col: 1
+            }),
+            fault(7)
+        ]
+    );
+}
+
+#[test]
+fn a_division_that_traps_is_not_folded() {
+    let f = optimised(
+        0,
+        &[ValTy::I64],
+        vec![
+            Inst::Set(
+                Local(0),
+                Expr::Bin(
+                    BinOp::DivS,
+                    ValTy::I64,
+                    Operand::I64(i64::MIN),
+                    Operand::I64(-1),
+                ),
+            ),
+            Inst::Return(vec![l(0)]),
+        ],
+    );
+    assert!(matches!(
+        &f.body[0],
+        Inst::Set(_, Expr::Bin(BinOp::DivS, ..))
+    ));
+}
+
+#[test]
+fn a_float_that_would_be_a_nan_is_not_folded() {
+    let inf = f64::INFINITY.to_bits();
+    let mut f = Function::new("t", vec![], vec![ValTy::F64]);
+    let x = f.local(ValTy::F64);
+    f.body = vec![
+        Inst::Set(
+            x,
+            Expr::Bin(BinOp::Sub, ValTy::F64, Operand::F64(inf), Operand::F64(inf)),
+        ),
+        Inst::Return(vec![Operand::Local(x)]),
+    ];
+    opt::function(&mut f);
+    assert!(matches!(
+        &f.body[0],
+        Inst::Set(_, Expr::Bin(BinOp::Sub, ..))
+    ));
+}
+
+#[test]
+fn a_copy_is_not_read_through_once_its_source_changes() {
+    // x = y; y = 5; return x: x is y's old value, not 5.
+    let f = optimised(
+        1,
+        &[ValTy::I64],
+        vec![
+            Inst::Set(Local(1), Expr::Op(l(0))),
+            Inst::Set(Local(0), Expr::Op(Operand::I64(5))),
+            Inst::Return(vec![l(1)]),
+        ],
+    );
+    assert_eq!(f.body.last(), Some(&Inst::Return(vec![l(1)])));
+}
+
+#[test]
+fn a_copy_read_once_is_read_through() {
+    let f = optimised(
+        1,
+        &[ValTy::I64, ValTy::I64],
+        vec![
+            Inst::Set(Local(1), Expr::Op(l(0))),
+            Inst::Set(
+                Local(2),
+                Expr::Bin(BinOp::Add, ValTy::I64, l(1), Operand::I64(3)),
+            ),
+            Inst::Return(vec![l(2)]),
+        ],
+    );
+    assert_eq!(
+        f.body,
+        vec![
+            Inst::Set(
+                Local(2),
+                Expr::Bin(BinOp::Add, ValTy::I64, l(0), Operand::I64(3))
+            ),
+            Inst::Return(vec![l(2)]),
+        ]
+    );
+}
+
+#[test]
+fn a_loop_does_not_see_its_first_pass_as_every_pass() {
+    // i = 0; loop { if i >= 10 { leave }; i = i + 1; again }; return i
+    let f = optimised(
+        0,
+        &[ValTy::I64, ValTy::I32],
+        vec![
+            Inst::Set(Local(0), Expr::Op(Operand::I64(0))),
+            Inst::Block(vec![Inst::Loop(vec![
+                Inst::Set(
+                    Local(1),
+                    Expr::Bin(BinOp::GeS, ValTy::I64, l(0), Operand::I64(10)),
+                ),
+                Inst::BrIf(l(1), 1),
+                Inst::Set(
+                    Local(0),
+                    Expr::Bin(BinOp::Add, ValTy::I64, l(0), Operand::I64(1)),
+                ),
+                Inst::Br(0),
+            ])]),
+            Inst::Return(vec![l(0)]),
+        ],
+    );
+    let Inst::Block(b) = &f.body[1] else {
+        panic!("{:#?}", f.body)
+    };
+    let Inst::Loop(body) = &b[0] else {
+        panic!("{b:#?}")
+    };
+    assert!(matches!(
+        &body[0],
+        Inst::Set(_, Expr::Bin(BinOp::GeS, _, Operand::Local(_), _))
+    ));
+    assert_eq!(f.body.last(), Some(&Inst::Return(vec![l(0)])));
+}
+
+#[test]
+fn paths_that_meet_keep_what_both_know() {
+    let both = |a: i64, b: i64| {
+        optimised_with(
+            vec![ValTy::I32],
+            &[ValTy::I64],
+            vec![
+                Inst::If {
+                    cond: Operand::Local(Local(0)),
+                    then: vec![Inst::Set(Local(1), Expr::Op(Operand::I64(a)))],
+                    otherwise: vec![Inst::Set(Local(1), Expr::Op(Operand::I64(b)))],
+                },
+                Inst::Return(vec![l(1)]),
+            ],
+        )
+    };
+    let same = both(4, 4);
+    assert_eq!(same.body.last(), Some(&Inst::Return(vec![Operand::I64(4)])));
+    let differ = both(4, 5);
+    assert_eq!(differ.body.last(), Some(&Inst::Return(vec![l(1)])));
+}
+
+#[test]
+fn a_branch_out_of_a_block_carries_what_it_knew() {
+    // block { x = 1; br_if c 0; x = 2 }; return x: x is 1 or 2.
+    let f = optimised(
+        1,
+        &[ValTy::I64, ValTy::I32],
+        vec![
+            Inst::Set(Local(2), Expr::Un(UnOp::Wrap, ValTy::I64, l(0))),
+            Inst::Block(vec![
+                Inst::Set(Local(1), Expr::Op(Operand::I64(1))),
+                Inst::BrIf(l(2), 0),
+                Inst::Set(Local(1), Expr::Op(Operand::I64(2))),
+            ]),
+            Inst::Return(vec![l(1)]),
+        ],
+    );
+    assert_eq!(f.body.last(), Some(&Inst::Return(vec![l(1)])));
+}
+
+#[test]
+fn an_if_on_a_constant_is_its_branch_and_branches_past_it_still_land() {
+    // block { if 1 { br 1 } ; x = 9 }: the `if` goes, its `br 1` becomes `br 0`
+    // (the block it left is the one around it now), and what follows goes.
+    let f = optimised(
+        0,
+        &[ValTy::I64],
+        vec![
+            Inst::Set(Local(0), Expr::Op(Operand::I64(1))),
+            Inst::Block(vec![
+                Inst::If {
+                    cond: Operand::I32(1),
+                    then: vec![Inst::Br(1)],
+                    otherwise: vec![],
+                },
+                Inst::Set(Local(0), Expr::Op(Operand::I64(9))),
+            ]),
+            Inst::Return(vec![l(0)]),
+        ],
+    );
+    assert_eq!(f.body.last(), Some(&Inst::Return(vec![Operand::I64(1)])));
+    assert!(!format!("{:?}", f.body).contains("I64(9)"), "{:#?}", f.body);
+}
+
+#[test]
+fn a_body_too_deep_is_left_as_it_is() {
+    let mut body = vec![Inst::Return(vec![Operand::I64(0)])];
+    for _ in 0..opt::MAX_DEPTH + 1 {
+        body = vec![Inst::Block(body)];
+    }
+    let mut f = Function::new("t", vec![], vec![ValTy::I64]);
+    f.body = body.clone();
+    opt::function(&mut f);
+    assert_eq!(f.body, body);
+}
+
+#[test]
+fn a_fault_in_a_check_that_can_fire_stays() {
+    let f = optimised(
+        1,
+        &[ValTy::I32],
+        vec![
+            Inst::Set(Local(1), Expr::Un(UnOp::Eqz, ValTy::I64, l(0))),
+            Inst::If {
+                cond: l(1),
+                then: vec![fault(0)],
+                otherwise: vec![],
+            },
+            Inst::Return(vec![l(0)]),
+        ],
+    );
+    assert!(has_fault(&f.body));
+}
+
+// ---- lowered code, run both ways ----
+
+const SRC: &str = "component K {
+    var out = 0
+
+    pub fn arith(a: int, b: int) -> int {
+        let x = a % 2 + a div 2 + a % 7 + a div 7 + a % -3 + a div -3
+        let y = 3 * a + 1 - 5
+        let z = a * b + a - b
+        return x + y + z
+    }
+
+    pub fn divides(a: int, b: int) -> int {
+        return a div b + a % b
+    }
+
+    pub fn collatz(top: int) -> int {
+        var total = 0
+        for start in 1..top {
+            var n = start
+            while n != 1 {
+                if n % 2 == 0 {
+                    n = n div 2
+                } else {
+                    n = 3 * n + 1
+                }
+                total += 1
+            }
+        }
+        return total
+    }
+
+    pub fn counted(most: int, limit: float) -> int {
+        var i = 0
+        var z = 0.0
+        while i < most && z <= limit {
+            z = z * 1.5 + 1.0
+            i += 1
+        }
+        return i
+    }
+
+    pub fn shifts(a: int) -> int {
+        var s = 0
+        if a > 0 && a < 1000 {
+            s = a * 4 div 4
+        } else {
+            s = 0 - a
+        }
+        let k = 16
+        return s + a % k + a div k
+    }
+
+    pub fn store(a: int) {
+        out = a * 2
+        if a > 5 {
+            out = out + 1
+        }
+    }
+}
+";
+
+/// What a call came to: its values, or the fault and its line.
+#[derive(Debug, PartialEq)]
+enum End {
+    Vals(Vec<i64>),
+    Fault(String, u32),
+    Other(String),
+}
+
+fn end(r: Result<Vec<Val>, Trap>) -> End {
+    match r {
+        Ok(v) => End::Vals(
+            v.into_iter()
+                .map(|x| match x {
+                    Val::I64(n) => n,
+                    Val::I32(n) => i64::from(n),
+                    Val::F64(f) => f.to_bits() as i64,
+                    Val::F32(f) => i64::from(f.to_bits()),
+                })
+                .collect(),
+        ),
+        Err(Trap::Fault { reason, line }) => End::Fault(reason, line),
+        Err(other) => End::Other(format!("{other:?}")),
+    }
+}
+
+/// Inputs at the edges of the int range and a few in between.
+fn edges() -> Vec<i64> {
+    let mut v = vec![
+        i64::MIN,
+        i64::MIN + 1,
+        i64::MIN / 2,
+        i64::MIN / 3,
+        -1000,
+        -17,
+        -16,
+        -7,
+        -3,
+        -2,
+        -1,
+        0,
+        1,
+        2,
+        3,
+        7,
+        16,
+        17,
+        1000,
+        i64::MAX / 3,
+        i64::MAX / 3 + 1,
+        i64::MAX / 2,
+        i64::MAX - 1,
+        i64::MAX,
+    ];
+    let mut seed: u64 = 0x2545_F491_4F6C_DD1D;
+    for _ in 0..24 {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        v.push(seed as i64 >> (seed % 60));
+    }
+    v
+}
+
+fn both_ways(qualified: &str, args: &[Val]) -> (End, End) {
+    let on = compile(SRC);
+    let off = opt::without(|| compile(SRC));
+    let mut w_on = World::new(&on);
+    let mut w_off = World::new(&off);
+    (
+        end(w_on.call(qualified, args)),
+        end(w_off.call(qualified, args)),
+    )
+}
+
+#[test]
+fn the_same_values_and_faults_on_and_off() {
+    let on = compile(SRC);
+    let off = opt::without(|| compile(SRC));
+    let mut tried = 0;
+    for a in edges() {
+        for b in edges() {
+            for name in ["K.arith", "K.divides"] {
+                let args = [Val::I64(a), Val::I64(b)];
+                let got = end(World::new(&on).call(name, &args));
+                let want = end(World::new(&off).call(name, &args));
+                assert_eq!(got, want, "{name}({a}, {b})");
+                tried += 1;
+            }
+        }
+        let args = [Val::I64(a)];
+        let got = end(World::new(&on).call("K.shifts", &args));
+        let want = end(World::new(&off).call("K.shifts", &args));
+        assert_eq!(got, want, "K.shifts({a})");
+    }
+    assert!(tried > 4000);
+}
+
+#[test]
+fn loops_give_the_same_answers() {
+    for top in [1, 2, 10, 300] {
+        let (on, off) = both_ways("K.collatz", &[Val::I64(top)]);
+        assert_eq!(on, off, "collatz({top})");
+    }
+    assert_eq!(
+        both_ways("K.collatz", &[Val::I64(10)]).0,
+        End::Vals(vec![1 + 7 + 2 + 5 + 8 + 16 + 3 + 19 + 6]),
+        "the sum of the Collatz steps of 1..10"
+    );
+    for (most, limit) in [(0, 10.0), (5, 1e9), (100, 50.0), (i64::MAX, 1e3)] {
+        let args = [Val::I64(most), Val::F64(limit)];
+        let (on, off) = both_ways("K.counted", &args);
+        assert_eq!(on, off, "counted({most}, {limit})");
+    }
+}
+
+#[test]
+fn a_var_written_is_the_same() {
+    for a in [-3, 0, 5, 6, i64::MAX / 2, i64::MAX] {
+        let on = compile(SRC);
+        let off = opt::without(|| compile(SRC));
+        let mut w_on = World::new(&on);
+        let mut w_off = World::new(&off);
+        let r_on = end(w_on.call("K.store", &[Val::I64(a)]).map(|_| vec![]));
+        let r_off = end(w_off.call("K.store", &[Val::I64(a)]).map(|_| vec![]));
+        assert_eq!(r_on, r_off, "store({a})");
+        if r_on == End::Vals(vec![]) {
+            assert_eq!(w_on.int("K", "out"), w_off.int("K", "out"), "store({a})");
+        }
+    }
+}
+
+#[test]
+fn the_optimiser_takes_the_constant_checks_out() {
+    let on = compile(SRC);
+    let off = opt::without(|| compile(SRC));
+    let count = |c: &patina_interp::front::Compiled| c.pir("K.collatz").lines().count();
+    assert!(
+        count(&on) * 10 < count(&off) * 8,
+        "the folded body is a fifth shorter at least: {} lines, {} before\n{}",
+        count(&on),
+        count(&off),
+        on.pir("K.collatz")
+    );
+    // `n % 2` checks its divisor against 0 and -1 no more.
+    assert!(!on.pir("K.collatz").contains("Eqz.I64 2i64"));
+    assert!(!on.pir("K.collatz").contains("Eq.I64 2i64, -1i64"));
+}
