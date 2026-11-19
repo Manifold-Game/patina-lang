@@ -99,7 +99,7 @@ fn_sig       = 'fn' ident '(' param_list? ')' [ '->' type ] [ 'fails' Type ] ;
 param_list   = param { ',' param } ;
 param        = ident [ ident ] ':' [ '..' ] type [ '=' expr ] ;         (* `values: ..int` = any number [C12] *)
 (* `for length: time`: a function's parameter whose label (what a call writes) is a *)
-(* keyword no body can read, then the name its body reads (P0224 without one).      *)
+(* keyword no body can read, then the name its body reads (P0225 without one).      *)
 
 handler      = [ 'predicted' ] 'on' trigger block_body ;                (* [D4, T5, A7, P2] *)
 trigger      = 'every' interval

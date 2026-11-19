@@ -4319,7 +4319,7 @@ fn fn_sig(
         {
             diags.push(
                 Diagnostic::error(
-                    "P0224",
+                    "P0225",
                     label.range,
                     format!(
                         "the body can't read `{}`: give it a name, `{} length: time`",
