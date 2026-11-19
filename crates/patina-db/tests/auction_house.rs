@@ -118,8 +118,12 @@ const GATES: &[(&str, i64, i64)] = &[
     // compare's reads it. Both builds are smaller; the difference is the load
     // (12 before).
     ("player equality (against an int compare)", 43, 0),
-    // 2,042 / 467
-    ("a request handler", 2_246, 513),
+    // 2,042 / 467. From N08 (2026-11-19) a mod whose requests carry a `string`
+    // checks each for UTF-8 and refuses one that isn't in words: the probe's handler
+    // takes one, 2,968 / 467 (2,233 before; the check 365, the warning's
+    // `diagnostics.log` import and words 370). Re-gated at measured + 10%, approved by
+    // the orchestrator as a trade (a correctness check worth its bytes).
+    ("a request handler", 3_264, 513),
     // 254
     ("`now()` and moment arithmetic (against an int)", 279, 0),
     // 11 / 51: from perf-opt-1 `carried`, small, is inlined where the probe calls
