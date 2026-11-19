@@ -1892,10 +1892,10 @@ fn what_a_mods_bytes_are() {
     // its readings say a refusal through one function for their error type, and
     // test for it where they read. And every mod's allocator says why it failed
     // when a run needs more memory than it may have, while `cabi_realloc` keeps an
-    // allocator of its own that only traps (D61): 195 bytes, 173 shipped.
+    // allocator of its own that only traps (D61): 196 bytes, 174 shipped.
     assert_eq!(
         (nova.component.len(), shipped(&nova)),
-        (37_164, 28_030), // REPIN
+        (37_606, 28_425),
         "patina-nova"
     );
     // The belt likewise (31,034 and 23,484 before).
@@ -1908,13 +1908,13 @@ fn what_a_mods_bytes_are() {
     // N06: the belt claims `due-tasks`, `host-events`, `task-pause` and `task-spawn`,
     // 196 bytes (27,099 and 19,799 before).
     // defects-c, 2026-11-19 (27,263 and 19,963 before): the allocator as the nova's
-    // (D61), 195 bytes, 173 shipped; and 384, 359 shipped, for its paused calls:
+    // (D61), 196 bytes, 174 shipped; and 384, 359 shipped, for its paused calls:
     // an owner the engine refuses to find fails the run in its words (D50), and
     // each wait site names its function, which the engine names a resumed call by
     // (D54). Those two were measured together.
     assert_eq!(
         (belt.component.len(), shipped(&belt)),
-        (27_263, 19_963), // REPIN
+        (27_843, 20_496),
         "patina-belt"
     );
     gate("patina-nova, shipped", shipped(&nova), 33_500);

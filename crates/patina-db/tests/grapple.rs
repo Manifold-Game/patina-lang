@@ -406,10 +406,10 @@ fn the_cost_of_a_motion_in_code() {
     // defects-c, 2026-11-19 (25,051 and 14,005 before): a trace or an aim the engine
     // refuses fails the run in its words, and a trace outside a predicted run
     // fails instead of answering none (D50, D52), 274 bytes; the allocator says why
-    // it failed, and `cabi_realloc` has its own that only traps (D61), 195.
+    // it failed, and `cabi_realloc` has its own that only traps (D61), 196.
     assert_eq!(
         (one.component.len(), one.core.len()),
-        (25_051, 14_005), // REPIN
+        (25_521, 14_475),
         "the grapple"
     );
     let s1 = sizes(&one.core);
