@@ -1,7 +1,7 @@
 // Rung 15, stage 6: a development session with a browser player, run by
 // e2e/manifold/tests/browser_dev.rs.
 //
-//   node e2e/browser/dev.mjs <engine tree> <stage folder> <grapple folder>
+//   node e2e/browser/dev.mjs <engine tree> <stage folder> <grapple folder> [join|reload]
 //
 // <engine tree> is e2e/browser/build-bundle.sh's; <stage folder> holds
 // base-standins.mod and patina-e2e-browser.mod (the body every player joins as);
@@ -23,6 +23,8 @@
 //      (the old code's pull would have been undone by the server's answer).
 //   4. No script problem, no page error.
 //
+// `join` (the engine's E3) runs 1 and 4; `reload` (E3 and E4, the default) all of it.
+//
 // The page does not render: a rope drawn without a posed model starts at the body's
 // root, which this test does not look at (stage 5's does). It prints `dev: PASS
 // {evidence}` and exits 0, or the first failure and 1.
@@ -32,9 +34,9 @@ import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { pathToFileURL } from 'node:url';
 
-const [tree, stage, grapple] = process.argv.slice(2);
-if (!tree || !stage || !grapple) {
-  console.error('usage: node e2e/browser/dev.mjs <engine tree> <stage folder> <grapple folder>');
+const [tree, stage, grapple, mode = 'reload'] = process.argv.slice(2);
+if (!tree || !stage || !grapple || !['join', 'reload'].includes(mode)) {
+  console.error('usage: node e2e/browser/dev.mjs <engine tree> <stage folder> <grapple folder> [join|reload]');
   process.exit(2);
 }
 const E2E = join(tree, 'crates/manifold-host-web/e2e');
@@ -154,16 +156,22 @@ try {
   if (Math.abs(first.rope.sag - 0.15) > 1e-6) fail('the setting\'s sag', first.rope);
   if (near(first.rope.points[1], first.start, 0.5)) fail('the anchor is where the presser stood', first);
 
-  // 2. An edit to `on frame`.
-  await save('on-frame');
-  const g1 = await reloaded(page, g0);
-  const second = await grappleOnce(page, 'after the on-frame edit');
-  if (Math.abs(second.rope.sag - 0.4) > 1e-6) fail('the page did not draw the edit', second.rope);
+  let second = null;
+  let third = null;
+  let generations = [g0];
+  if (mode === 'reload') {
+    // 2. An edit to `on frame`.
+    await save('on-frame');
+    const g1 = await reloaded(page, g0);
+    second = await grappleOnce(page, 'after the on-frame edit');
+    if (Math.abs(second.rope.sag - 0.4) > 1e-6) fail('the page did not draw the edit', second.rope);
 
-  // 3. An edit to the predicted press.
-  await save('press');
-  const g2 = await reloaded(page, g1);
-  const third = await grappleOnce(page, 'after the press edit', true);
+    // 3. An edit to the predicted press.
+    await save('press');
+    const g2 = await reloaded(page, g1);
+    third = await grappleOnce(page, 'after the press edit', true);
+    generations = [g0, g1, g2];
+  }
 
   // 4. Nothing reported, no page error.
   const feed = await page.scriptProblems(0);
@@ -171,7 +179,7 @@ try {
   if (local.length || feed.merged.length) fail('the page reports problems', { local, merged: feed.merged });
   if (page.errors.length) fail('the page errors', page.errors);
 
-  console.log(`dev: PASS ${JSON.stringify({ generations: [g0, g1, g2], first, second, third })}`);
+  console.log(`dev: PASS ${JSON.stringify({ mode, generations, first, second, third })}`);
 } catch (error) {
   console.error(`dev: FAIL ${error.message}`);
   console.error(`--- host log tail ---\n${host.log().split('\n').slice(-40).join('\n')}`);

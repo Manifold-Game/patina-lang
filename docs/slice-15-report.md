@@ -35,7 +35,7 @@ are the grapple with its rope (08-grapple: a predicted press, a client component
 
 The work is on `rung/15-browser` (the laptop's `patina-lang-rung8`), built against the
 engine at `583b1dac54` (stages 0 to 2), `a020c9bc22` (E1), `4b50af8f8b` (E2),
-`dd994ae195` (group 3 and E5) and `e4c2c439c3` (E7). Every build, test and clippy ran on the laptop under the
+`dd994ae195` (group 3 and E5), `e4c2c439c3` (E7) and `acc6a0b569` (E3). Every build, test and clippy ran on the laptop under the
 lease, each job after the power check; nothing was pushed; the engine checkout was never
 written to (the browser bundle and host are built in an export of the engine's tree).
 `docs/decisions.md` is not edited: the calls made are in section 9.
@@ -48,7 +48,7 @@ written to (the browser bundle and host are built in an export of the engine's t
 | E2 | the parity gate runs each predicted handler and frame system (fixture format 4) | merged (`4b50af8f8b`) |
 | (group 3) | an uncompared case fails a publish unless `--allow-uncompared`, which the receipt records | merged (`606d9d99b4`) |
 | E5 | a browser a test drives and reads: `canary-mp-host` in a development session, the engine's test browser, the page's read hooks; with D2 (bounded reaction records) and a browser defect found on the way (the frame's resources installed natively only, so pages refused every `draw-frame`) | merged (`dd994ae195`) |
-| E3 | dev mods reach browser players | asked |
+| E3 | dev mods reach browser players: a dev `.mod` carries its bundle index; a reload serves and names both artifacts | merged (`acc6a0b569`) |
 | E4 | the browser applies a code reload (D1) | asked |
 | E7 | the gate's world runs a case's logic on a stage of its own (stage "1"): the mod's and its dependencies' data (`PublishInput::deps`, `--dep`), a floor and a wall a trace meets, the browser half answering every import from the Wasmtime side's record | merged (`e4c2c439c3`) |
 | E6 | the native `.mod` carries the publisher's jco bundle, which no client runs | the final list |
@@ -91,7 +91,8 @@ What this session ran, each under the lease after the power check:
 - **`tests/browser_load.rs`** (a release gate): both published mods load, cold and warm.
 - **`tests/browser_grapple.rs`** (a release gate, unpinned): passed each run (three at
   `dd994ae195`, one after the support move, one at `e4c2c439c3`).
-- **`tests/browser_dev.rs`** (stage 6): written and compiled; ignored until E3 and E4.
+- **`tests/browser_dev.rs`** (stage 6): its join (a release gate) passes since E3; its
+  reloads wait on E4.
 - **The rung's full run**: not yet.
 
 End to end:
@@ -113,9 +114,11 @@ End to end:
   anchor) to the anchor (`[0, 16, -5.18]`, the point rung 14's native test anchors to), the
   observer's page draws the presser's rope from the presser's hand to the same anchor, and
   neither draws one after release. No page reports a problem or an error.
-- `browser_dev.rs` (when the engine lands E3 and E4): the grapple as a dev mod reaches a
-  browser player; a saved edit to `on frame` reloads there and the page draws the edit; a
-  saved edit to the press reloads and the page's next press predicts the new code.
+- `browser_dev.rs`: the grapple as a dev mod, built as `patina watch` builds it, reaches a
+  browser player who joins the development session: held, the press is predicted and the
+  rope drawn with the setting's sag, nothing undone or reported (since E3). When E4 lands:
+  a saved edit to `on frame` reloads there and the page draws the edit; a saved edit to the
+  press reloads and the page's next press predicts the new code.
 
 ## 5. In the game
 

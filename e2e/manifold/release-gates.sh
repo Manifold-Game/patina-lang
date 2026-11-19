@@ -30,6 +30,8 @@ GATES=(
     # Need what e2e/browser/build-bundle.sh builds, and Node.
     "15|--test browser_load|"
     "15|--test browser_grapple||unpinned"
+    # The join only: its reload half waits on the engine's E4.
+    "15|--test browser_dev|a_dev_mod_reaches_a_browser_player|unpinned"
     # Prints what publishing takes (jco's and Chromium's time); gates nothing.
     "15|--test publish_costs|"
 )

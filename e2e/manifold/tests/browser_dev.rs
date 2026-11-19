@@ -17,8 +17,9 @@
 //!
 //! `e2e/browser/dev.mjs` drives the page and asks this test for each save on its
 //! standard output (`SAVE <edit>`), answered on its standard input (`SAVED` or
-//! `FAILED <errors>`). A release gate, as stage 5's: it needs what
-//! `e2e/browser/build-bundle.sh` builds, and Node.
+//! `FAILED <errors>`). Two tests: the join (`a_dev_mod_reaches_a_browser_player`, E3,
+//! a release gate as stage 5's: it needs what `e2e/browser/build-bundle.sh` builds,
+//! and Node) and the reloads (`its_saves_reload_in_the_browser`, waiting on E4).
 
 mod browser_support;
 mod publish_support;
@@ -42,9 +43,24 @@ const EDITS: &[(&str, &str, &str, &str)] = &[
     ),
 ];
 
+/// The dev mod joined by a browser player: held, the grapple is predicted and the rope
+/// drawn with the setting's sag, nothing undone or diverged, nothing reported.
 #[test]
-#[ignore = "waits on the engine: E3 (a dev mod reaches a browser player) and E4 (the browser applies a code reload)"]
-fn a_dev_session_reaches_a_browser_player_and_its_saves_reload_there() {
+#[ignore = "release gate: run by e2e/manifold/release-gates.sh"]
+fn a_dev_mod_reaches_a_browser_player() {
+    run_dev("join");
+}
+
+/// Then a saved edit to `on frame` and one to the predicted press reach the browser
+/// player's copy: the page draws the first and predicts the second.
+#[test]
+#[ignore = "waits on the engine: E4 (the browser applies a code reload)"]
+fn its_saves_reload_in_the_browser() {
+    run_dev("reload");
+}
+
+/// `dev.mjs` in `mode` (`join`: the dev mod reached the page; `reload`: and its saves).
+fn run_dev(mode: &str) {
     let tree = web_engine();
     let tmp = tempfile::tempdir().unwrap();
     let stage = tmp.path().join("stage");
@@ -78,6 +94,7 @@ fn a_dev_session_reaches_a_browser_player_and_its_saves_reload_there() {
         .arg(&tree)
         .arg(&stage)
         .arg(&dir)
+        .arg(mode)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()
