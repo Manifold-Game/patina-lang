@@ -126,6 +126,43 @@ fn check(src: &str) -> usize {
     if std::env::var("PATINA_DEPTH_ONLY").as_deref() == Ok("check") {
         return errors;
     }
+    // PROBE (desktop measurement only, never for a branch): one stage alone after the checker.
+    if let Ok(stage) = std::env::var("PATINA_DEPTH_STAGE") {
+        for (ci, which, body) in &bodies {
+            match stage.as_str() {
+                "shift" => {
+                    let moved = body.shifted(1);
+                    std::hint::black_box(&moved);
+                }
+                "eq" => {
+                    assert!(body == body);
+                }
+                "clone" => {
+                    let c = body.clone();
+                    std::hint::black_box(&c);
+                }
+                "hash" => {
+                    let mut h = DefaultHasher::new();
+                    body.hash(&mut h);
+                    std::hint::black_box(h.finish());
+                }
+                "predict" => {
+                    let ins = vec![BodyIn {
+                        component: *ci,
+                        which: *which,
+                        body,
+                        file: "scripts/t.pta",
+                    }];
+                    let texts: BTreeMap<String, String> =
+                        [("scripts/t.pta".to_string(), src.to_string())].into();
+                    let (d, _) = patina_sema::predict::check(&items.components, &p, "game", &ins, &texts);
+                    std::hint::black_box(d);
+                }
+                _ => {}
+            }
+        }
+        return errors;
+    }
     // What the database does to every body: shift it, clone it, hash it, compare it.
     for (_, _, body) in &bodies {
         let moved = body.shifted(1);
