@@ -12,6 +12,10 @@
 //! - A call past its grant refuses the stroke (`over-grant`, engine E1), and the
 //!   brush's next stroke still runs.
 //! - The driver wrote the mod's `[[extends]]`.
+//! - Stage 7: `scatter_trees.pta`, an `on stroke` brush, places blueprints a pack
+//!   ships (Enki's K2) on the stroke's flat ground, skipping water (a
+//!   `base:liquid`) and a bank steeper than its 30°, spaced apart; it commits as
+//!   one transaction, undoes in one step, and previews what it commits.
 
 mod enki_support;
 mod support;
@@ -21,7 +25,7 @@ use std::collections::BTreeMap;
 use enki::protocol::{ScriptReject, ScriptReply};
 use enki_brush_api::{OptionValue, OptionValues};
 use enki_script::stroke::BrushShape;
-use enki_support::{MOD, PLAYERS, rig};
+use enki_support::{MOD, PLAYERS, Rig, rig};
 
 /// The band `strata.pta` writes at height `y`: its bands, three blocks thick.
 fn band(y: i32) -> &'static str {
@@ -186,4 +190,101 @@ fn an_over_grant_refuses_the_stroke_and_the_next_still_runs() {
     // And so does another brush of the mod.
     let reply = rig.stroke(3, "strata", at, 2, 1, OptionValues(Vec::new()));
     assert!(matches!(reply, ScriptReply::Committed { .. }), "{reply:?}");
+}
+
+/// The ground `scatter_trees.pta` paints on, around x = 0, z = 0 at the floor's top
+/// `top`: grass over x and z from -8 to 8; water on the column at (2, 2), its top;
+/// and a bank at x from -8 to -5, one block higher each column toward -8, steeper
+/// than the brush's 30°.
+fn meadow(rig: &mut Rig) -> ([i32; 3], [i32; 3]) {
+    let top = rig.top;
+    for x in -8..=8 {
+        for z in -8..=8 {
+            rig.server.set_block([x, top, z], "base:grass").unwrap();
+        }
+    }
+    rig.server.set_block([2, top, 2], "base:water").unwrap();
+    for x in -8..=-5 {
+        let rise = -4 - x;
+        for z in -8..=8 {
+            for y in 1..=rise {
+                rig.server.set_block([x, top + y, z], "base:grass").unwrap();
+            }
+        }
+    }
+    rig.server.step_with(&mut [&mut rig.client], 5).unwrap();
+    ([-9, top - 1, -9], [9, top + 12, 9])
+}
+
+/// Where a tree stands: a log one above the ground, with ground under it.
+fn trunks(cells: &[([i32; 3], String)]) -> Vec<[i32; 3]> {
+    let at: BTreeMap<[i32; 3], &str> = cells.iter().map(|(p, b)| (*p, b.as_str())).collect();
+    cells
+        .iter()
+        .filter(|(p, b)| {
+            b == "base:oak_log"
+                && at
+                    .get(&[p[0], p[1] - 1, p[2]])
+                    .is_some_and(|under| *under != "base:oak_log")
+        })
+        .map(|(p, _)| *p)
+        .collect()
+}
+
+#[test]
+fn scatter_trees_previews_what_it_commits_and_skips_water_and_slopes() {
+    let mut rig = rig();
+    let (min, max) = meadow(&mut rig);
+    let top = rig.top;
+    let at = [0, top, 0];
+    let radius = 8;
+    let dense = OptionValues(vec![("density".into(), OptionValue::Float(0.2))]);
+    let side = enki_support::ClientSide::load(&mut rig, false);
+    let world = rig.client_world(at, radius);
+    let before = rig.cells(min, max);
+    let commits = rig.commits().len();
+    let reply = rig.stroke(1, "scatter_trees", at, radius, 77, dense.clone());
+    let ScriptReply::Committed { changed: n, .. } = reply else {
+        panic!("scatter_trees' stroke commits: {reply:?}")
+    };
+    let after = rig.cells(min, max);
+    let result = changed(&before, &after);
+    assert!(n > 0 && result.len() as u64 == n, "{n} {result:?}");
+    let trees = trunks(&after);
+    assert!(trees.len() >= 3, "trees, spaced apart: {trees:?}");
+    for t in &trees {
+        // On flat grass, one above the floor's top: never on the water's column,
+        // never on the bank.
+        assert_eq!(t[1], top + 1, "a tree on the flat ground: {trees:?}");
+        assert_ne!([t[0], t[2]], [2, 2], "no tree on the water");
+        assert!(t[0] > -5, "no tree on the bank: {trees:?}");
+    }
+    for (i, a) in trees.iter().enumerate() {
+        for b in &trees[i + 1..] {
+            let (dx, dz) = (a[0] - b[0], a[2] - b[2]);
+            // 4 m between the points it drew, less the half block each rounds to.
+            assert!(dx * dx + dz * dz >= 7, "spaced apart: {a:?} {b:?}");
+        }
+    }
+    // Every block it changed is a tree's.
+    for block in result.values() {
+        assert!(block == "base:oak_log" || block == "base:leaves", "{block}");
+    }
+    // One transaction, one undo.
+    assert_eq!(rig.commits().len(), commits + 1, "{:?}", rig.commits());
+    // The preview, as Enki's client half makes one at the stroke's seed, is the
+    // result.
+    let ghost = enki_support::preview(
+        &side,
+        &world,
+        "scatter_trees",
+        at,
+        BrushShape::Sphere,
+        radius,
+        77,
+        &dense,
+    );
+    assert_eq!(ghost.changes, result, "the preview is the stroke");
+    rig.undo();
+    assert_eq!(rig.cells(min, max), before);
 }
