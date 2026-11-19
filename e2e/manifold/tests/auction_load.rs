@@ -299,19 +299,22 @@ impl Run {
 /// the straight-line reader: at a thousand, ints 336,846 and 368,896, struct rows
 /// 863,161 and 907,191; grown, a key read 448,025, 1,822,020, 8,661,168 and
 /// 39,868,934.)
+/// Re-set by perf-opt-1 (2026-11-19, engine `d3bc73a70b`, release, pinned): each the
+/// lower of its pin and that run's measure, so no gate rose (the compiler's
+/// optimiser, integer checks, map index and inlining).
 const PINNED: &[(&str, i64, &str, u64)] = &[
-    ("scores", 1_000, "one key", 143_709),
-    ("scores", 1_000, "every entry", 181_744),
-    ("rows", 1_000, "one key", 327_202),
-    ("rows", 1_000, "every entry", 377_217),
+    ("scores", 1_000, "one key", 141_256),
+    ("scores", 1_000, "every entry", 178_750),
+    ("rows", 1_000, "one key", 324_727),
+    ("rows", 1_000, "every entry", 362_223),
     ("scores, grown", 1_000, "one key", 254_888),
-    ("scores, grown", 1_000, "a thousand more", 27_389_744),
+    ("scores, grown", 1_000, "a thousand more", 634_208),
     ("scores, grown", 4_000, "one key", 1_034_883),
-    ("scores, grown", 4_000, "a thousand more", 81_797_765),
+    ("scores, grown", 4_000, "a thousand more", 1_253_735),
     ("scores, grown", 16_000, "one key", 4_904_547),
-    ("scores, grown", 16_000, "a thousand more", 299_741_294),
+    ("scores, grown", 16_000, "a thousand more", 4_405_331),
     ("scores, grown", 65_536, "one key", 22_539_434),
-    ("scores, grown", 65_536, "a thousand more", 1_199_810_410),
+    ("scores, grown", 65_536, "a thousand more", 16_548_865),
 ];
 
 /// Hold a run's fuel to what was pinned for it.

@@ -342,9 +342,9 @@ landed and the machine (the Rust guest's `strings` moved 4% in the same run).
 
 **In the engine suites** (the release gates, the same engine, against the run before
 the batch, `patina-verify 3546c72 full`): a questbook `happened` run −12% and its 1,000
-players' window −5%; a crops catch-up run −10%; the auction's sell and buy −5 to −8%,
-and adding a thousand entries to a map of 1,000 to 65,536 42–72× less (27.4 million
-fuel to 0.63 million at 1,000). Every gated run spends less fuel but one: a run that
+players' window −5%; a crops catch-up run −10%; the auction's sell −5 to −7% and buy
+−2 to −4%, and adding a thousand entries to a map of 1,000 to 65,536 43–72× less (27.4
+million fuel to 0.63 million at 1,000). Every gated run spends less fuel but one: a run that
 reads one key near the front of a map of 1,000 or more with no index yet spends 42
 more of its 0.25 to 22.5 million (the index's bookkeeping, which a lookup further in
 repays). Some gates are a difference of two runs (a call's cost: the handler with the

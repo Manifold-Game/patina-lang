@@ -500,31 +500,37 @@ fn firing_of(kind: Kind, near: usize, ticks: u32, count: usize) -> Firing {
 /// +0.2 us an entity; measured pinned to Zen 5 CPUs 0-3, three runs, 2026-11-16.
 /// They were 9.1, 233.8 and 2,365.3 us; each is now the highest of the three runs.
 /// The fuel, 3,357, 185,867 and 1,877,552 on the new path, is within its tenth.
+/// Re-set by perf-opt-1 (2026-11-19, engine `d3bc73a70b`, release, pinned): each the
+/// lower of its pin and that run's measure, so no gate rose (the compiler's
+/// optimiser, integer checks, map index and inlining).
 const PINNED: &[(&str, usize, f64, f64)] = &[
-    ("bench_timer", 100, 900.0, 4.0),
-    ("bench_find", 100, 3336.0, 13.0),
-    ("bench_first", 100, 13745.0, 24.1),
-    ("bench_nearest", 100, 3545.0, 13.1),
-    ("bench_strongest", 100, 54653.0, 62.2),
-    ("bench_shoot", 100, 4667.0, 15.0),
-    ("bench_splash", 100, 87666.0, 65.7),
-    ("bench_timer", 1000, 900.0, 5.8),
-    ("bench_find", 1000, 19536.0, 79.8),
-    ("bench_first", 1000, 121745.0, 194.0),
-    ("bench_nearest", 1000, 19745.0, 79.7),
-    ("bench_strongest", 1000, 530753.0, 629.7),
-    ("bench_shoot", 1000, 20867.0, 82.5),
-    ("bench_splash", 1000, 862566.0, 646.3),
+    ("bench_timer", 100, 892.0, 4.0),
+    ("bench_find", 100, 3324.0, 13.0),
+    ("bench_first", 100, 13311.0, 24.1),
+    ("bench_nearest", 100, 3503.0, 13.1),
+    ("bench_strongest", 100, 54219.0, 62.2),
+    ("bench_shoot", 100, 4643.0, 15.0),
+    ("bench_splash", 100, 87252.0, 65.7),
+    ("bench_timer", 1000, 892.0, 5.8),
+    ("bench_find", 1000, 19524.0, 79.8),
+    ("bench_first", 1000, 117711.0, 194.0),
+    ("bench_nearest", 1000, 19703.0, 79.7),
+    ("bench_strongest", 1000, 526719.0, 629.7),
+    ("bench_shoot", 1000, 20843.0, 82.5),
+    ("bench_splash", 1000, 858552.0, 646.3),
     ("bench_across", 1, 3277.0, 10.0),
     ("bench_across", 100, 181827.0, 253.1),
     ("bench_across", 1000, 1837512.0, 2565.8),
-    ("bench_spawn", 0, 2581.0, 8.2),
-    ("bench_range", 0, 4916.0, 3.9),
+    ("bench_spawn", 0, 2569.0, 8.2),
+    ("bench_range", 0, 4904.0, 3.9),
 ];
 
 /// One tower alone, whose timer system's run is all its own to pay for: the fuel
 /// of a firing with an empty body, as measured with [`PINNED`].
-const ALONE: f64 = 1226.0;
+/// Re-set by perf-opt-1 (2026-11-19, engine `d3bc73a70b`, release, pinned): each the
+/// lower of its pin and that run's measure, so no gate rose (the compiler's
+/// optimiser, integer checks, map index and inlining).
+const ALONE: f64 = 1218.0;
 
 /// Hold a firing to what was pinned for it.
 fn held_to_its_pin(kind: Kind, near: usize, f: &Firing) {

@@ -1093,19 +1093,22 @@ impl Game {
 /// 24,834, 215,756 and 538,611; a buy 28,065, 211,557 and 521,962; the timer with
 /// none due 37,491, 365,745 and 920,231; the mail, empty, 1,432; every one due at
 /// once 51,813,009, and the mail giving them back 547,775.)
+/// Re-set by perf-opt-1 (2026-11-19, engine `d3bc73a70b`, release, pinned): each the
+/// lower of its pin and that run's measure, so no gate rose (the compiler's
+/// optimiser, integer checks, map index and inlining).
 const PINNED: &[(&str, u64, u64)] = &[
-    ("a sell", 10, 12_154),
-    ("a buy", 10, 14_409),
-    ("the timer, none due", 10, 8_690),
-    ("the mail, empty", 10, 1_122),
-    ("a sell", 100, 86_072),
-    ("a buy", 100, 80_828),
-    ("the timer, none due", 100, 77_588),
-    ("a sell", 250, 210_612),
-    ("a buy", 250, 192_918),
-    ("the timer, none due", 250, 193_855),
-    ("the timer, every one due", 256, 19_128_508),
-    ("the mail, giving 256 back", 256, 455_463),
+    ("a sell", 10, 11_466),
+    ("a buy", 10, 13_628),
+    ("the timer, none due", 10, 8_076),
+    ("the mail, empty", 10, 753),
+    ("a sell", 100, 79_624),
+    ("a buy", 100, 78_247),
+    ("the timer, none due", 100, 71_394),
+    ("a sell", 250, 194_564),
+    ("a buy", 250, 187_337),
+    ("the timer, none due", 250, 178_361),
+    ("the timer, every one due", 256, 18_546_295),
+    ("the mail, giving 256 back", 256, 403_251),
 ];
 
 /// Hold a run's fuel to what was pinned for it.

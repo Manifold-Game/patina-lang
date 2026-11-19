@@ -51,8 +51,9 @@ const GRAPPLE_PARTS: &[&str] = &[
 /// view, and the observer's frame in microseconds at 100. Beside each, what it
 /// measured when the gates were asserted (release, pinned, the lease alone; engine
 /// `58f1705998`).
-// 2,281 / 12,928 / 119,398
-const FUEL_GATES: [(usize, u64); 3] = [(1, 2_509), (10, 14_220), (100, 131_337)];
+// 2,275 / 12,868 / 118,798, re-set by perf-opt-1 (2026-11-19, engine `d3bc73a70b`;
+// 2,281 / 12,928 / 119,398 before)
+const FUEL_GATES: [(usize, u64); 3] = [(1, 2_502), (10, 14_154), (100, 130_677)];
 // 160 and 167 µs at full power (engine `44c802c4dd`, 2026-11-18). Re-set by the
 // orchestrator to the higher + 10%, from 1,533: that gate was set while the laptop's
 // cores were locked at about 600 MHz (2026-11-17 17:34 to 2026-11-18 12:18).

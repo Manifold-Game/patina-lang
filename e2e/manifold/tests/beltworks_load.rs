@@ -31,11 +31,14 @@ const BELTWORKS: &str = "beltworks";
 /// Each figure's fuel as measured at release against engine `bc0cc1761`, each
 /// gate a tenth over, rounded down: a press freezing one conveyor, one freezing
 /// 50, a conveyor's `freeze` (at 50), and a thaw resuming.
+/// Re-set by perf-opt-1 (2026-11-19, engine `d3bc73a70b`, release, pinned): each the
+/// lower of its pin and that run's measure, so no gate rose (the compiler's
+/// optimiser, integer checks, map index and inlining).
 const MEASURED: [(&str, u64); 4] = [
-    ("the nova's press, 1 conveyor", 1_580),
-    ("the nova's press, 50 conveyors", 16_868),
-    ("a conveyor's freeze", 4_176),
-    ("a thaw resuming", 447),
+    ("the nova's press, 1 conveyor", 1_554),
+    ("the nova's press, 50 conveyors", 16_548),
+    ("a conveyor's freeze", 4_162),
+    ("a thaw resuming", 442),
 ];
 
 fn profile() -> &'static str {
