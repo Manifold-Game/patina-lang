@@ -1342,6 +1342,25 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
             public: a.is_pub(),
         });
     }
+    // A brush [E1] and a gizmo [E5] parse; what they mean is checked from rung 16's
+    // third stage. Until then each is refused, so nothing passes for one the checker
+    // never read.
+    for b in sf.brushes() {
+        let at = b.name().or(b.keyword()).map_or(b.range(), |t| t.range);
+        out.diagnostics.push(Diagnostic::error(
+            "P0930",
+            at,
+            "a `brush` isn't built in this compiler yet",
+        ));
+    }
+    for g in sf.gizmos() {
+        let at = g.keyword().map_or(g.range(), |t| t.range);
+        out.diagnostics.push(Diagnostic::error(
+            "P0931",
+            at,
+            "a `gizmo` isn't built in this compiler yet",
+        ));
+    }
     // Components, and blocks [B1]: a block is read as a component is, and what a
     // block may not have is said where it is written.
     struct Runs<'t> {
@@ -3476,6 +3495,16 @@ fn setting_sig(
     lower_name_check(name, diags);
     let mut named: Option<(String, TextRange)> = None;
     let declared = s.ty().and_then(|t| {
+        // `let density: 0.0..0.2 = 0.02`: a slider's ends [E6], from rung 16's second
+        // stage.
+        if let Some(r) = t.range_type() {
+            diags.push(Diagnostic::error(
+                "P0932",
+                r.range(),
+                "a range as a setting's type isn't built in this compiler yet",
+            ));
+            return None;
+        }
         // `let liked: [Item] = […]`: a list of written-out values [T3].
         if t.is_list() {
             return list_setting_type(t, cx, diags);
@@ -3991,6 +4020,19 @@ pub fn written_type(
         return Some(optional(Ty::list(item)));
     }
     if !mod_known(prelude, t, diags) {
+        return Some(Ty::Error);
+    }
+    // `0..100 step 5` is what a setting may hold: a slider's ends [E6]. Anywhere
+    // else a value of it is a number.
+    if let Some(r) = t.range_type() {
+        diags.push(
+            Diagnostic::error(
+                "P0933",
+                r.range(),
+                "a range is a setting's type: it gives the inspector a slider",
+            )
+            .help("here, write the type its values have: `int`, `float`, `distance` or `angle`"),
+        );
         return Some(Ty::Error);
     }
     let tn = t.name()?;
