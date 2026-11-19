@@ -334,6 +334,23 @@ landed and the machine (the Rust guest's `strings` moved 4% in the same run).
   moved eight bytes at a time, and a large map with no index yet looked through with a
   pointer to its end (four operators a row fewer than before). `structs` reaches the
   Rust guest (2.79 against 2.76 ms); `ints` −3% fuel.
+- **An empty map read from its part makes no rows** (the codec), as a map nothing was
+  ever put in: no rows, header or table to make for a map with nothing in it. The
+  kernels do not see it (`2026-11-19-0603-opt1-final.jsonl` is the column before, to
+  the run's noise); gameplay does: the auction's mail timer with its maps empty spends
+  753 fuel where it spent 1,122.
+
+**In the engine suites** (the release gates, the same engine, against the run before
+the batch, `patina-verify 3546c72 full`): a questbook `happened` run −12% and its 1,000
+players' window −5%; a crops catch-up run −10%; the auction's sell and buy −5 to −8%,
+and adding a thousand entries to a map of 1,000 to 65,536 42–72× less (27.4 million
+fuel to 0.63 million at 1,000). Every gated run spends less fuel but one: a run that
+reads one key near the front of a map of 1,000 or more with no index yet spends 42
+more of its 0.25 to 22.5 million (the index's bookkeeping, which a lookup further in
+repays). Some gates are a difference of two runs (a call's cost: the handler with the
+call less the loop alone); a few of those differences rose by 1 to 9 fuel because the
+loop alone fell further, while both runs fell. No gate rose: each was re-set at the
+lower of its pin and the batch's measure.
 
 ## Not measured, and what this doesn't say
 

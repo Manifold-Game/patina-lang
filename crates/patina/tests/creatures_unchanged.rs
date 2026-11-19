@@ -101,14 +101,15 @@ fn mods_without_creatures_are_what_main_builds() {
 /// inlined body leaves no `br 0` behind it, an `eqz` of a comparison is the
 /// opposite comparison, and a small map's lookup is its look through behind one
 /// test: nova 9 less, grapple 9, auction 55 (37,122 / 27,982, 28,204 / 21,306,
-/// 53,251 / 42,720 before).
+/// 53,251 / 42,720 before). Then a map read empty from its part makes no rows:
+/// the auction's decoders carry that test, 56 bytes more (53,196 / 42,665 before).
 const MAIN: [(&str, (usize, usize)); 8] = [
     ("patina-nova", (37_113, 27_973)),
     ("patina-belt", (27_066, 19_760)),
     ("patina-grapple", (28_195, 21_297)),
     ("patina-towers", (72_741, 59_344)),
     ("patina-coin", (32_768, 24_311)),
-    ("patina-auction", (53_196, 42_665)),
+    ("patina-auction", (53_252, 42_721)),
     ("patina-crops", (36_723, 28_863)),
     ("patina-beltworks", (34_251, 25_838)),
 ];

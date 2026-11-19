@@ -191,7 +191,10 @@ Limits are for each mod, each tick:
   A run holds the part as it came, the map's rows (eight bytes a cell) and the part
   going back, in the 64 MiB a run may have: a map of sixteen-int rows was refused at
   98,000 entries (a 4.9 MB part), and an int map held 65,537 (377 KB) with no
-  refusal. A run that needs more fails, and nothing of it happens: "this run needs
+  refusal. A run that looks up many keys also holds the map's index (four bytes a
+  slot, four slots an entry, and the smaller ones it outgrew): the auction suite's map
+  filled in one run reaches its limit at 94,000 entries with it, 96,000 before
+  (2026-11-19, perf-opt-1). A run that needs more fails, and nothing of it happens: "this run needs
   more memory than a run may have: its maps hold too much to read and write in one
   run". A handler's run that fails this way is one of the engine's three strikes
   against the mod ("strike 1 of 3"). Its fuel is the limit to watch long before.
