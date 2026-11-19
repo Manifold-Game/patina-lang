@@ -122,3 +122,33 @@ fn a_trailing_comma_after_a_with_typed_parameter() {
     );
     assert_eq!(count(&p, K::Param), 4);
 }
+
+/// D63: `??` after a wait is what the wait gives, in every form. The tree parser read
+/// `wait until a ?? b` and `wait x, at_most: 5s ?? return` as `??` inside the wait's
+/// operand, and `wait x ?? y` as outside it.
+#[test]
+fn or_else_after_a_wait_is_what_the_wait_gives() {
+    let p = clean(
+        "component W {
+    fn f(x: int, a: bool, b: bool) {
+        let v = wait x ?? return
+        let w = wait until a ?? b
+        let u = wait x, at_most: 5s ?? return
+        let t = wait (x ?? 1)
+    }
+}
+",
+    );
+    let all = p.tree.descendants();
+    // Each `??` but the last is outside a wait, with the wait on its left.
+    let or_else: Vec<_> = all
+        .iter()
+        .filter(|n| n.kind == K::BinaryExpr && n.tokens().any(|t| t.text == "??"))
+        .collect();
+    assert_eq!(or_else.len(), 4);
+    let left_is_wait: Vec<bool> = or_else
+        .iter()
+        .map(|n| n.nodes().next().is_some_and(|l| l.kind == K::WaitExpr))
+        .collect();
+    assert_eq!(left_is_wait, [true, true, true, false]);
+}

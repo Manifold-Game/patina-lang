@@ -327,3 +327,37 @@ fn d61_a_keyword_as_a_name_is_said_once() {
         .collect();
     assert_eq!(got, [("P0101", 1, "match")], "{e:#?}");
 }
+
+/// D62: a parameter labelled by a keyword (`for: time`) built, and its body could
+/// never read it. It takes a name of its own; without one it is P0224.
+#[test]
+fn d62_a_keyword_label_gives_its_body_a_name() {
+    let Some(o) = probe(
+        "component Hold {
+    var held = 0s
+    fn hold(for length: time) {
+        held = length
+    }
+    fn stay(for: time) {
+        held = 1s
+    }
+    on use(user: Player) {
+        hold(for: 2s)
+        stay(for: 3s)
+    }
+}
+",
+    ) else {
+        return;
+    };
+    let e = o.errors();
+    let got: Vec<_> = e
+        .iter()
+        .map(|e| (e.code, e.line, e.token.as_str()))
+        .collect();
+    assert_eq!(got, [("P0224", 6, "for")], "{e:#?}");
+    assert_eq!(
+        e[0].message,
+        "the body can't read `for`: give it a name, `for length: time`"
+    );
+}

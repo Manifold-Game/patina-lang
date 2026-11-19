@@ -151,3 +151,31 @@ fn sy12_sync_with_empty_brackets_is_an_error() {
         "component C {\n    sync var a = 0\n    sync(owner) var b = 0\n    sync(viewers) var c = 0\n    sync(Party) var d = 0\n}\n",
     );
 }
+
+/// D62: a parameter whose label is a keyword gives its body a name of its own
+/// (`for length: time`); the parser said "expected `:` … found `length`".
+#[test]
+fn a_keyword_label_takes_a_name_for_the_body() {
+    let p = clean(
+        "component Effects {\n    pub fn hold(effect: Effect, for length: time) {\n        applied += 1\n    }\n}\n",
+    );
+    let params: Vec<(String, Option<String>)> = p
+        .tree
+        .descendants()
+        .into_iter()
+        .filter_map(patina_syntax::ast::Param::cast)
+        .map(|q| {
+            (
+                q.name().map(|t| t.text.clone()).unwrap_or_default(),
+                q.inner().map(|t| t.text.clone()),
+            )
+        })
+        .collect();
+    assert_eq!(
+        params,
+        [
+            ("effect".to_string(), None),
+            ("for".to_string(), Some("length".to_string()))
+        ]
+    );
+}
