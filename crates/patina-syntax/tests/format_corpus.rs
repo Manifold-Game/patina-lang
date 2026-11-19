@@ -62,15 +62,8 @@ const LISTED: &[(&str, &str)] = &[
     ("examples/scripts/08-grapple/grapple.pta", "R1"),
     ("examples/scripts/08-grapple/grapple_rope.pta", "R1"),
     ("examples/scripts/11-questbook/tasks.pta", "R2"),
-    (
-        "examples/scripts/10-scatter-brush/hinge_gizmo.pta",
-        "parser",
-    ),
-    (
-        "examples/scripts/10-scatter-brush/scatter_trees.pta",
-        "parser",
-    ),
-    ("examples/scripts/10-scatter-brush/strata.pta", "parser"),
+    // `handle.arc(around:, axis:, from:, to:, radius:)` on one line [rung 16].
+    ("examples/scripts/10-scatter-brush/hinge_gizmo.pta", "R1"),
 ];
 
 #[test]
