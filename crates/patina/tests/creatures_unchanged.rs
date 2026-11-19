@@ -90,13 +90,16 @@ fn mods_without_creatures_are_what_main_builds() {
 /// mask: nova 20 less, belt 8, grapple 4, towers 90, auction 216, crops 59,
 /// beltworks 4, coin the same (37,105 / 27,965, 27,074 / 19,768, 28,211 / 21,313,
 /// 72,831 / 59,434, 52,712 / 42,200, 36,782 / 28,922, 34,255 / 25,842 before).
+/// Then (fix 2) a map of 8 rows or more is found through an index: the auction,
+/// the one of these with a map, carries the index of int keys (`patina.map.index`
+/// and the probe in `find`), 722 bytes more, 703 shipped (52,496 / 41,984 before).
 const MAIN: [(&str, (usize, usize)); 8] = [
     ("patina-nova", (37_085, 27_945)),
     ("patina-belt", (27_066, 19_760)),
     ("patina-grapple", (28_207, 21_309)),
     ("patina-towers", (72_741, 59_344)),
     ("patina-coin", (32_735, 24_278)),
-    ("patina-auction", (52_496, 41_984)),
+    ("patina-auction", (53_218, 42_687)),
     ("patina-crops", (36_723, 28_863)),
     ("patina-beltworks", (34_251, 25_838)),
 ];

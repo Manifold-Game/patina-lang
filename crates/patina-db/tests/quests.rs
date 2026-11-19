@@ -99,8 +99,10 @@ const GATES: &[(&str, i64, i64)] = &[
     ("`realm.report` and its raise", 1_659, 185),
     // 859 / 110
     ("`Holder` and `player.team`", 944, 121),
-    // 1,761 / 1,726
-    ("a string-keyed map (beside an int-keyed one)", 1_937, 1_898),
+    // 2,450 / 1,708: from perf-opt-1 a map of 8 rows or more is found through an
+    // index; the first string-keyed map brings the index of string keys and the
+    // hash of a string's bytes, 720 bytes (1,761 / 1,726 before).
+    ("a string-keyed map (beside an int-keyed one)", 2_695, 1_898),
     // 425 / 411
     ("a local list built and returned", 467, 452),
     // 1,502 / 107
