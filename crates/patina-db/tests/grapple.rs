@@ -393,10 +393,11 @@ fn the_cost_of_a_motion_in_code() {
     // 14,192 before). Re-pinned downward by the orchestrator, 2026-11-18.
     // From perf-opt-1 (2026-11-19) the optimiser folds its code: 115 bytes less,
     // all of it code (25,079 and 14,033 before); then a small function inlined where
-    // it is called: 3 less (24,964 and 13,918 before).
+    // it is called: 3 less (24,964 and 13,918 before); then the tidy after
+    // inlining: 9 less (24,961 and 13,915 before).
     assert_eq!(
         (one.component.len(), one.core.len()),
-        (24_961, 13_915),
+        (24_952, 13_906),
         "the grapple"
     );
     let s1 = sizes(&one.core);

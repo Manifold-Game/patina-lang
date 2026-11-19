@@ -69,6 +69,71 @@ pub fn function(f: &mut Function) {
     let mut st = Some(Env::default());
     f.body = fold.list(body, &mut st);
     dead_sets(f);
+    let mut counts = vec![0u32; f.locals.len()];
+    reads(&f.body, &mut counts);
+    if negate_compares(&mut f.body, &counts) {
+        dead_sets(f);
+    }
+}
+
+/// The comparison that is true exactly when `op` on integers is false.
+fn opposite(op: BinOp) -> Option<BinOp> {
+    use BinOp::*;
+    Some(match op {
+        Eq => Ne,
+        Ne => Eq,
+        LtS => GeS,
+        GeS => LtS,
+        LeS => GtS,
+        GtS => LeS,
+        LtU => GeU,
+        GeU => LtU,
+        _ => return None,
+    })
+}
+
+/// `c = a < b; t = eqz c` with `c` read nowhere else is `t = a >= b` (a `while`'s
+/// test, `if !(…)`): one operator less each time it runs. Integers only: a float
+/// comparison with a NaN is false both ways. Gives whether any changed; the first
+/// set, unread now, goes with the next [`dead_sets`].
+fn negate_compares(body: &mut [Inst], counts: &[u32]) -> bool {
+    let mut changed = false;
+    for k in 0..body.len() {
+        match &mut body[k] {
+            Inst::Block(b) | Inst::Loop(b) => changed |= negate_compares(b, counts),
+            Inst::If {
+                then, otherwise, ..
+            } => {
+                changed |= negate_compares(then, counts);
+                changed |= negate_compares(otherwise, counts);
+            }
+            _ => {}
+        }
+        if k == 0 {
+            continue;
+        }
+        let (before, after) = body.split_at_mut(k);
+        let (Inst::Set(c, Expr::Bin(op, ty, a, b)), Inst::Set(_, e)) =
+            (&before[k - 1], &mut after[0])
+        else {
+            continue;
+        };
+        let Expr::Un(UnOp::Eqz, ValTy::I32, Operand::Local(read)) = e else {
+            continue;
+        };
+        if read != c
+            || counts[c.0 as usize] != 1
+            || !matches!(ty, ValTy::I32 | ValTy::I64)
+            || a == &Operand::Local(*c)
+            || b == &Operand::Local(*c)
+        {
+            continue;
+        }
+        let Some(neg) = opposite(*op) else { continue };
+        *e = Expr::Bin(neg, *ty, a.clone(), b.clone());
+        changed = true;
+    }
+    changed
 }
 
 /// The deepest nesting of `body`, counting `body` itself as 1; at most one past
@@ -514,7 +579,8 @@ impl Fold {
                     is_loop: false,
                     exits: None,
                 });
-                let body = self.list(b, st);
+                let mut body = self.list(b, st);
+                drop_last_exit(&mut body);
                 let label = self.labels.pop().expect("pushed above");
                 *st = meet(st.take(), label.exits);
                 emit_block(out, body);
@@ -553,12 +619,14 @@ impl Fold {
                 if let Some(env) = &mut st_then {
                     env.assume(&cond, true);
                 }
-                let then = self.list(then, &mut st_then);
+                let mut then = self.list(then, &mut st_then);
+                drop_last_exit(&mut then);
                 let mut st_else = st.take();
                 if let Some(env) = &mut st_else {
                     env.assume(&cond, false);
                 }
-                let otherwise = self.list(otherwise, &mut st_else);
+                let mut otherwise = self.list(otherwise, &mut st_else);
+                drop_last_exit(&mut otherwise);
                 let label = self.labels.pop().expect("pushed above");
                 *st = meet(meet(st_then, st_else), label.exits);
                 if !then.is_empty() || !otherwise.is_empty() {
@@ -707,6 +775,15 @@ fn kill_all(st: &mut Option<Env>, results: &[Local]) {
         for r in results {
             env.kill(*r);
         }
+    }
+}
+
+/// A block's or an `if` branch's last instruction, when it is `br 0`: it branches
+/// to where the code goes next anyway (an inlined body's `return` leaves one), and
+/// costs a unit of fuel and keeps the block from being spliced.
+fn drop_last_exit(body: &mut Vec<Inst>) {
+    if matches!(body.last(), Some(Inst::Br(0))) {
+        body.pop();
     }
 }
 

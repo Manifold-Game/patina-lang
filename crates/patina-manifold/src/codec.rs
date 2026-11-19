@@ -679,7 +679,7 @@ pub fn decode_list(
 /// value's cells, as [`patina_ir::maps`] reads them [A5]. The var's slot holds
 /// where they are and how many.
 pub fn decode_map(b: &mut FnBuilder, (key, value): (Ty, Ty), p: Local, f: Local, offset: u32) {
-    use patina_ir::maps::{CAP_AT, HEADER, INDEX_AT, LOW_AT, READ_AT, SCANNED_AT, TABLE_AT};
+    use patina_ir::maps::{CAP_AT, HEADER, INDEX_AT, LOW_AT, READ_AT, TABLE_AT};
     let stride = patina_ir::lower::map_stride(key, value) as i32;
     let n = read_varint32(b, p);
     // The rows, after their header: room for as many as there are, no loop reading
@@ -695,9 +695,9 @@ pub fn decode_map(b: &mut FnBuilder, (key, value): (Ty, Ty), p: Local, f: Local,
     b.store(MemTy::I32, l(base), READ_AT, i32c(0));
     b.store(MemTy::I32, l(base), LOW_AT, l(n));
     b.store(MemTy::I32, l(base), TABLE_AT, l(table));
-    // No index yet, and no lookup has looked at a row ([`patina_ir::maps`]).
-    b.store(MemTy::I32, l(base), INDEX_AT, i32c(0));
-    b.store(MemTy::I32, l(base), SCANNED_AT, i32c(0));
+    // No index yet, and no lookup has looked at a row ([`patina_ir::maps`]): the two
+    // fields, eight bytes, in one store.
+    b.store(MemTy::I64, l(base), INDEX_AT, patina_ir::build::i64c(0));
     let rows = b.bin32(BinOp::Add, l(base), i32c(HEADER));
     let row = b.set(ValTy::I32, patina_ir::Expr::Op(l(rows)));
     let i = b.set(ValTy::I32, patina_ir::Expr::Op(i32c(0)));

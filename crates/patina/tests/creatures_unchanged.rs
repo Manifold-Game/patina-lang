@@ -97,14 +97,18 @@ fn mods_without_creatures_are_what_main_builds() {
 /// call of another, is inlined where the mod's source calls it, its copy standing
 /// where the call and its arguments stood: nova 37 bytes more, coin 33, auction 33
 /// (a small function called in more than one place), grapple 3 less (37,085 /
-/// 27,945, 32,735 / 24,278, 53,218 / 42,687, 28,207 / 21,309 before).
+/// 27,945, 32,735 / 24,278, 53,218 / 42,687, 28,207 / 21,309 before). Then an
+/// inlined body leaves no `br 0` behind it, an `eqz` of a comparison is the
+/// opposite comparison, and a small map's lookup is its look through behind one
+/// test: nova 9 less, grapple 9, auction 55 (37,122 / 27,982, 28,204 / 21,306,
+/// 53,251 / 42,720 before).
 const MAIN: [(&str, (usize, usize)); 8] = [
-    ("patina-nova", (37_122, 27_982)),
+    ("patina-nova", (37_113, 27_973)),
     ("patina-belt", (27_066, 19_760)),
-    ("patina-grapple", (28_204, 21_306)),
+    ("patina-grapple", (28_195, 21_297)),
     ("patina-towers", (72_741, 59_344)),
     ("patina-coin", (32_768, 24_311)),
-    ("patina-auction", (53_251, 42_720)),
+    ("patina-auction", (53_196, 42_665)),
     ("patina-crops", (36_723, 28_863)),
     ("patina-beltworks", (34_251, 25_838)),
 ];

@@ -828,3 +828,76 @@ fn a_recursive_function_stays_a_call() {
         end(World::new(&plain).call("S.deep", &[Val::I64(5)]))
     );
 }
+
+// ---- the tidy: a trailing `br 0`, a negated comparison ----
+
+#[test]
+fn eqz_of_an_int_comparison_read_once_is_the_opposite_comparison() {
+    // block { loop { c = n != 1; t = eqz c; br_if t 1; n = n - 1; br 0 } }
+    let f = optimised(
+        1,
+        &[ValTy::I32, ValTy::I32],
+        vec![
+            Inst::Block(vec![Inst::Loop(vec![
+                Inst::Set(
+                    Local(1),
+                    Expr::Bin(BinOp::Ne, ValTy::I64, l(0), Operand::I64(1)),
+                ),
+                Inst::Set(Local(2), Expr::Un(UnOp::Eqz, ValTy::I32, l(1))),
+                Inst::BrIf(l(2), 1),
+                Inst::Set(
+                    Local(0),
+                    Expr::Bin(BinOp::Sub, ValTy::I64, l(0), Operand::I64(1)),
+                ),
+                Inst::Br(0),
+            ])]),
+            Inst::Return(vec![l(0)]),
+        ],
+    );
+    let text = format!("{:?}", f.body);
+    assert!(text.contains("Bin(Eq, I64"), "{text}");
+    assert!(!text.contains("Eqz"), "{text}");
+}
+
+#[test]
+fn a_float_comparison_is_not_negated() {
+    // A NaN makes `<` and `>=` both false.
+    let mut f = Function::new("t", vec![ValTy::F64], vec![ValTy::I32]);
+    let (c, t) = (f.local(ValTy::I32), f.local(ValTy::I32));
+    f.body = vec![
+        Inst::Set(c, Expr::Bin(BinOp::LtS, ValTy::F64, l(0), Operand::F64(0))),
+        Inst::Set(t, Expr::Un(UnOp::Eqz, ValTy::I32, Operand::Local(c))),
+        Inst::Return(vec![Operand::Local(t)]),
+    ];
+    opt::function(&mut f);
+    assert!(format!("{:?}", f.body).contains("Eqz"), "{:#?}", f.body);
+}
+
+#[test]
+fn a_block_that_ends_by_leaving_itself_is_spliced() {
+    // block { x = p + 1; br 0 }; return x: the `br 0` goes where the code goes.
+    let f = optimised(
+        1,
+        &[ValTy::I64],
+        vec![
+            Inst::Block(vec![
+                Inst::Set(
+                    Local(1),
+                    Expr::Bin(BinOp::Add, ValTy::I64, l(0), Operand::I64(1)),
+                ),
+                Inst::Br(0),
+            ]),
+            Inst::Return(vec![l(1)]),
+        ],
+    );
+    assert_eq!(
+        f.body,
+        vec![
+            Inst::Set(
+                Local(1),
+                Expr::Bin(BinOp::Add, ValTy::I64, l(0), Operand::I64(1))
+            ),
+            Inst::Return(vec![l(1)]),
+        ]
+    );
+}

@@ -51,6 +51,8 @@ pub const LOW_AT: u32 = 8;
 pub const TABLE_AT: u32 = 12;
 pub const INDEX_AT: u32 = 16;
 pub const SCANNED_AT: u32 = 20;
+const _: () =
+    assert!(LOW_AT + 4 == TABLE_AT && INDEX_AT + 4 == SCANNED_AT && INDEX_AT.is_multiple_of(8));
 
 /// Below this many rows a lookup looks at each: an index would not be faster.
 pub const SMALL: i32 = 8;
@@ -268,90 +270,111 @@ fn find(kind: Kind) -> Function {
     let key: Vec<Local> = (3..3 + kind.key_params().len())
         .map(|i| b.param(i))
         .collect();
-    // 1 when the rows looked at go into SCANNED (a large map with no index yet).
-    let counting = b.set(ValTy::I32, Expr::Op(i32c(0)));
-    // The index, unless the map is small or lookups have not looked at enough rows
-    // yet: then out of this block, to the look through.
-    b.block_(|b| {
-        let small = b.bin32(BinOp::LtS, l(n), i32c(SMALL));
-        b.emit(Inst::BrIf(l(small), 0));
-        let header = b.bin32(BinOp::Sub, l(rows), i32c(HEADER));
-        let index = b.load(MemTy::I32, l(header), INDEX_AT);
-        let none = b.un(UnOp::Eqz, ValTy::I32, l(index));
-        b.if_(l(none), |b| {
-            let scanned = b.load(MemTy::I32, l(header), SCANNED_AT);
-            let twice = b.bin32(BinOp::Add, l(n), l(n));
-            let few = b.bin32(BinOp::LtU, l(scanned), l(twice));
-            b.if_(l(few), |b| {
-                b.assign(counting, Expr::Op(i32c(1)));
-                b.emit(Inst::Br(2));
-            });
-        });
-        // The index, holding every row: as it is when it does, else made or caught
-        // up.
-        let index = b.set(ValTy::I32, Expr::Op(l(index)));
-        let stale = b.set(ValTy::I32, Expr::Op(i32c(1)));
-        let some = b.bin32(BinOp::Ne, l(index), i32c(0));
-        b.if_(l(some), |b| {
-            let covered = b.load(MemTy::I32, l(index), INDEX_COVERED_AT);
-            b.assign(stale, Expr::Bin(BinOp::Ne, ValTy::I32, l(covered), l(n)));
-        });
-        b.if_(l(stale), |b| {
-            let made = b.call_fn(kind.index(), vec![l(rows), l(n), l(stride)], &[ValTy::I32])[0];
-            b.assign(index, Expr::Op(l(made)));
-        });
-        // Probe from the key's slot until its row, or an empty slot.
-        let mask = b.load(MemTy::I32, l(index), INDEX_MASK_AT);
-        let h = kind.hash(b, &key);
-        let at = b.bin32(BinOp::And, l(h), l(mask));
-        b.loop_(|b| {
-            let off = b.bin32(BinOp::Mul, l(at), i32c(4));
-            let addr = b.bin32(BinOp::Add, l(index), l(off));
-            let slot = b.load(MemTy::I32, l(addr), INDEX_SLOTS_AT);
-            let empty = b.un(UnOp::Eqz, ValTy::I32, l(slot));
-            b.if_(l(empty), |b| b.ret(vec![i32c(-1)]));
-            let r = b.bin32(BinOp::Sub, l(slot), i32c(1));
-            let held = b.bin32(BinOp::LtU, l(r), l(n));
-            b.if_(l(held), |b| {
-                let off = b.bin32(BinOp::Mul, l(r), l(stride));
-                let row = b.bin32(BinOp::Add, l(rows), l(off));
-                let same = kind.same(b, row, &key);
-                b.if_(l(same), |b| b.ret(vec![l(r)]));
-            });
-            let next = b.bin32(BinOp::Add, l(at), i32c(1));
-            b.assign(at, Expr::Bin(BinOp::And, ValTy::I32, l(next), l(mask)));
-            b.emit(Inst::Br(0));
+    // A small map: looked through, as a map always was, behind this one test.
+    let small = b.bin32(BinOp::LtS, l(n), i32c(SMALL));
+    b.if_(l(small), |b| {
+        look_through(b, kind, rows, n, stride, &key, None)
+    });
+    let header = b.bin32(BinOp::Sub, l(rows), i32c(HEADER));
+    let index = b.load(MemTy::I32, l(header), INDEX_AT);
+    // No index yet: looked through while lookups have looked at fewer than twice
+    // its rows, counting them.
+    let none = b.un(UnOp::Eqz, ValTy::I32, l(index));
+    b.if_(l(none), |b| {
+        let scanned = b.load(MemTy::I32, l(header), SCANNED_AT);
+        let twice = b.bin32(BinOp::Add, l(n), l(n));
+        let few = b.bin32(BinOp::LtU, l(scanned), l(twice));
+        b.if_(l(few), |b| {
+            look_through(b, kind, rows, n, stride, &key, Some((header, scanned)))
         });
     });
-    // The look through, row by row.
-    let i = b.set(ValTy::I32, Expr::Op(i32c(0)));
-    let row = b.set(ValTy::I32, Expr::Op(l(rows)));
+    // The index, holding every row: as it is when it does, else made or caught up.
+    let index = b.set(ValTy::I32, Expr::Op(l(index)));
+    let stale = b.set(ValTy::I32, Expr::Op(i32c(1)));
+    let some = b.bin32(BinOp::Ne, l(index), i32c(0));
+    b.if_(l(some), |b| {
+        let covered = b.load(MemTy::I32, l(index), INDEX_COVERED_AT);
+        b.assign(stale, Expr::Bin(BinOp::Ne, ValTy::I32, l(covered), l(n)));
+    });
+    b.if_(l(stale), |b| {
+        let made = b.call_fn(kind.index(), vec![l(rows), l(n), l(stride)], &[ValTy::I32])[0];
+        b.assign(index, Expr::Op(l(made)));
+    });
+    // Probe from the key's slot until its row, or an empty slot.
+    let mask = b.load(MemTy::I32, l(index), INDEX_MASK_AT);
+    let h = kind.hash(&mut b, &key);
+    let at = b.bin32(BinOp::And, l(h), l(mask));
     b.loop_(|b| {
-        let done = b.bin32(BinOp::GeS, l(i), l(n));
-        b.emit(Inst::BrIf(l(done), 1));
-        let same = kind.same(b, row, &key);
-        b.if_(l(same), |b| {
-            let looked = b.bin32(BinOp::Add, l(i), i32c(1));
-            scanned(b, counting, rows, looked);
-            b.ret(vec![l(i)]);
+        let off = b.bin32(BinOp::Mul, l(at), i32c(4));
+        let addr = b.bin32(BinOp::Add, l(index), l(off));
+        let slot = b.load(MemTy::I32, l(addr), INDEX_SLOTS_AT);
+        let empty = b.un(UnOp::Eqz, ValTy::I32, l(slot));
+        b.if_(l(empty), |b| b.ret(vec![i32c(-1)]));
+        let r = b.bin32(BinOp::Sub, l(slot), i32c(1));
+        let held = b.bin32(BinOp::LtU, l(r), l(n));
+        b.if_(l(held), |b| {
+            let off = b.bin32(BinOp::Mul, l(r), l(stride));
+            let row = b.bin32(BinOp::Add, l(rows), l(off));
+            let same = kind.same(b, row, &key);
+            b.if_(l(same), |b| b.ret(vec![l(r)]));
         });
-        b.assign(row, Expr::Bin(BinOp::Add, ValTy::I32, l(row), l(stride)));
-        b.assign(i, Expr::Bin(BinOp::Add, ValTy::I32, l(i), i32c(1)));
+        let next = b.bin32(BinOp::Add, l(at), i32c(1));
+        b.assign(at, Expr::Bin(BinOp::And, ValTy::I32, l(next), l(mask)));
         b.emit(Inst::Br(0));
     });
-    scanned(&mut b, counting, rows, n);
     b.ret(vec![i32c(-1)]);
     b.finish()
 }
 
-/// When `counting`, add `looked` to the rows' SCANNED.
-fn scanned(b: &mut FnBuilder, counting: Local, rows: Local, looked: Local) {
-    b.if_(l(counting), |b| {
-        let header = b.bin32(BinOp::Sub, l(rows), i32c(HEADER));
-        let before = b.load(MemTy::I32, l(header), SCANNED_AT);
-        let now = b.bin32(BinOp::Add, l(before), l(looked));
-        b.store(MemTy::I32, l(header), SCANNED_AT, l(now));
+/// Look through the rows one by one and give the key's row, or -1. `counting` (a
+/// large map with no index, so not empty): the header and the rows lookups had
+/// looked at, to which this lookup's are added; its loop walks a pointer to the end
+/// of the rows (four operators a row fewer than a count beside it), and the row's
+/// number is worked out once, when its key is found.
+fn look_through(
+    b: &mut FnBuilder,
+    kind: Kind,
+    rows: Local,
+    n: Local,
+    stride: Local,
+    key: &[Local],
+    counting: Option<(Local, Local)>,
+) {
+    let Some((header, before)) = counting else {
+        let i = b.set(ValTy::I32, Expr::Op(i32c(0)));
+        let row = b.set(ValTy::I32, Expr::Op(l(rows)));
+        b.loop_(|b| {
+            let done = b.bin32(BinOp::GeS, l(i), l(n));
+            b.emit(Inst::BrIf(l(done), 1));
+            let same = kind.same(b, row, key);
+            b.if_(l(same), |b| b.ret(vec![l(i)]));
+            b.assign(row, Expr::Bin(BinOp::Add, ValTy::I32, l(row), l(stride)));
+            b.assign(i, Expr::Bin(BinOp::Add, ValTy::I32, l(i), i32c(1)));
+            b.emit(Inst::Br(0));
+        });
+        b.ret(vec![i32c(-1)]);
+        return;
+    };
+    let row = b.set(ValTy::I32, Expr::Op(l(rows)));
+    let bytes = b.bin32(BinOp::Mul, l(n), l(stride));
+    let end = b.bin32(BinOp::Add, l(rows), l(bytes));
+    b.loop_(|b| {
+        let same = kind.same(b, row, key);
+        b.if_(l(same), |b| {
+            let off = b.bin32(BinOp::Sub, l(row), l(rows));
+            let i = b.bin32(BinOp::DivU, l(off), l(stride));
+            let looked = b.bin32(BinOp::Add, l(before), l(i));
+            let looked = b.bin32(BinOp::Add, l(looked), i32c(1));
+            b.store(MemTy::I32, l(header), SCANNED_AT, l(looked));
+            b.ret(vec![l(i)]);
+        });
+        b.assign(row, Expr::Bin(BinOp::Add, ValTy::I32, l(row), l(stride)));
+        let more = b.bin32(BinOp::LtU, l(row), l(end));
+        b.emit(Inst::BrIf(l(more), 0));
     });
+    let looked = b.bin32(BinOp::Add, l(before), l(n));
+    b.store(MemTy::I32, l(header), SCANNED_AT, l(looked));
+    b.ret(vec![i32c(-1)]);
 }
 
 /// `index`, `index_text` or `index_player`: the rows' index holding all `n` rows.
@@ -506,20 +529,15 @@ fn room() -> Function {
     // known; so does their index, whose row numbers are the same (the old rows are
     // never looked up again: the var names the new ones). Rows from nothing were
     // never decoded and have no index.
-    b.store(MemTy::I32, l(base), LOW_AT, i32c(0));
-    b.store(MemTy::I32, l(base), TABLE_AT, i32c(0));
-    b.store(MemTy::I32, l(base), INDEX_AT, i32c(0));
-    b.store(MemTy::I32, l(base), SCANNED_AT, i32c(0));
+    // LOW_AT and TABLE_AT, then INDEX_AT and SCANNED_AT, eight bytes each.
+    b.store(MemTy::I64, l(base), LOW_AT, i64c(0));
+    b.store(MemTy::I64, l(base), INDEX_AT, i64c(0));
     b.if_(l(some), |b| {
         let old = b.bin32(BinOp::Sub, l(rows), i32c(HEADER));
-        let low = b.load(MemTy::I32, l(old), LOW_AT);
-        let table = b.load(MemTy::I32, l(old), TABLE_AT);
-        let index = b.load(MemTy::I32, l(old), INDEX_AT);
-        let looked = b.load(MemTy::I32, l(old), SCANNED_AT);
-        b.store(MemTy::I32, l(base), LOW_AT, l(low));
-        b.store(MemTy::I32, l(base), TABLE_AT, l(table));
-        b.store(MemTy::I32, l(base), INDEX_AT, l(index));
-        b.store(MemTy::I32, l(base), SCANNED_AT, l(looked));
+        let kept = b.load(MemTy::I64, l(old), LOW_AT);
+        let index = b.load(MemTy::I64, l(old), INDEX_AT);
+        b.store(MemTy::I64, l(base), LOW_AT, l(kept));
+        b.store(MemTy::I64, l(base), INDEX_AT, l(index));
         b.store(MemTy::I32, l(old), INDEX_AT, i32c(0));
     });
     let new = b.bin32(BinOp::Add, l(base), i32c(HEADER));
@@ -547,8 +565,7 @@ fn cut() -> Function {
     // their numbers change, so the index goes (the next lookups look through, and
     // make a new one by the same rule).
     let header = b.bin32(BinOp::Sub, l(own), i32c(HEADER));
-    b.store(MemTy::I32, l(header), INDEX_AT, i32c(0));
-    b.store(MemTy::I32, l(header), SCANNED_AT, i32c(0));
+    b.store(MemTy::I64, l(header), INDEX_AT, i64c(0));
     let before = b.bin32(BinOp::Mul, l(at), l(stride));
     let to = b.bin32(BinOp::Add, l(own), l(before));
     let from = b.bin32(BinOp::Add, l(to), l(stride));
