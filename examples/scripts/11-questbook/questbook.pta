@@ -36,7 +36,7 @@ component Questbook {
     // one, and its claim is the one check.
     on request claim(player: Player, quest: Quest, choice: int? = none) {
         let own = player.QuestProgress
-        if let party = party_of(player) {
+        if let party: Holder with QuestProgress = party_of(player) {
             let book = party.QuestProgress
             if own.claimed_by(quest, by: player) { return }     // claimed from either book
             if book.can_claim(quest, by: player) {      // complete, eligible, not yet claimed
