@@ -1,0 +1,26 @@
+// Integer loops: the total of the Collatz steps of every start from 1 to `limit`
+// (bench/kernels `ints`, docs/performance.md).
+component Ints {
+    let limit = 100000
+    sync var result = 0
+
+    on every 0.025s {
+        result = collatz(limit)
+    }
+
+    fn collatz(top: int) -> int {
+        var total = 0
+        for start in 1..top {
+            var n = start
+            while n != 1 {
+                if n % 2 == 0 {
+                    n = n div 2
+                } else {
+                    n = 3 * n + 1
+                }
+                total += 1
+            }
+        }
+        return total
+    }
+}

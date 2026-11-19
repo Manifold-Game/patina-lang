@@ -32,8 +32,9 @@ could host it.
 > script at a time: [decisions](docs/decisions.md) records what is settled,
 > [the grammar](docs/grammar.md) is a first draft of the syntax, the
 > [example corpus](examples/README.md) holds every script and expected error from the
-> design, and [performance goals](docs/performance-goals.md) records what we expect it to
-> achieve. The design sketchbook itself is `design/sketchbook.html`.
+> design, [performance goals](docs/performance-goals.md) records what we expected it to
+> achieve, and [performance](docs/performance.md) measures it (`bench/`). The design
+> sketchbook itself is `design/sketchbook.html`.
 >
 > **Patina is a working name.** It has not been cleared as a trademark, so keep this
 > repository private and don't announce the name before legal review. Use `patina-lang`

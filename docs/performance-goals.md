@@ -1,8 +1,12 @@
 # Performance goals
 
-These are projections, not measurements: no compiler exists yet. They come from how
-similar systems behave. Once the compiler runs, benchmark against them and update this
-page with real numbers.
+These were projections, made before the compiler existed, from how similar systems
+behave. **They are now measured: [performance.md](performance.md)** has the numbers,
+which targets hold, and why the misses miss (2026-11-19: against a Rust wasm mod,
+compute loops hold on four kernels of five and gameplay code is faster than the Rust
+mod; against native and Lua 5.4 several miss, mostly for the sandbox's and the integer
+semantics' sake, and maps are far too slow). The tables below are the projections as
+they were given.
 
 ## Speed
 

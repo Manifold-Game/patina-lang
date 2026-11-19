@@ -1,0 +1,5 @@
+/target/
+/rust-guest/target/
+/results/.engine.log
+# A check run (one run each) is not a measurement.
+/results/*-check.jsonl

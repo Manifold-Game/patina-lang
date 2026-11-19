@@ -5931,6 +5931,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "patina-bench-kernels"
+version = "0.0.0"
+
+[[package]]
 name = "patina-db"
 version = "0.0.0"
 dependencies = [
@@ -6000,8 +6004,10 @@ dependencies = [
  "manifold-server-state",
  "manifold-wasm-host",
  "manifold-wasm-host-core",
+ "manifold-wasm-meter",
  "manifold-world",
  "patina",
+ "patina-bench-kernels",
  "patina-db",
  "patina-host",
  "patina-manifold",
@@ -6011,6 +6017,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
+ "wasmtime",
 ]
 
 [[package]]

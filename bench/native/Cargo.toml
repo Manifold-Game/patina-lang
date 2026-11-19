@@ -1,0 +1,9 @@
+[package]
+name = "patina-bench-native"
+description = "The speed benchmark's native Rust row: each kernel timed in-process."
+edition = "2024"
+version = "0.0.0"
+publish = false
+
+[dependencies]
+patina-bench-kernels = { path = "../kernels" }
