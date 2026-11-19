@@ -1445,7 +1445,7 @@ impl Pass<'_> {
                     self.flow = match arm.pat {
                         Pat::Case(_) | Pat::CaseOf { .. } => failed.clone(),
                         Pat::Else => otherwise.clone(),
-                        Pat::Ok(_) | Pat::Player(_) | Pat::Bind(_) => ok.clone(),
+                        Pat::Ok(_) | Pat::Player(_) | Pat::Bind(_) | Pat::None => ok.clone(),
                     };
                     self.scopes.push(Vec::new());
                     match &arm.pat {

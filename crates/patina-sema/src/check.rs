@@ -516,6 +516,14 @@ struct Arms {
     /// An arm takes the success.
     ok_arm: bool,
     has_else: bool,
+    /// The value may be none (`match target { none => …  t => … }`): the arms
+    /// match what is inside, and `none =>` covers the rest [dec:235].
+    optional: bool,
+    /// An arm without a `where` takes none.
+    none_covered: bool,
+    /// Over a value that may be none: an arm without a `where` takes every value
+    /// inside (a name, `Entity`), but not none.
+    inner_all: bool,
     /// The type the arms' values are checked against: the context's, else the
     /// first arm's.
     value_ty: Option<Ty>,
@@ -3594,7 +3602,13 @@ impl Cx<'_> {
 
     /// What a `match` on `x` is over: a failing call's reasons, or an enum's cases.
     fn match_over(&mut self, x: &Expr, expected: Option<Ty>) -> Option<Box<Arms>> {
-        let (en, failing, over) = match (self.fails_of(x), x.ty) {
+        // A value that may be none: its arms match what is inside [dec:235].
+        let fails = self.fails_of(x);
+        let (optional, ty) = match (fails, x.ty) {
+            (None, Ty::Opt(inner)) => (true, *inner),
+            _ => (false, x.ty),
+        };
+        let (en, failing, over) = match (fails, ty) {
             (None, Ty::Enum(e)) => (e, false, Over::Enum),
             (Some(Ty::Enum(err)), _) => (err, true, Over::Enum),
             // A failure whose cases carry values: `.too_poor(need) =>` [A1, A3].
@@ -3603,18 +3617,6 @@ impl Cx<'_> {
             (None, Ty::Entity) => (0, false, Over::Entity),
             (None, Ty::Bool) => (0, false, Over::Bool),
             (None, Ty::Int | Ty::Str) => (0, false, Over::Plain),
-            (None, Ty::Opt(_)) => {
-                let what = self.a(x.ty);
-                self.report(diag(|| {
-                    Diagnostic::error(
-                        "P0718",
-                        x.range,
-                        format!("this is {what}, and a match over one that may be none (`none =>`) isn't built in this compiler yet"),
-                    )
-                    .help("check whether it is there with `if let`, or give a value for none with `??`, then match that")
-                }));
-                return None;
-            }
             _ => {
                 if !x.ty.is_error() {
                     let what = self.a(x.ty);
@@ -3642,7 +3644,7 @@ impl Cx<'_> {
         };
         Some(Box::new(Arms {
             over,
-            subject: (String::new(), x.ty),
+            subject: (String::new(), ty),
             narrows,
             en,
             failing,
@@ -3650,6 +3652,9 @@ impl Cx<'_> {
             cases,
             ok_arm: false,
             has_else: false,
+            optional,
+            none_covered: false,
+            inner_all: false,
             value_ty: expected,
             arms: Vec::new(),
         }))
@@ -3707,17 +3712,7 @@ impl Cx<'_> {
                 self.literal_arm(pattern, guarded, arms, taken)
             }
             ast::PatternKind::Literal { .. } => self.literal_arm(pattern, guarded, arms, taken),
-            ast::PatternKind::Word(w) if w.text == "none" => {
-                self.report(diag(|| {
-                    Diagnostic::error(
-                        "P0718",
-                        w.range,
-                        "`none =>` isn't built in this compiler yet",
-                    )
-                    .help("check whether a value is there with `if let`, or give one with `??`")
-                }));
-                None
-            }
+            ast::PatternKind::Word(w) if w.text == "none" => self.none_arm(w, guarded, arms),
             // A name alone, small: the whole value, under that name [C18].
             ast::PatternKind::Word(w)
                 if w.kind == SyntaxKind::Ident
@@ -3747,6 +3742,30 @@ impl Cx<'_> {
             }
             _ => None,
         }
+    }
+
+    /// `none =>`: the value matched on isn't there [dec:235]. Only a value that may
+    /// be none has the arm.
+    fn none_arm(&mut self, w: &SyntaxToken, guarded: bool, arms: &mut Arms) -> Option<Pat> {
+        if !arms.optional {
+            let (text, what) = (arms.subject.0.clone(), self.a(arms.subject.1));
+            self.report(diag(|| {
+                Diagnostic::error(
+                    "P0718",
+                    w.range,
+                    format!("`{text}` is {what}, which is always there: it has no `none`"),
+                )
+                .help("take the arm out")
+            }));
+            return None;
+        }
+        if arms.has_else || arms.none_covered {
+            self.never_runs(w.range, arms.has_else, "`none`");
+        }
+        if !guarded {
+            arms.none_covered = true;
+        }
+        Some(Pat::None)
     }
 
     /// A type as a pattern writes it: its name and the components it must carry.
@@ -3796,8 +3815,9 @@ impl Cx<'_> {
             }
             return Some(Pat::Else);
         };
-        if arms.has_else || arms.covered[i] {
-            self.never_runs(n.range, arms.has_else, &format!("`.{}`", n.text));
+        let rest = arms.has_else || arms.inner_all;
+        if rest || arms.covered[i] {
+            self.never_runs(n.range, rest, &format!("`.{}`", n.text));
         }
         let values = pattern.case_values();
         // A guarded arm, or one whose values must be something, may not be
@@ -4141,8 +4161,9 @@ impl Cx<'_> {
         let at = pattern.range();
         if let (Over::Bool, ast::PatternKind::Word(w)) = (arms.over, pattern.kind()) {
             let i = usize::from(w.text == "true");
-            if arms.has_else || arms.covered[i] {
-                self.never_runs(at, arms.has_else, &format!("`{}`", w.text));
+            let rest = arms.has_else || arms.inner_all;
+            if rest || arms.covered[i] {
+                self.never_runs(at, rest, &format!("`{}`", w.text));
             }
             if !guarded {
                 arms.covered[i] = true;
@@ -4153,7 +4174,7 @@ impl Cx<'_> {
             self.no_literal_here(at, arms);
             return None;
         }
-        if arms.has_else {
+        if arms.has_else || arms.inner_all {
             self.never_runs(at, true, "");
         }
         let ty = arms.subject.1;
@@ -4183,11 +4204,15 @@ impl Cx<'_> {
             }));
             return None;
         }
-        if arms.has_else {
+        if arms.has_else || arms.inner_all {
             self.never_runs(w.range, true, "");
         }
         if !guarded {
-            arms.has_else = true;
+            if arms.optional {
+                arms.inner_all = true;
+            } else {
+                arms.has_else = true;
+            }
         }
         self.local_name(w);
         let id = self.declare(&w.text, arms.subject.1, false, w.range, None);
@@ -4233,17 +4258,19 @@ impl Cx<'_> {
         let known = self.known_components(with, at);
         // An arm that is any entity at all takes whatever is left, as `else` does.
         let all = ty == Ty::Entity && with.is_empty();
-        if arms.has_else || (ty == Ty::Player && arms.ok_arm) {
+        let rest = arms.has_else || arms.inner_all;
+        if rest || (ty == Ty::Player && arms.ok_arm) {
             let what = if ty == Ty::Player {
                 "a player"
             } else {
                 "an entity"
             };
-            self.never_runs(at, arms.has_else, what);
+            self.never_runs(at, rest, what);
         }
         let unguarded = !guarded && with.is_empty();
         match ty {
             Ty::Player if unguarded => arms.ok_arm = true,
+            Ty::Entity if all && !guarded && arms.optional => arms.inner_all = true,
             Ty::Entity if all && !guarded => arms.has_else = true,
             _ => {}
         }
@@ -4464,6 +4491,9 @@ impl Cx<'_> {
             covered,
             ok_arm,
             has_else,
+            optional,
+            none_covered,
+            inner_all,
             mut arms,
             ..
         } = *arms;
@@ -4475,7 +4505,7 @@ impl Cx<'_> {
             Over::Entity | Over::Bool | Over::Plain => None,
         }
         .filter(|name| self.cx.prelude.is_foreign(name));
-        if let (false, Over::Entity | Over::Plain) = (has_else, over) {
+        if let (false, Over::Entity | Over::Plain) = (has_else || inner_all, over) {
             let text = subject.0;
             let any = match subject.1 {
                 Ty::Entity => "any entity".to_string(),
@@ -4489,7 +4519,7 @@ impl Cx<'_> {
                 )
                 .help("`else => …` takes whatever no arm above does")
             }));
-        } else if let (false, Some(name)) = (has_else, theirs) {
+        } else if let (false, Some(name)) = (has_else || inner_all, theirs) {
             let owner = self.cx.prelude.mod_of(&name).to_string();
             self.report(diag(|| {
                 Diagnostic::error(
@@ -4504,11 +4534,14 @@ impl Cx<'_> {
             let mut missing: Vec<String> = cases
                 .iter()
                 .zip(&covered)
-                .filter(|(_, c)| !**c)
+                .filter(|(_, c)| !**c && !inner_all)
                 .map(|(n, _)| format!("`{dot}{n}`"))
                 .collect();
             if failing && !ok_arm {
                 missing.insert(0, "the success".into());
+            }
+            if optional && !none_covered {
+                missing.insert(0, "`none`".into());
             }
             if !missing.is_empty() {
                 // A case whose only arms have a `where` may still reach no arm.

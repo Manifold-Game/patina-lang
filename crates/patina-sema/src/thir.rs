@@ -991,6 +991,8 @@ pub enum Pat {
     /// `e: Entity =>`, `Entity with Effects =>`, and an arm whose pattern is a
     /// literal (`3 =>`), whose test is then its guard [C18].
     Bind(Option<LocalId>),
+    /// `none =>`: the value matched on, which may be none, isn't there [dec:235].
+    None,
     /// `else =>`.
     Else,
 }

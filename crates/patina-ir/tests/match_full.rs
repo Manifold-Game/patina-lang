@@ -311,9 +311,110 @@ component Bad {
         "P0711 `s` is a Speed, so an arm can't be a literal",
         "P0903 this compiler matches on an enum, an entity, an int, a bool, a string or a call that can fail, and this is a float",
         "P0713 this arm can never run: the `else` above takes everything left",
-        "P0718 this is an int?, and a match over one that may be none (`none =>`) isn't built in this compiler yet",
     ];
     for w in want {
         assert!(got.contains(w), "{w}\n--\n{got}");
     }
+    // A value that may be none is matched with `none =>` (dec:235).
+    assert!(!got.contains("41:"), "{got}");
+}
+
+const NONE: &str = "enum Phase { waiting, playing }
+enum Hit { at(x: int), miss }
+
+component Opt {
+    var out = 0
+
+    fn phase(n: int) -> Phase? {
+        if n == 0 { return none }
+        if n == 1 { return .waiting }
+        return .playing
+    }
+
+    fn count(n: int) -> int? {
+        if n < 0 { return none }
+        return n
+    }
+
+    fn hit(n: int) -> Hit? {
+        if n == 0 { return none }
+        if n == 1 { return .miss }
+        return .at(n)
+    }
+
+    pub fn go(n: int) {
+        out = match phase(n) {
+            none => 1
+            .waiting => 2
+            .playing => 3
+        }
+        out += 10 * match count(n - 1) {
+            none => 9
+            0 => 1
+            v where v > 5 => 7
+            v => v + 2
+        }
+        let h = hit(n)
+        out += 1000 * match h {
+            .at(x) where x > 3 => 4
+            .at(_) => 3
+            .miss => 2
+            none => 1
+        }
+        out += 10000 * match h {
+            none => 1
+            else => 2
+        }
+    }
+}
+";
+
+/// `none =>` over a value that may be none: the arms match what is inside, a name
+/// takes every value inside but not none, and `else` takes none too [dec:235].
+#[test]
+fn none_is_an_arm_of_a_value_that_may_be_none() {
+    let c = compile(NONE);
+    for (n, want) in [
+        (0, 1 + 10 * 9 + 1000 + 10000),
+        (1, 2 + 10 * 1 + 2000 + 20000),
+        (2, 3 + 10 * 3 + 3000 + 20000),
+        (9, 3 + 10 * 7 + 4000 + 20000),
+    ] {
+        let mut w = World::new(&c);
+        w.call("Opt.go", &[Val::I64(n)]).unwrap();
+        assert_eq!(w.int("Opt", "out"), want, "go({n})");
+    }
+}
+
+#[test]
+fn what_none_refuses() {
+    let src = "enum Phase { waiting, playing }
+component Bad {
+    fn a(p: Phase?) -> int => match p {
+        .waiting => 1
+        .playing => 2
+    }
+    fn b(p: Phase) -> int => match p {
+        none => 0
+        else => 1
+    }
+    fn c(n: int?) -> int => match n {
+        v => v
+        none => 0
+        none => 1
+    }
+}
+";
+    let got = said(src);
+    for w in [
+        "3:31 P0712 this match doesn't cover `none`",
+        "8:9 P0718 `p` is a Phase, which is always there: it has no `none`",
+        "14:9 P0713 this arm can never run: `none` is matched by an arm above",
+    ] {
+        assert!(got.contains(w), "{w}\n--\n{got}");
+    }
+    assert!(
+        !got.contains("12:"),
+        "a name takes what is inside, not none: {got}"
+    );
 }
