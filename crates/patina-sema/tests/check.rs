@@ -202,7 +202,7 @@ fn a_scheduled_call_is_taught_as_a_wait() {
     assert_eq!(
         d,
         vec![(
-            2,
+            3,
             "P0861",
             "Patina doesn't schedule calls: code waits where it stands".to_string()
         )],
@@ -241,7 +241,7 @@ fn a_functions_name_as_a_value_says_to_call_it() {
     assert_eq!(
         d,
         vec![(
-            2,
+            3,
             "P0224",
             "`say_three` is a function: call it with `say_three()`".to_string()
         )]
