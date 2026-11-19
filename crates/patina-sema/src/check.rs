@@ -4066,8 +4066,9 @@ impl Cx<'_> {
     }
 
     /// `receiver.name`, called with `args` when `call` is given. What the name is, is
-    /// worked out in a function of its own; only the kinds are told apart here, and
-    /// a host function's arguments checked (call K).
+    /// worked out in a function of its own; only the kinds of call code nests in are
+    /// told apart here, the rest in [`Self::member_rest`]: `member` is a level of
+    /// every nested call on a value, and each arm's call grows its frame (call K).
     fn member(
         &mut self,
         receiver: Box<Expr>,
@@ -4077,15 +4078,34 @@ impl Cx<'_> {
         how: How,
     ) -> Expr {
         match self.member_of(&receiver, n, call.is_some()) {
-            MemberOf::Component(ci) => self.component_call(ci, n, call, range, how),
-            MemberOf::Field(index, ty) => field_of(receiver, index, ty, range),
             MemberOf::HolderFn(ci) => self.holder_call(ci, receiver, n, call, range, how),
+            MemberOf::Host(member) => self.host_member(receiver, member, n, call, range, how),
+            MemberOf::Component(ci) => self.component_call(ci, n, call, range, how),
+            m => self.member_rest(m, receiver, n, call, range, how),
+        }
+    }
+
+    /// [`Self::member`] for the other kinds of member.
+    #[inline(never)]
+    fn member_rest(
+        &mut self,
+        m: MemberOf,
+        receiver: Box<Expr>,
+        n: &SyntaxToken,
+        call: Option<&[ast::Arg<'_>]>,
+        range: TextRange,
+        how: How,
+    ) -> Expr {
+        match m {
+            MemberOf::HolderFn(_) | MemberOf::Host(_) | MemberOf::Component(_) => {
+                unreachable!("told apart in `member`")
+            }
+            MemberOf::Field(index, ty) => field_of(receiver, index, ty, range),
             MemberOf::Place => self.vec_member(receiver, n, range),
             MemberOf::Remote(ci) => self.remote_call(receiver, ci, n, call, range, how),
             MemberOf::EntityComponent(ci) => remote_of(receiver, ci, range),
             MemberOf::Amount => self.amount_op(receiver, n, call, range, how),
             MemberOf::EnumName => enum_name_of(receiver, range),
-            MemberOf::Host(member) => self.host_member(receiver, member, n, call, range, how),
             MemberOf::Query => self.query(n, call.unwrap_or(&[]), range),
             MemberOf::DataAll => self.data_all(n, call.unwrap_or(&[]), range),
             MemberOf::DataRevision => self.data_revision(n, call.unwrap_or(&[]), range),
@@ -4094,8 +4114,7 @@ impl Cx<'_> {
             m @ (MemberOf::AddComponent | MemberOf::StrPrefix(_)) => {
                 self.rung13_member(m, n, receiver, call.unwrap_or(&[]), range)
             }
-            // Each in a function of its own: `member` is a level of every nested
-            // call, and holds only what it needs across one (call K).
+            // Each in a function of its own (call K).
             MemberOf::TraitFn(t, mi) => self.trait_call(receiver, t, mi, call, range),
             MemberOf::ThingEntity => thing_entity(receiver, range),
             MemberOf::OfThingEntity(member) => {
@@ -4116,8 +4135,7 @@ impl Cx<'_> {
     }
 
     /// A host member read or called on `receiver`. Out of line, as every arm of
-    /// [`Self::member`] that holds values of its own: `member` is a level of every
-    /// nested call (call K).
+    /// [`Self::member`] that holds values of its own (call K).
     #[inline(never)]
     fn host_member(
         &mut self,
