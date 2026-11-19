@@ -1156,8 +1156,31 @@ not listed here is still open.
   - A socket key's name part is the model's socket name (`@base:hand_r` is `hand_r`),
     checked against the catalog.
   - The rope's style is fixed this rung, and looks come from data first.
-  - Client code doesn't run in the browser yet. The next rung builds Patina modules'
-    browser form, for predicted and client code together.
+  - Client code ran only on native hosts in rung 14; rung 15 (below) built the browser
+    form, for predicted and client code together.
+- How rung 15 brought Patina mods to the browser [decided under the owner's delegation,
+  2026-11-18]:
+  - `patina publish` builds the mod to ship, then hands the component to the engine's own
+    packer (`cargo mod publish --component`), which transpiles it for the browser, runs
+    the parity gate and packs the `.mod`. The packer's SDK must match the compiler's; a
+    mismatch, a missing packer or a failed gate refuses the publish with its line.
+  - The parity gate proves the browser runs a mod's code as native does: it runs every
+    predicted handler and client frame system in both runtimes and compares what each did,
+    every engine call and its arguments included. The browser half answers each engine
+    call from what the native half recorded, so the gate tests the mod's code, not a copy
+    of the engine.
+  - The gate runs each case on a fixed stage: the mod's data and its declared
+    dependencies', a floor and a wall across the presser's aim, and a target body. The
+    receipt names the stage.
+  - A case the gate can't compare (the stage can't answer as a player's machine would, or
+    the code calls another mod) fails the publish. `--allow-uncompared` ships it anyway,
+    and the receipt says so.
+  - A mod in a development session reaches browser players without the gate, and a saved
+    edit reloads in the browser between ticks: the next frame draws the new code, and the
+    next press predicts it.
+  - A mod that declares no system carries no system export.
+  - Brushes and other kernel code don't run in the browser: it has no kernel executor yet
+    (the engine's own track).
 - Client code can open a screen about what its machine already has, with no round trip:
   `me.open_screen(@base:questbook)` opens a screen whose subject is the player, their
   team, world, realm or experience. It can't open one that needs viewers (an entity's
