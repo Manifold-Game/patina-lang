@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use patina::disk::{Disk, MemDisk};
-use patina::publish::{self, CargoMod, Packer};
+use patina::publish::{self, Packer};
 use patina_manifold::Backend;
 use review_driver_support::{backend, edit, open, snapshot};
 
@@ -244,6 +244,7 @@ fn a_packer_of_another_sdk_or_none_is_refused_before_anything_is_built() {
 #[cfg(unix)]
 #[test]
 fn the_packers_process_is_asked_as_cargo_runs_it() {
+    use patina::publish::CargoMod;
     use std::os::unix::fs::PermissionsExt;
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR"))
         .join(format!("publish-driver-{}", std::process::id()));
