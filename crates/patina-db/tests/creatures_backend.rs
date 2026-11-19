@@ -288,6 +288,32 @@ fn hooks_are_declared_with_their_functions() {
     assert!(linked.pir.function("patina.sys.tasks").is_none());
 }
 
+/// Engine final list D13, D15: each hook names the component it belongs to (its
+/// base part, which the engine checks an archetype has before it links the hook),
+/// and a task hook every wait its frames may be at (the ones `fit` accepts, which
+/// a code reload checks a waiting task against); a score's or a target's are
+/// none. An engine whose `BrainHookDecl` has no such fields gets none written.
+#[test]
+fn hooks_name_their_component_and_a_task_its_waits() {
+    let Some(backend) = backend() else { return };
+    let linked = bird(&backend);
+    let decls = declared(&backend, &linked);
+    let hooks = items(at(&decls, "script.brain_hooks"));
+    if hooks[0].field("component").is_none() {
+        eprintln!("this engine's BrainHookDecl has no `component`: nothing to check");
+        return;
+    }
+    for r in &hooks {
+        assert_eq!(uint(at(r, "component")), part("bird"), "{r:?}");
+        let task = matches!(at(r, "shape"), Value::Variant(n, _) if n == "Task");
+        let sites = items(at(r, "sites"));
+        assert_eq!(!sites.is_empty(), task, "{r:?}");
+        for site in &sites {
+            assert!(!text(at(site, "name")).is_empty(), "named for diagnostics: {site:?}");
+        }
+    }
+}
+
 #[test]
 fn a_score_a_condition_and_a_target_answer() {
     let Some(backend) = backend() else { return };

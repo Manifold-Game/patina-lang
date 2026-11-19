@@ -607,6 +607,18 @@ pub struct HandlerScope {
 /// take the low half (the engine's `ENTITY_KINDS_SHIFT`).
 pub const ENTITY_KINDS_SHIFT: u32 = 32;
 
+/// One wait site, as `WaitSite` is encoded: in `tasks.sites` and in a task
+/// hook's `sites`.
+fn wait_site(w: &patina_ir::lower::WaitSite) -> Value {
+    Value::record([
+        ("function", Value::Uint(u64::from(w.function))),
+        ("site", Value::Uint(u64::from(w.site))),
+        ("layout", Value::Uint(w.layout)),
+        ("name", Value::str(w.name.clone())),
+        ("line", Value::Uint(u64::from(w.line))),
+    ])
+}
+
 /// One brain hook (`ScriptDecls.brain_hooks`): the name a brain file gives it,
 /// its shape and its function; a task's resume and stop [H2, H4].
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -616,6 +628,14 @@ pub struct BrainHookRow {
     pub function: u64,
     pub resume: Option<u64>,
     pub stop: Option<u64>,
+    /// The type id of the engine component its component compiles into (the
+    /// base part), which an archetype must have for the engine to link the hook
+    /// (engine final list D15); 0 for a hook on no component.
+    pub component: u64,
+    /// For a task: every wait its frames may be at in this code, the ones `fit`
+    /// accepts, so a code reload keeps a waiting task only where the new code
+    /// has its waits (engine final list D13). Empty for any other shape.
+    pub sites: Vec<patina_ir::lower::WaitSite>,
 }
 
 pub struct DeclInput<'a> {
@@ -1204,6 +1224,15 @@ pub fn encode(bundle: &HostBundle, input: &DeclInput<'_>) -> Result<Vec<u8>, Str
         .schemas
         .fields("ModDeclarations")
         .is_ok_and(|fields| fields.iter().any(|f| f.name == "payloads"));
+    // A brain hook's component and a task hook's waits (engine final list D13,
+    // D15): an engine before them has no such fields.
+    let hook_has = |name: &str| {
+        bundle
+            .schemas
+            .fields("BrainHookDecl")
+            .is_ok_and(|fields| fields.iter().any(|f| f.name == name))
+    };
+    let (hook_component, hook_sites) = (hook_has("component"), hook_has("sites"));
     let mut value = Value::record([
         ("format_version", Value::Uint(u64::from(version))),
         (
@@ -1234,15 +1263,7 @@ pub fn encode(bundle: &HostBundle, input: &DeclInput<'_>) -> Result<Vec<u8>, Str
             } else {
                 Value::some(Value::record([(
                     "sites",
-                    Value::list(input.wait_sites.iter().map(|w| {
-                        Value::record([
-                            ("function", Value::Uint(u64::from(w.function))),
-                            ("site", Value::Uint(u64::from(w.site))),
-                            ("layout", Value::Uint(w.layout)),
-                            ("name", Value::str(w.name.clone())),
-                            ("line", Value::Uint(u64::from(w.line))),
-                        ])
-                    })),
+                    Value::list(input.wait_sites.iter().map(wait_site)),
                 )]))
             },
         ),
@@ -1341,13 +1362,20 @@ pub fn encode(bundle: &HostBundle, input: &DeclInput<'_>) -> Result<Vec<u8>, Str
                                 Some(f) => Value::some(Value::Uint(f)),
                                 None => Value::none(),
                             };
-                            Value::record([
+                            let mut fields = vec![
                                 ("name", Value::str(h.name.clone())),
                                 ("shape", Value::unit(shape)),
                                 ("function", Value::Uint(h.function)),
                                 ("resume", opt(h.resume)),
                                 ("stop", opt(h.stop)),
-                            ])
+                            ];
+                            if hook_component {
+                                fields.push(("component", Value::Uint(h.component)));
+                            }
+                            if hook_sites {
+                                fields.push(("sites", Value::list(h.sites.iter().map(wait_site))));
+                            }
+                            Value::record(fields)
                         })),
                     ),
                     (

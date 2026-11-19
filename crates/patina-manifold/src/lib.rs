@@ -1370,8 +1370,10 @@ impl Backend {
         let mut resumables = Vec::new();
         let mut reaches = Vec::new();
         let mut wait_sites = Vec::new();
-        // Every wait of the mod's functions, for a brain task's frames to be at.
+        // Every wait of the mod's functions, for a brain task's frames to be at,
+        // and the same waits as a task hook declares them to the engine (D13).
         let mut hook_sites: Vec<(u32, u32, u64)> = Vec::new();
+        let mut hook_waits: Vec<patina_ir::lower::WaitSite> = Vec::new();
         for (ci, body, lowered) in &input.bodies {
             let BodyRef::Fn(fi) = body else { continue };
             let f = &input.components[*ci].fns[*fi];
@@ -1384,6 +1386,7 @@ impl Backend {
                     .iter()
                     .map(|w| (w.function, w.site, w.layout)),
             );
+            hook_waits.extend(lowered.sites_wait.iter().cloned());
             // A brain task's frames are the engine's to keep in its task's slot
             // (E2): it is never a task of the task system unless code `start`s it.
             let fid = patina_ir::suspend::function_id(&f.qualified);
@@ -2408,6 +2411,16 @@ impl Backend {
                         .then(|| h.function_id(input.mod_id, hooks::Part::Resume)),
                     stop: (h.shape == patina_sema::brains::SlotShape::Task)
                         .then(|| h.function_id(input.mod_id, hooks::Part::Stop)),
+                    // Its component's base part, which an archetype carries when
+                    // it has the component (D15).
+                    component: decls::parts(h.comp)
+                        .first()
+                        .map_or(0, |base| decls::type_id(&base.key(input.mod_id))),
+                    sites: if h.shape == patina_sema::brains::SlotShape::Task {
+                        hook_waits.clone()
+                    } else {
+                        Vec::new()
+                    },
                 });
             }
         }
