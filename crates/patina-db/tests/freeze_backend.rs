@@ -1874,19 +1874,21 @@ fn what_a_mods_bytes_are() {
     // everyone connected: 31 bytes less, 39 shipped (37,177 and 28,051 before).
     // Re-set by the orchestrator, 2026-11-17.
     // From perf-opt-1 (2026-11-19) the optimiser folds its code: 41 bytes less in
-    // both forms (37,146 and 28,012 before).
+    // both forms (37,146 and 28,012 before); then its int operations with a constant
+    // operand check only what can overflow: 20 less (37,105 and 27,971 before).
     assert_eq!(
         (nova.component.len(), shipped(&nova)),
-        (37_105, 27_971),
+        (37_085, 27_951),
         "patina-nova"
     );
     // The belt likewise (31,034 and 23,484 before).
     // The belt from E13 as the nova: 31 bytes less, 39 shipped (27,129 and 19,837
     // before). From perf-opt-1 the optimiser folds its code: 24 bytes less in both
-    // forms (27,098 and 19,798 before).
+    // forms (27,098 and 19,798 before); then 8 less, as the nova (27,074 and 19,774
+    // before).
     assert_eq!(
         (belt.component.len(), shipped(&belt)),
-        (27_074, 19_774),
+        (27_066, 19_766),
         "patina-belt"
     );
     gate("patina-nova, shipped", shipped(&nova), 33_500);

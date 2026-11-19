@@ -98,10 +98,107 @@ pub fn depth(body: &[Inst]) -> usize {
 }
 
 /// What is known at a point of a body: for each local known, the constant it holds
-/// or the local it is a copy of (which holds its own value: never another copy).
+/// or the local it is a copy of (which holds its own value: never another copy); the
+/// facts between `i64` values that hold; and for an `i32` local, the facts that hold
+/// whenever it is nonzero and whenever it is zero (a comparison's result, its
+/// negation, a short-circuit `&&`'s flag).
 #[derive(Clone, Debug, Default, PartialEq)]
 struct Env {
     vals: BTreeMap<u32, Operand>,
+    facts: BTreeSet<Fact>,
+    when: BTreeMap<u32, When>,
+}
+
+/// The facts that hold when a flag is nonzero (`yes`) and when it is zero (`no`).
+#[derive(Clone, Debug, Default, PartialEq)]
+struct When {
+    yes: BTreeSet<Fact>,
+    no: BTreeSet<Fact>,
+}
+
+/// An `i64` value a fact is about: a local's, or a constant.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Term {
+    L(u32),
+    K(i64),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Rel {
+    Lt,
+    Le,
+    Eq,
+    Ne,
+}
+
+/// `a rel b`, signed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+struct Fact {
+    a: Term,
+    rel: Rel,
+    b: Term,
+}
+
+/// How many facts a point keeps, and a flag: dropping one is always sound, and
+/// the bound keeps the walk linear in practice.
+const MOST_FACTS: usize = 32;
+const MOST_WHEN: usize = 8;
+const MOST_FLAGS: usize = 64;
+
+impl Fact {
+    /// `x op y` of `i64` operands as a fact, when it is a comparison.
+    fn of(op: BinOp, x: &Operand, y: &Operand) -> Option<Fact> {
+        let t = |o: &Operand| match o {
+            Operand::Local(l) => Some(Term::L(l.0)),
+            Operand::I64(n) => Some(Term::K(*n)),
+            _ => None,
+        };
+        let (x, y) = (t(x)?, t(y)?);
+        let f = |a, rel, b| Fact { a, rel, b };
+        Some(match op {
+            BinOp::LtS => f(x, Rel::Lt, y),
+            BinOp::GtS => f(y, Rel::Lt, x),
+            BinOp::LeS => f(x, Rel::Le, y),
+            BinOp::GeS => f(y, Rel::Le, x),
+            BinOp::Eq => f(x, Rel::Eq, y),
+            BinOp::Ne => f(x, Rel::Ne, y),
+            _ => return None,
+        })
+    }
+
+    fn not(self) -> Fact {
+        match self.rel {
+            Rel::Lt => Fact {
+                a: self.b,
+                rel: Rel::Le,
+                b: self.a,
+            },
+            Rel::Le => Fact {
+                a: self.b,
+                rel: Rel::Lt,
+                b: self.a,
+            },
+            Rel::Eq => Fact {
+                rel: Rel::Ne,
+                ..self
+            },
+            Rel::Ne => Fact {
+                rel: Rel::Eq,
+                ..self
+            },
+        }
+    }
+
+    fn mentions(&self, l: u32) -> bool {
+        self.a == Term::L(l) || self.b == Term::L(l)
+    }
+}
+
+fn capped(mut set: BTreeSet<Fact>, most: usize) -> BTreeSet<Fact> {
+    while set.len() > most {
+        set.pop_last();
+    }
+    set
 }
 
 impl Env {
@@ -113,46 +210,237 @@ impl Env {
         }
     }
 
-    /// `l` is written: what was known of it, and every copy of it, no longer holds.
+    /// `l` is written: what was known of it, every copy of it and every fact about
+    /// it no longer hold.
     fn kill(&mut self, l: Local) {
         self.vals.remove(&l.0);
         let copy = Operand::Local(l);
         self.vals.retain(|_, v| *v != copy);
+        if self.facts.iter().any(|f| f.mentions(l.0)) {
+            self.facts.retain(|f| !f.mentions(l.0));
+        }
+        self.when.remove(&l.0);
+        for w in self.when.values_mut() {
+            w.yes.retain(|f| !f.mentions(l.0));
+            w.no.retain(|f| !f.mentions(l.0));
+        }
+        self.when
+            .retain(|_, w| !w.yes.is_empty() || !w.no.is_empty());
     }
 
     /// `l` was just set to `e`.
     fn learn(&mut self, l: Local, e: &Expr) {
-        if let Expr::Op(o) = e {
-            match o {
-                Operand::Local(x) if *x != l => {
-                    self.vals.insert(l.0, o.clone());
+        match e {
+            Expr::Op(o) => {
+                match o {
+                    Operand::Local(x) if *x != l => {
+                        self.vals.insert(l.0, o.clone());
+                        if let Some(w) = self.when.get(&x.0).cloned() {
+                            self.when.insert(l.0, w);
+                        }
+                    }
+                    Operand::I32(_)
+                    | Operand::I64(_)
+                    | Operand::F64(_)
+                    | Operand::F32(_)
+                    | Operand::Data(_) => {
+                        self.vals.insert(l.0, o.clone());
+                    }
+                    _ => {}
                 }
-                Operand::I32(_)
-                | Operand::I64(_)
-                | Operand::F64(_)
-                | Operand::F32(_)
-                | Operand::Data(_) => {
-                    self.vals.insert(l.0, o.clone());
-                }
-                _ => {}
+                return;
             }
+            Expr::Bin(op, ValTy::I64, x, y) => {
+                if let Some(f) = Fact::of(*op, x, y)
+                    && !f.mentions(l.0)
+                {
+                    let w = When {
+                        yes: BTreeSet::from([f]),
+                        no: BTreeSet::from([f.not()]),
+                    };
+                    self.when.insert(l.0, w);
+                }
+            }
+            Expr::Un(UnOp::Eqz, ValTy::I32, Operand::Local(d)) => {
+                if let Some(w) = self.when.get(&d.0).cloned() {
+                    let w = When {
+                        yes: w.no,
+                        no: w.yes,
+                    };
+                    self.when.insert(l.0, w);
+                }
+            }
+            Expr::Bin(BinOp::And, ValTy::I32, Operand::Local(p), Operand::Local(q)) => {
+                // Bits in common: both are nonzero.
+                let mut yes = BTreeSet::new();
+                for x in [p, q] {
+                    if let Some(w) = self.when.get(&x.0) {
+                        yes.extend(w.yes.iter().copied());
+                    }
+                }
+                yes.retain(|f| !f.mentions(l.0));
+                if !yes.is_empty() {
+                    let yes = capped(yes, MOST_WHEN);
+                    self.when.insert(
+                        l.0,
+                        When {
+                            yes,
+                            no: BTreeSet::new(),
+                        },
+                    );
+                }
+            }
+            _ => {}
+        }
+        self.cap_flags();
+    }
+
+    /// Keep at most [`MOST_FLAGS`] flags' facts, the latest (locals are numbered
+    /// as they are made).
+    fn cap_flags(&mut self) {
+        while self.when.len() > MOST_FLAGS {
+            self.when.pop_first();
         }
     }
 
-    /// Every local in `written` may change: forget them and their copies.
+    /// A branch on `cond` is taken (`truth`) or not: what that says.
+    fn assume(&mut self, cond: &Operand, truth: bool) {
+        let Operand::Local(c) = cond else { return };
+        if let Some(w) = self.when.get(&c.0) {
+            let add = if truth { &w.yes } else { &w.no };
+            let add: Vec<Fact> = add.iter().copied().collect();
+            self.facts.extend(add);
+            self.facts = capped(std::mem::take(&mut self.facts), MOST_FACTS);
+        }
+        if !truth {
+            self.vals.insert(c.0, Operand::I32(0));
+        }
+    }
+
+    /// The least and the greatest value `t` can have, from the facts (one step:
+    /// a fact against another local bounds by that local's type).
+    fn bounds(&self, t: Term) -> (i128, i128) {
+        let (min, max) = (i128::from(i64::MIN), i128::from(i64::MAX));
+        let of = |u: Term| match u {
+            Term::K(n) => (i128::from(n), i128::from(n)),
+            Term::L(_) => (min, max),
+        };
+        if let Term::K(_) = t {
+            return of(t);
+        }
+        let (mut lo, mut hi) = (min, max);
+        for f in &self.facts {
+            if f.a == t {
+                let (bl, bh) = of(f.b);
+                match f.rel {
+                    Rel::Lt => hi = hi.min(bh - 1),
+                    Rel::Le => hi = hi.min(bh),
+                    Rel::Eq => {
+                        lo = lo.max(bl);
+                        hi = hi.min(bh);
+                    }
+                    Rel::Ne => {}
+                }
+            }
+            if f.b == t {
+                let (al, ah) = of(f.a);
+                match f.rel {
+                    Rel::Lt => lo = lo.max(al + 1),
+                    Rel::Le => lo = lo.max(al),
+                    Rel::Eq => {
+                        lo = lo.max(al);
+                        hi = hi.min(ah);
+                    }
+                    Rel::Ne => {}
+                }
+            }
+        }
+        (lo, hi)
+    }
+
+    /// What the facts say of the `i64` comparison `x op y`, when they decide it.
+    fn decide(&self, op: BinOp, x: &Operand, y: &Operand) -> Option<bool> {
+        let f = Fact::of(op, x, y)?;
+        if self.facts.contains(&f) {
+            return Some(true);
+        }
+        if self.facts.contains(&f.not()) {
+            return Some(false);
+        }
+        let ((al, ah), (bl, bh)) = (self.bounds(f.a), self.bounds(f.b));
+        let apart = ah < bl || al > bh;
+        match f.rel {
+            Rel::Lt if ah < bl => Some(true),
+            Rel::Lt if al >= bh => Some(false),
+            Rel::Le if ah <= bl => Some(true),
+            Rel::Le if al > bh => Some(false),
+            Rel::Eq if apart => Some(false),
+            Rel::Ne if apart => Some(true),
+            _ => None,
+        }
+    }
+
+    /// Every local in `written` may change: forget them, their copies and the facts
+    /// about them.
     fn forget(&mut self, written: &BTreeSet<u32>) {
         self.vals.retain(|k, v| {
             !written.contains(k) && !matches!(v, Operand::Local(x) if written.contains(&x.0))
         });
+        let about = |f: &Fact| written.iter().any(|w| f.mentions(*w));
+        self.facts.retain(|f| !about(f));
+        self.when.retain(|k, _| !written.contains(k));
+        for w in self.when.values_mut() {
+            w.yes.retain(|f| !about(f));
+            w.no.retain(|f| !about(f));
+        }
+        self.when
+            .retain(|_, w| !w.yes.is_empty() || !w.no.is_empty());
+    }
+
+    /// What holds whenever flag `k` is nonzero (`truth`) or zero on this path:
+    /// `None` when this path knows it is never so.
+    fn holds_when(&self, k: u32, truth: bool) -> Option<BTreeSet<Fact>> {
+        match (self.vals.get(&k), truth) {
+            (Some(Operand::I32(0)), true) => return None,
+            (Some(Operand::I32(_)), false) => return None,
+            _ => {}
+        }
+        let mut set = self.facts.clone();
+        if let Some(w) = self.when.get(&k) {
+            set.extend(if truth { &w.yes } else { &w.no }.iter().copied());
+        }
+        Some(set)
     }
 }
 
-/// Two paths meet: what both know. `None` is a point no path reaches.
+/// Two paths meet: what both know. `None` is a point no path reaches. A flag that
+/// one path knows is zero says, when nonzero, what the other path says it does:
+/// `while i < n && more { … }` sets its flag twice, and only the path on which
+/// `i < n` held can leave it nonzero.
 fn meet(a: Option<Env>, b: Option<Env>) -> Option<Env> {
     match (a, b) {
         (None, x) | (x, None) => x,
         (Some(mut a), Some(b)) => {
+            let both = |x: Option<BTreeSet<Fact>>, y: Option<BTreeSet<Fact>>| match (x, y) {
+                (None, z) | (z, None) => z.unwrap_or_default(),
+                (Some(x), Some(y)) => x.intersection(&y).copied().collect(),
+            };
+            let flags: BTreeSet<u32> = a.when.keys().chain(b.when.keys()).copied().collect();
+            let facts: BTreeSet<Fact> = a.facts.intersection(&b.facts).copied().collect();
+            let mut when = BTreeMap::new();
+            for k in flags {
+                let mut yes = both(a.holds_when(k, true), b.holds_when(k, true));
+                let mut no = both(a.holds_when(k, false), b.holds_when(k, false));
+                yes.retain(|f| !facts.contains(f));
+                no.retain(|f| !facts.contains(f));
+                if !yes.is_empty() || !no.is_empty() {
+                    let (yes, no) = (capped(yes, MOST_WHEN), capped(no, MOST_WHEN));
+                    when.insert(k, When { yes, no });
+                }
+            }
             a.vals.retain(|k, v| b.vals.get(k) == Some(v));
+            a.facts = facts;
+            a.when = when;
             Some(a)
         }
     }
@@ -205,7 +493,13 @@ impl Fold {
         };
         match i {
             Inst::Set(l, e) => {
-                let e = fold(subst_expr(e, st));
+                let mut e = fold(subst_expr(e, st));
+                // A comparison the facts decide (`i + 1`'s check where `i < n`).
+                if let (Some(env), Expr::Bin(op, ValTy::I64, x, y)) = (st.as_ref(), &e)
+                    && let Some(v) = env.decide(*op, x, y)
+                {
+                    e = Expr::Op(Operand::I32(i32::from(v)));
+                }
                 if e == Expr::Op(Operand::Local(l)) {
                     return;
                 }
@@ -256,8 +550,14 @@ impl Fold {
                     exits: None,
                 });
                 let mut st_then = st.clone();
+                if let Some(env) = &mut st_then {
+                    env.assume(&cond, true);
+                }
                 let then = self.list(then, &mut st_then);
                 let mut st_else = st.take();
+                if let Some(env) = &mut st_else {
+                    env.assume(&cond, false);
+                }
                 let otherwise = self.list(otherwise, &mut st_else);
                 let label = self.labels.pop().expect("pushed above");
                 *st = meet(meet(st_then, st_else), label.exits);
@@ -284,7 +584,14 @@ impl Fold {
                     }
                     Some(false) => {}
                     None => {
-                        self.branch(d, st);
+                        let mut taken = st.clone();
+                        if let Some(env) = &mut taken {
+                            env.assume(&c, true);
+                        }
+                        self.branch(d, &taken);
+                        if let Some(env) = st {
+                            env.assume(&c, false);
+                        }
                         out.push(Inst::BrIf(c, d));
                     }
                 }

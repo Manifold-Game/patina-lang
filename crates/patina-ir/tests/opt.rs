@@ -529,3 +529,140 @@ fn the_optimiser_takes_the_constant_checks_out() {
     assert!(!on.pir("K.collatz").contains("Eqz.I64 2i64"));
     assert!(!on.pir("K.collatz").contains("Eq.I64 2i64, -1i64"));
 }
+
+// ---- a constant operand picks the check (fix 3) ----
+
+/// Every operator with a constant on either side, as a function of its own: the
+/// constants at the edges, small ones, powers of two and not.
+fn constants_src() -> (String, Vec<String>) {
+    let ks = [
+        "-9223372036854775807",
+        "-4611686018427387904",
+        "-7",
+        "-3",
+        "-2",
+        "-1",
+        "0",
+        "1",
+        "2",
+        "3",
+        "4",
+        "7",
+        "16",
+        "4611686018427387904",
+        "9223372036854775807",
+    ];
+    let mut src = String::from("component C {\n    var out = 0\n");
+    let mut names = Vec::new();
+    for (i, k) in ks.iter().enumerate() {
+        let forms = [
+            ("add_r", format!("a + {k}")),
+            ("add_l", format!("{k} + a")),
+            ("sub_r", format!("a - {k}")),
+            ("sub_l", format!("{k} - a")),
+            ("mul_r", format!("a * {k}")),
+            ("mul_l", format!("{k} * a")),
+            ("div", format!("a div {k}")),
+            ("rem", format!("a % {k}")),
+        ];
+        for (form, e) in forms {
+            if k == &"0" && (form == "div" || form == "rem") {
+                continue;
+            }
+            let name = format!("{form}_{i}");
+            src.push_str(&format!(
+                "    pub fn {name}(a: int) -> int {{\n        return {e}\n    }}\n"
+            ));
+            names.push(format!("C.{name}"));
+        }
+    }
+    src.push_str("}\n");
+    (src, names)
+}
+
+#[test]
+fn every_constant_operand_gives_what_the_general_code_gives() {
+    let (src, names) = constants_src();
+    let on = compile(&src);
+    let off = opt::without(|| compile(&src));
+    let mut tried = 0;
+    for name in &names {
+        for a in edges() {
+            let args = [Val::I64(a)];
+            let got = end(World::new(&on).call(name, &args));
+            let want = end(World::new(&off).call(name, &args));
+            assert_eq!(got, want, "{name}({a})");
+            tried += 1;
+        }
+    }
+    assert!(tried > 5000, "{tried}");
+}
+
+#[test]
+fn a_power_of_two_is_a_shift_and_a_mask() {
+    let on = compile(SRC);
+    let pir = on.pir("K.collatz");
+    assert!(pir.contains("ShrS.I64"), "{pir}");
+    assert!(pir.contains("And.I64"), "{pir}");
+    assert!(!pir.contains("RemS"), "{pir}");
+    assert!(!pir.contains("DivS"), "{pir}");
+    // The decided examples [B8].
+    let src = "component D {\n    pub fn d(a: int) -> int { return a div 16 }\n    pub fn r(a: int) -> int { return a % 16 }\n}\n";
+    let c = compile(src);
+    let one = |q: &str| end(World::new(&c).call(q, &[Val::I64(-1)]));
+    assert_eq!(one("D.d"), End::Vals(vec![-1]));
+    assert_eq!(one("D.r"), End::Vals(vec![15]));
+}
+
+#[test]
+fn a_counter_below_a_bound_is_not_checked() {
+    let src = "component W {
+    pub fn below(most: int, limit: float) -> int {
+        var i = 0
+        var z = 0.0
+        while i < most && z <= limit {
+            z = z + 1.0
+            i += 1
+        }
+        return i
+    }
+    pub fn up_to(most: int) -> int {
+        var i = 0
+        while i <= most {
+            i += 1
+        }
+        return i
+    }
+}
+";
+    let on = compile(src);
+    let off = opt::without(|| compile(src));
+    // `i < most` holds where `i += 1` stands: it cannot pass the largest int.
+    let below = on.pir("W.below");
+    assert!(
+        !below.contains("patina.host.fault") && !below.contains("Fault"),
+        "{below}"
+    );
+    // `i <= most` does not keep it below the largest int: the check stays.
+    let up_to = on.pir("W.up_to");
+    assert!(
+        up_to.contains("Fault") || up_to.contains("fault"),
+        "{up_to}"
+    );
+    for (most, limit) in [(0, 5.0), (3, 1e9), (10, 4.0), (i64::MAX, 2.0)] {
+        let args = [Val::I64(most), Val::F64(limit)];
+        assert_eq!(
+            end(World::new(&on).call("W.below", &args)),
+            end(World::new(&off).call("W.below", &args)),
+            "below({most}, {limit})"
+        );
+    }
+    for most in [-1, 0, 5] {
+        let args = [Val::I64(most)];
+        assert_eq!(
+            end(World::new(&on).call("W.up_to", &args)),
+            end(World::new(&off).call("W.up_to", &args)),
+            "up_to({most})"
+        );
+    }
+}

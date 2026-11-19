@@ -91,8 +91,10 @@ fn the_coin_mod_and_the_towers_are_as_they_were() {
     // for lookups constant in the players connected. Re-set by the orchestrator,
     // 2026-11-17 (32,754 and 72,901 before).
     // From perf-opt-1 (2026-11-19) the optimiser folds their code: the coin mod 30
-    // bytes less, the towers 434 (32,738 and 73,186 before).
-    assert_eq!((coin, towers), (32_708, 72_752));
+    // bytes less, the towers 434 (32,738 and 73,186 before); then the towers' int
+    // operations with a constant operand check only what can overflow, and their
+    // `div` and `%` by a power of two are a shift and a mask: 90 less (72,752 before).
+    assert_eq!((coin, towers), (32_708, 72_662));
 }
 
 /// E13 (feature `player_lookup`): a mod built against an engine that finds one

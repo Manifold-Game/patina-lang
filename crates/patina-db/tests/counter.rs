@@ -109,12 +109,14 @@ fn the_counter_compiles_to_a_component_with_its_lines() {
             "{needle}: {lines:?}"
         );
     }
-    // `%` can fault: its site is the line it is on.
+    // `+=` can fault (past the largest int): its site is the line it is on. (`% 10`
+    // cannot since perf-opt-1: a divisor that is a constant other than 0 and -1
+    // needs no check.)
     assert!(
         debug
             .sites
             .iter()
-            .any(|s| s.2 == line_of(&src, "clicks % 10"))
+            .any(|s| s.2 == line_of(&src, "clicks += 1"))
     );
     assert!(debug.labels.iter().any(|l| l.1 == "Counter.use"));
 

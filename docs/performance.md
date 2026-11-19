@@ -255,16 +255,16 @@ this harness on the same laptop, cores (0–3) and engine (`d3bc73a70b`). Patina
 median time of one run and its fuel, after each fix; the Rust wasm guest's for
 reference (unchanged; from the last run):
 
-| Kernel | before (`fb9de2e`) | 1: constants folded | Rust wasm guest |
-|---|---:|---:|---:|
-| `ints` | 26.44 ms, 1,195.9M | 24.00 ms, 772.9M | 11.09 ms, 227.8M |
-| `floats` | 23.30 ms, 359.8M | 23.12 ms, 320.8M | 23.49 ms, 171.7M |
-| `structs` | 6.88 ms, 118.8M | 7.12 ms, 81.3M | 2.77 ms, 27.0M |
-| `maps` | 32.54 ms, 490.3M | 24.31 ms, 488.0M | 1.16 ms, 29.6M |
-| `strings` | 3.31 ms, 84.6M | 3.27 ms, 80.2M | 7.65 ms, 114.8M |
+| Kernel | before (`fb9de2e`) | 1: constants folded | 2: integer checks | Rust wasm guest |
+|---|---:|---:|---:|---:|
+| `ints` | 26.44 ms, 1,195.9M | 24.00 ms, 772.9M | 17.54 ms, 338.9M | 11.09 ms, 227.8M |
+| `floats` | 23.30 ms, 359.8M | 23.12 ms, 320.8M | 22.78 ms, 252.5M | 23.43 ms, 171.7M |
+| `structs` | 6.88 ms, 118.8M | 7.12 ms, 81.3M | 6.89 ms, 81.3M | 2.75 ms, 27.0M |
+| `maps` | 32.54 ms, 490.3M | 24.31 ms, 488.0M | 25.48 ms, 484.8M | 1.16 ms, 29.6M |
+| `strings` | 3.31 ms, 84.6M | 3.27 ms, 80.2M | 3.23 ms, 78.3M | 7.47 ms, 114.8M |
 
 Results files: `bench/results/2026-11-19-0254-fb9de2e.jsonl` (before, this worktree),
-`2026-11-19-0311-opt1-fold.jsonl` (1).
+`2026-11-19-0311-opt1-fold.jsonl` (1), `2026-11-19-0321-opt1-intchecks.jsonl` (2).
 
 1. **Constants folded** (`patina_ir::opt`, run on every lowered body): checks on
    constants (`2 == 0`, `2 == -1`, the sign of a literal divisor) and the `if`s they
@@ -273,6 +273,15 @@ Results files: `bench/results/2026-11-19-0254-fb9de2e.jsonl` (before, this workt
    Cranelift removed. Fuel: `ints` −35%, `structs` −32%, `floats` −11%, `strings`
    −5%; times about the same, as expected (`maps`' time moved with where its scan
    loop landed, as noted above; its fuel is the scan's).
+2. **Integer checks the compiler can prove** (`Lw::int_op_const` and the facts the
+   optimiser keeps): with a constant operand, `+`, `-` and `*` check only the side of
+   the other operand's range that an int can pass (one comparison; `3 * n` no longer
+   divides to check), and `div` and `%` by a power of two are an arithmetic shift and
+   a mask, which round down for every int; by another constant they need no check
+   and round down with one shift. A branch's condition is kept as a fact, so
+   `i += 1` where `i < n` holds (`while i < n && …`) has no check at all. `ints` is
+   now 1.58× the Rust guest, faster than Rust with the same checks in the same
+   sandbox (26.0 ms, 520 million fuel), and spends 1.49× its fuel.
 
 ## Not measured, and what this doesn't say
 

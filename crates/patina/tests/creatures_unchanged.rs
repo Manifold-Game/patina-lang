@@ -85,14 +85,18 @@ fn mods_without_creatures_are_what_main_builds() {
 /// belt 24, grapple 171, towers 434, coin 30, auction 1,272 (its maps' row reads),
 /// crops 408, beltworks 44 (37,146 / 28,006, 27,098 / 19,792, 28,382 / 21,484,
 /// 73,265 / 59,868, 32,765 / 24,308, 53,984 / 43,472, 37,190 / 29,330, 34,299 /
-/// 25,886 before).
+/// 25,886 before). Then (fix 3) an int operation with a constant operand checks
+/// only what can overflow, and `div` and `%` by a power of two are a shift and a
+/// mask: nova 20 less, belt 8, grapple 4, towers 90, auction 216, crops 59,
+/// beltworks 4, coin the same (37,105 / 27,965, 27,074 / 19,768, 28,211 / 21,313,
+/// 72,831 / 59,434, 52,712 / 42,200, 36,782 / 28,922, 34,255 / 25,842 before).
 const MAIN: [(&str, (usize, usize)); 8] = [
-    ("patina-nova", (37_105, 27_965)),
-    ("patina-belt", (27_074, 19_768)),
-    ("patina-grapple", (28_211, 21_313)),
-    ("patina-towers", (72_831, 59_434)),
+    ("patina-nova", (37_085, 27_945)),
+    ("patina-belt", (27_066, 19_760)),
+    ("patina-grapple", (28_207, 21_309)),
+    ("patina-towers", (72_741, 59_344)),
     ("patina-coin", (32_735, 24_278)),
-    ("patina-auction", (52_712, 42_200)),
-    ("patina-crops", (36_782, 28_922)),
-    ("patina-beltworks", (34_255, 25_842)),
+    ("patina-auction", (52_496, 41_984)),
+    ("patina-crops", (36_723, 28_863)),
+    ("patina-beltworks", (34_251, 25_838)),
 ];
