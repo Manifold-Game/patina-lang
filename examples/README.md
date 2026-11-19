@@ -17,6 +17,7 @@ node tools/export_corpus.js
 | `scripts/NN-name/*.ron`, `*.toml` | The data files those scripts work with (block definitions, brains, quest chapters, input actions, mod manifests) | Check against the scripts they name |
 | `scripts/NN-name/mistakes/ID.*` | A script with one deliberate mistake (the sketchbook's "Make mistakes") | Report exactly one error, matching `ID.expect.json` |
 | `scripts/NN-name/mistakes/ID.expect.json` | The expected error: `line`, the `token` it points at, the `message`, `help` and quick `fix` | Compare against the checker's first diagnostic |
+| `scripts/NN-name/compare/*.pta` | An option a decision rejected, written out whole to compare with what the language does (03's `nowait.pta`, the countdown M2 turned down for `wait`) | Parse it; don't check it: it uses what the language doesn't have |
 | `decisions/ID/NN-option.STATUS.EXT` | The code shown for one option of one design decision. `STATUS` is `decided`, `rejected` or `proposed` | See below |
 | `INDEX.md` | Every script, file and expected error, for reading | — |
 | `corpus.json` | The same, for tools: one entry per file with its kind, script, decision and status | Drive a test runner from it |

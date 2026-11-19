@@ -34,8 +34,14 @@
 //! auction house's mail and rung 3's coin purse (`tests/mods/patina-auction/
 //! scripts/mail.pta`, `tests/mods/patina-coin/scripts/coin_purse.pta`). The report names the
 //! stand-ins each folder was built with. A script that declares a component
-//! another script of its folder declares too is an alternative (03's `nowait.pta`
-//! beside `king_of_the_hill.pta`): it is built in a mod of its own, as a mistake is.
+//! another script of its folder declares too is an alternative (12's `match.pta`
+//! beside `frost_staff.pta`): it is built in a mod of its own, as a mistake is.
+//!
+//! A script in a folder's `compare/` is a comparison: an option a decision rejected,
+//! written out to compare with what the language does (03's `compare/nowait.pta`,
+//! the countdown M2 turned down for `wait`). It counts on rung 1 alone: it parses,
+//! and is neither checked nor compiled, so it is on no other rung. The report lists
+//! the comparisons.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -74,6 +80,8 @@ pub struct Ladder {
     pub engine: bool,
     /// The stand-ins each example folder was built with, by folder.
     pub standins: BTreeMap<String, BTreeSet<String>>,
+    /// The comparisons: scripts in a folder's `compare/`, on rung 1 alone.
+    pub comparisons: Vec<String>,
 }
 
 /// A string field of a flat JSON object, its escapes read; or a number as text.
@@ -591,13 +599,17 @@ pub fn run(root: &Path, files: &[PathBuf], backend: Option<&Arc<Backend>>) -> La
     );
     let standins = Standins::read(root);
 
-    // Example folders: their scripts, and their mistakes.
-    let mut folders: BTreeMap<PathBuf, (Vec<PathBuf>, Vec<PathBuf>)> = BTreeMap::new();
+    // Example folders: their scripts, their mistakes and their comparisons.
+    type Folder = (Vec<PathBuf>, Vec<PathBuf>, Vec<PathBuf>);
+    let mut folders: BTreeMap<PathBuf, Folder> = BTreeMap::new();
     for path in files.iter().filter(|p| !rel(p).contains("/decisions/")) {
-        let in_mistakes = path
-            .parent()
-            .and_then(|p| p.file_name())
-            .is_some_and(|n| n == "mistakes");
+        let under = |dir: &str| {
+            path.parent()
+                .and_then(|p| p.file_name())
+                .is_some_and(|n| n == dir)
+        };
+        let in_mistakes = under("mistakes");
+        let in_compare = under("compare");
         // Scripts, and mistakes in scripts or in brain files: a brain file is
         // checked both ways, so its mistakes count as a script's do [H2].
         let script = path.extension().is_some_and(|e| e == "pta");
@@ -605,7 +617,7 @@ pub fn run(root: &Path, files: &[PathBuf], backend: Option<&Arc<Backend>>) -> La
         if !script && !data_mistake {
             continue;
         }
-        let folder = if in_mistakes {
+        let folder = if in_mistakes || in_compare {
             path.parent().and_then(Path::parent)
         } else {
             path.parent()
@@ -615,12 +627,14 @@ pub fn run(root: &Path, files: &[PathBuf], backend: Option<&Arc<Backend>>) -> La
         let entry = folders.entry(folder).or_default();
         if in_mistakes {
             entry.1.push(path.clone());
+        } else if in_compare {
+            entry.2.push(path.clone());
         } else {
             entry.0.push(path.clone());
         }
     }
 
-    for (folder, (scripts, mistake_files)) in &folders {
+    for (folder, (scripts, mistake_files, comparisons)) in &folders {
         let texts: Vec<(String, String)> = scripts
             .iter()
             .map(|p| {
@@ -645,6 +659,22 @@ pub fn run(root: &Path, files: &[PathBuf], backend: Option<&Arc<Backend>>) -> La
                 }
                 None => ladder.parses.pass.push((name, None)),
             }
+        }
+        // Rung 1 alone, per comparison.
+        for path in comparisons {
+            let name = rel(path);
+            let src = std::fs::read_to_string(path).unwrap_or_default();
+            match parse_file(&src).errors.first() {
+                Some(e) => {
+                    let at = LineIndex::new(&src).line_col(e.range.start);
+                    ladder.parses.fail.push((
+                        name.clone(),
+                        format!("{}:{} {}", at.line, at.col, e.message),
+                    ));
+                }
+                None => ladder.parses.pass.push((name.clone(), None)),
+            }
+            ladder.comparisons.push(name);
         }
         let Some(backend) = backend else {
             continue;
@@ -1025,6 +1055,18 @@ impl Ladder {
                     })
                     .collect();
                 let _ = writeln!(out, "- `{folder}`: {}", list.join(", "));
+            }
+        }
+        if !self.comparisons.is_empty() {
+            let _ = writeln!(out, "\n## comparisons\n");
+            let _ = writeln!(
+                out,
+                "These scripts, in a folder's `compare/`, show an option a decision rejected, \
+                 written out to compare with what the language does. They count on rung 1 alone: \
+                 they parse, and are not checked or compiled:\n"
+            );
+            for name in &self.comparisons {
+                let _ = writeln!(out, "- `{name}`");
             }
         }
         if !self.standins.is_empty() {

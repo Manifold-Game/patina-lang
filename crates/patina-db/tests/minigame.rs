@@ -314,7 +314,7 @@ fn waits_stand_where_they_can() {
 #[test]
 fn the_countdown_without_wait_is_taught_at_after() {
     let Some(backend) = backend() else { return };
-    let nowait = example("nowait.pta");
+    let nowait = example("compare/nowait.pta");
     let from = nowait.find("    fn count_down() {").expect("count_down");
     let to = nowait.rfind("\n}").expect("the component's end");
     let koth = example("king_of_the_hill.pta");

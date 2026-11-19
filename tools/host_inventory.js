@@ -46,7 +46,8 @@ function tokens(src) {
   return out;
 }
 
-const scripts = files(path.join(EX, 'scripts')).filter(f => !f.includes(`${path.sep}mistakes${path.sep}`));
+// Mistakes, and comparisons (an option a decision rejected), ask nothing of a host.
+const scripts = files(path.join(EX, 'scripts')).filter(f => !f.includes(`${path.sep}mistakes${path.sep}`) && !f.includes(`${path.sep}compare${path.sep}`));
 const fragments = files(path.join(EX, 'decisions')).filter(f => f.includes('.decided.'));
 
 // Pass 1: everything the corpus itself defines.
