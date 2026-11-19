@@ -24,7 +24,10 @@
 //!   P0949;
 //! - editor code doesn't wait, start a task or emit: P0951;
 //! - a gizmo changes nothing but a setting, by a handle: P0950;
-//! - `cell` reads only `at` and `now`: P0954.
+//! - `cell` reads only `at` and `now`: P0954;
+//! - a brush calls only what the editor's sandbox has, prints nothing yet and puts
+//!   no block in text: P0958; a block it names other than air waits for the editor
+//!   to name blocks to brushes (Enki K10): a warning, P0959.
 //!
 //! Said where they are resolved, at their own words (`check.rs`): a brush's change to
 //! the world is s1's P0946, `edit` in `cell` s2's P0947, and a handle that names state
@@ -77,6 +80,27 @@ pub const GIZMO_LEFT_OUT: &str = "P0956";
 /// A brush left out of the build, with a warning: what this compiler doesn't build
 /// yet (rung 16, stages 4 and 7).
 pub const BRUSH_LEFT_OUT: &str = "P0957";
+
+/// What a brush's code may call besides its own members: the world before the
+/// stroke, a place's parts and steps, and a direction. The editor runs a brush in a
+/// sandbox with no host to ask, so anything else can't run there (P0958).
+const BRUSH_ALSO: &[&str] = &[
+    "guest:world",
+    "guest:world.block_at",
+    "guest:world.is_empty",
+];
+
+/// Whether a brush's code may call `target`.
+fn brush_may_call(target: &str) -> bool {
+    BRUSH_TARGETS.contains(&target)
+        || BRUSH_ALSO.contains(&target)
+        || target.starts_with("guest:pos.")
+        || target.starts_with("guest:vec.")
+}
+
+/// The one block a brush's code names before the editor resolves named blocks
+/// (Enki K10): air, whose value every host fixes.
+pub const AIR: &str = "manifold:air";
 
 /// The `edit` global: the stroke [E4].
 pub const EDIT: &str = "guest:edit";
@@ -284,6 +308,15 @@ pub fn check(
                             );
                             return false;
                         }
+                        if comp.is_brush() && !brush_may_call(target) {
+                            refuse(
+                                "P0958",
+                                e.range,
+                                format!("a brush runs in the editor's sandbox, where `{}` isn't", m.name),
+                                "a brush reads its options, its position, the block there and the world before the stroke, and computes",
+                            );
+                            return false;
+                        }
                         if comp.is_gizmo() && !m.reads && !GIZMO_DRAWS.contains(&target) {
                             refuse(
                                 "P0950",
@@ -293,6 +326,42 @@ pub fn check(
                             );
                             return false;
                         }
+                    }
+                    ExprKind::Print { .. } if comp.is_brush() => {
+                        refuse(
+                            "P0958",
+                            e.range,
+                            "a brush runs in the editor's sandbox, where `print` isn't yet".into(),
+                            "a stroke that fails says its line and why",
+                        );
+                        return false;
+                    }
+                    ExprKind::Interp(parts)
+                        if comp.is_brush()
+                            && parts.iter().any(|p| matches!(p, crate::thir::InterpPart::Value(v) if Some(v.ty) == prelude.ty("Block"))) =>
+                    {
+                        refuse(
+                            "P0958",
+                            e.range,
+                            "a block in a brush's text isn't built in this compiler yet: a brush sees a block's value, not its name".into(),
+                            "compare it with a block instead: `now == @manifold:air`",
+                        );
+                        return false;
+                    }
+                    // A named block resolves through the stroke's table, which the
+                    // editor fills from Enki K10: until then only air (rung 16).
+                    ExprKind::Asset(key)
+                        if comp.is_brush() && Some(e.ty) == prelude.ty("Block") && key != AIR =>
+                    {
+                        out.push(
+                            Diagnostic::warning(
+                                "P0959",
+                                e.range,
+                                format!("a brush naming `@{key}` fails its stroke until the editor names blocks to brushes"),
+                            )
+                            .help("a brush may name `@manifold:air`, and read blocks from its options (`let bands: [Block]`)")
+                            .in_file(b.file),
+                        );
                     }
                     ExprKind::Wait(_) | ExprKind::Start { .. } if comp.is_editor() => {
                         refuse(

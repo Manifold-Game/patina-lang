@@ -29,6 +29,11 @@ pub struct FrameLayout {
     pub size: u32,
     /// Where the vars the run wrote are marked, in a component with a map var.
     pub dirty: Option<u32>,
+    /// A brush's frame [E3; rung 16]: its code runs in the editor's sandbox, where a
+    /// block is the host's value and its type (two `i32`s, where an asset key's
+    /// pointer and length are), its blocks are named through the stroke's table,
+    /// and `random` draws from the stroke's seed.
+    pub brush: bool,
 }
 
 impl FrameLayout {
@@ -129,5 +134,6 @@ pub fn layout(component: &ComponentSig) -> FrameLayout {
         vars,
         slots,
         dirty,
+        brush: component.is_brush(),
     }
 }

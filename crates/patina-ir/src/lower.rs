@@ -63,6 +63,9 @@ pub struct WaitSite {
 pub struct Names {
     /// Each enum's name and its cases' names, by enum id.
     pub enums: Vec<(String, Vec<String>)>,
+    /// The host's `Block` [B1]: in a brush's code a block is its value and its type
+    /// [rung 16].
+    pub block: Option<Ty>,
     /// The host's types, by id.
     pub host_types: Vec<String>,
     /// The mod's components (and other holders of functions), by index.
@@ -167,6 +170,7 @@ impl Names {
                 .iter()
                 .map(|e| (e.name.clone(), e.cases.clone()))
                 .collect(),
+            block: prelude.ty("Block"),
             host_types: prelude.types.iter().map(|t| t.name.clone()).collect(),
             components: components.iter().map(|c| c.name.clone()).collect(),
             amounts: amounts.to_vec(),
@@ -3704,6 +3708,18 @@ impl Lw<'_> {
         };
         let len = s.len() as i32;
         let d = self.data(s.as_bytes().to_vec());
+        // A block a brush's code names: its value and type, through the stroke's
+        // table [rung 16].
+        if self.layout.brush && Some(e.ty) == self.names.block {
+            let value = self.temp(ValTy::I32);
+            let ty = self.temp(ValTy::I32);
+            self.emit(Inst::Call {
+                callee: Callee::Func(crate::BRUSH_NAMED.into()),
+                args: vec![Operand::Data(d), Operand::I32(len)],
+                results: vec![value, ty],
+            });
+            return vec![Operand::Local(value), Operand::Local(ty)];
+        }
         vec![Operand::Data(d), Operand::I32(len)]
     }
 
@@ -4476,11 +4492,21 @@ impl Lw<'_> {
             "`random(in:)` was given a range whose end is below its start: nothing is in it".into(),
             e.range,
         );
+        let out = self.temp(ValTy::I64);
+        // A brush draws from the stroke's seed and the position, the same on every
+        // machine, so the preview is the result [E2, E3].
+        if self.layout.brush {
+            self.emit(Inst::Call {
+                callee: Callee::Func(crate::BRUSH_RANDOM.into()),
+                args: vec![lo, hi],
+                results: vec![out],
+            });
+            return vec![Operand::Local(out)];
+        }
         let site = patina_host::fnv1a(
             format!("{}@{}", self.body.qualified, e.range.start).as_bytes(),
             patina_host::FNV_OFFSET,
         );
-        let out = self.temp(ValTy::I64);
         self.emit(Inst::World {
             op: WorldInst::Random { site },
             args: vec![lo, hi, Operand::Local(SELF_ID)],
@@ -5529,6 +5555,16 @@ impl Lw<'_> {
         match (op, aty) {
             (TB::Add | TB::Sub | TB::Mul | TB::Div | TB::Rem, _) => {
                 vec![self.int_op(op, av[0].clone(), bv[0].clone(), at)]
+            }
+            // In a brush's code a block is its value and its type: two blocks are
+            // the same when their types are, so grass in any state is grass [B6;
+            // rung 16].
+            (TB::Eq | TB::Ne, t) if self.layout.brush && Some(t) == self.names.block => {
+                let o = if op == TB::Eq { BinOp::Eq } else { BinOp::Ne };
+                vec![self.set(
+                    ValTy::I32,
+                    Expr::Bin(o, ValTy::I32, av[1].clone(), bv[1].clone()),
+                )]
             }
             // Text, and an asset by its key (`@base:grass`) [B6].
             (_, t)

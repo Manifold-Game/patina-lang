@@ -525,6 +525,13 @@ pub const PRINT: &str = "patina.print.";
 /// entity with its starting values when the entity has none (the backend makes one
 /// for each component code adds) [rung 13].
 pub const ADD_COMPONENT: &str = "patina.add.";
+
+/// `patina.brush.named(key, len) -> (value, type)`: a block a brush's code names,
+/// through the stroke's table [rung 16, stage 4 decision A].
+pub const BRUSH_NAMED: &str = "patina.brush.named";
+/// `patina.brush.random(low, high) -> i64`: a draw in a brush's code, from the
+/// stroke's seed and the position [E2, E3].
+pub const BRUSH_RANDOM: &str = "patina.brush.random";
 /// A thing in a list: its entity's handle and lasting id, and the type id of the
 /// component on it that offers the trait, eight bytes each.
 pub const THING_BYTES: u32 = 24;

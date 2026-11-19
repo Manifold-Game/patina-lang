@@ -1,0 +1,1167 @@
+//! Brushes [E1 to E7; rung 16]: a mod's `cell` brushes as extenders of the editor's
+//! `enki:brush` kernel point, in Enki's brush API 1.0 wire format (postcard; the
+//! golden bytes of `enki-brush-api`'s `wire` tests pin it, and this crate's tests
+//! copy them).
+//!
+//! - **`describe("enki:brush")`** gives the mod's brushes' descriptors, worked out
+//!   here when the mod is built: each brush's id `<mod>:<snake name>`, its label (its
+//!   name), and its options, which are its settings [E6] (a range a number with its
+//!   ends, a `bool`, an enum's cases, a block or a list of blocks). A setting of no
+//!   option's kind is a constant of the brush. Every brush targets per position,
+//!   reaches no farther than its own cell, and is seeded when its code draws.
+//! - **`invoke("enki:brush", id, request)`** runs one batch: it reads the request,
+//!   fills the brush's frame (its settings) from the options, and calls its `cell`
+//!   for each target with the target's position and the block there, writing the
+//!   block `cell` gives back, and nothing for `none`. The reply holds the writes, in
+//!   the targets' order, each with its target's evaluation index.
+//! - **A block** in a brush's code is the host's value and its type (two `i32`s,
+//!   where an asset key's pointer and length are): `==` compares types [B6]. Until
+//!   the editor sends a value's type and resolves the blocks a brush names (Enki
+//!   K10), a value is its own type and air (value 0 on every host) is the only block
+//!   a brush may name [rung 16, stage 4 decision A].
+//! - **`random`** draws from the stroke's seed and the position, the same on every
+//!   machine, so the preview is the result [E2, E3].
+//! - **A fault** (a `%` by zero, a list with no item where `random(from:)` drew)
+//!   returns from the brush's code at once, as client code's does (rung 14), and the
+//!   stroke is refused with its file, its line and why [E7]: a `BrushError` whose
+//!   text is the engine's verbatim message.
+//!
+//! The brush's code runs in the editor's sandbox (the `pure` kernel profile): it
+//! calls nothing of the host. The checker keeps it so (P0958).
+
+use patina_ir::build::{FnBuilder, i32c, i64c, l};
+use patina_ir::frame::{FrameLayout, Stored, stored};
+use patina_ir::{
+    BinOp, Callee, Expr, Function, GlobalId, Inst, Local, MemTy, Module, Operand, UnOp, ValTy,
+    runtime,
+};
+use patina_sema::{ComponentSig, Const, HostPrelude, Ty};
+use patina_wasm::abi;
+
+use crate::codec::{self, read_varint, read_varint32};
+use crate::glue::{self, Glue};
+
+/// The editor's kernel point a brush extends [E1].
+pub const POINT: &str = "enki:brush";
+
+/// The brush API's major version this compiler writes and reads (Enki's
+/// `enki_brush_api::API_VERSION`).
+pub const API_MAJOR: u64 = 1;
+
+/// A brush fault's note: its reason and site, then the faulted flag set.
+const NOTE: &str = "patina.brush.note";
+/// `patina.brush.apply.<i>(input, len) -> (ok, ptr, len)`.
+const APPLY: &str = "patina.brush.apply.";
+const DESCRIBE_EXPORT: &str = "patina.export.ext_describe";
+const INVOKE_EXPORT: &str = "patina.export.ext_invoke";
+/// Most bytes one write takes: three zigzag `i32`s, a `u32` and a `u64`.
+const WRITE_MAX: i32 = 5 * 3 + 5 + 10;
+
+/// One option of a brush, from one of its settings [E6].
+#[derive(Clone, Debug, PartialEq)]
+pub enum OptKind {
+    Int {
+        default: i64,
+        min: i64,
+        max: i64,
+    },
+    Float {
+        default: f64,
+        min: f64,
+        max: f64,
+    },
+    Boolean(bool),
+    Block(String),
+    Choice {
+        default: String,
+        choices: Vec<String>,
+    },
+    Blocks(Vec<String>),
+}
+
+/// What a brush is, for the glue.
+pub struct Brush<'a> {
+    /// Its index among the mod's components (its frame's slot in the table).
+    pub index: usize,
+    pub sig: &'a ComponentSig,
+    /// `<mod>:<snake name>`: its id and its `invoke` entry.
+    pub id: String,
+    /// Its `cell`'s function.
+    pub cell: String,
+    pub layout: FrameLayout,
+    /// Each setting's option, by the setting's index; `None` for a constant.
+    pub options: Vec<Option<OptKind>>,
+    /// Its code draws: the descriptor asks for the stroke's seed.
+    pub seeded: bool,
+}
+
+/// The option a setting is, if it is one [E6]: a range a number (its ends; a float
+/// in canonical units), a `bool`, an enum's cases, a block or a list of blocks.
+pub fn option_of(s: &patina_sema::SettingSig, prelude: &HostPrelude) -> Option<OptKind> {
+    let block = prelude.ty("Block");
+    let key = |c: &Const| match c {
+        Const::Asset(k) => Some(k.clone()),
+        _ => None,
+    };
+    match (&s.range, s.ty) {
+        (Some(r), Ty::Int) => Some(OptKind::Int {
+            default: match s.init {
+                Const::Int(n) => n,
+                _ => 0,
+            },
+            min: patina_sema::items::const_number(&r.low)? as i64,
+            max: patina_sema::items::const_number(&r.high)? as i64,
+        }),
+        (Some(r), t) if t.is_floating() => Some(OptKind::Float {
+            default: patina_sema::items::const_number(&s.init).unwrap_or(0.0),
+            min: patina_sema::items::const_number(&r.low)?,
+            max: patina_sema::items::const_number(&r.high)?,
+        }),
+        (_, Ty::Bool) => Some(OptKind::Boolean(s.init == Const::Bool(true))),
+        (_, Ty::Enum(id)) => {
+            let cases = prelude.enums.get(id as usize)?.cases.clone();
+            let at = match s.init {
+                Const::Enum(_, c) => c as usize,
+                _ => 0,
+            };
+            Some(OptKind::Choice {
+                default: cases.get(at)?.clone(),
+                choices: cases,
+            })
+        }
+        (_, t) if Some(t) == block => Some(OptKind::Block(key(&s.init)?)),
+        (_, Ty::List(_)) if s.ty.item() == block => match &s.init {
+            Const::List(items) => Some(OptKind::Blocks(items.iter().filter_map(key).collect())),
+            _ => Some(OptKind::Blocks(Vec::new())),
+        },
+        _ => None,
+    }
+}
+
+/// A postcard writer for the messages worked out when the mod is built.
+#[derive(Default)]
+struct Pc(Vec<u8>);
+
+impl Pc {
+    fn varint(&mut self, mut v: u64) {
+        loop {
+            let byte = (v & 0x7f) as u8;
+            v >>= 7;
+            if v == 0 {
+                self.0.push(byte);
+                return;
+            }
+            self.0.push(byte | 0x80);
+        }
+    }
+    fn zigzag(&mut self, v: i64) {
+        self.varint(((v << 1) ^ (v >> 63)) as u64);
+    }
+    fn str(&mut self, s: &str) {
+        self.varint(s.len() as u64);
+        self.0.extend_from_slice(s.as_bytes());
+    }
+    fn byte(&mut self, b: u8) {
+        self.0.push(b);
+    }
+    /// The engine's verbatim message (`engine.plain`, its `text` argument): a label
+    /// that is the code's own name.
+    fn plain(&mut self, text: &str) {
+        self.str(manifold_plain_key());
+        self.varint(1);
+        self.str("text");
+        self.varint(0); // LocArg::Str
+        self.str(text);
+    }
+}
+
+/// `manifold_l10n_types::PLAIN_KEY`.
+fn manifold_plain_key() -> &'static str {
+    "engine.plain"
+}
+
+/// `describe("enki:brush")`'s answer: the brushes' descriptors (brush API 1.0).
+pub fn describe(brushes: &[Brush<'_>]) -> Vec<u8> {
+    let mut w = Pc::default();
+    w.varint(API_MAJOR);
+    w.varint(0);
+    w.varint(brushes.len() as u64);
+    for b in brushes {
+        w.str(&b.id);
+        w.plain(&b.sig.name);
+        let opts: Vec<(&patina_sema::SettingSig, &OptKind)> = b
+            .sig
+            .settings
+            .iter()
+            .zip(&b.options)
+            .filter_map(|(s, o)| Some((s, o.as_ref()?)))
+            .collect();
+        w.varint(opts.len() as u64);
+        for (s, kind) in opts {
+            w.str(&s.name);
+            w.plain(&s.name);
+            match kind {
+                OptKind::Int { default, min, max } => {
+                    w.varint(0);
+                    w.zigzag(*default);
+                    w.zigzag(*min);
+                    w.zigzag(*max);
+                }
+                OptKind::Float { default, min, max } => {
+                    w.varint(1);
+                    for v in [default, min, max] {
+                        w.0.extend_from_slice(&v.to_le_bytes());
+                    }
+                }
+                OptKind::Boolean(d) => {
+                    w.varint(2);
+                    w.byte(u8::from(*d));
+                }
+                OptKind::Block(d) => {
+                    w.varint(3);
+                    w.str(d);
+                }
+                OptKind::Choice { default, choices } => {
+                    w.varint(4);
+                    w.str(default);
+                    w.varint(choices.len() as u64);
+                    for c in choices {
+                        w.str(c);
+                    }
+                }
+                OptKind::Blocks(d) => {
+                    w.varint(5);
+                    w.varint(d.len() as u64);
+                    for k in d {
+                        w.str(k);
+                    }
+                }
+            }
+        }
+        w.varint(0); // Targeting::PerTarget
+        w.byte(0); // read_reach
+        w.byte(0); // write_reach
+        w.byte(u8::from(b.seeded));
+    }
+    w.varint(0); // no extensions
+    w.0
+}
+
+/// The globals a brush's run keeps.
+#[derive(Clone, Copy)]
+struct State {
+    /// Its code faulted: it returns at once, up to the batch's loop.
+    faulted: GlobalId,
+    /// The fault's reason (where and how long) and its site.
+    reason: GlobalId,
+    reason_len: GlobalId,
+    site: GlobalId,
+    /// Where the draw's state (a `u64`) is, for this target.
+    rng: GlobalId,
+}
+
+/// Add the brushes' exports, their `apply` functions and their helpers to `m`, and
+/// turn their code's faults into returns. Called once the mod's code is lowered.
+pub fn export(
+    g: &Glue<'_>,
+    m: &mut Module,
+    brushes: &[Brush<'_>],
+    block: Option<Ty>,
+) -> Result<(), String> {
+    let st = State {
+        faulted: m.global(0),
+        reason: m.global(0),
+        reason_len: m.global(0),
+        site: m.global(0),
+        rng: m.global(0),
+    };
+    glue::add_once(m, codec::varint_read());
+    glue::add_once(m, codec::varint_write());
+
+    // The brushes' own code, and what it calls, returns at a fault.
+    let names: Vec<String> = m
+        .functions
+        .iter()
+        .filter(|f| brushes.iter().any(|b| of_brush(&f.name, &b.sig.name)))
+        .map(|f| f.name.clone())
+        .chain([patina_ir::BRUSH_NAMED.to_string()])
+        .collect();
+    for f in &mut m.functions {
+        if !brushes.iter().any(|b| of_brush(&f.name, &b.sig.name)) {
+            continue;
+        }
+        let results = f.results.clone();
+        let body = std::mem::take(&mut f.body);
+        f.body = rewrite_faults(body, st, &results, &names);
+    }
+    // When only brush code faulted, the trapping fault is unused.
+    crate::client::drop_unused_fault(m);
+
+    m.functions.push(note_fn(st));
+    let named = named_fn(m);
+    m.functions.push(named);
+    m.functions.push(random_fn(st));
+    let sites = site_table(m);
+    for (i, b) in brushes.iter().enumerate() {
+        let f = apply_fn(m, b, i, st, &sites, block)?;
+        m.functions.push(f);
+    }
+    exports(g, m, brushes)
+}
+
+/// Whether function `name` is brush `brush`'s code: `Strata.cell`.
+fn of_brush(name: &str, brush: &str) -> bool {
+    name.split_once('.').is_some_and(|(c, _)| c == brush)
+}
+
+/// A fault's `patina.host.fault` and trap become its note and a return; a call of
+/// the brush's code is followed by a return when it faulted (rung 14's way).
+fn rewrite_faults(body: Vec<Inst>, st: State, results: &[ValTy], names: &[String]) -> Vec<Inst> {
+    let mut out = Vec::with_capacity(body.len());
+    let mut it = body.into_iter().peekable();
+    while let Some(i) = it.next() {
+        match i {
+            Inst::Call {
+                callee: Callee::Func(name),
+                args,
+                ..
+            } if name == glue::FAULT && matches!(it.peek(), Some(Inst::Trap)) => {
+                it.next();
+                out.push(Inst::Call {
+                    callee: Callee::Func(NOTE.into()),
+                    args,
+                    results: vec![],
+                });
+                out.push(Inst::Return(zeros(results)));
+            }
+            Inst::Call {
+                callee: Callee::Func(name),
+                args,
+                results: r,
+            } if names.contains(&name) => {
+                out.push(Inst::Call {
+                    callee: Callee::Func(name),
+                    args,
+                    results: r,
+                });
+                out.push(Inst::If {
+                    cond: Operand::Global(st.faulted),
+                    then: vec![Inst::Return(zeros(results))],
+                    otherwise: vec![],
+                });
+            }
+            Inst::Block(b) => out.push(Inst::Block(rewrite_faults(b, st, results, names))),
+            Inst::Loop(b) => out.push(Inst::Loop(rewrite_faults(b, st, results, names))),
+            Inst::If {
+                cond,
+                then,
+                otherwise,
+            } => out.push(Inst::If {
+                cond,
+                then: rewrite_faults(then, st, results, names),
+                otherwise: rewrite_faults(otherwise, st, results, names),
+            }),
+            other => out.push(other),
+        }
+    }
+    out
+}
+
+fn zeros(results: &[ValTy]) -> Vec<Operand> {
+    results
+        .iter()
+        .map(|t| match t {
+            ValTy::I32 => i32c(0),
+            ValTy::I64 => i64c(0),
+            ValTy::F64 => Operand::F64(0),
+            ValTy::F32 => Operand::F32(0),
+        })
+        .collect()
+}
+
+/// `note(reason, len, site, subject)`: the first fault of the target is kept.
+fn note_fn(st: State) -> Function {
+    let mut b = FnBuilder::new(
+        NOTE,
+        vec![ValTy::I32, ValTy::I32, ValTy::I32, ValTy::I64],
+        vec![],
+    );
+    let (at, len, site) = (b.param(0), b.param(1), b.param(2));
+    let fresh = b.set(
+        ValTy::I32,
+        Expr::Un(UnOp::Eqz, ValTy::I32, Operand::Global(st.faulted)),
+    );
+    b.if_(l(fresh), |b| {
+        b.emit(Inst::SetGlobal(st.reason, l(at)));
+        b.emit(Inst::SetGlobal(st.reason_len, l(len)));
+        b.emit(Inst::SetGlobal(st.site, l(site)));
+    });
+    b.emit(Inst::SetGlobal(st.faulted, i32c(1)));
+    b.ret(vec![]);
+    b.finish()
+}
+
+/// `named(key, len) -> (value, type)`: a block a brush's code names. Air is value 0
+/// on every host; any other waits for the editor's table of named blocks (Enki
+/// K10), and naming one fails the stroke, saying so.
+fn named_fn(m: &mut Module) -> Function {
+    let (air, air_len) = words(m, patina_sema::editor::AIR);
+    let (why, why_len) = words(
+        m,
+        "the editor names no block to brushes but air yet: read blocks from the brush's options",
+    );
+    let mut b = FnBuilder::new(
+        patina_ir::BRUSH_NAMED,
+        vec![ValTy::I32, ValTy::I32],
+        vec![ValTy::I32, ValTy::I32],
+    );
+    let (key, len) = (b.param(0), b.param(1));
+    let is_air = b.call_fn(
+        runtime::STR_EQ,
+        vec![l(key), l(len), air, air_len],
+        &[ValTy::I32],
+    )[0];
+    let not_air = b.set(ValTy::I32, Expr::Un(UnOp::Eqz, ValTy::I32, l(is_air)));
+    b.if_(l(not_air), |b| {
+        b.call_fn(
+            NOTE,
+            vec![why.clone(), why_len.clone(), i32c(-1), i64c(0)],
+            &[],
+        );
+    });
+    b.ret(vec![i32c(0), i32c(0)]);
+    b.finish()
+}
+
+/// `random(low, high) -> i64`: splitmix64 over the target's state, `low` to `high`
+/// both in (the lowering checks `high >= low` first).
+fn random_fn(st: State) -> Function {
+    let mut b = FnBuilder::new(
+        patina_ir::BRUSH_RANDOM,
+        vec![ValTy::I64, ValTy::I64],
+        vec![ValTy::I64],
+    );
+    let (lo, hi) = (b.param(0), b.param(1));
+    let at = b.set(ValTy::I32, Expr::Op(Operand::Global(st.rng)));
+    let s = b.load(MemTy::I64, l(at), 0);
+    let s = b.bin64(BinOp::Add, l(s), i64c(0x9E37_79B9_7F4A_7C15_u64 as i64));
+    b.store(MemTy::I64, l(at), 0, l(s));
+    let z = mix(&mut b, s);
+    let span = b.bin64(BinOp::Sub, l(hi), l(lo));
+    let span = b.bin64(BinOp::Add, l(span), i64c(1));
+    // A span of every `i64` (0 after the add) takes the draw as it is.
+    let whole = b.bin64(BinOp::Eq, l(span), i64c(0));
+    let out = b.local(ValTy::I64);
+    b.if_else(
+        l(whole),
+        |b| b.assign(out, Expr::Op(l(z))),
+        |b| {
+            let r = b.bin64(BinOp::RemU, l(z), l(span));
+            b.assign(out, Expr::Bin(BinOp::Add, ValTy::I64, l(lo), l(r)));
+        },
+    );
+    b.ret(vec![l(out)]);
+    b.finish()
+}
+
+/// splitmix64's finish: the bits of `z` mixed.
+fn mix(b: &mut FnBuilder, z: Local) -> Local {
+    let x = b.bin64(BinOp::ShrU, l(z), i64c(30));
+    let z = b.bin64(BinOp::Xor, l(z), l(x));
+    let z = b.bin64(BinOp::Mul, l(z), i64c(0xBF58_476D_1CE4_E5B9_u64 as i64));
+    let x = b.bin64(BinOp::ShrU, l(z), i64c(27));
+    let z = b.bin64(BinOp::Xor, l(z), l(x));
+    let z = b.bin64(BinOp::Mul, l(z), i64c(0x94D0_49BB_1331_11EB_u64 as i64));
+    let x = b.bin64(BinOp::ShrU, l(z), i64c(31));
+    b.bin64(BinOp::Xor, l(z), l(x))
+}
+
+/// Each site's place as words (`scripts/strata.pta:9: `), in one data segment, and
+/// a table of where each starts in it and how long it is, a site's two `i32`s.
+#[derive(Clone)]
+struct Sites {
+    words: Operand,
+    table: Operand,
+    count: i32,
+}
+
+fn site_table(m: &mut Module) -> Sites {
+    let mut words = Vec::new();
+    let mut at = Vec::new();
+    for s in &m.sites {
+        let path = m
+            .files
+            .get(s.pos.file as usize)
+            .map_or("?", |f| f.path.as_str());
+        let w = format!("{path}:{}: ", s.pos.line);
+        at.push((words.len() as i32, w.len() as i32));
+        words.extend_from_slice(w.as_bytes());
+    }
+    let count = at.len() as i32;
+    words.push(0);
+    let words = m.data(words);
+    let mut table = Vec::with_capacity(at.len() * 8 + 8);
+    for (o, n) in at {
+        table.extend_from_slice(&o.to_le_bytes());
+        table.extend_from_slice(&n.to_le_bytes());
+    }
+    table.extend_from_slice(&[0; 8]);
+    let table = m.data(table);
+    Sites {
+        words: Operand::Data(words),
+        table: Operand::Data(table),
+        count,
+    }
+}
+
+fn advance(b: &mut FnBuilder, p: Local, by: Operand) {
+    b.assign(p, Expr::Bin(BinOp::Add, ValTy::I32, l(p), by));
+}
+
+/// A zigzag varint read at `p`, as an `i64`.
+fn read_zigzag(b: &mut FnBuilder, p: Local) -> Local {
+    let v = read_varint(b, p);
+    let half = b.bin64(BinOp::ShrU, l(v), i64c(1));
+    let sign = b.bin64(BinOp::And, l(v), i64c(1));
+    let neg = b.bin64(BinOp::Sub, i64c(0), l(sign));
+    b.bin64(BinOp::Xor, l(half), l(neg))
+}
+
+fn write_varint(b: &mut FnBuilder, w: Local, v: Operand) {
+    let next = b.call_fn(codec::VARINT_WRITE, vec![l(w), v], &[ValTy::I32])[0];
+    b.assign(w, Expr::Op(l(next)));
+}
+
+fn write_zigzag(b: &mut FnBuilder, w: Local, v: Local) {
+    let twice = b.bin64(BinOp::Shl, l(v), i64c(1));
+    let sign = b.bin64(BinOp::ShrS, l(v), i64c(63));
+    let z = b.bin64(BinOp::Xor, l(twice), l(sign));
+    write_varint(b, w, l(z));
+}
+
+fn write_byte(b: &mut FnBuilder, w: Local, v: i32) {
+    b.store(MemTy::U8, l(w), 0, i32c(v));
+    advance(b, w, i32c(1));
+}
+
+fn write_bytes(b: &mut FnBuilder, w: Local, src: Operand, len: Operand) {
+    b.emit(Inst::Copy {
+        dst: l(w),
+        src,
+        len: len.clone(),
+    });
+    advance(b, w, len);
+}
+
+/// The data and length of fixed words.
+fn words(m: &mut Module, s: &str) -> (Operand, Operand) {
+    (
+        Operand::Data(m.data(s.as_bytes().to_vec())),
+        i32c(s.len() as i32),
+    )
+}
+
+/// Write fixed words as a postcard string: their length, then them.
+fn write_str(b: &mut FnBuilder, w: Local, (at, len): (Operand, Operand)) {
+    let n = match len {
+        Operand::I32(n) => i64::from(n),
+        _ => 0,
+    };
+    write_varint(b, w, i64c(n));
+    write_bytes(b, w, at, len);
+}
+
+/// A setting that is no option: its default, written into the frame.
+fn constant(
+    b: &mut FnBuilder,
+    m: &mut Module,
+    frame: Local,
+    offset: u32,
+    s: &patina_sema::SettingSig,
+    block: Option<Ty>,
+) -> Result<(), String> {
+    match (&s.init, stored(s.ty)) {
+        (Const::Int(n), Stored::I64) => b.store(MemTy::I64, l(frame), offset, i64c(*n)),
+        (Const::Float(bits), Stored::F64) => {
+            b.store(MemTy::F64, l(frame), offset, Operand::F64(*bits))
+        }
+        (Const::Int(n), Stored::F64) => b.store(
+            MemTy::F64,
+            l(frame),
+            offset,
+            Operand::F64((*n as f64).to_bits()),
+        ),
+        (Const::Bool(v), Stored::I32) => b.store(MemTy::I32, l(frame), offset, i32c(i32::from(*v))),
+        (Const::Enum(_, c), Stored::I32) => {
+            b.store(MemTy::I32, l(frame), offset, i32c(i32::from(*c)))
+        }
+        (Const::Asset(key), Stored::Bytes) if Some(s.ty) == block => {
+            let (k, kl) = words(m, key);
+            let v = b.call_fn(
+                patina_ir::BRUSH_NAMED,
+                vec![k, kl],
+                &[ValTy::I32, ValTy::I32],
+            );
+            b.store(MemTy::I32, l(frame), offset, l(v[0]));
+            b.store(MemTy::I32, l(frame), offset + 4, l(v[1]));
+        }
+        (Const::Asset(text) | Const::Str(text), Stored::Bytes) => {
+            let (k, kl) = words(m, text);
+            b.store(MemTy::I32, l(frame), offset, k);
+            b.store(MemTy::I32, l(frame), offset + 4, kl);
+        }
+        _ => {
+            return Err(format!(
+                "a brush's setting `{}` of this kind isn't built in this compiler yet",
+                s.name
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// A postcard `BrushError` for a target the call can't read: its code, and Enki's
+/// own message with the place (`x`, `y`, `z`).
+fn error_at(
+    b: &mut FnBuilder,
+    r: Local,
+    code: (Operand, Operand),
+    key: (Operand, Operand),
+    xyz: &[(Operand, Operand); 3],
+    pos: [Local; 3],
+) {
+    write_str(b, r, code);
+    write_str(b, r, key);
+    write_varint(b, r, i64c(3));
+    for a in 0..3 {
+        write_str(b, r, xyz[a].clone());
+        write_varint(b, r, i64c(1)); // LocArg::Int
+        write_zigzag(b, r, pos[a]);
+    }
+}
+
+/// `apply(input, len) -> (ok, ptr, len)`: one batch of brush `br` (the `i`th): the
+/// reply's bytes when `ok`, else the words of a request this compiler can't read.
+fn apply_fn(
+    m: &mut Module,
+    br: &Brush<'_>,
+    i: usize,
+    st: State,
+    sites: &Sites,
+    block: Option<Ty>,
+) -> Result<Function, String> {
+    let other_major = words(m, "the request isn't brush API 1.x, which this brush reads");
+    let plain_key = words(m, manifold_plain_key());
+    let fault_code = words(m, "patina.fault");
+    let text_arg = words(m, "text");
+    let unloaded = (
+        words(m, "read-unloaded"),
+        words(m, "enki.brush.error.read_unloaded"),
+    );
+    let outside = (
+        words(m, "read-out-of-reach"),
+        words(m, "enki.brush.error.read_out_of_reach"),
+    );
+    let xyz = [words(m, "x"), words(m, "y"), words(m, "z")];
+    let opt_ids: Vec<(Operand, Operand)> =
+        br.sig.settings.iter().map(|s| words(m, &s.name)).collect();
+    // A choice's words, by setting.
+    let choice_words: Vec<Vec<(Operand, Operand)>> = br
+        .options
+        .iter()
+        .map(|o| match o {
+            Some(OptKind::Choice { choices, .. }) => choices.iter().map(|c| words(m, c)).collect(),
+            _ => Vec::new(),
+        })
+        .collect();
+
+    let mut b = FnBuilder::new(
+        format!("{APPLY}{i}"),
+        vec![ValTy::I32, ValTy::I32],
+        vec![ValTy::I32, ValTy::I32, ValTy::I32],
+    );
+    let input = b.param(0);
+    let p = b.set(ValTy::I32, Expr::Op(l(input)));
+    let major = read_varint(&mut b, p);
+    let _minor = read_varint(&mut b, p);
+    let other = b.bin64(BinOp::Ne, l(major), i64c(API_MAJOR as i64));
+    b.if_(l(other), |b| {
+        b.ret(vec![i32c(0), other_major.0.clone(), other_major.1.clone()]);
+    });
+    // The region: its corner, its size, its values (four bytes each), and the cells
+    // whose chunks weren't loaded.
+    let min = [
+        read_zigzag(&mut b, p),
+        read_zigzag(&mut b, p),
+        read_zigzag(&mut b, p),
+    ];
+    let size = [
+        read_varint(&mut b, p),
+        read_varint(&mut b, p),
+        read_varint(&mut b, p),
+    ];
+    let values_len = read_varint32(&mut b, p);
+    let values = b.set(ValTy::I32, Expr::Op(l(p)));
+    advance(&mut b, p, l(values_len));
+    let words_n = read_varint32(&mut b, p);
+    let bytes = b.bin32(BinOp::Mul, l(words_n), i32c(8));
+    let missing = b.call_fn(runtime::ALLOC, vec![l(bytes), i32c(8)], &[ValTy::I32])[0];
+    let k = b.set(ValTy::I32, Expr::Op(i32c(0)));
+    b.loop_(|b| {
+        let done = b.bin32(BinOp::GeU, l(k), l(words_n));
+        b.emit(Inst::BrIf(l(done), 1));
+        let wv = read_varint(b, p);
+        let at = b.bin32(BinOp::Mul, l(k), i32c(8));
+        let at = b.bin32(BinOp::Add, l(missing), l(at));
+        b.store(MemTy::I64, l(at), 0, l(wv));
+        b.assign(k, Expr::Bin(BinOp::Add, ValTy::I32, l(k), i32c(1)));
+        b.emit(Inst::Br(0));
+    });
+    // The targets: kept where they are, and passed over to reach the options.
+    let n = read_varint32(&mut b, p);
+    let targets = b.set(ValTy::I32, Expr::Op(l(p)));
+    let k = b.set(ValTy::I32, Expr::Op(i32c(0)));
+    b.loop_(|b| {
+        let done = b.bin32(BinOp::GeU, l(k), l(n));
+        b.emit(Inst::BrIf(l(done), 1));
+        for _ in 0..4 {
+            read_varint(b, p);
+        }
+        b.assign(k, Expr::Bin(BinOp::Add, ValTy::I32, l(k), i32c(1)));
+        b.emit(Inst::Br(0));
+    });
+    // The brush's frame: its constants, then its options as the stroke set them.
+    let frame_size = br.layout.size.max(8) as i32;
+    let frame = b.call_fn(
+        runtime::ALLOC,
+        vec![i32c(frame_size), i32c(8)],
+        &[ValTy::I32],
+    )[0];
+    b.emit(Inst::Zero {
+        dst: l(frame),
+        len: i32c(frame_size),
+    });
+    b.emit(Inst::SetGlobal(st.faulted, i32c(0)));
+    for (si, s) in br.sig.settings.iter().enumerate() {
+        if br.options[si].is_none() {
+            constant(&mut b, m, frame, br.layout.setting(si).offset, s, block)?;
+        }
+    }
+    let count = read_varint32(&mut b, p);
+    let k = b.set(ValTy::I32, Expr::Op(i32c(0)));
+    b.loop_(|b| {
+        let done = b.bin32(BinOp::GeU, l(k), l(count));
+        b.emit(Inst::BrIf(l(done), 1));
+        let id_len = read_varint32(b, p);
+        let id = b.set(ValTy::I32, Expr::Op(l(p)));
+        advance(b, p, l(id_len));
+        let tag = read_varint32(b, p);
+        // Each kind's value read (ResolvedValue: Int, Float, Boolean, Block, Choice,
+        // Blocks), then stored where the setting of its id is.
+        let int = b.local(ValTy::I64);
+        let float = b.local(ValTy::F64);
+        let small = b.local(ValTy::I32);
+        let at = b.local(ValTy::I32);
+        let len = b.local(ValTy::I32);
+        for t in 0..6 {
+            let is = b.bin32(BinOp::Eq, l(tag), i32c(t));
+            b.if_(l(is), |b| match t {
+                0 => {
+                    let v = read_zigzag(b, p);
+                    b.assign(int, Expr::Op(l(v)));
+                }
+                1 => {
+                    let v = b.load(MemTy::F64, l(p), 0);
+                    b.assign(float, Expr::Op(l(v)));
+                    advance(b, p, i32c(8));
+                }
+                2 => {
+                    let v = b.load(MemTy::U8, l(p), 0);
+                    b.assign(small, Expr::Op(l(v)));
+                    advance(b, p, i32c(1));
+                }
+                3 => {
+                    let v = read_varint32(b, p);
+                    b.assign(small, Expr::Op(l(v)));
+                }
+                4 => {
+                    let n = read_varint32(b, p);
+                    b.assign(at, Expr::Op(l(p)));
+                    b.assign(len, Expr::Op(l(n)));
+                    advance(b, p, l(n));
+                }
+                _ => {
+                    // A list of blocks: a row each, its value then its type (itself
+                    // until the editor says, K10).
+                    let n = read_varint32(b, p);
+                    let rows = b.bin32(BinOp::Mul, l(n), i32c(16));
+                    let rows = b.call_fn(runtime::ALLOC, vec![l(rows), i32c(8)], &[ValTy::I32])[0];
+                    let j = b.set(ValTy::I32, Expr::Op(i32c(0)));
+                    b.loop_(|b| {
+                        let done = b.bin32(BinOp::GeU, l(j), l(n));
+                        b.emit(Inst::BrIf(l(done), 1));
+                        let v = read_varint32(b, p);
+                        let row = b.bin32(BinOp::Mul, l(j), i32c(16));
+                        let row = b.bin32(BinOp::Add, l(rows), l(row));
+                        b.store(MemTy::I32, l(row), 0, l(v));
+                        b.store(MemTy::I32, l(row), 8, l(v));
+                        b.assign(j, Expr::Bin(BinOp::Add, ValTy::I32, l(j), i32c(1)));
+                        b.emit(Inst::Br(0));
+                    });
+                    b.assign(at, Expr::Op(l(rows)));
+                    b.assign(len, Expr::Op(l(n)));
+                }
+            });
+        }
+        for (si, kind) in br.options.iter().enumerate() {
+            let Some(kind) = kind else { continue };
+            let (d, dl) = opt_ids[si].clone();
+            let same = b.call_fn(
+                runtime::STR_EQ,
+                vec![l(id), l(id_len), d, dl],
+                &[ValTy::I32],
+            )[0];
+            let off = br.layout.setting(si).offset;
+            let choices = &choice_words[si];
+            b.if_(l(same), |b| match kind {
+                OptKind::Int { .. } => b.store(MemTy::I64, l(frame), off, l(int)),
+                OptKind::Float { .. } => b.store(MemTy::F64, l(frame), off, l(float)),
+                OptKind::Boolean(_) => b.store(MemTy::I32, l(frame), off, l(small)),
+                OptKind::Block(_) => {
+                    b.store(MemTy::I32, l(frame), off, l(small));
+                    b.store(MemTy::I32, l(frame), off + 4, l(small));
+                }
+                OptKind::Choice { .. } => {
+                    for (c, (cw, cl)) in choices.iter().enumerate() {
+                        let is = b.call_fn(
+                            runtime::STR_EQ,
+                            vec![l(at), l(len), cw.clone(), cl.clone()],
+                            &[ValTy::I32],
+                        )[0];
+                        b.if_(l(is), |b| {
+                            b.store(MemTy::I32, l(frame), off, i32c(c as i32))
+                        });
+                    }
+                }
+                OptKind::Blocks(_) => {
+                    b.store(MemTy::I32, l(frame), off, l(at));
+                    b.store(MemTy::I32, l(frame), off + 4, l(len));
+                }
+            });
+        }
+        b.assign(k, Expr::Bin(BinOp::Add, ValTy::I32, l(k), i32c(1)));
+        b.emit(Inst::Br(0));
+    });
+    let seed = read_varint(&mut b, p);
+    // The frame table: the brush's frame at its component's slot.
+    let table = b.call_fn(
+        runtime::ALLOC,
+        vec![i32c(((br.index + 1) * 4) as i32), i32c(4)],
+        &[ValTy::I32],
+    )[0];
+    b.store(
+        MemTy::I32,
+        l(table),
+        patina_ir::lower::ctx_offset(br.index as u16),
+        l(frame),
+    );
+    let rng = b.call_fn(runtime::ALLOC, vec![i32c(8), i32c(8)], &[ValTy::I32])[0];
+    b.emit(Inst::SetGlobal(st.rng, l(rng)));
+    // A constant that named a block other than air faulted already.
+    let err = b.set(ValTy::I32, Expr::Op(i32c(0)));
+    b.if_(Operand::Global(st.faulted), |b| {
+        b.assign(err, Expr::Op(i32c(3)))
+    });
+    // Each target: where it is, the block there, then `cell`'s answer.
+    let cap = b.bin32(BinOp::Mul, l(n), i32c(WRITE_MAX));
+    let buf = b.call_fn(runtime::ALLOC, vec![l(cap), i32c(1)], &[ValTy::I32])[0];
+    let w = b.set(ValTy::I32, Expr::Op(l(buf)));
+    let writes = b.set(ValTy::I32, Expr::Op(i32c(0)));
+    let q = b.set(ValTy::I32, Expr::Op(l(targets)));
+    let k = b.set(ValTy::I32, Expr::Op(i32c(0)));
+    let err_pos = [
+        b.local(ValTy::I64),
+        b.local(ValTy::I64),
+        b.local(ValTy::I64),
+    ];
+    b.block_(|b| {
+        b.emit(Inst::BrIf(l(err), 0));
+        b.loop_(|b| {
+            let done = b.bin32(BinOp::GeU, l(k), l(n));
+            b.emit(Inst::BrIf(l(done), 1));
+            let pos = [read_zigzag(b, q), read_zigzag(b, q), read_zigzag(b, q)];
+            let index = read_varint(b, q);
+            b.assign(k, Expr::Bin(BinOp::Add, ValTy::I32, l(k), i32c(1)));
+            for a in 0..3 {
+                b.assign(err_pos[a], Expr::Op(l(pos[a])));
+            }
+            // Where it is in the region, if it is in it.
+            let rel: Vec<Local> = (0..3)
+                .map(|a| b.bin64(BinOp::Sub, l(pos[a]), l(min[a])))
+                .collect();
+            let mut inside = b.set(ValTy::I32, Expr::Op(i32c(1)));
+            for a in 0..3 {
+                let ok = b.bin64(BinOp::LtU, l(rel[a]), l(size[a]));
+                inside = b.bin32(BinOp::And, l(inside), l(ok));
+            }
+            let not_inside = b.set(ValTy::I32, Expr::Un(UnOp::Eqz, ValTy::I32, l(inside)));
+            b.if_(l(not_inside), |b| {
+                b.assign(err, Expr::Op(i32c(2)));
+                // Out of the `if`, the loop and its block.
+                b.emit(Inst::Br(2));
+            });
+            let row = b.bin64(BinOp::Mul, l(size[1]), l(rel[2]));
+            let row = b.bin64(BinOp::Add, l(row), l(rel[1]));
+            let cell = b.bin64(BinOp::Mul, l(row), l(size[0]));
+            let cell = b.bin64(BinOp::Add, l(cell), l(rel[0]));
+            let cell32 = b.un(UnOp::Wrap, ValTy::I64, l(cell));
+            // Not loaded: reading it is an error, never a default.
+            let word = b.bin32(BinOp::ShrU, l(cell32), i32c(6));
+            let listed = b.bin32(BinOp::LtU, l(word), l(words_n));
+            let gone = b.set(ValTy::I32, Expr::Op(i32c(0)));
+            b.if_(l(listed), |b| {
+                let at = b.bin32(BinOp::Mul, l(word), i32c(8));
+                let at = b.bin32(BinOp::Add, l(missing), l(at));
+                let bits = b.load(MemTy::I64, l(at), 0);
+                let bit = b.bin64(BinOp::And, l(cell), i64c(63));
+                let bit = b.bin64(BinOp::ShrU, l(bits), l(bit));
+                let bit = b.bin64(BinOp::And, l(bit), i64c(1));
+                let set = b.un(UnOp::Wrap, ValTy::I64, l(bit));
+                b.assign(gone, Expr::Op(l(set)));
+            });
+            b.if_(l(gone), |b| {
+                b.assign(err, Expr::Op(i32c(1)));
+                b.emit(Inst::Br(2));
+            });
+            let at = b.bin32(BinOp::Mul, l(cell32), i32c(4));
+            let at = b.bin32(BinOp::Add, l(values), l(at));
+            let now = b.load(MemTy::I32, l(at), 0);
+            // The draw's state for this position: the stroke's seed and the place.
+            let s = b.bin64(
+                BinOp::Mul,
+                l(pos[0]),
+                i64c(0x9E37_79B9_7F4A_7C15_u64 as i64),
+            );
+            let t = b.bin64(
+                BinOp::Mul,
+                l(pos[1]),
+                i64c(0xC2B2_AE3D_27D4_EB4F_u64 as i64),
+            );
+            let u = b.bin64(
+                BinOp::Mul,
+                l(pos[2]),
+                i64c(0x1656_67B1_9E37_79F9_u64 as i64),
+            );
+            let s = b.bin64(BinOp::Xor, l(s), l(t));
+            let s = b.bin64(BinOp::Xor, l(s), l(u));
+            let s = b.bin64(BinOp::Xor, l(s), l(seed));
+            let s = mix(b, s);
+            b.store(MemTy::I64, l(rng), 0, l(s));
+            let out = b.call_fn(
+                &br.cell,
+                vec![
+                    l(table),
+                    i64c(0),
+                    i64c(0),
+                    l(pos[0]),
+                    l(pos[1]),
+                    l(pos[2]),
+                    l(now),
+                    l(now),
+                ],
+                &[ValTy::I32, ValTy::I32, ValTy::I32],
+            );
+            b.if_(Operand::Global(st.faulted), |b| {
+                b.assign(err, Expr::Op(i32c(3)));
+                b.emit(Inst::Br(2));
+            });
+            b.if_(l(out[0]), |b| {
+                for p in pos {
+                    write_zigzag(b, w, p);
+                }
+                let v = b.un(UnOp::ExtendU, ValTy::I32, l(out[1]));
+                write_varint(b, w, l(v));
+                write_varint(b, w, l(index));
+                b.assign(
+                    writes,
+                    Expr::Bin(BinOp::Add, ValTy::I32, l(writes), i32c(1)),
+                );
+            });
+            b.emit(Inst::Br(0));
+        });
+    });
+    // The reply: version 1.0, the writes or the error, then no extensions.
+    let wrote = b.bin32(BinOp::Sub, l(w), l(buf));
+    let room = b.bin32(BinOp::Add, l(wrote), i32c(512));
+    let reason_len = b.set(ValTy::I32, Expr::Op(Operand::Global(st.reason_len)));
+    let room = b.bin32(BinOp::Add, l(room), l(reason_len));
+    let reply = b.call_fn(runtime::ALLOC, vec![l(room), i32c(1)], &[ValTy::I32])[0];
+    let r = b.set(ValTy::I32, Expr::Op(l(reply)));
+    write_byte(&mut b, r, API_MAJOR as i32);
+    write_byte(&mut b, r, 0);
+    let fine = b.set(ValTy::I32, Expr::Un(UnOp::Eqz, ValTy::I32, l(err)));
+    let sites = sites.clone();
+    b.if_else(
+        l(fine),
+        |b| {
+            write_byte(b, r, 0); // Ok
+            let n64 = b.un(UnOp::ExtendU, ValTy::I32, l(writes));
+            write_varint(b, r, l(n64));
+            write_bytes(b, r, l(buf), l(wrote));
+            write_byte(b, r, 0); // more: none
+        },
+        |b| {
+            write_byte(b, r, 1); // Err
+            let faulted = b.bin32(BinOp::Eq, l(err), i32c(3));
+            b.if_else(
+                l(faulted),
+                |b| {
+                    // `patina.fault`, its file and line, and why, verbatim.
+                    write_str(b, r, fault_code.clone());
+                    write_str(b, r, plain_key.clone());
+                    write_varint(b, r, i64c(1));
+                    write_str(b, r, text_arg.clone());
+                    write_varint(b, r, i64c(0)); // LocArg::Str
+                    let site = b.set(ValTy::I32, Expr::Op(Operand::Global(st.site)));
+                    let known = b.bin32(BinOp::LtU, l(site), i32c(sites.count));
+                    let from = b.set(ValTy::I32, Expr::Op(i32c(0)));
+                    let span = b.set(ValTy::I32, Expr::Op(i32c(0)));
+                    b.if_(l(known), |b| {
+                        let at = b.bin32(BinOp::Mul, l(site), i32c(8));
+                        let at = b.bin32(BinOp::Add, sites.table.clone(), l(at));
+                        let o = b.load(MemTy::I32, l(at), 0);
+                        let n = b.load(MemTy::I32, l(at), 4);
+                        let o = b.bin32(BinOp::Add, sites.words.clone(), l(o));
+                        b.assign(from, Expr::Op(l(o)));
+                        b.assign(span, Expr::Op(l(n)));
+                    });
+                    let total = b.bin32(BinOp::Add, l(span), l(reason_len));
+                    let total = b.un(UnOp::ExtendU, ValTy::I32, l(total));
+                    write_varint(b, r, l(total));
+                    write_bytes(b, r, l(from), l(span));
+                    write_bytes(b, r, Operand::Global(st.reason), l(reason_len));
+                },
+                |b| {
+                    let unl = b.bin32(BinOp::Eq, l(err), i32c(1));
+                    let (u, o) = (unloaded.clone(), outside.clone());
+                    let xyz = xyz.clone();
+                    b.if_else(
+                        l(unl),
+                        |b| error_at(b, r, u.0, u.1, &xyz, err_pos),
+                        |b| error_at(b, r, o.0, o.1, &xyz, err_pos),
+                    );
+                },
+            );
+        },
+    );
+    write_byte(&mut b, r, 0); // no extensions
+    let len = b.bin32(BinOp::Sub, l(r), l(reply));
+    b.ret(vec![i32c(1), l(reply), l(len)]);
+    Ok(b.finish())
+}
+
+/// `plugin-extensions`' `describe` and `invoke`, over the brushes.
+fn exports(g: &Glue<'_>, m: &mut Module, brushes: &[Brush<'_>]) -> Result<(), String> {
+    let iface = format!("manifold:interop/plugin-extensions@{}", g.resolved.version);
+    let point = words(m, POINT);
+    let listed = describe(brushes);
+    let listed_len = listed.len() as i32;
+    let listed = Operand::Data(m.data(listed));
+
+    let sig = abi::export_sig(g.types.resolve, &iface, "describe")?;
+    let mut b = FnBuilder::new(DESCRIBE_EXPORT, sig.params.clone(), sig.results.clone());
+    let (pp, pl) = (b.param(0), b.param(1));
+    let rp = b.call_fn(runtime::ALLOC, vec![i32c(8), i32c(4)], &[ValTy::I32])[0];
+    let ours = b.call_fn(
+        runtime::STR_EQ,
+        vec![l(pp), l(pl), point.0.clone(), point.1.clone()],
+        &[ValTy::I32],
+    )[0];
+    b.if_else(
+        l(ours),
+        |b| {
+            b.store(MemTy::I32, l(rp), 0, listed.clone());
+            b.store(MemTy::I32, l(rp), 4, i32c(listed_len));
+        },
+        |b| {
+            b.store(MemTy::I32, l(rp), 0, i32c(0));
+            b.store(MemTy::I32, l(rp), 4, i32c(0));
+        },
+    );
+    b.ret(vec![l(rp)]);
+    let describe_fn = (sig.module.clone(), b.finish());
+
+    // `result<list<u8>, invoke-failure>`: its case at 0, its payload at 4 (a list's
+    // pointer and length, or the failure's case at 4 and its words at 8 and 12).
+    let sig = abi::export_sig(g.types.resolve, &iface, "invoke")?;
+    let ret = g.types.result_of(&iface, "invoke")?;
+    let size = g.types.size(&ret).max(16);
+    let ids: Vec<(Operand, Operand)> = brushes.iter().map(|br| words(m, &br.id)).collect();
+    let mut b = FnBuilder::new(INVOKE_EXPORT, sig.params.clone(), sig.results.clone());
+    let (pp, pl, ep, el, ip, il) = (
+        b.param(0),
+        b.param(1),
+        b.param(2),
+        b.param(3),
+        b.param(4),
+        b.param(5),
+    );
+    let rp = b.call_fn(
+        runtime::ALLOC,
+        vec![i32c(size as i32), i32c(4)],
+        &[ValTy::I32],
+    )[0];
+    let ours = b.call_fn(
+        runtime::STR_EQ,
+        vec![l(pp), l(pl), point.0, point.1],
+        &[ValTy::I32],
+    )[0];
+    let theirs = b.set(ValTy::I32, Expr::Un(UnOp::Eqz, ValTy::I32, l(ours)));
+    b.if_(l(theirs), |b| {
+        b.store(MemTy::U8, l(rp), 0, i32c(1));
+        b.store(MemTy::U8, l(rp), 4, i32c(0)); // unknown-point
+        b.ret(vec![l(rp)]);
+    });
+    for (i, (d, dl)) in ids.into_iter().enumerate() {
+        let is = b.call_fn(runtime::STR_EQ, vec![l(ep), l(el), d, dl], &[ValTy::I32])[0];
+        b.if_(l(is), |b| {
+            let out = b.call_fn(
+                &format!("{APPLY}{i}"),
+                vec![l(ip), l(il)],
+                &[ValTy::I32, ValTy::I32, ValTy::I32],
+            );
+            b.if_else(
+                l(out[0]),
+                |b| {
+                    b.store(MemTy::U8, l(rp), 0, i32c(0));
+                    b.store(MemTy::I32, l(rp), 4, l(out[1]));
+                    b.store(MemTy::I32, l(rp), 8, l(out[2]));
+                },
+                |b| {
+                    b.store(MemTy::U8, l(rp), 0, i32c(1));
+                    b.store(MemTy::U8, l(rp), 4, i32c(2)); // bad-input
+                    b.store(MemTy::I32, l(rp), 8, l(out[1]));
+                    b.store(MemTy::I32, l(rp), 12, l(out[2]));
+                },
+            );
+            b.ret(vec![l(rp)]);
+        });
+    }
+    b.store(MemTy::U8, l(rp), 0, i32c(1));
+    b.store(MemTy::U8, l(rp), 4, i32c(1)); // unknown-entry
+    b.ret(vec![l(rp)]);
+    let invoke_fn = (sig.module.clone(), b.finish());
+
+    for (name, f) in [describe_fn, invoke_fn] {
+        m.exports.push(patina_ir::Export {
+            name: name.clone(),
+            func: f.name.clone(),
+        });
+        m.exports.push(patina_ir::Export {
+            name: format!("cabi_post_{name}"),
+            func: glue::POST.into(),
+        });
+        m.functions.push(f);
+    }
+    Ok(())
+}

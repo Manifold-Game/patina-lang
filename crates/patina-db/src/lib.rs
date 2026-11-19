@@ -1582,10 +1582,13 @@ impl Db {
         // Editor code this compiler checks but does not build yet [E1 to E5; rung 16]:
         // left out of the component, with a warning that names the limit, so the rest
         // of the mod still builds. A gizmo waits for the editor's settings edits, and
-        // a brush for its stage of rung 16.
+        // an `on stroke` brush for the editor's area brushes; a `cell` brush is built.
         let mut left_out = std::collections::BTreeSet::new();
         for (ci, c) in components.iter().enumerate() {
             if c.foreign.is_some() || !c.is_editor() {
+                continue;
+            }
+            if c.is_brush() && c.handlers.is_empty() {
                 continue;
             }
             let why = if c.is_gizmo() {
@@ -1601,10 +1604,10 @@ impl Db {
                 (
                     patina_sema::editor::BRUSH_LEFT_OUT,
                     format!(
-                        "`{}` checks, but compiling a brush isn't built in this compiler yet: it is left out",
+                        "`{}` checks, but compiling an `on stroke` brush isn't built in this compiler yet: it is left out",
                         c.name
                     ),
-                    "a brush compiles to an extender of the editor's `enki:brush`",
+                    "it waits for the editor's area brushes; a brush of `fn cell` is built",
                 )
             };
             diagnostics.push(
