@@ -688,6 +688,51 @@ pub struct DeclInput<'a> {
     /// The block events each type is heard for: its key and the kinds' bits (8,
     /// used) [B1].
     pub block_events: &'a [(String, u8)],
+    /// The payload shapes the mod was built against, each its payload's id and its
+    /// shape's hash ([`payload_claims`]; declarations v16, the engine's D07).
+    pub payloads: &'a [(String, String)],
+}
+
+/// The payload shapes a mod was built against (declarations v16, the engine's D07):
+/// each `track` payload whose bytes cross a function the module imports (the
+/// contract's `sites`), or a resource one of its systems reads (`host.json`'s
+/// `resources`), with its shape's hash in this contract. These are the payloads the
+/// mod's code encodes or decodes. An engine whose shape of one differs refuses the
+/// mod at load, naming the payload, instead of misreading its bytes; a payload the
+/// mod never touches is not claimed, so a change to it refuses no mod. By id.
+pub fn payload_claims(
+    bundle: &HostBundle,
+    imports: &[patina_ir::Import],
+    systems: &[&SystemDecl],
+) -> Vec<(String, String)> {
+    let imported = |iface: &str, func: &str| {
+        imports
+            .iter()
+            .any(|i| i.name == func && i.module.split('@').next() == Some(iface))
+    };
+    let mut claimed: std::collections::BTreeSet<&str> = bundle
+        .schemas
+        .payloads
+        .iter()
+        .filter(|(_, def)| def.hash.is_some() && def.site_functions().any(|(i, f)| imported(i, f)))
+        .map(|(id, _)| id.as_str())
+        .collect();
+    let read: std::collections::BTreeSet<u64> = systems
+        .iter()
+        .flat_map(|s| s.read_set.iter().copied())
+        .collect();
+    for r in bundle.description.resources.values() {
+        if read.contains(&r.type_id) {
+            claimed.insert(r.payload.as_str());
+        }
+    }
+    claimed
+        .into_iter()
+        .filter_map(|id| {
+            let hash = bundle.schemas.payloads.get(id)?.hash.clone()?;
+            Some((id.to_string(), hash))
+        })
+        .collect()
 }
 
 /// One block timer, as the engine runs it (`BlockTimerDecl`) [B4].
@@ -1153,7 +1198,13 @@ pub fn encode(bundle: &HostBundle, input: &DeclInput<'_>) -> Result<Vec<u8>, Str
             ("host_resources", Value::List(vec![])),
         ])
     };
-    let value = Value::record([
+    // The payload shapes it was built against (v16, D07): an engine before them has
+    // no such field, and the mod is not checked there.
+    let has_payloads = bundle
+        .schemas
+        .fields("ModDeclarations")
+        .is_ok_and(|fields| fields.iter().any(|f| f.name == "payloads"));
+    let mut value = Value::record([
         ("format_version", Value::Uint(u64::from(version))),
         (
             "start_context_version",
@@ -1457,6 +1508,17 @@ pub fn encode(bundle: &HostBundle, input: &DeclInput<'_>) -> Result<Vec<u8>, Str
             },
         ),
     ]);
+    if has_payloads && let Value::Struct(fields) = &mut value {
+        fields.push((
+            "payloads".to_string(),
+            Value::list(input.payloads.iter().map(|(schema, hash)| {
+                Value::record([
+                    ("schema", Value::str(schema.clone())),
+                    ("hash", Value::str(hash.clone())),
+                ])
+            })),
+        ));
+    }
     patina_host::value::encode(&bundle.schemas, &def.shape, &value)
 }
 

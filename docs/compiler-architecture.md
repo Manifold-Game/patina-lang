@@ -387,7 +387,13 @@ the engine specs (host-api, "Compiling onto the host"):
   a player's use to the first and anything else's to the second [D21].
 - **Declarations are compiled, not computed at run time.** The backend builds the
   `ModDeclarations` value and encodes it with the schema-driven encoder at its envelope
-  version; the `declarations` export returns the constant bytes.
+  version; the `declarations` export returns the constant bytes. From declarations v16
+  (the engine's D07) they claim the payload shapes the mod was built against: each
+  `track` payload whose bytes cross a function the module imports (the contract's
+  `sites`) or a resource one of its systems reads, with its shape's hash in this
+  contract (`decls::payload_claims`). An engine whose shape of one differs refuses the
+  mod at load, naming the payload, instead of misreading its bytes; a payload the mod
+  never touches is not claimed. Against an engine before v16 the field is left out.
 - **The package** is the mod folder the engine loads with `--dev-mod`: the component,
   `contract.toml` (written from the component's imports and the signature list), and the
   creator's own `mod.toml`, `data/` and `assets/`. Writes are atomic (a temporary file

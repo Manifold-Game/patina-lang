@@ -2546,9 +2546,18 @@ impl Backend {
             let f = glue.fail_here(&mut m)?;
             m.functions.push(f);
         }
+        // The payloads its code encodes and decodes, from what it imports: what is
+        // imported after this (the exports' drop of the borrowed resource bundle)
+        // carries none.
+        let payloads = decls::payload_claims(
+            &self.bundle,
+            &m.imports,
+            &systems.iter().chain(&client_systems).collect::<Vec<_>>(),
+        );
         let declarations = decls::encode(
             &self.bundle,
             &DeclInput {
+                payloads: &payloads,
                 brain_hooks: &hook_decls,
                 brains: m
                     .imports

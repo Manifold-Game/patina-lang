@@ -95,6 +95,31 @@ pub struct PayloadDef {
     /// For an envelope payload, the version this engine writes and reads directly
     /// (its leading `format_version`).
     pub envelope: Option<u16>,
+    /// For a `track` payload, its shape's hash in this contract (`pay1:` and 32 hex
+    /// digits): what a mod that encodes or decodes it claims in its declarations, so
+    /// that an engine whose shape differs refuses the mod at load instead of
+    /// misreading its bytes (declarations v16, the engine's D07). None for an
+    /// envelope payload, which says its own version, and from a contract before
+    /// payload hashes.
+    pub hash: Option<String>,
+    /// Where its bytes cross: the functions, as `manifold:core/tasks.start#spawn`
+    /// (the interface, its function, and the parameter or `result`).
+    pub sites: Vec<String>,
+}
+
+impl PayloadDef {
+    /// The interface (unversioned, `manifold:core/tasks`) and function (`start`) of
+    /// each place its bytes cross.
+    pub fn site_functions(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.sites.iter().filter_map(|site| {
+            let site = site.split('#').next()?;
+            // The function follows the first `.` after the interface's last `/`
+            // (a method's name, `[method]handle.read`, has a `.` of its own).
+            let slash = site.rfind('/')?;
+            let dot = slash + site[slash..].find('.')?;
+            Some((&site[..dot], &site[dot + 1..]))
+        })
+    }
 }
 
 /// Every payload type of one host contract.
@@ -205,11 +230,24 @@ impl Schemas {
                 .get("envelope")
                 .and_then(|e| e["current"].as_u64())
                 .map(|v| v as u16);
+            let hash = (def["versioning"].as_str() == Some("track"))
+                .then(|| def["hash"].as_str().map(str::to_string))
+                .flatten();
+            let sites = def["sites"]
+                .as_array()
+                .map(|a| {
+                    a.iter()
+                        .filter_map(|s| s.as_str().map(str::to_string))
+                        .collect()
+                })
+                .unwrap_or_default();
             out.payloads.insert(
                 name.clone(),
                 PayloadDef {
                     shape: parse_ty(&def["shape"])?,
                     envelope,
+                    hash,
+                    sites,
                 },
             );
         }
