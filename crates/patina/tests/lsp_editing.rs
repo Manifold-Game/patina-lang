@@ -182,6 +182,79 @@ fn signature_help_shows_the_call_and_the_argument_being_written() {
     assert_eq!(c.stop(), 0);
 }
 
+/// The standard library's string operations (C02) complete on a string, with the
+/// signature and words hover shows, and a call to one shows its argument.
+#[test]
+fn a_strings_operations_complete_and_show_their_call() {
+    let Some(engine) = engine() else { return };
+    let dir = folder("strings");
+    let m = example_mod(&dir, "01-door");
+    let mut c = Client::start(Some(&engine), json!({}));
+    let door = c.open(&m.join("scripts/locked_door.pta"));
+    c.drain();
+    edit(
+        &mut c,
+        &door,
+        "        if player.inventory",
+        "        let word = \"door\"\n        word.\n        if player.inventory",
+    );
+    let items = c.completion(&door, after(&c, &door, "        word."));
+    let got = labels(&items);
+    for want in ["length", "trimmed", "starts_with", "after", "split", "first"] {
+        assert!(got.contains(&want.to_string()), "`{want}` among {got:?}");
+    }
+    assert!(
+        !got.contains(&"tell".to_string()),
+        "a string's, not a player's: {got:?}"
+    );
+    let split = items.iter().find(|i| i["label"] == "split").unwrap();
+    assert_eq!(
+        split["detail"], "fn string.split(by: string) -> [string]",
+        "{split:#}"
+    );
+    assert!(
+        split["documentation"]["value"]
+            .as_str()
+            .unwrap()
+            .contains("pieces"),
+        "{split:#}"
+    );
+    let length = items.iter().find(|i| i["label"] == "length").unwrap();
+    assert_eq!(length["detail"], "let string.length: int", "{length:#}");
+
+    // A call: its argument, by label and by position.
+    edit(&mut c, &door, "        word.\n", "        let parts = word.split(by: \n");
+    let s = c.signature(&door, after(&c, &door, "word.split(by: "));
+    assert_eq!(
+        s["signatures"][0]["label"], "fn string.split(by: string) -> [string]",
+        "{s:#}"
+    );
+    assert_eq!(s["signatures"][0]["parameters"][0]["label"], "by: string");
+    assert_eq!(s["activeParameter"], 0, "{s:#}");
+    edit(
+        &mut c,
+        &door,
+        "        let parts = word.split(by: \n",
+        "        let head = word.first(\n",
+    );
+    let s = c.signature(&door, after(&c, &door, "word.first("));
+    assert_eq!(
+        s["signatures"][0]["label"], "fn string.first(n: int) -> string",
+        "{s:#}"
+    );
+    assert_eq!(s["signatures"][0]["parameters"][0]["label"], "n: int");
+    // A property is no call.
+    edit(
+        &mut c,
+        &door,
+        "        let head = word.first(\n",
+        "        let n = word.length(\n",
+    );
+    let s = c.signature(&door, after(&c, &door, "word.length("));
+    assert_eq!(s, Value::Null, "{s:#}");
+    assert_eq!(c.stop(), 0);
+}
+
 #[test]
 fn definition_reaches_the_host_prelude_and_a_dependency() {
     let Some(engine) = engine() else { return };

@@ -378,7 +378,7 @@ pub fn text(requests: &[RequestDispatch<'_>]) -> bool {
 
 /// A `string` or a `string?`.
 fn carries_text(ty: Ty) -> bool {
-    matches!(ty, Ty::Str | Ty::Opt(&Ty::Str))
+    ty == Ty::Str || ty.inner() == Some(Ty::Str)
 }
 
 /// Whether a mod's requests need [`values_fn`]'s fuller form: one carries an

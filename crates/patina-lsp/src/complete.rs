@@ -23,6 +23,7 @@
 
 use patina_db::Analysis;
 use patina_manifold::BodyRef;
+use patina_sema::thir::StrOp;
 use patina_sema::{ComponentSig, Names, Ty};
 use serde_json::{Value, json};
 
@@ -280,6 +281,17 @@ pub fn members(a: &Analysis, ty: Ty) -> Vec<Item> {
                 ("add", format!("({item})")),
             ] {
                 out.push(Item::new(n, kind::METHOD, format!("{list}.{n} {sig}")));
+            }
+        }
+        // The standard library's string operations (C02), as hover shows them.
+        Ty::Str => {
+            for op in StrOp::ALL {
+                let k = if op.is_property() {
+                    kind::PROPERTY
+                } else {
+                    kind::METHOD
+                };
+                out.push(Item::new(op.name(), k, op.signature()).doc(Some(op.doc().into())));
             }
         }
         _ => {}
@@ -768,6 +780,11 @@ pub fn sig_on(a: &Analysis, ty: Ty, name: &str) -> Option<Sig> {
     {
         return Some(fn_sig(a, c, f));
     }
+    if ty == Ty::Str
+        && let Some(op) = StrOp::of(name).filter(|op| !op.is_property())
+    {
+        return Some(str_sig(&cx, op));
+    }
     if let Ty::Trait(t) | Ty::Thing(t) = ty {
         let t = a.prelude.traits.get(t as usize)?;
         let f = t.fns.iter().find(|f| f.name == name)?;
@@ -792,6 +809,23 @@ pub fn sig_on(a: &Analysis, ty: Ty, name: &str) -> Option<Sig> {
         ret_tail(&cx, m.result, m.fails),
         Some(m.doc.clone()),
     ))
+}
+
+/// A string operation's call (C02): its one argument, `by:` for `split`, a count for
+/// `first` and `last`, else the string to look for.
+fn str_sig(cx: &dyn Names, op: StrOp) -> Sig {
+    let (name, ty) = match op {
+        StrOp::Split => ("by", Ty::Str),
+        _ if op.takes_count() => ("n", Ty::Int),
+        _ => ("x", Ty::Str),
+    };
+    let text = format!("{name}: {}", ty.name(cx));
+    debug_assert!(op.signature().contains(&text), "{}", op.signature());
+    Sig {
+        label: op.signature().to_string(),
+        params: vec![(name.to_string(), ty, text)],
+        doc: Some(op.doc().to_string()),
+    }
 }
 
 fn fn_sig(a: &Analysis, c: &ComponentSig, f: &patina_sema::FnSig) -> Sig {
