@@ -193,3 +193,32 @@ fn ranges_and_kept_closures_run_compiled() {
     let after = Bytes::default().int(want).int(4).done();
     assert_eq!(used(RANGES, "Ranges", "ranges", start), after);
 }
+
+// ---- 4. a parameter of any number of values (C12) ---------------------------------
+
+const VARIADIC: &str = "component Sums {
+    var out = 0
+
+    fn sum(values: ..int) -> int {
+        var total = 0
+        for v in values { total += v }
+        return total
+    }
+
+    fn scaled(by: int, values: ..int) -> int => by * sum(values.count, 1)
+
+    on use(other) {
+        out = sum(1, 2, 3, 4) + 100 * sum() + 1000 * scaled(2, 7, 7, 7) + 100000 * min(5, 3, 8)
+    }
+}
+";
+
+#[test]
+fn values_given_bare_run_compiled() {
+    let Some(_) = backend() else { return };
+    // 10, 0, 2 * (3 + 1), 3.
+    assert_eq!(
+        used(VARIADIC, "Sums", "sums", seen(0)),
+        seen(10 + 8000 + 300000)
+    );
+}

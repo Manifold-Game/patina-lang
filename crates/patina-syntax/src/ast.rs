@@ -806,6 +806,11 @@ impl<'a> Param<'a> {
     pub fn default(self) -> Option<Expr<'a>> {
         self.0.nodes().find_map(Expr::cast)
     }
+    /// `..` before its type: it takes any number of values, given bare
+    /// (`values: ..int`) [C12].
+    pub fn rest(self) -> Option<&'a SyntaxToken> {
+        self.0.token_text("..")
+    }
 }
 
 impl<'a> TypeRef<'a> {

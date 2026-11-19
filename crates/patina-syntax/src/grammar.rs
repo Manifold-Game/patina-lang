@@ -1229,6 +1229,8 @@ impl Parser {
                 if self.at("look") && self.peek_nth(1).is_some_and(|t| t.kind == K::Ident) {
                     self.bump();
                 }
+                // `values: ..int`: any number of them, given bare [C12].
+                self.eat("..");
                 self.type_ref();
             } else if self.at_kind(K::Ident) {
                 // `by Player`: a name, then what can only be its type. Say what is

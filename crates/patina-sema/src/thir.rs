@@ -400,6 +400,9 @@ pub enum ExprKind {
         value: Box<Expr>,
         range: Box<Expr>,
     },
+    /// The values a call gives a parameter that takes any number of them, as the
+    /// list it sees (`min(a, b, c)` for `values: ..int`), worked out in order [C12].
+    ListOf(Vec<Expr>),
     /// `random(in: r)` over a range that isn't two ints written in the call: one of
     /// its values, drawn from the world's seed [T4]. (`random(in: a..b)` stays
     /// [`ExprKind::Random`].)
@@ -569,6 +572,7 @@ impl Clone for ExprKind {
             | K::RangeOf { .. }
             | K::InRange { .. }
             | K::RandomIn(_)
+            | K::ListOf(_)
             | K::TraitCall { .. }
             | K::ToTrait { .. } => clone_pair(self),
             K::Match { scrutinee, arms } => clone_match(scrutinee, arms),
@@ -846,6 +850,7 @@ fn clone_pair(k: &ExprKind) -> ExprKind {
             range: range.clone(),
         },
         K::RandomIn(r) => K::RandomIn(r.clone()),
+        K::ListOf(items) => K::ListOf(items.clone()),
         K::ToTrait { value, name } => K::ToTrait {
             value: value.clone(),
             name: name.clone(),
@@ -1464,7 +1469,8 @@ pub fn children<'e>(e: &'e Expr, ex: &mut dyn FnMut(&'e Expr), st: &mut dyn FnMu
         | ExprKind::Start { args, .. }
         | ExprKind::AmountVar { args, .. }
         | ExprKind::StructLit { fields: args, .. }
-        | ExprKind::CaseValue { args, .. } => args.iter().for_each(&mut *ex),
+        | ExprKind::CaseValue { args, .. }
+        | ExprKind::ListOf(args) => args.iter().for_each(&mut *ex),
         ExprKind::Field { base: a, .. }
         | ExprKind::VecOp(_, a)
         | ExprKind::ToTrait { value: a, .. } => ex(a),
@@ -1716,7 +1722,8 @@ fn map_expr(e: &mut Expr, f: &dyn Fn(TextRange) -> TextRange) {
         | ExprKind::AmountVar { args, .. }
         | ExprKind::Start { args, .. }
         | ExprKind::StructLit { fields: args, .. }
-        | ExprKind::CaseValue { args, .. } => args.iter_mut().for_each(|a| map_expr(a, f)),
+        | ExprKind::CaseValue { args, .. }
+        | ExprKind::ListOf(args) => args.iter_mut().for_each(|a| map_expr(a, f)),
         ExprKind::Field { base: x, .. }
         | ExprKind::VecOp(_, x)
         | ExprKind::ToTrait { value: x, .. }

@@ -2464,6 +2464,7 @@ impl Lw<'_> {
             TK::RangeOf { .. } => self.expr_range(e),
             TK::InRange { .. } => self.expr_in_range(e),
             TK::RandomIn(_) => self.expr_random_in(e),
+            TK::ListOf(items) => self.expr_list_of(e.ty, items),
             TK::Error => vec![],
         }
     }
@@ -3933,6 +3934,37 @@ impl Lw<'_> {
         self.emit(Inst::Set(ptr, Expr::Op(Operand::Local(new))));
         self.emit(Inst::Set(n, Expr::Op(more)));
         vec![]
+    }
+
+    /// The values a call gives a parameter that takes any number of them, as a
+    /// list in this run's memory: each worked out in order, then put in its row
+    /// [C12]. None is the empty list.
+    fn expr_list_of(&mut self, ty: Ty, items: &[TE]) -> Vec<Operand> {
+        if items.is_empty() {
+            return vec![Operand::I32(0), Operand::I32(0)];
+        }
+        let item = ty.item().unwrap_or(Ty::Error);
+        let vals: Vec<Vec<Operand>> = items.iter().map(|x| self.expr(x)).collect();
+        let stride = list_stride(item) as i32;
+        let rows = self.temp(ValTy::I32);
+        self.emit(Inst::Call {
+            callee: Callee::Func(crate::runtime::ALLOC.into()),
+            args: vec![Operand::I32(stride * items.len() as i32), Operand::I32(8)],
+            results: vec![rows],
+        });
+        for (k, v) in vals.into_iter().enumerate() {
+            let at = self.set(
+                ValTy::I32,
+                Expr::Bin(
+                    BinOp::Add,
+                    ValTy::I32,
+                    Operand::Local(rows),
+                    Operand::I32(stride * k as i32),
+                ),
+            );
+            self.store_row(item, at, 0, v);
+        }
+        vec![Operand::Local(rows), Operand::I32(items.len() as i32)]
     }
 
     /// A placed thing or a team where an entity is wanted: its lasting id, and the

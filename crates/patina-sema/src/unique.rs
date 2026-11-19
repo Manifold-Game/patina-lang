@@ -1696,7 +1696,7 @@ impl Pass<'_> {
                 }
                 Val::Plain
             }
-            ExprKind::CaseValue { args, .. } => {
+            ExprKind::CaseValue { args, .. } | ExprKind::ListOf(args) => {
                 for a in args {
                     let v = self.value(a);
                     self.consume(v, a.ty, a.range);

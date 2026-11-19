@@ -493,6 +493,8 @@ struct CallTarget {
     waits: bool,
     /// Its parameters: name and type.
     params: Vec<(String, Ty)>,
+    /// Its last parameter takes any number of values, given bare [C12].
+    rest: bool,
 }
 
 /// The arms of a `match` as they are checked: what it is over, what the arms have
@@ -5561,59 +5563,71 @@ impl Cx<'_> {
     /// `max(a, b)`, `min(a, b)`: two numbers of one type, and one of them back.
     fn min_max(&mut self, t: &SyntaxToken, args: &[ast::Arg<'_>], range: TextRange) -> Expr {
         let values: Vec<ast::Expr<'_>> = args.iter().filter_map(|a| a.value()).collect();
-        let [a, b] = values.as_slice() else {
-            self.args_alone(Some(args));
-            self.report(diag(|| {
-                Diagnostic::error(
-                    "P0218",
-                    t.range,
-                    format!("`{}` takes two numbers: `{}(a, b)`", t.text, t.text),
-                )
-            }));
-            return error_expr(range);
+        // Two or more, given bare [C12]: `min(a, b, c)` is `min(min(a, b), c)`.
+        let [first, rest @ ..] = values.as_slice() else {
+            return self.min_max_few(t, args, range);
         };
-        let x = self.expr(*a, None);
-        let mut y = self.expr(*b, Some(x.ty));
-        let mut x = x;
-        // A whole number beside a float or a quantity: a bare `0` takes the other's
-        // unit, as it does beside `+`.
-        if x.ty.is_floating() && y.ty == Ty::Int {
-            self.coerce_zero(&mut y, x.ty);
-        } else if y.ty.is_floating() && x.ty == Ty::Int {
-            self.coerce_zero(&mut x, y.ty);
+        if rest.is_empty() {
+            return self.min_max_few(t, args, range);
         }
-        if x.ty.is_error() || y.ty.is_error() {
-            return error_expr(range);
+        let mut acc = self.expr(*first, None);
+        for b in rest {
+            let mut y = self.expr(*b, Some(acc.ty));
+            let mut x = acc;
+            // A whole number beside a float or a quantity: a bare `0` takes the
+            // other's unit, as it does beside `+`.
+            if x.ty.is_floating() && y.ty == Ty::Int {
+                self.coerce_zero(&mut y, x.ty);
+            } else if y.ty.is_floating() && x.ty == Ty::Int {
+                self.coerce_zero(&mut x, y.ty);
+            }
+            if x.ty.is_error() || y.ty.is_error() {
+                return error_expr(range);
+            }
+            let numbers = x.ty == Ty::Int || x.ty.is_floating();
+            if !numbers || x.ty != y.ty {
+                let (ax, ay) = (self.a(x.ty), self.a(y.ty));
+                self.report(diag(|| {
+                    Diagnostic::error(
+                        "P0311",
+                        y.range,
+                        format!(
+                            "`{}` takes numbers of one kind, and these are {ax} and {ay}",
+                            t.text
+                        ),
+                    )
+                }));
+                return error_expr(range);
+            }
+            let ty = x.ty;
+            acc = Expr {
+                kind: ExprKind::Binary(
+                    if t.text == "max" {
+                        BinOp::Max
+                    } else {
+                        BinOp::Min
+                    },
+                    Box::new(x),
+                    Box::new(y),
+                ),
+                ty,
+                range,
+            };
         }
-        let numbers = x.ty == Ty::Int || x.ty.is_floating();
-        if !numbers || x.ty != y.ty {
-            let (ax, ay) = (self.a(x.ty), self.a(y.ty));
-            self.report(diag(|| {
-                Diagnostic::error(
-                    "P0311",
-                    y.range,
-                    format!(
-                        "`{}` takes two numbers of one kind, and these are {ax} and {ay}",
-                        t.text
-                    ),
-                )
-            }));
-            return error_expr(range);
-        }
-        let ty = x.ty;
-        Expr {
-            kind: ExprKind::Binary(
-                if t.text == "max" {
-                    BinOp::Max
-                } else {
-                    BinOp::Min
-                },
-                Box::new(x),
-                Box::new(y),
-            ),
-            ty,
-            range,
-        }
+        acc
+    }
+
+    /// `min` or `max` of fewer than two numbers.
+    fn min_max_few(&mut self, t: &SyntaxToken, args: &[ast::Arg<'_>], range: TextRange) -> Expr {
+        self.args_alone(Some(args));
+        self.report(diag(|| {
+            Diagnostic::error(
+                "P0218",
+                t.range,
+                format!("`{}` takes two or more numbers: `{}(a, b)`", t.text, t.text),
+            )
+        }));
+        error_expr(range)
     }
 
     /// Whether component `of` needs `component`, itself or through what it needs:
@@ -6946,13 +6960,17 @@ impl Cx<'_> {
                 return error_expr(range);
             }
         };
-        let mut checked = self.args_with(
-            &target.fname,
-            &target.params,
-            &[],
-            call.unwrap_or_default(),
-            range,
-        );
+        let mut checked = if target.rest {
+            self.args_rest(&target, call.unwrap_or_default(), range)
+        } else {
+            self.args_with(
+                &target.fname,
+                &target.params,
+                &[],
+                call.unwrap_or_default(),
+                range,
+            )
+        };
         put_first(&mut checked, receiver);
         self.call_of(target, checked, how, range)
     }
@@ -6997,6 +7015,7 @@ impl Cx<'_> {
                 .skip(1)
                 .map(|p| (p.name.clone(), p.ty))
                 .collect(),
+            rest: f.rest,
         }))
     }
 
@@ -7651,13 +7670,19 @@ impl Cx<'_> {
                 return error_expr(range);
             }
         };
-        let checked = self.args_with(
-            &target.fname,
-            &target.params,
-            &[],
-            call.unwrap_or_default(),
-            range,
-        );
+        // Called from here, not from a function between: this is a level of every
+        // nested call (call K).
+        let checked = if target.rest {
+            self.args_rest(&target, call.unwrap_or_default(), range)
+        } else {
+            self.args_with(
+                &target.fname,
+                &target.params,
+                &[],
+                call.unwrap_or_default(),
+                range,
+            )
+        };
         self.whole_numbers = None;
         self.call_of(target, checked, how, range)
     }
@@ -7785,7 +7810,59 @@ impl Cx<'_> {
             fails: f.fails,
             waits: f.waits,
             params: f.params.iter().map(|p| (p.name.clone(), p.ty)).collect(),
+            rest: f.rest,
         }))
+    }
+
+    /// The arguments of a call of a mod's function whose last parameter takes any
+    /// number of values: the others as [`Self::args_with`] checks them, then the
+    /// values from its place on, each bare, as the list it sees [C12].
+    #[inline(never)]
+    fn args_rest(
+        &mut self,
+        target: &CallTarget,
+        args: &[ast::Arg<'_>],
+        range: TextRange,
+    ) -> Vec<Expr> {
+        let Some((last, fixed)) = target.params.split_last() else {
+            return self.args_with(&target.fname, &target.params, &[], args, range);
+        };
+        let item = last.1.item().unwrap_or(Ty::Error);
+        let (head, tail) = args.split_at(fixed.len().min(args.len()));
+        let mut checked = self.args_with(&target.fname, fixed, &[], head, range);
+        let mut items = Vec::with_capacity(tail.len());
+        for a in tail {
+            if let Some(l) = a.label() {
+                let (fname, pname) = (target.fname.clone(), last.0.clone());
+                let at = TextRange::new(
+                    l.range.start,
+                    a.value().map_or(l.range.end, |v| v.range().start),
+                );
+                self.report(diag(|| {
+                    Diagnostic::error(
+                        "P0320",
+                        l.range,
+                        format!("`{fname}` takes any number of `{pname}`, given bare: no label"),
+                    )
+                    .fix("Take the label out", at, String::new())
+                }));
+            }
+            let Some(v) = a.value() else { continue };
+            let e = self.expr(v, Some(item));
+            let e = self.coerce(e, item);
+            self.expect(
+                &e,
+                item,
+                &format!("each of `{}`'s `{}`", target.fname, last.0),
+            );
+            items.push(e);
+        }
+        checked.push(Expr {
+            kind: ExprKind::ListOf(items),
+            ty: last.1,
+            range,
+        });
+        checked
     }
 
     /// The call of `target` with its checked arguments.
