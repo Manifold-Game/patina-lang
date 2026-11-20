@@ -93,9 +93,7 @@ The host's prelude lists every event with its values. The common ones:
 | `frame` | a client component, each frame | `(dt: time)` |
 
 A handler of a block's or a brain's event names as many of its values as it wants, in
-order: `on placed` and `on placed(by: Player?)` both hear a block placed. These events'
-values are provisional ([Components and data](components-and-data.md#blocks),
-[creatures](components-and-data.md#creatures)).
+order: `on placed` and `on placed(by: Player?)` both hear a block placed.
 
 ## Timers
 
@@ -146,8 +144,8 @@ world components in the experience's data).
 while the game runs: `.edited` (tuned in the studio or the console), `.reset`,
 `.new_default` (a release or a live edit gave a new default to a thing nobody tuned), or
 `.cleared` (the placed thing a setting pointed at was destroyed). Code reads the new
-values next time anyway; the handler is for work that follows from them. Handing only
-`why`, not which settings, is provisional.
+values next time anyway; the handler is for work that follows from them. It isn't told
+which settings changed.
 
 ## Requests
 

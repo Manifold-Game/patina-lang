@@ -20,7 +20,7 @@ chain (`a < b < c` is an error).
 
 A `??` after a `wait` or a `try` applies to what they give: `wait arrow.landed ?? return`
 waits, then handles `none`, and `try f() ?? 0` is `(try f()) ?? 0`. Write
-`wait (cooldown ?? 1s)` for the other meaning (provisional).
+`wait (cooldown ?? 1s)` for the other meaning.
 
 ## Names
 
@@ -136,7 +136,7 @@ component Crate {
 place, whose parameter types come from where it is used. A closure computes a value and
 nothing else: it can't wait or change anything outside itself, though it may call
 functions. It may be kept in a `let`; it can't be passed to a function of the mod,
-returned or kept in a `var` (provisional). The list functions take closures:
+returned or kept in a `var`. The list functions take closures:
 
 ```patina
 component Scores {

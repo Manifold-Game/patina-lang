@@ -16,8 +16,8 @@ long something old keeps working once it is on its way out.
 **Proposed.** The compiler's version is `major.minor.patch`:
 
 - a **patch** fixes the compiler's own defects and changes nothing this page keeps;
-- a **minor** version adds to the language: new syntax, new types and functions, new
-  checks that give warnings, and rules that were marked provisional, confirmed;
+- a **minor** version adds to the language: new syntax, new types and functions, and new
+  checks that give warnings;
 - a **major** version may remove or change what this page keeps, after the deprecation
   below.
 
@@ -34,17 +34,16 @@ raised. These may still change in a minor version:
   [Lexical structure](lexical.md#words-of-the-language)) stay the only words that can
   never be a name.
 - **Names in a mod's scope.** A dependency or the host adding a name never changes code
-  that worked: the mod's own names win (**decided**, dec:44-49, X1), and a mod's type
+  that worked: the mod's own names win (**decided**, dec:42-47, X1), and a mod's type
   may take a name the engine later gives one of its own (**decided**, dec:16-21).
 - **A compiler defect.** Code that compiled only because the compiler failed to check a
   rule this reference states may stop compiling, with an error that says what changed and
   a quick fix where one exists. Each such change is listed in the release notes.
-- **Provisional rules.** A rule marked (provisional) may change in a minor version until
-  the owner confirms it. Patina 1.0 confirms or drops each one first, so that 1.0 itself
-  has none (the 1.0 checklist's criterion 7).
+**Decided:** Patina 1.0 has no provisional rules. Every call built under the owner's
+delegation was accepted as final on 2026-11-20, and is a decided rule like any other.
 
 **Decided:** matching on another mod's enum always needs `else`, so a `pub enum` gaining a
-case is a compatible change (dec:247-250, O1).
+case is a compatible change (dec:249-252, O1).
 
 ## Error codes
 
@@ -62,18 +61,18 @@ component that the engine reloads in place of the old one live, with no restart,
 the engine's own contract changed.
 
 Between mods, what must agree comes from source, not from a build's layout (**decided**,
-dec:1546-1559): a trait's key and its functions' ids are hashes of their names, and a
+dec:1647-1660): a trait's key and its functions' ids are hashes of their names, and a
 mod built against another shape of a trait is never called with values it can't read.
 Each release publishes its interface, and servers check dependents at load, refusing with
-a clear message rather than failing mid-game (**decided**, dec:1483-1489, X6; grading a
+a clear message rather than failing mid-game (**decided**, dec:1585-1591, X6; grading a
 release's changes as breaking, compatible or internal is not built yet).
 
 ## Saved worlds
 
-Component state is saved by name and converted forward (**decided**, dec:1817-1830, O5):
+Component state is saved by name and converted forward (**decided**, dec:1916-1925, O5):
 an added var starts at its starting value, a removed one is dropped, a safe widening
 converts, `was` renames, and `upgrade(old)` handles anything else. Each part's saved shape
-is versioned per release in the mod's `.patina/shapes.txt` (**decided**, dec:1838-1853).
+is versioned per release in the mod's `.patina/shapes.txt` (**decided**, dec:1936-1952).
 
 **Proposed.** A newer compiler building unchanged source gives every part the same shape
 and the same persist version, so recompiling never resets or converts a saved value. A
@@ -81,11 +80,11 @@ change in how the compiler lays out a part's fields is a major change.
 
 ## Paused calls
 
-**Decided** (dec:531-546): a wait's id is made from its function, what it says, its place
+**Decided** (dec:538-553): a wait's id is made from its function, what it says, its place
 in its group and the group's size, and its layout names the locals it keeps by name and
 type. Edits to other lines, a wait that says something else added elsewhere, and a newer
 compiler keep every id and layout. A paused call whose wait changed finishes on the old
-code (dec:527-530, M4), and a release that changes where a function waits cancels that
+code (dec:534-537, M4), and a release that changes where a function waits cancels that
 task and runs `on load`.
 
 **Proposed.** A newer compiler never changes a wait's id or layout for unchanged source,
@@ -95,7 +94,7 @@ mod.
 ## Deprecation
 
 **Decided** for a mod's own items: `deprecated("…")` keeps an old item working with a
-warning until the mod's next major version (dec:1488-1489, X6; not built yet).
+warning until the mod's next major version (dec:1590-1591, X6; not built yet).
 
 **Proposed** for the language:
 
@@ -136,4 +135,3 @@ from major versions entirely.
 3. Whether a compiler defect fixed in a minor version may break code that relied on it
    (proposed: yes, listed in the release notes, with a quick fix where one exists).
 4. Whether a wait's id and layout are kept across major versions too (proposed: yes).
-5. Whether the provisional rules are all confirmed or dropped before 1.0.

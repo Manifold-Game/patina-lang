@@ -129,7 +129,7 @@ the run is about (`block.position`).
 - `on catch_up(missed: int, away: time)` runs once per block when its chunk loads, with
   how many timer runs it missed and how long it was away.
 - `on use(player: Player)` runs for a block whose definition marks it `manifold:usable`.
-- **Its events** (provisional): `on placed(by: Player?)` when a block of the type now
+- **Its events**: `on placed(by: Player?)` when a block of the type now
   stands where another type was; `on broken(by: Player?)` when it is gone; and
   `on neighbour_changed(at: BlockPos, was: Block, now: Block, by: Player?)` when a block
   a face away changed type or state. A handler names as many of the values as it wants,
@@ -138,24 +138,24 @@ the run is about (`block.position`).
   its edits, as `on use` does.
 - **In `on broken`**, `block` reads as it was, and writing one of its properties is an
   error (P0498): its cell holds what replaced it. `world.set_block(block.position, …)`
-  is an ordinary edit (provisional).
+  is an ordinary edit.
 - Reading the world: `world.block_at(pos)`, `world.is_empty(pos)`, `block.near(@kind,
   within: n)`. `world.block_at(pos, as: @kind)` reads the cell as that type, its
   properties typed by the type's definition (the mod's own or a dependency's): none
   where it isn't loaded or holds another type. The type is written out (P0450), and one
   with no definition known can't be read (P0499). Read it through `if let` or
-  `?? return`; nothing changes the cell through it (provisional).
+  `?? return`; nothing changes the cell through it.
 - Editing it: `world.set_block(pos, to: @kind)` and `world.break_block(pos, drops: true)`
   can `fail EditError` (`.unloaded`, `.protected(reason)`, `.busy`); `break_block` gives
   nothing back, so read `world.block_at` first to know what was there.
   `world.can_edit(pos, by: Player? = none)` asks without editing: `false` for any
   refusal, a place not loaded included. `world.drop(stack, at: pos)` puts items on the
   ground at the place's middle; ground that can't take them fails the run, which is
-  undone (provisional). A run's edits are drafts that every later run this tick sees,
+  undone. A run's edits are drafts that every later run this tick sees,
   and apply together when it succeeds.
 - A run that fails is undone, and only that run: each cell a timer or `on catch_up`
   reaches runs on its own, so a failing cell leaves the others' changes standing. Cells
-  past the engine's limit of reruns in a tick run in the next tick (provisional).
+  past the engine's limit of reruns in a tick run in the next tick.
 - A block can start tasks and wait; the task belongs to its cell and is cancelled when
   the cell stops being that type.
 
@@ -430,7 +430,7 @@ returns `.done` or `.failed(reason)`, and is stopped at its current wait like a 
 task when the brain switches activity. Scripts talk to a brain through memories:
 `brain.remember(kind, value:, for:)`, `brain.recall(kind)` and `brain.forget(kind)`.
 
-A component that `needs brain: Brain` follows what the brain does (provisional):
+A component that `needs brain: Brain` follows what the brain does:
 
 - `brain.activity` is the activity it runs, an `Activity?` named by its key in the brain's
   data (`@game:take`), none while it idles; `brain.target` is the entity the activity is

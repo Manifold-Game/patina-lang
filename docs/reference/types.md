@@ -118,8 +118,7 @@ is made an `int` or text first. An enum's `.name` is its case as players read it
 A `string` has `length`, `trimmed`, `lowercased` and `uppercased` (ASCII letters only),
 `starts_with(s)`, `ends_with(s)`, `contains(s)`, `after(prefix)` and `before(suffix)`
 (each `none` when it doesn't apply), `first(n)` and `last(n)` (clamped to the string),
-and `split(by:)`, a list. Lengths count Unicode scalar values. These names are
-provisional.
+and `split(by:)`, a list. Lengths count Unicode scalar values.
 
 ```patina
 component Nameplate {
@@ -188,8 +187,7 @@ must be written: `var queue: [Player] = []`. A list is a value: copying one copi
 Writing or inserting at a place outside the list fails the run at that line. There is
 no `remove(v)` by value, `clear` or `reversed`: `xs = xs.filter(…)` and `xs = []` do the
 first two. A `sort_by` key is a number, a quantity, a moment or a string; a `bool` or
-an enum key is refused. `==` on lists is not built. (The indexing, changing and
-sorting rules are provisional.)
+an enum key is refused. `==` on lists is not built.
 
 A list is kept in a `var`, across a `wait` and handed to a task; a kept list holds at
 most 65,536 items. An entity in a kept list that is gone drops out when a run reads the
@@ -228,7 +226,7 @@ entity keys are not built, and struct, `float`, `text` and `bool` keys are refus
 
 `for k, v in m` loops over both. A map is a value like a list: kept in a local, passed,
 in a struct's field or another map's value, and across a `wait`. `==` on a map, or on a
-struct holding one, is refused (provisional).
+struct holding one, is refused.
 
 ```patina
 component Tally {

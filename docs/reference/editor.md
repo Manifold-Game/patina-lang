@@ -76,13 +76,12 @@ brush), and running brushes in the browser.
 ## Gizmos
 
 `gizmo for Component { … }` shows on every entity with that component in the editor.
-`on draw(selected: bool)` runs each editor tick (provisional), and draws:
+`on draw(selected: bool)` runs each editor tick, and draws:
 
 - `handle.arc(around:, axis:, from:, to:, radius:)` is a handle; `.drag(sets: setting,
   snap:)` ties it to a setting of the component, so dragging it is typing in the
   inspector (undoable, saved, live in a development session). `snap: 0` snaps to the
-  setting's step, or not at all. An arc's angles are in the entity's frame
-  (provisional).
+  setting's step, or not at all. An arc's angles are in the entity's frame.
 - `draw.label(text, at:)` puts words in the world for the frame.
 
 A gizmo reads its component's settings, never its vars (the running game's state isn't

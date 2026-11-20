@@ -29,7 +29,7 @@ var's change counts for every var saved with it, so a wait over `aboard` may als
 look again and pause again when a var kept beside it changes. Any other read (a call, the
 clock, the world, another entity, a block, data, an amount or an item stack) makes `c`
 checked once a tick at a fixed point in the tick, as is a `c` that reads nothing that can
-change, and every `wait until` in a race (provisional). Against an engine without
+change, and every `wait until` in a race. Against an engine without
 `task_watch_same_tick`, every `wait until` is checked once a tick.
 
 ```patina
@@ -103,7 +103,7 @@ component Porter {
 ```
 
 Waiting for another mod's component's events, for a host event other than
-`PathFollower.arrived`, or from a block's code is refused (P0820, provisional), and
+`PathFollower.arrived`, or from a block's code is refused (P0820), and
 waiting for a placed thing's event (`wait listing.bought`) isn't built either. A brain's
 task can't wait for an event (P0492). A mod that waits for an event needs an engine with `task_event_waits`, or it
 doesn't build.
@@ -116,7 +116,7 @@ that waits (`run() =>`), each followed by a value or a block. The winning arm gi
 value, as a `match` does; the others are cancelled, so their `defer`s run. An arm that
 already holds when the wait is reached wins at once, and costs no tick; ties go to the
 first arm listed. An event arm wins when its event comes, and hands the arm none of the
-event's values (provisional): `let m = wait door.moved` reads them. A race over a call
+event's values: `let m = wait door.moved` reads them. A race over a call
 that waits for an event is looked at every tick.
 
 ```patina

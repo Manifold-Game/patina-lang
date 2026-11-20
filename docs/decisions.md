@@ -28,9 +28,7 @@ not listed here is still open.
 - A function's parameter whose label is a keyword takes a second word, the name its body
   reads: `fn hold(for length: time)` is called `hold(for: 2s)`, and its body reads
   `length`. A keyword label without one is an error at the parameter (P0225)
-  [decided under the owner's delegation, 2026-11-19; PROVISIONAL, owner to confirm: the
-  alternatives were an escaped name, which needs a new token and reads badly in the
-  body, and no keyword labels at all, which loses C12's `for: 5s`].
+  [decided by the owner, 2026-11-20, accepting the provisional call].
 - Code may nest 256 levels. A level is an expression, a block or an `else` branch around
   a piece of code, so each operator of a chain counts, and an interpolation counts on
   from the text it is in. Deeper code is one error at the place it goes too deep
@@ -75,8 +73,8 @@ not listed here is still open.
   setting is cleared because the placed thing it pointed at was destroyed
   [agreed with the settings-declarations engine spec, 2026-11-09]. It is
   `on settings_changed(why: SettingsChange)`: `why` says an edit, a reset, a new default or a
-  cleared reference [built 2026-11-20 (lang-core-3); handing only `why` is PROVISIONAL, owner to
-  confirm: the alternative also hands which settings changed].
+  cleared reference, not which settings changed [built 2026-11-20 (lang-core-3); decided by
+  the owner, 2026-11-20, accepting the provisional call].
 - `needs hinge: Hinge` declares a sibling component. The studio adds it for you, and you
   reach it by the name you gave it.
 - A member is used by its bare name. A local or parameter may not reuse a member's name,
@@ -157,9 +155,12 @@ not listed here is still open.
   opening guard to skip the handler cheaply [O3].
 - Arguments: the first is bare and the rest are labelled. Functions are named so the
   first argument is obvious. Any word can be a label (`for: 5s`). The first may say its
-  parameter's name when that reads better (`aim.trace(within: 20m, hits: .blocks)`);
-  any other label on it is a mistake [decided under the owner's delegation, 2026-11-11]. A function that takes a
-  list of the same thing (`fn min(values: ..int)`) takes its arguments bare [C12].
+  parameter's name when that reads better (`aim.trace(within: 20m, hits: .blocks)`); any
+  other label on it is a mistake [decided under the owner's delegation, 2026-11-11]. A
+  function that takes a list of the same thing (`fn min(values: ..int)`) takes its
+  arguments bare [C12]. A labelled argument binds by its label, so a call or a struct
+  may leave out any parameter or field that has a default [D61.5, under C12; decided by
+  the owner, 2026-11-20, accepting the provisional call].
 - Once a call has three or more labelled arguments, the formatter puts one per line, and
   labels are dimmed.
 - Calls default sensibly (`play_sound` plays from the entity).
@@ -231,16 +232,17 @@ not listed here is still open.
   none: there may be no enemy in range"). `x?.Component?.f()` calls through an entity
   that may be missing and a component it may not carry
   [decided under the owner's delegation, 2026-11-14].
-- Every type has an optional, plain values included (`int?`, `time?`, `Entity?`): a value
-  where a `T?` is wanted is there, `if let`, `??` (with a value, `return` or `fail`) and
-  `?.` read one, and an upgrade's `old.x` is an ordinary `T?`. Underneath, a `T?` whose
-  `T` has a value it never takes (a task's id 0, an enum's -1, a placed thing's 0) is
-  carried as a `T`; any other carries whether it is there first. A component var of any
-  plain type, `string`, `text`, `Moment`, `Player` or a placed thing may be optional; an
-  upgrade's `old` doesn't yet read an older optional var of a plain type [decided under the
-  owner's delegation, 2026-11-11; built 2026-11-19, lang-core-1]. A var that may be `none`
-  of an enum is, to the engine, the enum or nothing
-  [decided under the owner's delegation, 2026-11-13].
+- Every type has an optional, plain values included (`int?`, `time?`, `Entity?`): a
+  value where a `T?` is wanted is there, `if let`, `??` (with a value, `return` or
+  `fail`) and `?.` read one, and an upgrade's `old.x` is an ordinary `T?`. Underneath, a
+  `T?` whose `T` has a value it never takes (a task's id 0, an enum's -1, a placed
+  thing's 0) is carried as a `T`; any other carries whether it is there first. A
+  component var of any plain type, `string`, `text`, `Moment`, `Player` or a placed
+  thing may be optional [decided under the owner's delegation, 2026-11-11; built
+  2026-11-19, lang-core-1]; an upgrade's `old` doesn't read an optional var's older copy
+  [lang-core-1; decided by the owner, 2026-11-20, accepting the provisional call]. A var
+  that may be `none` of an enum is, to the engine, the enum or nothing [decided under
+  the owner's delegation, 2026-11-13].
 - `match` uses `=>`, `none =>` and `else =>`. Matching on a name narrows it in each arm.
   `match` can produce a value. The formatter aligns arrows, and if any arm needs braces,
   every arm gets them. `_` only skips a value.
@@ -266,9 +268,14 @@ not listed here is still open.
 - `match` takes a case's values apart by position (`.go(steps, fast) => …`, `_` for one
   not wanted, a label where one is written), and matches an entity by what it is
   (`Player =>`, `who: Player =>`, with `else` required). An arm may add `where`, take a
-  case's values apart with patterns of their own, match literals (ints, bools and strings),
-  match `Entity with X`, and `none =>` matches a missing value [decided under the owner's
-  delegation, 2026-11-14; built 2026-11-19, lang-core-1].
+  case's values apart with patterns of their own, match literals (ints, bools and
+  strings), match `Entity with X`, and `none =>` matches a missing value [decided under
+  the owner's delegation, 2026-11-14; built 2026-11-19, lang-core-1]. A float or a
+  quantity isn't matched (compare with `if`). A name arm, `Entity` and `e: Entity` (with
+  no `with` or `where`) take the rest, as `else` does; over a `T?` they take the rest
+  inside, not `none`. `where` on `else` or `_` is refused (P0717), and a pattern inside
+  a case's value can't bind a unique value (P0719) [lang-core-1; decided by the owner,
+  2026-11-20, accepting the provisional call].
 - A case's values may have defaults (`failed(reason: Fail = .other)`), so `.failed` is
   `.failed(.other)` [decided under the owner's delegation, 2026-11-16].
 - `==` compares assets by their key, and entities (an `Entity?` with an `Entity` too) by
@@ -489,8 +496,8 @@ not listed here is still open.
   time, `t` counts ticks, and pausing the game pauses them. A world held for debugging
   (`/scripts hold`, in a development session) pauses waits exactly as a paused game
   does [M2]. Code that schedules a later call instead (`after(7s, then: f)`) is refused
-  with an explanation of M2: code waits where it stands (P0861; PROVISIONAL, rung 17,
-  owner to confirm) [built 2026-11-19].
+  with an explanation of M2: code waits where it stands (P0861) [built 2026-11-19, rung 17;
+  decided by the owner, 2026-11-20, accepting the provisional call].
 - Calling a function that waits makes the caller wait. `start f()` runs it alongside
   instead and returns a `Task` you can keep and `cancel()`. A component's tasks stop when
   it, or its entity, goes away [M3].
@@ -507,23 +514,23 @@ not listed here is still open.
   the studio shows the cost per handler (from the engine's cost ledger, not per entity).
   Rechecks happen at a fixed point in the tick [T6].
 - `wait mover.arrived` waits for an event and gives back its values: one as itself, several
-  as named fields. If the thing being waited on goes away, the wait ends with `none`.
+  as named fields. If the thing being waited on goes away, the wait ends with `none`; a
+  wait whose event can't fail to come (the component's own, a needed component's) is not
+  optional (lang-core-3's calls, below).
 - `at_most: 2min` sets a time limit. `wait until` then gives `true` if the condition came
   true, and an event wait gives `none` if time ran out.
 - `??` after a wait applies to what the wait gives, in every form: `let hit = wait
   arrow.landed ?? return` waits, then handles `none`, and so do `wait until a ?? b` and
   `wait x, at_most: 5s ?? return`. `wait (cooldown ?? 1s)` writes the other meaning.
-  `try x ?? y` is read the same way, as `(try x) ?? y` [decided under the owner's
-  delegation, 2026-11-19; PROVISIONAL, owner to confirm: the alternative keeps the `??`
-  inside the wait's operand, `wait (x ?? y)`, as the grammar read a plain operand
-  before].
-- `wait first { … }` waits for whichever arm happens first: an event (naming its values),
-  `until` a condition, a time, or a call to a function that waits. The winning arm gives
-  the value (it is an expression, like `match`); the others are cancelled as with
-  `cancel()`, so their `defer`s run. Ties go to the first arm listed. It is a wait, with
-  the same limits [O4]. An arm that already holds when the wait is reached wins before
-  any call arm starts, in written order among such arms, and costs no ticks
-  [decided under the owner's delegation, 2026-11-13].
+  `try x ?? y` is read the same way, as `(try x) ?? y` [decided by the owner, 2026-11-20,
+  accepting the provisional call].
+- `wait first { … }` waits for whichever arm happens first: an event (its arm names none
+  of its values; lang-core-3's calls, below), `until` a condition, a time, or a call to
+  a function that waits. The winning arm gives the value (it is an expression, like
+  `match`); the others are cancelled as with `cancel()`, so their `defer`s run. Ties go
+  to the first arm listed. It is a wait, with the same limits [O4]. An arm that already
+  holds when the wait is reached wins before any call arm starts, in written order among
+  such arms, and costs no ticks [decided under the owner's delegation, 2026-11-13].
 - Paused calls are saved with the world. An edit that leaves a function's waits and
   locals alone continues paused calls in the new code; any other edit lets them finish on
   the old version. A release that changes where a function waits cancels that task and
@@ -594,8 +601,9 @@ not listed here is still open.
 
 ## Records
 
-- `struct Listing { seller: Player … }` is plain data attached to nothing. Fields go one per
-  line and may have defaults [A4].
+- `struct Listing { seller: Player … }` is plain data attached to nothing. Fields go one
+  per line and may have defaults [A4]. A default is a value written out (P0409)
+  [lang-core-1; decided by the owner, 2026-11-20, accepting the provisional call].
 - A struct is built by labelling every field: `Listing(seller: player, item, price, …)`. A
   variable with the field's name is written once. This is a deliberate exception to the label
   rule, because look-alike fields would otherwise swap silently.
@@ -714,44 +722,45 @@ not listed here is still open.
   `starts_with`, `ends_with`, `contains`, `after(prefix)` and `before(suffix)` (each `none`
   when it doesn't apply), `first(n)` and `last(n)` (clamped), and `split(by:)` into a list.
   Counts are in Unicode scalar values, the same on every host; nothing traps at run time.
-  The names are PROVISIONAL, for the owner to confirm [built 2026-11-19, C02].
+  `split` keeps empty pieces [built 2026-11-19, C02; the names, the unit and these rules
+  decided by the owner, 2026-11-20, accepting the provisional call]. Indexing a string
+  (`s[i]`) is not built.
 - A list is written out anywhere (`[5, 8, 12]`; `[]` where its type is written) and is
   kept: in a `var` (a local's or a component's, synced too: the engine's `List`, sent
   whole when it changes), across a `wait`, and handed to a task. An entity in a kept list
   that is gone drops out as a run reads it, and a player is found again by who they are.
   A kept list holds at most 65,536 items [decided under the owner's delegation,
   2026-11-14 and 2026-11-16; built 2026-11-19, lang-core-2]. A `..T` parameter
-  (`fn min(values: ..int)`) is a list of its arguments [built 2026-11-19].
+  (`fn min(values: ..int)`) is a list of its arguments [built 2026-11-19]; it is taken by
+  the functions of a mod's components and structs only, not by a trait's, a handler, an
+  event, a request, an enum case or a host item [decided by the owner, 2026-11-20,
+  accepting the provisional call].
 - `xs[i]` counts from 0 and gives a `T?`, `none` outside the list. `xs[i] = v` (and
   `xs[i] += v`) and `insert(v, at: i)` (`i` from 0 to the count) fail the run at the line
   when the place is outside the list; `remove(at: i)` gives the item, or `none`
-  [decided under the owner's delegation, 2026-11-19; PROVISIONAL, owner to confirm: the
-  alternatives are counting from 1, and a write outside the list doing nothing, as a read
-  there gives `none`].
+  [decided by the owner, 2026-11-20, accepting the provisional call].
 - A list changes by `add(v)`, `insert(v, at: i)`, `remove(at: i)` and `xs[i] = v`. There
   is no `remove(v)` by value, `clear` or `reversed`: `xs = xs.filter(…)` and `xs = []` do
-  the first two [decided under the owner's delegation, 2026-11-19; PROVISIONAL, owner to
-  confirm: the alternative is a larger set, with those three].
+  the first two [decided by the owner, 2026-11-20, accepting the provisional call].
 - `sort_by(key)` gives a new list, least key first, and items with equal keys keep their
   order. A key is a number, a quantity, a moment or a string (by its bytes); a float that
   is not a number goes last; a `bool` or an enum key is refused. There is no descending
-  form [decided under the owner's delegation, 2026-11-19; PROVISIONAL, owner to confirm:
-  the alternative adds `reversed`, for a descending sort of strings]. `map(f)` gives a
+  form [decided by the owner, 2026-11-20, accepting the provisional call]. `map(f)` gives a
   new list of what `f` gives. `==` on lists is not built.
 - A `for` over a list may `wait` inside it, and goes on over the list as it was when it
   began; over a list of entities or things it may not, since one gone while it waits
-  would move the items after it [decided under the owner's delegation, 2026-11-19;
-  PROVISIONAL, owner to confirm: the alternative goes on over the list as it began and
-  skips a gone one's turn].
+  would move the items after it [decided by the owner, 2026-11-20, accepting the
+  provisional call].
 - `upgrade(old)` can't read an older list, map or thing var, and says so with words
-  [decided under the owner's delegation, 2026-11-19; PROVISIONAL, owner to confirm: the
-  alternative asks the engine to carry them to an upgrade (its E4)].
+  [decided by the owner, 2026-11-20, accepting the provisional call].
 - `entity.nearby(X, within: r)` is a list, nearest first, without the entity itself. A
   list is asked `count`, `first`, `last`, `max_by`, `min_by`, `any`, `filter`,
   `contains`, `sort_by` and `map`; on a tie `max_by` and `min_by` keep the earlier item.
-  A closure may be kept in a `let`, and a component function may stand for one; a
-  closure still can't be passed, returned or kept in a `var` (PROVISIONAL, lang-core-1)
-  [decided under the owner's delegation, 2026-11-14; widened 2026-11-19].
+  A closure may be kept in a `let`, and a component function that takes one value may
+  stand for one [decided under the owner's delegation, 2026-11-14; widened 2026-11-19]. A
+  closure can't be passed, returned or kept in a `var`; a kept one reads its names when it
+  runs, and its mistakes are reported at its first use. There is no built-in `sum`
+  [lang-core-1; decided by the owner, 2026-11-20, accepting the provisional call].
 
 ## Maps
 
@@ -796,12 +805,10 @@ not listed here is still open.
   `m[k] = v`. A map that holds items or coins stays in its component's `var` with `int`
   keys (A6) [decided under the owner's delegation, 2026-11-15 and 2026-11-16; built
   2026-11-19, lang-core-2].
-- `==` on a map, or on a struct holding one, is refused, and so are struct, float, `text`
-  and `bool` keys ("text" above is `string`) [decided under the owner's delegation,
-  2026-11-19; PROVISIONAL, owner to confirm: the alternatives compare maps entry by entry
-  in order, and take a struct key by its fields]. A `for` over a map may not `wait`
-  inside it: a loop over its keys (`for k in m.keys { … m[k] … }`) may [built
-  2026-11-19].
+- `==` on a map, or on a struct holding one, is refused, and so are struct, float,
+  `text` and `bool` keys ("text" above is `string`) [decided by the owner, 2026-11-20,
+  accepting the provisional call]. A `for` over a map may not `wait` inside it: a loop
+  over its keys (`for k in m.keys { … m[k] … }`) may [built 2026-11-19].
 
 ## Counting
 
@@ -809,6 +816,12 @@ not listed here is still open.
   including n. Count down with `3 down_to 1`, and skip with `0..100 step 10` [T4].
 - Ranges are values: `if wave in 15..20`, and `random(in: 1s..3s)`, which is seeded so
   replays match. Units work inside ranges.
+- A range lives in locals and in `in`, `for` and `random(in:)`. No range type is
+  written, so a range is no parameter, field or var. `a until <the smallest int>` is
+  empty; `down_to` and `step` on a float range are refused; a step worked out below 1
+  fails the run at the line; a draw from `random(in: a until b)` that rounds onto `b`
+  gives `a` [lang-core-1, built 2026-11-19; decided by the owner, 2026-11-20, accepting
+  the provisional call].
 - The hover always says whether the end is included, and the studio warns about
   `0..list.count`, which Rust developers write expecting the end to be left out.
 - `..` before a type means "any number of these" (C12). `..` between two values is a range.
@@ -834,8 +847,8 @@ not listed here is still open.
 - The studio warns about a `while` that never waits. Fuel metering stops any loop that
   slips through, and the rest of the world keeps running.
 
-How lang-core-3 built time and events [built 2026-11-20; each call below is PROVISIONAL,
-owner to confirm]:
+How lang-core-3 built time and events [built 2026-11-20; each call below decided by the
+owner, 2026-11-20, accepting the provisional call]:
 - **Rates and speeds** take any time unit: `30/min`, `5/h`, `1/d`, `10/ms`, `5m/min`. A rate
   per tick (`2/t`) is refused.
 - **Time of day** is the type `TimeOfDay`, written `20:00`. `world.clock.now` gives it, and a
@@ -848,13 +861,14 @@ owner to confirm]:
   skip while the task waits, and its first lines run in the task system, as a waiting
   handler's do.
 - **`wait until c, at_most: t`** gives `true` or `false`. `at_most:` works on `wait until`
-  only.
+  and an event wait only: a time, a call or a `wait first` races a time arm instead.
 - **`wait first`** races any number of calls. A race checks every tick when one of its calls
   waits on something other than time. Before this, a second call arm was accepted and never
   ran.
 - **`sync` and `sync(owner)` events** reach players' machines, where a client component hears
   them. They carry plain values only (no entity or player), and a client handler of one
-  can't draw. No other audiences are built.
+  can't draw. The declaration's audience is the event's: there is no per-emit audience
+  (`emit … to: player`). No other audiences are built.
 - **`wait until c` is rechecked only when what it reads changes** when `c` reads only its
   component's own vars and settings, locals, parameters and constants, through pure
   operations: the task pauses with a watch on each part that holds them [built 2026-11-20
@@ -862,11 +876,9 @@ owner to confirm]:
   the world, another entity, a block, data, an amount or an item stack) is checked every
   tick, and so is every `wait until` against an engine without the feature. A race stays
   every tick: an `until` arm, `at_most:`, and a raced call that waits on a watched `wait
-  until` (the alternative keeps a call's watches across a race's passes, at a frame field
-  for each call). A change to any var kept in the watched part wakes the wait, costing a
-  recheck and never missing a change (the alternative watches each var, which the engine's
-  watches don't name). A condition over nothing that can change is checked every tick (the
-  alternative refuses it at the build).
+  until`. A change to any var kept in the watched part wakes the wait, costing a recheck
+  and never missing a change (the engine's watches don't name a var). A condition over
+  nothing that can change is checked every tick.
 - **`wait e` waits for** the component's own event (`wait opened`), a needed component's
   (`wait hinge.opened`), a component's on an entity value (`wait foe.Health.died`, with
   `foe: Entity with Health`), or a needed `PathFollower`'s `arrived` [built 2026-11-20
@@ -876,23 +888,18 @@ owner to confirm]:
 - **The wait is optional only where the event may not come**: on an entity value, or with
   `at_most:`. For an event with no values that is a `bool`, `true` if it came. A wait on
   the component's own or a needed component's event is not optional, since the task stops
-  with its entity. The alternative: every event wait optional, as "the wait ends with
-  `none`" above reads.
+  with its entity.
 - **An event arm of `wait first`** (`door.opened => …`) wins when the event comes and binds
-  none of its values: `let m = wait door.moved` reads them. The alternative: the arm names
-  the event's values (`door.moved(by, to) => …`), as `wait first` above decides.
+  none of its values: `let m = wait door.moved` reads them.
 - **Refused with words (P0820)**: waiting for another mod's component's event, for a host
   event other than `PathFollower.arrived`, and from a block's code, which has no entity the
   event is about. A placed thing's event (`wait listing.bought`) isn't waited for either,
-  and a brain's task is refused by its hook rule (P0492). The alternatives: another mod's
-  `pub event` waited for by its key; every host event the engine can wake a task on; a
-  block waiting for an event raised on its own cell.
+  and a brain's task is refused by its hook rule (P0492).
 - **An event raised before the wait began is not seen**, and a wait matches its event by
-  the event's key, two arms on one event told apart by the raise's entity. The
-  alternative: the last such event kept, so a wait that comes after it ends at once.
+  the event's key, two arms on one event told apart by the raise's entity: none is kept
+  for a wait that comes after it.
 - **A race over a call that waits for an event looks at that call every tick**, as a race
-  over a watched `wait until` does. The alternative: the race's pause keeps the call's
-  events, a race checked only when one comes.
+  over a watched `wait until` does.
 
 ## Timers
 
@@ -1085,39 +1092,33 @@ owner to confirm]:
   [decided under the owner's delegation with the blocks-for-rung-11 engine spec,
   2026-11-15].
 
-How blocks-1 built these [built 2026-11-20; each call below is PROVISIONAL, owner to
-confirm]:
+How blocks-1 built these [built 2026-11-20; each call below decided by the owner,
+2026-11-20, accepting the provisional call]:
 - **A block's events** are `on placed(by: Player?)`, `on broken(by: Player?)` and
   `on neighbour_changed(at: BlockPos, was: Block, now: Block, by: Player?)`, and a handler
   names as many of the values as it wants, in order. `by` is the player who did it, found
   by their connection when the run starts: none for the world, a mod, a creature, or a
-  player who has left since. The alternatives: an `Entity?` beside it for a creature that
-  did it, and a player who has left kept by their lasting id.
+  player who has left since. No entity is handed beside it.
 - **A run whose event names a player acts as that player** for its edits, as `on use`
-  does, so a block placed beside a claim can't launder an edit into it. The alternative:
-  every event's run acts as the mod.
+  does, so a block placed beside a claim can't launder an edit into it.
 - **In `on broken`, `block` reads as it was**, and writing one of its properties is an
   error (P0498): its cell holds what replaced it, and the write would put the broken block
-  back. `world.set_block(block.position, …)` is an ordinary edit. The alternative: `block`
-  reads the cell as it is now.
+  back. `world.set_block(block.position, …)` is an ordinary edit.
 - **`world.can_edit(at, by: Player? = none)` gives a `bool`**, asking as the run's edits act
   (the player who caused it, else the mod), or as `by:`. Any refusal is `false`, an
-  unloaded place included. The alternative: it gives the refusal (`EditError?`), so the
-  reason is known before the edit.
+  unloaded place included.
 - **`world.break_block(at, drops: bool = true) fails EditError`** gives nothing back: what
-  was there is `world.block_at` before it. The alternatives: `drops:` written every time,
-  and the broken type given back.
+  was there is `world.block_at` before it.
 - **`world.drop(stack, at: BlockPos)`** puts the stack on the ground at the place's middle,
   in the code's world. It has no `fails`: ground that can't take it fails the run, which
-  is undone, so nothing is lost. The alternative: `fails .full`, giving the stack back.
+  is undone, so nothing is lost.
 - **`world.block_at(p, as: @kind)`** reads the cell as that type: none where it isn't loaded
   or holds another type. Its properties are typed by the kind's definition, the mod's own
   or a dependency's (P0499 when neither has one, P0450 when `as:` isn't written out). The
   value has no type a script writes, no edit goes through it, and `?.stage` isn't taken:
-  it is read through `if let` or `?? return`. The alternative: `world.block_at(p)?.stage`,
-  with `?.` reading a property of any optional.
-- **A record's cells past the engine's 8 reruns in a tick** run in the next tick. The
-  alternative: they are dropped for that tick, as the whole record was before.
+  it is read through `if let` or `?? return`.
+- **A record's cells past the engine's 8 reruns in a tick** run in the next tick, rather
+  than being dropped for that tick, as the whole record was before.
 - **Not built yet:** `wait world.fill`, `Loot.roll`, `needs` on a block, timers counted in
   ticks, an interval felt when its setting changes, and per-state looks, light and drops
   each wait on the engine (blocks-1's asks E1-E6).
@@ -1229,32 +1230,30 @@ confirm]:
   The studio, `/ai budget` and the profiler show each hook's cost, per hook rather than
   per creature [H7].
 
-How creatures-1 built these [built 2026-11-20; each call below is PROVISIONAL, owner to
-confirm]:
+How creatures-1 built these [built 2026-11-20; each call below decided by the owner,
+2026-11-20, accepting the provisional call]:
 - **`brain.activity`** is an `Activity?`, a key of the brain's data (`@game:steal`), none
   while the creature idles; **`brain.target`** is an `Entity?`, none when the activity is
   about a place. Both read anywhere, a score included. The decided H6 writes the change
   event's values as activities; here `on brain.activity_changed(from:, to:)`, heard through
-  `needs brain: Brain`, hands `Activity?` values, none for idle. The alternative: idle as
-  an activity of its own.
+  `needs brain: Brain`, hands `Activity?` values, none for idle (idle is not an activity
+  of its own).
 - **`on brain.target_changed(from: Entity?, to: Entity?)`** has the shape of
-  `activity_changed`; the engine's activity and score beside it aren't handed on. No
-  decision names it. The alternative: left out, `brain.target` read when needed.
+  `activity_changed`; the engine's activity and score beside it aren't handed on.
 - **`brain.keep_awake = true` is set and never read**: the prelude's `host set`. Reading it
-  is an error (P0226), and setting it is a change, so not in a score. The alternative: the
-  engine reports the pin, and scripts read it.
+  is an error (P0226), and setting it is a change, so not in a score.
 - **A memory of a tick reads as how long ago it was**, on the play clock (a `time`), and is
   remembered as how long ago (`value: 0s` is now), as the engine's memory age gives it to a
-  brain. The alternative: a moment on the play clock, a type Patina hasn't got.
+  brain.
 - **A memory of a list of entities** is `[Entity]`, and a list longer than its kind holds
-  fails the run in words. The alternative: the first ones the kind holds are kept.
+  fails the run in words.
 - **`Event([Script("name")])`** names an event a component of the creature declares, and
   `emit` of it raises the brain's signal on the emitting entity. The event's values don't
   reach the brain. A brain hears its own mod's events only: another mod's or a world
-  component's is P0484. The alternative: another mod's `pub event` too.
+  component's is P0484.
 - **`Brain.hold_look` and `Brain.pause_path` are left out** ([host-api.md](host-api.md)): a
   script's look is `entity.look_at`, and a brain's path changes with what the brain wants,
-  never paused. The alternative: both bound.
+  never paused.
 - **Not built yet:** `brain.style`, memories of a tag, and a score calling another entity's
   or a trait's read-only function each wait on the engine (creatures-1's asks E1-E3).
 
@@ -1633,13 +1632,12 @@ confirm]:
   Not built: one whose offering mod is no longer loaded still reads as kept, and a call
   on it fails at the call; a thing as a struct's field or a map's value.
 - A kept thing's offer is saved as the offering component's type id (the `fnv1a` of its
-  key, the engine's own identity of the key), not the key's text [decided under the
-  owner's delegation, 2026-11-19; PROVISIONAL, owner to confirm: the alternative saves
-  the key's text, longer in every save].
+  key, the engine's own identity of the key), not the key's text, which would make every
+  save longer [decided by the owner, 2026-11-20, accepting the provisional call].
 - A kept block thing reads as kept while its block type is offered; whether its cell
-  still holds the block is found at the call, which fails the run at the line
-  [decided under the owner's delegation, 2026-11-19; PROVISIONAL, owner to confirm: the
-  alternative checks the cell at every read, a world query per var].
+  still holds the block is found at the call, which fails the run at the line, not at
+  every read (a world query per var) [decided by the owner, 2026-11-20, accepting the
+  provisional call].
 - A trait call is dispatched by a compiled switch inside a mod (a direct call, no table)
   and by the host's offer table across mods (one host call per thing). A trait that is
   not `pub` never reaches the host: only a `pub` trait's offers can be called from
@@ -1801,11 +1799,12 @@ marked]:
   from the origin.
 - **`snap: 0`** snaps to the setting's step, or not at all when it has none.
 - **An arc's angles are in the entity's frame**: 0 is the entity's facing about the
-  arc's axis, so an arc follows a thing placed turned [PROVISIONAL, owner to confirm: the
-  alternative is the world's frame].
+  arc's axis, so an arc follows a thing placed turned [decided by the owner, 2026-11-20,
+  accepting the provisional call].
 - **A gizmo draws each editor tick**, not each frame: the editor drags a handle at frame
   rate, a label follows the drag a tick late, and the game sees a drag's value on
-  release [PROVISIONAL, owner to confirm: the alternative is each frame, as [E5] says].
+  release, where [E5] says each frame [decided by the owner, 2026-11-20, accepting the
+  provisional call].
 
 ## Quests
 
@@ -1859,10 +1858,8 @@ marked]:
   chapter. It never opens again and its open state and counts go, but its completions,
   who may claim it and who has stay, so whoever finished it can still claim. A quest
   that requires a retired one opens only for those who finished it. A quest removed
-  outright is warned about once, and its unclaimed rewards are lost [decided under the
-  owner's delegation, 2026-11-19, amending Q7; PROVISIONAL, owner to confirm: the
-  alternatives were paying out at removal, which loses the record, and the engine
-  keeping tombstones of removed records, a large engine change].
+  outright is warned about once, and its unclaimed rewards are lost [amending Q7;
+  decided by the owner, 2026-11-20, accepting the provisional call].
 
 How rung 13 built these [decided under the owner's delegation, 2026-11-16 and 2026-11-17,
 except where marked]:
@@ -1894,10 +1891,9 @@ except where marked]:
   In a party a claim reads the party's book, then the player's own (a quest done before
   they joined). Either book's `claimed` refuses it, and it is always recorded in the
   player's own book, so each player claims a quest once; alone, the player's own book is
-  the one check [decided under the owner's delegation, 2026-11-19, amending Q5;
-  PROVISIONAL, owner to confirm: the alternative keeps rung 13's rule, under which a
-  quest done before joining is claimed only after leaving, and a player who finished it
-  both alone and in the party could claim it twice].
+  the one check [amending Q5, whose rule let a quest done before joining be claimed only
+  after leaving, and twice by a player who finished it alone and in the party;
+  decided by the owner, 2026-11-20, accepting the provisional call].
 - **Opening.** A holder's starting quests open and credit what the player holds when the
   player arrives (`player_joined`, or `player_entered_realm` for a realm change), never in
   the middle of a happening. After that a quest counts only happenings after it opened. A
@@ -2126,6 +2122,3 @@ reference say what the compiler does today.
 - **A compiler defect:** `fn f() -> Entity fails E`, its success bound by `if let`, gives
   P0990 (an invalid module: i64 against i32); an `int` success builds (found at
   `a66a36c`, not rechecked).
-- **Batch G's own:** lang-core-3c's event waits narrow two lines of Time and waiting (an
-  event arm of `wait first` names no values; only a wait that may not come is optional);
-  both are among its calls above, PROVISIONAL.

@@ -30,8 +30,7 @@ is [limits.md](../limits.md).
   error catalogue are made of such pairs. A script names assets from the example catalog
   (`examples/assets.txt`) and is mod `game` unless its fence says otherwise.
 - **Not built yet** marks what is decided and not in this compiler, so nothing in a page
-  is a promise the compiler doesn't keep. **(provisional)** marks a rule built under
-  delegation that the owner has yet to confirm; it may change.
+  is a promise the compiler doesn't keep.
 - **The host.** Everything a script asks of Manifold (its types, functions and events,
   with their documentation) is in the host's prelude,
   [`crates/patina-manifold/prelude/manifold.pta`](../../crates/patina-manifold/prelude/manifold.pta).

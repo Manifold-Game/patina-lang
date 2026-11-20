@@ -195,8 +195,8 @@ reached is listed in [the 1.0 checklist](patina-1.0.md), criterion 2.
 | `Entity.spawn` | A spawned entity is made `SpawnAs` with reserved ids, so a script can keep it. |
 | `Events.log` | `print` goes to `Diagnostics.log`. |
 | `Reaction.cooldown_ready`, `start_cooldown` | The `_of` forms, which name the entity. |
-| `Brain.hold_look` | `entity.look_at` turns a creature's head; a task's look is let go when the task ends (dec:1120-1122). A look held past every task is the brain's data, not a script's (PROVISIONAL, creatures-1). |
-| `Brain.pause_path` | A script follows a path through `mover`. A brain's own path is the brain's: a script changes what it wants (a memory, a style), never pauses it (dec:1147-1148; PROVISIONAL, creatures-1). |
+| `Brain.hold_look` | `entity.look_at` turns a creature's head; a task's look is let go when the task ends (dec:1121-1123). A look held past every task is the brain's data, not a script's (creatures-1). |
+| `Brain.pause_path` | A script follows a path through `mover`. A brain's own path is the brain's: a script changes what it wants (a memory, a style), never pauses it (dec:1148-1149; creatures-1). |
 
 ## Checking the corpus against the host
 
