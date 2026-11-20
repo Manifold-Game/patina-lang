@@ -201,8 +201,12 @@ async function drawn(presser, observer) {
   if (across < 1 || across > RANGE || Math.abs(anchor[1] - start[1]) > 1.5) {
     fail('the anchor is not the floor ahead', { anchor, start });
   }
-  // Where the pull holds the presser's body, as its own page drew it last.
-  const landed = ropes[ropes.length - 1].body;
+  // Where the pull holds the presser's body, as its own page drew it last. A frame
+  // can have no body (`controlledPos` is null while the page reconciles a hard snap,
+  // as a loaded run logged on 2026-11-20): skip those, as `posed` does.
+  const bodied = ropes.filter((f) => f.body);
+  if (bodied.length === 0) fail('the presser\'s page had no body while it drew the rope', ropes.slice(-3));
+  const landed = bodied[bodied.length - 1].body;
 
   const seen = watched.frames.filter((f) => f.ropes.length);
   if (seen.length === 0) fail('the observer drew no rope', watched.frames.slice(-5));
