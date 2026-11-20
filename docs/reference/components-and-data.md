@@ -124,7 +124,8 @@ the run is about (`block.position`).
 - **Settings** belong to the type: their values live in the definition's `settings: { … }`
   and fall back to the script's defaults.
 - **Timers** take four forms: `on every 2s` exactly; `on every ~8min`, a chance each tick
-  averaging that; `on every 20t, chance: 0.05`; and `on every 6min..10min`, a random wait.
+  averaging that; `on every 1s, chance: 0.05`, a roll each second; and
+  `on every 6min..10min`, a random wait.
   A timer's interval is fixed when the mod loads.
 - `on catch_up(missed: int, away: time)` runs once per block when its chunk loads, with
   how many timer runs it missed and how long it was away.
