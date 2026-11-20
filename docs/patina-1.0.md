@@ -33,7 +33,7 @@ checked at `ef80ac4` and rung 15's `8667bd6`).
 
 | # | Criterion | State | Measured | Next step |
 |---|---|---|---|---|
-| 1 | Every decision built or cut | open | 334 decided entries; 40 of the 91 sketchbook IDs (44%) have a part not built; 6 entries still open; the built rules' provisional calls accepted as final by the owner (2026-11-20) | maps' entity keys (C03), then the rest by section |
+| 1 | Every decision built or cut | open | 334 decided entries; 39 of the 91 sketchbook IDs (43%) have a part not built; 6 entries still open; the built rules' provisional calls accepted as final by the owner (2026-11-20) | the rest by section |
 | 2 | Every engine call reachable or left out on purpose | open | 74 of 146 members reachable (51%), 23 used by the glue only, 9 left out on purpose, 40 not; 31 of 55 events handled (56%) | write the left-out list and a test that holds it |
 | 3 | The base library in Patina, no stand-ins | open | 0 Patina files in the base library; 7 of 12 example folders build on 12 stand-in scripts and 3 prelude stand-ins | spec the base library (backlog 10) |
 | 4 | Speed targets measured and met | partly | hot reload measured at 92–594 ms on native (met on the examples); compute measured ([performance.md](performance.md)) after the compiler's first optimisations: against a Rust wasm mod and against native all five kernels hold; against CPython four of five and Lua 5.4 three of five | hot reload as a gate; Luau and GDScript measured |
@@ -55,8 +55,8 @@ are what is decided and not built yet. Each needs building, or cutting with a re
 decision. Studio and editor promises are under criterion 5; base library content is under
 criterion 3.
 
-The sketchbook IDs with a part below not built (40 of 91; batch A finished A4, C12 and
-T4): A5 A6 A8 B2 B3 B4 B5 B6 B7 C5 C9 C11 E1-E7 H3 H6 H7 M3 O4 O5 O6 O8 P1 P5 P6 Q2 Q7 T3
+The sketchbook IDs with a part below not built (39 of 91; batch A finished A4, C12 and
+T4, lang-core-4 A6): A5 A8 B2 B3 B4 B5 B6 B7 C5 C9 C11 E1-E7 H3 H6 H7 M3 O4 O5 O6 O8 P1 P5 P6 Q2 Q7 T3
 T5 T6 X2 X3 X4 X5 X6. Counted by
 reading this list against the IDs; entries without an ID (those "decided under the owner's
 delegation") aren't in the 91.
