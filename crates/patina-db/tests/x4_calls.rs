@@ -780,3 +780,99 @@ component Guard {
         )]
     );
 }
+
+/// K2g (base-lib-2): a team and an optional cross between mods. A dependency's
+/// `pub fn` takes a `Team` and gives a `Team?` or an `Entity?`; a dependent calls
+/// them, and the values go through the host as bytes: a team by its lasting id (a
+/// `Team?`'s `none` is 0), an `Entity?` as whether it is there, then its handle and id.
+#[test]
+fn a_team_and_an_optional_cross_between_mods() {
+    use patina_interp::scripted::Scripted;
+    use patina_wasm::abi::Types;
+    use std::cell::RefCell;
+    use std::rc::Rc;
+    let Some(backend) = backend() else { return };
+    let board = "pub component Board {
+    var best = 0
+    pub fn award(points: int, to: Team) { best += points }
+    pub fn leader() -> Team? { return none }
+    pub fn champion() -> Entity? { return none }
+}
+";
+    let mut db = Db::new(Arc::clone(&backend));
+    db.set_assets(assets());
+    db.set_file("scripts/board.pta", board.to_string());
+    let b = db.build("scores", &Default::default());
+    assert!(errors(&b).is_empty(), "{:?}", errors(&b));
+    let surface = db.interface("scores");
+    let game = "component Judge {
+    var led = false
+    var crowned = false
+    on use(user: Entity) {
+        if let s: Entity with Board = user {
+            if let t = s.Board.leader() {
+                s.Board.award(1, to: t)
+                led = true
+            }
+            if let c = s.Board.champion() { crowned = true }
+        }
+    }
+}
+";
+    let mut db = Db::new(Arc::clone(&backend));
+    db.set_assets(assets());
+    db.set_file("scripts/judge.pta", game.to_string());
+    db.set_interfaces(vec![surface]);
+    let b = db.build(MOD, &Default::default());
+    assert!(errors(&b).is_empty(), "{:?}", errors(&b));
+    let caller = b.linked.expect("the judge links");
+    let decls = declared(&backend, &caller);
+    let t = Types::new(&backend.resolve);
+    let v = &backend.resolved.version;
+    let calls = format!("manifold:interop/calls@{v}");
+    let (call_po, _, _) = t
+        .result_payload(&t.result_of(&calls, "call").unwrap())
+        .unwrap();
+    let leader = patina_manifold::xcalls::function_id("scores::Board.leader");
+    let champion = patina_manifold::xcalls::function_id("scores::Board.champion");
+    let called = Rc::new(RefCell::new(Vec::new()));
+    let mut h = Scripted::new();
+    h.parts
+        .insert((2, part("judge")), default_of(&decls, "judge"));
+    let board_type = patina_manifold::xcalls::component_type("scores", "Board");
+    h.parts.insert((4, board_type), Vec::new());
+    let c = Rc::clone(&called);
+    h.on("manifold:interop/calls#call", move |cx, args| {
+        let function = args[3].i64() as u64;
+        let sent = cx.bytes(args[4], args[5]);
+        c.borrow_mut().push((function, sent));
+        // The leader: team 77; the champion: none (a `false` byte).
+        let answer: Vec<u8> = if function == leader {
+            vec![77]
+        } else if function == champion {
+            vec![0]
+        } else {
+            vec![]
+        };
+        let rp = args[args.len() - 1].i32() as u32;
+        let at = cx.alloc(&answer);
+        cx.u8(rp, 0);
+        cx.u32(rp + call_po, at);
+        cx.u32(rp + call_po + 4, answer.len() as u32);
+        Ok(vec![])
+    });
+    let mut run = Run::new(&caller, h);
+    run.dispatch("Judge", "use", (2, 20), (4, 40)).unwrap();
+    let award = patina_manifold::xcalls::function_id("scores::Board.award");
+    assert_eq!(
+        called.borrow().as_slice(),
+        [
+            (leader, vec![]),
+            // 1 point (zigzag 2) to team 77.
+            (award, vec![2, 77]),
+            (champion, vec![]),
+        ]
+    );
+    let judge = run.host().parts[&(2, part("judge"))].clone();
+    assert_eq!(judge, vec![1, 0], "led, and not crowned");
+}

@@ -398,7 +398,9 @@ Limits are for each mod, each tick:
 - A dependency's function that can fail (`fails`), or that waits, can't be called
   from another mod yet: "`withdraw` is `cash`'s, and another mod can't call it in this
   compiler: it can fail, and a failure doesn't cross between mods yet". Nor can one
-  that takes or gives a list, a map, a text, a `T?` or a trait's value.
+  that takes or gives a list, a map or a trait's value. A text crosses; so do a team
+  or another placed thing (by its lasting id) and a `T?` of anything that crosses
+  (base-lib-2, K2g).
 - A component may `needs` a dependency's `pub` component (`needs hinge: Hinge`): its
   runs go only where the entity carries both, `hinge.toggle()` calls the dependency's
   `pub fn` on the same entity through the host, and `on hinge.opened` hears its `pub

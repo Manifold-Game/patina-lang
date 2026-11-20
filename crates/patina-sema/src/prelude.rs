@@ -521,7 +521,11 @@ impl HostPrelude {
                 .cases
                 .iter()
                 .all(|(_, fields)| fields.iter().all(|(_, t)| self.crosses(*t))),
-            Ty::Host(h) => h.repr == Repr::Point,
+            // A placed thing or a team, by its lasting id [K2g; base-lib-2].
+            Ty::Host(h) => matches!(h.repr, Repr::Point | Repr::Placed),
+            // An optional of what crosses: whether it is there, then its value
+            // [K2g; base-lib-2].
+            Ty::Opt(t) => self.crosses(*t),
             _ => false,
         }
     }

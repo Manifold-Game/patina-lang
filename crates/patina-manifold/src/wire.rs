@@ -91,6 +91,18 @@ pub fn room(ty: Ty, vals: &[Local], k: &mut usize, texts: &mut Vec<Local>) -> i3
             *k += 3;
             24
         }
+        // A placed thing or a team, by its lasting id; `none` of one is 0 [K2g].
+        Ty::Host(h) if h.repr == Repr::Placed => {
+            *k += 1;
+            10
+        }
+        // A `T?`: one whose `T` has a value it never takes is a `T`; any other says
+        // whether it is there, then its value [K2g].
+        Ty::Opt(t) if t.has_niche() => room(*t, vals, k, texts),
+        Ty::Opt(t) => {
+            *k += 1;
+            1 + room(*t, vals, k, texts)
+        }
         // A unique value: the handle the run holds it by [X4; rung 13].
         Ty::Amount(_) => {
             *k += 1;
@@ -195,6 +207,25 @@ pub fn encode(b: &mut FnBuilder, ty: Ty, vals: &[Local], k: &mut usize, p: Local
             put_varint(b, p, l(wide));
             *k += 1;
         }
+        // A placed thing or a team: its lasting id, a varint [K2g].
+        Ty::Host(h) if h.repr == Repr::Placed => {
+            put_varint(b, p, l(vals[*k]));
+            *k += 1;
+        }
+        Ty::Opt(t) if t.has_niche() => encode(b, *t, vals, k, p),
+        // A byte saying whether it is there, then its value when it is [K2g].
+        Ty::Opt(t) => {
+            let tag = vals[*k];
+            b.store(MemTy::U8, l(p), 0, l(tag));
+            advance(b, p, 1);
+            *k += 1;
+            let start = *k;
+            b.if_(l(tag), |b| {
+                let mut inner = start;
+                encode(b, *t, vals, &mut inner, p);
+            });
+            *k = start + flat(*t).len();
+        }
         // Nothing else crosses (the checker's rule); nothing is written for it.
         other => *k += flat(other).len(),
     }
@@ -292,6 +323,25 @@ pub fn decode(b: &mut FnBuilder, ty: Ty, outs: &[Local], k: &mut usize, p: Local
             let v = read_varint(b, p);
             b.assign(outs[*k], Expr::Un(UnOp::Wrap, ValTy::I64, l(v)));
             *k += 1;
+        }
+        Ty::Host(h) if h.repr == Repr::Placed => {
+            let v = read_varint(b, p);
+            b.assign(outs[*k], Expr::Op(l(v)));
+            *k += 1;
+        }
+        Ty::Opt(t) if t.has_niche() => decode(b, *t, outs, k, p),
+        Ty::Opt(t) => {
+            let v = b.load(MemTy::U8, l(p), 0);
+            advance(b, p, 1);
+            let tag = outs[*k];
+            b.assign(tag, Expr::Bin(BinOp::Ne, ValTy::I32, l(v), i32c(0)));
+            *k += 1;
+            let start = *k;
+            b.if_(l(tag), |b| {
+                let mut inner = start;
+                decode(b, *t, outs, &mut inner, p);
+            });
+            *k = start + flat(*t).len();
         }
         other => *k += flat(other).len(),
     }
@@ -428,6 +478,7 @@ pub fn spell(ty: Ty, prelude: &patina_sema::HostPrelude) -> String {
             None => "enum ?".into(),
         },
         Ty::Host(h) => prelude.type_name(h.id),
+        Ty::Opt(t) => format!("{}?", spell(*t, prelude)),
         other => other.to_string(),
     }
 }
