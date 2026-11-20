@@ -85,7 +85,7 @@ fn a_map_and_its_copies_match_an_ordered_map() {
             let k = rng.below(24) as i64;
             let v = rng.below(90) as i64;
             match rng.below(8) {
-                0 | 1 | 2 => {
+                0..=2 => {
                     body += &format!("        m{which}[{k}] = {v}\n");
                     maps[which].put(k, v);
                 }
