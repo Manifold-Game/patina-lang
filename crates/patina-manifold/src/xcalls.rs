@@ -28,13 +28,17 @@ use crate::wire;
 /// `calls.call` on a `component` target.
 pub const XCALL: &str = "patina.host.xcall";
 
-/// A dependency's component's type id: its base part's, `<mod>:<component>`.
-pub fn component_type(module: &str, component: &str) -> u64 {
-    type_id(&format!("{module}:{}", snake(component)))
+/// A dependency's component's type id: its base part's, `<namespace>:<component>`,
+/// in the namespace the dependency keys things in (its id unless its `mod.toml`
+/// names another) [K1].
+pub fn component_type(namespace: &str, component: &str) -> u64 {
+    type_id(&format!("{namespace}:{}", snake(component)))
 }
 
 /// A function's id: the hash of `<mod>::<Component>.<fn>` (a dependency's function
 /// carries that as its qualified name; the mod's own is qualified without its mod).
+/// Its mod is named by its id, not its namespace: a call is routed to a mod, and two
+/// mods may share a namespace [K1].
 pub fn function_id(qualified: &str) -> u64 {
     type_id(qualified)
 }
@@ -121,6 +125,11 @@ impl Glue<'_> {
             .foreign
             .as_deref()
             .ok_or("a dependency's component without its mod")?;
+        // Its type is keyed in the namespace the dependency keys things in [K1].
+        let module = self
+            .key_namespaces
+            .get(module)
+            .map_or(module, String::as_str);
         let mut params = vec![ValTy::I64, ValTy::I64];
         for p in &f.params {
             params.extend(flat(p.ty));
@@ -179,6 +188,10 @@ impl Glue<'_> {
             .foreign
             .as_deref()
             .ok_or("a dependency's component without its mod")?;
+        let module = self
+            .key_namespaces
+            .get(module)
+            .map_or(module, String::as_str);
         let mut b = FnBuilder::new(
             patina_ir::lower::has_component(&c.name),
             vec![ValTy::I64],

@@ -281,7 +281,7 @@ impl Glue<'_> {
         entity: Operand,
         part: &Part,
     ) -> Result<(Local, Local, Local), String> {
-        self.read_type(b, m, bundle, entity, type_id(&part.key(self.mod_id)))
+        self.read_type(b, m, bundle, entity, type_id(&part.key(self.key_ns)))
     }
 
     /// Read the component of type `ty` (a part of the mod's, or a dependency's
@@ -411,7 +411,7 @@ impl Glue<'_> {
                 // Decoded again inside the block, where the key glue asks.
                 b.if_(l(has), |b| {
                     b.call_fn(
-                        &decode_name(self.mod_id, part),
+                        &decode_name(self.key_ns, part),
                         vec![l(ptr), l(len), l(frame)],
                         &[],
                     );
@@ -434,6 +434,13 @@ impl Glue<'_> {
         );
         let (bundle, entity) = (b.param(0), b.param(1));
         let (has, _, _) = self.read_part(&mut b, m, l(bundle), l(entity), &fr.parts[0])?;
+        // And each dependency's component it needs: its base part [K2a].
+        for n in &fr.component.needs {
+            if let Some(&id) = self.foreign_types.get(&n.component) {
+                let (theirs, _, _) = self.read_type(&mut b, m, l(bundle), l(entity), id)?;
+                b.assign(has, Expr::Bin(BinOp::And, ValTy::I32, l(has), l(theirs)));
+            }
+        }
         b.ret(vec![l(has)]);
         Ok(b.finish())
     }
@@ -480,7 +487,7 @@ impl Glue<'_> {
             let (has, ptr, len) = self.read_part(&mut b, m, l(bundle), l(entity), part)?;
             b.if_(l(has), |b| {
                 b.call_fn(
-                    &decode_name(self.mod_id, part),
+                    &decode_name(self.key_ns, part),
                     vec![l(ptr), l(len), l(frame)],
                     &[],
                 );
@@ -496,7 +503,7 @@ impl Glue<'_> {
             let absent = b.un(UnOp::Eqz, ValTy::I32, l(has));
             b.if_(l(absent), |b| {
                 let enc = b.call_fn(
-                    &encode_name(self.mod_id, part),
+                    &encode_name(self.key_ns, part),
                     vec![l(frame)],
                     &[ValTy::I32, ValTy::I32],
                 );
@@ -653,7 +660,7 @@ impl Glue<'_> {
                         let ptr = b.load(MemTy::I32, l(ctx), at + 4);
                         let len = b.load(MemTy::I32, l(ctx), at + 8);
                         let enc = b.call_fn(
-                            &encode_name(self.mod_id, part),
+                            &encode_name(self.key_ns, part),
                             vec![l(frame)],
                             &[ValTy::I32, ValTy::I32],
                         );
@@ -666,7 +673,7 @@ impl Glue<'_> {
                         let args = vec![
                             l(bundle),
                             l(entity),
-                            i64c(type_id(&part.key(self.mod_id)) as i64),
+                            i64c(type_id(&part.key(self.key_ns)) as i64),
                             l(enc[0]),
                             l(enc[1]),
                         ];
@@ -777,7 +784,7 @@ impl Glue<'_> {
                         // keeps its values.
                         b.if_(l(has), |b| {
                             b.call_fn(
-                                &decode_name(self.mod_id, part),
+                                &decode_name(self.key_ns, part),
                                 vec![l(ptr), l(len), l(frame)],
                                 &[],
                             );

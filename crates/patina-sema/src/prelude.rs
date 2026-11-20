@@ -249,6 +249,10 @@ pub struct HostPrelude {
     /// `manifold:team-kind` entry is keyed like it, so a component named where a
     /// `TeamKind` is wanted is that key [M6; rung 13].
     pub component_keys: std::collections::BTreeMap<String, String>,
+    /// The namespace a mod keys what it declares in, by mod id, where it is not the
+    /// mod's id: its `mod.toml`'s `namespace` (`base-items` keys `base:coins`). The
+    /// mod being built's and each dependency's [K1].
+    pub key_namespaces: std::collections::BTreeMap<String, String>,
 }
 
 impl HostPrelude {
@@ -472,6 +476,17 @@ impl HostPrelude {
         self.origins
             .get(name)
             .map_or(self.module.as_str(), String::as_str)
+    }
+
+    /// The namespace mod `module` keys its components, parts, events, amounts and
+    /// traits in: its `mod.toml`'s `namespace` when it names one, else its id, as the
+    /// engine's `key_namespace()` [K1]. Its functions are still named by its id
+    /// (`base-items::CoinPurse.earn`): a call is routed to a mod, and two mods may
+    /// share a namespace.
+    pub fn key_ns<'a>(&'a self, module: &'a str) -> &'a str {
+        self.key_namespaces
+            .get(module)
+            .map_or(module, String::as_str)
     }
 
     /// Whether the type named `name` came from a dependency.

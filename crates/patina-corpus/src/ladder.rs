@@ -4,8 +4,11 @@
 //! [`compare`] (`--ladder --check`, and the crate's test) is what holds it to that.
 //!
 //! Each example folder is one mod: its scripts are compiled together, against the
-//! host prelude and the assets the corpus assumes (`examples/assets.txt`, and the
-//! engine's own blocks from its content list), through the same database a build uses. A folder whose `mod.toml` names more than one mod
+//! host prelude and the assets the corpus assumes (what the base library's packs
+//! declare, `examples/assets.txt` for what they don't yet, and the engine's own blocks
+//! from its content list), through the same database a build uses. The base library is
+//! a manifold-base checkout ([`base_checkout`]): its packs' data is read as a build
+//! reads a dependency's [K10a]. A folder whose `mod.toml` names more than one mod
 //! (the sketchbook writes them one after another, each a `[mod]` with its `id` and
 //! its `[dependencies]`) is that many mods: a script named `<mod>__<name>.pta`
 //! belongs to `<mod>`, the others to the first, and each mod is built on its own,
@@ -606,9 +609,85 @@ pub fn backend(engine: &Path) -> Result<Arc<Backend>, String> {
     Ok(Arc::new(Backend::new(bundle)?))
 }
 
-/// Climb the ladder over `files` (everything under `root/examples`). With no
-/// `backend`, rung 1 alone.
-pub fn run(root: &Path, files: &[PathBuf], backend: Option<&Arc<Backend>>) -> Ladder {
+/// The base library checkout the ladder reads the base packs from [K10a]:
+/// `PATINA_MANIFOLD_BASE`, else the `base/` link at `root` (as `engine/` links the
+/// engine), when it holds them.
+pub fn base_checkout(root: &Path) -> Option<PathBuf> {
+    let dir = std::env::var_os("PATINA_MANIFOLD_BASE")
+        .filter(|d| !d.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| root.join("base"));
+    dir.join("base-logic/mod.toml").is_file().then_some(dir)
+}
+
+/// Every `.ron` file under `dir`, in the order of their paths.
+fn ron_files(dir: &Path, out: &mut Vec<PathBuf>) {
+    let Ok(read) = std::fs::read_dir(dir) else {
+        return;
+    };
+    let mut entries: Vec<PathBuf> = read.flatten().map(|e| e.path()).collect();
+    entries.sort();
+    for p in entries {
+        if p.is_dir() {
+            ron_files(&p, out);
+        } else if p.extension().is_some_and(|e| e == "ron") {
+            out.push(p);
+        }
+    }
+}
+
+/// Add what the base library's packs in `base` declare (each `base-*` pack's data,
+/// and the blocks its `data/declarations/blocks.ron` lists), as a build adds what a
+/// dependency declares [K10a].
+pub fn add_base(assets: &mut Assets, base: &Path) {
+    let Ok(read) = std::fs::read_dir(base) else {
+        return;
+    };
+    let mut packs: Vec<PathBuf> = read
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| {
+            p.file_name()
+                .is_some_and(|n| n.to_string_lossy().starts_with("base-"))
+                && p.join("mod.toml").is_file()
+        })
+        .collect();
+    packs.sort();
+    for pack in packs {
+        let mut files = Vec::new();
+        ron_files(&pack.join("data"), &mut files);
+        for p in files {
+            let Ok(text) = std::fs::read_to_string(&p) else {
+                continue;
+            };
+            let rel = p
+                .strip_prefix(&pack)
+                .unwrap_or(&p)
+                .to_string_lossy()
+                .replace('\\', "/");
+            patina_manifold::assets::add_data_file(assets, &rel, &text);
+        }
+        let Ok(list) = std::fs::read_to_string(pack.join("data/declarations/blocks.ron")) else {
+            continue;
+        };
+        for file in patina_manifold::block_defs::declared(&list) {
+            if let Ok(text) = std::fs::read_to_string(pack.join(&file))
+                && let Some(def) = patina_manifold::block_defs::read(&file, &text)
+            {
+                assets.add_other_block(def);
+            }
+        }
+    }
+}
+
+/// Climb the ladder over `files` (everything under `root/examples`), against the base
+/// library's packs in `base` [K10a]. With no `backend`, rung 1 alone.
+pub fn run(
+    root: &Path,
+    files: &[PathBuf],
+    backend: Option<&Arc<Backend>>,
+    base: Option<&Path>,
+) -> Ladder {
     let rel = |p: &Path| {
         p.strip_prefix(root)
             .unwrap_or(p)
@@ -622,6 +701,9 @@ pub fn run(root: &Path, files: &[PathBuf], backend: Option<&Arc<Backend>>) -> La
     let mut assets = Assets::parse(
         &std::fs::read_to_string(root.join("examples/assets.txt")).unwrap_or_default(),
     );
+    if let Some(base) = base {
+        add_base(&mut assets, base);
+    }
     // And the engine's blocks, from its content list, as the driver adds them [rung 16].
     if let Some(b) = backend {
         patina_manifold::assets::add_engine(&mut assets, &b.bundle.engine_content);

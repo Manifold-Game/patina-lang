@@ -142,6 +142,10 @@ pub enum BodyRef {
 /// What a module is linked from.
 pub struct LinkInput<'a> {
     pub mod_id: &'a str,
+    /// The namespace the mod keys its components, parts, events and amounts in: its
+    /// `mod.toml`'s `namespace`, else its id [K1]. Its functions are named by
+    /// `mod_id`.
+    pub key_ns: &'a str,
     pub files: Vec<SourceFile>,
     pub components: &'a [ComponentSig],
     /// Each body's lowered function, by component index and which body.
@@ -655,6 +659,18 @@ impl Backend {
             input.amounts.to_vec(),
         );
         glue.pred_global = pred_global;
+        glue.key_ns = input.key_ns;
+        glue.key_namespaces = input.prelude.key_namespaces.clone();
+        glue.foreign_types = input
+            .foreign
+            .iter()
+            .filter(|c| c.is_component())
+            .map(|c| {
+                let module = c.foreign.as_deref().unwrap_or_default();
+                let ns = input.prelude.key_ns(module);
+                (c.name.clone(), xcalls::component_type(ns, &c.name))
+            })
+            .collect();
         glue.settings_read = input.settings_read.clone();
         glue.memory_types = input.memory_types.clone();
         // The events a brain hears, by the names its files write [H6].
@@ -688,7 +704,7 @@ impl Backend {
                 c.events
                     .iter()
                     .filter(|e| e.params.iter().any(|(_, t)| input.prelude.sums(*t)))
-                    .map(move |e| format!("{}:{}.{}", input.mod_id, decls::snake(&c.name), e.name))
+                    .map(move |e| format!("{}:{}.{}", input.key_ns, decls::snake(&c.name), e.name))
             })
             .collect();
         glue.blocks = input
@@ -744,7 +760,14 @@ impl Backend {
             for (hi, h) in c.handlers.iter().enumerate() {
                 let event = match &h.script {
                     Some((comp, ev)) => {
-                        let key = format!("{}:{}.{ev}", input.mod_id, decls::snake(comp));
+                        // A dependency's event is keyed in its namespace [K2b].
+                        let ns = input
+                            .foreign
+                            .iter()
+                            .find(|f| f.name == *comp)
+                            .and_then(|f| f.foreign.as_deref())
+                            .map_or(input.key_ns, |m| input.prelude.key_ns(m));
+                        let key = format!("{ns}:{}.{ev}", decls::snake(comp));
                         match h.source {
                             Some(setting) => DispatchEvent::From(key, setting),
                             None => DispatchEvent::Script(key),
@@ -785,7 +808,7 @@ impl Backend {
                     // A press without `predicted` is server code: its handler
                     // hears the event its relay raises (below).
                     None if self.server_press(h) => {
-                        DispatchEvent::Script(format!("{}:{}", input.mod_id, relay_event(c, h)))
+                        DispatchEvent::Script(format!("{}:{}", input.key_ns, relay_event(c, h)))
                     }
                     None => continue,
                 };
@@ -851,7 +874,7 @@ impl Backend {
         }
         let wide = patina_ir::lower::wide_things();
         let part_id =
-            |c: &ComponentSig| type_id(&format!("{}:{}", input.mod_id, decls::snake(&c.name)));
+            |c: &ComponentSig| type_id(&format!("{}:{}", input.key_ns, decls::snake(&c.name)));
         let mut thunks: Vec<Thunk> = Vec::new();
         for name in calling::called_with_prefix(&m, "patina.trait.") {
             let found = name.split_once('.').and_then(|(tname, fname)| {
@@ -938,13 +961,13 @@ impl Backend {
                 if part.vars.is_empty() {
                     continue;
                 }
-                let short = part.key(input.mod_id);
+                let short = part.key(input.key_ns);
                 let short = (
                     patina_ir::Operand::Data(m.data(short.as_bytes().to_vec())),
                     patina_ir::Operand::I32(short.len() as i32),
                 );
                 let mut decoder = codec::part_decoder(
-                    &glue::decode_name(input.mod_id, part),
+                    &glue::decode_name(input.key_ns, part),
                     fr.component,
                     part,
                     &fr.layout,
@@ -989,7 +1012,7 @@ impl Backend {
                         })
                         .collect();
                     m.functions.push(codec::part_encoder(
-                        &glue::encode_name(input.mod_id, part),
+                        &glue::encode_name(input.key_ns, part),
                         fr.component,
                         part,
                         &fr.layout,
@@ -1087,7 +1110,7 @@ impl Backend {
             for p in &frames[c].parts {
                 let bytes =
                     decls::default_bytes(comp, p, input.prelude, &self.resolved.asset_registries)?;
-                parts.push((type_id(&p.key(input.mod_id)), bytes));
+                parts.push((type_id(&p.key(input.key_ns)), bytes));
             }
             let f = glue.add_fn(&mut m, c, &parts)?;
             m.functions.push(f);
@@ -1111,7 +1134,7 @@ impl Backend {
                     .into(),
             );
         }
-        let own = format!("{}:", input.mod_id);
+        let own = format!("{}:", input.key_ns);
         glue.realm_listed = input
             .realm_listed
             .iter()
@@ -1335,7 +1358,7 @@ impl Backend {
         if !brushes.is_empty() {
             points.push(brushes::export(&mut m, &brushes, input.prelude)?);
         }
-        let gizmos = gizmos::of_components(&m, input.mod_id, input.components)?;
+        let gizmos = gizmos::of_components(&m, input.key_ns, input.components)?;
         if !gizmos.is_empty() {
             points.push(gizmos::export(&mut m, &gizmos)?);
         }
@@ -1661,12 +1684,23 @@ impl Backend {
         let mut all_writes: Vec<u64> = Vec::new();
         for fr in &frames {
             for part in &fr.parts {
-                let id = type_id(&part.key(input.mod_id));
+                let id = type_id(&part.key(input.key_ns));
                 if !all_parts.contains(&id) {
                     all_parts.push(id);
                 }
                 if !part.settings && !all_writes.contains(&id) {
                     all_writes.push(id);
+                }
+            }
+        }
+        // A dependency's component a component of the mod needs: its base part, read
+        // to know the run may go [K2a].
+        for fr in &frames {
+            for n in &fr.component.needs {
+                if let Some(&id) = glue.foreign_types.get(&n.component)
+                    && !all_parts.contains(&id)
+                {
+                    all_parts.push(id);
                 }
             }
         }
@@ -1676,7 +1710,8 @@ impl Backend {
         for c in input.foreign {
             let name = patina_ir::lower::has_component(&c.name);
             if m.functions.iter().any(|f| calls(&f.body, &name)) {
-                let id = xcalls::component_type(c.foreign.as_deref().unwrap_or_default(), &c.name);
+                let module = c.foreign.as_deref().unwrap_or_default();
+                let id = xcalls::component_type(input.prelude.key_ns(module), &c.name);
                 if !all_parts.contains(&id) {
                     all_parts.push(id);
                 }
@@ -1971,7 +2006,7 @@ impl Backend {
                     r.events.push((
                         h,
                         label,
-                        format!("{}:{}.{ev}", input.mod_id, decls::snake(comp)),
+                        format!("{}:{}.{ev}", input.key_ns, decls::snake(comp)),
                     ));
                 }
             }
@@ -2298,7 +2333,7 @@ impl Backend {
                     .iter()
                     .map(|t| decls::TimerDecl {
                         id: t.id,
-                        component: frames[t.component].parts[0].key(input.mod_id),
+                        component: frames[t.component].parts[0].key(input.key_ns),
                         name: t.name.clone(),
                         line: t.decl.map_or(0, |p| p.line),
                     })
@@ -2378,7 +2413,7 @@ impl Backend {
                 // The event's name is the end of the name its handler listens
                 // for (`<mod>:<event>`), which the module holds already: one
                 // text for both.
-                let listened = format!("{}:{event}", input.mod_id);
+                let listened = format!("{}:{event}", input.key_ns);
                 let data = m.data(listened.as_bytes().to_vec());
                 let skip = (listened.len() - event.len()) as i32;
                 let mut relay_params = vec![
@@ -2648,7 +2683,7 @@ impl Backend {
         let mut block_offer_entries: Vec<(u64, String)> = Vec::new();
         let mut offer_decls: Vec<decls::OfferDecl> = Vec::new();
         let part_id =
-            |c: &ComponentSig| type_id(&format!("{}:{}", input.mod_id, decls::snake(&c.name)));
+            |c: &ComponentSig| type_id(&format!("{}:{}", input.key_ns, decls::snake(&c.name)));
         // What the mod has to do with each trait other mods can name, with the
         // shape of the trait it was built against: the traits it declares, the
         // components that offer one, the traits it asks for or calls through. A
@@ -2726,7 +2761,7 @@ impl Backend {
                     let (mut reads, mut writes) = (Vec::new(), Vec::new());
                     for &c in &o.reach {
                         for (k, part) in frames[c].parts.iter().enumerate() {
-                            let id = type_id(&part.key(input.mod_id));
+                            let id = type_id(&part.key(input.key_ns));
                             // The base part says the entity carries the component.
                             if k == 0 || touch.loads[c] & (1 << k) != 0 {
                                 reads.push(id);
@@ -2784,7 +2819,7 @@ impl Backend {
                             let (mut reads, mut writes) = (Vec::new(), Vec::new());
                             for &c in &creach {
                                 for (k, part) in frames[c].parts.iter().enumerate() {
-                                    let id = type_id(&part.key(input.mod_id));
+                                    let id = type_id(&part.key(input.key_ns));
                                     if k == 0 || touch.loads[c] & (1 << k) != 0 {
                                         reads.push(id);
                                     }
@@ -2831,7 +2866,7 @@ impl Backend {
                     let (mut reads, mut writes) = (Vec::new(), Vec::new());
                     for &c in &hreach {
                         for (k, part) in frames[c].parts.iter().enumerate() {
-                            let id = type_id(&part.key(input.mod_id));
+                            let id = type_id(&part.key(input.key_ns));
                             if k == 0 || touch.loads[c] & (1 << k) != 0 {
                                 reads.push(id);
                             }
@@ -2890,7 +2925,7 @@ impl Backend {
                     // it has the component (D15).
                     component: decls::parts(h.comp)
                         .first()
-                        .map_or(0, |base| decls::type_id(&base.key(input.mod_id))),
+                        .map_or(0, |base| decls::type_id(&base.key(input.key_ns))),
                     sites: if h.shape == patina_sema::brains::SlotShape::Task {
                         hook_waits.clone()
                     } else {
@@ -2941,7 +2976,7 @@ impl Backend {
                     component: ci,
                     handler: h,
                     reach: reach(input.components, ci),
-                    key: format!("{}:{}.{ev}", input.mod_id, decls::snake(comp)),
+                    key: format!("{}:{}.{ev}", input.key_ns, decls::snake(comp)),
                 })
             })
             .collect();
@@ -2960,7 +2995,7 @@ impl Backend {
                         if decls::part_replicates(&input.components[c], p, &replicated)
                             || decls::client_vars_part(&input.components[c], p)
                         {
-                            read.push(type_id(&p.key(input.mod_id)));
+                            read.push(type_id(&p.key(input.key_ns)));
                         }
                     }
                 }
@@ -2983,7 +3018,7 @@ impl Backend {
                             .parts
                             .iter()
                             .filter(move |p| decls::client_vars_part(c, p))
-                            .map(|p| type_id(&p.key(input.mod_id)))
+                            .map(|p| type_id(&p.key(input.key_ns)))
                     })
                     .collect(),
             });
@@ -3019,7 +3054,7 @@ impl Backend {
                         if decls::part_replicates(&input.components[c], p, &replicated)
                             || decls::client_vars_part(&input.components[c], p)
                         {
-                            read.push(type_id(&p.key(input.mod_id)));
+                            read.push(type_id(&p.key(input.key_ns)));
                         }
                     }
                 }
@@ -3049,7 +3084,7 @@ impl Backend {
                             .parts
                             .iter()
                             .filter(move |p| decls::client_vars_part(c, p))
-                            .map(|p| type_id(&p.key(input.mod_id)))
+                            .map(|p| type_id(&p.key(input.key_ns)))
                     })
                     .collect(),
             });
@@ -3272,6 +3307,7 @@ impl Backend {
             replicated_parts,
             extends,
             data_files: decls::amount_kind_files(
+                input.key_ns,
                 input.mod_id,
                 &input
                     .amounts

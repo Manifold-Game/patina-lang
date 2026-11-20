@@ -28,6 +28,9 @@ pub struct Interface {
     pub module: String,
     /// Its `pub` declarations, as Patina source.
     pub text: String,
+    /// The namespace it keys what it declares in, when its `mod.toml` names one
+    /// that is not its id (`base` for `base-items`) [K1].
+    pub namespace: Option<String>,
 }
 
 impl Interface {
@@ -36,6 +39,7 @@ impl Interface {
         Interface {
             module: module.to_string(),
             text: String::new(),
+            namespace: None,
         }
     }
 
@@ -88,8 +92,11 @@ impl Interface {
                 item.push('}');
                 items.push((s.range().start, item));
             }
-            // A `pub` component's `pub` functions, as signatures: what a dependent's
-            // brain file may name [H2, X4]. Their code stays with the mod.
+            // A `pub` component, with its `pub` events and its `pub` functions as
+            // signatures: what a dependent names, hears and calls, and what its
+            // brain file may name [H2, X4]. Their code stays with the mod. A `pub`
+            // component with neither is still on the surface: a dependent names it
+            // (`with Hinge`) [K2e, K2b; base-lib-1].
             for c in sf.components() {
                 let is_pub = c.syntax().tokens().next().is_some_and(|t| t.text == "pub");
                 let Some(name) = c.name().filter(|_| is_pub && c.client().is_none()) else {
@@ -97,6 +104,16 @@ impl Interface {
                 };
                 let mut fns = String::new();
                 for m in c.members() {
+                    if let ast::Member::Event(e) = m
+                        && e.is_pub()
+                    {
+                        let one_line = slice(e.syntax())
+                            .split_whitespace()
+                            .collect::<Vec<_>>()
+                            .join(" ");
+                        fns.push_str(&format!("    {one_line}\n"));
+                        continue;
+                    }
                     let ast::Member::Fn(f) = m else { continue };
                     let Some(fname) = f.name().filter(|_| f.is_pub()) else {
                         continue;
@@ -118,12 +135,10 @@ impl Interface {
                     }
                     fns.push('\n');
                 }
-                if !fns.is_empty() {
-                    items.push((
-                        c.range().start,
-                        format!("pub component {} {{\n{fns}}}", name.text),
-                    ));
-                }
+                items.push((
+                    c.range().start,
+                    format!("pub component {} {{\n{fns}}}", name.text),
+                ));
             }
             items.sort_by_key(|(at, _)| *at);
             for (_, item) in items {
@@ -134,6 +149,16 @@ impl Interface {
         Interface {
             module: module.to_string(),
             text,
+            namespace: None,
         }
+    }
+
+    /// This surface, of a mod that keys what it declares in `namespace` (its
+    /// `mod.toml`'s), when that is not its id [K1].
+    pub fn in_namespace(mut self, namespace: Option<&str>) -> Interface {
+        self.namespace = namespace
+            .filter(|ns| *ns != self.module)
+            .map(str::to_string);
+        self
     }
 }

@@ -43,6 +43,15 @@ pub struct Glue<'a> {
     pub types: Types<'a>,
     pub resolved: &'a Resolved,
     pub mod_id: &'a str,
+    /// The namespace the mod keys its components, parts and events in [K1]: its
+    /// `mod.toml`'s `namespace`, else `mod_id`.
+    pub key_ns: &'a str,
+    /// Where each dependency keys what it declares, by mod id, where that is not
+    /// its id [K1].
+    pub key_namespaces: BTreeMap<String, String>,
+    /// Each dependency's component by name, with its base part's type id: what a
+    /// component of the mod may need on its entity [K2a].
+    pub foreign_types: BTreeMap<String, u64>,
     /// The global the handler system keeps its bundle handle in, for calls on
     /// other entities.
     pub bundle_global: patina_ir::GlobalId,
@@ -284,6 +293,9 @@ impl<'a> Glue<'a> {
             types: Types::new(resolve),
             resolved,
             mod_id,
+            key_ns: mod_id,
+            key_namespaces: BTreeMap::new(),
+            foreign_types: BTreeMap::new(),
             bundle_global,
             amounts,
             logs_refusals: false,
@@ -999,11 +1011,15 @@ impl<'a> Glue<'a> {
             .amounts
             .get(i)
             .ok_or_else(|| format!("the mod has no amount #{i}"))?;
-        let owner = self
-            .amount_owners
-            .iter()
-            .find(|(at, _)| *at == i)
-            .map_or(self.mod_id, |(_, m)| m.as_str());
+        let owner =
+            self.amount_owners
+                .iter()
+                .find(|(at, _)| *at == i)
+                .map_or(self.key_ns, |(_, m)| {
+                    self.key_namespaces
+                        .get(m)
+                        .map_or(m.as_str(), String::as_str)
+                });
         Ok(format!("{owner}:{}", crate::decls::snake(name)))
     }
 
@@ -1551,7 +1567,7 @@ impl<'a> Glue<'a> {
                         A::Take { component, var }
                         | A::Put { component, var }
                         | A::ValueOf { component, var } => {
-                            let key = format!("{}:{}", self.mod_id, crate::decls::snake(component));
+                            let key = format!("{}:{}", self.key_ns, crate::decls::snake(component));
                             let mut a = vec![args[0].clone()];
                             a.extend(text(&key));
                             a.extend(text(var));
@@ -1568,7 +1584,7 @@ impl<'a> Glue<'a> {
                         A::TakeAt { component }
                         | A::PutAt { component }
                         | A::ValueOfAt { component } => {
-                            let key = format!("{}:{}", self.mod_id, crate::decls::snake(component));
+                            let key = format!("{}:{}", self.key_ns, crate::decls::snake(component));
                             let mut a = vec![args[0].clone()];
                             a.extend(text(&key));
                             a.extend_from_slice(&args[1..]);
@@ -2249,7 +2265,7 @@ impl<'a> Glue<'a> {
             .map(|r| {
                 (
                     m.data(r.name().as_bytes().to_vec()),
-                    frames[r.component].parts[0].key(self.mod_id),
+                    frames[r.component].parts[0].key(self.key_ns),
                 )
             })
             .collect();
@@ -2260,7 +2276,7 @@ impl<'a> Glue<'a> {
             .filter(|d| d.event == DispatchEvent::SettingsChanged)
             .filter_map(|d| {
                 let part = frames[d.component].parts.iter().find(|p| p.settings)?;
-                let key = part.key(self.mod_id);
+                let key = part.key(self.key_ns);
                 Some((
                     d.component,
                     Operand::Data(m.data(key.as_bytes().to_vec())),

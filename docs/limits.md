@@ -430,7 +430,11 @@ Limits are for each mod, each tick:
   from another mod yet: "`withdraw` is `cash`'s, and another mod can't call it in this
   compiler: it can fail, and a failure doesn't cross between mods yet". Nor can one
   that takes or gives a list, a map, a text, a `T?` or a trait's value.
-- A dependency's component is named on another entity only: not in `needs`.
+- A component may `needs` a dependency's `pub` component (`needs hinge: Hinge`): its
+  runs go only where the entity carries both, `hinge.toggle()` calls the dependency's
+  `pub fn` on the same entity through the host, and `on hinge.opened` hears its `pub
+  event`. Its `pub var`s aren't read from another mod yet, and client code and a block
+  still need only their own mod's components.
 - A dependency's `pub amount` is minted only where its owner grants it (its
   `data/declarations/mint_grants.ron`) and the mod lists `item.mint-granted` under
   `[permissions] uses`; without the node the build is refused (P0472).

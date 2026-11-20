@@ -1,8 +1,12 @@
 # The assets the example corpus assumes: one `kind key` per line. The `base:` keys are
 # the base library's, the others each example's own mods'. The conformance ladder
-# compiles every example against this catalog, as a build compiles a mod against its
-# own and its dependencies' data. A misspelled key in a deliberate mistake
-# (`base:brass_kye`) is left out on purpose.
+# compiles every example against this catalog and what the base library's packs
+# declare (a manifold-base checkout, read as a build reads a dependency's data
+# [K10a]), as a build compiles a mod against its own and its dependencies' data. The
+# compiler's own tests have no base checkout, so the `base:` keys stay listed here;
+# the end-to-end test `base_packs.rs` checks the base packs carry the ones they now
+# declare (the treasures, the two effects, base-blocks' stone, grass and glass). A
+# misspelled key in a deliberate mistake (`base:brass_kye`) is left out on purpose.
 
 # Items
 item base:brass_key

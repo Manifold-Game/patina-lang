@@ -363,7 +363,7 @@ impl Glue<'_> {
         let tid = b.set(ValTy::I64, Expr::Op(i64c(0)));
         for (k, c) in components.iter().enumerate() {
             let is = b.bin32(BinOp::Eq, l(ci), i32c(k as i32));
-            let id = type_id(&format!("{}:{}", self.mod_id, crate::decls::snake(&c.name))) as i64;
+            let id = type_id(&format!("{}:{}", self.key_ns, crate::decls::snake(&c.name))) as i64;
             b.if_(l(is), |b| b.assign(tid, Expr::Op(i64c(id))));
         }
         // TaskSpawn { owner { entity, component }, stack: [frame] }
@@ -591,7 +591,7 @@ impl Glue<'_> {
                             for d in loads {
                                 let tid = type_id(&format!(
                                     "{}:{}",
-                                    self.mod_id,
+                                    self.key_ns,
                                     crate::decls::snake(&frames[d.component].component.name)
                                 )) as i64;
                                 let is = b.bin64(BinOp::Eq, l(comp), i64c(tid));
