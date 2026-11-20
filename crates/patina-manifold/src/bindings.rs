@@ -54,6 +54,17 @@ pub enum ClientMember {
     Socket,
     /// `me`: the player at this machine.
     Me,
+    /// `camera`: this machine's camera this frame (`manifold:camera_view`), carried
+    /// as nothing [P6; reach-1].
+    Camera,
+    /// `camera.position`: the eye.
+    CameraPosition,
+    /// `camera.forward`: the unit view direction.
+    CameraForward,
+    /// `camera.up`: the unit up direction.
+    CameraUp,
+    /// `camera.fov`: the vertical field of view, as rendered.
+    CameraFov,
 }
 
 impl ClientMember {
@@ -65,6 +76,11 @@ impl ClientMember {
             "guest:draw.ring" => Self::Ring,
             "guest:socket" => Self::Socket,
             "guest:me" => Self::Me,
+            "guest:camera" => Self::Camera,
+            "guest:camera.position" => Self::CameraPosition,
+            "guest:camera.forward" => Self::CameraForward,
+            "guest:camera.up" => Self::CameraUp,
+            "guest:camera.fov" => Self::CameraFov,
             _ => return None,
         })
     }

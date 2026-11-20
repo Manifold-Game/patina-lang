@@ -1170,6 +1170,12 @@ impl Backend {
                 let f = glue.me_fn(&mut m)?;
                 m.functions.push(f);
             }
+            for name in client::CAMERA_FNS {
+                if any(&m, name) {
+                    let f = glue.camera_fn(&mut m, name)?;
+                    m.functions.push(f);
+                }
+            }
             let st = glue.client_state(&mut m);
             if client::client_faults(&mut m, st, &client_names) {
                 let f = glue.report_fn(&mut m)?;
@@ -2760,7 +2766,10 @@ impl Backend {
             read.dedup();
             client_systems.push(SystemDecl {
                 name: client::SYSTEM_SYNCED.into(),
-                read_set: vec![],
+                // A `sync` event's handler may read `me` and `camera` too: the
+                // engine fails a run that reads a resource its system didn't
+                // declare (reach-1).
+                read_set: client_resources(&m, &glue)?,
                 write_set: vec![],
                 components: read,
                 writes: sync_runs
@@ -2821,10 +2830,9 @@ impl Backend {
                     if dt {
                         ids.push(glue.frame_clock()?);
                     }
-                    // `me` reads the local player.
-                    if m.function(client::ME).is_some() {
-                        ids.push(glue.local_player()?);
-                    }
+                    // `me` reads the local player, and `camera` the camera.
+                    ids.extend(client_resources(&m, &glue)?);
+                    ids.sort_unstable();
                     ids
                 },
                 write_set: vec![],
@@ -3080,4 +3088,17 @@ impl Backend {
             pir: m,
         })
     }
+}
+
+/// The resources client code reads through what the module has: the local player
+/// for `me`, the camera for `camera` [P6; reach-1].
+fn client_resources(m: &patina_ir::Module, glue: &glue::Glue<'_>) -> Result<Vec<u64>, String> {
+    let mut ids = Vec::new();
+    if m.function(client::ME).is_some() {
+        ids.push(glue.local_player()?);
+    }
+    if client::CAMERA_FNS.iter().any(|f| m.function(f).is_some()) {
+        ids.push(glue.camera_view()?);
+    }
+    Ok(ids)
 }

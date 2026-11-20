@@ -760,3 +760,16 @@ host fn Entity.heal(amount: float, by: Entity? = none) = "Entity.heal"
 // Put `effect` on the entity by the effect's own rules for stacking, for its own
 // time or `for` a time. `by` is its source, credited with what it does.
 host fn Entity.apply_effect(effect: Effect, for: time? = none, by: Entity? = none) = "Entity.apply_effect"
+
+// ---- The camera [P6; reach-1] -------------------------------------------------------
+// This machine's camera this frame (`manifold:camera_view`): client code's, like `me`.
+// Its aspect, viewport, mode and controller aren't read (PROVISIONAL, reach-1).
+host type Camera: unit
+host let camera: Camera = "guest:camera"
+// Where the eye is.
+host let Camera.position: Vec3 = "guest:camera.position"
+// Where it looks, and which way is up for it: unit directions.
+host let Camera.forward: Vec3 = "guest:camera.forward"
+host let Camera.up: Vec3 = "guest:camera.up"
+// The vertical field of view, as rendered (zoom included).
+host let Camera.fov: angle = "guest:camera.fov"

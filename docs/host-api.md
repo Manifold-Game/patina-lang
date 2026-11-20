@@ -266,6 +266,7 @@ Names are `Kind.name`; a bare name takes the kind before it.
 |---|---|
 | `frame_clock` | `dt` and `on frame(dt:)` in client code [P6]. |
 | `local_player` | `me` in client code [P6]. |
+| `camera_view` | `camera` in client code: its `position`, `forward`, `up` and `fov` [P6; reach-1]. |
 
 ## Not reached
 
@@ -315,12 +316,6 @@ Names are `Kind.name`; a bare name takes the kind before it.
 | `World.player_changed_realm` | left out | `on player_entered_realm` is the same move, with the player's lasting id. |
 | `World.edit_refused` | left out | An edit is checked in its run (`set_block` fails `EditError`, `can_edit`); this event says the engine let one through that it then refused, an engine defect (its own words). |
 | `World.overflow` | left out | Records dropped past a handler inbox's limit: the engine's to report, not a script's to hear. PROVISIONAL, reach-1. |
-
-### Resources
-
-| Resource | Status | Why |
-|---|---|---|
-| `camera_view` | waits | Reach-1's item 5: `camera` in client code, which reads "the camera" (P6, dec:1289-1291). |
 
 ## Checking the corpus against the host
 

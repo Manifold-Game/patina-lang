@@ -51,6 +51,26 @@ pub const SOCKET: &str = "patina.client.socket";
 /// `patina.client.me() -> (peer, high, low, body, body id)`: the player at this
 /// machine, from `manifold:local_player`.
 pub const ME: &str = "patina.client.me";
+/// `camera.position`, `forward`, `up` and `fov`: this machine's camera this frame,
+/// from `manifold:camera_view` [P6; reach-1].
+pub const CAMERA_POSITION: &str = "patina.client.camera.position";
+pub const CAMERA_FORWARD: &str = "patina.client.camera.forward";
+pub const CAMERA_UP: &str = "patina.client.camera.up";
+pub const CAMERA_FOV: &str = "patina.client.camera.fov";
+/// Every camera function, as each member's.
+pub const CAMERA_FNS: [&str; 4] = [CAMERA_POSITION, CAMERA_FORWARD, CAMERA_UP, CAMERA_FOV];
+
+/// The camera function a camera member calls.
+pub fn camera_fn_name(member: crate::bindings::ClientMember) -> Option<&'static str> {
+    use crate::bindings::ClientMember as C;
+    Some(match member {
+        C::CameraPosition => CAMERA_POSITION,
+        C::CameraForward => CAMERA_FORWARD,
+        C::CameraUp => CAMERA_UP,
+        C::CameraFov => CAMERA_FOV,
+        _ => return None,
+    })
+}
 /// The most shapes one mod draws in a frame (the engine's `MAX_FRAME_SHAPES`).
 pub const MOST_SHAPES: i32 = 2048;
 /// Segments of a rope and of a ring.
@@ -193,6 +213,100 @@ impl Glue<'_> {
                 "this engine tells client code no local player (`resources.local_player`, E4): `me` isn't built against it"
                     .to_string()
             })
+    }
+
+    /// `manifold:camera_view`'s type id, after checking `CameraView` starts with what
+    /// this compiler reads at fixed offsets: `position` (`[f64; 3]`), `forward` and
+    /// `up` (`[f32; 3]`), `fov_y_rad` (`f32`) [P6; reach-1].
+    pub(crate) fn camera_view(&self) -> Result<u64, String> {
+        use patina_host::schema::{Prim, Ty as S};
+        let r = self
+            .bundle
+            .description
+            .resources
+            .get("camera_view")
+            .ok_or("this engine tells client code no camera (`resources.camera_view`)")?;
+        let shape = &self
+            .bundle
+            .schemas
+            .payloads
+            .get(&r.payload)
+            .ok_or_else(|| format!("the camera's payload `{}` has no schema", r.payload))?
+            .shape;
+        let S::Ref(t) = shape else {
+            return Err(format!("the camera's payload is {shape:?}, not a record"));
+        };
+        let fields = self.bundle.schemas.fields(t)?;
+        let arr = |p: Prim| S::Array(Box::new(S::Prim(p)), 3);
+        let want = [
+            ("position", arr(Prim::F64)),
+            ("forward", arr(Prim::F32)),
+            ("up", arr(Prim::F32)),
+            ("fov_y_rad", S::Prim(Prim::F32)),
+        ];
+        let same = fields.len() >= want.len()
+            && fields
+                .iter()
+                .zip(&want)
+                .all(|(f, (n, ty))| f.name == *n && f.ty == *ty);
+        if !same {
+            let have: Vec<String> = fields.iter().map(|f| format!("{}: {:?}", f.name, f.ty)).collect();
+            return Err(format!(
+                "the camera starts with {have:?}, not the eye, its directions and its field of view this compiler reads"
+            ));
+        }
+        Ok(r.type_id)
+    }
+
+    /// A camera function ([`CAMERA_FNS`]): the frame's camera read once, and the
+    /// member's values from its fixed offsets (the eye's `f64`s; a direction's and
+    /// the field of view's `f32`s, as `f64`s). No camera yet: the run is marked
+    /// faulted and gives zeros, and the calling client code returns, as for [`ME`].
+    pub(crate) fn camera_fn(&self, m: &mut Module, name: &str) -> Result<Function, String> {
+        let st = self.client_state(m);
+        let id = self.camera_view()?;
+        const READ: &str = "[method]resource-bundle-handle.read-resource";
+        let iface = self.iface("manifold:ecs/resource-bundle");
+        let (read, sig) = self.import(m, &iface, READ)?;
+        let opt = self.types.result_of(&iface, READ)?;
+        let (po, _) = self.types.option_payload(&opt)?;
+        let r = Self::answer_area(m, self.types.size(&opt).max(4));
+        // (offset, f64 or f32, how many)
+        let (at, wide, n) = match name {
+            CAMERA_POSITION => (0, true, 3),
+            CAMERA_FORWARD => (24, false, 3),
+            CAMERA_UP => (36, false, 3),
+            CAMERA_FOV => (48, false, 1),
+            other => return Err(format!("`{other}` is no camera function")),
+        };
+        let mut b = FnBuilder::new(name, vec![], vec![ValTy::F64; n]);
+        let bundle = b.set(ValTy::I32, Expr::Op(Operand::Global(self.bundle_global)));
+        let args = vec![l(bundle), i64c(id as i64), r.clone()];
+        self.checked(&sig, &args, &b)?;
+        b.emit(Inst::Call {
+            callee: read,
+            args,
+            results: vec![],
+        });
+        let has = b.load(MemTy::U8, r.clone(), 0);
+        let none = b.un(UnOp::Eqz, ValTy::I32, l(has));
+        b.if_(l(none), |b| {
+            b.emit(Inst::SetGlobal(st.faulted, i32c(1)));
+            b.ret(vec![Operand::F64(0f64.to_bits()); n]);
+        });
+        let cur = b.load(MemTy::I32, r.clone(), po);
+        let mut out = Vec::new();
+        for k in 0..n as u32 {
+            let v = if wide {
+                b.load(MemTy::F64, l(cur), at + 8 * k)
+            } else {
+                let bits = b.load(MemTy::I32, l(cur), at + 4 * k);
+                b.un(UnOp::F32BitsToF64, ValTy::I32, l(bits))
+            };
+            out.push(l(v));
+        }
+        b.ret(out);
+        Ok(b.finish())
     }
 
     /// [`ME`]: the player at this machine as a `Player` (connection, lasting id's

@@ -1382,6 +1382,17 @@ impl<'a> Glue<'a> {
                                     out.push(call(&name, args, results));
                                 }
                                 C::Me => out.push(call(crate::client::ME, args, results)),
+                                // The camera is nothing; each of its members reads
+                                // the frame's camera [P6; reach-1].
+                                C::Camera => {}
+                                C::CameraPosition
+                                | C::CameraForward
+                                | C::CameraUp
+                                | C::CameraFov => {
+                                    let name = crate::client::camera_fn_name(*member)
+                                        .expect("a camera member");
+                                    out.push(call(name, vec![], results));
+                                }
                                 C::Socket => {
                                     let a: Vec<Operand> = args
                                         .iter()
