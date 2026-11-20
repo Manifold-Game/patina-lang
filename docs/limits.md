@@ -186,12 +186,16 @@ Limits are for each mod, each tick:
 ## Damage, healing and effects
 
 - `entity.damage(amount, kind:, by:)`, `entity.heal(amount, by:)` and
-  `entity.apply_effect(effect, for:, by:)` are the engine's pipeline, not the base
-  library's `Health` and `Effects`, which aren't written in Patina yet (reach-1).
+  `entity.apply_effect(effect, for:, by:)` are the engine's pipeline. The base
+  library's `Health` (base-vitals) is written on them; `Effects` isn't yet (reach-1,
+  base-lib-2).
 - An effect is applied at level 1; a time is rounded to whole ticks, at least one.
   Nothing removes an effect, or reads what an entity has.
-- Nothing hears a hit, a heal or a death yet (`on damaged`, `on died`): those come
-  with the base library's `Health` (T7).
+- An entity's own hits, heals and death are heard through the `Vitals` host part
+  (`needs vitals: Vitals`, then `on vitals.damaged(amount, by, left)`, `healed`, and
+  `died(by)`, `by` an `Entity?`), which base's `Health` re-raises as
+  `on health.died(by:)`; a plain `on died` is no event (T7). What is left is the hit's
+  or heal's own report: no script reads a stat yet (engine ask E10).
 - A damage type or an effect the game doesn't have fails the run at the call; so does
   an op the engine's checks refuse (a negative heal, a mod without the permission).
 
@@ -429,12 +433,19 @@ Limits are for each mod, each tick:
 - A dependency's function that can fail (`fails`), or that waits, can't be called
   from another mod yet: "`withdraw` is `cash`'s, and another mod can't call it in this
   compiler: it can fail, and a failure doesn't cross between mods yet". Nor can one
-  that takes or gives a list, a map, a text, a `T?` or a trait's value.
+  that takes or gives a list, a map or a trait's value. A text crosses; so do a team
+  or another placed thing (by its lasting id) and a `T?` of anything that crosses
+  (base-lib-2, K2g).
 - A component may `needs` a dependency's `pub` component (`needs hinge: Hinge`): its
   runs go only where the entity carries both, `hinge.toggle()` calls the dependency's
   `pub fn` on the same entity through the host, and `on hinge.opened` hears its `pub
-  event`. Its `pub var`s aren't read from another mod yet, and client code and a block
-  still need only their own mod's components.
+  event`. Client code and a block still need only their own mod's components.
+- A `pub var` of a `pub` component is read by other mods (`v.Vault.visits`, or
+  `vault.visits` through `needs`): the mod makes a function that reads it, whether or
+  not it reads it itself, and a dependent's read is a call of that function through the
+  host, so its layout stays the mod's own. An amount reads as how much it holds. Other
+  mods never write it. Inside its own mod, `pub var` doesn't yet let another component
+  change it (C3's opt-out): only its component does.
 - A dependency's `pub amount` is minted only where its owner grants it (its
   `data/declarations/mint_grants.ron`) and the mod lists `item.mint-granted` under
   `[permissions] uses`; without the node the build is refused (P0472).

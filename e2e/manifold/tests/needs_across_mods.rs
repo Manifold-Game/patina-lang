@@ -7,7 +7,8 @@
 //! event opened` and a `pub fn toggle`) and the game's (`patina-e2e-door`, which
 //! depends on it: a `LockedDoor` that toggles the hinge when used, and a `DoorLog`
 //! that counts the hinge's `opened`). A door carries all three; a door without the
-//! hinge runs nothing.
+//! hinge runs nothing. The log also reads the hinge's `pub var swings` (K2b), through
+//! the function the door mod makes for it.
 
 mod support;
 
@@ -56,9 +57,11 @@ fn a_component_needs_another_mods_and_hears_its_event() {
         "",
         "pub component Hinge {
     sync var open = false
+    pub var swings = 0
     pub event opened
     pub fn toggle() {
         open = !open
+        swings += 1
         if open { emit opened }
     }
 }
@@ -78,8 +81,10 @@ fn a_component_needs_another_mods_and_hears_its_event() {
 component DoorLog {
     needs hinge: Hinge
     sync var heard = 0
+    sync var swings_seen = 0
     on hinge.opened {
         heard += 1
+        swings_seen = hinge.swings
     }
 }
 ",
@@ -164,22 +169,22 @@ component DoorLog {
     );
     assert_eq!(
         heard(&mut server, door_thing),
-        [1],
-        "and its event was heard"
+        [1, 1],
+        "and its event was heard, its `pub var swings` read through its getter"
     );
     support::use_entity(&mut server, body, door_thing);
     server.step_with(&mut [&mut ada], 4).unwrap();
     assert!(!open(&mut server, door_thing), "closed");
     assert_eq!(
         heard(&mut server, door_thing),
-        [1],
+        [1, 1],
         "closing raises nothing"
     );
 
     // Without the hinge the door runs nothing: no call, no problem.
     support::use_entity(&mut server, body, bare);
     server.step_with(&mut [&mut ada], 4).unwrap();
-    assert_eq!(heard(&mut server, bare), [0]);
+    assert_eq!(heard(&mut server, bare), [0, 0]);
     let problems = support::notices(&mut server);
     assert!(problems.is_empty(), "no problem: {problems:#?}");
     server.shutdown().unwrap();

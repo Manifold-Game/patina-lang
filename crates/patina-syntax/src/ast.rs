@@ -768,6 +768,10 @@ impl<'a> VarMember<'a> {
     pub fn name(self) -> Option<&'a SyntaxToken> {
         name_token(self.0)
     }
+    /// `pub var load = 0`: other mods read it [C3, X4].
+    pub fn is_pub(self) -> bool {
+        self.0.tokens().next().is_some_and(|t| t.text == "pub")
+    }
     pub fn sync(self) -> Option<SyncSpec> {
         let node = self.0.node(K::SyncModifier)?;
         let audience = node

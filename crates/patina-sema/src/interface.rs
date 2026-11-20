@@ -104,6 +104,23 @@ impl Interface {
                 };
                 let mut fns = String::new();
                 for m in c.members() {
+                    // A `pub var`, as it is written: a dependent reads it through the
+                    // function its mod makes for it, and its type is read as the
+                    // mod's own build reads it [K2b; the owner, 2026-11-20].
+                    if let ast::Member::Var(v) = m
+                        && v.is_pub()
+                    {
+                        let text = slice(v.syntax());
+                        let text = match v.syntax().node(patina_syntax::SyntaxKind::WasClause) {
+                            Some(w) => {
+                                src[v.syntax().range.start as usize..w.range.start as usize].trim()
+                            }
+                            None => text,
+                        };
+                        let one_line = text.split_whitespace().collect::<Vec<_>>().join(" ");
+                        fns.push_str(&format!("    {one_line}\n"));
+                        continue;
+                    }
                     if let ast::Member::Event(e) = m
                         && e.is_pub()
                     {

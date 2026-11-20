@@ -288,6 +288,9 @@ pub struct VarSig {
     pub init: Const,
     /// Its old names, newest first: `var load = 0.0 was items_on_belt` [O5].
     pub was: Vec<String>,
+    /// `pub var`: other mods read it, through the function its mod makes for it
+    /// [C3, X4; K2b].
+    pub public: bool,
 }
 
 /// `upgrade(old) { … }`: how a saved copy of the component from an older release
@@ -1063,6 +1066,39 @@ pub fn getter_name(var: &str) -> String {
 /// make costs one small function nobody calls.
 pub fn remote_reads(files: &[&SyntaxNode], components: &mut [ComponentSig]) {
     let mut read: Vec<(String, String)> = Vec::new();
+    // A `pub var` of a `pub` component is read by other mods: its function is made
+    // whether or not this mod reads it [K2b; the owner, 2026-11-20]. A dependency's
+    // component lists only those.
+    for tree in files {
+        let Some(sf) = ast::SourceFile::cast(tree) else {
+            continue;
+        };
+        for c in sf.components() {
+            let is_pub = c.syntax().tokens().next().is_some_and(|t| t.text == "pub");
+            let Some(name) = c.name().filter(|_| is_pub) else {
+                continue;
+            };
+            for m in c.members() {
+                if let ast::Member::Var(v) = m
+                    && v.is_pub()
+                    && let Some(var) = v.name()
+                {
+                    let pair = (name.text.clone(), var.text.clone());
+                    if !read.contains(&pair) {
+                        read.push(pair);
+                    }
+                }
+            }
+        }
+    }
+    for c in components.iter().filter(|c| c.foreign.is_some()) {
+        for v in &c.vars {
+            let pair = (c.name.clone(), v.name.clone());
+            if !read.contains(&pair) {
+                read.push(pair);
+            }
+        }
+    }
     for tree in files {
         for node in tree.descendants() {
             let Some(e) = ast::Expr::cast(node) else {
@@ -1099,7 +1135,11 @@ pub fn remote_reads(files: &[&SyntaxNode], components: &mut [ComponentSig]) {
             if c.func(&name).is_some() || c.func(var).is_some() || ty.is_error() {
                 continue;
             }
-            let qualified = format!("{}.{name}", c.name);
+            // A dependency's is named by its mod, as its other functions are [X4].
+            let qualified = match &c.foreign {
+                Some(module) => format!("{module}::{}.{name}", c.name),
+                None => format!("{}.{name}", c.name),
+            };
             // An amount read from another entity is how much it holds: reading it
             // moves nothing (`buyer.CoinPurse.balance < price`) [O7].
             let ty = match ty {
@@ -1376,6 +1416,7 @@ pub fn waiting_timers(components: &mut [ComponentSig]) {
                     audience: Audience::Server,
                     init: Const::None,
                     was: Vec::new(),
+                    public: false,
                 },
             ));
         }
@@ -1799,6 +1840,7 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
                         audience: Audience::Server,
                         init: Const::Int(0),
                         was: Vec::new(),
+                        public: false,
                     })),
                 },
                 Member::Setting(s) => match setting_sig(s, cx, &mut out.diagnostics) {
@@ -3431,6 +3473,7 @@ fn var_sig(v: ast::VarMember<'_>, cx: &ItemCx<'_>, diags: &mut Vec<Diagnostic>) 
             audience,
             init: Const::Int(0),
             was: v.was().iter().map(|t| t.text.clone()).collect(),
+            public: v.is_pub(),
         });
     }
     let init = v
@@ -3500,6 +3543,7 @@ fn var_sig(v: ast::VarMember<'_>, cx: &ItemCx<'_>, diags: &mut Vec<Diagnostic>) 
         audience,
         init,
         was: v.was().iter().map(|t| t.text.clone()).collect(),
+        public: v.is_pub(),
     })
 }
 

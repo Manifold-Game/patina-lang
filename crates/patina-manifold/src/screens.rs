@@ -159,6 +159,7 @@ mod tests {
                 audience,
                 init: Const::Int(0),
                 was: vec![],
+                public: false,
             }],
             settings: vec![],
             needs: vec![],

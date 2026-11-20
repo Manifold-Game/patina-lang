@@ -233,6 +233,12 @@ pub fn hooks<'a>(
             if !f.public || !own || f.params.len() > 1 {
                 continue;
             }
+            // A brain hands a hook the entity it is about, and nothing else: a
+            // function whose one value is anything else (`of(team: Team)`) is no hook
+            // [base-lib-2].
+            if f.params.first().is_some_and(|p| p.ty != Ty::Entity) {
+                continue;
+            }
             let Some(shape) = shape_of(prelude, f.ret) else {
                 continue;
             };

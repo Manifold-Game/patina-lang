@@ -112,8 +112,9 @@ fn var(v: &VarSig, s: &mut Sides) {
         audience,
         init,
         was,
+        public,
     } = v;
-    s.what(&(name, ty, audience, init, was));
+    s.what(&(name, ty, audience, init, was, public));
     s.place(name_range);
 }
 

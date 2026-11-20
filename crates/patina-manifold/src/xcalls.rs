@@ -62,8 +62,15 @@ pub fn signature(prelude: &HostPrelude, f: &FnSig, amount: &dyn Fn(u16) -> Strin
 
 /// Whether a `pub fn` of a `pub` component is one other mods may call
 /// ([`HostPrelude::not_callable`]).
-pub fn callable(prelude: &HostPrelude, f: &FnSig) -> bool {
-    f.public && f.getter.is_none() && f.held.is_none() && prelude.not_callable(f).is_none()
+pub fn callable(prelude: &HostPrelude, c: &ComponentSig, f: &FnSig) -> bool {
+    // The function made to read a `pub var`: other mods read it so [K2b; the owner,
+    // 2026-11-20]. Another var's stays the mod's.
+    let getter_ok = match f.getter {
+        None => true,
+        Some(patina_sema::items::Got::Var(i)) => c.vars.get(i).is_some_and(|v| v.public),
+        Some(_) => false,
+    };
+    f.public && getter_ok && f.held.is_none() && prelude.not_callable(f).is_none()
 }
 
 impl Glue<'_> {
