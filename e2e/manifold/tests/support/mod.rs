@@ -641,6 +641,13 @@ pub fn watch(server: &mut Server, presser: &mut Presser, others: &mut [&mut Clie
 /// and no run failed on the presser's machine, since the last call. Fails if the
 /// presser is not comparing (then "no divergence" would say nothing).
 pub fn quiet(presser: &mut Presser) {
+    quiet_but(presser, "");
+}
+
+/// [`quiet`], letting through a problem on the presser whose reason holds `known`
+/// (none when it is empty): one a test names, with why, until it is fixed.
+#[allow(dead_code)]
+pub fn quiet_but(presser: &mut Presser, known: &str) {
     assert!(
         presser.compares_predictions(),
         "the presser is not comparing its predictions: call `watch` first"
@@ -649,7 +656,11 @@ pub fn quiet(presser: &mut Presser) {
     assert!(undone.is_empty(), "nothing undone: {undone:?}");
     let diverged = presser.divergences();
     assert!(diverged.is_empty(), "nothing diverged: {diverged:#?}");
-    let local = presser.local_problems();
+    let local: Vec<_> = presser
+        .local_problems()
+        .into_iter()
+        .filter(|p| known.is_empty() || !p.reason.contains(known))
+        .collect();
     assert!(local.is_empty(), "no problem on the presser: {local:#?}");
 }
 

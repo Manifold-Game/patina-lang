@@ -3,8 +3,7 @@
 //! (its committed component, built from `base-items/scripts/coins.pta`), and a mod of
 //! a game that pays into it. The purse is keyed `base:coin_purse` and its functions
 //! `base-items::CoinPurse.<fn>` (K1), so the engine must key a code module's
-//! components in the namespace it declares (engine ask E7): until the slice has E7
-//! this test is ignored, and fails on the purse's key when run.
+//! components in the namespace it declares (engine ask E7, in bulk-11).
 //!
 //! A player's body carries the purse (Studio › Experience › Player components); a
 //! placed thing of the game's mod pays whoever uses it 3 coins with `earn`, minted in
@@ -20,8 +19,6 @@ const PACK: &str = "patina-e2e-purse-holders";
 const OWNER_PART: &str = "base:coin_purse--owner";
 
 #[test]
-#[ignore = "needs the engine's E7 (a code module's components keyed in its namespace): \
-            run with --ignored once the slice has it"]
 fn a_game_pays_into_the_base_librarys_purse() {
     home();
     let tmp = tempfile::tempdir().unwrap();
