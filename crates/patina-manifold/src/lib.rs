@@ -895,11 +895,33 @@ impl Backend {
                 }
                 m.functions.push(decoder);
                 if !part.settings {
+                    // A list var's words for a list longer than the engine keeps
+                    // [lang-core-2]: in a module only when it has one.
+                    let too_many: Vec<(usize, (patina_ir::Operand, patina_ir::Operand))> = part
+                        .vars
+                        .iter()
+                        .filter(|&&i| matches!(fr.component.vars[i].ty, Ty::List(_)))
+                        .map(|&i| {
+                            let words = format!(
+                                "`{}` holds more than 65,536 items, the most a list kept in a var holds",
+                                fr.component.vars[i].name
+                            );
+                            let len = words.len() as i32;
+                            (
+                                i,
+                                (
+                                    patina_ir::Operand::Data(m.data(words.into_bytes())),
+                                    patina_ir::Operand::I32(len),
+                                ),
+                            )
+                        })
+                        .collect();
                     m.functions.push(codec::part_encoder(
                         &glue::encode_name(input.mod_id, part),
                         fr.component,
                         part,
                         &fr.layout,
+                        &too_many,
                     ));
                 }
             }
@@ -912,7 +934,14 @@ impl Backend {
             .iter()
             .any(|f| calls(&f.body, patina_ir::lower::task_rt::VAR_FOUND))
         {
-            let fns = glue.var_entity_fns(&mut m)?;
+            // A var that is sent to players' machines and names an entity: there the
+            // engine sends the entity as that machine knows it, with no lasting id.
+            let synced = frames.iter().any(|fr| {
+                fr.component.vars.iter().any(|v| {
+                    v.audience != patina_sema::Audience::Server && decls::names_an_entity(v.ty)
+                })
+            });
+            let fns = glue.var_entity_fns(&mut m, synced)?;
             m.functions.extend(fns);
         }
         // Glue asks this before a call only the server answers.
@@ -2761,6 +2790,9 @@ impl Backend {
         // The map functions the code calls, and no others.
         let maps = patina_ir::maps::used(&m.functions);
         m.functions.extend(maps);
+        // The list functions the code calls, and no others [lang-core-2].
+        let lists = patina_ir::lists::used(&m.functions);
+        m.functions.extend(lists);
 
         let core = patina_wasm::assemble(&m, PRODUCER)?;
         // A mod that declares no system exports no `plugin-systems` [rung 15]; a mod

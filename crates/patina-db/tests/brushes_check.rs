@@ -329,7 +329,7 @@ fn a_brushs_lists_are_read_by_index_and_drawn_from() {
         return;
     };
     assert!(o.errors().is_empty(), "{:#?}", o.errors());
-    // `random(from:)` takes a list by its name; a list is indexed by a whole number.
+    // `random(from:)` takes a list by its name; a list is indexed by an `int`.
     let Some(o) = alone(
         "brush Bands {
     let bands: [Block] = [@base:stone, @base:sandstone]
@@ -341,8 +341,8 @@ fn a_brushs_lists_are_read_by_index_and_drawn_from() {
     ) else {
         return;
     };
-    assert!(codes(&o).contains(&"P0918"), "{:#?}", o.errors());
-    // Outside a brush, indexing a list isn't built yet.
+    assert!(codes(&o).contains(&"P0437"), "{:#?}", o.errors());
+    // Outside a brush a list is indexed the same way [lang-core-2].
     let Some(o) = alone(
         "component Bands {
     let lucky: [int] = [3, 7]
@@ -355,7 +355,7 @@ fn a_brushs_lists_are_read_by_index_and_drawn_from() {
     ) else {
         return;
     };
-    assert_eq!(codes(&o), ["P0918"]);
+    assert!(o.errors().is_empty(), "{:#?}", o.errors());
 }
 
 /// Each brush has its own `cell` and functions, as each component has its own: two

@@ -1751,10 +1751,16 @@ impl Db {
                 patina_sema::Ty::Opt(i) => matches!(*i, patina_sema::Ty::Thing(_)),
                 _ => false,
             };
+            // A thing in a list kept across a wait, or in a component's var, is
+            // kept past the tick too [C19; lang-core-2].
+            let thing =
+                |t: patina_sema::Ty| thing(t) || matches!(t, patina_sema::Ty::List(i) if thing(*i));
             let kept = bodies.iter().any(|(ci, which, body, _)| {
                 matches!(which, BodyRef::Fn(fi) if components[*ci].fns[*fi].waits)
                     && body.locals.iter().any(|l| thing(l.ty))
-            });
+            }) || components
+                .iter()
+                .any(|c| c.vars.iter().any(|v| thing(v.ty)));
             let mut searched: std::collections::BTreeSet<u16> = Default::default();
             for (_, _, body, _) in &bodies {
                 patina_sema::thir::walk(&body.stmts, &mut |n| {
@@ -1806,7 +1812,11 @@ impl Db {
             let line = starts.partition_point(|s| *s <= from) as u32;
             let line_start = starts[line as usize - 1];
             let stretch = &text[line_start as usize..to as usize];
-            let layout = frame::layout(&components[*ci]);
+            // As wide as the mod's things, as the link lays the frame out: a thing
+            // kept in a var takes its six values there [C19; lang-core-2].
+            let layout = patina_ir::lower::with_thing_width(names.wide_things, || {
+                frame::layout(&components[*ci])
+            });
             let resumable = matches!(which, BodyRef::Fn(fi) if components[*ci].fns[*fi].waits);
             let key = key(&(body, line, stretch, file_ix, &layout, resumable, &names));
             let lower = || {

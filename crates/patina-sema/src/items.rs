@@ -3121,6 +3121,19 @@ fn var_sig(v: ast::VarMember<'_>, cx: &ItemCx<'_>, diags: &mut Vec<Diagnostic>) 
         // A list has no name of its own: the whole of it is where it is written.
         let at = t.name().map_or(t.range(), |n| n.range);
         match cx.type_ref(t, diags) {
+            // The engine keeps composites at most 8 deep [lang-core-2].
+            Some(ty) if var_type_ok(ty) && composite_depth(ty) > 8 => {
+                diags.push(Diagnostic::error(
+                    "P0407",
+                    at,
+                    format!(
+                        "`{}` nests {} deep, and the engine keeps at most 8: lists, maps (two each), structs and optionals count",
+                        name.text,
+                        composite_depth(ty)
+                    ),
+                ));
+                None
+            }
             Some(ty) if var_type_ok(ty) => Some((ty, at)),
             Some(ty) => {
                 // What was found in the world is named by what it offers.
@@ -3271,6 +3284,8 @@ fn var_type_ok(ty: Ty) -> bool {
         // A map of ints, strings or players to what a map's value may be [A5;
         // rung 13].
         Ty::Map(kv) if map_key_ok(kv.0) => map_value_ok(kv.1),
+        // A list of what a kept list may hold [T3; lang-core-2].
+        Ty::List(t) => list_item_ok(*t),
         // A place, or a struct of plain values, that may be missing: saved and
         // synced as an optional record [A4, F1].
         Ty::Opt(t) => match *t {
@@ -3294,6 +3309,9 @@ fn var_type_ok(ty: Ty) -> bool {
             | Ty::Str
             | Ty::Text
             | Ty::Player => true,
+            // A thing found through a trait: kept by its lasting form, `none` once
+            // its entity is gone (dec:1446-1452) [C19; lang-core-2].
+            Ty::Thing(_) => true,
             _ => false,
         },
         _ => false,
@@ -3309,6 +3327,8 @@ fn map_value_ok(ty: Ty) -> bool {
         // A string, in a map's value or a record kept in one [rung 13, after stage 6].
         Ty::Player | Ty::Amount(_) | Ty::Str => true,
         Ty::Host(h) if h.repr == crate::ty::Repr::Stack => true,
+        // A list or a map, of what a kept list holds [lang-core-2].
+        Ty::List(_) | Ty::Map(_) => list_item_ok(t),
         other => record_field_ok(other),
     };
     match ty {
@@ -3323,9 +3343,65 @@ fn map_value_ok(ty: Ty) -> bool {
     }
 }
 
-/// A map's key: an int, a string (`<quest>/<task>`) or a player [A5; rung 13].
+/// A map's key: an int, a string (`<quest>/<task>`), a player, an enum's case or a
+/// team (a placed thing, by its lasting id) [A5; rung 13; lang-core-2].
 fn map_key_ok(ty: Ty) -> bool {
-    matches!(ty, Ty::Int | Ty::Str | Ty::Player)
+    matches!(ty, Ty::Int | Ty::Str | Ty::Player | Ty::Enum(_))
+        || matches!(ty, Ty::Host(h) if h.repr == crate::ty::Repr::Placed)
+}
+
+/// What a list kept in a var may hold [T3; lang-core-2]: what a saved record's
+/// field may be, a string or text, a player, an entity (one that is gone drops out
+/// of the list), a struct of those, one that may be missing, or a list of those.
+/// Nothing unique: a list's items are copied.
+fn list_item_ok(ty: Ty) -> bool {
+    match ty {
+        // A thing, as an entity, drops out of the list when its entity is gone
+        // [C19; lang-core-2].
+        Ty::Str | Ty::Text | Ty::Player | Ty::Entity | Ty::Thing(_) => true,
+        Ty::List(t) => list_item_ok(*t),
+        // A map of what a kept list may hold [A5; lang-core-2].
+        Ty::Map(kv) => map_key_ok(kv.0) && !kv.1.is_unique() && list_item_ok(kv.1),
+        Ty::Struct(s) => s.fields.iter().all(|(_, f)| match f {
+            Ty::Str | Ty::Text | Ty::Player => true,
+            Ty::List(t) => list_item_ok(**t),
+            Ty::Map(_) => list_item_ok(*f),
+            other => record_field_ok(*other),
+        }),
+        Ty::Opt(t) => !matches!(*t, Ty::Opt(_)) && list_item_ok(*t),
+        other => record_field_ok(other),
+    }
+}
+
+/// How deep a var of type `ty` nests the engine's composites (lists, options,
+/// records and enums; a map is a list of records): the engine keeps at most 8
+/// (`MAX_COMPOSITE_DEPTH`) [lang-core-2].
+pub fn composite_depth(ty: Ty) -> usize {
+    match ty {
+        Ty::List(t) => 1 + composite_depth(*t),
+        Ty::Map(kv) => 2 + composite_depth(kv.0).max(composite_depth(kv.1)),
+        Ty::Struct(s) => {
+            1 + s
+                .fields
+                .iter()
+                .map(|(_, f)| composite_depth(*f))
+                .max()
+                .unwrap_or(0)
+        }
+        Ty::Payload(p) => {
+            1 + p
+                .cases
+                .iter()
+                .flat_map(|(_, fs)| fs.iter().map(|(_, f)| composite_depth(*f)))
+                .max()
+                .unwrap_or(0)
+        }
+        Ty::Opt(t) if t.has_niche() && !matches!(*t, Ty::Enum(_)) => composite_depth(*t),
+        Ty::Opt(t) => 1 + composite_depth(*t),
+        Ty::Player | Ty::Enum(_) => 1,
+        Ty::Host(h) if matches!(h.repr, crate::ty::Repr::Point | crate::ty::Repr::Stack) => 1,
+        _ => 0,
+    }
 }
 
 /// A type a saved record's field may have: plain numbers, bools, enum cases and
@@ -3357,6 +3433,57 @@ fn var_init(
     cx: &ItemCx<'_>,
     diags: &mut Vec<Diagnostic>,
 ) -> Option<(Const, Ty, TextRange)> {
+    // A list kept in a var starts as a list written out of values [T3; lang-core-2].
+    if let ExprKind::List(items) = e.kind() {
+        let mut item = want.and_then(Ty::item);
+        let mut out = Vec::new();
+        for x in items {
+            match written(x, item, cx.prelude, diags) {
+                Written::Value(c, ty, range) => {
+                    let to = *item.get_or_insert(ty);
+                    match fit(c, ty, to) {
+                        Some((c, _)) => out.push(c),
+                        None => {
+                            diags.push(Diagnostic::error(
+                                "P0301",
+                                range,
+                                format!(
+                                    "`{var}` holds {}, and this is {}",
+                                    a_type(cx.prelude, to),
+                                    a_type(cx.prelude, ty)
+                                ),
+                            ));
+                            return None;
+                        }
+                    }
+                }
+                Written::Reported => return None,
+                _ => {
+                    diags.push(
+                        Diagnostic::error(
+                            "P0409",
+                            x.range(),
+                            "a list's starting items are values written out in this compiler",
+                        )
+                        .help("numbers, strings, bools or enum cases; add the rest in code"),
+                    );
+                    return None;
+                }
+            }
+        }
+        let Some(item) = item else {
+            diags.push(
+                Diagnostic::error(
+                    "P0412",
+                    e.range(),
+                    format!("`{var}` starts empty, so say what it holds"),
+                )
+                .help("give it a type: `var queue: [Player] = []`"),
+            );
+            return None;
+        };
+        return Some((Const::List(out), Ty::list(item), e.range()));
+    }
     match written(e, want, cx.prelude, diags) {
         Written::Value(c, ty, range) => Some((c, ty, range)),
         Written::Reported => None,
@@ -3609,6 +3736,7 @@ fn default_of(ty: Ty) -> Const {
     match ty {
         Ty::Opt(_) => Const::None,
         Ty::Map(_) => Const::Empty,
+        Ty::List(_) => Const::List(Vec::new()),
         Ty::Bool => Const::Bool(false),
         Ty::Str | Ty::Text => Const::Str(String::new()),
         t if t.is_floating() => Const::float(0.0),
@@ -4543,7 +4671,7 @@ pub fn written_type(
                 "P0920",
                 key_ref.range(),
                 format!(
-                    "a map's keys are ints, strings or players in this compiler, and this is {}",
+                    "a map's keys are ints, strings, players, enum cases or teams in this compiler, and this is {}",
                     a_type(prelude, key)
                 ),
             ));

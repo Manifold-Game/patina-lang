@@ -26,9 +26,9 @@ use crate::items::{
 };
 use crate::prelude::{HostPrelude, MemberKind};
 use crate::thir::{
-    AmountOp, Arm, BinOp, BodyKind, Expr, ExprKind, InterpPart, ListFn, Local, LocalId, MapAll,
-    MapOp, Node, Pat, Place, QueryOf, RaceArm, RangeKind, RoundMode, Stmt, StrOp, Trigger,
-    TypedBody, UnOp, VecOp, Wait, WaitKind,
+    AmountOp, Arm, BinOp, BodyKind, Expr, ExprKind, InterpPart, ListEdit, ListFn, Local, LocalId,
+    MapAll, MapHome, MapOp, Node, Pat, Place, QueryOf, RaceArm, RangeKind, RoundMode, Stmt, StrOp,
+    Trigger, TypedBody, UnOp, VecOp, Wait, WaitKind,
 };
 use crate::ty::{Names, Ty};
 
@@ -120,6 +120,7 @@ pub fn check_body(cx: CheckCx<'_>, component: usize, body: BodySyntax<'_>) -> Ch
         let_bound: Vec::new(),
         stmt_node: TextRange::default(),
         list_loops: Vec::new(),
+        waiting_loops: Vec::new(),
         timer: false,
         pending: Vec::new(),
         closure: None,
@@ -459,7 +460,12 @@ struct Cx<'a> {
     /// m`) the code being checked is inside: where each starts, and whether it
     /// goes over a map. What it goes over is this run's alone, so nothing waits
     /// inside one.
-    list_loops: Vec<(TextRange, bool)>,
+    /// Each loop over a list or map the checker is inside: the loop's name, whether
+    /// it is over a map, and whether its items name entities.
+    list_loops: Vec<(TextRange, bool, bool)>,
+    /// The loops over lists whose bodies wait: each becomes a `while` over the
+    /// list and its place, which a paused call keeps [lang-core-2].
+    waiting_loops: Vec<TextRange>,
     /// The body is an `on every` timer's code [T5]: it can't wait.
     timer: bool,
     /// Statements the one being checked needs before it (a range's ends, worked out
@@ -752,6 +758,9 @@ enum MemberOf {
     DataRevision,
     /// `out.add(q)` on a list a run keeps in a `var` local [rung 13].
     ListAdd,
+    /// `insert(v, at: i)` and `remove(at: i)` on a list kept in a `var`
+    /// [lang-core-2].
+    ListEdit(ListEdit),
     /// `team.add(QuestProgress)` on an entity, a player or a placed thing
     /// [rung 13].
     AddComponent,
@@ -1453,6 +1462,12 @@ impl Cx<'_> {
                 | ExprKind::RemoteCall { .. }
                 | ExprKind::TraitCall { .. }
                 | ExprKind::ListAdd { .. }
+                | ExprKind::ListEdit { .. }
+                | ExprKind::MapPut { .. }
+                | ExprKind::MapAt {
+                    op: MapOp::Remove,
+                    ..
+                }
                 | ExprKind::AddComponent { .. }
                 | ExprKind::Print { .. }
                 | ExprKind::AmountVar { .. }
@@ -1676,10 +1691,17 @@ impl Cx<'_> {
                 if !carried.is_empty() {
                     self.withs.push((local, carried, name.range.end));
                 }
-                self.list_loops.push((name.range, false));
+                // An entity or a thing gone while the loop waits drops out of the
+                // list it kept, which would move the items after it.
+                let drops = matches!(item, Ty::Entity | Ty::Thing(_));
+                self.list_loops.push((name.range, false, drops));
                 let body = self.loop_body(f.body());
                 self.list_loops.pop();
                 self.scopes.pop();
+                if let Some(at) = self.waiting_loops.iter().position(|r| *r == name.range) {
+                    self.waiting_loops.remove(at);
+                    return Some(self.for_in_waiting(name, local, list, body, range));
+                }
                 return Some(Stmt::ForIn {
                     local,
                     list,
@@ -1706,6 +1728,82 @@ impl Cx<'_> {
             body,
             range,
         })
+    }
+
+    /// `for x in xs` whose body waits [lang-core-2]: the list worked out once into a
+    /// local no source can name (`x#list`), and a `while` over its places (`x#`),
+    /// each turn taking the item at its place. A paused call keeps both locals as it
+    /// keeps any local, so the loop goes on over the list as it was when it began.
+    #[inline(never)]
+    fn for_in_waiting(
+        &mut self,
+        name: &SyntaxToken,
+        local: LocalId,
+        list: Expr,
+        body: Vec<Stmt>,
+        range: TextRange,
+    ) -> Stmt {
+        let at = name.range;
+        let list_ty = list.ty;
+        let item = list_ty.item().unwrap_or(Ty::Error);
+        let held = self.declare(&format!("{}#list", name.text), list_ty, false, at, None);
+        let place = self.declare(&format!("{}#", name.text), Ty::Int, true, at, None);
+        let read = |id: LocalId, ty: Ty| Expr {
+            kind: ExprKind::Local(id),
+            ty,
+            range: at,
+        };
+        self.pending.push(Stmt::Let {
+            local: held,
+            init: list,
+            range: at,
+        });
+        self.pending.push(Stmt::Let {
+            local: place,
+            init: Expr {
+                kind: ExprKind::Int(0),
+                ty: Ty::Int,
+                range: at,
+            },
+            range: at,
+        });
+        let cond = Expr {
+            kind: ExprKind::Binary(
+                BinOp::Lt,
+                Box::new(read(place, Ty::Int)),
+                Box::new(count_of(Box::new(read(held, list_ty)), at)),
+            ),
+            ty: Ty::Bool,
+            range: at,
+        };
+        let mut turn = vec![Stmt::Let {
+            local,
+            init: Expr {
+                kind: ExprKind::ListItem {
+                    list: Box::new(read(held, list_ty)),
+                    index: Box::new(read(place, Ty::Int)),
+                },
+                ty: item,
+                range: at,
+            },
+            range: at,
+        }];
+        turn.extend(body);
+        Stmt::While {
+            cond,
+            body: turn,
+            step: vec![Stmt::Assign {
+                place: Place::Local(place),
+                op: Some(BinOp::Add),
+                value: Expr {
+                    kind: ExprKind::Int(1),
+                    ty: Ty::Int,
+                    range: at,
+                },
+                range: at,
+            }],
+            range,
+        }
     }
 
     /// `for i in a..b`: every whole number from `a` to `b`, `b` included [T4]. Both
@@ -2945,7 +3043,7 @@ impl Cx<'_> {
     fn expr_end(&mut self, out: &mut Expr, map_ok: bool, expected: Option<Ty>) {
         // A map is asked what it holds, or looped over: it is not a value of its
         // own in this compiler [A5].
-        if !map_ok && matches!(out.ty, Ty::Map(_)) {
+        if !map_ok && matches!(out.ty, Ty::Map(kv) if kv.1.is_unique()) {
             self.not_a_map_value(out);
         }
         if let Some(want) = expected {
@@ -2977,7 +3075,11 @@ impl Cx<'_> {
                 ty: expected.unwrap_or(Ty::Error),
                 range,
             },
-            AK::List(_) => self.list_expr(range),
+            // `[5, 8, 12]` anywhere a value goes [T3; lang-core-2].
+            AK::List(items) => {
+                let items: Vec<ast::Expr<'_>> = items.into_iter().collect();
+                self.list_literal(&items, expected, range)
+            }
             AK::OptField { name, .. } => self.opt_field(name, range),
             AK::Closure { .. } => {
                 // A closure is not a value in this compiler: the list functions read
@@ -2993,15 +3095,21 @@ impl Cx<'_> {
                 error_expr(range)
             }
             AK::Index { base, args } => self.index(e, base, &args),
-            AK::Map(_) => {
-                // `[:]` is a map var's starting value; a map is not a value [A5].
-                self.report(diag(|| {
-                    Diagnostic::error(
-                        "P0920",
-                        range,
-                        "a map is written only as a var's starting value in this compiler: `var listings: [int: Listing] = [:]`",
-                    )
-                }));
+            // `[:]` where a map is wanted: no entries [A5; lang-core-2].
+            AK::Map(entries) if entries.is_empty() && matches!(expected, Some(Ty::Map(_))) => {
+                Expr {
+                    kind: ExprKind::EmptyMap,
+                    ty: expected.unwrap_or(Ty::Error),
+                    range,
+                }
+            }
+            AK::Map(entries) => {
+                let words = if entries.is_empty() {
+                    "`[:]` is an empty map: say what it maps where it is kept, `var counts: [string: int] = [:]`"
+                } else {
+                    "a map is written out empty in this compiler, `[:]`: put its entries in with `m[key] = value`"
+                };
+                self.report(diag(|| Diagnostic::error("P0920", range, words)));
                 error_expr(range)
             }
             _ => error_expr(range),
@@ -3505,17 +3613,7 @@ impl Cx<'_> {
                         .help("call it, or `start` a function that waits")
                     }));
                 }
-                if let Some(a) = args.iter().find(|a| a.ty.holds_a_list()) {
-                    let at = a.range;
-                    self.report(diag(|| {
-                        Diagnostic::error(
-                            "P0819",
-                            at,
-                            "a list can't be handed to a task in this compiler yet: the task would keep it across its waits.",
-                        )
-                        .help("Hand the task what it needs to find them again.")
-                    }));
-                }
+
                 let params = f.params.iter().map(|p| p.ty).collect();
                 Expr {
                     kind: ExprKind::Start {
@@ -3543,15 +3641,118 @@ impl Cx<'_> {
         }
     }
 
-    fn list_expr(&mut self, range: TextRange) -> Expr {
-        self.report(diag(|| {
-            Diagnostic::error(
-                "P0906",
-                range,
-                "this compiler takes a list only from a query, or written out after `for … in`",
-            )
-        }));
-        error_expr(range)
+    /// `[a, b, c]` written out: each item worked out in order, of the type the
+    /// first (or the place it goes) gives [T3; lang-core-2]. An empty list needs
+    /// its type from where it goes.
+    #[inline(never)]
+    fn list_literal(
+        &mut self,
+        items: &[ast::Expr<'_>],
+        expected: Option<Ty>,
+        range: TextRange,
+    ) -> Expr {
+        if items.is_empty() {
+            self.report(diag(|| {
+                Diagnostic::error(
+                    "P0906",
+                    range,
+                    "an empty list says what it holds where it is kept",
+                )
+                .help("write the type: `var queue: [Player] = []`")
+            }));
+            return error_expr(range);
+        }
+        let mut want = expected.and_then(Ty::item);
+        let mut out = Vec::with_capacity(items.len());
+        for x in items {
+            let e = self.expr(*x, want);
+            if want.is_none() && !e.ty.is_error() && e.ty != Ty::None {
+                want = Some(e.ty);
+            }
+            if let Some(w) = want {
+                self.expect(&e, w, "each item");
+            }
+            out.push(e);
+        }
+        let item = want.unwrap_or(Ty::Error);
+        if item.is_unique() {
+            let what = self.a(item);
+            self.report(diag(|| {
+                Diagnostic::error(
+                    "P0906",
+                    range,
+                    format!("a list holds values that can be copied, and this is {what}"),
+                )
+                .help("keep each in a map's entry or a var of its own")
+            }));
+            return error_expr(range);
+        }
+        Expr {
+            kind: ExprKind::ListOf(out),
+            ty: Ty::list(item),
+            range,
+        }
+    }
+
+    /// The one index in a list's brackets: an int, bare [lang-core-2].
+    fn list_index(&mut self, args: &[ast::Arg<'_>], range: TextRange) -> Option<Expr> {
+        let [one] = args else {
+            self.report(diag(|| {
+                Diagnostic::error("P0918", range, "a list takes one index: `queue[2]`")
+            }));
+            self.args_alone(Some(args));
+            return None;
+        };
+        if let Some(l) = one.label() {
+            let at = l.range;
+            self.report(diag(|| {
+                Diagnostic::error("P0918", at, "a list's index stands alone: `queue[2]`")
+            }));
+        }
+        let v = one.value()?;
+        let index = self.expr(v, Some(Ty::Int));
+        self.expect(&index, Ty::Int, "a list's index");
+        Some(index)
+    }
+
+    /// The place a list that changes is kept: a `var` local or a component var
+    /// [lang-core-2]. Said when it is neither.
+    fn list_place(&mut self, list: &Expr, what: &str) -> Option<Place> {
+        match list.kind {
+            ExprKind::Local(id) => {
+                let local = &self.locals[id.0 as usize];
+                if local.mutable {
+                    return Some(Place::Local(id));
+                }
+                let (decl, name) = (local.range, local.name.clone());
+                let at = list.range;
+                self.report(diag(|| {
+                    Diagnostic::error(
+                        "P0309",
+                        at,
+                        format!("`{name}` can't change: only a `var` can"),
+                    )
+                    .label(decl, "declared here")
+                    .help("declare a local with `var` to change it later")
+                }));
+                None
+            }
+            ExprKind::Var(i) => Some(Place::Var(i)),
+            _ if list.ty.is_error() => None,
+            _ => {
+                let at = list.range;
+                let what = what.to_string();
+                self.report(diag(|| {
+                    Diagnostic::error(
+                        "P0206",
+                        at,
+                        format!("{what} changes a list kept in a `var`"),
+                    )
+                    .help("keep it in a `var` first: `var parts = …`")
+                }));
+                None
+            }
+        }
     }
 
     fn opt_field(&mut self, name: Option<&SyntaxToken>, range: TextRange) -> Expr {
@@ -5088,6 +5289,7 @@ impl Cx<'_> {
             MemberOf::DataAll => self.data_all(n, call.unwrap_or(&[]), range),
             MemberOf::DataRevision => self.data_revision(n, call.unwrap_or(&[]), range),
             MemberOf::ListAdd => self.list_add(receiver, call.unwrap_or(&[]), range),
+            MemberOf::ListEdit(edit) => self.list_edit(receiver, edit, call.unwrap_or(&[]), range),
             // One call site for both (call K: each arm's call grows this frame).
             m @ (MemberOf::AddComponent | MemberOf::Str(..)) => {
                 self.rung13_member(m, n, receiver, call, range)
@@ -5612,6 +5814,21 @@ impl Cx<'_> {
             [a] if a.label().is_none() => a.value(),
             _ => None,
         };
+        // A component var's list: one item more, written back [lang-core-2].
+        if let (ExprKind::Var(i), Some(value)) = (&list.kind, value) {
+            let item = self.expr(value, Some(*item_ty));
+            self.expect(&item, *item_ty, "the item");
+            return Expr {
+                kind: ExprKind::ListEdit {
+                    edit: ListEdit::Push,
+                    place: Place::Var(*i),
+                    index: None,
+                    value: Some(Box::new(item)),
+                },
+                ty: Ty::Unit,
+                range,
+            };
+        }
         let (Some(local), Some(value)) = (local, value) else {
             for a in args {
                 if let Some(v) = a.value() {
@@ -5630,17 +5847,6 @@ impl Cx<'_> {
         };
         let item = self.expr(value, Some(*item_ty));
         self.expect(&item, *item_ty, "the item");
-        // An entity's row in a list is the host's shape: a run builds lists of values.
-        if matches!(*item_ty, Ty::Entity | Ty::Thing(_)) {
-            self.report(diag(|| {
-                Diagnostic::error(
-                    "P0206",
-                    range,
-                    "a list a run builds holds values, not entities, in this compiler",
-                )
-            }));
-            return error_expr(range);
-        }
         Expr {
             kind: ExprKind::ListAdd {
                 local,
@@ -5861,7 +6067,11 @@ impl Cx<'_> {
             "any" => Some((ListFn::Any, true)),
             "filter" => Some((ListFn::Filter, true)),
             "contains" => Some((ListFn::Contains, true)),
+            "sort_by" => Some((ListFn::SortBy, true)),
+            "map" => Some((ListFn::Map, true)),
             "add" if called => return MemberOf::ListAdd,
+            "insert" if called => return MemberOf::ListEdit(ListEdit::Insert),
+            "remove" if called => return MemberOf::ListEdit(ListEdit::RemoveAt),
             _ => None,
         };
         match kind {
@@ -6537,6 +6747,41 @@ impl Cx<'_> {
                     ListFn::CountIf => Ty::Int,
                     _ => list.ty,
                 }
+            }
+            // In the order of the key: a number, a quantity, a moment or a string
+            // [lang-core-2].
+            ListFn::SortBy => {
+                if !sortable(value.ty) {
+                    let what = self.a(value.ty);
+                    let at = value.range;
+                    self.report(diag(|| {
+                        Diagnostic::error(
+                            "P0917",
+                            at,
+                            format!(
+                                "`sort_by` needs something it can put in order, but this is {what}."
+                            ),
+                        )
+                        .help("a number, a quantity, a moment or a string")
+                    }));
+                }
+                list.ty
+            }
+            // What the closure gives for each item: a list of those [lang-core-2].
+            ListFn::Map => {
+                if value.ty.is_unique() {
+                    let what = self.a(value.ty);
+                    let at = value.range;
+                    self.report(diag(|| {
+                        Diagnostic::error(
+                            "P0906",
+                            at,
+                            format!("a list holds values that can be copied, and this is {what}"),
+                        )
+                    }));
+                    return error_expr(range);
+                }
+                Ty::list(value.ty)
             }
             _ => {
                 self.comparable(kind, &value, body);
@@ -9194,7 +9439,7 @@ impl Cx<'_> {
                 range,
                 "a map is read by its keys in this compiler: `listings[id]`, `listings.values`, or a loop over it",
             )
-            .help("a map stays in its var: it can't be copied, passed or given back")
+            .help("a map that holds something unique stays in its var: it can't be copied, passed or given back")
         }));
     }
 
@@ -9220,8 +9465,8 @@ impl Cx<'_> {
         }
     }
 
-    /// `listings[id]`: an entry by its key, a `V?` [A5]. A list is not indexed in
-    /// this compiler.
+    /// `listings[id]`: an entry by its key, a `V?` [A5]; `foes[2]`: a list's item
+    /// at that place, from 0, a `T?` [T3].
     fn index(
         &mut self,
         e: ast::Expr<'_>,
@@ -9233,56 +9478,90 @@ impl Cx<'_> {
             return error_expr(range);
         };
         let m = self.receiver(b);
-        // `bands[i]` in a brush's code: the item there, if there is one [T3; rung
-        // 16]. Elsewhere it isn't built yet.
-        if m.ty.item().is_some() && self.component.is_brush() {
-            return self.list_index(m, args, range);
-        }
-        if m.ty.item().is_some() {
-            // `foes[2]` [T3]: said at the `[`, as the parser said it before.
-            let at =
-                e.0.node(SyntaxKind::ArgList)
-                    .and_then(|l| l.tokens().find(|t| t.text == "["))
-                    .map_or(range, |t| t.range);
-            self.report(diag(|| {
-                Diagnostic::error(
-                    "P0918",
-                    at,
-                    "indexing a list isn't built in this compiler yet: `first` and `last` are",
-                )
-            }));
-            return error_expr(range);
+        if let Some(item) = m.ty.item() {
+            // `foes[2]`: the item at that place, from 0, if there is one
+            // [T3; lang-core-2].
+            let Some(index) = self.list_index(args, range) else {
+                return error_expr(range);
+            };
+            return Expr {
+                kind: ExprKind::ListAt {
+                    list: m,
+                    index: Box::new(index),
+                },
+                ty: Ty::opt(item),
+                range,
+            };
         }
         if m.ty.is_error() {
             self.args_alone(Some(args));
             return error_expr(range);
         }
-        let Some((var, key_ty, value_ty)) = self.map_of(&m) else {
-            if !matches!(m.ty, Ty::Map(_)) {
-                let what = self.a(m.ty);
-                let at = m.range;
-                self.report(diag(|| {
-                    Diagnostic::error(
-                        "P0920",
-                        at,
-                        format!("only a map is read by a key in brackets, and this is {what}"),
-                    )
-                }));
-            }
+        let Some((key_ty, value_ty)) = m.ty.map_types() else {
+            let what = self.a(m.ty);
+            let at = m.range;
+            self.report(diag(|| {
+                Diagnostic::error(
+                    "P0920",
+                    at,
+                    format!("only a map is read by a key in brackets, and this is {what}"),
+                )
+            }));
             self.args_alone(Some(args));
             return error_expr(range);
         };
-        let Some(key) = self.map_key(args, key_ty, range) else {
+        let Some((key, or)) = self.map_key_or(args, key_ty, value_ty, range) else {
             return error_expr(range);
         };
-        Expr {
-            kind: ExprKind::MapKey {
-                op: MapOp::Get,
-                var,
-                key: Box::new(key),
+        match (&m.kind, or) {
+            // A component var's map asked by its name, as before [A5].
+            (ExprKind::Var(i), None) => Expr {
+                kind: ExprKind::MapKey {
+                    op: MapOp::Get,
+                    var: *i,
+                    key: Box::new(key),
+                },
+                ty: Ty::opt(value_ty),
+                range,
             },
-            ty: Ty::opt(value_ty),
-            range,
+            (_, or) => {
+                let ty = if or.is_some() {
+                    value_ty
+                } else {
+                    Ty::opt(value_ty)
+                };
+                Expr {
+                    kind: ExprKind::MapAt {
+                        op: MapOp::Get,
+                        home: map_home(m),
+                        key: Box::new(key),
+                        or: or.map(Box::new),
+                    },
+                    ty,
+                    range,
+                }
+            }
+        }
+    }
+
+    /// The key in a map's brackets and its default, if one is given:
+    /// `m[key]`, `m[key, or: default]` [A5; lang-core-2].
+    fn map_key_or(
+        &mut self,
+        args: &[ast::Arg<'_>],
+        key_ty: Ty,
+        value_ty: Ty,
+        range: TextRange,
+    ) -> Option<(Expr, Option<Expr>)> {
+        match args {
+            [k, d] if k.label().is_none() && d.label().is_some_and(|l| l.text == "or") => {
+                let key = self.expr(k.value()?, Some(key_ty));
+                self.expect(&key, key_ty, "the key");
+                let or = self.expr(d.value()?, Some(value_ty));
+                self.expect(&or, value_ty, "the default");
+                Some((key, Some(or)))
+            }
+            _ => self.map_key(args, key_ty, range).map(|k| (k, None)),
         }
     }
 
@@ -9295,9 +9574,8 @@ impl Cx<'_> {
                 Diagnostic::error(
                     "P0920",
                     at,
-                    "a map's key stands alone in this compiler: a default for a missing key isn't built yet",
+                    "a map takes its key alone, or its key and a default: `scores[team, or: 0]`",
                 )
-                .help("give the default with `??`: `scores[team] ?? 0`")
             }));
             self.args_alone(Some(args));
             return None;
@@ -9324,9 +9602,14 @@ impl Cx<'_> {
         call: Option<&[ast::Arg<'_>]>,
         range: TextRange,
     ) -> Expr {
-        let Some((var, key_ty, value_ty)) = self.map_of(&m) else {
+        let Some((key_ty, value_ty)) = m.ty.map_types() else {
             self.args_alone(call);
             return error_expr(range);
+        };
+        // Not a component var's map read by its name: what it is asked, of the
+        // map wherever it is [lang-core-2].
+        let ExprKind::Var(var) = m.kind else {
+            return self.map_member_at(m, n, call, range);
         };
         let all = |op: MapAll, ty: Ty| Expr {
             kind: ExprKind::MapAll { op, var },
@@ -9372,6 +9655,91 @@ impl Cx<'_> {
         }
     }
 
+    /// What a map that is not a component var's is asked: `count`, `keys`,
+    /// `values`, `contains(k)`, and `remove(k)` from a `var` local [lang-core-2].
+    #[inline(never)]
+    fn map_member_at(
+        &mut self,
+        m: Box<Expr>,
+        n: &SyntaxToken,
+        call: Option<&[ast::Arg<'_>]>,
+        range: TextRange,
+    ) -> Expr {
+        let Some((key_ty, value_ty)) = m.ty.map_types() else {
+            return error_expr(range);
+        };
+        let all = |op: MapAll, ty: Ty, map: Box<Expr>| Expr {
+            kind: ExprKind::MapAllOf { op, map },
+            ty,
+            range,
+        };
+        match (n.text.as_str(), call) {
+            ("count", None) => all(MapAll::Count, Ty::Int, m),
+            ("keys", None) => all(MapAll::Keys, Ty::list(key_ty), m),
+            ("values", None) => all(MapAll::Values, Ty::list(value_ty), m),
+            ("contains" | "remove", Some(args)) => {
+                let Some(key) = self.map_key(args, key_ty, range) else {
+                    return error_expr(range);
+                };
+                let (op, ty) = if n.text == "remove" {
+                    (MapOp::Remove, Ty::opt(value_ty))
+                } else {
+                    (MapOp::Contains, Ty::Bool)
+                };
+                let home = if op == MapOp::Remove {
+                    match m.kind {
+                        ExprKind::Local(id) if self.locals[id.0 as usize].mutable => {
+                            MapHome::Local(id)
+                        }
+                        _ => {
+                            self.map_not_a_place(&m, "`remove`");
+                            return error_expr(range);
+                        }
+                    }
+                } else {
+                    map_home(m)
+                };
+                Expr {
+                    kind: ExprKind::MapAt {
+                        op,
+                        home,
+                        key: Box::new(key),
+                        or: None,
+                    },
+                    ty,
+                    range,
+                }
+            }
+            (name, _) => {
+                self.args_alone(call);
+                let word = name.to_string();
+                self.report(diag(|| {
+                    Diagnostic::error(
+                        if call.is_some() { "P0206" } else { "P0205" },
+                        n.range,
+                        format!("a map has no `{word}` in this compiler"),
+                    )
+                    .help("a map has `count`, `keys`, `values`, `contains(key)` and `remove(key)`, its entries `map[key]`, and can be looped over with `for key, value in map`")
+                }));
+                error_expr(range)
+            }
+        }
+    }
+
+    /// A change to a map that is not kept where it can change: said.
+    fn map_not_a_place(&mut self, m: &Expr, what: &str) {
+        if m.ty.is_error() {
+            return;
+        }
+        let at = m.range;
+        let what = what.to_string();
+        self.report(diag(|| {
+            Diagnostic::error("P0920", at, format!("{what} changes a map kept in a `var`")).help(
+                "keep it in a `var` first: `var counts = …`, then put it back where it came from",
+            )
+        }));
+    }
+
     /// `listings[id] = value`: an entry added, or put in place of what its key
     /// held [A5]. Set with `=` alone.
     fn map_set(
@@ -9382,9 +9750,26 @@ impl Cx<'_> {
         value: Option<ast::Expr<'_>>,
         range: TextRange,
     ) -> Option<Stmt> {
-        let m = self.receiver(base?);
+        let base = base?;
+        // `xs[i] = v` on a list kept in a `var` [lang-core-2].
+        if let AK::Name(t) = base.kind() {
+            let ty = match self.lookup(&t.text) {
+                Some(id) => Some(self.locals[id.0 as usize].ty),
+                None => self.component.var(&t.text).map(|(_, v)| v.ty),
+            };
+            if ty.is_some_and(|t| t.item().is_some()) {
+                return self.list_set(base, args, op, value, range);
+            }
+        }
+        let m = self.receiver(base);
+        if let (Some((key_ty, value_ty)), false) = (
+            m.ty.map_types(),
+            matches!(m.kind, ExprKind::Var(_)) && op.is_none(),
+        ) {
+            return self.map_set_at(m, key_ty, value_ty, args, op, value, range);
+        }
         let Some((var, key_ty, value_ty)) = self.map_of(&m) else {
-            if !m.ty.is_error() && !matches!(m.ty, Ty::Map(_)) {
+            if !m.ty.is_error() && !matches!(m.ty, Ty::Map(_)) && m.ty.item().is_none() {
                 let what = self.a(m.ty);
                 let at = m.range;
                 self.report(diag(|| {
@@ -9424,6 +9809,280 @@ impl Cx<'_> {
         })
     }
 
+    /// `xs[i] = v` (and `xs[i] += v`): the list in its place made again with item
+    /// `i` replaced [lang-core-2].
+    #[inline(never)]
+    fn list_set(
+        &mut self,
+        base: ast::Expr<'_>,
+        args: &[ast::Arg<'_>],
+        op: Option<&SyntaxToken>,
+        value: Option<ast::Expr<'_>>,
+        range: TextRange,
+    ) -> Option<Stmt> {
+        let (place, ty, name) = self.place(base)?;
+        let item = ty.item()?;
+        let read = Expr {
+            kind: match place {
+                Place::Local(id) => ExprKind::Local(id),
+                Place::Var(i) => ExprKind::Var(i),
+                Place::BlockProp(_) => return None,
+            },
+            ty,
+            range: base.range(),
+        };
+        let index = self.list_index(args, range)?;
+        let bin = match op.map(|o| o.text.as_str()) {
+            None => None,
+            Some("+=") => Some(BinOp::Add),
+            Some("-=") => Some(BinOp::Sub),
+            Some("*=") if item == Ty::Int => Some(BinOp::Mul),
+            Some(_) => {
+                let (at, word, what) = (
+                    op.map_or(range, |o| o.range),
+                    op.map(|o| o.text.clone()).unwrap_or_default(),
+                    self.a(item),
+                );
+                self.report(diag(|| {
+                    Diagnostic::error(
+                        "P0305",
+                        at,
+                        format!("`{word}` doesn't work on an item of `{name}`, which holds {what}"),
+                    )
+                    .help("work the new value out and put it in: `xs[i] = …`")
+                }));
+                return None;
+            }
+        };
+        if bin.is_some() && item != Ty::Int && !item.is_floating() && !item.is_error() {
+            let (at, word, what) = (
+                op.map_or(range, |o| o.range),
+                op.map(|o| o.text.clone()).unwrap_or_default(),
+                self.a(item),
+            );
+            self.report(diag(|| {
+                Diagnostic::error(
+                    "P0305",
+                    at,
+                    format!("`{word}` works on numbers, but `{name}` holds {what}"),
+                )
+            }));
+            return None;
+        }
+        let value = self.expr(value?, Some(item));
+        self.expect(&value, item, "the item");
+        Some(Stmt::Assign {
+            place,
+            op: None,
+            value: Expr {
+                kind: ExprKind::ListSet {
+                    list: Box::new(read),
+                    index: Box::new(index),
+                    op: bin,
+                    value: Box::new(value),
+                },
+                ty,
+                range,
+            },
+            range,
+        })
+    }
+
+    /// `xs.insert(v, at: i)` and `xs.remove(at: i)` on a list kept in a `var`
+    /// [lang-core-2].
+    #[inline(never)]
+    fn list_edit(
+        &mut self,
+        list: Box<Expr>,
+        edit: ListEdit,
+        args: &[ast::Arg<'_>],
+        range: TextRange,
+    ) -> Expr {
+        let item = list.ty.item().unwrap_or(Ty::Error);
+        let what = if edit == ListEdit::Insert {
+            "`insert`"
+        } else {
+            "`remove`"
+        };
+        let Some(place) = self.list_place(&list, what) else {
+            self.args_alone(Some(args));
+            return error_expr(range);
+        };
+        let at_arg = args
+            .iter()
+            .find(|a| a.label().is_some_and(|l| l.text == "at"));
+        let bare: Vec<&ast::Arg<'_>> = args.iter().filter(|a| a.label().is_none()).collect();
+        let shape_ok = match edit {
+            ListEdit::Insert => at_arg.is_some() && bare.len() == 1 && args.len() == 2,
+            _ => at_arg.is_some() && args.len() == 1,
+        };
+        if !shape_ok {
+            let help = if edit == ListEdit::Insert {
+                "as in `queue.insert(player, at: 0)`"
+            } else {
+                "as in `queue.remove(at: 0)`: a list's items go by their place"
+            };
+            self.report(diag(|| {
+                Diagnostic::error("P0206", range, format!("{what} takes {help}"))
+            }));
+            self.args_alone(Some(args));
+            return error_expr(range);
+        }
+        // Worked out as written: the value, then where.
+        let value = match edit {
+            ListEdit::Insert => {
+                let v = bare[0].value().map(|v| self.expr(v, Some(item)));
+                if let Some(v) = &v {
+                    self.expect(v, item, "the item");
+                }
+                v.map(Box::new)
+            }
+            _ => None,
+        };
+        let index = at_arg.and_then(|a| a.value()).map(|v| {
+            let i = self.expr(v, Some(Ty::Int));
+            self.expect(&i, Ty::Int, "where");
+            Box::new(i)
+        });
+        let ty = match edit {
+            ListEdit::RemoveAt => Ty::opt(item),
+            _ => Ty::Unit,
+        };
+        Expr {
+            kind: ExprKind::ListEdit {
+                edit,
+                place,
+                index,
+                value,
+            },
+            ty,
+            range,
+        }
+    }
+
+    /// `m[k] = v` on a map a `var` local holds, and `m[k, or: d] += v` on one a
+    /// local or a component var holds: the key worked out once, into a local no
+    /// source names [A5; lang-core-2].
+    #[allow(clippy::too_many_arguments)]
+    #[inline(never)]
+    fn map_set_at(
+        &mut self,
+        m: Box<Expr>,
+        key_ty: Ty,
+        value_ty: Ty,
+        args: &[ast::Arg<'_>],
+        op: Option<&SyntaxToken>,
+        value: Option<ast::Expr<'_>>,
+        range: TextRange,
+    ) -> Option<Stmt> {
+        let local = match m.kind {
+            ExprKind::Local(id) if self.locals[id.0 as usize].mutable => Some(id),
+            ExprKind::Var(_) => None,
+            _ => {
+                self.map_not_a_place(&m, "putting an entry in");
+                self.args_alone(Some(args));
+                return None;
+            }
+        };
+        let Some(op) = op else {
+            // `m[k] = v` on a local's map.
+            let key = self.map_key(args, key_ty, range)?;
+            let value = self.expr(value?, Some(value_ty));
+            self.expect(&value, value_ty, "the entry");
+            return Some(Stmt::Expr(Expr {
+                kind: ExprKind::MapPut {
+                    local: local?,
+                    key: Box::new(key),
+                    value: Box::new(value),
+                },
+                ty: Ty::Unit,
+                range,
+            }));
+        };
+        let bin = match op.text.as_str() {
+            "+=" => BinOp::Add,
+            "-=" => BinOp::Sub,
+            "*=" => BinOp::Mul,
+            _ => BinOp::FDiv,
+        };
+        let (key, or) = self.map_key_or(args, key_ty, value_ty, range)?;
+        let Some(or) = or else {
+            let (at, word) = (op.range, op.text.clone());
+            self.report(diag(|| {
+                Diagnostic::error(
+                    "P0920",
+                    at,
+                    format!("`{word}` through a key needs a default for a missing key"),
+                )
+                .help("give one: `scores[team, or: 0] += 1`")
+            }));
+            return None;
+        };
+        if value_ty != Ty::Int && !value_ty.is_floating() {
+            let (at, word, what) = (op.range, op.text.clone(), self.a(value_ty));
+            self.report(diag(|| {
+                Diagnostic::error(
+                    "P0305",
+                    at,
+                    format!("`{word}` works on numbers, and this map holds {what}"),
+                )
+            }));
+            return None;
+        }
+        let x = self.expr(value?, Some(value_ty));
+        self.expect(&x, value_ty, "the value");
+        // The key once, in a local no source names.
+        let at = key.range;
+        let held = self.declare("key#", key_ty, false, at, None);
+        self.pending.push(Stmt::Let {
+            local: held,
+            init: key,
+            range: at,
+        });
+        let read_key = || Expr {
+            kind: ExprKind::Local(held),
+            ty: key_ty,
+            range: at,
+        };
+        let home = match local {
+            Some(id) => MapHome::Local(id),
+            None => MapHome::Value(m.clone()),
+        };
+        let old = Expr {
+            kind: ExprKind::MapAt {
+                op: MapOp::Get,
+                home,
+                key: Box::new(read_key()),
+                or: Some(Box::new(or)),
+            },
+            ty: value_ty,
+            range,
+        };
+        let new = Expr {
+            kind: ExprKind::Binary(bin, Box::new(old), Box::new(x)),
+            ty: value_ty,
+            range,
+        };
+        Some(match (local, m.kind) {
+            (Some(id), _) => Stmt::Expr(Expr {
+                kind: ExprKind::MapPut {
+                    local: id,
+                    key: Box::new(read_key()),
+                    value: Box::new(new),
+                },
+                ty: Ty::Unit,
+                range,
+            }),
+            (None, ExprKind::Var(var)) => Stmt::MapSet {
+                var,
+                key: Box::new(read_key()),
+                value: new,
+                range,
+            },
+            _ => return None,
+        })
+    }
+
     /// `for id, listing in listings`: each entry, as the map was when the loop
     /// began [A5].
     fn for_map(
@@ -9436,6 +10095,28 @@ impl Cx<'_> {
         let l = f.list()?;
         self.map_ok = true;
         let m = self.expr(l, None);
+        // Not a component var's map read by its name: over the map wherever it is
+        // [lang-core-2].
+        if let (Some((key_ty, value_ty)), false) =
+            (m.ty.map_types(), matches!(m.kind, ExprKind::Var(_)))
+        {
+            self.scopes.push(Vec::new());
+            self.local_name(name);
+            let key = self.declare(&name.text, key_ty, false, name.range, None);
+            self.local_name(second);
+            let value = self.declare(&second.text, value_ty, false, second.range, None);
+            self.list_loops.push((name.range, true, false));
+            let body = self.loop_body(f.body());
+            self.list_loops.pop();
+            self.scopes.pop();
+            return Some(Stmt::ForMapAt {
+                key,
+                value,
+                map: m,
+                body,
+                range,
+            });
+        }
         let found = self.map_of(&m);
         if found.is_none() && !m.ty.is_error() && !matches!(m.ty, Ty::Map(_)) {
             let what = self.a(m.ty);
@@ -9455,7 +10136,7 @@ impl Cx<'_> {
         self.local_name(second);
         let value = self.declare(&second.text, value_ty, false, second.range, None);
         // The loop goes over this run's copy of the map: nothing in it waits.
-        self.list_loops.push((name.range, true));
+        self.list_loops.push((name.range, true, false));
         let body = self.loop_body(f.body());
         self.list_loops.pop();
         self.scopes.pop();
@@ -9834,48 +10515,6 @@ impl Cx<'_> {
         }
     }
 
-    /// `bands[i]`: a list's item, if it has one there: a `T?` [T3; rung 16].
-    #[inline(never)]
-    fn list_index(&mut self, m: Box<Expr>, args: &[ast::Arg<'_>], range: TextRange) -> Expr {
-        let item = m.ty.item().unwrap_or(Ty::Error);
-        let index = match args {
-            [a] if a.label().is_none() => a.value().map(|v| self.expr(v, Some(Ty::Int))),
-            _ => None,
-        };
-        let Some(index) = index else {
-            self.report(diag(|| {
-                Diagnostic::error(
-                    "P0918",
-                    range,
-                    "a list is read by one whole number in brackets: `bands[2]`",
-                )
-            }));
-            self.args_alone(Some(args));
-            return error_expr(range);
-        };
-        if !index.ty.is_error() && index.ty != Ty::Int {
-            let what = self.a(index.ty);
-            let at = index.range;
-            self.report(diag(|| {
-                Diagnostic::error(
-                    "P0918",
-                    at,
-                    format!("a list is read by a whole number, and this is {what}"),
-                )
-            }));
-            return error_expr(range);
-        }
-        Expr {
-            kind: ExprKind::ListIndex {
-                list: m,
-                index: Box::new(index),
-                sure: false,
-            },
-            ty: Ty::opt(item),
-            range,
-        }
-    }
-
     /// Editor code's host calls refused [E4, E5]: in a brush, s1 (a change to the
     /// world, [`Self::brush_world_change`]); in a gizmo, a handle's drag whose
     /// `sets:` is no setting ([`Self::drag_sets`]). True when refused (reported).
@@ -10059,10 +10698,9 @@ impl Cx<'_> {
             high: Box::new(last),
         });
         Expr {
-            kind: ExprKind::ListIndex {
+            kind: ExprKind::ListDraw {
                 list: Box::new(list),
                 index: Box::new(index),
-                sure: true,
             },
             ty: item,
             range,
@@ -10909,38 +11547,40 @@ impl Cx<'_> {
             }));
             return;
         }
-        // A list lives inside one run, and a wait ends the run. (An entity or a
-        // thing is kept: it is found again when the call goes on.)
-        let kept = self
-            .scopes
-            .iter()
-            .flatten()
-            .map(|(name, id)| (name, &self.locals[id.0 as usize]))
-            .find(|(_, l)| l.ty.holds_a_list())
-            .map(|(name, l)| (name.clone(), l.range));
-        if let Some((name, found)) = kept {
-            self.report(diag(|| {
-                Diagnostic::error(
-                    "P0819",
-                    at,
-                    format!("`{name}` can't be kept across a `wait` in this compiler yet."),
-                )
-                .label(found, "it is in reach from here")
-                .help("Find them again after the wait.")
-            }));
-        } else if let Some((looped, map)) = self.list_loops.last().copied() {
-            let what = if map { "map" } else { "list" };
-            self.report(diag(|| {
-                Diagnostic::error(
-                    "P0819",
-                    at,
-                    format!(
-                        "a loop over a {what} can't `wait` inside it in this compiler yet: the {what} isn't kept across the wait."
-                    ),
-                )
-                .label(looped, "the loop")
-                .help("`start` a function that does the waiting, or find the things again after the wait.")
-            }));
+        // Every value is kept across a wait (an entity, a thing, a list or a map is
+        // found again when the call goes on); a loop that waits keeps what it loops
+        // over only as below [lang-core-2].
+        {
+            // A loop over a list that waits keeps its list and its place, as a
+            // `while` over them [lang-core-2]; over a map, or over a list whose
+            // items name entities (one gone while it waits would move the ones
+            // after it), it is refused.
+            let loops = self.list_loops.clone();
+            for (looped, map, entities) in loops.into_iter().rev() {
+                if map || entities {
+                    let what = if map { "a map" } else { "a list of entities" };
+                    let why = if map {
+                        "loop over its keys, `for k in m.keys { … m[k] … }`, which waits"
+                    } else {
+                        "an entity gone while it waits would move the items after it"
+                    };
+                    self.report(diag(|| {
+                        Diagnostic::error(
+                            "P0819",
+                            at,
+                            format!(
+                                "a loop over {what} can't `wait` inside it in this compiler yet: {why}."
+                            ),
+                        )
+                        .label(looped, "the loop")
+                        .help("`start` a function that does the waiting, or find the things again after the wait.")
+                    }));
+                    break;
+                }
+                if !self.waiting_loops.contains(&looped) {
+                    self.waiting_loops.push(looped);
+                }
+            }
         }
         if let Holder::Struct(_) | Holder::Extend(_) = self.component.holder {
             // A paused call belongs to a component on an entity; a struct's or an
@@ -11640,6 +12280,21 @@ fn field_of(base: Box<Expr>, index: usize, ty: Ty, range: TextRange) -> Expr {
 }
 
 /// How many a list holds: `things.count`.
+/// Where a map that is asked is: a `var` local's, or any other value read
+/// [lang-core-2].
+fn map_home(m: Box<Expr>) -> MapHome {
+    match m.kind {
+        ExprKind::Local(id) => MapHome::Local(id),
+        _ => MapHome::Value(m),
+    }
+}
+
+/// What `sort_by` can put in order: a number, a quantity, a moment or a string
+/// [lang-core-2].
+fn sortable(ty: Ty) -> bool {
+    ty == Ty::Int || ty.is_floating() || matches!(ty, Ty::Moment | Ty::Str | Ty::Error)
+}
+
 fn count_of(list: Box<Expr>, range: TextRange) -> Expr {
     Expr {
         kind: ExprKind::Count(list),

@@ -165,6 +165,35 @@ pub enum ExprKind {
         local: LocalId,
         item: Box<Expr>,
     },
+    /// `xs[i]`: the item at place `i`, counted from 0, if there is one (a `T?`)
+    /// [T3; lang-core-2].
+    ListAt {
+        list: Box<Expr>,
+        index: Box<Expr>,
+    },
+    /// Item `index` of `list`, a place known to be in it: a `for` over a list that
+    /// waits is a `while` over the list and its place [lang-core-2].
+    ListItem {
+        list: Box<Expr>,
+        index: Box<Expr>,
+    },
+    /// `xs[i] = v` (`xs[i] += v` with `op`): `list` with item `i` replaced, a new
+    /// list; an `i` outside the list fails the run at the line [lang-core-2].
+    ListSet {
+        list: Box<Expr>,
+        index: Box<Expr>,
+        op: Option<BinOp>,
+        value: Box<Expr>,
+    },
+    /// A change to the list in `place`, which is written back: `insert(v, at: i)`,
+    /// `remove(at: i)` (the item taken out, a `T?`), or `add(v)` to a list that is
+    /// not a `var` local's [lang-core-2]. `index` is `i`, `value` is `v`.
+    ListEdit {
+        edit: ListEdit,
+        place: Place,
+        index: Option<Box<Expr>>,
+        value: Option<Box<Expr>>,
+    },
     Binary(BinOp, Box<Expr>, Box<Expr>),
     Unary(UnOp, Box<Expr>),
     /// A host binding on a receiver: `by.tell("Hi")`, `player.inventory`.
@@ -345,13 +374,12 @@ pub enum ExprKind {
     ThingEntity(Box<Expr>),
     /// How many a list holds: `things.count`.
     Count(Box<Expr>),
-    /// `bands[i]`: the list's item at `index`, counting from 0 [T3; rung 16]. A
-    /// `T?`, none when the list has no item there; `sure` (`random(from: list)`)
-    /// gives the `T`, and a run whose list has none there fails.
-    ListIndex {
+    /// `random(from: list)`: the list's item at `index` (a place drawn from 0 to
+    /// one less than its count), a `T`; a run whose list has no item there (an
+    /// empty list) fails [rung 16].
+    ListDraw {
         list: Box<Expr>,
         index: Box<Expr>,
-        sure: bool,
     },
     /// What a list is asked [T3]: `foes.first`, `foes.max_by(foe => …)`. With a
     /// closure, `param` is its parameter and `arg` what it gives for each item;
@@ -375,6 +403,30 @@ pub enum ExprKind {
         op: MapAll,
         var: usize,
     },
+    /// What a map that is not read through its component var is asked: an entry
+    /// by its key (a `V?`; a `V` with `or`, the default worked out only when the
+    /// key has none), whether it has one, or the entry taken out of a map a `var`
+    /// local holds [A5; lang-core-2].
+    MapAt {
+        op: MapOp,
+        home: MapHome,
+        key: Box<Expr>,
+        or: Option<Box<Expr>>,
+    },
+    /// `m[k] = v` on a map a `var` local holds: added, or put in place of what the
+    /// key held [A5; lang-core-2].
+    MapPut {
+        local: LocalId,
+        key: Box<Expr>,
+        value: Box<Expr>,
+    },
+    /// `m.count`, `.keys`, `.values` of a map value [A5; lang-core-2].
+    MapAllOf {
+        op: MapAll,
+        map: Box<Expr>,
+    },
+    /// `[:]` where a map is wanted: no rows [A5; lang-core-2].
+    EmptyMap,
     /// Whether a value of an enum (its cases carrying values or not) is case `case`:
     /// a nested pattern's test (`.go(.fast, _)`) [C18].
     CaseIs {
@@ -597,6 +649,25 @@ impl StrOp {
     }
 }
 
+/// Where a map [`ExprKind::MapAt`] asks is: a `var` local the run may change, or
+/// any other map value, read [lang-core-2].
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum MapHome {
+    Local(LocalId),
+    Value(Box<Expr>),
+}
+
+/// A change [`ExprKind::ListEdit`] makes to a list [lang-core-2].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum ListEdit {
+    /// `insert(v, at: i)`: `v` before item `i` (`i` up to the count).
+    Insert,
+    /// `remove(at: i)`: item `i` taken out.
+    RemoveAt,
+    /// `add(v)`: `v` after the last item.
+    Push,
+}
+
 /// What a list can be asked [T3].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ListFn {
@@ -621,6 +692,11 @@ pub enum ListFn {
     /// Whether an item is `==` to the value given (worked out once): `arg`, with
     /// no closure (rung 12, decided A, 2026-11-16).
     Contains,
+    /// The items in the order of the closure's key, least first; items with equal
+    /// keys keep their order [T3; lang-core-2].
+    SortBy,
+    /// What the closure gives for each item, in order [lang-core-2].
+    Map,
 }
 
 impl ListFn {
@@ -636,6 +712,8 @@ impl ListFn {
             ListFn::CountIf => "count",
             ListFn::Others => "nearby",
             ListFn::Contains => "contains",
+            ListFn::SortBy => "sort_by",
+            ListFn::Map => "map",
         }
     }
 }
@@ -677,6 +755,7 @@ impl Clone for ExprKind {
             K::EmptyList => K::EmptyList,
             K::None => K::None,
             K::MapAll { op, var } => K::MapAll { op: *op, var: *var },
+            K::EmptyMap => K::EmptyMap,
             K::Error => K::Error,
             K::Binary(..)
             | K::Unary(..)
@@ -691,9 +770,13 @@ impl Clone for ExprKind {
             | K::VecOp(..)
             | K::ThingEntity(_)
             | K::Count(_)
-            | K::ListIndex { .. }
+            | K::ListDraw { .. }
             | K::AddComponent { .. }
-            | K::ListAdd { .. } => clone_nested(self),
+            | K::ListAdd { .. }
+            | K::ListAt { .. }
+            | K::ListItem { .. }
+            | K::ListSet { .. }
+            | K::ListEdit { .. } => clone_nested(self),
             K::Str(_)
             | K::Asset(_)
             | K::Random { .. }
@@ -704,6 +787,9 @@ impl Clone for ExprKind {
             | K::OldField(_)
             | K::StructLit { .. }
             | K::MapKey { .. }
+            | K::MapAt { .. }
+            | K::MapPut { .. }
+            | K::MapAllOf { .. }
             | K::Query { .. } => clone_owned(self),
             K::ListFn { .. } => clone_list_fn(self),
             K::HostCall { .. }
@@ -753,10 +839,9 @@ fn clone_nested(k: &ExprKind) -> ExprKind {
         K::VecOp(op, x) => K::VecOp(*op, x.clone()),
         K::ThingEntity(x) => K::ThingEntity(x.clone()),
         K::Count(x) => K::Count(x.clone()),
-        K::ListIndex { list, index, sure } => K::ListIndex {
+        K::ListDraw { list, index } => K::ListDraw {
             list: list.clone(),
             index: index.clone(),
-            sure: *sure,
         },
         K::AddComponent { entity, component } => K::AddComponent {
             entity: entity.clone(),
@@ -765,6 +850,36 @@ fn clone_nested(k: &ExprKind) -> ExprKind {
         K::ListAdd { local, item } => K::ListAdd {
             local: *local,
             item: item.clone(),
+        },
+        K::ListAt { list, index } => K::ListAt {
+            list: list.clone(),
+            index: index.clone(),
+        },
+        K::ListItem { list, index } => K::ListItem {
+            list: list.clone(),
+            index: index.clone(),
+        },
+        K::ListSet {
+            list,
+            index,
+            op,
+            value,
+        } => K::ListSet {
+            list: list.clone(),
+            index: index.clone(),
+            op: *op,
+            value: value.clone(),
+        },
+        K::ListEdit {
+            edit,
+            place,
+            index,
+            value,
+        } => K::ListEdit {
+            edit: *edit,
+            place: *place,
+            index: index.clone(),
+            value: value.clone(),
         },
         _ => unreachable!("not one of these"),
     }
@@ -800,6 +915,21 @@ fn clone_owned(k: &ExprKind) -> ExprKind {
             op: *op,
             var: *var,
             key: key.clone(),
+        },
+        K::MapAt { op, home, key, or } => K::MapAt {
+            op: *op,
+            home: home.clone(),
+            key: key.clone(),
+            or: or.clone(),
+        },
+        K::MapPut { local, key, value } => K::MapPut {
+            local: *local,
+            key: key.clone(),
+            value: value.clone(),
+        },
+        K::MapAllOf { op, map } => K::MapAllOf {
+            op: *op,
+            map: map.clone(),
         },
         K::Query { of, region } => K::Query {
             of: *of,
@@ -1276,6 +1406,15 @@ pub enum Stmt {
         body: Vec<Stmt>,
         range: TextRange,
     },
+    /// `for k, v in m` over a map that is not read through its component var:
+    /// each entry as the map was when the loop began [A5; lang-core-2].
+    ForMapAt {
+        key: LocalId,
+        value: LocalId,
+        map: Expr,
+        body: Vec<Stmt>,
+        range: TextRange,
+    },
     /// `defer { … }` [H5].
     Defer {
         body: Vec<Stmt>,
@@ -1307,7 +1446,9 @@ impl Clone for Stmt {
             Stmt::If { .. } => clone_if(self),
             Stmt::IfLet { .. } => clone_if_let(self),
             Stmt::While { .. } => clone_while(self),
-            Stmt::For { .. } | Stmt::ForIn { .. } | Stmt::ForMap { .. } => clone_for(self),
+            Stmt::For { .. } | Stmt::ForIn { .. } | Stmt::ForMap { .. } | Stmt::ForMapAt { .. } => {
+                clone_for(self)
+            }
             Stmt::Defer { .. } | Stmt::Server { .. } => clone_block(self),
             _ => clone_flat(self),
         }
@@ -1417,6 +1558,19 @@ fn clone_for(s: &Stmt) -> Stmt {
             body: body.clone(),
             range: *range,
         },
+        Stmt::ForMapAt {
+            key,
+            value,
+            map,
+            body,
+            range,
+        } => Stmt::ForMapAt {
+            key: *key,
+            value: *value,
+            map: map.clone(),
+            body: body.clone(),
+            range: *range,
+        },
         _ => unreachable!("`clone_for` copies a loop over things"),
     }
 }
@@ -1517,6 +1671,7 @@ impl Stmt {
             | Stmt::Server { range, .. }
             | Stmt::MapSet { range, .. }
             | Stmt::ForMap { range, .. }
+            | Stmt::ForMapAt { range, .. }
             | Stmt::Break { range }
             | Stmt::Continue { range }
             | Stmt::Return { range, .. } => *range,
@@ -1594,7 +1749,7 @@ pub fn children<'e>(e: &'e Expr, ex: &mut dyn FnMut(&'e Expr), st: &mut dyn FnMu
                 ex(a);
             }
         }
-        ExprKind::ListIndex { list, index, .. } => {
+        ExprKind::ListDraw { list, index } => {
             ex(list);
             ex(index);
         }
@@ -1611,6 +1766,39 @@ pub fn children<'e>(e: &'e Expr, ex: &mut dyn FnMut(&'e Expr), st: &mut dyn FnMu
             args.iter().for_each(&mut *ex);
         }
         ExprKind::ListAdd { item, .. } => ex(item),
+        ExprKind::ListAt { list, index } | ExprKind::ListItem { list, index } => {
+            ex(list);
+            ex(index);
+        }
+        ExprKind::MapAt { home, key, or, .. } => {
+            if let MapHome::Value(m) = home {
+                ex(m);
+            }
+            ex(key);
+            if let Some(d) = or {
+                ex(d);
+            }
+        }
+        ExprKind::MapPut { key, value, .. } => {
+            ex(key);
+            ex(value);
+        }
+        ExprKind::MapAllOf { map, .. } => ex(map),
+        ExprKind::ListSet {
+            list, index, value, ..
+        } => {
+            ex(list);
+            ex(index);
+            ex(value);
+        }
+        ExprKind::ListEdit { index, value, .. } => {
+            if let Some(i) = index {
+                ex(i);
+            }
+            if let Some(v) = value {
+                ex(v);
+            }
+        }
         ExprKind::CaseIs { value, .. }
         | ExprKind::CaseField { value, .. }
         | ExprKind::Has { value, .. }
@@ -1742,6 +1930,7 @@ pub fn children<'e>(e: &'e Expr, ex: &mut dyn FnMut(&'e Expr), st: &mut dyn FnMu
         | ExprKind::None
         | ExprKind::OldField(_)
         | ExprKind::MapAll { .. }
+        | ExprKind::EmptyMap
         | ExprKind::Error => {}
     }
 }
@@ -1790,7 +1979,10 @@ pub fn stmt_children<'s>(
             items.iter().for_each(&mut *ex);
             st(body);
         }
-        Stmt::ForIn { list, body, .. } => {
+        Stmt::ForIn { list, body, .. }
+        | Stmt::ForMapAt {
+            map: list, body, ..
+        } => {
             ex(list);
             st(body);
         }
@@ -1862,7 +2054,7 @@ fn map_expr(e: &mut Expr, f: &dyn Fn(TextRange) -> TextRange) {
                 map_expr(a, f);
             }
         }
-        ExprKind::ListIndex { list, index, .. } => {
+        ExprKind::ListDraw { list, index } => {
             map_expr(list, f);
             map_expr(index, f);
         }
@@ -1883,6 +2075,39 @@ fn map_expr(e: &mut Expr, f: &dyn Fn(TextRange) -> TextRange) {
             args.iter_mut().for_each(|a| map_expr(a, f));
         }
         ExprKind::ListAdd { item, .. } => map_expr(item, f),
+        ExprKind::ListAt { list, index } | ExprKind::ListItem { list, index } => {
+            map_expr(list, f);
+            map_expr(index, f);
+        }
+        ExprKind::MapAt { home, key, or, .. } => {
+            if let MapHome::Value(m) = home {
+                map_expr(m, f);
+            }
+            map_expr(key, f);
+            if let Some(d) = or {
+                map_expr(d, f);
+            }
+        }
+        ExprKind::MapPut { key, value, .. } => {
+            map_expr(key, f);
+            map_expr(value, f);
+        }
+        ExprKind::MapAllOf { map, .. } => map_expr(map, f),
+        ExprKind::ListSet {
+            list, index, value, ..
+        } => {
+            map_expr(list, f);
+            map_expr(index, f);
+            map_expr(value, f);
+        }
+        ExprKind::ListEdit { index, value, .. } => {
+            if let Some(i) = index {
+                map_expr(i, f);
+            }
+            if let Some(v) = value {
+                map_expr(v, f);
+            }
+        }
         ExprKind::AddComponent { entity, .. } => map_expr(entity, f),
         ExprKind::Print { text, .. } => map_expr(text, f),
         ExprKind::StrOp { s, arg, .. } => {
@@ -2061,6 +2286,12 @@ fn map_stmts(v: &mut [Stmt], f: &dyn Fn(TextRange) -> TextRange) {
             }
             Stmt::ForIn {
                 list, body, range, ..
+            }
+            | Stmt::ForMapAt {
+                map: list,
+                body,
+                range,
+                ..
             } => {
                 map_expr(list, f);
                 map_stmts(body, f);

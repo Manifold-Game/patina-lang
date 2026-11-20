@@ -233,10 +233,9 @@ fn items_in_the_prelude() {
     assert_eq!((e[0].code, e[0].line), ("P0703", 11));
 }
 
-/// Indexing a list: the parser reads it now, and the checker says what the parser
-/// said, at the same `[`.
+/// Indexing a list: built since lang-core-2 (a `T?`, none past the end).
 #[test]
-fn indexing_a_list_is_not_built() {
+fn indexing_a_list_is_built() {
     let Some(o) = probe(
         "component C {
     on use(by: Player) {
@@ -248,12 +247,8 @@ fn indexing_a_list_is_not_built() {
     ) else {
         return;
     };
-    let e = o.only();
-    assert_eq!((e.line, e.token.as_str()), (4, "["));
-    assert_eq!(
-        e.message,
-        "indexing a list isn't built in this compiler yet: `first` and `last` are"
-    );
+    // Built since lang-core-2: `foes[2]` is a `C?`, none past the list's end.
+    o.clean();
 }
 
 /// What the checker alone says of `src` (the interpreter's front end, with the

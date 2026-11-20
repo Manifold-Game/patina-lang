@@ -186,6 +186,15 @@ fn own(b: &BodyIn<'_>) -> (Access, Calls, Calls) {
                 ExprKind::Var(i) | ExprKind::MapAll { var: i, .. } => {
                     a.reads.insert((c, *i));
                 }
+                // A change to a list in a component var: its var is read and
+                // written [lang-core-2].
+                ExprKind::ListEdit {
+                    place: Place::Var(i),
+                    ..
+                } => {
+                    a.reads.insert((c, *i));
+                    a.writes.insert((c, *i));
+                }
                 ExprKind::MapKey { op, var, .. } => {
                     a.reads.insert((c, *var));
                     if *op == crate::thir::MapOp::Remove {

@@ -666,7 +666,10 @@ impl Pass<'_> {
                 let _ = self.block(step, Some(s.clone()));
                 Some(s)
             }
-            Stmt::For { body, .. } | Stmt::ForIn { body, .. } | Stmt::ForMap { body, .. } => {
+            Stmt::For { body, .. }
+            | Stmt::ForIn { body, .. }
+            | Stmt::ForMap { body, .. }
+            | Stmt::ForMapAt { body, .. } => {
                 self.reset(&mut s);
                 s.locals.clear();
                 let _ = self.block(body, Some(s.clone()));

@@ -1050,6 +1050,24 @@ impl Pass<'_> {
                 };
                 self.run_loop(*range, None, &[(*local, item)], body, &[]);
             }
+            // A map value holds nothing unique [lang-core-2].
+            Stmt::ForMapAt {
+                key,
+                value,
+                map,
+                body,
+                range,
+            } => {
+                let v = self.value(map);
+                self.read(&v, None);
+                self.run_loop(
+                    *range,
+                    None,
+                    &[(*key, Val::Plain), (*value, Val::Plain)],
+                    body,
+                    &[],
+                );
+            }
             Stmt::MapSet {
                 var, key, value, ..
             } => {
@@ -1208,14 +1226,6 @@ impl Pass<'_> {
     /// A list's item [rung 16]: the list read, then the index. Its own frame, so the
     /// recursion through `value` stays small (call K).
     #[inline(never)]
-    fn list_index(&mut self, list: &Expr, index: &Expr, e: &Expr) -> Val {
-        let v = self.value(list);
-        self.read(&v, Some(e));
-        let i = self.value(index);
-        self.read(&i, Some(e));
-        Val::Plain
-    }
-
     fn value(&mut self, e: &Expr) -> Val {
         let fresh = |ty: Ty| {
             if ty.is_unique() {
@@ -1669,8 +1679,53 @@ impl Pass<'_> {
                 self.scopes.pop();
                 Val::Plain
             }
-            ExprKind::Binary(_, a, b) => {
+            ExprKind::Binary(_, a, b)
+            | ExprKind::ListAt { list: a, index: b }
+            | ExprKind::ListItem { list: a, index: b }
+            | ExprKind::ListDraw { list: a, index: b } => {
                 for x in [a, b] {
+                    let v = self.value(x);
+                    self.read(&v, None);
+                }
+                Val::Plain
+            }
+            // A map value holds nothing unique: what it is asked reads [lang-core-2].
+            ExprKind::MapAt { home, key, or, .. } => {
+                if let crate::thir::MapHome::Value(m) = home {
+                    let v = self.value(m);
+                    self.read(&v, None);
+                }
+                for x in [Some(key), or.as_ref()].into_iter().flatten() {
+                    let v = self.value(x);
+                    self.read(&v, None);
+                }
+                Val::Plain
+            }
+            ExprKind::MapPut { key, value, .. } => {
+                for x in [key, value] {
+                    let v = self.value(x);
+                    self.read(&v, None);
+                }
+                Val::Plain
+            }
+            ExprKind::MapAllOf { map, .. } => {
+                let v = self.value(map);
+                self.read(&v, None);
+                Val::Plain
+            }
+            ExprKind::EmptyMap => Val::Plain,
+            // A list holds no unique value: its changes read what they are given.
+            ExprKind::ListSet {
+                list, index, value, ..
+            } => {
+                for x in [list, index, value] {
+                    let v = self.value(x);
+                    self.read(&v, None);
+                }
+                Val::Plain
+            }
+            ExprKind::ListEdit { index, value, .. } => {
+                for x in [index, value].into_iter().flatten() {
                     let v = self.value(x);
                     self.read(&v, None);
                 }
@@ -1709,9 +1764,6 @@ impl Pass<'_> {
                 }
                 Val::Plain
             }
-            // A list's item: the list is read, and so is the index [rung 16]. A
-            // brush's lists hold written-out values, none of them unique.
-            ExprKind::ListIndex { list, index, .. } => self.list_index(list, index, e),
             ExprKind::CaseValue { args, .. } | ExprKind::ListOf(args) => {
                 for a in args {
                     let v = self.value(a);

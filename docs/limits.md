@@ -77,11 +77,40 @@ Limits are for each mod, each tick:
   each (the rows), and at 1,100 towers with a hundred (the searches).
 - One search gives at most 4,096 things, the nearest first; the rest are left out with
   no error.
-- A list cannot be kept: not in a `var`, not across a `wait`, not handed to a task.
-  Find again after the wait.
-- A list is asked `count`, `first`, `last`, `max_by`, `min_by`, `any` and `filter`, and
-  looped over. Not built: `sort_by`, `map`, an item by its place (built in a brush's code
-  only: see "Editor code"), a list written out or changed.
+- A list is written out anywhere (`[5, 8, 12]`; `[]` where its type is written) and
+  asked `count`, `first`, `last`, `max_by`, `min_by`, `any`, `filter`, `contains`,
+  `sort_by` and `map`, and looped over. `xs[i]` is the item at place `i`, counted from
+  0, or `none` outside the list. `sort_by` puts the items in the order of a key (a
+  number, a quantity, a moment, or a string by its bytes), least first, and items with
+  equal keys keep their order; a float that is not a number goes last.
+- A list in a `var` (a local or a component's) changes: `xs[i] = v` and `xs[i] += v`
+  (a place outside the list fails the run at the line: "the list has no item at that
+  place"), `insert(v, at: i)` (`i` from 0 to the count), `remove(at: i)` (the item, or
+  `none`) and `add(v)`. Every change but `add` makes the list again, so setting each
+  item of a list of n in a loop copies n² items: `map` makes the new list in one pass.
+  `add` to a component var's list puts the item in place when nothing was made since
+  the list's items; `add` to a local list copies it, as before.
+- A component `var` may be a list (`var queue: [Player] = []`, or written out:
+  `var steps: [int] = [1, 2]`) of numbers, quantities, moments, bools, enum cases,
+  strings, text, players, entities, places, and structs, optionals and lists of those:
+  the engine's `List`, saved and synced. A synced list is sent whole when it changes.
+  A list var is read whole when a run reads its component, and written whole when the
+  run changed it: about 80 of the interpreter's steps an item for a list of 1,000 ints.
+  An entity that is gone drops out of a list as a run reads it (so `foes[2]` may name
+  another entity after a despawn); the saved list keeps its id until a run writes the
+  list. A kept list holds at most 65,536 items: a run that leaves more fails, naming
+  the var. A struct's field added with a default starts at it in each item of a list
+  saved before. `upgrade(old)` can't read an older list var.
+- A list is kept across a `wait` and handed to a task as its items: an entity in it
+  that is gone when the call goes on drops out, a player is found again by who they
+  are. A paused call keeps at most 16 KiB (the engine's): one whose lists hold more
+  fails at the wait, "what this call keeps across the wait takes more than 16 KiB".
+  A `for` over a list may `wait` inside it, and goes on over the list as it was when
+  it began; over a list of entities or things it may not ("a loop over a list of
+  entities can't `wait` inside it": one gone while it waits would move the items
+  after it). A map is kept across a `wait` and handed to a task as its entries; a
+  `for` over a map may not `wait` inside it ("loop over its keys, `for k in m.keys
+  { … m[k] … }`").
 - A closure goes where one of those takes it, written there, kept in a `let` (`let
   weak = foe => …`, then `foes.filter(weak)`), or as a function of the component that
   takes one value, by its name (`foes.filter(is_weak)`). It computes a value and
@@ -125,8 +154,17 @@ Limits are for each mod, each tick:
   none`): the engine's `Option` of its kind, saved and synced. `upgrade(old)` reads an
   older copy's plain vars only: an optional var's is not kept for it ("no earlier
   version of `Keep` saved a var `best`").
-- Not built: a thing found through a trait kept in a `var`; an entity `var` that is
-  `sync`.
+- A thing found through a trait may be kept in a `var` (`var kept: Hot? = none`),
+  synced or not, and a list of things too: the engine's `Option` of an enum, an
+  entity's offer and reference or a block's offer and cell, so it is the same thing
+  after a save and a load. One whose entity is gone reads `none` (and drops out of a
+  list). Not built (PROVISIONAL): one whose offering mod is no longer loaded still
+  reads as kept, and a call on it fails at the call ("the thing is gone, or no longer
+  offers it"); a block's cell that no longer holds the block is found at the call.
+- A `sync var` that names an entity (or a thing, or a list of them) is sent to
+  players' machines as each machine knows the entity, but a player's machine can't
+  use it yet: its own entity calls don't take what the engine sends (the engine's
+  E1, `lang-core-2` stage 0).
 - A save whose reload the engine refuses (a new component or part, a change of who a
   part is sent to or of the mod's permissions: P0970) leaves the game running the code
   it had, and `patina watch` compares the next save with that: the same edit warns
@@ -181,25 +219,38 @@ Limits are for each mod, each tick:
 
 ## Maps
 
-- A map's keys are `int`s, `string`s or `Player`s: "a map's keys are ints, strings or
-  players in this compiler". A string key is found by its bytes (`"{quest}/{task}"`
-  made twice is one key), a player by their lasting id; `player.id` is that id as
-  text, for a key that joins it with something else. A map that holds items or coins
-  has `int` keys (its entries' cells are named by the key): "a map that holds items
-  or coins has int keys in this compiler".
-- A map's value may be a `string`, or a struct with `string` fields
-  (`counts: [string: Tally]`, `struct Tally { count: int, kind: string }`); a struct
-  nested in that struct may not hold one.
-- A map lives in a component's `var` (or `sync var`) and nowhere else, and starts
-  empty, `[:]`, with its type written. It can't be copied, passed, given back, written
-  out with entries, kept in a struct, or hold a map or a list.
+- A map's keys are `int`s, `string`s, `Player`s, enum cases or teams: "a map's keys
+  are ints, strings, players, enum cases or teams in this compiler". A string key is
+  found by its bytes (`"{quest}/{task}"` made twice is one key), a player by their
+  lasting id, a team by its; `player.id` is that id as text, for a key that joins it
+  with something else. Floats, quantities, bools, text, structs and entities are not
+  keys (PROVISIONAL). A map that holds items or coins has `int` keys (its entries'
+  cells are named by the key): "a map that holds items or coins has int keys in this
+  compiler".
+- A map is a value: kept in a local, passed, given back, in a struct's field, a
+  list's item or another map's value, and copying one copies it: two names never
+  share one map. A copy costs one store; the first change through either name after
+  it makes new rows once. A map that holds items or coins is not a value: it stays in
+  its var. A component `var`'s map holds a `string`, a struct with `string`
+  fields (`counts: [string: Tally]`, `struct Tally { count: int, kind: string }`; a
+  struct nested in that struct may not hold one), a list or a map of what a kept
+  list holds (`var by_day: [int: [string: Tally]] = [:]`): saved, synced and read
+  whole as the map is, a struct's field added with a default starting at it inside
+  them. The engine keeps composites at most 8 deep (a list, an optional and a
+  struct count one each, a map two): a var deeper is refused, naming how deep.
+- A map is written out empty, `[:]`, where its type is known (a var's type, a
+  parameter's, a field's); entries are put in with `m[key] = value`. `==` on maps is
+  not built (PROVISIONAL).
 - Its entries are in the order they were added; setting a key that is there keeps
   its place.
-- `m[k]` is `V?`; `m[k] = v` adds or replaces; `contains(k)`, `remove(k)`, `count`,
-  `keys`, `values`; `for k, v in m` goes over the map as it was when the loop began,
-  so taking entries out inside the loop changes neither the turns nor what each turn
-  sees. Not built: `m[k, or: d]`, `+=` through a key (write
-  `scores[k] = (scores[k] ?? 0) + 1`).
+- `m[k]` is `V?`, and `m[k, or: d]` a `V` (`d` worked out only when the key has no
+  entry); `m[k] = v` adds or replaces; `m[k, or: d] += v` (and `-=`, `*=`, `/=`)
+  works the key out once; `contains(k)`, `remove(k)`, `count`, `keys`, `values`;
+  `for k, v in m` goes over the map as it was when the loop began, so taking entries
+  out inside the loop changes neither the turns nor what each turn sees. A map is
+  changed through a `var` (a local's or a component's): `m[k] += v` without `or:`
+  is refused ("`+=` through a key needs a default for a missing key"), and so is a
+  change to a map read out of something else ("changes a map kept in a `var`").
 - **A run reads a map whole.** A run of the component decodes the map from its part
   when it starts, whatever it touches: about 140 fuel an entry for a map of ints and
   330 for a struct of three fields (at 1,000 entries 144,000 and 327,000 fuel, parts
@@ -650,8 +701,6 @@ A `string` is for keys and ids; `text` is for players, and has none of these.
 - **A brush's `fn mask`** isn't built (P0953): Enki's mask scripts are Lua for now.
 - **`cell` reads `at` and `now`** only: reading the world around a position isn't built
   (P0954). A brush that reads around hears `on stroke`.
-- **Indexing a list** (`bands[i]`, a `T?`) is built in a brush's code only; elsewhere it
-  stays refused (P0918).
 - **`random(from: list)`** gives an item itself, not a `T?`: a run whose list is empty
   fails. It takes a list by its name (a setting or a local).
 - **`.up` and the other directions** and a gizmo's members (handles, a part's `position`,

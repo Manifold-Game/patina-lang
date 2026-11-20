@@ -216,6 +216,42 @@ fn field_kind(ty: Ty, prelude: &HostPrelude, registries: &BTreeMap<String, Strin
         // An entity a var holds: the engine's reference, which it sends to each
         // player's machine as that machine knows the entity.
         Ty::Entity => Value::unit("EntityRef"),
+        // A thing found through a trait, by its lasting form: an entity's
+        // component (its offer and the engine's reference to the entity) or a
+        // block's cell (its offer, its world and where) [C19; lang-core-2].
+        Ty::Thing(_) => {
+            let field =
+                |n: &'static str, k: Value| Value::record([("name", Value::str(n)), ("kind", k)]);
+            Value::variant(
+                "Enum",
+                Value::list([
+                    Value::record([
+                        ("name", Value::str("entity")),
+                        (
+                            "fields",
+                            Value::list([
+                                field("offer", Value::unit("U64")),
+                                field("at", Value::unit("EntityRef")),
+                            ]),
+                        ),
+                    ]),
+                    Value::record([
+                        ("name", Value::str("block")),
+                        (
+                            "fields",
+                            Value::list([
+                                field("offer", Value::unit("U64")),
+                                field("world_hi", Value::unit("U64")),
+                                field("world_lo", Value::unit("U64")),
+                                field("x", Value::unit("I64")),
+                                field("y", Value::unit("I64")),
+                                field("z", Value::unit("I64")),
+                            ]),
+                        ),
+                    ]),
+                ]),
+            )
+        }
         // A moment: milliseconds since 1970, UTC (the engine's role says so).
         Ty::Int | Ty::Task | Ty::Moment | Ty::Opt(_) => Value::unit("I64"),
         // A placed thing, by its durable id: 0 until it is picked.
@@ -374,21 +410,70 @@ pub fn element_defaults(
     for &i in &part.vars {
         let (name, ty, _) = part.member(c, i);
         let record = match ty {
-            Ty::Map(kv) => Ty::strukt(patina_sema::ty::StructTy {
-                name: String::new(),
-                fields: vec![("key".into(), kv.0), ("value".into(), kv.1)],
-            }),
-            Ty::Opt(inner) if matches!(*inner, Ty::Struct(_)) => *inner,
-            _ => continue,
+            Ty::Map(kv) => Some(map_record(kv)),
+            Ty::Opt(inner) if matches!(*inner, Ty::Struct(_)) => Some(*inner),
+            // A list's items: the engine starts an added field of each there
+            // [lang-core-2].
+            Ty::List(item) if matches!(*item, Ty::Struct(_)) => Some(*item),
+            _ => None,
         };
-        if !has_default(record, prelude) {
-            continue;
+        if let Some(record) = record.filter(|r| has_default(*r, prelude)) {
+            let mut bytes = Vec::new();
+            record_bytes(record, prelude, &mut bytes).map_err(|e| format!("`{name}`: {e}"))?;
+            out.push((name.to_string(), bytes));
         }
-        let mut bytes = Vec::new();
-        record_bytes(record, prelude, &mut bytes).map_err(|e| format!("`{name}`: {e}"))?;
-        out.push((name.to_string(), bytes));
+        // The records of a list or a map deeper inside the var, each at its own
+        // path (a list's items at the list's path, a map's at its `value`)
+        // [lang-core-2].
+        let mut deeper = Vec::new();
+        nested_records(ty, name.to_string(), true, &mut deeper);
+        for (path, record) in deeper {
+            if !has_default(record, prelude) {
+                continue;
+            }
+            let mut bytes = Vec::new();
+            record_bytes(record, prelude, &mut bytes).map_err(|e| format!("`{path}`: {e}"))?;
+            out.push((path, bytes));
+        }
     }
     Ok(out)
+}
+
+/// A map's row as the engine keeps it: the record `{ key, value }`.
+fn map_record(kv: patina_sema::ty::Interned<(Ty, Ty)>) -> Ty {
+    Ty::strukt(patina_sema::ty::StructTy {
+        name: String::new(),
+        fields: vec![("key".into(), kv.0), ("value".into(), kv.1)],
+    })
+}
+
+/// The records of the lists and maps inside a value of type `ty` at `path`, below
+/// the var's own (`top`): a list's struct items at the list's path, a map's
+/// `{ key, value }` at its path, what is inside a map's value at `path.value`, a
+/// struct's fields at `path.field` [lang-core-2].
+fn nested_records(ty: Ty, path: String, top: bool, out: &mut Vec<(String, Ty)>) {
+    match ty {
+        Ty::List(item) => {
+            if !top && matches!(*item, Ty::Struct(_)) {
+                out.push((path.clone(), *item));
+            }
+            nested_records(*item, path, false, out);
+        }
+        Ty::Map(kv) => {
+            if !top {
+                out.push((path.clone(), map_record(kv)));
+            }
+            nested_records(kv.1, format!("{path}.value"), false, out);
+        }
+        Ty::Struct(s) => {
+            for (n, t) in &s.fields {
+                if matches!(t, Ty::List(_) | Ty::Map(_) | Ty::Struct(_)) {
+                    nested_records(*t, format!("{path}.{n}"), false, out);
+                }
+            }
+        }
+        _ => {}
+    }
 }
 
 /// The mod's struct of type `ty`, when it is one.
@@ -1581,6 +1666,18 @@ pub fn encode(bundle: &HostBundle, input: &DeclInput<'_>) -> Result<Vec<u8>, Str
     patina_host::value::encode(&bundle.schemas, &def.shape, &value)
 }
 
+/// Whether a value of type `ty` names an entity anywhere in it: an entity, a thing
+/// found through a trait, or a list, map, record or optional holding one.
+pub fn names_an_entity(ty: Ty) -> bool {
+    match ty {
+        Ty::Entity | Ty::Thing(_) => true,
+        Ty::Opt(t) | Ty::List(t) => names_an_entity(*t),
+        Ty::Map(kv) => names_an_entity(kv.0) || names_an_entity(kv.1),
+        Ty::Struct(s) => s.fields.iter().any(|(_, t)| names_an_entity(*t)),
+        _ => false,
+    }
+}
+
 /// A record's field kind: its fields in order, each named.
 /// The paths in a value of type `ty` at `path` that hold a player or a moment,
 /// and the role each takes: record fields by name, a map entry's `value`, a list's
@@ -1595,7 +1692,17 @@ fn role_paths(ty: Ty, path: String, out: &mut Vec<(String, &'static str)>) {
                 role_paths(*t, format!("{path}.{n}"), out);
             }
         }
-        Ty::Map(kv) => role_paths(kv.1, format!("{path}.value"), out),
+        // A map's key and value by their record's names: a player key is a
+        // player's too [lang-core-2].
+        Ty::Map(kv) => {
+            if matches!(kv.0, Ty::Player | Ty::Moment) {
+                role_paths(kv.0, format!("{path}.key"), out);
+            }
+            role_paths(kv.1, format!("{path}.value"), out)
+        }
+        // A list's items are at the list's own path: the engine walks into each
+        // [lang-core-2].
+        Ty::List(t) => role_paths(*t, path, out),
         _ => {}
     }
 }

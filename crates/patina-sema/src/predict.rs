@@ -341,6 +341,10 @@ impl Pass<'_> {
                 }
                 self.walk_stmts(w, body, false);
             }
+            Stmt::ForMapAt { map, body, .. } => {
+                self.walk_expr(w, map);
+                self.walk_stmts(w, body, false);
+            }
             Stmt::While {
                 cond, body, step, ..
             } => {
@@ -461,6 +465,18 @@ impl Pass<'_> {
                 if let Some(op) = op {
                     (w.found)(op, at, w.in_server, w.stmt);
                 }
+            }
+            // A change to a list in a component var: a write of its var
+            // [lang-core-2].
+            ExprKind::ListEdit {
+                place: Place::Var(i),
+                ..
+            } => {
+                let op = match self.var_audience(w, *i) {
+                    Audience::Server => Op::WritePlain(*i),
+                    _ => Op::WriteSynced(*i),
+                };
+                (w.found)(op, at, w.in_server, w.stmt);
             }
             ExprKind::Setting(i) => {
                 let ty = CURRENT.with(|c| self.components[c.get()].settings[*i].ty);

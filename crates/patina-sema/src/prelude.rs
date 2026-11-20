@@ -1073,8 +1073,17 @@ pub fn declare_types_from(
     fn resolve_field(p: &HostPrelude, t: Option<ast::TypeRef<'_>>) -> Option<(Ty, Option<String>)> {
         let t = t?;
         let wrap = |ty: Ty| if t.optional() { Ty::opt(ty) } else { ty };
+        // A map whose keys a map takes and whose values hold nothing unique
+        // [A5; lang-core-2].
         if t.is_map() {
-            return None;
+            let (key, _) = resolve_field(p, t.item())?;
+            let (value, r) = resolve_field(p, t.map_value())?;
+            let key_ok = matches!(key, Ty::Int | Ty::Str | Ty::Player | Ty::Enum(_))
+                || matches!(key, Ty::Host(h) if h.repr == crate::ty::Repr::Placed);
+            if !key_ok || value.is_unique() {
+                return None;
+            }
+            return Some((wrap(Ty::map(key, value)), r));
         }
         if t.is_list() {
             let (inner, r) = resolve_field(p, t.item())?;
@@ -1279,7 +1288,7 @@ pub fn declare_types_from(
                     Diagnostic::error(
                         "P0201",
                         m.range(),
-                        "a struct's field can't be a map in this compiler yet",
+                        "a struct's field can be a map whose keys are ints, strings, players, enum cases or teams and whose values hold nothing unique",
                     ),
                 ));
                 break;

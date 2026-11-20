@@ -716,12 +716,12 @@ fn text_is_not_taken_apart() {
     assert_eq!(code, "P0224");
 }
 
-/// `split`'s list keeps the list rules: not indexed, not handed to a task, not
-/// kept across a wait [decisions, Lists].
+/// `split`'s list keeps the list rules: an item read by its place is a `string?`
+/// (lang-core-2), and the list is kept across a wait since lang-core-2's stage 3.
 #[test]
 fn a_split_list_keeps_the_list_rules() {
     let (code, _, _) = one("        let parts = key.split(by: \"/\")\n        n = parts[0].length");
-    assert_eq!(code, "P0918");
+    assert_eq!(code, "P0329", "an item by its place may be none");
     let src = "component R {
     var n = 0
     pub fn look() {
@@ -737,13 +737,7 @@ fn a_split_list_keeps_the_list_rules() {
         .filter(|d| d.is_error())
         .map(|d| (d.code, d.message))
         .collect();
-    assert_eq!(
-        errors,
-        [(
-            "P0819",
-            "`parts` can't be kept across a `wait` in this compiler yet.".to_string()
-        )]
-    );
+    assert_eq!(errors, []);
 }
 
 /// N08: `str_utf8` decides as Rust's `str::from_utf8` (what the canonical ABI holds a

@@ -424,16 +424,17 @@ component Nova {{
 "
     );
     let got = said(&src);
+    // A list of things is kept across a wait since lang-core-2 (stage 3), and a
+    // thing or a list of them in a var since stage 6; a loop over a list of things
+    // may not wait inside it.
     let want = [
-        "P0407",
-        "P0819 a loop over a list can't `wait` inside it in this compiler yet: the list isn't kept across the wait.",
-        "P0819 `all` can't be kept across a `wait` in this compiler yet.",
+        "P0819 a loop over a list of entities can't `wait` inside it in this compiler yet: an entity gone while it waits would move the items after it.",
     ];
     for w in want {
         assert!(got.contains(w), "{w}\n--\n{got}");
     }
-    assert_eq!(got.matches("P0407").count(), 2, "{got}");
+    assert_eq!(got.matches("P0407").count(), 0, "{got}");
     // `later(thing)` waits with its thing in reach, and is started with one.
-    assert_eq!(got.matches("P0819").count(), 3, "{got}");
+    assert_eq!(got.matches("P0819").count(), 2, "{got}");
     assert!(!got.contains("`thing`"), "{got}");
 }
