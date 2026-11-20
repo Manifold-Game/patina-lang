@@ -170,6 +170,40 @@ pub enum DispatchEvent {
     /// What the running activity is about changed (`on brain.target_changed`)
     /// [creatures-1].
     TargetChanged,
+    /// The damage pipeline's event of the entity itself (`on vitals.died`,
+    /// `damaged`, `healed`) [base-lib-2].
+    Vital(Vital),
+}
+
+/// One of the damage pipeline's events an entity hears about itself, through the
+/// `Vitals` host part [base-lib-2].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Vital {
+    /// `EntityEvent::Died`: its killer.
+    Died,
+    /// `EntityEvent::DamageApplied`: the amount, its attacker, the resource left.
+    Damaged,
+    /// `EntityEvent::HealApplied`: the amount, its healer, the resource left.
+    Healed,
+}
+
+impl Vital {
+    /// Its `EntityEvent` variant's name.
+    fn payload(self) -> &'static str {
+        match self {
+            Vital::Died => "Died",
+            Vital::Damaged => "DamageApplied",
+            Vital::Healed => "HealApplied",
+        }
+    }
+
+    fn word(self) -> &'static str {
+        match self {
+            Vital::Died => "died",
+            Vital::Damaged => "damaged",
+            Vital::Healed => "healed",
+        }
+    }
 }
 
 impl DispatchEvent {
@@ -2147,6 +2181,19 @@ impl<'a> Glue<'a> {
                 keys.push((k.to_string(), m.data(k.as_bytes().to_vec())));
             }
         }
+        // The damage pipeline's events of the entity itself, for the components that
+        // hear them through `Vitals` [base-lib-2].
+        let mut vitals = Vec::new();
+        for (vital, ..) in &self.resolved.vitals_events {
+            if !dispatches
+                .iter()
+                .any(|d| d.event == DispatchEvent::Vital(*vital))
+            {
+                continue;
+            }
+            let (index, fields) = entity_fields(vital.payload())?;
+            vitals.push((*vital, index, fields));
+        }
         // An entity that reached its path's end, for the components that hear it.
         let arrived = match self.resolved.arrived {
             Some((_, _, index, kind))
@@ -2309,6 +2356,16 @@ impl<'a> Glue<'a> {
                                 frames,
                                 &settings_keys,
                                 &mut skips,
+                            ) {
+                                failure = Err(e);
+                            }
+                        });
+                    }
+                    for (vital, index, fields) in &vitals {
+                        let is = b.bin32(BinOp::Eq, l(ed), i32c(*index as i32));
+                        b.if_(l(is), |b| {
+                            if let Err(e) = self.vital_event(
+                                b, *vital, fields, p, handle, dispatches, frames, &mut skips,
                             ) {
                                 failure = Err(e);
                             }
@@ -2627,6 +2684,121 @@ impl<'a> Glue<'a> {
                     l(item.0),
                     l(item.1),
                     l(count),
+                ],
+                &[],
+            );
+        }
+        Ok(())
+    }
+
+    /// An `EntityEvent::Died`, `DamageApplied` or `HealApplied` record at `p`
+    /// [base-lib-2]: the entity it happened to (whose components hear it), the
+    /// other entity (`killer`, `attacker`, `healer`: an `Entity?`, its tag, handle and
+    /// lasting id), the amount and the resource left (`f32`s, as `float`s); the rest
+    /// skipped. Each component's dispatch of `vitals.<event>` run on the entity, with
+    /// the amount, the other and what is left (a death's amount and left are 0).
+    #[allow(clippy::too_many_arguments)]
+    fn vital_event(
+        &self,
+        b: &mut FnBuilder,
+        vital: Vital,
+        fields: &[patina_host::schema::Field],
+        p: Local,
+        handle: Local,
+        dispatches: &[UseDispatch<'_>],
+        frames: &[Frame<'_>],
+        skips: &mut Skips<'_>,
+    ) -> Result<(), String> {
+        let read_ref =
+            |b: &mut FnBuilder, r: &str, skips: &mut Skips<'_>| -> Result<(Local, Local), String> {
+                let mut pair = (None, None);
+                for rf in self.bundle.schemas.fields(r)? {
+                    match (rf.name.as_str(), &rf.ty) {
+                        ("entity", STy::Prim(Prim::U64)) => pair.0 = Some(read_varint(b, p)),
+                        ("id", STy::Prim(Prim::U64)) => pair.1 = Some(read_varint(b, p)),
+                        _ => skips.skip(b, &rf.ty, p),
+                    }
+                }
+                Ok((
+                    pair.0.ok_or("an entity reference without its handle")?,
+                    pair.1.ok_or("an entity reference without its id")?,
+                ))
+            };
+        let f32_at = |b: &mut FnBuilder| -> Local {
+            let bits = b.load(MemTy::I32, l(p), 0);
+            b.assign(p, Expr::Bin(BinOp::Add, ValTy::I32, l(p), i32c(4)));
+            b.set(
+                ValTy::F64,
+                Expr::Un(UnOp::F32BitsToF64, ValTy::I32, l(bits)),
+            )
+        };
+        let mut subject = None;
+        let mut other = None;
+        let mut amount = None;
+        let mut left = None;
+        for f in fields {
+            match (f.name.as_str(), &f.ty) {
+                ("entity" | "target", STy::Ref(r)) => subject = Some(read_ref(b, r, skips)?),
+                ("killer" | "attacker" | "healer", STy::Option(inner)) => {
+                    let STy::Ref(r) = inner.as_ref() else {
+                        return Err(format!("`{}` is not an entity reference", f.name));
+                    };
+                    let tag = b.load(MemTy::U8, l(p), 0);
+                    b.assign(p, Expr::Bin(BinOp::Add, ValTy::I32, l(p), i32c(1)));
+                    let h = b.set(ValTy::I64, Expr::Op(i64c(0)));
+                    let id = b.set(ValTy::I64, Expr::Op(i64c(0)));
+                    let mut failed = None;
+                    b.if_(l(tag), |b| match read_ref(b, r, skips) {
+                        Ok((x, y)) => {
+                            b.assign(h, Expr::Op(l(x)));
+                            b.assign(id, Expr::Op(l(y)));
+                        }
+                        Err(e) => failed = Some(e),
+                    });
+                    if let Some(e) = failed {
+                        return Err(e);
+                    }
+                    other = Some((tag, h, id));
+                }
+                ("amount", STy::Prim(Prim::F32)) => amount = Some(f32_at(b)),
+                ("resource_after", STy::Prim(Prim::F32)) => left = Some(f32_at(b)),
+                _ => skips.skip(b, &f.ty, p),
+            }
+        }
+        let Some(subject) = subject else {
+            return Err(format!("a `{}` event lacks its entity", vital.word()));
+        };
+        let Some(other) = other else {
+            return Err(format!("a `{}` event lacks who did it", vital.word()));
+        };
+        let zero = |b: &mut FnBuilder| b.set(ValTy::F64, Expr::Op(Operand::F64(0f64.to_bits())));
+        let amount = match amount {
+            Some(a) => a,
+            None if vital == Vital::Died => zero(b),
+            None => return Err(format!("a `{}` event lacks its amount", vital.word())),
+        };
+        let left = match left {
+            Some(a) => a,
+            None if vital == Vital::Died => zero(b),
+            None => return Err(format!("a `{}` event lacks what is left", vital.word())),
+        };
+        for d in dispatches
+            .iter()
+            .filter(|d| d.event == DispatchEvent::Vital(vital))
+        {
+            b.call_fn(
+                &dispatch_name(&frames[d.component], &d.event),
+                vec![
+                    l(handle),
+                    l(subject.0),
+                    l(subject.1),
+                    i64c(0),
+                    i64c(0),
+                    l(amount),
+                    l(other.0),
+                    l(other.1),
+                    l(other.2),
+                    l(left),
                 ],
                 &[],
             );
@@ -3400,7 +3572,13 @@ impl<'a> Glue<'a> {
             d.event,
             DispatchEvent::PickedUp | DispatchEvent::Killed | DispatchEvent::SettingsChanged
         );
-        let mut b = if d.event == DispatchEvent::ActivityChanged {
+        let mut b = if matches!(d.event, DispatchEvent::Vital(_)) {
+            // No other entity: the amount, who did it (an `Entity?`) and what is left
+            // [base-lib-2].
+            let mut params = vec![ValTy::I32, ValTy::I64, ValTy::I64, ValTy::I64, ValTy::I64];
+            params.extend([ValTy::F64, ValTy::I32, ValTy::I64, ValTy::I64, ValTy::F64]);
+            FnBuilder::new(name, params, vec![])
+        } else if d.event == DispatchEvent::ActivityChanged {
             // No other entity; `from` and `to`, each an `Activity?`.
             let mut params = vec![ValTy::I32, ValTy::I64, ValTy::I64, ValTy::I64, ValTy::I64];
             params.extend([ValTy::I32; 6]);
@@ -3534,6 +3712,17 @@ impl<'a> Glue<'a> {
                 // Why, when the handler names it: a case of `SettingsChange`.
                 DispatchEvent::SettingsChanged if h.params.is_empty() => vec![],
                 DispatchEvent::SettingsChanged => vec![l(b.param(5))],
+                // A death: who did it, when the handler names it [base-lib-2].
+                DispatchEvent::Vital(Vital::Died) => (6..9)
+                    .take(3 * h.params.len().min(1))
+                    .map(|i| l(b.param(i)))
+                    .collect(),
+                // Damage and healing: the amount, who did it and what is left, as
+                // many as the handler names [base-lib-2].
+                DispatchEvent::Vital(_) => {
+                    let flat = [0, 1, 4, 5][h.params.len().min(3)];
+                    (5..10).take(flat).map(|i| l(b.param(i))).collect()
+                }
                 // `from` and `to`, as many as the handler names [H6].
                 DispatchEvent::ActivityChanged | DispatchEvent::TargetChanged => (5..11)
                     .take(3 * h.params.len().min(2))
@@ -3820,6 +4009,7 @@ pub fn dispatch_name(frame: &Frame<'_>, event: &DispatchEvent) -> String {
         DispatchEvent::SettingsChanged => format!("patina.dispatch.{c}.settings_changed"),
         DispatchEvent::ActivityChanged => format!("patina.dispatch.{c}.activity_changed"),
         DispatchEvent::TargetChanged => format!("patina.dispatch.{c}.target_changed"),
+        DispatchEvent::Vital(v) => format!("patina.dispatch.{c}.{}", v.word()),
     }
 }
 

@@ -305,7 +305,7 @@ Names are `Kind.name`; a bare name takes the kind before it.
 | `Block.timer` | left out | A block's `on every` hears `timer_runs`, its whole-id shape. |
 | `Entity.ability_started`, `ability_ended` | left out | Abilities are the engine's verbs, declared in data; no decision hears one from a script. PROVISIONAL, reach-1. |
 | `Entity.block_hit` | left out | No decision hears a hit stopping on a block. PROVISIONAL, reach-1. |
-| `Entity.damaged`, `healed`, `died`, `hit_region` | waits | The base library's `Health` (criterion 3): a death is heard through it, `on health.died(by:)` (dec:146-150), and the plain `on died` is rejected (T7). |
+| `Entity.hit_region` | waits | Which region of a body a hit struck: the base library's `Health` (criterion 3) once it tells hits apart. `Entity.died`, `damaged` and `healed` are bound as the `Vitals` host part's events (base-lib-2), which `Health` re-raises (`on health.died(by:)`, dec:146-150); a plain `on died` is no event (T7). |
 | `Entity.despawned` | left out | A despawned entity drops out of every list and var on its own (dec:701-702); no decision has a component hear its own end. PROVISIONAL, reach-1. |
 | `Entity.equipped`, `unequipped` | waits | Item behaviour (O6, dec:1990-1993). |
 | `Entity.lod_changed` | waits | A creature's components get `on catch_up` on waking (H7, dec:1203-1205; B5). |

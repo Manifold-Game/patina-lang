@@ -146,12 +146,16 @@ Limits are for each mod, each tick:
 ## Damage, healing and effects
 
 - `entity.damage(amount, kind:, by:)`, `entity.heal(amount, by:)` and
-  `entity.apply_effect(effect, for:, by:)` are the engine's pipeline, not the base
-  library's `Health` and `Effects`, which aren't written in Patina yet (reach-1).
+  `entity.apply_effect(effect, for:, by:)` are the engine's pipeline. The base
+  library's `Health` (base-vitals) is written on them; `Effects` isn't yet (reach-1,
+  base-lib-2).
 - An effect is applied at level 1; a time is rounded to whole ticks, at least one.
   Nothing removes an effect, or reads what an entity has.
-- Nothing hears a hit, a heal or a death yet (`on damaged`, `on died`): those come
-  with the base library's `Health` (T7).
+- An entity's own hits, heals and death are heard through the `Vitals` host part
+  (`needs vitals: Vitals`, then `on vitals.damaged(amount, by, left)`, `healed`, and
+  `died(by)`, `by` an `Entity?`), which base's `Health` re-raises as
+  `on health.died(by:)`; a plain `on died` is no event (T7). What is left is the hit's
+  or heal's own report: no script reads a stat yet (engine ask E10).
 - A damage type or an effect the game doesn't have fails the run at the call; so does
   an op the engine's checks refuse (a negative heal, a mod without the permission).
 

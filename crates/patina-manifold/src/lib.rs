@@ -760,6 +760,14 @@ impl Backend {
                     None if self.resolved.arrived.map(|a| a.0) == Some(h.event_id) => {
                         DispatchEvent::Arrived
                     }
+                    None if let Some((vital, ..)) = self
+                        .resolved
+                        .vitals_events
+                        .iter()
+                        .find(|v| v.1 == h.event_id) =>
+                    {
+                        DispatchEvent::Vital(*vital)
+                    }
                     None if h.event_id == self.resolved.use_event => DispatchEvent::Use,
                     None if self.resolved.touch_event.map(|t| t.0) == Some(h.event_id) => {
                         DispatchEvent::Touch
@@ -2098,6 +2106,12 @@ impl Backend {
                         Some((_, bit, _, _)) => 1 << bit,
                         None => 0,
                     },
+                    DispatchEvent::Vital(vital) => self
+                        .resolved
+                        .vitals_events
+                        .iter()
+                        .find(|v| v.0 == *vital)
+                        .map_or(0, |v| 1 << v.2),
                 };
                 entity_kinds |= kind;
                 let logical = decls::snake(&input.components[d.component].name);

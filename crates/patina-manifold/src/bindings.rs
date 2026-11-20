@@ -384,6 +384,10 @@ pub struct Resolved {
     /// The prelude's `killed` event, heard on the killer's side (E3) [rung 13, spec
     /// 1.9], with its entity-channel bit and its `EntityEvent::Killed` variant.
     pub killed_event: Option<(BindingId, u32, u32)>,
+    /// The prelude's `Vitals` events (`died`, `damaged`, `healed`), heard on the
+    /// entity they happened to [base-lib-2]: each with its binding, its
+    /// entity-channel bit and its `EntityEvent` variant.
+    pub vitals_events: Vec<(crate::glue::Vital, BindingId, u32, u32)>,
     /// `on settings_changed`: its binding, its entity-channel bit and its
     /// `EntityEvent::SettingsChanged` variant [dec:71-76].
     pub settings_changed_event: Option<(BindingId, u32, u32)>,
@@ -575,6 +579,7 @@ fn guest_reads(target: &str, read_mode: &dyn Fn(&str) -> bool) -> bool {
         | "guest:inventory"
         | "guest:world.carrier"
         | "guest:path.follower"
+        | "guest:vitals"
         | "guest:brain"
         | "guest:carrier"
         | "guest:stack.kind"
@@ -1026,6 +1031,7 @@ pub fn resolve(bundle: &HostBundle, prelude: &HostPrelude) -> Result<Resolved, S
             Some("guest:entity.players") => Lowering::EntityPlayers,
             // A follower is the entity that has it.
             Some("guest:path.follower") => Lowering::Model,
+            Some("guest:vitals") => Lowering::Model,
             Some("guest:path.follow") => Lowering::PathFollow,
             Some("guest:path.progress") => Lowering::PathProgress,
             Some("Player.tell") => {
@@ -1164,6 +1170,31 @@ pub fn resolve(bundle: &HostBundle, prelude: &HostPrelude) -> Result<Resolved, S
         }
         None => None,
     };
+    // The damage pipeline's events of the entity itself, heard through `Vitals`
+    // [base-lib-2].
+    let mut vitals_events = Vec::new();
+    for (vital, target) in [
+        (crate::glue::Vital::Died, "Entity.died"),
+        (crate::glue::Vital::Damaged, "Entity.damaged"),
+        (crate::glue::Vital::Healed, "Entity.healed"),
+    ] {
+        let Some(g) = prelude
+            .events
+            .iter()
+            .find(|e| e.target.as_deref() == Some(target))
+        else {
+            continue;
+        };
+        let name = target.trim_start_matches("Entity.");
+        let ev = d.event("Entity", name)?;
+        let variant = ev.payload.rsplit("::").next().unwrap_or(&ev.payload);
+        vitals_events.push((
+            vital,
+            g.id,
+            ev.bit,
+            bundle.schemas.variant("EntityEvent", variant)?.index,
+        ));
+    }
     // A kill, heard on the killer's side (E3) [rung 13, spec 1.9].
     let killed_event = match prelude.event("killed") {
         Some(g) => {
@@ -1339,6 +1370,7 @@ pub fn resolve(bundle: &HostBundle, prelude: &HostPrelude) -> Result<Resolved, S
         given_event,
         picked_up_event,
         killed_event,
+        vitals_events,
         settings_changed_event,
         activity_changed_event,
         target_changed_event,

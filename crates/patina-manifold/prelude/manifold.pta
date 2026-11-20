@@ -773,3 +773,23 @@ host let Camera.forward: Vec3 = "guest:camera.forward"
 host let Camera.up: Vec3 = "guest:camera.up"
 // The vertical field of view, as rendered (zoom included).
 host let Camera.fov: angle = "guest:camera.fov"
+
+// ---- Vitals [base-lib-2] ------------------------------------------------------------
+// The engine's damage receiver (`manifold-gameplay:damage-receiver`): what the damage
+// pipeline reduces (a resource stat, base's `base:health`) and kills at none. The base
+// library's `Health` needs it (`needs vitals: Vitals`) and re-raises its events as its
+// own, so a game hears a death as `on health.died(by:)`, never a plain `on died`
+// (T7). PROVISIONAL (base-lib-2).
+host type Vitals: entity
+host let Entity.Vitals: Vitals = "guest:vitals"
+
+// It died: who killed it (the killing hit's owner: a turret's owner, an arrow's
+// shooter), none for the world's doing.
+host event Vitals.died(by: Entity?) = "Entity.died"
+
+// Damage reached it: how much was taken, who dealt it (none for the world), and how
+// much of its resource is left.
+host event Vitals.damaged(amount: float, by: Entity?, left: float) = "Entity.damaged"
+
+// It was healed: how much, by whom (none for the world), and how much it has now.
+host event Vitals.healed(amount: float, by: Entity?, left: float) = "Entity.healed"

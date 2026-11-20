@@ -2134,3 +2134,105 @@ fn a_summed_record_hands_its_total_to_the_summed_value() {
         ]
     );
 }
+
+/// base-lib-2: the damage pipeline's events of an entity itself, heard through the
+/// `Vitals` host part (what base-vitals' `Health` is written on). A `DamageApplied`
+/// record reaches `on vitals.damaged(amount, by, left)` with the amount, its attacker
+/// and what is left; a `Died` record with no killer reaches `on vitals.died(by)` with
+/// none. A plain `on died` is no event (T7).
+#[test]
+fn the_pipelines_events_are_heard_through_vitals() {
+    let Some(backend) = backend() else { return };
+    let mut db = Db::new(Arc::clone(&backend));
+    db.set_file(
+        "scripts/hp.pta",
+        "component Hp {
+    needs vitals: Vitals
+    pub event hit(amount: float, left: float)
+    pub event hit_by(who: Entity)
+    pub event gone()
+    pub event gone_by(who: Entity)
+    on vitals.damaged(amount: float, by: Entity?, left: float) {
+        emit hit(amount, left: left)
+        if let who = by { emit hit_by(who) }
+    }
+    on vitals.died(by: Entity?) {
+        if let who = by { emit gone_by(who) } else { emit gone() }
+    }
+}
+"
+        .to_string(),
+    );
+    let linked = linked(db.build(MOD, &Default::default()));
+    let s = &backend.bundle.schemas;
+    let entity = s.variant("HostEvent", "Entity").unwrap().index as u64;
+    let batch = |event: Vec<u8>| {
+        let mut out = Bytes::default()
+            .uint(1)
+            .uint(1)
+            .uint(entity)
+            .uint(event.len() as u64);
+        out.0.extend_from_slice(&event);
+        out.done()
+    };
+    // Anne's body took 3.5 from the carrier, 16.5 left.
+    let damaged = s.variant("EntityEvent", "DamageApplied").unwrap().index as u64;
+    let mut event = Bytes::default()
+        .uint(damaged)
+        .uint(ANNE.body)
+        .uint(ANNE.body_id)
+        .uint(0)
+        .byte(1)
+        .uint(CARRIER.0)
+        .uint(CARRIER.1)
+        .uint(0);
+    event.0.extend_from_slice(&3.5f32.to_le_bytes());
+    event.0.extend_from_slice(&16.5f32.to_le_bytes());
+    let event = event.byte(0).done();
+    let raised = entity_system_of(&backend, &linked, &[(ANNE.body, "hp")], batch(event));
+    assert_eq!(
+        raised.borrow().as_slice(),
+        [
+            (
+                ANNE.body_id,
+                "hp.hit".to_string(),
+                Bytes::default().float(3.5).float(16.5).done()
+            ),
+            (
+                ANNE.body_id,
+                "hp.hit_by".to_string(),
+                Bytes::default().uint(CARRIER.0).uint(CARRIER.1).done()
+            ),
+        ]
+    );
+    // Anne's body died of the world's doing: no killer.
+    let died = s.variant("EntityEvent", "Died").unwrap().index as u64;
+    let mut event = Bytes::default()
+        .uint(died)
+        .uint(ANNE.body)
+        .uint(ANNE.body_id)
+        .uint(0)
+        .byte(0)
+        .byte(0)
+        .uint(0);
+    for x in [1.0f64, 2.0, 3.0] {
+        event.0.extend_from_slice(&x.to_le_bytes());
+    }
+    let raised = entity_system_of(&backend, &linked, &[(ANNE.body, "hp")], batch(event.done()));
+    assert_eq!(
+        raised.borrow().as_slice(),
+        [(ANNE.body_id, "hp.gone".to_string(), Vec::new())]
+    );
+    // A plain `on died` is no event of the entity's own (T7).
+    let mut db = Db::new(Arc::clone(&backend));
+    db.set_file(
+        "scripts/plain.pta",
+        "component Plain {\n    var n = 0\n    on died(by: Entity) { n += 1 }\n}\n".to_string(),
+    );
+    let b = db.build(MOD, &Default::default());
+    assert!(
+        b.diagnostics.iter().any(|d| d.is_error()),
+        "{:?}",
+        b.diagnostics
+    );
+}
