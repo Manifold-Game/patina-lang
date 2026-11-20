@@ -917,6 +917,8 @@ pub fn tick_run(side: &ClientSide, world: &ClientWorld, mut run: BrushRun) -> St
 /// `min(cores - 2, 4)` lanes; these spawn as many as asked.
 pub struct BrushLanes {
     pub hub: JobsHub,
+    /// The lanes' kernel loader: how their instances start each call.
+    pub kernels: manifold_wasm_host::kernel::WasmtimeKernelLoader,
 }
 
 impl ClientSide {
@@ -950,6 +952,7 @@ impl ClientSide {
         )
         .expect("the lanes start");
         assert_eq!(executor.lane_count(), lanes);
+        let kernels = executor.kernels().clone();
         let provider = JobModule {
             index: enki,
             id: "enki".into(),
@@ -967,6 +970,7 @@ impl ClientSide {
                 shared,
                 Some(Box::new(executor)),
             ),
+            kernels,
         }
     }
 }

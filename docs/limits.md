@@ -521,8 +521,18 @@ Limits are for each mod, each tick:
   `[[extends]]` in a block of `mod.toml` it keeps, unless the author's own `[[extends]]`
   names the point, with a fuel hint: a call's measured base and a tenth (8,032), and per
   target the share of the most a call is granted ((8,000,000 − base) / 4,096 = 1,951).
-  A brush whose target costs more than the share runs out of a call's fuel on a full
-  batch (`over-grant`): that is its code's defect, never a hint to raise.
+  Enki sizes each call from the hint ((grant − base) / per row: 4,096 targets). A brush
+  whose target costs more than the share runs out of a call's fuel on a full batch
+  (`over-grant`, which fails the stroke): that is its code's defect, never a hint to
+  raise.
+- **A stroke's batches run on the server's job lanes** where it has them (engine E3, Enki
+  K6), up to eight out at once and folded in order: a call costs the same fuel on any
+  lane and writes what it writes in the tick. The hover's preview runs in the client's
+  tick.
+- **A brush mod's heap is one page** (64 KiB): a full batch grows its memory, so each
+  later call's kernel instance is remade (about 20 µs a call, 35 on four busy lanes)
+  rather than put back. Sizing the heap for a full batch waits for the engine's reset to
+  cost less than remaking.
 - **The engine's own keys a mod names** without data of its own are its blocks
   (`@manifold:air`, `@manifold:unknown`), read from the engine's content list
   (`docs/engine-content`). Its other kinds (an item, a tag) still need an `assets.txt` line.

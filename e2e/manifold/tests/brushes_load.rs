@@ -88,8 +88,19 @@ const LANE_CALLS: u32 = 192;
 const LANE_ROUNDS: usize = 7;
 
 /// The lane gates: a full batch's time on one lane, µs, at 1, 2 and 4 lanes. `None`:
-/// printed, not gated yet.
-const LANE_GATES: [(u32, Option<u64>); 3] = [(1, None), (2, None), (4, None)];
+/// printed, not gated yet. Measured at release on the laptop, pinned to CPUs 0-3 with
+/// the machine held alone, engine `42525c6d6d` and Enki `fc8cd2b`, in three runs: 227,
+/// 223 and 221 µs on one lane; 232, 231 and 235 on two; 274, 272 and 267 on four. Each
+/// gate is the highest and a tenth.
+///
+/// Four lanes take 1.2x what one does a batch. A full batch grows the brush mod's
+/// memory past its one page of heap, so every call's instance is remade (E2): 21 µs a
+/// call on one lane, 35 on four, and the call's own memory faulted in anew. And the
+/// test's submitting thread shares the four pinned CPUs (the engine's own stub echo
+/// measures 1.08x to 1.23x at four). A heap that holds a full batch stops the remaking,
+/// and four lanes measure 1.12x, but each call's reset then costs 83 µs, more than the
+/// remaking: that waits for a cheaper reset in the engine.
+const LANE_GATES: [(u32, Option<u64>); 3] = [(1, Some(249)), (2, Some(258)), (4, Some(301))];
 
 fn gated(what: &str, measured: u64, gate: Option<u64>) {
     match gate {
@@ -315,6 +326,8 @@ fn cell_throughput_across_lanes() {
             on.submit(side.hub(), &id, input.clone(), 0);
         }
         on.settle(side.hub());
+        let warm = on.kernels.resets();
+        side.hub().take_runs();
         let mut times = Vec::new();
         for round in 0..LANE_ROUNDS {
             let inputs: Vec<Vec<u8>> = (0..LANE_CALLS).map(|_| input.clone()).collect();
@@ -338,6 +351,26 @@ fn cell_throughput_across_lanes() {
                 );
             }
         }
+        // How the lanes' calls started, and their time on the lane.
+        let r = on.kernels.resets();
+        let calls = (LANE_ROUNDS as u64) * u64::from(LANE_CALLS);
+        let runs = side.hub().take_runs();
+        let (lane_calls, lane_wall) = runs
+            .iter()
+            .filter(|run| run.lane)
+            .fold((0u64, 0u64), |(c, w), run| {
+                (c + u64::from(run.calls), w + run.wall_us)
+            });
+        assert_eq!(lane_calls, calls, "{runs:?}");
+        eprintln!(
+            "lanes: {lanes}: a call {:.0} µs on its lane; starts: {} built, {} reset ({:.1} blocks of 4 KiB a reset), {} fresh, {:.1} µs a call",
+            lane_wall as f64 / calls as f64,
+            r.built - warm.built,
+            r.resets - warm.resets,
+            (r.blocks - warm.blocks) as f64 / ((r.resets - warm.resets).max(1)) as f64,
+            r.fresh - warm.fresh,
+            (r.time - warm.time).as_secs_f64() * 1e6 / calls as f64,
+        );
         let mut sorted = times.clone();
         sorted.sort();
         let median = sorted[LANE_ROUNDS / 2];
