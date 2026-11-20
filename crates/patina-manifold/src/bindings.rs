@@ -54,6 +54,17 @@ pub enum ClientMember {
     Socket,
     /// `me`: the player at this machine.
     Me,
+    /// `camera`: this machine's camera this frame (`manifold:camera_view`), carried
+    /// as nothing [P6; reach-1].
+    Camera,
+    /// `camera.position`: the eye.
+    CameraPosition,
+    /// `camera.forward`: the unit view direction.
+    CameraForward,
+    /// `camera.up`: the unit up direction.
+    CameraUp,
+    /// `camera.fov`: the vertical field of view, as rendered.
+    CameraFov,
 }
 
 impl ClientMember {
@@ -65,6 +76,11 @@ impl ClientMember {
             "guest:draw.ring" => Self::Ring,
             "guest:socket" => Self::Socket,
             "guest:me" => Self::Me,
+            "guest:camera" => Self::Camera,
+            "guest:camera.position" => Self::CameraPosition,
+            "guest:camera.forward" => Self::CameraForward,
+            "guest:camera.up" => Self::CameraUp,
+            "guest:camera.fov" => Self::CameraFov,
             _ => return None,
         })
     }
@@ -214,6 +230,9 @@ pub enum Lowering {
         op: u32,
         target_entity: u32,
     },
+    /// An op of the gameplay pipeline on the entity: damage, healing or an effect,
+    /// checked at the call and submitted as the mod, as `Despawn` is [reach-1].
+    Gameplay(GameplayOp),
     /// Something carried as nothing: the world, a query of it, a team kind.
     Unit,
     /// `entity.position`: the entity's row, read for its pose.
@@ -332,9 +351,6 @@ pub enum Lowering {
 pub struct Resolved {
     /// The contract version imports name (`0.2.0`).
     pub version: String,
-    /// An entity came to be (`EntityEvent::Spawned`): its bit in the entity
-    /// channel's kinds and its variant's index. What starts a component's timers.
-    pub spawned: Option<(u32, u32)>,
     /// The prelude's event of an entity reaching the end of its path
     /// (`PathFollower.arrived`): its binding, `path_done`'s bit,
     /// `EntityEvent::PathDone`'s variant and `PathDoneKind::Arrived`'s.
@@ -389,6 +405,11 @@ pub struct Resolved {
     /// `HostEvent::Request`'s variant index and its kind bit: how a declared
     /// handler hears a client's request [A7].
     pub request_event: Option<u32>,
+    /// The host-channel bits a block system declares, by what its blocks hear:
+    /// `Block.event` (a use, a placing, a breaking, a neighbour's change),
+    /// `timer_runs`, `catch_ups` and `script_event`, from the bundle; `None` from
+    /// an engine with no block events [B3, B4, B5; reach-1].
+    pub block_bits: Option<BlockBits>,
     /// Each asset type's registry (`sound` → `manifold-audio:sound-event`).
     pub asset_registries: BTreeMap<String, String>,
     /// The asset kinds only the server can resolve: predicted code outside
@@ -450,6 +471,20 @@ pub struct Resolved {
     /// feature `task_event_waits`, lang-core-3's E1): `wait mover.arrived` and an
     /// event arm of `wait first` [I4c].
     pub task_event_waits: bool,
+}
+
+/// The host-channel bits of the block events a block system hears
+/// ([`Resolved::block_bits`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BlockBits {
+    /// `Block.event`: placed, broken, a neighbour changed or used, in one record.
+    pub event: u32,
+    /// `Block.timer_runs`: a timer's due cells, by their whole ids.
+    pub timer_runs: u32,
+    /// `Block.catch_ups`: a catch-up's cells, by their whole ids.
+    pub catch_ups: u32,
+    /// `Block.script_event`: an event a mod raised on a cell.
+    pub script_event: u32,
 }
 
 /// The functions behind a mod's kinds of data ([`Resolved::data_kinds`]).
@@ -593,6 +628,154 @@ fn guest_reads(target: &str, read_mode: &dyn Fn(&str) -> bool) -> bool {
             .find(|(p, _)| *p == t)
             .is_some_and(|(_, f)| read_mode(f)),
     }
+}
+
+/// Which op of the gameplay pipeline a [`Lowering::Gameplay`] submits.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Gameplay {
+    /// `entity.damage(amount, kind:, by:)`: `EntityOp::DealDamage`.
+    Damage,
+    /// `entity.heal(amount, by:)`: `EntityOp::Heal`.
+    Heal,
+    /// `entity.apply_effect(effect, for:, by:)`: `EntityOp::ApplyEffect`, or
+    /// `ApplyEffectFor` with a time.
+    Effect,
+}
+
+/// What a gameplay op's glue writes, every number the bundle's [reach-1].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GameplayOp {
+    pub what: Gameplay,
+    /// The op's `EntityOp` variant.
+    pub op: u32,
+    /// `ApplyEffectFor`'s variant, for an effect given a time (0 otherwise).
+    pub timed: u32,
+    /// `Target::Entity`: the entity, by its handle.
+    pub target_entity: u32,
+    /// `Target::Stable`: who did it, by lasting id, resolved when the op applies.
+    pub target_stable: u32,
+    /// The registry the op's asset is looked up in (`manifold:damage-type`,
+    /// `manifold:effect`); empty for healing, which names none.
+    pub registry: String,
+    /// `world-time.tick-rate`, for an effect's time in ticks.
+    pub tick_rate: (String, String),
+}
+
+/// The gameplay op `target` (`Entity.damage`, `heal`, `apply_effect`) submits,
+/// after checking the engine writes its record as this backend does: its fields,
+/// in order, and the ones written as raw bytes of the type written [reach-1].
+fn gameplay_op(bundle: &HostBundle, target: &str, version: &str) -> Result<GameplayOp, String> {
+    use patina_host::schema::{Prim, Ty as S};
+    let d = &bundle.description;
+    let s = &bundle.schemas;
+    let (what, member, record, asset) = match target {
+        "Entity.damage" => (
+            Gameplay::Damage,
+            "damage",
+            "DealDamage",
+            Some("damage_type"),
+        ),
+        "Entity.heal" => (Gameplay::Heal, "heal", "Heal", None),
+        "Entity.apply_effect" => (
+            Gameplay::Effect,
+            "apply_effect",
+            "ApplyEffect",
+            Some("effect"),
+        ),
+        other => return Err(format!("`{other}` is no gameplay op")),
+    };
+    let m = d.member("Entity", member)?;
+    if m.record != format!("EntityOp::{record}") {
+        return Err(format!(
+            "`Entity.{member}` is `{}`, not `EntityOp::{record}`",
+            m.record
+        ));
+    }
+    // The checks before submitting: without them a refused op couldn't fail at
+    // the call.
+    d.member("Entity", "check_ops")?;
+    let target_ty = S::Ref("Target".into());
+    let by_ty = S::Option(Box::new(target_ty.clone()));
+    let want = |name: &str, fields: &[(&str, S)]| -> Result<(), String> {
+        let have = s.fields(name)?;
+        let same = have.len() == fields.len()
+            && have
+                .iter()
+                .zip(fields)
+                .all(|(h, (n, t))| h.name == *n && h.ty == *t);
+        if same {
+            Ok(())
+        } else {
+            let have: Vec<String> = have
+                .iter()
+                .map(|f| format!("{}: {:?}", f.name, f.ty))
+                .collect();
+            Err(format!(
+                "the engine's `{name}` is {have:?}, which this compiler does not write"
+            ))
+        }
+    };
+    let u32_ = S::Prim(Prim::U32);
+    let f32_ = S::Prim(Prim::F32);
+    match what {
+        Gameplay::Damage => want(
+            record,
+            &[
+                ("target", target_ty.clone()),
+                ("attacker", by_ty.clone()),
+                ("damage_type", u32_.clone()),
+                ("amount", f32_.clone()),
+            ],
+        )?,
+        Gameplay::Heal => want(
+            record,
+            &[
+                ("target", target_ty.clone()),
+                ("healer", by_ty.clone()),
+                ("amount", f32_.clone()),
+            ],
+        )?,
+        Gameplay::Effect => {
+            let mut fields = vec![
+                ("target", target_ty.clone()),
+                ("effect", u32_.clone()),
+                ("source", by_ty.clone()),
+                ("level", S::Prim(Prim::U8)),
+            ];
+            want(record, &fields)?;
+            fields.push(("ticks", u32_.clone()));
+            want("ApplyEffectFor", &fields)?;
+        }
+    }
+    let one_tuple = |variant: &str, inner: &str| -> Result<u32, String> {
+        let v = s.variant("EntityOp", variant)?;
+        match &v.payload {
+            patina_host::schema::Payload::Tuple(t) if t == &[S::Ref(inner.into())] => Ok(v.index),
+            other => Err(format!(
+                "the engine's `EntityOp::{variant}` carries {other:?}, not `{inner}`"
+            )),
+        }
+    };
+    let registry = match asset {
+        Some(a) => d
+            .assets
+            .get(a)
+            .cloned()
+            .ok_or_else(|| format!("this engine names no registry for `{a}` assets"))?,
+        None => String::new(),
+    };
+    Ok(GameplayOp {
+        what,
+        op: one_tuple(record, record)?,
+        timed: match what {
+            Gameplay::Effect => one_tuple("ApplyEffectFor", "ApplyEffectFor")?,
+            _ => 0,
+        },
+        target_entity: s.variant("Target", "Entity")?.index,
+        target_stable: s.variant("Target", "Stable")?.index,
+        registry,
+        tick_rate: split_function("manifold:world/world-time#tick-rate", version)?,
+    })
 }
 
 fn split_function(function: &str, version: &str) -> Result<(String, String), String> {
@@ -778,7 +961,7 @@ pub fn resolve(bundle: &HostBundle, prelude: &HostPrelude) -> Result<Resolved, S
             Some("guest:players.count") => Lowering::PlayersCount {
                 func: split_function("manifold:entity/entity#players-in", &version)?,
             },
-            Some("World.tell") | Some("guest:world.tell") => {
+            Some("guest:world.tell") => {
                 let (iface, func) = member_fn("Player", "tell")?;
                 let styles = prelude
                     .enums
@@ -907,7 +1090,11 @@ pub fn resolve(bundle: &HostBundle, prelude: &HostPrelude) -> Result<Resolved, S
                     target_entity: bundle.schemas.variant("Target", "Entity")?.index,
                 }
             }
-            Some("Entity.turn_part") => {
+            // The gameplay pipeline's ops [reach-1].
+            Some(t @ ("Entity.damage" | "Entity.heal" | "Entity.apply_effect")) => {
+                Lowering::Gameplay(gameplay_op(bundle, t, &version)?)
+            }
+            Some("guest:part.turn") => {
                 let ease_enum = prelude
                     .enums
                     .iter()
@@ -1092,6 +1279,21 @@ pub fn resolve(bundle: &HostBundle, prelude: &HostPrelude) -> Result<Resolved, S
             team_events.insert(index);
         }
     }
+    let block_bit = |name: &str| d.event("Block", name).map(|e| e.bit);
+    let block_bits = match (
+        block_bit("event"),
+        block_bit("timer_runs"),
+        block_bit("catch_ups"),
+        block_bit("script_event"),
+    ) {
+        (Ok(event), Ok(timer_runs), Ok(catch_ups), Ok(script_event)) => Some(BlockBits {
+            event,
+            timer_runs,
+            catch_ups,
+            script_event,
+        }),
+        _ => None,
+    };
     let script_event = bundle
         .schemas
         .variant("HostEvent", "ScriptEvent")
@@ -1114,7 +1316,6 @@ pub fn resolve(bundle: &HostBundle, prelude: &HostPrelude) -> Result<Resolved, S
             bundle.schemas.variant("EntityEvent", variant).ok()?.index,
         ))
     };
-    let spawned = entity_event("spawned", "Spawned");
     let arrived = prelude
         .events
         .iter()
@@ -1145,7 +1346,6 @@ pub fn resolve(bundle: &HostBundle, prelude: &HostPrelude) -> Result<Resolved, S
         task_watch_same_tick: d.features.get("task_watch_same_tick") == Some(&true),
         task_event_waits: d.features.get("task_event_waits") == Some(&true),
         version,
-        spawned,
         arrived,
         touch_event,
         given_event,
@@ -1158,6 +1358,7 @@ pub fn resolve(bundle: &HostBundle, prelude: &HostPrelude) -> Result<Resolved, S
         script_event,
         script_event_summed,
         request_event,
+        block_bits,
         asset_registries: d.assets.clone(),
         server_assets: d
             .assets

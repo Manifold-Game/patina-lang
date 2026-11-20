@@ -68,7 +68,7 @@ host fn Model.part(name: string) -> Part = "guest:part"
 
 // Turn the part about its own `axis` to angle `to`, over a time, eased. Every
 // machine sees the same turn; a failed run turns nothing.
-host fn Part.turn(axis: Axis, to: angle, over: time, ease: Ease) = "Entity.turn_part"
+host fn Part.turn(axis: Axis, to: angle, over: time, ease: Ease) = "guest:part.turn"
 
 // Play a sound at the entity, for the players in its range. Sent when the run
 // succeeds.
@@ -107,7 +107,7 @@ enum Style { chat, title, subtitle, hint }
 
 // Show everyone in the world a message, in a style. Sent when the run succeeds; a
 // failed run sends nothing.
-host fn World.tell(message: text, as: Style = .chat) = "World.tell"
+host fn World.tell(message: text, as: Style = .chat) = "guest:world.tell"
 
 // A player came into the world: they joined, arrived from another world, or came
 // back after dying.
@@ -751,3 +751,36 @@ host let Brain.style: BrainStyle? = "Brain.style"
 // Set the brain's style (`brain.style = @game:tame`), or clear it with `none`. It
 // takes effect when the run succeeds, and is saved with the creature [H6].
 host set Brain.style: BrainStyle? = "Brain.set_style"
+// ---- The gameplay pipeline [reach-1] ----------------------------------------------
+// The engine's damage, healing and effects, which the base library's `Health` and
+// `Effects` are written on (`foe.Health.damage(…)`, `target.Effects.apply(…)`). Each
+// is checked at the call and sent when the run succeeds (PROVISIONAL, reach-1).
+
+// A kind of damage, by key (`manifold:damage-type`): what resists it.
+host type DamageType: asset(damage_type)
+
+// Deal `amount` damage of `kind` to the entity through the engine's damage pipeline:
+// its resistances apply, and it can die of it. `by` is who dealt it, named as the
+// killer; none is the world's.
+host fn Entity.damage(amount: float, kind: DamageType, by: Entity? = none) = "Entity.damage"
+
+// Heal the entity by `amount`, up to its most; a dead one isn't healed. `by` is who
+// healed it.
+host fn Entity.heal(amount: float, by: Entity? = none) = "Entity.heal"
+
+// Put `effect` on the entity by the effect's own rules for stacking, for its own
+// time or `for` a time. `by` is its source, credited with what it does.
+host fn Entity.apply_effect(effect: Effect, for: time? = none, by: Entity? = none) = "Entity.apply_effect"
+
+// ---- The camera [P6; reach-1] -------------------------------------------------------
+// This machine's camera this frame (`manifold:camera_view`): client code's, like `me`.
+// Its aspect, viewport, mode and controller aren't read (PROVISIONAL, reach-1).
+host type Camera: unit
+host let camera: Camera = "guest:camera"
+// Where the eye is.
+host let Camera.position: Vec3 = "guest:camera.position"
+// Where it looks, and which way is up for it: unit directions.
+host let Camera.forward: Vec3 = "guest:camera.forward"
+host let Camera.up: Vec3 = "guest:camera.up"
+// The vertical field of view, as rendered (zoom included).
+host let Camera.fov: angle = "guest:camera.fov"

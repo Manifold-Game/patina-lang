@@ -183,6 +183,18 @@ Limits are for each mod, each tick:
   under `[permissions] uses` in the mod's `mod.toml`; without it the run fails at the
   spawn and says so.
 
+## Damage, healing and effects
+
+- `entity.damage(amount, kind:, by:)`, `entity.heal(amount, by:)` and
+  `entity.apply_effect(effect, for:, by:)` are the engine's pipeline, not the base
+  library's `Health` and `Effects`, which aren't written in Patina yet (reach-1).
+- An effect is applied at level 1; a time is rounded to whole ticks, at least one.
+  Nothing removes an effect, or reads what an entity has.
+- Nothing hears a hit, a heal or a death yet (`on damaged`, `on died`): those come
+  with the base library's `Health` (T7).
+- A damage type or an effect the game doesn't have fails the run at the call; so does
+  an op the engine's checks refuse (a negative heal, a mod without the permission).
+
 ## Adding a component
 
 - `x.add(C)` adds the mod's own component `C` to an entity, a player's body or a
@@ -632,6 +644,10 @@ A `string` is for keys and ids; `text` is for players, and has none of these.
   others draw.
 - Not built: camera shake, local effects. `play_cue` and `random` check in client
   code but are not tested there. In a browser, see below.
+- `camera` is this machine's camera this frame: its `position`, `forward`, `up` and
+  `fov`. Its aspect, viewport size, mode and the mod controlling it aren't read
+  (reach-1). Before the camera exists there is none, and reading `camera` ends that
+  entity's frame, as `me` does.
 
 ## In the browser (rung 15)
 

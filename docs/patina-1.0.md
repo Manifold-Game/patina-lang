@@ -21,6 +21,8 @@ built but left unticked. Batch G (`batch/2026-11-20g`: I4c's event waits, the dr
 tests and the language reference, against engine bulk-10 `07b8001e8b`) did the same.
 The owner then accepted every provisional language call as final (2026-11-20,
 `docs/provisional-final`).
+Reach-1 (`lang/reach-1`: criterion 2's list and its test, damage, healing and effects,
+the camera, against the slice `c9414b931f`) recounted criterion 2 from its test.
 
 **Sources.** `dec:N` is a line of [decisions.md](decisions.md), `lim:N` of
 [limits.md](limits.md), `sN §x` a section of `docs/slice-N-report.md`, `prelude:N` a line
@@ -34,14 +36,14 @@ checked at `ef80ac4` and rung 15's `8667bd6`).
 | # | Criterion | State | Measured | Next step |
 |---|---|---|---|---|
 | 1 | Every decision built or cut | open | 334 decided entries; 40 of the 91 sketchbook IDs (44%) have a part not built; 6 entries still open; the built rules' provisional calls accepted as final by the owner (2026-11-20) | maps' entity keys (C03), then the rest by section |
-| 2 | Every engine call reachable or left out on purpose | open | 74 of 146 members reachable (51%), 23 used by the glue only, 9 left out on purpose, 40 not; 31 of 55 events handled (56%) | write the left-out list and a test that holds it |
+| 2 | Every engine call reachable or left out on purpose | open | every name of `host.json` accounted for and held by a test (reach-1); 101 of 147 members reached (69%), 22 left out, 24 waiting; 31 of 55 events reached (56%), 11 left out, 13 waiting; all 3 resources read | the waiting names: screens and client calls (items-and-screens), team changes (engine asks reach-1 E1, E2), O8's worlds |
 | 3 | The base library in Patina, no stand-ins | open | 0 Patina files in the base library; 7 of 12 example folders build on 12 stand-in scripts and 3 prelude stand-ins | spec the base library (backlog 10) |
 | 4 | Speed targets measured and met | partly | hot reload measured at 92–594 ms on native (met on the examples); compute measured ([performance.md](performance.md)) after the compiler's first optimisations: against a Rust wasm mod and against native all five kernels hold; against CPython four of five and Lua 5.4 three of five | hot reload as a gate; Luau and GDScript measured |
 | 5 | The minimum tools | in progress | the formatter and the language server's milestones 1 and 2 (diagnostics, fixes, hover, definition, formatting; completion and signature help in scripts, definitions into the prelude and dependencies, hover and definition in data and screen files) built; lists' and maps' operations in hover and completion (batch D); block events, a block read `as:` a type, the brain's members and events, and host calls' defaults (batch F) | completion in data files; the studio connection |
 | 6 | Outside creators built real things | open | 0 outside creators; the name is not cleared and the repository is private | the owner's: name, landing, a first creator |
 | 7 | A written reference and a promise about change | in progress | the reference ([reference/](reference/README.md)): ten pages and the error catalogue (321 codes), every example compiled by the suite; grammar.md complete; limits.md current; a change policy drafted for the owner (batch G) | the owner adopts or changes the change policy; three language notes (C40) |
 
-The checklist below holds 149 items: 50 done, 99 not (49 of them under criterion 1).
+The checklist below holds 150 items: 53 done, 97 not (50 of them under criterion 1).
 
 The ladder after batch F ([ladder.md](ladder.md)): 27 of 27 example scripts compile, and
 36 of 36 mistakes give their designed first error. The gizmo's `hinge_gizmo.pta` compiles
@@ -273,55 +275,62 @@ reviewed for exceptions is `PROVISIONAL-CALLS.md` in the review folder)
 ## 2. Every published engine call is reachable from Patina or left out on purpose
 
 The engine's published surface is `host.json` (`crates/manifold-wasm-abi/wit/host.json` at
-the `engine` link, contract 0.2.0): 14 kinds with 146 members and 55 events. A member is
-reachable only when the hand-written prelude binds it (`host fn … = "Kind.member"`) or the
-checker treats a construct specially (`world.all`, `emit`, `print`, amounts, `on every`…);
-being in `host.json` reaches nothing by itself (`patina-sema/src/prelude.rs`,
-`patina-manifold/src/bindings.rs:457-769`).
+the `engine` link, contract 0.2.0): at the slice `c9414b931f`, 14 kinds with 147 members
+(`Events.handled_parts` came with D06) and 55 events, and 3 client resources. Every one
+is now in exactly one place ([host-api.md](host-api.md), "Every host name, reached or
+not"), and `crates/patina-db/tests/host_reach.rs` fails on one that isn't, so a new engine
+call can't go unnoticed (reach-1, batch G):
 
-Counted by reading the code paths at `0600940`, not by running them:
+- **bound**: the prelude names it;
+- **reached by the compiled code**: the backend calls or hears it for a construct a
+  script writes (`emit` raises with `Entity.raise`; a run's frame is
+  `Diagnostics.enter`), though no prelude item names it;
+- **waits**: decided, or needed by the base library, and not built: the item that
+  builds it is named;
+- **left out**: on purpose, with why.
 
-| Kind | Members | Reachable | Glue only | Not reached | Events | Handled |
-|---|---|---|---|---|---|---|
-| Amount | 13 | 11 | 1 | 1 | 0 | – |
-| Block | 10 | 4 | 3 | 3 | 10 | 10 |
-| Brain | 14 | 12 | 0 | 2 | 0 | – |
-| Client | 6 | 2 | 0 | 4 | 0 | – |
-| Data | 3 | 2 | 0 | 1 | 0 | – |
-| Diagnostics | 5 | 1 | 4 | 0 | 0 | – |
-| Entity | 35 | 18 | 6 | 11 | 27 | 13 |
-| Events | 3 | 0 | 2 | 1 | 0 | – |
-| Inventory | 4 | 2 | 2 | 0 | 0 | – |
-| Player | 7 | 5 | 0 | 2 | 0 | – |
-| Reaction | 8 | 4 | 0 | 4 | 0 | – |
-| Screen | 6 | 0 | 0 | 6 | 2 | 1 |
-| Team | 5 | 1 | 0 | 4 | 4 | 2 |
-| World | 27 | 12 | 5 | 10 | 12 | 5 |
-| **Total** | **146** | **74 (51%)** | **23 (16%)** | **49 (34%)** | **55** | **31 (56%)** |
+Counted by the test at reach-1's head:
 
-"Glue only" members are plumbing the compiled code calls for a script's construct
-(`Diagnostics.enter`, `Entity.reserve_ids`, `Inventory.layout`…), not names a script
-writes. Of the 49 members not reached, 9 are left out on purpose with a written reason,
-13 are decided and not built, and 27 have no source either way (creatures-1 reached
-`Brain.activity`, `target`, `keep_awake` and `raise_event`, and left out `hold_look` and
-`pause_path`; blocks-1 reached `World.can_edit` and `break_block` and handles the
-`Block.placed`, `broken` and `neighbour_changed` events; rung 16 reached
-`World.surface_at` (batch C) and lang-core-3 handles `World.dawn`, `dusk` and
-`Entity.settings_changed` (batch E), counted in batch F). All 6 exports are produced
-and 2 of the 3 client resources are read (`camera_view` is not). Two counting notes:
-`Entity.request` and `Screen.request` are one engine event counted twice, and so are
-`Entity.screen_closed` and `Screen.closed`.
+| Kind | Members | Bound | Reached | Waits | Left out | Events | Bound | Reached | Waits | Left out |
+|---|---|---|---|---|---|---|---|---|---|---|
+| Amount | 13 | 0 | 12 | 0 | 1 | 0 | | | | |
+| Block | 10 | 0 | 7 | 0 | 3 | 10 | 5 | 4 | 0 | 1 |
+| Brain | 14 | 6 | 6 | 0 | 2 | 0 | | | | |
+| Client | 6 | 1 | 1 | 4 | 0 | 0 | | | | |
+| Data | 3 | 0 | 2 | 0 | 1 | 0 | | | | |
+| Diagnostics | 5 | 0 | 5 | 0 | 0 | 0 | | | | |
+| Entity | 35 | 9 | 19 | 0 | 7 | 27 | 9 | 5 | 8 | 5 |
+| Events | 4 | 0 | 3 | 0 | 1 | 0 | | | | |
+| Inventory | 4 | 1 | 3 | 0 | 0 | 0 | | | | |
+| Player | 7 | 3 | 2 | 1 | 1 | 0 | | | | |
+| Reaction | 8 | 2 | 2 | 2 | 2 | 0 | | | | |
+| Screen | 6 | 0 | 0 | 6 | 0 | 2 | 0 | 1 | 1 | 0 |
+| Team | 5 | 0 | 1 | 4 | 0 | 4 | 2 | 0 | 0 | 2 |
+| World | 27 | 1 | 15 | 7 | 4 | 12 | 5 | 0 | 4 | 3 |
+| **Total** | **147** | **23** | **78** | **24** | **22** | **55** | **21** | **10** | **13** | **11** |
+
+The resources: `frame_clock`, `local_player` and `camera_view` are all read by client
+code. So 101 of 147 members (69%) and 31 of 55 events (56%) are reached, and the 37 names
+that wait are the criterion's remaining work: Screen and Client members (C5, P6: the
+items-and-screens batch), Team changes and `player.teams` (M6: engine asks reach-1 E1,
+E2), worlds opened at runtime (O8), `Reaction.has_tag`/`set_tag` (P3, no decided
+spelling), the base library's `Health` (`damaged`, `healed`, `died`, `hit_region`), item
+behaviour (`equipped`, `unequipped`: O6), a creature's `on catch_up` (`lod_changed`: H7)
+and screens' `closed`.
 
 **Keeping it true**
-- [ ] A written left-out list: each member and event not reached, with why.
-  `docs/host-api.md` has one since creatures-1 (`4117300`), with the brain's two members
-  only.
-- [ ] A test that reads `host.json` and fails on a member or event neither bound nor on
-  the left-out list, so a new engine call can't go unnoticed.
-- [ ] Every prelude target checked against `host.json`: `Entity.turn_part` and
-  `World.tell` aren't members of it and are lowered by hand (`bindings.rs:621`, `:747`),
-  though `bindings.rs:7` says every target must exist.
-- [ ] `Entity.spawned` is resolved and never used (`bindings.rs:894`): bind it or drop it.
+- [x] A written left-out list: each member and event not reached, with why.
+  [host-api.md](host-api.md), "Not reached" (reach-1 `1f40061`).
+- [x] A test that reads `host.json` and fails on a member or event neither bound nor on
+  the list, so a new engine call can't go unnoticed. `host_reach.rs` (reach-1 `1f40061`);
+  it also fails on a listed name `host.json` lacks and on a "reached" row the backend's
+  source no longer bears out.
+- [x] Every prelude target checked against `host.json`: `Part.turn` and `World.tell`
+  name what the backend makes (`guest:part.turn`, `guest:world.tell`; reach-1 `8cebf03`),
+  and the test holds every other target. The block system's event bits come from
+  `host.json` now, not constants (`1f40061`).
+- [x] `Entity.spawned` was resolved and never used: dropped, no decision hears it
+  (reach-1 `8cebf03`).
 
 **Left out on purpose** (a written reason exists)
 - [x] `Entity.all`, `count`, `nearby`: finding is one `entity.offering` question
@@ -329,40 +338,45 @@ and 2 of the 3 client resources are read (`camera_view` is not). Two counting no
 - [x] `Entity.spawn`: `SpawnAs` with reserved ids instead (host-api.md:56).
 - [x] `Events.log`: `print` goes to `Diagnostics.log` (host-api.md:171).
 - [x] `Reaction.cooldown_ready`, `start_cooldown`: the `_of` forms instead (s7 §1).
+- [x] Reach-1's: `Amount.read`, `Block.pause_timer`, `resume_timer`, `sim_clock`,
+  `Data.entry`, `Entity.motion`, `play_effect`, `stop_effect`, `Player.allied`,
+  `World.downtime`, `seed`, `set_time_of_day`, `surface_at`; events `Block.timer`,
+  `Entity.ability_started`, `ability_ended`, `block_hit`, `despawned`, `spawned`,
+  `Team.created`, `disbanded`, `World.player_changed_realm`, `edit_refused`, `overflow`
+  (each reason in host-api.md; most PROVISIONAL).
 
 **Decided, not built** (criterion 1 holds the item)
 - [ ] `Screen`: all 6 members (`open`, `open_for`, `open_local`, `close`, `close_local`,
   `is_open`) and `Screen.closed` / `Entity.screen_closed` (C5, P6).
-- [ ] `Client.add_shake`, `play_fx`, `request` (P6; lim:316, 345).
+- [ ] `Client.add_shake`, `play_fx`, `request`, `stop_cue` (P6; lim:316, 345).
 - [x] `Brain.activity`, `target`, `keep_awake`, `style` (H6, H7). creatures-1 `c025b22`;
   `style` creatures-1b (item 7, engine E1 `brain_style`).
-- [ ] `World.can_edit`, `break_block` (B6); `World.open`, `reopen`, `close`, `of_kind` and
-  the events `opened`, `closing`, `closed` (O8: `realm.open_world`, `experience.worlds`);
-  `World.dawn` (A8). `can_edit` and `break_block` are reached (blocks-1 `0c9319b`, batch
-  F) and `dawn` handled (lang-core-3, batch E); O8's are not.
+- [ ] `World.open`, `reopen`, `close`, `of_kind`, `info`, `send_entity`, `send_player`
+  and the events `opened`, `closing`, `closed`, `player_changed_space` (O8:
+  `realm.open_world`, `experience.worlds`). `can_edit` and `break_block` (B6) are reached
+  (blocks-1 `0c9319b`) and `dawn`/`dusk` handled (lang-core-3).
 - [x] `Block.placed`, `broken`, `neighbour_changed` (B3). blocks-1 `70c1b1b` (batch F).
 - [ ] `Entity.settings_changed`, `equipped`, `unequipped` (dec:68-73; O6).
   `settings_changed` is handled (lang-core-3, batch E); `equipped` and `unequipped` wait
   for item behaviour (O6).
+- [ ] `Team.create`, `join`, `leave`, `disband` and `player.teams(Party)` (M6,
+  dec:384-394): engine asks reach-1 E1 (a run reads its own team changes back) and E2 (a
+  player's teams of one kind).
+- [ ] `Reaction.has_tag`, `set_tag`: predicted code may change tags on its own body (P3,
+  dec:1261-1262), but no decision spells setting one.
 
-**No source either way: bind, or list as left out**
-- [ ] Entity: `apply_effect`, `damage`, `heal`, `emit`, `motion`, `play_effect`,
-  `stop_effect`; events `ability_started`, `ability_ended`, `activity_changed`,
-  `block_hit`, `damaged`, `despawned`, `died`, `healed`, `hit_region`, `lod_changed`,
-  `synced`, `target_changed`, `spawned`. creatures-1 `c025b22` handles `activity_changed`
-  and `target_changed`.
-- [ ] World: `info`, `send_entity`, `send_player`, `downtime`, `seed`, `surface_at`,
-  `set_time_of_day`; events `dusk`, `edit_refused`, `overflow`, `player_changed_realm`,
-  `player_changed_space`. `surface_at` is reached (brush code, rung 16, batch C) and
-  `dusk` handled (lang-core-3, batch E).
-- [ ] Team: `create`, `disband`, `join`, `leave`; events `created`, `disbanded`.
-- [x] Brain: `hold_look`, `pause_path`, `raise_event`. creatures-1: `raise_event` is how a
-  brain hears an `Event([Script("name")])` (`c025b22`); `hold_look` and `pause_path` are
-  left out with reasons in [host-api.md](host-api.md) (`4117300`; decided 2026-11-20).
-- [ ] Block: `pause_timer`, `resume_timer`, `sim_clock`.
-- [ ] Player: `allied`, `teams`. Reaction: `has_tag`, `set_tag`. Client: `stop_cue`.
-  Amount: `read`. Data: `entry`.
-- [ ] The resource `camera_view`.
+**Bound or listed by reach-1** (were "no source either way")
+- [x] `Entity.damage`, `heal`, `apply_effect`: `entity.damage(amount, kind:, by:)`,
+  `entity.heal(amount, by:)`, `entity.apply_effect(effect, for:, by:)`, the engine's
+  pipeline the base library's `Health` and `Effects` are written on (PROVISIONAL; reach-1
+  `818c6b2`). Their events (`damaged`, `healed`, `died`, `hit_region`) wait for the base
+  library's `Health` (T7: `on health.died`).
+- [x] `Entity.emit`: reached, `emit` of a `sync` event (C9).
+- [x] The resource `camera_view`: `camera.position`, `forward`, `up`, `fov` in client code
+  (P6; PROVISIONAL; reach-1 `6f7d7a1`).
+- [x] Brain: `hold_look`, `pause_path` left out, `raise_event` reached (creatures-1;
+  `4117300`; decided 2026-11-20).
+- [x] Everything else listed in host-api.md, reached or left out (reach-1 `1f40061`).
 
 ## 3. The base library is written in Patina, with no stand-ins
 

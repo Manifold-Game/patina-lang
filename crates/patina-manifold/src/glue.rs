@@ -741,6 +741,10 @@ impl<'a> Glue<'a> {
                     used.submit = true;
                     self.despawn(*op, *target_entity)
                 }
+                Lowering::Gameplay(g) => {
+                    used.submit = true;
+                    self.gameplay(m, g)?
+                }
                 Lowering::PlayersCount { func } => self.players_count(m, &func.0, &func.1)?,
                 Lowering::NowMs { func } => self.now_ms(m, &func.0, &func.1)?,
                 Lowering::StackMint => {
@@ -1174,6 +1178,15 @@ impl<'a> Glue<'a> {
                             needed.insert(binding);
                             out.push(call(crate::glue_ext::DESPAWN, args, results));
                         }
+                        Lowering::Gameplay(g) => {
+                            needed.insert(binding);
+                            let name = match g.what {
+                                crate::bindings::Gameplay::Damage => crate::glue_ext::DAMAGE,
+                                crate::bindings::Gameplay::Heal => crate::glue_ext::HEAL,
+                                crate::bindings::Gameplay::Effect => crate::glue_ext::APPLY_EFFECT,
+                            };
+                            out.push(call(name, args, results));
+                        }
                         Lowering::Unit => {}
                         // An entity is its handle and its lasting id.
                         Lowering::Position => {
@@ -1375,6 +1388,17 @@ impl<'a> Glue<'a> {
                                     out.push(call(&name, args, results));
                                 }
                                 C::Me => out.push(call(crate::client::ME, args, results)),
+                                // The camera is nothing; each of its members reads
+                                // the frame's camera [P6; reach-1].
+                                C::Camera => {}
+                                C::CameraPosition
+                                | C::CameraForward
+                                | C::CameraUp
+                                | C::CameraFov => {
+                                    let name = crate::client::camera_fn_name(*member)
+                                        .expect("a camera member");
+                                    out.push(call(name, vec![], results));
+                                }
                                 C::Socket => {
                                     let a: Vec<Operand> = args
                                         .iter()
