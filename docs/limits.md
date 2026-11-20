@@ -16,7 +16,7 @@ Syntax and features [decisions.md](decisions.md) settles that this compiler does
 Each is an error today, with the code it gives.
 
 - **Declarations:** `import` (renaming a dependency's name), type aliases
-  (`type Critter = Entity with Health`), `unique struct`, an item kind's behaviour
+  (`type Critter = Entity with Health`), an item kind's behaviour
   (`item Name { … }`), `deprecated("…")`, optional dependencies with `if mod name { … }`,
   and functions or constants outside a component. None of them parses (P0101).
 - **`pub var`** doesn't parse (P0101). A var is changed through its component's `pub fn`s
@@ -224,10 +224,14 @@ Limits are for each mod, each tick:
   older copy's plain vars only: an optional var's is not kept for it ("no earlier
   version of `Keep` saved a var `best`").
 - A thing found through a trait may be kept in a `var` (`var kept: Hot? = none`),
-  synced or not, and a list of things too: the engine's `Option` of an enum, an
+  synced or not, and a list of things, a map of things and a struct holding one as
+  optional (`t: Hot?`) too: the engine's `Option` of an enum, an
   entity's offer and reference or a block's offer and cell, so it is the same thing
   after a save and a load. One whose entity is gone reads `none` (and drops out of a
-  list). A block's cell that no longer holds the block is found at the call, which
+  list, and its entry out of a map). A struct with a thing field that isn't optional is
+  made and passed in code, not kept in a var (P0407). A struct's field of a trait that a
+  struct offers (the mod's or a dependency's) holds any struct offering it, as a data
+  record's does; a field of any other trait is a thing. A block's cell that no longer holds the block is found at the call, which
   fails the run at the line. Not built: one whose offering mod is no longer loaded
   still reads as kept, and a call on it fails at the call ("the thing is gone, or no
   longer offers it").
@@ -299,12 +303,13 @@ Limits are for each mod, each tick:
 
 ## Maps
 
-- A map's keys are `int`s, `string`s, `Player`s, enum cases or teams: "a map's keys
-  are ints, strings, players, enum cases or teams in this compiler". A string key is
-  found by its bytes (`"{quest}/{task}"` made twice is one key), a player by their
-  lasting id, a team by its; `player.id` is that id as text, for a key that joins it
-  with something else. Floats, quantities, bools, text and structs are not keys, and
-  entity keys are not built. A map that holds items or coins has `int` keys (its entries'
+- A map's keys are `int`s, `string`s, `Player`s, entities, enum cases or teams: "a
+  map's keys are ints, strings, players, entities, enum cases or teams in this
+  compiler". A string key is found by its bytes (`"{quest}/{task}"` made twice is one
+  key), a player by their lasting id, an entity and a team by theirs; `player.id` is
+  that id as text, for a key that joins it with something else. An entity key whose
+  entity is gone drops out when a run reads the map from its var. Floats, quantities,
+  bools, text and structs are not keys. A map that holds items or coins has `int` keys (its entries'
   cells are named by the key): "a map that holds items or coins has int keys in this
   compiler".
 - A map is a value: kept in a local, passed, given back, in a struct's field, a
@@ -318,9 +323,11 @@ Limits are for each mod, each tick:
   whole as the map is, a struct's field added with a default starting at it inside
   them. The engine keeps composites at most 8 deep (a list, an optional and a
   struct count one each, a map two): a var deeper is refused, naming how deep.
-- A map is written out empty, `[:]`, where its type is known (a var's type, a
-  parameter's, a field's); entries are put in with `m[key] = value`. `==` on a map,
-  or on a struct holding one, is refused.
+- A map is written out with its entries (`[1: "a", 2: "b"]`), or empty, `[:]`, where
+  its type is known (a var's type, a parameter's, a field's). A repeated key replaces
+  the value and keeps its first place, as `m[key] = value` does. A map of items or coins
+  isn't written out: its entries go into its var one at a time. A var's starting value
+  is still `[:]`. `==` on a map, or on a struct holding one, is refused.
 - Its entries are in the order they were added; setting a key that is there keeps
   its place.
 - `m[k]` is `V?`, and `m[k, or: d]` a `V` (`d` worked out only when the key has no
@@ -395,8 +402,13 @@ Limits are for each mod, each tick:
   is given: the function must hand it on, on every path. `look` before a parameter's
   type is a word of the host's functions only.
 - Nothing is held across a `wait`: a wait ends the run.
-- A struct in a map holds at most one item stack. An amount can't be a struct's
-  field yet.
+- A `unique struct` of plain values is kept in flight and in a map's entry, not in a
+  plain `var` (P0407): nothing takes it out of one. `destroy()` spends one; one that
+  holds an item stack or coins isn't destroyed (P0727).
+- A struct whose fields hold coins or item stacks is kept in flight and in a map's
+  entry, not in a plain `var` or a list. In a map, each such field is in a cell of its
+  own, named after the var, the key and the field (`sales/7/price`); a struct with one
+  keeps it in the entry's cell (`sales/7`).
 - `split` of coins the run holds can't fail; asking for more than it holds fails the
   run: "`payment` holds 50 coins and can't give 51." `split` of a var can fail
   (`AmountError`), and must be handled.

@@ -72,6 +72,9 @@ pub const FIND_TEXT: &str = "patina.map.find_text";
 /// `find_player(rows, n, stride, high, low) -> at`: the row whose player key has
 /// this lasting id, or -1 [rung 13].
 pub const FIND_PLAYER: &str = "patina.map.find_player";
+/// `find_entity(rows, n, stride, id) -> at`: the row whose entity key has this
+/// lasting id, or -1 [lang-core-4].
+pub const FIND_ENTITY: &str = "patina.map.find_entity";
 /// `index(rows, n, stride) -> index`: the rows' index of int keys, holding all `n`
 /// rows: made, grown or caught up.
 pub const INDEX: &str = "patina.map.index";
@@ -79,6 +82,8 @@ pub const INDEX: &str = "patina.map.index";
 pub const INDEX_TEXT: &str = "patina.map.index_text";
 /// [`INDEX`] for player keys.
 pub const INDEX_PLAYER: &str = "patina.map.index_player";
+/// [`INDEX`] for entity keys.
+pub const INDEX_ENTITY: &str = "patina.map.index_entity";
 /// `hash_text(ptr, len) -> hash`: a string's bytes hashed.
 pub const HASH_TEXT: &str = "patina.map.hash_text";
 /// `room(rows, n, stride, extra) -> rows`: the rows, this run's to change in
@@ -107,9 +112,11 @@ pub fn functions() -> Vec<Function> {
         find(Kind::Int),
         find(Kind::Text),
         find(Kind::Player),
+        find(Kind::Entity),
         index(Kind::Int),
         index(Kind::Text),
         index(Kind::Player),
+        index(Kind::Entity),
         hash_text(),
         room(),
         cut(),
@@ -153,6 +160,7 @@ pub fn used(fns: &[Function]) -> Vec<Function> {
         (FIND_TEXT, HASH_TEXT),
         (INDEX_TEXT, HASH_TEXT),
         (FIND_PLAYER, INDEX_PLAYER),
+        (FIND_ENTITY, INDEX_ENTITY),
     ];
     for (f, needed) in needs {
         if called.contains(f) {
@@ -174,6 +182,9 @@ enum Kind {
     Text,
     /// A player: five values, whose lasting id is the second and third.
     Player,
+    /// An entity: its handle and its lasting id, the row's second cell, which is
+    /// what is compared [lang-core-4].
+    Entity,
 }
 
 impl Kind {
@@ -182,6 +193,7 @@ impl Kind {
             Kind::Int => FIND,
             Kind::Text => FIND_TEXT,
             Kind::Player => FIND_PLAYER,
+            Kind::Entity => FIND_ENTITY,
         }
     }
 
@@ -190,13 +202,14 @@ impl Kind {
             Kind::Int => INDEX,
             Kind::Text => INDEX_TEXT,
             Kind::Player => INDEX_PLAYER,
+            Kind::Entity => INDEX_ENTITY,
         }
     }
 
     /// The key's parameters after `rows, n, stride`.
     fn key_params(self) -> Vec<ValTy> {
         match self {
-            Kind::Int => vec![ValTy::I64],
+            Kind::Int | Kind::Entity => vec![ValTy::I64],
             Kind::Text => vec![ValTy::I32, ValTy::I32],
             Kind::Player => vec![ValTy::I64, ValTy::I64],
         }
@@ -206,6 +219,7 @@ impl Kind {
     fn read(self, b: &mut FnBuilder, row: Local) -> Vec<Local> {
         match self {
             Kind::Int => vec![b.load(MemTy::I64, l(row), 0)],
+            Kind::Entity => vec![b.load(MemTy::I64, l(row), 8)],
             Kind::Text => vec![b.load(MemTy::I32, l(row), 0), b.load(MemTy::I32, l(row), 8)],
             Kind::Player => vec![
                 b.load(MemTy::I64, l(row), 8),
@@ -219,6 +233,10 @@ impl Kind {
         match self {
             Kind::Int => {
                 let k = b.load(MemTy::I64, l(row), 0);
+                b.bin64(BinOp::Eq, l(k), l(key[0]))
+            }
+            Kind::Entity => {
+                let k = b.load(MemTy::I64, l(row), 8);
                 b.bin64(BinOp::Eq, l(k), l(key[0]))
             }
             Kind::Text => {
@@ -243,7 +261,7 @@ impl Kind {
     /// `key`'s hash, an `i32`.
     fn hash(self, b: &mut FnBuilder, key: &[Local]) -> Local {
         match self {
-            Kind::Int => spread(b, key[0]),
+            Kind::Int | Kind::Entity => spread(b, key[0]),
             Kind::Text => b.call_fn(HASH_TEXT, vec![l(key[0]), l(key[1])], &[ValTy::I32])[0],
             Kind::Player => {
                 let low = b.bin64(BinOp::Mul, l(key[1]), i64c(MIX));

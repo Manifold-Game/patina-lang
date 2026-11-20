@@ -476,6 +476,7 @@ fn map_record(kv: patina_sema::ty::Interned<(Ty, Ty)>) -> Ty {
     Ty::strukt(patina_sema::ty::StructTy {
         name: String::new(),
         fields: vec![("key".into(), kv.0), ("value".into(), kv.1)],
+        unique: false,
     })
 }
 

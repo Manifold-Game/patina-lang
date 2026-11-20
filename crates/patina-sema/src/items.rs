@@ -3579,7 +3579,10 @@ fn var_type_ok(ty: Ty) -> bool {
             // again each time the component's state is read [T6].
             Ty::Entity => true,
             Ty::Host(h) => matches!(h.repr, crate::ty::Repr::Point | crate::ty::Repr::Placed),
-            Ty::Struct(s) => s.fields.iter().all(|(_, f)| record_field_ok(*f)),
+            // A `unique struct` isn't kept in a plain var: nothing takes it out of one,
+            // so reading it would copy it. A map holds one, and `remove` takes it out
+            // [A6; lang-core-4].
+            Ty::Struct(s) => !s.unique && s.fields.iter().all(|(_, f)| record_field_ok(*f)),
             // A plain value, text or a player that may be missing: the engine's
             // `Option` of its kind, saved and synced (dec:226-234; lang-core-1).
             Ty::Int
@@ -3611,9 +3614,9 @@ fn synced_value_ok(ty: Ty) -> bool {
 }
 
 /// What a map's value may be in this compiler: what a saved record's field may be,
-/// a player, an item stack or an amount, or a struct of those holding at most one
-/// stack or amount. A unique value in a map is kept in a cell of the map's own for
-/// its key, and a key has one cell [A5, A6].
+/// a player, an item stack or an amount, or a struct of those. A unique value in a
+/// map is kept in a cell of the map's own for its key; a struct holding more than
+/// one keeps each in a cell for its key and field [A5, A6; lang-core-4].
 fn map_value_ok(ty: Ty) -> bool {
     let field_ok = |t: Ty| match t {
         // A string, in a map's value or a record kept in one [rung 13, after stage 6].
@@ -3621,25 +3624,29 @@ fn map_value_ok(ty: Ty) -> bool {
         Ty::Host(h) if h.repr == crate::ty::Repr::Stack => true,
         // A list or a map, of what a kept list holds [lang-core-2].
         Ty::List(_) | Ty::Map(_) => list_item_ok(t),
+        // A thing found through a trait: an entry whose thing is gone drops out
+        // [lang-core-4].
+        Ty::Thing(_) => true,
         other => record_field_ok(other),
     };
+    // A struct may hold several unique values: each is kept in a cell of the entry's
+    // own, named after its field [A6; lang-core-4].
     match ty {
-        Ty::Struct(s) => {
-            s.fields.iter().filter(|(_, f)| f.is_unique()).count() <= 1
-                && s.fields.iter().all(|(_, f)| match f {
-                    Ty::Struct(_) => !f.is_unique() && record_field_ok(*f),
-                    other => field_ok(*other),
-                })
-        }
+        Ty::Struct(s) => s.fields.iter().all(|(_, f)| match f {
+            Ty::Struct(_) => !f.is_unique() && record_field_ok(*f),
+            other => field_ok(*other),
+        }),
         other => field_ok(other),
     }
 }
 
 /// A map's key: an int, a string (`<quest>/<task>`), a player, an enum's case or a
 /// team (a placed thing, by its lasting id) [A5; rung 13; lang-core-2].
-fn map_key_ok(ty: Ty) -> bool {
-    matches!(ty, Ty::Int | Ty::Str | Ty::Player | Ty::Enum(_))
-        || matches!(ty, Ty::Host(h) if h.repr == crate::ty::Repr::Placed)
+pub(crate) fn map_key_ok(ty: Ty) -> bool {
+    matches!(
+        ty,
+        Ty::Int | Ty::Str | Ty::Player | Ty::Entity | Ty::Enum(_)
+    ) || matches!(ty, Ty::Host(h) if h.repr == crate::ty::Repr::Placed)
 }
 
 /// What a list kept in a var may hold [T3; lang-core-2]: what a saved record's
@@ -3713,6 +3720,9 @@ fn record_field_ok(ty: Ty) -> bool {
         | Ty::TimeOfDay => true,
         Ty::Host(h) => h.repr == crate::ty::Repr::Point,
         Ty::Struct(s) => s.fields.iter().all(|(_, f)| record_field_ok(*f)),
+        // A thing a kept record holds may be missing: it reads `none` once its entity
+        // is gone [lang-core-4, PROVISIONAL].
+        Ty::Opt(t) => matches!(*t, Ty::Thing(_)),
         _ => false,
     }
 }
@@ -5038,7 +5048,7 @@ pub fn written_type(
                 "P0920",
                 key_ref.range(),
                 format!(
-                    "a map's keys are ints, strings, players, enum cases or teams in this compiler, and this is {}",
+                    "a map's keys are ints, strings, players, entities, enum cases or teams in this compiler, and this is {}",
                     a_type(prelude, key)
                 ),
             ));
@@ -5087,6 +5097,12 @@ pub fn written_type(
             .map(|i| Ty::Amount(i as u16))
     });
     Some(match found {
+        // A trait some struct offers is a value of any struct offering it: a
+        // function taking one is the mod's own generic function [X3; lang-core-4].
+        // Any other trait is a thing found in the world (PROVISIONAL).
+        Some(Ty::Trait(i)) if prelude.structs.iter().any(|s| s.traits.contains(&i)) => {
+            optional(Ty::Trait(i))
+        }
         Some(Ty::Trait(i)) => optional(Ty::Thing(i)),
         Some(ty) => optional(ty),
         None => {

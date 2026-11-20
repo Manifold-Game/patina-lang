@@ -39,7 +39,7 @@ checked at `ef80ac4` and rung 15's `8667bd6`).
 
 | # | Criterion | State | Measured | Next step |
 |---|---|---|---|---|
-| 1 | Every decision built or cut | open | 334 decided entries; 40 of the 91 sketchbook IDs (44%) have a part not built; 6 entries still open; the built rules' provisional calls accepted as final by the owner (2026-11-20); batch H's calls PROVISIONAL, owner to confirm | maps' entity keys (C03), then the rest by section |
+| 1 | Every decision built or cut | open | 334 decided entries; 39 of the 91 sketchbook IDs (43%) have a part not built; 6 entries still open; the built rules' calls accepted by the owner, who flags exceptions (2026-11-20) | the rest by section |
 | 2 | Every engine call reachable or left out on purpose | open | every name of `host.json` accounted for and held by a test (reach-1); 112 of 153 members reached (73%), 22 left out, 19 waiting; 36 of 55 events reached (65%), 11 left out, 8 waiting; all 3 resources read (batch I, bulk-11) | the waiting names: blocks-1's new members (`Loot.roll`, a block's `needs`), team changes (engine asks reach-1 E1, E2), O8's worlds, item behaviour |
 | 3 | The base library in Patina, no stand-ins | open | Patina code in four base packs on the local base branch: `CoinPurse` and `Coins` (base-items), `Freezable`, `Hinge`, `Button`, `Cooldown` (base-logic), `Health` (base-vitals), `Scoreboard` (base-teams); each used by a game in an e2e on E7 (batch I), Health's waiting on its pack's `gameplay.damage` permission; 7 of 12 example folders still build on 12 stand-in scripts and 3 prelude stand-ins | the stand-ins retired for what base now has; Effects, Sides, the team kinds, the motions, mail, Zone |
 | 4 | Speed targets measured and met | partly | hot reload measured at 92–594 ms on native (met on the examples); compute measured ([performance.md](performance.md)) after the compiler's first optimisations: against a Rust wasm mod and against native all five kernels hold; against CPython four of five and Lua 5.4 three of five | hot reload as a gate; Luau and GDScript measured |
@@ -61,8 +61,8 @@ are what is decided and not built yet. Each needs building, or cutting with a re
 decision. Studio and editor promises are under criterion 5; base library content is under
 criterion 3.
 
-The sketchbook IDs with a part below not built (40 of 91; batch A finished A4, C12 and
-T4): A5 A6 A8 B2 B3 B4 B5 B6 B7 C5 C9 C11 E1-E7 H3 H6 H7 M3 O4 O5 O6 O8 P1 P5 P6 Q2 Q7 T3
+The sketchbook IDs with a part below not built (39 of 91; batch A finished A4, C12 and
+T4, lang-core-4 A6): A5 A8 B2 B3 B4 B5 B6 B7 C5 C9 C11 E1-E7 H3 H6 H7 M3 O4 O5 O6 O8 P1 P5 P6 Q2 Q7 T3
 T5 T6 X2 X3 X4 X5 X6. Counted by
 reading this list against the IDs; entries without an ID (those "decided under the owner's
 delegation") aren't in the 91.
@@ -72,12 +72,13 @@ delegation") aren't in the 91.
   `sort_by`, `map`; lists written out or changed (T3, dec:702-731). FL C01. lang-core-2
   `dad0ea7`, `3902bd3`, `2322a51` (batch D); `==` on lists isn't built, and a `for` over
   a list of entities or things can't `wait` inside it.
-- [ ] Maps in full: keys of enums, teams and entities; any value type; `m[k, or: d]` and
-  `+=` through a key; a map as a value (A5, dec:735-774). FL C03. Built in lang-core-2
+- [x] Maps in full: keys of enums, teams and entities; any value type; `m[k, or: d]` and
+  `+=` through a key; a map as a value (A5, dec:710-749). FL C03. Built in lang-core-2
   `aaf52bc`, `269bd1f` (batch D): keys of ints, strings, players, enum cases and teams,
-  maps as values, holding maps and lists, `m[k, or: d]`, kept across a `wait`. Not
-  built: entity keys, a map written out with entries (only `[:]`), `==` on maps.
-- [ ] A synced map sent entry by entry (A5, dec:745-747). Engine E4; FL C04.
+  maps as values, holding maps and lists, `m[k, or: d]`, kept across a `wait`.
+  lang-core-4 (I1): entity keys (a gone one drops out) and a map written out with
+  entries. `==` on maps is refused (dec:810-811).
+- [ ] A synced map sent entry by entry (A5, dec:720-722). Engine E4; FL C04.
 - [x] Ranges: `until`, `down_to`, `step`, a range as a value (`wave in 15..20`,
   `random(in: 1s..3s)`) (T4, dec:778-782). lang-core-1 `17ef43b` (batch A); a range
   lives in locals, `in`, `for` and `random(in:)`, with no written type (decided 2026-11-20).
@@ -90,17 +91,20 @@ delegation") aren't in the 91.
   `T?` `bb90280` (batch A).
 - [x] Struct fields with defaults (A4, dec:604-605): they reach the engine as element
   defaults. lang-core-1 `faafc1d` (batch A); a default is a value written out.
-- [ ] `unique struct` and `destroy()` (A6, dec:638-644). Only the draft parser knows
-  `unique` (`patina-syntax/src/parser.rs:277`); the checker has neither.
-- [ ] An amount as a struct's field, and more than one stack in a struct (A6, dec:696-698).
-  FL C25, lim:215-216.
-- [x] `fn min(values: ..int)`: a parameter taking any number of values (C12, dec:160),
+- [x] `unique struct` and `destroy()` (A6, dec:613-619). lang-core-4 (I2): kept in
+  flight and in a map's entry, not in a plain `var`; one holding a stack or coins isn't
+  destroyed (P0727).
+- [x] An amount as a struct's field, and more than one stack in a struct (A6, dec:671-673).
+  lang-core-4 (I5): in flight and in a map's entry, each in a cell of its own
+  (`sales/7/price`); not in a plain `var`.
+- [x] `fn min(values: ..int)`: a parameter taking any number of values (C12, dec:152),
   and `min`/`max` of two or more. lang-core-1 `5bc37ee` (batch A); on the mod's own
   components' and structs' functions.
-- [ ] A mod's own generic functions, and a trait as a `var`'s, field's or list's type
-  (dec:1378-1383). FL C17, C19. A thing in a `var` and a list of things are built
-  (lang-core-2 `09b0812`, batch D); a thing as a struct's field or a map's value, and the
-  mod's own generic functions, are not.
+- [x] A mod's own generic functions, and a trait as a `var`'s, field's or list's type
+  (dec:1350-1355). FL C17, C19. A thing in a `var` and a list of things are built
+  (lang-core-2 `09b0812`, batch D). lang-core-4: a thing as a struct's field or a map's
+  value (I3), and the mod's own functions taking a trait that structs offer, called
+  with any struct offering it (I4); which traits are things is PROVISIONAL.
 - [ ] `text` translated for each reader; `Item.name` and quest titles as `text` (C11,
   dec:230-231, 1726-1728). lim:220-221.
 - [x] A `Moment` in text and as a setting (A8, dec:500-503). lang-core-3 (I9): UTC date

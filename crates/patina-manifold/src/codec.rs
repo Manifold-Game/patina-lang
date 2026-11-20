@@ -831,6 +831,26 @@ pub fn decode_nested_map(b: &mut FnBuilder, (key, value): (Ty, Ty), p: Local) ->
             let mut k = 0;
             decode_cells(b, key, p, row, 0, &mut k);
             decode_cells(b, value, p, row, 0, &mut k);
+            // An entry whose entity key or thing value is gone drops out [A5;
+            // lang-core-4].
+            let drops = gone_cells((key, value));
+            if !drops.is_empty() {
+                let gone = row_gone(b, row, &drops);
+                b.if_(l(gone), |b| {
+                    b.assign(
+                        row,
+                        patina_ir::Expr::Bin(BinOp::Sub, ValTy::I32, l(row), i32c(stride)),
+                    );
+                    b.assign(
+                        n,
+                        patina_ir::Expr::Bin(BinOp::Sub, ValTy::I32, l(n), i32c(1)),
+                    );
+                    b.assign(
+                        i,
+                        patina_ir::Expr::Bin(BinOp::Sub, ValTy::I32, l(i), i32c(1)),
+                    );
+                });
+            }
             b.assign(
                 row,
                 patina_ir::Expr::Bin(BinOp::Add, ValTy::I32, l(row), i32c(stride)),
@@ -1006,6 +1026,34 @@ pub fn decode_map(b: &mut FnBuilder, (key, value): (Ty, Ty), p: Local, f: Local,
     );
 }
 
+/// Where in a map's row an entity is that drops the entry out when it is gone: an
+/// entity key's cell, and a thing value's first cell [A5; lang-core-4]. None for any
+/// other map: its rows are read as they are.
+fn gone_cells((key, value): (Ty, Ty)) -> Vec<u32> {
+    let mut at = Vec::new();
+    if matches!(key, Ty::Entity) {
+        at.push(0);
+    }
+    if matches!(value, Ty::Thing(_)) {
+        at.push(patina_ir::lower::key_width(key));
+    }
+    at
+}
+
+/// Whether the row at `row` names an entity that is gone, at any of `at`.
+fn row_gone(b: &mut FnBuilder, row: Local, at: &[u32]) -> Local {
+    let gone = b.set(ValTy::I32, patina_ir::Expr::Op(i32c(0)));
+    for off in at {
+        let handle = b.load(MemTy::I64, l(row), *off);
+        let is = b.bin64(BinOp::Eq, l(handle), i64c(patina_ir::lower::task_rt::GONE));
+        b.assign(
+            gone,
+            patina_ir::Expr::Bin(BinOp::Or, ValTy::I32, l(gone), l(is)),
+        );
+    }
+    gone
+}
+
 /// [`decode_map`]'s `n` rows, `n` more than none.
 fn decode_rows(
     b: &mut FnBuilder,
@@ -1037,6 +1085,10 @@ fn decode_rows(
     let row = b.set(ValTy::I32, patina_ir::Expr::Op(l(rows)));
     let i = b.set(ValTy::I32, patina_ir::Expr::Op(i32c(0)));
     let mark = b.set(ValTy::I32, patina_ir::Expr::Op(l(table)));
+    // An entry whose entity key or thing value is gone drops out [A5; lang-core-4]:
+    // the rows from the first one dropped are written back anew.
+    let drops = gone_cells((key, value));
+    let kept = (!drops.is_empty()).then(|| b.set(ValTy::I32, patina_ir::Expr::Op(i32c(0))));
     b.loop_(|b| {
         b.store(MemTy::I32, l(mark), 0, l(p));
         b.assign(
@@ -1053,10 +1105,33 @@ fn decode_rows(
         }
         decode_cells(b, key, p, row, 0, &mut k);
         decode_cells(b, value, p, row, 0, &mut k);
-        b.assign(
-            row,
-            patina_ir::Expr::Bin(BinOp::Add, ValTy::I32, l(row), i32c(stride)),
-        );
+        match kept {
+            Some(kept) => {
+                let gone = row_gone(b, row, &drops);
+                b.if_else(
+                    l(gone),
+                    |b| {
+                        let low = b.load(MemTy::I32, l(base), LOW_AT);
+                        let below = b.bin32(BinOp::LtS, l(kept), l(low));
+                        b.if_(l(below), |b| b.store(MemTy::I32, l(base), LOW_AT, l(kept)));
+                    },
+                    |b| {
+                        b.assign(
+                            row,
+                            patina_ir::Expr::Bin(BinOp::Add, ValTy::I32, l(row), i32c(stride)),
+                        );
+                        b.assign(
+                            kept,
+                            patina_ir::Expr::Bin(BinOp::Add, ValTy::I32, l(kept), i32c(1)),
+                        );
+                    },
+                );
+            }
+            None => b.assign(
+                row,
+                patina_ir::Expr::Bin(BinOp::Add, ValTy::I32, l(row), i32c(stride)),
+            ),
+        }
         b.assign(
             i,
             patina_ir::Expr::Bin(BinOp::Add, ValTy::I32, l(i), i32c(1)),
@@ -1064,7 +1139,7 @@ fn decode_rows(
         b.emit(Inst::Br(0));
     });
     b.store(MemTy::I32, l(f), offset, l(rows));
-    b.store(MemTy::I32, l(f), offset + 4, l(n));
+    b.store(MemTy::I32, l(f), offset + 4, l(kept.unwrap_or(n)));
 }
 
 /// The most bytes a map's rows take as the engine's list: ten an int key, eleven

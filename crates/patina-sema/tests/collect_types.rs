@@ -9,6 +9,7 @@ fn point() -> Ty {
     Ty::strukt(StructTy {
         name: "Point".into(),
         fields: vec![("x".into(), Ty::Int), ("y".into(), Ty::Int)],
+        unique: false,
     })
 }
 

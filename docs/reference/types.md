@@ -211,10 +211,11 @@ component Queue {
 
 ## Maps
 
-`[K: V]` maps keys to values, written `[:]` empty with its type
-(`var scores: [int: int] = [:]`). A map keeps the order its keys were added in, so loops,
-saves and replays match. Keys are `int`s, `string`s, players, teams and enum cases;
-entity keys are not built, and struct, `float`, `text` and `bool` keys are refused.
+`[K: V]` maps keys to values, written out with its entries (`[1: "a", 2: "b"]`), or `[:]`
+empty with its type (`var scores: [int: int] = [:]`). A map keeps the order its keys were
+added in, so loops, saves and replays match. Keys are `int`s, `string`s, players,
+entities, teams and enum cases; an entity key whose entity is gone drops out when the
+map is read from its var. Struct, `float`, `text` and `bool` keys are refused.
 
 | | |
 |---|---|
@@ -281,7 +282,14 @@ structs, components and blocks offer. All three are declared in [Items](items.md
   without values compare with `==`.
 - A value whose type is a trait is a **thing**: one component of one entity, or one
   block, that offers the trait. Only what the trait promises can be called on it, plus
-  `.entity` and `.position`.
+  `.entity` and `.position`. A thing may be a struct's field and a map's value; a struct
+  kept in a var holds one as optional (`t: Hot?`), which reads `none` once its entity is
+  gone, and a map entry whose thing is gone drops out. A struct's field of a trait that a
+  struct offers holds any struct offering it instead (a data record's).
+- A parameter whose type is a trait that structs offer takes any struct offering it
+  (`fn add(s: Shape)` called with a `Square` or a `Rect`): inside, only what the trait
+  promises is called on it, and each call is its struct's own function. A trait no
+  struct offers is a thing there. Another mod can't call such a function.
 
 ```patina
 enum Phase { waiting, playing, done }

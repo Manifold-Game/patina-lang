@@ -514,22 +514,25 @@ fn cell_of(t: ValTy) -> (MemTy, ValTy) {
     }
 }
 
-/// Where the one unique part of a map's value is among its flat values, its type,
-/// and the field it is when the value is a struct [A5, A6].
-fn unique_part(ty: Ty) -> Option<(usize, Ty, Option<String>)> {
+/// Where each unique part of a map's value is among its flat values, its type, and
+/// the field it is when the value is a struct [A5, A6]. A struct's unique fields
+/// are each a part of their own (lang-core-4); a unique struct of plain values has
+/// none, the checker alone conserving it.
+fn unique_parts(ty: Ty) -> Vec<(usize, Ty, Option<String>)> {
     match ty {
         Ty::Struct(s) => {
+            let mut parts = Vec::new();
             let mut at = 0;
             for (name, t) in &s.fields {
-                if let Some((o, leaf, _)) = unique_part(*t) {
-                    return Some((at + o, leaf, Some(name.clone())));
+                for (o, leaf, _) in unique_parts(*t) {
+                    parts.push((at + o, leaf, Some(name.clone())));
                 }
                 at += flat(*t).len();
             }
-            None
+            parts
         }
-        t if t.is_unique() => Some((0, t, None)),
-        _ => None,
+        t if t.is_unique() => vec![(0, t, None)],
+        _ => Vec::new(),
     }
 }
 
@@ -1294,6 +1297,8 @@ impl Lw<'_> {
         let (find, key) = match key_ty {
             Ty::Str => (crate::maps::FIND_TEXT, key.get(..2)),
             Ty::Player => (crate::maps::FIND_PLAYER, key.get(1..3)),
+            // An entity by its lasting id, not this run's handle [lang-core-4].
+            Ty::Entity => (crate::maps::FIND_ENTITY, key.get(1..2)),
             _ => (crate::maps::FIND, key.get(..1)),
         };
         let mut args = vec![rows, n, Operand::I32(stride as i32)];
@@ -1384,10 +1389,14 @@ impl Lw<'_> {
     }
 
     /// The cell a map entry's unique part is kept in, `listings/7`, as text the
-    /// run makes [A5].
-    fn entry_cell(&mut self, var: usize, key: Operand) -> (Operand, Operand) {
+    /// run makes [A5]. When the entry's struct holds more than one, each field's is
+    /// its own, `listings/7/price` (lang-core-4).
+    fn entry_cell(&mut self, var: usize, key: Operand, field: Option<&str>) -> (Operand, Operand) {
         let name = self.var_name(var);
-        let pieces = vec![self.words(&format!("{name}/")), self.int_text(key)];
+        let mut pieces = vec![self.words(&format!("{name}/")), self.int_text(key)];
+        if let Some(f) = field {
+            pieces.push(self.words(&format!("/{f}")));
+        }
         let t = self.text_of(pieces);
         (t[0].clone(), t[1].clone())
     }
@@ -1413,7 +1422,9 @@ impl Lw<'_> {
         // A value that is one of a kind goes into the entry's cell, and its row
         // shows it (its kind and count) without holding it. Putting one where one
         // is would lose it: the run fails at the line (Q8).
-        if let Some((off, leaf, field)) = unique_part(ty) {
+        let parts = unique_parts(ty);
+        let own_cells = parts.len() > 1;
+        if let Some((_, leaf, field)) = parts.first().cloned() {
             let (m, (k_text, range)) = (self.var_name(var), said);
             let reason = match (leaf, field) {
                 // Coins are a quantity: "already holds coins".
@@ -1427,20 +1438,25 @@ impl Lw<'_> {
                 (_, field) => format!(
                     "`{m}[{k_text}]` already holds {}: putting another there would lose {}.",
                     self.a_named(ty),
-                    field.map_or("it".to_string(), |f| format!("its {f}"))
+                    field
+                        .filter(|_| !own_cells)
+                        .map_or("it".to_string(), |f| format!("its {f}"))
                 ),
             };
             self.fault_if(there.clone(), reason, range);
-            let (p, len) = self.entry_cell(var, k.clone());
-            if let Some(held) = value.get(off).cloned() {
-                self.emit(Inst::Amount {
-                    op: crate::AmountInst::PutAt {
-                        component: self.component.to_string(),
-                    },
-                    args: vec![Operand::Local(SELF_ID), p, len, held],
-                    results: vec![],
-                });
-                value[off] = Operand::I32(0);
+            for (off, _, field) in &parts {
+                let field = field.as_deref().filter(|_| own_cells);
+                let (p, len) = self.entry_cell(var, k.clone(), field);
+                if let Some(held) = value.get(*off).cloned() {
+                    self.emit(Inst::Amount {
+                        op: crate::AmountInst::PutAt {
+                            component: self.component.to_string(),
+                        },
+                        args: vec![Operand::Local(SELF_ID), p, len, held],
+                        results: vec![],
+                    });
+                    value[*off] = Operand::I32(0);
+                }
             }
         }
         let extra = self.set(ValTy::I32, Expr::Un(UnOp::Eqz, ValTy::I32, there.clone()));
@@ -1656,10 +1672,15 @@ impl Lw<'_> {
         let mut vals = self.load_row(ty, row, key_width(key_ty));
         // Taken out, a value that is one of a kind comes out of the entry's cell:
         // the run holds it now [A5, A6].
-        if *op == MapOp::Remove
-            && let Some((off, leaf, _)) = unique_part(ty)
-        {
-            let (p, len) = self.entry_cell(*var, k.clone());
+        let parts = if *op == MapOp::Remove {
+            unique_parts(ty)
+        } else {
+            Vec::new()
+        };
+        let own_cells = parts.len() > 1;
+        for (off, leaf, field) in parts {
+            let field = field.as_deref().filter(|_| own_cells);
+            let (p, len) = self.entry_cell(*var, k.clone(), field);
             let count = match leaf {
                 // A stack: its count, which its row shows.
                 Ty::Host(_) => vals.get(off + 3).cloned().unwrap_or(Operand::I64(0)),
@@ -2691,6 +2712,12 @@ impl Lw<'_> {
             TK::MapPut { .. } => self.expr_map_put(e),
             TK::MapAllOf { .. } => self.expr_map_all_of(e),
             TK::EmptyMap => vec![Operand::I32(0), Operand::I32(0)],
+            TK::MapOf(_) => self.expr_map_of(e),
+            // A unique struct spent: worked out, and nothing kept of it [A6].
+            TK::Destroy(x) => {
+                self.expr(x);
+                vec![]
+            }
             TK::ListItem { list, index } => self.expr_list_item(list, index),
             TK::ListSet { .. } => self.expr_list_set(e),
             TK::ListEdit { .. } => self.expr_list_edit(e),
@@ -4395,6 +4422,59 @@ impl Lw<'_> {
         let count = self.set(ValTy::I32, Expr::Bin(BinOp::Add, ValTy::I32, n, extra));
         self.write_place(Place::Local(*local), vec![Operand::Local(new), count]);
         vec![]
+    }
+
+    /// `[1: a, 2: b]`: an empty map, each entry put in in written order as
+    /// `m[k] = v` puts one, so a repeated key replaces the value and keeps its
+    /// first place [A5; lang-core-4].
+    fn expr_map_of(&mut self, e: &TE) -> Vec<Operand> {
+        let TK::MapOf(entries) = &e.kind else {
+            unreachable!("`expr_map_of` lowers its own kind")
+        };
+        let Some((key_ty, ty)) = e.ty.map_types() else {
+            return vec![Operand::I32(0), Operand::I32(0)];
+        };
+        let (rows, n) = (self.temp(ValTy::I32), self.temp(ValTy::I32));
+        self.emit(Inst::Set(rows, Expr::Op(Operand::I32(0))));
+        self.emit(Inst::Set(n, Expr::Op(Operand::I32(0))));
+        let stride = map_stride(key_ty, ty);
+        for (k, v) in entries {
+            let ks = self.expr(k);
+            let ks = self.key_values(key_ty, ks);
+            let vals = self.expr(v);
+            let at = self.map_find(key_ty, Operand::Local(rows), Operand::Local(n), stride, &ks);
+            let there = self.set(
+                ValTy::I32,
+                Expr::Bin(BinOp::GeS, ValTy::I32, at.clone(), Operand::I32(0)),
+            );
+            let extra = self.set(ValTy::I32, Expr::Un(UnOp::Eqz, ValTy::I32, there.clone()));
+            let new = self.temp(ValTy::I32);
+            self.emit(Inst::Call {
+                callee: Callee::Func(crate::maps::ROOM.into()),
+                args: vec![
+                    Operand::Local(rows),
+                    Operand::Local(n),
+                    Operand::I32(stride as i32),
+                    extra.clone(),
+                ],
+                results: vec![new],
+            });
+            let index = self.temp(ValTy::I32);
+            self.emit_if(
+                there,
+                vec![Inst::Set(index, Expr::Op(at))],
+                vec![Inst::Set(index, Expr::Op(Operand::Local(n)))],
+            );
+            let row = self.row_at(Operand::Local(new), Operand::Local(index), stride);
+            self.store_row(Self::key_stored(key_ty), row.clone(), 0, ks);
+            self.store_row(ty, row, key_width(key_ty), vals);
+            self.emit(Inst::Set(rows, Expr::Op(Operand::Local(new))));
+            self.emit(Inst::Set(
+                n,
+                Expr::Bin(BinOp::Add, ValTy::I32, Operand::Local(n), extra),
+            ));
+        }
+        vec![Operand::Local(rows), Operand::Local(n)]
     }
 
     /// `m.count`, `.keys` and `.values` of a map value [A5; lang-core-2].
@@ -10262,6 +10342,7 @@ fn map_row_ty(key: Ty, value: Ty) -> Ty {
     Ty::strukt(patina_sema::ty::StructTy {
         name: String::new(),
         fields: vec![("key".into(), key), ("value".into(), value)],
+        unique: false,
     })
 }
 

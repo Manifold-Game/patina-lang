@@ -977,6 +977,8 @@ impl Db {
                     origin: None,
                 }))
                 .collect();
+            // A struct's field may name a conserved amount [A6; lang-core-4].
+            prelude.amount_names = amounts.clone();
             for (file, d) in patina_sema::prelude::declare_types_from(&mut prelude, &trees) {
                 diagnostics.push(d.in_file(&file));
             }
@@ -1774,15 +1776,19 @@ impl Db {
         // [X3, E7]. Everywhere else a thing is as narrow as it was.
         {
             use patina_sema::thir::{ExprKind, Node, QueryOf};
-            let thing = |t: patina_sema::Ty| match t {
-                patina_sema::Ty::Thing(_) => true,
-                patina_sema::Ty::Opt(i) => matches!(*i, patina_sema::Ty::Thing(_)),
-                _ => false,
-            };
+            // A thing, or a value holding one: in a list, a map's value or a struct's
+            // field [C19; lang-core-2, lang-core-4].
+            fn thing(t: patina_sema::Ty) -> bool {
+                match t {
+                    patina_sema::Ty::Thing(_) => true,
+                    patina_sema::Ty::Opt(i) | patina_sema::Ty::List(i) => thing(*i),
+                    patina_sema::Ty::Map(kv) => thing(kv.1),
+                    patina_sema::Ty::Struct(s) => s.fields.iter().any(|(_, f)| thing(*f)),
+                    _ => false,
+                }
+            }
             // A thing in a list kept across a wait, or in a component's var, is
             // kept past the tick too [C19; lang-core-2].
-            let thing =
-                |t: patina_sema::Ty| thing(t) || matches!(t, patina_sema::Ty::List(i) if thing(*i));
             let kept = bodies.iter().any(|(ci, which, body, _)| {
                 matches!(which, BodyRef::Fn(fi) if components[*ci].fns[*fi].waits)
                     && body.locals.iter().any(|l| thing(l.ty))

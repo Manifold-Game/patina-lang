@@ -140,6 +140,15 @@ impl<'a> StructItem<'a> {
     pub fn is_pub(self) -> bool {
         self.0.tokens().next().is_some_and(|t| t.text == "pub")
     }
+    /// `unique struct Ticket`: a value of it can't be copied, only handed over, and
+    /// can't vanish [A6; lang-core-4].
+    pub fn is_unique(self) -> bool {
+        self.0
+            .tokens()
+            .filter(|t| !t.kind.is_trivia())
+            .take_while(|t| t.text != "struct")
+            .any(|t| t.text == "unique")
+    }
     pub fn traits(self) -> Vec<&'a SyntaxToken> {
         trait_names(self.0)
     }

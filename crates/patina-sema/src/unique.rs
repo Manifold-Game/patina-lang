@@ -109,6 +109,12 @@ fn holds_any(b: &BodyIn<'_>) -> bool {
 /// is unique as a whole, and each field holding one for a struct.
 fn parts(ty: Ty) -> Vec<Vec<usize>> {
     match ty {
+        // A `unique struct` of plain values is one part, the whole of it: what it
+        // holds is spent with it [A6; lang-core-4]. One that holds an item stack or
+        // coins is followed by those, as any struct holding one is.
+        Ty::Struct(s) if s.unique && !s.fields.iter().any(|(_, t)| t.is_unique()) => {
+            vec![Vec::new()]
+        }
         Ty::Struct(s) if ty.is_unique() => {
             let mut out = Vec::new();
             for (i, (_, t)) in s.fields.iter().enumerate() {
@@ -1791,6 +1797,22 @@ impl Pass<'_> {
                         let v = self.value(x);
                         self.read(&v, None);
                     }
+                }
+                Val::Plain
+            }
+            // `ticket.destroy()`: the value spent, handed to nothing [lang-core-4].
+            ExprKind::Destroy(x) => {
+                let v = self.value(x);
+                self.consume(v, x.ty, x.range);
+                Val::Plain
+            }
+            // A map written out: its keys read, its values (nothing unique) put in.
+            ExprKind::MapOf(entries) => {
+                for (k, x) in entries {
+                    let v = self.value(k);
+                    self.read(&v, None);
+                    let v = self.value(x);
+                    self.consume(v, x.ty, x.range);
                 }
                 Val::Plain
             }

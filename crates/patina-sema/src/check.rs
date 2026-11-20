@@ -762,6 +762,8 @@ enum Callee<'a> {
 
 /// What `receiver.name` is (see [`Cx::member_of`]).
 enum MemberOf {
+    /// `ticket.destroy()` on a unique struct [A6; lang-core-4].
+    Destroy,
     /// A function of a needed component, by its index.
     Component(u16),
     /// A struct's field: its index and type.
@@ -1528,6 +1530,7 @@ impl Cx<'_> {
                 }
                 | ExprKind::AddComponent { .. }
                 | ExprKind::Print { .. }
+                | ExprKind::Destroy(_)
                 | ExprKind::AmountVar { .. }
                 | ExprKind::AmountHeld { .. }
                 | ExprKind::Try(_)
@@ -2977,7 +2980,7 @@ impl Cx<'_> {
                     "P0437",
                     e.range,
                     format!(
-                        "A struct can't be held as a `{name}` in this compiler yet: only a thing found in the world can."
+                        "A struct can't be held as a `{name}`: no struct offers it, so it holds only a thing found in the world."
                     ),
                 )
                 .help(format!("A `{name}` here is an entity's component that offers it, as `world.all({name})` finds them."))
@@ -3187,16 +3190,112 @@ impl Cx<'_> {
                     range,
                 }
             }
-            AK::Map(entries) => {
-                let words = if entries.is_empty() {
-                    "`[:]` is an empty map: say what it maps where it is kept, `var counts: [string: int] = [:]`"
-                } else {
-                    "a map is written out empty in this compiler, `[:]`: put its entries in with `m[key] = value`"
-                };
-                self.report(diag(|| Diagnostic::error("P0920", range, words)));
+            AK::Map(entries) if !entries.is_empty() => self.map_written(entries, expected, range),
+            AK::Map(_) => {
+                self.report(diag(|| Diagnostic::error(
+                    "P0920",
+                    range,
+                    "`[:]` is an empty map: say what it maps where it is kept, `var counts: [string: int] = [:]`",
+                )));
                 error_expr(range)
             }
             _ => error_expr(range),
+        }
+    }
+
+    /// `ticket.destroy()`: a unique struct's value spent on purpose [A6; lang-core-4].
+    /// One that holds coins or an item stack isn't destroyed: the engine conserves
+    /// those, so they are burned, with a reason, or handed on first.
+    fn destroy(&mut self, receiver: Box<Expr>, args: &[ast::Arg<'_>], range: TextRange) -> Expr {
+        if !args.is_empty() {
+            self.report(diag(|| {
+                Diagnostic::error("P0727", range, "`destroy()` takes nothing")
+            }));
+            return error_expr(range);
+        }
+        if let Ty::Struct(s) = receiver.ty
+            && let Some((field, _)) = s.fields.iter().find(|(_, t)| t.is_unique())
+        {
+            let (name, field) = (s.name.clone(), field.clone());
+            self.report(diag(|| {
+                Diagnostic::error(
+                    "P0727",
+                    range,
+                    format!("a `{name}` holds `{field}`, which the engine keeps count of: it can't be destroyed"),
+                )
+                .help("burn its coins with a reason, or hand its stack on: what is left of it then ends with nothing to keep")
+            }));
+            return error_expr(range);
+        }
+        Expr {
+            kind: ExprKind::Destroy(receiver),
+            ty: Ty::Unit,
+            range,
+        }
+    }
+
+    /// `[1: a, 2: b]`: a map written out [A5; lang-core-4]. Its type is the one
+    /// wanted, else its first entry's key and value, each later entry checked
+    /// against them. Its keys are what a map's may be, and its values hold nothing
+    /// unique: a map of items or coins is filled in its var, one entry at a time.
+    fn map_written(
+        &mut self,
+        entries: Vec<(ast::Expr<'_>, Option<ast::Expr<'_>>)>,
+        expected: Option<Ty>,
+        range: TextRange,
+    ) -> Expr {
+        let (mut key_ty, mut value_ty) = match expected.and_then(|t| t.map_types()) {
+            Some((k, v)) => (Some(k), Some(v)),
+            None => (None, None),
+        };
+        let mut out = Vec::new();
+        for (k, v) in entries {
+            let key = self.expr(k, key_ty);
+            match key_ty {
+                Some(t) => self.expect(&key, t, "the key"),
+                None => key_ty = Some(key.ty),
+            }
+            let value = match v {
+                Some(v) => self.expr(v, value_ty),
+                None => error_expr(key.range),
+            };
+            match value_ty {
+                Some(t) => self.expect(&value, t, "the value"),
+                None => value_ty = Some(value.ty),
+            }
+            out.push((key, value));
+        }
+        let (Some(k), Some(v)) = (key_ty, value_ty) else {
+            return error_expr(range);
+        };
+        if k.is_error() || v.is_error() {
+            return error_expr(range);
+        }
+        if !crate::items::map_key_ok(k) {
+            let what = self.a(k);
+            self.report(diag(|| {
+                Diagnostic::error(
+                    "P0920",
+                    range,
+                    format!("a map's keys are ints, strings, players, entities, enum cases or teams, and this is {what}"),
+                )
+            }));
+            return error_expr(range);
+        }
+        if v.is_unique() {
+            self.report(diag(|| {
+                Diagnostic::error(
+                    "P0920",
+                    range,
+                    "a map that holds items or coins is filled in its var, one entry at a time: `listings[id] = sold`",
+                )
+            }));
+            return error_expr(range);
+        }
+        Expr {
+            kind: ExprKind::MapOf(out),
+            ty: Ty::map(k, v),
+            range,
         }
     }
 
@@ -5376,6 +5475,7 @@ impl Cx<'_> {
             MemberOf::HolderFn(_) | MemberOf::Host(_) | MemberOf::Component(_) => {
                 unreachable!("told apart in `member`")
             }
+            MemberOf::Destroy => self.destroy(receiver, call.unwrap_or(&[]), range),
             MemberOf::Field(index, ty) => field_of(receiver, index, ty, range),
             MemberOf::Place => self.vec_member(receiver, n, range),
             MemberOf::Remote(ci) => self.remote_call(receiver, ci, n, call, range, how),
@@ -7156,6 +7256,17 @@ impl Cx<'_> {
     fn member_of(&mut self, receiver: &Expr, n: &SyntaxToken, called: bool) -> MemberOf {
         if receiver.ty.is_error() {
             return MemberOf::Unknown;
+        }
+        // `ticket.destroy()`: a unique struct's value spent, unless its own type has a
+        // function of that name [A6; lang-core-4].
+        if called
+            && n.text == "destroy"
+            && matches!(receiver.ty, Ty::Struct(s) if s.unique)
+            && self
+                .holder_of(Holder::Struct(receiver.ty), "destroy")
+                .is_none()
+        {
+            return MemberOf::Destroy;
         }
         // A needed component's function: `hinge.toggle()`.
         if let Ty::Component(ci) = receiver.ty {
@@ -9265,6 +9376,17 @@ impl Cx<'_> {
         range: TextRange,
     ) -> Expr {
         let t = *target;
+        // A struct passed where the mod's own function takes a trait is named as the
+        // mod declares it: the function's trait calls dispatch on that name
+        // [X3; lang-core-4].
+        let mut checked = checked;
+        for a in &mut checked {
+            if let ExprKind::ToTrait { value, name } = &mut a.kind
+                && let Ty::Struct(s) = value.ty
+            {
+                *name = s.name.clone();
+            }
+        }
         let site = if t.waits && !how.started {
             self.may_wait(range, &format!("`{}` waits", t.fname));
             Some(format!("{}()", t.qualified))
@@ -12665,6 +12787,7 @@ impl Cx<'_> {
                 _ => Ty::strukt(crate::ty::StructTy {
                     name: format!("{}.{}", c.name, ev.name),
                     fields: ev.params.clone(),
+                    unique: false,
                 }),
             };
             (
