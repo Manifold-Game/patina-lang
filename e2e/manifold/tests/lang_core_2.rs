@@ -381,12 +381,11 @@ fn list_vars_through_a_save_a_load_and_an_edit() {
 
 /// The same with no release between them (batch D, D09): both builds are drafts of
 /// one version, and the engine carries a draft's saved copies over by field name
-/// (D09's E1). Its carry doesn't reach a struct inside a list or a map yet: the load
-/// keeps the first draft's bytes unchanged, and the first run that reads them fails
-/// ("the engine's bytes for `patina-core2:keep` are shorter than its declared
-/// fields").
+/// (D09's E1), into the structs a list or a map holds. `Keep` is a world component, on
+/// the world's carrier, an entity of no archetype: the engine saves it under the
+/// draft's own version as it does an archetype's (before its `done: draft nested
+/// migration`, both drafts saved it at 1 and the load kept the first draft's bytes).
 #[test]
-#[ignore = "engine: a draft's carry by name doesn't reach a list's or a map's structs (D09's E1)"]
 fn list_vars_through_two_drafts() {
     list_vars_through(Release::Draft);
 }
@@ -620,12 +619,11 @@ fn nested_maps_and_a_tasks_map_through_a_save_a_load_and_an_edit() {
 
 /// The same with no release between them (batch D, D09): both builds are drafts of
 /// one version, and the engine carries a draft's saved copies over by field name
-/// (D09's E1). Its carry doesn't reach a struct inside a list or a map yet: the load
-/// keeps the first draft's bytes unchanged, and the first run that reads them fails
-/// ("the engine's bytes for `patina-core2:keep` are shorter than its declared
-/// fields").
+/// (D09's E1), into the structs a list or a map holds. `Keep` is a world component, on
+/// the world's carrier, an entity of no archetype: the engine saves it under the
+/// draft's own version as it does an archetype's (before its `done: draft nested
+/// migration`, both drafts saved it at 1 and the load kept the first draft's bytes).
 #[test]
-#[ignore = "engine: a draft's carry by name doesn't reach a list's or a map's structs (D09's E1)"]
 fn nested_maps_through_two_drafts() {
     nested_maps_through(Release::Draft);
 }
