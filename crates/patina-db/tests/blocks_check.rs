@@ -592,3 +592,18 @@ fn a_block_hears_only_its_own_events() {
         "{e:#?}"
     );
 }
+
+/// blocks-1: `world.break_block` may change the run's own block, as
+/// `world.set_block` may: what was known of its properties before it is not after
+/// [B6; dec:991-997]. `world.can_edit` changes nothing.
+#[test]
+fn a_break_forgets_what_was_known_and_asking_does_not() {
+    let d = timer(
+        "        if block.stage == 4 { return }\n        world.break_block(block.position.above) ?? return\n        block.stage += 1",
+    );
+    assert!(d.iter().any(|d| d.code == "P0474"), "{d:#?}");
+    let d = timer(
+        "        if block.stage == 4 { return }\n        if world.can_edit(block.position.above) { block.stage += 1 }",
+    );
+    assert!(errors(&d).is_empty(), "{d:#?}");
+}

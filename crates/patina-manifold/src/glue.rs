@@ -842,6 +842,15 @@ impl<'a> Glue<'a> {
                     used.fail = true;
                     self.set_block_fn(m)?
                 }
+                Lowering::CanEdit => self.can_edit_fn(m)?,
+                Lowering::BreakBlock => {
+                    used.fail = true;
+                    self.break_block_fn(m)?
+                }
+                Lowering::WorldDrop => {
+                    used.fail = true;
+                    self.world_drop_fn(m)?
+                }
                 Lowering::IsNight => self.is_night_fn(m)?,
                 Lowering::ClockNow => self.clock_now_fn(m)?,
                 _ => continue,
@@ -1352,6 +1361,11 @@ impl<'a> Glue<'a> {
                             needed.insert(binding);
                             out.push(call(crate::blocks::RECEIVE, args, results));
                         }
+                        // The stack's four, then the place (`world` carries none).
+                        Lowering::WorldDrop => {
+                            needed.insert(binding);
+                            out.push(call(crate::blocks::WORLD_DROP, args, results));
+                        }
                         // The run's block, and the world it is in: `block` and
                         // `world` carry no values, so the arguments are the place
                         // (and the type), each to its glue [B6, A8].
@@ -1359,6 +1373,8 @@ impl<'a> Glue<'a> {
                         | Lowering::BlockAt
                         | Lowering::IsEmpty
                         | Lowering::SetBlock
+                        | Lowering::CanEdit
+                        | Lowering::BreakBlock
                         | Lowering::IsNight
                         | Lowering::ClockNow => {
                             needed.insert(binding);
@@ -1367,6 +1383,8 @@ impl<'a> Glue<'a> {
                                 Lowering::BlockAt => crate::blocks::BLOCK_AT,
                                 Lowering::IsEmpty => crate::blocks::IS_EMPTY,
                                 Lowering::SetBlock => crate::blocks::SET_BLOCK,
+                                Lowering::CanEdit => crate::blocks::CAN_EDIT,
+                                Lowering::BreakBlock => crate::blocks::BREAK_BLOCK,
                                 Lowering::ClockNow => crate::blocks::CLOCK_NOW,
                                 _ => crate::blocks::IS_NIGHT,
                             };

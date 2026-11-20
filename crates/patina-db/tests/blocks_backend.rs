@@ -912,7 +912,7 @@ fn bloom_mod(src: &str) -> patina_manifold::Linked {
     let backend = engine::backend()
         .expect("an engine checkout: PATINA_MANIFOLD_ENGINE, or one linked at engine/");
     let mut db = Db::new(Arc::clone(&backend));
-    let mut assets = Assets::parse("block m:water\n");
+    let mut assets = Assets::parse("block m:water\nitem m:petal\n");
     assets.add_block(
         patina_manifold::block_defs::read("bloom.ron", BLOOM_HANDLERS_DEF).expect("a definition"),
     );
@@ -1540,4 +1540,246 @@ fn a_blocks_setting_is_read_from_its_kind() {
     // At stage 2: a cap of 3 lets it grow; one the kind sets to 2 doesn't.
     assert_eq!(run("3"), 1, "grown");
     assert_eq!(run("2"), 0, "held by the kind's setting");
+}
+
+// ---- blocks-1: edits, items and events [B3, B6, B7] -------------------------------------
+
+/// The block system's run over one record, on host `h`.
+fn heard_on(linked: &patina_manifold::Linked, mut h: Scripted, event: Vec<u8>) -> Machine<'_, Scripted> {
+    let records = [varint(1), varint(1), event].concat();
+    h.on("manifold:core/host-events#take-events", move |cx, args| {
+        let rp = args[0].i32() as u32;
+        let at = cx.alloc(&records);
+        cx.u32(rp, at);
+        cx.u32(rp + 4, records.len() as u32);
+        Ok(vec![])
+    });
+    let mut run = Machine::new(&linked.pir, h);
+    run.call(patina_manifold::blocks::SYSTEM_BLOCKS_FN, &[Val::I32(1)])
+        .unwrap();
+    assert!(run.host.failing.is_empty(), "{:?}", run.host.failing);
+    run
+}
+
+/// A timer run of the bloom at (5, 64, -3), at stage `stage`.
+fn bloom_timer(stage: u32) -> Vec<u8> {
+    [
+        varint(28),
+        text_bytes(TIMER_KEY),
+        varint(1),
+        cell_bytes([5, 64, -3]),
+        varint(1000 + u64::from(stage)),
+    ]
+    .concat()
+}
+
+/// A player's use of the bloom at (5, 64, -3): peer 9, lasting id 0x0A…/0x0B…,
+/// body 70 (lasting id 700).
+fn bloom_used(stage: u32) -> Vec<u8> {
+    [
+        varint(27),
+        cell_bytes([5, 64, -3]),
+        varint(1000 + u64::from(stage)),
+        varint(3),
+        varint(9),
+        [0x0Au8; 8]
+            .iter()
+            .chain([0x0Bu8; 8].iter())
+            .copied()
+            .collect(),
+        varint(70),
+        varint(700),
+    ]
+    .concat()
+}
+
+/// `world.can_edit(p)` asks `may-edit` as the run's edits act (the mod in a
+/// timer, the player in a use), and `by:` asks as that player; any refusal is no
+/// [B6; blocks-1].
+#[test]
+fn can_edit_asks_as_the_run_or_as_by() {
+    let linked = bloom_mod(
+        "block Bloom {
+    let grow_time = 8min
+
+    on every ~grow_time {
+        if world.can_edit(block.position.above) {
+            block.stage = 1
+        }
+    }
+
+    on use(player: Player) {
+        if world.can_edit(block.position.above) && world.can_edit(block.position.below, by: player) {
+            block.stage = 2
+        }
+    }
+}
+",
+    );
+    // The engine lets a player edit and refuses the mod (`protected`).
+    let host = || {
+        let mut h = bloom_host(0);
+        h.on("manifold:world/world-edit#may-edit", |cx, args| {
+            let rp = args[9].i32() as u32;
+            if args[0].i32() == 0 {
+                cx.u8(rp, 0);
+            } else {
+                cx.u8(rp, 1);
+                cx.u8(rp + 4, 1);
+                let words = cx.alloc(b"a claim");
+                cx.u32(rp + 8, words);
+                cx.u32(rp + 12, 7);
+            }
+            Ok(vec![])
+        });
+        h
+    };
+    let run = heard_on(&linked, host(), bloom_timer(0));
+    let asked_as: Vec<i32> = asked(&run, "may-edit").iter().map(|a| a[0].i32()).collect();
+    assert_eq!(asked_as, [1], "the mod, refused");
+    assert!(set(&run).is_empty());
+    let run = heard_on(&linked, host(), bloom_used(0));
+    let a = asked(&run, "may-edit");
+    assert_eq!(a.len(), 2);
+    for (k, y) in [(0, 65), (1, 63)] {
+        assert_eq!(
+            a[k][..4],
+            [
+                Val::I32(0),
+                Val::I64(9),
+                Val::I64(0x0A0A_0A0A_0A0A_0A0A),
+                Val::I64(0x0B0B_0B0B_0B0B_0B0B),
+            ],
+            "the player"
+        );
+        assert_eq!(a[k][6..9], [Val::I32(5), Val::I32(y), Val::I32(-3)]);
+    }
+    assert_eq!(set(&run).len(), 1, "both may: grown");
+}
+
+/// `world.break_block(p)` breaks as the run's edits act, its items dropping
+/// unless `drops: false`; `.busy` reaches the script's `??` [B6; blocks-1].
+#[test]
+fn break_block_breaks_as_the_run_and_its_refusals_reach_the_script() {
+    let linked = bloom_mod(
+        "block Bloom {
+    let grow_time = 8min
+
+    on every ~grow_time {
+        world.break_block(block.position.above, drops: false) ?? return
+        block.stage = 3
+    }
+
+    on use(player: Player) {
+        world.break_block(block.position.below) ?? return
+        block.stage = 2
+    }
+}
+",
+    );
+    // `busy` (case 2) below the bloom; anything else breaks.
+    let host = || {
+        let mut h = bloom_host(0);
+        h.on("manifold:world/world-edit#break-block", |cx, args| {
+            let rp = args[10].i32() as u32;
+            if args[7].i32() == 63 {
+                cx.u8(rp, 1);
+                cx.u8(rp + 4, 2);
+            } else {
+                cx.u8(rp, 0);
+                cx.u8(rp + 4, 1);
+                cx.u32(rp + 8, 2000);
+            }
+            Ok(vec![])
+        });
+        h
+    };
+    let run = heard_on(&linked, host(), bloom_timer(0));
+    let a = asked(&run, "break-block");
+    assert_eq!(a.len(), 1);
+    assert_eq!(a[0][0], Val::I32(1), "the mod");
+    assert_eq!(
+        a[0][6..10],
+        [Val::I32(5), Val::I32(65), Val::I32(-3), Val::I32(0)],
+        "above, no drops"
+    );
+    assert_eq!(set(&run).len(), 1, "broken, then grown");
+    let run = heard_on(&linked, host(), bloom_used(0));
+    let a = asked(&run, "break-block");
+    assert_eq!(a.len(), 1);
+    assert_eq!(a[0][0], Val::I32(0), "the player");
+    assert_eq!(a[0][9], Val::I32(1), "drops by default");
+    assert!(set(&run).is_empty(), "busy: the script returned");
+}
+
+/// The block system's run over one record on host `h`, failing: what it said.
+fn heard_failing(linked: &patina_manifold::Linked, mut h: Scripted, event: Vec<u8>) -> String {
+    let records = [varint(1), varint(1), event].concat();
+    h.on("manifold:core/host-events#take-events", move |cx, args| {
+        let rp = args[0].i32() as u32;
+        let at = cx.alloc(&records);
+        cx.u32(rp, at);
+        cx.u32(rp + 4, records.len() as u32);
+        Ok(vec![])
+    });
+    let mut run = Machine::new(&linked.pir, h);
+    let out = run.call(patina_manifold::blocks::SYSTEM_BLOCKS_FN, &[Val::I32(1)]);
+    failed(&run, out)
+}
+
+/// `world.drop(stack, at:)` places the held stack on the ground at the middle of
+/// the place, in the cell's world, held for nobody, by the default policy; a
+/// refusal fails the run in words [B7; blocks-1].
+#[test]
+fn a_drop_goes_on_the_ground_at_the_places_middle() {
+    let linked = bloom_mod(
+        "block Bloom {
+    let grow_time = 8min
+
+    on use(player: Player) {
+        world.drop(ItemStack.mint(@m:petal, count: 2, reason: \"picked\"), at: block.position.above)
+    }
+}
+",
+    );
+    let host = |refuse: bool| {
+        let mut h = bloom_host(0);
+        // `result<held, amount-error>`: the held value at 8.
+        h.on("manifold:item/amounts#mint-stack", |cx, args| {
+            let rp = args[7].i32() as u32;
+            cx.u8(rp, 0);
+            cx.u32(rp + 8, 5);
+            Ok(vec![])
+        });
+        h.on("manifold:item/amounts#place", move |cx, args| {
+            let rp = args[3].i32() as u32;
+            if refuse {
+                let code = cx.alloc(b"unloaded");
+                cx.u8(rp, 1);
+                cx.u8(rp + 8, 7);
+                cx.u32(rp + 16, code);
+                cx.u32(rp + 20, 8);
+            } else {
+                cx.u8(rp, 0);
+            }
+            Ok(vec![])
+        });
+        h
+    };
+    let run = heard_on(&linked, host(false), bloom_used(0));
+    let a = asked(&run, "place");
+    assert_eq!(a.len(), 1);
+    assert_eq!(a[0][0], Val::I32(5), "the minted stack");
+    assert_eq!(a[0][2], Val::I32(43));
+    let into = bytes(&run, a[0][1], a[0][2]);
+    let mut want = vec![2u8];
+    want.extend(0x1111u64.to_be_bytes());
+    want.extend(0x2222u64.to_be_bytes());
+    for v in [5.5f64, 65.5, -2.5] {
+        want.extend(v.to_le_bytes());
+    }
+    want.extend([0, 0]);
+    assert_eq!(into, want);
+    let said = heard_failing(&linked, host(true), bloom_used(0));
+    assert_eq!(said, "the items were not dropped: unloaded");
 }

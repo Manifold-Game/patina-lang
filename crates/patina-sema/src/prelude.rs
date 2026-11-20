@@ -710,9 +710,13 @@ pub fn read(src: &str) -> (HostPrelude, Vec<Diagnostic>) {
             let ty = ty_of(param.ty(), &mut diags);
             // A default is an enum case: `as: Style = .chat`, `until: Until = .itself`.
             // Or nothing, for a value that may be missing: `owner: Player? = none`.
+            // Or a bool: `drops: bool = true`.
             let default = param.default().and_then(|d| match (d.kind(), ty) {
                 (ast::ExprKind::Name(n), Ty::Opt(_)) if n.text == "none" => {
                     Some(crate::items::Const::None)
+                }
+                (ast::ExprKind::Literal(t), Ty::Bool) if t.text == "true" || t.text == "false" => {
+                    Some(crate::items::Const::Bool(t.text == "true"))
                 }
                 (ast::ExprKind::DotCase(Some(c)), Ty::Enum(e)) => p.enums[e as usize]
                     .cases

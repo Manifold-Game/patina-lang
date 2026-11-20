@@ -688,3 +688,17 @@ enum SettingsChange { edited, reset, new_default, cleared }
 // The component's settings changed while the game runs, the tick after: its code
 // reads the new values from now on.
 host event settings_changed(why: SettingsChange) = "Entity.settings_changed"
+
+// ---- Blocks: edits, items and events [B3, B6, B7; blocks-1] ---------------------------
+// (Last, so every binding above keeps its place.)
+
+// Whether a place may be edited now, without editing it: the rights and the
+// protections an edit there would meet, as this run's edits act (the player who
+// caused the run, else the mod), or as `by:`. A place not loaded can't be [B6].
+host fn World.can_edit(at: BlockPos, by: Player? = none) -> bool = "guest:world.can_edit"
+// Break the block at a place, leaving air, its items dropping there unless
+// `drops: false`. Checked at the call and drafted, as `set_block` is [B6].
+host fn World.break_block(at: BlockPos, drops: bool = true) fails EditError = "guest:world.break_block"
+// Put the items on the ground at the middle of a place, in the code's world. Where
+// the ground can't take them the run fails, and is undone: nothing is lost [B7].
+host fn World.drop(stack: ItemStack, at: BlockPos) = "guest:world.drop"

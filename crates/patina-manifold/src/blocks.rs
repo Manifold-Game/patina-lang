@@ -870,6 +870,14 @@ pub const IS_EMPTY: &str = "patina.world.is_empty";
 /// `(x, y, z, key, len) -> (status, reason, len)`: a block of a type put at a
 /// place; status -1, or `EditError`'s case [B6].
 pub const SET_BLOCK: &str = "patina.world.set_block";
+/// `(x, y, z, by: Player?) -> bool`: whether an edit of a place would pass now,
+/// as `by` or as the run's edits act [B6].
+pub const CAN_EDIT: &str = "patina.world.can_edit";
+/// `(x, y, z, drops) -> (status, reason, len)`: the block at a place broken;
+/// status -1, or `EditError`'s case [B6].
+pub const BREAK_BLOCK: &str = "patina.world.break_block";
+/// `(the stack's four, x, y, z)`: the stack on the ground at the place [B7].
+pub const WORLD_DROP: &str = "patina.world.drop";
 /// `() -> bool`: whether the sun is down in the run's world [A8].
 pub const IS_NIGHT: &str = "patina.clock.is_night";
 /// `() -> i64`: the world's time of day, in whole seconds from midnight [A8].
@@ -1149,6 +1157,222 @@ impl Glue<'_> {
             &EDIT_WORDS,
         )?;
         b.ret(vec![i32c(-1), i32c(0), i32c(0)]);
+        Ok(b.finish())
+    }
+
+    /// Who the run's edits act as (`world-edit.actor`'s case and a player's
+    /// connection and durable id): the player who caused the run, else the mod
+    /// [B6].
+    fn run_actor(
+        &self,
+        m: &mut Module,
+        b: &mut FnBuilder,
+        mod_self: u32,
+        player_case: u32,
+    ) -> [Local; 4] {
+        let cell = self.cell_global(m);
+        let who = b.set(ValTy::I32, Expr::Op(i32c(mod_self as i32)));
+        let peer = b.set(ValTy::I64, Expr::Op(i64c(0)));
+        let (ph, pl) = (
+            b.set(ValTy::I64, Expr::Op(i64c(0))),
+            b.set(ValTy::I64, Expr::Op(i64c(0))),
+        );
+        let c = b.set(ValTy::I32, Expr::Op(Operand::Global(cell)));
+        b.if_(l(c), |b| {
+            let by = b.load(MemTy::I32, l(c), CELL_BY);
+            b.if_(l(by), |b| {
+                b.assign(who, Expr::Op(i32c(player_case as i32)));
+                for (to, at) in [
+                    (peer, CELL_PEER),
+                    (ph, CELL_PLAYER_HIGH),
+                    (pl, CELL_PLAYER_LOW),
+                ] {
+                    let v = b.load(MemTy::I64, l(c), at);
+                    b.assign(to, Expr::Op(l(v)));
+                }
+            });
+        });
+        [who, peer, ph, pl]
+    }
+
+    /// [`CAN_EDIT`]: `world-edit.may-edit` of the place in the run's world, as
+    /// `by` (a `Player?`: its tag, then its five values) when it is given, else as
+    /// the run's own edits act. Whether the edit would pass: any refusal is no
+    /// [B6].
+    pub fn can_edit_fn(&self, m: &mut Module) -> Result<Function, String> {
+        let edit = self.edit_if();
+        let (may_edit, sig) = self.import(m, &edit, "may-edit")?;
+        let ret = self.types.result_of(&edit, "may-edit")?;
+        let actor = self.types.param_of(&edit, "may-edit", "actor")?;
+        let mod_self = self.types.case(&actor, "mod-self")?;
+        let player_case = self.types.case(&actor, "player")?;
+        let actor_flat = self.types.flat(&actor)?;
+        let mut params = vec![ValTy::I64; 3];
+        params.push(ValTy::I32);
+        params.extend([ValTy::I64; 5]);
+        let mut b = FnBuilder::new(CAN_EDIT, params, vec![ValTy::I32]);
+        let place = [b.param(0), b.param(1), b.param(2)];
+        let (given, peer, hi, lo) = (b.param(3), b.param(4), b.param(5), b.param(6));
+        let (space_hi, space_lo) = self.run_space(m, &mut b);
+        let [who, p, ph, pl] = self.run_actor(m, &mut b, mod_self, player_case);
+        b.if_(l(given), |b| {
+            b.assign(who, Expr::Op(i32c(player_case as i32)));
+            b.assign(p, Expr::Op(l(peer)));
+            b.assign(ph, Expr::Op(l(hi)));
+            b.assign(pl, Expr::Op(l(lo)));
+        });
+        let mut args = fill(vec![l(who), l(p), l(ph), l(pl)], &actor_flat);
+        args.extend([l(space_hi), l(space_lo)]);
+        for v in place {
+            args.push(l(b.un(UnOp::Wrap, ValTy::I64, l(v))));
+        }
+        let rp = Self::alloc(&mut b, self.types.size(&ret).max(16), 8);
+        args.push(l(rp));
+        self.checked_read(&sig, &args, &b)?;
+        b.emit(Inst::Call {
+            callee: may_edit,
+            args,
+            results: vec![],
+        });
+        let failed = b.load(MemTy::U8, l(rp), 0);
+        let may = b.un(UnOp::Eqz, ValTy::I32, l(failed));
+        b.ret(vec![l(may)]);
+        Ok(b.finish())
+    }
+
+    /// [`BREAK_BLOCK`]: `world-edit.break-block` at the place in the run's world,
+    /// its items dropping when `drops` is set, as the run's edits act; checked at
+    /// the call and drafted [B6]. `unloaded`, `protected(reason)` and `busy` are
+    /// the script's `EditError`; any other refusal fails the run.
+    pub fn break_block_fn(&self, m: &mut Module) -> Result<Function, String> {
+        let edit = self.edit_if();
+        let (break_block, sig) = self.import(m, &edit, "break-block")?;
+        let ret = self.types.result_of(&edit, "break-block")?;
+        let (po, _, err) = self.types.result_payload(&ret)?;
+        let err = err.ok_or("`world-edit.break-block` gives no error")?;
+        let words_at = po + self.types.variant_payload(&err)?;
+        let own: Vec<(u32, i32)> = [("unloaded", 0), ("protected", 1), ("busy", 2)]
+            .iter()
+            .map(|(name, k)| Ok((self.types.case(&err, name)?, *k)))
+            .collect::<Result<_, String>>()?;
+        let actor = self.types.param_of(&edit, "break-block", "actor")?;
+        let mod_self = self.types.case(&actor, "mod-self")?;
+        let player_case = self.types.case(&actor, "player")?;
+        let actor_flat = self.types.flat(&actor)?;
+        let mut b = FnBuilder::new(
+            BREAK_BLOCK,
+            vec![ValTy::I64, ValTy::I64, ValTy::I64, ValTy::I32],
+            vec![ValTy::I32, ValTy::I32, ValTy::I32],
+        );
+        let place = [b.param(0), b.param(1), b.param(2)];
+        let drops = b.param(3);
+        let (hi, lo) = self.run_space(m, &mut b);
+        let [who, peer, ph, pl] = self.run_actor(m, &mut b, mod_self, player_case);
+        let mut args = fill(vec![l(who), l(peer), l(ph), l(pl)], &actor_flat);
+        args.extend([l(hi), l(lo)]);
+        for v in place {
+            args.push(l(b.un(UnOp::Wrap, ValTy::I64, l(v))));
+        }
+        args.push(l(drops));
+        let rp = Self::alloc(&mut b, self.types.size(&ret).max(16), 8);
+        args.push(l(rp));
+        self.checked_read(&sig, &args, &b)?;
+        b.emit(Inst::Call {
+            callee: break_block,
+            args,
+            results: vec![],
+        });
+        let failed = b.load(MemTy::U8, l(rp), 0);
+        b.if_(l(failed), |b| {
+            let case = b.load(MemTy::U8, l(rp), po);
+            for (engine, k) in &own {
+                let is = b.bin32(BinOp::Eq, l(case), i32c(*engine as i32));
+                b.if_(l(is), |b| {
+                    let (p, n) = if *k == 1 {
+                        (
+                            l(b.load(MemTy::I32, l(rp), words_at)),
+                            l(b.load(MemTy::I32, l(rp), words_at + 4)),
+                        )
+                    } else {
+                        (i32c(0), i32c(0))
+                    };
+                    b.ret(vec![i32c(*k), p, n]);
+                });
+            }
+        });
+        self.refuse_saying(
+            &mut b,
+            m,
+            &ret,
+            rp,
+            "the block was not broken",
+            &[],
+            &EDIT_WORDS,
+        )?;
+        b.ret(vec![i32c(-1), i32c(0), i32c(0)]);
+        Ok(b.finish())
+    }
+
+    /// [`WORLD_DROP`]: the held stack placed on the ground at the centre of the
+    /// place, in the run's world (`amounts.place` with `GuestInto::Ground { space,
+    /// at, reserved_for: none, policy: none }`) [B7]. A refusal fails the run in
+    /// words: the run is undone, so the stack is never lost.
+    pub fn world_drop_fn(&self, m: &mut Module) -> Result<Function, String> {
+        let mut b = FnBuilder::new(
+            WORLD_DROP,
+            vec![
+                ValTy::I32,
+                ValTy::I32,
+                ValTy::I32,
+                ValTy::I64,
+                ValTy::I64,
+                ValTy::I64,
+                ValTy::I64,
+            ],
+            vec![],
+        );
+        let held = b.param(0);
+        let place = [b.param(4), b.param(5), b.param(6)];
+        // A mint of none gave no stack: nothing to drop.
+        let nothing = b.un(UnOp::Eqz, ValTy::I32, l(held));
+        b.if_(l(nothing), |b| b.ret(vec![]));
+        let (hi, lo) = self.run_space(m, &mut b);
+        let buf = Self::alloc(&mut b, 64, 8);
+        b.store(MemTy::U8, l(buf), 0, i32c(2));
+        // The world's 16 bytes, high half first, each half big-endian.
+        for (half, at) in [(hi, 1u32), (lo, 9)] {
+            for k in 0..8u32 {
+                let byte = b.bin64(BinOp::ShrU, l(half), i64c(i64::from(56 - 8 * k)));
+                let byte = b.un(UnOp::Wrap, ValTy::I64, l(byte));
+                b.store(MemTy::U8, l(buf), at + k, l(byte));
+            }
+        }
+        for (k, v) in place.into_iter().enumerate() {
+            let f = b.un(UnOp::I64ToF64, ValTy::I64, l(v));
+            let c = b.set(
+                ValTy::F64,
+                Expr::Bin(BinOp::Add, ValTy::F64, l(f), Operand::F64(0.5f64.to_bits())),
+            );
+            b.store(MemTy::F64, l(buf), 17 + 8 * k as u32, l(c));
+        }
+        // No player the drop is held for, the default policy.
+        b.store(MemTy::U8, l(buf), 41, i32c(0));
+        b.store(MemTy::U8, l(buf), 42, i32c(0));
+        let words = CallWords {
+            not_permitted: Some("the mod may not put items on the ground here"),
+            other: Some("the items were not dropped"),
+            ..CallWords::default()
+        };
+        self.amount_call_with(
+            m,
+            &mut b,
+            "place",
+            vec![l(held), l(buf), i32c(43)],
+            Gives::Nothing,
+            false,
+            &words,
+        )?;
+        b.ret(vec![]);
         Ok(b.finish())
     }
 

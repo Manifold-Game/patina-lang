@@ -161,6 +161,8 @@ pub(crate) struct CallWords {
     pub not_permitted: Option<&'static str>,
     /// The engine's `other("no-room")` (E2) is a status of 0, not a failure.
     pub no_room: bool,
+    /// For `other`, before the engine's code.
+    pub other: Option<&'static str>,
 }
 
 /// What an amount call gives back when it succeeds.
@@ -908,7 +910,7 @@ impl Glue<'_> {
                     .unwrap_or("the mod may not change that amount"),
             ),
             ("unknown-value", "the amount was already spent"),
-            ("other", "the amount call failed"),
+            ("other", words.other.unwrap_or("the amount call failed")),
         ] {
             if let Ok(c) = self.types.case(&err, name) {
                 // A case that carries the engine's words (`other("unknown-target")`,
