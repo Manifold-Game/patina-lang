@@ -91,6 +91,7 @@ The host's prelude lists every event with its values. The common ones:
 | `settings_changed` | a component whose settings changed | `(why: SettingsChange)` |
 | `load` | a component that lost a paused call | none |
 | `frame` | a client component, each frame | `(dt: time)` |
+| `screen_closed` | the components of what the screen is about: the entity's, the team's, the world's; for anything else, the player's body | `(player: Player, screen: Screen)` |
 
 A handler of a block's or a brain's event names as many of its values as it wants, in
 order: `on placed` and `on placed(by: Player?)` both hear a block placed.
@@ -158,6 +159,12 @@ no written type is a `Player`; a `string` a request carries is at most 256 bytes
 request returns nothing: answers go back through `tell` or synced state. A `pub fn` is
 never reachable from a screen.
 
+Client code sends one with `requests.send(Shop.buy, count: 1)`: the request is named
+written out, as its component (one of the mod's own) and the request's name; its values
+go by their names, and `on:` is the entity it is about, the client component's own when
+left out. A record of a kind of data isn't sent from client code yet (P0865). A request
+whose values the handler can't read is dropped, and the mod's script log says so.
+
 ```patina
 component Shop {
     let price = 5
@@ -169,14 +176,27 @@ component Shop {
         player.tell("Bought {count}.")
     }
 }
+
+client component ShopSign {
+    var asked = false
+
+    on frame {
+        if asked {
+            return
+        }
+        requests.send(Shop.buy, count: 1)
+        asked = true
+    }
+}
 ```
 
 ## Input
 
 Input actions are declared in data (key, kind, default bindings) and named like assets.
 `on press(@game:grapple)` and `on release(@game:grapple, held: time)` run on the server,
-for components on the body of the player who pressed, a tick after the press.
-`entity.input.held(…)` and `entity.input.value(…)` read an action's state.
+for components on the body of the player who pressed, a tick after the press;
+`held` is how long the key was held. **Not built yet:** `entity.input.held(…)` and
+`entity.input.value(…)`, an action's state, which wait on the engine.
 
 ### Predicted handlers
 
@@ -209,8 +229,38 @@ component Dash {
 A `client component` runs on every machine that can see its entity, and changes only how
 things look there: it draws for the frame in `on frame(dt: time)`, plays local sounds and
 effects, and keeps vars of its own, which are never synced or saved. It reads its
-settings, the synced vars of what it needs, `entity`, `dt` and `me`, and asks the server
-with a request.
+settings, the synced vars of what it needs, `entity`, `dt`, `me` (the player at this
+machine) and `camera` (this machine's view: its `position`, `forward`, `up` and `fov`),
+and asks the server with a request.
+
+- It draws lines, rings, ropes and words (`draw.text("…", at:)`) in a colour (`.green`,
+  `.rgb(255, 160, 0, alpha: 0.5)`; the rope's brass when none) and a width in screen
+  pixels, on top of the world with `on_top: true`.
+- `entity.play_cue(@sound, at:)` plays a sound on this machine only, and
+  `entity.play_particles(@fx, at:)` a particle effect; `camera.shake(strength:, for:)`
+  shakes this player's camera, scaled by their own setting.
+- `me.open_screen(@s)` and `me.close_screen(@s)` open and close a screen on this machine.
+- Each of these in server code is an error: drawing and this machine's effects P0860,
+  `me` and `camera` P0859.
+
+```patina
+component Book {
+    sync var opens = 0
+}
+
+client component BookHud {
+    needs book: Book
+
+    on frame {
+        if entity != me {
+            return
+        }
+        let hand = entity.socket(@base:hand_r)
+        draw.line(from: hand, to: hand + 1m * .up, colour: .green, width: 3.0)
+        draw.text("opened {book.opens}", at: hand, colour: .yellow, on_top: true)
+    }
+}
+```
 
 ## Synced and public events
 

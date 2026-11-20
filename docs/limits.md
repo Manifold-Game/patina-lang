@@ -1,10 +1,10 @@
 # Limits: what a script meets today
 
 What this compiler and this engine do not do yet, where a creator would expect them
-to, and what a script meets at the engine's limits. As of patina-lang batch G
-(2026-11-20: on `main` at `2c11c00`, with batch F's blocks, creatures and `wait until`
-rechecked on change, then waiting for an event), against the engine's bulk-10
-(`07b8001e8b`).
+to, and what a script meets at the engine's limits. As of patina-lang batch H
+(2026-11-20: on `main` at `deb748a`, with the reference's fixes, creatures-1b, reach-1,
+items-screens-1 and base-lib-1's compiler side), against the engine's slice
+(`03da7ea01d`) and the base library's `patina/base-lib-1`.
 Each line says what happens, so that nothing here is a surprise found in play. The
 [language reference](reference/README.md) says what the language is, and its
 [error catalogue](reference/errors/README.md) every error a limit below gives; the slice
@@ -47,7 +47,7 @@ Each is an error today, with the code it gives.
   (P0215), can't be called: call it on the entity's own code, or `emit` an event its
   component hears.
 - **Not in the host's prelude yet** (P0206 "has no function", or P0205 for the name):
-  `player.open_screen`, `close_screen` and `has_screen_open`, and a player's name.
+  a player's name.
 
 ## Who owns an entity
 

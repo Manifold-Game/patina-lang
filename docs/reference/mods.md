@@ -1,8 +1,11 @@
 # Mods and dependencies
 
 A **mod** is a folder with a `mod.toml`, scripts under `scripts/`, data under `data/` and
-assets under `assets/`. Its id (`base`, `beltworks`) is the namespace of its keys
-(`@base:door_creak`). It builds into one component the engine loads.
+assets under `assets/`. Its id (`beltworks`) is the namespace of its keys
+(`@beltworks:conveyor`), unless its `mod.toml` names another `namespace`: every base
+library pack (`base-items`, `base-logic`) keys what it declares under `base:`
+(`@base:door_creak`, the component `base:coin_purse`). Its functions are still named by
+its id. It builds into one component the engine loads.
 
 ## One namespace
 
@@ -38,6 +41,10 @@ can't take a type that isn't `pub`.
   counts against the callee. Calls nest at most 32 deep, and a chain may come back into a
   mod already in it at most twice. Unique values (amounts, stacks) pass across such calls,
   and using one after passing it is an error.
+- **Needs.** A component may `needs` a dependency's `pub` component (`needs hinge:
+  Hinge`): its runs go only where the entity carries both, `hinge.toggle()` calls the
+  dependency's `pub fn` on the same entity, and `on hinge.opened` hears its `pub event`.
+  Client code and a block's code need only their own mod's components (P0223).
 - **Events.** A `pub event` reaches handlers in mods that depend on its raiser.
 - **Traits.** A `pub trait` in one mod can be offered by components, blocks and structs of
   any mod that depends on it, and `world.all(Trait)` finds things of every loaded mod

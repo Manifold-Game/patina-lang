@@ -340,9 +340,39 @@ can list the entities with a component (`all(game:counter, first: 4)`). The comp
 checks each binding against the scripts: a wrong component or var is an error in the
 screen file, and binding a var that isn't synced is an error whose quick fix adds `sync`
 to the var. Scripts never push to a screen; the screen follows the state. A player's screen reaches
-the server only through [requests](events.md#requests). Opening a screen from a script
-(`player.open_screen(@game:board, on: thing)`) is not built yet, and a screen whose
-subject is a block (a chest's own block component) is still open.
+the server only through [requests](events.md#requests).
+
+A script opens a screen for a player with `player.open_screen(@game:board)`, for each
+player on a team with `team.open_screen`, or for every player with `world.open_screen`;
+`close_screen` and `has_screen_open` complete the set. The screen is written out, and its
+file's `subject:` says what it is about: a screen about an entity is opened `on:` that
+entity, one about a team only on the team, and one about the player, the world, the realm
+or the experience takes no `on:`. Opening waits for the run to succeed. A mod opens its own
+screens and its dependencies'. `on screen_closed(player: Player, screen: Screen)` hears a
+screen the server opened close, on the components of what it is about. A screen about a
+block (a chest's own block component) isn't opened from scripts, which is still open.
+
+```patina mod=stall file=scripts/stall.pta
+component Stall {
+    sync var looks = 0
+
+    on use(by: Player) {
+        by.open_screen(@game:stall, on: entity)
+    }
+
+    on screen_closed(player: Player, screen: Screen) {
+        looks += 1
+    }
+}
+```
+
+```ron mod=stall file=ui/screens/stall.ui.ron
+UiDocument(format_version: 1, root: Screen(
+    title: Literal("Stall"),
+    subject: Entity(with: "game:stall"),
+    root: Label(text: Literal("For sale")),
+))
+```
 
 ```patina mod=hud file=scripts/counter.pta
 component Counter {
@@ -443,16 +473,22 @@ A component that `needs brain: Brain` follows what the brain does:
   components' timers keep running while no player is near. It is set and never read
   (P0226), with `=` only (P0227); setting it is a change, so a score can't.
 - A memory holds an entity, a list of entities (`[Entity]`; a longer list than its kind
-  holds fails the run), a place, a flag, an int, a number, or a tick, read as how long
-  ago it was (a `time`, remembered as `value: 0s` for now). A memory of a tag can't be
-  used from a script yet (P0488).
+  holds fails the run), a place, a flag, an int, a number, a tick, read as how long ago it
+  was (a `time`, remembered as `value: 0s` for now), or a tag, by its key (a `Tag`;
+  remembering one the world's data doesn't declare fails the run).
+- `brain.style` is the style the brain runs under, a `BrainStyle?` named by its key in
+  `data/styles/` (`brain.style = @game:tame`; `none` for no style). It takes effect when
+  the run succeeds; a key the world lacks fails the run at the line.
+- A score, a condition or a target may call another entity's function that computes
+  only: the mod's own, as its body shows, or another mod's, as its surface says. A
+  function that changes something is P0491.
 - A brain's impulse names an event of one of the creature's components
   (`Event([Script("spooked")])`): `emit spooked` raises the brain's signal on the
   emitting entity, without the event's values. A brain hears its own mod's events only
   (P0484).
 
-**Not built yet:** `brain.style`, memories of a tag, and a score calling another entity's
-or a trait's read-only function.
+**Not built yet:** a score calling a trait's function, which counts as a change until a
+trait's functions can say they compute only.
 
 ```patina mod=bird file=scripts/bird.pta
 component Bird {
