@@ -247,6 +247,33 @@ fn a_row_from_before_kinds_were_recorded_is_adopted_without_a_new_version() {
     assert_eq!(newest(&s.ledger, "counter--public").0, 2);
 }
 
+/// D09: a row from before kinds were recorded is the release of the kinds the
+/// session first builds it with, which a build no longer writes into the ledger. A
+/// later save that changes only kinds (a struct's fields, under one name) is a draft.
+#[test]
+fn d09_a_row_without_kinds_is_read_once_a_session_and_a_change_of_kinds_is_a_draft() {
+    let Some(backend) = backend() else { return };
+    let mut s = Session::new(&backend, "patina-counter", Assets::default());
+    s.ledger = ShapeLedger::parse("counter 1 \ncounter--public 1 clicks:int,pair:Pair?\n").unwrap();
+    let before = s.ledger.text();
+    let b = s.save(&inline(PAIR));
+    assert_eq!(declared(&b, "counter--public"), (1, false), "the release");
+    let wider = PAIR.replace("    y: int = 0\n", "    y: int = 0\n    z: int = 0\n");
+    let b = s.save(&inline(&wider));
+    assert_eq!(
+        declared(&b, "counter--public"),
+        (2, true),
+        "a struct's field more"
+    );
+    let b = s.save(&inline(PAIR));
+    assert_eq!(
+        declared(&b, "counter--public"),
+        (1, false),
+        "back to the release"
+    );
+    assert_eq!(s.ledger.text(), before);
+}
+
 #[test]
 fn a_row_from_when_an_optional_enum_was_declared_as_a_number_is_not_adopted() {
     // Until this review an `Enum?` var was declared `I64`; it is `Option(Enum)` now,

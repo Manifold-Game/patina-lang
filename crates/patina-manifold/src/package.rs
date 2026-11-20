@@ -555,6 +555,18 @@ impl ShapeLedger {
         })
     }
 
+    /// Give the newest row of `part`, when it is `version` and was written before
+    /// kinds were recorded, these `kinds` (a session's own reading of it, D09: a
+    /// build doesn't write the ledger).
+    pub fn adopt_kinds(&mut self, part: &str, version: u16, kinds: &str) {
+        if let Some(row) = self.rows.get_mut(part).and_then(|r| r.last_mut())
+            && row.version == version
+            && row.kinds.is_none()
+        {
+            row.kinds = Some(kinds.to_string());
+        }
+    }
+
     /// Record a release of `part` with `shape` and `kinds` (`patina publish`, D09):
     /// a draft becomes the part's next row, and a row from before kinds were
     /// recorded takes these kinds. The version [`ShapeLedger::version`] gives.
