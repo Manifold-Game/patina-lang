@@ -453,7 +453,9 @@ fn d09_a_draft_carries_values_by_name_through_saves_a_restart_and_a_revert() {
         }
         w.step(1);
     }
-    let post = found.expect("the saved post is in the world again").to_bits();
+    let post = found
+        .expect("the saved post is in the world again")
+        .to_bits();
     assert_eq!(
         support::part(&mut w.server, post, PUBLIC),
         one,
