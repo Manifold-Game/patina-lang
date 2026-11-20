@@ -171,14 +171,16 @@ fn mods_without_creatures_are_what_main_builds() {
 /// with a block timer, 273 bytes more (196 shipped; 37,344 / 29,385 alone). Then
 /// the crops took two test-only blocks for the e2e (`watcher.pta`, `breaker.pta`),
 /// 9,859 more (9,096 shipped). Every other mod is byte for byte as it was (37,071 /
-/// 29,189 before). Batch F took the growth and gates the crops (`GATED`).
+/// 29,189 before). Batch F took the growth and gates the crops (`GATED`). Then
+/// items-screens-1 said a dropped request in the mod's log (I3): the auction, the one
+/// of these with a request, 177 bytes more (177 shipped; 54,654 / 44,023 before).
 const MAIN: [(&str, (usize, usize)); 7] = [
     ("patina-nova", (37_626, 28_439)),
     ("patina-belt", (27_855, 20_501)),
     ("patina-grapple", (28_778, 21_833)),
     ("patina-towers", (74_248, 60_777)),
     ("patina-coin", (33_365, 24_862)),
-    ("patina-auction", (54_654, 44_023)),
+    ("patina-auction", (54_831, 44_200)),
     ("patina-beltworks", (35_004, 26_544)),
 ];
 
