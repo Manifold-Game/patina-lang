@@ -130,7 +130,11 @@ component Dummy {
     let dummy = support::spawn(&mut server, &format!("{PACK}:dummy"), at);
     server.step_with(&mut [&mut ada], 2).unwrap();
     let public = |server: &mut manifold_mod_test::Server| {
-        ints(&support::part(server, dummy, &format!("{ARENA}:dummy--public")))
+        ints(&support::part(
+            server,
+            dummy,
+            &format!("{ARENA}:dummy--public"),
+        ))
     };
 
     // Two hits: Health follows each through the pipeline's `damaged`.

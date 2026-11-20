@@ -212,9 +212,7 @@ component Bell {
     );
     let problems: Vec<String> = support::notices(&mut server)
         .into_iter()
-        .filter(|p| {
-            !p.contains("declares the trait `base::Freezable`, which is not its own")
-        })
+        .filter(|p| !p.contains("declares the trait `base::Freezable`, which is not its own"))
         .collect();
     assert!(problems.is_empty(), "no problem: {problems:#?}");
     server.shutdown().unwrap();

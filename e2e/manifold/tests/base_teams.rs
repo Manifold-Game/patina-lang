@@ -150,7 +150,11 @@ component Flag {{
     let flag = support::spawn(&mut server, &format!("{PACK}:flag"), at);
     server.step_with(&mut [&mut ada], 4).unwrap();
     let public = |server: &mut manifold_mod_test::Server| {
-        ints(&support::part(server, flag, &format!("{MATCH}:flag--public")))
+        ints(&support::part(
+            server,
+            flag,
+            &format!("{MATCH}:flag--public"),
+        ))
     };
 
     support::use_entity(&mut server, body, flag);
