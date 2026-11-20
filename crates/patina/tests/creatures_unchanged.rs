@@ -153,6 +153,13 @@ fn mods_without_creatures_are_what_main_builds() {
 /// Batch D (2026-11-20, engine bulk-5 `49143d361c`): lang-core-2's fix of a string
 /// kept across a wait (`f33164b`, read back whole) makes the towers 26 bytes fewer
 /// (74,274 / 60,803 before); every other mod is byte for byte as it was.
+/// blocks-1 (2026-11-20, engine `7dca445032`): each cell of a block timer's or
+/// catch-up's record runs in a nested run of its own, marked with `handled-parts`
+/// (the engine's D06), so a failed cell is undone alone: the crops, the one of these
+/// with a block timer, 273 bytes more (196 shipped; 37,344 / 29,385 alone). Then
+/// the crops took two test-only blocks for the e2e (`watcher.pta`, `breaker.pta`),
+/// 9,859 more (9,096 shipped). Grown, so for the orchestrator to re-set: every
+/// other mod is byte for byte as it was (37,071 / 29,189 before).
 const MAIN: [(&str, (usize, usize)); 8] = [
     ("patina-nova", (37_626, 28_439)),
     ("patina-belt", (27_855, 20_501)),
@@ -160,6 +167,6 @@ const MAIN: [(&str, (usize, usize)); 8] = [
     ("patina-towers", (74_248, 60_777)),
     ("patina-coin", (33_365, 24_862)),
     ("patina-auction", (54_654, 44_023)),
-    ("patina-crops", (37_071, 29_189)),
+    ("patina-crops", (47_203, 38_481)),
     ("patina-beltworks", (35_004, 26_544)),
 ];
