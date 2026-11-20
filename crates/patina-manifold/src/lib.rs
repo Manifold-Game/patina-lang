@@ -654,8 +654,19 @@ impl Backend {
         {
             glue.timers = Some(timers::TimerState::new(&mut m));
         }
-        let frames: Vec<Frame<'_>> = input
+        // The game's frames: its components, which come before any editor code
+        // (patina-db). Editor code never runs in the game [E1]: a brush's or a
+        // gizmo's frame is its own call's, so it takes no place in the game's frame
+        // table, and a mod's game code is the same with editor code or without.
+        let game = input
             .components
+            .iter()
+            .position(|c| c.is_editor())
+            .unwrap_or(input.components.len());
+        if input.components[game..].iter().any(|c| !c.is_editor()) {
+            return Err("a component of the game comes after editor code".into());
+        }
+        let frames: Vec<Frame<'_>> = input.components[..game]
             .iter()
             .map(|c| Frame {
                 component: c,

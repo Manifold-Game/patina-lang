@@ -820,6 +820,7 @@ impl Db {
         let paths: Vec<String> = self.files.keys().cloned().collect();
         let mut parsed = Vec::new();
         let mut components: Vec<ComponentSig> = Vec::new();
+        let mut editor: Vec<ComponentSig> = Vec::new();
         // Every file's amount types first: each file's items see every amount.
         let mut amounts: Vec<String> = Vec::new();
         let mut parses = Vec::new();
@@ -945,6 +946,7 @@ impl Db {
                 // `extend` in each file): those are not declared twice.
                 if let Some(first) = components
                     .iter()
+                    .chain(&editor)
                     .find(|x| x.name == c.name && (x.is_component() || c.is_component()))
                 {
                     diagnostics.push(
@@ -958,10 +960,18 @@ impl Db {
                     );
                     continue;
                 }
-                components.push(c.clone());
+                if c.is_editor() {
+                    editor.push(c.clone());
+                } else {
+                    components.push(c.clone());
+                }
             }
             parsed.push((path.clone(), text, parse));
         }
+        // Editor code (brushes, gizmos) after every component of the game [E1]: the
+        // game's components keep the places they have in a mod without it, so its
+        // frame table, and every byte of the game's code, is the same.
+        components.append(&mut editor);
         // A dependency's `pub` components, as its surface declares them: their
         // `pub` functions, which the mod's code calls on another entity through the
         // host [X4; rung 13]. After the mod's own, each flagged as its mod's and
