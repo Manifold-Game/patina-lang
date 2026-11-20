@@ -45,7 +45,7 @@ Each is an error today, with the code it gives.
 - **A function that waits, of another entity's component** (P0804) or of a dependency
   (P0215), can't be called: call it on the entity's own code, or `emit` an event its
   component hears.
-- **Not in the host's prelude yet** (each "has no function" where it is used, P0206):
+- **Not in the host's prelude yet** (P0206 "has no function", or P0205 for the name):
   `world.break_block`, `player.open_screen`, `close_screen` and `has_screen_open`, and a
   player's name.
 

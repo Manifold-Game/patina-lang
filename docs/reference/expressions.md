@@ -86,7 +86,8 @@ A call's first argument is bare and the rest are labelled with their parameters'
 `hinge.turn(axis, to: 90deg, over: 0.4s)`. Any word can be a label (`for: 5s`). The first
 argument may say its parameter's name when that reads better
 (`aim.trace(within: 20m, hits: .blocks)`); any other label on it is an error. Labelled
-arguments are given in order, and a parameter with a default may be left out. A function
+arguments are given in order. A host function's parameter with a default may be left out
+(`edit.place(tree, at: spot)`); a mod's own functions have no defaults yet. A function
 that takes `..T` takes its arguments bare: `min(3, 8, 1)`.
 
 A function of the component is called bare (`flip()`); a `needs` name's, through it

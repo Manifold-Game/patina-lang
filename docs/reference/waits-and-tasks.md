@@ -16,7 +16,9 @@ studio marks it.
 | `wait f()` (a call) | the function returns | its result |
 
 Waits count play time: they stop while the game is paused, the server is off, or a
-development session holds the world. `t` counts ticks.
+development session holds the world. `t` counts ticks. `wait 0s` pauses for one round of
+the task system, so other tasks run before the code goes on; a `0s` arm of a
+`wait first`, by contrast, already holds when the race starts, and wins at once.
 
 `wait until c` checks `c` first and doesn't pause when it already holds. It is checked
 again once a tick at a fixed point in the tick.

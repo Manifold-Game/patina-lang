@@ -278,7 +278,8 @@ checks each binding against the scripts: a wrong component or var is an error in
 screen file, and binding a var that isn't synced is an error whose quick fix adds `sync`
 to the var. Scripts never push to a screen; the screen follows the state. A player's screen reaches
 the server only through [requests](events.md#requests). Opening a screen from a script
-(`player.open_screen(@game:board, on: thing)`) is not built yet.
+(`player.open_screen(@game:board, on: thing)`) is not built yet, and a screen whose
+subject is a block (a chest's own block component) is still open.
 
 ```patina mod=hud file=scripts/counter.pta
 component Counter {

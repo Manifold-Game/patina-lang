@@ -119,4 +119,4 @@ built against another shape of a trait is never called with values it can't read
 **Not built yet:** `import`, to rename a dependency's name; optional dependencies and
 `if mod name { … }`; `deprecated("…")`; grading a release's changes against the last one
 as breaking, compatible or internal; reading another mod's `pub var`; hearing a trait's
-events from another mod.
+events from another mod. Still open: letting a `pub fn` limit which mods may call it.
