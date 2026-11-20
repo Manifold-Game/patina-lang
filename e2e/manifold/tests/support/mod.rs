@@ -292,6 +292,75 @@ impl Session {
         std::fs::write(self.dir.join("scripts").join(name), src).unwrap();
         self.build()
     }
+
+    /// Publish the folder as it is: a release (D09). Its build declares no drafts,
+    /// and the shape ledger records it, so a later build's `upgrade(old)` reads it
+    /// and its copies are upgraded. The engine's packer is stood in for: the archive
+    /// is the component, copied (`publish.rs` runs the real one).
+    pub fn release(&mut self) -> Result<Saved, Vec<String>> {
+        let before = self.stamp();
+        let started = Instant::now();
+        let packer = InPlace {
+            sdk: patina::publish::track_of(&self.driver.db.backend.resolved.version)
+                .expect("the host bundle names an SDK track"),
+            archive: self.dir.join(format!("{}.mod", self.driver.m.id)),
+        };
+        let p = self
+            .driver
+            .publish(&packer)
+            .unwrap_or_else(|e| panic!("the release could not be made: {e}"));
+        let took = started.elapsed();
+        if !p.build.built {
+            return Err(p
+                .build
+                .raw
+                .iter()
+                .filter(|d| d.is_error())
+                .map(|d| self.render(d))
+                .collect());
+        }
+        assert!(p.archive.is_some(), "{}", p.summary);
+        Ok(Saved {
+            took,
+            size: p.build.component.as_ref().map_or(0, Vec::len),
+            warnings: p
+                .build
+                .raw
+                .iter()
+                .filter(|d| !d.is_error())
+                .map(|d| self.render(d))
+                .collect(),
+            notes: p.build.notes,
+            wrote: self.stamp() != before,
+        })
+    }
+}
+
+/// A packer that packs in place, for [`Session::release`]: the archive is the
+/// component it is handed, copied.
+struct InPlace {
+    sdk: String,
+    archive: PathBuf,
+}
+
+impl patina::publish::Packer for InPlace {
+    fn sdk(&self) -> Result<String, String> {
+        Ok(self.sdk.clone())
+    }
+
+    fn publish(
+        &self,
+        _manifest: &Path,
+        component: &Path,
+        _deps: &[PathBuf],
+    ) -> Result<Vec<String>, Vec<String>> {
+        std::fs::copy(component, &self.archive).map_err(|e| vec![e.to_string()])?;
+        Ok(Vec::new())
+    }
+
+    fn name(&self) -> String {
+        "in-place".to_string()
+    }
 }
 
 pub fn varint(b: &[u8], at: &mut usize) -> u64 {

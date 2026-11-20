@@ -208,7 +208,7 @@ fn optional_vars_and_struct_defaults_through_a_save_and_a_load() {
     support::write(&dir, "scripts/keep.pta", V1);
     let mut session = Session::open(&dir, &[]);
     session
-        .build()
+        .release()
         .unwrap_or_else(|e| panic!("the first release compiles: {e:#?}"));
     player_pack(&tmp.path().join(PACK), PACK, &[], true);
 
@@ -236,9 +236,10 @@ fn optional_vars_and_struct_defaults_through_a_save_and_a_load() {
     server.shutdown().unwrap();
 
     // The second release, built over the first's shape ledger, then loaded from the
-    // first's save.
+    // first's save. Each is published (D09): a release is what the ledger records.
+    std::fs::write(dir.join("scripts/keep.pta"), v2()).unwrap();
     session
-        .save("keep.pta", &v2())
+        .release()
         .unwrap_or_else(|e| panic!("the second release compiles: {e:#?}"));
     let (mut server, _ada) = serve(tmp.path());
     let second = kept(&mut server, 3);

@@ -693,12 +693,20 @@ fn an_enum_case_added_mid_round_and_across_a_restart() {
         "applies live: {:?}",
         saved.warnings
     );
+    // A development save: a draft of version 2, which the ledger doesn't record (D09).
     let rows = ledger(&session);
-    assert_eq!(rows.len(), 2, "a second version: {rows:#?}");
+    assert_eq!(rows.len(), 1, "the release alone: {rows:#?}");
+    let shape =
+        patina_db::ReloadShape::from_component(&std::fs::read(session.component()).unwrap())
+            .expect("the component carries its shape");
+    let part = &shape.parts["king_of_the_hill--public"];
+    assert_eq!((part.version, part.draft), (Some(2), true));
     assert!(
-        rows[1].starts_with("king_of_the_hill--public 2 ")
-            && rows[1].contains("Enum(waiting|countdown|playing|results|overtime)"),
-        "version 2 holds the five cases: {rows:#?}"
+        part.fields
+            .iter()
+            .any(|f| f.kind.as_deref() == Some("Enum(waiting|countdown|playing|results|overtime)")),
+        "the draft holds the five cases: {:#?}",
+        part.fields
     );
     reloaded(&mut server, &mut ada);
     let (ph, left) = round(&mut server, carrier);
@@ -1094,6 +1102,10 @@ fn the_cost_of_a_field_change() {
         1,
     );
     let t_timed = reload(&mut session, &mut server, &mut ada, timed.clone());
+    // `upgrade(old)` reads a release (D09): the timed shape is published first.
+    session.release().unwrap();
+    reloaded(&mut server, &mut ada);
+    step(&mut server, &mut ada, 2);
     let upgraded = timed
         .replacen("    sync var timer = 2.5s\n", "    sync var timer = 0\n", 1)
         .replacen(
