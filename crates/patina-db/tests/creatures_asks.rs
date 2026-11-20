@@ -48,6 +48,11 @@ fn bird_with(backend: &Arc<Backend>, src: &str) -> patina_db::Build {
         ));
     }
     patina_manifold::assets::add_data_file(&mut a, "data/styles/tame.ron", STYLE);
+    patina_manifold::assets::add_data_file(
+        &mut a,
+        "data/tags/shiny.ron",
+        r#"Tag(id: "game:shiny")"#,
+    );
     patina_manifold::brain_defs::add_engine_kinds(&mut a);
     build_with(backend, &[("bird.pta", src)], a)
 }
@@ -138,4 +143,164 @@ fn a_mod_with_no_style_has_no_style_glue() {
     );
     assert!(!has(&linked, "patina.host.brain.style"));
     assert!(!has(&linked, "patina.host.brain.set_style"));
+}
+
+// ---- Item 8: memories of a tag (engine E2) -------------------------------------------
+
+const MARKED: &str = "component Bird {
+    needs brain: Brain
+    fn mark() {
+        brain.remember(@game:mark, value: @game:tag/shiny)
+    }
+    fn marked() -> bool {
+        return brain.recall(@game:mark) == @game:tag/shiny
+    }
+}
+";
+
+#[test]
+fn a_tag_memory_is_written_and_read_by_its_key() {
+    let Some(backend) = backend() else { return };
+    let linked = bird(&backend, MARKED);
+    for name in [
+        "patina.host.brain.remember.tag",
+        "patina.host.brain.recall.tag",
+    ] {
+        assert!(has(&linked, name), "no `{name}`");
+    }
+}
+
+/// `s` where the module's code can read it: (ptr, len).
+fn put_text(run: &mut Run<'_>, at: u32, s: &str) -> (patina_interp::Val, patina_interp::Val) {
+    use patina_interp::Val;
+    run.m.mem.ensure(at + s.len() as u32 + 8);
+    run.m.mem.write(at, s.as_bytes()).unwrap();
+    (Val::I32(at as i32), Val::I32(s.len() as i32))
+}
+
+/// A host whose tag `game:shiny` is id 7, whose brain remembers mark 7 and takes
+/// any memory.
+fn tag_host(known: bool) -> patina_interp::scripted::Scripted {
+    let mut h = patina_interp::scripted::Scripted::new();
+    // `result<option<u32>, query-error>`: whether there is one at 4, the id at 8.
+    h.on("manifold:entity/entity#asset-id", move |cx, args| {
+        let rp = args[4].i32() as u32;
+        cx.u8(rp, 0);
+        let found = known && cx.text(args[2], args[3]) == "game:shiny";
+        cx.u8(rp + 4, u8::from(found));
+        cx.u32(rp + 8, 7);
+        Ok(vec![])
+    });
+    h.on("manifold:entity/entity#asset-key", |cx, args| {
+        let rp = args[3].i32() as u32;
+        cx.u8(rp, 0);
+        let key: &[u8] = if args[2].i32() == 7 {
+            b"game:shiny"
+        } else {
+            b""
+        };
+        cx.list_at(rp + 4, u8::from(!key.is_empty()), 4, key);
+        Ok(vec![])
+    });
+    h.on("manifold:entity/brain#remember", |cx, args| {
+        cx.u8(args[args.len() - 1].i32() as u32, 0);
+        Ok(vec![])
+    });
+    h.on("manifold:entity/brain#recall", |cx, args| {
+        let rp = args[3].i32() as u32;
+        cx.u8(rp, 0);
+        cx.list_at(rp + 4, 1, 4, &[4, 7]);
+        Ok(vec![])
+    });
+    h.on("manifold:world/world-time#tick-rate", |_, _| {
+        Ok(vec![patina_interp::Val::I32(20)])
+    });
+    h
+}
+
+#[test]
+fn a_tag_is_remembered_as_its_id_and_recalled_as_its_key() {
+    use patina_interp::Val;
+    let Some(backend) = backend() else { return };
+    let linked = bird(&backend, MARKED);
+    let mut run = Run::new(&linked, tag_host(true));
+    let (kp, kl) = put_text(&mut run, 6 << 20, "game:mark");
+    let (tp, tl) = put_text(&mut run, (6 << 20) + 64, "game:tag/shiny");
+    run.call(
+        "patina.host.brain.remember.tag",
+        &[
+            Val::I64(5),
+            Val::I64(50),
+            kp,
+            kl,
+            tp,
+            tl,
+            Val::I32(0),
+            Val::F64(0.0),
+        ],
+    )
+    .unwrap();
+    // The host's spelling is looked up, and its id remembered: `Tag(7)`.
+    let asked = run.m.host.asked("manifold:entity/entity#asset-id")[0].clone();
+    let key = run
+        .m
+        .mem
+        .read(asked.args[2].i32() as u32, asked.args[3].i32() as u32)
+        .unwrap()
+        .to_vec();
+    assert_eq!(key, b"game:shiny");
+    let remember = run.m.host.asked("manifold:entity/brain#remember")[0].clone();
+    let value = run
+        .m
+        .mem
+        .read(remember.args[3].i32() as u32, remember.args[4].i32() as u32)
+        .unwrap()
+        .to_vec();
+    assert_eq!(value, [4, 7]);
+    // Recalled: id 7 is the key a script spells `game:tag/shiny`.
+    let got = run
+        .call(
+            "patina.host.brain.recall.tag",
+            &[Val::I64(5), Val::I64(50), kp, kl],
+        )
+        .unwrap();
+    assert_eq!(got[0], Val::I32(1));
+    let text = run
+        .m
+        .mem
+        .read(got[1].i32() as u32, got[2].i32() as u32)
+        .unwrap()
+        .to_vec();
+    assert_eq!(String::from_utf8(text).unwrap(), "game:tag/shiny");
+}
+
+#[test]
+fn a_tag_this_world_lacks_fails_the_run_at_remember() {
+    use patina_interp::Val;
+    let Some(backend) = backend() else { return };
+    let linked = bird(&backend, MARKED);
+    let mut run = Run::new(&linked, tag_host(false));
+    let (kp, kl) = put_text(&mut run, 6 << 20, "game:mark");
+    let (tp, tl) = put_text(&mut run, (6 << 20) + 64, "game:tag/shiny");
+    let r = run.call(
+        "patina.host.brain.remember.tag",
+        &[
+            Val::I64(5),
+            Val::I64(50),
+            kp,
+            kl,
+            tp,
+            tl,
+            Val::I32(0),
+            Val::F64(0.0),
+        ],
+    );
+    assert!(r.is_err(), "the run fails");
+    assert!(
+        run.m
+            .host
+            .asked("manifold:entity/brain#remember")
+            .is_empty(),
+        "nothing is remembered"
+    );
 }

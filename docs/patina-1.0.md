@@ -38,7 +38,7 @@ checked at `ef80ac4` and rung 15's `8667bd6`).
 | 6 | Outside creators built real things | open | 0 outside creators; the name is not cleared and the repository is private | the owner's: name, landing, a first creator |
 | 7 | A written reference and a promise about change | open | no reference; the draft grammar stops at rung 7; no change policy | write the reference from decisions.md |
 
-The checklist below holds 149 items: 45 done, 104 not (49 of them under criterion 1).
+The checklist below holds 149 items: 46 done, 103 not (48 of them under criterion 1).
 
 The ladder after batch F ([ladder.md](ladder.md)): 27 of 27 example scripts compile, and
 36 of 36 mistakes give their designed first error. The gizmo's `hinge_gizmo.pta` compiles
@@ -181,9 +181,9 @@ delegation") aren't in the 91.
   (item 7, engine E1): `brain.style`, a `BrainStyle?` read and set by key.
 - [x] `brain.keep_awake` (H7, dec:1061-1062). creatures-1 `c025b22`: `host set`, set and
   never read (PROVISIONAL).
-- [ ] Memories of a tick, a tag or a list of entities (H6). FL C26 (P0488), lim:458-459.
+- [x] Memories of a tick, a tag or a list of entities (H6). FL C26 (P0488), lim:458-459.
   creatures-1 `c025b22`: a tick (how long ago, a `time`; PROVISIONAL) and a list of
-  entities. A tag waits for the engine to say what its number names (ask E2).
+  entities. creatures-1b (item 8, engine E2): a tag, by its key.
 - [ ] A score calling another entity's or a trait's read-only function (H3,
   dec:998-1002). FL C16; engine E16. creatures-1 ask E3: `call_on` in read mode.
 - [x] A reload runs a stopped brain task's old `defer`s (dec:1014-1018): the engine stops a

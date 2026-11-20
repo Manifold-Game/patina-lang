@@ -9,7 +9,7 @@
 //!   want.
 //! - `brain.keep_awake = …` is set and never read (P0226, P0227).
 //! - A memory of a tick is a `time` (how long ago), of a list of entities an
-//!   `[Entity]`; a tag's is still P0488.
+//!   `[Entity]`; a tag's a `Tag?` (engine E2, creatures-1b).
 //!
 //! Without an engine it fails (`review_driver_support/engine.rs`).
 
@@ -362,11 +362,15 @@ fn a_list_and_a_tick_are_remembered_as_their_kinds_say() {
 }
 
 #[test]
-fn a_tag_is_not_built_yet() {
+fn a_tag_is_recalled_and_forgotten_by_its_key() {
     let src = "component Bird {
     needs brain: Brain
     fn calm() {
         brain.forget(@m:mood)
+    }
+    fn moody() -> bool {
+        let t: Tag? = brain.recall(@m:mood)
+        return t != none
     }
 }
 ";
@@ -378,5 +382,5 @@ fn a_tag_is_not_built_yet() {
         .filter(|d| d.severity == Severity::Error)
         .map(|d| d.code)
         .collect();
-    assert_eq!(errs, ["P0488"], "{}", render(src, &checked.diagnostics));
+    assert!(errs.is_empty(), "{}", render(src, &checked.diagnostics));
 }

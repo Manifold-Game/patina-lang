@@ -9,7 +9,11 @@
 //!   a tick or of a list of entities is written as data declares it
 //!   ([`declared_shape`], creatures-1): a tick (`Tick` 2) is how long ago it was,
 //!   on the play clock (`world-time.tick` less it, at the world's rate); a list
-//!   (`EntityList` 7) its entities, at most as many as the kind holds.
+//!   (`EntityList` 7) its entities, at most as many as the kind holds. A tag
+//!   (`Tag` 4, engine E2) is a `manifold:tag` dense id: a script's key
+//!   (`@game:tag/shiny`, the host's `game:shiny`) is looked up at `remember`
+//!   (`entity.asset-id`; one this world lacks fails the run) and turned back at
+//!   `recall` (`entity.asset-key`).
 //! - **A drop** (`ItemDrop.kind`, `count`, `dropped_by`): `amounts.read-drop`, its
 //!   kind turned back into its key.
 //! - **The carry** (`Carrier.held`, `take`, `drop_here`): `brain.carried`,
@@ -148,6 +152,7 @@ pub fn declared_shape(t: &patina_sema::brains::MemoryType) -> Option<String> {
     match t {
         M::Tick => Some("tick".to_string()),
         M::EntityList(n) => Some(format!("list{n}")),
+        M::Tag => Some("tag".to_string()),
         _ => None,
     }
 }
@@ -164,6 +169,7 @@ fn shape_vals(shape: &str) -> Vec<ValTy> {
     }
     match shape {
         "tick" => vec![ValTy::F64],
+        "tag" => vec![ValTy::I32, ValTy::I32],
         "entity" => vec![ValTy::I64, ValTy::I64],
         "place" => vec![ValTy::F64; 3],
         "int" => vec![ValTy::I64],
@@ -187,6 +193,98 @@ fn put_f32(b: &mut FnBuilder, q: Local, x: Local) {
     let bits = b.un(UnOp::F64ToF32Bits, ValTy::F64, l(x));
     b.store(MemTy::I32, l(q), 0, l(bits));
     b.assign(q, Expr::Bin(BinOp::Add, ValTy::I32, l(q), i32c(4)));
+}
+
+/// The `manifold:tag` registry: what a tag memory's id is a dense id of.
+const TAG_REGISTRY: &str = "manifold:tag";
+
+/// A tag's key as Patina spells it (`ns:tag/a/b`), copied as the host spells it
+/// (`ns:a.b`): `tag/` after the colon left out, each later `/` a `.`.
+fn tag_to_host(b: &mut FnBuilder, key: Local, len: Local) -> (Local, Local) {
+    let out = b.call_fn(
+        patina_ir::runtime::ALLOC,
+        vec![l(len), i32c(1)],
+        &[ValTy::I32],
+    )[0];
+    let (i, o) = (
+        b.set(ValTy::I32, Expr::Op(i32c(0))),
+        b.set(ValTy::I32, Expr::Op(i32c(0))),
+    );
+    let colon_seen = b.set(ValTy::I32, Expr::Op(i32c(0)));
+    b.loop_(|b| {
+        let done = b.bin32(BinOp::GeS, l(i), l(len));
+        b.emit(Inst::BrIf(l(done), 1));
+        let at = b.bin32(BinOp::Add, l(key), l(i));
+        let c = b.load(MemTy::U8, l(at), 0);
+        b.assign(i, Expr::Bin(BinOp::Add, ValTy::I32, l(i), i32c(1)));
+        let ch = b.set(ValTy::I32, Expr::Op(l(c)));
+        let colon = b.bin32(BinOp::Eq, l(c), i32c(i32::from(b':')));
+        let first = b.un(UnOp::Eqz, ValTy::I32, l(colon_seen));
+        let first_colon = b.bin32(BinOp::And, l(colon), l(first));
+        b.if_(l(first_colon), |b| {
+            b.assign(colon_seen, Expr::Op(i32c(1)));
+            // `tag/` right after it is the kind, not the key.
+            let rest = b.bin32(BinOp::Sub, l(len), l(i));
+            let room = b.bin32(BinOp::GeS, l(rest), i32c(4));
+            b.if_(l(room), |b| {
+                let next = b.bin32(BinOp::Add, l(key), l(i));
+                let w = b.load(MemTy::I32, l(next), 0);
+                let is = b.bin32(BinOp::Eq, l(w), i32c(i32::from_le_bytes(*b"tag/")));
+                b.if_(l(is), |b| {
+                    b.assign(i, Expr::Bin(BinOp::Add, ValTy::I32, l(i), i32c(4)));
+                });
+            });
+        });
+        let slash = b.bin32(BinOp::Eq, l(c), i32c(i32::from(b'/')));
+        let after = b.bin32(BinOp::And, l(slash), l(colon_seen));
+        b.if_(l(after), |b| b.assign(ch, Expr::Op(i32c(i32::from(b'.')))));
+        let dst = b.bin32(BinOp::Add, l(out), l(o));
+        b.store(MemTy::U8, l(dst), 0, l(ch));
+        b.assign(o, Expr::Bin(BinOp::Add, ValTy::I32, l(o), i32c(1)));
+        b.emit(Inst::Br(0));
+    });
+    (out, o)
+}
+
+/// A tag's key as the host spells it (`ns:a.b`), copied as Patina spells it
+/// (`ns:tag/a/b`): `tag/` after the colon, each later `.` a `/`.
+fn tag_from_host(b: &mut FnBuilder, key: Local, len: Local) -> (Local, Local) {
+    let room = b.bin32(BinOp::Add, l(len), i32c(4));
+    let out = b.call_fn(
+        patina_ir::runtime::ALLOC,
+        vec![l(room), i32c(1)],
+        &[ValTy::I32],
+    )[0];
+    let (i, o) = (
+        b.set(ValTy::I32, Expr::Op(i32c(0))),
+        b.set(ValTy::I32, Expr::Op(i32c(0))),
+    );
+    let colon_seen = b.set(ValTy::I32, Expr::Op(i32c(0)));
+    b.loop_(|b| {
+        let done = b.bin32(BinOp::GeS, l(i), l(len));
+        b.emit(Inst::BrIf(l(done), 1));
+        let at = b.bin32(BinOp::Add, l(key), l(i));
+        let c = b.load(MemTy::U8, l(at), 0);
+        b.assign(i, Expr::Bin(BinOp::Add, ValTy::I32, l(i), i32c(1)));
+        let ch = b.set(ValTy::I32, Expr::Op(l(c)));
+        let dot = b.bin32(BinOp::Eq, l(c), i32c(i32::from(b'.')));
+        let after = b.bin32(BinOp::And, l(dot), l(colon_seen));
+        b.if_(l(after), |b| b.assign(ch, Expr::Op(i32c(i32::from(b'/')))));
+        let dst = b.bin32(BinOp::Add, l(out), l(o));
+        b.store(MemTy::U8, l(dst), 0, l(ch));
+        b.assign(o, Expr::Bin(BinOp::Add, ValTy::I32, l(o), i32c(1)));
+        let colon = b.bin32(BinOp::Eq, l(c), i32c(i32::from(b':')));
+        let first = b.un(UnOp::Eqz, ValTy::I32, l(colon_seen));
+        let first_colon = b.bin32(BinOp::And, l(colon), l(first));
+        b.if_(l(first_colon), |b| {
+            b.assign(colon_seen, Expr::Op(i32c(1)));
+            let dst = b.bin32(BinOp::Add, l(out), l(o));
+            b.store(MemTy::I32, l(dst), 0, i32c(i32::from_le_bytes(*b"tag/")));
+            b.assign(o, Expr::Bin(BinOp::Add, ValTy::I32, l(o), i32c(4)));
+        });
+        b.emit(Inst::Br(0));
+    });
+    (out, o)
 }
 
 impl Glue<'_> {
@@ -375,6 +473,20 @@ impl Glue<'_> {
                     None
                 };
                 let list = list_max(shape);
+                // A tag's id is turned back into its key [engine E2].
+                let entity_if = format!("manifold:entity/entity@{}", self.resolved.version);
+                let tag_key = if shape == "tag" {
+                    let (callee, sig) = self.import(m, &entity_if, "asset-key")?;
+                    let ret = self.types.result_of(&entity_if, "asset-key")?;
+                    let (po, ok, _) = self.types.result_payload(&ret)?;
+                    let (some_po, _) = self
+                        .types
+                        .option_payload(&ok.ok_or("asset-key gives nothing")?)?;
+                    let size = self.types.size(&ret).max(16);
+                    Some((callee, sig, po, some_po, size, Self::text(m, TAG_REGISTRY)))
+                } else {
+                    None
+                };
                 // `option<list<u8>>`: whether it remembers, then the bytes.
                 let some = b.load(MemTy::U8, l(rp), po);
                 let p = b.load(MemTy::I32, l(rp), po + 4);
@@ -383,6 +495,7 @@ impl Glue<'_> {
                     .map(|t| b.set(t, Expr::Op(crate::tasks::zero_op(t))))
                     .collect();
                 let has = b.set(ValTy::I32, Expr::Op(i32c(0)));
+                let mut failure: Result<(), String> = Ok(());
                 b.if_(l(some), |b| {
                     let q = b.set(ValTy::I32, Expr::Op(l(p)));
                     let tag = crate::codec::read_varint32(b, q);
@@ -392,6 +505,7 @@ impl Glue<'_> {
                         "int" => 1,
                         "number" => 3,
                         "tick" => 2,
+                        "tag" => 4,
                         _ if list.is_some() => 7,
                         _ => 0,
                     };
@@ -457,6 +571,35 @@ impl Glue<'_> {
                                 b.assign(vals[0], Expr::Op(l(h)));
                                 b.assign(vals[1], Expr::Op(l(id)));
                             }
+                            "tag" => {
+                                // Its id, as its key: none when this world has no
+                                // tag of that id.
+                                let (callee, sig, po, some_po, size, (reg, reg_len)) =
+                                    tag_key.clone().expect("the tag's imports");
+                                let id = crate::codec::read_varint32(b, q);
+                                let rp = Self::alloc(b, size, 8);
+                                let args = vec![reg, reg_len, l(id), l(rp)];
+                                if let Err(e) = self.checked_read(&sig, &args, b) {
+                                    failure = Err(e);
+                                }
+                                b.emit(Inst::Call {
+                                    callee,
+                                    args,
+                                    results: vec![],
+                                });
+                                let failed = b.load(MemTy::U8, l(rp), 0);
+                                let some = b.load(MemTy::U8, l(rp), po);
+                                let ok = b.un(UnOp::Eqz, ValTy::I32, l(failed));
+                                let found = b.bin32(BinOp::And, l(ok), l(some));
+                                b.assign(has, Expr::Op(l(found)));
+                                b.if_(l(found), |b| {
+                                    let p = b.load(MemTy::I32, l(rp), po + some_po);
+                                    let n = b.load(MemTy::I32, l(rp), po + some_po + 4);
+                                    let (kp, kl) = tag_from_host(b, p, n);
+                                    b.assign(vals[0], Expr::Op(l(kp)));
+                                    b.assign(vals[1], Expr::Op(l(kl)));
+                                });
+                            }
                             "place" => {
                                 for (k, v) in vals.iter().enumerate() {
                                     let bits = b.load(MemTy::I32, l(q), 4 * k as u32);
@@ -488,6 +631,7 @@ impl Glue<'_> {
                         }
                     });
                 });
+                failure?;
                 let mut out = vec![l(has)];
                 out.extend(vals.iter().map(|v| l(*v)));
                 b.ret(out);
@@ -578,6 +722,38 @@ impl Glue<'_> {
                         put_u8(&mut b, q, i32c(6));
                         put_varint(&mut b, q, l(h));
                         put_varint(&mut b, q, l(id));
+                    }
+                    "tag" => {
+                        // Its key, as the host's tag's dense id [engine E2].
+                        let (tp, tl) = (b.param(4), b.param(5));
+                        let (hp, hl) = tag_to_host(&mut b, tp, tl);
+                        let entity_if = format!("manifold:entity/entity@{}", self.resolved.version);
+                        let (callee, sig) = self.import(m, &entity_if, "asset-id")?;
+                        let ret = self.types.result_of(&entity_if, "asset-id")?;
+                        let (po, ok, _) = self.types.result_payload(&ret)?;
+                        let (some_po, _) = self
+                            .types
+                            .option_payload(&ok.ok_or("`entity.asset-id` gives nothing")?)?;
+                        let (reg, reg_len) = Self::text(m, TAG_REGISTRY);
+                        let rp = Self::alloc(&mut b, self.types.size(&ret).max(16), 8);
+                        let args = vec![reg, reg_len, l(hp), l(hl), l(rp)];
+                        self.checked_read(&sig, &args, &b)?;
+                        b.emit(Inst::Call {
+                            callee,
+                            args,
+                            results: vec![],
+                        });
+                        self.refuse_unless_ok(&mut b, m, &ret, rp, "the tag was not looked up")?;
+                        let some = b.load(MemTy::U8, l(rp), po);
+                        let none = b.un(UnOp::Eqz, ValTy::I32, l(some));
+                        let (wp, wl) = Self::text(m, "the tag isn't declared in this world");
+                        b.if_(l(none), |b| {
+                            b.call_fn(FAIL_HERE, vec![wp.clone(), wl.clone()], &[]);
+                        });
+                        let id = b.load(MemTy::I32, l(rp), po + some_po);
+                        let id64 = b.un(UnOp::ExtendU, ValTy::I32, l(id));
+                        put_u8(&mut b, q, i32c(4));
+                        put_varint(&mut b, q, l(id64));
                     }
                     "place" => {
                         put_u8(&mut b, q, i32c(5));

@@ -738,9 +738,10 @@ A `string` is for keys and ids; `text` is for players, and has none of these.
   mod's `[permissions] uses`; without it the run fails ("the mod may not take what the
   creature was given: item.edit"). `put` and `put_or_drop` need the container's layout to
   let the mod in (`container.access`).
-- **A memory of a tag** can't be recalled or remembered from a script yet (P0488): the
-  engine doesn't say what a tag's number names (engine ask E2, creatures-1). A flag, an
-  int, a number, a tick, a place, an entity and a list of entities can.
+- **A memory of a tag is the tag's key** (`brain.remember(@game:mark, value:
+  @game:tag/shiny)`, `recall` a `Tag?`): the engine keeps the tag's id in this world, and
+  a save keeps its key. Remembering a tag this world's data doesn't declare fails the
+  run at the line.
 - **A tick is how long ago, on the play clock** (a `time`): `remember(@game:fed, value:
   0s)` is now, and `recall` gives the time since. One remembered further back than the
   world has been running is its first tick.

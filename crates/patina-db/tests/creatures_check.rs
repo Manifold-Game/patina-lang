@@ -489,12 +489,11 @@ fn a_memory_the_brain_doesnt_list_is_refused() {
             "the bird's brain (bird.brain.ron) doesn't remember `m:stray`: add it to its `memories`".to_string()
         )]
     );
-    assert_eq!(
-        bird_doing("let w = brain.recall(@m:mood)"),
-        [(
-            "P0488",
-            "`m:mood` remembers a tag, which this compiler can't read or write yet".to_string()
-        )]
+    // A tag, by its key (engine E2, creatures-1b).
+    assert_eq!(bird_doing("let w: Tag? = brain.recall(@m:mood)"), []);
+    assert!(
+        !bird_doing("brain.remember(@m:mood, value: 3)").is_empty(),
+        "a tag kind takes a tag"
     );
 }
 
