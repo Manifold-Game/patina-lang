@@ -86,6 +86,12 @@ pub fn name_of(member: EditorMember) -> &'static str {
         EditorMember::Clear => CLEAR,
         EditorMember::Place => PLACE,
         EditorMember::Get => GET,
+        // A gizmo's members are never a brush's (the checker holds them apart).
+        EditorMember::Handle
+        | EditorMember::Arc
+        | EditorMember::Drag
+        | EditorMember::PartPosition
+        | EditorMember::Label => unreachable!("a gizmo's member in a brush's code"),
     }
 }
 
@@ -105,6 +111,11 @@ fn sig(member: EditorMember) -> (Vec<ValTy>, Vec<ValTy>) {
         EditorMember::Set => (vec![I64, I64, I64, I32, I32], vec![]),
         EditorMember::Clear => (pos, vec![]),
         EditorMember::Place => (vec![I32, I32, I64, I64, I64, I64], vec![]),
+        EditorMember::Handle
+        | EditorMember::Arc
+        | EditorMember::Drag
+        | EditorMember::PartPosition
+        | EditorMember::Label => unreachable!("a gizmo's member in a brush's code"),
     }
 }
 
@@ -141,7 +152,7 @@ fn rewrite(
                 results,
             } => {
                 let member = match lowerings.get(&binding) {
-                    Some(Lowering::Editor(member)) => Some(*member),
+                    Some(Lowering::Editor(member)) if member.brush() => Some(*member),
                     Some(Lowering::BlockAt) => Some(EditorMember::BlockAt),
                     _ => None,
                 };

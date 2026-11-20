@@ -845,18 +845,7 @@ pub fn run(root: &Path, files: &[PathBuf], backend: Option<&Arc<Backend>>) -> La
                 if !parsed_all {
                     continue;
                 }
-                // A script whose code the build left out (a gizmo) doesn't compile,
-                // though its mod links.
-                let left_out = built
-                    .diagnostics
-                    .iter()
-                    .find(|d| d.file == *mod_path && d.code == patina_sema::editor::GIZMO_LEFT_OUT);
-                if let Some(d) = left_out {
-                    ladder
-                        .compiles
-                        .fail
-                        .push((name, format!("{}: {}", d.file, d.message)));
-                } else if built.linked.is_some() {
+                if built.linked.is_some() {
                     ladder.compiles.pass.push((name, None));
                 } else {
                     ladder.compiles.fail.push((

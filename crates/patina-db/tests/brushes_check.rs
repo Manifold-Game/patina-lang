@@ -341,7 +341,7 @@ fn a_brushs_lists_are_read_by_index_and_drawn_from() {
     ) else {
         return;
     };
-    assert!(codes(&o).contains(&"P0437"), "{:#?}", o.errors());
+    assert!(codes(&o).contains(&"P0301"), "{:#?}", o.errors());
     // Outside a brush a list is indexed the same way [lang-core-2].
     let Some(o) = alone(
         "component Bands {

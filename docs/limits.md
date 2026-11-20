@@ -647,11 +647,27 @@ A `string` is for keys and ids; `text` is for players, and has none of these.
   the old code first, so its `defer`s run, and the creature chooses afresh on the new
   code.
 
-## Editor code (rung 16)
+## Editor code (rung 16, gizmos rung 18)
 
-- **Gizmos check, and aren't compiled yet.** A `gizmo for` is left out of the component,
-  with a warning (P0956): its handles set settings through the editor, which can't edit
-  settings from a mod yet (engine E5, E6; Enki K9, a rung of its own).
+- **Gizmos compile, and no editor calls them yet.** A `gizmo for` compiles to a kernel
+  the editor calls on the editing player's machine (`enki:gizmo`, a provisional name).
+  It is given the component's settings, the poses of the parts it reads and whether the
+  entity is selected, and answers labels and arcs, each arc with the setting it ties.
+  Gizmos wait for the Manifold Studio, which will host them (the owner's call): until
+  then nothing calls the kernel, `patina build` writes no `[[extends]]` for it, and a
+  drag sets nothing. The engine's half is built (a mod's settings edits for a player,
+  E5; the settings sent to editors, E6; a world-sized dial, E9). The game never runs a
+  gizmo, and a mod's game code is the same with a gizmo or without.
+- **A gizmo reads its component's settings, not its vars** (P0959): the editor's machine
+  has what a designer types in the inspector, not the running game's state. Nor does it
+  read a setting that names an asset (P0969): the editor's sandbox can't look a key up.
+- **A handle is tied where it is drawn**: `handle.arc(…).drag(sets: …)` (P0968). Only
+  `handle.arc` is built: `point`, `arrow` and `box` aren't in this compiler yet.
+- **A gizmo draws each editor tick**, not each frame: the editor drags a handle at frame
+  rate, and a label follows the drag a tick late. The game sees a drag's value on
+  release (one edit, one undo step), not while dragging.
+- **An arc's angles are in the entity's frame**: 0 is the entity's facing about the
+  arc's axis, so an arc follows a thing placed turned.
 - **Brushes are built** as extenders of the editor's `enki:brush`, in Enki's brush API 1.1:
   a `cell` brush one target at a time, an `on stroke` brush once over the stroke's area.
   Each reaches only its own cells.
@@ -703,9 +719,8 @@ A `string` is for keys and ids; `text` is for players, and has none of these.
   (P0954). A brush that reads around hears `on stroke`.
 - **`random(from: list)`** gives an item itself, not a `T?`: a run whose list is empty
   fails. It takes a list by its name (a setting or a local).
-- **`.up` and the other directions** and a gizmo's members (handles, a part's `position`,
-  `draw.label`) check, and say they aren't available on this host yet where they are used:
-  calling one fails the run. `world.is_empty` isn't built in a brush (P0958).
+- **`.up` and the other directions** are built everywhere, as places a metre that way
+  from the origin. `world.is_empty` isn't built in a brush (P0958).
 - **In a browser** the editor has no kernels, so Enki lists brush mods as unavailable
   there, a Patina brush with them; a stroke from a browser player still runs on the
   server (the engine's own track).

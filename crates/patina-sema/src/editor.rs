@@ -9,8 +9,9 @@
 //! at once [E2 to E4].
 //!
 //! A gizmo draws handles on every entity with its component, each editor frame (`on
-//! draw(selected: bool)`). It reads the component's settings and vars and its entity,
-//! draws, and ties handles to settings; it changes nothing else [E5].
+//! draw(selected: bool)`). It reads the component's settings and its parts' places,
+//! draws, and ties handles to settings; it changes nothing else [E5]. It runs on the
+//! editor's machine, which has the settings and not the game's state [rung 18].
 //!
 //! The rules here, each an error at its line:
 //!
@@ -24,6 +25,10 @@
 //!   P0949;
 //! - editor code doesn't wait, start a task or emit: P0951;
 //! - a gizmo changes nothing but a setting, by a handle: P0950;
+//! - a gizmo reads its component's settings, not its vars, which are the running
+//!   game's (the editor's machine has none): P0959 [rung 18, q6]; nor a setting that
+//!   names an asset, whose key the editor's sandbox can't look up: P0969;
+//! - a handle is tied where it is drawn, `handle.arc(…).drag(sets: …)`: P0968;
 //! - `cell` reads only `at` and `now`: P0954;
 //! - a brush calls only what the editor's sandbox has, prints nothing yet and puts
 //!   no block in text: P0958.
@@ -69,14 +74,21 @@ pub const GIZMO_TARGETS: &[&str] = &[
 /// a handle's drag.
 const GIZMO_DRAWS: &[&str] = &["guest:draw", "guest:draw.label", "guest:handle.drag"];
 
-/// A gizmo left out of the build, with a warning [E5; rung 16, q2]: it checks, and
-/// compiling one waits for the editor's settings edits (engine E5, E6; Enki K9).
-pub const GIZMO_LEFT_OUT: &str = "P0956";
-
 /// What a brush's code may call besides its own members: the world before the
 /// stroke, a place's parts and steps, and a direction. The editor runs a brush in a
 /// sandbox with no host to ask, so anything else can't run there (P0958).
 const BRUSH_ALSO: &[&str] = &["guest:world", "guest:world.block_at"];
+
+/// Whether a gizmo's code may call `target`: its members, the frame it draws into,
+/// its entity's model and a part of it by name (`entity.model.part("hinge")`), and
+/// what the compiled code works out itself (a place's parts and steps, a direction)
+/// [E5; rung 18]. The editor runs it in a sandbox, as a brush.
+fn gizmo_may_call(target: &str) -> bool {
+    GIZMO_TARGETS.contains(&target)
+        || matches!(target, "guest:draw" | "guest:model" | "guest:part")
+        || target.starts_with("guest:pos.")
+        || target.starts_with("guest:vec.")
+}
 
 /// Whether a brush's code may call `target`.
 fn brush_may_call(target: &str) -> bool {
@@ -91,6 +103,16 @@ pub const EDIT: &str = "guest:edit";
 
 /// A gizmo's `sets:`: the handle's drag [E5].
 pub const DRAG: &str = "guest:handle.drag";
+
+/// Whether a value of type `ty` names an asset (a key, or a list or an option of
+/// them): its id is the world's, and only the host can give its key.
+fn names_asset(ty: Ty) -> bool {
+    match ty {
+        Ty::Host(h) => h.repr == crate::ty::Repr::Asset,
+        Ty::List(t) | Ty::Opt(t) => names_asset(*t),
+        _ => false,
+    }
+}
 
 /// Each gizmo's component, found in the mod, and its settings and vars copied into the
 /// gizmo, which reads them by their bare names [E5]. A gizmo whose component isn't one
@@ -254,8 +276,8 @@ pub fn own_event(holder: Holder) -> Option<&'static str> {
 
 /// Whether code of `holder` may call the host member `m`, by [`check`]'s rules:
 /// editor code's members only in their own kind of editor code (P0949), a brush
-/// only what the editor's sandbox has (P0958), a gizmo only what reads, draws or
-/// drags (P0950). What the language server offers there.
+/// only what the editor's sandbox has (P0958), a gizmo only what its sandbox reads
+/// (P0958) and what draws or drags (P0950). What the language server offers there.
 pub fn may_call(holder: Holder, m: &crate::prelude::HostMember) -> bool {
     let target = m.target.as_deref().unwrap_or_default();
     if editor_member(target).is_some_and(|h| h != holder) {
@@ -263,9 +285,23 @@ pub fn may_call(holder: Holder, m: &crate::prelude::HostMember) -> bool {
     }
     match holder {
         Holder::Brush => brush_may_call(target),
-        Holder::Gizmo => m.reads || GIZMO_DRAWS.contains(&target),
+        Holder::Gizmo if m.reads => gizmo_may_call(target),
+        Holder::Gizmo => GIZMO_DRAWS.contains(&target),
         _ => true,
     }
+}
+
+/// Whether code of `holder` may read its component's vars: a gizmo may not, since
+/// the editor's machine has no game state (P0959) [rung 18, q6]. What the language
+/// server offers there.
+pub fn may_read_var(holder: Holder) -> bool {
+    holder != Holder::Gizmo
+}
+
+/// Whether code of `holder` may read a setting of type `ty`: a gizmo not one that
+/// names an asset, whose key its sandbox can't look up (P0969) [rung 18].
+pub fn may_read_setting(holder: Holder, ty: Ty) -> bool {
+    holder != Holder::Gizmo || !names_asset(ty)
 }
 
 /// The body rules above.
@@ -281,6 +317,23 @@ pub fn check(
         };
         let holder = comp.holder;
         let cell = comp.is_brush() && b.function == Some("cell");
+        // Each handle's `sets:`: a setting, or s3's state, which the checker says
+        // where it resolves it (P0948).
+        let mut tied: Vec<TextRange> = Vec::new();
+        if comp.is_gizmo() {
+            crate::thir::walk(&b.body.stmts, &mut |node| {
+                if let Node::Expr(e) = node
+                    && let ExprKind::HostCall { binding, args, .. } = &e.kind
+                    && let Some(m) = prelude.binding(*binding)
+                    && m.target.as_deref() == Some(DRAG)
+                    && let Some(at) = m.params.iter().position(|p| p.name == "sets")
+                    && let Some(a) = args.get(at)
+                {
+                    tied.push(a.range);
+                }
+                true
+            });
+        }
         crate::thir::walk(&b.body.stmts, &mut |node| {
             let mut refuse = |code: &'static str, at: TextRange, message: String, help: &str| {
                 out.push(
@@ -344,6 +397,36 @@ pub fn check(
                             );
                             return false;
                         }
+                        // A handle is tied where it is drawn: `drag` ties the handle
+                        // its receiver drew, and nothing else is one [rung 18].
+                        if comp.is_gizmo() && target == DRAG {
+                            let drawn = matches!(
+                                &receiver.kind,
+                                ExprKind::HostCall { binding, .. }
+                                    if prelude
+                                        .binding(*binding)
+                                        .and_then(|h| h.target.as_deref())
+                                        .is_some_and(|t| t.starts_with("guest:handle."))
+                            );
+                            if !drawn {
+                                refuse(
+                                    "P0968",
+                                    e.range,
+                                    "a handle is tied where it is drawn: `drag` follows the handle's own call".into(),
+                                    "write it as `handle.arc(…).drag(sets: setting)`",
+                                );
+                                return false;
+                            }
+                        }
+                        if comp.is_gizmo() && !gizmo_may_call(target) && m.reads {
+                            refuse(
+                                "P0958",
+                                e.range,
+                                format!("a gizmo runs in the editor's sandbox, where `{}` isn't", m.name),
+                                "a gizmo reads its component's settings and its parts' places, and draws",
+                            );
+                            return false;
+                        }
                         if comp.is_gizmo() && !m.reads && !GIZMO_DRAWS.contains(&target) {
                             refuse(
                                 "P0950",
@@ -354,12 +437,46 @@ pub fn check(
                             return false;
                         }
                     }
-                    ExprKind::Print { .. } if comp.is_brush() => {
+                    // A gizmo runs on the editor's machine, which has the
+                    // component's settings and not its state [rung 18, q6].
+                    ExprKind::Var(v) if comp.is_gizmo() && !tied.contains(&e.range) => {
+                        let name = comp.vars.get(*v).map_or("?", |x| x.name.as_str());
+                        refuse(
+                            "P0959",
+                            e.range,
+                            format!(
+                                "a gizmo reads its component's settings: `{name}` is state, which the running game has and the editor doesn't"
+                            ),
+                            "a gizmo draws from what a designer types in the inspector: its `let`s",
+                        );
+                        return false;
+                    }
+                    ExprKind::Setting(i)
+                        if comp.is_gizmo()
+                            && comp.settings.get(*i).is_some_and(|s| names_asset(s.ty)) =>
+                    {
+                        refuse(
+                            "P0969",
+                            e.range,
+                            format!(
+                                "a gizmo can't read `{}` in this compiler yet: it names an asset, and the editor's sandbox can't look its key up",
+                                comp.settings[*i].name
+                            ),
+                            "a gizmo draws from its component's numbers, places, parts and choices",
+                        );
+                        return false;
+                    }
+                    ExprKind::Print { .. } if comp.is_editor() => {
+                        let what = if comp.is_brush() { "a brush" } else { "a gizmo" };
                         refuse(
                             "P0958",
                             e.range,
-                            "a brush runs in the editor's sandbox, where `print` isn't yet".into(),
-                            "a stroke that fails says its line and why",
+                            format!("{what} runs in the editor's sandbox, where `print` isn't yet"),
+                            if comp.is_brush() {
+                                "a stroke that fails says its line and why"
+                            } else {
+                                "a gizmo that fails says its line and why, and draws nothing for that entity"
+                            },
                         );
                         return false;
                     }

@@ -902,6 +902,7 @@ impl Db {
         let paths: Vec<String> = self.files.keys().cloned().collect();
         let mut parsed = Vec::new();
         let mut components: Vec<ComponentSig> = Vec::new();
+        let mut editor: Vec<ComponentSig> = Vec::new();
         // Every file's amount types first: each file's items see every amount.
         let mut amounts: Vec<String> = Vec::new();
         let mut parses = Vec::new();
@@ -1027,6 +1028,7 @@ impl Db {
                 // `extend` in each file): those are not declared twice.
                 if let Some(first) = components
                     .iter()
+                    .chain(&editor)
                     .find(|x| x.name == c.name && (x.is_component() || c.is_component()))
                 {
                     diagnostics.push(
@@ -1040,10 +1042,18 @@ impl Db {
                     );
                     continue;
                 }
-                components.push(c.clone());
+                if c.is_editor() {
+                    editor.push(c.clone());
+                } else {
+                    components.push(c.clone());
+                }
             }
             parsed.push((path.clone(), text, parse));
         }
+        // Editor code (brushes, gizmos) after every component of the game [E1]: the
+        // game's components keep the places they have in a mod without it, so its
+        // frame table, and every byte of the game's code, is the same.
+        components.append(&mut editor);
         // A dependency's `pub` components, as its surface declares them: their
         // `pub` functions, which the mod's code calls on another entity through the
         // host [X4; rung 13]. After the mod's own, each flagged as its mod's and
@@ -1689,36 +1699,6 @@ impl Db {
                 drafts,
             };
         }
-
-        // Editor code this compiler checks but does not build yet [E1 to E5; rung 16]:
-        // left out of the component, with a warning that names the limit, so the rest
-        // of the mod still builds. A gizmo waits for the editor's settings edits, and
-        // an `on stroke` brush for the editor's area brushes; a `cell` brush is built.
-        let mut left_out = std::collections::BTreeSet::new();
-        for (ci, c) in components.iter().enumerate() {
-            if c.foreign.is_some() || !c.is_editor() {
-                continue;
-            }
-            // Every brush is built; a gizmo waits for the editor's settings edits.
-            if !c.is_gizmo() {
-                continue;
-            }
-            let why = (
-                patina_sema::editor::GIZMO_LEFT_OUT,
-                format!(
-                    "`{}` checks, but compiling a gizmo isn't built in this compiler yet: it is left out",
-                    c.name
-                ),
-                "a gizmo's handles set settings through the editor, which can't edit settings from a mod yet",
-            );
-            diagnostics.push(
-                Diagnostic::warning(why.0, c.name_range, why.1)
-                    .help(why.2)
-                    .in_file(&c.file),
-            );
-            left_out.insert(ci);
-        }
-        bodies.retain(|(ci, ..)| !left_out.contains(ci));
 
         // From here on the components are the mod's own: a dependency's go to the
         // backend apart, as what the mod calls through the host [X4; rung 13].

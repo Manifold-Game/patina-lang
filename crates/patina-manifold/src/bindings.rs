@@ -96,6 +96,16 @@ pub enum EditorMember {
     Place,
     /// `edit.get(at)`.
     Get,
+    /// A gizmo's `handle`: what its handles are drawn from [E5; rung 18].
+    Handle,
+    /// `handle.arc(around:, axis:, from:, to:, radius:)`.
+    Arc,
+    /// `….drag(sets:, snap:)`: the setting's index, and the snap.
+    Drag,
+    /// A part's `position`, as the editor draws the model.
+    PartPosition,
+    /// `draw.label(text, at:)`.
+    Label,
 }
 
 impl EditorMember {
@@ -110,8 +120,21 @@ impl EditorMember {
             "guest:edit.clear" => Self::Clear,
             "guest:edit.place" => Self::Place,
             "guest:edit.get" => Self::Get,
+            "guest:handle" => Self::Handle,
+            "guest:handle.arc" => Self::Arc,
+            "guest:handle.drag" => Self::Drag,
+            "guest:part.position" => Self::PartPosition,
+            "guest:draw.label" => Self::Label,
             _ => return None,
         })
+    }
+
+    /// A brush's member, not a gizmo's.
+    pub fn brush(self) -> bool {
+        !matches!(
+            self,
+            Self::Handle | Self::Arc | Self::Drag | Self::PartPosition | Self::Label
+        )
     }
 }
 
@@ -443,9 +466,9 @@ const EDITOR_READS: &[&str] = &[
     "guest:vec.west",
 ];
 
-/// Every target of the prelude's editor code [E1 to E5; rung 16]. A brush's members
-/// lower in its own code ([`EditorMember`]); a gizmo's lower as missing, and a gizmo
-/// is left out before it is lowered.
+/// Every target of the prelude's editor code [E1 to E5; rungs 16, 18]. A brush's and a
+/// gizmo's members lower in its own code ([`EditorMember`]; `brushes`, `gizmos`), and
+/// the directions as places the compiled code works out (`patina_ir::lower::Pure`).
 pub const EDITOR_TARGETS: &[&str] = &[
     "guest:block.has_trait",
     "guest:area.scatter",
