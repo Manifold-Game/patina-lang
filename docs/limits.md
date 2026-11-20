@@ -386,8 +386,13 @@ Limits are for each mod, each tick:
 - A component may `needs` a dependency's `pub` component (`needs hinge: Hinge`): its
   runs go only where the entity carries both, `hinge.toggle()` calls the dependency's
   `pub fn` on the same entity through the host, and `on hinge.opened` hears its `pub
-  event`. Its `pub var`s aren't read from another mod yet, and client code and a block
-  still need only their own mod's components.
+  event`. Client code and a block still need only their own mod's components.
+- A `pub var` of a `pub` component is read by other mods (`v.Vault.visits`, or
+  `vault.visits` through `needs`): the mod makes a function that reads it, whether or
+  not it reads it itself, and a dependent's read is a call of that function through the
+  host, so its layout stays the mod's own. An amount reads as how much it holds. Other
+  mods never write it. Inside its own mod, `pub var` doesn't yet let another component
+  change it (C3's opt-out): only its component does.
 - A dependency's `pub amount` is minted only where its owner grants it (its
   `data/declarations/mint_grants.ron`) and the mod lists `item.mint-granted` under
   `[permissions] uses`; without the node the build is refused (P0472).

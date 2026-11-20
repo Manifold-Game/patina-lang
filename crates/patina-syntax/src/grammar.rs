@@ -897,8 +897,26 @@ impl Parser {
         }
     }
 
+    /// `pub var`, `pub sync var` or `pub sync(owner) var` ahead: a var other mods
+    /// read [C3, X4].
+    fn pub_var_ahead(&mut self) -> bool {
+        if !self.at("pub") {
+            return false;
+        }
+        match self.peek_nth(1).map(|t| t.text.clone()).as_deref() {
+            Some("var") => true,
+            Some("sync") => match self.peek_nth(2).map(|t| t.text.clone()).as_deref() {
+                Some("var") => true,
+                Some("(") => self.peek_nth(5).is_some_and(|t| t.text == "var"),
+                _ => false,
+            },
+            _ => false,
+        }
+    }
+
     fn member(&mut self) {
-        if (self.at("sync") || self.at("var")) && !self.sync_event_ahead() {
+        if ((self.at("sync") || self.at("var")) && !self.sync_event_ahead()) || self.pub_var_ahead()
+        {
             self.var_member();
         } else if self.at("let") {
             self.setting();
@@ -1122,6 +1140,7 @@ impl Parser {
 
     fn var_member(&mut self) {
         self.start(K::VarMember);
+        self.eat("pub");
         if self.at("sync") {
             self.sync_modifier();
         }

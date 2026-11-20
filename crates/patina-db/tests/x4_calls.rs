@@ -661,3 +661,122 @@ fn client_code_needs_only_its_own_mods() {
         )]
     );
 }
+
+/// A dependency's `pub var`, read [K2b; the owner, 2026-11-20]: it is on the
+/// surface as written, its mod makes a function that reads it (whether or not it
+/// reads it itself), and a dependent's read, on another entity or on its own through
+/// `needs`, is a call of that function through the host. An amount reads as how much
+/// it holds. A var that isn't `pub` stays private.
+#[test]
+fn a_dependencys_pub_var_is_read_through_its_function() {
+    use patina_interp::scripted::Scripted;
+    use patina_wasm::abi::Types;
+    use std::cell::RefCell;
+    use std::rc::Rc;
+    let Some(backend) = backend() else { return };
+    let bank = "pub amount Gold
+
+pub component Vault {
+    pub sync(owner) var balance: Gold = Gold.zero
+    pub var visits = 0
+    var secret = 7
+    pub fn visit() { visits += 1 }
+}
+";
+    let mut db = Db::new(Arc::clone(&backend));
+    db.set_assets(assets());
+    db.set_file("scripts/bank.pta", bank.to_string());
+    let b = db.build("bank", &Default::default());
+    assert!(errors(&b).is_empty(), "{:?}", errors(&b));
+    let callee = b.linked.expect("the bank links");
+    for f in ["Vault.balance#get", "Vault.visits#get"] {
+        assert!(callee.pir.function(f).is_some(), "{f} is made");
+    }
+    assert!(callee.pir.function("Vault.secret#get").is_none());
+    // Declared as functions other mods call, by the bank's names.
+    let declared_by_bank = declared(&backend, &callee);
+    let names: Vec<String> = items(at(at(&declared_by_bank, "calls"), "functions"))
+        .iter()
+        .map(|f| text(at(f, "name")).to_string())
+        .collect();
+    for f in ["bank::Vault.balance#get", "bank::Vault.visits#get"] {
+        assert!(names.iter().any(|n| n == f), "{f} in {names:?}");
+    }
+    let surface = db.interface("bank");
+    assert!(
+        surface.text.contains(
+            "pub component Vault {\n    pub sync(owner) var balance: Gold = Gold.zero\n    pub var visits = 0\n    pub fn visit()\n}"
+        ),
+        "{}",
+        surface.text
+    );
+    let teller = "component Teller {
+    var seen = 0
+    on use(user: Entity) {
+        if let v: Entity with Vault = user {
+            seen = v.Vault.visits + v.Vault.balance
+        }
+    }
+}
+component Guard {
+    needs vault: Vault
+    var count = 0
+    on use(user: Entity) {
+        count = vault.visits
+    }
+}
+";
+    let mut db = Db::new(Arc::clone(&backend));
+    db.set_assets(assets());
+    db.set_file("scripts/teller.pta", teller.to_string());
+    db.set_interfaces(vec![surface.clone()]);
+    let b = db.build(MOD, &Default::default());
+    assert!(errors(&b).is_empty(), "{:?}", errors(&b));
+    let caller = b.linked.expect("the teller links");
+    let decls = declared(&backend, &caller);
+    // Reading the private var is an error.
+    let mut db = Db::new(Arc::clone(&backend));
+    db.set_assets(assets());
+    db.set_file(
+        "scripts/snoop.pta",
+        "component Snoop {\n    var n = 0\n    on use(user: Entity) {\n        if let v: Entity with Vault = user {\n            n = v.Vault.secret\n        }\n    }\n}\n"
+            .to_string(),
+    );
+    db.set_interfaces(vec![surface]);
+    assert!(!errors(&db.build(MOD, &Default::default())).is_empty());
+
+    // The guard's read on its own entity: one call, of `visits#get`, on entity 2.
+    let t = Types::new(&backend.resolve);
+    let v = &backend.resolved.version;
+    let calls = format!("manifold:interop/calls@{v}");
+    let (call_po, _, _) = t
+        .result_payload(&t.result_of(&calls, "call").unwrap())
+        .unwrap();
+    let called = Rc::new(RefCell::new(Vec::new()));
+    let mut h = Scripted::new();
+    h.parts
+        .insert((2, part("guard")), default_of(&decls, "guard"));
+    let vault = patina_manifold::xcalls::component_type("bank", "Vault");
+    h.parts.insert((2, vault), Vec::new());
+    let c = Rc::clone(&called);
+    h.on("manifold:interop/calls#call", move |cx, args| {
+        c.borrow_mut()
+            .push((args[1].i64() as u64, args[3].i64() as u64));
+        // An answer of 5 (zigzag 10), as the getter's bytes.
+        let rp = args[args.len() - 1].i32() as u32;
+        let at = cx.alloc(&[10]);
+        cx.u8(rp, 0);
+        cx.u32(rp + call_po, at);
+        cx.u32(rp + call_po + 4, 1);
+        Ok(vec![])
+    });
+    let mut run = Run::new(&caller, h);
+    run.dispatch("Guard", "use", (2, 20), (4, 40)).unwrap();
+    assert_eq!(
+        called.borrow().as_slice(),
+        [(
+            2,
+            patina_manifold::xcalls::function_id("bank::Vault.visits#get")
+        )]
+    );
+}

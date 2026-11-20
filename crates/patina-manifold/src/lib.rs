@@ -2590,7 +2590,9 @@ impl Backend {
                 }
                 for (fi, f) in c.fns.iter().enumerate() {
                     let id = offers::function_id(input.mod_id, &f.qualified);
-                    if !xcalls::callable(input.prelude, f) || functions.iter().any(|d| d.id == id) {
+                    if !xcalls::callable(input.prelude, c, f)
+                        || functions.iter().any(|d| d.id == id)
+                    {
                         continue;
                     }
                     let access = input.access.get(&(ci, BodyRef::Fn(fi)));
