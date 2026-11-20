@@ -116,6 +116,7 @@ pub fn check_body(cx: CheckCx<'_>, component: usize, body: BodySyntax<'_>) -> Ch
         let_bound: Vec::new(),
         stmt_node: TextRange::default(),
         list_loops: Vec::new(),
+        waiting_loops: Vec::new(),
         timer: false,
         pending: Vec::new(),
         closure: None,
@@ -436,7 +437,12 @@ struct Cx<'a> {
     /// m`) the code being checked is inside: where each starts, and whether it
     /// goes over a map. What it goes over is this run's alone, so nothing waits
     /// inside one.
-    list_loops: Vec<(TextRange, bool)>,
+    /// Each loop over a list or map the checker is inside: the loop's name, whether
+    /// it is over a map, and whether its items name entities.
+    list_loops: Vec<(TextRange, bool, bool)>,
+    /// The loops over lists whose bodies wait: each becomes a `while` over the
+    /// list and its place, which a paused call keeps [lang-core-2].
+    waiting_loops: Vec<TextRange>,
     /// The body is an `on every` timer's code [T5]: it can't wait.
     timer: bool,
     /// Statements the one being checked needs before it (a range's ends, worked out
@@ -1639,10 +1645,17 @@ impl Cx<'_> {
                 if !carried.is_empty() {
                     self.withs.push((local, carried, name.range.end));
                 }
-                self.list_loops.push((name.range, false));
+                // An entity or a thing gone while the loop waits drops out of the
+                // list it kept, which would move the items after it.
+                let drops = matches!(item, Ty::Entity | Ty::Thing(_));
+                self.list_loops.push((name.range, false, drops));
                 let body = self.loop_body(f.body());
                 self.list_loops.pop();
                 self.scopes.pop();
+                if let Some(at) = self.waiting_loops.iter().position(|r| *r == name.range) {
+                    self.waiting_loops.remove(at);
+                    return Some(self.for_in_waiting(name, local, list, body, range));
+                }
                 return Some(Stmt::ForIn {
                     local,
                     list,
@@ -1669,6 +1682,82 @@ impl Cx<'_> {
             body,
             range,
         })
+    }
+
+    /// `for x in xs` whose body waits [lang-core-2]: the list worked out once into a
+    /// local no source can name (`x#list`), and a `while` over its places (`x#`),
+    /// each turn taking the item at its place. A paused call keeps both locals as it
+    /// keeps any local, so the loop goes on over the list as it was when it began.
+    #[inline(never)]
+    fn for_in_waiting(
+        &mut self,
+        name: &SyntaxToken,
+        local: LocalId,
+        list: Expr,
+        body: Vec<Stmt>,
+        range: TextRange,
+    ) -> Stmt {
+        let at = name.range;
+        let list_ty = list.ty;
+        let item = list_ty.item().unwrap_or(Ty::Error);
+        let held = self.declare(&format!("{}#list", name.text), list_ty, false, at, None);
+        let place = self.declare(&format!("{}#", name.text), Ty::Int, true, at, None);
+        let read = |id: LocalId, ty: Ty| Expr {
+            kind: ExprKind::Local(id),
+            ty,
+            range: at,
+        };
+        self.pending.push(Stmt::Let {
+            local: held,
+            init: list,
+            range: at,
+        });
+        self.pending.push(Stmt::Let {
+            local: place,
+            init: Expr {
+                kind: ExprKind::Int(0),
+                ty: Ty::Int,
+                range: at,
+            },
+            range: at,
+        });
+        let cond = Expr {
+            kind: ExprKind::Binary(
+                BinOp::Lt,
+                Box::new(read(place, Ty::Int)),
+                Box::new(count_of(Box::new(read(held, list_ty)), at)),
+            ),
+            ty: Ty::Bool,
+            range: at,
+        };
+        let mut turn = vec![Stmt::Let {
+            local,
+            init: Expr {
+                kind: ExprKind::ListItem {
+                    list: Box::new(read(held, list_ty)),
+                    index: Box::new(read(place, Ty::Int)),
+                },
+                ty: item,
+                range: at,
+            },
+            range: at,
+        }];
+        turn.extend(body);
+        Stmt::While {
+            cond,
+            body: turn,
+            step: vec![Stmt::Assign {
+                place: Place::Local(place),
+                op: Some(BinOp::Add),
+                value: Expr {
+                    kind: ExprKind::Int(1),
+                    ty: Ty::Int,
+                    range: at,
+                },
+                range: at,
+            }],
+            range,
+        }
     }
 
     /// `for i in a..b`: every whole number from `a` to `b`, `b` included [T4]. Both
@@ -3473,13 +3562,13 @@ impl Cx<'_> {
                         .help("call it, or `start` a function that waits")
                     }));
                 }
-                if let Some(a) = args.iter().find(|a| a.ty.holds_a_list()) {
+                if let Some(a) = args.iter().find(|a| a.ty.holds_a_map()) {
                     let at = a.range;
                     self.report(diag(|| {
                         Diagnostic::error(
                             "P0819",
                             at,
-                            "a list can't be handed to a task in this compiler yet: the task would keep it across its waits.",
+                            "a map can't be handed to a task in this compiler yet: the task would keep it across its waits.",
                         )
                         .help("Hand the task what it needs to find them again.")
                     }));
@@ -9487,7 +9576,7 @@ impl Cx<'_> {
         self.local_name(second);
         let value = self.declare(&second.text, value_ty, false, second.range, None);
         // The loop goes over this run's copy of the map: nothing in it waits.
-        self.list_loops.push((name.range, true));
+        self.list_loops.push((name.range, true, false));
         let body = self.loop_body(f.body());
         self.list_loops.pop();
         self.scopes.pop();
@@ -10582,14 +10671,14 @@ impl Cx<'_> {
             }));
             return;
         }
-        // A list lives inside one run, and a wait ends the run. (An entity or a
-        // thing is kept: it is found again when the call goes on.)
+        // A map lives inside one run, and a wait ends the run. (An entity, a thing
+        // or a list is kept: it is found again when the call goes on.)
         let kept = self
             .scopes
             .iter()
             .flatten()
             .map(|(name, id)| (name, &self.locals[id.0 as usize]))
-            .find(|(_, l)| l.ty.holds_a_list())
+            .find(|(_, l)| l.ty.holds_a_map())
             .map(|(name, l)| (name.clone(), l.range));
         if let Some((name, found)) = kept {
             self.report(diag(|| {
@@ -10601,19 +10690,37 @@ impl Cx<'_> {
                 .label(found, "it is in reach from here")
                 .help("Find them again after the wait.")
             }));
-        } else if let Some((looped, map)) = self.list_loops.last().copied() {
-            let what = if map { "map" } else { "list" };
-            self.report(diag(|| {
-                Diagnostic::error(
-                    "P0819",
-                    at,
-                    format!(
-                        "a loop over a {what} can't `wait` inside it in this compiler yet: the {what} isn't kept across the wait."
-                    ),
-                )
-                .label(looped, "the loop")
-                .help("`start` a function that does the waiting, or find the things again after the wait.")
-            }));
+        } else {
+            // A loop over a list that waits keeps its list and its place, as a
+            // `while` over them [lang-core-2]; over a map, or over a list whose
+            // items name entities (one gone while it waits would move the ones
+            // after it), it is refused.
+            let loops = self.list_loops.clone();
+            for (looped, map, entities) in loops.into_iter().rev() {
+                if map || entities {
+                    let what = if map { "a map" } else { "a list of entities" };
+                    let why = if map {
+                        "the map isn't kept across the wait"
+                    } else {
+                        "an entity gone while it waits would move the items after it"
+                    };
+                    self.report(diag(|| {
+                        Diagnostic::error(
+                            "P0819",
+                            at,
+                            format!(
+                                "a loop over {what} can't `wait` inside it in this compiler yet: {why}."
+                            ),
+                        )
+                        .label(looped, "the loop")
+                        .help("`start` a function that does the waiting, or find the things again after the wait.")
+                    }));
+                    break;
+                }
+                if !self.waiting_loops.contains(&looped) {
+                    self.waiting_loops.push(looped);
+                }
+            }
         }
         if let Holder::Struct(_) | Holder::Extend(_) = self.component.holder {
             // A paused call belongs to a component on an entity; a struct's or an

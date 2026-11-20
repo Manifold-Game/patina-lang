@@ -101,8 +101,14 @@ Limits are for each mod, each tick:
   list. A kept list holds at most 65,536 items: a run that leaves more fails, naming
   the var. A struct's field added with a default starts at it in each item of a list
   saved before. `upgrade(old)` can't read an older list var.
-- A list cannot be kept across a `wait` or handed to a task. Find again after the
-  wait.
+- A list is kept across a `wait` and handed to a task as its items: an entity in it
+  that is gone when the call goes on drops out, a player is found again by who they
+  are. A paused call keeps at most 16 KiB (the engine's): one whose lists hold more
+  fails at the wait, "what this call keeps across the wait takes more than 16 KiB".
+  A `for` over a list may `wait` inside it, and goes on over the list as it was when
+  it began; over a list of entities or things it may not ("a loop over a list of
+  entities can't `wait` inside it": one gone while it waits would move the items
+  after it). A map is still not kept across a `wait`.
 - A closure goes where one of those takes it, written there, kept in a `let` (`let
   weak = foe => …`, then `foes.filter(weak)`), or as a function of the component that
   takes one value, by its name (`foes.filter(is_weak)`). It computes a value and

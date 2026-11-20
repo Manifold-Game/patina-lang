@@ -438,3 +438,72 @@ fn list_vars_through_a_save_a_load_and_an_edit() {
     );
     server.shutdown().unwrap();
 }
+
+// ---- stage 3: lists across a wait and into a task, through a save and a load -------
+
+/// A task started with lists (ints, strings, players), waiting two seconds: saved
+/// and loaded while it waits, it goes on with its lists as they were.
+const TASK_V1: &str = "component Keep {
+    sync var done = 0
+    sync var joins = 0
+    var running: Task? = none
+
+    on player_joined(player: Player) {
+        joins += 1
+        if joins == 1 {
+            running = start later([3, 4, 5], names: [\"ab\", \"cde\"], who: [player])
+        }
+    }
+
+    fn later(xs: [int], names: [string], who: [Player]) {
+        var steps = xs
+        steps.add(100)
+        wait 3s
+        var total = 0
+        for x in steps {
+            wait 0.05s
+            total += x
+        }
+        for n in names { total += n.length * 1000 }
+        done = total + who.count * 100000
+    }
+}
+";
+
+fn done(server: &mut Server) -> i64 {
+    let carrier = keep_carrier(server);
+    let b = support::part(server, carrier, KEEP_PUBLIC);
+    support::int_at(&b, &mut 0)
+}
+
+#[test]
+fn a_task_keeps_its_lists_through_a_save_and_a_load() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join(KEEP_MOD);
+    support::write(&dir, "mod.toml", KEEP_TOML);
+    support::write(&dir, "data/scope_components/world.ron", KEEP_WORLD);
+    support::write(&dir, "scripts/keep.pta", TASK_V1);
+    let mut session = Session::open(&dir, &[]);
+    session
+        .build()
+        .unwrap_or_else(|e| panic!("the task compiles: {e:#?}"));
+    player_pack(&tmp.path().join(KEEP_PACK), KEEP_PACK, &[], true);
+
+    let (mut server, ada) = keep_serve(tmp.path());
+    assert_eq!(done(&mut server), 0, "still waiting");
+    assert!(
+        support::problems(&mut server).is_empty(),
+        "{:#?}",
+        support::notices(&mut server)
+    );
+    // Saved and loaded inside the three seconds.
+    drop(ada);
+    server.shutdown().unwrap();
+    let (mut server, mut ada) = keep_serve(tmp.path());
+    server.step_with(&mut [&mut ada], 240).unwrap();
+    let notices = support::notices(&mut server);
+    assert!(notices.is_empty(), "{notices:#?}");
+    // 3 + 4 + 5 + 100, then 2 + 3 letters, then one player.
+    assert_eq!(done(&mut server), 112 + 5000 + 100000);
+    server.shutdown().unwrap();
+}

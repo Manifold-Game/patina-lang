@@ -453,6 +453,18 @@ impl Ty {
         }
     }
 
+    /// Whether a value of this type is, or holds, a map: a map lives in one run's
+    /// memory, so it is not kept across a wait in this compiler (a list is, since
+    /// lang-core-2).
+    pub fn holds_a_map(self) -> bool {
+        match self {
+            Ty::Map(_) => true,
+            Ty::Opt(t) | Ty::List(t) => t.holds_a_map(),
+            Ty::Struct(s) => s.fields.iter().any(|(_, t)| t.holds_a_map()),
+            _ => false,
+        }
+    }
+
     /// A struct type, interned.
     pub fn strukt(s: StructTy) -> Ty {
         Ty::Struct(intern(&STRUCTS, s))

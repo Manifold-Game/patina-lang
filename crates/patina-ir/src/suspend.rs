@@ -264,6 +264,8 @@ pub fn type_text(names: &Names, ty: Ty) -> String {
             named(&names.components, c, "component on an entity")
         ),
         Ty::Opt(t) => format!("{}?", type_text(names, *t)),
+        // A list by what it holds, each item as it is kept [lang-core-2].
+        Ty::List(t) => format!("[{}]", type_text(names, *t)),
         // The built-in types say their own names.
         other => other.to_string(),
     }

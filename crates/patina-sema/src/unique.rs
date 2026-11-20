@@ -1658,7 +1658,9 @@ impl Pass<'_> {
                 self.scopes.pop();
                 Val::Plain
             }
-            ExprKind::Binary(_, a, b) | ExprKind::ListAt { list: a, index: b } => {
+            ExprKind::Binary(_, a, b)
+            | ExprKind::ListAt { list: a, index: b }
+            | ExprKind::ListItem { list: a, index: b } => {
                 for x in [a, b] {
                     let v = self.value(x);
                     self.read(&v, None);

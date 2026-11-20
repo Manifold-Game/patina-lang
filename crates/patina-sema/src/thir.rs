@@ -171,6 +171,12 @@ pub enum ExprKind {
         list: Box<Expr>,
         index: Box<Expr>,
     },
+    /// Item `index` of `list`, a place known to be in it: a `for` over a list that
+    /// waits is a `while` over the list and its place [lang-core-2].
+    ListItem {
+        list: Box<Expr>,
+        index: Box<Expr>,
+    },
     /// `xs[i] = v` (`xs[i] += v` with `op`): `list` with item `i` replaced, a new
     /// list; an `i` outside the list fails the run at the line [lang-core-2].
     ListSet {
@@ -727,6 +733,7 @@ impl Clone for ExprKind {
             | K::AddComponent { .. }
             | K::ListAdd { .. }
             | K::ListAt { .. }
+            | K::ListItem { .. }
             | K::ListSet { .. }
             | K::ListEdit { .. } => clone_nested(self),
             K::Str(_)
@@ -797,6 +804,10 @@ fn clone_nested(k: &ExprKind) -> ExprKind {
             item: item.clone(),
         },
         K::ListAt { list, index } => K::ListAt {
+            list: list.clone(),
+            index: index.clone(),
+        },
+        K::ListItem { list, index } => K::ListItem {
             list: list.clone(),
             index: index.clone(),
         },
@@ -1663,7 +1674,7 @@ pub fn children<'e>(e: &'e Expr, ex: &mut dyn FnMut(&'e Expr), st: &mut dyn FnMu
             args.iter().for_each(&mut *ex);
         }
         ExprKind::ListAdd { item, .. } => ex(item),
-        ExprKind::ListAt { list, index } => {
+        ExprKind::ListAt { list, index } | ExprKind::ListItem { list, index } => {
             ex(list);
             ex(index);
         }
@@ -1950,7 +1961,7 @@ fn map_expr(e: &mut Expr, f: &dyn Fn(TextRange) -> TextRange) {
             args.iter_mut().for_each(|a| map_expr(a, f));
         }
         ExprKind::ListAdd { item, .. } => map_expr(item, f),
-        ExprKind::ListAt { list, index } => {
+        ExprKind::ListAt { list, index } | ExprKind::ListItem { list, index } => {
             map_expr(list, f);
             map_expr(index, f);
         }
