@@ -749,8 +749,11 @@ A `string` is for keys and ids; `text` is for players, and has none of these.
 - **`brain.target` is an entity**: an activity about a place reads none, as idling does.
 - **`brain.keep_awake` is set, never read** (`brain.keep_awake = true`): the engine keeps
   no answer to read (P0226).
-- **`brain.style` isn't built**: the engine has no member to set a creature's style yet
-  (engine ask E1, creatures-1).
+- **`brain.style` is a style's key** (`brain.style = @game:tame`, a `BrainStyle?`): the
+  styles are the `data/styles/` files of the mod and its dependencies. Set to `none`, the
+  creature has no style. The set takes effect when the run succeeds; a body with no brain,
+  or a key the world's data lacks, fails the run at the line. Against an engine without
+  `brain_style` a mod that names one isn't built.
 - **A brain hears only its own mod's events** (`Event([Script("spooked")])`): another
   mod's or a world component's is P0484. The event's values don't reach the brain (a
   signal carries none); what needs a value is a memory.

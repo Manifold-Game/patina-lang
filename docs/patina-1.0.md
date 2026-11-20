@@ -38,7 +38,7 @@ checked at `ef80ac4` and rung 15's `8667bd6`).
 | 6 | Outside creators built real things | open | 0 outside creators; the name is not cleared and the repository is private | the owner's: name, landing, a first creator |
 | 7 | A written reference and a promise about change | open | no reference; the draft grammar stops at rung 7; no change policy | write the reference from decisions.md |
 
-The checklist below holds 149 items: 44 done, 105 not (50 of them under criterion 1).
+The checklist below holds 149 items: 45 done, 104 not (49 of them under criterion 1).
 
 The ladder after batch F ([ladder.md](ladder.md)): 27 of 27 example scripts compile, and
 36 of 36 mistakes give their designed first error. The gizmo's `hinge_gizmo.pta` compiles
@@ -175,10 +175,10 @@ delegation") aren't in the 91.
   E3).
 
 **Creatures**
-- [ ] `brain.style`, `brain.activity`, `brain.target`, `on brain.activity_changed` (H6,
+- [x] `brain.style`, `brain.activity`, `brain.target`, `on brain.activity_changed` (H6,
   dec:1052-1056). creatures-1 `c025b22`: `brain.activity`, `brain.target`,
-  `on brain.activity_changed` and `on brain.target_changed` (PROVISIONAL). `brain.style`
-  waits for the engine's member (creatures-1 ask E1).
+  `on brain.activity_changed` and `on brain.target_changed` (PROVISIONAL). creatures-1b
+  (item 7, engine E1): `brain.style`, a `BrainStyle?` read and set by key.
 - [x] `brain.keep_awake` (H7, dec:1061-1062). creatures-1 `c025b22`: `host set`, set and
   never read (PROVISIONAL).
 - [ ] Memories of a tick, a tag or a list of entities (H6). FL C26 (P0488), lim:458-459.
@@ -328,9 +328,8 @@ and 2 of the 3 client resources are read (`camera_view` is not). Two counting no
 - [ ] `Screen`: all 6 members (`open`, `open_for`, `open_local`, `close`, `close_local`,
   `is_open`) and `Screen.closed` / `Entity.screen_closed` (C5, P6).
 - [ ] `Client.add_shake`, `play_fx`, `request` (P6; lim:316, 345).
-- [x] `Brain.activity`, `target`, `keep_awake` (H6, H7). creatures-1 `c025b22`.
-  `host.json` has no member for the decided `brain.style`: that one is the engine's to
-  add first (ask E1).
+- [x] `Brain.activity`, `target`, `keep_awake`, `style` (H6, H7). creatures-1 `c025b22`;
+  `style` creatures-1b (item 7, engine E1 `brain_style`).
 - [ ] `World.can_edit`, `break_block` (B6); `World.open`, `reopen`, `close`, `of_kind` and
   the events `opened`, `closing`, `closed` (O8: `realm.open_world`, `experience.worlds`);
   `World.dawn` (A8). `can_edit` and `break_block` are reached (blocks-1 `0c9319b`, batch

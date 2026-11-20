@@ -739,3 +739,15 @@ host event Brain.target_changed(from: Entity?, to: Entity?) = "Entity.target_cha
 // its component's timers keep running while no player is near. Set, never read: the
 // engine keeps no answer. A dormant creature set awake wakes [H7].
 host set Brain.keep_awake: bool = "Brain.keep_awake"
+
+// ---- A creature's style [H6; creatures-1, engine E1] ------------------------------------
+// (Last, so every binding above keeps its place.)
+
+// A style, by its key in data (`data/styles/`): which of a brain's activities it
+// allows, forbids or scales. The lever for moods: `@game:tame`.
+host type BrainStyle: asset(style)
+// The style the brain runs under: none for none [H6].
+host let Brain.style: BrainStyle? = "Brain.style"
+// Set the brain's style (`brain.style = @game:tame`), or clear it with `none`. It
+// takes effect when the run succeeds, and is saved with the creature [H6].
+host set Brain.style: BrainStyle? = "Brain.set_style"

@@ -7667,9 +7667,13 @@ impl Cx<'_> {
             return None;
         }
         let receiver = self.expr(base, None);
+        // A member both read and set (`brain.style`) is two of one name: the one set.
         let member = self
-            .host_member_of(receiver.ty, &n.text)
-            .filter(|m| m.kind == MemberKind::Set)?;
+            .cx
+            .prelude
+            .members_of(receiver.ty)
+            .find(|m| m.kind == MemberKind::Set && m.name == n.text)
+            .map(|m| Box::new(m.clone()))?;
         if op.text != "=" {
             let at = op.range;
             let name = n.text.clone();

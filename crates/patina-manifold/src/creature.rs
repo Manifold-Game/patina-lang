@@ -24,6 +24,9 @@
 //!   task's, let go when it ends, E9; a handler's holds), and `model-pose.play`.
 //!
 //! - **Keeping awake** (`brain.keep_awake = …`, H7): `brain.set-keep-awake`.
+//! - **A style** (`brain.style`, `brain.style = @game:tame`, H6; engine E1):
+//!   `brain.style` and `brain.set-style`, by the style's key; an unknown key, or a
+//!   body with no brain, fails the run at the set, in the engine's words.
 //! - **An event a brain hears** (`Event([Script("spooked")])`, H6): an `emit` of
 //!   it also raises the brain's signal of that name (`brain.raise-event`) on the
 //!   emitting entity, found by its lasting id (the emit's subject); an entity with
@@ -65,6 +68,8 @@ pub enum Member {
     Target,
     KeepAwake,
     RaiseEvent,
+    Style,
+    SetStyle,
 }
 
 impl Member {
@@ -87,6 +92,8 @@ impl Member {
             "Brain.activity" => Member::Activity,
             "Brain.target" => Member::Target,
             "Brain.keep_awake" => Member::KeepAwake,
+            "Brain.style" => Member::Style,
+            "Brain.set_style" => Member::SetStyle,
             _ => return None,
         })
     }
@@ -111,6 +118,8 @@ impl Member {
             Member::Target => "brain.target",
             Member::KeepAwake => "brain.keep_awake",
             Member::RaiseEvent => "brain.raise_event",
+            Member::Style => "brain.style",
+            Member::SetStyle => "brain.set_style",
         };
         match self {
             Member::Recall | Member::Remember => format!("patina.host.{base}.{shape}"),
@@ -211,6 +220,15 @@ impl Glue<'_> {
         self.refuse_unless_ok(b, m, &ret, rp, what)?;
         let (po, _, _) = self.types.result_payload(&ret)?;
         Ok((rp, po))
+    }
+
+    /// A brain's style is the engine's to set and read (`brain_style`, creatures
+    /// E1): a mod that names one isn't built against an engine without it.
+    fn brain_styles(&self) -> Result<(), String> {
+        if self.bundle.description.features.get("brain_style") == Some(&true) {
+            return Ok(());
+        }
+        Err("this engine has no styles a script sets on a brain (`brain_style`, creatures E1): `brain.style` isn't built against it".into())
     }
 
     /// The lasting id of the drop with handle `handle`, which the creature carries.
@@ -933,6 +951,52 @@ impl Glue<'_> {
                     args,
                     results: vec![],
                 });
+                b.ret(vec![]);
+                b.finish()
+            }
+            Member::Style => {
+                // `option<string>`: the style's key, as an asset is.
+                self.brain_styles()?;
+                let mut results = vec![ValTy::I32];
+                results.extend(key);
+                let mut b = FnBuilder::new(member.name(shape), entity.to_vec(), results);
+                let agent = b.param(0);
+                let (callee, sig) = self.import(m, &brain, "style")?;
+                let ret = self.types.result_of(&brain, "style")?;
+                let (opo, _) = self.types.option_payload(&ret)?;
+                let rp = Self::alloc(&mut b, self.types.size(&ret).max(16), 8);
+                let args = vec![l(agent), l(rp)];
+                self.checked_read(&sig, &args, &b)?;
+                b.emit(Inst::Call {
+                    callee,
+                    args,
+                    results: vec![],
+                });
+                let some = b.load(MemTy::U8, l(rp), 0);
+                let none = b.un(UnOp::Eqz, ValTy::I32, l(some));
+                b.if_(l(none), |b| b.ret(vec![i32c(0), i32c(0), i32c(0)]));
+                let p = b.load(MemTy::I32, l(rp), opo);
+                let n = b.load(MemTy::I32, l(rp), opo + 4);
+                b.ret(vec![i32c(1), l(p), l(n)]);
+                b.finish()
+            }
+            Member::SetStyle => {
+                // A `BrainStyle?`: whether there is one, then its key.
+                self.brain_styles()?;
+                let mut b = FnBuilder::new(
+                    member.name(shape),
+                    [entity.as_slice(), &[ValTy::I32], &key].concat(),
+                    vec![],
+                );
+                let (agent, has, p, n) = (b.param(0), b.param(2), b.param(3), b.param(4));
+                self.creature_call(
+                    m,
+                    &mut b,
+                    &brain,
+                    "set-style",
+                    vec![l(agent), l(has), l(p), l(n)],
+                    "the creature's style wasn't set",
+                )?;
                 b.ret(vec![]);
                 b.finish()
             }
