@@ -266,6 +266,7 @@ pub fn type_text(names: &Names, ty: Ty) -> String {
         Ty::Opt(t) => format!("{}?", type_text(names, *t)),
         // A list by what it holds, each item as it is kept [lang-core-2].
         Ty::List(t) => format!("[{}]", type_text(names, *t)),
+        Ty::Map(kv) => format!("[{}: {}]", type_text(names, kv.0), type_text(names, kv.1)),
         // The built-in types say their own names.
         other => other.to_string(),
     }
@@ -722,6 +723,19 @@ impl Walk<'_> {
     fn expr(&mut self, e: &Expr) {
         match &e.kind {
             ExprKind::Local(id) => self.read(Live::Local(*id)),
+            // A list or a map a local holds, read and changed through its name: the
+            // local is read here, so a wait before it keeps it [lang-core-2].
+            ExprKind::ListAdd { local, .. } | ExprKind::MapPut { local, .. } => {
+                self.read(Live::Local(*local))
+            }
+            ExprKind::ListEdit {
+                place: patina_sema::thir::Place::Local(id),
+                ..
+            }
+            | ExprKind::MapAt {
+                home: patina_sema::thir::MapHome::Local(id),
+                ..
+            } => self.read(Live::Local(*id)),
             ExprKind::Wait(w) => match &w.kind {
                 WaitKind::Time(x) => {
                     self.expr(x);
