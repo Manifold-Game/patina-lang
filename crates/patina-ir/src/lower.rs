@@ -19,7 +19,8 @@
 use std::collections::BTreeMap;
 
 use patina_sema::thir::{
-    AmountOp, BinOp as TB, BodyKind, Expr as TE, ExprKind as TK, InterpPart, ListFn, LocalId,
+    AmountOp, BinOp as TB, BodyKind, Expr as TE, ExprKind as TK, InterpPart, ListEdit, ListFn,
+    LocalId,
     MapAll, MapOp, Pat, Place, QueryOf, RangeKind, RoundMode, Stmt, StrOp, Trigger, UnOp as TU,
     WaitKind,
 };
@@ -2548,6 +2549,9 @@ impl Lw<'_> {
             // `[]`: no rows yet.
             TK::EmptyList => vec![Operand::I32(0), Operand::I32(0)],
             TK::ListAdd { local, item } => self.expr_list_add(*local, item),
+            TK::ListAt { .. } => self.expr_list_at(e),
+            TK::ListSet { .. } => self.expr_list_set(e),
+            TK::ListEdit { .. } => self.expr_list_edit(e),
             TK::Print { level, text } => self.expr_print(*level, text, e.range),
             TK::StrOp { op, s, arg } => self.expr_str_op(*op, s, arg.as_deref()),
             TK::AddComponent { entity, component } => self.expr_add(entity, *component),
@@ -3132,6 +3136,181 @@ impl Lw<'_> {
                 ));
                 self.loop_end();
                 vec![v[0].clone(), Operand::Local(n)]
+            }
+            ListFn::Map => {
+                // One row out for each row in, what the closure gives [lang-core-2].
+                let (Some(param), Some(body)) = (param, arg) else {
+                    return vec![];
+                };
+                let out_item = e.ty.item().unwrap_or(Ty::Error);
+                let out_stride = list_stride(out_item);
+                let bytes = self.set(
+                    ValTy::I32,
+                    Expr::Bin(BinOp::Mul, ValTy::I32, v[1].clone(), Operand::I32(out_stride as i32)),
+                );
+                let made = self.temp(ValTy::I32);
+                self.emit(Inst::Call {
+                    callee: Callee::Func(crate::runtime::ALLOC.into()),
+                    args: vec![bytes, Operand::I32(8)],
+                    results: vec![made],
+                });
+                let (at, to, i) = (
+                    self.temp(ValTy::I32),
+                    self.temp(ValTy::I32),
+                    self.temp(ValTy::I32),
+                );
+                self.emit(Inst::Set(at, Expr::Op(v[0].clone())));
+                self.emit(Inst::Set(to, Expr::Op(Operand::Local(made))));
+                self.emit(Inst::Set(i, Expr::Op(Operand::I32(0))));
+                self.out.push(Vec::new());
+                let done = self.set(
+                    ValTy::I32,
+                    Expr::Bin(BinOp::GeS, ValTy::I32, Operand::Local(i), v[1].clone()),
+                );
+                self.emit(Inst::BrIf(done, 1));
+                let vals = row(self, Operand::Local(at));
+                self.bind(*param, vals);
+                let got = self.expr(body);
+                self.store_row(out_item, Operand::Local(to), 0, got);
+                for (x, by) in [(at, stride), (to, out_stride as i32)] {
+                    self.emit(Inst::Set(
+                        x,
+                        Expr::Bin(BinOp::Add, ValTy::I32, Operand::Local(x), Operand::I32(by)),
+                    ));
+                }
+                self.emit(Inst::Set(
+                    i,
+                    Expr::Bin(BinOp::Add, ValTy::I32, Operand::Local(i), Operand::I32(1)),
+                ));
+                self.loop_end();
+                vec![Operand::Local(made), v[1].clone()]
+            }
+            ListFn::SortBy => {
+                // Each item's key once, then the items' numbers in the keys' order,
+                // then the rows in that order [lang-core-2].
+                let (Some(param), Some(body)) = (param, arg) else {
+                    return vec![];
+                };
+                let sort = if body.ty == Ty::Str {
+                    crate::lists::SORT_TEXT
+                } else if body.ty.is_floating() {
+                    crate::lists::SORT_FLOAT
+                } else {
+                    crate::lists::SORT_INT
+                };
+                let alloc = |s: &mut Self, each: i32| -> Local {
+                    let bytes = s.set(
+                        ValTy::I32,
+                        Expr::Bin(BinOp::Mul, ValTy::I32, v[1].clone(), Operand::I32(each)),
+                    );
+                    let at = s.temp(ValTy::I32);
+                    s.emit(Inst::Call {
+                        callee: Callee::Func(crate::runtime::ALLOC.into()),
+                        args: vec![bytes, Operand::I32(8)],
+                        results: vec![at],
+                    });
+                    at
+                };
+                let keys = alloc(self, 8);
+                let order = alloc(self, 4);
+                let spare = alloc(self, 4);
+                let (at, i) = (self.temp(ValTy::I32), self.temp(ValTy::I32));
+                self.emit(Inst::Set(at, Expr::Op(v[0].clone())));
+                self.emit(Inst::Set(i, Expr::Op(Operand::I32(0))));
+                self.out.push(Vec::new());
+                let done = self.set(
+                    ValTy::I32,
+                    Expr::Bin(BinOp::GeS, ValTy::I32, Operand::Local(i), v[1].clone()),
+                );
+                self.emit(Inst::BrIf(done, 1));
+                let vals = row(self, Operand::Local(at));
+                self.bind(*param, vals);
+                let key = self.expr(body);
+                let key_at = self.row_at(Operand::Local(keys), Operand::Local(i), 8);
+                match key.as_slice() {
+                    [p, n] => {
+                        self.emit(Inst::Store {
+                            ty: MemTy::I32,
+                            addr: key_at.clone(),
+                            offset: 0,
+                            value: p.clone(),
+                        });
+                        self.emit(Inst::Store {
+                            ty: MemTy::I32,
+                            addr: key_at,
+                            offset: 4,
+                            value: n.clone(),
+                        });
+                    }
+                    [k] => self.emit(Inst::Store {
+                        ty: if body.ty.is_floating() {
+                            MemTy::F64
+                        } else {
+                            MemTy::I64
+                        },
+                        addr: key_at,
+                        offset: 0,
+                        value: k.clone(),
+                    }),
+                    _ => {}
+                }
+                let number_at = self.row_at(Operand::Local(order), Operand::Local(i), 4);
+                self.emit(Inst::Store {
+                    ty: MemTy::I32,
+                    addr: number_at,
+                    offset: 0,
+                    value: Operand::Local(i),
+                });
+                self.emit(Inst::Set(
+                    at,
+                    Expr::Bin(BinOp::Add, ValTy::I32, Operand::Local(at), Operand::I32(stride)),
+                ));
+                self.emit(Inst::Set(
+                    i,
+                    Expr::Bin(BinOp::Add, ValTy::I32, Operand::Local(i), Operand::I32(1)),
+                ));
+                self.loop_end();
+                let sorted = self.temp(ValTy::I32);
+                self.emit(Inst::Call {
+                    callee: Callee::Func(sort.into()),
+                    args: vec![
+                        Operand::Local(keys),
+                        Operand::Local(order),
+                        Operand::Local(spare),
+                        v[1].clone(),
+                    ],
+                    results: vec![sorted],
+                });
+                let made = alloc(self, stride);
+                self.emit(Inst::Set(i, Expr::Op(Operand::I32(0))));
+                self.out.push(Vec::new());
+                let done = self.set(
+                    ValTy::I32,
+                    Expr::Bin(BinOp::GeS, ValTy::I32, Operand::Local(i), v[1].clone()),
+                );
+                self.emit(Inst::BrIf(done, 1));
+                let number_at = self.row_at(Operand::Local(sorted), Operand::Local(i), 4);
+                let number = self.set(
+                    ValTy::I32,
+                    Expr::Load {
+                        ty: MemTy::I32,
+                        addr: number_at,
+                        offset: 0,
+                    },
+                );
+                let from = self.row_at(v[0].clone(), number, stride as u32);
+                let to = self.row_at(Operand::Local(made), Operand::Local(i), stride as u32);
+                self.emit(Inst::Copy {
+                    dst: to,
+                    src: from,
+                    len: Operand::I32(stride),
+                });
+                self.emit(Inst::Set(
+                    i,
+                    Expr::Bin(BinOp::Add, ValTy::I32, Operand::Local(i), Operand::I32(1)),
+                ));
+                self.loop_end();
+                vec![Operand::Local(made), v[1].clone()]
             }
             ListFn::MaxBy | ListFn::MinBy | ListFn::Any | ListFn::Filter | ListFn::CountIf => {
                 let (Some(param), Some(body)) = (param, arg) else {
@@ -4283,6 +4462,254 @@ impl Lw<'_> {
             self.store_row(item, at, 0, v);
         }
         vec![Operand::Local(rows), Operand::I32(items.len() as i32)]
+    }
+
+    /// Temps for an item that may be missing, holding none: an item's values when
+    /// its type has a value it never takes, else whether it is there and the values.
+    fn opt_temps(&mut self, item: Ty) -> Vec<Local> {
+        let none = none_of(Ty::opt(item));
+        let tys = flat(Ty::opt(item));
+        let out: Vec<Local> = tys.iter().map(|t| self.temp(*t)).collect();
+        for (o, v) in out.iter().zip(none) {
+            self.emit(Inst::Set(*o, Expr::Op(v)));
+        }
+        out
+    }
+
+    /// Fill [`Self::opt_temps`] with an item that is there.
+    fn opt_fill(&mut self, item: Ty, out: &[Local], vals: Vec<Operand>) {
+        for (o, v) in out.iter().zip(some_of(item, vals)) {
+            self.emit(Inst::Set(*o, Expr::Op(v)));
+        }
+    }
+
+    /// Whether `index` (an int) is a place in a list of `n` items, and the place as
+    /// an `i32`: one unsigned compare, so a place below 0 is outside too.
+    fn list_place(&mut self, index: Operand, n: Operand) -> (Operand, Operand) {
+        let n64 = self.set(ValTy::I64, Expr::Un(UnOp::ExtendU, ValTy::I32, n));
+        let inside = self.set(ValTy::I32, Expr::Bin(BinOp::LtU, ValTy::I64, index.clone(), n64));
+        let at = self.set(ValTy::I32, Expr::Un(UnOp::Wrap, ValTy::I64, index));
+        (inside, at)
+    }
+
+    /// `n` rows of `stride` bytes copied from `from` to `to`.
+    fn copy_rows(&mut self, to: Operand, from: Operand, n: Operand, stride: u32) {
+        let len = self.set(
+            ValTy::I32,
+            Expr::Bin(BinOp::Mul, ValTy::I32, n, Operand::I32(stride as i32)),
+        );
+        self.emit(Inst::Copy {
+            dst: to,
+            src: from,
+            len,
+        });
+    }
+
+    /// `xs[i]`: the row at `i` if it is in the list, else none [lang-core-2].
+    fn expr_list_at(&mut self, e: &TE) -> Vec<Operand> {
+        let TK::ListAt { list, index } = &e.kind else {
+            unreachable!("`expr_list_at` lowers its own kind")
+        };
+        let item = list.ty.item().unwrap_or(Ty::Error);
+        let v = self.expr(list);
+        let i = self.expr(index);
+        let out = self.opt_temps(item);
+        if v.len() < 2 || i.is_empty() {
+            return out.into_iter().map(Operand::Local).collect();
+        }
+        let (inside, at) = self.list_place(i[0].clone(), v[1].clone());
+        self.out.push(Vec::new());
+        let row = self.row_at(v[0].clone(), at, list_stride(item));
+        let vals = self.load_row(item, row, 0);
+        self.opt_fill(item, &out, vals);
+        let then = self.out.pop().expect("the branch");
+        self.emit_if(inside, then, vec![]);
+        out.into_iter().map(Operand::Local).collect()
+    }
+
+    /// `xs[i] = v`: new rows, the old ones copied and row `i` written; a place
+    /// outside the list fails the run at the line [lang-core-2].
+    fn expr_list_set(&mut self, e: &TE) -> Vec<Operand> {
+        let TK::ListSet {
+            list,
+            index,
+            op,
+            value,
+        } = &e.kind
+        else {
+            unreachable!("`expr_list_set` lowers its own kind")
+        };
+        let item = list.ty.item().unwrap_or(Ty::Error);
+        let stride = list_stride(item);
+        let v = self.expr(list);
+        let i = self.expr(index);
+        let x = self.expr(value);
+        if v.len() < 2 || i.is_empty() {
+            return v;
+        }
+        let (rows, n) = (v[0].clone(), v[1].clone());
+        let (inside, at) = self.list_place(i[0].clone(), n.clone());
+        let outside = self.set(ValTy::I32, Expr::Un(UnOp::Eqz, ValTy::I32, inside));
+        self.fault_if(
+            outside,
+            "the list has no item at that place: its places count from 0 to one less than its count"
+                .into(),
+            index.range,
+        );
+        let row = self.row_at(rows.clone(), at.clone(), stride);
+        let new_vals = match op {
+            Some(op) => {
+                let old = self.load_row(item, row, 0);
+                self.binary_values(*op, item, value.ty, old, x, e.range)
+            }
+            None => x,
+        };
+        let bytes = self.set(
+            ValTy::I32,
+            Expr::Bin(BinOp::Mul, ValTy::I32, n.clone(), Operand::I32(stride as i32)),
+        );
+        let new = self.temp(ValTy::I32);
+        self.emit(Inst::Call {
+            callee: Callee::Func(crate::runtime::ALLOC.into()),
+            args: vec![bytes, Operand::I32(8)],
+            results: vec![new],
+        });
+        self.copy_rows(Operand::Local(new), rows, n.clone(), stride);
+        let to = self.row_at(Operand::Local(new), at, stride);
+        self.store_row(item, to, 0, new_vals);
+        vec![Operand::Local(new), n]
+    }
+
+    /// A change to the list in a place: `insert`, `remove(at:)` or `add`, made in
+    /// new rows (or, for `add`, after the rows when they end the heap) and written
+    /// back to the place [lang-core-2].
+    fn expr_list_edit(&mut self, e: &TE) -> Vec<Operand> {
+        let TK::ListEdit {
+            edit,
+            place,
+            index,
+            value,
+        } = &e.kind
+        else {
+            unreachable!("`expr_list_edit` lowers its own kind")
+        };
+        let list_ty = self.place_ty(*place);
+        let item = list_ty.item().unwrap_or(Ty::Error);
+        let stride = list_stride(item);
+        let x = value.as_ref().map(|v| self.expr(v));
+        let i = index.as_ref().map(|i| self.expr(i));
+        let v = self.read_place(*place);
+        if v.len() < 2 {
+            return flat(e.ty).into_iter().map(zero_of).collect();
+        }
+        let (rows, n) = (self.temp(ValTy::I32), self.temp(ValTy::I32));
+        self.emit(Inst::Set(rows, Expr::Op(v[0].clone())));
+        self.emit(Inst::Set(n, Expr::Op(v[1].clone())));
+        let more = self.set(
+            ValTy::I32,
+            Expr::Bin(BinOp::Add, ValTy::I32, Operand::Local(n), Operand::I32(1)),
+        );
+        match edit {
+            ListEdit::Push => {
+                let new = self.temp(ValTy::I32);
+                self.emit(Inst::Call {
+                    callee: Callee::Func(crate::lists::PUSH.into()),
+                    args: vec![
+                        Operand::Local(rows),
+                        Operand::Local(n),
+                        Operand::I32(stride as i32),
+                    ],
+                    results: vec![new],
+                });
+                let to = self.row_at(Operand::Local(new), Operand::Local(n), stride);
+                self.store_row(item, to, 0, x.unwrap_or_default());
+                self.write_place(*place, vec![Operand::Local(new), more]);
+                vec![]
+            }
+            ListEdit::Insert => {
+                let i = i.and_then(|i| i.first().cloned()).unwrap_or(Operand::I64(0));
+                // `0..=n`: one past the last is the end.
+                let (inside, at) = self.list_place(i, more.clone());
+                let outside = self.set(ValTy::I32, Expr::Un(UnOp::Eqz, ValTy::I32, inside));
+                self.fault_if(
+                    outside,
+                    "`insert` puts an item at a place from 0 to the list's count".into(),
+                    index.as_ref().map_or(e.range, |i| i.range),
+                );
+                let bytes = self.set(
+                    ValTy::I32,
+                    Expr::Bin(BinOp::Mul, ValTy::I32, more.clone(), Operand::I32(stride as i32)),
+                );
+                let new = self.temp(ValTy::I32);
+                self.emit(Inst::Call {
+                    callee: Callee::Func(crate::runtime::ALLOC.into()),
+                    args: vec![bytes, Operand::I32(8)],
+                    results: vec![new],
+                });
+                self.copy_rows(Operand::Local(new), Operand::Local(rows), at.clone(), stride);
+                let to = self.row_at(Operand::Local(new), at.clone(), stride);
+                self.store_row(item, to.clone(), 0, x.unwrap_or_default());
+                let after = self.set(
+                    ValTy::I32,
+                    Expr::Bin(BinOp::Sub, ValTy::I32, Operand::Local(n), at.clone()),
+                );
+                let from = self.row_at(Operand::Local(rows), at, stride);
+                let past = self.set(
+                    ValTy::I32,
+                    Expr::Bin(BinOp::Add, ValTy::I32, to, Operand::I32(stride as i32)),
+                );
+                self.copy_rows(past, from, after, stride);
+                self.write_place(*place, vec![Operand::Local(new), more]);
+                vec![]
+            }
+            ListEdit::RemoveAt => {
+                let i = i.and_then(|i| i.first().cloned()).unwrap_or(Operand::I64(-1));
+                let out = self.opt_temps(item);
+                let (inside, at) = self.list_place(i, Operand::Local(n));
+                self.out.push(Vec::new());
+                let row = self.row_at(Operand::Local(rows), at.clone(), stride);
+                let vals = self.load_row(item, row.clone(), 0);
+                self.opt_fill(item, &out, vals);
+                let less = self.set(
+                    ValTy::I32,
+                    Expr::Bin(BinOp::Sub, ValTy::I32, Operand::Local(n), Operand::I32(1)),
+                );
+                let bytes = self.set(
+                    ValTy::I32,
+                    Expr::Bin(BinOp::Mul, ValTy::I32, less.clone(), Operand::I32(stride as i32)),
+                );
+                let new = self.temp(ValTy::I32);
+                self.emit(Inst::Call {
+                    callee: Callee::Func(crate::runtime::ALLOC.into()),
+                    args: vec![bytes, Operand::I32(8)],
+                    results: vec![new],
+                });
+                self.copy_rows(Operand::Local(new), Operand::Local(rows), at.clone(), stride);
+                let to = self.row_at(Operand::Local(new), at.clone(), stride);
+                let after = self.set(
+                    ValTy::I32,
+                    Expr::Bin(BinOp::Sub, ValTy::I32, less.clone(), at),
+                );
+                let from = self.set(
+                    ValTy::I32,
+                    Expr::Bin(BinOp::Add, ValTy::I32, row, Operand::I32(stride as i32)),
+                );
+                self.copy_rows(to, from, after, stride);
+                self.write_place(*place, vec![Operand::Local(new), less]);
+                let then = self.out.pop().expect("the branch");
+                self.emit_if(inside, then, vec![]);
+                out.into_iter().map(Operand::Local).collect()
+            }
+        }
+    }
+
+    /// The type of what `place` holds.
+    fn place_ty(&self, place: Place) -> Ty {
+        match place {
+            Place::Local(id) => self.body.local(id).ty,
+            Place::Var(i) => self.layout.var(i).ty,
+            Place::BlockProp(_) => Ty::Error,
+        }
     }
 
     /// A placed thing or a team where an entity is wanted: its lasting id, and the

@@ -165,6 +165,29 @@ pub enum ExprKind {
         local: LocalId,
         item: Box<Expr>,
     },
+    /// `xs[i]`: the item at place `i`, counted from 0, if there is one (a `T?`)
+    /// [T3; lang-core-2].
+    ListAt {
+        list: Box<Expr>,
+        index: Box<Expr>,
+    },
+    /// `xs[i] = v` (`xs[i] += v` with `op`): `list` with item `i` replaced, a new
+    /// list; an `i` outside the list fails the run at the line [lang-core-2].
+    ListSet {
+        list: Box<Expr>,
+        index: Box<Expr>,
+        op: Option<BinOp>,
+        value: Box<Expr>,
+    },
+    /// A change to the list in `place`, which is written back: `insert(v, at: i)`,
+    /// `remove(at: i)` (the item taken out, a `T?`), or `add(v)` to a list that is
+    /// not a `var` local's [lang-core-2]. `index` is `i`, `value` is `v`.
+    ListEdit {
+        edit: ListEdit,
+        place: Place,
+        index: Option<Box<Expr>>,
+        value: Option<Box<Expr>>,
+    },
     Binary(BinOp, Box<Expr>, Box<Expr>),
     Unary(UnOp, Box<Expr>),
     /// A host binding on a receiver: `by.tell("Hi")`, `player.inventory`.
@@ -589,6 +612,17 @@ impl StrOp {
     }
 }
 
+/// A change [`ExprKind::ListEdit`] makes to a list [lang-core-2].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum ListEdit {
+    /// `insert(v, at: i)`: `v` before item `i` (`i` up to the count).
+    Insert,
+    /// `remove(at: i)`: item `i` taken out.
+    RemoveAt,
+    /// `add(v)`: `v` after the last item.
+    Push,
+}
+
 /// What a list can be asked [T3].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ListFn {
@@ -613,6 +647,11 @@ pub enum ListFn {
     /// Whether an item is `==` to the value given (worked out once): `arg`, with
     /// no closure (rung 12, decided A, 2026-11-16).
     Contains,
+    /// The items in the order of the closure's key, least first; items with equal
+    /// keys keep their order [T3; lang-core-2].
+    SortBy,
+    /// What the closure gives for each item, in order [lang-core-2].
+    Map,
 }
 
 impl ListFn {
@@ -628,6 +667,8 @@ impl ListFn {
             ListFn::CountIf => "count",
             ListFn::Others => "nearby",
             ListFn::Contains => "contains",
+            ListFn::SortBy => "sort_by",
+            ListFn::Map => "map",
         }
     }
 }
@@ -684,7 +725,10 @@ impl Clone for ExprKind {
             | K::ThingEntity(_)
             | K::Count(_)
             | K::AddComponent { .. }
-            | K::ListAdd { .. } => clone_nested(self),
+            | K::ListAdd { .. }
+            | K::ListAt { .. }
+            | K::ListSet { .. }
+            | K::ListEdit { .. } => clone_nested(self),
             K::Str(_)
             | K::Asset(_)
             | K::Random { .. }
@@ -751,6 +795,32 @@ fn clone_nested(k: &ExprKind) -> ExprKind {
         K::ListAdd { local, item } => K::ListAdd {
             local: *local,
             item: item.clone(),
+        },
+        K::ListAt { list, index } => K::ListAt {
+            list: list.clone(),
+            index: index.clone(),
+        },
+        K::ListSet {
+            list,
+            index,
+            op,
+            value,
+        } => K::ListSet {
+            list: list.clone(),
+            index: index.clone(),
+            op: *op,
+            value: value.clone(),
+        },
+        K::ListEdit {
+            edit,
+            place,
+            index,
+            value,
+        } => K::ListEdit {
+            edit: *edit,
+            place: *place,
+            index: index.clone(),
+            value: value.clone(),
         },
         _ => unreachable!("not one of these"),
     }
@@ -1593,6 +1663,25 @@ pub fn children<'e>(e: &'e Expr, ex: &mut dyn FnMut(&'e Expr), st: &mut dyn FnMu
             args.iter().for_each(&mut *ex);
         }
         ExprKind::ListAdd { item, .. } => ex(item),
+        ExprKind::ListAt { list, index } => {
+            ex(list);
+            ex(index);
+        }
+        ExprKind::ListSet {
+            list, index, value, ..
+        } => {
+            ex(list);
+            ex(index);
+            ex(value);
+        }
+        ExprKind::ListEdit { index, value, .. } => {
+            if let Some(i) = index {
+                ex(i);
+            }
+            if let Some(v) = value {
+                ex(v);
+            }
+        }
         ExprKind::CaseIs { value, .. }
         | ExprKind::CaseField { value, .. }
         | ExprKind::Has { value, .. }
@@ -1861,6 +1950,25 @@ fn map_expr(e: &mut Expr, f: &dyn Fn(TextRange) -> TextRange) {
             args.iter_mut().for_each(|a| map_expr(a, f));
         }
         ExprKind::ListAdd { item, .. } => map_expr(item, f),
+        ExprKind::ListAt { list, index } => {
+            map_expr(list, f);
+            map_expr(index, f);
+        }
+        ExprKind::ListSet {
+            list, index, value, ..
+        } => {
+            map_expr(list, f);
+            map_expr(index, f);
+            map_expr(value, f);
+        }
+        ExprKind::ListEdit { index, value, .. } => {
+            if let Some(i) = index {
+                map_expr(i, f);
+            }
+            if let Some(v) = value {
+                map_expr(v, f);
+            }
+        }
         ExprKind::AddComponent { entity, .. } => map_expr(entity, f),
         ExprKind::Print { text, .. } => map_expr(text, f),
         ExprKind::StrOp { s, arg, .. } => {

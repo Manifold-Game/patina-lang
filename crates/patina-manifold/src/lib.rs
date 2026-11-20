@@ -2651,6 +2651,9 @@ impl Backend {
         // The map functions the code calls, and no others.
         let maps = patina_ir::maps::used(&m.functions);
         m.functions.extend(maps);
+        // The list functions the code calls, and no others [lang-core-2].
+        let lists = patina_ir::lists::used(&m.functions);
+        m.functions.extend(lists);
 
         let core = patina_wasm::assemble(&m, PRODUCER)?;
         // A mod that declares no system exports no `plugin-systems` [rung 15].

@@ -1658,8 +1658,25 @@ impl Pass<'_> {
                 self.scopes.pop();
                 Val::Plain
             }
-            ExprKind::Binary(_, a, b) => {
+            ExprKind::Binary(_, a, b) | ExprKind::ListAt { list: a, index: b } => {
                 for x in [a, b] {
+                    let v = self.value(x);
+                    self.read(&v, None);
+                }
+                Val::Plain
+            }
+            // A list holds no unique value: its changes read what they are given.
+            ExprKind::ListSet {
+                list, index, value, ..
+            } => {
+                for x in [list, index, value] {
+                    let v = self.value(x);
+                    self.read(&v, None);
+                }
+                Val::Plain
+            }
+            ExprKind::ListEdit { index, value, .. } => {
+                for x in [index, value].into_iter().flatten() {
                     let v = self.value(x);
                     self.read(&v, None);
                 }

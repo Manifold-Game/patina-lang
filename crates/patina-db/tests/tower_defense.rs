@@ -583,7 +583,7 @@ fn a_closure_is_only_what_a_list_function_takes() {
             ("P0822", 24, "lib.slow_n(1)".to_string()),
             ("P0212", 25, "max_by".to_string()),
             ("P0211", 26, "first".to_string()),
-            ("P0206", 27, "sort_by".to_string()),
+            // `sort_by` is a list's since lang-core-2: line 27 says nothing.
             ("P0916", 28, "any".to_string()),
             ("P0311", 29, "2s".to_string()),
         ],
