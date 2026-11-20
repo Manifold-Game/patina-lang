@@ -196,5 +196,12 @@ const MAIN: [(&str, (usize, usize)); 7] = [
 /// of a block timer's or catch-up's record run alone, 273 bytes, 196 shipped; and the
 /// e2e's two test-only blocks) and gates the crops at what it measured, 47,203 /
 /// 38,481, plus 10%: its test-only blocks move with the blocks work to come, while
-/// the mods above stay pinned to the byte.
-const GATED: [(&str, (usize, usize)); 1] = [("patina-crops", (51_923, 42_329))];
+/// the mods above stay pinned to the byte. blocks-1b (2026-11-20, engine merge-bulk
+/// `654aa0764a`) grew the crops past that gate, to 57,584 / 47,385 (+10,381 / +8,904
+/// shipped):
+/// - its nightbloom's `~grow_time` follows the setting (E5, `MemorylessIn`);
+/// - the e2e's three test-only blocks: the tally (ticks, E4), the piñata (`Loot.roll`,
+///   E2) and the keeper with its needed `Counter` (E3b).
+///
+/// The gate is that, plus 10%; its re-set is the orchestrator's.
+const GATED: [(&str, (usize, usize)); 1] = [("patina-crops", (63_342, 52_123))];
