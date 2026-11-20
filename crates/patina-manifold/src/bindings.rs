@@ -364,6 +364,11 @@ pub struct Resolved {
     /// `on settings_changed`: its binding, its entity-channel bit and its
     /// `EntityEvent::SettingsChanged` variant [dec:71-76].
     pub settings_changed_event: Option<(BindingId, u32, u32)>,
+    /// `on brain.activity_changed` and `on brain.target_changed` [H6;
+    /// creatures-1]: each its binding, its entity-channel bit and its
+    /// `EntityEvent` variant.
+    pub activity_changed_event: Option<(BindingId, u32, u32)>,
+    pub target_changed_event: Option<(BindingId, u32, u32)>,
     /// A `sync` event a player's machine heard (`HostEvent::SyncedEvent`, client
     /// side): its host-channel bit and its variant [C9].
     pub synced_event: Option<(u32, u32)>,
@@ -989,6 +994,26 @@ pub fn resolve(bundle: &HostBundle, prelude: &HostPrelude) -> Result<Resolved, S
         }
         None => None,
     };
+    // What a creature's brain runs, and what it is about, changed [H6;
+    // creatures-1]: heard through `needs brain: Brain`.
+    let brain_event = |name: &str| -> Result<Option<(BindingId, u32, u32)>, String> {
+        let Some(g) = prelude.event(name) else {
+            return Ok(None);
+        };
+        let target = g.target.as_deref().unwrap_or_default();
+        let (kind, ev_name) = target
+            .split_once('.')
+            .ok_or_else(|| format!("the `{name}` event names `{target}`, not a host event"))?;
+        let ev = d.event(kind, ev_name)?;
+        let variant = ev.payload.rsplit("::").next().unwrap_or(&ev.payload);
+        Ok(Some((
+            g.id,
+            ev.bit,
+            bundle.schemas.variant("EntityEvent", variant)?.index,
+        )))
+    };
+    let activity_changed_event = brain_event("Brain.activity_changed")?;
+    let target_changed_event = brain_event("Brain.target_changed")?;
     // A `sync` event heard on a player's machine [C9].
     let synced_event = match d.event("Entity", "synced") {
         Ok(ev) => {
@@ -1096,6 +1121,8 @@ pub fn resolve(bundle: &HostBundle, prelude: &HostPrelude) -> Result<Resolved, S
         picked_up_event,
         killed_event,
         settings_changed_event,
+        activity_changed_event,
+        target_changed_event,
         synced_event,
         script_event,
         script_event_summed,

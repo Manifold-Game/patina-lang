@@ -1215,6 +1215,9 @@ impl Cx<'_> {
             let op = op.is_some().then_some(op_tok);
             return self.map_set(base, &args, op, a.value(), range);
         }
+        if let Some(st) = self.host_set(place_expr, op_tok, a.value(), range) {
+            return st;
+        }
         if let Some(st) = self.foreign_assign(place_expr, a.value(), range) {
             return st;
         }
@@ -7368,19 +7371,21 @@ impl Cx<'_> {
             return None;
         }
         use crate::brains::MemoryType as M;
+        // A tick is how long ago it was, on the play clock; a list of entities a
+        // list [H6; creatures-1].
         let value = match &kind.value {
             M::Entity => Some(Ty::Entity),
             M::Position => self.cx.prelude.ty("Vec3"),
             M::Flag => Some(Ty::Bool),
             M::Int => Some(Ty::Int),
             M::Number => Some(Ty::Float),
-            M::Tick | M::Tag | M::EntityList(_) | M::Unknown(_) => None,
+            M::Tick => Some(Ty::Time),
+            M::EntityList(_) => Some(Ty::list(Ty::Entity)),
+            M::Tag | M::Unknown(_) => None,
         };
         let Some(value) = value else {
             let what = match &kind.value {
-                M::Tick => "a tick".to_string(),
                 M::Tag => "a tag".to_string(),
-                M::EntityList(_) => "a list of entities".to_string(),
                 M::Unknown(n) => format!("`{n}`"),
                 _ => String::new(),
             };
@@ -7393,7 +7398,7 @@ impl Cx<'_> {
                         "`{key}` remembers {what}, which this compiler can't read or write yet"
                     ),
                 )
-                .help("a memory of an entity, a place, a flag, an int or a number works")
+                .help("a memory of an entity, a list of entities, a place, a flag, an int, a number or a tick works")
             }));
             return None;
         };
@@ -7440,6 +7445,53 @@ impl Cx<'_> {
         }
     }
 
+    /// `brain.keep_awake = true`: a host member that is set and never read [H7;
+    /// creatures-1], as a call of it with the value. None when the place is no
+    /// such member (only a name some `host set` has is looked at).
+    fn host_set(
+        &mut self,
+        place: ast::Expr<'_>,
+        op: &SyntaxToken,
+        value: Option<ast::Expr<'_>>,
+        range: TextRange,
+    ) -> Option<Option<Stmt>> {
+        let AK::Field {
+            base: Some(base),
+            name: Some(n),
+        } = place.kind()
+        else {
+            return None;
+        };
+        let prelude = self.cx.prelude;
+        if !prelude
+            .all_members()
+            .any(|m| m.kind == MemberKind::Set && m.name == n.text)
+        {
+            return None;
+        }
+        let receiver = self.expr(base, None);
+        let member = self
+            .host_member_of(receiver.ty, &n.text)
+            .filter(|m| m.kind == MemberKind::Set)?;
+        if op.text != "=" {
+            let at = op.range;
+            let name = n.text.clone();
+            self.report(diag(|| {
+                Diagnostic::error(
+                    "P0227",
+                    at,
+                    format!("`{name}` is set with `=`: the engine keeps no answer to change"),
+                )
+            }));
+            return Some(None);
+        }
+        let ty = member.params.first().map_or(Ty::Error, |p| p.ty);
+        let value = self.expr(value?, Some(ty));
+        self.expect(&value, ty, &format!("`{}`", n.text));
+        let call = self.host_call_of(Box::new(receiver), member, vec![value], n.range, range);
+        Some(Some(Stmt::Expr(call)))
+    }
+
     /// A host member that is not a call with arguments: a value read, or a value
     /// called or a function not called, which are mistakes.
     fn host_value(
@@ -7476,6 +7528,20 @@ impl Cx<'_> {
             }
             (MemberKind::Let, None) | (MemberKind::Fn, Some(_)) => {
                 self.host_call_of(receiver, member, Vec::new(), n.range, range)
+            }
+            (MemberKind::Set, _) => {
+                self.report(diag(|| {
+                    Diagnostic::error(
+                        "P0226",
+                        n.range,
+                        format!(
+                            "`{}` is set, not read: the engine keeps no answer to read",
+                            n.text
+                        ),
+                    )
+                    .help(format!("set it: `… .{} = …`", n.text))
+                }));
+                error_expr(range)
             }
         }
     }
@@ -11259,6 +11325,9 @@ impl Cx<'_> {
         block.is_some_and(|b| t == b || matches!(t, Ty::Opt(inner) if *inner == b))
             // An asset by its key: `drop.kind == favourite` [H2].
             || matches!(t, Ty::Host(h) if h.repr == crate::ty::Repr::Asset)
+            // One that may be missing is that asset only when it is there
+            // (`brain.activity == @game:steal`) [H6; creatures-1].
+            || matches!(t, Ty::Opt(inner) if matches!(*inner, Ty::Host(h) if h.repr == crate::ty::Repr::Asset))
             // Two entities are the same entity by their lasting ids, and one that
             // may be missing is that entity only when it is there
             // (`drop.dropped_by == friend`) [H6].

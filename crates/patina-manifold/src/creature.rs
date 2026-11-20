@@ -5,7 +5,11 @@
 //!   kind, a postcard `MemoryValue` (`Flag` 0, `Int` 1, `Number` 3, `Position` 5,
 //!   `Entity` 6: an entity's handle and lasting id). `recall` is typed by the kind,
 //!   so its glue is one per shape of answer the mod asks for; so is `remember`'s.
-//!   `remember`'s `for:` is its lifetime in ticks at the world's rate.
+//!   `remember`'s `for:` is its lifetime in ticks at the world's rate. A kind of
+//!   a tick or of a list of entities is written as data declares it
+//!   ([`declared_shape`], creatures-1): a tick (`Tick` 2) is how long ago it was,
+//!   on the play clock (`world-time.tick` less it, at the world's rate); a list
+//!   (`EntityList` 7) its entities, at most as many as the kind holds.
 //! - **A drop** (`ItemDrop.kind`, `count`, `dropped_by`): `amounts.read-drop`, its
 //!   kind turned back into its key.
 //! - **The carry** (`Carrier.held`, `take`, `drop_here`): `brain.carried`,
@@ -18,6 +22,14 @@
 //! - **A look and a play** (`Entity.look_at`, `play_animation`): the entity op
 //!   `Face` toward the point, submitted as the mod (a brain task's own face is the
 //!   task's, let go when it ends, E9; a handler's holds), and `model-pose.play`.
+//!
+//! - **Keeping awake** (`brain.keep_awake = …`, H7): `brain.set-keep-awake`.
+//! - **An event a brain hears** (`Event([Script("spooked")])`, H6): an `emit` of
+//!   it also raises the brain's signal of that name (`brain.raise-event`) on the
+//!   emitting entity; an entity with no brain hears nothing, and the run goes on.
+//! - **Following along** (`brain.activity`, `brain.target`, creatures-1): the
+//!   running activity's key as an `Activity`, and the target's handle with its
+//!   lasting id (none when the target has none: it is gone).
 //!
 //! What the engine refuses fails the run at the call, in its words.
 
@@ -48,6 +60,10 @@ pub enum Member {
     PutOrDrop,
     Face,
     Play,
+    Activity,
+    Target,
+    KeepAwake,
+    RaiseEvent,
 }
 
 impl Member {
@@ -67,6 +83,9 @@ impl Member {
             "guest:container.put_or_drop" => Member::PutOrDrop,
             "guest:face" => Member::Face,
             "guest:play" => Member::Play,
+            "Brain.activity" => Member::Activity,
+            "Brain.target" => Member::Target,
+            "Brain.keep_awake" => Member::KeepAwake,
             _ => return None,
         })
     }
@@ -87,6 +106,10 @@ impl Member {
             Member::PutOrDrop => "container.put_or_drop",
             Member::Face => "face",
             Member::Play => "play",
+            Member::Activity => "brain.activity",
+            Member::Target => "brain.target",
+            Member::KeepAwake => "brain.keep_awake",
+            Member::RaiseEvent => "brain.raise_event",
         };
         match self {
             Member::Recall | Member::Remember => format!("patina.host.{base}.{shape}"),
@@ -107,9 +130,30 @@ pub fn shape_of(vals: &[ValTy]) -> &'static str {
     }
 }
 
+/// The shape of a memory whose kind declares `t`, when the values alone don't
+/// say it: a tick (`tick`: a time, as a number is) and a list of up to `n`
+/// entities (`list<n>`) [creatures-1].
+pub fn declared_shape(t: &patina_sema::brains::MemoryType) -> Option<String> {
+    use patina_sema::brains::MemoryType as M;
+    match t {
+        M::Tick => Some("tick".to_string()),
+        M::EntityList(n) => Some(format!("list{n}")),
+        _ => None,
+    }
+}
+
+/// The most entities a list memory of `shape` holds.
+fn list_max(shape: &str) -> Option<u32> {
+    shape.strip_prefix("list")?.parse().ok()
+}
+
 /// The flat values of a memory value of `shape`.
 fn shape_vals(shape: &str) -> Vec<ValTy> {
+    if list_max(shape).is_some() {
+        return vec![ValTy::I32, ValTy::I32];
+    }
     match shape {
+        "tick" => vec![ValTy::F64],
         "entity" => vec![ValTy::I64, ValTy::I64],
         "place" => vec![ValTy::F64; 3],
         "int" => vec![ValTy::I64],
@@ -205,6 +249,42 @@ impl Glue<'_> {
         Ok(b.load(MemTy::I64, l(rr), rpo + ropo + id_off))
     }
 
+    /// Whether the entity with handle `handle` has a lasting id, and the id (0 with
+    /// none): an entity that is gone has none.
+    fn ref_id_or_none(
+        &self,
+        m: &mut Module,
+        b: &mut FnBuilder,
+        handle: Local,
+    ) -> Result<(Local, Local), String> {
+        let entity_if = format!("manifold:entity/entity@{}", self.resolved.version);
+        let (ref_of, sig) = self.import(m, &entity_if, "ref-of")?;
+        let ret = self.types.result_of(&entity_if, "ref-of")?;
+        let (rpo, ok, _) = self.types.result_payload(&ret)?;
+        let (ropo, entity_ref) = self
+            .types
+            .option_payload(&ok.ok_or("ref-of gives nothing")?)?;
+        let (id_off, _) = self.types.field(&entity_ref, "id")?;
+        let rr = Self::alloc(b, self.types.size(&ret).max(16), 8);
+        let args = vec![l(handle), l(rr)];
+        self.checked_read(&sig, &args, b)?;
+        b.emit(Inst::Call {
+            callee: ref_of,
+            args,
+            results: vec![],
+        });
+        let failed = b.load(MemTy::U8, l(rr), 0);
+        let some = b.load(MemTy::U8, l(rr), rpo);
+        let ok = b.un(UnOp::Eqz, ValTy::I32, l(failed));
+        let has = b.bin32(BinOp::And, l(ok), l(some));
+        let id = b.set(ValTy::I64, Expr::Op(i64c(0)));
+        b.if_(l(has), |b| {
+            let x = b.load(MemTy::I64, l(rr), rpo + ropo + id_off);
+            b.assign(id, Expr::Op(l(x)));
+        });
+        Ok((has, id))
+    }
+
     /// The entity of the placed thing with lasting id `id` now: its handle, or the
     /// run fails saying it is gone.
     fn placed_entity(&self, m: &mut Module, b: &mut FnBuilder, id: Local) -> Result<Local, String> {
@@ -265,6 +345,17 @@ impl Glue<'_> {
                     vec![l(agent), l(kp), l(kl)],
                     "the creature's memory was not read",
                 )?;
+                // A tick is read against the play clock now.
+                let time = format!("manifold:world/world-time@{}", self.resolved.version);
+                let clock = if shape == "tick" {
+                    Some((
+                        self.import(m, &time, "tick")?.0,
+                        self.import(m, &time, "tick-rate")?.0,
+                    ))
+                } else {
+                    None
+                };
+                let list = list_max(shape);
                 // `option<list<u8>>`: whether it remembers, then the bytes.
                 let some = b.load(MemTy::U8, l(rp), po);
                 let p = b.load(MemTy::I32, l(rp), po + 4);
@@ -281,12 +372,66 @@ impl Glue<'_> {
                         "place" => 5,
                         "int" => 1,
                         "number" => 3,
+                        "tick" => 2,
+                        _ if list.is_some() => 7,
                         _ => 0,
                     };
                     let is = b.bin32(BinOp::Eq, l(tag), i32c(want));
                     b.if_(l(is), |b| {
                         b.assign(has, Expr::Op(i32c(1)));
                         match shape {
+                            _ if list.is_some() => {
+                                // Its entities, each in a row as a list of
+                                // entities has them: handle, lasting id, and an
+                                // offer it doesn't read.
+                                let n = crate::codec::read_varint32(b, q);
+                                let size =
+                                    b.bin32(BinOp::Mul, l(n), i32c(patina_ir::ENTITY_BYTES as i32));
+                                let rows = b.call_fn(
+                                    patina_ir::runtime::ALLOC,
+                                    vec![l(size), i32c(8)],
+                                    &[ValTy::I32],
+                                )[0];
+                                let i = b.set(ValTy::I32, Expr::Op(i32c(0)));
+                                let row = b.set(ValTy::I32, Expr::Op(l(rows)));
+                                b.loop_(|b| {
+                                    let done = b.bin32(BinOp::GeS, l(i), l(n));
+                                    b.emit(Inst::BrIf(l(done), 1));
+                                    let h = crate::codec::read_varint(b, q);
+                                    let id = crate::codec::read_varint(b, q);
+                                    b.store(MemTy::I64, l(row), 0, l(h));
+                                    b.store(MemTy::I64, l(row), 8, l(id));
+                                    b.store(MemTy::I64, l(row), 16, i64c(0));
+                                    b.assign(
+                                        row,
+                                        Expr::Bin(
+                                            BinOp::Add,
+                                            ValTy::I32,
+                                            l(row),
+                                            i32c(patina_ir::ENTITY_BYTES as i32),
+                                        ),
+                                    );
+                                    b.assign(i, Expr::Bin(BinOp::Add, ValTy::I32, l(i), i32c(1)));
+                                    b.emit(Inst::Br(0));
+                                });
+                                b.assign(vals[0], Expr::Op(l(rows)));
+                                b.assign(vals[1], Expr::Op(l(n)));
+                            }
+                            "tick" => {
+                                // How long ago, on the play clock.
+                                let t = crate::codec::read_varint(b, q);
+                                let (tick, rate) = clock.clone().expect("the clock's imports");
+                                let now = b.call(tick, vec![], &[ValTy::I64])[0];
+                                let r = b.call(rate, vec![], &[ValTy::I32])[0];
+                                let ago = b.bin64(BinOp::Sub, l(now), l(t));
+                                let agof = b.un(UnOp::I64ToF64, ValTy::I64, l(ago));
+                                let r64 = b.un(UnOp::ExtendU, ValTy::I32, l(r));
+                                let rf = b.un(UnOp::I64ToF64, ValTy::I64, l(r64));
+                                b.assign(
+                                    vals[0],
+                                    Expr::Bin(BinOp::DivS, ValTy::F64, l(agof), l(rf)),
+                                );
+                            }
                             "entity" => {
                                 let h = crate::codec::read_varint(b, q);
                                 let id = crate::codec::read_varint(b, q);
@@ -338,9 +483,77 @@ impl Glue<'_> {
                 let (agent, kp, kl) = (b.param(0), b.param(2), b.param(3));
                 let (has_for, secs) = (b.param(n - 2), b.param(n - 1));
                 // The value, a postcard `MemoryValue`.
-                let buf = Self::alloc(&mut b, 32, 8);
+                let list = list_max(shape);
+                let time = format!("manifold:world/world-time@{}", self.resolved.version);
+                let size = match list {
+                    // Its tag and count, and two varints an entity.
+                    Some(max) => 8 + 20 * max,
+                    None => 32,
+                };
+                let buf = Self::alloc(&mut b, size, 8);
                 let q = b.set(ValTy::I32, Expr::Op(l(buf)));
                 match shape {
+                    _ if list.is_some() => {
+                        let max = list.unwrap_or(0);
+                        let (rows, n) = (b.param(4), b.param(5));
+                        let over = b.bin32(BinOp::GtS, l(n), i32c(max as i32));
+                        let (wp, wl) = Self::text(
+                            m,
+                            &format!(
+                                "the memory holds at most {max} entities, and this list has more"
+                            ),
+                        );
+                        b.if_(l(over), |b| {
+                            b.call_fn(FAIL_HERE, vec![wp.clone(), wl.clone()], &[]);
+                        });
+                        put_u8(&mut b, q, i32c(7));
+                        let n64 = b.un(UnOp::ExtendU, ValTy::I32, l(n));
+                        put_varint(&mut b, q, l(n64));
+                        let i = b.set(ValTy::I32, Expr::Op(i32c(0)));
+                        let row = b.set(ValTy::I32, Expr::Op(l(rows)));
+                        b.loop_(|b| {
+                            let done = b.bin32(BinOp::GeS, l(i), l(n));
+                            b.emit(Inst::BrIf(l(done), 1));
+                            let h = b.load(MemTy::I64, l(row), 0);
+                            let id = b.load(MemTy::I64, l(row), 8);
+                            put_varint(b, q, l(h));
+                            put_varint(b, q, l(id));
+                            b.assign(
+                                row,
+                                Expr::Bin(
+                                    BinOp::Add,
+                                    ValTy::I32,
+                                    l(row),
+                                    i32c(patina_ir::ENTITY_BYTES as i32),
+                                ),
+                            );
+                            b.assign(i, Expr::Bin(BinOp::Add, ValTy::I32, l(i), i32c(1)));
+                            b.emit(Inst::Br(0));
+                        });
+                    }
+                    "tick" => {
+                        // How long ago, on the play clock: the tick that many
+                        // ticks before now, the world's first at the earliest.
+                        let ago = b.param(4);
+                        let (tick, _) = self.import(m, &time, "tick")?;
+                        let (rate, _) = self.import(m, &time, "tick-rate")?;
+                        let now = b.call(tick, vec![], &[ValTy::I64])[0];
+                        let r = b.call(rate, vec![], &[ValTy::I32])[0];
+                        let r64 = b.un(UnOp::ExtendU, ValTy::I32, l(r));
+                        let rf = b.un(UnOp::I64ToF64, ValTy::I64, l(r64));
+                        let x = b.set(ValTy::F64, Expr::Bin(BinOp::Mul, ValTy::F64, l(ago), l(rf)));
+                        let half = b.set(
+                            ValTy::F64,
+                            Expr::Bin(BinOp::Add, ValTy::F64, l(x), Operand::F64(0.5f64.to_bits())),
+                        );
+                        let whole = b.un(UnOp::FFloor, ValTy::F64, l(half));
+                        let t = b.un(UnOp::F64ToI64, ValTy::F64, l(whole));
+                        let at = b.set(ValTy::I64, Expr::Bin(BinOp::Sub, ValTy::I64, l(now), l(t)));
+                        let early = b.bin64(BinOp::LtS, l(at), i64c(0));
+                        b.if_(l(early), |b| b.assign(at, Expr::Op(i64c(0))));
+                        put_u8(&mut b, q, i32c(2));
+                        put_varint(&mut b, q, l(at));
+                    }
                     "entity" => {
                         let (h, id) = (b.param(4), b.param(5));
                         put_u8(&mut b, q, i32c(6));
@@ -375,7 +588,6 @@ impl Glue<'_> {
                 }
                 let len = b.bin32(BinOp::Sub, l(q), l(buf));
                 // `for:`, in ticks at the world's rate.
-                let time = format!("manifold:world/world-time@{}", self.resolved.version);
                 let (rate, _) = self.import(m, &time, "tick-rate")?;
                 let r = b.call(rate, vec![], &[ValTy::I32])[0];
                 let r64 = b.un(UnOp::ExtendU, ValTy::I32, l(r));
@@ -624,6 +836,93 @@ impl Glue<'_> {
                 let body = b.bin32(BinOp::Sub, l(total), i32c(4));
                 b.store(MemTy::I32, l(buf), 0, l(body));
                 b.call_fn(crate::glue_ext::SUBMIT_CHECKED, vec![l(buf), l(total)], &[]);
+                b.ret(vec![]);
+                b.finish()
+            }
+            Member::Activity => {
+                // `option<string>`: the key's text, as an asset is.
+                let mut results = vec![ValTy::I32];
+                results.extend(key);
+                let mut b = FnBuilder::new(member.name(shape), entity.to_vec(), results);
+                let agent = b.param(0);
+                let (callee, sig) = self.import(m, &brain, "activity")?;
+                let ret = self.types.result_of(&brain, "activity")?;
+                let (opo, _) = self.types.option_payload(&ret)?;
+                let rp = Self::alloc(&mut b, self.types.size(&ret).max(16), 8);
+                let args = vec![l(agent), l(rp)];
+                self.checked_read(&sig, &args, &b)?;
+                b.emit(Inst::Call {
+                    callee,
+                    args,
+                    results: vec![],
+                });
+                let some = b.load(MemTy::U8, l(rp), 0);
+                let none = b.un(UnOp::Eqz, ValTy::I32, l(some));
+                b.if_(l(none), |b| b.ret(vec![i32c(0), i32c(0), i32c(0)]));
+                let p = b.load(MemTy::I32, l(rp), opo);
+                let n = b.load(MemTy::I32, l(rp), opo + 4);
+                b.ret(vec![i32c(1), l(p), l(n)]);
+                b.finish()
+            }
+            Member::Target => {
+                let mut b = FnBuilder::new(
+                    member.name(shape),
+                    entity.to_vec(),
+                    vec![ValTy::I32, ValTy::I64, ValTy::I64],
+                );
+                let agent = b.param(0);
+                let (callee, sig) = self.import(m, &brain, "target")?;
+                let ret = self.types.result_of(&brain, "target")?;
+                let (opo, _) = self.types.option_payload(&ret)?;
+                let rp = Self::alloc(&mut b, self.types.size(&ret).max(16), 8);
+                let args = vec![l(agent), l(rp)];
+                self.checked_read(&sig, &args, &b)?;
+                b.emit(Inst::Call {
+                    callee,
+                    args,
+                    results: vec![],
+                });
+                let some = b.load(MemTy::U8, l(rp), 0);
+                let none = b.un(UnOp::Eqz, ValTy::I32, l(some));
+                b.if_(l(none), |b| b.ret(vec![i32c(0), i64c(0), i64c(0)]));
+                let h = b.load(MemTy::I64, l(rp), opo);
+                let (has, id) = self.ref_id_or_none(m, &mut b, h)?;
+                b.ret(vec![l(has), l(h), l(id)]);
+                b.finish()
+            }
+            Member::RaiseEvent => {
+                // The entity, and the signal's name as the brain file writes it.
+                let mut b = FnBuilder::new(member.name(shape), [entity, key].concat(), vec![]);
+                let (agent, np, nl) = (b.param(0), b.param(2), b.param(3));
+                let (callee, sig) = self.import(m, &brain, "raise-event")?;
+                let ret = self.types.result_of(&brain, "raise-event")?;
+                let rp = Self::alloc(&mut b, self.types.size(&ret).max(16), 8);
+                let args = vec![l(agent), l(np), l(nl), l(rp)];
+                self.checked_read(&sig, &args, &b)?;
+                // A refusal (no brain) leaves the run as it was.
+                b.emit(Inst::Call {
+                    callee,
+                    args,
+                    results: vec![],
+                });
+                b.ret(vec![]);
+                b.finish()
+            }
+            Member::KeepAwake => {
+                let mut b = FnBuilder::new(
+                    member.name(shape),
+                    [entity.as_slice(), &[ValTy::I32]].concat(),
+                    vec![],
+                );
+                let (agent, on) = (b.param(0), b.param(2));
+                self.creature_call(
+                    m,
+                    &mut b,
+                    &brain,
+                    "set-keep-awake",
+                    vec![l(agent), l(on)],
+                    "the creature couldn't be kept awake",
+                )?;
                 b.ret(vec![]);
                 b.finish()
             }

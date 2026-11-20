@@ -272,6 +272,7 @@ fn component(c: &ComponentSig, s: &mut Sides) {
         block,
         brains,
         hooks,
+        brain_events,
         public,
         foreign,
         gizmo_for,
@@ -286,6 +287,11 @@ fn component(c: &ComponentSig, s: &mut Sides) {
     // What brain files name of it: which brains are its, and each hook's place
     // and shape [H2].
     s.what(&(brains, hooks, public));
+    // The events a brain hears [H6]: said only when there are some, so every
+    // other shape is what it was.
+    if !brain_events.is_empty() {
+        s.what(brain_events);
+    }
     // A block's definition: what it declares, and where each part is written.
     if let Some(b) = block {
         s.place(&b.keyword);

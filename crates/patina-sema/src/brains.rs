@@ -518,16 +518,6 @@ fn resolve(
     let written = place.slot.name.as_str();
     let at = place.slot.range;
     let mut say = |d: Diagnostic| out.push((place.file.to_string(), d.in_file(place.file)));
-    // Left out of this compiler, with words [open question 14].
-    if place.slot.shape == SlotShape::Event {
-        say(Diagnostic::error(
-            "P0484",
-            at,
-            format!("a brain hearing a script's event (`{written}`) isn't built in this compiler yet"),
-        )
-        .help("remember something instead: `brain.remember(@game:kind, value: …)` wakes the creature, and its impulses react to it"));
-        return Found::Reported;
-    }
     if written.starts_with("world.") {
         say(Diagnostic::error(
             "P0484",
@@ -869,7 +859,15 @@ pub fn check_mod(
         .filter(|&i| components[i].is_component())
         .collect();
     let mut found: Vec<(usize, HookUse, Vec<String>)> = Vec::new();
+    let mut heard: Vec<(usize, usize, String, Vec<String>)> = Vec::new();
     for place in &places {
+        // An event the brain hears [H6]: one a component declares.
+        if place.slot.shape == SlotShape::Event {
+            if let Some((ci, ei)) = resolve_event(place, components, &comps, &mut out) {
+                heard.push((ci, ei, place.slot.name.clone(), place.brains.clone()));
+            }
+            continue;
+        }
         let (ci, m) = match resolve(place, prelude, components, &comps, deps, &mut out) {
             Found::Member(ci, m) => (ci, m),
             Found::Dep(i) => {
@@ -903,7 +901,120 @@ pub fn check_mod(
         }
         c.hooks.push(hook);
     }
+    for (ci, ei, written, brains) in heard {
+        let c = &mut components[ci];
+        for b in brains {
+            if !c.brains.contains(&b) {
+                c.brains.push(b);
+            }
+        }
+        if !c
+            .brain_events
+            .iter()
+            .any(|(e, w)| *e == ei && *w == written)
+        {
+            c.brain_events.push((ei, written));
+        }
+    }
     out
+}
+
+/// The event an impulse's or a transition's `Event([Script("…")])` names [H6]: one
+/// a component of the mod declares, `Magpie.spooked` when two do. An error at the
+/// name when there is none, or it is a world component's or another mod's, which
+/// this compiler doesn't build.
+fn resolve_event(
+    place: &Place<'_>,
+    components: &[ComponentSig],
+    comps: &[usize],
+    out: &mut Vec<(String, Diagnostic)>,
+) -> Option<(usize, usize)> {
+    let written = place.slot.name.as_str();
+    let at = place.slot.range;
+    let mut say = |d: Diagnostic| out.push((place.file.to_string(), d.in_file(place.file)));
+    if written.starts_with("world.") || written.contains(':') {
+        let whose = if written.contains(':') {
+            "another mod's"
+        } else {
+            "a world component's"
+        };
+        say(Diagnostic::error(
+            "P0484",
+            at,
+            format!("a brain hearing {whose} event (`{written}`) isn't built in this compiler yet"),
+        )
+        .help("name an event a component of this mod declares, or remember something: `brain.remember(@game:kind, value: …)` wakes the creature too"));
+        return None;
+    }
+    let events_of = |ci: usize| components[ci].events.iter().map(|e| e.name.as_str());
+    if let Some((comp, name)) = written.split_once('.') {
+        let Some(&ci) = comps.iter().find(|&&ci| components[ci].name == comp) else {
+            let close = closest(comp, comps.iter().map(|&ci| components[ci].name.as_str()));
+            let d = Diagnostic::error("P0480", at, format!("this mod has no component `{comp}`"));
+            say(match close {
+                Some(c) => d.help(format!("Did you mean `{c}`? {BOTH_WAYS}")),
+                None => d.help(BOTH_WAYS),
+            });
+            return None;
+        };
+        if let Some(ei) = components[ci].events.iter().position(|e| e.name == name) {
+            return Some((ci, ei));
+        }
+        let d = Diagnostic::error("P0480", at, format!("`{comp}` has no event `{name}`"));
+        say(match closest(name, events_of(ci)) {
+            Some(close) => d.help(format!("Did you mean `{close}`? {BOTH_WAYS}")).fix(
+                format!("Use {comp}.{close}"),
+                at,
+                format!("{comp}.{close}"),
+            ),
+            None => d.help(format!(
+                "An impulse hears an `event` the component declares. {BOTH_WAYS}"
+            )),
+        });
+        return None;
+    }
+    let found: Vec<(usize, usize)> = comps
+        .iter()
+        .filter_map(|&ci| {
+            components[ci]
+                .events
+                .iter()
+                .position(|e| e.name == written)
+                .map(|ei| (ci, ei))
+        })
+        .collect();
+    match found.as_slice() {
+        [one] => Some(*one),
+        [] => {
+            let all: Vec<&str> = comps.iter().flat_map(|&ci| events_of(ci)).collect();
+            let d = Diagnostic::error(
+                "P0480",
+                at,
+                format!("no script of this mod declares an event `{written}`."),
+            );
+            say(match closest(written, all.iter().copied()) {
+                Some(close) => d
+                    .help(format!("Did you mean `{close}`? {BOTH_WAYS}"))
+                    .fix(format!("Use {close}"), at, close.to_string()),
+                None => d.help(format!(
+                    "An impulse hears an `event` a component declares: `event spooked()`. {BOTH_WAYS}"
+                )),
+            });
+            None
+        }
+        [first, second, ..] => {
+            let (a, b) = (&components[first.0].name, &components[second.0].name);
+            say(Diagnostic::error(
+                "P0481",
+                at,
+                format!(
+                    "`{written}` is an event of both `{a}` and `{b}`: write `Script(\"{a}.{written}\")`"
+                ),
+            )
+            .fix(format!("Use {a}.{written}"), at, format!("{a}.{written}")));
+            None
+        }
+    }
 }
 
 // ---- What the compiler makes for a hook --------------------------------------------

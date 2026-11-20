@@ -1027,17 +1027,18 @@ impl Parser {
     /// A host prelude item (the surface a host ships in its prelude):
     /// `host type Item: asset(item)`, `host fn Player.tell(message: text) = "Player.tell"`,
     /// `host let Player.inventory: Inventory = "Player.inventory"`,
-    /// `host event use(user: Entity, only: Player) = "Entity.interacted"`.
+    /// `host event use(user: Entity, only: Player) = "Entity.interacted"`,
+    /// `host set Brain.keep_awake: bool = "Brain.keep_awake"`.
     fn host_item(&mut self) {
         self.start(K::HostItem);
         self.bump();
         let kind = self.peek().map(|t| t.text.clone()).unwrap_or_default();
         match kind.as_str() {
-            "type" | "fn" | "let" | "event" => self.bump(),
+            "type" | "fn" | "let" | "set" | "event" => self.bump(),
             _ => {
                 let found = self.found();
                 self.recover(format!(
-                    "expected `type`, `fn`, `let` or `event`, found {found}"
+                    "expected `type`, `fn`, `let`, `set` or `event`, found {found}"
                 ));
                 self.finish();
                 return;
@@ -1061,7 +1062,7 @@ impl Parser {
                     }
                 }
             }
-            "let" => {
+            "let" | "set" => {
                 if self.expect(":") {
                     self.type_ref();
                 }

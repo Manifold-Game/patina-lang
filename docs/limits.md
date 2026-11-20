@@ -710,8 +710,22 @@ A `string` is for keys and ids; `text` is for players, and has none of these.
   mod's `[permissions] uses`; without it the run fails ("the mod may not take what the
   creature was given: item.edit"). `put` and `put_or_drop` need the container's layout to
   let the mod in (`container.access`).
-- **Memories of a tick, a tag or a list of entities** can't be recalled or remembered from
-  a script yet (P0488); a flag, an int, a number, a place and an entity can.
+- **A memory of a tag** can't be recalled or remembered from a script yet (P0488): the
+  engine doesn't say what a tag's number names (engine ask E2, creatures-1). A flag, an
+  int, a number, a tick, a place, an entity and a list of entities can.
+- **A tick is how long ago, on the play clock** (a `time`): `remember(@game:fed, value:
+  0s)` is now, and `recall` gives the time since. One remembered further back than the
+  world has been running is its first tick.
+- **A list of entities holds at most what its kind says** (`EntityList(3)`): a longer
+  list fails the run at `remember`, saying so.
+- **`brain.target` is an entity**: an activity about a place reads none, as idling does.
+- **`brain.keep_awake` is set, never read** (`brain.keep_awake = true`): the engine keeps
+  no answer to read (P0226).
+- **`brain.style` isn't built**: the engine has no member to set a creature's style yet
+  (engine ask E1, creatures-1).
+- **A brain hears only its own mod's events** (`Event([Script("spooked")])`): another
+  mod's or a world component's is P0484. The event's values don't reach the brain (a
+  signal carries none); what needs a value is a memory.
 - **Renaming a function the brain names doesn't rename it in the brain file.** The build
   says what broke, at the brain file (P0480, with the near name and its fix) and, while
   watching, at the script (P0490).

@@ -954,6 +954,10 @@ pub(crate) fn host_sig(m: &patina_sema::prelude::HostMember, cx: &dyn Names) -> 
         patina_sema::prelude::MemberKind::Let => {
             format!("let {on}{}: {}", m.name, m.result.name(cx))
         }
+        patina_sema::prelude::MemberKind::Set => {
+            let ty = m.params.first().map_or(String::new(), |p| p.ty.name(cx));
+            format!("set {on}{}: {ty}", m.name)
+        }
         patina_sema::prelude::MemberKind::Fn => {
             let params: Vec<String> = m
                 .params
@@ -1565,7 +1569,10 @@ pub fn find_decl(tree: &SyntaxNode, decl: &Decl) -> Option<TextRange> {
                 .or_else(|| {
                     sf.host_items()
                         .filter(|h| {
-                            matches!(h.kind(), Some(ast::HostKind::Fn | ast::HostKind::Let))
+                            matches!(
+                                h.kind(),
+                                Some(ast::HostKind::Fn | ast::HostKind::Let | ast::HostKind::Set)
+                            )
                         })
                         .filter(|h| h.has_receiver())
                         .find_map(|h| match h.names().as_slice() {

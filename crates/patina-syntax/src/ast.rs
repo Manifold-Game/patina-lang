@@ -404,6 +404,9 @@ pub enum HostKind {
     Type,
     Fn,
     Let,
+    /// `host set Brain.keep_awake: bool`: a value code sets and can't read
+    /// [H7; creatures-1].
+    Set,
     Event,
 }
 
@@ -413,6 +416,7 @@ impl<'a> HostItem<'a> {
             "type" => HostKind::Type,
             "fn" => HostKind::Fn,
             "let" => HostKind::Let,
+            "set" => HostKind::Set,
             "event" => HostKind::Event,
             _ => return None,
         })

@@ -178,6 +178,10 @@ pub struct LinkInput<'a> {
     /// The components the mod's data lists for a realm's scope, by key
     /// (`game:questbook`; [`patina_sema::data::realm_listed`]) [O8; rung 13].
     pub realm_listed: std::collections::BTreeSet<String>,
+    /// Every memory kind's value type, by key (`Assets::memory_types`): how a
+    /// creature's memory of a tick or a list is written and read [H6;
+    /// creatures-1].
+    pub memory_types: std::collections::BTreeMap<String, patina_sema::brains::MemoryType>,
 }
 
 /// A linked module: the component and what goes with it.
@@ -632,6 +636,16 @@ impl Backend {
         );
         glue.pred_global = pred_global;
         glue.settings_read = input.settings_read.clone();
+        glue.memory_types = input.memory_types.clone();
+        // The events a brain hears, by the names its files write [H6].
+        for c in input.components {
+            for (ei, written) in &c.brain_events {
+                glue.brain_events
+                    .entry((c.name.clone(), c.events[*ei].name.clone()))
+                    .or_default()
+                    .push(written.clone());
+            }
+        }
         glue.case_sums = input.prelude.case_sums.clone();
         glue.amount_owners = input.amount_owners.to_vec();
         // The mod's events that carry a value whose case sums [rung 13, E4].
@@ -739,6 +753,14 @@ impl Backend {
                         == Some(h.event_id) =>
                     {
                         DispatchEvent::SettingsChanged
+                    }
+                    None if self.resolved.activity_changed_event.map(|g| g.0)
+                        == Some(h.event_id) =>
+                    {
+                        DispatchEvent::ActivityChanged
+                    }
+                    None if self.resolved.target_changed_event.map(|g| g.0) == Some(h.event_id) => {
+                        DispatchEvent::TargetChanged
                     }
                     // A press without `predicted` is server code: its handler
                     // hears the event its relay raises (below).
@@ -1971,6 +1993,14 @@ impl Backend {
                         None => 0,
                     },
                     DispatchEvent::SettingsChanged => match self.resolved.settings_changed_event {
+                        Some(g) => 1 << g.1,
+                        None => 0,
+                    },
+                    DispatchEvent::ActivityChanged => match self.resolved.activity_changed_event {
+                        Some(g) => 1 << g.1,
+                        None => 0,
+                    },
+                    DispatchEvent::TargetChanged => match self.resolved.target_changed_event {
                         Some(g) => 1 << g.1,
                         None => 0,
                     },

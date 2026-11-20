@@ -306,7 +306,9 @@ pub fn members(a: &Analysis, ty: Ty, holder: Holder) -> Vec<Item> {
     {
         let k = match m.kind {
             patina_sema::prelude::MemberKind::Fn => kind::METHOD,
-            patina_sema::prelude::MemberKind::Let => kind::PROPERTY,
+            patina_sema::prelude::MemberKind::Let | patina_sema::prelude::MemberKind::Set => {
+                kind::PROPERTY
+            }
         };
         out.push(Item::new(m.name.clone(), k, nav::host_sig(m, &cx)).doc(Some(m.doc.clone())));
     }
@@ -586,7 +588,9 @@ pub fn names(a: &Analysis, rel: &str, offset: u32) -> Vec<Item> {
     for m in a.prelude.globals.iter().filter(|m| may_call(holder, m)) {
         let k = match m.kind {
             patina_sema::prelude::MemberKind::Fn => kind::FUNCTION,
-            patina_sema::prelude::MemberKind::Let => kind::VARIABLE,
+            patina_sema::prelude::MemberKind::Let | patina_sema::prelude::MemberKind::Set => {
+                kind::VARIABLE
+            }
         };
         out.push(Item::new(m.name.clone(), k, nav::host_sig(m, &cx)).doc(Some(m.doc.clone())));
     }
