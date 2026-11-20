@@ -28,6 +28,13 @@
 //! - `a_live_edit_reaches_the_next_run`: a body edit applies at the next run; an
 //!   interval edit is said to need a restart (P0970), since the engine takes a
 //!   block's timers when the mod loads (E10, on the engine's later list).
+//! - `a_watcher_hears_its_placement_neighbours_and_break` (blocks-1): a block's
+//!   `on placed`, `on neighbour_changed` (reading the neighbour as a nightbloom,
+//!   `world.block_at(p, as:)`) and `on broken` (a petal minted and dropped where it
+//!   stood, `world.drop`), through the engine's block events.
+//! - `a_failing_cell_is_undone_alone` (blocks-1, the engine's D06): of two cells
+//!   of a timer that runs every tick, so they come in one record, the one on water
+//!   fails each tick and the other counts on; the failure is said once.
 //! - `a_setting_changed_in_data_reaches_the_built_script`: the block's definition
 //!   edited, its `petal` another item kind, and the mod not built again: after a
 //!   restart a pick gives that kind. A block's settings are its kind's, read when it
@@ -57,6 +64,8 @@ const BLOOM: &str = "patina-crops:nightbloom";
 const WATER: &str = "patina-crops:water";
 const GRASS: &str = "patina-crops:grass";
 const TICKER: &str = "patina-crops:ticker";
+const WATCHER: &str = "patina-crops:watcher";
+const BREAKER: &str = "patina-crops:breaker";
 const PETAL: &str = "patina-crops:night_petal";
 const DEW: &str = "patina-crops:dew";
 /// The player's bag: one slot, which any mod may put into (a pick's `receive`).
@@ -848,5 +857,61 @@ fn a_setting_changed_in_data_reaches_the_built_script() {
     );
     assert_eq!(r.petals(), 0, "none of the script's default");
     r.no_problems();
+    r.server.shutdown().unwrap();
+}
+
+/// blocks-1 [B1, B3, B6, B7]: the test-only watcher (`scripts/watcher.pta`) hears
+/// its own placement (seen 1), water put beside it (seen 2) and a nightbloom put
+/// beside it, read as one at stage 0 (seen 3); broken, it mints a petal and drops
+/// it where it stood.
+#[test]
+fn a_watcher_hears_its_placement_neighbours_and_break() {
+    let mut r = rig();
+    let (watcher, beside) = (r.cell(5), r.cell(6));
+    let seen = |r: &mut Rig| r.prop(watcher, "seen").expect("a watcher");
+    r.put(watcher, WATCHER);
+    r.step(2);
+    assert_eq!(seen(&mut r), "1", "it heard its placement");
+    r.put(beside, WATER);
+    r.step(2);
+    assert_eq!(seen(&mut r), "2", "it heard the water beside it");
+    r.put(beside, BLOOM);
+    r.step(2);
+    assert_eq!(seen(&mut r), "3", "it read the nightbloom beside it");
+    r.put(watcher, "manifold:air");
+    r.step(2);
+    let dropped: Vec<_> = r
+        .minted()
+        .into_iter()
+        .filter(|(_, _, reason)| reason.contains("watcher broken"))
+        .collect();
+    assert_eq!(dropped.len(), 1, "a petal for the break: {:?}", r.minted());
+    assert_eq!(dropped[0].0, PETAL);
+    assert_eq!(dropped[0].1, 1);
+    r.no_problems();
+    r.server.shutdown().unwrap();
+}
+
+/// blocks-1 [dec:962-966; the engine's D06]: the test-only breaker
+/// (`scripts/breaker.pta`) runs every tick, so its cells come in one record. The
+/// one on water fails its run each tick; the other's runs are undone with it no
+/// more, so it counts on. The failure is one problem, however often it fails.
+#[test]
+fn a_failing_cell_is_undone_alone() {
+    let mut r = rig();
+    let (bad, good) = (r.cell(5), r.cell(7));
+    r.put([bad[0], bad[1] - 1, bad[2]], WATER);
+    r.put(bad, BREAKER);
+    r.put(good, BREAKER);
+    r.step(10);
+    let count =
+        |r: &mut Rig, pos| -> i64 { r.prop(pos, "count").expect("a breaker").parse().unwrap() };
+    assert!(count(&mut r, good) > 0, "the good cell counted on");
+    assert_eq!(count(&mut r, bad), 0, "the failing cell's runs were undone");
+    let said: Vec<String> = support::notices(&mut r.server)
+        .into_iter()
+        .filter(|n| n.contains("by zero"))
+        .collect();
+    assert_eq!(said.len(), 1, "said once: {said:#?}");
     r.server.shutdown().unwrap();
 }

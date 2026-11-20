@@ -255,6 +255,13 @@ pub enum ExprKind {
     /// `block.stage`: a property of the block this run is about, by its index in
     /// the block's definition [B2].
     BlockProp(u16),
+    /// `soil.moisture`: property `name` of a block read as type `key`
+    /// (`world.block_at(p, as: @base:farmland)`) [B6; blocks-1].
+    BlockOf {
+        value: Box<Expr>,
+        key: String,
+        name: String,
+    },
     /// `random(in: 2..4)`: a whole number from `low` to `high`, both ends in, drawn
     /// from the world's seed so replays match [T4].
     Random {
@@ -794,6 +801,7 @@ impl Clone for ExprKind {
             | K::Wait(_)
             | K::OldField(_)
             | K::StructLit { .. }
+            | K::BlockOf { .. }
             | K::MapKey { .. }
             | K::MapAt { .. }
             | K::MapPut { .. }
@@ -899,6 +907,11 @@ fn clone_owned(k: &ExprKind) -> ExprKind {
     match k {
         K::Str(s) => K::Str(s.clone()),
         K::Asset(s) => K::Asset(s.clone()),
+        K::BlockOf { value, key, name } => K::BlockOf {
+            value: value.clone(),
+            key: key.clone(),
+            name: name.clone(),
+        },
         K::Random { low, high } => K::Random {
             low: low.clone(),
             high: high.clone(),
@@ -1833,6 +1846,7 @@ pub fn children<'e>(e: &'e Expr, ex: &mut dyn FnMut(&'e Expr), st: &mut dyn FnMu
         | ExprKind::CaseValue { args, .. }
         | ExprKind::ListOf(args) => args.iter().for_each(&mut *ex),
         ExprKind::Field { base: a, .. }
+        | ExprKind::BlockOf { value: a, .. }
         | ExprKind::VecOp(_, a)
         | ExprKind::ToTrait { value: a, .. } => ex(a),
         ExprKind::RemoteCall { entity, args, .. } => {
@@ -2131,6 +2145,7 @@ fn map_expr(e: &mut Expr, f: &dyn Fn(TextRange) -> TextRange) {
         | ExprKind::CaseValue { args, .. }
         | ExprKind::ListOf(args) => args.iter_mut().for_each(|a| map_expr(a, f)),
         ExprKind::Field { base: x, .. }
+        | ExprKind::BlockOf { value: x, .. }
         | ExprKind::VecOp(_, x)
         | ExprKind::ToTrait { value: x, .. }
         | ExprKind::CaseIs { value: x, .. }

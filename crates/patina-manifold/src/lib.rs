@@ -1765,7 +1765,13 @@ impl Backend {
                 timers: Vec::new(),
                 catch_up: None,
                 events: Vec::new(),
+                placed: None,
+                broken: None,
+                neighbour: None,
             };
+            // The kinds of block event the type is heard for (`BlockEventDecl`):
+            // 1 placed, 2 broken, 4 neighbour changed, 8 used.
+            let mut kinds = 0u8;
             for (hi, h) in c.handlers.iter().enumerate() {
                 let label = labels
                     .get(&(ci, BodyRef::Handler(hi)))
@@ -1793,7 +1799,16 @@ impl Backend {
                     });
                 } else if h.event == "use" {
                     r.on_use = Some((h, label));
-                    block_events.push((key.clone(), 8));
+                    kinds |= 8;
+                } else if h.event == "placed" {
+                    r.placed = Some((h, label));
+                    kinds |= 1;
+                } else if h.event == "broken" {
+                    r.broken = Some((h, label));
+                    kinds |= 2;
+                } else if h.event == "neighbour_changed" {
+                    r.neighbour = Some((h, label));
+                    kinds |= 4;
                 } else if h.event == "catch_up" {
                     r.catch_up = Some((h, label));
                     block_catch_ups.push(key.clone());
@@ -1813,6 +1828,9 @@ impl Backend {
                     ));
                 }
             }
+            if kinds != 0 {
+                block_events.push((key.clone(), kinds));
+            }
             block_runs.push(r);
         }
         if !block_runs.is_empty() {
@@ -1830,7 +1848,10 @@ impl Backend {
                 writes: all_writes.clone(),
             });
             let mut bits = 0u32;
-            if block_runs.iter().any(|r| r.on_use.is_some()) {
+            if block_runs
+                .iter()
+                .any(|r| r.on_use.is_some() || r.hears_changes())
+            {
                 bits |= 1 << 27;
             }
             if block_runs.iter().any(|r| !r.timers.is_empty()) {

@@ -1009,6 +1009,8 @@ fn bloom_host(stage: u32) -> Scripted {
         Ok(vec![])
     });
     h.on("manifold:core/host-events#handled", |_, _| Ok(vec![]));
+    // A timer's or catch-up's cells marked as they commit (D06).
+    h.on("manifold:core/host-events#handled-parts", |_, _| Ok(vec![]));
     // The bloom's kind settings: `[("grow_time", "480.0")]`, as RON text.
     h.on("manifold:storage/kind-settings#of", |cx, args| {
         let rp = args[4].i32() as u32;
@@ -1545,7 +1547,11 @@ fn a_blocks_setting_is_read_from_its_kind() {
 // ---- blocks-1: edits, items and events [B3, B6, B7] -------------------------------------
 
 /// The block system's run over one record, on host `h`.
-fn heard_on(linked: &patina_manifold::Linked, mut h: Scripted, event: Vec<u8>) -> Machine<'_, Scripted> {
+fn heard_on(
+    linked: &patina_manifold::Linked,
+    mut h: Scripted,
+    event: Vec<u8>,
+) -> Machine<'_, Scripted> {
     let records = [varint(1), varint(1), event].concat();
     h.on("manifold:core/host-events#take-events", move |cx, args| {
         let rp = args[0].i32() as u32;
@@ -1782,4 +1788,264 @@ fn a_drop_goes_on_the_ground_at_the_places_middle() {
     assert_eq!(into, want);
     let said = heard_failing(&linked, host(true), bloom_used(0));
     assert_eq!(said, "the items were not dropped: unloaded");
+}
+
+/// `world.block_at(p, as: @kind)` reads the cell and its type: none for another
+/// type; a property of it through the type's slot, found once [B6; blocks-1].
+#[test]
+fn a_block_read_as_a_type_reads_its_properties_through_the_types_slot() {
+    let linked = bloom_mod(
+        "block Bloom {
+    let grow_time = 8min
+
+    on every ~grow_time {
+        let above = world.block_at(block.position.above, as: @m:bloom) ?? return
+        let again = world.block_at(block.position.above, as: @m:bloom) ?? return
+        if above.stage > 2 && again.stage == 3 {
+            block.stage = 4
+        }
+    }
+}
+",
+    );
+    // The cell above holds a bloom at stage 3 (or water); the bloom's own, stage 1.
+    let host = |water_above: bool| {
+        let mut h = bloom_host(1);
+        h.on("manifold:world/world-edit#block-at", move |cx, args| {
+            let rp = args[5].i32() as u32;
+            let above = args[3].i32() == 65;
+            cx.u8(rp, 0);
+            cx.u32(rp + 4, if above { 1003 } else { 1001 });
+            Ok(vec![])
+        });
+        h.on("manifold:world/block-values#type-of", move |cx, args| {
+            let rp = args[1].i32() as u32;
+            cx.u8(rp, 0);
+            let water = water_above && args[0].i32() == 1003;
+            cx.u32(rp + 4, if water { WATER } else { BLOOM });
+            Ok(vec![])
+        });
+        h
+    };
+    let run = heard_on(&linked, host(false), bloom_timer(1));
+    assert_eq!(set(&run).len(), 1, "stage 3 above: grown");
+    // Two reads of the type's `stage` ask its slot once, by the bloom's id; the
+    // write asks the run's own block's.
+    let slots = asked(&run, "prop-slot");
+    assert_eq!(slots.len(), 2, "{slots:?}");
+    assert!(slots.iter().all(|a| a[0] == Val::I32(BLOOM as i32)));
+    let run = heard_on(&linked, host(true), bloom_timer(1));
+    assert!(set(&run).is_empty(), "water above: none");
+    assert!(asked(&run, "prop").is_empty());
+}
+
+/// A timer's cells each run in a nested run of their own, marked as parts when it
+/// commits, after the record's own run is closed and the parts marked from 0, so a
+/// failed cell is undone and said alone (D06); the record is handled after them
+/// [dec:962-966; blocks-1].
+#[test]
+fn a_timers_cells_each_run_alone() {
+    let linked = bloom_handlers();
+    let event = [
+        varint(28),
+        text_bytes(TIMER_KEY),
+        varint(3),
+        cell_bytes([5, 64, -3]),
+        varint(1002),
+        cell_bytes([6, 64, -3]),
+        varint(1002),
+        cell_bytes([7, 64, -3]),
+        varint(1002),
+    ]
+    .concat();
+    let run = heard(&linked, 2, event);
+    let marked: Vec<i32> = asked(&run, "handled-parts")
+        .iter()
+        .map(|a| a[0].i32())
+        .collect();
+    assert_eq!(marked, [0, 1, 2, 3]);
+    assert_eq!(set(&run).len(), 3);
+    // The record's run, closed; three cells' runs; the run that marks it handled.
+    assert_eq!(
+        run.host.journal,
+        [
+            "begin", "commit", "begin", "commit", "begin", "commit", "begin", "commit", "begin",
+            "commit"
+        ]
+    );
+    assert_eq!(asked(&run, "handled").len(), 1);
+}
+
+/// A use is one part: its record runs as before, with no parts marked.
+#[test]
+fn a_use_is_one_run_with_no_parts() {
+    let linked = bloom_handlers();
+    let run = heard(&linked, 4, bloom_used(4));
+    assert!(asked(&run, "handled-parts").is_empty());
+    assert_eq!(run.host.journal, ["begin", "commit"]);
+}
+
+/// The bloom's host, answering `player-by-peer` for peer 9: lasting id
+/// 0x0A…/0x0B…, body 70 (lasting id 700).
+fn bloom_host_with_player() -> Scripted {
+    let mut h = bloom_host(0);
+    // `result<option<player-entry>, query-error>`: the entry at 16.
+    h.on("manifold:entity/entity#player-by-peer", |cx, args| {
+        let rp = args[1].i32() as u32;
+        cx.u8(rp, 0);
+        let here = args[0].i64() == 9;
+        cx.u8(rp + 8, u8::from(here));
+        if here {
+            cx.u64(rp + 16, 9);
+            cx.u64(rp + 24, 0x0A0A_0A0A_0A0A_0A0A);
+            cx.u64(rp + 32, 0x0B0B_0B0B_0B0B_0B0B);
+            cx.u8(rp + 40, 1);
+            cx.u64(rp + 48, 70);
+            cx.u64(rp + 56, 700);
+        }
+        Ok(vec![])
+    });
+    h.on("manifold:entity/entity#asset-key", |cx, args| {
+        let rp = args[3].i32() as u32;
+        let key: &[u8] = match args[2].i32() as u32 {
+            BLOOM => b"m:bloom",
+            _ => b"m:water",
+        };
+        let at = cx.alloc(key);
+        cx.u8(rp, 0);
+        cx.u8(rp + 4, 1);
+        cx.u32(rp + 8, at);
+        cx.u32(rp + 12, key.len() as u32);
+        Ok(vec![])
+    });
+    h
+}
+
+/// `by`: `Some(Player { peer: 9, player, body: 70 })`.
+fn by_player() -> Vec<u8> {
+    [vec![1], varint(0), varint(9), vec![0xAB; 16], varint(70)].concat()
+}
+
+/// A block's `on placed`, `on broken` and `on neighbour_changed` run on the cell
+/// the engine names, with their values: who did it (`Player?`), and a neighbour's
+/// place and types; a run a player caused acts as them [B1, B3; blocks-1].
+#[test]
+fn a_blocks_placement_break_and_neighbour_run_its_handlers() {
+    let linked = bloom_mod(
+        "block Bloom {
+    let grow_time = 8min
+
+    on placed(by: Player?) {
+        if let who = by {
+            world.set_block(block.position.above, to: @m:bloom) ?? return
+        }
+    }
+
+    on broken(by: Player?) {
+        if block.stage == 3 {
+            world.set_block(block.position, to: @m:water) ?? return
+        }
+    }
+
+    on neighbour_changed(at: BlockPos, was: Block, now: Block) {
+        if now == @m:water && at.y < block.position.y { block.stage = 4 }
+    }
+}
+",
+    );
+    // 27, `Placed { old: 0, by }`: the player's run sets the cell above as them.
+    let placed = [
+        varint(27),
+        cell_bytes([5, 64, -3]),
+        varint(1000),
+        varint(0),
+        varint(0),
+        by_player(),
+    ]
+    .concat();
+    let run = heard_on(&linked, bloom_host_with_player(), placed);
+    let a = asked(&run, "set-block");
+    assert_eq!(a.len(), 1);
+    assert_eq!(a[0][0], Val::I32(0), "as the player");
+    assert_eq!(a[0][1], Val::I64(9));
+    // An entity's placement names nobody: no edit.
+    let by_entity = [vec![1], varint(1), varint(44)].concat();
+    let placed = [
+        varint(27),
+        cell_bytes([5, 64, -3]),
+        varint(1000),
+        varint(0),
+        varint(0),
+        by_entity,
+    ]
+    .concat();
+    let run = heard_on(&linked, bloom_host_with_player(), placed);
+    assert!(asked(&run, "set-block").is_empty());
+    // 27, `Broken { new: 0, by: none }` of a bloom at stage 3: it reads as it was,
+    // and its edit acts as the mod.
+    let broken = [
+        varint(27),
+        cell_bytes([5, 64, -3]),
+        varint(1003),
+        varint(1),
+        varint(0),
+        vec![0],
+    ]
+    .concat();
+    let run = heard_on(&linked, bloom_host_with_player(), broken);
+    let a = asked(&run, "set-block");
+    assert_eq!(a.len(), 1);
+    assert_eq!(a[0][0], Val::I32(1), "as the mod");
+    assert_eq!(a[0][6..9], [Val::I32(5), Val::I32(64), Val::I32(-3)]);
+    // 27, `NeighbourChanged { neighbour: below, old: bloom, new: water, by: none
+    // }`: grown to 4.
+    let zig = |v: i32| varint(((v << 1) ^ (v >> 31)) as u32 as u64);
+    let neighbour = [
+        varint(27),
+        cell_bytes([5, 64, -3]),
+        varint(1001),
+        varint(2),
+        zig(5),
+        zig(63),
+        zig(-3),
+        varint(1000),
+        varint(2000),
+        vec![0],
+    ]
+    .concat();
+    let mut h = bloom_host_with_player();
+    h.on("manifold:world/block-values#type-of", |cx, args| {
+        let rp = args[1].i32() as u32;
+        cx.u8(rp, 0);
+        cx.u32(rp + 4, if args[0].i32() == 2000 { WATER } else { BLOOM });
+        Ok(vec![])
+    });
+    let run = heard_on(&linked, h, neighbour);
+    assert_eq!(set(&run).len(), 1, "water below: grown");
+    // The type's kinds, declared: placed 1, broken 2, neighbour changed 4.
+    let backend = engine::backend().expect("an engine");
+    let shape = &backend
+        .bundle
+        .schemas
+        .payloads
+        .get("mod-declarations")
+        .expect("the payload")
+        .shape;
+    let decls = patina_host::value::decode(&backend.bundle.schemas, shape, &linked.declarations)
+        .expect("the declarations decode");
+    let field = |v: &patina_host::Value, name: &str| -> patina_host::Value {
+        let v = match v {
+            patina_host::Value::Option(Some(inner)) => inner.as_ref(),
+            v => v,
+        };
+        v.field(name)
+            .unwrap_or_else(|| panic!("no `{name}`"))
+            .clone()
+    };
+    let events = field(&field(&decls, "script"), "block_events");
+    let patina_host::Value::List(events) = events else {
+        panic!("a list: {events:?}")
+    };
+    assert_eq!(events.len(), 1);
+    assert_eq!(field(&events[0], "kinds"), patina_host::Value::Uint(7));
 }

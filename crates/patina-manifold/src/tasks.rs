@@ -40,7 +40,7 @@ pub const PLAYERS_COUNT: &str = "patina.host.players.count";
 /// `() -> i64`: `world-time.now-ms`, Unix milliseconds fixed for the tick [A8].
 pub const NOW_MS: &str = "patina.host.now_ms";
 pub const ZONE_ONLY_TEAM: &str = "patina.host.zone.only_team";
-const FIND_BODY: &str = "patina.host.find_body";
+pub(crate) const FIND_BODY: &str = "patina.host.find_body";
 /// `(peer) -> (carrier handle, its lasting id)`: the carrier of the realm the
 /// player at `peer` is in; (0, 0) when they are in none [O8; rung 13].
 const REALM_CARRIER: &str = "patina.sys.realm_carrier";
@@ -923,7 +923,7 @@ impl Glue<'_> {
 
     /// `find_body(peer) -> (found, hi, lo, body, body_id)`: a connected player's
     /// durable id and body, by peer.
-    fn find_body(&self, m: &mut Module) -> Result<Function, String> {
+    pub(crate) fn find_body(&self, m: &mut Module) -> Result<Function, String> {
         let iface = format!("manifold:entity/entity@{}", self.resolved.version);
         let ret = self.types.result_of(&iface, "players")?;
         let (po, ok, _) = self.types.result_payload(&ret)?;

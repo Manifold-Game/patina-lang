@@ -702,3 +702,17 @@ host fn World.break_block(at: BlockPos, drops: bool = true) fails EditError = "g
 // Put the items on the ground at the middle of a place, in the code's world. Where
 // the ground can't take them the run fails, and is undone: nothing is lost [B7].
 host fn World.drop(stack: ItemStack, at: BlockPos) = "guest:world.drop"
+// The block at a place read as one type, written `world.block_at(p, as:
+// @base:farmland)`: none where it isn't loaded or holds another type. Its
+// properties read as that type's definition gives them (`soil.moisture`), as they
+// were when it was read [B6].
+host fn World.block_as(at: BlockPos, as: Block) -> Block? = "guest:world.block_as"
+// A block of this type now stands where another type was: the player who placed it,
+// none when the world or a mod did, or a creature [B3]. Its edits act as that player.
+host event Block.placed(by: Player?) = "Block.placed"
+// The block is gone: who broke it. `block` reads as it was, and its properties
+// can't be written: its cell holds what replaced it [B3].
+host event Block.broken(by: Player?) = "Block.broken"
+// A block beside it (a face away) changed type or state: where, what was there and
+// what is there now, and who changed it [B1].
+host event Block.neighbour_changed(at: BlockPos, was: Block, now: Block, by: Player?) = "Block.neighbour_changed"

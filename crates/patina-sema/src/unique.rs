@@ -1739,6 +1739,7 @@ impl Pass<'_> {
             | ExprKind::ToInt(_, x)
             | ExprKind::ToFloat(x)
             | ExprKind::VecOp(_, x)
+            | ExprKind::BlockOf { value: x, .. }
             | ExprKind::ThingEntity(x)
             | ExprKind::Count(x)
             | ExprKind::ToTrait { value: x, .. }

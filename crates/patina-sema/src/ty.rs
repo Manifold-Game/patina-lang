@@ -163,6 +163,7 @@ static MAPS: Store<(Ty, Ty)> = store();
 static RANGES: Store<Ty> = store();
 static STRUCTS: Store<StructTy> = store();
 static PAYLOADS: Store<PayloadTy> = store();
+static BLOCK_STATES: Store<String> = store();
 
 fn lock<T>(store: &Store<T>) -> MutexGuard<'_, Table<T>> {
     // A panic while interning leaves the table whole (a value is added at the end).
@@ -212,12 +213,13 @@ pub fn interned() -> usize {
         + lock(&RANGES).count
         + lock(&STRUCTS).count
         + lock(&PAYLOADS).count
+        + lock(&BLOCK_STATES).count
 }
 
-/// Free every interned value (struct shapes, enums whose cases carry values, and the
-/// optional, list, map and range types) and start the next generation. Interning
-/// keeps one of each shape for good otherwise: a language server whose writer edits
-/// a struct's declaration makes a shape per edit.
+/// Free every interned value (struct shapes, enums whose cases carry values, the
+/// optional, list, map and range types, and blocks read as a type) and start the
+/// next generation. Interning keeps one of each shape for good otherwise: a language
+/// server whose writer edits a struct's declaration makes a shape per edit.
 ///
 /// A [`Ty`] made before the call still compares and copies, and panics if what it
 /// points at is followed (its fields, its name), so a holder that was missed fails
@@ -241,6 +243,7 @@ pub unsafe fn collect() {
         lock(&STRUCTS),
         lock(&PAYLOADS),
     );
+    let mut block_states = lock(&BLOCK_STATES);
     GENERATION.fetch_add(1, Ordering::Relaxed);
     free(&mut opts);
     free(&mut lists);
@@ -248,6 +251,7 @@ pub unsafe fn collect() {
     free(&mut ranges);
     free(&mut structs);
     free(&mut payloads);
+    free(&mut block_states);
 }
 
 /// A type of the host's prelude (`host type Item: asset(item)`), by its index there.
@@ -318,6 +322,10 @@ pub enum Ty {
     Amount(u16),
     /// A paused call running alongside (`start f()`), by its task id [M3].
     Task,
+    /// A block read as one type (`world.block_at(p, as: @base:farmland)`), by the
+    /// type's key: the cell's value as read, whose properties are read as the
+    /// type's definition gives them [B6; blocks-1]. No type a script writes.
+    BlockState(Interned<String>),
     /// A value that may be missing (`Task?`, `Team?`) [F1].
     Opt(Interned<Ty>),
     /// `none` before the context says what it is missing.
@@ -390,6 +398,11 @@ impl Ty {
 
     /// A range of `of`: ints, or a float or quantity. Range types are interned, so
     /// a type stays `Copy` [T4].
+    /// A block read as the type `key` [B6; blocks-1].
+    pub fn block_state(key: &str) -> Ty {
+        Ty::BlockState(intern(&BLOCK_STATES, key.to_string()))
+    }
+
     pub fn range(of: Ty) -> Ty {
         if of.is_error() {
             return of;
@@ -650,6 +663,7 @@ impl fmt::Display for Ty {
             Ty::Component(_) | Ty::Remote(_) => "{component}",
             Ty::Amount(_) => "{amount}",
             Ty::Task => "Task",
+            Ty::BlockState(k) => return write!(f, "@{} as read", **k),
             Ty::Opt(t) => return write!(f, "{t}?"),
             Ty::None => "none",
             Ty::Unit => "nothing",

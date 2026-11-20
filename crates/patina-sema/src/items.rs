@@ -93,6 +93,10 @@ pub struct Assets {
     /// from. A dependency's are not here: a block script serves only its own mod's
     /// blocks.
     blocks: BTreeMap<String, crate::blocks::BlockDef>,
+    /// A dependency's block definitions, by key: what a block read as one of its
+    /// types (`world.block_at(p, as: @base:farmland)`) is typed from [B6;
+    /// blocks-1]. No script of this mod serves them.
+    other_blocks: BTreeMap<String, crate::blocks::BlockDef>,
     /// The mod's own brains and state trees, by key [H2]: what its hooks are
     /// checked against, both ways. A dependency's are not here.
     brains: BTreeMap<String, crate::brains::BrainDef>,
@@ -149,6 +153,17 @@ impl Assets {
         self.blocks.values()
     }
 
+    /// A dependency's block definition (`key` is also a `block`) [B6; blocks-1].
+    pub fn add_other_block(&mut self, def: crate::blocks::BlockDef) {
+        self.add("block", def.key.clone());
+        self.other_blocks.insert(def.key.clone(), def);
+    }
+
+    /// The definition of block type `key`: the mod's own, else a dependency's.
+    pub fn block_def(&self, key: &str) -> Option<&crate::blocks::BlockDef> {
+        self.blocks.get(key).or_else(|| self.other_blocks.get(key))
+    }
+
     /// `key` is (also) a `kind`.
     pub fn add(&mut self, kind: &str, key: impl Into<String>) {
         self.kinds
@@ -167,6 +182,9 @@ impl Assets {
         }
         for def in other.blocks.values() {
             self.blocks.insert(def.key.clone(), def.clone());
+        }
+        for def in other.other_blocks.values() {
+            self.other_blocks.insert(def.key.clone(), def.clone());
         }
         for def in other.brains.values() {
             self.brains.insert(def.key.clone(), def.clone());

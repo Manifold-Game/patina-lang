@@ -242,6 +242,22 @@ fn rows() -> Vec<(&'static str, i64)> {
             "world.clock.is_night, further",
             night,
         ),
+        // blocks-1 [B6].
+        (
+            "world.can_edit, first",
+            "world.can_edit, further",
+            "        if world.can_edit(block.position.above) { return }\n",
+        ),
+        (
+            "world.break_block, first",
+            "world.break_block, further",
+            "        world.break_block(block.position.above) ?? return\n",
+        ),
+        (
+            "a block read as a type, first",
+            "a block read as a type, further",
+            "        if let b = world.block_at(block.position.above, as: @m:bloom) {\n            if b.stage == 2 { return }\n        }\n",
+        ),
     ] {
         let a = size(one(&lines(line, 1))) - size(one(&timer0));
         let b = size(one(&lines(line, 2))) - size(one(&lines(line, 1)));
@@ -260,6 +276,30 @@ fn rows() -> Vec<(&'static str, i64)> {
         "random_offset",
         size(one(&lines(offset, 1))) - size(one(&lines(plain_offset, 1))),
     ));
+    // blocks-1 [B7]: what a drop costs beside a mint, against a gift.
+    out.push((
+        "world.drop, beside a mint",
+        size(one(&bloom_use(
+            "        world.drop(ItemStack.mint(@m:petal, count: 2, reason: \"picked\"), at: block.position)\n",
+        ))) - size(one(&bloom_use(""))),
+    ));
+    // blocks-1 [B1, B3]: a block's placement, break and neighbour's change.
+    for (what, handler) in [
+        ("on placed(by)", "on placed(by: Player?)"),
+        ("on broken(by)", "on broken(by: Player?)"),
+        (
+            "on neighbour_changed(at, was, now, by)",
+            "on neighbour_changed(at: BlockPos, was: Block, now: Block, by: Player?)",
+        ),
+    ] {
+        out.push((
+            what,
+            size(one(&bloom(
+                "",
+                &format!("\n    {handler} {{\n        return\n    }}\n"),
+            ))) - size(one(&timer0)),
+        ));
+    }
     out.push((
         "ItemStack.mint and player.receive",
         size(one(&bloom_use(
@@ -388,6 +428,19 @@ const GATES: &[(&str, i64)] = &[
     ("an entity task, first", 4712),                  // measured 4284 (stage 10)
     ("a task on a block, beside entity tasks", 4313), // measured 3921 (stage 10)
     ("emit from a block", 992),                       // measured 902
+    // blocks-1: measured against engine `7dca445032`. A timer's cells each run in a
+    // nested run of their own since blocks-1 (D06): "a block timer, further" 1,014
+    // and "on catch_up" 1,661 (986 and 1,631 before).
+    ("world.can_edit, first", 702),                   // measured 639
+    ("world.can_edit, further", 56),                  // measured 51
+    ("world.break_block, first", 1114),               // measured 1013
+    ("world.break_block, further", 52),               // measured 48
+    ("a block read as a type, first", 3467),          // measured 3152
+    ("a block read as a type, further", 74),          // measured 68
+    ("world.drop, beside a mint", 2449),              // measured 2227
+    ("on placed(by)", 3873),                          // measured 3521
+    ("on broken(by)", 3880),                          // measured 3528
+    ("on neighbour_changed(at, was, now, by)", 4922), // measured 4475
     ("the nightbloom's mod", 29656),                  // measured 26960
     ("the conveyor's mod", 23810),                    // measured 21646
 ];

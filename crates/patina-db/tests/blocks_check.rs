@@ -607,3 +607,98 @@ fn a_break_forgets_what_was_known_and_asking_does_not() {
     );
     assert!(errors(&d).is_empty(), "{d:#?}");
 }
+
+const POT_DEF: &str = r#"Block(
+    name: "m:pot",
+    properties: [(name: "soil", kind: Int(min: 1, max: 3), default: 1)],
+)"#;
+
+/// blocks-1: another block's properties, read as its type with
+/// `world.block_at(p, as: @kind)`, typed from that type's definition: the mod's own
+/// or a dependency's [B6; dec:989-991].
+#[test]
+fn a_block_read_as_a_type_is_typed_from_its_definition() {
+    let body = "    let grow_time = 8min\n\n    on every ~grow_time {\n        let pot = world.block_at(block.position.below, as: @m:pot) ?? return\n        if pot.soil > 2 { block.lit = true }\n        if let b = world.block_at(block.position.above, as: @m:bloom) {\n            if b.stage == 4 { block.stage = 1 }\n        }\n    }";
+    let src = format!("block Bloom {{\n{body}\n}}\n");
+    let d = diagnostics(
+        &[("bloom.pta", &src)],
+        &[("bloom.ron", BLOOM_DEF), ("pot.ron", POT_DEF)],
+    );
+    assert!(errors(&d).is_empty(), "{d:#?}");
+    // A dependency's definition types it too.
+    let backend =
+        backend().expect("an engine checkout: PATINA_MANIFOLD_ENGINE, or one linked at engine/");
+    let mut db = db(
+        &backend,
+        &[("bloom.pta", &src)],
+        &[("bloom.ron", BLOOM_DEF)],
+    );
+    let mut assets = Assets::parse("item m:petal\nblock m:grass\nblock m:water\n");
+    assets.add_block(patina_manifold::block_defs::read("bloom.ron", BLOOM_DEF).unwrap());
+    assets.add_other_block(patina_manifold::block_defs::read("pot.ron", POT_DEF).unwrap());
+    db.set_assets(assets);
+    let d = db.build("m", &Default::default()).diagnostics;
+    assert!(errors(&d).is_empty(), "{d:#?}");
+}
+
+#[test]
+fn what_a_block_read_as_a_type_refuses() {
+    for (line, code, words) in [
+        (
+            "let p = world.block_at(block.position.below, as: @m:pot) ?? return\n        if p.dirt > 1 { return }",
+            "P0464",
+            "`m:pot` has no `dirt`: its properties are those of pot.ron (soil)",
+        ),
+        (
+            "let b = world.block_at(block.position.below, as: @m:bloom) ?? return\n        if b.colour == 1 { return }",
+            "P0463",
+            "a property that names its values (`colour`: red, blue) isn't built in this compiler yet",
+        ),
+        (
+            "let g = world.block_at(block.position.below, as: @m:grass) ?? return",
+            "P0499",
+            "no definition of `m:grass` is known, so its properties can't be read",
+        ),
+        (
+            "let k = @m:pot\n        let p = world.block_at(block.position.below, as: k) ?? return",
+            "P0490",
+            "the type a block is read as is written out here",
+        ),
+    ] {
+        let src = format!(
+            "block Bloom {{\n    let grow_time = 8min\n\n    on every ~grow_time {{\n        {line}\n    }}\n}}\n"
+        );
+        let d = diagnostics(
+            &[("bloom.pta", &src)],
+            &[("bloom.ron", BLOOM_DEF), ("pot.ron", POT_DEF)],
+        );
+        let e = errors(&d);
+        assert!(
+            e.iter().any(|(c, m)| *c == code && m.starts_with(words)),
+            "{line}\nwanted {code}: {words}\ngot {e:#?}"
+        );
+    }
+}
+
+/// blocks-1: a block hears its placement, its break and a neighbour's change
+/// [B1, B3]. In `on broken` its properties read as they were and can't be written
+/// (P0498): its cell holds what replaced it.
+#[test]
+fn a_block_hears_its_placement_break_and_neighbours() {
+    let d = bloom(
+        "    let grow_time = 8min\n\n    on placed(by: Player?) {\n        block.stage = 1\n    }\n\n    on broken {\n        if block.stage == 4 { world.set_block(block.position, to: @m:bloom) ?? return }\n    }\n\n    on neighbour_changed(at: BlockPos, was: Block, now: Block, by: Player?) {\n        if now == @m:water { block.lit = true }\n    }",
+    );
+    assert!(errors(&d).is_empty(), "{d:#?}");
+    let src = "block Bloom {\n    let grow_time = 8min\n\n    on broken(by: Player?) {\n        block.stage = 0\n    }\n}\n";
+    let d = diagnostics(&[("bloom.pta", src)], &[("bloom.ron", BLOOM_DEF)]);
+    let e = d.iter().find(|d| d.code == "P0498").expect("P0498");
+    assert_eq!(at(src, e), "stage");
+    assert!(
+        e.message.starts_with("the block is broken"),
+        "{}",
+        e.message
+    );
+    let d = bloom("    let grow_time = 8min\n\n    on neighbor_changed {\n        return\n    }");
+    let e = d.iter().find(|d| d.code == "P0501").expect("P0501");
+    assert_eq!(e.help.as_deref(), Some("did you mean `neighbour_changed`?"));
+}

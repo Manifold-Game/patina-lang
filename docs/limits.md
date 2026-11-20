@@ -646,9 +646,29 @@ A `string` is for keys and ids; `text` is for players, and has none of these.
   `[permissions] uses` in its `mod.toml`: a block whose properties aren't its type's
   defaults needs it. Without it the run fails at the line, in the engine's words. The
   compiler does not check a mod's `uses` when it builds.
-- **`world.set_block` in a run a player caused** (a block's `on use`) acts as that
-  player: the mod needs `build.act-as-player`, and the player's own rights and the
-  protections they pass are checked. In any other run it acts as the mod.
+- **`world.set_block` in a run a player caused** (a block's `on use`, or an
+  `on placed`, `on broken` or `on neighbour_changed` whose `by` is a player) acts as
+  that player: the mod needs `build.act-as-player`, and the player's own rights and
+  the protections they pass are checked. In any other run it acts as the mod. So do
+  `world.break_block` and `world.can_edit` without `by:`.
+- **`world.can_edit(p)`** is `false` for any refusal, a place not loaded included;
+  it says nothing of why. **`world.break_block`** gives nothing back: read
+  `world.block_at` before it to know what was there.
+- **`world.drop(stack, at:)`** drops at the middle of the place. Where the ground
+  can't take the items (the place isn't loaded, the game has no dropped items, the
+  ground is full) the run fails in the engine's words and is undone, so nothing is
+  lost. Outside a block's code it drops in the world `world.block_at` reads there.
+- **`world.block_at(p, as: @kind)`** reads a block of another type, its properties
+  as its definition gives them: the mod's own or a dependency's. A type whose
+  definition isn't known is P0499; a property that names its values is P0463, as on
+  the run's own block. The block is as it was read: no edit goes through it. Its
+  property is read from the block itself, not through `?.` (`if let b = … { b.stage }`):
+  `?.` calls only a function that gives nothing (P0908).
+- **`on broken`** reads the block as it was, and refuses writing its properties
+  (P0498): its cell holds what replaced it. A function it calls is not checked for
+  that, and a property it sets would put the broken block back.
+- **`needs` on a block** is refused (P0456): the engine keeps block components on a
+  cell, but a run can neither read nor write one yet (blocks-1 E3).
 - **In the game a block's stages look the same:** a definition gives one look and one
   light to every state of a type until the engine draws states apart (E14). A
   nightbloom grows, but a player sees it only by using it.
@@ -659,11 +679,11 @@ A `string` is for keys and ids; `text` is for players, and has none of these.
   the timer's code is felt at its next run.
 - **A block's other settings are its kind's**, read when its code runs, so a change
   to them in data reaches the code without building the mod again.
-- **A failed run of a block** fails its batch: the engine hands a mod a timer's runs of
-  one tick (or a type's catch-ups) as one record, and a run that fails drops that
-  record, so the other cells in it don't run that tick. The failure is said in words.
-  (Each run undone alone and said once with a count, as entity timers are, waits on
-  the engine.)
+- **A failed run of a block** is undone alone: each cell of a timer's runs (or of a
+  type's catch-ups) runs on its own, and a cell whose run fails is dropped and named
+  while the rest run. The engine's feed says a repeated failure once with a count.
+  A tick reruns the handler system at most 8 times: past 8 failing cells, the rest
+  of that tick's runs wait for the next tick.
 - **A block's event** (`emit thawed()`) is heard in the next tick by its type's own
   handlers on that cell. If the cell has changed by then, the handler runs on what it
   holds, and reading a property its new type lacks fails the run.

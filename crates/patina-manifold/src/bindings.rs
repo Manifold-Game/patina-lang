@@ -169,6 +169,8 @@ pub enum Lowering {
     BreakBlock,
     /// Items put on the ground at a place [B7; blocks-1].
     WorldDrop,
+    /// A block read as a type: `world.block_at(p, as: @kind)` [B6; blocks-1].
+    BlockAs,
     /// Whether the sun is down where the run is [A8].
     IsNight,
     /// `world.clock.now`: the world's time of day [A8].
@@ -565,6 +567,7 @@ fn guest_reads(target: &str, read_mode: &dyn Fn(&str) -> bool) -> bool {
         | "guest:zone.only_team"
         | "guest:block.near"
         | "guest:world.block_at"
+        | "guest:world.block_as"
         | "guest:world.is_empty" => true,
         "guest:world.can_edit" => read_mode("manifold:world/world-edit#may-edit"),
         t => CREATURE_CALLS
@@ -846,6 +849,7 @@ pub fn resolve(bundle: &HostBundle, prelude: &HostPrelude) -> Result<Resolved, S
             Some("guest:world.can_edit") => Lowering::CanEdit,
             Some("guest:world.break_block") => Lowering::BreakBlock,
             Some("guest:world.drop") => Lowering::WorldDrop,
+            Some("guest:world.block_as") => Lowering::BlockAs,
             Some("guest:clock.is_night") => Lowering::IsNight,
             Some("guest:clock.now") => Lowering::ClockNow,
             Some("guest:stack.mint") => Lowering::StackMint,
