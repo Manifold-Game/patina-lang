@@ -406,3 +406,73 @@ fn a_list_changed_only_by_add_is_written_back() {
     let after = run.host().parts[&(4, part("queue"))].clone();
     assert_eq!(after, Bytes::default().uint(2).int(4).int(5).done());
 }
+
+// ---- stage 4: maps as values (C03) -------------------------------------------------
+
+const TALLY: &str = "enum Side { left, right }
+
+component Tally {
+    var by_side: [Side: int] = [:]
+    var scores: [string: int] = [:]
+    var seen: [Player: int] = [:]
+    var out = 0
+
+    on use(by) {
+        by_side[.left, or: 0] += 1
+        by_side[.right, or: 10] += 2
+        scores[\"a\", or: 0] += 5
+        var local: [int: int] = [:]
+        local[3] = 4
+        let copy = local
+        local[3] = 9
+        out = (copy[3] ?? 0) * 10 + (local[3] ?? 0) + by_side.count * 100
+    }
+}
+";
+
+/// Maps through a component's part and in a run, compiled: enum keys kept as the
+/// engine's list of `{ key, value }` (a case by its place), `or:` and `+=` on a
+/// var's map, a local map and its copy; a player key has its role.
+#[test]
+fn maps_as_values_compiled() {
+    let Some(backend) = backend() else { return };
+    let linked = linked(build(&backend, &[("tally.pta", TALLY)]));
+    let decls = declared(&backend, &linked);
+    let mut roles = Vec::new();
+    for r in items(at(&decls, "script.field_roles")) {
+        let role = match at(r, "role") {
+            Value::Variant(n, _) => n.clone(),
+            other => format!("{other:?}"),
+        };
+        roles.push((text(at(r, "field")).to_string(), role));
+    }
+    assert!(
+        roles.contains(&("seen.key".into(), "Player".into())),
+        "{roles:?}"
+    );
+    let mut h = Scripted::new();
+    h.parts
+        .insert((4, part("tally")), default_of(&decls, "tally"));
+    let mut run = Run::new(&linked, h);
+    for _ in 0..2 {
+        run.dispatch("Tally", "use", (4, 40), (5, 50)).unwrap();
+    }
+    let after = run.host().parts[&(4, part("tally"))].clone();
+    let want = Bytes::default()
+        // by_side: left 2, right 14.
+        .uint(2)
+        .uint(0)
+        .int(2)
+        .uint(1)
+        .int(14)
+        // scores: a 10.
+        .uint(1)
+        .text("a")
+        .int(10)
+        // seen: none.
+        .uint(0)
+        // out: the copy kept 4, the local 9, two sides.
+        .int(40 + 9 + 200)
+        .done();
+    assert_eq!(after, want);
+}

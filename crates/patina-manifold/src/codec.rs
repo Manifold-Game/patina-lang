@@ -921,6 +921,11 @@ fn decode_rows(
         let done = b.bin32(BinOp::GeS, l(i), l(n));
         b.emit(Inst::BrIf(l(done), 1));
         let mut k = 0;
+        // An enum's case is a whole int in a key's row: its other bytes are 0
+        // [lang-core-2].
+        if matches!(key, Ty::Enum(_)) {
+            b.store(MemTy::I64, l(row), 0, patina_ir::build::i64c(0));
+        }
         decode_cells(b, key, p, row, 0, &mut k);
         decode_cells(b, value, p, row, 0, &mut k);
         b.assign(
@@ -1258,7 +1263,10 @@ pub fn decode_cells(b: &mut FnBuilder, ty: Ty, p: Local, f: Local, offset: u32, 
             }
         }
         // A moment is milliseconds, an `I64` [A8].
-        Ty::Int | Ty::Moment => {
+        // A team (a placed thing) is its lasting id, an int [lang-core-2].
+        t if matches!(t, Ty::Int | Ty::Moment)
+            || matches!(t, Ty::Host(h) if h.repr == patina_sema::Repr::Placed) =>
+        {
             let u = read_varint(b, p);
             let half = b.bin64(BinOp::ShrU, l(u), i64c(1));
             let low = b.bin64(BinOp::And, l(u), i64c(1));
@@ -1471,7 +1479,10 @@ pub fn encode_cells(b: &mut FnBuilder, ty: Ty, p: Local, f: Local, offset: u32, 
             b.assign(p, patina_ir::Expr::Op(l(next)));
             *k += 2;
         }
-        Ty::Int | Ty::Moment => {
+        // A team (a placed thing) is its lasting id, an int [lang-core-2].
+        t if matches!(t, Ty::Int | Ty::Moment)
+            || matches!(t, Ty::Host(h) if h.repr == patina_sema::Repr::Placed) =>
+        {
             let v = b.load(MemTy::I64, l(f), at(*k));
             write_zigzag(b, p, v);
             *k += 1;

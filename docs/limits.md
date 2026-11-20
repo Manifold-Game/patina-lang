@@ -185,25 +185,34 @@ Limits are for each mod, each tick:
 
 ## Maps
 
-- A map's keys are `int`s, `string`s or `Player`s: "a map's keys are ints, strings or
-  players in this compiler". A string key is found by its bytes (`"{quest}/{task}"`
-  made twice is one key), a player by their lasting id; `player.id` is that id as
-  text, for a key that joins it with something else. A map that holds items or coins
-  has `int` keys (its entries' cells are named by the key): "a map that holds items
-  or coins has int keys in this compiler".
-- A map's value may be a `string`, or a struct with `string` fields
-  (`counts: [string: Tally]`, `struct Tally { count: int, kind: string }`); a struct
-  nested in that struct may not hold one.
-- A map lives in a component's `var` (or `sync var`) and nowhere else, and starts
-  empty, `[:]`, with its type written. It can't be copied, passed, given back, written
-  out with entries, kept in a struct, or hold a map or a list.
+- A map's keys are `int`s, `string`s, `Player`s, enum cases or teams: "a map's keys
+  are ints, strings, players, enum cases or teams in this compiler". A string key is
+  found by its bytes (`"{quest}/{task}"` made twice is one key), a player by their
+  lasting id, a team by its; `player.id` is that id as text, for a key that joins it
+  with something else. Floats, quantities, bools, text, structs and entities are not
+  keys (PROVISIONAL). A map that holds items or coins has `int` keys (its entries'
+  cells are named by the key): "a map that holds items or coins has int keys in this
+  compiler".
+- A map is a value: kept in a local, passed, given back, in a struct's field, a
+  list's item or another map's value, and copying one copies it: two names never
+  share one map. A copy costs one store; the first change through either name after
+  it makes new rows once. A map that holds items or coins is not a value: it stays in
+  its var. A component `var`'s map holds a `string`, or a struct with `string`
+  fields (`counts: [string: Tally]`, `struct Tally { count: int, kind: string }`); a
+  struct nested in that struct may not hold one.
+- A map is written out empty, `[:]`, where its type is known (a var's type, a
+  parameter's, a field's); entries are put in with `m[key] = value`. `==` on maps is
+  not built (PROVISIONAL).
 - Its entries are in the order they were added; setting a key that is there keeps
   its place.
-- `m[k]` is `V?`; `m[k] = v` adds or replaces; `contains(k)`, `remove(k)`, `count`,
-  `keys`, `values`; `for k, v in m` goes over the map as it was when the loop began,
-  so taking entries out inside the loop changes neither the turns nor what each turn
-  sees. Not built: `m[k, or: d]`, `+=` through a key (write
-  `scores[k] = (scores[k] ?? 0) + 1`).
+- `m[k]` is `V?`, and `m[k, or: d]` a `V` (`d` worked out only when the key has no
+  entry); `m[k] = v` adds or replaces; `m[k, or: d] += v` (and `-=`, `*=`, `/=`)
+  works the key out once; `contains(k)`, `remove(k)`, `count`, `keys`, `values`;
+  `for k, v in m` goes over the map as it was when the loop began, so taking entries
+  out inside the loop changes neither the turns nor what each turn sees. A map is
+  changed through a `var` (a local's or a component's): `m[k] += v` without `or:`
+  is refused ("`+=` through a key needs a default for a missing key"), and so is a
+  change to a map read out of something else ("changes a map kept in a `var`").
 - **A run reads a map whole.** A run of the component decodes the map from its part
   when it starts, whatever it touches: about 140 fuel an entry for a map of ints and
   330 for a struct of three fields (at 1,000 entries 144,000 and 327,000 fuel, parts

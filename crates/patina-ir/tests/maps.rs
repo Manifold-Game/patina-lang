@@ -270,7 +270,7 @@ fn what_a_map_is_not() {
         [
             ("P0920", 2),
             ("P0920", 3),
-            ("P0920", 6),
+            // `let d = c`: a map is a value since lang-core-2 (stage 4).
             ("P0920", 7),
             ("P0205", 8),
             ("P0920", 9),
@@ -279,13 +279,13 @@ fn what_a_map_is_not() {
     );
     assert_eq!(
         e[0].2,
-        "a map's keys are ints, strings or players in this compiler, and this is a float"
+        "a map's keys are ints, strings, players, enum cases or teams in this compiler, and this is a float"
     );
     assert_eq!(e[1].2, "a map starts empty in this compiler: `[:]`");
     assert_eq!(
         e[2].2,
-        "a map is read by its keys in this compiler: `listings[id]`, `listings.values`, or a loop over it"
+        "`+=` through a key needs a default for a missing key"
     );
-    assert_eq!(e[4].2, "a map has no `first` in this compiler");
-    assert_eq!(e[5].2, "a loop over a map names its key and its value");
+    assert_eq!(e[3].2, "a map has no `first` in this compiler");
+    assert_eq!(e[4].2, "a loop over a map names its key and its value");
 }

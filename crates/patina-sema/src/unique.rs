@@ -1050,6 +1050,24 @@ impl Pass<'_> {
                 };
                 self.run_loop(*range, None, &[(*local, item)], body, &[]);
             }
+            // A map value holds nothing unique [lang-core-2].
+            Stmt::ForMapAt {
+                key,
+                value,
+                map,
+                body,
+                range,
+            } => {
+                let v = self.value(map);
+                self.read(&v, None);
+                self.run_loop(
+                    *range,
+                    None,
+                    &[(*key, Val::Plain), (*value, Val::Plain)],
+                    body,
+                    &[],
+                );
+            }
             Stmt::MapSet {
                 var, key, value, ..
             } => {
@@ -1667,6 +1685,31 @@ impl Pass<'_> {
                 }
                 Val::Plain
             }
+            // A map value holds nothing unique: what it is asked reads [lang-core-2].
+            ExprKind::MapAt { home, key, or, .. } => {
+                if let crate::thir::MapHome::Value(m) = home {
+                    let v = self.value(m);
+                    self.read(&v, None);
+                }
+                for x in [Some(key), or.as_ref()].into_iter().flatten() {
+                    let v = self.value(x);
+                    self.read(&v, None);
+                }
+                Val::Plain
+            }
+            ExprKind::MapPut { key, value, .. } => {
+                for x in [key, value] {
+                    let v = self.value(x);
+                    self.read(&v, None);
+                }
+                Val::Plain
+            }
+            ExprKind::MapAllOf { map, .. } => {
+                let v = self.value(map);
+                self.read(&v, None);
+                Val::Plain
+            }
+            ExprKind::EmptyMap => Val::Plain,
             // A list holds no unique value: its changes read what they are given.
             ExprKind::ListSet {
                 list, index, value, ..

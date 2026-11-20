@@ -1551,7 +1551,14 @@ fn role_paths(ty: Ty, path: String, out: &mut Vec<(String, &'static str)>) {
                 role_paths(*t, format!("{path}.{n}"), out);
             }
         }
-        Ty::Map(kv) => role_paths(kv.1, format!("{path}.value"), out),
+        // A map's key and value by their record's names: a player key is a
+        // player's too [lang-core-2].
+        Ty::Map(kv) => {
+            if matches!(kv.0, Ty::Player | Ty::Moment) {
+                role_paths(kv.0, format!("{path}.key"), out);
+            }
+            role_paths(kv.1, format!("{path}.value"), out)
+        }
         // A list's items are at the list's own path: the engine walks into each
         // [lang-core-2].
         Ty::List(t) => role_paths(*t, path, out),

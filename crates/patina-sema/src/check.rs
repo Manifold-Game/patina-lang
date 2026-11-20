@@ -27,8 +27,8 @@ use crate::items::{
 use crate::prelude::{HostPrelude, MemberKind};
 use crate::thir::{
     AmountOp, Arm, BinOp, BodyKind, Expr, ExprKind, InterpPart, ListEdit, ListFn, Local, LocalId,
-    MapAll, MapOp, Node, Pat, Place, QueryOf, RaceArm, RangeKind, RoundMode, Stmt, StrOp, Trigger,
-    TypedBody, UnOp, VecOp, Wait, WaitKind,
+    MapAll, MapHome, MapOp, Node, Pat, Place, QueryOf, RaceArm, RangeKind, RoundMode, Stmt, StrOp,
+    Trigger, TypedBody, UnOp, VecOp, Wait, WaitKind,
 };
 use crate::ty::{Names, Ty};
 
@@ -1422,6 +1422,11 @@ impl Cx<'_> {
                 | ExprKind::TraitCall { .. }
                 | ExprKind::ListAdd { .. }
                 | ExprKind::ListEdit { .. }
+                | ExprKind::MapPut { .. }
+                | ExprKind::MapAt {
+                    op: MapOp::Remove,
+                    ..
+                }
                 | ExprKind::AddComponent { .. }
                 | ExprKind::Print { .. }
                 | ExprKind::AmountVar { .. }
@@ -3005,7 +3010,7 @@ impl Cx<'_> {
     fn expr_end(&mut self, out: &mut Expr, map_ok: bool, expected: Option<Ty>) {
         // A map is asked what it holds, or looped over: it is not a value of its
         // own in this compiler [A5].
-        if !map_ok && matches!(out.ty, Ty::Map(_)) {
+        if !map_ok && matches!(out.ty, Ty::Map(kv) if kv.1.is_unique()) {
             self.not_a_map_value(out);
         }
         if let Some(want) = expected {
@@ -3057,15 +3062,21 @@ impl Cx<'_> {
                 error_expr(range)
             }
             AK::Index { base, args } => self.index(e, base, &args),
-            AK::Map(_) => {
-                // `[:]` is a map var's starting value; a map is not a value [A5].
-                self.report(diag(|| {
-                    Diagnostic::error(
-                        "P0920",
-                        range,
-                        "a map is written only as a var's starting value in this compiler: `var listings: [int: Listing] = [:]`",
-                    )
-                }));
+            // `[:]` where a map is wanted: no entries [A5; lang-core-2].
+            AK::Map(entries) if entries.is_empty() && matches!(expected, Some(Ty::Map(_))) => {
+                Expr {
+                    kind: ExprKind::EmptyMap,
+                    ty: expected.unwrap_or(Ty::Error),
+                    range,
+                }
+            }
+            AK::Map(entries) => {
+                let words = if entries.is_empty() {
+                    "`[:]` is an empty map: say what it maps where it is kept, `var counts: [string: int] = [:]`"
+                } else {
+                    "a map is written out empty in this compiler, `[:]`: put its entries in with `m[key] = value`"
+                };
+                self.report(diag(|| Diagnostic::error("P0920", range, words)));
                 error_expr(range)
             }
             _ => error_expr(range),
@@ -9158,7 +9169,7 @@ impl Cx<'_> {
                 range,
                 "a map is read by its keys in this compiler: `listings[id]`, `listings.values`, or a loop over it",
             )
-            .help("a map stays in its var: it can't be copied, passed or given back")
+            .help("a map that holds something unique stays in its var: it can't be copied, passed or given back")
         }));
     }
 
@@ -9216,32 +9227,71 @@ impl Cx<'_> {
             self.args_alone(Some(args));
             return error_expr(range);
         }
-        let Some((var, key_ty, value_ty)) = self.map_of(&m) else {
-            if !matches!(m.ty, Ty::Map(_)) {
-                let what = self.a(m.ty);
-                let at = m.range;
-                self.report(diag(|| {
-                    Diagnostic::error(
-                        "P0920",
-                        at,
-                        format!("only a map is read by a key in brackets, and this is {what}"),
-                    )
-                }));
-            }
+        let Some((key_ty, value_ty)) = m.ty.map_types() else {
+            let what = self.a(m.ty);
+            let at = m.range;
+            self.report(diag(|| {
+                Diagnostic::error(
+                    "P0920",
+                    at,
+                    format!("only a map is read by a key in brackets, and this is {what}"),
+                )
+            }));
             self.args_alone(Some(args));
             return error_expr(range);
         };
-        let Some(key) = self.map_key(args, key_ty, range) else {
+        let Some((key, or)) = self.map_key_or(args, key_ty, value_ty, range) else {
             return error_expr(range);
         };
-        Expr {
-            kind: ExprKind::MapKey {
-                op: MapOp::Get,
-                var,
-                key: Box::new(key),
+        match (&m.kind, or) {
+            // A component var's map asked by its name, as before [A5].
+            (ExprKind::Var(i), None) => Expr {
+                kind: ExprKind::MapKey {
+                    op: MapOp::Get,
+                    var: *i,
+                    key: Box::new(key),
+                },
+                ty: Ty::opt(value_ty),
+                range,
             },
-            ty: Ty::opt(value_ty),
-            range,
+            (_, or) => {
+                let ty = if or.is_some() {
+                    value_ty
+                } else {
+                    Ty::opt(value_ty)
+                };
+                Expr {
+                    kind: ExprKind::MapAt {
+                        op: MapOp::Get,
+                        home: map_home(m),
+                        key: Box::new(key),
+                        or: or.map(Box::new),
+                    },
+                    ty,
+                    range,
+                }
+            }
+        }
+    }
+
+    /// The key in a map's brackets and its default, if one is given:
+    /// `m[key]`, `m[key, or: default]` [A5; lang-core-2].
+    fn map_key_or(
+        &mut self,
+        args: &[ast::Arg<'_>],
+        key_ty: Ty,
+        value_ty: Ty,
+        range: TextRange,
+    ) -> Option<(Expr, Option<Expr>)> {
+        match args {
+            [k, d] if k.label().is_none() && d.label().is_some_and(|l| l.text == "or") => {
+                let key = self.expr(k.value()?, Some(key_ty));
+                self.expect(&key, key_ty, "the key");
+                let or = self.expr(d.value()?, Some(value_ty));
+                self.expect(&or, value_ty, "the default");
+                Some((key, Some(or)))
+            }
+            _ => self.map_key(args, key_ty, range).map(|k| (k, None)),
         }
     }
 
@@ -9254,9 +9304,8 @@ impl Cx<'_> {
                 Diagnostic::error(
                     "P0920",
                     at,
-                    "a map's key stands alone in this compiler: a default for a missing key isn't built yet",
+                    "a map takes its key alone, or its key and a default: `scores[team, or: 0]`",
                 )
-                .help("give the default with `??`: `scores[team] ?? 0`")
             }));
             self.args_alone(Some(args));
             return None;
@@ -9283,9 +9332,14 @@ impl Cx<'_> {
         call: Option<&[ast::Arg<'_>]>,
         range: TextRange,
     ) -> Expr {
-        let Some((var, key_ty, value_ty)) = self.map_of(&m) else {
+        let Some((key_ty, value_ty)) = m.ty.map_types() else {
             self.args_alone(call);
             return error_expr(range);
+        };
+        // Not a component var's map read by its name: what it is asked, of the
+        // map wherever it is [lang-core-2].
+        let ExprKind::Var(var) = m.kind else {
+            return self.map_member_at(m, n, call, range);
         };
         let all = |op: MapAll, ty: Ty| Expr {
             kind: ExprKind::MapAll { op, var },
@@ -9331,6 +9385,91 @@ impl Cx<'_> {
         }
     }
 
+    /// What a map that is not a component var's is asked: `count`, `keys`,
+    /// `values`, `contains(k)`, and `remove(k)` from a `var` local [lang-core-2].
+    #[inline(never)]
+    fn map_member_at(
+        &mut self,
+        m: Box<Expr>,
+        n: &SyntaxToken,
+        call: Option<&[ast::Arg<'_>]>,
+        range: TextRange,
+    ) -> Expr {
+        let Some((key_ty, value_ty)) = m.ty.map_types() else {
+            return error_expr(range);
+        };
+        let all = |op: MapAll, ty: Ty, map: Box<Expr>| Expr {
+            kind: ExprKind::MapAllOf { op, map },
+            ty,
+            range,
+        };
+        match (n.text.as_str(), call) {
+            ("count", None) => all(MapAll::Count, Ty::Int, m),
+            ("keys", None) => all(MapAll::Keys, Ty::list(key_ty), m),
+            ("values", None) => all(MapAll::Values, Ty::list(value_ty), m),
+            ("contains" | "remove", Some(args)) => {
+                let Some(key) = self.map_key(args, key_ty, range) else {
+                    return error_expr(range);
+                };
+                let (op, ty) = if n.text == "remove" {
+                    (MapOp::Remove, Ty::opt(value_ty))
+                } else {
+                    (MapOp::Contains, Ty::Bool)
+                };
+                let home = if op == MapOp::Remove {
+                    match m.kind {
+                        ExprKind::Local(id) if self.locals[id.0 as usize].mutable => {
+                            MapHome::Local(id)
+                        }
+                        _ => {
+                            self.map_not_a_place(&m, "`remove`");
+                            return error_expr(range);
+                        }
+                    }
+                } else {
+                    map_home(m)
+                };
+                Expr {
+                    kind: ExprKind::MapAt {
+                        op,
+                        home,
+                        key: Box::new(key),
+                        or: None,
+                    },
+                    ty,
+                    range,
+                }
+            }
+            (name, _) => {
+                self.args_alone(call);
+                let word = name.to_string();
+                self.report(diag(|| {
+                    Diagnostic::error(
+                        if call.is_some() { "P0206" } else { "P0205" },
+                        n.range,
+                        format!("a map has no `{word}` in this compiler"),
+                    )
+                    .help("a map has `count`, `keys`, `values`, `contains(key)` and `remove(key)`, its entries `map[key]`, and can be looped over with `for key, value in map`")
+                }));
+                error_expr(range)
+            }
+        }
+    }
+
+    /// A change to a map that is not kept where it can change: said.
+    fn map_not_a_place(&mut self, m: &Expr, what: &str) {
+        if m.ty.is_error() {
+            return;
+        }
+        let at = m.range;
+        let what = what.to_string();
+        self.report(diag(|| {
+            Diagnostic::error("P0920", at, format!("{what} changes a map kept in a `var`")).help(
+                "keep it in a `var` first: `var counts = …`, then put it back where it came from",
+            )
+        }));
+    }
+
     /// `listings[id] = value`: an entry added, or put in place of what its key
     /// held [A5]. Set with `=` alone.
     fn map_set(
@@ -9353,6 +9492,12 @@ impl Cx<'_> {
             }
         }
         let m = self.receiver(base);
+        if let (Some((key_ty, value_ty)), false) = (
+            m.ty.map_types(),
+            matches!(m.kind, ExprKind::Var(_)) && op.is_none(),
+        ) {
+            return self.map_set_at(m, key_ty, value_ty, args, op, value, range);
+        }
         let Some((var, key_ty, value_ty)) = self.map_of(&m) else {
             if !m.ty.is_error() && !matches!(m.ty, Ty::Map(_)) && m.ty.item().is_none() {
                 let what = self.a(m.ty);
@@ -9545,6 +9690,129 @@ impl Cx<'_> {
         }
     }
 
+    /// `m[k] = v` on a map a `var` local holds, and `m[k, or: d] += v` on one a
+    /// local or a component var holds: the key worked out once, into a local no
+    /// source names [A5; lang-core-2].
+    #[allow(clippy::too_many_arguments)]
+    #[inline(never)]
+    fn map_set_at(
+        &mut self,
+        m: Box<Expr>,
+        key_ty: Ty,
+        value_ty: Ty,
+        args: &[ast::Arg<'_>],
+        op: Option<&SyntaxToken>,
+        value: Option<ast::Expr<'_>>,
+        range: TextRange,
+    ) -> Option<Stmt> {
+        let local = match m.kind {
+            ExprKind::Local(id) if self.locals[id.0 as usize].mutable => Some(id),
+            ExprKind::Var(_) => None,
+            _ => {
+                self.map_not_a_place(&m, "putting an entry in");
+                self.args_alone(Some(args));
+                return None;
+            }
+        };
+        let Some(op) = op else {
+            // `m[k] = v` on a local's map.
+            let key = self.map_key(args, key_ty, range)?;
+            let value = self.expr(value?, Some(value_ty));
+            self.expect(&value, value_ty, "the entry");
+            return Some(Stmt::Expr(Expr {
+                kind: ExprKind::MapPut {
+                    local: local?,
+                    key: Box::new(key),
+                    value: Box::new(value),
+                },
+                ty: Ty::Unit,
+                range,
+            }));
+        };
+        let bin = match op.text.as_str() {
+            "+=" => BinOp::Add,
+            "-=" => BinOp::Sub,
+            "*=" => BinOp::Mul,
+            _ => BinOp::FDiv,
+        };
+        let (key, or) = self.map_key_or(args, key_ty, value_ty, range)?;
+        let Some(or) = or else {
+            let (at, word) = (op.range, op.text.clone());
+            self.report(diag(|| {
+                Diagnostic::error(
+                    "P0920",
+                    at,
+                    format!("`{word}` through a key needs a default for a missing key"),
+                )
+                .help("give one: `scores[team, or: 0] += 1`")
+            }));
+            return None;
+        };
+        if value_ty != Ty::Int && !value_ty.is_floating() {
+            let (at, word, what) = (op.range, op.text.clone(), self.a(value_ty));
+            self.report(diag(|| {
+                Diagnostic::error(
+                    "P0305",
+                    at,
+                    format!("`{word}` works on numbers, and this map holds {what}"),
+                )
+            }));
+            return None;
+        }
+        let x = self.expr(value?, Some(value_ty));
+        self.expect(&x, value_ty, "the value");
+        // The key once, in a local no source names.
+        let at = key.range;
+        let held = self.declare("key#", key_ty, false, at, None);
+        self.pending.push(Stmt::Let {
+            local: held,
+            init: key,
+            range: at,
+        });
+        let read_key = || Expr {
+            kind: ExprKind::Local(held),
+            ty: key_ty,
+            range: at,
+        };
+        let home = match local {
+            Some(id) => MapHome::Local(id),
+            None => MapHome::Value(m.clone()),
+        };
+        let old = Expr {
+            kind: ExprKind::MapAt {
+                op: MapOp::Get,
+                home,
+                key: Box::new(read_key()),
+                or: Some(Box::new(or)),
+            },
+            ty: value_ty,
+            range,
+        };
+        let new = Expr {
+            kind: ExprKind::Binary(bin, Box::new(old), Box::new(x)),
+            ty: value_ty,
+            range,
+        };
+        Some(match (local, m.kind) {
+            (Some(id), _) => Stmt::Expr(Expr {
+                kind: ExprKind::MapPut {
+                    local: id,
+                    key: Box::new(read_key()),
+                    value: Box::new(new),
+                },
+                ty: Ty::Unit,
+                range,
+            }),
+            (None, ExprKind::Var(var)) => Stmt::MapSet {
+                var,
+                key: Box::new(read_key()),
+                value: new,
+                range,
+            },
+            _ => return None,
+        })
+    }
+
     /// `for id, listing in listings`: each entry, as the map was when the loop
     /// began [A5].
     fn for_map(
@@ -9557,6 +9825,28 @@ impl Cx<'_> {
         let l = f.list()?;
         self.map_ok = true;
         let m = self.expr(l, None);
+        // Not a component var's map read by its name: over the map wherever it is
+        // [lang-core-2].
+        if let (Some((key_ty, value_ty)), false) =
+            (m.ty.map_types(), matches!(m.kind, ExprKind::Var(_)))
+        {
+            self.scopes.push(Vec::new());
+            self.local_name(name);
+            let key = self.declare(&name.text, key_ty, false, name.range, None);
+            self.local_name(second);
+            let value = self.declare(&second.text, value_ty, false, second.range, None);
+            self.list_loops.push((name.range, true, false));
+            let body = self.loop_body(f.body());
+            self.list_loops.pop();
+            self.scopes.pop();
+            return Some(Stmt::ForMapAt {
+                key,
+                value,
+                map: m,
+                body,
+                range,
+            });
+        }
         let found = self.map_of(&m);
         if found.is_none() && !m.ty.is_error() && !matches!(m.ty, Ty::Map(_)) {
             let what = self.a(m.ty);
@@ -11418,6 +11708,15 @@ fn field_of(base: Box<Expr>, index: usize, ty: Ty, range: TextRange) -> Expr {
 }
 
 /// How many a list holds: `things.count`.
+/// Where a map that is asked is: a `var` local's, or any other value read
+/// [lang-core-2].
+fn map_home(m: Box<Expr>) -> MapHome {
+    match m.kind {
+        ExprKind::Local(id) => MapHome::Local(id),
+        _ => MapHome::Value(m),
+    }
+}
+
 /// What `sort_by` can put in order: a number, a quantity, a moment or a string
 /// [lang-core-2].
 fn sortable(ty: Ty) -> bool {

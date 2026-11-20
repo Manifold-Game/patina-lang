@@ -337,6 +337,10 @@ impl Pass<'_> {
                 }
                 self.walk_stmts(w, body, false);
             }
+            Stmt::ForMapAt { map, body, .. } => {
+                self.walk_expr(w, map);
+                self.walk_stmts(w, body, false);
+            }
             Stmt::While {
                 cond, body, step, ..
             } => {
