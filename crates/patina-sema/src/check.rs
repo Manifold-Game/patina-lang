@@ -850,6 +850,13 @@ struct HostFn {
 /// The target of `requests.send` in the prelude [A7, P6; items-screens-1].
 pub const REQUEST_SEND: &str = "guest:client.request";
 
+/// The targets of `open_screen` in the prelude start so [C5; items-screens-1].
+pub const SCREEN_OPEN: &str = "guest:screen.open";
+
+/// What a screen is about, as the call that opens it passes it after its arguments:
+/// the place of its document's subject in this list [C5; items-screens-1].
+pub const SCREEN_SUBJECTS: &[&str] = &["me", "world", "realm", "experience", "entity", "team"];
+
 /// What is said of one call by what it is written in (see [`Cx::expr`]).
 #[derive(Clone, Copy, Default)]
 struct How {
@@ -5378,6 +5385,15 @@ impl Cx<'_> {
         if member.target.as_deref() == Some(REQUEST_SEND) {
             return self.request_send(receiver, member, n, args, range, how);
         }
+        // `player.open_screen(@game:auction, on: house)`: what the screen is about
+        // [C5; items-screens-1].
+        if member
+            .target
+            .as_deref()
+            .is_some_and(|t| t.starts_with(SCREEN_OPEN))
+        {
+            return self.screen_open(receiver, member, n, args, range, how);
+        }
         // A level of every nested call of a host function: across its arguments it
         // holds one box and their list; before and after them is out of line.
         let Some(f) = self.host_fn_head(member, args) else {
@@ -7563,6 +7579,120 @@ impl Cx<'_> {
             },
         };
         checked.push(on);
+        let f = Box::new(HostFn {
+            member,
+            params: Vec::new(),
+            defaults: Vec::new(),
+        });
+        self.host_fn_end(receiver, f, checked, n, range, how)
+    }
+
+    /// `open_screen(@game:auction, on: house)` [C5, P6; items-screens-1]: the screen
+    /// is written out (P0870), so what it is about is known from its document; a
+    /// screen about an entity takes it `on:` (P0866), any other refuses `on:`
+    /// (P0867); a team's screen opens on the team (P0868, and never from client
+    /// code); a block's is not opened from scripts yet (P0869). The call carries the
+    /// subject's place in [`SCREEN_SUBJECTS`] after its arguments.
+    #[inline(never)]
+    fn screen_open(
+        &mut self,
+        receiver: Box<Expr>,
+        member: Box<crate::prelude::HostMember>,
+        n: &SyntaxToken,
+        args: &[ast::Arg<'_>],
+        range: TextRange,
+        how: How,
+    ) -> Expr {
+        let (params, defaults) = host_params(&member);
+        let key = args
+            .first()
+            .and_then(|a| a.value())
+            .and_then(|v| match v.kind() {
+                AK::Literal(t) if t.kind == SyntaxKind::Asset => {
+                    Some((t.text.trim_start_matches('@').to_string(), t.range))
+                }
+                _ => None,
+            });
+        let checked = self.args_with(&member.name, &params, &defaults, args, range);
+        let Some((key, at)) = key else {
+            let at = args
+                .first()
+                .and_then(|a| a.value())
+                .map_or(range, |v| v.range());
+            self.report(diag(|| {
+                Diagnostic::error(
+                    "P0870",
+                    at,
+                    "the screen opened is written out (`@game:auction`), so what it is about is known",
+                )
+            }));
+            return error_expr(range);
+        };
+        // An unknown screen: its argument's own check says so.
+        let subject = SCREEN_SUBJECTS
+            .iter()
+            .chain(std::iter::once(&"block"))
+            .find(|s| self.cx.assets.has(&format!("{key}#{s}"), "screen_subject"))
+            .copied();
+        let Some(subject) = subject else {
+            return error_expr(range);
+        };
+        let on_given = args
+            .iter()
+            .any(|a| a.label().is_some_and(|t| t.text == "on"));
+        let on_team = member.target.as_deref() == Some("guest:screen.open_team");
+        let client = self.component.client.is_some();
+        let refusal: Option<(&'static str, String, Option<String>)> = match subject {
+            "block" => Some((
+                "P0869",
+                format!("`@{key}` is about a block, which scripts don't open screens about yet"),
+                None,
+            )),
+            "entity" if !on_given => Some((
+                "P0866",
+                format!("`@{key}` is about an entity: open it `on:` the one it shows"),
+                Some(format!("`{}(@{key}, on: thing)`", member.name)),
+            )),
+            "entity" => None,
+            "team" if client => Some((
+                "P0868",
+                format!("`@{key}` is about a team: client code doesn't open one"),
+                None,
+            )),
+            "team" if !on_team => Some((
+                "P0868",
+                format!("`@{key}` is about a team: open it on the team"),
+                Some(format!(
+                    "`team.open_screen(@{key})` opens it for each of its players"
+                )),
+            )),
+            _ if on_given => Some((
+                "P0867",
+                format!("`@{key}` is about the {subject}, not an entity: it takes no `on:`"),
+                None,
+            )),
+            _ => None,
+        };
+        if let Some((code, words, help)) = refusal {
+            self.report(diag(|| {
+                let d = Diagnostic::error(code, at, words);
+                match help {
+                    Some(h) => d.help(h),
+                    None => d,
+                }
+            }));
+            return error_expr(range);
+        }
+        let place = SCREEN_SUBJECTS
+            .iter()
+            .position(|s| *s == subject)
+            .unwrap_or(0);
+        let mut checked = checked;
+        checked.push(Expr {
+            kind: ExprKind::Int(place as i64),
+            ty: Ty::Int,
+            range: at,
+        });
         let f = Box::new(HostFn {
             member,
             params: Vec::new(),

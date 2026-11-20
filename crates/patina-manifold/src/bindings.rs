@@ -187,6 +187,8 @@ pub enum Lowering {
     BreakBlock,
     /// Items put on the ground at a place [B7; blocks-1].
     WorldDrop,
+    /// A screen opened, closed or asked about [C5; items-screens-1].
+    Screen(crate::screens::ScreenCall),
     /// `world.trace(from:, to:)`: `entity.trace` along a segment [P5; items-screens-1].
     WorldTrace {
         func: (String, String),
@@ -411,6 +413,9 @@ pub struct Resolved {
     /// `HostEvent::Request`'s variant index and its kind bit: how a declared
     /// handler hears a client's request [A7].
     pub request_event: Option<u32>,
+    /// `on screen_closed`: the prelude's event and `HostEvent::ScreenClosed`'s
+    /// variant [C5; items-screens-1].
+    pub screen_closed: Option<(BindingId, u32)>,
     /// Each asset type's registry (`sound` → `manifold-audio:sound-event`).
     pub asset_registries: BTreeMap<String, String>,
     /// The asset kinds only the server can resolve: predicted code outside
@@ -603,6 +608,7 @@ fn guest_reads(target: &str, read_mode: &dyn Fn(&str) -> bool) -> bool {
         | "guest:world.is_empty" => true,
         "guest:world.can_edit" => read_mode("manifold:world/world-edit#may-edit"),
         "guest:world.trace" => read_mode("manifold:entity/entity#trace"),
+        "guest:screen.is_open" => read_mode("manifold:ui/screens#is-open"),
         t => CREATURE_CALLS
             .iter()
             .find(|(p, _)| *p == t)
@@ -727,6 +733,8 @@ pub fn resolve(bundle: &HostBundle, prelude: &HostPrelude) -> Result<Resolved, S
         let c = match m.target.as_deref() {
             None => false,
             Some(t) if ClientMember::of_target(t).is_some() => true,
+            // A screen client code opens or closes on its own machine [P6].
+            Some("guest:screen.open" | "guest:screen.close") => true,
             Some("guest:world.random_offset") => false,
             Some(t) if patina_ir::lower::Pure::of_target(t).is_some() => true,
             Some(t) if t.starts_with("guest:") => false,
@@ -882,6 +890,9 @@ pub fn resolve(bundle: &HostBundle, prelude: &HostPrelude) -> Result<Resolved, S
             Some("guest:world.can_edit") => Lowering::CanEdit,
             Some("guest:world.break_block") => Lowering::BreakBlock,
             Some("guest:world.drop") => Lowering::WorldDrop,
+            Some(t) if crate::screens::ScreenCall::of_target(t).is_some() => {
+                Lowering::Screen(crate::screens::ScreenCall::of_target(t).expect("a call"))
+            }
             Some("guest:world.trace") => Lowering::WorldTrace {
                 func: member_fn("World", "trace")?,
             },
@@ -1125,6 +1136,14 @@ pub fn resolve(bundle: &HostBundle, prelude: &HostPrelude) -> Result<Resolved, S
         .variant("HostEvent", "Request")
         .ok()
         .map(|v| v.index);
+    let screen_closed = prelude
+        .events
+        .iter()
+        .find(|e| e.target.as_deref() == Some("Entity.screen_closed"))
+        .and_then(|e| {
+            let v = bundle.schemas.variant("HostEvent", "ScreenClosed").ok()?;
+            Some((e.id, v.index))
+        });
     let entity_event = |name: &str, variant: &str| -> Option<(u32, u32)> {
         let ev = d.event("Entity", name).ok()?;
         Some((
@@ -1172,6 +1191,7 @@ pub fn resolve(bundle: &HostBundle, prelude: &HostPrelude) -> Result<Resolved, S
         script_event,
         script_event_summed,
         request_event,
+        screen_closed,
         asset_registries: d.assets.clone(),
         server_assets: d
             .assets

@@ -614,6 +614,48 @@ impl Session {
                     }
                 }
             }
+            // Its screens, `@<mod>:<stem>` of `assets/ui/screens/<stem>.ui.ron`, and
+            // what each is about [C5; items-screens-1].
+            let screens = reads.walk(&dir.join("assets").join("ui").join("screens"), ".ui.ron");
+            if !screens.is_empty() {
+                let owner = if k == 0 {
+                    Some(self.m.id.clone())
+                } else {
+                    match reads.text(&dir.join("mod.toml")) {
+                        Ok(Text::Utf8(text)) => package_of_mod_toml(&text).0,
+                        _ => None,
+                    }
+                };
+                for p in screens.iter().filter(|_| owner.is_some()) {
+                    let Ok(Text::Utf8(text)) = reads.text(p) else {
+                        continue;
+                    };
+                    let name = p
+                        .file_name()
+                        .and_then(|n| n.to_str())
+                        .and_then(|n| n.strip_suffix(".ui.ron"))
+                        .unwrap_or_default();
+                    let mut file = patina_sema::Assets::default();
+                    patina_manifold::assets::add_screen_file(
+                        &mut file,
+                        owner.as_deref().unwrap_or_default(),
+                        name,
+                        &text,
+                    );
+                    for (key, kind) in file.iter() {
+                        let entry = (key.to_string(), kind.to_string());
+                        match &stranger {
+                            Some(id) => {
+                                theirs.entry(entry).or_insert_with(|| id.clone());
+                            }
+                            None => {
+                                known.insert(entry);
+                            }
+                        }
+                    }
+                    assets.extend(&file);
+                }
+            }
             // Its particle effects under `assets/particles/`, by the keys their files
             // give them: what client code plays (an effect elsewhere is listed in
             // `assets.txt`) [items-screens-1].

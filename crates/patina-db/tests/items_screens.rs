@@ -444,7 +444,7 @@ fn idx(backend: &patina_manifold::Backend, ty: &str, name: &str) -> u8 {
     backend.bundle.schemas.variant(ty, name).unwrap().index as u8
 }
 
-fn at(backend: &patina_manifold::Backend, out: &mut Vec<u8>, p: [f64; 3]) {
+fn put_at(backend: &patina_manifold::Backend, out: &mut Vec<u8>, p: [f64; 3]) {
     out.push(idx(backend, "FramePoint", "At"));
     for x in p {
         out.extend(x.to_le_bytes());
@@ -488,8 +488,8 @@ fn client_code_draws_in_a_colour_a_width_and_on_top_and_draws_words() {
     frame(&mut run);
     let up = [HAND[0], HAND[1] + 1.0, HAND[2]];
     let mut styled = vec![idx(&backend, "FrameShape", "Line")];
-    at(&backend, &mut styled, HAND);
-    at(&backend, &mut styled, up);
+    put_at(&backend, &mut styled, HAND);
+    put_at(&backend, &mut styled, up);
     style(
         &backend,
         &mut styled,
@@ -498,8 +498,8 @@ fn client_code_draws_in_a_colour_a_width_and_on_top_and_draws_words() {
         "Always",
     );
     let mut plain = vec![idx(&backend, "FrameShape", "Line")];
-    at(&backend, &mut plain, HAND);
-    at(&backend, &mut plain, up);
+    put_at(&backend, &mut plain, HAND);
+    put_at(&backend, &mut plain, up);
     style(
         &backend,
         &mut plain,
@@ -508,7 +508,7 @@ fn client_code_draws_in_a_colour_a_width_and_on_top_and_draws_words() {
         "Occluded",
     );
     let mut label = vec![idx(&backend, "FrameShape", "Label")];
-    at(&backend, &mut label, HAND);
+    put_at(&backend, &mut label, HAND);
     label.extend([1, 1, 2]);
     label.extend(b"hi");
     // 300 is held at 255; half clear is 128.
@@ -769,4 +769,191 @@ fn a_request_sent_is_named_written_out_and_is_the_mods_own() {
 "
     );
     assert_eq!(refused(&src).0, "P0860");
+}
+
+// ---- I1: screens from scripts (dec:423-433) ------------------------------------------
+
+/// The corpus's catalog with five screens, one about each kind of thing.
+fn screen_assets() -> patina_sema::Assets {
+    let mut a = assets();
+    for (key, about) in [
+        ("game:auction", "entity"),
+        ("game:book", "me"),
+        ("game:party", "team"),
+        ("game:chest", "block"),
+        ("game:board", "world"),
+    ] {
+        a.add("screen", key);
+        a.add("screen_subject", format!("{key}#{about}"));
+    }
+    a
+}
+
+fn screen_refusal(line: &str) -> (&'static str, String) {
+    let backend = backend().expect("an engine");
+    let src = format!(
+        "component Stall {{
+    on request look(player: Player) {{
+        {line}
+    }}
+}}
+"
+    );
+    let b = build_with(&backend, &[("mod.pta", &src)], screen_assets());
+    first_error(&b)
+}
+
+#[test]
+fn a_screen_opened_is_written_out_and_takes_what_it_is_about() {
+    for (line, code) in [
+        ("player.open_screen(@game:auction)", "P0866"),
+        ("player.open_screen(@game:book, on: entity)", "P0867"),
+        ("player.open_screen(@game:party)", "P0868"),
+        ("player.open_screen(@game:chest)", "P0869"),
+        ("let s = @game:book\n        player.open_screen(s)", "P0870"),
+    ] {
+        let (got, words) = screen_refusal(line);
+        assert_eq!(got, code, "{line}: {words}");
+    }
+}
+
+const STALL: &str = "component Stall {
+    var opened = 0
+
+    on request look(player: Player) {
+        player.open_screen(@game:auction, on: entity)
+        player.open_screen(@game:book)
+        if player.has_screen_open(@game:book) { player.close_screen(@game:book) }
+        opened += 1
+    }
+}
+
+component Book {
+    var closed = 0
+
+    on screen_closed(player: Player, screen: Screen) {
+        closed += 1
+    }
+}
+";
+
+#[test]
+fn a_player_is_shown_a_screen_about_an_entity_and_about_them() {
+    let backend = backend().expect("an engine");
+    let linked = linked(build_with(
+        &backend,
+        &[("stall.pta", STALL)],
+        screen_assets(),
+    ));
+    let decls = declared(&backend, &linked);
+    let mut h = Scripted::new();
+    h.parts
+        .insert((4, part("stall")), default_of(&decls, "stall"));
+    players_mocks(&mut h, &backend, Vec::new);
+    h.on("manifold:core/diagnostics#log", |_, _| Ok(vec![]));
+    h.on("manifold:ui/screens#open", |cx, args| {
+        let rp = args.last().unwrap().i32() as u32;
+        cx.u8(rp, 0);
+        cx.u32(rp + 4, 7);
+        Ok(vec![])
+    });
+    h.on("manifold:ui/screens#is-open", |_, _| Ok(vec![Val::I32(1)]));
+    h.on("manifold:ui/screens#close", |_, _| Ok(vec![Val::I32(1)]));
+    let mut run = Run::new(&linked, h);
+    add_to(&mut run, "patina.request.Stall.look", &[]);
+    let t = patina_wasm::abi::Types::new(&backend.resolve);
+    let iface = format!("manifold:ui/screens@{}", backend.resolved.version);
+    let subject = t.param_of(&iface, "open", "subject").unwrap();
+    let entity = t.case(&subject, "entity").unwrap() as i32;
+    let me = t.case(&subject, "me").unwrap() as i32;
+    let text_of = |a: &Val, n: &Val| {
+        String::from_utf8_lossy(run.m.mem.read(a.i32() as u32, n.i32() as u32).unwrap())
+            .into_owned()
+    };
+    let host = &run.m.host;
+    let opened = host.asked("manifold:ui/screens#open");
+    assert_eq!(opened.len(), 2);
+    // The player's lasting id, the key, and the subject: the stall by its lasting
+    // id, then the player.
+    assert_eq!(opened[0].args[..2], [Val::I64(1), Val::I64(2)]);
+    assert_eq!(
+        text_of(&opened[0].args[2], &opened[0].args[3]),
+        "game:auction"
+    );
+    assert_eq!(opened[0].args[4..6], [Val::I32(entity), Val::I64(40)]);
+    assert_eq!(text_of(&opened[1].args[2], &opened[1].args[3]), "game:book");
+    assert_eq!(opened[1].args[4], Val::I32(me));
+    assert_eq!(host.asked("manifold:ui/screens#is-open").len(), 1);
+    let closed = host.asked("manifold:ui/screens#close");
+    assert_eq!(closed.len(), 1);
+    assert_eq!(text_of(&closed[0].args[2], &closed[0].args[3]), "game:book");
+    assert_eq!(
+        run.host().parts[&(4, part("stall"))],
+        Bytes::default().int(1).done()
+    );
+}
+
+#[test]
+fn a_screen_closing_is_heard_on_the_players_body() {
+    let backend = backend().expect("an engine");
+    let linked = linked(build_with(
+        &backend,
+        &[("stall.pta", STALL)],
+        screen_assets(),
+    ));
+    let decls = declared(&backend, &linked);
+    let bit = backend
+        .bundle
+        .schemas
+        .variant("HostEvent", "ScreenClosed")
+        .unwrap()
+        .index;
+    let kinds: Vec<u64> = items(at(&decls, "script.handlers"))
+        .iter()
+        .map(|h| uint(at(h, "kinds")))
+        .collect();
+    assert!(kinds.iter().any(|k| k & (1 << bit) != 0), "{kinds:?}");
+    // One record: `ScreenClosed { peer 9, player (1, 2), "game:book", subject 0,
+    // no block, closed by the client }`.
+    let mut rec = Vec::new();
+    varint(1, &mut rec);
+    varint(5, &mut rec);
+    varint(u64::from(bit), &mut rec);
+    varint(9, &mut rec);
+    rec.extend(1u64.to_be_bytes());
+    rec.extend(2u64.to_be_bytes());
+    varint(9, &mut rec);
+    rec.extend(b"game:book");
+    varint(0, &mut rec);
+    rec.extend([0, 0]);
+    let mut h = Scripted::new();
+    h.parts
+        .insert((4, part("book")), default_of(&decls, "book"));
+    players_mocks(&mut h, &backend, || {
+        vec![Connected {
+            peer: 9,
+            high: 1,
+            low: 2,
+            body: Some((4, 40)),
+        }]
+    });
+    h.on("manifold:core/host-events#handled", |_, _| Ok(vec![]));
+    h.on("manifold:core/journal#begin", |_, _| Ok(vec![Val::I32(1)]));
+    h.on("manifold:core/journal#commit", |_, _| Ok(vec![Val::I32(1)]));
+    h.on("manifold:core/diagnostics#enter", |_, _| Ok(vec![]));
+    h.on("manifold:core/diagnostics#leave", |_, _| Ok(vec![]));
+    h.on("manifold:core/host-events#take-events", move |cx, args| {
+        let rp = args[0].i32() as u32;
+        let at = cx.alloc(&rec);
+        cx.u32(rp, at);
+        cx.u32(rp + 4, rec.len() as u32);
+        Ok(vec![])
+    });
+    let mut run = Run::new(&linked, h);
+    run.call("patina.sys.entity", &[Val::I32(1)]).unwrap();
+    assert!(run.host().failing.is_empty(), "{:?}", run.host().failing);
+    assert_eq!(
+        run.host().parts[&(4, part("book"))],
+        Bytes::default().int(1).done()
+    );
 }

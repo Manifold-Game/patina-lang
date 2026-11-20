@@ -230,3 +230,453 @@ mod tests {
         assert_eq!(d[0].code, "P0602");
     }
 }
+
+// ---- Screens opened from scripts [C5, P6; items-screens-1] ------------------------------
+
+use patina_ir::build::{FnBuilder, i32c, i64c, l};
+use patina_ir::{BinOp, Expr, Function, Inst, Local, Module, Operand, ValTy};
+
+use crate::glue::{Glue, fill};
+
+/// A screen call of a script.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ScreenCall {
+    /// `player.open_screen(@s, on:)`.
+    Open,
+    /// `player.close_screen(@s)`.
+    Close,
+    /// `player.has_screen_open(@s)`.
+    IsOpen,
+    /// `team.open_screen(@s, on:)`.
+    OpenTeam,
+    /// `world.open_screen(@s, on:)`.
+    OpenWorld,
+}
+
+impl ScreenCall {
+    pub fn of_target(target: &str) -> Option<Self> {
+        Some(match target {
+            "guest:screen.open" => Self::Open,
+            "guest:screen.close" => Self::Close,
+            "guest:screen.is_open" => Self::IsOpen,
+            "guest:screen.open_team" => Self::OpenTeam,
+            "guest:screen.open_world" => Self::OpenWorld,
+            _ => return None,
+        })
+    }
+
+    /// Its glue, in client code or not.
+    pub fn glue(self, client: bool) -> &'static str {
+        match (self, client) {
+            (Self::Open, true) => OPEN_HERE,
+            (Self::Close, true) => CLOSE_HERE,
+            (Self::Open, false) => OPEN,
+            (Self::Close, false) => CLOSE,
+            (Self::IsOpen, _) => IS_OPEN,
+            (Self::OpenTeam, _) => OPEN_TEAM,
+            (Self::OpenWorld, _) => OPEN_WORLD,
+        }
+    }
+}
+
+/// `open(player…, key, len, some, entity, id, subject)`: `screens.open`.
+pub const OPEN: &str = "patina.screen.open";
+/// `open_team(team, key, len, some, entity, id, subject)`: `screens.open-for` a team.
+pub const OPEN_TEAM: &str = "patina.screen.open_team";
+/// `open_world(key, len, some, entity, id, subject)`: `screens.open-for` the world.
+pub const OPEN_WORLD: &str = "patina.screen.open_world";
+/// `close(player…, key, len)`: `screens.close`.
+pub const CLOSE: &str = "patina.screen.close";
+/// `is_open(player…, key, len) -> bool`: `screens.is-open`.
+pub const IS_OPEN: &str = "patina.screen.is_open";
+/// `open_here(player…, key, len, some, entity, id, subject)`: `screens.open-local`.
+pub const OPEN_HERE: &str = "patina.screen.open_here";
+/// `close_here(player…, key, len)`: `screens.close-local`.
+pub const CLOSE_HERE: &str = "patina.screen.close_here";
+
+/// Every screen glue function, by name.
+pub const GLUE: &[&str] = &[
+    OPEN, OPEN_TEAM, OPEN_WORLD, CLOSE, IS_OPEN, OPEN_HERE, CLOSE_HERE,
+];
+
+/// What the opening call is about, from the subject's place
+/// (`patina_sema::check::SCREEN_SUBJECTS`): the WIT `screen-subject`'s cases.
+const SUBJECT_CASES: &[&str] = &["me", "world", "realm", "experience", "entity", "team"];
+/// The place of an entity's subject, and a team's.
+const ENTITY: i64 = 4;
+const TEAM: i64 = 5;
+
+impl Glue<'_> {
+    /// The flat values of `screen-subject` (parameter `subject` of `func`) for
+    /// subject `place`, with `id` for an entity's or a team's.
+    fn screen_subject(
+        &self,
+        b: &mut FnBuilder,
+        func: &(String, String),
+        place: Local,
+        id: Local,
+    ) -> Result<Vec<Operand>, String> {
+        let ty = self.types.param_of(&func.0, &func.1, "subject")?;
+        let flat = self.types.flat(&ty)?;
+        let disc = b.set(ValTy::I32, Expr::Op(i32c(0)));
+        for (k, name) in SUBJECT_CASES.iter().enumerate() {
+            let case = self.types.case(&ty, name)? as i32;
+            let is = b.bin64(BinOp::Eq, l(place), i64c(k as i64));
+            b.if_(l(is), |b| b.assign(disc, Expr::Op(i32c(case))));
+        }
+        let payload = b.set(ValTy::I64, Expr::Op(i64c(0)));
+        let entity = b.bin64(BinOp::Eq, l(place), i64c(ENTITY));
+        let team = b.bin64(BinOp::Eq, l(place), i64c(TEAM));
+        let either = b.bin32(BinOp::Or, l(entity), l(team));
+        b.if_(l(either), |b| b.assign(payload, Expr::Op(l(id))));
+        Ok(fill(vec![l(disc), l(payload)], &flat))
+    }
+
+    /// A screen about an entity given none fails the run in words.
+    fn screen_needs_entity(b: &mut FnBuilder, m: &mut Module, place: Local, some: Local) {
+        let words = "the screen is about an entity, and none was given";
+        let d = m.data(words.as_bytes().to_vec());
+        let entity = b.bin64(BinOp::Eq, l(place), i64c(ENTITY));
+        let none = b.un(patina_ir::UnOp::Eqz, ValTy::I32, l(some));
+        let missing = b.bin32(BinOp::And, l(entity), l(none));
+        b.if_(l(missing), |b| {
+            b.call_fn(
+                crate::glue_ext::FAIL_HERE,
+                vec![Operand::Data(d), i32c(words.len() as i32)],
+                &[],
+            );
+        });
+    }
+
+    /// The glue function `name` of [`GLUE`].
+    pub(crate) fn screen_fn(&self, m: &mut Module, name: &str) -> Result<Function, String> {
+        let player = [ValTy::I64; 5];
+        let opening = [
+            ValTy::I32,
+            ValTy::I32,
+            ValTy::I32,
+            ValTy::I64,
+            ValTy::I64,
+            ValTy::I64,
+        ];
+        let (member, params, results): (&str, Vec<ValTy>, Vec<ValTy>) = match name {
+            OPEN => ("open", [&player[..], &opening[..]].concat(), vec![]),
+            OPEN_HERE => ("open_local", [&player[..], &opening[..]].concat(), vec![]),
+            OPEN_TEAM => (
+                "open_for",
+                [&[ValTy::I64][..], &opening[..]].concat(),
+                vec![],
+            ),
+            OPEN_WORLD => ("open_for", opening.to_vec(), vec![]),
+            CLOSE => (
+                "close",
+                [&player[..], &[ValTy::I32; 2][..]].concat(),
+                vec![],
+            ),
+            CLOSE_HERE => (
+                "close_local",
+                [&player[..], &[ValTy::I32; 2][..]].concat(),
+                vec![],
+            ),
+            IS_OPEN => (
+                "is_open",
+                [&player[..], &[ValTy::I32; 2][..]].concat(),
+                vec![ValTy::I32],
+            ),
+            other => return Err(format!("`{other}` is no screen glue")),
+        };
+        let func = self.host_fn("Screen", member)?;
+        let (callee, sig) = self.import(m, &func.0, &func.1)?;
+        let ret = self.types.result_of(&func.0, &func.1)?;
+        let mut b = FnBuilder::new(name, params.clone(), results);
+        let v: Vec<Local> = (0..params.len()).map(|i| b.param(i)).collect();
+        // The player's lasting id, and the screen's key.
+        let (high, low) = (v[1], v[2]);
+        let rp = Self::alloc(&mut b, self.types.size(&ret).max(16), 8);
+        match name {
+            OPEN | OPEN_HERE => {
+                let (key, len, some, handle, id, place) = (v[5], v[6], v[7], v[8], v[9], v[10]);
+                Self::screen_needs_entity(&mut b, m, place, some);
+                // On a client an entity is this machine's handle.
+                let which = if name == OPEN_HERE { handle } else { id };
+                let subject = self.screen_subject(&mut b, &func, place, which)?;
+                let mut args = Vec::new();
+                if name == OPEN {
+                    args.extend([l(high), l(low)]);
+                }
+                args.extend([l(key), l(len)]);
+                args.extend(subject);
+                args.push(l(rp));
+                self.checked_read(&sig, &args, &b)?;
+                b.emit(Inst::Call {
+                    callee,
+                    args,
+                    results: vec![],
+                });
+                self.refuse_unless_ok(&mut b, m, &ret, rp, "the screen was not opened")?;
+                b.ret(vec![]);
+            }
+            OPEN_TEAM | OPEN_WORLD => {
+                let at = if name == OPEN_TEAM { 1 } else { 0 };
+                let (key, len, some, id, place) =
+                    (v[at], v[at + 1], v[at + 2], v[at + 4], v[at + 5]);
+                Self::screen_needs_entity(&mut b, m, place, some);
+                let to_ty = self.types.param_of(&func.0, &func.1, "to")?;
+                let to_flat = self.types.flat(&to_ty)?;
+                let to = if name == OPEN_TEAM {
+                    let case = self.types.case(&to_ty, "team")? as i32;
+                    fill(vec![i32c(case), l(v[0])], &to_flat)
+                } else {
+                    let case = self.types.case(&to_ty, "space")? as i32;
+                    let (hi, lo) = self.run_space(m, &mut b);
+                    fill(vec![i32c(case), l(hi), l(lo)], &to_flat)
+                };
+                // A team's screen is about the team it opens for.
+                let about = if name == OPEN_TEAM {
+                    let a = b.set(ValTy::I64, Expr::Op(l(id)));
+                    let team = b.bin64(BinOp::Eq, l(place), i64c(TEAM));
+                    b.if_(l(team), |b| b.assign(a, Expr::Op(l(v[0]))));
+                    a
+                } else {
+                    id
+                };
+                let subject = self.screen_subject(&mut b, &func, place, about)?;
+                let mut args = to;
+                args.extend([l(key), l(len)]);
+                args.extend(subject);
+                args.push(l(rp));
+                self.checked_read(&sig, &args, &b)?;
+                b.emit(Inst::Call {
+                    callee,
+                    args,
+                    results: vec![],
+                });
+                b.ret(vec![]);
+            }
+            CLOSE | IS_OPEN => {
+                let (key, len) = (v[5], v[6]);
+                let args = vec![l(high), l(low), l(key), l(len)];
+                self.checked_read(&sig, &args, &b)?;
+                let r = b.call(callee, args, &[ValTy::I32]);
+                if name == IS_OPEN {
+                    b.ret(vec![l(r[0])]);
+                } else {
+                    b.ret(vec![]);
+                }
+            }
+            _ => {
+                // CLOSE_HERE.
+                let (key, len) = (v[5], v[6]);
+                let args = vec![l(key), l(len)];
+                self.checked_read(&sig, &args, &b)?;
+                b.call(callee, args, &[ValTy::I32]);
+                b.ret(vec![]);
+            }
+        }
+        Ok(b.finish())
+    }
+}
+
+// ---- A screen's close heard [C5; items-screens-1] -------------------------------------
+
+/// A component's `on screen_closed(player:, screen:)`.
+pub struct CloseDispatch<'a> {
+    pub component: usize,
+    pub handler: &'a patina_sema::HandlerSig,
+    pub label: u32,
+    /// The components a run of it reaches.
+    pub reach: Vec<usize>,
+}
+
+/// `patina.screen_closed.<Component>(bundle, target, target_id, peer, high, low, key,
+/// len)`: the component's handler on the entity, in a nested run of its own.
+pub fn close_name(component: &str) -> String {
+    format!("patina.screen_closed.{component}")
+}
+
+impl Glue<'_> {
+    /// [`close_name`] for `d`: nothing unless the entity carries what the run reaches;
+    /// else the handler, given as many of the player and the screen's key as it names.
+    pub(crate) fn close_fn(
+        &self,
+        m: &mut Module,
+        d: &CloseDispatch<'_>,
+        frames: &[crate::glue::Frame<'_>],
+    ) -> Result<Function, String> {
+        let v = &self.resolved.version;
+        let journal = format!("manifold:core/journal@{v}");
+        let diag = format!("manifold:core/diagnostics@{v}");
+        let (begin, _) = self.import(m, &journal, "begin")?;
+        let (commit, _) = self.import(m, &journal, "commit")?;
+        let (enter, _) = self.import(m, &diag, "enter")?;
+        let (leave, _) = self.import(m, &diag, "leave")?;
+        let fr = &frames[d.component];
+        let mut b = FnBuilder::new(
+            close_name(&fr.component.name),
+            vec![
+                ValTy::I32,
+                ValTy::I64,
+                ValTy::I64,
+                ValTy::I64,
+                ValTy::I64,
+                ValTy::I64,
+                ValTy::I32,
+                ValTy::I32,
+            ],
+            vec![],
+        );
+        let (bundle, target, target_id) = (b.param(0), b.param(1), b.param(2));
+        let (peer, high, low) = (b.param(3), b.param(4), b.param(5));
+        let (key, len) = (b.param(6), b.param(7));
+        for &c in &d.reach {
+            let present = self.carries(&mut b, frames, c, l(bundle), l(target));
+            let absent = b.un(patina_ir::UnOp::Eqz, ValTy::I32, l(present));
+            b.if_(l(absent), |b| b.ret(vec![]));
+        }
+        // The player, as they are now: their body, when they are here.
+        let found = b.call_fn(
+            patina_ir::lower::task_rt::PLAYER_AGAIN,
+            vec![l(high), l(low)],
+            &[ValTy::I64, ValTy::I64, ValTy::I64],
+        );
+        b.call(begin, vec![], &[ValTy::I32]);
+        b.emit(Inst::Call {
+            callee: enter,
+            args: vec![i32c(d.label as i32), i64c(0)],
+            results: vec![],
+        });
+        let ctx = self.open_frames(&mut b, frames, &d.reach, l(bundle), l(target));
+        let mut args = vec![l(ctx), l(target), l(target_id)];
+        if !d.handler.params.is_empty() {
+            args.extend([l(peer), l(high), l(low), l(found[1]), l(found[2])]);
+        }
+        if d.handler.params.len() > 1 {
+            args.extend([l(key), l(len)]);
+        }
+        b.call_fn(&d.handler.qualified, args, &[]);
+        Self::flush_frames(&mut b, ctx);
+        b.emit(Inst::Call {
+            callee: leave,
+            args: vec![i64c(0)],
+            results: vec![],
+        });
+        b.call(commit, vec![], &[ValTy::I32]);
+        b.ret(vec![]);
+        Ok(b.finish())
+    }
+
+    /// A `HostEvent::ScreenClosed` record at `p`, read field by field, heard by the
+    /// mod's components on what the screen was about: the subject (an entity's or a
+    /// team's lasting id), else the world's carrier for a screen the mod knows is the
+    /// world's, else the player's body (a screen about them). A screen about a realm
+    /// or the experience is heard on the player's body too [PROVISIONAL].
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn closed_record(
+        &self,
+        b: &mut FnBuilder,
+        fields: &[patina_host::schema::Field],
+        p: Local,
+        bundle: Local,
+        closes: &[CloseDispatch<'_>],
+        frames: &[crate::glue::Frame<'_>],
+        skips: &mut crate::codec::Skips<'_>,
+        names: &[(patina_ir::DataId, usize)],
+    ) -> Result<(), String> {
+        use crate::codec::{read_varint, read_varint32};
+        let (mut peer, mut player, mut subject, mut screen) = (None, None, None, None);
+        for f in fields {
+            match f.name.as_str() {
+                "peer" => peer = Some(read_varint(b, p)),
+                "player" => {
+                    let high = crate::requests::read_be64(b, p);
+                    let low = crate::requests::read_be64(b, p);
+                    player = Some((high, low));
+                }
+                "screen" => {
+                    let n = read_varint32(b, p);
+                    let at = b.set(ValTy::I32, Expr::Op(l(p)));
+                    b.assign(p, Expr::Bin(BinOp::Add, ValTy::I32, l(p), l(n)));
+                    screen = Some((at, n));
+                }
+                "subject" => subject = Some(read_varint(b, p)),
+                _ => skips.skip(b, &f.ty, p),
+            }
+        }
+        let (Some(peer), Some((high, low)), Some(subject), Some((at, n))) =
+            (peer, player, subject, screen)
+        else {
+            return Err("a screen's close lacks one of its fields".into());
+        };
+        let target = b.set(ValTy::I64, Expr::Op(i64c(0)));
+        let id = b.set(ValTy::I64, Expr::Op(i64c(0)));
+        let some = b.bin64(BinOp::Ne, l(subject), i64c(0));
+        b.if_else(
+            l(some),
+            |b| {
+                let t = b.call_fn(
+                    patina_ir::lower::task_rt::AGAIN,
+                    vec![l(subject)],
+                    &[ValTy::I64],
+                )[0];
+                let gone = b.bin64(BinOp::Eq, l(t), i64c(patina_ir::lower::task_rt::GONE));
+                let here = b.un(patina_ir::UnOp::Eqz, ValTy::I32, l(gone));
+                b.if_(l(here), |b| {
+                    b.assign(target, Expr::Op(l(t)));
+                    b.assign(id, Expr::Op(l(subject)));
+                });
+            },
+            |b| {
+                let world = b.set(ValTy::I32, Expr::Op(i32c(0)));
+                for (d, len) in names {
+                    let same = b.call_fn(
+                        patina_ir::runtime::STR_EQ,
+                        vec![l(at), l(n), Operand::Data(*d), i32c(*len as i32)],
+                        &[ValTy::I32],
+                    )[0];
+                    b.assign(world, Expr::Bin(BinOp::Or, ValTy::I32, l(world), l(same)));
+                }
+                b.if_else(
+                    l(world),
+                    |b| {
+                        let c = b.call_fn(
+                            crate::world::WORLD_CARRIER,
+                            vec![],
+                            &[ValTy::I64, ValTy::I64],
+                        );
+                        b.assign(target, Expr::Op(l(c[0])));
+                        b.assign(id, Expr::Op(l(c[1])));
+                    },
+                    |b| {
+                        let found = b.call_fn(
+                            patina_ir::lower::task_rt::PLAYER_AGAIN,
+                            vec![l(high), l(low)],
+                            &[ValTy::I64, ValTy::I64, ValTy::I64],
+                        );
+                        b.assign(target, Expr::Op(l(found[1])));
+                        b.assign(id, Expr::Op(l(found[2])));
+                    },
+                );
+            },
+        );
+        let there = b.bin64(BinOp::Ne, l(target), i64c(0));
+        b.if_(l(there), |b| {
+            for d in closes {
+                b.call_fn(
+                    &close_name(&frames[d.component].component.name),
+                    vec![
+                        l(bundle),
+                        l(target),
+                        l(id),
+                        l(peer),
+                        l(high),
+                        l(low),
+                        l(at),
+                        l(n),
+                    ],
+                    &[],
+                );
+            }
+        });
+        Ok(())
+    }
+}

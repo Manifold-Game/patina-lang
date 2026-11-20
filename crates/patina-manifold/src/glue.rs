@@ -90,6 +90,9 @@ pub struct Glue<'a> {
     pub in_client: std::cell::Cell<bool>,
     /// The mod's client components, by name.
     pub client_components: std::cell::RefCell<Vec<String>>,
+    /// The screens the mod knows that are about the world: a close of one is heard
+    /// on the world's carrier [C5; items-screens-1].
+    pub world_screens: std::cell::RefCell<Vec<String>>,
     /// The creature members' glue the mod calls, each with its memory's shape
     /// ([`crate::creature`]).
     pub creature_fns: std::cell::RefCell<BTreeSet<(crate::creature::Member, String)>>,
@@ -292,6 +295,7 @@ impl<'a> Glue<'a> {
             labels: Default::default(),
             in_client: Default::default(),
             client_components: Default::default(),
+            world_screens: Default::default(),
             creature_fns: Default::default(),
             cell: Default::default(),
             blocks: BTreeSet::new(),
@@ -1301,6 +1305,11 @@ impl<'a> Glue<'a> {
                             needed.insert(binding);
                             out.push(call(crate::predicted::TRACE, args, results));
                         }
+                        // A screen: on the server, or this machine's in client code
+                        // [C5, P6; items-screens-1].
+                        Lowering::Screen(c) => {
+                            out.push(call(c.glue(self.in_client.get()), args, results));
+                        }
                         // The two ends, then what it may hit [P5; items-screens-1].
                         Lowering::WorldTrace { .. } => {
                             needed.insert(binding);
@@ -2023,6 +2032,7 @@ impl<'a> Glue<'a> {
         m: &mut Module,
         dispatches: &[UseDispatch<'_>],
         requests: &[crate::requests::RequestDispatch<'_>],
+        closes: &[crate::screens::CloseDispatch<'_>],
         frames: &[Frame<'_>],
     ) -> Result<Function, String> {
         let v = &self.resolved.version;
@@ -2184,6 +2194,27 @@ impl<'a> Glue<'a> {
             }
             _ => None,
         };
+        // A screen's close [C5; items-screens-1]: the record's fields, and the keys
+        // of the screens the mod knows are about the world.
+        let closed = match self.resolved.screen_closed {
+            Some((_, cv)) if !closes.is_empty() => {
+                let v = schemas.variant("HostEvent", "ScreenClosed")?.clone();
+                match &v.payload {
+                    Payload::Struct(f) => Some((cv, f.clone())),
+                    _ => return Err("`HostEvent::ScreenClosed` carries no fields".into()),
+                }
+            }
+            _ => None,
+        };
+        let world_screens: Vec<(patina_ir::DataId, usize)> = match closed {
+            Some(_) => self
+                .world_screens
+                .borrow()
+                .iter()
+                .map(|k| (m.data(k.as_bytes().to_vec()), k.len()))
+                .collect(),
+            None => Vec::new(),
+        };
         let request_names: Vec<(patina_ir::DataId, String)> = requests
             .iter()
             .map(|r| {
@@ -2235,6 +2266,12 @@ impl<'a> Glue<'a> {
                 let mut neither = b.bin32(BinOp::And, l(not_entity), l(not_script));
                 let is_request = request.as_ref().map(|(rv, _)| {
                     let is = b.bin32(BinOp::Eq, l(d), i32c(*rv as i32));
+                    let not = b.un(UnOp::Eqz, ValTy::I32, l(is));
+                    neither = b.bin32(BinOp::And, l(neither), l(not));
+                    is
+                });
+                let is_closed = closed.as_ref().map(|(cv, _)| {
+                    let is = b.bin32(BinOp::Eq, l(d), i32c(*cv as i32));
                     let not = b.un(UnOp::Eqz, ValTy::I32, l(is));
                     neither = b.bin32(BinOp::And, l(neither), l(not));
                     is
@@ -2392,6 +2429,22 @@ impl<'a> Glue<'a> {
                             &request_names,
                             frames,
                             &mut skips,
+                        ) {
+                            failure = Err(e);
+                        }
+                    });
+                }
+                if let (Some(is), Some((_, fields))) = (is_closed, &closed) {
+                    b.if_(l(is), |b| {
+                        if let Err(e) = self.closed_record(
+                            b,
+                            fields,
+                            p,
+                            handle,
+                            closes,
+                            frames,
+                            &mut skips,
+                            &world_screens,
                         ) {
                             failure = Err(e);
                         }

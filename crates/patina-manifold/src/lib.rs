@@ -1117,7 +1117,23 @@ impl Backend {
             .map(|c| c.name.clone())
             .collect();
         glue.client_components.replace(client_names.clone());
+        glue.world_screens.replace(
+            input
+                .prelude
+                .screens
+                .iter()
+                .filter(|(_, about)| about == "world")
+                .map(|(k, _)| k.clone())
+                .collect(),
+        );
         glue.lower_host(&mut m)?;
+        // The screen calls the mod makes [C5, P6; items-screens-1].
+        for name in screens::GLUE {
+            if m.functions.iter().any(|f| calls(&f.body, name)) {
+                let f = glue.screen_fn(&mut m, name)?;
+                m.functions.push(f);
+            }
+        }
         if !client_names.is_empty() {
             let any = |m: &patina_ir::Module, name: &str| {
                 m.functions.iter().any(|f| calls(&f.body, name))
@@ -2008,7 +2024,44 @@ impl Backend {
                 m.functions.push(f);
             }
         }
-        if !dispatches.is_empty() || !requests.is_empty() {
+        // Screens' closes [C5; items-screens-1]: one function each, run from the
+        // entity system.
+        let mut closes: Vec<screens::CloseDispatch<'_>> = Vec::new();
+        if let Some((event, _)) = self.resolved.screen_closed {
+            for (ci, c) in input.components.iter().enumerate() {
+                for (hi, h) in c.handlers.iter().enumerate() {
+                    if h.event_id != event || h.script.is_some() {
+                        continue;
+                    }
+                    let Some(label) = labels.get(&(ci, BodyRef::Handler(hi))) else {
+                        continue;
+                    };
+                    closes.push(screens::CloseDispatch {
+                        component: ci,
+                        handler: h,
+                        label: *label,
+                        reach: reach(input.components, ci),
+                    });
+                }
+            }
+        }
+        if !closes.is_empty() {
+            for d in &closes {
+                let f = glue.close_fn(&mut m, d, &frames)?;
+                m.functions.push(f);
+            }
+            if m.function(patina_ir::lower::task_rt::PLAYER_AGAIN)
+                .is_none()
+            {
+                let f = glue.player_again_fn(&mut m)?;
+                m.functions.push(f);
+            }
+            if m.function(patina_ir::lower::task_rt::AGAIN).is_none() {
+                let f = glue.again_fn(&mut m)?;
+                m.functions.push(f);
+            }
+        }
+        if !dispatches.is_empty() || !requests.is_empty() || !closes.is_empty() {
             for d in &dispatches {
                 let f = glue.dispatch(&mut m, d, &frames)?;
                 m.functions.push(f);
@@ -2032,7 +2085,13 @@ impl Backend {
                 let fp = glue.find_player_fn(&mut m)?;
                 m.functions.push(fp);
             }
-            let sys = glue.entity_system(&mut m, &dispatches, &requests, &frames)?;
+            let sys = glue.entity_system(&mut m, &dispatches, &requests, &closes, &frames)?;
+            // A world's screen closing is heard on the world's carrier.
+            if calls(&sys.body, world::WORLD_CARRIER) && m.function(world::WORLD_CARRIER).is_none()
+            {
+                let f = glue.world_carrier_fn(&mut m)?;
+                m.functions.push(f);
+            }
             system_fns.push(sys.name.clone());
             m.functions.push(sys);
             systems.push(SystemDecl {
@@ -2054,6 +2113,9 @@ impl Backend {
                     .resolved
                     .request_event
                     .ok_or("this engine delivers no requests to handlers")?;
+                host_kinds |= 1 << bit;
+            }
+            if let (false, Some((_, bit))) = (closes.is_empty(), self.resolved.screen_closed) {
                 host_kinds |= 1 << bit;
             }
             let mut scope = decls::HandlerScope::default();

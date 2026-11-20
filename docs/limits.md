@@ -557,6 +557,29 @@ A `string` is for keys and ids; `text` is for players, and has none of these.
   out of its use range or past 5 a second; a refused request is silent (requests give
   nothing back). Server code calling `requests.send` is P0860.
 
+## Screens
+
+- A screen is a `.ui.ron` file under `assets/ui/screens/`, named `@<mod>:<file name>`:
+  the mod's own or a dependency's (the engine's rule; screens have no `pub`). The
+  screen opened is written out (P0870): what it is about is read from its document's
+  `subject:`. A screen about an entity takes it `on:` (P0866); any other refuses `on:`
+  (P0867). A screen about a team opens on the team, `team.open_screen(@…)` (P0868);
+  one about a block isn't opened from scripts (P0869).
+- `player.open_screen(@s, on:)` opens when the run succeeds, not if it fails; the
+  engine checks it at the call (the screen, the player connected, the permission it
+  `requires`, the subject) and a refusal fails the run in its words. At most 8 open
+  for a player and 4 opened a tick. `team.open_screen` and `world.open_screen` open it
+  for each player there and say nothing of one that is refused. `close_screen` gives
+  nothing back; `has_screen_open` is a read.
+- In client code, `me.open_screen(@s, on:)` and `me.close_screen(@s)` open and close
+  on this machine at once: never a team's screen, and the server hears no close of
+  it. `has_screen_open` is the server's.
+- `on screen_closed(player: Player, screen: Screen)` is heard by the mod's components
+  on what the screen was about: the entity or the team's entity (found by its lasting
+  id), the world's carrier for a screen the mod knows is about the world, else the
+  player's body (a screen about them, the realm or the experience: those two are
+  heard there too, PROVISIONAL). A handler runs whichever mod opened the screen.
+
 ## Client code (rung 14)
 
 - A `client component` runs on every native client that sees its entity, never on the
