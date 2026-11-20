@@ -23,9 +23,14 @@ not listed here is still open.
   [decided under the owner's delegation, 2026-11-13].
 - A name that code reads bare (a local, a setting, a var, a function, a `needs` name, an
   event, a type) cannot be a keyword. A parameter, a field and an enum case can be any
-  word: they are labels, or written after a `.`. A parameter named by a keyword cannot
-  yet be read in its own body; that is open
+  word: they are labels, or written after a `.`
   [decided under the owner's delegation, 2026-11-13].
+- A function's parameter whose label is a keyword takes a second word, the name its body
+  reads: `fn hold(for length: time)` is called `hold(for: 2s)`, and its body reads
+  `length`. A keyword label without one is an error at the parameter (P0225)
+  [decided under the owner's delegation, 2026-11-19; PROVISIONAL, owner to confirm: the
+  alternatives were an escaped name, which needs a new token and reads badly in the
+  body, and no keyword labels at all, which loses C12's `for: 5s`].
 - Code may nest 256 levels. A level is an expression, a block or an `else` branch around
   a piece of code, so each operator of a chain counts, and an interpolation counts on
   from the text it is in. Deeper code is one error at the place it goes too deep
@@ -287,6 +292,7 @@ not listed here is still open.
   - `??` as "or else", the same as for `none`: `?? return`, or `?? fail .bag_full` to
     substitute a reason;
   - `try`, which passes the failure up unchanged.
+  After `try x` or a wait, `??` handles what it gives (see "Time and waiting").
   `if let` takes the success alone. It is checked as the `match` it means: a success arm
   and `else` [built 2026-11-16].
 - Use `Type?` when there's nothing to explain, and `fails` when the reasons differ. Event
@@ -501,6 +507,13 @@ not listed here is still open.
   as named fields. If the thing being waited on goes away, the wait ends with `none`.
 - `at_most: 2min` sets a time limit. `wait until` then gives `true` if the condition came
   true, and an event wait gives `none` if time ran out.
+- `??` after a wait applies to what the wait gives, in every form: `let hit = wait
+  arrow.landed ?? return` waits, then handles `none`, and so do `wait until a ?? b` and
+  `wait x, at_most: 5s ?? return`. `wait (cooldown ?? 1s)` writes the other meaning.
+  `try x ?? y` is read the same way, as `(try x) ?? y` [decided under the owner's
+  delegation, 2026-11-19; PROVISIONAL, owner to confirm: the alternative keeps the `??`
+  inside the wait's operand, `wait (x ?? y)`, as the grammar read a plain operand
+  before].
 - `wait first { … }` waits for whichever arm happens first: an event (naming its values),
   `until` a condition, a time, or a call to a function that waits. The winning arm gives
   the value (it is an expression, like `match`); the others are cancelled as with
@@ -1027,9 +1040,12 @@ not listed here is still open.
   and the engine keeps it with the running task, never saved, up to 16 KiB; past that the
   task fails `other` with words. A task asked before its wake runs nothing. `wait until`
   and `start` are refused inside a task. After a code reload, a waiting task carries on if
-  its frames still match a wait the new code has; otherwise it fails `other` with words
-  and runs nothing, its old `defer`s included [decided under the owner's delegation,
-  2026-11-16; the old `defer`s are the engine's later list].
+  its frames still match a wait the new code has: each task hook declares the waits its
+  frames may be at. Otherwise the engine stops it on the old code first, so its `defer`s
+  run, and the creature chooses afresh on the new code. Each hook also declares its
+  component, and a creature without that component doesn't link the hook; the slot keeps
+  its default [decided under the owner's delegation, 2026-11-16; the stop on the old code
+  and the declared waits and component 2026-11-19, built 2026-11-19 (D13, D15)].
 - When a creature is despawned, its running task's stop runs at the engine's next flush
   point in the same tick and sees the creature as it was. Writes to the gone creature are
   dropped, and "at its feet" is where it stood. A placement on the ground where no chunk
@@ -1517,12 +1533,17 @@ not listed here is still open.
 ## Editor code
 
 - Editor code has its own declarations: `brush Name { … }` and `gizmo for Component { … }`.
-  They ship in the mod, load only in the studio and the in-game editor (Enki), never in a
-  player's game, and replace Enki's Lua brush and mask scripts [E1].
+  They ship in the mod's one component, which every player downloads, and run only in the
+  studio and the in-game editor (Enki), never in a player's game. They replace Enki's Lua
+  brush and mask scripts [E1; restated as "never runs in a player's game", decided by the
+  owner, 2026-11-18; a component loaded only where the editor runs is the engine's ask
+  E7].
 - `on stroke(area: BrushArea)` gets everything a stroke covered, with helpers (`scatter`
-  for evenly spread points at least `spacing` apart, `cells`, `surface`, `contains`). It
-  runs while hovering for the preview and once more on release; `random` is seeded by the
-  stroke, so the preview is the result [E2].
+  for evenly spread points at least `spacing` apart, `cells`, `contains`). The ground is
+  `world.surface_at(spot)`, which answers in the stroke's columns and gives none outside
+  them. A stroke's code runs while hovering for the preview and once more on release;
+  `random` is seeded by the stroke, so the preview is the result [E2; the ground as
+  `world.surface_at`, decided under the owner's delegation, 2026-11-18].
 - A brush with `fn cell(at: BlockPos, now: Block) -> Block?` answers one position (`none`
   leaves it). It computes only, reads the world before the stroke and has a per-position
   seed, so the studio runs it in parallel across worker lanes. `fn mask(at:, now:) -> bool`
@@ -1548,6 +1569,45 @@ not listed here is still open.
   across ticks within per-stroke fuel and cell budgets. Over budget or an error refuses
   the stroke with the line and reason, writing nothing. The studio shows each brush's
   cost per stroke, from the engine's cost ledger, not per cell [E7].
+
+How rung 16 built these [decided under the owner's delegation, 2026-11-18 and 2026-11-19,
+except where marked]:
+- **The extender.** A mod's brushes are one extender of Enki's `enki:brush` point, written
+  against Enki's published wire format (brush API 1.1). The compiler links nothing of
+  Enki; golden bytes copied from Enki's tests pin the format. The driver keeps the mod's
+  `[[extends]]` entry in a block of `mod.toml` it writes; a point the author's own
+  `[[extends]]` names is theirs. A stroke needs `enki.use`: a Patina brush is installed
+  content, as Enki's brush mods are [the permission decided by the owner, 2026-11-18].
+- **Blocks.** In brush code a `Block` is the host's value: `now` keeps its state, `==`
+  compares types (B6), and writing a named block writes its default state, as
+  `set_block` does. Enki's request carries the values of the blocks a brush names (K10),
+  and a stroke naming a block that isn't registered is refused. What a block means in game
+  code is unchanged. The engine's own block keys (`@manifold:air`, `@manifold:unknown`)
+  are known from its content list, with no `assets.txt` line. A dependency's blocks and
+  block traits are names a mod may use, as any asset its data declares.
+- **Blueprints.** `Blueprint` is a saved block structure (Enki's MBLU), shipped as a mod
+  asset. A blueprint another mod ships is named in `assets.txt`
+  (`blueprint game:oak_small`); the compiler doesn't read a provider's `enki:blueprints`
+  list.
+- **Options.** An angle option is in degrees in Tool Options (`°`) and in radians in the
+  code, as `30deg` is; a distance shows `m` and a time `s`. An option a stroke sets is
+  read inside its range, on the nearest step inside it, since Enki keeps a typed value
+  as typed. An angle in text shows whole degrees with `°` (`90°`).
+- **Cost.** The extender's fuel hint is a call's measured base plus a tenth, and per row
+  the share of the most a call is granted: (8,000,000 − base) / 4,096. A brush whose
+  measured cost per target passes the share is a defect in its code, never a reason to
+  raise the hint. The lane gate is a full batch's time on a lane, at 1, 2 and 4 lanes. A
+  brush mod's heap stays one page until the engine's reset of a metered instance is
+  cheaper than making a new one.
+- **Brush code.** `random(from: list)` gives `T` and fails the run on an empty list; a
+  failed stroke is refused with its line. List indexing is built in brush code first, and
+  is not built yet elsewhere (P0918). `fn mask` is not built (P0953): Enki's masks stay
+  Lua for now.
+- **Gizmos are left out.** A `gizmo for` parses and checks, and is left out of the
+  component with a warning that names the limit (P0956); the ladder doesn't count it as
+  compiling. The formatter's corpus test lists `hinge_gizmo.pta` under R1, and the example
+  stays as written. Gizmos wait for the Manifold Studio, not Enki [decided by the owner,
+  2026-11-19].
 
 ## Quests
 
@@ -1594,8 +1654,17 @@ not listed here is still open.
   goal completes tasks already past it; a raised goal or an added task keeps completed
   quests complete unless the quest is marked `reopen` for that release (applied once per
   holder); a removed task's progress is dropped; a changed task kind resets that task; a
-  removed quest warns about unclaimed rewards; Rename id records an alias. The studio
-  previews an edit's effect on known progress before publishing [Q7].
+  removed quest warns about unclaimed rewards (retiring it keeps them, below); Rename id
+  records an alias. The studio previews an edit's effect on known progress before
+  publishing [Q7].
+- A quest that may still owe rewards is retired, not removed: `retired: true` in its
+  chapter. It never opens again and its open state and counts go, but its completions,
+  who may claim it and who has stay, so whoever finished it can still claim. A quest
+  that requires a retired one opens only for those who finished it. A quest removed
+  outright is warned about once, and its unclaimed rewards are lost [decided under the
+  owner's delegation, 2026-11-19, amending Q7; PROVISIONAL, owner to confirm: the
+  alternatives were paying out at removal, which loses the record, and the engine
+  keeping tombstones of removed records, a large engine change].
 
 How rung 13 built these [decided under the owner's delegation, 2026-11-16 and 2026-11-17,
 except where marked]:
@@ -1624,6 +1693,13 @@ except where marked]:
   refused for another mod's component (C3), and undone with a failed run. Nothing is ever
   created by reaching it. A new party adopts its founder's `open`, `counts` and `done` when
   the founder joins (the engine's team events). `eligible` and `claimed` stay per player.
+  In a party a claim reads the party's book, then the player's own (a quest done before
+  they joined). Either book's `claimed` refuses it, and it is always recorded in the
+  player's own book, so each player claims a quest once; alone, the player's own book is
+  the one check [decided under the owner's delegation, 2026-11-19, amending Q5;
+  PROVISIONAL, owner to confirm: the alternative keeps rung 13's rule, under which a
+  quest done before joining is claimed only after leaving, and a player who finished it
+  both alone and in the party could claim it twice].
 - **Opening.** A holder's starting quests open and credit what the player holds when the
   player arrives (`player_joined`, or `player_entered_realm` for a realm change), never in
   the middle of a happening. After that a quest counts only happenings after it opened. A
@@ -1656,25 +1732,38 @@ except where marked]:
   its starting value, because each audience is saved separately; the studio warns on the
   edit and the publish screen lists it [O5; agreed with the script-host-access engine
   spec, 2026-11-10].
-- The compiler bumps the engine's persist version when a saved shape changes. Newer saves
-  opened by an older release stay offline, unchanged. Before publishing, the studio shows
-  what the release does to saved state. Block properties follow the same rules, with one
-  exception: a block property whose range narrows clamps (age 9 under `0..7` becomes 7)
-  rather than resetting; components reset as above [O5; the clamp exception agreed with
-  the save-migrations engine spec, 2026-11-08].
+- A release bumps the engine's persist version of each part whose saved shape changed;
+  a build between releases declares that part a draft of the next version (below).
+  Newer saves opened by an older release stay offline, unchanged. Before publishing, the
+  studio shows what the release does to saved state. Block properties follow the same
+  rules, with one exception: a block property whose range narrows clamps (age 9 under
+  `0..7` becomes 7) rather than resetting; components reset as above [O5; the clamp
+  exception agreed with the save-migrations engine spec, 2026-11-08; drafts built
+  2026-11-19].
 - A part's persist version rises when the names and types of its fields change, or when
   what the engine is told each field is changes: an enum's cases, a struct's fields, an
   optional. The shape ledger (`.patina/shapes.txt`) records both. The ledger is
   committed with the mod, and a ledger that cannot be read whole stops the build
   [decided under the owner's delegation, 2026-11-11; the ledger's rules, 2026-11-13].
-- Persist versions are to be per release: the committed ledger holds one row per
-  published release, a development session has the engine carry live state over by
-  field name whenever the shape changes, and `upgrade(old)` is typed against released
-  shapes only [decided by the owner, 2026-11-11; not built yet]. Until then every save
-  in a session that changes a shape is a version, so an `upgrade` breaks at the next
-  such save.
+- Persist versions are per release: the committed ledger holds one row per published
+  release, and only `patina publish` adds rows, once the engine's packer has written the
+  archive (a ledger it can't write takes the archive with it). A build only reads the
+  ledger: a part whose shape no release had declares a draft of the next version, the
+  same draft through every save of a session however the shape moves. The engine carries
+  a draft's copies over by field name, live and in a saved world, and its publish
+  refuses a component that declares a draft. `upgrade(old)` is typed against released
+  shapes only and runs only when a copy's version rises: between two saves of one draft
+  it doesn't run, and a var it sets is carried as any var is (P0971 says when that
+  starts it again) [decided by the owner, 2026-11-11; built 2026-11-19 (final list D09,
+  engine E1)].
+- `patina publish` refuses when `.patina/shapes.txt` is missing and the folder's
+  component or archive carries released versions the ledger would have held: rows
+  recovered from an archive would give only the newest release, and `upgrade` would lose
+  its older types. A development build without a ledger numbers its drafts from 1, with
+  a warning when a component was built before [decided under the owner's delegation,
+  2026-11-19].
 - In `upgrade(old)`, `old.time_left` has the type the var had in the newest earlier
-  version that saved it (the compiler's shape ledger knows every saved shape), and is
+  release that saved it (the shape ledger holds every released shape), and is
   maybe-nothing: it is read only with `if let` (`if let t = old.time_left { … }`) or
   `??`, since a copy from another older release may not have it. A copy whose saved
   value is of another kind reads as missing. An upgrade sets only vars a saved copy
