@@ -723,7 +723,7 @@ pub fn decode_rows_of(b: &mut FnBuilder, item: Ty, p: Local) -> (Local, Local) {
         b.emit(Inst::BrIf(l(done), 1));
         let mut k = 0;
         decode_cells(b, item, p, row, 0, &mut k);
-        let keep = if item == Ty::Entity {
+        let keep = if matches!(item, Ty::Entity | Ty::Thing(_)) {
             let handle = b.load(MemTy::I64, l(row), 0);
             b.bin64(BinOp::Ne, l(handle), i64c(patina_ir::lower::task_rt::GONE))
         } else {
@@ -1354,6 +1354,81 @@ pub fn decode_cells(b: &mut FnBuilder, ty: Ty, p: Local, f: Local, offset: u32, 
             });
             *k = start + 3;
         }
+        // A thing that may be missing: `none` too when its entity is gone
+        // (dec:1446-1452) [C19; lang-core-2].
+        Ty::Opt(t) if matches!(*t, Ty::Thing(_)) => {
+            let tag = b.load(MemTy::U8, l(p), 0);
+            advance(b, p, i32c(1));
+            b.store(MemTy::I32, l(f), at(*k), l(tag));
+            let tag_at = *k;
+            *k += 1;
+            let start = *k;
+            for j in 0..6 {
+                b.store(MemTy::I64, l(f), at(start + j), i64c(0));
+            }
+            b.if_(l(tag), |b| {
+                let mut inner_k = start;
+                decode_cells(b, *t, p, f, offset, &mut inner_k);
+                let handle = b.load(MemTy::I64, l(f), at(start));
+                let gone = b.bin64(BinOp::Eq, l(handle), i64c(patina_ir::lower::task_rt::GONE));
+                b.if_(l(gone), |b| b.store(MemTy::I32, l(f), at(tag_at), i32c(0)));
+            });
+            *k = start + 6;
+        }
+        // A thing by its lasting form: its case (an entity's or a block's), its
+        // offer, then the entity (found again as an entity var's is, [`GONE`] when
+        // it is gone) or the cell. Its six values: handle, offer, the entity's id or
+        // the world's halves, `x` and `y` in one, `z` with bit 32 for a cell
+        // [C19; lang-core-2].
+        //
+        // [`GONE`]: patina_ir::lower::task_rt::GONE
+        Ty::Thing(_) => {
+            let case = read_varint32(b, p);
+            let offer = read_varint(b, p);
+            for j in 0..6 {
+                b.store(MemTy::I64, l(f), at(*k + j), i64c(0));
+            }
+            b.store(MemTy::I64, l(f), at(*k + 1), l(offer));
+            let start = *k;
+            let entity = b.bin32(BinOp::Eq, l(case), i32c(0));
+            b.if_else(
+                l(entity),
+                |b| {
+                    let stored = read_varint(b, p);
+                    let id = read_varint(b, p);
+                    let handle = b.call_fn(
+                        patina_ir::lower::task_rt::VAR_FOUND,
+                        vec![l(stored), l(id)],
+                        &[ValTy::I64],
+                    )[0];
+                    b.store(MemTy::I64, l(f), at(start), l(handle));
+                    b.store(MemTy::I64, l(f), at(start + 2), l(id));
+                },
+                |b| {
+                    let hi = read_varint(b, p);
+                    let lo = read_varint(b, p);
+                    b.store(MemTy::I64, l(f), at(start + 2), l(hi));
+                    b.store(MemTy::I64, l(f), at(start + 3), l(lo));
+                    let low32 = |b: &mut FnBuilder| {
+                        let u = read_varint(b, p);
+                        let half = b.bin64(BinOp::ShrU, l(u), i64c(1));
+                        let bit = b.bin64(BinOp::And, l(u), i64c(1));
+                        let neg = b.bin64(BinOp::Sub, i64c(0), l(bit));
+                        let v = b.bin64(BinOp::Xor, l(half), l(neg));
+                        b.bin64(BinOp::And, l(v), i64c(0xffff_ffff))
+                    };
+                    let x = low32(b);
+                    let y = low32(b);
+                    let z = low32(b);
+                    let y = b.bin64(BinOp::Shl, l(y), i64c(32));
+                    let xy = b.bin64(BinOp::Or, l(x), l(y));
+                    let zc = b.bin64(BinOp::Or, l(z), i64c(1 << 32));
+                    b.store(MemTy::I64, l(f), at(start + 4), l(xy));
+                    b.store(MemTy::I64, l(f), at(start + 5), l(zc));
+                },
+            );
+            *k += 6;
+        }
         Ty::Opt(t) => {
             let tag = b.load(MemTy::U8, l(p), 0);
             advance(b, p, i32c(1));
@@ -1601,6 +1676,57 @@ pub fn encode_cells(b: &mut FnBuilder, ty: Ty, p: Local, f: Local, offset: u32, 
             let n = b.load(MemTy::I32, l(f), at(*k + 1));
             encode_rows(b, *item, p, rows, n, None);
             *k += 2;
+        }
+        // A thing by its lasting form ([`decode_cells`]' other half) [C19;
+        // lang-core-2].
+        Ty::Thing(_) => {
+            let start = *k;
+            let write = |b: &mut FnBuilder, v: Local| {
+                let next = b.call_fn(VARINT_WRITE, vec![l(p), l(v)], &[ValTy::I32])[0];
+                b.assign(p, patina_ir::Expr::Op(l(next)));
+            };
+            let zc = b.load(MemTy::I64, l(f), at(start + 5));
+            let flag = b.bin64(BinOp::ShrU, l(zc), i64c(32));
+            let cell = b.bin64(BinOp::Ne, l(flag), i64c(0));
+            let offer = b.load(MemTy::I64, l(f), at(start + 1));
+            b.if_else(
+                l(cell),
+                |b| {
+                    let one = b.set(ValTy::I64, patina_ir::Expr::Op(i64c(1)));
+                    write(b, one);
+                    write(b, offer);
+                    let hi = b.load(MemTy::I64, l(f), at(start + 2));
+                    write(b, hi);
+                    let lo = b.load(MemTy::I64, l(f), at(start + 3));
+                    write(b, lo);
+                    let xy = b.load(MemTy::I64, l(f), at(start + 4));
+                    let x = b.un(UnOp::Wrap, ValTy::I64, l(xy));
+                    let x = b.un(UnOp::ExtendS, ValTy::I32, l(x));
+                    write_zigzag(b, p, x);
+                    let y = b.bin64(BinOp::ShrU, l(xy), i64c(32));
+                    let y = b.un(UnOp::Wrap, ValTy::I64, l(y));
+                    let y = b.un(UnOp::ExtendS, ValTy::I32, l(y));
+                    write_zigzag(b, p, y);
+                    let z = b.un(UnOp::Wrap, ValTy::I64, l(zc));
+                    let z = b.un(UnOp::ExtendS, ValTy::I32, l(z));
+                    write_zigzag(b, p, z);
+                },
+                |b| {
+                    let zero = b.set(ValTy::I64, patina_ir::Expr::Op(i64c(0)));
+                    write(b, zero);
+                    write(b, offer);
+                    let handle = b.load(MemTy::I64, l(f), at(start));
+                    let kept = b.call_fn(
+                        patina_ir::lower::task_rt::VAR_KEPT,
+                        vec![l(handle)],
+                        &[ValTy::I64],
+                    )[0];
+                    write(b, kept);
+                    let id = b.load(MemTy::I64, l(f), at(start + 2));
+                    write(b, id);
+                },
+            );
+            *k += 6;
         }
         // A map a record, a list or a map holds: its count, then each entry's key
         // and value, written whole [A5; lang-core-2].

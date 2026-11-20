@@ -216,6 +216,42 @@ fn field_kind(ty: Ty, prelude: &HostPrelude, registries: &BTreeMap<String, Strin
         // An entity a var holds: the engine's reference, which it sends to each
         // player's machine as that machine knows the entity.
         Ty::Entity => Value::unit("EntityRef"),
+        // A thing found through a trait, by its lasting form: an entity's
+        // component (its offer and the engine's reference to the entity) or a
+        // block's cell (its offer, its world and where) [C19; lang-core-2].
+        Ty::Thing(_) => {
+            let field =
+                |n: &'static str, k: Value| Value::record([("name", Value::str(n)), ("kind", k)]);
+            Value::variant(
+                "Enum",
+                Value::list([
+                    Value::record([
+                        ("name", Value::str("entity")),
+                        (
+                            "fields",
+                            Value::list([
+                                field("offer", Value::unit("U64")),
+                                field("at", Value::unit("EntityRef")),
+                            ]),
+                        ),
+                    ]),
+                    Value::record([
+                        ("name", Value::str("block")),
+                        (
+                            "fields",
+                            Value::list([
+                                field("offer", Value::unit("U64")),
+                                field("world_hi", Value::unit("U64")),
+                                field("world_lo", Value::unit("U64")),
+                                field("x", Value::unit("I64")),
+                                field("y", Value::unit("I64")),
+                                field("z", Value::unit("I64")),
+                            ]),
+                        ),
+                    ]),
+                ]),
+            )
+        }
         // A moment: milliseconds since 1970, UTC (the engine's role says so).
         Ty::Int | Ty::Task | Ty::Moment | Ty::Opt(_) => Value::unit("I64"),
         // A placed thing, by its durable id: 0 until it is picked.

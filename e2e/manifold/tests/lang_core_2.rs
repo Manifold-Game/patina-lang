@@ -642,3 +642,107 @@ fn nested_maps_and_a_tasks_map_through_a_save_a_load_and_an_edit() {
     assert_eq!(done(&mut server), 14 + 100, "4 + 10, one entry");
     server.shutdown().unwrap();
 }
+
+// ---- stage 6: a thing kept in a var, through a save and a load (C19) ---------------
+
+const THING_V1: &str = "trait Hot {
+    fn heat() -> int
+}
+
+component Stove: Hot {
+    fn heat() -> int {
+        return 3
+    }
+}
+
+component Keep {
+    var kept: Hot? = none
+    var running: Task? = none
+    sync var done = 0
+    sync var joins = 0
+
+    on player_joined(player: Player) {
+        joins += 1
+        if joins == 1 {
+            kept = world.all(Hot).first
+            running = start later()
+        }
+    }
+
+    fn later() {
+        wait 3s
+        if let k = kept {
+            done = k.heat() + 10
+        } else {
+            done = 1
+        }
+    }
+}
+";
+
+#[test]
+fn a_thing_kept_in_a_var_survives_a_save_and_a_load() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join(KEEP_MOD);
+    support::write(&dir, "mod.toml", KEEP_TOML);
+    support::write(&dir, "data/scope_components/world.ron", KEEP_WORLD);
+    support::write(
+        &dir,
+        "data/archetypes/stove.ron",
+        r#"Archetype(id: "patina-core2:stove", persistence: Saved,
+    components: {
+        "manifold-sim:position": (),
+        "patina-core2:stove": (),
+    })
+"#,
+    );
+    support::write(&dir, "scripts/keep.pta", THING_V1);
+    let mut session = Session::open(&dir, &[]);
+    session
+        .build()
+        .unwrap_or_else(|e| panic!("the thing compiles: {e:#?}"));
+    player_pack(&tmp.path().join(KEEP_PACK), KEEP_PACK, &[], true);
+
+    // A stove in the world before anyone joins.
+    let booted = ModTest::at(tmp.path().join(KEEP_MOD))
+        .with_dev_mod(tmp.path().join(KEEP_PACK))
+        .boot()
+        .expect("the mods boot");
+    let mut server = booted
+        .serve_with(
+            ServeOptions::default()
+                .development()
+                .saves_in(tmp.path().join("saves"))
+                .fill_block(format!("{KEEP_PACK}:floor")),
+        )
+        .expect("a development session");
+    support::spawn(
+        &mut server,
+        "patina-core2:stove",
+        glam::Vec3::new(2.0, 1.0, 2.0),
+    );
+    server.step(2).unwrap();
+    let mut ada = server.join("ada").expect("ada joins");
+    server.step_with(&mut [&mut ada], 60).unwrap();
+    assert_eq!(done(&mut server), 0, "the task waits");
+    assert!(
+        support::problems(&mut server).is_empty(),
+        "{:#?}",
+        support::notices(&mut server)
+    );
+    drop(ada);
+    server.shutdown().unwrap();
+
+    // Loaded while the task waits: the var's thing is found again by its lasting
+    // id, and called.
+    let (mut server, mut ada) = keep_serve(tmp.path());
+    server.step_with(&mut [&mut ada], 240).unwrap();
+    let notices = support::notices(&mut server);
+    assert!(notices.is_empty(), "{notices:#?}");
+    assert_eq!(
+        done(&mut server),
+        13,
+        "the stove's heat, through the kept thing"
+    );
+    server.shutdown().unwrap();
+}

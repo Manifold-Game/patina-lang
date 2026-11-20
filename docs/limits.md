@@ -154,8 +154,17 @@ Limits are for each mod, each tick:
   none`): the engine's `Option` of its kind, saved and synced. `upgrade(old)` reads an
   older copy's plain vars only: an optional var's is not kept for it ("no earlier
   version of `Keep` saved a var `best`").
-- Not built: a thing found through a trait kept in a `var`; an entity `var` that is
-  `sync`.
+- A thing found through a trait may be kept in a `var` (`var kept: Hot? = none`),
+  synced or not, and a list of things too: the engine's `Option` of an enum, an
+  entity's offer and reference or a block's offer and cell, so it is the same thing
+  after a save and a load. One whose entity is gone reads `none` (and drops out of a
+  list). Not built (PROVISIONAL): one whose offering mod is no longer loaded still
+  reads as kept, and a call on it fails at the call ("the thing is gone, or no longer
+  offers it"); a block's cell that no longer holds the block is found at the call.
+- A `sync var` that names an entity (or a thing, or a list of them) is sent to
+  players' machines as each machine knows the entity, but a player's machine can't
+  use it yet: its own entity calls don't take what the engine sends (the engine's
+  E1, `lang-core-2` stage 0).
 
 ## Ranges and loops
 

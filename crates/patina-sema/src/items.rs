@@ -3026,6 +3026,9 @@ fn var_type_ok(ty: Ty) -> bool {
             | Ty::Str
             | Ty::Text
             | Ty::Player => true,
+            // A thing found through a trait: kept by its lasting form, `none` once
+            // its entity is gone (dec:1446-1452) [C19; lang-core-2].
+            Ty::Thing(_) => true,
             _ => false,
         },
         _ => false,
@@ -3070,7 +3073,9 @@ fn map_key_ok(ty: Ty) -> bool {
 /// Nothing unique: a list's items are copied.
 fn list_item_ok(ty: Ty) -> bool {
     match ty {
-        Ty::Str | Ty::Text | Ty::Player | Ty::Entity => true,
+        // A thing, as an entity, drops out of the list when its entity is gone
+        // [C19; lang-core-2].
+        Ty::Str | Ty::Text | Ty::Player | Ty::Entity | Ty::Thing(_) => true,
         Ty::List(t) => list_item_ok(*t),
         // A map of what a kept list may hold [A5; lang-core-2].
         Ty::Map(kv) => map_key_ok(kv.0) && !kv.1.is_unique() && list_item_ok(kv.1),

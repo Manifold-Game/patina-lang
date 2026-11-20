@@ -561,3 +561,99 @@ fn nested_maps_are_kept_from_run_to_run() {
         .done();
     assert_eq!(after, want);
 }
+
+// ---- stage 6: a thing kept in a var (C19) ------------------------------------------
+
+const THINGS: &str = "trait Hot {
+    fn heat() -> int
+}
+
+component Stove: Hot {
+    fn heat() -> int {
+        return 3
+    }
+}
+
+component Watch {
+    var kept: Hot? = none
+    var seen = 0
+
+    on use(by) {
+        if let k = kept {
+            seen = 1
+        } else {
+            seen = 2
+        }
+        kept = kept
+    }
+}
+";
+
+/// A thing kept in a var is the engine's `Option` of an enum, an entity's offer and
+/// reference or a block's offer and cell; read again it is the same thing, or
+/// `none` once its entity is gone (dec:1446-1452), and it is written as it was.
+#[test]
+fn a_thing_is_kept_in_a_var() {
+    let Some(backend) = backend() else { return };
+    let linked = linked(build(&backend, &[("things.pta", THINGS)]));
+    let decls = declared(&backend, &linked);
+    let schema: Vec<(String, String)> = schema_of(&decls, "watch")
+        .iter()
+        .map(|(n, k)| (n.clone(), kind(k)))
+        .collect();
+    let kept = &schema.iter().find(|(n, _)| n == "kept").unwrap().1;
+    assert!(kept.starts_with("Option(Enum("), "{kept}");
+    let entity = |handle: u64, id: u64| {
+        Bytes::default()
+            .byte(1)
+            .uint(0)
+            .uint(77)
+            .uint(handle)
+            .uint(id)
+            .int(0)
+            .done()
+    };
+    let block = Bytes::default()
+        .byte(1)
+        .uint(1)
+        .uint(78)
+        .uint(5)
+        .uint(6)
+        .int(-3)
+        .int(64)
+        .int(9)
+        .int(0)
+        .done();
+    let run_once = |start: Vec<u8>, found: Option<u64>| -> Vec<u8> {
+        let mut h = Scripted::new();
+        h.server = true;
+        h.parts.insert((4, part("watch")), start);
+        h.on("manifold:entity/entity#resolve-id", move |cx, args| {
+            let rp = args[1].i32() as u32;
+            cx.u8(rp, 0);
+            cx.u8(rp + 8, u8::from(found.is_some()));
+            cx.u64(rp + 16, found.unwrap_or(0));
+            Ok(vec![])
+        });
+        h.on("manifold:world/world-time#tick", |_, _| {
+            Ok(vec![patina_interp::Val::I64(100)])
+        });
+        let mut run = Run::new(&linked, h);
+        run.dispatch("Watch", "use", (4, 40), (5, 50)).unwrap();
+        run.host().parts[&(4, part("watch"))].clone()
+    };
+    // The entity found again by its lasting id: the same thing, under its new
+    // handle.
+    let mut found = entity(111, 1001);
+    found.pop();
+    found.extend(Bytes::default().int(1).done());
+    assert_eq!(run_once(entity(11, 1001), Some(111)), found);
+    // Its entity gone: `none`, written as none.
+    let gone = Bytes::default().byte(0).int(2).done();
+    assert_eq!(run_once(entity(11, 1001), None), gone);
+    // A block's cell: the same cell.
+    let mut cell = block.clone();
+    cell.pop();
+    cell.extend(Bytes::default().int(1).done());
+    assert_eq!(run_once(block, None), cell);
+}
