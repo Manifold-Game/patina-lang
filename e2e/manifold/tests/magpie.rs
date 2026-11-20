@@ -44,6 +44,11 @@
 //!   remembers a list of entities and a tick (two seconds ago, at the world's
 //!   rate), pins the magpie awake (`brain.keep_awake = true`) and emits `spooked`,
 //!   which the brain hears (`Event([Script("spooked")])`): one impulse fires.
+//! - `the_engine_asks_in_a_session` (creatures-1 items 7 to 9, engine E1 to E3): the
+//!   score asks the dropper's `Fan.bores()` on another entity, in `read` mode: a dull
+//!   player's nugget is left, another's taken; a gift sets the magpie's style
+//!   (`brain.style = @patina-magpie:tame`) and remembers a tag, and a later run reads
+//!   both back by their keys.
 //!
 //! A gift is a use of the magpie's receiving volume with the stack in the giver's
 //! main hand (`interaction::use_entity`, as the engine's own receiver test gives).
@@ -132,14 +137,12 @@ fn model(dir: &Path) {
     std::fs::write(models.join("magpie.model.ron"), recipe).unwrap();
 }
 
-/// The players' pack: a body with pockets, the ground's drops, a floor.
-fn pack(dir: &Path) {
-    player_pack(
-        dir,
-        PACK,
-        &["\"manifold-item:container\": (layout: \"patina-e2e-magpie:pockets\")"],
-        true,
-    );
+/// The players' pack: a body with pockets (and `extra` parts), the ground's drops,
+/// a floor.
+fn pack(dir: &Path, extra: &[&str]) {
+    let mut parts = vec!["\"manifold-item:container\": (layout: \"patina-e2e-magpie:pockets\")"];
+    parts.extend_from_slice(extra);
+    player_pack(dir, PACK, &parts, true);
     support::write(dir, "data/container_layouts/pockets.ron", POCKETS);
     support::write(dir, "data/equipment_slots/hand.ron", HAND);
     support::write(dir, "data/archetypes/item_drop.ron", DROP);
@@ -171,6 +174,11 @@ fn rig() -> Rig {
 
 /// The mod built after `edit` changed its copy (its folder), served with Ada.
 fn rig_with(edit: impl FnOnce(&Path)) -> Rig {
+    rig_with_parts(edit, &[])
+}
+
+/// [`rig_with`], the players' bodies carrying `parts` too.
+fn rig_with_parts(edit: impl FnOnce(&Path), parts: &[&str]) -> Rig {
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path().join(MAGPIE);
     copy_sources(MAGPIE, &dir);
@@ -186,7 +194,7 @@ fn rig_with(edit: impl FnOnce(&Path)) -> Rig {
         built.took.as_millis(),
         built.size
     );
-    pack(&tmp.path().join(PACK));
+    pack(&tmp.path().join(PACK), parts);
     let (server, ada, at) = serve(tmp.path());
     Rig {
         session,
@@ -1584,5 +1592,145 @@ fn a_gift_is_remembered_as_its_kinds_say() {
         .map(|(tick, _)| tick)
         .collect();
     assert_eq!(impulses.len(), 1, "one impulse, `spooked`'s: {impulses:?}");
+    r.no_problems();
+}
+
+/// creatures-1 items 7 to 9 (engine E1 to E3): a style, a tag memory, and a score
+/// that asks another entity. Every player's body carries `Fan`, whose `bores`
+/// computes only.
+fn asks(dir: &Path) {
+    let edit = |rel: &str, from: &str, to: &str| {
+        let p = dir.join(rel);
+        let text = std::fs::read_to_string(&p).unwrap();
+        assert!(text.contains(from), "{rel} has `{from}`");
+        std::fs::write(&p, text.replacen(from, to, 1)).unwrap();
+    };
+    support::write(
+        dir,
+        "data/styles/tame.ron",
+        "Style(id: \"patina-magpie:tame\")\n",
+    );
+    support::write(
+        dir,
+        "data/tags/shiny.ron",
+        "Tag(id: \"patina-magpie:shiny\")\n",
+    );
+    support::write(
+        dir,
+        "scripts/fan.pta",
+        "// A player who may find magpies dull: the score asks.\ncomponent Fan {\n    let dull = false\n\n    pub fn bores() -> bool {\n        return dull\n    }\n}\n",
+    );
+    edit(
+        "data/memories/magpie.ron",
+        "    MemoryKind(id: \"patina-magpie:friend\", value: Entity, persist: true),\n",
+        "    MemoryKind(id: \"patina-magpie:friend\", value: Entity, persist: true),\n    MemoryKind(id: \"patina-magpie:mark\", value: Tag),\n",
+    );
+    edit(
+        "data/brains/magpie.ron",
+        "\"manifold:last_hurt_by\"]",
+        "\"manifold:last_hurt_by\", \"patina-magpie:mark\"]",
+    );
+    edit(
+        "scripts/magpie.pta",
+        "    fn shininess(drop: ItemDrop) -> float {\n",
+        "    fn shininess(drop: ItemDrop) -> float {\n        if let p: Entity with Fan = drop.dropped_by {\n            if p.Fan.bores() { return 0.0 }   // on another entity: it only works things out\n        }\n",
+    );
+    edit(
+        "scripts/magpie_log.pta",
+        "    var befriended = 0\n",
+        "    var befriended = 0
+    var tamed = 0
+    var marked = 0
+    needs brain: Brain
+
+    on every 0.25s {
+        if brain.style == @patina-magpie:tame {
+            tamed = 1
+        }
+        if brain.recall(@patina-magpie:mark) == @patina-magpie:tag/shiny {
+            marked = 1
+        }
+    }
+",
+    );
+    edit(
+        "scripts/magpie_log.pta",
+        "        befriended += 1\n",
+        "        befriended += 1
+        brain.style = @patina-magpie:tame
+        brain.remember(@patina-magpie:mark, value: @patina-magpie:tag/shiny)
+",
+    );
+}
+
+#[test]
+fn the_engine_asks_in_a_session() {
+    support::home();
+    let mut r = rig_with_parts(asks, &["patina-magpie:fan", "patina-magpie:fan--settings"]);
+    let (magpie, nest) = r.place(v(2.0, 0.0), v(2.0, 6.0));
+    let (ada, peer) = (r.ada.body, r.ada.peer);
+    r.step(20);
+
+    // Item 9: Ada finds magpies dull. The score asks her body's `Fan` (another
+    // entity, in `read` mode): her nugget is weighed at 0 and left.
+    support::set_setting(
+        &mut r.server,
+        ada,
+        "patina-magpie:fan--settings",
+        0,
+        manifold_engine::dyn_value::DynScalar::Bool(true),
+    );
+    let hers = r.drop_at(NUGGET, 1, v(3.0, 3.0), Some(ada));
+    r.step(200);
+    let weighed = r.shininess_of(magpie, hers);
+    assert!(!weighed.is_empty(), "the steal weighed Ada's nugget");
+    assert!(
+        weighed.iter().all(|i| *i == 0),
+        "a dull dropper's drop scores 0: {weighed:?}"
+    );
+    assert_eq!(r.carried(magpie), None);
+
+    // Items 7 and 8: a gift sets the style and remembers a tag, by their keys.
+    r.hold("ada", ada, COIN, 1);
+    r.give(ada, peer, magpie);
+    assert_eq!(r.holds(nest, COIN), 1);
+    let styled = r
+        .server
+        .with_world(move |world| {
+            world
+                .hecs_ref()
+                .get::<&manifold_ai::brain::Brain>(Entity::from_bits(magpie).unwrap().0)
+                .map(|b| b.style.is_some())
+                .unwrap_or(false)
+        })
+        .unwrap();
+    assert!(
+        styled,
+        "`brain.style = @patina-magpie:tame` set the engine's style"
+    );
+    match r.memory(magpie, "patina-magpie:mark") {
+        Some(MemoryValue::Tag(_)) => {}
+        other => panic!("a tag: {other:?}"),
+    }
+    // A later run reads both back by their keys: hid, nuggets, befriended, tamed, marked.
+    r.until(40, "the style and the tag read back", |r| {
+        let log = r.log(magpie);
+        log[3] == 1 && log[4] == 1
+    });
+
+    // Bob doesn't find magpies dull: his nugget is weighed and taken.
+    let bob = r.join("bob");
+    let bob_body = r.others[bob].body;
+    let near = support::position(&mut r.server, magpie) - r.at;
+    let his = r.drop_at(
+        NUGGET,
+        1,
+        glam::Vec3::new(near.x + 1.0, 0.0, near.z),
+        Some(bob_body),
+    );
+    r.until(400, "Bob's nugget is carried", |r| {
+        r.carried(magpie) == Some(his)
+    });
+    assert!(r.shininess_of(magpie, his).contains(&ONE));
     r.no_problems();
 }

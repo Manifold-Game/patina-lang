@@ -437,6 +437,10 @@ pub struct Resolved {
     /// `player_lookup`, E13). Without it, a player is found in `entity.players`'
     /// list of everyone connected [rung 13].
     pub player_lookup: bool,
+    /// The engine runs a call on another entity in `read` mode, its callee in
+    /// `read` mode too (`Entity.call_on` admitted in `read`, creatures-1's E3): a
+    /// brain's score may call another mod's function that computes only.
+    pub calls_in_read: bool,
     /// The host wakes a task paused with `changed` watches for a change to a
     /// watched script part made at or after the tick it paused in (feature
     /// `task_watch_same_tick`, lang-core-3's E2): a `wait until` over its
@@ -1135,6 +1139,9 @@ pub fn resolve(bundle: &HostBundle, prelude: &HostPrelude) -> Result<Resolved, S
     Ok(Resolved {
         data_kinds,
         player_lookup: d.features.get("player_lookup") == Some(&true),
+        calls_in_read: d
+            .member("Entity", "call_on")
+            .is_ok_and(|x| x.call_modes.iter().any(|c| c == "read")),
         task_watch_same_tick: d.features.get("task_watch_same_tick") == Some(&true),
         task_event_waits: d.features.get("task_event_waits") == Some(&true),
         version,

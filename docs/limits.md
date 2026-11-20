@@ -758,14 +758,16 @@ A `string` is for keys and ids; `text` is for players, and has none of these.
 
 ## Creatures (brain hooks)
 
-- **A score, a condition or a target can't call another entity's function or a
-  trait's, even one that only reads, nor another mod's.** Code that only works things
-  out may not change anything, and the engine makes each such call a `call`, which its
-  `read` mode refuses; the checker can't see what the function on the other side does,
-  so it counts the call as a change (P0491). Call your own component's functions, or do
-  it in a task. (A brain may still name another mod's computing function as the hook
-  itself, `Script("mod:name")`. Since bulk-10 the engine's read mode allows a call,
-  running the callee in read mode, creatures-1's E3; the compiler doesn't take it yet.)
+- **A score, a condition or a target may call another entity's function that only
+  works things out**: the mod's own (`p.Bird.count()`, as its body shows) or another
+  mod's that its surface says computes only (`// computes only`). The engine runs the
+  callee in its `read` mode, so a change it tried would fail the hook. One that changes
+  something is a change (P0491), as is any call on another entity against an engine that
+  doesn't run calls in `read` mode (`call_on` admitted in `read`, creatures-1's E3).
+- **A score, a condition or a target can't call a trait's function**, even one that only
+  reads: no decision says which of a trait's functions compute only (C16), so the
+  checker counts the call as a change (P0491). Call the component's function on the
+  entity instead.
 - **Under load a creature's targets are skipped too, not only its scores.** At the AI's
   deepest degradation a Reduced creature's score hooks count 0 and its target hooks give
   no target (engine ask E15: only scores).
@@ -788,10 +790,10 @@ A `string` is for keys and ids; `text` is for players, and has none of these.
   mod's `[permissions] uses`; without it the run fails ("the mod may not take what the
   creature was given: item.edit"). `put` and `put_or_drop` need the container's layout to
   let the mod in (`container.access`).
-- **A memory of a tag** can't be recalled or remembered from a script yet (P0488): the
-  engine names a tag by its `manifold:tag` id since bulk-10 (creatures-1's E2), and the
-  compiler doesn't take it yet. A flag, an
-  int, a number, a tick, a place, an entity and a list of entities can.
+- **A memory of a tag is the tag's key** (`brain.remember(@game:mark, value:
+  @game:tag/shiny)`, `recall` a `Tag?`): the engine keeps the tag's id in this world, and
+  a save keeps its key. Remembering a tag this world's data doesn't declare fails the
+  run at the line.
 - **A tick is how long ago, on the play clock** (a `time`): `remember(@game:fed, value:
   0s)` is now, and `recall` gives the time since. One remembered further back than the
   world has been running is its first tick.
@@ -800,9 +802,11 @@ A `string` is for keys and ids; `text` is for players, and has none of these.
 - **`brain.target` is an entity**: an activity about a place reads none, as idling does.
 - **`brain.keep_awake` is set, never read** (`brain.keep_awake = true`): the engine keeps
   no answer to read (P0226).
-- **`brain.style` isn't built**: the engine has `brain.set-style` and `brain.style`
-  since bulk-10 (creatures-1's E1, feature `brain_style`), and the compiler doesn't bind
-  them yet.
+- **`brain.style` is a style's key** (`brain.style = @game:tame`, a `BrainStyle?`): the
+  styles are the `data/styles/` files of the mod and its dependencies. Set to `none`, the
+  creature has no style. The set takes effect when the run succeeds; a body with no brain,
+  or a key the world's data lacks, fails the run at the line. Against an engine without
+  `brain_style` a mod that names one isn't built.
 - **A brain hears only its own mod's events** (`Event([Script("spooked")])`): another
   mod's or a world component's is P0484. The event's values don't reach the brain (a
   signal carries none); what needs a value is a memory.

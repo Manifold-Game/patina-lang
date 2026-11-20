@@ -25,6 +25,9 @@ pub fn kind_of_folder(folder: &str) -> Option<&'static str> {
         "damage_types" => "damage_type",
         "amount_kinds" => "amount",
         "tags" => "tag",
+        // A brain's style (`StyleDef(id: "game:tame", …)`): what `brain.style` is
+        // set to [H6; creatures-1].
+        "styles" => "style",
         // A block trait a pack declares (`Trait(id: "base:liquid", …)`): what a
         // brush asks a block [rung 16].
         "block_traits" => "trait",

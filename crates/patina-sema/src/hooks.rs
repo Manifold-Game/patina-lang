@@ -8,10 +8,13 @@
 //!   reason); a call of a host member the host doesn't admit in `read` mode (what
 //!   the compiled code makes counts as the members it calls, and a member no host
 //!   builds counts as a change); `random`, whose answer depends on when it is
-//!   asked; and a call on another entity or through a trait, which the engine makes
-//!   a `call`, refused in `read` mode. The error is at the first change in source
-//!   order: at the change itself when it is in the hook's body, else at the call
-//!   that leads to it, naming the function that changes.
+//!   asked; and a call through a trait, whose verdict no decision gives (C16). A
+//!   call on another entity is what its function does: the mod's own function by
+//!   its body, another mod's by its surface's word, when the engine runs a call's
+//!   callee in `read` mode (`call_on` in `read`, engine E3); without that, every
+//!   call on another entity is a change [creatures-1 item 9]. The error is at the
+//!   first change in source order: at the change itself when it is in the hook's
+//!   body, else at the call that leads to it, naming the function that changes.
 //! - **A task** [H4] waits for a time or for a call: `wait until` is refused in one
 //!   in this compiler, since a paused task wakes only when its wait is over. And it
 //!   starts no task: a task belongs to the brain. Both are found through the calls
@@ -31,6 +34,16 @@ use crate::prelude::{HostPrelude, MemberKind};
 use crate::thir::{
     AmountOp, ExprKind, MapOp, Node, Place, Stmt, Trigger, TypedBody, WaitKind, walk,
 };
+
+/// What a call on another entity is to a score [H3; creatures-1 item 9]: the
+/// dependencies' functions, with whether each computes only, and whether the
+/// engine runs another mod's callee in `read` mode (`call_on` admitted in `read`,
+/// engine E3).
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Remote<'a> {
+    pub deps: &'a [crate::brains::DepFn],
+    pub in_read: bool,
+}
 
 /// One function's body: component `component`'s function `func`.
 pub struct BodyIn<'a> {
@@ -118,7 +131,12 @@ impl Act {
 }
 
 /// What body `b` does, in source order.
-fn events(b: &BodyIn<'_>, components: &[ComponentSig], prelude: &HostPrelude) -> Vec<Event> {
+fn events(
+    b: &BodyIn<'_>,
+    components: &[ComponentSig],
+    prelude: &HostPrelude,
+    remote: Remote<'_>,
+) -> Vec<Event> {
     let comp = &components[b.component];
     let mut out: Vec<Event> = Vec::new();
     // The statement an expression is the whole of: `beak.drop_here()` on its own.
@@ -186,15 +204,33 @@ fn events(b: &BodyIn<'_>, components: &[ComponentSig], prelude: &HostPrelude) ->
                             })
                         })
                     }
+                    // On another entity: the mod's own function is what its body
+                    // does; another mod's, what its surface says, when the engine
+                    // runs its callee in `read` mode [creatures-1 item 9, E3].
                     ExprKind::RemoteCall {
                         component, func, ..
                     } => {
                         let c = &components[*component as usize];
-                        name = Some(c.fns[*func].name.clone());
-                        Some(Act::Change(format!(
-                            "calls `{}.{}` on another entity",
-                            c.name, c.fns[*func].name
-                        )))
+                        let f = &c.fns[*func];
+                        name = Some(f.name.clone());
+                        match &c.foreign {
+                            None => Some(Act::Call(*component as usize, *func)),
+                            Some(module)
+                                if remote.in_read
+                                    && remote.deps.iter().any(|d| {
+                                        &d.module == module
+                                            && d.component == c.name
+                                            && d.name == f.name
+                                            && d.computes_only
+                                    }) =>
+                            {
+                                None
+                            }
+                            Some(module) => Some(Act::Change(format!(
+                                "calls `{}.{}` on another entity, which `{module}` doesn't say computes only",
+                                c.name, f.name
+                            ))),
+                        }
                     }
                     // On a data record's struct (`task.kind.counts(…)`): the struct's
                     // own function, which computes only unless the trait says it
@@ -461,10 +497,11 @@ pub fn check(
     prelude: &HostPrelude,
     bodies: &[BodyIn<'_>],
     texts: &BTreeMap<String, String>,
+    remote: Remote<'_>,
 ) -> Found {
     let evs: Vec<Vec<Event>> = bodies
         .iter()
-        .map(|b| events(b, components, prelude))
+        .map(|b| events(b, components, prelude, remote))
         .collect();
     let index: BTreeMap<(usize, usize), usize> = bodies
         .iter()

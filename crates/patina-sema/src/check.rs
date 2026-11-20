@@ -7614,11 +7614,12 @@ impl Cx<'_> {
             M::Number => Some(Ty::Float),
             M::Tick => Some(Ty::Time),
             M::EntityList(_) => Some(Ty::list(Ty::Entity)),
-            M::Tag | M::Unknown(_) => None,
+            // A tag, by its key: the engine keeps its id [engine E2; creatures-1b].
+            M::Tag => self.cx.prelude.ty("Tag"),
+            M::Unknown(_) => None,
         };
         let Some(value) = value else {
             let what = match &kind.value {
-                M::Tag => "a tag".to_string(),
                 M::Unknown(n) => format!("`{n}`"),
                 _ => String::new(),
             };
@@ -7631,7 +7632,7 @@ impl Cx<'_> {
                         "`{key}` remembers {what}, which this compiler can't read or write yet"
                     ),
                 )
-                .help("a memory of an entity, a list of entities, a place, a flag, an int, a number or a tick works")
+                .help("a memory of an entity, a list of entities, a place, a flag, an int, a number, a tick or a tag works")
             }));
             return None;
         };
@@ -7703,9 +7704,13 @@ impl Cx<'_> {
             return None;
         }
         let receiver = self.expr(base, None);
+        // A member both read and set (`brain.style`) is two of one name: the one set.
         let member = self
-            .host_member_of(receiver.ty, &n.text)
-            .filter(|m| m.kind == MemberKind::Set)?;
+            .cx
+            .prelude
+            .members_of(receiver.ty)
+            .find(|m| m.kind == MemberKind::Set && m.name == n.text)
+            .map(|m| Box::new(m.clone()))?;
         if op.text != "=" {
             let at = op.range;
             let name = n.text.clone();

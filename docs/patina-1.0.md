@@ -179,17 +179,19 @@ delegation") aren't in the 91.
   E3).
 
 **Creatures**
-- [ ] `brain.style`, `brain.activity`, `brain.target`, `on brain.activity_changed` (H6,
+- [x] `brain.style`, `brain.activity`, `brain.target`, `on brain.activity_changed` (H6,
   dec:1086-1090). creatures-1 `c025b22`: `brain.activity`, `brain.target`,
-  `on brain.activity_changed` and `on brain.target_changed` (decided 2026-11-20). `brain.style`
-  waits for the engine's member (creatures-1 ask E1).
+  `on brain.activity_changed` and `on brain.target_changed` (decided 2026-11-20). creatures-1b
+  (item 7, engine E1): `brain.style`, a `BrainStyle?` read and set by key.
 - [x] `brain.keep_awake` (H7, dec:1095-1096). creatures-1 `c025b22`: `host set`, set and
   never read (decided 2026-11-20).
-- [ ] Memories of a tick, a tag or a list of entities (H6). FL C26 (P0488), lim:458-459.
+- [x] Memories of a tick, a tag or a list of entities (H6). FL C26 (P0488), lim:458-459.
   creatures-1 `c025b22`: a tick (how long ago, a `time`; decided 2026-11-20) and a list of
-  entities. A tag waits for the engine to say what its number names (ask E2).
+  entities. creatures-1b (item 8, engine E2): a tag, by its key.
 - [ ] A score calling another entity's or a trait's read-only function (H3,
-  dec:1032-1036). FL C16; engine E16. creatures-1 ask E3: `call_on` in read mode.
+  dec:1032-1036). FL C16; engine E16. creatures-1b (item 9, engine E3): another entity's
+  function that computes only, the mod's own by its body and another mod's by its
+  surface. A trait's waits for C16 (which of its functions compute only).
 - [x] A reload runs a stopped brain task's old `defer`s (dec:1048-1052): the engine stops a
   task whose frames aren't at the new code's waits on the old code first (engine
   `cabf7f86c3`, defects-b), and each task hook declares its waits and a hook its
@@ -332,9 +334,8 @@ and 2 of the 3 client resources are read (`camera_view` is not). Two counting no
 - [ ] `Screen`: all 6 members (`open`, `open_for`, `open_local`, `close`, `close_local`,
   `is_open`) and `Screen.closed` / `Entity.screen_closed` (C5, P6).
 - [ ] `Client.add_shake`, `play_fx`, `request` (P6; lim:316, 345).
-- [x] `Brain.activity`, `target`, `keep_awake` (H6, H7). creatures-1 `c025b22`.
-  `host.json` has no member for the decided `brain.style`: that one is the engine's to
-  add first (ask E1).
+- [x] `Brain.activity`, `target`, `keep_awake`, `style` (H6, H7). creatures-1 `c025b22`;
+  `style` creatures-1b (item 7, engine E1 `brain_style`).
 - [ ] `World.can_edit`, `break_block` (B6); `World.open`, `reopen`, `close`, `of_kind` and
   the events `opened`, `closing`, `closed` (O8: `realm.open_world`, `experience.worlds`);
   `World.dawn` (A8). `can_edit` and `break_block` are reached (blocks-1 `0c9319b`, batch

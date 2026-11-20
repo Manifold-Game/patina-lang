@@ -489,12 +489,11 @@ fn a_memory_the_brain_doesnt_list_is_refused() {
             "the bird's brain (bird.brain.ron) doesn't remember `m:stray`: add it to its `memories`".to_string()
         )]
     );
-    assert_eq!(
-        bird_doing("let w = brain.recall(@m:mood)"),
-        [(
-            "P0488",
-            "`m:mood` remembers a tag, which this compiler can't read or write yet".to_string()
-        )]
+    // A tag, by its key (engine E2, creatures-1b).
+    assert_eq!(bird_doing("let w: Tag? = brain.recall(@m:mood)"), []);
+    assert!(
+        !bird_doing("brain.remember(@m:mood, value: 3)").is_empty(),
+        "a tag kind takes a tag"
     );
 }
 
@@ -1274,4 +1273,119 @@ fn another_mods_name_has_its_near_name_fix() {
     );
     assert_eq!(e.fixes[0].title, "Use base-logic:flee_score");
     assert_eq!(e.fixes[0].edits[0].insert, "base-logic:flee_score");
+}
+
+// ---- creatures-1 item 9: a score calling another entity's function (engine E3) ------
+
+#[test]
+fn a_score_calls_another_entity_s_function_that_computes_only() {
+    // The mod's own function on another entity is what its body does.
+    let (_, d) = scoring(
+        "if let p: Entity with Bird = brain.recall(@m:pal) { if p.Bird.even(2) { return 1.0 } }",
+        "pub fn even(n: int) -> bool { return n == 0 }",
+    );
+    assert_eq!(coded(&d), []);
+    // One that changes something is a change, said at the call, with what it does.
+    let (src, d) = scoring(
+        "if let p: Entity with Bird = brain.recall(@m:pal) { p.Bird.tidy() }",
+        "var seen = 0\n    pub fn tidy() { seen += 1 }",
+    );
+    let (text, e) = the_error(&src, &d);
+    assert_eq!((e.code, text), ("P0491", "tidy"));
+    let line = line_of(&src, "seen += 1");
+    assert_eq!(
+        e.help,
+        Some(format!(
+            "`tidy` changes `seen` (bird.pta line {line}). It runs for every drop the bird sees, {OFTEN}"
+        ))
+    );
+}
+
+/// The bird's score running `line`, in a mod that depends on `gauges` (a `Gauge`
+/// whose `read` computes only and whose `nudge` changes it), on `backend`.
+fn scoring_with_gauges(backend: &Arc<Backend>, line: &str) -> Vec<Diagnostic> {
+    let mut dep = Db::new(Arc::clone(backend));
+    dep.set_file(
+        "scripts/gauge.pta",
+        "pub component Gauge {
+    var level = 3
+    pub fn read() -> int { return level }
+    pub fn nudge() { level += 1 }
+}
+"
+        .to_string(),
+    );
+    let built = dep.build("gauges", &Default::default());
+    assert!(!built.has_errors(), "{:#?}", built.diagnostics);
+    let surface = dep.interface("gauges");
+    assert!(
+        surface.text.contains("read() -> int // computes only"),
+        "{}",
+        surface.text
+    );
+    let src = format!(
+        "component Bird {{
+    needs brain: Brain
+    let home: Marker
+    fn score(drop: ItemDrop) -> float {{
+        {line}
+        return 0.5
+    }}
+    fn idle() -> float {{ return 0.1 }}
+    fn go(drop: Entity) -> Outcome {{ return .done }}
+}}
+"
+    );
+    let [s, i, t, k] = NAMES;
+    let brain = bird_brain(s, i, t, k);
+    let mut db = db(
+        backend,
+        &[("bird.pta", &src)],
+        &[
+            ("bird.brain.ron", &brain),
+            ("bird.memories.ron", BIRD_MEMORIES),
+        ],
+    );
+    db.set_interfaces(vec![surface]);
+    db.build("game", &Default::default()).diagnostics
+}
+
+#[test]
+fn a_score_calls_another_mod_s_function_its_surface_says_computes_only() {
+    let backend =
+        backend().expect("an engine checkout: PATINA_MANIFOLD_ENGINE, or one linked at engine/");
+    assert!(
+        backend.resolved.calls_in_read,
+        "the engine runs it in `read` mode (E3)"
+    );
+    let reads = "if let p: Entity with Gauge = brain.recall(@m:pal) { if p.Gauge.read() > 2 { return 1.0 } }";
+    assert_eq!(coded(&scoring_with_gauges(&backend, reads)), []);
+    // One its surface doesn't say computes only is a change.
+    let nudges = "if let p: Entity with Gauge = brain.recall(@m:pal) { p.Gauge.nudge() }";
+    let codes: Vec<&str> = scoring_with_gauges(&backend, nudges)
+        .iter()
+        .filter(|d| d.is_error())
+        .map(|d| d.code)
+        .collect();
+    assert_eq!(codes, ["P0491"]);
+    // An engine that refuses a call in `read` mode: the read one is a change too.
+    let mut bundle =
+        patina_host::HostBundle::read_manifold_checkout(&engine::engine().expect("an engine"))
+            .expect("the host bundle");
+    bundle
+        .description
+        .kinds
+        .get_mut("Entity")
+        .and_then(|k| k.members.get_mut("call_on"))
+        .expect("`Entity.call_on`")
+        .call_modes
+        .retain(|m| m != "read");
+    let older = Arc::new(Backend::new(bundle).expect("a backend"));
+    assert!(!older.resolved.calls_in_read);
+    let codes: Vec<&str> = scoring_with_gauges(&older, reads)
+        .iter()
+        .filter(|d| d.is_error())
+        .map(|d| d.code)
+        .collect();
+    assert_eq!(codes, ["P0491"]);
 }
