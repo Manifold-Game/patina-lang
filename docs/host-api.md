@@ -212,6 +212,7 @@ Names are `Kind.name`; a bare name takes the kind before it.
 | `Amount.put`, `take`, `value_of` | An amount kept in a var, or a map entry holding one: `self.coins.merge(x)`, `.split(n)`, `.value` [O7]. |
 | `Amount.held_kind`, `lift` | `inventory.take(slot)`, `carrier.take()`, a `given` stack [A6, H6]. |
 | `Amount.mint_stack` | `ItemStack.mint(kind, count:, reason:)`. |
+| `Amount.roll_loot` | `for stack in Loot.roll(@table)`, each stack read with `held_kind` and `held_value` [B7; blocks-1b]. |
 | `Amount.place` | `inventory.give(stack)`, `container.put`, `put_or_drop`, `world.drop`. |
 | `Block.default_value` | `world.set_block(at, to: @…)` [B6]. |
 | `Block.prop`, `prop_slot`, `with_prop` | Reading and writing a block's properties: `block.lit`, `block.lit = true` [B1]. |
@@ -248,6 +249,7 @@ Names are `Kind.name`; a bare name takes the kind before it.
 | `Screen.open`, `open_for`, `open_local`, `close`, `close_local`, `is_open` | `player.open_screen(@s, on:)`, `team.open_screen`, `world.open_screen` (`open_for`), `me.open_screen` and `me.close_screen` in client code (`open_local`, `close_local`), `close_screen`, `has_screen_open` [C5; items-screens-1]. |
 | `Team.members` | `entity.players` on a team's entity [M6]. |
 | `World.block_at`, `set_block`, `break_block`, `can_edit`, `count_near` | `world.block_at`, `is_empty`, `set_block`, `break_block`, `can_edit`, `block.near` [B6]. |
+| `World.component_at`, `set_component` | A block's `needs`: the component's record on the cell, read when a run starts and written back when it changed [B3; blocks-1b]. |
 | `World.now`, `tick`, `tick_rate`, `sun`, `random` | `now()`, `wait`, `on every`, `world.clock`, `random` [A8, T5]. |
 | `World.player_by_id`, `player_by_peer`, `player_of` | A player kept across a `wait`, or handed by an event (feature `player_lookup`). |
 | `World.players`, `scope_carrier` | `world.players.count`, `zone.only_team`, `world.carrier`. |
@@ -298,6 +300,7 @@ Names are `Kind.name`; a bare name takes the kind before it.
 | `World.downtime` | left out | How long the server was off is `now()` against a kept `Moment` (dec:477-485); code that was away is handed `away:` in `on catch_up`. PROVISIONAL, reach-1. |
 | `World.seed` | left out | Randomness is `random`, seeded by the engine (dec:962-963); predicted code never sees the terrain seed (dec:1359-1360). |
 | `World.set_time_of_day` | left out | The time of day is read (`world.clock.now`, `on dawn`; A8, dec:841-843); no decision sets it from a script, and `/time` is the admin's. PROVISIONAL, reach-1. |
+| `World.remove_component` | left out | A needed component's record goes with its block (the engine removes it on a break); no decision removes one from a script while the block stands. PROVISIONAL, blocks-1b. |
 | `World.surface_at` | left out | In a brush, `world.surface_at` reads the stroke's own area (rung 16), never the live world; no decision reads the surface from server code. PROVISIONAL, reach-1. |
 
 ### Events

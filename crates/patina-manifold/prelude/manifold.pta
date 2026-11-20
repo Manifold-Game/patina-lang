@@ -865,3 +865,16 @@ host fn World.open_screen(screen: Screen, on: Entity? = none) = "guest:screen.op
 // what it is about (the entity, the team's, the player's for a screen about them, the
 // world's) [C5].
 host event screen_closed(player: Player, screen: Screen) = "Entity.screen_closed"
+
+// ---- Loot tables [B7; blocks-1b] -------------------------------------------------------
+
+// A loot table: what a roll of it gives, a data file under `data/loot_tables/`
+// (`LootTable(id: "game:bloom_pick", pools: […])`), the mod's own or a dependency's.
+host type LootTable: asset(loot_table)
+host type Loot: unit
+
+// Roll a loot table: the stacks it gives, made by the experience and logged under the
+// table, drawn from the world's seed, so a replay rolls the same. A loop hands each one
+// on: `for stack in Loot.roll(@game:bloom_pick) { player.receive(stack) }`. It needs
+// `item.give` [B7].
+host fn Loot.roll(table: LootTable) -> [ItemStack] = "guest:loot.roll"

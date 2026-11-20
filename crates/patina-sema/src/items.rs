@@ -468,19 +468,94 @@ pub struct HandlerSig {
     pub block_timer: Option<BlockTimer>,
 }
 
-/// How a block's timer runs, as the engine is told it [B4], in seconds (each a
-/// float's bits, so a signature stays comparable): the numbers and settings it is
-/// written with, each setting's value its definition's, else its default.
+/// How a block's timer runs, as the engine is told it [B4]: its intervals, and a
+/// chance (a float's bits, so a signature stays comparable) worked out from the
+/// numbers and settings it is written with, each setting's value its definition's,
+/// else its default.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum BlockTimer {
     /// `on every 2s`: every block, each at its own place in the interval.
-    Exact(u64),
+    Exact(Interval),
     /// `on every ~8min`: the same small chance every tick, averaging this.
-    Memoryless(u64),
+    Memoryless(Interval),
     /// `on every 20t, chance: 0.05`: a roll each step.
-    Chance { step: u64, chance: u64 },
+    Chance { step: Interval, chance: u64 },
     /// `on every 6min..10min`: a wait drawn between the two.
-    Range(u64, u64),
+    Range(Interval, Interval),
+}
+
+/// One interval of a block's timer [B4; blocks-1b]: a time, a count of ticks, or one
+/// of the block's settings times a number, which the engine follows when the
+/// setting changes (a data patch, a live edit of the definition).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Interval {
+    /// Seconds (a float's bits).
+    Secs(u64),
+    /// Ticks (`20t`), at least one.
+    Ticks(u32),
+    /// `grow_time / 2`: the block's setting (its index among the block's settings)
+    /// times `scale` (a float's bits), in seconds, or in ticks for a number times a
+    /// count of ticks (`stages * 20t`). `now` is its value with the setting's
+    /// value now (a float's bits): what an engine that can't follow a setting is
+    /// told.
+    Setting {
+        setting: u16,
+        scale: u64,
+        ticks: bool,
+        now: u64,
+    },
+}
+
+impl Interval {
+    /// The interval as the engine is told it when it can't follow a setting.
+    pub fn fixed(self) -> Interval {
+        match self {
+            Interval::Setting {
+                ticks: false, now, ..
+            } => Interval::Secs(now),
+            Interval::Setting {
+                ticks: true, now, ..
+            } => Interval::Ticks(f64::from_bits(now).round().max(1.0) as u32),
+            x => x,
+        }
+    }
+
+    /// Whether it is counted in ticks.
+    pub fn in_ticks(self) -> bool {
+        matches!(
+            self,
+            Interval::Ticks(_) | Interval::Setting { ticks: true, .. }
+        )
+    }
+
+    /// Whether it follows a setting.
+    pub fn follows_a_setting(self) -> bool {
+        matches!(self, Interval::Setting { .. })
+    }
+}
+
+impl BlockTimer {
+    /// Its intervals.
+    pub fn intervals(self) -> Vec<Interval> {
+        match self {
+            BlockTimer::Exact(x) | BlockTimer::Memoryless(x) => vec![x],
+            BlockTimer::Chance { step, .. } => vec![step],
+            BlockTimer::Range(lo, hi) => vec![lo, hi],
+        }
+    }
+
+    /// The timer with each interval [`Interval::fixed`].
+    pub fn fixed(self) -> BlockTimer {
+        match self {
+            BlockTimer::Exact(x) => BlockTimer::Exact(x.fixed()),
+            BlockTimer::Memoryless(x) => BlockTimer::Memoryless(x.fixed()),
+            BlockTimer::Chance { step, chance } => BlockTimer::Chance {
+                step: step.fixed(),
+                chance,
+            },
+            BlockTimer::Range(lo, hi) => BlockTimer::Range(lo.fixed(), hi.fixed()),
+        }
+    }
 }
 
 impl HandlerSig {
@@ -1775,18 +1850,11 @@ pub fn file_items(file: &str, tree: &SyntaxNode, cx: &ItemCx<'_>) -> FileItems {
                     out.diagnostics
                         .push(editor_member(&sig, *member, comp.keyword));
                 }
-                // A block's state is its definition's [B2]; a block component (B3)
-                // is not built.
+                // A block's state is its definition's [B2]; a component it needs is
+                // kept on its cell (B3; checked in [`crate::blocks::needs_on_blocks`]).
                 Member::Var(v) if sig.is_block() => {
                     out.diagnostics
                         .push(crate::blocks::var_in_block(v, &sig, cx.src));
-                }
-                Member::Needs(n) if sig.is_block() => {
-                    out.diagnostics.push(Diagnostic::error(
-                        "P0456",
-                        n.syntax().token_text("needs").map_or(n.range(), |t| t.range),
-                        "a block's `needs` (a component kept on the block's cell) isn't built in this compiler yet",
-                    ));
                 }
                 // A member whose declaration is a mistake (reported) stays declared,
                 // of no type, so that each use of it is not one more error.
@@ -2707,6 +2775,31 @@ fn needs_and_events(
             }
         }
         for n in &c.needs {
+            if let Some(held) = real(&n.component)
+                && c.is_block()
+            {
+                // Kept on the block's cell [B3; blocks-1b].
+                out.extend(
+                    crate::blocks::needed_by_block(c, n, held)
+                        .into_iter()
+                        .map(|d| (c.file.clone(), d)),
+                );
+                continue;
+            }
+            if c.is_block() && host_part(prelude, &n.component) {
+                out.push((
+                    c.file.clone(),
+                    Diagnostic::error(
+                        "P0456",
+                        n.component_range,
+                        format!(
+                            "`{}` is the engine's, kept on an entity: a block needs a component of its own mod, kept on its cell",
+                            n.component
+                        ),
+                    ),
+                ));
+                continue;
+            }
             if real(&n.component).is_some() || host_part(prelude, &n.component) {
                 continue;
             }
@@ -4913,7 +5006,7 @@ pub fn literal(t: &SyntaxToken, diags: &mut Vec<Diagnostic>) -> Option<(Const, T
                         "P0902",
                         t.range,
                         format!(
-                            "`{}` is counted in ticks, and how long a tick lasts is the world's: this compiler takes times in `ms`, `s`, `min`, `h` and `d`",
+                            "`{}` is counted in ticks, and how long a tick lasts is the world's: outside a block's timer (`on every 20t`), this compiler takes times in `ms`, `s`, `min`, `h` and `d`",
                             t.text
                         ),
                     )
@@ -5503,9 +5596,9 @@ fn handler_sig(
                 Diagnostic::error(
                     "P0475",
                     range,
-                    "a block's timers are counted in seconds in this compiler: how long a tick lasts is the world's",
+                    "a block has no `on tick`: its timers run at an interval the engine keeps",
                 )
-                .help("write how often it runs: `on every 0.05s`"),
+                .help("write how often it runs: `on every 1t`, or `on every 0.05s`"),
             );
             return None;
         }
@@ -5580,6 +5673,8 @@ fn handler_sig(
                 let form = crate::blocks::timer_form(h, sig);
                 if form.is_none() {
                     diags.extend(crate::blocks::timer_refused(h, sig, how_often.range()));
+                } else {
+                    diags.extend(crate::blocks::timer_fixed(h, sig));
                 }
                 form
             } else {

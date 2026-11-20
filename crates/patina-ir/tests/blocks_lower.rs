@@ -329,7 +329,7 @@ fn a_belt_freezes_and_thaws_by_itself() {
 
 #[test]
 fn a_block_timer_is_worked_out_from_its_numbers_and_settings() {
-    use patina_sema::items::BlockTimer;
+    use patina_sema::items::{BlockTimer, Interval};
     let src = "block Bloom {
     let grow_time = 8min
     let quick = 2s
@@ -351,18 +351,36 @@ fn a_block_timer_is_worked_out_from_its_numbers_and_settings() {
             .filter_map(|h| h.block_timer)
             .collect()
     };
-    let s = |x: f64| x.to_bits();
+    let s = |x: f64| Interval::Secs(x.to_bits());
+    // `grow_time` is the block's first setting: the engine follows it, and is
+    // told its value now where it can't.
+    let grow = |now: f64| Interval::Setting {
+        setting: 0,
+        scale: 1f64.to_bits(),
+        ticks: false,
+        now: now.to_bits(),
+    };
     assert_eq!(
         forms(&assets()),
         [
-            BlockTimer::Memoryless(s(480.0)),
-            BlockTimer::Exact(s(4.0)),
-            BlockTimer::Range(s(60.0), s(480.0)),
+            BlockTimer::Memoryless(grow(480.0)),
+            // `quick * 2`: the second setting, twice over.
+            BlockTimer::Exact(Interval::Setting {
+                setting: 1,
+                scale: 2f64.to_bits(),
+                ticks: false,
+                now: 4f64.to_bits(),
+            }),
+            BlockTimer::Range(s(60.0), grow(480.0)),
             BlockTimer::Chance {
                 step: s(4.0),
-                chance: s(0.25)
+                chance: 0.25f64.to_bits()
             },
         ]
+    );
+    assert_eq!(
+        forms(&assets())[0].fixed(),
+        BlockTimer::Memoryless(s(480.0))
     );
     // The definition's value of a setting wins over the script's default.
     let mut a = assets();
@@ -374,5 +392,5 @@ fn a_block_timer_is_worked_out_from_its_numbers_and_settings() {
         value_range: TextRange::default(),
     });
     a.add_block(def);
-    assert_eq!(forms(&a)[0], BlockTimer::Memoryless(s(600.0)));
+    assert_eq!(forms(&a)[0], BlockTimer::Memoryless(grow(600.0)));
 }

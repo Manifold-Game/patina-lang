@@ -397,13 +397,13 @@ fn fits(value: &str, ty: crate::ty::Ty) -> bool {
 }
 
 /// How a block's `on every` runs, worked out from the numbers and settings it is
-/// written with [B4]: the engine is told it when the mod loads. `None` when this
-/// compiler can't work it out (a count of ticks, whose length is the world's to
-/// say, is one).
+/// written with [B4]: the engine is told it when the mod loads. An interval in
+/// ticks (`20t`) is the engine's count of ticks, and one that is a setting times
+/// or over a number (`grow_time / 2`, `stages * 20t`) follows the setting when it
+/// changes [blocks-1b]. `None` when this compiler can't work it out.
 pub fn timer_form(h: ast::Handler<'_>, sig: &ComponentSig) -> Option<crate::items::BlockTimer> {
     use crate::items::BlockTimer;
     let written = h.interval()?;
-    let bits = |x: f64| (x.is_finite() && x > 0.0).then(|| x.to_bits());
     if let ExprKind::Binary {
         lhs: Some(a),
         op,
@@ -413,10 +413,15 @@ pub fn timer_form(h: ast::Handler<'_>, sig: &ComponentSig) -> Option<crate::item
         && h.every_random().is_none()
         && h.chance().is_none()
     {
-        let (lo, hi) = (number(a, sig)?, number(b, sig)?);
-        return (lo <= hi).then_some(BlockTimer::Range(bits(lo)?, bits(hi)?));
+        let (lo, hi) = (interval(a, sig)?, interval(b, sig)?);
+        // Both the same count, or the engine's seconds and ticks apart: only a
+        // range of one count can be checked to run from low to high.
+        if lo.1 == hi.1 && lo.0 > hi.0 {
+            return None;
+        }
+        return Some(BlockTimer::Range(lo.2, hi.2));
     }
-    let every = bits(number(written, sig)?)?;
+    let every = interval(written, sig)?.2;
     if h.every_random().is_some() {
         return Some(BlockTimer::Memoryless(every));
     }
@@ -428,6 +433,213 @@ pub fn timer_form(h: ast::Handler<'_>, sig: &ComponentSig) -> Option<crate::item
         });
     }
     Some(BlockTimer::Exact(every))
+}
+
+/// What an interval's part is counted in.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Count {
+    Secs,
+    Ticks,
+    /// So many a second (`2/s`).
+    Rate,
+    /// A number with no unit: a factor.
+    Plain,
+}
+
+/// An interval's part worked out: `scale` times the setting (by index), or
+/// `scale` alone, counted in `count`; `now` its value with the setting's value
+/// now; `fixed` when it uses a setting in a way the engine can't follow (`1 /
+/// rate`, `grow_time + 5s`), so it is worked out when the mod loads.
+#[derive(Clone, Copy, Debug)]
+struct Part {
+    scale: f64,
+    setting: Option<usize>,
+    count: Count,
+    now: f64,
+    fixed: bool,
+}
+
+impl Part {
+    fn number(x: f64, count: Count) -> Part {
+        Part {
+            scale: x,
+            setting: None,
+            count,
+            now: x,
+            fixed: false,
+        }
+    }
+}
+
+/// An interval of a block's timer: its value now, what it is counted in, and the
+/// engine's form of it [blocks-1b]. `None` when it isn't a time above zero worked
+/// out from numbers and the block's settings, or a whole count of ticks.
+pub(crate) fn interval(
+    e: ast::Expr<'_>,
+    sig: &ComponentSig,
+) -> Option<(f64, bool, crate::items::Interval)> {
+    use crate::items::Interval;
+    let p = part(e, sig)?;
+    let ticks = p.count == Count::Ticks;
+    if !(p.now.is_finite() && p.now > 0.0) || (ticks && p.now < 1.0) {
+        return None;
+    }
+    let form = match p.setting {
+        Some(i) if !p.fixed && p.scale.is_finite() && p.scale > 0.0 => Interval::Setting {
+            setting: u16::try_from(i).ok()?,
+            scale: p.scale.to_bits(),
+            ticks,
+            now: p.now.to_bits(),
+        },
+        _ if ticks => {
+            if p.now.fract() != 0.0 || p.now > f64::from(u32::MAX) {
+                return None;
+            }
+            Interval::Ticks(p.now as u32)
+        }
+        _ => Interval::Secs(p.now.to_bits()),
+    };
+    Some((p.now, ticks, form))
+}
+
+/// Whether an interval of a block's timer uses a setting in a way the engine can't
+/// follow, so a change of it is felt only after a restart: the setting's name.
+pub(crate) fn fixed_setting(e: ast::Expr<'_>, sig: &ComponentSig) -> Option<String> {
+    let p = part(e, sig)?;
+    if !p.fixed {
+        return None;
+    }
+    e.0.descendant_tokens()
+        .iter()
+        .find(|t| t.kind == SyntaxKind::Ident && sig.setting(&t.text).is_some())
+        .map(|t| t.text.clone())
+}
+
+/// [`interval`]'s working out of a part.
+fn part(e: ast::Expr<'_>, sig: &ComponentSig) -> Option<Part> {
+    use crate::ty::Ty;
+    match e.kind() {
+        ExprKind::Literal(t) => match t.kind {
+            SyntaxKind::Quantity => {
+                let digits = t.text.strip_suffix('t');
+                if let Some(n) = digits.filter(|d| {
+                    !d.is_empty()
+                        && d.chars()
+                            .all(|c| c.is_ascii_digit() || c == '_' || c == '.')
+                }) {
+                    return Some(Part::number(n.replace('_', "").parse().ok()?, Count::Ticks));
+                }
+                match crate::items::quantity(&t.text)? {
+                    (x, Ty::Time) => Some(Part::number(x, Count::Secs)),
+                    (x, Ty::Rate) => Some(Part::number(x, Count::Rate)),
+                    _ => None,
+                }
+            }
+            SyntaxKind::Int | SyntaxKind::Float => Some(Part::number(
+                t.text.replace('_', "").parse().ok()?,
+                Count::Plain,
+            )),
+            _ => None,
+        },
+        ExprKind::Name(t) => {
+            let (i, s) = sig.setting(&t.text)?;
+            let count = match s.ty {
+                Ty::Time => Count::Secs,
+                Ty::Rate => Count::Rate,
+                Ty::Int | Ty::Float => Count::Plain,
+                _ => return None,
+            };
+            Some(Part {
+                scale: 1.0,
+                setting: Some(i),
+                count,
+                now: setting_value(sig, &t.text)?,
+                fixed: false,
+            })
+        }
+        ExprKind::Paren(Some(x)) => part(x, sig),
+        ExprKind::Binary {
+            lhs: Some(a),
+            op,
+            rhs: Some(b),
+        } => {
+            let (x, y) = (part(a, sig)?, part(b, sig)?);
+            let count = |x: Count, y: Count| match (x, y) {
+                (Count::Plain, c) | (c, Count::Plain) => Some(c),
+                (Count::Rate, Count::Secs) | (Count::Secs, Count::Rate) => Some(Count::Plain),
+                _ => None,
+            };
+            // What a part that can't follow its setting becomes: its value now.
+            let fixed = |now: f64, count: Count, setting: Option<usize>| Part {
+                scale: now,
+                setting,
+                count,
+                now,
+                fixed: setting.is_some(),
+            };
+            let either = x.setting.or(y.setting);
+            match op.text.as_str() {
+                "*" => {
+                    let c = count(x.count, y.count)?;
+                    let now = x.now * y.now;
+                    match (x.setting, y.setting) {
+                        (Some(_), Some(_)) => Some(fixed(now, c, either)),
+                        (Some(i), None) if !x.fixed => Some(Part {
+                            scale: x.scale * y.now,
+                            setting: Some(i),
+                            count: c,
+                            now,
+                            fixed: false,
+                        }),
+                        (None, Some(i)) if !y.fixed => Some(Part {
+                            scale: y.scale * x.now,
+                            setting: Some(i),
+                            count: c,
+                            now,
+                            fixed: false,
+                        }),
+                        _ => Some(fixed(now, c, either)),
+                    }
+                }
+                "/" if y.now != 0.0 => {
+                    // A count over a plain number keeps its count; a count over
+                    // its own count is a plain number; a number over a time is
+                    // no time.
+                    let c = match (x.count, y.count) {
+                        (c, Count::Plain) => c,
+                        (a, b) if a == b => Count::Plain,
+                        (Count::Plain, Count::Rate) => Count::Secs,
+                        (Count::Plain, Count::Secs) => Count::Rate,
+                        _ => return None,
+                    };
+                    let now = x.now / y.now;
+                    match (x.setting, y.setting) {
+                        (Some(i), None) if !x.fixed && y.count == Count::Plain => Some(Part {
+                            scale: x.scale / y.now,
+                            setting: Some(i),
+                            count: c,
+                            now,
+                            fixed: false,
+                        }),
+                        _ => Some(fixed(now, c, either)),
+                    }
+                }
+                "+" | "-" => {
+                    if x.count != y.count {
+                        return None;
+                    }
+                    let now = if op.text == "+" {
+                        x.now + y.now
+                    } else {
+                        x.now - y.now
+                    };
+                    Some(fixed(now, x.count, either))
+                }
+                _ => None,
+            }
+        }
+        _ => None,
+    }
 }
 
 /// Why [`timer_form`] could not work out a block's timer, said where the item is read
@@ -443,9 +655,9 @@ pub fn timer_refused(h: ast::Handler<'_>, sig: &ComponentSig, at: TextRange) -> 
                 op,
                 rhs: Some(b),
             } if op.text == ".." && h.every_random().is_none() && h.chance().is_none() => {
-                number(a, sig).is_some() && number(b, sig).is_some()
+                interval(a, sig).is_some() && interval(b, sig).is_some()
             }
-            _ => number(x, sig).is_some(),
+            _ => interval(x, sig).is_some(),
         };
         if let Some(d) = not_setting(x, sig, "how often it runs") {
             out.push(d);
@@ -490,8 +702,42 @@ fn how_often_unknown(at: TextRange) -> Diagnostic {
     Diagnostic::error(
         "P0475",
         at,
-        "this compiler could not work out how often this block's timer runs: write it in seconds or minutes, with numbers and the block's settings (how long a tick is, is the world's to say)",
+        "this compiler could not work out how often this block's timer runs: write a time above zero in seconds or minutes, or a whole count of ticks (`20t`), with numbers and the block's settings",
     )
+}
+
+/// P0445 (a warning): each interval of a block's timer that uses a setting in a way
+/// the engine can't follow (`1 / fire_rate`, `grow_time + 5s`): it is worked out
+/// when the mod loads, so a change of the setting is felt after a restart
+/// [blocks-1b].
+pub fn timer_fixed(h: ast::Handler<'_>, sig: &ComponentSig) -> Vec<Diagnostic> {
+    let Some(written) = h.interval() else {
+        return Vec::new();
+    };
+    let parts = match written.kind() {
+        ExprKind::Binary {
+            lhs: Some(a),
+            op,
+            rhs: Some(b),
+        } if op.text == ".." && h.every_random().is_none() && h.chance().is_none() => vec![a, b],
+        _ => vec![written],
+    };
+    parts
+        .into_iter()
+        .filter_map(|x| {
+            let name = fixed_setting(x, sig)?;
+            Some(
+                Diagnostic::warning(
+                    "P0445",
+                    x.range(),
+                    format!(
+                        "this interval is worked out when the mod loads: a change of `{name}` is felt after a restart"
+                    ),
+                )
+                .help("the engine follows a setting in a block's timer as the setting times or over a number: `grow_time / 2`, `stages * 20t`"),
+            )
+        })
+        .collect()
 }
 
 /// A number, a quantity in seconds, a setting's value (its definition's, else its
@@ -541,4 +787,113 @@ fn setting_value(sig: &ComponentSig, name: &str) -> Option<f64> {
         crate::items::Const::Int(n) => Some(n as f64),
         _ => None,
     }
+}
+
+/// The engine's block component schema kind (`data/block_components/*.ron`) of a var
+/// of type `ty`, as the mod's codec writes it: a whole number and the like a zigzag
+/// varint (`I64`), a float eight bytes (`F64`), a bool a byte, text a length and its
+/// bytes (`String`), a plain enum its case (`U32`), an entity the engine's reference
+/// (`EntityRef`), a list of these. `None` for a type the engine's block schema has
+/// no kind for (an optional, a struct, a map, an asset, a place) [B3; blocks-1b].
+pub fn block_schema_kind(ty: crate::ty::Ty) -> Option<String> {
+    use crate::ty::Ty;
+    Some(match ty {
+        Ty::Int | Ty::Moment | Ty::TimeOfDay => "I64".into(),
+        Ty::Float | Ty::Angle | Ty::Time | Ty::Distance | Ty::Speed | Ty::Rate => "F64".into(),
+        Ty::Bool => "Bool".into(),
+        Ty::Str | Ty::Text => "String".into(),
+        Ty::Enum(_) => "U32".into(),
+        Ty::Entity => "EntityRef".into(),
+        Ty::List(item) => format!("List({})", block_schema_kind(*item)?),
+        _ => return None,
+    })
+}
+
+/// What is wrong with block `block` needing `held`, a component of its own mod kept
+/// on the block's cell [B3; blocks-1b], each at the need (P0456). The component
+/// runs only when the block calls it, on its cell's record: it hears nothing, has
+/// no settings (a block's are its type's), raises no event and does not wait; each
+/// var is of a kind the engine's block schema holds, all of one audience. A block
+/// that needs one offers no trait and does not wait: its cell's records are read
+/// when one of its runs starts.
+pub fn needed_by_block(
+    block: &ComponentSig,
+    need: &crate::items::NeedSig,
+    held: &ComponentSig,
+) -> Vec<Diagnostic> {
+    let at = need.component_range;
+    let name = &held.name;
+    let mut why: Vec<String> = Vec::new();
+    if held.client.is_some() {
+        why.push(format!(
+            "`{name}` is client code, which runs on players' machines"
+        ));
+    }
+    if let Some(h) = held.handlers.first() {
+        why.push(format!(
+            "`{name}` hears `on {}`: a component kept on a block's cell runs only when the block calls it",
+            h.event
+        ));
+    }
+    if let Some(s) = held.settings.first() {
+        why.push(format!(
+            "`{name}` has a setting (`{}`): a block's settings are its type's, `let` in the block",
+            s.name
+        ));
+    }
+    if let Some(e) = held.events.first() {
+        why.push(format!(
+            "`{name}` raises `{}`: a block's events are its own",
+            e.name
+        ));
+    }
+    if let Some(f) = held.fns.iter().find(|f| f.waits) {
+        why.push(format!(
+            "`{name}.{}` waits: a component kept on a block's cell does not, in this compiler",
+            f.name
+        ));
+    }
+    if let Some(v) = held.vars.iter().find(|v| block_schema_kind(v.ty).is_none()) {
+        why.push(format!(
+            "`{name}.{}` is of a type a block's cell can't hold yet: a number, a bool, text, a plain enum, an entity, or a list of them",
+            v.name
+        ));
+    }
+    let mut audiences = held.vars.iter().map(|v| v.audience);
+    if let Some(first) = audiences.next()
+        && (first == crate::items::Audience::Owner || audiences.any(|a| a != first))
+    {
+        why.push(format!(
+            "`{name}`'s vars are all `sync var` or all `var` on a block's cell: one record has one audience"
+        ));
+    }
+    if !block.offers.is_empty() {
+        why.push(format!(
+            "`{}` offers a trait: a block that needs a component does not, in this compiler",
+            block.name
+        ));
+    }
+    if let Some(f) = block.fns.iter().find(|f| f.waits) {
+        why.push(format!(
+            "`{}.{}` waits: a block that needs a component does not, in this compiler",
+            block.name, f.name
+        ));
+    }
+    // One record a cell for each component: needed once by a block.
+    if block
+        .needs
+        .iter()
+        .filter(|n| n.component == need.component)
+        .count()
+        > 1
+    {
+        why.push(format!("`{}` needs `{name}` twice", block.name));
+    }
+    why.into_iter()
+        .map(|w| {
+            Diagnostic::error("P0456", at, w).help(
+                "a block's `needs` keeps a component's vars on its cell, which the block changes through the component's functions",
+            )
+        })
+        .collect()
 }

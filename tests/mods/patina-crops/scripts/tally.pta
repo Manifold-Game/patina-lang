@@ -1,0 +1,7 @@
+// Test-only (blocks-1b): a block whose timer is counted in ticks, every 2.
+
+block Tally {
+    on every 2t {
+        if block.count < 15 { block.count += 1 }
+    }
+}

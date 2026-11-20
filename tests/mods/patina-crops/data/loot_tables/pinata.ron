@@ -1,0 +1,9 @@
+// What a broken piñata gives (blocks-1b; scripts/pinata.pta): two petals.
+LootTable(
+    id: "patina-crops:pinata",
+    pools: [
+        Pool(rolls: Const(1), entries: [
+            Item(item: "patina-crops:night_petal", functions: [SetCount(Const(2))]),
+        ]),
+    ],
+)

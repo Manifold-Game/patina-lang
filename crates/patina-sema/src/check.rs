@@ -135,6 +135,8 @@ pub fn check_body(cx: CheckCx<'_>, component: usize, body: BodySyntax<'_>) -> Ch
         cell_at: None,
         quiet: None,
         drag_refused: false,
+        ticks_ok: false,
+        loot_at: None,
         start_args: false,
         brush_fix: None,
     };
@@ -523,6 +525,12 @@ struct Cx<'a> {
     quiet: Option<TextRange>,
     /// The handle's drag being checked was refused before its arguments were.
     drag_refused: bool,
+    /// Checking a block timer's interval, where a count of ticks (`20t`) is the
+    /// engine's to time [B4; blocks-1b].
+    ticks_ok: bool,
+    /// A `for` loop's list being checked, where `Loot.roll(…)` may stand [B7;
+    /// blocks-1b].
+    loot_at: Option<TextRange>,
     /// Checking a started call's arguments, which the run works out before the
     /// task starts (`start ring(count_ropes())`).
     start_args: bool,
@@ -858,6 +866,8 @@ struct HostFn {
 
 /// The target of `requests.send` in the prelude [A7, P6; items-screens-1].
 pub const REQUEST_SEND: &str = "guest:client.request";
+/// `Loot.roll(table)`'s target: a loop's list, given the call's place [B7; blocks-1b].
+pub const LOOT_ROLL: &str = "guest:loot.roll";
 
 /// The targets of `open_screen` in the prelude start so [C5; items-screens-1].
 pub const SCREEN_OPEN: &str = "guest:screen.open";
@@ -1703,7 +1713,9 @@ impl Cx<'_> {
             Some((l, _)) => {
                 // A list from somewhere else: a query's, or one a local holds.
                 self.map_ok = true;
+                self.loot_at = Some(l.range());
                 let list = self.expr(l, None);
+                self.loot_at = None;
                 // A range other than `a..b` written here: `0 until n`, `3 down_to
                 // 1`, `0..100 step 10`, or one a local holds [T4].
                 if list.ty.range_of().is_some() {
@@ -1758,6 +1770,21 @@ impl Cx<'_> {
                 self.scopes.pop();
                 if let Some(at) = self.waiting_loops.iter().position(|r| *r == name.range) {
                     self.waiting_loops.remove(at);
+                    // A roll's stacks are handed on in their turns, and a wait ends
+                    // the run: those still to come would vanish [B7; blocks-1b].
+                    if matches!(&list.kind, ExprKind::HostCall { binding, .. }
+                        if self.cx.prelude.binding(*binding).and_then(|m| m.target.as_deref())
+                            == Some(LOOT_ROLL))
+                    {
+                        self.report(diag(|| {
+                            Diagnostic::error(
+                                "P0726",
+                                range,
+                                "this loop waits while the roll still has stacks to hand on: each one would vanish",
+                            )
+                            .help("hand each stack on in its turn and let the loop end: wait after the loop")
+                        }));
+                    }
                     return Some(self.for_in_waiting(name, local, list, body, range));
                 }
                 return Some(Stmt::ForIn {
@@ -3270,6 +3297,22 @@ impl Cx<'_> {
 
     /// A number, a quantity, `true` or `false`.
     fn plain_lit(&mut self, t: &SyntaxToken, range: TextRange) -> Expr {
+        // A count of ticks in a block timer's interval: a time the engine counts,
+        // which nothing in the code reads [blocks-1b].
+        if self.ticks_ok
+            && t.kind == SyntaxKind::Quantity
+            && t.text.strip_suffix('t').is_some_and(|n| {
+                !n.is_empty()
+                    && n.chars()
+                        .all(|c| c.is_ascii_digit() || c == '_' || c == '.')
+            })
+        {
+            return Expr {
+                kind: ExprKind::Float(0f64.to_bits()),
+                ty: Ty::Time,
+                range,
+            };
+        }
         match literal(t, &mut self.diags) {
             // An int, or a time of day (`20:00`) [A8].
             Some((Const::Int(n), ty)) => Expr {
@@ -5214,6 +5257,24 @@ impl Cx<'_> {
             }));
             return error_expr(range);
         }
+        // A component a block needs is kept on the block's cell, and runs there:
+        // it has no entity [B3; blocks-1b].
+        if (t.text == "entity" || t.text == "holder")
+            && self.component.is_component()
+            && let Some(b) = self.cx.components.iter().find(|c| {
+                c.is_block() && c.needs.iter().any(|n| n.component == self.component.name)
+            })
+        {
+            let (held, block) = (self.component.name.clone(), b.name.clone());
+            self.report(diag(|| {
+                Diagnostic::error(
+                    "P0465",
+                    t.range,
+                    format!("`{held}` is kept on `{block}`'s cell, and a block is not an entity: its code has no `{}`", t.text),
+                )
+            }));
+            return error_expr(range);
+        }
         // A gizmo's code is about an entity with its component [E5].
         if (t.text == "entity" || t.text == "holder")
             && !self.component.is_component()
@@ -5430,6 +5491,11 @@ impl Cx<'_> {
         // [A7, P6; items-screens-1].
         if member.target.as_deref() == Some(REQUEST_SEND) {
             return self.request_send(receiver, member, n, args, range, how);
+        }
+        // `Loot.roll(@game:bloom_pick)`: a loop's list, given the call's place
+        // [B7; blocks-1b].
+        if member.target.as_deref() == Some(LOOT_ROLL) {
+            return self.loot_roll(receiver, member, n, args, range, how);
         }
         // `player.open_screen(@game:auction, on: house)`: what the screen is about
         // [C5; items-screens-1].
@@ -7493,6 +7559,43 @@ impl Cx<'_> {
     /// about, this component's own when it is left out. A record is not sent from
     /// client code (P0865). The call carries the request as `Component.name`.
     #[inline(never)]
+    /// `Loot.roll(table)` [B7; blocks-1b]: the stacks a roll gives are handed on
+    /// one by one, so the call is a `for` loop's list (P0727). The call's place in
+    /// the mod's code goes with it, so the engine draws two calls apart and a
+    /// replay draws the same.
+    fn loot_roll(
+        &mut self,
+        receiver: Box<Expr>,
+        member: Box<crate::prelude::HostMember>,
+        n: &SyntaxToken,
+        args: &[ast::Arg<'_>],
+        range: TextRange,
+        how: How,
+    ) -> Expr {
+        if self.loot_at.take() != Some(range) {
+            self.report(diag(|| {
+                Diagnostic::error(
+                    "P0727",
+                    range,
+                    "a roll's stacks are handed on one by one: `Loot.roll` is a loop's list",
+                )
+                .help("write `for stack in Loot.roll(@game:bloom_pick) { player.receive(stack) }`")
+            }));
+            self.args_alone(Some(args));
+            return error_expr(range);
+        }
+        let Some(f) = self.host_fn_head(member, args) else {
+            return error_expr(range);
+        };
+        let mut checked = self.args_with(&f.member.name, &f.params, &f.defaults, args, range);
+        checked.push(Expr {
+            kind: ExprKind::Str(format!("{}@{}", self.component.name, range.start)),
+            ty: Ty::Str,
+            range,
+        });
+        self.host_fn_end(receiver, f, checked, n, range, how)
+    }
+
     fn request_send(
         &mut self,
         receiver: Box<Expr>,
@@ -9743,7 +9846,9 @@ impl Cx<'_> {
                 base: Some(base),
                 name: Some(m),
             } if matches!(base.kind(), AK::Name(t) if self.lookup(&t.text).is_none()
-                && matches!(self.cx.prelude.ty(&t.text), Some(Ty::Host(h)) if h.repr == crate::ty::Repr::Stack)) =>
+                && (matches!(self.cx.prelude.ty(&t.text), Some(Ty::Host(h)) if h.repr == crate::ty::Repr::Stack)
+                    // `Loot.roll(…)` [B7; blocks-1b].
+                    || (t.text == "Loot" && self.cx.prelude.ty("Loot").is_some()))) =>
             {
                 Callee::TypeFn(base, m)
             }
@@ -11365,7 +11470,9 @@ impl Cx<'_> {
             _ => vec![written],
         };
         for x in parts {
+            self.ticks_ok = true;
             let e = self.expr(x, Some(Ty::Time));
+            self.ticks_ok = false;
             if !e.ty.is_error() && e.ty != Ty::Time {
                 let what = self.a(e.ty);
                 let at = x.range();

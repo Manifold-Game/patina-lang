@@ -40,6 +40,7 @@ use std::fmt::Write as _;
 
 use patina_manifold::decls::{parts, snake};
 use patina_manifold::package::{self, ShapeLedger};
+use patina_sema::items::SettingSig;
 use patina_sema::{ComponentSig, Diagnostic, Names};
 
 /// The custom section a component carries its [`ReloadShape`] in.
@@ -126,15 +127,43 @@ pub struct ReloadShape {
     pub block_timers: BTreeMap<String, String>,
 }
 
-/// How a block's timer runs, as a word with no spaces: `memoryless:480`.
-fn timer_form(t: patina_sema::items::BlockTimer) -> String {
-    use patina_sema::items::BlockTimer as T;
+/// How a block's timer runs, as a word with no spaces: `memoryless:480`, in ticks
+/// `exact:20t`, following a setting `exact:grow_time*0.5@480`: the setting, the
+/// number and the script's default. The definition's value is not in it: the engine
+/// follows a data patch or a live edit of the definition, so that is no change of
+/// the timer; a new default in the script is said to need a restart, as before
+/// [blocks-1b].
+fn timer_form(t: patina_sema::items::BlockTimer, settings: &[SettingSig]) -> String {
+    use patina_sema::items::{BlockTimer as T, Interval as I};
     let s = |bits: u64| f64::from_bits(bits);
+    let i = |x: I| match x {
+        I::Secs(b) => format!("{}", s(b)),
+        I::Ticks(n) => format!("{n}t"),
+        I::Setting {
+            setting,
+            scale,
+            ticks,
+            ..
+        } => {
+            let named = settings.get(usize::from(setting));
+            let default = match named.map(|x| &x.init) {
+                Some(patina_sema::items::Const::Float(b)) => f64::from_bits(*b),
+                Some(patina_sema::items::Const::Int(n)) => *n as f64,
+                _ => 0.0,
+            };
+            format!(
+                "{}*{}{}@{default}",
+                named.map_or("?", |x| x.name.as_str()),
+                s(scale),
+                if ticks { "t" } else { "" }
+            )
+        }
+    };
     match t {
-        T::Exact(x) => format!("exact:{}", s(x)),
-        T::Memoryless(x) => format!("memoryless:{}", s(x)),
-        T::Chance { step, chance } => format!("chance:{}:{}", s(step), s(chance)),
-        T::Range(lo, hi) => format!("range:{}:{}", s(lo), s(hi)),
+        T::Exact(x) => format!("exact:{}", i(x)),
+        T::Memoryless(x) => format!("memoryless:{}", i(x)),
+        T::Chance { step, chance } => format!("chance:{}:{}", i(step), s(chance)),
+        T::Range(lo, hi) => format!("range:{}:{}", i(lo), i(hi)),
     }
 }
 
@@ -168,7 +197,8 @@ impl ReloadShape {
             }
             for h in &c.handlers {
                 if let Some(t) = h.block_timer {
-                    out.block_timers.insert(h.qualified.clone(), timer_form(t));
+                    out.block_timers
+                        .insert(h.qualified.clone(), timer_form(t, &c.settings));
                 }
             }
             for p in parts(c) {
@@ -1150,7 +1180,7 @@ mod tests {
                 .block_timers
                 .get("Bloom.every ~grow_time")
                 .map(String::as_str),
-            Some("memoryless:480")
+            Some("memoryless:grow_time*1@480")
         );
         // The forms go with the component and read back.
         assert_eq!(
