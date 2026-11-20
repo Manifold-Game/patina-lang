@@ -637,7 +637,7 @@ A `string` is for keys and ids; `text` is for players, and has none of these.
   lane and writes what it writes in the tick. The hover's preview runs in the client's
   tick.
 - **A brush mod's heap is one page** (64 KiB): a full batch grows its memory, so each
-  later call's kernel instance is remade (about 20 µs a call, 35 on four busy lanes)
+  later call's kernel instance is remade (about 22 µs a call, 30 on three busy lanes)
   rather than put back. Sizing the heap for a full batch waits for the engine's reset to
   cost less than remaking.
 - **The engine's own keys a mod names** without data of its own are its blocks

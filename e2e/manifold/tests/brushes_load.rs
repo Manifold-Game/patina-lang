@@ -17,11 +17,12 @@
 //!   and the time of a call, the best of [`TIMES`].
 //!
 //! - **Throughput across lanes** (stage 8; engine E3, Enki K6): strata's full batch,
-//!   as Enki makes it for the lanes, run [`LANE_CALLS`] times a round on 1, 2 and 4
-//!   job lanes of the test's own over the same copy of the mod; each call answers
-//!   what the tick path answers, for the same fuel. Gated: a full batch's time on one
-//!   lane (a round's time × lanes / calls), the median of [`LANE_ROUNDS`], which
-//!   stays flat as lanes are added.
+//!   as Enki makes it for the lanes, run [`LANE_CALLS`] times a round on job lanes of
+//!   the test's own over the same copy of the mod, on 1, 2 and as many lanes as the
+//!   test's CPUs hold with one left over ([`lane_counts`]: 3 on the four the gates
+//!   pin); each call answers what the tick path answers, for the same fuel. Gated: a
+//!   full batch's time on one lane (a round's time × lanes / calls), the median of
+//!   [`LANE_ROUNDS`], which stays flat as lanes are added.
 //!
 //! Fuel is gated at what was measured and a tenth, rounded down. The times are gated
 //! the same way, and means something only at release, the test binary pinned to the
@@ -87,20 +88,100 @@ const LANE_CALLS: u32 = 192;
 /// Rounds each lane count is timed: the median is gated.
 const LANE_ROUNDS: usize = 7;
 
-/// The lane gates: a full batch's time on one lane, µs, at 1, 2 and 4 lanes. `None`:
-/// printed, not gated yet. Measured at release on the laptop, pinned to CPUs 0-3 with
-/// the machine held alone, engine `42525c6d6d` and Enki `fc8cd2b`, in three runs: 227,
-/// 223 and 221 µs on one lane; 232, 231 and 235 on two; 274, 272 and 267 on four. Each
-/// gate is the highest and a tenth.
+/// The lane gates: a full batch's time on one lane, µs, by lane count. `None`: printed,
+/// not gated yet. Measured at release on the laptop, pinned to CPUs 0-3 with the machine
+/// held alone. One and two lanes, on engine `42525c6d6d` and Enki `fc8cd2b`, in three
+/// runs: 227, 223 and 221 µs on one lane; 232, 231 and 235 on two. Three lanes, on
+/// engine `920b3b2433` and Enki `fc8cd2b`, in three runs: 258, 248 and 252 µs (one and
+/// two lanes then 225 to 227 and 232 to 235). Each gate is the highest and a tenth.
 ///
-/// Four lanes take 1.2x what one does a batch. A full batch grows the brush mod's
-/// memory past its one page of heap, so every call's instance is remade (E2): 21 µs a
-/// call on one lane, 35 on four, and the call's own memory faulted in anew. And the
-/// test's submitting thread shares the four pinned CPUs (the engine's own stub echo
-/// measures 1.08x to 1.23x at four). A heap that holds a full batch stops the remaking,
-/// and four lanes measure 1.12x, but each call's reset then costs 83 µs, more than the
-/// remaking: that waits for a cheaper reset in the engine.
-const LANE_GATES: [(u32, Option<u64>); 3] = [(1, Some(249)), (2, Some(258)), (4, Some(301))];
+/// Four lanes aren't gated: the gates' four pinned CPUs leave none for the test's own
+/// thread, and the laptop has no fifth full-speed core to give it. Four lanes on four
+/// CPUs measured 267 to 344 µs a batch from run to run (1.2x to 1.51x one lane), and one
+/// run's rounds spread from 12.9 to 18.8 ms: `wait_settled` wakes the submitting thread
+/// at each call's end, 192 times a round, and with every CPU taken each wake takes a
+/// lane's. The lanes waited for a CPU 11% to 25% of their time on four, against 0.5% to
+/// 3.2% on three.
+///
+/// Three lanes take 1.10x to 1.15x what one does a batch. A full batch grows the brush
+/// mod's memory past its one page of heap, so every call's instance is remade (E2): 22 µs
+/// a call on one lane, 30 on three, and the call's own memory faulted in anew. A heap
+/// that holds a full batch stops the remaking, but each call's reset then costs 83 µs,
+/// more than the remaking: that waits for a cheaper reset in the engine.
+const LANE_GATES: [(u32, Option<u64>); 4] =
+    [(1, Some(249)), (2, Some(258)), (3, Some(283)), (4, None)];
+
+/// The lane counts timed: 1, 2 and as many as the test's CPUs (the set it is pinned
+/// to) hold with one left over for its own thread, at most 4, as a host runs. A lane
+/// sharing its CPU measures the scheduler, not the lane: see [`LANE_GATES`].
+fn lane_counts() -> Vec<u32> {
+    let cpus = std::thread::available_parallelism().map_or(1, |n| n.get());
+    let most = u32::try_from(cpus.saturating_sub(1))
+        .unwrap_or(4)
+        .clamp(1, 4);
+    let mut counts = vec![1, 2, most];
+    counts.retain(|&n| n <= most);
+    counts.dedup();
+    counts
+}
+
+/// Each of the process's threads, by id: its name, its time on a CPU and its time
+/// waiting for one, ns (Linux's `/proc/self/task/*/schedstat`; empty elsewhere).
+fn cpu_times() -> std::collections::BTreeMap<u64, (String, u64, u64)> {
+    let mut threads = std::collections::BTreeMap::new();
+    let Ok(tasks) = std::fs::read_dir("/proc/self/task") else {
+        return threads;
+    };
+    for task in tasks.flatten() {
+        let Ok(id) = task.file_name().to_string_lossy().parse::<u64>() else {
+            continue;
+        };
+        let (Ok(name), Ok(stat)) = (
+            std::fs::read_to_string(task.path().join("comm")),
+            std::fs::read_to_string(task.path().join("schedstat")),
+        ) else {
+            continue;
+        };
+        let mut f = stat
+            .split_whitespace()
+            .map(|n| n.parse::<u64>().unwrap_or(0));
+        let (on, waiting) = (f.next().unwrap_or(0), f.next().unwrap_or(0));
+        threads.insert(id, (name.trim().to_string(), on, waiting));
+    }
+    threads
+}
+
+/// The lanes' time on a CPU and waiting for one between two [`cpu_times`], and the
+/// other threads', ms: whether each lane had a CPU of its own.
+fn print_cpu_times(
+    lanes: u32,
+    before: &std::collections::BTreeMap<u64, (String, u64, u64)>,
+    after: &std::collections::BTreeMap<u64, (String, u64, u64)>,
+) {
+    if after.is_empty() {
+        return;
+    }
+    let (mut lane, mut other) = ([0u64; 2], [0u64; 2]);
+    for (id, (name, on, waiting)) in after {
+        let (on0, waiting0) = before.get(id).map_or((0, 0), |t| (t.1, t.2));
+        // A lane thread is `manifold-job-lane-N`, cut to 15 bytes.
+        let sum = if name.starts_with("manifold-job-la") {
+            &mut lane
+        } else {
+            &mut other
+        };
+        sum[0] += on - on0;
+        sum[1] += waiting - waiting0;
+    }
+    eprintln!(
+        "lanes: {lanes}: the lanes ran {:.1} ms and waited {:.1} ms for a CPU ({:.1}%); the test's other threads ran {:.1} ms and waited {:.1} ms",
+        lane[0] as f64 / 1e6,
+        lane[1] as f64 / 1e6,
+        lane[1] as f64 * 100.0 / lane[0].max(1) as f64,
+        other[0] as f64 / 1e6,
+        other[1] as f64 / 1e6,
+    );
+}
 
 fn gated(what: &str, measured: u64, gate: Option<u64>) {
     match gate {
@@ -318,8 +399,13 @@ fn cell_throughput_across_lanes() {
         "lanes: a full batch: {FULL} targets, {} bytes in, {fuel} fuel",
         input.len()
     );
+    let counts = lane_counts();
+    eprintln!(
+        "lanes: timed on {counts:?}, the test given {} CPUs",
+        std::thread::available_parallelism().map_or(1, |n| n.get())
+    );
     let mut measured = Vec::new();
-    for lanes in [1u32, 2, 4] {
+    for lanes in counts {
         let on = side.lanes(lanes);
         // Each lane's instance built before the clock starts.
         for _ in 0..lanes * 2 {
@@ -329,6 +415,7 @@ fn cell_throughput_across_lanes() {
         let warm = on.kernels.resets();
         side.hub().take_runs();
         let mut times = Vec::new();
+        let before = cpu_times();
         for round in 0..LANE_ROUNDS {
             let inputs: Vec<Vec<u8>> = (0..LANE_CALLS).map(|_| input.clone()).collect();
             let started = Instant::now();
@@ -351,6 +438,7 @@ fn cell_throughput_across_lanes() {
                 );
             }
         }
+        print_cpu_times(lanes, &before, &cpu_times());
         // How the lanes' calls started, and their time on the lane.
         let r = on.kernels.resets();
         let calls = (LANE_ROUNDS as u64) * u64::from(LANE_CALLS);
@@ -394,8 +482,11 @@ fn cell_throughput_across_lanes() {
             a_lane / one
         );
     }
-    for ((lanes, a_lane), (gate_lanes, gate)) in measured.iter().zip(LANE_GATES) {
-        assert_eq!(*lanes, gate_lanes);
+    for (lanes, a_lane) in &measured {
+        let gate = LANE_GATES
+            .iter()
+            .find(|(n, _)| n == lanes)
+            .and_then(|(_, gate)| *gate);
         gated(
             &format!("{lanes} lanes, a full batch on a lane (µs)"),
             a_lane.round() as u64,

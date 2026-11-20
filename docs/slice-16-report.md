@@ -19,8 +19,8 @@ world editor, never in a player's game; a `gizmo for` checks but isn't compiled.
 - **Costs**: strata's mod is 13,553 bytes shipped (the SDK's brush-strata: 403,670); a
   further brush 488. A target costs 1,101 fuel, under the share a full batch leaves
   (1,951); a full batch fits the grant the driver's fuel hint asks; a hover's preview is
-  one call of about 60 µs. A full batch takes about 225 µs on a lane, 1.2x that on each
-  of four lanes (section 7).
+  one call of about 60 µs. A full batch takes about 225 µs on a lane, 1.10x to 1.15x
+  that on each of three lanes (section 7).
 - **Gizmos and the in-game run: not built or not run** (section 9).
 
 The work is on `rung/16-scatter-brush` (the laptop's `patina-lang-rung16`), rebased onto
@@ -119,6 +119,15 @@ figures in each of six runs, as on `6d2df9a353`; the lanes' gates, set from thre
 held in a fourth (226 / 231 / 279 µs). The compiler's crates are as at `3eaa391`. The whole
 e2e suite and the other rungs' gates were not run again on the new engine.
 
+Batch C's full verify (slice `217df9c2f7`) failed the four-lane gate: 318 µs against 301,
+its rounds spread from 12.9 to 18.8 ms. Four lanes on the gates' four pinned CPUs leave
+none for the test's own thread, which `wait_settled` wakes at each call's end, so the
+figure measured the scheduler. The lanes are now timed on 1, 2 and as many as the test's
+CPUs hold with one left over: 3 on four. Three runs, pinned and alone, on engine
+`920b3b2433` (merge-bulk; its lanes, kernels and E2 code are `217df9c2f7`'s) and Enki
+`fc8cd2b`: 225 to 227, 232 to 235 and 248 to 258 µs on 1, 2 and 3 lanes, the lanes
+waiting for a CPU 0.5% to 3.2% of their time on three (11% to 25% on four).
+
 ## 6. In the game
 
 Not run.
@@ -141,7 +150,7 @@ release, pinned to CPUs 0-3, the lease alone); each gated at measured + 10%, rou
 | strata: a full batch (4,096 targets) | 4,640,123 fuel | 5,104,135 |
 | the reference stroke (a radius-8 sphere: 2,553 targets, 1 call, 2,528 cells) | 2,882,715 fuel | 3,170,986 |
 | a hover's preview (a radius-5 sphere: 739 targets, 1 call in 1 tick) | 60 to 61 µs | 67 |
-| a full batch's time on a lane, at 1 / 2 / 4 lanes (a round of 192 on lanes of the test's own; the median of 7) | 227 / 235 / 274 µs | 249 / 258 / 301 |
+| a full batch's time on a lane, at 1 / 2 / 3 lanes (a round of 192 on lanes of the test's own; the median of 7) | 227 / 235 / 258 µs | 249 / 258 / 283 |
 
 The share, what a target may cost for a full batch to fit the most a call is granted, is
 (8,000,000 − base) / 4,096 = 1,951; the gate asserts a target under it. The SDK's
@@ -152,17 +161,21 @@ copy of the request's codec (a further brush 5,118 bytes before `b657c0c`), and 
 mod had no fuel hint, so a call was granted the point's floor, 2,068,000, and a full batch
 of strata ran out (`0a7b730`).
 
-On four lanes a batch takes 1.2x what it takes on one: 4,412 to 4,532 batches a second on
-one lane, 14,581 to 15,006 on four (59.7 to 61.5 M targets a second). Each call's
-instance is remade: a full batch grows the brush mod's memory past its one page of heap,
-and a metered instance whose memory grew is built afresh for each later call (E2): 21 µs
-a call on one lane, 35 on four, with the call's memory faulted in anew. And the test's
-submitting thread shares the four pinned CPUs: the engine's own stub echo measures 1.08x
-to 1.23x at four lanes. A heap that holds a full batch (`~/patina-logs/r16/
-heap-reserve.patch`, 11 pages) stops the remaking: four lanes measure 1.12x. But each
-call's reset then costs 83 µs, against 20 µs to remake: a batch takes 275 µs on one lane,
-and the hover's preview 105 µs, past its gate. It waits for a cheaper reset in the engine
-(section 9).
+On three lanes a batch takes 1.10x to 1.15x what it takes on one: 4,412 to 4,442 batches
+a second on one lane, 11,611 to 12,080 on three (47.6 to 49.5 M targets a second). Each
+call's instance is remade: a full batch grows the brush mod's memory past its one page of
+heap, and a metered instance whose memory grew is built afresh for each later call (E2):
+22 µs a call on one lane, 30 on three, with the call's memory faulted in anew. A heap that
+holds a full batch (`~/patina-logs/r16/heap-reserve.patch`, 11 pages) stops the remaking:
+four lanes measured 1.12x. But each call's reset then costs 83 µs, against 20 µs to
+remake: a batch takes 275 µs on one lane, and the hover's preview 105 µs, past its gate.
+It waits for a cheaper reset in the engine (section 9).
+
+Four lanes aren't timed on the gates' four pinned CPUs: with no CPU left for the test's
+own thread, they measured 267 to 344 µs a batch from run to run (1.2x to 1.51x one lane).
+`wait_settled` wakes the submitting thread at each call's end, 192 times a round, and each
+wake takes a lane's CPU: the lanes waited for one 11% to 25% of their time. On a set of
+five or more CPUs the test times four lanes and prints them, ungated.
 
 ## 8. The calls made (for `docs/decisions.md`)
 
@@ -181,8 +194,10 @@ and the hover's preview 105 µs, past its gate. It waits for a cheaper reset in 
 5. **`hinge_gizmo.pta` is listed R1** in the formatter's corpus test; the example is left
    as written.
 6. **The lane gate is a full batch's time on a lane** (a round's time × lanes / calls),
-   at 1, 2 and 4 lanes, on lanes the test makes over the client's copy of the mod, since
-   a host runs `min(cores - 2, 4)` lanes and no setting chooses them.
+   at 1, 2 and as many lanes as the test's CPUs hold with one left over (3 on the four
+   the gates pin; at most 4), on lanes the test makes over the client's copy of the mod,
+   since a host runs `min(cores - 2, 4)` lanes and no setting chooses them. A lane
+   sharing its CPU with the test's own thread measures the scheduler (batch C).
 7. **A brush mod's heap stays one page** until the engine's reset is cheaper than
    remaking an instance; the patch that sizes it for a full batch is kept, not landed.
 
