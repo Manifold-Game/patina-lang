@@ -799,7 +799,6 @@ pub fn read(src: &str) -> (HostPrelude, Vec<Diagnostic>) {
             continue;
         };
         let mut result = ty_of(item.ty(), &mut diags);
-        let mut params = params;
         if kind == HostKind::Set {
             // Its value is its one parameter.
             params = vec![ParamSig {

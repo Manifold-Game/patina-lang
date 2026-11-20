@@ -107,7 +107,7 @@ fn errors(src: &str) -> Option<Vec<(String, String)>> {
             .map(|d| {
                 let r = d.range;
                 let text = src
-                    .get(u32::from(r.start) as usize..u32::from(r.end) as usize)
+                    .get(r.start as usize..r.end as usize)
                     .unwrap_or("")
                     .to_string();
                 (d.code.to_string(), text)
