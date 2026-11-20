@@ -529,6 +529,15 @@ already attaches fixes to its errors (`patina-sema/src/diag.rs:15-43`).
   Manifold Studio session; FL K06), the inspector's list control (K01) and placed-thing
   picker (K02), renames that follow into screens and brain files (T03), costs per handler,
   hook, timer and stroke (dec:1788-1789), and the problems view's filter (K05).
+  Left to the Studio (tools/criterion-5). What it would need of the compiler: the
+  language server as its connection (a browser studio implements `patina_lsp::Mods`
+  over its own files, a native one runs `patina lsp`); rename, which the server has
+  none of yet, over the typed bodies (the tree now holds code in text, C33) and then
+  into screens' bound paths and brain files' `Script(…)` names (T03); costs read back
+  to their source through the debug section's labels, once the engine measures wall
+  time; and the settings' parts the build already declares (`<mod>:<component>--settings`)
+  for the inspector's list control and picker (K01, K02). The problems view's filter
+  (K05) is the studio's alone.
 - [x] The build checks a mod's `[permissions] uses` against the calls it makes (FL C09):
   today a forgotten permission fails in the game. tools/criterion-5: P0445 at the call,
   naming the node, with a quick fix that adds it to `mod.toml`. The host's prelude marks
