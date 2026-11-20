@@ -286,6 +286,10 @@ structs, components and blocks offer. All three are declared in [Items](items.md
   kept in a var holds one as optional (`t: Hot?`), which reads `none` once its entity is
   gone, and a map entry whose thing is gone drops out. A struct's field of a trait that a
   struct offers holds any struct offering it instead (a data record's).
+- A parameter whose type is a trait that structs offer takes any struct offering it
+  (`fn add(s: Shape)` called with a `Square` or a `Rect`): inside, only what the trait
+  promises is called on it, and each call is its struct's own function. A trait no
+  struct offers is a thing there. Another mod can't call such a function.
 
 ```patina
 enum Phase { waiting, playing, done }

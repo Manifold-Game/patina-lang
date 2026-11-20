@@ -272,3 +272,68 @@ fn a_gone_thing_drops_out_of_a_kept_map() {
         .done();
     assert_eq!(after, want, "the gone thing's entry left out");
 }
+
+// ---- I4: a mod's own generic functions ------------------------------------------------
+
+const SHAPES: &str = "trait Shape {
+    fn area() -> int
+}
+
+struct Square: Shape {
+    side: int
+
+    fn area() -> int {
+        return side * side
+    }
+}
+
+struct Rect: Shape {
+    w: int
+    h: int
+
+    fn area() -> int {
+        return w * h
+    }
+}
+
+struct Plain {
+    n: int
+}
+
+component Board {
+    var total = 0
+
+    fn add(s: Shape) {
+        total += s.area()
+    }
+
+    on use(by) {
+        add(Square(side: 3))
+        add(Rect(w: 2, h: 5))
+    }
+}
+";
+
+/// A function of the mod's taking a trait takes any struct offering it, and each
+/// call's trait functions are its struct's (dec:1545-1551): 3 × 3 and 2 × 5.
+#[test]
+fn a_mod_s_generic_function_takes_any_struct_offering_its_trait() {
+    let Some(backend) = backend() else { return };
+    let linked = linked(build(&backend, &[("board.pta", SHAPES)]));
+    let mut h = Scripted::new();
+    h.server = true;
+    h.parts
+        .insert((4, part("board")), Bytes::default().int(0).done());
+    let mut run = Run::new(&linked, h);
+    run.dispatch("Board", "use", (4, 40), (5, 50)).unwrap();
+    let after = run.host().parts[&(4, part("board"))].clone();
+    assert_eq!(after, Bytes::default().int(19).done());
+}
+
+#[test]
+fn a_generic_function_takes_only_a_struct_offering_its_trait() {
+    let Some(backend) = backend() else { return };
+    let src = SHAPES.replace("add(Rect(w: 2, h: 5))", "add(Plain(n: 1))");
+    let b = build(&backend, &[("board.pta", &src)]);
+    assert_eq!(first_error(&b).0, "P0423", "{:#?}", b.diagnostics);
+}

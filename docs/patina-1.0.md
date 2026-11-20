@@ -41,7 +41,7 @@ checked at `ef80ac4` and rung 15's `8667bd6`).
 | 6 | Outside creators built real things | open | 0 outside creators; the name is not cleared and the repository is private | the owner's: name, landing, a first creator |
 | 7 | A written reference and a promise about change | in progress | the reference ([reference/](reference/README.md)): ten pages and the error catalogue (321 codes), every example compiled by the suite; grammar.md complete; limits.md current; a change policy drafted for the owner (batch G) | the owner adopts or changes the change policy; three language notes (C40) |
 
-The checklist below holds 149 items: 52 done, 97 not (47 of them under criterion 1).
+The checklist below holds 149 items: 53 done, 96 not (46 of them under criterion 1).
 
 The ladder after batch F ([ladder.md](ladder.md)): 27 of 27 example scripts compile, and
 36 of 36 mistakes give their designed first error. The gizmo's `hinge_gizmo.pta` compiles
@@ -93,10 +93,11 @@ delegation") aren't in the 91.
 - [x] `fn min(values: ..int)`: a parameter taking any number of values (C12, dec:152),
   and `min`/`max` of two or more. lang-core-1 `5bc37ee` (batch A); on the mod's own
   components' and structs' functions.
-- [ ] A mod's own generic functions, and a trait as a `var`'s, field's or list's type
+- [x] A mod's own generic functions, and a trait as a `var`'s, field's or list's type
   (dec:1350-1355). FL C17, C19. A thing in a `var` and a list of things are built
-  (lang-core-2 `09b0812`, batch D); a thing as a struct's field or a map's value, and the
-  mod's own generic functions, are not.
+  (lang-core-2 `09b0812`, batch D). lang-core-4: a thing as a struct's field or a map's
+  value (I3), and the mod's own functions taking a trait that structs offer, called
+  with any struct offering it (I4); which traits are things is PROVISIONAL.
 - [ ] `text` translated for each reader; `Item.name` and quest titles as `text` (C11,
   dec:214-215, 1726-1728). lim:220-221.
 - [x] A `Moment` in text and as a setting (A8, dec:476-479). lang-core-3 (I9): UTC date

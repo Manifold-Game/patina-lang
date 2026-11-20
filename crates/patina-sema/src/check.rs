@@ -2936,7 +2936,7 @@ impl Cx<'_> {
                     "P0437",
                     e.range,
                     format!(
-                        "A struct can't be held as a `{name}` in this compiler yet: only a thing found in the world can."
+                        "A struct can't be held as a `{name}`: no struct offers it, so it holds only a thing found in the world."
                     ),
                 )
                 .help(format!("A `{name}` here is an entity's component that offers it, as `world.all({name})` finds them."))
@@ -9039,6 +9039,17 @@ impl Cx<'_> {
         range: TextRange,
     ) -> Expr {
         let t = *target;
+        // A struct passed where the mod's own function takes a trait is named as the
+        // mod declares it: the function's trait calls dispatch on that name
+        // [X3; lang-core-4].
+        let mut checked = checked;
+        for a in &mut checked {
+            if let ExprKind::ToTrait { value, name } = &mut a.kind
+                && let Ty::Struct(s) = value.ty
+            {
+                *name = s.name.clone();
+            }
+        }
         let site = if t.waits && !how.started {
             self.may_wait(range, &format!("`{}` waits", t.fname));
             Some(format!("{}()", t.qualified))
