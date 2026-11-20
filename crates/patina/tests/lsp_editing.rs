@@ -1010,3 +1010,149 @@ fn a_brains_members_and_events_complete_and_hover() {
     assert_eq!(target["detail"], "let Brain.target: Entity?", "{target:#}");
     assert_eq!(c.stop(), 0);
 }
+
+/// Batch H's names as built [P5, P6, C5, A7; items-screens-1, reach-1]: a screen
+/// opened, closed and asked of a player, and its close heard after `on`; a trace; the
+/// engine's damage, healing and effects on an entity; and in client code, words drawn,
+/// the camera and its shake, particles and a request sent. Each completes where it is
+/// written and hovers with its defaults.
+#[test]
+fn screens_traces_damage_and_client_looks_complete_and_hover() {
+    let Some(engine) = engine() else { return };
+    let dir = folder("batch-h-names");
+    let m = dir.join("patina-screens");
+    copy_test_mod("patina-screens", &m);
+    let mut c = Client::start(Some(&engine), json!({}));
+    let b = c.open(&m.join("scripts/book.pta"));
+    c.drain();
+    let d = c.diagnostics(&b);
+    assert!(errors(&d).is_empty(), "{d:#?}");
+    let original = c.text(&b).to_string();
+    let md = |h: &Value| h["contents"]["value"].as_str().unwrap_or("").to_string();
+
+    // Hover: a screen opened, a trace.
+    let h = md(&c.hover(&b, c.pos(&b, "p.open_screen", 0, 4)));
+    assert!(
+        h.contains("fn Player.open_screen(screen: Screen, on: Entity? = none)"),
+        "{h}"
+    );
+    let h = md(&c.hover(&b, c.pos(&b, "world.trace", 0, 8)));
+    assert!(
+        h.contains("fn World.trace(from: Vec3, to: Vec3, hits: Hits = .anything) -> Hit?"),
+        "{h}"
+    );
+
+    // Events after `on`: a screen's close among the entity's.
+    edit(
+        &mut c,
+        &b,
+        "    on screen_closed(",
+        "    on \n\n    on screen_closed(",
+    );
+    let got = labels(&c.completion(&b, after(&c, &b, "    on ")));
+    for want in ["screen_closed", "press", "release", "use"] {
+        assert!(got.contains(&want.to_string()), "`{want}` among {got:?}");
+    }
+
+    // A player's screens, the world's trace and screens, an entity's damage.
+    c.change(&b, &original);
+    edit(
+        &mut c,
+        &b,
+        "                opens += 1",
+        "                p.\n                opens += 1",
+    );
+    let got = labels(&c.completion(&b, after(&c, &b, "                p.")));
+    for want in ["open_screen", "close_screen", "has_screen_open", "tell"] {
+        assert!(got.contains(&want.to_string()), "`{want}` among {got:?}");
+    }
+    edit(&mut c, &b, "                p.\n", "                world.\n");
+    let got = labels(&c.completion(&b, after(&c, &b, "                world.")));
+    for want in ["trace", "open_screen"] {
+        assert!(got.contains(&want.to_string()), "`{want}` among {got:?}");
+    }
+    edit(&mut c, &b, "                world.\n", "                entity.\n");
+    let items = c.completion(&b, after(&c, &b, "                entity."));
+    let got = labels(&items);
+    for want in ["damage", "heal", "apply_effect"] {
+        assert!(got.contains(&want.to_string()), "`{want}` among {got:?}");
+    }
+    let damage = items.iter().find(|i| i["label"] == "damage").unwrap();
+    assert_eq!(
+        damage["detail"],
+        "fn Entity.damage(amount: float, kind: DamageType, by: Entity? = none)",
+        "{damage:#}"
+    );
+
+    // Client code (checked with the mod above): words, the camera and its shake,
+    // particles, a request.
+    let h = c.open(&m.join("scripts/book_hud.pta"));
+    c.drain();
+    let hv = md(&c.hover(&h, c.pos(&h, "draw.text", 0, 6)));
+    assert!(
+        hv.contains("fn Draw.text(words: text, at: Vec3, colour: Colour = .white, size: TextSize = .body, on_top: bool = false)"),
+        "{hv}"
+    );
+    for (typed, wants) in [
+        ("draw.", &["text", "line", "ring"][..]),
+        ("camera.", &["position", "forward", "up", "fov", "shake"][..]),
+        ("entity.", &["play_particles", "play_cue", "socket"][..]),
+        ("requests.", &["send"][..]),
+    ] {
+        let text = c
+            .text(&h)
+            .replacen(
+                "        let hand =",
+                &format!("        {typed}\n        let hand ="),
+                1,
+            );
+        c.change(&h, &text);
+        let got = labels(&c.completion(&h, after(&c, &h, &format!("        {typed}"))));
+        for want in wants {
+            assert!(got.contains(&want.to_string()), "`{typed}{want}` among {got:?}");
+        }
+        let text = c.text(&h).replacen(&format!("        {typed}\n"), "", 1);
+        c.change(&h, &text);
+    }
+    assert_eq!(c.stop(), 0);
+}
+
+/// creatures-1b's style [H6]: `brain.style` completes and hovers as the brain's
+/// `BrainStyle?`, read and set by a style's key.
+#[test]
+fn a_brains_style_completes_and_hovers() {
+    let Some(engine) = engine() else { return };
+    let dir = folder("creatures-1b-names");
+    let m = dir.join("patina-magpie");
+    copy_test_mod("patina-magpie", &m);
+    let mut c = Client::start(Some(&engine), json!({}));
+    let p = c.open(&m.join("scripts/magpie.pta"));
+    c.drain();
+    let md = |h: &Value| h["contents"]["value"].as_str().unwrap_or("").to_string();
+    edit(
+        &mut c,
+        &p,
+        "    event hid(kind: Item)",
+        "    on brain.activity_changed(from: Activity?, to: Activity?) {\n        if brain.style != none {\n            brain.style = none\n        }\n    }\n\n    event hid(kind: Item)",
+    );
+    let d = c.diagnostics(&p);
+    assert!(errors(&d).is_empty(), "{d:#?}");
+    let h = md(&c.hover(&p, c.pos(&p, "brain.style !=", 0, 8)));
+    assert!(h.contains("Brain.style: BrainStyle?"), "{h}");
+    edit(
+        &mut c,
+        &p,
+        "        nest.put_or_drop(stack)",
+        "        brain.\n        nest.put_or_drop(stack)",
+    );
+    let items = c.completion(&p, after(&c, &p, "        brain."));
+    let style: Vec<&Value> = items.iter().filter(|i| i["label"] == "style").collect();
+    assert!(!style.is_empty(), "{:?}", labels(&items));
+    assert!(
+        style
+            .iter()
+            .any(|i| i["detail"].as_str().unwrap_or("").contains("Brain.style: BrainStyle?")),
+        "{style:#?}"
+    );
+    assert_eq!(c.stop(), 0);
+}

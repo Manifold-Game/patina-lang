@@ -777,3 +777,19 @@ fn a_brains_events_members_and_host_set_format() {
         "host set Brain.keep_awake: bool = \"Brain.keep_awake\"\nhost type Activity: asset(activity)\n",
     );
 }
+
+/// Batch H's names [P5, P6, C5, A7, H6; items-screens-1, reach-1, creatures-1b]: a
+/// screen opened and its close heard, an engine damage, a brain's style set, and client
+/// code's words, colours, camera, particles and requests, spaced as any call, member and
+/// handler are; three labels go one per line (R1).
+#[test]
+fn screens_damage_styles_and_client_looks_format() {
+    fmt(
+        "component Stall {\n    sync var closes = 0\n\n    on use(by:Player) {\n        by.open_screen( @m:stall,on:entity )\n        entity.damage(2.0, kind:@m:fire,by:by)\n        brain.style=none\n    }\n\n    on screen_closed( player:Player,screen:Screen ) { closes+=1 }\n\n    on release(@m:read,held:time) {\n        let p=entity.position\n        if let h=world.trace(from:p,to:p+10m * .down) { closes=0 }\n    }\n}\n",
+        "component Stall {\n    sync var closes = 0\n\n    on use(by: Player) {\n        by.open_screen(@m:stall, on: entity)\n        entity.damage(2.0, kind: @m:fire, by: by)\n        brain.style = none\n    }\n\n    on screen_closed(player: Player, screen: Screen) { closes += 1 }\n\n    on release(@m:read, held: time) {\n        let p = entity.position\n        if let h = world.trace(from: p, to: p + 10m * .down) { closes = 0 }\n    }\n}\n",
+    );
+    fmt(
+        "client component Hud{\n    on frame {\n        draw.text( \"hi\",at:camera.position,colour:.rgb(255,200 ,0, alpha:0.5),on_top:true )\n        camera.shake( strength:2deg, for:0.5s )\n        entity.play_particles(@m:sparks , at:camera.position+camera.forward*2m)\n        requests.send( Shop.buy,n:1 )\n    }\n}\n",
+        "client component Hud {\n    on frame {\n        draw.text(\n            \"hi\",\n            at: camera.position,\n            colour: .rgb(255, 200, 0, alpha: 0.5),\n            on_top: true,\n        )\n        camera.shake(strength: 2deg, for: 0.5s)\n        entity.play_particles(@m:sparks, at: camera.position + camera.forward * 2m)\n        requests.send(Shop.buy, n: 1)\n    }\n}\n",
+    );
+}
