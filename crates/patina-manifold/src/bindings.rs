@@ -332,9 +332,6 @@ pub enum Lowering {
 pub struct Resolved {
     /// The contract version imports name (`0.2.0`).
     pub version: String,
-    /// An entity came to be (`EntityEvent::Spawned`): its bit in the entity
-    /// channel's kinds and its variant's index. What starts a component's timers.
-    pub spawned: Option<(u32, u32)>,
     /// The prelude's event of an entity reaching the end of its path
     /// (`PathFollower.arrived`): its binding, `path_done`'s bit,
     /// `EntityEvent::PathDone`'s variant and `PathDoneKind::Arrived`'s.
@@ -770,7 +767,7 @@ pub fn resolve(bundle: &HostBundle, prelude: &HostPrelude) -> Result<Resolved, S
             Some("guest:players.count") => Lowering::PlayersCount {
                 func: split_function("manifold:entity/entity#players-in", &version)?,
             },
-            Some("World.tell") | Some("guest:world.tell") => {
+            Some("guest:world.tell") => {
                 let (iface, func) = member_fn("Player", "tell")?;
                 let styles = prelude
                     .enums
@@ -899,7 +896,7 @@ pub fn resolve(bundle: &HostBundle, prelude: &HostPrelude) -> Result<Resolved, S
                     target_entity: bundle.schemas.variant("Target", "Entity")?.index,
                 }
             }
-            Some("Entity.turn_part") => {
+            Some("guest:part.turn") => {
                 let ease_enum = prelude
                     .enums
                     .iter()
@@ -1106,7 +1103,6 @@ pub fn resolve(bundle: &HostBundle, prelude: &HostPrelude) -> Result<Resolved, S
             bundle.schemas.variant("EntityEvent", variant).ok()?.index,
         ))
     };
-    let spawned = entity_event("spawned", "Spawned");
     let arrived = prelude
         .events
         .iter()
@@ -1133,7 +1129,6 @@ pub fn resolve(bundle: &HostBundle, prelude: &HostPrelude) -> Result<Resolved, S
         player_lookup: d.features.get("player_lookup") == Some(&true),
         task_watch_same_tick: d.features.get("task_watch_same_tick") == Some(&true),
         version,
-        spawned,
         arrived,
         touch_event,
         given_event,

@@ -68,7 +68,7 @@ host fn Model.part(name: string) -> Part = "guest:part"
 
 // Turn the part about its own `axis` to angle `to`, over a time, eased. Every
 // machine sees the same turn; a failed run turns nothing.
-host fn Part.turn(axis: Axis, to: angle, over: time, ease: Ease) = "Entity.turn_part"
+host fn Part.turn(axis: Axis, to: angle, over: time, ease: Ease) = "guest:part.turn"
 
 // Play a sound at the entity, for the players in its range. Sent when the run
 // succeeds.
@@ -107,7 +107,7 @@ enum Style { chat, title, subtitle, hint }
 
 // Show everyone in the world a message, in a style. Sent when the run succeeds; a
 // failed run sends nothing.
-host fn World.tell(message: text, as: Style = .chat) = "World.tell"
+host fn World.tell(message: text, as: Style = .chat) = "guest:world.tell"
 
 // A player came into the world: they joined, arrived from another world, or came
 // back after dying.
