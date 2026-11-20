@@ -821,7 +821,12 @@ impl Glue<'_> {
     /// [`patina_ir::lower::task_rt::VAR_FOUND`] and
     /// [`patina_ir::lower::task_rt::VAR_KEPT`]: an entity a var holds, as the
     /// component's state is read from the engine and written back [T6].
-    pub fn var_entity_fns(&self, m: &mut Module) -> Result<Vec<Function>, String> {
+    ///
+    /// `synced`: a var the mod sends to players' machines names an entity. A
+    /// player's machine is sent the entity as it knows it, a handle with no lasting
+    /// id, which is then the entity [lang-core-2 stage 0]. A mod with none keeps the
+    /// function without that test.
+    pub fn var_entity_fns(&self, m: &mut Module, synced: bool) -> Result<Vec<Function>, String> {
         use patina_ir::lower::task_rt;
         let entity = self.entity_iface();
         let time = format!("manifold:world/world-time@{}", self.resolved.version);
@@ -846,6 +851,13 @@ impl Glue<'_> {
         );
         let (stored, id) = (b.param(0), b.param(1));
         let unset = b.bin64(BinOp::Eq, l(id), i64c(0));
+        if synced {
+            // No lasting id and a handle (never a mark, which is below zero): the
+            // entity as a player's machine knows it.
+            let handle = b.bin64(BinOp::GtS, l(stored), i64c(0));
+            let local = b.bin32(BinOp::And, l(unset), l(handle));
+            b.if_(l(local), |b| b.ret(vec![l(stored)]));
+        }
         b.if_(l(unset), |b| b.ret(vec![i64c(task_rt::GONE)]));
         let rr = Self::alloc(&mut b, self.types.size(&ret).max(16), 8);
         let args = vec![l(id), l(rr)];

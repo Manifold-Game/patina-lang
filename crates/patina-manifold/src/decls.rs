@@ -1522,6 +1522,18 @@ pub fn encode(bundle: &HostBundle, input: &DeclInput<'_>) -> Result<Vec<u8>, Str
     patina_host::value::encode(&bundle.schemas, &def.shape, &value)
 }
 
+/// Whether a value of type `ty` names an entity anywhere in it: an entity, a thing
+/// found through a trait, or a list, map, record or optional holding one.
+pub fn names_an_entity(ty: Ty) -> bool {
+    match ty {
+        Ty::Entity | Ty::Thing(_) => true,
+        Ty::Opt(t) | Ty::List(t) => names_an_entity(*t),
+        Ty::Map(kv) => names_an_entity(kv.0) || names_an_entity(kv.1),
+        Ty::Struct(s) => s.fields.iter().any(|(_, t)| names_an_entity(*t)),
+        _ => false,
+    }
+}
+
 /// A record's field kind: its fields in order, each named.
 /// The paths in a value of type `ty` at `path` that hold a player or a moment,
 /// and the role each takes: record fields by name, a map entry's `value`, a list's

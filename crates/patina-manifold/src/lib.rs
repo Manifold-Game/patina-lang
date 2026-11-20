@@ -868,7 +868,14 @@ impl Backend {
             .iter()
             .any(|f| calls(&f.body, patina_ir::lower::task_rt::VAR_FOUND))
         {
-            let fns = glue.var_entity_fns(&mut m)?;
+            // A var that is sent to players' machines and names an entity: there the
+            // engine sends the entity as that machine knows it, with no lasting id.
+            let synced = frames.iter().any(|fr| {
+                fr.component.vars.iter().any(|v| {
+                    v.audience != patina_sema::Audience::Server && decls::names_an_entity(v.ty)
+                })
+            });
+            let fns = glue.var_entity_fns(&mut m, synced)?;
             m.functions.extend(fns);
         }
         // Glue asks this before a call only the server answers.
