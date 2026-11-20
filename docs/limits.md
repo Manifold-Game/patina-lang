@@ -80,8 +80,8 @@ Limits are for each mod, each tick:
 - A list cannot be kept: not in a `var`, not across a `wait`, not handed to a task.
   Find again after the wait.
 - A list is asked `count`, `first`, `last`, `max_by`, `min_by`, `any` and `filter`, and
-  looped over. Not built: `sort_by`, `map`, an item by its place, a list written out or
-  changed.
+  looped over. Not built: `sort_by`, `map`, an item by its place (built in a brush's code
+  only: see "Editor code"), a list written out or changed.
 - A closure goes where one of those takes it, written there, kept in a `let` (`let
   weak = foe => …`, then `foes.filter(weak)`), or as a function of the component that
   takes one value, by its name (`foes.filter(is_weak)`). It computes a value and

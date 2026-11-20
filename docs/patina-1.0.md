@@ -10,7 +10,9 @@ built or run. Batch A (`batch/2026-11-19a`: the formatter, the language server's
 milestone 1, the speed benchmark and lang-core-1, against engine `ef041bfd4f`) ticked
 the items it built, each with its commit; the counts and the table follow. Batch B
 (`batch/2026-11-19b`: the compiler's first optimisations, the strings, rung 17 and the
-language server's milestone 2, against engine `6d2df9a353`) did the same.
+language server's milestone 2, against engine `6d2df9a353`) did the same. Batch C
+(`batch/2026-11-19c`: the compiler's data defects, brain hooks' declarations and rung 16,
+against engine `cabf7f86c3` and Enki `fc8cd2b`) did the same.
 
 **Sources.** `dec:N` is a line of [decisions.md](decisions.md), `lim:N` of
 [limits.md](limits.md), `sN §x` a section of `docs/slice-N-report.md`, `prelude:N` a line
@@ -31,13 +33,13 @@ checked at `ef80ac4` and rung 15's `8667bd6`).
 | 6 | Outside creators built real things | open | 0 outside creators; the name is not cleared and the repository is private | the owner's: name, landing, a first creator |
 | 7 | A written reference and a promise about change | open | no reference; the draft grammar stops at rung 7; no change policy | write the reference from decisions.md |
 
-The checklist below holds 149 items: 19 done, 130 not (72 of them under criterion 1).
+The checklist below holds 149 items: 21 done, 128 not (70 of them under criterion 1).
 
-The ladder after rung 17 ([ladder.md](ladder.md)): 24 of 27 example scripts compile (89%),
-33 of 36 mistakes give their designed first error (92%). The three scripts left belong to
-the last rungs: the scatter brush's `scatter_trees.pta` and `strata.pta` (rung 16, in
-flight) and `hinge_gizmo.pta` (rung 18, planned). `nowait.pta` is a comparison now
-(rung 17: `03-minigame/compare/`, on rung 1 alone), the option M2 rejected.
+The ladder after batch C ([ladder.md](ladder.md)): 26 of 27 example scripts compile (96%),
+36 of 36 mistakes give their designed first error. The script left is the gizmo's
+`hinge_gizmo.pta` (rung 18, planned): it checks, and is left out of the component with a
+warning (P0956). `nowait.pta` is a comparison now (rung 17: `03-minigame/compare/`, on
+rung 1 alone), the option M2 rejected.
 
 ## 1. Every decision in decisions.md is built or explicitly cut
 
@@ -152,8 +154,10 @@ delegation") aren't in the 91.
 - [ ] Memories of a tick, a tag or a list of entities (H6). FL C26 (P0488), lim:458-459.
 - [ ] A score calling another entity's or a trait's read-only function (H3,
   dec:998-1002). FL C16; engine E16.
-- [ ] A reload runs a stopped brain task's old `defer`s (dec:1014-1018). Engine E17; FL
-  D12-D15 (defects-b spec written).
+- [x] A reload runs a stopped brain task's old `defer`s (dec:1014-1018): the engine stops a
+  task whose frames aren't at the new code's waits on the old code first (engine
+  `cabf7f86c3`, defects-b), and each task hook declares its waits and a hook its
+  component (D13, D15; batch C `de98448`).
 
 **Mods working together**
 - [ ] Contract mods, `kind = "contract"` (X2, dec:1323-1327). No compiler support found.
@@ -175,8 +179,10 @@ delegation") aren't in the 91.
   entities (dec:1472-1481): decided to build after the ladder.
 
 **Editor code**
-- [ ] Brushes (E1-E4, E6, E7; dec:1505-1536). In progress: rung 16, compiler
-  `rung/16-scatter-brush` at `7f807af`, engine `editor-r16`, Enki `claude/enki-patina`.
+- [x] Brushes (E1-E4, E6, E7; dec:1505-1536): rung 16, batch C `8eefada` (engine E1-E4,
+  E8; Enki K1-K7, K10). A brush ships in its mod's one component and never runs in a
+  player's game (q7); a stroke's cost is in Enki's commit answer, and showing it is the
+  studio's (criterion 5).
 - [ ] A brush's own `fn mask` (E3, dec:1512-1515). FL C32 (P0953).
 - [ ] Gizmos (E5, dec:1520-1524). Planned as rung 18 (engine E5, E6; Enki K9).
 
@@ -187,7 +193,9 @@ delegation") aren't in the 91.
   dec:1578-1584). FL C21, lim:276-284.
 - [ ] Persist versions per release: one ledger row per published release, live state
   carried by field name in a development session, `upgrade(old)` typed against released
-  shapes (dec:1656-1661). FL D09 + D10 (in the final list's top five).
+  shapes (dec:1656-1661). FL D09 + D10 (in the final list's top five). D09 is built
+  (defects-c `2293082`, engine E1, batch C); D10, a renamed or new component keeping its
+  values, is the engine's and open.
 - [ ] `upgrade(old)` across parts and for enums; an enum case renamed keeps its values
   (O5, dec:1662-1672). FL C21 (`variants_were` is always empty, `decls.rs:873`).
 - [ ] `patina publish --strip-debug` (dec:1758-1759).
@@ -400,7 +408,7 @@ already attaches fixes to its errors (`patina-sema/src/diag.rs:15-43`).
 - [ ] The studio connection. Built: the development session (`patina watch --dev-mod`,
   live reload on native and browser clients), `/scripts problems`, `/scripts hold`,
   `step`, `resume` and `break on` (engine `manifold-engine/src/script_hold.rs`), and
-  brushes through Enki (rung 16, in progress). Not built: the studio itself (the owner's
+  brushes through Enki (rung 16, batch C). Not built: the studio itself (the owner's
   Manifold Studio session; FL K06), the inspector's list control (K01) and placed-thing
   picker (K02), renames that follow into screens and brain files (T03), costs per handler,
   hook, timer and stroke (dec:1756-1757), and the problems view's filter (K05).
