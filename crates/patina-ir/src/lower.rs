@@ -121,6 +121,21 @@ pub struct Names {
     /// A handle's `drag` and the place of its `sets:` among its arguments: the
     /// setting it ties is passed as its index, not its value [E5; rung 18].
     pub drag: Option<(patina_host::BindingId, usize)>,
+    /// Where each component's vars and settings are kept, when the host wakes a
+    /// paused call on a change to one (`task_watch_same_tick`) [I5]: by
+    /// component, the engine's type id of each var's part and of the settings
+    /// part. Told by the host's backend; empty when it doesn't, and then every
+    /// `wait until` is checked each tick, as before.
+    pub watch_parts: BTreeMap<String, WatchParts>,
+}
+
+/// Where one component's state is kept ([`Names::watch_parts`]) [I5].
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+pub struct WatchParts {
+    /// Each var's part, by var; `None` for one that can't be watched.
+    pub vars: Vec<Option<u64>>,
+    /// The settings part, when the component has settings.
+    pub settings: Option<u64>,
 }
 
 /// A member of the host's the compiled code works out itself ([`Names::pure`]).
@@ -267,6 +282,9 @@ impl Names {
                 .all_members()
                 .find(|m| m.target.as_deref() == Some(patina_sema::editor::DRAG))
                 .and_then(|m| Some((m.id, m.params.iter().position(|p| p.name == "sets")?))),
+            // Told by the host's backend when the host can wake a paused call on a
+            // change: none, until then.
+            watch_parts: Default::default(),
             need_layouts: components
                 .iter()
                 .filter(|c| c.client.is_some())
@@ -6892,6 +6910,11 @@ pub mod task_rt {
     /// `() -> (at i64, every i32)` and `(at, every)`: the wake being built.
     pub const WAKE_GET: &str = "patina.task.wake_get";
     pub const WAKE_SET: &str = "patina.task.wake_set";
+    /// `(lasting id i64, part i64)`: the wake being built also comes when that
+    /// part of that entity changes [I5]. A wake set afterwards drops the watches;
+    /// [`WAKE_GET`] counts a wake that watches as one that comes every tick, so a
+    /// race that rebuilds its wake over a call's polls it as before.
+    pub const WATCH: &str = "patina.task.watch";
     /// `()`: push the frames below this call again, as they were.
     pub const KEEP_INNER: &str = "patina.task.keep_inner";
     /// `() -> i32`: how many frames this resume has pushed so far [O4: a race of
@@ -8197,6 +8220,22 @@ impl Lw<'_> {
         )
     }
 
+    /// The parts of this entity a `wait until c` is woken by, when the host can
+    /// wake a paused call on a change and `c` reads only its component's state
+    /// ([`patina_sema::thir::watched_reads`]) [I5]: their type ids, in order.
+    fn watches(&self, c: &TE) -> Option<Vec<u64>> {
+        let parts = self.names.watch_parts.get(self.component)?;
+        let read = patina_sema::thir::watched_reads(c)?;
+        let mut out = std::collections::BTreeSet::new();
+        for v in read.vars {
+            out.insert((*parts.vars.get(v)?)?);
+        }
+        if !read.settings.is_empty() {
+            out.insert(parts.settings?);
+        }
+        Some(out.into_iter().collect())
+    }
+
     fn wake_set(&mut self, at: Operand, every: Operand) {
         self.emit(Inst::Call {
             callee: Callee::Func(task_rt::WAKE_SET.into()),
@@ -8485,7 +8524,21 @@ impl Lw<'_> {
                 let c = self.expr(x);
                 self.plain -= 1;
                 self.emit(Inst::BrIf(c[0].clone(), 2));
-                self.wake_set(Operand::I64(-1), Operand::I32(1));
+                // Rechecked when a part it reads changes, if the host can say;
+                // every tick if not [I5; dec:502-505].
+                match self.watches(x) {
+                    Some(parts) => {
+                        self.wake_set(Operand::I64(-1), Operand::I32(0));
+                        for p in parts {
+                            self.emit(Inst::Call {
+                                callee: Callee::Func(task_rt::WATCH.into()),
+                                args: vec![Operand::Local(SELF_ID), Operand::I64(p as i64)],
+                                results: vec![],
+                            });
+                        }
+                    }
+                    None => self.wake_set(Operand::I64(-1), Operand::I32(1)),
+                }
                 self.suspend_at(k);
                 let pause = self.out.pop().expect("the pause");
                 self.emit_if(is, resumed, pause);

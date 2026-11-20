@@ -6,8 +6,10 @@
 //! - `on settings_changed` hears an editor's change of the component's settings,
 //!   with why (I8).
 //! - `on dawn` hears the sun come up, and `world.clock.now` is the time of day (I6).
+//! - A `wait until` over its component's state is rechecked only when that state
+//!   changes, and one over anything else every tick (I5).
 //!
-//! The mod is written here: one world component, `Clock3`.
+//! The mod is written here: one world component, `Clock3` (or `Fuse`, for I5).
 
 mod support;
 
@@ -35,12 +37,14 @@ data_format = 1
 memory = "scratch"
 "#;
 
-const WORLD: &str = r#"ScopeComponents(
-    id: "patina-core3:world",
-    scope: World,
-    components: ["patina-core3:clock3"],
-)
-"#;
+/// The world's components: `components`, by key.
+fn world(components: &[&str]) -> String {
+    let keys: Vec<String> = components.iter().map(|c| format!("{c:?}")).collect();
+    format!(
+        "ScopeComponents(\n    id: \"patina-core3:world\",\n    scope: World,\n    components: [{}],\n)\n",
+        keys.join(", ")
+    )
+}
 
 const CLOCK3: &str = "component Clock3 {
     let pace = 1.0
@@ -91,11 +95,20 @@ struct Rig {
 }
 
 fn rig() -> Rig {
+    rig_of("clock3.pta", CLOCK3, CLOCK)
+}
+
+/// The mod of one script, `name`, whose one component `component` is the world's.
+fn rig_of(name: &str, script: &str, component: &str) -> Rig {
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path().join(MOD);
     support::write(&dir, "mod.toml", MOD_TOML);
-    support::write(&dir, "data/scope_components/world.ron", WORLD);
-    support::write(&dir, "scripts/clock3.pta", CLOCK3);
+    support::write(
+        &dir,
+        "data/scope_components/world.ron",
+        &world(&[component]),
+    );
+    support::write(&dir, &format!("scripts/{name}"), script);
     let mut session = Session::open(&dir, &[]);
     session.build().expect("the mod compiles");
     player_pack(&tmp.path().join(PACK), PACK, &[], true);
@@ -122,9 +135,14 @@ fn rig() -> Rig {
 
 /// The world's carrier: the entity carrying `Clock3`.
 fn carrier(server: &mut Server) -> u64 {
+    carrier_of(server, CLOCK)
+}
+
+/// The entity carrying part `key`.
+fn carrier_of(server: &mut Server, key: &'static str) -> u64 {
     server
-        .with_world(|world| {
-            let id = patina_manifold::decls::type_id(CLOCK);
+        .with_world(move |world| {
+            let id = patina_manifold::decls::type_id(key);
             let mut found = None;
             for (e, c) in world
                 .hecs_ref()
@@ -256,6 +274,173 @@ fn dawn_is_heard_and_the_clock_reads_the_time_of_day() {
     assert_eq!(ints[3], 1, "one dawn");
     // At 0.3 of the day the clock reads 07:12 (or a minute on, as it moves).
     assert!(shown.starts_with("07:1"), "{shown:?}");
+}
+
+// ---- I5: `wait until` rechecked only when what it reads changes -------------------
+
+const FUSE: &str = "patina-core3:fuse";
+const FUSE_PUBLIC: &str = "patina-core3:fuse--public";
+const FUSE_SETTINGS: &str = "patina-core3:fuse--settings";
+
+/// Four waits, started on the first tick: over a var a timer lowers each second,
+/// over a setting, over a call, and a race over a call that waits on the var.
+const FUSE_SRC: &str = "component Fuse {
+    let length = 1
+    var hp = 3
+    var lit = false
+    sync var burnt = 0
+    sync var snuffed = 0
+    sync var polled = 0
+    sync var raced = 0
+
+    on tick {
+        if !lit {
+            lit = true
+            start burn()
+            start snuff()
+            start poll()
+            start race()
+        }
+    }
+
+    on every 1s {
+        if hp > 0 {
+            hp -= 1
+        }
+    }
+
+    fn burn() {
+        wait until hp <= 0
+        burnt += 1
+    }
+
+    fn snuff() {
+        wait until length <= 0
+        snuffed += 1
+    }
+
+    fn poll() {
+        wait until low()
+        polled += 1
+    }
+
+    fn low() -> bool {
+        return hp < 1
+    }
+
+    fn down() {
+        wait until hp <= 0
+    }
+
+    fn race() {
+        wait first {
+            down() => {}
+            100s => {}
+        }
+        raced += 1
+    }
+}
+";
+
+/// `Fuse`'s synced vars: burnt, snuffed, polled, raced.
+fn fuse_ints(server: &mut Server) -> [i64; 4] {
+    let c = carrier_of(server, FUSE);
+    let b = support::part(server, c, FUSE_PUBLIC);
+    let at = &mut 0;
+    let mut ints = [0; 4];
+    for i in &mut ints {
+        *i = support::int_at(&b, at);
+    }
+    ints
+}
+
+#[test]
+fn a_wait_until_is_rechecked_only_when_what_it_reads_changes() {
+    use manifold_mod_types::tasks::TaskWatch;
+    use patina_manifold::decls::type_id;
+    let mut r = rig_of("fuse.pta", FUSE_SRC, FUSE);
+    let c = carrier_of(&mut r.server, FUSE);
+    let me = support::durable(&mut r.server, c);
+    let rate = support::tick_rate(&mut r.server);
+    let hp = |server: &mut Server| support::first_int(server, c, FUSE);
+    // Four paused calls, each woken as its wait reads.
+    let waits = support::tasks(&mut r.server, MOD);
+    assert_eq!(waits.len(), 4, "{waits:#?}");
+    let watching = |part: &str| {
+        vec![TaskWatch {
+            entity: me,
+            component: type_id(part),
+        }]
+    };
+    let by_part = |part: &str| {
+        waits
+            .iter()
+            .filter(|(_, t)| t.wake.changed == watching(part))
+            .count()
+    };
+    assert_eq!(
+        by_part(FUSE),
+        1,
+        "`burn` watches the var's part: {waits:#?}"
+    );
+    assert_eq!(by_part(FUSE_SETTINGS), 1, "`snuff` watches the settings");
+    // The race polls its call every tick, as before; the others wait on nothing
+    // but what they read.
+    for (_, t) in &waits {
+        assert_eq!(
+            t.wake.every_tick,
+            t.wake.changed.is_empty(),
+            "a wait that watches nothing is checked every tick: {t:#?}"
+        );
+    }
+    let watcher = |server: &mut Server| {
+        support::tasks(server, MOD)
+            .into_iter()
+            .find(|(_, t)| t.wake.changed == watching(FUSE))
+            .map(|(_, t)| t.paused_at)
+    };
+    // Until the var reaches 0, `burn` is resumed only when the var changes: a few
+    // times, not each tick.
+    let mut pauses = std::collections::BTreeSet::new();
+    let mut ticks = 0;
+    while hp(&mut r.server) > 0 {
+        pauses.extend(watcher(&mut r.server));
+        r.server.step(1).unwrap();
+        ticks += 1;
+        assert!(ticks < 5 * rate, "the var reaches 0 in three seconds");
+    }
+    eprintln!(
+        "`burn` paused at {} ticks of the {ticks} it waited: {pauses:?}",
+        pauses.len()
+    );
+    assert!(ticks >= rate, "{ticks} ticks");
+    assert!(
+        pauses.len() <= 6,
+        "resumed {} times in {ticks} ticks: {pauses:?}",
+        pauses.len()
+    );
+    // It ends within a tick or two of the change; so do the race's call and the
+    // call that is checked every tick.
+    r.server.step(2).unwrap();
+    let [burnt, snuffed, polled, raced] = fuse_ints(&mut r.server);
+    assert_eq!((burnt, polled, raced), (1, 1, 1));
+    assert_eq!(snuffed, 0);
+    // A setting's change wakes the wait over it.
+    support::set_setting(
+        &mut r.server,
+        c,
+        FUSE_SETTINGS,
+        0,
+        manifold_engine::dyn_value::DynScalar::I64(0),
+    );
+    r.server.step(2).unwrap();
+    assert_eq!(
+        fuse_ints(&mut r.server)[1],
+        1,
+        "the setting's change woke it"
+    );
+    assert!(support::tasks(&mut r.server, MOD).is_empty());
+    assert!(support::problems(&mut r.server).is_empty());
 }
 
 // ---- I7: a `sync` event heard by client code on a player's machine -----------------

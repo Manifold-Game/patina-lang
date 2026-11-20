@@ -35,7 +35,7 @@ checked at `ef80ac4` and rung 15's `8667bd6`).
 | 6 | Outside creators built real things | open | 0 outside creators; the name is not cleared and the repository is private | the owner's: name, landing, a first creator |
 | 7 | A written reference and a promise about change | open | no reference; the draft grammar stops at rung 7; no change policy | write the reference from decisions.md |
 
-The checklist below holds 149 items: 30 done, 119 not (61 of them under criterion 1).
+The checklist below holds 149 items: 31 done, 118 not (60 of them under criterion 1).
 
 The ladder after batch D ([ladder.md](ladder.md)): 27 of 27 example scripts compile, and
 36 of 36 mistakes give their designed first error. The gizmo's `hinge_gizmo.pta` compiles
@@ -110,8 +110,9 @@ delegation") aren't in the 91.
 - [ ] `wait first` with `at_most:`, event arms and several call arms (O4, dec:496-504).
   lang-core-3 (I4): `wait until …, at_most:` and several call arms built; event waits and
   event arms wait on engine E1 (`lang-core-3-engine-asks.md`).
-- [ ] `wait until` rechecked only when what it reads changes (T6, dec:490-493). Waits on
-  engine E2 (a watched change in the pause's own tick); lang-core-3 I5 not built.
+- [x] `wait until` rechecked only when what it reads changes (T6, dec:490-493).
+  lang-core-3 (I5): over its component's own vars and settings, on engine E2
+  (`task_watch_same_tick`); any other read, or a race, checked each tick.
 - [ ] A call on another entity's function that waits (M3, dec:479-489). FL C13.
 - [ ] Held calls on a just-spawned entity outside the function that spawned it
   (dec:362-367). s9 §11.

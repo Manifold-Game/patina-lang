@@ -113,6 +113,38 @@ pub fn parts(c: &ComponentSig) -> Vec<Part> {
     out
 }
 
+/// Where each of the mod's components keeps its vars and settings, for a paused
+/// call woken by a change to one ([`patina_ir::lower::Names::watch_parts`]) [I5].
+/// A block's state is in its cell, a client component's on each machine, and a
+/// dependency's component's under that mod's keys: none of them is watched.
+pub fn watch_parts(
+    mod_id: &str,
+    components: &[ComponentSig],
+) -> BTreeMap<String, patina_ir::lower::WatchParts> {
+    components
+        .iter()
+        .filter(|c| {
+            c.is_component() && c.block.is_none() && c.client.is_none() && c.foreign.is_none()
+        })
+        .map(|c| {
+            let ps = parts(c);
+            let id = |p: &Part| type_id(&p.key(mod_id));
+            let vars = (0..c.vars.len())
+                .map(|i| {
+                    ps.iter()
+                        .find(|p| !p.settings && p.vars.contains(&i))
+                        .map(id)
+                })
+                .collect();
+            let settings = ps.iter().find(|p| p.settings).map(id);
+            (
+                c.name.clone(),
+                patina_ir::lower::WatchParts { vars, settings },
+            )
+        })
+        .collect()
+}
+
 /// Every key the mod gives the engine names one thing: two components whose names
 /// become one part key (`CoinPurse` and `Coin_purse` are both `coin_purse`), two
 /// amounts, or two motions of one key would share a codec, a schema or a step

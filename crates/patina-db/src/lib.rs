@@ -1783,6 +1783,12 @@ impl Db {
                 _ => None,
             })
             .collect();
+        // Where each component's state is kept, when the host wakes a paused call
+        // on a change to a part: a `wait until` that reads only that state is
+        // rechecked only when it changes [I5]. Without it, every tick, as before.
+        if self.backend.resolved.task_watch_same_tick {
+            names.watch_parts = patina_manifold::decls::watch_parts(mod_id, &components);
+        }
         // Each file's line starts, found once.
         let line_starts: Vec<Vec<u32>> = parsed
             .iter()

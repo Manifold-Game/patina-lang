@@ -19,6 +19,11 @@
 //! | 32 | the wake's tick, -1 for none |
 //! | 40 | the world's tick |
 //! | 48 | ticks a second |
+//!
+//! A mod whose code pauses woken by a change to a part ([`Glue::watches`], I5)
+//! has 16 more bytes for each of up to [`MAX_WATCHES`] watches (the entity's
+//! lasting id, the part's type id) from [`WATCHES_AT`], and their count at
+//! [`WATCH_COUNT`]. A wake set drops them.
 
 use patina_ir::build::{FnBuilder, i32c, i64c, l};
 use patina_ir::lower::{flat, task_rt};
@@ -45,6 +50,13 @@ const FIND_BODY: &str = "patina.host.find_body";
 /// player at `peer` is in; (0, 0) when they are in none [O8; rung 13].
 const REALM_CARRIER: &str = "patina.sys.realm_carrier";
 pub(crate) const STATE_SIZE: i32 = 56;
+/// Where a mod that watches keeps how many watches the wake being built has.
+const WATCH_COUNT: u32 = 28;
+/// Where its watches are, 16 bytes each.
+const WATCHES_AT: i32 = 56;
+/// The most a wake watches; past them, it comes every tick (as many as
+/// `TaskWake.changed` takes).
+const MAX_WATCHES: i32 = 16;
 pub(crate) const FRAME: i32 = 24;
 pub(crate) const MAX_FRAMES: i32 = 32;
 
@@ -74,6 +86,17 @@ fn st(b: &mut FnBuilder, g: GlobalId) -> Local {
 }
 
 impl Glue<'_> {
+    /// A task state block for a run of the task system or a hook: the watches'
+    /// room too, with none, in a mod that watches [I5].
+    pub(crate) fn alloc_state(&self, b: &mut FnBuilder) -> Local {
+        if !self.watches {
+            return Self::alloc(b, STATE_SIZE as u32, 8);
+        }
+        let s = Self::alloc(b, (WATCHES_AT + 16 * MAX_WATCHES) as u32, 8);
+        b.store(MemTy::I32, l(s), WATCH_COUNT, i32c(0));
+        s
+    }
+
     /// The task runtime: the functions a resumable function calls.
     pub fn task_runtime(&self, m: &mut Module, state: GlobalId) -> Result<Vec<Function>, String> {
         let mut out = Vec::new();
@@ -168,14 +191,47 @@ impl Glue<'_> {
         let s = st(&mut b, state);
         let at = b.load(MemTy::I64, l(s), 32);
         let ev = b.load(MemTy::I32, l(s), 24);
-        b.ret(vec![l(at), l(ev)]);
+        if self.watches {
+            // A wake that watches is one that comes every tick to a race that
+            // rebuilds its wake over a call: the race sets its own, which drops
+            // the call's watches, and polls the call as before [I5].
+            let n = b.load(MemTy::I32, l(s), WATCH_COUNT);
+            let some = b.bin32(BinOp::Ne, l(n), i32c(0));
+            let ev = b.bin32(BinOp::Or, l(ev), l(some));
+            b.ret(vec![l(at), l(ev)]);
+        } else {
+            b.ret(vec![l(at), l(ev)]);
+        }
         out.push(b.finish());
         let mut b = FnBuilder::new(task_rt::WAKE_SET, vec![ValTy::I64, ValTy::I32], vec![]);
         let s = st(&mut b, state);
         b.store(MemTy::I64, l(s), 32, l(b.param(0)));
         b.store(MemTy::I32, l(s), 24, l(b.param(1)));
+        if self.watches {
+            b.store(MemTy::I32, l(s), WATCH_COUNT, i32c(0));
+        }
         b.ret(vec![]);
         out.push(b.finish());
+        if self.watches {
+            // watch(entity, part): one more watch, or every tick past the most.
+            let mut b = FnBuilder::new(task_rt::WATCH, vec![ValTy::I64, ValTy::I64], vec![]);
+            let s = st(&mut b, state);
+            let n = b.load(MemTy::I32, l(s), WATCH_COUNT);
+            let full = b.bin32(BinOp::GeS, l(n), i32c(MAX_WATCHES));
+            b.if_(l(full), |b| {
+                b.store(MemTy::I32, l(s), 24, i32c(1));
+                b.ret(vec![]);
+            });
+            let off = b.bin32(BinOp::Mul, l(n), i32c(16));
+            let off = b.bin32(BinOp::Add, l(off), i32c(WATCHES_AT));
+            let e = b.bin32(BinOp::Add, l(s), l(off));
+            b.store(MemTy::I64, l(e), 0, l(b.param(0)));
+            b.store(MemTy::I64, l(e), 8, l(b.param(1)));
+            let n1 = b.bin32(BinOp::Add, l(n), i32c(1));
+            b.store(MemTy::I32, l(s), WATCH_COUNT, l(n1));
+            b.ret(vec![]);
+            out.push(b.finish());
+        }
 
         // keep_inner(): the frames below the cursor, pushed again innermost first.
         let mut b = FnBuilder::new(task_rt::KEEP_INNER, vec![], vec![]);
@@ -391,7 +447,7 @@ impl Glue<'_> {
         if self.logs_refusals {
             b.call_fn(crate::glue_ext::LOG_REFUSALS, vec![], &[]);
         }
-        let s = Self::alloc(&mut b, STATE_SIZE as u32, 8);
+        let s = self.alloc_state(&mut b);
         b.emit(Inst::SetGlobal(state, l(s)));
         let now = b.call(tick, vec![], &[ValTy::I64])[0];
         b.store(MemTy::I64, l(s), 40, l(now));
@@ -706,6 +762,12 @@ impl Glue<'_> {
             |b| {
                 let n = b.load(MemTy::I32, l(s), 16);
                 let size = b.set(ValTy::I32, Expr::Op(i32c(32)));
+                if self.watches {
+                    // Two varints of at most 10 bytes a watch, and its count.
+                    let w = b.load(MemTy::I32, l(s), WATCH_COUNT);
+                    let room = b.bin32(BinOp::Mul, l(w), i32c(20));
+                    b.assign(size, Expr::Bin(BinOp::Add, ValTy::I32, l(size), l(room)));
+                }
                 let k = b.set(ValTy::I32, Expr::Op(i32c(0)));
                 b.loop_(|b| {
                     let done = b.bin32(BinOp::GeS, l(k), l(n));
@@ -764,9 +826,34 @@ impl Glue<'_> {
                 b.store(MemTy::U8, l(q), 0, l(has));
                 b.assign(q, Expr::Bin(BinOp::Add, ValTy::I32, l(q), i32c(1)));
                 b.if_(l(has), |b| w(b, l(at)));
-                for _ in 0..3 {
+                // No signals and nothing gone; changes watched only in a mod
+                // that watches [I5].
+                let lists = if self.watches { 2 } else { 3 };
+                for _ in 0..lists {
                     b.store(MemTy::U8, l(q), 0, i32c(0));
                     b.assign(q, Expr::Bin(BinOp::Add, ValTy::I32, l(q), i32c(1)));
+                }
+                if self.watches {
+                    // changed: Vec<TaskWatch { entity, component }>, then none
+                    // left for the next task's wake.
+                    let n = b.load(MemTy::I32, l(s), WATCH_COUNT);
+                    let n64 = b.un(UnOp::ExtendU, ValTy::I32, l(n));
+                    w(b, l(n64));
+                    let k = b.set(ValTy::I32, Expr::Op(i32c(0)));
+                    b.loop_(|b| {
+                        let done = b.bin32(BinOp::GeS, l(k), l(n));
+                        b.emit(Inst::BrIf(l(done), 1));
+                        let off = b.bin32(BinOp::Mul, l(k), i32c(16));
+                        let off = b.bin32(BinOp::Add, l(off), i32c(WATCHES_AT));
+                        let e = b.bin32(BinOp::Add, l(s), l(off));
+                        let entity = b.load(MemTy::I64, l(e), 0);
+                        w(b, l(entity));
+                        let part = b.load(MemTy::I64, l(e), 8);
+                        w(b, l(part));
+                        b.assign(k, Expr::Bin(BinOp::Add, ValTy::I32, l(k), i32c(1)));
+                        b.emit(Inst::Br(0));
+                    });
+                    b.store(MemTy::I32, l(s), WATCH_COUNT, i32c(0));
                 }
                 let ev = b.load(MemTy::I32, l(s), 24);
                 b.store(MemTy::U8, l(q), 0, l(ev));

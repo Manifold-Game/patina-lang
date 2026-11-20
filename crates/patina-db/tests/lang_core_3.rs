@@ -555,3 +555,188 @@ fn on_tick_takes_nothing() {
     );
     assert_eq!(code, "P0506");
 }
+
+// ---- I5: `wait until` rechecked only when what it reads changes (dec:502-505) ------
+
+/// Waits over what can change and what can't, and over what only a run of the
+/// component changes (its vars and settings) and what else.
+const FUSE: &str = "component Fuse {
+    let length = 3
+    var hp = 3
+    sync var burnt = 0
+
+    fn on_var() {
+        wait until hp <= 0
+    }
+
+    fn on_setting() {
+        wait until length <= 0
+    }
+
+    fn on_both(n: int) {
+        wait until hp + length <= n && burnt > 0
+    }
+
+    fn on_call() {
+        wait until low()
+    }
+
+    fn on_clock() {
+        wait until world.clock.now >= 20:00
+    }
+
+    fn on_local() {
+        let n = 3
+        wait until n <= 0
+    }
+
+    fn raced() {
+        wait first {
+            on_var() => {}
+            100s => {}
+        }
+    }
+
+    fn low() -> bool {
+        return hp < 1
+    }
+}
+";
+
+/// What each `wait until` of `src` reads that can be watched, by its function.
+fn watched(src: &str) -> Vec<(String, Option<patina_sema::thir::Watched>)> {
+    use patina_sema::thir::{ExprKind, Node, WaitKind, walk, watched_reads};
+    let backend = backend().expect("an engine");
+    let mut db = patina_db::Db::new(backend);
+    db.set_assets(assets());
+    db.set_keep_analysis(true);
+    db.set_file("scripts/fuse.pta", src.to_string());
+    // A check keeps what it knew; a build lowers and links.
+    let b = db.check(MOD, &Default::default());
+    assert!(!b.has_errors(), "{:#?}", b.diagnostics);
+    let a = db.analysis().expect("the analysis is kept");
+    let mut out = Vec::new();
+    for (ci, which, body, _) in &a.bodies {
+        let patina_manifold::BodyRef::Fn(fi) = which else {
+            continue;
+        };
+        walk(&body.stmts, &mut |n| {
+            if let Node::Expr(e) = n
+                && let ExprKind::Wait(w) = &e.kind
+                && let WaitKind::Until(c) = &w.kind
+            {
+                let f = &a.components[*ci].fns[*fi];
+                out.push((f.name.clone(), watched_reads(c)));
+            }
+            true
+        });
+    }
+    out
+}
+
+#[test]
+fn a_wait_until_is_watched_only_over_its_component_s_vars_and_settings() {
+    use patina_sema::thir::Watched;
+    let Some(_) = backend() else { return };
+    let set = |xs: &[usize]| xs.iter().copied().collect();
+    let of = |vars: &[usize], settings: &[usize]| {
+        Some(Watched {
+            vars: set(vars),
+            settings: set(settings),
+        })
+    };
+    let got: std::collections::BTreeMap<String, Option<Watched>> =
+        watched(FUSE).into_iter().collect();
+    // `hp` is var 0, `burnt` var 1; `length` setting 0.
+    assert_eq!(got["on_var"], of(&[0], &[]));
+    assert_eq!(got["on_setting"], of(&[], &[0]));
+    assert_eq!(
+        got["on_both"],
+        of(&[0, 1], &[0]),
+        "a parameter can't change"
+    );
+    // A call, the clock: checked every tick.
+    assert_eq!(got["on_call"], None);
+    assert_eq!(got["on_clock"], None);
+    // Nothing that can change: every tick, as before.
+    assert_eq!(got["on_local"], None);
+}
+
+/// Each watch a function's code makes: the part's type id it names.
+fn watches_in(linked: &patina_manifold::Linked, function: &str) -> Vec<u64> {
+    let f = linked
+        .pir
+        .functions
+        .iter()
+        .find(|f| f.name == function)
+        .unwrap_or_else(|| panic!("no function {function}"));
+    let text = format!("{:?}", f.body);
+    text.split("\"patina.task.watch\"")
+        .skip(1)
+        .map(|rest| {
+            let at = rest.find("I64(").expect("the part") + 4;
+            let n = &rest[at..at + rest[at..].find(')').unwrap()];
+            n.parse::<i64>().unwrap() as u64
+        })
+        .collect()
+}
+
+#[test]
+fn a_watched_wait_names_its_parts_and_any_other_is_checked_every_tick() {
+    use patina_manifold::decls::type_id;
+    let Some(backend) = backend() else { return };
+    assert!(
+        backend.resolved.task_watch_same_tick,
+        "the engine wakes a task on a change in its pause's tick (E2)"
+    );
+    let linked = linked(build(&backend, &[("fuse.pta", FUSE)]));
+    let (server, settings) = (type_id("game:fuse"), type_id("game:fuse--settings"));
+    let public = type_id("game:fuse--public");
+    assert_eq!(watches_in(&linked, "Fuse.on_var"), [server]);
+    assert_eq!(watches_in(&linked, "Fuse.on_setting"), [settings]);
+    let mut both = vec![server, public, settings];
+    both.sort_unstable();
+    assert_eq!(watches_in(&linked, "Fuse.on_both"), both);
+    for f in [
+        "Fuse.on_call",
+        "Fuse.on_clock",
+        "Fuse.on_local",
+        "Fuse.raced",
+    ] {
+        assert!(watches_in(&linked, f).is_empty(), "{f} watches nothing");
+    }
+    assert!(
+        linked
+            .pir
+            .functions
+            .iter()
+            .any(|f| f.name == "patina.task.watch"),
+        "the task runtime's watch"
+    );
+}
+
+#[test]
+fn without_the_engine_s_same_tick_wake_every_wait_until_is_checked_every_tick() {
+    let Some(engine) = engine() else { return };
+    let mut bundle =
+        patina_host::HostBundle::read_manifold_checkout(&engine).expect("the host bundle");
+    bundle.description.features.remove("task_watch_same_tick");
+    let backend = std::sync::Arc::new(patina_manifold::Backend::new(bundle).expect("a backend"));
+    assert!(!backend.resolved.task_watch_same_tick);
+    let linked = linked(build(&backend, &[("fuse.pta", FUSE)]));
+    for f in &linked.pir.functions {
+        assert!(
+            watches_in(&linked, &f.name).is_empty(),
+            "{} watches nothing",
+            f.name
+        );
+    }
+    assert!(
+        !linked
+            .pir
+            .functions
+            .iter()
+            .any(|f| f.name == "patina.task.watch"),
+        "no watch in the task runtime"
+    );
+}

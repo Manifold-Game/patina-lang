@@ -490,8 +490,16 @@ A `string` is for keys and ids; `text` is for players, and has none of these.
 
 ## Waiting (`wait until`, `wait first`)
 
-- `wait until c` is checked once a tick, at the tick's recheck point, whatever it
-  reads: rechecking only when what it reads changes waits on the engine (E2).
+- `wait until c` is rechecked only when what it reads changes, when `c` reads only
+  its component's own vars and settings (and locals, parameters and constants, which
+  can't change while it waits). Any other read (a call, the clock, another entity, a
+  block, data, an amount or an item stack) makes it checked once a tick, at the tick's
+  recheck point, as is a `c` that reads nothing that can change. A var's change is
+  its part's: a wait over `hp` also wakes, and looks again, when another var kept
+  with `hp` changes. Against an engine without `task_watch_same_tick` every
+  `wait until` is checked once a tick.
+- `wait until` inside a race (an `until` arm, `at_most:`, or a raced call that waits
+  on one) is checked once a tick.
 - `wait until c, at_most: 2min` gives `true` if `c` came true and `false` if the time
   ran out first; a tie is `c`'s. `at_most:` on any other wait is refused: race a time
   arm instead (`wait first { …; 2min => … }`).

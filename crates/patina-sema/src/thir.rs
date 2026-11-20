@@ -1230,7 +1230,8 @@ pub struct Wait {
 pub enum WaitKind {
     /// `wait 7s`.
     Time(Expr),
-    /// `wait until c`: rechecked every tick.
+    /// `wait until c`: rechecked when what it reads changes, if that is only its
+    /// component's state ([`watched_reads`]); every tick if not [I5].
     Until(Expr),
     /// `wait first { … }`: the first arm that happens wins; the others are cancelled
     /// [O4].
@@ -1940,6 +1941,120 @@ pub fn children<'e>(e: &'e Expr, ex: &mut dyn FnMut(&'e Expr), st: &mut dyn FnMu
         | ExprKind::MapAll { .. }
         | ExprKind::EmptyMap
         | ExprKind::Error => {}
+    }
+}
+
+/// What a `wait until`'s condition reads that can change while its call waits
+/// [I5]: its component's own vars and settings, by index. Only a run changes
+/// them, and the engine says when one has.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Watched {
+    pub vars: std::collections::BTreeSet<usize>,
+    pub settings: std::collections::BTreeSet<usize>,
+}
+
+/// [`Watched`] of a `wait until`'s condition, or `None` when it reads anything
+/// else that can change while its call waits: a call, the clock, the world,
+/// another entity, a block, data, a conserved amount or an item stack (each kept
+/// apart from its component's state). Such a condition is checked every tick
+/// (dec:502-505). A local or a constant can't change while the call waits: only
+/// its own code sets one. A condition that reads nothing that can change is
+/// `None` too: it is checked every tick, as before.
+///
+/// The kinds that read nothing else are listed; any other kind, a new one
+/// included, makes the condition one checked every tick.
+pub fn watched_reads(e: &Expr) -> Option<Watched> {
+    fn visit(e: &Expr, w: &mut Watched, ok: &mut bool) {
+        use ExprKind as K;
+        if !*ok {
+            return;
+        }
+        match &e.kind {
+            K::Var(i) if kept_with_vars(e.ty) => {
+                w.vars.insert(*i);
+            }
+            K::Setting(i) => {
+                w.settings.insert(*i);
+            }
+            K::MapKey {
+                op: MapOp::Get | MapOp::Contains,
+                var,
+                ..
+            }
+            | K::MapAll { var, .. }
+                if kept_with_vars(e.ty) =>
+            {
+                w.vars.insert(*var);
+            }
+            K::Int(_)
+            | K::Float(_)
+            | K::Bool(_)
+            | K::Str(_)
+            | K::Asset(_)
+            | K::EnumCase(..)
+            | K::Local(_)
+            | K::None
+            | K::EmptyList
+            | K::EmptyMap
+            | K::SelfEntity
+            | K::Binary(..)
+            | K::Unary(..)
+            | K::EnumName(_)
+            | K::TraitName(_)
+            | K::ToInt(..)
+            | K::ToFloat(_)
+            | K::Count(_)
+            | K::Some(_)
+            | K::Field { .. }
+            | K::VecOp(..)
+            | K::StrOp { .. }
+            | K::Interp(_)
+            | K::OptOr { .. }
+            | K::CaseIs { .. }
+            | K::CaseField { .. }
+            | K::RangeOf { .. }
+            | K::InRange { .. }
+            | K::ListAt { .. }
+            | K::ListItem { .. }
+            | K::ListOf(_)
+            | K::ListFn { .. }
+            | K::MapAt { .. }
+            | K::MapAllOf { .. }
+            | K::StructLit { .. }
+            | K::CaseValue { .. }
+            | K::OptChain { .. }
+            | K::If { .. } => {}
+            _ => {
+                *ok = false;
+                return;
+            }
+        }
+        let mut stmts = false;
+        children(e, &mut |c| visit(c, w, ok), &mut |s| stmts |= !s.is_empty());
+        // Code in an `if`'s branches: anything could be there.
+        if stmts {
+            *ok = false;
+        }
+    }
+    let mut w = Watched::default();
+    let mut ok = true;
+    visit(e, &mut w, &mut ok);
+    (ok && (!w.vars.is_empty() || !w.settings.is_empty())).then_some(w)
+}
+
+/// Whether a value of this type is kept with its component's vars: not a
+/// conserved amount or an item stack, which are kept apart [A6, O7].
+fn kept_with_vars(t: Ty) -> bool {
+    match t {
+        Ty::Amount(_) => false,
+        Ty::Opt(i) | Ty::List(i) => kept_with_vars(*i),
+        Ty::Map(kv) => kept_with_vars(kv.0) && kept_with_vars(kv.1),
+        Ty::Struct(s) => s.fields.iter().all(|(_, t)| kept_with_vars(*t)),
+        Ty::Payload(p) => p
+            .cases
+            .iter()
+            .all(|(_, fs)| fs.iter().all(|(_, t)| kept_with_vars(*t))),
+        t => !t.is_unique(),
     }
 }
 
