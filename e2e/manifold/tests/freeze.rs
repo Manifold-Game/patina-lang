@@ -32,11 +32,15 @@
 //!   names): a trap and a run out of fuel are each a problem with file and line.
 //! - `the_cost_of_a_call_across_mods`: fuel and times by the kind of call, held to
 //!   the budgets set for them.
+//! - `the_base_librarys_freezable_is_the_trait_both_mods_share`: the trait from the
+//!   base library itself (base-logic's `scripts/freezable.pta`, `base::Freezable`),
+//!   the stand-ins without their copy: the cast freezes another mod's things as
+//!   with the stand-in (base-lib-1, step 3).
 
 mod support;
 
 use manifold_mod_test::{ModTest, Presser, PresserOptions, ServeOptions, Server};
-use support::{Session, copy_sources, ints, player_pack, reload, repo};
+use support::{Session, base_packs, copy_sources, ints, player_pack, reload, repo};
 
 const NOVA_MOD: &str = "patina-nova";
 const BELT_MOD: &str = "patina-belt";
@@ -87,6 +91,22 @@ struct With<'a> {
     /// Build the belt against this text of the base stand-ins' `freezable.pta`,
     /// not the one the nova is built against and the session loads.
     belt_trait: Option<&'a str>,
+    /// The trait from the base library's base-logic: both mods depend on it, and the
+    /// stand-ins (still the nova's sound) lose their copy [base-lib-1, step 3].
+    base_logic: bool,
+}
+
+/// `dir`'s `mod.toml` with `dep` added to its `[deps]`.
+fn add_dep(dir: &std::path::Path, dep: &str) {
+    let path = dir.join("mod.toml");
+    let text = std::fs::read_to_string(&path).unwrap();
+    assert!(
+        text.contains("[deps]\n"),
+        "{} has a [deps] table",
+        path.display()
+    );
+    let text = text.replacen("[deps]\n", &format!("[deps]\n{dep} = \"^0.1\"\n"), 1);
+    std::fs::write(path, text).unwrap();
 }
 
 struct Rig {
@@ -106,9 +126,23 @@ struct Rig {
 
 fn rig(with: With<'_>) -> Rig {
     let tmp = tempfile::tempdir().unwrap();
-    let standins = repo().join("tests/mods/base-standins");
+    let mut standins = repo().join("tests/mods/base-standins");
+    // The base library's trait: base-logic, and the stand-ins without theirs.
+    let base_logic = with.base_logic.then(|| {
+        let own = tmp.path().join("base-standins");
+        copy_sources("base-standins", &own);
+        std::fs::remove_file(own.join("scripts/freezable.pta")).unwrap();
+        standins = own;
+        base_packs(&["base-logic"]).remove(0)
+    });
+    let deps: Vec<std::path::PathBuf> = std::iter::once(standins.clone())
+        .chain(base_logic.clone())
+        .collect();
     let nova_dir = tmp.path().join(NOVA_MOD);
     copy_sources(NOVA_MOD, &nova_dir);
+    if base_logic.is_some() {
+        add_dep(&nova_dir, "base-logic");
+    }
     let mut carried = vec![
         "patina-nova:frost_nova",
         "patina-nova:frost_nova--settings",
@@ -126,7 +160,7 @@ fn rig(with: With<'_>) -> Rig {
     if let Some(actions) = with.actions {
         std::fs::write(nova_dir.join("data/declarations/actions.ron"), actions).unwrap();
     }
-    let mut nova = Session::open(&nova_dir, std::slice::from_ref(&standins));
+    let mut nova = Session::open(&nova_dir, &deps);
     nova.driver.ship = with.ship;
     let built = nova
         .build()
@@ -152,6 +186,9 @@ fn rig(with: With<'_>) -> Rig {
         None
     } else {
         copy_sources(BELT_MOD, &belt_dir);
+        if base_logic.is_some() {
+            add_dep(&belt_dir, "base-logic");
+        }
         archetypes.push(archetype(
             "conveyor",
             &[
@@ -177,10 +214,11 @@ fn rig(with: With<'_>) -> Rig {
             std::fs::write(own.join("scripts/freezable.pta"), text).unwrap();
             belt_standins = Some(own);
         }
-        let mut belt = Session::open(
-            &belt_dir,
-            std::slice::from_ref(belt_standins.as_ref().unwrap_or(&standins)),
-        );
+        let belt_deps: Vec<std::path::PathBuf> = match &belt_standins {
+            Some(own) => vec![own.clone()],
+            None => deps.clone(),
+        };
+        let mut belt = Session::open(&belt_dir, &belt_deps);
         belt.driver.ship = with.ship;
         let built = belt
             .build()
@@ -197,6 +235,9 @@ fn rig(with: With<'_>) -> Rig {
     }
 
     let mut test = ModTest::at(&nova_dir).with_dev_mod(&standins);
+    if let Some(dir) = &base_logic {
+        test = test.with_dev_mod(dir);
+    }
     if belt.is_some() {
         test = test.with_dev_mod(&belt_dir);
     }
@@ -362,6 +403,41 @@ fn a_nova_freezes_what_any_mod_offers() {
     assert_eq!(r.ints(r.body, "patina-nova:bare"), [0]);
     r.press(BARE);
     assert_eq!(r.ints(r.body, "patina-nova:bare"), [1]);
+    r.no_problems();
+    r.server.shutdown().unwrap();
+}
+
+/// The trait from the base library itself: base-logic declares `base::Freezable`, the
+/// key and shape the stand-in had (K1), and both mods build against it and find each
+/// other's things through it [base-lib-1, step 3].
+#[test]
+fn the_base_librarys_freezable_is_the_trait_both_mods_share() {
+    let mut r = rig(With {
+        base_logic: true,
+        ..With::default()
+    });
+    let puddle = r.put("puddle", 1.0, 0.0);
+    let conveyor = r.put("conveyor", 0.0, 2.0);
+    let crate_ = r.put("crate", -3.0, 0.0);
+    let far = r.put("conveyor", 9.0, 0.0);
+    r.press(NOVA);
+    assert_eq!(r.puddle(puddle), (1, true), "the caster's own mod's puddle");
+    assert_eq!(
+        r.byte(conveyor, CONVEYOR_PUBLIC),
+        1,
+        "another mod's conveyor"
+    );
+    assert_eq!(r.ints(crate_, CRATE_PUBLIC), [1], "another mod's crate");
+    assert_eq!(r.byte(far, CONVEYOR_PUBLIC), 0, "out of range");
+    // The trait's event, raised by the belt and heard by its log.
+    let rate = support::tick_rate(&mut r.server);
+    r.step(5 * rate + 10);
+    assert_eq!(r.byte(conveyor, CONVEYOR_PUBLIC), 0, "thawed");
+    assert_eq!(
+        r.ints(conveyor, LOG_PUBLIC),
+        [1],
+        "and its `thawed` was heard"
+    );
     r.no_problems();
     r.server.shutdown().unwrap();
 }
