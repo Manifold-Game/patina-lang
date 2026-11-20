@@ -4216,6 +4216,7 @@ name = "manifold-model-fixture-gen"
 version = "0.1.0"
 dependencies = [
  "glam 0.29.3",
+ "manifold-det",
  "serde_json",
 ]
 
