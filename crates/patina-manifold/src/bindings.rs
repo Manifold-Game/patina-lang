@@ -425,6 +425,11 @@ pub struct Resolved {
     /// `player_lookup`, E13). Without it, a player is found in `entity.players`'
     /// list of everyone connected [rung 13].
     pub player_lookup: bool,
+    /// The host wakes a task paused with `changed` watches for a change to a
+    /// watched script part made at or after the tick it paused in (feature
+    /// `task_watch_same_tick`, lang-core-3's E2): a `wait until` over its
+    /// component's state is then rechecked only when that state changes [I5].
+    pub task_watch_same_tick: bool,
 }
 
 /// The functions behind a mod's kinds of data ([`Resolved::data_kinds`]).
@@ -1088,6 +1093,7 @@ pub fn resolve(bundle: &HostBundle, prelude: &HostPrelude) -> Result<Resolved, S
     Ok(Resolved {
         data_kinds,
         player_lookup: d.features.get("player_lookup") == Some(&true),
+        task_watch_same_tick: d.features.get("task_watch_same_tick") == Some(&true),
         version,
         spawned,
         arrived,

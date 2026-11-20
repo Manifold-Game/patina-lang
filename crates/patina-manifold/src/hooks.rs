@@ -50,7 +50,7 @@ use crate::codec::{VARINT_WRITE, read_varint, read_varint32};
 use crate::decls::type_id;
 use crate::frames::Touch;
 use crate::glue::{Frame, Glue};
-use crate::tasks::{FRAME, STATE_SIZE, begin_resume, read_stack, zero_op};
+use crate::tasks::{FRAME, begin_resume, read_stack, zero_op};
 
 /// `state(now, frames, count, cancelled) -> where pushed frames go`: the task
 /// runtime's state for a task's call, shared by a mod's task hooks.
@@ -606,7 +606,7 @@ impl Glue<'_> {
             vec![ValTy::I32],
         );
         let (now, inp, n, c) = (b.param(0), b.param(1), b.param(2), b.param(3));
-        let st = Self::alloc(&mut b, STATE_SIZE as u32, 8);
+        let st = self.alloc_state(&mut b);
         b.emit(Inst::SetGlobal(cx.state, l(st)));
         b.store(MemTy::I64, l(st), 40, l(now));
         let r = b.call(rate, vec![], &[ValTy::I32])[0];

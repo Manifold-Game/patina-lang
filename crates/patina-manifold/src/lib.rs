@@ -1054,6 +1054,10 @@ impl Backend {
             m.functions.push(f);
         }
         glue.logs_refusals = self.uses_entity_ops(&m);
+        glue.watches = m
+            .functions
+            .iter()
+            .any(|f| calls(&f.body, patina_ir::lower::task_rt::WATCH));
         let own = format!("{}:", input.mod_id);
         glue.realm_listed = input
             .realm_listed

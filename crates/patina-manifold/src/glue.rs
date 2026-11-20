@@ -50,6 +50,10 @@ pub struct Glue<'a> {
     pub amounts: Vec<String>,
     /// The handler system logs the entity ops the apply pass refused.
     pub logs_refusals: bool,
+    /// Code of the mod pauses woken by a change to a part (`task_rt::WATCH`)
+    /// [I5]: the task state holds the watches after its fields, and a pause
+    /// carries them. A mod with none has the code it always had.
+    pub watches: bool,
     /// The mod's components its data lists for a realm's scope, by their snake
     /// names: they hear `player_joined` on the player's realm's carrier [O8].
     pub realm_listed: BTreeSet<String>,
@@ -252,6 +256,7 @@ impl<'a> Glue<'a> {
             bundle_global,
             amounts,
             logs_refusals: false,
+            watches: false,
             realm_listed: BTreeSet::new(),
             pred_global: bundle_global,
             part_states: false,
