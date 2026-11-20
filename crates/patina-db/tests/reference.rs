@@ -6,10 +6,12 @@
 //!   what it gives (` ```patina fails=P0712 `: the first error's code; `warns=P0460`:
 //!   each warning's code, and no error). Blocks that make one mod together share a
 //!   `mod=` name; a block's `file=` is its path in the mod (`scripts/door.pta`,
-//!   `data/quests/harvest.ron`, `ui/screens/board.ui.ron`); `uses=` lists the mod's
+//!   `data/quests/harvest.ron`, `ui/screens/board.ui.ron`, the shape ledger
+//!   `.patina/shapes.txt` its build is given); `uses=` lists the mod's
 //!   permissions; `id=` is its mod id (`game` when not given); `deps=` names other
 //!   groups of the page whose `pub` surfaces it is built against.
-//!   ```` ```ron ```` blocks are checked only as files of a group (`mod=`).
+//!   ```` ```ron ```` and ```` ```text ```` blocks are checked only as files of a group
+//!   (`mod=`).
 //! - **Every error code is in the catalogue.** The codes the compiler's sources raise
 //!   and the codes `docs/reference/errors/` explains are the same set, and the
 //!   catalogue's index (`docs/reference/errors/README.md`) is generated from both:
@@ -93,7 +95,8 @@ struct Example {
 fn examples(page: &str) -> Result<Vec<Example>, String> {
     let mut groups: Vec<Example> = Vec::new();
     for (n, f) in fences(page).into_iter().enumerate() {
-        if f.lang != "patina" && !(f.lang == "ron" && f.attrs.contains_key("mod")) {
+        let in_group = f.attrs.contains_key("mod");
+        if f.lang != "patina" && !(matches!(f.lang.as_str(), "ron" | "text") && in_group) {
             continue;
         }
         let group = f
@@ -117,7 +120,7 @@ fn examples(page: &str) -> Result<Vec<Example>, String> {
         let path = match f.attrs.get("file") {
             Some(p) => p.clone(),
             None if f.lang == "patina" => format!("scripts/example{}.pta", g.files.len()),
-            None => return Err(format!("line {}: a `ron` block needs `file=`", f.line)),
+            None => return Err(format!("line {}: a `{}` block needs `file=`", f.line, f.lang)),
         };
         if g.files.iter().any(|(p, _)| *p == path) {
             return Err(format!("line {}: `{path}` twice in `{group}`", f.line));
@@ -158,6 +161,8 @@ fn build(backend: &Arc<Backend>, ex: &Example, deps: Vec<Interface>) -> Db {
             let def = block_defs::read(path, text)
                 .unwrap_or_else(|| panic!("`{path}` is not a block's definition"));
             known.add_block(def);
+        } else if path == ".patina/shapes.txt" {
+            // Given to the build ([`ledger_of`]).
         } else if path == "assets.txt" {
             host_assets::add_listed(&mut known, text);
         } else if let Some(data) = path.strip_prefix("data/") {
@@ -175,6 +180,15 @@ fn build(backend: &Arc<Backend>, ex: &Example, deps: Vec<Interface>) -> Db {
     host_assets::finish(&mut known);
     db.set_assets(known);
     db
+}
+
+/// The shape ledger an example's build is given: its `.patina/shapes.txt`, else none.
+fn ledger_of(ex: &Example) -> Result<patina_manifold::package::ShapeLedger, String> {
+    match ex.files.iter().find(|(p, _)| p == ".patina/shapes.txt") {
+        Some((_, text)) => patina_manifold::package::ShapeLedger::parse(text)
+            .map_err(|e| format!("its ledger: {e:?}")),
+        None => Ok(Default::default()),
+    }
 }
 
 /// The keys every example may name: the corpus's catalog (`examples/assets.txt`) and
@@ -302,7 +316,14 @@ fn every_example_in_the_reference_compiles() {
                 }
             }
             let mut db = build(&backend, ex, deps.clone());
-            let built = db.build(&ex.id, &Default::default());
+            let ledger = match ledger_of(ex) {
+                Ok(l) => l,
+                Err(e) => {
+                    failures.push(format!("{rel}:{}: {e}", ex.line));
+                    continue;
+                }
+            };
+            let built = db.build(&ex.id, &ledger);
             if let Some(why) = judge(ex, &built) {
                 failures.push(format!("{rel}:{} ({}): {why}", ex.line, ex.name));
             }
