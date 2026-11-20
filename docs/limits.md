@@ -1,9 +1,10 @@
 # Limits: what a script meets today
 
 What this compiler and this engine do not do yet, where a creator would expect them
-to, and what a script meets at the engine's limits. As of patina-lang `main` at
-`a66a36c` (2026-11-20: lang-core-3's time and events, rung 18's gizmos, the language
-server's second milestone), against the engine's `claude/patina-slice` at `7dca445032`.
+to, and what a script meets at the engine's limits. As of patina-lang batch G
+(2026-11-20: on `main` at `2c11c00`, with batch F's blocks, creatures and `wait until`
+rechecked on change, then waiting for an event), against the engine's bulk-10
+(`07b8001e8b`).
 Each line says what happens, so that nothing here is a surprise found in play. The
 [language reference](reference/README.md) says what the language is, and its
 [error catalogue](reference/errors/README.md) every error a limit below gives; the slice
@@ -46,8 +47,7 @@ Each is an error today, with the code it gives.
   (P0215), can't be called: call it on the entity's own code, or `emit` an event its
   component hears.
 - **Not in the host's prelude yet** (P0206 "has no function", or P0205 for the name):
-  `world.break_block`, `player.open_screen`, `close_screen` and `has_screen_open`, and a
-  player's name.
+  `player.open_screen`, `close_screen` and `has_screen_open`, and a player's name.
 
 ## Who owns an entity
 
@@ -554,7 +554,8 @@ A `string` is for keys and ids; `text` is for players, and has none of these.
   values are not given to the arm: `let x = wait door.opened` reads them.
 - Not built: waiting for another mod's component's events, for a placed thing's
   (`wait listing.bought`), or for a host event other than `PathFollower.arrived`. A
-  block's code and a brain's task can't wait for an event. A race over a call that
+  block's code and a brain's task can't wait for an event. Another mod's, another host
+  event's and a block's are P0820, and a brain's task's is P0492. A race over a call that
   waits for an event is looked at every tick. An engine without `task_event_waits`
   doesn't build code that waits for one.
 
@@ -714,7 +715,8 @@ A `string` is for keys and ids; `text` is for players, and has none of these.
   lost. Outside a block's code it drops in the world `world.block_at` reads there.
 - **`world.block_at(p, as: @kind)`** reads a block of another type, its properties
   as its definition gives them: the mod's own or a dependency's. A type whose
-  definition isn't known is P0499; a property that names its values is P0463, as on
+  definition isn't known is P0499, and one not written out at the call (a value that
+  holds a type) is P0450; a property that names its values is P0463, as on
   the run's own block. The block is as it was read: no edit goes through it. Its
   property is read from the block itself, not through `?.` (`if let b = … { b.stage }`):
   `?.` calls only a function that gives nothing (P0908).
@@ -761,7 +763,8 @@ A `string` is for keys and ids; `text` is for players, and has none of these.
   `read` mode refuses; the checker can't see what the function on the other side does,
   so it counts the call as a change (P0491). Call your own component's functions, or do
   it in a task. (A brain may still name another mod's computing function as the hook
-  itself, `Script("mod:name")`; engine ask E16 would let code call one.)
+  itself, `Script("mod:name")`. Since bulk-10 the engine's read mode allows a call,
+  running the callee in read mode, creatures-1's E3; the compiler doesn't take it yet.)
 - **Under load a creature's targets are skipped too, not only its scores.** At the AI's
   deepest degradation a Reduced creature's score hooks count 0 and its target hooks give
   no target (engine ask E15: only scores).
@@ -785,7 +788,8 @@ A `string` is for keys and ids; `text` is for players, and has none of these.
   creature was given: item.edit"). `put` and `put_or_drop` need the container's layout to
   let the mod in (`container.access`).
 - **A memory of a tag** can't be recalled or remembered from a script yet (P0488): the
-  engine doesn't say what a tag's number names (engine ask E2, creatures-1). A flag, an
+  engine names a tag by its `manifold:tag` id since bulk-10 (creatures-1's E2), and the
+  compiler doesn't take it yet. A flag, an
   int, a number, a tick, a place, an entity and a list of entities can.
 - **A tick is how long ago, on the play clock** (a `time`): `remember(@game:fed, value:
   0s)` is now, and `recall` gives the time since. One remembered further back than the
@@ -795,8 +799,9 @@ A `string` is for keys and ids; `text` is for players, and has none of these.
 - **`brain.target` is an entity**: an activity about a place reads none, as idling does.
 - **`brain.keep_awake` is set, never read** (`brain.keep_awake = true`): the engine keeps
   no answer to read (P0226).
-- **`brain.style` isn't built**: the engine has no member to set a creature's style yet
-  (engine ask E1, creatures-1).
+- **`brain.style` isn't built**: the engine has `brain.set-style` and `brain.style`
+  since bulk-10 (creatures-1's E1, feature `brain_style`), and the compiler doesn't bind
+  them yet.
 - **A brain hears only its own mod's events** (`Event([Script("spooked")])`): another
   mod's or a world component's is P0484. The event's values don't reach the brain (a
   signal carries none); what needs a value is a memory.

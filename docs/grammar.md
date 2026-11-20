@@ -162,7 +162,8 @@ wait         = 'wait' ( 'until' binary1 | 'first' '{' { race_arm } '}' | binary1
 race_arm     = 'until'? expr '=>' ( expr | block ) ( ',' | NL ) ;
 (* binary1: an expression of levels 2 to 9. A `??` after a wait, or after `try x`, *)
 (* applies to what it gives: `wait arrow.landed ?? return`; `wait (x ?? y)` is the *)
-(* other reading.                                                                  *)
+(* other reading. The checker says what a plain `wait e` or a race arm waits for: *)
+(* a time (`wait 7s`), an event (`wait door.opened`) or a call (`wait ring()`).    *)
 
 postfix      = primary { args | '.' name | '?.' name | '[' index_args ']' } ;
 primary      = literal | name | '.' name | if_expr | match

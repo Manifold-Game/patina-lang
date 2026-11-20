@@ -12,6 +12,8 @@ studio marks it.
 | `wait 7s`, `wait 20t` | that much play time has passed | nothing |
 | `wait until condition` | the condition holds | nothing |
 | `wait until condition, at_most: 2min` | the condition holds, or the time is up | `true` if it held |
+| `wait opened`, `wait door.moved` | the event is raised | its values |
+| `wait door.moved, at_most: 5s` | the event is raised, or the time is up | its values, or `none` |
 | `wait first { arms }` | the first arm happens | the winning arm's value |
 | `wait f()` (a call) | the function returns | its result |
 
@@ -20,8 +22,15 @@ development session holds the world. `t` counts ticks. `wait 0s` pauses for one 
 the task system, so other tasks run before the code goes on; a `0s` arm of a
 `wait first`, by contrast, already holds when the race starts, and wins at once.
 
-`wait until c` checks `c` first and doesn't pause when it already holds. It is checked
-again once a tick at a fixed point in the tick.
+`wait until c` checks `c` first and doesn't pause when it already holds. When `c` reads
+only its component's own vars and settings (with locals, parameters and constants, which
+can't change while it waits), it is checked again only when one of those vars changes. A
+var's change counts for every var saved with it, so a wait over `aboard` may also wake,
+look again and pause again when a var kept beside it changes. Any other read (a call, the
+clock, the world, another entity, a block, data, an amount or an item stack) makes `c`
+checked once a tick at a fixed point in the tick, as is a `c` that reads nothing that can
+change, and every `wait until` in a race (provisional). Against an engine without
+`task_watch_same_tick`, every `wait until` is checked once a tick.
 
 ```patina
 component Ferry {
@@ -49,26 +58,77 @@ component Ferry {
 }
 ```
 
-**Not built yet:** waiting for an entity's event (`wait mover.arrived`, which gives the
-event's values or `none` if the thing goes away), and so event arms of `wait first`.
-`wait until` is checked every tick rather than only when what it reads changes.
+## Waiting for an event
+
+`wait e` pauses until the event `e` is raised, and gives its values: one value as itself,
+several as a struct of the event's named values (`m.by`), nothing for an event with none.
+It waits for:
+
+- the component's own event: `wait opened`;
+- a needed component's: `wait door.moved`;
+- a component's event on an entity value: `wait foe.Door.opened`, where
+  `foe: Entity with Door`;
+- a needed `PathFollower`'s `arrived`: `wait mover.arrived`.
+
+On an entity value the wait gives an optional, `none` when the entity goes away first.
+With `at_most:` it gives `none` when the time runs out. For an event with no values,
+either gives a `bool`: `true` if the event came. An event raised before the wait began
+isn't seen.
+
+```patina
+component Door {
+    sync var opens = 0
+    event opened
+    event moved(by: int, to: string)
+
+    on use(by: Player) {
+        opens += 1
+        emit opened
+        emit moved(by: 1, to: "up")
+    }
+}
+
+component Porter {
+    needs door: Door
+    var lifted = 0
+    var late = false
+
+    fn carry() {
+        let m = wait door.moved
+        lifted += m.by
+        let came = wait door.opened, at_most: 30s
+        late = !came
+    }
+}
+```
+
+Waiting for another mod's component's events, for a host event other than
+`PathFollower.arrived`, or from a block's code is refused (P0820, provisional), and
+waiting for a placed thing's event (`wait listing.bought`) isn't built either. A brain's
+task can't wait for an event (P0492). A mod that waits for an event needs an engine with `task_event_waits`, or it
+doesn't build.
 
 ## `wait first`
 
 `wait first { … }` waits for whichever arm happens first. An arm is `until condition =>`,
-a time (`10s =>`), or a call to a function that waits (`run() =>`), each followed by a
-value or a block. The winning arm gives the value, as a `match` does; the others are
-cancelled, so their `defer`s run. An arm that already holds when the wait is reached wins
-at once, and costs no tick; ties go to the first arm listed.
+a time (`10s =>`), an event (`yielded =>`, `door.opened =>`), or a call to a function
+that waits (`run() =>`), each followed by a value or a block. The winning arm gives the
+value, as a `match` does; the others are cancelled, so their `defer`s run. An arm that
+already holds when the wait is reached wins at once, and costs no tick; ties go to the
+first arm listed. An event arm wins when its event comes, and hands the arm none of the
+event's values (provisional): `let m = wait door.moved` reads them. A race over a call
+that waits for an event is looked at every tick.
 
 ```patina
 component Duel {
     var hits = 0
     var winner = 0
+    event yielded
 
     on use(by: Player) {
         let result = wait first {
             until hits >= 3 => 1
+            yielded => 3
             30s => 2
         }
         winner = result

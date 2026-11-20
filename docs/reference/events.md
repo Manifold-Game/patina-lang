@@ -24,7 +24,9 @@ raises in one tick at 4,096 events and 1 MiB.
 `on event { … }` or `on event(values) { … }` runs when the event happens.
 
 - **Own events** are plain: `on use`, `on touch`, `on opened`.
-- **A needed component's events** go through its name: `on hinge.opened`.
+- **A needed component's events** go through its name: `on hinge.opened`. So do the
+  engine's events of a part it needs: `on brain.activity_changed` with
+  `needs brain: Brain`, `on mover.arrived` with `needs mover: PathFollower`.
 - **A placed thing's events** go through the setting that points at it:
   `on start_button.pressed`.
 
@@ -80,10 +82,20 @@ The host's prelude lists every event with its values. The common ones:
 | `given` | a creature given a stack | `(stack: ItemStack, by: Entity)` |
 | `picked_up`, `killed` | the picker, the killer | |
 | `press`, `release` | components on the presser's body | `(@action)`, `(@action, held: time)` |
+| `placed`, `broken` | a block's code, for its own cell | `(by: Player?)` |
+| `neighbour_changed` | a block's code, for a cell a face away | `(at: BlockPos, was: Block, now: Block, by: Player?)` |
+| `brain.activity_changed` | a component that `needs brain: Brain` | `(from: Activity?, to: Activity?)` |
+| `brain.target_changed` | a component that `needs brain: Brain` | `(from: Entity?, to: Entity?)` |
+| `mover.arrived` | a component that `needs mover: PathFollower` | none |
 | `dawn`, `dusk` | a world's components | none |
 | `settings_changed` | a component whose settings changed | `(why: SettingsChange)` |
 | `load` | a component that lost a paused call | none |
 | `frame` | a client component, each frame | `(dt: time)` |
+
+A handler of a block's or a brain's event names as many of its values as it wants, in
+order: `on placed` and `on placed(by: Player?)` both hear a block placed. These events'
+values are provisional ([Components and data](components-and-data.md#blocks),
+[creatures](components-and-data.md#creatures)).
 
 ## Timers
 

@@ -39,9 +39,10 @@ is [limits.md](../limits.md).
 
 ## Status
 
-The reference describes patina-lang `main` at `a66a36c` (2026-11-20), against Manifold's
-host as the engine's `claude/patina-slice` (`7dca445032`) gives it. Every example on
-these pages builds as its fence says: 663 examples, among them 287 mistakes that each give
+The reference describes patina-lang batch G (2026-11-20: `main` at `2c11c00`, with batch
+F's blocks, creatures and `wait until` rechecked on change, then waiting for an event),
+against Manifold's host as the engine's bulk-10 (`07b8001e8b`) gives it. Every example on
+these pages builds as its fence says: 677 examples, among them 293 mistakes that each give
 their code first and 4 that give their warning.
 
 Error codes with no example (a mistake no single build can show, or a compiler bug): P0100,

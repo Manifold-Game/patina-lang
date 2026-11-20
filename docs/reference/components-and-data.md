@@ -129,14 +129,76 @@ the run is about (`block.position`).
 - `on catch_up(missed: int, away: time)` runs once per block when its chunk loads, with
   how many timer runs it missed and how long it was away.
 - `on use(player: Player)` runs for a block whose definition marks it `manifold:usable`.
+- **Its events** (provisional): `on placed(by: Player?)` when a block of the type now
+  stands where another type was; `on broken(by: Player?)` when it is gone; and
+  `on neighbour_changed(at: BlockPos, was: Block, now: Block, by: Player?)` when a block
+  a face away changed type or state. A handler names as many of the values as it wants,
+  in order. `by` is the player who did it: none for the world, a mod, a creature, or a
+  player who has left since. A run whose event names a player acts as that player for
+  its edits, as `on use` does.
+- **In `on broken`**, `block` reads as it was, and writing one of its properties is an
+  error (P0498): its cell holds what replaced it. `world.set_block(block.position, …)`
+  is an ordinary edit (provisional).
 - Reading the world: `world.block_at(pos)`, `world.is_empty(pos)`, `block.near(@kind,
-  within: n)`. Editing it: `world.set_block(pos, to: @kind)`, which can `fail EditError`
-  (`.unloaded`, `.protected(reason)`, `.busy`). A run's edits
-  are drafts that every later run this tick sees, and apply together when it succeeds.
+  within: n)`. `world.block_at(pos, as: @kind)` reads the cell as that type, its
+  properties typed by the type's definition (the mod's own or a dependency's): none
+  where it isn't loaded or holds another type. The type is written out (P0450), and one
+  with no definition known can't be read (P0499). Read it through `if let` or
+  `?? return`; nothing changes the cell through it (provisional).
+- Editing it: `world.set_block(pos, to: @kind)` and `world.break_block(pos, drops: true)`
+  can `fail EditError` (`.unloaded`, `.protected(reason)`, `.busy`); `break_block` gives
+  nothing back, so read `world.block_at` first to know what was there.
+  `world.can_edit(pos, by: Player? = none)` asks without editing: `false` for any
+  refusal, a place not loaded included. `world.drop(stack, at: pos)` puts items on the
+  ground at the place's middle; ground that can't take them fails the run, which is
+  undone (provisional). A run's edits are drafts that every later run this tick sees,
+  and apply together when it succeeds.
+- A run that fails is undone, and only that run: each cell a timer or `on catch_up`
+  reaches runs on its own, so a failing cell leaves the others' changes standing. Cells
+  past the engine's limit of reruns in a tick run in the next tick (provisional).
 - A block can start tasks and wait; the task belongs to its cell and is cancelled when
   the cell stops being that type.
 
 Blocks are not entities.
+
+```ron mod=hedge file=assets/blocks/hedge.block.ron
+Block(
+    name: "game:hedge",
+    properties: [(name: "seen", kind: Int(min: 0, max: 3), default: 0)],
+)
+```
+
+```ron mod=hedge file=assets/blocks/bud.block.ron
+Block(
+    name: "game:bud",
+    properties: [(name: "stage", kind: Int(min: 0, max: 3), default: 0)],
+)
+```
+
+```patina mod=hedge file=scripts/hedge.pta uses=build.state,item.give
+block Hedge {
+    let clipping = @game:night_petal
+
+    on placed(by: Player?) {
+        block.seen = 1
+    }
+
+    on neighbour_changed(at: BlockPos, was: Block, now: Block) {
+        if now == @base:water {
+            block.seen = 2
+        }
+        if let bud = world.block_at(at, as: @game:bud) {
+            if bud.stage == 3 && world.can_edit(at) {
+                world.break_block(at) ?? return
+            }
+        }
+    }
+
+    on broken {
+        world.drop(ItemStack.mint(clipping, count: 1, reason: "hedge cut"), at: block.position)
+    }
+}
+```
 
 ```ron mod=bloom file=assets/blocks/glowcap.block.ron
 Block(
@@ -368,6 +430,29 @@ returns `.done` or `.failed(reason)`, and is stopped at its current wait like a 
 task when the brain switches activity. Scripts talk to a brain through memories:
 `brain.remember(kind, value:, for:)`, `brain.recall(kind)` and `brain.forget(kind)`.
 
+A component that `needs brain: Brain` follows what the brain does (provisional):
+
+- `brain.activity` is the activity it runs, an `Activity?` named by its key in the brain's
+  data (`@game:take`), none while it idles; `brain.target` is the entity the activity is
+  about, none when it is about a place. Both may be read anywhere, a score included.
+- `on brain.activity_changed(from: Activity?, to: Activity?)` and
+  `on brain.target_changed(from: Entity?, to: Entity?)` hear the changes; none is idle,
+  or no target.
+- `brain.keep_awake = true` pins the creature awake: its brain keeps thinking and its
+  components' timers keep running while no player is near. It is set and never read
+  (P0226), with `=` only (P0227); setting it is a change, so a score can't.
+- A memory holds an entity, a list of entities (`[Entity]`; a longer list than its kind
+  holds fails the run), a place, a flag, an int, a number, or a tick, read as how long
+  ago it was (a `time`, remembered as `value: 0s` for now). A memory of a tag can't be
+  used from a script yet (P0488).
+- A brain's impulse names an event of one of the creature's components
+  (`Event([Script("spooked")])`): `emit spooked` raises the brain's signal on the
+  emitting entity, without the event's values. A brain hears its own mod's events only
+  (P0484).
+
+**Not built yet:** `brain.style`, memories of a tag, and a score calling another entity's
+or a trait's read-only function.
+
 ```patina mod=bird file=scripts/bird.pta
 component Bird {
     needs brain: Brain
@@ -378,13 +463,21 @@ component Bird {
         return 0.2
     }
 
+    var switches = 0
+
     fn calm() -> float {
+        if brain.activity == @game:take { return 0.0 }
         return 0.1
     }
 
     fn snatch(drop: Entity) -> Outcome {
         wait 0.5s
         return .done
+    }
+
+    on brain.activity_changed(from: Activity?, to: Activity?) {
+        switches += 1
+        brain.keep_awake = to == @game:take
     }
 }
 ```
